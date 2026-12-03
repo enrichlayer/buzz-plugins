@@ -1,6 +1,7 @@
 const BUZZ_COMPONENT_CSS = "/* Buzz adapter for el-lander packages/ui/{Buttons,Inputs,Cards,Sidebar}.\n * Buttons, fields and cards are square. SegmentedControl uses 8px/4px.\n * Regenerate embedded copies with node scripts/sync-buzz-components.mjs.\n */\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) {\n  --el-control-min-height: 36px;\n  --el-font-ui: var(--font-inter, \"EL Buzz Inter\", Inter, system-ui, sans-serif);\n  --el-font-label: var(--font-retron, \"EL Buzz Retron\", Retron2000, ui-monospace, monospace);\n  font-family: var(--el-font-ui);\n}\n\n/* Workspace pages follow the Control Panel's space-y-6 section layout.\n * Percentage padding follows the host pane even inside a wide window. */\n[data-el-page-stack] {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  align-content: start;\n  gap: 1.5rem;\n  box-sizing: border-box;\n  padding: clamp(1rem, 3%, 1.5rem);\n}\n:root:root:root [data-el-page-stack] > [data-el-page-header] { margin-block-end: 0; }\n\n/* Cards/PageHeader: the title and its metadata form one group, and actions\n * have their own trailing slot. Use the available pane width on desktop. */\n:root:root:root [data-el-page-header] {\n  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;\n  gap: .75rem 1rem; margin: 0 0 1.5rem; min-width: 0;\n}\n:root:root:root [data-el-page-header] > :first-child { min-width: 0; }\n:root:root:root [data-el-page-title] {\n  font-family: var(--el-font-ui); color: var(--neutral-12); font-size: 1.5rem;\n  line-height: 2rem; font-weight: 400; letter-spacing: normal; margin: 0; overflow-wrap: anywhere;\n}\n:root:root:root [data-el-page-description] {\n  font-family: var(--el-font-ui); color: var(--neutral-11); font-size: .875rem;\n  line-height: 1.25rem; font-weight: 400; margin: .25rem 0 0;\n}\n:root:root:root [data-el-page-actions] {\n  display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; min-width: 0;\n}\n@container (max-width:39.99rem) {\n  :root:root:root [data-el-page-actions] { flex-basis: 100%; }\n}\n/* Cards/SectionHeader: captions group records. Keep record titles and\n * decision prompts in sentence case using the surrounding content face. */\n:root:root:root [data-el-section-title] {\n  font-family: var(--el-font-label); font-size: .75rem; line-height: 1rem; font-weight: 400;\n  letter-spacing: .05em; text-transform: uppercase; color: var(--neutral-11); margin: 0 0 1rem;\n}\n[data-el-section-header] {\n  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;\n  gap:.5rem 1rem; margin-block-end:1rem;\n}\n:root:root:root [data-el-section-header] > [data-el-section-title] { margin:0; }\n\n/* Cards/Badge, size sm. The status label provides the meaning in both palettes. */\n[data-el-badge] {\n  display:inline-flex; align-items:center; align-self:center; width:fit-content;\n  padding:.125rem .5rem; font:400 .75rem/1rem var(--el-font-ui);\n  color:var(--neutral-11); border:1px solid var(--border); white-space:nowrap;\n}\n[data-el-badge=\"success\"] { color:var(--text-success); }\n[data-el-badge=\"warning\"] { color:var(--text-warning); }\n[data-el-badge=\"info\"] { color:var(--text-categorical-blue,var(--neutral-11)); }\n:is([data-el-badge=\"success\"],[data-el-badge=\"warning\"],[data-el-badge=\"info\"]) {\n  background:color-mix(in srgb,currentColor 10%,transparent);\n  border-color:color-mix(in srgb,currentColor 20%,transparent);\n}\n:root:root:root :is([data-el-page-actions] :is(button,a),[data-el-button]):has(> svg[aria-hidden=\"true\"]) {\n  display: inline-flex; align-items: center; gap: .5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-annotation],[data-el-theme-settings]) :is(button,a) > svg[aria-hidden=\"true\"] {\n  vertical-align: middle; flex: none; align-self: center;\n}\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) :is(button,input,textarea,select,article),\n:root:root:root button[data-el-annotation], :root:root:root [data-el-annotation=\"editor\"] { border-radius:0 !important; }\n:root:root:root :is([data-el-review],[data-el-linear]) :is(.el-file-picker summary,.el-file-menu,.el-review-notice,.el-notice,.el-connect,.el-credentials[open]) { border-radius:0 !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) { border-radius:8px !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) button { border-radius:4px !important; }\n\n\n/* Button sm / primary / outline / destructive / link from @el/ui/Buttons/buttonStyles.ts. */\n:root:root:root [data-el-review] [data-el-button] { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:var(--el-control-min-height,36px) !important; padding:0 12px !important; font-size:.875rem !important; font-weight:500 !important; line-height:1.4 !important; background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important; transition:background-color 200ms,border-color 200ms,color 200ms; }\n:root:root:root [data-el-review] [data-el-button]:hover:not(:disabled) { background:var(--neutral-4) !important; border-color:var(--border) !important; }\n:root:root:root [data-el-review] :is(.el-approve,.el-review-primary) { background:var(--main,var(--accent-9)) !important; color:var(--accent-contrast) !important; border-color:color-mix(in srgb,var(--neutral-12) 15%,transparent) !important; box-shadow:none; }\n:root:root:root [data-el-review] :is(.el-approve,.el-review-primary):hover:not(:disabled) { background:var(--main-hover,var(--accent-10)) !important; color:var(--accent-contrast) !important; }\n:root:root:root [data-el-review] .el-request { background:var(--destructive-soft,var(--affordance-danger)) !important; color:var(--destructive-soft-foreground,var(--text-danger)) !important; border-color:color-mix(in srgb,var(--destructive-soft-foreground,var(--text-danger)) 30%,transparent) !important; }\n:root:root:root [data-el-review] .el-request:hover:not(:disabled) { background:var(--destructive-soft-hover,var(--affordance-danger-hover)) !important; }\n:root:root:root [data-el-review] .el-review-quiet { background:transparent !important; border-color:transparent !important; }\n:root:root:root [data-el-review] .el-review-quiet:hover:not(:disabled) { text-decoration:underline; text-underline-offset:4px; }\n:root:root:root [data-el-review] [data-el-button]:disabled { pointer-events:none; opacity:.5; }\n:root:root:root [data-el-review] [data-el-button]:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }\n@media (prefers-reduced-motion:reduce) { :root:root:root [data-el-review] [data-el-button] { transition:none; } }\n\n:root:root:root [data-el-review] [data-segments] [data-el-button] { border:0 !important; background:transparent !important; }\n:root:root:root [data-el-review] [data-segments] [data-el-button][aria-pressed=true] { background:var(--main,var(--accent-9)) !important; color:var(--accent-contrast) !important; }\n\n:root:root:root [data-el-review] [data-segments] { height:auto; min-height:40px; }\n\n/* @el/ui size=sm: align single-line fields and their actions at 36px. */\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(input:not([type=checkbox]):not([type=radio]),select) { box-sizing:border-box; height:36px !important; min-height:var(--el-control-min-height,36px) !important; padding-block:0 !important; padding-inline:12px !important; font-size:.875rem !important; line-height:1.4 !important; }\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) button:not(.el-review-line-action):not(.el-drag):not(.el-issue-row):not(.el-review-list-item):not(.el-card-title) { box-sizing:border-box; min-height:var(--el-control-min-height,36px) !important; font-size:.875rem !important; }\n:root:root:root [data-el-review] .el-file-picker summary { box-sizing:border-box; min-height:36px; padding-block:0; font-size:.875rem; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options) { height:auto !important; min-height:40px; }\n/* Inputs/Select, size sm. Keep the native popup and keyboard behavior. */\n:root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]) {\n  appearance:none; -webkit-appearance:none;\n  padding-inline-end:40px !important;\n  background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\") !important;\n  background-repeat:no-repeat !important; background-position:right 1rem center !important;\n}\n:root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]):dir(rtl) { background-position:left 1rem center !important; }\n@media (forced-colors:active) {\n  :root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]) { appearance:auto; -webkit-appearance:auto; background-image:none !important; padding-inline-end:12px !important; }\n}\n@media (pointer:coarse) {\n  :root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) {\n    --el-control-min-height:44px;\n  }\n  :root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(a[data-el-button],button:not(.el-review-line-action):not(.el-drag)) {\n    min-height:var(--el-control-min-height) !important;\n  }\n}\n\n/* @el/ui Cards/DataTable and Inputs/SegmentedControl. The container retains\n * overflow and narrow row layouts set by each view. */\n:root:root:root [data-el-data-table] { width:100%; border-collapse:collapse; font:400 .875rem/1.25rem var(--el-font-ui); }\n:root:root:root [data-el-data-table] thead th { color:var(--neutral-12); font-weight:500; background:var(--neutral-3); border-block-end:1px solid var(--border); }\n:root:root:root [data-el-data-table] tbody tr:hover { background:var(--neutral-2); }\n:root:root:root [data-el-segmented-control] { display:inline-flex; align-items:center; flex-wrap:wrap; gap:.25rem; padding:.125rem; border:1px solid var(--border); border-radius:.5rem; background:var(--neutral-2); }\n:root:root:root [data-el-deck] [data-el-segmented-control] button { min-height:2rem; padding-inline:.75rem; margin:0; border:1px solid transparent; border-radius:.25rem !important; background:transparent; }\n:root:root:root [data-el-segmented-control] button[aria-pressed=true] { color:var(--accent-12); background:var(--accent-4); border-color:var(--accent-7); }\n";
 // EL Hub: one page that lists the team plugins, shows which are installed, opens Buzz's own
-// install review for each missing one, and reminds people while something is missing.
+// install review for each missing one, and reminds people while something is missing. It also holds
+// what the retired Setup plugin did: Readiness checks, Update all, the setup report and Browse channels.
 // Buzz plugin API v1: single self-contained module, React from ctx.react, no imports, no build step.
 // No host grants, no network, no secrets. Local writes: two localStorage keys (reminder time, last status report).
 // Relay write: one team-status report per person (see "Team status" below): plugin ids, install states,
@@ -15,7 +16,6 @@ const TEAM_REPOSITORY = "https://github.com/enrichlayer/buzz-plugins.git";
 const team = (id, name, description, path) => ({ id, name, description, source: { repository: TEAM_REPOSITORY, reference: "main", path } });
 
 export const CATALOG = [
-  team("enrichlayer.setup", "Vertical Int Setup", "Check plugin readiness and browse open channels.", "setup"),
   team("enrichlayer.el-buzz-theme", "Enrich Layer theme", "Customize Buzz colors, icons and code display.", "el-buzz-theme"),
   team("enrichlayer.linear", "Linear", "Preview issues and move cards using your Linear key.", "linear"),
   team("enrichlayer.annotations", "Annotations", "Reply to a selected passage or lines of code.", "annotations"),
@@ -27,6 +27,7 @@ export const CATALOG = [
 
 const PLUGIN_ID = "enrichlayer.hub";
 const PAGE_ID = "main";
+const CHANNELS_PAGE_ID = "channels";
 const API_VERSION = 1;
 const REMINDER_KEY = "enrichlayer.hub:lastReminder";
 const REMINDER_GAP_MS = 20 * 60 * 60 * 1000;
@@ -965,6 +966,173 @@ export function registerHubAgentTools(agents) {
   return true;
 }
 
+// ---- Readiness: credential and local-service checks the other plugins record (moved from Setup) ----
+//
+// Operator (deck) and Provision write their last check result to sessionStorage under
+// `el.readiness.v1:<id>:<scope>` and fire `el-readiness-changed`; the theme sets
+// data-el-buzz-theme-status on <html>. Hub only reads these, and each row opens the plugin page
+// that runs the real check. No host grants: nothing here touches files, programs or the network.
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+export const READINESS_KEY = "el.readiness.v1";
+const READINESS_STATES = new Set(["ready", "attention", "unavailable"]);
+
+/** { label, changesAt, stale }: "3 hours ago", when the label next changes, and whether a day has passed. */
+export function observationAge(checkedAt, now) {
+  const elapsed = Math.max(0, now - checkedAt);
+  const unit = elapsed < HOUR ? MINUTE : elapsed < DAY ? HOUR : DAY;
+  const count = Math.floor(elapsed / unit);
+  const name = unit === MINUTE ? "minute" : unit === HOUR ? "hour" : "day";
+  return {
+    label: count ? `${count} ${name}${count === 1 ? "" : "s"} ago` : "just now",
+    changesAt: checkedAt + (count + 1) * unit,
+    stale: elapsed >= DAY,
+  };
+}
+
+/** One stored check result (the raw sessionStorage string), or null when absent, malformed or from the future. */
+export function parseObservation(raw, now) {
+  try {
+    const data = JSON.parse(raw);
+    if (!READINESS_STATES.has(data?.state) || !Number.isFinite(data.checkedAt) || data.checkedAt <= 0 ||
+        data.checkedAt > now || typeof data.summary !== "string") return null;
+    return {
+      state: data.state, summary: data.summary.slice(0, 180), checkedAt: data.checkedAt, age: observationAge(data.checkedAt, now),
+      checkId: typeof data.checkId === "string" && /^[a-zA-Z0-9._-]{1,100}$/.test(data.checkId) ? data.checkId : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The Readiness rows. statuses: installer status per plugin id; observations: { machine, roles, linear }
+ * from parseObservation; themeStatus: the theme's <html> attribute. A check is left out while its plugin
+ * is not installed (installing it is the Plugins list's job). state: "ready" | "attention" |
+ * "unavailable" | "stale" (ready but a day old) | "unknown" (never checked in this window).
+ * target: { pluginId, pageId, params? } or { settings } for the page that runs the real check.
+ */
+export function readinessChecks({ statuses = {}, observations = {}, themeStatus = null } = {}) {
+  const checks = [];
+  const dependency = (id, title, owner, action, pageId, observation, instructions, params) => {
+    if (statuses[`enrichlayer.${id}`] === "absent") return;
+    const state = observation?.state ?? "unknown";
+    checks.push({
+      id, title, owner, action,
+      state: observation?.age?.stale && state === "ready" ? "stale" : state,
+      summary: observation?.summary ?? instructions,
+      ...(observation ? { checkedAt: observation.checkedAt, age: observation.age } : {}),
+      target: { pluginId: `enrichlayer.${id}`, pageId, ...(params ? { params } : {}) },
+    });
+  };
+  const { machine, roles, linear } = observations;
+  dependency("deck", "Machine dependencies", "Operator · Setup health", "Inspect machine checks", "operator", machine,
+    "Open Setup health in Operator to read this machine's checks.", { topic: "setup-health", ...(machine?.checkId ? { finding: machine.checkId } : {}) });
+  dependency("linear", "Linear connection", "Linear", "Open Linear connection", "issues", linear,
+    "Open the live Linear issue list to check your connection.");
+  dependency("provision", "Team agent roles", "Provision", "Inspect agent roles", "provision", roles,
+    "In Provision, choose Check team agents to inspect this community's roles.", roles?.checkId ? { role: roles.checkId } : undefined);
+  if (statuses["enrichlayer.el-buzz-theme"] !== "absent") {
+    const theme = { id: "theme", title: "Appearance", owner: "Enrich Layer theme", action: "Open theme settings",
+      target: { settings: "enrichlayer.el-buzz-theme/el-buzz-theme" }, state: "unknown", summary: "Open theme settings to inspect this window's palette." };
+    if (themeStatus === "check") Object.assign(theme, { state: "attention", summary: "Some dark colors differ in this window" });
+    if (themeStatus === "active") Object.assign(theme, { state: "ready", summary: "Dark palette verified in this window" });
+    if (themeStatus === "inactive") Object.assign(theme, { state: "ready", summary: "Using the stock light palette in this window" });
+    checks.push(theme);
+  }
+  return checks;
+}
+
+/** Readiness headline: "2 need attention", "3 to check" or "All checks passed". */
+export function readinessSummary(checks) {
+  const attention = checks.filter((c) => c.state === "attention" || c.state === "unavailable" || c.state === "stale").length;
+  const unknown = checks.filter((c) => c.state === "unknown").length;
+  if (attention) return `${attention} need${attention === 1 ? "s" : ""} attention`;
+  if (unknown) return `${unknown} to check`;
+  return checks.length ? "All checks passed" : "Nothing to check";
+}
+
+/** Community host from the relay scope (`origin:viewer`), never a guessed value. */
+export function communityHost(connection) {
+  const scope = typeof connection?.scope === "string" ? connection.scope : typeof connection?.session?.scope === "string" ? connection.session.scope : "";
+  if (!scope) return "";
+  const scoped = /^(.*):([0-9a-f]{64})$/.exec(scope);
+  try {
+    return new URL(scoped ? scoped[1] : scope).host;
+  } catch {
+    return "";
+  }
+}
+
+export const SETUP_REPORT_MAX = 4000;
+
+/**
+ * Plain-text setup report to copy or send to a channel (moved from Setup). No credentials, paths or
+ * account data: plugin names and ids, install and update states, short revisions, the community host
+ * and the first 8 characters of the person's key.
+ */
+export function setupReportText({ host, viewer, rows = [], statuses = {}, details = {}, checker, generatedAt, extra = [] }) {
+  const valid = rows.filter((r) => r.ok);
+  const c = countStatuses(valid, statuses, details);
+  const lines = [
+    "**EL Hub setup report**",
+    `Plugins: ${c.installed} of ${valid.length} installed · ${c.missing} to install · ${c.outdated} to update${c.pinned ? ` · ${c.pinned} pinned` : ""}${c.unknown ? ` · ${c.unknown} unknown` : ""}`,
+    ...(generatedAt ? [`Generated: ${generatedAt}`] : []),
+    "",
+    `Community: ${host || "unknown"}`,
+    `Identity: ${isHex(viewer) ? `${viewer.slice(0, 8)}…` : "not connected"}`,
+    "",
+  ];
+  for (const r of valid) {
+    const d = details[r.id] ?? {};
+    const rev = d.revision ? ` · ${String(d.revision).slice(0, REVISION_CHARS)}` : "";
+    lines.push(`- ${r.name} (${r.id}): ${statusChip(statuses[r.id], d.update)}${rev}`);
+  }
+  for (const line of extra) lines.push(line);
+  const at = Number(checker?.checkedAt);
+  lines.push("", checker ? `Update check: ${checker.status ?? "unknown"}${at > 0 ? ` · ${new Date(at).toISOString()}` : ""}` : "Update check: unavailable");
+  const text = lines.join("\n");
+  return text.length > SETUP_REPORT_MAX ? `${text.slice(0, SETUP_REPORT_MAX - 1)}…` : text;
+}
+
+// ---- Browse channels (moved from Setup): stock Buzz finds an unjoined channel only through Search ----
+const BROWSABLE_TYPES = new Set(["stream", "forum"]);
+
+/**
+ * Rows for Browse channels: every open stream or forum channel in the relay's directory, joined state
+ * from the viewer's own list, member counts when known, filtered by `query` (name or description),
+ * unjoined first, then by name.
+ */
+export function directoryRows(directory, joinedIds, counts, query = "") {
+  const needle = query.trim().toLowerCase();
+  const joined = joinedIds instanceof Set ? joinedIds : new Set(joinedIds ?? []);
+  const rows = [];
+  const seen = new Set();
+  for (const channel of directory ?? []) {
+    if (!channel?.id || seen.has(channel.id) || channel.archived) continue;
+    if (channel.channelType && !BROWSABLE_TYPES.has(channel.channelType)) continue;
+    seen.add(channel.id);
+    const name = channel.name || channel.id;
+    const description = channel.description ?? "";
+    if (needle && !`${name}\n${description}`.toLowerCase().includes(needle)) continue;
+    const members = counts?.get?.(channel.id);
+    rows.push({ id: channel.id, name, description, joined: joined.has(channel.id), ...(typeof members === "number" ? { members } : {}) });
+  }
+  return rows.sort((a, b) => Number(a.joined) - Number(b.joined) || a.name.localeCompare(b.name));
+}
+
+/** The ids of channels the viewer belongs to, from the session's own list. */
+export function joinedChannelIds(list) {
+  const ids = new Set();
+  for (const channel of list?.channels ?? []) {
+    if (!channel?.id) continue;
+    if (channel.viewerMembership && channel.viewerMembership.joined === false) continue;
+    ids.add(channel.id);
+  }
+  return ids;
+}
+
 // ---- Diagnostics (read only) ----
 
 const yn = (v) => (v ? "yes" : "no");
@@ -1374,6 +1542,9 @@ export function apply(ctx) {
     [data-el-hub] h2 { font-size: 1rem; font-weight: 600; line-height: 1.35; margin: 0; }
     [data-el-hub] :is(li,details) p { margin: .25rem 0 0; color: var(--muted-foreground); font-size: .875rem; line-height: 1.45; }
     [data-el-hub] li button { flex-shrink: 0; min-width: 6rem; }
+    [data-el-hub] li > div:first-child { min-width: 0; flex: 1 1 auto; }
+    [data-el-hub] details > :is(ul,pre,div) { margin-top: .75rem; }
+    [data-el-hub] [role=alert] { color: var(--text-danger, inherit); }
     [data-el-hub] summary { cursor: pointer; color: var(--muted-foreground); }
     [data-el-hub] pre { white-space: pre-wrap; user-select: text; font-size: .875rem; }
     :root:root:root [data-el-hub] :is([data-el-button],summary):focus-visible { outline: 2px solid var(--border-focus, var(--ring, currentColor)); outline-offset: 3px; }
@@ -1436,6 +1607,153 @@ export function apply(ctx) {
       open ? h("button", { type: "button", "data-el-action": "refresh", disabled: !!view.loading, onClick: () => setNonce((n) => n + 1), style: { marginTop: 8 } }, view.loading ? "Loading…" : "Refresh") : null);
   }
 
+  // ---- Navigation, Readiness, Update all, setup report (moved from Setup) ----
+  const getNavigation = () => service(ctx, "navigation");
+  const getRelay = () => service(ctx, "relay");
+  /** Opens a Buzz destination; resolves to "" when it opened, else a sentence for the person. */
+  async function openTarget(target, label) {
+    const nav = getNavigation();
+    if (typeof nav?.open !== "function") return `Buzz could not open ${label} from here.`;
+    try {
+      const result = await nav.open({ version: 1, ...target });
+      return result?.status === "opened" ? "" : result?.reason ? `Buzz could not open ${label}: ${result.reason}.` : `Buzz could not open ${label}.`;
+    } catch (e) {
+      return `Buzz could not open ${label}: ${errText(e)}`;
+    }
+  }
+  /** The relay scope (`origin:viewer`) when it belongs to the signed-in viewer, else null. */
+  const relayScope = () => {
+    try {
+      const snap = getRelay()?.snapshot?.();
+      const viewer = snap?.session?.viewer;
+      return typeof snap?.scope === "string" && isHex(viewer) && snap.scope.endsWith(":" + viewer) ? { scope: snap.scope, viewer } : null;
+    } catch {
+      return null;
+    }
+  };
+  const checkDestination = (t) => {
+    if (t.settings) return { kind: "settings", section: t.settings };
+    const s = relayScope();
+    return t.params && s
+      ? { kind: "plugin", pluginId: t.pluginId, pageId: t.pageId, params: t.params, scope: { communityOrigin: s.scope.slice(0, -(s.viewer.length + 1)), viewer: s.viewer } }
+      : { kind: "page", pluginId: t.pluginId, pageId: t.pageId };
+  };
+  const readObservations = (scope, now) => {
+    const read = (id) => {
+      if (!scope) return null;
+      try { return parseObservation(globalThis.sessionStorage?.getItem(`${READINESS_KEY}:${id}:${scope}`), now); } catch { return null; }
+    };
+    return { machine: read("machine"), roles: read("roles"), linear: read("linear") };
+  };
+  const CHECK_CHIP = { ready: ["success", "Ready"], attention: ["warning", "Needs attention"], unavailable: ["warning", "Unavailable"], stale: ["warning", "Check again"], unknown: ["outline", "Not checked"] };
+
+  /** Credentials and local services, read from what Operator, Provision, Linear and the theme record. */
+  function Readiness() {
+    const { statuses } = useStore();
+    const [, tick] = React.useState(0);
+    const [notice, setNotice] = React.useState("");
+    React.useEffect(() => {
+      const changed = () => tick((n) => n + 1);
+      const stops = [];
+      try {
+        globalThis.addEventListener?.("el-readiness-changed", changed);
+        globalThis.document?.addEventListener?.("visibilitychange", changed);
+        stops.push(() => { globalThis.removeEventListener?.("el-readiness-changed", changed); globalThis.document?.removeEventListener?.("visibilitychange", changed); });
+        const Observer = globalThis.MutationObserver;
+        if (Observer && globalThis.document?.documentElement) {
+          const observer = new Observer(changed);
+          observer.observe(globalThis.document.documentElement, { attributes: true, attributeFilter: ["data-el-buzz-theme-status"] });
+          stops.push(() => observer.disconnect());
+        }
+        const off = getRelay()?.subscribe?.(changed);
+        if (typeof off === "function") stops.push(off);
+      } catch {}
+      return () => { for (const stop of stops) { try { stop(); } catch {} } };
+    }, []);
+    const now = Date.now();
+    let themeStatus = null;
+    try { themeStatus = globalThis.document?.documentElement?.getAttribute?.("data-el-buzz-theme-status") ?? null; } catch {}
+    const checks = readinessChecks({ statuses, observations: readObservations(relayScope()?.scope, now), themeStatus });
+    const nextChange = Math.min(...checks.map((c) => c.age?.changesAt ?? Infinity));
+    React.useEffect(() => {
+      if (!Number.isFinite(nextChange)) return undefined;
+      const t = setTimeout(() => tick((n) => n + 1), Math.max(1000, nextChange - Date.now()));
+      return () => clearTimeout(t);
+    }, [nextChange]);
+    if (!checks.length) return null;
+    const attention = checks.some((c) => c.state !== "ready" && c.state !== "unknown");
+    return h("details", { "data-el-section": "readiness", open: attention || undefined },
+      h("summary", null, `Readiness · ${readinessSummary(checks)}`),
+      h("p", null, "Credentials and local services the plugins need. Each check runs in its own plugin."),
+      h("ul", { "aria-label": "Readiness checks" }, checks.map((check) => {
+        const [tone, label] = CHECK_CHIP[check.state] ?? CHECK_CHIP.unknown;
+        return h("li", { key: check.id, "data-check": check.id },
+          h("div", null,
+            h("h2", null, check.title, " ", h("span", { "data-el-badge": tone }, label)),
+            h("p", null, check.summary),
+            h("p", null, check.owner, check.age ? ` · Last checked ${check.age.label}` : "")),
+          h("button", { ...button(), onClick: async () => setNotice(await openTarget(checkDestination(check.target), check.action)) }, check.action));
+      })),
+      notice && h("p", { role: "alert" }, notice));
+  }
+
+  /** One Buzz review for every update with a token (Setup's "Update all"). Hidden below two updates. */
+  function UpdateAll() {
+    const { details } = useStore();
+    const [hint, setHint] = React.useState("");
+    const tokens = validRows.map((r) => details[r.id]).filter((d) => d?.update === "available" && typeof d.token === "string").map((d) => d.token);
+    if (tokens.length < 2 || typeof getInstaller()?.updates?.queueUpdates !== "function") return null;
+    return h(React.Fragment, null,
+      h("button", { ...button(true), "data-el-action": "update-all", onClick: () => {
+        let queue;
+        try { queue = getInstaller()?.updates?.queueUpdates?.(tokens); } catch {}
+        setHint(queue ? `Opened one review for ${tokens.length} updates. Confirm it in Buzz.` : UPDATE_HINT);
+        refresh();
+      } }, `Update all (${tokens.length})`),
+      hint && h("small", { role: "status" }, hint));
+  }
+
+  /** Copy or send a plain-text setup report (Setup's inventory report). Sending is a normal channel message. */
+  function SetupReport({ extraLines = () => [] }) {
+    const { statuses, details, checker } = useStore();
+    const [channel, setChannel] = React.useState("");
+    const [notice, setNotice] = React.useState(null);
+    const [busy, setBusy] = React.useState(false);
+    const session = getSession();
+    const list = (() => { try { return session?.channels?.list?.()?.channels ?? []; } catch { return []; } })();
+    const text = setupReportText({ host: communityHost(getRelay()?.snapshot?.()), viewer: session?.viewer, rows: validRows, statuses, details, checker, generatedAt: new Date().toISOString(), extra: extraLines() });
+    const copy = async () => {
+      try { await globalThis.navigator.clipboard.writeText(text); setNotice({ kind: "status", text: "Setup report copied." }); } catch (e) { setNotice({ kind: "alert", text: `Could not copy: ${errText(e)}` }); }
+    };
+    const send = async () => {
+      if (!channel) return setNotice({ kind: "alert", text: "Choose a channel first." });
+      setBusy(true);
+      try { await session.messages.send(channel, text); setNotice({ kind: "status", text: "Setup report sent to the channel." }); } catch (e) { setNotice({ kind: "alert", text: `Could not send: ${errText(e)}` }); } finally { setBusy(false); }
+    };
+    return h("details", { "data-el-section": "report" },
+      h("summary", null, "Share a setup report"),
+      h("p", null, "Plugin names, install and update states only. Nothing is sent until you choose Send."),
+      h("pre", { "aria-label": "Setup report preview" }, text),
+      h("div", { style: { display: "flex", flexWrap: "wrap", gap: ".5rem", alignItems: "center" } },
+        h("button", { ...button(), onClick: copy }, "Copy report"),
+        typeof session?.messages?.send === "function" && h(React.Fragment, null,
+          h("select", { "aria-label": "Channel for the report", value: channel, onChange: (e) => setChannel(e.target.value) },
+            h("option", { value: "" }, "Choose a channel…"),
+            list.filter((c) => c?.id && c.channelType !== "dm").map((c) => h("option", { key: c.id, value: c.id }, c.name || c.id))),
+          h("button", { ...button(), disabled: busy, onClick: send }, busy ? "Sending…" : "Send report"))),
+      notice && h("p", { role: notice.kind }, notice.text));
+  }
+
+  /** Settings → Plugins → Manage plugins (where "Recommended by" sources show), and Browse channels. */
+  function MoreLinks() {
+    const [notice, setNotice] = React.useState("");
+    if (typeof getNavigation()?.open !== "function") return h("p", { style: muted }, "Manage plugins: Settings → Plugins → Manage plugins.");
+    return h("div", { style: { display: "flex", flexWrap: "wrap", gap: ".5rem", alignItems: "center" } },
+      h("button", { ...button(), "data-el-action": "manage-plugins", onClick: async () => setNotice(await openTarget({ kind: "settings", section: "plugins" }, "Manage plugins")) }, "Manage plugins"),
+      h("button", { ...button(), "data-el-action": "browse-channels", onClick: async () => setNotice(await openTarget({ kind: "page", pluginId: PLUGIN_ID, pageId: CHANNELS_PAGE_ID }, "Browse channels")) }, "Browse channels"),
+      notice && h("p", { role: "alert" }, notice));
+  }
+
   function HubPage(props) {
     const { statuses, details } = useStore();
     const { installed, missing, unknown, outdated, pinned } = counts();
@@ -1451,15 +1769,19 @@ export function apply(ctx) {
             outdated > 0 && "Choose Update to review the newer version in Buzz. ",
             pinned > 0 && "Reinstall pinned plugins from main to get updates. ",
             unknown > 0 && "Check unknown entries in Settings → Plugins → Manage plugins.",
-            installed === rows.length && "Open Setup · Readiness to check credentials and local services.")),
+            installed === rows.length && outdated === 0 && pinned === 0 && "All team plugins are installed. Readiness below checks credentials and local services.")),
         h("div", { "data-el-page-actions": "" },
           h("span", { role: "status", "data-el-badge": installed === rows.length ? "success" : "outline" },
             installed + " of " + rows.length + " installed" + (outdated > 0 ? " · " + outdated + " to update" : "") + (pinned > 0 ? " · " + pinned + " pinned" : "")),
-          h(UpdateCheck, null))),
+          h(UpdateCheck, null),
+          h(UpdateAll, null))),
       unknown > 0 && h("div", null, h("button", { ...button(), onClick: refresh }, "Check again")),
       h("ul", { "aria-label": "Companion plugins" },
         rows.map((row, i) => h(PluginRow, { key: row.id ?? i, row, status: statuses[row.id], detail: details[row.id], first: row === first }))),
+      h(MoreLinks, null),
+      h(Readiness, null),
       h(TeamStatus, { pageProps: props }),
+      h(SetupReport, null),
       h(Diagnostics, { pageProps: props }));
   }
 
@@ -1468,6 +1790,130 @@ export function apply(ctx) {
     const c = counts();
     const n = c.missing + c.outdated + c.pinned;
     return n > 0 ? h("span", { "aria-label": summary(c) }, String(n)) : null;
+  }
+
+  // Browse channels (moved from Setup): reads the relay's open-channel directory, the same read Search
+  // uses, so a new member can see and join channels without guessing names.
+  const noSubscribe = () => () => {};
+  const EMPTY_CONNECTION = Object.freeze({ status: "unavailable" });
+  const EMPTY_CHANNELS = Object.freeze({ channels: Object.freeze([]) });
+  const EMPTY_DIRECTORY = Object.freeze([]);
+  const emptyConnection = () => EMPTY_CONNECTION;
+  const emptyChannels = () => EMPTY_CHANNELS;
+  const emptyDirectory = () => EMPTY_DIRECTORY;
+  function ChannelsPage() {
+    const relay = getRelay();
+    const connection = React.useSyncExternalStore(relay?.subscribe ?? noSubscribe, relay?.snapshot ?? emptyConnection, relay?.snapshot ?? emptyConnection);
+    const session = connection?.status === "ready" ? connection.session : null;
+    const queries = session?.channels ?? null;
+    const list = React.useSyncExternalStore(queries?.subscribeList ?? noSubscribe, queries?.list ?? emptyChannels, queries?.list ?? emptyChannels);
+    const browse = queries?.browseDirectory ?? queries?.openDirectory ?? emptyDirectory;
+    const subscribeDirectory = React.useMemo(() => {
+      if (!queries) return noSubscribe;
+      return (listener) => {
+        const offList = queries.subscribeList?.(listener);
+        const offDirectory = queries.subscribeDirectory?.(listener);
+        return () => { offList?.(); offDirectory?.(); };
+      };
+    }, [queries]);
+    const directory = React.useSyncExternalStore(subscribeDirectory, browse, browse);
+    const [read, setRead] = React.useState({ loading: false, done: false, partial: false, error: "" });
+    const [attempt, setAttempt] = React.useState(0);
+    const [counts, setCounts] = React.useState(null);
+    const [query, setQuery] = React.useState("");
+    const [busy, setBusy] = React.useState("");
+    const [notice, setNotice] = React.useState(null);
+    const listReady = !list?.status || list.status === "ready";
+    const supported = Boolean(queries?.readDirectory);
+    React.useEffect(() => { queries?.ensureList?.(); }, [queries]);
+    React.useEffect(() => {
+      if (!queries?.readDirectory || !listReady) return undefined;
+      const controller = new AbortController();
+      setRead({ loading: true, done: false, partial: false, error: "" });
+      queries.readDirectory({ signal: controller.signal }).then(
+        (result) => { if (!controller.signal.aborted) setRead({ loading: false, done: true, partial: Boolean(result?.partial), error: "" }); },
+        (error) => { if (!controller.signal.aborted) setRead({ loading: false, done: false, partial: false, error: errText(error) }); });
+      return () => controller.abort();
+    }, [queries, listReady, attempt]);
+    // An access change empties a finished read's directory without ending the session: read it again.
+    const stale = read.done && !read.loading && queries?.directoryComplete?.() === false;
+    React.useEffect(() => { if (stale) setAttempt((v) => v + 1); }, [stale]);
+    const directoryIds = React.useMemo(() => (directory ?? []).filter((c) => c?.id && !c.archived).map((c) => c.id), [directory]);
+    const directoryKey = directoryIds.join(",");
+    React.useEffect(() => {
+      if (!queries?.readMemberCounts || read.loading || directoryIds.length === 0) return undefined;
+      const controller = new AbortController();
+      queries.readMemberCounts(directoryIds, { signal: controller.signal }).then(
+        (result) => { if (!controller.signal.aborted && result?.counts) setCounts(new Map(result.counts)); }, () => {});
+      return () => controller.abort();
+    }, [queries, directoryKey, read.loading]);
+    const joined = React.useMemo(() => joinedChannelIds(list), [list]);
+    const rowsShown = React.useMemo(() => directoryRows(directory, joined, counts, query), [directory, joined, counts, query]);
+    const allRows = React.useMemo(() => directoryRows(directory, joined, null), [directory, joined]);
+    const unjoined = allRows.filter((r) => !r.joined).length;
+    const scope = () => {
+      const s = connection?.scope ?? "";
+      const at = s.lastIndexOf(":");
+      return at > 0 ? { communityOrigin: s.slice(0, at), viewer: s.slice(at + 1) } : null;
+    };
+    async function open(row) {
+      setNotice(null);
+      const sc = scope();
+      if (!sc) return setNotice({ kind: "alert", text: `Buzz could not open ${row.name} from here. Search for it by name instead.` });
+      const failed = await openTarget({ kind: "conversation", scope: sc, channelId: row.id }, row.name);
+      if (failed) setNotice({ kind: "alert", text: failed });
+    }
+    async function join(row) {
+      setNotice(null);
+      const lifecycle = session?.channelLifecycle;
+      if (!lifecycle?.available || typeof lifecycle.run !== "function") return setNotice({ kind: "alert", text: `This Buzz can't join from here. Open ${row.name} and use its Join button.` });
+      setBusy(row.id);
+      try {
+        await lifecycle.run("join", row.id);
+        queries?.refreshList?.();
+        queries?.ensureList?.();
+        setNotice({ kind: "status", text: `Joined ${row.name}.` });
+      } catch (error) {
+        setNotice(error?.name === "ChannelLifecycleUnconfirmed"
+          ? { kind: "status", text: `Buzz sent the request to join ${row.name} but has not confirmed it yet. Check the sidebar in a moment before trying again.` }
+          : { kind: "alert", text: `Could not join ${row.name}: ${errText(error)}` });
+      } finally {
+        setBusy("");
+      }
+    }
+    let body;
+    if (!session) body = h("p", { role: "status" }, "Connecting to the community…");
+    else if (!supported) body = h("p", { role: "status" }, "This version of Buzz does not let plugins list channels. Use Search and type part of a channel's name.");
+    else if (!listReady && (list.status === "error" || list.status === "unavailable")) {
+      body = h("div", { role: "alert" }, "Buzz could not load your channels yet. ",
+        h("button", { ...button(), onClick: () => { queries?.refreshList?.(); queries?.ensureList?.(); } }, "Try again"));
+    } else if (read.error && rowsShown.length === 0) {
+      body = h("div", { role: "alert" }, `Could not read the channel list: ${read.error} `, h("button", { ...button(), onClick: () => setAttempt((v) => v + 1) }, "Try again"));
+    } else if (rowsShown.length === 0) {
+      body = h("p", { role: "status" }, !read.done || stale || !listReady ? "Reading the channel list…" : query.trim() ? `No channel matches “${query.trim()}”.` : "This community has no open channels.");
+    } else {
+      body = h("ul", { "aria-label": "Channels" }, rowsShown.map((row) => h("li", { key: row.id, "data-joined": String(row.joined), "data-channel": row.id },
+        h("div", null,
+          h("h2", null, "#", row.name, " ", row.joined ? h("span", { "data-el-badge": "success" }, "Joined") : null),
+          h("p", null, row.description || "No description."),
+          typeof row.members === "number" ? h("p", null, row.members === 1 ? "1 member" : `${row.members} members`) : null),
+        row.joined
+          ? h("button", { ...button(), onClick: () => open(row) }, "Open")
+          : h("div", { style: { display: "flex", gap: ".5rem", flexWrap: "wrap" } },
+              h("button", { ...button(), disabled: Boolean(busy), onClick: () => open(row) }, "Preview"),
+              h("button", { ...button(true), disabled: Boolean(busy), onClick: () => join(row) }, busy === row.id ? "Joining…" : "Join")))));
+    }
+    return h("section", { "data-el-hub": "", "data-el-page-stack": "" },
+      h("style", null, styles),
+      h("header", { "data-el-page-header": "" }, h("div", null,
+        h("h1", { "data-el-page-title": "" }, "Browse channels"),
+        h("p", { "data-el-page-description": "" }, "Preview an open channel or join it to add it to your sidebar."))),
+      h("div", { style: { display: "flex", flexWrap: "wrap", gap: ".5rem", alignItems: "center" } },
+        h("input", { type: "search", placeholder: "Filter by name or description", "aria-label": "Filter channels", value: query, style: { flex: "1 1 16rem", minWidth: 0 }, onChange: (e) => setQuery(e.target.value) }),
+        h("small", { style: muted, "aria-live": "polite" }, supported && session && read.done && listReady && !stale ? `${allRows.length} channels · ${unjoined} not joined${read.partial ? " · list may be incomplete" : ""}` : ""),
+        supported && session ? h("button", { ...button(), disabled: read.loading, onClick: () => setAttempt((v) => v + 1) }, read.loading ? "Reading…" : "Refresh") : null),
+      body,
+      notice ? h("p", { role: notice.kind === "alert" ? "alert" : "status" }, notice.text) : null);
   }
 
   // hub_team_status: lets any Buzz agent answer "who hasn't installed the EL Hub plugins?" from chat.
@@ -1483,4 +1929,6 @@ export function apply(ctx) {
   for (let i = 0; i < attempts.length; i++) {
     try { ctx.pages.register(attempts[i]); break; } catch (e) { if (i === attempts.length - 1) throw e; }
   }
+  // A second page; a host that rejects it still has the main page.
+  try { ctx.pages.register({ id: CHANNELS_PAGE_ID, title: "Browse channels", component: ChannelsPage }); } catch {}
 }

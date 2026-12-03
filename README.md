@@ -4,8 +4,10 @@
 
 # Buzz plugins
 
-**Install EL Hub first.** It checks which of the other eight plugins are
+**Install EL Hub first.** It checks which of the other seven plugins are
 installed on this computer and guides you through adding the ones you want.
+It also checks readiness (credentials and local services) and shows who on the
+team is set up.
 You only enter the Git repository once. No build or GitHub account is required.
 
 ## Install EL Hub
@@ -35,20 +37,25 @@ The `v1.0.0` tag predates EL Hub.
 
 ## Finish a partial installation
 
-Choose **Install** beside a plugin in EL Hub. Start with **Vertical Int Setup**
-for readiness checks. If Buzz opens a prefilled Git form, keep the values and
+Choose **Install** beside a plugin in EL Hub. If Buzz opens a prefilled Git form, keep the values and
 select **Find**. Read the [access and prerequisites](#choose-a-folder), review
 Buzz’s prompt, then select **Install plugin**. Return to EL Hub and repeat.
 Each install needs your approval.
 
-<img src="docs/images/hub-checklist.png" width="760" alt="Example EL Hub checklist with Setup installed and the next Install button highlighted">
+**7 of 7 installed** means all eight are present. For **Unknown**, check
+**Manage plugins** before reinstalling.
 
-*Example with one companion installed. Your checklist reflects this computer.*
+The EL Hub page has these parts, top to bottom:
 
-EL Hub and **Setup · Readiness** each check the other eight plugins.
-**8 of 8 installed** means all nine are present. For **Unknown**, check
-**Manage plugins** before reinstalling. Open **Setup · Readiness** for any
-remaining credential or local service steps.
+| Part | What it does |
+| --- | --- |
+| **Plugins** | Each team plugin with **Install**, **Update** or its state. **Check for updates** asks Buzz to look now; **Update all** opens one Buzz review when two or more updates are waiting. **Manage plugins** opens Buzz's plugin settings and **Browse channels** lists the community's open channels to preview or join. |
+| **Readiness** | Credentials and local services: machine checks (Operator), the Linear connection, team agent roles (Provision) and the theme. Each row shows the last result the plugin recorded in this window and opens the page that runs the check. It opens by itself when something needs attention. |
+| **Team status** | Who on the team is set up (see below). |
+| **Share a setup report** | A plain-text summary of this computer's plugins to copy or send to a channel. Only plugin names, states and short revisions. |
+| **Diagnostics** | Technical details for troubleshooting. |
+
+EL Hub replaces the **Vertical Int Setup** plugin, which is no longer used.
 
 **Team status.** EL Hub publishes your install states to your Buzz community
 as a kind 30315 event with `d` = `enrichlayer.hub/status`. The report holds
@@ -78,10 +85,8 @@ follows `main`. Buzz currently tells plugins only the kind of source, not the
 branch or tag, so EL Hub cannot spot a pin yet: a plugin installed from a tag
 shows **Up to date**. Check **Settings → Plugins** if in doubt.
 
-Already using **Recommended by Vertical Int**? Keep your managed source.
-The public and managed editions share plugin IDs. Use the
-[private team guide](https://github.com/enrichlayer/el-buzz-plugins#install-the-team-plugins-recommended)
-for pinned releases, team services and local helpers.
+Already using a **Recommended by** source in **Manage plugins**? Keep it.
+The plugin IDs are the same.
 
 ## Team report from the command line
 
@@ -114,7 +119,7 @@ a checkout or keys.
 ## Install one plugin
 
 To install directly, use the [Git steps above](#install-el-hub) with a different
-folder, or leave **Folder** blank to see all nine. With a local checkout, choose
+folder, or leave **Folder** blank to see all eight. With a local checkout, choose
 **Browse** and select the folder containing `manifest.json` and `plugin.js`.
 Use **Update and reload** for a folder install.
 
@@ -127,8 +132,7 @@ Use **Update and reload** for a folder install.
 | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
 | [`coding`](coding) | Answer questions, approve or deny permission requests and track a coding agent's plan inside a thread. | A compatible agent that publishes Buzz question or permission artifacts. The plugin doesn't start an agent. Decisions are sent to the thread. |
 | [`review`](review) | Open a compatible review thread, inspect a diff, comment on lines and send a signed verdict. | Local diffs require a checkout, file access and Git or Jujutsu (`jj`). No review service is trusted by default. Comments and verdicts go to the relay. |
-| [`hub`](hub) | Open EL Hub and install missing plugins. | Each installation requires your review. |
-| [`setup`](setup) | Check readiness and browse channels. | Reads plugin status and the current community’s channel list. |
+| [`hub`](hub) | Install and update the team plugins, check readiness, see team status and browse channels. | No host grants. Each installation requires your review. Publishes your plugin install states to the community (see Team status). |
 | [`deck`](deck) | Open Operator to monitor agents and dispatch work. | Runs [local programs](deck/manifest.json) with your access. Requires team services and Tools. Factory message actions require the managed edition. |
 | [`provision`](provision) | Create team agent identities for the signed-in owner. | **Buzz’s access dialog omits native access.** This plugin can list agents, create identities and change agent types through native Buzz commands. Enable only if you trust it and need these actions. |
 

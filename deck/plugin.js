@@ -4368,12 +4368,12 @@ export function apply(ctx) {
     const [unavailable, setUnavailable] = useState(false);
     async function open() {
       try {
-        const result = await ctx.navigation.open({ version: 1, kind: "page", pluginId: "enrichlayer.setup", pageId: "setup" });
+        const result = await ctx.navigation.open({ version: 1, kind: "page", pluginId: "enrichlayer.hub", pageId: "main" });
         setUnavailable(result?.status !== "opened");
       } catch { setUnavailable(true); }
     }
     return h("div", { className: "el-deck-toolbar" }, h("button", { type: "button", onClick: open }, "Open readiness"),
-      unavailable && h("span", { role: "status" }, "Open Setup from Search Buzz to check readiness."));
+      unavailable && h("span", { role: "status" }, "Open EL Hub from the dock to check readiness."));
   }
 
   function DeckPage({ navigation } = {}) {

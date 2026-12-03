@@ -4,7 +4,6 @@ import test from "node:test";
 
 const grants = {
   hub: undefined,
-  setup: undefined,
   provision: undefined,
   deck: {
     commands: [
@@ -57,9 +56,6 @@ for (const [folder, host] of Object.entries(grants)) {
         assert.equal(source.reference, "main");
       }
     }
-    if (folder === "setup") {
-      assert.deepEqual(plugin.TEAM_PLUGINS.map(row => row.path).sort(), companions);
-    }
     if (folder === "review") {
       assert.deepEqual(plugin.SERVICE_KEYS, []);
       assert.deepEqual(plugin.SERVICE_ROOT_KEYS, []);
@@ -77,9 +73,6 @@ for (const [folder, host] of Object.entries(grants)) {
   });
 }
 
-test("Hub and Readiness embed the same Buzz component adapter", () => {
-  const adapter = folder => readFileSync(new URL(`./${folder}/plugin.js`, import.meta.url), "utf8")
-    .match(/^const BUZZ_COMPONENT_CSS = (.+);$/m)?.[1];
-  assert.ok(adapter("hub"));
-  assert.equal(adapter("hub"), adapter("setup"));
+test("the retired Setup plugin is gone", () => {
+  assert.throws(() => readFileSync(new URL("./setup/manifest.json", import.meta.url)));
 });

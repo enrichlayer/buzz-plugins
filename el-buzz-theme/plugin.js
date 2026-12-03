@@ -890,7 +890,7 @@ export function apply(ctx) {
       h("path", { d: "M4 4v6m0 4v6m8-16v2m0 4v10m8-16v10m0 4v2M1 10h6m2-4h6m2 8h6" }));
   }
 
-  // The card id stays: Setup's "Open theme settings" link targets it.
+  // The card id stays: EL Hub Readiness "Open theme settings" link targets it.
   ctx.settingsCards.register({
     id: "el-buzz-theme",
     title: "Enrich Layer appearance",
