@@ -8,11 +8,11 @@ import { fakeReact, find, mount, render, text } from "./test-helpers.mjs";
 const rows = validateCatalog(CATALOG);
 const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
 
-test("queue: installs in catalog order, then updates Buzz can review, then removals", () => {
+test("queue: required installs in catalog order, then updates Buzz can review, then removals", () => {
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   statuses["enrichlayer.review"] = "absent";
   statuses["enrichlayer.linear"] = "absent";
-  statuses["enrichlayer.provision"] = "unknown";
+  statuses["enrichlayer.provision"] = "absent"; // optional: never a Set me up step
   const details = {
     "enrichlayer.deck": { update: "available", token: "t-deck" },
     "enrichlayer.coding": { update: "available" }, // no token: Buzz cannot open a review for it
@@ -22,11 +22,13 @@ test("queue: installs in catalog order, then updates Buzz can review, then remov
   const steps = setupQueue({ rows, statuses, details, retired: ["el.hub", "enrichlayer.setup", "not.retired"] });
   assert.deepEqual(steps.map((s) => [s.kind, s.id]), [
     ["install", "enrichlayer.linear"], ["install", "enrichlayer.review"],
-    ["update", "enrichlayer.annotations"], ["update", "enrichlayer.deck"],
+    ["update", "enrichlayer.annotations"],
     ["remove", "el.hub"], ["remove", "enrichlayer.setup"],
   ]);
   assert.equal(steps[0].source.path, "linear");
-  assert.equal(steps[3].token, "t-deck");
+  assert.equal(steps[2].token, "t-ann");
+  // Operator (optional) has an update and Provision (optional) is missing: neither is a step.
+  assert.ok(!steps.some((s) => s.id === "enrichlayer.deck" || s.id === "enrichlayer.provision"));
   assert.deepEqual(setupQueue({ rows, statuses, details, canUpdate: false }).map((s) => s.kind), ["install", "install"]);
   assert.deepEqual(setupQueue({ rows, statuses: Object.fromEntries(CATALOG.map((c) => [c.id, "installed"])) }), []);
   assert.deepEqual(setupQueue(), []);
@@ -59,7 +61,7 @@ function setup({ statuses, installOutcomes = [], queueEnd = "completed" }) {
       return outcome;
     },
     updates: {
-      getSnapshot: () => ({ status: "fresh", checkedAt: Date.now(), errors: [], candidates: [{ token: "t-deck", id: "enrichlayer.deck", installedRevision: "1".repeat(64), candidateRevision: "2".repeat(64) }] }),
+      getSnapshot: () => ({ status: "fresh", checkedAt: Date.now(), errors: [], candidates: [{ token: "t-ann", id: "enrichlayer.annotations", installedRevision: "1".repeat(64), candidateRevision: "2".repeat(64) }] }),
       subscribe: () => () => {},
       queueUpdates(tokens) {
         calls.push(["update", tokens]);
@@ -88,7 +90,7 @@ test("Set me up walks install, update and remove one at a time and reports progr
   assert.equal(text(go), "Set me up (3 steps)");
   go.props.onClick();
   await settle();
-  assert.deepEqual(calls, [["install", "linear"], ["update", ["t-deck"]]]);
+  assert.deepEqual(calls, [["install", "linear"], ["update", ["t-ann"]]]);
   // The remove step waits on the person in Manage plugins.
   let tree = view();
   assert.match(text(tree), /Step 3 of 3: Remove Vertical Int Setup/);
@@ -120,6 +122,23 @@ test("Set me up reports a host without plugin installs instead of looping", asyn
   find(view(), (n) => n.props?.["data-el-action"] === "set-me-up")[0].props.onClick();
   await settle();
   assert.match(text(view()), /Install Linear: In Settings → Plugins → Manage plugins → Add/);
+  m.stop();
+});
+
+test("Set me up and the installed count leave optional plugins out; their rows still offer Install", () => {
+  const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, c.required ? "installed" : "absent"]));
+  const m = mount({ statuses });
+  const tree = render(fakeReact.createElement(m.pages.find((p) => p.id === "main").component, {}));
+  const required = CATALOG.filter((c) => c.required).length;
+  assert.equal(find(tree, (n) => n.props?.["data-el-action"] === "set-me-up").length, 0, "nothing required to do");
+  assert.equal(text(find(tree, (n) => n.props?.["data-el-toolbar-summary"] !== undefined)[0]), `${required} of ${required} installed`);
+  const optional = find(tree, (n) => n.props?.["data-el-plugin-group"] === "optional")[0];
+  assert.match(text(optional), /Optional/);
+  const installs = find(optional, (n) => n.props?.["data-el-action"] === "install").map((n) => n.props["aria-label"]);
+  assert.deepEqual(installs, CATALOG.filter((c) => !c.required).map((c) => `Install ${c.name}`));
+  const team = find(tree, (n) => n.props?.["data-el-plugin-group"] === "team")[0];
+  assert.match(text(team), /Team plugins/);
+  assert.equal(find(team, (n) => n.props?.["data-plugin"]).length, required);
   m.stop();
 });
 

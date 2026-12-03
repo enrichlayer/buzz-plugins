@@ -10,19 +10,24 @@ const BUZZ_COMPONENT_CSS = "/* Buzz adapter for el-lander packages/ui/{Buttons,I
 // Add it once (Settings > Plugins > Add a plugin, this repository, folder `hub`), then install the
 // rest from its page. It never installs silently: every Install button opens Buzz's review.
 
-/** Catalog entry: { id, name, description, source?: { repository, reference, path?, commit? } }. */
+/**
+ * Catalog entry: { id, name, description, required, source?: { repository, reference, path?, commit? } }.
+ * required: every team member needs it. Optional plugins need internal programs or services, or are admin
+ * tools: they still get Install and Update rows, but Set me up, the installed count, reminders and Team
+ * status's "Installed" cover required plugins only.
+ */
 // The team plugins, in install order. They live in enrichlayer/buzz-plugins; the folder name is the path.
 const TEAM_REPOSITORY = "https://github.com/enrichlayer/buzz-plugins.git";
-const team = (id, name, description, path) => ({ id, name, description, source: { repository: TEAM_REPOSITORY, reference: "main", path } });
+const team = (id, name, description, path, required) => ({ id, name, description, required, source: { repository: TEAM_REPOSITORY, reference: "main", path } });
 
 export const CATALOG = [
-  team("enrichlayer.el-buzz-theme", "Enrich Layer theme", "Customize Buzz colors, icons and code display.", "el-buzz-theme"),
-  team("enrichlayer.linear", "Linear", "Preview issues and move cards using your Linear key.", "linear"),
-  team("enrichlayer.annotations", "Annotations", "Reply to a selected passage or lines of code.", "annotations"),
-  team("enrichlayer.coding", "Coding controls", "Answer agent questions and review requests in a thread.", "coding"),
-  team("enrichlayer.review", "Reviews", "Read diffs and send signed reviews. Local diffs need Git or JJ.", "review"),
-  team("enrichlayer.deck", "Operator", "Monitor agents and dispatch work. Requires team services and local programs.", "deck"),
-  team("enrichlayer.provision", "Provision", "Can list agents, create identities and change agent types. Buzz omits this native access from its review.", "provision"),
+  team("enrichlayer.el-buzz-theme", "Enrich Layer theme", "Customize Buzz colors, icons and code display.", "el-buzz-theme", true),
+  team("enrichlayer.linear", "Linear", "Preview issues and move cards using your Linear key.", "linear", true),
+  team("enrichlayer.annotations", "Annotations", "Reply to a selected passage or lines of code.", "annotations", true),
+  team("enrichlayer.coding", "Coding controls", "Answer agent questions and review requests in a thread.", "coding", true),
+  team("enrichlayer.review", "Reviews", "Read diffs and send signed reviews. Local diffs need Git or JJ.", "review", true),
+  team("enrichlayer.deck", "Operator", "Monitor agents and dispatch work. Requires team services and local programs.", "deck", false),
+  team("enrichlayer.provision", "Provision", "Can list agents, create identities and change agent types. Buzz omits this native access from its review.", "provision", false),
 ];
 
 /**
@@ -145,7 +150,8 @@ export function parseInstallSource(input) {
 
 /**
  * Checks every catalog entry; never throws.
- * Returns rows: { ok: true, id, name, description, source? } or { ok: false, label, error }.
+ * Returns rows: { ok: true, id, name, description, required, source? } or { ok: false, label, error }.
+ * required defaults to true; only an explicit false makes an entry optional.
  */
 export function validateCatalog(catalog) {
   if (!Array.isArray(catalog)) return [{ ok: false, label: "Plugin list", error: "The plugin list could not be read" }];
@@ -160,13 +166,14 @@ export function validateCatalog(catalog) {
     if (seen.has(e.id)) return bad("This plugin is listed twice");
     if (!name || name.length > 80) return bad("This entry needs a name");
     if (e.description !== undefined && typeof e.description !== "string") return bad("This entry has an invalid description");
+    if (e.required !== undefined && typeof e.required !== "boolean") return bad("This entry has an invalid required flag");
     let source;
     if (e.source !== undefined) {
       source = parseInstallSource(e.source);
       if (!source) return bad("This entry has an invalid install link");
     }
     seen.add(e.id);
-    return { ok: true, id: e.id, name, description: e.description ?? "", ...(source ? { source } : {}) };
+    return { ok: true, id: e.id, name, description: e.description ?? "", required: e.required !== false, ...(source ? { source } : {}) };
   });
 }
 
@@ -211,6 +218,10 @@ export function countStatuses(rows, statuses, details, retired = []) {
   }
   return out;
 }
+
+/** Required rows (and invalid rows, so their errors still show with the team plugins) vs valid optional rows. */
+export const requiredRows = (rows) => rows.filter((r) => !r.ok || r.required !== false);
+export const optionalRows = (rows) => rows.filter((r) => r.ok && r.required === false);
 
 /** Page header text. */
 export function summary({ missing, unknown, outdated = 0, pinned = 0, remove = 0 }) {
@@ -264,13 +275,13 @@ export function lastCheckedAt(checker, details = {}) {
 
 /**
  * The Set me up steps, in order: installs (catalog order), then updates Buzz can open a review for,
- * then retired plugins to remove. rows: validateCatalog output; statuses/details: as on the page;
+ * then retired plugins to remove. Required plugins only: optional rows keep their own Install/Update. rows: validateCatalog output; statuses/details: as on the page;
  * retired: installed retired ids; canUpdate: the host has updates.queueUpdates.
  * Step: { kind: "install" | "update" | "remove", id, name, source? (install), token? (update) }.
  * Pinned plugins are not steps (a reinstall needs a delete first); unknown states are skipped.
  */
 export function setupQueue({ rows = [], statuses = {}, details = {}, retired = [], canUpdate = true, retiredList = RETIRED } = {}) {
-  const valid = rows.filter((r) => r.ok);
+  const valid = rows.filter((r) => r.ok && r.required !== false);
   const steps = [];
   for (const r of valid) if (statuses[r.id] === "absent" && r.source) steps.push({ kind: "install", id: r.id, name: r.name, source: r.source });
   if (canUpdate) {
@@ -832,10 +843,21 @@ const RETIRED_NAMES = new Map(RETIRED.map((r) => [r.id, r.name]));
  * unchecked: installed, update state unknown (always so for v1 reports); remove: retired plugins still
  * installed (report.retired), by name.
  * state: "missing" (also when some are out of date) | "outdated" (also pinned) | "remove" | "unclear" |
- * "unchecked" | "all-set".
+ * "unchecked" | "all-set". ids are the required plugins and set the state; optionalIds never do, and
+ * land in out.optional: { installed, missing, outdated, unclear } by name.
  */
-export function reportRowState(report, ids, names = new Map(), retiredNames = RETIRED_NAMES) {
-  const out = { missing: [], outdated: [], pinned: [], unclear: [], unchecked: [], remove: [] };
+export function reportRowState(report, ids, names = new Map(), retiredNames = RETIRED_NAMES, optionalIds = []) {
+  const out = { missing: [], outdated: [], pinned: [], unclear: [], unchecked: [], remove: [], optional: { installed: [], missing: [], outdated: [], unclear: [] } };
+  for (const id of optionalIds) {
+    const p = report?.plugins?.[id];
+    const name = names.get(id) ?? id;
+    if (p?.state === "not-installed") out.optional.missing.push(name);
+    else if (p?.state !== "installed") out.optional.unclear.push(name);
+    else {
+      out.optional.installed.push(name);
+      if (p.update === "available" || p.update === "pinned") out.optional.outdated.push(name);
+    }
+  }
   for (const id of report?.retired ?? []) out.remove.push(retiredNames.get(id) ?? id);
   for (const id of ids) {
     const p = report?.plugins?.[id];
@@ -856,13 +878,16 @@ export function reportRowState(report, ids, names = new Map(), retiredNames = RE
  * Drops bots (any detectBots signal, or profile isAgent) and archived identities; reporters who are
  * not members are left out. Bots are in no row and no count except counts.bots. Identities an admin
  * hid as agents (hidden, from resolveNotPeople) are dropped the same way and counted in counts.hidden.
- * catalog: [{ id, name }] as this Hub knows it; a report that omits an id counts that id as unclear.
+ * catalog: [{ id, name, required? }] as this Hub knows it; a report that omits an id counts that id as unclear.
+ * Only required entries (required !== false) decide a row's state; optional ones fill row.optional and
+ * the returned optionalPlugins names.
  * counts.missing, counts.outdated and counts.remove count people with any; one person can be in several.
  * profile(pk) -> { name?, picture?, isAgent?, nameIsFallback? } | undefined; no profile at all sets row.noProfile.
  */
 export function buildTeamRows({ roster, reports, catalog, profile = () => undefined, archived = new Set(), bots = new Map(), hidden = new Set(), now }) {
   const names = new Map((catalog ?? []).map((r) => [r.id, r.name]));
-  const ids = [...names.keys()];
+  const ids = (catalog ?? []).filter((r) => r.required !== false).map((r) => r.id);
+  const optionalIds = (catalog ?? []).filter((r) => r.required === false).map((r) => r.id);
   const reportsMap = reports instanceof Map ? reports : new Map();
   const members = roster ? roster : [...reportsMap.keys()].map((pubkey) => ({ pubkey, role: undefined }));
   const counts = { upToDate: 0, missing: 0, outdated: 0, remove: 0, noReport: 0, unclear: 0, unchecked: 0, bots: 0, hidden: 0, archived: 0, noProfile: 0 };
@@ -886,7 +911,7 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
       row.state = "no-report";
       counts.noReport++;
     } else {
-      Object.assign(row, reportRowState(report, ids, names));
+      Object.assign(row, reportRowState(report, ids, names, RETIRED_NAMES, optionalIds));
       if (row.missing.length) counts.missing++;
       if (row.outdated.length || row.pinned.length) counts.outdated++;
       if (row.remove.length) counts.remove++;
@@ -897,7 +922,7 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
     rows.push(row);
   }
   rows.sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.name.localeCompare(b.name));
-  return { rows, counts, rosterAvailable: !!roster };
+  return { rows, counts, rosterAvailable: !!roster, optionalPlugins: optionalIds.map((id) => names.get(id)) };
 }
 
 export const NO_PROFILE_LABEL = "no profile: check this is a person";
@@ -932,12 +957,17 @@ export function teamSummary(counts) {
 
 /**
  * The in-app Team status cell for one row: { installed, label, title }. Installed means the person's
- * latest report shows every catalog plugin installed (out of date, pinned or retired extras still count
- * as installed); everything else, including no report, is "Not installed". title lists missing plugins.
+ * latest report shows every required plugin installed (out of date, pinned, retired extras and optional
+ * plugins don't matter); everything else, including no report, is "Not installed". title says why:
+ * the missing required plugins, those it could not check, or that there is no report.
  */
 export function installCell(row) {
   const installed = !!row?.reportedAt && !(row.missing ?? []).length && !(row.unclear ?? []).length;
-  const title = !installed && row?.missing?.length ? `Missing: ${row.missing.join(", ")}` : undefined;
+  const why = [];
+  if (!installed && !row?.reportedAt) why.push("No report (EL Hub not installed or never opened)");
+  if (!installed && row?.missing?.length) why.push(`Missing: ${row.missing.join(", ")}`);
+  if (!installed && row?.unclear?.length) why.push(`Could not check: ${row.unclear.join(", ")}`);
+  const title = why.length ? why.join(" · ") : undefined;
   return { installed, label: installed ? "Installed" : "Not installed", ...(title ? { title } : {}) };
 }
 
@@ -998,6 +1028,13 @@ export const REPORT_GROUPS = [
  */
 export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
   const groups = Object.fromEntries(REPORT_GROUPS.map(([k]) => [k, []]));
+  // Optional plugins never put a person in a group; each entry carries its own optional states.
+  const optionalOf = (row) => {
+    const o = row.optional;
+    if (!o) return null;
+    const out = Object.fromEntries([["installed", o.installed], ["missing", o.missing], ["outOfDate", o.outdated], ["couldNotCheck", o.unclear]].filter(([, v]) => v?.length));
+    return Object.keys(out).length ? out : null;
+  };
   const person = (row, plugins, extra = {}) => ({
     name: row.name, pubkey: row.pubkey, shortPubkey: `${row.pubkey.slice(0, 8)}…${row.pubkey.slice(-4)}`,
     ...(row.role && row.role !== "member" ? { role: row.role } : {}),
@@ -1006,6 +1043,7 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
     reportedAt: row.reportedAt ? new Date(row.reportedAt).toISOString() : null,
     reportAge: row.reportedAt ? ageText(row.reportedAt, now) : null,
     ...(row.stale ? { stale: true } : {}),
+    ...(optionalOf(row) ? { optional: optionalOf(row) } : {}),
     ...extra,
   });
   for (const row of team?.rows ?? []) {
@@ -1034,12 +1072,18 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
     noProfile: c.noProfile ?? 0,
   };
   if (filter === "needs-action") groups.allSet = [];
+  // Per optional plugin, over the people with a report: { name, installed, notInstalled, outOfDate, couldNotCheck }.
+  const optional = (team?.optionalPlugins ?? []).map((name) => {
+    const reported = (team?.rows ?? []).filter((r) => r.optional);
+    const has = (key) => reported.filter((r) => r.optional[key]?.includes(name)).length;
+    return { name, installed: has("installed"), notInstalled: has("missing"), outOfDate: has("outdated"), couldNotCheck: has("unclear") };
+  });
   const notes = [];
   if (!team?.rosterAvailable) notes.push(`The member list could not be read${team?.rosterNote ? ` (${team.rosterNote})` : ""}: only people whose EL Hub has reported are listed, so "No report" is incomplete.`);
   if (team?.botNote) notes.push(team.botNote);
   if (team?.notPeopleNote) notes.push(team.notPeopleNote);
   const summary = `${counts.needsAction} of ${counts.people} people need action: ${counts.noReport} no report, ${counts.missing} missing, ${counts.outOfDate} out of date, ${counts.remove ? `${counts.remove} remove old plugins, ` : ""}${counts.couldNotCheck} could not check; ${counts.allSet} all set. ${counts.botsExcluded} bot${counts.botsExcluded === 1 ? "" : "s"} excluded.${counts.agentsExcluded ? ` ${counts.agentsExcluded} agent${counts.agentsExcluded === 1 ? "" : "s"} excluded (hidden as agents by an admin).` : ""}`;
-  return { summary, generatedAt: new Date(now).toISOString(), filter, rosterAvailable: !!team?.rosterAvailable, counts, groups, notes };
+  return { summary, generatedAt: new Date(now).toISOString(), filter, rosterAvailable: !!team?.rosterAvailable, counts, groups, optional, notes };
 }
 
 /** Plain text for people: header counts, then one block per non-empty group. */
@@ -1058,6 +1102,12 @@ export function formatTeamReport(report) {
       if (p.note) bits.push(p.note);
       bits.push(p.reportAge ? `reported ${p.reportAge}${p.stale ? " (old report)" : ""}` : "never reported");
       lines.push(bits.join(" · "));
+    }
+  }
+  if (report.optional?.length) {
+    lines.push("", "Optional plugins (not counted above; people with a report)");
+    for (const o of report.optional) {
+      lines.push(`  - ${o.name}: ${o.installed} installed, ${o.notInstalled} not installed${o.outOfDate ? `, ${o.outOfDate} out of date` : ""}${o.couldNotCheck ? `, ${o.couldNotCheck} could not check` : ""}`);
     }
   }
   return lines.join("\n");
@@ -1229,7 +1279,9 @@ export const TEAM_TOOL = {
     "no longer use installed (Remove: X), and who is all set. " +
     "Use for questions like \"who hasn't installed EL Hub / the team plugins?\", \"who is out of date?\" or " +
     "\"plugin install report\". People only: bots and agents are excluded, including agents an owner/admin hid in Team status. Reads only; never publishes. " +
-    "Returns JSON with summary (one line to quote), counts and groups noReport, missing, outOfDate, remove, couldNotCheck, allSet.",
+    "Groups and counts cover the required team plugins; optional plugins (Operator, Provision) never put a person in a group and are " +
+    "reported in optional (per plugin) and each person's optional field. " +
+    "Returns JSON with summary (one line to quote), counts, groups noReport, missing, outOfDate, remove, couldNotCheck, allSet, and optional.",
   inputSchema: {
     type: "object", additionalProperties: false,
     properties: { filter: { type: "string", enum: ["needs-action", "all"], description: "needs-action (default) omits the all-set list; all includes it." } },
@@ -1369,10 +1421,11 @@ export const SETUP_REPORT_MAX = 4000;
  */
 export function setupReportText({ host, viewer, rows = [], statuses = {}, details = {}, checker, generatedAt, extra = [] }) {
   const valid = rows.filter((r) => r.ok);
-  const c = countStatuses(valid, statuses, details);
+  const required = requiredRows(valid);
+  const c = countStatuses(required, statuses, details);
   const lines = [
     "**EL Hub setup report**",
-    `Plugins: ${c.installed} of ${valid.length} installed · ${c.missing} to install · ${c.outdated} to update${c.pinned ? ` · ${c.pinned} pinned` : ""}${c.unknown ? ` · ${c.unknown} unknown` : ""}`,
+    `Team plugins: ${c.installed} of ${required.length} installed · ${c.missing} to install · ${c.outdated} to update${c.pinned ? ` · ${c.pinned} pinned` : ""}${c.unknown ? ` · ${c.unknown} unknown` : ""}`,
     ...(generatedAt ? [`Generated: ${generatedAt}`] : []),
     "",
     `Community: ${host || "unknown"}`,
@@ -1382,7 +1435,7 @@ export function setupReportText({ host, viewer, rows = [], statuses = {}, detail
   for (const r of valid) {
     const d = details[r.id] ?? {};
     const rev = d.revision ? ` · ${String(d.revision).slice(0, REVISION_CHARS)}` : "";
-    lines.push(`- ${r.name} (${r.id}): ${statusChip(statuses[r.id], d.update)}${rev}`);
+    lines.push(`- ${r.name} (${r.id})${r.required === false ? " · optional" : ""}: ${statusChip(statuses[r.id], d.update)}${rev}`);
   }
   for (const line of extra) lines.push(line);
   const at = Number(checker?.checkedAt);
@@ -1523,6 +1576,8 @@ export function apply(ctx) {
   const h = React.createElement;
   const rows = validateCatalog(CATALOG);
   const validRows = rows.filter((r) => r.ok);
+  const teamRows = requiredRows(rows);
+  const extraRows = optionalRows(rows);
   const getInstaller = () => service(ctx, "pluginInstaller");
   const target = { version: 1, kind: "plugin", pluginId: PLUGIN_ID, pageId: PAGE_ID };
 
@@ -1558,7 +1613,8 @@ export function apply(ctx) {
   const listeners = new Set();
   const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
   const getState = () => state;
-  const counts = () => countStatuses(rows, state.statuses, state.details, state.retired);
+  // The installed count, header, badge and reminders cover required plugins only.
+  const counts = () => countStatuses(teamRows, state.statuses, state.details, state.retired);
   let onChange = () => {};
   const refresh = () => {
     const next = readAll();
@@ -1875,6 +1931,10 @@ export function apply(ctx) {
     [data-el-hub] details[data-el-notice] { display: block; }
     [data-el-hub] details[data-el-notice] > p { margin-top: .5rem; }
     [data-el-hub] [data-el-notice-actions] { display: flex; gap: .5rem; flex-wrap: wrap; }
+    /* Plugin groups: Team plugins (required), then Optional, each a caption over its list. */
+    [data-el-hub] [data-el-plugin-group] { display: grid; gap: .75rem; min-width: 0; }
+    :root:root:root [data-el-hub] [data-el-plugin-group] > [data-el-section-title] { margin: 0; }
+    [data-el-hub] [data-el-section-note] { margin: 0; color: var(--muted-foreground); font-size: .875rem; line-height: 1.45; }
     /* Team status: a section, not a dropdown. */
     [data-el-hub] [data-el-section="team-status"] { display: grid; gap: 1rem; min-width: 0; }
     :root:root:root [data-el-hub] [data-el-section="team-status"] > [data-el-section-title] { margin: 0; }
@@ -2336,7 +2396,10 @@ export function apply(ctx) {
     const { statuses, details } = useStore();
     const { installed, missing, unknown, outdated, pinned, remove } = counts();
     // Set me up is the prominent action; a row's own button is prominent only when Set me up has no step for it.
-    const first = currentSteps().length ? undefined : rows.find(row => row.source && statuses[row.id] === "absent");
+    const first = currentSteps().length ? undefined : teamRows.find(row => row.source && statuses[row.id] === "absent");
+    const required = teamRows.filter((r) => r.ok).length;
+    const pluginList = (list, label) => h("ul", { "aria-label": label },
+      list.map((row, i) => h(PluginRow, { key: row.id ?? i, row, status: statuses[row.id], detail: details[row.id], first: row === first })));
     const [notice, setNotice] = React.useState("");
     // Title and description on top; below, one toolbar: the summary on the left and a right-aligned
     // action group with a reserved last-checked slot. Same placement in every state and width.
@@ -2351,10 +2414,10 @@ export function apply(ctx) {
             pinned > 0 && "Reinstall pinned plugins from main to get updates. ",
             remove > 0 && "Remove the plugins we no longer use. ",
             unknown > 0 && "Check unknown entries in Settings → Plugins → Manage plugins.",
-            installed === rows.length && outdated === 0 && pinned === 0 && remove === 0 && "All team plugins are installed. Readiness below checks credentials and local services."))),
+            installed === required && outdated === 0 && pinned === 0 && remove === 0 && "All team plugins are installed. Readiness below checks credentials and local services."))),
       h("div", { "data-el-toolbar": "plugins" },
-        h("span", { role: "status", "data-el-toolbar-summary": "", "data-el-badge": installed === rows.length && !outdated && !pinned && !remove ? "success" : "outline" },
-          installed + " of " + rows.length + " installed" + (outdated > 0 ? " · " + outdated + " to update" : "") + (pinned > 0 ? " · " + pinned + " pinned" : "")),
+        h("span", { role: "status", "data-el-toolbar-summary": "", "data-el-badge": installed === required && !outdated && !pinned && !remove ? "success" : "outline" },
+          installed + " of " + required + " installed" + (outdated > 0 ? " · " + outdated + " to update" : "") + (pinned > 0 ? " · " + pinned + " pinned" : "")),
         h("div", { "data-el-toolbar-actions": "" },
           h(SetMeUpButton, null),
           h(UpdateAll, { onNotice: setNotice }),
@@ -2363,8 +2426,13 @@ export function apply(ctx) {
       h(SetMeUpNotice, null),
       notice && h("div", { "data-el-notice": "" }, h("p", { role: "status" }, notice),
         h("div", { "data-el-notice-actions": "" }, h("button", { ...button(), "data-el-action": "dismiss-notice", onClick: () => setNotice("") }, "Dismiss"))),
-      h("ul", { "aria-label": "Companion plugins" },
-        rows.map((row, i) => h(PluginRow, { key: row.id ?? i, row, status: statuses[row.id], detail: details[row.id], first: row === first }))),
+      h("section", { "data-el-plugin-group": "team", "aria-labelledby": "el-hub-team-plugins" },
+        h("h2", { "data-el-section-title": "", id: "el-hub-team-plugins" }, "Team plugins"),
+        pluginList(teamRows, "Team plugins")),
+      extraRows.length > 0 && h("section", { "data-el-plugin-group": "optional", "aria-labelledby": "el-hub-optional-plugins" },
+        h("h2", { "data-el-section-title": "", id: "el-hub-optional-plugins" }, "Optional"),
+        h("p", { "data-el-section-note": "" }, "Need internal programs or services, or are admin tools. Not counted above and not part of Set me up."),
+        pluginList(extraRows, "Optional plugins")),
       h(RetiredRows, null),
       // Team status right after the plugin list; every collapsible/secondary section below it.
       h(TeamStatus, { pageProps: props }),

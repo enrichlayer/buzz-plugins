@@ -309,3 +309,42 @@ test("apply registers hub_team_status when Buzz offers agent tools, and starts w
   assert.doesNotThrow(() => run({ agents: { addTool: () => { throw new Error("Another plugin adds agent tool hub_team_status"); } } }));
   assert.ok(CATALOG.length > 0);
 });
+
+test("required vs optional: only required plugins decide Installed, missing and the groups; optional is reported apart", () => {
+  const cat = [
+    { id: "enrichlayer.linear", name: "Linear", required: true },
+    { id: "enrichlayer.deck", name: "Operator", required: false },
+    { id: "enrichlayer.provision", name: "Provision", required: false },
+  ];
+  const off = { state: "not-installed" };
+  const reports = latestReports([
+    report(pk(1), { "enrichlayer.linear": current, "enrichlayer.deck": off, "enrichlayer.provision": off }),
+    report(pk(2), { "enrichlayer.linear": off, "enrichlayer.deck": current, "enrichlayer.provision": { ...current, update: "available" } }),
+  ]);
+  const team = buildTeamRows({ roster: [{ pubkey: pk(1) }, { pubkey: pk(2) }, { pubkey: pk(3) }], reports, catalog: cat, now: NOW });
+  const byKey = Object.fromEntries(team.rows.map((r) => [r.pubkey, r]));
+  assert.equal(byKey[pk(1)].state, "all-set", "optional plugins missing still all set");
+  assert.deepEqual(byKey[pk(1)].optional.missing, ["Operator", "Provision"]);
+  assert.deepEqual(byKey[pk(2)].missing, ["Linear"]);
+  assert.deepEqual(byKey[pk(2)].optional, { installed: ["Operator", "Provision"], missing: [], outdated: ["Provision"], unclear: [] });
+  assert.deepEqual(team.optionalPlugins, ["Operator", "Provision"]);
+  const grouped = groupTeam(team, { now: NOW });
+  assert.deepEqual(grouped.groups.allSet.map((p) => p.pubkey), [pk(1)]);
+  assert.deepEqual(grouped.groups.allSet[0].optional, { missing: ["Operator", "Provision"] });
+  assert.deepEqual(grouped.groups.missing.map((p) => [p.pubkey, p.plugins]), [[pk(2), ["Linear"]]]);
+  assert.deepEqual(grouped.optional, [
+    { name: "Operator", installed: 1, notInstalled: 1, outOfDate: 0, couldNotCheck: 0 },
+    { name: "Provision", installed: 1, notInstalled: 1, outOfDate: 1, couldNotCheck: 0 },
+  ]);
+  assert.match(formatTeamReport(grouped), /Optional plugins \(not counted above; people with a report\)\n {2}- Operator: 1 installed, 1 not installed\n {2}- Provision: 1 installed, 1 not installed, 1 out of date/);
+  // Entries without a required flag stay required (older callers).
+  assert.deepEqual(reportRowState({ plugins: { a: off } }, ["a"]).missing, ["a"]);
+});
+
+test("the real catalog: theme, Linear, Annotations, Coding controls, Reviews and EL Hub's companions are required; Operator and Provision optional", () => {
+  assert.deepEqual(CATALOG.filter((c) => c.required).map((c) => c.name), ["Enrich Layer theme", "Linear", "Annotations", "Coding controls", "Reviews"]);
+  assert.deepEqual(CATALOG.filter((c) => !c.required).map((c) => c.name), ["Operator", "Provision"]);
+  // The published status payload still lists every catalog plugin, required or not.
+  const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
+  assert.deepEqual(Object.keys(buildStatusPayload(statuses, CATALOG.map((c) => c.id), NOW).plugins).sort(), CATALOG.map((c) => c.id).sort());
+});

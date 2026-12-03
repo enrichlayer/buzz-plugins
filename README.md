@@ -59,14 +59,19 @@ select **Find**. Read the [access and prerequisites](#choose-a-folder), review
 Buzz’s prompt, then select **Install plugin**. Return to EL Hub and repeat.
 Each install needs your approval.
 
-**7 of 7 installed** means all eight are present. For **Unknown**, check
+EL Hub lists **Team plugins** first: Enrich Layer theme, Linear, Annotations,
+Coding controls and Reviews, which everyone needs (with EL Hub itself).
+**Optional** plugins follow: Operator and Provision need internal programs or
+services, or are admin tools. Their rows still offer **Install** and **Update**,
+but **Set me up**, the reminder and the count leave them out:
+**5 of 5 installed** means every team plugin is present. For **Unknown**, check
 **Manage plugins** before reinstalling.
 
 The EL Hub page has these parts, top to bottom:
 
 | Part | What it does |
 | --- | --- |
-| **Plugins** | Each team plugin with **Install**, **Update** or its state (a dashed **Installed** means Buzz has not checked it for updates). **Check for updates** asks Buzz to look now and shows when Buzz last checked; **Update all** opens one Buzz review when two or more updates are waiting. |
+| **Plugins** | **Team plugins**, then **Optional**: each plugin with **Install**, **Update** or its state (a dashed **Installed** means Buzz has not checked it for updates). **Check for updates** asks Buzz to look now and shows when Buzz last checked; **Update all** opens one Buzz review when two or more updates are waiting. |
 | **Readiness** | Credentials and local services: machine checks (Operator), the Linear connection, team agent roles (Provision) and the theme. Each row shows the last result the plugin recorded in this window and opens the page that runs the check. It opens by itself when something needs attention. |
 | **Team status** | Who on the team is set up (see below). |
 | **Share a setup report** | A plain-text summary of this computer's plugins to copy or send to a channel. Only plugin names, states and short revisions. |
@@ -90,10 +95,10 @@ revision digest, whether your Buzz found an update and which plugins we no
 longer use are still installed (`retired`, only when there are any), nothing
 else. The **Team status** table on the EL Hub page loads by itself and lists
 each person with one status: **Installed** (their latest report shows every team
-plugin installed) or **Not installed** (anything else, including no report).
+plugin installed; optional plugins don't count) or **Not installed** (anything else, including no report).
 Team status lists people only: bots and agents are left out. The CLI and the
 `hub_team_status` agent tool keep the detailed groups (missing, out of date,
-remove, no report).
+remove, no report) for the team plugins and list optional plugins separately.
 Admins can hide agents that Buzz doesn't mark as agents (Team status → Hide agents).
 
 Update information comes from your own Buzz update checker, so EL Hub needs

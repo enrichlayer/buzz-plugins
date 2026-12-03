@@ -56,14 +56,14 @@ test("pure: rowChip short labels, distinct unknown, lastCheckedAt prefers the ne
   assert.equal(lastCheckedAt(null, {}), null);
 });
 
-test("pure: installCell is Installed or Not installed, with missing plugins only in the title", () => {
+test("pure: installCell is Installed or Not installed, with the reason only in the title", () => {
   const now = Date.parse("2026-12-03T12:00:00Z");
   const base = { missing: [], outdated: [], pinned: [], unclear: [], unchecked: [], remove: [], reportedAt: now };
   assert.deepEqual(installCell({ ...base, state: "all-set" }), { installed: true, label: "Installed" });
   for (const state of ["outdated", "remove", "unchecked"]) assert.equal(installCell({ ...base, state, outdated: ["Deck"], remove: ["Setup"] }).installed, true, `${state} still has every plugin`);
   assert.deepEqual(installCell({ ...base, state: "missing", missing: ["Linear", "Deck"] }), { installed: false, label: "Not installed", title: "Missing: Linear, Deck" });
-  assert.deepEqual(installCell({ ...base, state: "no-report", reportedAt: null }), { installed: false, label: "Not installed" });
-  assert.deepEqual(installCell({ ...base, state: "unclear", unclear: ["Linear"] }), { installed: false, label: "Not installed" });
+  assert.deepEqual(installCell({ ...base, state: "no-report", reportedAt: null }), { installed: false, label: "Not installed", title: "No report (EL Hub not installed or never opened)" });
+  assert.deepEqual(installCell({ ...base, state: "unclear", unclear: ["Linear"] }), { installed: false, label: "Not installed", title: "Could not check: Linear" });
 });
 
 test("plugin row: the action column keeps one control of one kind of slot in every state", () => {
