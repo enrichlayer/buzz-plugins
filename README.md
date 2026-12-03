@@ -99,6 +99,8 @@ plugins only: **Up to date**, **Partially up to date**, **Not up to date**,
 **Not installed** (no report) or **Old EL Hub**. Details name the plugins:
 **Out of date**, **Not installed**, **Installed**, **Not checked for updates**,
 **Remove** for a plugin we no longer use, and a quieter **Optional** line.
+**Last update** says when their EL Hub last reported (exact time on hover). The
+table updates row by row as reports arrive, without reloading.
 **Old EL Hub** means their EL Hub came from the archived repository and never updates: delete EL Hub and add it again from `main`.
 Team status lists people only: bots and agents are left out. The CLI and the
 `hub_team_status` agent tool keep the detailed groups (missing, out of date,

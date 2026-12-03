@@ -1094,6 +1094,52 @@ export function teamSummary(counts) {
 
 const agentsText = (n) => `${n} agent${n === 1 ? "" : "s"} hidden`;
 
+/** Reuses the previous row object for every person whose row is unchanged, so React keeps those rows as they are. */
+export function mergeTeamRows(prevRows = [], nextRows = []) {
+  const prev = new Map((prevRows ?? []).map((r) => [r.pubkey, r]));
+  return (nextRows ?? []).map((r) => {
+    const p = prev.get(r.pubkey);
+    return p && JSON.stringify(p) === JSON.stringify(r) ? p : r;
+  });
+}
+
+/**
+ * Applies status report events to a loaded team without reloading it: only people whose latest report
+ * is newer than the one their row shows get a rebuilt row; every other row object is kept. People who
+ * are not listed (bots, hidden agents, non-members, members who joined since the load) are ignored
+ * until the next full load. Returns { team, changed } with the pubkeys whose rows changed.
+ */
+export function applyStatusEvents(team, events, catalog, now = Date.now()) {
+  if (!team?.rows) return { team, changed: [] };
+  let rows = team.rows;
+  const changed = [];
+  for (const [pubkey, report] of latestReports(events ?? [])) {
+    const index = rows.findIndex((r) => r.pubkey === pubkey);
+    if (index < 0) continue;
+    const old = rows[index];
+    if (old.reportedAt && report.createdAt <= old.reportedAt) continue;
+    const profile = () => (old.noProfile ? undefined : { name: old.name, picture: old.picture });
+    const row = buildTeamRows({ roster: [{ pubkey, role: old.role }], reports: new Map([[pubkey, report]]), catalog, profile, now }).rows[0];
+    if (!row) continue;
+    if (rows === team.rows) rows = [...rows];
+    rows[index] = row;
+    changed.push(pubkey);
+  }
+  return { team: changed.length ? { ...team, rows } : team, changed };
+}
+
+/** The newest report time held in a loaded team, in ms (0 when none). */
+export const newestReportAt = (team) => Math.max(0, ...(team?.rows ?? []).map((r) => r.reportedAt ?? 0));
+
+/** "Last update" cell: relative time, the exact time as a title, quiet when older than REPORT_STALE_MS. */
+export function lastUpdateCell(row, now = Date.now()) {
+  if (!row?.reportedAt) return { text: "Never", title: "This person's EL Hub has never reported", old: false };
+  return { text: ageText(row.reportedAt, now), title: new Date(row.reportedAt).toLocaleString(), old: now - row.reportedAt > REPORT_STALE_MS };
+}
+
+// teamStatusModel decorates each row once, so an unchanged row keeps one object across renders.
+const decoratedRows = new WeakMap();
+
 /**
  * What the in-app Team status shows for a loadTeam result and the signed-in viewer: summary (the
  * statusLine), counts (statusCounts), rows sorted by status rank then name, each with chip
@@ -1106,8 +1152,13 @@ export function teamStatusModel(team, viewer) {
   const canManage = !!team?.rosterAvailable && !team?.notPeopleNote && isHex(viewer) && (team?.admins ?? []).includes(viewer);
   const rank = (r) => PERSON_STATUS[r.status]?.rank ?? 0;
   const rows = (team?.rows ?? []).map((row) => {
-    const s = PERSON_STATUS[row.status] ?? PERSON_STATUS["not-installed"];
-    return { ...row, chip: { label: s.label, tone: s.tone, title: statusTitle(row.status, row.issues) }, details: personDetails(row, team?.columns ?? []) };
+    let decorated = decoratedRows.get(row);
+    if (!decorated) {
+      const s = PERSON_STATUS[row.status] ?? PERSON_STATUS["not-installed"];
+      decorated = { ...row, chip: { label: s.label, tone: s.tone, title: statusTitle(row.status, row.issues) }, details: personDetails(row, team?.columns ?? []) };
+      decoratedRows.set(row, decorated);
+    }
+    return decorated;
   }).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
   const counts = statusCounts(rows);
   const agentsHidden = (team?.counts?.bots ?? 0) + (team?.counts?.hidden ?? 0);
@@ -2064,6 +2115,8 @@ export function apply(ctx) {
     [data-el-hub] [data-el-team-table] { width: 100%; table-layout: fixed; border-collapse: collapse; border: 1px solid var(--border); font-size: .875rem; }
     [data-el-hub] [data-el-team-table] col[data-el-col="name"] { width: 12rem; }
     [data-el-hub] [data-el-team-table] col[data-el-col="status"] { width: 11.5rem; }
+    [data-el-hub] [data-el-team-table] col[data-el-col="updated"] { width: 7.5rem; }
+    [data-el-hub] [data-el-team-table] td[data-label="Last update"] { white-space: nowrap; }
     [data-el-hub] [data-el-team-table] :is(th,td) { padding: .75rem 1rem; vertical-align: top; text-align: start; border-top: 1px solid var(--border); }
     [data-el-hub] [data-el-team-table] thead th { font-weight: 500; color: var(--muted-foreground); padding-block: .625rem; border-top: 0; border-bottom: 1px solid var(--border); white-space: nowrap; }
     [data-el-hub] [data-el-team-table] tbody th { font-weight: 600; }
@@ -2115,6 +2168,17 @@ export function apply(ctx) {
       : h("span", { "aria-hidden": "true", style: avatarStyle }, row.name.slice(0, 1).toUpperCase());
   }
 
+  /** One Team status row. Memoized on the row object and the minute, so unchanged rows are not re-rendered. */
+  const memo = typeof React.memo === "function" ? React.memo : (component) => component;
+  const TeamRow = memo(function TeamRow({ row, session, minute }) {
+    const updated = lastUpdateCell(row, minute * 60000);
+    return h("tr", { "data-status": row.status },
+      h("th", { scope: "row", "data-label": "Name" }, h("span", { "data-el-person": "" }, h(Avatar, { row, session }), h("span", { title: row.name }, row.name))),
+      h("td", { "data-label": "Status" }, h("span", { "data-el-status": row.status, "data-el-badge": row.chip.tone, title: row.chip.title }, row.chip.label)),
+      h("td", { "data-label": "Details" }, row.details.map((line, i) => h("p", { key: i, ...(line.quiet ? { "data-el-quiet": "" } : {}) }, line.text))),
+      h("td", { "data-label": "Last update" }, h("span", { title: updated.title, ...(updated.old ? { "data-el-quiet": "" } : {}) }, updated.text)));
+  }, (a, b) => a.row === b.row && a.minute === b.minute && a.session === b.session);
+
   /**
    * Who on the team is set up: an always-visible section with a Name / Status / Details table. Details
    * name the plugins in plain text (personDetails, the same wording as hub_team_status and the CLI).
@@ -2126,15 +2190,66 @@ export function apply(ctx) {
     const [nonce, setNonce] = React.useState(0);
     const [picking, setPicking] = React.useState(null);
     const [action, setAction] = React.useState({ busy: false, error: "" });
+    const [mode, setMode] = React.useState(""); // "live" (relay subscription) | "polling" | ""
+    const [now, setNow] = React.useState(() => Date.now());
     const session = (pageProps?.session && typeof pageProps.session === "object" ? pageProps.session : undefined) ?? getSession();
     const viewer = session?.viewer;
+    const viewRef = React.useRef(view);
+    viewRef.current = view;
+    // Full loads (first load, Refresh, a changed hidden-agents list). After the first load the table stays:
+    // a reload shows "Updating…" in the status slot and keeps every unchanged row object.
     React.useEffect(() => {
       let live = true;
-      setView((v) => ({ ...v, loading: true }));
-      loadTeam(session, validRows).then((result) => { if (live) setView({ loading: false, ...result }); }, (e) => { if (live) setView({ loading: false, error: errText(e) }); });
+      setView((v) => ({ ...v, loading: true, refreshError: "" }));
+      loadTeam(session, validRows).then(
+        (result) => { if (live) setView((v) => (result.error && v.rows ? { ...v, loading: false, refreshError: result.error }
+          : { loading: false, ...result, ...(result.rows && v.rows ? { rows: mergeTeamRows(v.rows, result.rows) } : {}) })); },
+        (e) => { if (live) setView((v) => (v.rows ? { ...v, loading: false, refreshError: errText(e) } : { loading: false, error: errText(e) })); });
       return () => { live = false; };
     }, [nonce, session]);
-    const now = Date.now();
+    // Relative times tick once a minute, without refetching.
+    React.useEffect(() => {
+      const t = setInterval(() => setNow(Date.now()), 60000);
+      return () => clearInterval(t);
+    }, []);
+    // Live updates after the first load: a relay subscription when the session offers one, else a
+    // background poll every 60 s while the page is visible (only reports newer than the newest held).
+    // A new report rebuilds only that person's row; a changed hidden-agents list triggers a reload.
+    const loaded = Boolean(view.rows);
+    React.useEffect(() => {
+      if (!loaded || !session) return undefined;
+      let stopped = false;
+      const applyEvents = (events) => {
+        if (stopped) return;
+        const lists = events.filter((e) => e?.tags?.some?.((t) => t[0] === "d" && t[1] === NOT_PEOPLE_D));
+        const loadedAt = viewRef.current.loadedAt ?? 0;
+        if (lists.some((e) => e.created_at * 1000 > loadedAt)) { setNonce((n) => n + 1); return; }
+        setView((v) => {
+          const { team, changed } = applyStatusEvents(v, events.filter((e) => !lists.includes(e)), validRows, Date.now());
+          return changed.length ? { ...v, ...team } : v;
+        });
+      };
+      const listAuthors = [...new Set([...(viewRef.current.admins ?? []), session.workflowAuthority, session.relayAuthor].filter(isHex))];
+      const filters = [{ kinds: [STATUS_KIND], "#d": [STATUS_D], limit: 500 },
+        ...(listAuthors.length ? [{ kinds: [STATUS_KIND], "#d": [NOT_PEOPLE_D], authors: listAuthors, limit: listAuthors.length * 2 }] : [])];
+      let feed;
+      try { feed = typeof session.observe === "function" ? session.observe(filters) : undefined; } catch { feed = undefined; }
+      if (feed && typeof feed.subscribe === "function" && typeof feed.snapshot === "function") {
+        setMode("live");
+        let off;
+        try { off = feed.subscribe(() => applyEvents(feed.snapshot()?.events ?? [])); } catch {}
+        try { void feed.refresh?.(); } catch {}
+        return () => { stopped = true; try { off?.(); } catch {} try { feed.dispose?.(); } catch {} };
+      }
+      setMode("polling");
+      const poll = async () => {
+        if (stopped || globalThis.document?.visibilityState === "hidden") return;
+        const since = Math.floor(Math.max(newestReportAt(viewRef.current), viewRef.current.loadedAt ?? 0) / 1000) - 60;
+        try { applyEvents(await readConfirmed(session, filters.map((f) => ({ ...f, since })))); } catch { /* the next poll or Refresh retries */ }
+      };
+      const t = setInterval(() => { void poll(); }, 60000);
+      return () => { stopped = true; clearInterval(t); };
+    }, [session, loaded]);
     const model = view.rows && !view.error ? teamStatusModel(view, viewer) : null;
     const openPanel = () => { setAction({ busy: false, error: "" }); setPicking(model.hidden.map((p) => p.pubkey)); };
     async function saveAgents() {
@@ -2150,7 +2265,9 @@ export function apply(ctx) {
         model ? model.summary : view.error ? "Could not load" : "Loading…"),
       h("div", { "data-el-toolbar-actions": "" },
         h("button", { ...button(), "data-el-action": "refresh", disabled: !!view.loading, "aria-busy": view.loading || undefined, onClick: () => setNonce((n) => n + 1) }, "Refresh"),
-        h("small", { "data-el-last-checked": "" }, view.loading ? "Loading…" : view.loadedAt ? `Loaded ${ageText(view.loadedAt, now)}` : "")));
+        h("small", { "data-el-last-checked": "", ...(view.refreshError ? { title: view.refreshError } : {}) },
+          !view.rows ? "" : view.loading ? "Updating…" : view.refreshError ? "Could not refresh"
+            : mode === "live" ? "Live" : view.loadedAt ? `Loaded ${ageText(view.loadedAt, now)}` : "")));
     let body = null;
     if (view.error) body = h("p", { role: "alert" }, view.error);
     else if (!model) body = h("p", { "data-el-muted": "" }, "Loading team status…");
@@ -2180,12 +2297,9 @@ export function apply(ctx) {
         view.notPeopleNote ? h("p", { role: "status" }, view.notPeopleNote) : null,
         model.rows.length
           ? h("table", { "data-el-team-table": "", "aria-label": "Team status" },
-              h("colgroup", null, h("col", { "data-el-col": "name" }), h("col", { "data-el-col": "status" }), h("col", { "data-el-col": "details" })),
-              h("thead", null, h("tr", null, ["Name", "Status", "Details"].map((c) => h("th", { key: c, scope: "col" }, c)))),
-              h("tbody", null, model.rows.map((row) => h("tr", { key: row.pubkey, "data-status": row.status },
-                h("th", { scope: "row", "data-label": "Name" }, h("span", { "data-el-person": "" }, h(Avatar, { row, session }), h("span", { title: row.name }, row.name))),
-                h("td", { "data-label": "Status" }, h("span", { "data-el-status": row.status, "data-el-badge": row.chip.tone, title: row.chip.title }, row.chip.label)),
-                h("td", { "data-label": "Details" }, row.details.map((line, i) => h("p", { key: i, ...(line.quiet ? { "data-el-quiet": "" } : {}) }, line.text)))))))
+              h("colgroup", null, h("col", { "data-el-col": "name" }), h("col", { "data-el-col": "status" }), h("col", { "data-el-col": "details" }), h("col", { "data-el-col": "updated" })),
+              h("thead", null, h("tr", null, ["Name", "Status", "Details", "Last update"].map((c) => h("th", { key: c, scope: "col" }, c)))),
+              h("tbody", null, model.rows.map((row) => h(TeamRow, { key: row.pubkey, row, session, minute: Math.floor(now / 60000) }))))
           : h("p", { "data-el-muted": "" }, "Nobody to show yet."),
         h("p", { "data-el-agents": "" },
           h("span", null, model.agentsLine),
