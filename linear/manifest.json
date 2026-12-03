@@ -1,0 +1,26 @@
+{
+  "id": "enrichlayer.linear",
+  "name": "Linear",
+  "apiVersion": 1,
+  "description": "Preview Linear links and issue keys in Buzz messages and open issues beside the conversation.",
+  "discovery": {
+    "category": "developer-tools-and-integrations",
+    "tags": [
+      "issues"
+    ]
+  },
+  "host": {
+    "networkOrigins": [
+      "https://api.linear.app"
+    ],
+    "processes": [
+      {
+        "id": "linear-credentials",
+        "program": "enrichlayer-linear-credentials"
+      }
+    ]
+  },
+  "updates": {
+    "defaultEnabled": true
+  }
+}

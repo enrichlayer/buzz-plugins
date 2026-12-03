@@ -1,0 +1,31 @@
+{
+  "id": "enrichlayer.review",
+  "name": "MR and JJ reviews",
+  "apiVersion": 1,
+  "description": "Review Buzz-native and mirrored MR/PR/JJ changes with interactive diffs, anchored discussions and signed verdicts.",
+  "discovery": {
+    "category": "developer-tools-and-integrations",
+    "tags": [
+      "reviews",
+      "git",
+      "jj",
+      "merge-requests"
+    ]
+  },
+  "host": {
+    "files": true,
+    "processes": [
+      {
+        "id": "git",
+        "program": "git"
+      },
+      {
+        "id": "jj",
+        "program": "jj"
+      }
+    ]
+  },
+  "updates": {
+    "defaultEnabled": true
+  }
+}
