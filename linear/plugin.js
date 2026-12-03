@@ -39,7 +39,7 @@ const KEYCHAIN_CREDENTIAL = "macos-keychain:v1";
 const ISSUE_URL = /^https:\/\/linear\.app\/[^/]+\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:[/?#]|$)/;
 
 const ISSUE_FIELDS =
-  "id identifier title url priorityLabel updatedAt sortOrder state { id name type position } team { id key name } project { name }";
+  "id identifier title url priorityLabel updatedAt sortOrder state { id name type position } team { id key name } project { name } assignee { displayName }";
 
 const QUERIES = {
   preview: `query IssuePreview($id: String!) {
@@ -222,6 +222,8 @@ export function issueEvents(issue) {
 }
 
 const LAST_SEEN_STORAGE = "enrichlayer.linear.last-seen.v1";
+// UI preference only: whether "Since you last caught up" is folded away.
+const SINCE_COLLAPSED_STORAGE = "enrichlayer.linear.since-collapsed.v1";
 
 /** Issues updated after the last visit, newest first. */
 export function changedSince(issues, lastSeen) {
@@ -837,10 +839,11 @@ const styles = {
   },
   board: {
     display: "flex",
-    flex: "1 1 auto",
-    minHeight: "16rem",
+    flex: "1 1 0",
+    minHeight: "14rem",
     minWidth: 0,
-    overflow: "auto",
+    overflowX: "auto",
+    overflowY: "hidden",
     alignItems: "stretch",
     gap: "var(--space-3, 12px)",
     paddingBottom: "var(--space-3, 12px)",
@@ -920,7 +923,7 @@ a[data-el-linear-preview] .el-preview-heading { display:flex; align-items:center
 [data-el-linear] .el-primary { background:var(--accent-9) !important; color:var(--accent-contrast) !important; border-color:transparent !important; font-weight:600; }
 [data-el-linear] .el-primary:hover:not(:disabled) { background:var(--accent-10) !important; }
 [data-el-linear] .el-danger { color:var(--red-11,#f4a6b5); }
-[data-el-linear] .el-search { max-width:760px; margin-top:8px; }
+[data-el-linear] .el-search { margin-top:8px; }
 [data-el-linear] .el-toolbar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin:4px 0 8px; }
 [data-el-linear] .el-section-title { display:flex; align-items:center; gap:8px; margin:8px 0 0; }
 [data-el-linear] .el-count { font-size:11px; font-weight:500; padding:1px 6px; border-radius:6px; background:var(--neutral-4); color:var(--neutral-11); font-variant-numeric:tabular-nums; }
@@ -944,6 +947,29 @@ a[data-el-linear-preview] .el-preview-heading { display:flex; align-items:center
 [data-el-linear] .el-live-browse-controls .el-search { margin:0; flex:1 1 18rem; min-width:0; }
 [data-el-linear] .el-live-browse-controls .el-toolbar { margin:0; gap:8px 12px; }
 [data-el-linear] .el-result-summary { display:grid; gap:2px; }
+[data-el-linear] .el-result-inline { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 12px; min-width:0; }
+/* Search row: the field stretches, then Search, List/Board and Include closed on the same row. */
+[data-el-linear] .el-live-browse-controls .el-search { flex:1 1 24rem; }
+/* List columns: Issue · Title (· Status) when narrow; from 48rem fixed-width extra columns. */
+[data-el-linear] .el-col-extra { display:none; color:var(--neutral-11); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@container (min-width:48rem) {
+  [data-el-linear] .el-col-extra { display:block; }
+  [data-el-linear] [data-columns=flat] :is(.el-list-head, button.el-issue-row) { grid-template-columns:6rem minmax(0,1fr) 9rem 7rem 9rem 10rem 6.5rem !important; }
+  :root [data-el-linear] [data-columns=grouped] button.el-issue-row { grid-template-columns:5.5rem minmax(0,1fr) 7rem 10rem 6.5rem !important; }
+}
+/* Board scroll model (see IssueBoard): the page does not scroll while the board fits; the board
+   fills the remaining height and scrolls sideways; each lane scrolls its own cards. */
+[data-el-linear][data-linear-view=board] .el-browse-results { min-height:0; }
+[data-el-linear][data-linear-view=board] .el-board-nav { justify-content:space-between; }
+[data-el-linear] .el-board-tools { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin-inline-start:auto; }
+[data-el-linear] .el-help { display:inline-grid; place-items:center; width:20px; height:20px; border:1px solid var(--border); border-radius:50%; font-size:11px; color:var(--neutral-11); cursor:help; }
+:root:root [data-el-linear] .el-column { display:flex; flex-direction:column; min-height:0 !important; max-height:100%; }
+[data-el-linear] .el-lane-cards { flex:1 1 0; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:2px 2px 8px; }
+[data-el-linear] .el-lane-cards [data-linear-card] { scroll-margin-block:8px; }
+[data-el-linear][data-linear-view=board] .el-since { flex:0 1 auto; max-height:30%; overflow:auto; overscroll-behavior:contain; }
+:root:root [data-el-linear] .el-since li { padding:3px 0; }
+[data-el-linear] .el-since ul { --el-control-min-height:28px; }
+:root:root:root [data-el-linear] .el-since li button { padding:0 10px; font-size:12px !important; }
 /* Refresh state of cached reads: one fixed slot per view, so the text never shifts the layout. */
 [data-el-linear] .el-refresh { display:inline-block; min-width:11rem; min-height:1.25em; margin-inline-start:.5rem; font-size:12px; color:var(--neutral-11); vertical-align:baseline; }
 [data-el-linear] .el-refresh .el-link-button { background:none; border:0; padding:0; margin:0; min-height:0 !important; font:inherit; color:inherit; text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
@@ -959,7 +985,9 @@ a[data-el-linear-preview] .el-preview-heading { display:flex; align-items:center
 [data-el-linear] [data-state-type=canceled] .el-state-icon { color:var(--neutral-10); }
 :root:root [data-el-linear] .el-column { min-height:14rem !important; border-top:2px solid var(--neutral-5); padding-top:12px !important; }
 [data-el-linear] .el-column-empty { color:var(--neutral-11); font-size:12px; padding:16px 4px; }
-[data-el-linear]:is([data-linear-view=list],[data-linear-view=detail]) { width:100%; max-width:56rem; margin-inline:auto; }
+/* Every view uses the full pane width; content edges line up (no per-block max widths). */
+[data-el-linear]:is([data-linear-view=list],[data-linear-view=detail]) { width:100%; }
+[data-el-linear][data-el-page-stack] { gap:12px; }
 [data-el-linear] .el-section-bar, [data-el-linear] .el-board-nav, [data-el-linear] .el-issue-nav { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; }
 [data-el-linear] .el-section-bar h2 { margin:0; }
 [data-el-linear] .el-board-nav label { display:inline-flex; gap:8px; align-items:center; }
@@ -983,17 +1011,16 @@ a[data-el-linear-preview] .el-preview-heading { display:flex; align-items:center
 [data-el-linear] .el-move-menu button { color:inherit; text-align:left; padding:5px; background:transparent; border:0; cursor:pointer; }
 [data-el-linear] .el-card-title { display:block; text-align:left; width:100%; padding-right:12px; }
 [data-el-linear] .el-card-meta { font-size:11px; color:var(--neutral-11); display:flex; gap:8px; flex-wrap:wrap; }
-[data-el-linear] .el-credentials { max-width:760px; }
 [data-el-linear] .el-credentials summary { min-height:36px; display:flex; align-items:center; gap:6px; list-style:none; }
 [data-el-linear] .el-credentials summary::-webkit-details-marker { display:none; }
 [data-el-linear] .el-credentials[open] { padding:12px; border:1px solid var(--border); border-radius:0; background:var(--neutral-2); }
 [data-el-linear] .el-credentials [data-connection-icon] { color:var(--accent-11); }
-[data-el-linear] .el-connect { max-width:560px; margin-top:12px; padding:20px; border:1px solid var(--border); border-radius:0; background:var(--neutral-2); }
+[data-el-linear] .el-connect { margin-top:12px; padding:20px; border:1px solid var(--border); border-radius:0; background:var(--neutral-2); }
 [data-el-page-stack] > .el-connect { margin-top:0; }
 [data-el-linear] .el-connect label { font-weight:600; }
-[data-el-linear] .el-notice { padding:20px; border:1px solid var(--border); border-radius:0; background:var(--neutral-2); max-width:760px; margin:8px 0; }
+[data-el-linear] .el-notice { padding:20px; border:1px solid var(--border); border-radius:0; background:var(--neutral-2); margin:8px 0; }
 [data-el-linear] .el-notice[role=alert] { color:var(--red-11,#f4a6b5); }
-[data-el-linear] .el-properties { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 24px; margin:4px 0 12px; padding:16px 0; border-block:1px solid var(--border); max-width:760px; }
+[data-el-linear] .el-properties { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 24px; margin:4px 0 12px; padding:16px 0; border-block:1px solid var(--border); }
 [data-el-linear] .el-properties dt { font-size:.75rem; color:var(--neutral-11); margin-bottom:4px; }
 [data-el-linear] .el-properties dd { margin:0; font-size:.875rem; overflow-wrap:anywhere; }
 [data-el-linear] .el-rich-text { font-size:1rem; line-height:1.65; overflow-wrap:anywhere; }
@@ -1012,8 +1039,17 @@ a[data-el-linear-preview] .el-preview-heading { display:flex; align-items:center
 [data-el-linear] .el-detail-heading h1 { overflow-wrap:anywhere; }
 [data-el-linear] summary:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
 [data-el-linear] .el-credentials[open] summary > svg:last-child { transform:rotate(180deg); }
-[data-el-linear] .el-description { display:grid; gap:1rem; font-size:1rem; max-width:68ch; margin-bottom:16px; }
-[data-el-linear] .el-comments { font-size:1rem; max-width:68ch; margin-top:8px; }
+[data-el-linear] .el-description { display:grid; gap:1rem; font-size:1rem; margin-bottom:16px; }
+[data-el-linear] .el-comments { font-size:1rem; margin-top:8px; }
+/* Issue detail: one column; from 60rem a readable main column (about 70ch) and a sticky sidebar. */
+[data-el-linear] .el-detail-layout { display:grid; grid-template-columns:minmax(0,1fr); gap:16px 48px; align-items:start; }
+[data-el-linear] .el-detail-main, [data-el-linear] .el-detail-side { display:grid; gap:12px; min-width:0; align-content:start; }
+[data-el-linear] .el-detail-main { max-width:46rem; }
+@container (min-width:60rem) {
+  [data-el-linear] .el-detail-layout { grid-template-columns:minmax(0,46rem) 20rem; justify-content:space-between; }
+  [data-el-linear] .el-detail-side { position:sticky; top:0; }
+  [data-el-linear] .el-detail-side .el-properties { grid-template-columns:minmax(0,1fr); margin-top:0; border-top:0; padding-top:0; }
+}
 [data-el-linear] .el-comments article p + p { margin-top:8px; }
 [data-el-linear] .el-page-title { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
 [data-el-linear] .el-mirror-subhead { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; }
@@ -1094,10 +1130,14 @@ a[data-el-linear-preview] .el-preview-heading { display:flex; align-items:center
 [data-el-linear] .el-events li { grid-template-columns:minmax(0,1fr) 4.5rem; }
 [data-el-linear] :is(.el-handoffs,.el-events) time { color:var(--neutral-11); font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 [data-el-linear] .el-handoff-arrow { color:var(--neutral-11); }
-[data-el-linear] .el-since { max-width:760px; padding:12px; border:1px solid var(--border); background:var(--neutral-2); }
-[data-el-linear] .el-since-head { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; }
-:root:root:root [data-el-linear] .el-since-head h2 { margin:0; font-size:.9375rem !important; }
-[data-el-linear] .el-since-head button { margin-inline-start:auto; }
+[data-el-linear] .el-since { padding:12px; border:1px solid var(--border); background:var(--neutral-2); }
+[data-el-linear] .el-since-quiet { padding:8px 12px; background:none; }
+[data-el-linear] .el-since-head { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; cursor:pointer; list-style:none; min-height:28px; }
+[data-el-linear] .el-since-head::-webkit-details-marker { display:none; }
+[data-el-linear] .el-since-head::before { content:""; width:6px; height:6px; border-inline-end:1.5px solid currentColor; border-block-end:1.5px solid currentColor; transform:rotate(-45deg); margin-inline:2px 4px; }
+[data-el-linear] .el-since[open] > .el-since-head::before { transform:rotate(45deg); }
+:root:root:root [data-el-linear] .el-since-head h2 { margin:0; font-size:.9375rem !important; display:inline-flex; align-items:center; gap:6px; }
+[data-el-linear] .el-since-foot { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:8px; }
 [data-el-linear] .el-since ul { list-style:none; margin:8px 0 0; padding:0; }
 [data-el-linear] .el-since li { display:grid; grid-template-columns:88px minmax(0,1fr) auto; gap:8px; align-items:center; padding:6px 0; border-top:1px solid var(--border); }
 [data-el-linear] .el-since-title { overflow-wrap:anywhere; }
@@ -1783,6 +1823,28 @@ export function apply(ctx) {
             h("header", { className: "el-detail-heading", "data-el-page-header": "" }, h("div", null,
               h("p", { className: "el-issue-id", style: { margin: "0 0 6px" } }, issue.identifier, h(RefreshNote, { states: [state], retry })),
               h("h1", { "data-el-page-title": "", style: { maxWidth: "42ch" } }, issue.title))),
+            // Wide panes: a readable main column and a sticky sidebar with the properties, links,
+            // journey, planning and Buzz work. One column below 60rem. The page is the only scroller.
+            h("div", { className: "el-detail-layout" },
+              h("div", { className: "el-detail-main" },
+            h("nav", { className: "el-issue-nav", "aria-label": "Issue sections" },
+              jumpLink("journey", "Journey"),
+              issue.description ? jumpLink("description", "Description") : null,
+              hasWorkSection ? jumpLink("work", "Buzz work") : null,
+              comments.length ? jumpLink("comments", commentLabel) : null),
+            h("section", {id:sectionPrefix+"description",tabIndex:-1,className:"el-description", "aria-label":"Description"}, h("h2", {style:{margin:"8px 0 0"}}, "Description"), issue.description
+              ? h(RichText, { text: issue.description })
+              : h("p", { style: styles.subtle }, "No description.")),
+            h("section", { id: sectionPrefix+"comments", tabIndex:-1, "aria-label": "Comments", className:"el-comments" },
+                h("h2", { style: { fontSize: "1rem" } }, "Comments"),
+                comments.length ? comments.map((comment) => h("article", { key: comment.id, style: styles.comment },
+                  h("p", { style: styles.meta }, `${comment.user?.displayName ?? "Integration"} · ${new Date(comment.createdAt).toLocaleString()}`),
+                  h(RichText, { text: comment.body })))
+                  : h("p", { style:styles.subtle }, "No comments yet."),
+                commentPages.error ? h("p", { role: "alert" }, commentPages.error) : null,
+                commentPageInfo?.hasNextPage ? h("button", { type: "button", style: styles.button, disabled: commentPages.loading, onClick: loadMoreComments }, commentPages.loading ? "Loading comments…" : "Load more comments") : null,
+                issue.comments.pageInfo ? h("p", { style: styles.meta }, `${comments.length} comments loaded`) : null)),
+              h("aside", { className: "el-detail-side", "aria-label": "Issue properties" },
             h("dl", {className:"el-properties"},
               [["Status",h(State,{state:issue.state})],["Priority",issue.priorityLabel ?? "No priority"],["Assignee",issue.assignee?.displayName ?? "Unassigned"],["Project",issue.project?.name ?? "No project"]].map(([label,value])=>h("div",{key:label},h("dt",null,label),h("dd",null,value)))),
             h(
@@ -1793,15 +1855,7 @@ export function apply(ctx) {
               h("button", { type: "button", className: "el-copy-link", style: {...styles.button,...styles.row}, onClick: copyLink }, icon("M6 10l4-4M5 11H4a3 3 0 010-6h3M9 5h3a3 3 0 010 6h-1"), "Copy Linear link"),
               h("span", { role: "status", style: styles.meta }, copied ? "Link copied." : ""),
             ),
-            h("nav", { className: "el-issue-nav", "aria-label": "Issue sections" },
-              jumpLink("journey", "Journey"),
-              issue.description ? jumpLink("description", "Description") : null,
-              hasWorkSection ? jumpLink("work", "Buzz work") : null,
-              comments.length ? jumpLink("comments", commentLabel) : null),
             h(IssueJourney, { issue, sectionId: sectionPrefix + "journey" }),
-            h("section", {id:sectionPrefix+"description",tabIndex:-1,className:"el-description", "aria-label":"Description"}, h("h2", {style:{margin:"8px 0 0"}}, "Description"), issue.description
-              ? h(RichText, { text: issue.description })
-              : h("p", { style: styles.subtle }, "No description.")),
             (issue.parent || issue.projectMilestone || issue.cycle || issue.relations?.nodes?.length || issue.inverseRelations?.nodes?.length) ? h("section", { className: "el-planning", "aria-label": "Planning and relationships" },
               h("h2", null, "Planning and relationships"),
               issue.parent ? h("p", null, "Parent: ", onOpen ? h("button", { type: "button", style: styles.button, onClick: () => onOpen(issue.parent.id) }, `${issue.parent.identifier} · ${issue.parent.title}`) : h("a", { href: issue.parent.url }, `${issue.parent.identifier} · ${issue.parent.title}`)) : null,
@@ -1812,34 +1866,43 @@ export function apply(ctx) {
                 .filter((relation) => relation.issue?.id && relation.issue.identifier && relation.issue.url).map((relation) =>
                 h("p", { key: `${relation.type}:${relation.issue.id}` }, `${relation.type}: `,
                   onOpen ? h("button", { type: "button", style: styles.button, onClick: () => onOpen(relation.issue.id) }, `${relation.issue.identifier} · ${relation.issue.title}`) : h("a", { href: relation.issue.url }, `${relation.issue.identifier} · ${relation.issue.title}`)))) : null,
-            h(IssueWork, { issue, connection: relayConnection, sectionId: sectionPrefix+"work" }),
-            h("section", { id: sectionPrefix+"comments", tabIndex:-1, "aria-label": "Comments", className:"el-comments" },
-                h("h2", { style: { fontSize: "1rem" } }, "Comments"),
-                comments.length ? comments.map((comment) => h("article", { key: comment.id, style: styles.comment },
-                  h("p", { style: styles.meta }, `${comment.user?.displayName ?? "Integration"} · ${new Date(comment.createdAt).toLocaleString()}`),
-                  h(RichText, { text: comment.body })))
-                  : h("p", { style:styles.subtle }, "No comments yet."),
-                commentPages.error ? h("p", { role: "alert" }, commentPages.error) : null,
-                commentPageInfo?.hasNextPage ? h("button", { type: "button", style: styles.button, disabled: commentPages.loading, onClick: loadMoreComments }, commentPages.loading ? "Loading comments…" : "Load more comments") : null,
-                issue.comments.pageInfo ? h("p", { style: styles.meta }, `${comments.length} comments loaded`) : null),
+            h(IssueWork, { issue, connection: relayConnection, sectionId: sectionPrefix+"work" }))),
           )
         : null,
     );
   }
 
+  /** Short relative time for list rows: "5 min", "3 h", "2 d". */
+  function updatedLabel(value) {
+    const at = Date.parse(value ?? "");
+    return Number.isFinite(at) ? `${formatSpan(Date.now() - at)} ago` : "";
+  }
+  /**
+   * Issue rows. Narrow containers show Issue · Title (· Status); from 48rem the extra columns
+   * (priority, assignee in search results, project, updated) have fixed widths so rows never shift.
+   */
   function IssueList({ issues, onOpen, groupByState = false }) {
     const groupId = React.useId();
+    const extra = (issue) => [
+      h("span", { key: "priority", className: "el-col-extra el-col-priority" }, issue.priorityLabel && issue.priorityLabel !== "No priority" ? issue.priorityLabel : "—"),
+      !groupByState && h("span", { key: "assignee", className: "el-col-extra el-col-assignee" }, issue.assignee?.displayName ?? "Unassigned"),
+      h("span", { key: "project", className: "el-col-extra el-col-project" }, issue.project?.name ?? "—"),
+      h("span", { key: "updated", className: "el-col-extra el-col-updated" }, updatedLabel(issue.updatedAt)),
+    ];
     function renderRows(items, statusLabel) {
       return h("ul", { style: styles.list }, items.map((issue) => h("li", { key: issue.id },
         h("button", { type: "button", className: "el-issue-row", "data-open-issue": issue.id, "aria-describedby": statusLabel,
           onClick: (event) => onOpen(issue, event.currentTarget) },
           h("span", { className: "el-issue-id" }, issue.identifier),
           h("span", { className: "el-issue-title" }, issue.title),
-          !groupByState && h(State, { state: issue.state })))));
+          !groupByState && h(State, { state: issue.state }),
+          ...extra(issue)))));
     }
-    if (!groupByState) return h("div", null,
+    if (!groupByState) return h("div", { className: "el-issue-list", "data-columns": "flat" },
       h("div", { className: "el-list-head", "aria-hidden": true },
-        h("span", null, "Issue"), h("span", null, "Title"), h("span", null, "Status")),
+        h("span", null, "Issue"), h("span", null, "Title"), h("span", null, "Status"),
+        h("span", { className: "el-col-extra" }, "Priority"), h("span", { className: "el-col-extra" }, "Assignee"),
+        h("span", { className: "el-col-extra" }, "Project"), h("span", { className: "el-col-extra" }, "Updated")),
       renderRows(issues));
     const groups = new Map();
     for (const issue of issues) {
@@ -1847,7 +1910,7 @@ export function apply(ctx) {
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(issue);
     }
-    return h("div", { className: "el-assignment-groups" }, [...groups].map(([key, items], index) => {
+    return h("div", { className: "el-assignment-groups el-issue-list", "data-columns": "grouped" }, [...groups].map(([key, items], index) => {
       const statusLabel = `${groupId}-${index}`;
       return h("details", { key, open: true },
         h("summary", { "aria-label": `${items[0].state?.name ?? "No status"} · ${items.length} ${items.length === 1 ? "issue" : "issues"}` },
@@ -1857,7 +1920,13 @@ export function apply(ctx) {
     }));
   }
 
-  function IssueBoard({ issues, teams, moving, moveErrors, onMove, onOpen, compactEmpty, setCompactEmpty }) {
+  /**
+   * Board scroll model: the board fills the height left under the page header, and nothing scrolls
+   * the page while it fits. The board scrolls sideways across lanes; each lane scrolls its own cards
+   * (overscroll contained, lane header fixed above them). A pointer press is not captured until it
+   * moves past the drag threshold, so wheel and trackpad scrolling over a card always reach the lane.
+   */
+  function IssueBoard({ issues, teams, moving, moveErrors, onMove, onOpen, compactEmpty, setCompactEmpty, caption = null }) {
     const board = useRef(null);
     const moveFocus = useRef(null);
     const preview = useRef(null);
@@ -1951,7 +2020,12 @@ export function apply(ctx) {
       const speed = (point, start, end) => point < start + 36 ? -14 : point > end - 36 ? 14 : 0;
       if (clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom) {
         board.current.scrollLeft += speed(clientX, rect.left, rect.right);
-        board.current.scrollTop += speed(clientY, rect.top, rect.bottom);
+        // Vertical scrolling belongs to the lane under the pointer.
+        const lane = document.elementFromPoint(clientX, clientY)?.closest(".el-lane-cards");
+        if (lane && board.current.contains(lane)) {
+          const box = lane.getBoundingClientRect();
+          lane.scrollTop += speed(clientY, box.top, box.bottom);
+        }
       }
       const next = hitTarget(drag, drag.issue.id);
       setTarget((current) => current?.name === next?.name && current?.before === next?.before ? current : next);
@@ -1961,9 +2035,8 @@ export function apply(ctx) {
     function startPointer(event, issue) {
       if (event.button !== 0 || gesture.current || moving[issue.id] || event.target.closest(".el-card-actions")) return;
       suppressClick.current = false;
-      // Capture on the pressed element so a stationary press still activates the title.
-      event.target.setPointerCapture?.(event.pointerId);
-      gesture.current = { issue, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+      // No capture yet: a press that does not move stays a click, and wheel scrolling is untouched.
+      gesture.current = { issue, pointerId: event.pointerId, x: event.clientX, y: event.clientY, element: event.target };
     }
     function movePointer(event) {
       const drag = gesture.current;
@@ -1972,6 +2045,8 @@ export function apply(ctx) {
       drag.clientY = event.clientY;
       if (drag.active || Math.hypot(drag.clientX - drag.x, drag.clientY - drag.y) < 6) return;
       drag.active = true;
+      // Past the threshold: capture so the drag keeps its pointer outside the card.
+      try { drag.element?.setPointerCapture?.(drag.pointerId); } catch { /* the pointer is already gone */ }
       suppressClick.current = true;
       setDragging(drag.issue);
       drawDrag();
@@ -1987,14 +2062,18 @@ export function apply(ctx) {
       if (index >= 0) move(drag.issue, destination.name, index);
     }
 
+    const dragHelp = "Drag a card, or open its Move menu to reorder it or change its workflow state.";
     return h(React.Fragment, null,
+      // One compact line above the lanes: the result caption, then the lane controls.
       h("div", { className: "el-board-nav" },
-        h("label", null, "Jump to lane", h("select", {
-          style: { ...styles.input, flex: "none" }, value: "", onChange: (event) => jumpToLane(event.target.value),
-        }, h("option", { value: "", disabled: true }, "Choose a lane"),
-        columns.map((column) => h("option", { key: column.name, value: column.name }, `${column.name} (${groups.get(column.name).length})`)))),
-        h("label", null, h("input", { type: "checkbox", checked: compactEmpty, onChange: (event) => setCompactEmpty(event.target.checked) }), "Compact empty lanes"),
-        h("span", { style: styles.meta }, "Drag a card, or open its Move menu to reorder it or change its workflow state.")),
+        caption,
+        h("div", { className: "el-board-tools" },
+          h("label", null, "Jump to lane", h("select", {
+            style: { ...styles.input, flex: "none" }, value: "", onChange: (event) => jumpToLane(event.target.value),
+          }, h("option", { value: "", disabled: true }, "Choose a lane"),
+          columns.map((column) => h("option", { key: column.name, value: column.name }, `${column.name} (${groups.get(column.name).length})`)))),
+          h("label", null, h("input", { type: "checkbox", checked: compactEmpty, onChange: (event) => setCompactEmpty(event.target.checked) }), "Compact empty lanes"),
+          h("span", { className: "el-help", title: dragHelp, "aria-label": dragHelp, role: "note", tabIndex: 0 }, "?"))),
       h("div", {
       ref: board, style: styles.board, "aria-label": "Linear kanban board",
       onPointerMove: movePointer, onPointerUp: endPointer,
@@ -2017,6 +2096,7 @@ export function apply(ctx) {
           "data-drop": isTarget || undefined, "aria-label": `${column.name} column`,
         },
           h("h3", { style: styles.columnTitle, tabIndex: -1 }, h(State, { state: column }), h("span", { className: "el-count" }, cards.length)),
+          h("div", { className: "el-lane-cards" },
           !cards.length && h("p", { className: "el-column-empty" }, "No issues"),
           cards.map((issue, index) => {
             const states = [...(teamStates.get(issue.team?.id) ?? [])].sort((a, b) => a.position - b.position);
@@ -2062,7 +2142,7 @@ export function apply(ctx) {
               busy && h("span", { role: "status", style: styles.meta }, "Saving to Linear…"),
               moveErrors[issue.id] && h("span", { role: "alert", style: styles.meta }, moveErrors[issue.id]));
           }),
-          h("div", { className: "el-board-end", "data-insert": isTarget && !target.before || undefined }));
+          h("div", { className: "el-board-end", "data-insert": isTarget && !target.before || undefined })));
       }),
       dragging && h("div", { ref: preview, className: "el-drag-preview", "aria-hidden": true },
         `${dragging.identifier} · ${dragging.title}`)));
@@ -2075,29 +2155,45 @@ export function apply(ctx) {
     try { localStorage.setItem(LAST_SEEN_STORAGE, value); } catch { /* The summary works for this visit without storage. */ }
   }
 
+  function readSinceCollapsed() {
+    try { return localStorage.getItem(SINCE_COLLAPSED_STORAGE) === "1"; } catch { return false; }
+  }
+  /**
+   * "Since you last caught up", below the board or list: a full-width section that folds away (its
+   * count stays in the heading; the fold is remembered as a UI preference), or one quiet line when
+   * nothing changed.
+   */
   function SinceLastLooked({ issues, onOpen }) {
     const [lastSeen, setLastSeen] = useState(readLastSeen);
+    const [collapsed, setCollapsed] = useState(readSinceCollapsed);
     useEffect(() => {
       // The first visit records a baseline; changes show from the next visit on.
       if (!lastSeen) writeLastSeen(new Date().toISOString());
     }, [lastSeen]);
     const changed = changedSince(issues, lastSeen);
-    if (!changed.length) return null;
+    if (!changed.length) return h("p", { className: "el-since el-since-quiet", style: styles.meta }, "Nothing new since you last caught up.");
     function dismiss() {
       const now = new Date().toISOString();
       writeLastSeen(now);
       setLastSeen(now);
     }
-    return h("section", { className: "el-since", "aria-label": "Since you last caught up" },
-      h("div", { className: "el-since-head" },
-        h("h2", null, "Since you last caught up"),
-        h("span", { style: styles.meta }, `${formatSpan(Date.now() - Date.parse(lastSeen))} · ${changed.length} updated`),
-        h("button", { type: "button", style: styles.button, onClick: dismiss }, "Got it")),
-      h("ul", null, changed.slice(0, 5).map((issue) => h("li", { key: issue.id },
-        h("span", { className: "el-issue-id" }, issue.identifier),
-        h("span", { className: "el-since-title" }, issue.title, h("span", { style: styles.subtle }, ` · now ${issue.state?.name ?? "no status"} · updated ${formatSpan(Date.now() - Date.parse(issue.updatedAt))} ago`)),
-        h("button", { type: "button", style: styles.button, "aria-label": `Open ${issue.identifier}`, onClick: (event) => onOpen(issue, event.currentTarget) }, "Open")))),
-      changed.length > 5 ? h("p", { style: styles.meta }, `${changed.length - 5} more in the list below.`) : null);
+    function toggle(event) {
+      const open = event.currentTarget.open;
+      setCollapsed(!open);
+      try { localStorage.setItem(SINCE_COLLAPSED_STORAGE, open ? "0" : "1"); } catch { /* a preference for this visit only */ }
+    }
+    return h("details", { className: "el-since", open: !collapsed, onToggle: toggle, "aria-label": "Since you last caught up" },
+      h("summary", { className: "el-since-head" },
+        h("h2", null, "Since you last caught up", " ", h("span", { className: "el-count" }, changed.length)),
+        h("span", { style: styles.meta }, `${formatSpan(Date.now() - Date.parse(lastSeen))} · ${changed.length} updated`)),
+      h("div", { className: "el-since-body" },
+        h("ul", null, changed.slice(0, 8).map((issue) => h("li", { key: issue.id },
+          h("span", { className: "el-issue-id" }, issue.identifier),
+          h("span", { className: "el-since-title" }, issue.title, h("span", { style: styles.subtle }, ` · now ${issue.state?.name ?? "no status"} · updated ${formatSpan(Date.now() - Date.parse(issue.updatedAt))} ago`)),
+          h("button", { type: "button", style: styles.button, "aria-label": `Open ${issue.identifier}`, onClick: (event) => onOpen(issue, event.currentTarget) }, "Open")))),
+        h("div", { className: "el-since-foot" },
+          changed.length > 8 ? h("span", { style: styles.meta }, `${changed.length - 8} more in the issues above.`) : h("span"),
+          h("button", { type: "button", style: styles.button, onClick: dismiss }, "Got it"))));
   }
 
   function LinearPage({ navigation } = {}) {
@@ -2312,6 +2408,16 @@ export function apply(ctx) {
       setAfter(connection.pageInfo.endCursor);
     }
     const teams = workflowState.status === "ready" ? workflowState.data.teams.nodes : [];
+    // The board's one-line caption: what is loaded, which scope, and the refresh slot.
+    const resultCaption = h("div", { className: "el-result-summary el-result-inline" },
+      h("h2", { "data-el-section-title": "", className: "el-section-title", tabIndex: -1, ref: view === "board" ? resultHeading : undefined },
+        searching ? `Results for “${term}”` : "Assigned to me",
+        state.status === "ready" ? h("span", { className: "el-count" }, ` · ${issues.length} loaded`) : null),
+      h("span", { style: styles.meta }, searching ? "Workspace search · all assignees"
+        : includeClosed ? "Including completed and canceled." : "Open assignments only.",
+        h(RefreshNote, { states: [state, workflowState], retry: () => { retry(); retryWorkflow(); } })),
+      connection?.pageInfo?.hasNextPage || loadingMore ? h("button", { type: "button", style: styles.button, disabled: loadingMore,
+        "aria-label": loadingMore ? "Loading more issues" : "Load more issues", onClick: loadMore }, loadingMore ? "Loading…" : "Load more") : null);
     return h(
       "section",
       { ref: browsePage, tabIndex: -1, "data-el-linear": "", "data-linear-view": view, "data-el-page-stack": "", style: pageStyle, "aria-label": "Linear" },
@@ -2400,8 +2506,7 @@ export function apply(ctx) {
                   )
                 : null,
             )),
-            !searching && state.status === "ready" ? h(SinceLastLooked, { issues, onOpen: openFromResults }) : null,
-            h("div", { className: "el-section-bar" },
+            view === "list" ? h("div", { className: "el-section-bar" },
               h("div", { className: "el-result-summary" }, h("h2", { "data-el-section-title": "", className: "el-section-title", tabIndex: -1, ref: resultHeading },
                 searching ? `Results for “${term}”` : "Assigned to me",
                 state.status === "ready" || loadingMore ? h("span", { className: "el-count" }, ` · ${issues.length} loaded`) : null),
@@ -2410,7 +2515,7 @@ export function apply(ctx) {
                   h(RefreshNote, { states: [state, view === "board" ? workflowState : null], retry: () => { retry(); if (view === "board") retryWorkflow(); } }))),
               connection?.pageInfo?.hasNextPage || loadingMore ? h("button", { type: "button", style: styles.button, disabled: loadingMore,
                 "aria-label": loadingMore ? "Loading more issues" : "Load more issues", onClick: loadMore },
-                loadingMore ? "Loading…" : "Load more") : null),
+                loadingMore ? "Loading…" : "Load more") : null) : null,
 
             h(Status, {
               state,
@@ -2446,8 +2551,11 @@ export function apply(ctx) {
                   onMove: moveIssue,
                   onOpen: openFromResults,
                   compactEmpty, setCompactEmpty,
+                  caption: resultCaption,
                 })
               : null,
+            // Below the main list or board, in the same place in both views.
+            !searching && state.status === "ready" ? h(SinceLastLooked, { issues, onOpen: openFromResults }) : null,
           )
         : null,
     );
