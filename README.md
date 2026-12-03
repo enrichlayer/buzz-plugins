@@ -50,11 +50,23 @@ EL Hub and **Setup · Readiness** each check the other eight plugins.
 **Manage plugins** before reinstalling. Open **Setup · Readiness** for any
 remaining credential or local service steps.
 
-**Team status.** EL Hub publishes your install states (plugin IDs and
-installed or not, nothing else) to your Buzz community as a kind 30315 event
-with `d` = `enrichlayer.hub/status`. Open **Team status** on the EL Hub page
-to see which members have every plugin, which are missing some, and which
-have not reported (EL Hub not installed or never opened).
+**Team status.** EL Hub publishes your install states to your Buzz community
+as a kind 30315 event with `d` = `enrichlayer.hub/status`. The report holds
+plugin IDs, installed or not, the first 12 characters of the installed
+revision digest and whether your Buzz found an update, nothing else. Open
+**Team status** on the EL Hub page to see who is all set and up to date, who
+is missing plugins, whose plugins are out of date, and who has not reported
+(EL Hub not installed or never opened).
+
+Update information comes from your own Buzz update checker, so EL Hub needs
+no extra access. It shows **Up to date** only after a recent check found
+nothing newer for a plugin installed from Git. Folder installs and Buzz
+versions without the checker show the update status as unknown, as do all
+plugins when update checks are turned off. Buzz does not tell plugins about
+update checks turned off for a single plugin, so that plugin can show as up
+to date. When a plugin is out of date, choose **Update** on
+EL Hub to open Buzz's update review. Reports from older EL Hub versions show
+that the update status was not reported.
 
 Already using **Recommended by Vertical Int**? Keep your managed source.
 The public and managed editions share plugin IDs. Use the

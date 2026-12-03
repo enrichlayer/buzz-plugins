@@ -5,6 +5,8 @@ import {
   ARCHIVED_KIND, CATALOG, REPORT_REFRESH_MS, REPORT_STALE_MS, ROSTER_KIND, STATUS_D, STATUS_KIND,
   ageText, apply, loadTeam, buildStatusPayload, buildTeamRows, confirmSend, latestReports, parseArchived, parseRoster,
   parseStatusEvent, publishDue, readLastReport, reportKey, reportState, teamStatusLine, teamSummary, writeLastReport,
+  UPDATE_REFRESH_MS, UPDATE_VERDICT_MS, countStatuses, parsePluginEntry, pluginUpdateState, reportRowState, statusChip, summary,
+  updateRefreshDue,
 } from "./plugin.js";
 
 const H = 60 * 60 * 1000;
@@ -25,25 +27,105 @@ function statusEvent(pubkey, plugins, { at = NOW - H, id = "a".repeat(64), d = S
   };
 }
 const allInstalled = Object.fromEntries(ids.map((id) => [id, "installed"]));
+const v2Event = (pubkey, plugins, opts = {}) =>
+  statusEvent(pubkey, plugins, { ...opts, content: JSON.stringify({ v: 2, plugins, catalog: Object.keys(plugins), updatedAt: new Date(opts.at ?? NOW - H).toISOString() }) });
+const current = (revision = "ab".repeat(6)) => ({ state: "installed", revision, update: "current" });
+const allCurrent = Object.fromEntries(ids.map((id) => [id, current()]));
 
-test("report payload carries install states only, keyed without updatedAt", () => {
+test("report payload v2 carries states, short revisions and update flags only, keyed without updatedAt", () => {
   assert.equal(reportState("installed"), "installed");
   assert.equal(reportState("absent"), "not-installed");
   assert.equal(reportState("unknown"), "unknown");
   assert.equal(reportState(undefined), "unknown");
-  const p = buildStatusPayload({ "enrichlayer.setup": "installed", "enrichlayer.linear": "absent" }, [...ids, "Bad Id", "enrichlayer.setup"], NOW);
+  const full = "0123456789abcdef".repeat(4);
+  const newer = "fedcba9876543210".repeat(4);
+  const details = {
+    "enrichlayer.setup": { revision: full, update: "available", latest: newer, token: "secret-token", checkedAt: NOW },
+    "enrichlayer.linear": { revision: full, update: "current" },
+    "enrichlayer.review": { update: "bogus", revision: "/home/me" },
+  };
+  const statuses = { "enrichlayer.setup": "installed", "enrichlayer.linear": "absent", "enrichlayer.review": "installed" };
+  const p = buildStatusPayload(statuses, [...ids, "Bad Id", "enrichlayer.setup"], NOW, details);
   assert.deepEqual(p, {
-    v: 1,
-    plugins: { "enrichlayer.setup": "installed", "enrichlayer.linear": "not-installed", "enrichlayer.review": "unknown" },
+    v: 2,
+    plugins: {
+      "enrichlayer.setup": { state: "installed", revision: "0123456789ab", update: "available", latest: "fedcba987654" },
+      "enrichlayer.linear": { state: "not-installed" },
+      "enrichlayer.review": { state: "installed", update: "unknown" },
+    },
     catalog: ids,
     updatedAt: "2026-12-03T12:00:00.000Z",
   });
+  assert.ok(!JSON.stringify(p).includes("secret-token"), "update tokens are never published");
+  assert.ok(!JSON.stringify(p).includes("/home"));
   assert.deepEqual(Object.keys(p).sort(), ["catalog", "plugins", "updatedAt", "v"]);
-  const later = buildStatusPayload({ "enrichlayer.linear": "absent", "enrichlayer.setup": "installed" }, [...ids].reverse(), NOW + 5 * H);
-  assert.equal(reportKey(later), reportKey(p), "order and time do not change the key");
-  const changed = buildStatusPayload({ "enrichlayer.setup": "installed", "enrichlayer.linear": "installed" }, ids, NOW);
-  assert.notEqual(reportKey(changed), reportKey(p));
+  // Without details (older host): installed plugins report update unknown.
+  assert.deepEqual(buildStatusPayload({ "enrichlayer.setup": "installed" }, ["enrichlayer.setup"], NOW).plugins, { "enrichlayer.setup": { state: "installed", update: "unknown" } });
+
+  const later = buildStatusPayload({ ...statuses }, [...ids].reverse(), NOW + 5 * H, { ...details, "enrichlayer.setup": { ...details["enrichlayer.setup"], token: "other" } });
+  assert.equal(reportKey(later), reportKey(p), "order, time and tokens do not change the key");
+  const installedNow = buildStatusPayload({ ...statuses, "enrichlayer.linear": "installed" }, ids, NOW, details);
+  assert.notEqual(reportKey(installedNow), reportKey(p));
+  const updated = buildStatusPayload(statuses, ids, NOW, { ...details, "enrichlayer.setup": { revision: newer, update: "current" } });
+  assert.notEqual(reportKey(updated), reportKey(p), "an update changes revision and flag");
+  const verdictOnly = buildStatusPayload(statuses, ids, NOW, { ...details, "enrichlayer.review": { update: "current" } });
+  assert.notEqual(reportKey(verdictOnly), reportKey(p), "a new verdict alone changes the key");
   assert.deepEqual(buildStatusPayload(null, null, NOW).plugins, {});
+});
+
+test("update verdict comes from Buzz's own checker and never infers current from a stale check", () => {
+  const id = "enrichlayer.setup";
+  const rev = "1".repeat(64);
+  const cand = { token: "t1", id, name: "Setup", installedRevision: rev, candidateRevision: "2".repeat(64) };
+  const fresh = { status: "fresh", checkedAt: NOW - 60_000, candidates: [], errors: [] };
+  const base = { id, status: "installed", source: "git", revision: rev, now: NOW };
+  assert.deepEqual(pluginUpdateState({ ...base, status: "absent", snapshot: fresh }), {});
+  assert.deepEqual(pluginUpdateState({ ...base, snapshot: { ...fresh, candidates: [cand] } }),
+    { revision: rev, update: "available", token: "t1", latest: "222222222222" });
+  // A candidate still listed while it is stale is still a known update.
+  assert.equal(pluginUpdateState({ ...base, snapshot: { ...fresh, status: "stale", candidates: [cand] } }).update, "available");
+  // A candidate for a revision no longer installed (already updated) is not a verdict.
+  assert.equal(pluginUpdateState({ ...base, revision: "3".repeat(64), snapshot: { ...fresh, candidates: [cand] } }).update, "unknown");
+  // No digest API: the candidate's installed revision is used.
+  assert.equal(pluginUpdateState({ ...base, revision: undefined, snapshot: { ...fresh, candidates: [cand] } }).revision, rev);
+  assert.deepEqual(pluginUpdateState({ ...base, snapshot: fresh }), { revision: rev, update: "current", checkedAt: NOW - 60_000 });
+  assert.equal(pluginUpdateState({ ...base, snapshot: { ...fresh, status: "error", errors: [{ id: "other", message: "x" }] } }).update, "current");
+  assert.equal(pluginUpdateState({ ...base, snapshot: { ...fresh, status: "error", errors: [{ id, message: "x" }] } }).update, "unknown");
+  for (const source of ["folder", "url", "bundled", "unavailable", undefined]) {
+    assert.equal(pluginUpdateState({ ...base, source, snapshot: fresh }).update, "unknown", `${source} is not checked by Buzz`);
+  }
+  for (const status of ["stale", "checking", "disabled", "unavailable"]) {
+    assert.equal(pluginUpdateState({ ...base, snapshot: { ...fresh, status } }).update, "unknown", status);
+  }
+  assert.deepEqual(pluginUpdateState({ ...base, revision: undefined, source: undefined, snapshot: null }), { update: "unknown" }, "no update API");
+  // An earlier current verdict holds for 24h while the same revision stays installed.
+  const previous = { revision: rev, update: "current", at: NOW - 3 * H };
+  const stale = { ...fresh, status: "stale" };
+  assert.equal(pluginUpdateState({ ...base, snapshot: stale, previous }).update, "current");
+  assert.equal(pluginUpdateState({ ...base, snapshot: stale, previous: { ...previous, revision: "4".repeat(64) } }).update, "unknown");
+  assert.equal(pluginUpdateState({ ...base, snapshot: stale, previous: { ...previous, at: NOW - UPDATE_VERDICT_MS } }).update, "unknown");
+
+  assert.equal(updateRefreshDue(null, 0, NOW), false);
+  assert.equal(updateRefreshDue({ status: "fresh", checkedAt: 0 }, 0, NOW), false);
+  assert.equal(updateRefreshDue({ status: "disabled", checkedAt: null }, 0, NOW), false);
+  assert.equal(updateRefreshDue({ status: "stale", checkedAt: null }, 0, NOW), true);
+  assert.equal(updateRefreshDue({ status: "stale", checkedAt: NOW - H }, 0, NOW), false);
+  assert.equal(updateRefreshDue({ status: "stale", checkedAt: NOW - UPDATE_REFRESH_MS }, NOW - H, NOW), false, "Hub tried an hour ago");
+  assert.equal(updateRefreshDue({ status: "stale", checkedAt: NOW - UPDATE_REFRESH_MS }, NOW - UPDATE_REFRESH_MS, NOW), true);
+});
+
+test("own checklist counts and labels out-of-date plugins", () => {
+  const rows = [{ ok: true, id: "a" }, { ok: true, id: "b" }, { ok: true, id: "c" }, { ok: false }];
+  const c = countStatuses(rows, { a: "installed", b: "installed", c: "absent" }, { a: { update: "available" }, b: { update: "current" } });
+  assert.deepEqual(c, { missing: 1, unknown: 0, installed: 2, outdated: 1 });
+  assert.equal(summary(c), "1 to install, 1 to update");
+  assert.equal(summary({ missing: 0, unknown: 0, outdated: 2 }), "2 to update");
+  assert.equal(summary({ missing: 0, unknown: 0 }), "All installed");
+  assert.equal(statusChip("installed", "available"), "Update available");
+  assert.equal(statusChip("installed", "current"), "Up to date");
+  assert.equal(statusChip("installed", "unknown"), "Installed");
+  assert.equal(statusChip("installed"), "Installed");
+  assert.equal(statusChip("absent", "available"), "Not installed");
 });
 
 test("publish only when changed or the last one is 24h old", () => {
@@ -75,14 +157,15 @@ test("last-publish store is per community and identity and tolerates garbage", (
 test("status events parse strictly; latest per author wins", () => {
   const alice = pk(1);
   const ok = parseStatusEvent(statusEvent(alice, { ...allInstalled, "Bad Id": "installed", "enrichlayer.deck": "maybe" }));
-  assert.deepEqual(ok.plugins, allInstalled);
+  assert.deepEqual(ok.plugins, Object.fromEntries(ids.map((id) => [id, { state: "installed", update: "unknown" }])), "v1 reads as update unknown");
+  assert.equal(ok.version, 1);
   assert.equal(ok.pubkey, alice);
   assert.equal(ok.createdAt, Math.floor((NOW - H) / 1000) * 1000);
   for (const bad of [
     statusEvent(alice, allInstalled, { d: "general" }),
     statusEvent(alice, allInstalled, { extraTags: [["d", STATUS_D]] }),
     statusEvent(alice, allInstalled, { content: "not json" }),
-    statusEvent(alice, allInstalled, { content: JSON.stringify({ v: 2, plugins: {} }) }),
+    statusEvent(alice, allInstalled, { content: JSON.stringify({ v: 3, plugins: {} }) }),
     statusEvent(alice, allInstalled, { content: JSON.stringify({ v: 1, plugins: [] }) }),
     { ...statusEvent(alice, allInstalled), kind: 30078 },
     { ...statusEvent(alice, allInstalled), pubkey: "ALICE" },
@@ -100,8 +183,57 @@ test("status events parse strictly; latest per author wins", () => {
     "junk",
   ]);
   assert.equal(reports.size, 2);
-  assert.deepEqual(reports.get(alice).plugins, allInstalled);
-  assert.deepEqual(reports.get(bob).plugins, allInstalled);
+  assert.equal(reports.get(alice).plugins["enrichlayer.setup"].state, "installed");
+  assert.equal(reports.get(bob).plugins["enrichlayer.setup"].state, "installed");
+});
+
+test("v2 status events parse strictly; v1 and v2 coexist", () => {
+  const v2 = parseStatusEvent(v2Event(pk(1), {
+    "enrichlayer.setup": { state: "installed", revision: "ABCDEF0123456789ff", update: "available", latest: "1234567890abcdef", email: "x@y.z" },
+    "enrichlayer.linear": { state: "installed", update: "weird", revision: "../etc" },
+    "enrichlayer.review": { state: "not-installed", update: "current" },
+    "enrichlayer.deck": "installed",
+    "enrichlayer.coding": { state: "maybe" },
+  }));
+  assert.equal(v2.version, 2);
+  assert.deepEqual(v2.plugins, {
+    "enrichlayer.setup": { state: "installed", revision: "abcdef012345", update: "available", latest: "1234567890ab" },
+    "enrichlayer.linear": { state: "installed", update: "unknown" },
+    "enrichlayer.review": { state: "not-installed" },
+  });
+  assert.deepEqual(parsePluginEntry("not-installed", 1), { state: "not-installed" });
+  assert.equal(parsePluginEntry({ state: "installed" }, 1), null, "v1 entries are strings");
+  assert.equal(parsePluginEntry("installed", 2), null, "v2 entries are objects");
+  assert.deepEqual(parsePluginEntry({ state: "installed", update: "current", latest: "1234567" }, 2), { state: "installed", update: "current" }, "latest only with an update");
+  // A v2 report replaces the same author's older v1 report.
+  const reports = latestReports([statusEvent(pk(1), allInstalled, { at: NOW - 2 * H, id: "1".repeat(64) }), v2Event(pk(1), allCurrent, { at: NOW - H, id: "2".repeat(64) })]);
+  assert.equal(reports.get(pk(1)).version, 2);
+});
+
+test("row state combines missing and out of date; v1 reports read as update unknown", () => {
+  const names = new Map(catalog.map((c) => [c.id, c.name]));
+  const outdated = { state: "installed", update: "available" };
+  const both = reportRowState({ plugins: { "enrichlayer.setup": outdated, "enrichlayer.linear": { state: "not-installed" }, "enrichlayer.review": outdated } }, ids, names);
+  assert.equal(both.state, "missing");
+  assert.deepEqual([both.missing, both.outdated], [["Linear"], ["Setup", "Reviews"]]);
+  assert.equal(teamStatusLine({ ...both }), "Missing: Linear · Out of date: Setup, Reviews");
+  const only = reportRowState({ plugins: { ...allCurrent, "enrichlayer.review": outdated } }, ids, names);
+  assert.equal(only.state, "outdated");
+  assert.equal(teamStatusLine(only), "Out of date: Reviews");
+  const fine = reportRowState({ plugins: allCurrent }, ids, names);
+  assert.equal(fine.state, "all-set");
+  assert.equal(teamStatusLine(fine), "All set & up to date");
+  const someUnknown = reportRowState({ plugins: { ...allCurrent, "enrichlayer.linear": { state: "installed", update: "unknown" } } }, ids, names);
+  assert.equal(someUnknown.state, "unchecked");
+  assert.equal(teamStatusLine(someUnknown), "All installed · Update status unknown: Linear");
+  const v1 = parseStatusEvent(statusEvent(pk(1), allInstalled));
+  const v1Row = { ...reportRowState(v1, ids, names), version: 1 };
+  assert.equal(v1Row.state, "unchecked");
+  assert.equal(teamStatusLine(v1Row), "All installed · Update status not reported (older EL Hub)");
+  const v1Missing = reportRowState(parseStatusEvent(statusEvent(pk(1), { ...allInstalled, "enrichlayer.setup": "not-installed" })), ids, names);
+  assert.equal(teamStatusLine(v1Missing), "Missing: Setup");
+  const unclear = reportRowState({ plugins: { ...allCurrent, "enrichlayer.review": { state: "unknown" } } }, ids, names);
+  assert.equal(teamStatusLine(unclear), "Could not check: Reviews");
 });
 
 test("roster comes only from the relay-signed member list", () => {
@@ -127,15 +259,19 @@ test("roster comes only from the relay-signed member list", () => {
 });
 
 test("team rows: roster x reports, agents and archived dropped, missing members found, stale flagged", () => {
-  const [owner, ana, ben, cat, agent, gone, outsider, dan] = [1, 2, 3, 4, 5, 6, 7, 8].map(pk);
+  const [owner, ana, ben, cat, agent, gone, outsider, dan, eve, fay] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(pk);
   const roster = [
     { pubkey: owner, role: "owner" }, { pubkey: ana, role: "member" }, { pubkey: ben, role: "member" },
     { pubkey: cat, role: "admin" }, { pubkey: agent, role: "member" }, { pubkey: gone, role: "member" },
-    { pubkey: dan, role: "member" }, { pubkey: ana, role: "member" },
+    { pubkey: dan, role: "member" }, { pubkey: ana, role: "member" }, { pubkey: eve, role: "member" }, { pubkey: fay, role: "member" },
   ];
+  const outdated = { state: "installed", revision: "cd".repeat(6), update: "available" };
   const reports = latestReports([
-    statusEvent(owner, allInstalled, { at: NOW - 2 * H }),
+    v2Event(owner, allCurrent, { at: NOW - 2 * H }),
+    // v1 (older Hub): missing found, update state unknown.
     statusEvent(ana, { ...allInstalled, "enrichlayer.linear": "not-installed", "enrichlayer.review": "not-installed" }),
+    v2Event(eve, { ...allCurrent, "enrichlayer.review": outdated }),
+    v2Event(fay, { ...allCurrent, "enrichlayer.setup": { state: "not-installed" }, "enrichlayer.linear": outdated }),
     // cat's Hub predates enrichlayer.review: that id counts as unclear, not missing.
     statusEvent(cat, { "enrichlayer.setup": "installed", "enrichlayer.linear": "installed" }),
     statusEvent(agent, { "enrichlayer.setup": "not-installed" }),
@@ -145,21 +281,24 @@ test("team rows: roster x reports, agents and archived dropped, missing members 
   const profiles = new Map([
     [owner, { name: "Owner" }], [ana, { name: "Ana", picture: "https://img.example/a.png" }],
     [ben, { name: "Ben", picture: "javascript:alert(1)" }], [cat, { name: "Cat" }],
-    [agent, { name: "Bot", isAgent: true }], [dan, { name: "Dan" }],
+    [agent, { name: "Bot", isAgent: true }], [dan, { name: "Dan" }], [eve, { name: "Eve" }], [fay, { name: "Fay" }],
   ]);
   const { rows, counts, rosterAvailable } = buildTeamRows({
     roster, reports, catalog, profile: (k) => profiles.get(k), archived: new Set([gone]), now: NOW,
   });
   assert.equal(rosterAvailable, true);
-  assert.deepEqual(counts, { allSet: 2, missing: 1, noReport: 1, unclear: 1, agents: 1, archived: 1 });
+  assert.deepEqual(counts, { upToDate: 1, missing: 2, outdated: 2, noReport: 1, unclear: 1, unchecked: 1, agents: 1, archived: 1 });
   assert.deepEqual(rows.map((r) => [r.name, r.state]), [
-    ["Ana", "missing"], ["Ben", "no-report"], ["Cat", "unclear"], ["Dan", "all-set"], ["Owner", "all-set"],
+    ["Ana", "missing"], ["Fay", "missing"], ["Eve", "outdated"], ["Ben", "no-report"], ["Cat", "unclear"], ["Dan", "unchecked"], ["Owner", "all-set"],
   ]);
   const by = Object.fromEntries(rows.map((r) => [r.name, r]));
   assert.equal(teamStatusLine(by.Ana), "Missing: Linear, Reviews");
+  assert.equal(teamStatusLine(by.Fay), "Missing: Setup · Out of date: Linear");
+  assert.equal(teamStatusLine(by.Eve), "Out of date: Reviews");
   assert.equal(teamStatusLine(by.Ben), "No report (Hub not installed or never opened)");
   assert.equal(teamStatusLine(by.Cat), "Could not check: Reviews");
-  assert.equal(teamStatusLine(by.Owner), "All set");
+  assert.equal(teamStatusLine(by.Dan), "All installed · Update status not reported (older EL Hub)");
+  assert.equal(teamStatusLine(by.Owner), "All set & up to date");
   assert.equal(by.Ana.picture, "https://img.example/a.png");
   assert.equal(by.Ben.picture, undefined, "only https pictures");
   assert.equal(by.Ben.reportedAt, null);
@@ -169,8 +308,8 @@ test("team rows: roster x reports, agents and archived dropped, missing members 
   assert.equal(by.Cat.role, "admin");
   assert.ok(!rows.some((r) => r.pubkey === outsider), "a reporter who is not a member is left out");
   assert.ok(!rows.some((r) => r.pubkey === agent || r.pubkey === gone));
-  assert.equal(teamSummary(counts), "2 all set / 1 missing / 1 no report / 1 could not check");
-  assert.equal(teamSummary({ allSet: 3, missing: 0, noReport: 2, unclear: 0 }), "3 all set / 0 missing / 2 no report");
+  assert.equal(teamSummary(counts), "1 up to date / 2 missing / 2 out of date / 1 no report / 1 update status unknown / 1 could not check");
+  assert.equal(teamSummary({ upToDate: 3, missing: 0, outdated: 1, noReport: 2, unclear: 0, unchecked: 0 }), "3 up to date / 0 missing / 1 out of date / 2 no report");
 });
 
 test("team rows without a roster list the reporters only; unknown profiles get a short key", () => {
@@ -178,12 +317,12 @@ test("team rows without a roster list the reporters only; unknown profiles get a
   const { rows, counts, rosterAvailable } = buildTeamRows({ roster: null, reports, catalog, now: NOW });
   assert.equal(rosterAvailable, false);
   assert.equal(counts.noReport, 0, "nobody without a report can be found without the roster");
-  assert.deepEqual(rows.map((r) => r.state), ["missing", "all-set"]);
+  assert.deepEqual(rows.map((r) => r.state), ["missing", "unchecked"], "v1 reports: update state unknown");
   assert.equal(rows[0].name, `${pk(2).slice(0, 8)}…`);
   const empty = buildTeamRows({ roster: [], reports: new Map(), catalog, now: NOW });
   assert.deepEqual(empty.rows, []);
   const throwing = buildTeamRows({ roster: [{ pubkey: pk(1) }], reports, catalog, profile: () => { throw new Error("x"); }, now: NOW });
-  assert.equal(throwing.rows[0].state, "all-set");
+  assert.equal(throwing.rows[0].state, "unchecked");
 });
 
 test("age text", () => {
@@ -233,7 +372,7 @@ test("confirmSend resolves only once the relay accepted the event", async () => 
 });
 
 // Reporter, through apply with a fake relay service. Not the Buzz host: a live check is still needed.
-function harness({ outbox, statuses, store = new Map(), relayAuthor = "f".repeat(64) }) {
+function harness({ outbox, statuses, store = new Map(), relayAuthor = "f".repeat(64), installerExtra = {} }) {
   globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
   const session = { viewer: pk(1), relayAuthor, outbox, read: async () => [] };
   const subs = [];
@@ -242,6 +381,7 @@ function harness({ outbox, statuses, store = new Map(), relayAuthor = "f".repeat
     pluginInstaller: {
       getInstallationStatus: (id) => statuses[id] ?? "absent",
       subscribeInstallationStatus: (_id, fn) => { subs.push(fn); return () => {}; },
+      ...installerExtra,
     },
     relay: { snapshot: () => ({ status: "ready", session }), subscribe: () => () => {} },
   };
@@ -268,8 +408,9 @@ test("reporter publishes one 30315 report, skips unchanged, re-sends on change",
   assert.deepEqual(ev.tags, [["d", STATUS_D]]);
   const body = JSON.parse(ev.content);
   assert.deepEqual(Object.keys(body).sort(), ["catalog", "plugins", "updatedAt", "v"]);
-  assert.equal(body.plugins["enrichlayer.deck"], "not-installed");
-  assert.equal(body.plugins["enrichlayer.linear"], "installed");
+  assert.equal(body.v, 2);
+  assert.deepEqual(body.plugins["enrichlayer.deck"], { state: "not-installed" });
+  assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", update: "unknown" }, "host without update API");
   assert.deepEqual(body.catalog, CATALOG.map((c) => c.id));
   a.stop();
 
@@ -284,12 +425,60 @@ test("reporter publishes one 30315 report, skips unchanged, re-sends on change",
   mock.timers.tick(3000);
   await settle();
   assert.equal(outbox.sent.length, 2);
-  assert.equal(JSON.parse(outbox.sent[1].content).plugins["enrichlayer.deck"], "installed");
+  assert.equal(JSON.parse(outbox.sent[1].content).plugins["enrichlayer.deck"].state, "installed");
   // The hourly check re-sends the same content once it is 24h old.
   mock.timers.tick(REPORT_REFRESH_MS);
   await settle();
   assert.equal(outbox.sent.length, 3);
   b.stop();
+});
+
+test("reporter asks Buzz's checker once, publishes update flags, keeps current while the check ages", async (t) => {
+  t.after(() => { mock.timers.reset(); delete globalThis.localStorage; });
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
+  const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
+  const rev = (id) => (id === "enrichlayer.deck" ? "d" : "e").repeat(64);
+  let snapshot = { status: "stale", checkedAt: null, candidates: [], errors: [] };
+  const listeners = new Set();
+  let refreshes = 0;
+  const queued = [];
+  const updates = {
+    getSnapshot: () => snapshot,
+    subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    async refresh() {
+      refreshes++;
+      snapshot = { status: "fresh", checkedAt: Date.now(), errors: [], candidates: [
+        { token: "tok-deck", id: "enrichlayer.deck", name: "Operator", installedRevision: rev("enrichlayer.deck"), candidateRevision: "9".repeat(64) },
+      ] };
+      for (const fn of listeners) fn();
+      return snapshot;
+    },
+    queueUpdates: (tokens) => { queued.push(tokens); return { id: "q1", status: "queued", items: [] }; },
+  };
+  const outbox = fakeOutbox();
+  const a = harness({ outbox, statuses, installerExtra: {
+    updates,
+    getInstallationSource: (id) => (id === "enrichlayer.coding" ? "folder" : "git"),
+    getInstallationArtifactHash: (id) => ({ status: "available", sha256: rev(id) }),
+  } });
+  mock.timers.tick(3000);
+  await settle();
+  assert.equal(refreshes, 1, "a stale check is refreshed once");
+  assert.equal(outbox.sent.length, 1);
+  const body = JSON.parse(outbox.sent[0].content);
+  assert.deepEqual(body.plugins["enrichlayer.deck"], { state: "installed", revision: "dddddddddddd", update: "available", latest: "999999999999" });
+  assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", revision: "eeeeeeeeeeee", update: "current" });
+  assert.equal(body.plugins["enrichlayer.coding"].update, "unknown", "a folder install is not checked by Buzz");
+  assert.ok(!outbox.sent[0].content.includes("tok-deck"));
+
+  // The check ages past Buzz's 1h freshness: the current verdicts hold, so nothing is re-sent.
+  snapshot = { ...snapshot, status: "stale" };
+  for (const fn of listeners) fn();
+  mock.timers.tick(3000);
+  await settle();
+  assert.equal(outbox.sent.length, 1);
+  assert.equal(refreshes, 1, "no refresh within 12h of the last check");
+  a.stop();
 });
 
 test("reporter degrades quietly: unsupported kind, refused send, no session", async (t) => {
@@ -343,7 +532,7 @@ test("loadTeam reads reports by kind and d, the relay member list, and profiles"
   assert.deepEqual(filters[1].f, [{ kinds: [ROSTER_KIND], authors: [relay], limit: 1 }, { kinds: [ARCHIVED_KIND], authors: [relay], limit: 1 }]);
   assert.deepEqual(ensured.sort(), [pk(1), pk(2), pk(5)]);
   assert.equal(view.rosterAvailable, true);
-  assert.deepEqual(view.rows.map((r) => [r.name, r.state]), [["Ana", "no-report"], ["Owner", "all-set"]]);
+  assert.deepEqual(view.rows.map((r) => [r.name, r.state]), [["Ana", "no-report"], ["Owner", "unchecked"]]);
   assert.equal(view.counts.agents, 1);
 
   // Roster read refused: reporters only, with the reason kept for the UI.

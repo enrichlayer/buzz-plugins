@@ -3,7 +3,8 @@ const BUZZ_COMPONENT_CSS = "/* Buzz adapter for el-lander packages/ui/{Buttons,I
 // install review for each missing one, and reminds people while something is missing.
 // Buzz plugin API v1: single self-contained module, React from ctx.react, no imports, no build step.
 // No host grants, no network, no secrets. Local writes: two localStorage keys (reminder time, last status report).
-// Relay write: one team-status report per person (see "Team status" below), plugin install states only.
+// Relay write: one team-status report per person (see "Team status" below): plugin ids, install states,
+// short installed revisions and update flags only. Update checks are Buzz's own (pluginInstaller.updates).
 //
 // Add it once (Settings > Plugins > Add a plugin, this repository, folder `hub`), then install the
 // rest from its page. It never installs silently: every Install button opens Buzz's review.
@@ -33,6 +34,7 @@ const REMINDER_CHECK_MS = 60 * 60 * 1000;
 /** Dock icon: the Enrich Layer logomark on a dark tile, as an SVG data URL (the pages API takes data:image URLs only). */
 export const DOCK_ICON = "data:image/svg+xml," + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#282828"/><svg x="12" y="10" width="40" height="44" viewBox="6 3 40 44"><polygon points="7.261 18.9527 32.827 14.916 15.2552 12.7424 7.261 18.9527" fill="#688466"/><polygon points="7.2611 12.2248 7.261 18.9527 15.2552 12.7424 7.2611 12.2248" fill="#597358"/><polygon points="15.2552 12.7424 32.827 14.916 36.8637 4.1514 15.2552 12.7424" fill="#8eaa8c"/><polygon points="7.261 32.7449 26.0991 32.0721 13.1011 27.2819 7.261 32.7449" fill="#688466"/><polygon points="7.2611 25.3442 7.261 32.7449 13.1011 27.2819 7.2611 25.3442" fill="#597358"/><polygon points="13.1011 27.2819 26.0991 32.0721 30.1358 19.9619 13.1011 27.2819" fill="#8eaa8c"/><polygon points="30.1357 19.9621 7.2611 25.3442 13.1011 27.2819 30.1357 19.9621" fill="#769174"/><polygon points="7.2611 12.2248 15.2552 12.7424 36.8635 4.1514 7.2611 12.2248" fill="#769174"/><polygon points="7.261 45.8643 32.827 45.8643 15.2552 41.4196 7.261 45.8643" fill="#688466"/><polygon points="7.2612 39.1364 7.261 45.8643 15.2552 41.4196 7.2612 39.1364" fill="#597358"/><polygon points="15.2552 41.4196 32.827 45.8643 36.8637 35.8046 15.2552 41.4196" fill="#8eaa8c"/><polygon points="7.2612 39.1364 15.2552 41.4195 36.8637 35.8046 7.2612 39.1364" fill="#769174"/><path d="M44.9372,12.2248v6.7279l-12.1102-4.0367,4.0367-10.7646,8.0735,8.0735ZM26.0991,32.0721l18.8381.6728v-7.4007l-14.8014-5.3823-4.0367,12.1102ZM32.827,45.8643h12.1102v-6.7279l-8.0735-3.3317-4.0367,10.0596Z" fill="#f3eee8"/></svg></svg>');
+const UPDATE_HINT = "Buzz could not open the update review here. In Settings → Plugins → Manage plugins, choose Look for updates, then Update.";
 const INSTALL_HINT = "In Settings → Plugins → Manage plugins → Add, use github.com/enrichlayer/buzz-plugins on main and select folder ";
 
 /**
@@ -168,28 +170,35 @@ export function readStatus(installer, id) {
   }
 }
 
-/** Counts over the valid rows: { missing, unknown, installed }. */
-export function countStatuses(rows, statuses) {
-  const out = { missing: 0, unknown: 0, installed: 0 };
+/** Counts over the valid rows: { missing, unknown, installed, outdated }. details: { id: { update } }. */
+export function countStatuses(rows, statuses, details) {
+  const out = { missing: 0, unknown: 0, installed: 0, outdated: 0 };
   for (const r of rows) {
     if (!r.ok) continue;
     const s = statuses[r.id];
-    if (s === "installed") out.installed++;
-    else if (s === "absent") out.missing++;
+    if (s === "installed") {
+      out.installed++;
+      if (details?.[r.id]?.update === "available") out.outdated++;
+    } else if (s === "absent") out.missing++;
     else out.unknown++;
   }
   return out;
 }
 
 /** Page header text. */
-export function summary({ missing, unknown }) {
-  if (missing > 0) return `${missing} to install`;
+export function summary({ missing, unknown, outdated = 0 }) {
+  const parts = [];
+  if (missing > 0) parts.push(`${missing} to install`);
+  if (outdated > 0) parts.push(`${outdated} to update`);
+  if (parts.length) return parts.join(", ");
   if (unknown > 0) return "Could not check yet";
   return "All installed";
 }
 
-export function statusChip(status) {
-  return status === "installed" ? "Installed" : status === "absent" ? "Not installed" : "Unknown";
+/** Checklist chip. update: "available" | "current" | "unknown" | undefined (only read when installed). */
+export function statusChip(status, update) {
+  if (status === "installed") return update === "available" ? "Update available" : update === "current" ? "Up to date" : "Installed";
+  return status === "absent" ? "Not installed" : "Unknown";
 }
 
 export function reminderText(missing) {
@@ -234,17 +243,124 @@ export function reportState(status) {
   return status === "installed" ? "installed" : status === "absent" ? "not-installed" : "unknown";
 }
 
-/** The report content for this person: { v: 1, plugins: { id: state }, catalog: [ids], updatedAt }. */
-export function buildStatusPayload(statuses, ids, now) {
+// ---- Update state, from what this person's own Buzz reports (no network, no grants) ----
+//
+// Checked against upstream block/buzz-app src/plugins/installer.ts and updates.ts:
+// - pluginInstaller.getInstallationArtifactHash(id) (optional, newer hosts) returns the SHA-256 Buzz
+//   recorded for the installed revision. Buzz exposes no manifest version and no git commit to
+//   plugins, so this digest is the installed "revision". Reports carry its first 12 hex characters.
+// - pluginInstaller.updates (optional) is Buzz's own update checker: getSnapshot() gives an aggregate
+//   status plus known candidates { token, id, installedRevision, candidateRevision } and errors.
+//   Absence from candidates is not a per-plugin verdict, so "current" is only claimed when the check
+//   is fresh (Buzz: under 1h old, sources unchanged), the plugin came from git (the only source Buzz
+//   checks) and it has no candidate and no error. A "current" verdict is kept for 24h while the same
+//   revision stays installed, so the report does not flip to unknown when the 1h freshness lapses.
+// - updates.queueUpdates([token]) opens Buzz's own update review; it never updates silently.
+export const REVISION_CHARS = 12;
+export const UPDATE_VERDICT_MS = 24 * 60 * 60 * 1000;
+export const UPDATE_REFRESH_MS = 12 * 60 * 60 * 1000;
+const UPDATE_STATES = new Set(["available", "current", "unknown"]);
+const REVISION_RE = /^[0-9a-f]{7,64}$/;
+const shortRevision = (v) => (typeof v === "string" && REVISION_RE.test(v.toLowerCase()) ? v.toLowerCase().slice(0, REVISION_CHARS) : undefined);
+
+/** The update snapshot, or null when this Buzz has no update checker for plugins. Never throws. */
+export function readUpdateSnapshot(installer) {
+  try {
+    const s = installer?.updates?.getSnapshot?.();
+    return s && typeof s === "object" ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Installed revision digest from getInstallationArtifactHash, or undefined. Never throws. */
+export function readRevision(installer, id) {
+  try {
+    const r = installer?.getInstallationArtifactHash?.(id);
+    return r?.status === "available" && typeof r.sha256 === "string" && /^[0-9a-f]{64}$/.test(r.sha256) ? r.sha256 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Saved source kind ("git" | "url" | "folder" | "bundled" | ...) or undefined. Never throws. */
+export function readSource(installer, id) {
+  try {
+    const s = installer?.getInstallationSource?.(id);
+    return typeof s === "string" ? s : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Update verdict for one plugin: { update?, revision?, latest?, token?, checkedAt? }.
+ * id: plugin id; status: installer status; source: saved source kind; revision: full installed digest or undefined;
+ * snapshot: updates.getSnapshot() or null; previous: an earlier { revision, update: "current", at }.
+ * update is set only for installed plugins and is "available" | "current" | "unknown".
+ */
+export function pluginUpdateState({ id, status, source, revision, snapshot, previous, now }) {
+  if (status !== "installed") return {};
+  const candidates = Array.isArray(snapshot?.candidates) ? snapshot.candidates : [];
+  const errors = Array.isArray(snapshot?.errors) ? snapshot.errors : [];
+  const candidate = candidates.find((c) => c && c.id === id);
+  const rev = revision ?? (candidate && /^[0-9a-f]{64}$/.test(candidate.installedRevision) ? candidate.installedRevision : undefined);
+  const base = rev ? { revision: rev } : {};
+  // A candidate for a different installed revision is left over from before an update: not a verdict.
+  if (candidate && typeof candidate.token === "string" && (!revision || candidate.installedRevision === revision)) {
+    const latest = shortRevision(candidate.candidateRevision);
+    return { ...base, update: "available", token: candidate.token, ...(latest ? { latest } : {}) };
+  }
+  if (candidate || errors.some((e) => e && e.id === id) || source !== "git") return { ...base, update: "unknown" };
+  const checkedAt = Number(snapshot?.checkedAt);
+  if ((snapshot?.status === "fresh" || snapshot?.status === "error") && Number.isFinite(checkedAt) && checkedAt > 0) {
+    return { ...base, update: "current", checkedAt };
+  }
+  const at = Number(previous?.at);
+  if (rev && previous?.update === "current" && previous.revision === rev && Number.isFinite(at) && at <= now && now - at < UPDATE_VERDICT_MS) {
+    return { ...base, update: "current", checkedAt: at };
+  }
+  return { ...base, update: "unknown" };
+}
+
+/** True when Hub should ask Buzz's checker to look again: stale, and nobody checked for 12h. */
+export function updateRefreshDue(snapshot, lastAttempt, now) {
+  if (!snapshot || snapshot.status !== "stale") return false;
+  const checked = Number(snapshot.checkedAt) || 0;
+  const tried = Number(lastAttempt) || 0;
+  return now - Math.max(checked, tried > now ? 0 : tried) >= UPDATE_REFRESH_MS;
+}
+
+/**
+ * The report content for this person:
+ * { v: 2, plugins: { id: { state, revision?, update?, latest? } }, catalog: [ids], updatedAt }.
+ * details: { id: pluginUpdateState(...) }; only state, a 12-character revision, the update flag and
+ * the 12-character newer revision are published (never tokens, paths, errors or account data).
+ */
+export function buildStatusPayload(statuses, ids, now, details) {
   const catalog = [...new Set((Array.isArray(ids) ? ids : []).filter(isValidPluginId))];
   const plugins = {};
-  for (const id of catalog) plugins[id] = reportState(statuses?.[id]);
-  return { v: 1, plugins, catalog, updatedAt: new Date(now).toISOString() };
+  for (const id of catalog) {
+    const state = reportState(statuses?.[id]);
+    const entry = { state };
+    if (state === "installed") {
+      const d = details?.[id] ?? {};
+      const revision = shortRevision(d.revision);
+      if (revision) entry.revision = revision;
+      entry.update = UPDATE_STATES.has(d.update) ? d.update : "unknown";
+      const latest = entry.update === "available" ? shortRevision(d.latest) : undefined;
+      if (latest) entry.latest = latest;
+    }
+    plugins[id] = entry;
+  }
+  return { v: 2, plugins, catalog, updatedAt: new Date(now).toISOString() };
 }
 
 /** Order-independent identity of a payload's meaning; updatedAt is left out on purpose. */
 export function reportKey(payload) {
-  const plugins = Object.entries(payload?.plugins ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const plugins = Object.entries(payload?.plugins ?? {})
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([id, p]) => [id, p && typeof p === "object" ? [p.state, p.revision ?? null, p.update ?? null, p.latest ?? null] : p]);
   return JSON.stringify([[...(payload?.catalog ?? [])].sort(), plugins]);
 }
 
@@ -279,7 +395,24 @@ export function writeLastReport(raw, scope, key, at) {
   return JSON.stringify(Object.fromEntries(kept));
 }
 
-/** A valid status report event as { pubkey, id, createdAt (ms), plugins, catalog }, or null. */
+/** One reported plugin entry (v1 string or v2 object) as { state, revision?, update?, latest? }, or null. */
+export function parsePluginEntry(value, version) {
+  if (version === 1) return REPORT_STATES.has(value) ? { state: value, ...(value === "installed" ? { update: "unknown" } : {}) } : null;
+  if (!value || typeof value !== "object" || Array.isArray(value) || !REPORT_STATES.has(value.state)) return null;
+  const entry = { state: value.state };
+  if (value.state !== "installed") return entry;
+  const revision = shortRevision(value.revision);
+  if (revision) entry.revision = revision;
+  entry.update = UPDATE_STATES.has(value.update) ? value.update : "unknown";
+  const latest = entry.update === "available" ? shortRevision(value.latest) : undefined;
+  if (latest) entry.latest = latest;
+  return entry;
+}
+
+/**
+ * A valid status report event as { pubkey, id, createdAt (ms), version, plugins, catalog }, or null.
+ * plugins: { id: { state, revision?, update?, latest? } }. v1 reports (states only) read as update unknown.
+ */
 export function parseStatusEvent(event) {
   if (!event || typeof event !== "object" || event.kind !== STATUS_KIND || !isHex(event.pubkey)) return null;
   if (!Number.isInteger(event.created_at) || event.created_at <= 0 || !Array.isArray(event.tags)) return null;
@@ -288,13 +421,14 @@ export function parseStatusEvent(event) {
   if (typeof event.content !== "string" || event.content.length > 16384) return null;
   let body;
   try { body = JSON.parse(event.content); } catch { return null; }
-  if (!body || body.v !== 1 || !body.plugins || typeof body.plugins !== "object" || Array.isArray(body.plugins)) return null;
+  if (!body || (body.v !== 1 && body.v !== 2) || !body.plugins || typeof body.plugins !== "object" || Array.isArray(body.plugins)) return null;
   const plugins = {};
-  for (const [id, state] of Object.entries(body.plugins)) {
-    if (isValidPluginId(id) && REPORT_STATES.has(state)) plugins[id] = state;
+  for (const [id, value] of Object.entries(body.plugins)) {
+    const entry = isValidPluginId(id) ? parsePluginEntry(value, body.v) : null;
+    if (entry) plugins[id] = entry;
   }
   const catalog = Array.isArray(body.catalog) ? body.catalog.filter(isValidPluginId) : Object.keys(plugins);
-  return { pubkey: event.pubkey, id: typeof event.id === "string" ? event.id : "", createdAt: event.created_at * 1000, plugins, catalog };
+  return { pubkey: event.pubkey, id: typeof event.id === "string" ? event.id : "", createdAt: event.created_at * 1000, version: body.v, plugins, catalog };
 }
 
 /** NIP-01 replaceable order: newer created_at wins, then the lower id. */
@@ -341,19 +475,40 @@ export function parseArchived(events, authorities) {
   return new Set((list?.tags ?? []).filter((t) => Array.isArray(t) && t[0] === "p" && isHex(t[1])).map((t) => t[1]));
 }
 
-const STATE_ORDER = { missing: 0, "no-report": 1, unclear: 2, "all-set": 3 };
+const STATE_ORDER = { missing: 0, outdated: 1, "no-report": 2, unclear: 3, unchecked: 4, "all-set": 5 };
+
+/**
+ * Per-member lists and state from one parsed report and the catalog ids/names.
+ * missing: not installed; outdated: installed with an update available; unclear: install state unknown
+ * (or not in the report); unchecked: installed, update state unknown (always so for v1 reports).
+ * state: "missing" (also when some are out of date) | "outdated" | "unclear" | "unchecked" | "all-set".
+ */
+export function reportRowState(report, ids, names = new Map()) {
+  const out = { missing: [], outdated: [], unclear: [], unchecked: [] };
+  for (const id of ids) {
+    const p = report?.plugins?.[id];
+    const name = names.get(id) ?? id;
+    if (p?.state === "not-installed") out.missing.push(name);
+    else if (p?.state !== "installed") out.unclear.push(name);
+    else if (p.update === "available") out.outdated.push(name);
+    else if (p.update !== "current") out.unchecked.push(name);
+  }
+  out.state = out.missing.length ? "missing" : out.outdated.length ? "outdated" : out.unclear.length ? "unclear" : out.unchecked.length ? "unchecked" : "all-set";
+  return out;
+}
 
 /**
  * Joins the member roster with the latest reports. With roster null, lists the reporters only.
  * Drops agents (profile isAgent) and archived identities; reporters who are not members are left out.
  * catalog: [{ id, name }] as this Hub knows it; a report that omits an id counts that id as unclear.
+ * counts.missing and counts.outdated count people with any; one person can be in both.
  */
 export function buildTeamRows({ roster, reports, catalog, profile = () => undefined, archived = new Set(), now }) {
   const names = new Map((catalog ?? []).map((r) => [r.id, r.name]));
   const ids = [...names.keys()];
   const reportsMap = reports instanceof Map ? reports : new Map();
   const members = roster ? roster : [...reportsMap.keys()].map((pubkey) => ({ pubkey, role: undefined }));
-  const counts = { allSet: 0, missing: 0, noReport: 0, unclear: 0, agents: 0, archived: 0 };
+  const counts = { upToDate: 0, missing: 0, outdated: 0, noReport: 0, unclear: 0, unchecked: 0, agents: 0, archived: 0 };
   const rows = [];
   const seen = new Set();
   for (const { pubkey, role } of members) {
@@ -366,20 +521,17 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
     const name = typeof p?.name === "string" && p.name.trim() ? p.name.trim() : `${pubkey.slice(0, 8)}…`;
     const picture = typeof p?.picture === "string" && /^https:\/\//.test(p.picture) ? p.picture : undefined;
     const report = reportsMap.get(pubkey);
-    const row = { pubkey, name, picture, role, reportedAt: report ? report.createdAt : null, stale: !!report && now - report.createdAt > REPORT_STALE_MS, missing: [], unclear: [] };
+    const row = { pubkey, name, picture, role, reportedAt: report ? report.createdAt : null, stale: !!report && now - report.createdAt > REPORT_STALE_MS, version: report?.version, missing: [], outdated: [], unclear: [], unchecked: [] };
     if (!report) {
       row.state = "no-report";
       counts.noReport++;
     } else {
-      for (const id of ids) {
-        const s = report.plugins[id];
-        if (s === "not-installed") row.missing.push(names.get(id));
-        else if (s !== "installed") row.unclear.push(names.get(id));
-      }
-      row.state = row.missing.length ? "missing" : row.unclear.length ? "unclear" : "all-set";
-      if (row.state === "missing") counts.missing++;
-      else if (row.state === "unclear") counts.unclear++;
-      else counts.allSet++;
+      Object.assign(row, reportRowState(report, ids, names));
+      if (row.missing.length) counts.missing++;
+      if (row.outdated.length) counts.outdated++;
+      if (row.state === "unclear") counts.unclear++;
+      else if (row.state === "unchecked") counts.unchecked++;
+      else if (row.state === "all-set") counts.upToDate++;
     }
     rows.push(row);
   }
@@ -387,16 +539,25 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
   return { rows, counts, rosterAvailable: !!roster };
 }
 
-/** One line per member. */
+/** One line per member; missing and out of date are combined when both apply. */
 export function teamStatusLine(row) {
-  if (row.state === "all-set") return "All set";
-  if (row.state === "missing") return `Missing: ${row.missing.join(", ")}`;
+  if (row.state === "no-report") return "No report (Hub not installed or never opened)";
+  if (row.state === "all-set") return "All set & up to date";
+  const parts = [];
+  if (row.missing?.length) parts.push(`Missing: ${row.missing.join(", ")}`);
+  if (row.outdated?.length) parts.push(`Out of date: ${row.outdated.join(", ")}`);
+  if (parts.length) return parts.join(" · ");
   if (row.state === "unclear") return `Could not check: ${row.unclear.join(", ")}`;
-  return "No report (Hub not installed or never opened)";
+  if (row.state === "unchecked") {
+    if (row.version === 1) return "All installed · Update status not reported (older EL Hub)";
+    return `All installed · Update status unknown: ${row.unchecked.join(", ")}`;
+  }
+  return "";
 }
 
 export function teamSummary(counts) {
-  const parts = [`${counts.allSet} all set`, `${counts.missing} missing`, `${counts.noReport} no report`];
+  const parts = [`${counts.upToDate} up to date`, `${counts.missing} missing`, `${counts.outdated ?? 0} out of date`, `${counts.noReport} no report`];
+  if (counts.unchecked > 0) parts.push(`${counts.unchecked} update status unknown`);
   if (counts.unclear > 0) parts.push(`${counts.unclear} could not check`);
   return parts.join(" / ");
 }
@@ -498,7 +659,7 @@ const yn = (v) => (v ? "yes" : "no");
 const errText = (e) => String(e?.message ?? e).slice(0, 120);
 
 /** Plain text lines describing what this Buzz and relay offer. Reads only; never throws. */
-export function collectDiagnostics({ installer, relay, pageProps, owner, ids = [], report }) {
+export function collectDiagnostics({ installer, relay, pageProps, owner, ids = [], report, details }) {
   const lines = [];
   const add = (label, fn) => {
     try { lines.push(`${label}: ${fn()}`); } catch (e) { lines.push(`${label}: error (${errText(e)})`); }
@@ -508,12 +669,22 @@ export function collectDiagnostics({ installer, relay, pageProps, owner, ids = [
   add("subscribeInstallationStatus available", () => yn(typeof installer?.subscribeInstallationStatus === "function"));
   add("requestInstall available", () => yn(typeof installer?.requestInstall === "function"));
   add("getInstallationSource available", () => yn(typeof installer?.getInstallationSource === "function"));
+  add("getInstallationArtifactHash available", () => yn(typeof installer?.getInstallationArtifactHash === "function"));
+  add("update checker (updates) available", () => yn(typeof installer?.updates?.getSnapshot === "function"));
+  add("update check", () => {
+    const s = readUpdateSnapshot(installer);
+    if (!s) return "n/a";
+    const at = Number(s.checkedAt);
+    return `${s.status ?? "?"}${at > 0 ? ` at ${new Date(at).toISOString()}` : ""}, ${Array.isArray(s.candidates) ? s.candidates.length : 0} updates known`;
+  });
   add("install source kinds accepted", () => (Array.isArray(installer?.sources) ? installer.sources.join(", ") : "not listed"));
   for (const id of ids) {
     add(`${id}`, () => {
       const status = typeof installer?.getInstallationStatus === "function" ? installer.getInstallationStatus(id) : "n/a";
       const source = typeof installer?.getInstallationSource === "function" ? installer.getInstallationSource(id) : "n/a";
-      return `status ${status}, source ${source}`;
+      const d = details?.[id];
+      const rev = d?.revision ? `, revision ${d.revision.slice(0, REVISION_CHARS)}` : "";
+      return `status ${status}, source ${source}${rev}, update ${d?.update ?? "n/a"}`;
     });
   }
 
@@ -580,23 +751,39 @@ export function apply(ctx) {
   const getInstaller = () => service(ctx, "pluginInstaller");
   const target = { version: 1, kind: "plugin", pluginId: PLUGIN_ID, pageId: PAGE_ID };
 
-  // Store: installation status per catalog id; listeners notified on change.
+  // Store: installation status and update verdict per catalog id; listeners notified on change.
+  // verdicts keeps each plugin's last "current" verdict ({ revision, update, at }) for this run only.
+  const verdicts = new Map();
   const readAll = () => {
     const installer = getInstaller();
+    const snapshot = readUpdateSnapshot(installer);
+    const now = Date.now();
     const statuses = {};
-    for (const r of validRows) statuses[r.id] = readStatus(installer, r.id);
-    return statuses;
+    const details = {};
+    for (const r of validRows) {
+      const status = readStatus(installer, r.id);
+      statuses[r.id] = status;
+      const d = pluginUpdateState({
+        id: r.id, status, source: readSource(installer, r.id), revision: readRevision(installer, r.id),
+        snapshot, previous: verdicts.get(r.id), now,
+      });
+      details[r.id] = d;
+      if (d.update === "current" && d.revision) verdicts.set(r.id, { revision: d.revision, update: "current", at: d.checkedAt });
+      else if (d.update === "available" || status !== "installed") verdicts.delete(r.id);
+    }
+    return { statuses, details, checker: snapshot ? { status: snapshot.status, checkedAt: snapshot.checkedAt ?? null } : null };
   };
-  let state = { statuses: readAll() };
+  const stateKey = (s) => JSON.stringify([validRows.map((r) => [s.statuses[r.id], s.details[r.id]]), s.checker]);
+  let state = readAll();
   const listeners = new Set();
   const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
   const getState = () => state;
-  const counts = () => countStatuses(rows, state.statuses);
+  const counts = () => countStatuses(rows, state.statuses, state.details);
   let onChange = () => {};
   const refresh = () => {
     const next = readAll();
-    if (validRows.every((r) => next[r.id] === state.statuses[r.id])) return;
-    state = { statuses: next };
+    if (stateKey(next) === stateKey(state)) return;
+    state = next;
     for (const fn of [...listeners]) { try { fn(); } catch {} }
     onChange();
     onReportChange();
@@ -612,6 +799,9 @@ export function apply(ctx) {
       for (const r of validRows) {
         try { stops.push(installer.subscribeInstallationStatus(r.id, () => refresh())); } catch {}
       }
+    }
+    if (typeof installer?.updates?.subscribe === "function") {
+      try { stops.push(installer.updates.subscribe(() => refresh())); } catch {}
     }
     refresh();
     return () => { for (const stop of stops) { try { stop(); } catch {} } listeners.clear(); };
@@ -665,7 +855,27 @@ export function apply(ctx) {
   let report = { status: "waiting" };
   const setReport = (status, at, detail) => { report = { status, ...(at ? { at } : {}), ...(detail ? { detail } : {}) }; };
   const storage = () => { try { return globalThis.localStorage ?? undefined; } catch { return undefined; } };
+  // Ask Buzz's own checker to look again when its result is stale and nobody checked for 12h, so the
+  // report can say "current". Buzz fetches; Hub itself makes no request. Waits at most 60s.
+  let lastUpdateAttempt = 0;
+  let updateCheck = null;
+  function maybeCheckUpdates() {
+    if (updateCheck) return updateCheck;
+    const installer = getInstaller();
+    if (typeof installer?.updates?.refresh !== "function") return null;
+    const now = Date.now();
+    if (!updateRefreshDue(readUpdateSnapshot(installer), lastUpdateAttempt, now)) return null;
+    lastUpdateAttempt = now;
+    let timer;
+    updateCheck = Promise.race([
+      Promise.resolve().then(() => installer.updates.refresh()),
+      new Promise((resolve) => { timer = setTimeout(resolve, 60000); }),
+    ]).catch(() => {}).finally(() => { clearTimeout(timer); updateCheck = null; refresh(); });
+    return updateCheck;
+  }
   async function reportOnce() {
+    const pendingCheck = maybeCheckUpdates();
+    if (pendingCheck) await pendingCheck;
     const session = getSession();
     const outbox = session?.outbox;
     const viewer = session?.viewer;
@@ -674,7 +884,8 @@ export function apply(ctx) {
     try { supported = outbox.supports?.(STATUS_KIND) === true; } catch {}
     if (!supported) return setReport("unsupported", 0, `outbox does not accept kind ${STATUS_KIND}`);
     const now = Date.now();
-    const payload = buildStatusPayload(state.statuses, validRows.map((r) => r.id), now);
+    refresh();
+    const payload = buildStatusPayload(state.statuses, validRows.map((r) => r.id), now, state.details);
     const key = reportKey(payload);
     const scope = `${isHex(session.relayAuthor) ? session.relayAuthor : "relay"}:${viewer}`;
     let raw = null;
@@ -742,10 +953,21 @@ export function apply(ctx) {
   const muted = { opacity: 0.65 };
   const rowStyle = { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "14px 0", borderTop: "1px solid color-mix(in srgb, currentColor 15%, transparent)" };
 
-  function PluginRow({ row, status, first }) {
+  function PluginRow({ row, status, detail, first }) {
     const [busy, setBusy] = React.useState(false);
     const [hint, setHint] = React.useState("");
     if (!row.ok) return h("li", null, h("p", { role: "alert" }, row.label, " · ", row.error));
+    const outdated = status === "installed" && detail?.update === "available";
+    const canUpdate = outdated && typeof detail.token === "string" && typeof getInstaller()?.updates?.queueUpdates === "function";
+    // Opens Buzz's own update review for this one plugin; nothing changes until the person confirms.
+    const update = () => {
+      setBusy(true);
+      let queue;
+      try { queue = getInstaller()?.updates?.queueUpdates?.([detail.token]); } catch {}
+      setHint(queue ? "Opened Buzz's update review. Confirm it there." : UPDATE_HINT);
+      setBusy(false);
+      refresh();
+    };
     const install = async () => {
       setBusy(true);
       setHint("");
@@ -762,12 +984,17 @@ export function apply(ctx) {
       h("div", null,
         h("h2", null, row.name),
         h("p", { id: row.id }, row.description),
-        hint && status === "absent" && h("p", { role: "status" }, hint)),
+        outdated && !hint && !canUpdate && h("p", { role: "status" }, UPDATE_HINT),
+        hint && (status === "absent" || outdated) && h("p", { role: "status" }, hint)),
       status === "absent" && row.source
         ? h("button", { ...button(first), onClick: install, disabled: busy,
             "aria-label": "Install " + row.name, "aria-describedby": row.id },
             busy ? "Opening…" : "Install")
-        : h("span", { "data-el-badge": status === "installed" ? "success" : "warning" }, statusChip(status)));
+        : canUpdate
+          ? h("button", { ...button(first), onClick: update, disabled: busy, "data-el-action": "update",
+              "aria-label": "Update " + row.name, "aria-describedby": row.id },
+              busy ? "Opening…" : "Update")
+          : h("span", { "data-el-badge": status === "installed" && !outdated ? "success" : "warning" }, statusChip(status, detail?.update)));
   }
 
   function Diagnostics({ pageProps }) {
@@ -785,6 +1012,7 @@ export function apply(ctx) {
       owner: (() => { try { return ctx.pluginOwner; } catch { return undefined; } })(),
       ids: validRows.map((r) => r.id),
       report,
+      details: getState().details,
     });
     return h("details", null,
       h("summary", null, "Diagnostics"),
@@ -847,13 +1075,13 @@ export function apply(ctx) {
       body = [
         h("p", { key: "sum", style: { fontWeight: 600 }, "aria-live": "polite" }, teamSummary(view.counts)),
         view.rosterAvailable
-          ? h("p", { key: "note", style: muted }, `Community members, people only${view.counts.agents ? ` (${view.counts.agents} agents left out)` : ""}. Each person's EL Hub reports when Buzz starts and when a plugin changes.`)
+          ? h("p", { key: "note", style: muted }, `Community members, people only${view.counts.agents ? ` (${view.counts.agents} agents left out)` : ""}. Each person's EL Hub reports when Buzz starts and when a plugin or its update status changes. Out of date means that person's Buzz found a newer version.`)
           : h("p", { key: "gap", role: "alert" }, `The member list could not be read (${view.rosterNote}), so this lists only people whose EL Hub has reported. Members without EL Hub are not shown.`),
         ...view.rows.map((row) => h("div", { key: row.pubkey, style: { ...rowStyle, flexWrap: "nowrap" } },
           h(Avatar, { row, session }),
           h("div", { style: { flex: "1 1 auto", minWidth: 0 } },
             h("div", { style: { fontWeight: 600, overflowWrap: "anywhere" } }, row.name, row.role && row.role !== "member" ? h("small", { style: { ...muted, fontWeight: 400 } }, ` ${row.role}`) : null),
-            h("div", { style: row.state === "all-set" ? undefined : row.state === "missing" ? { fontWeight: 600 } : muted }, `${row.state === "all-set" ? "✅ " : row.state === "missing" ? "⬜ " : ""}${teamStatusLine(row)}`)),
+            h("div", { style: row.state === "all-set" ? undefined : row.state === "missing" || row.state === "outdated" ? { fontWeight: 600 } : muted }, `${row.state === "all-set" ? "✅ " : row.state === "missing" ? "⬜ " : row.state === "outdated" ? "⬆️ " : ""}${teamStatusLine(row)}`)),
           h("small", { style: { ...muted, whiteSpace: "nowrap" } }, row.reportedAt ? `${row.stale ? "Old report, " : ""}${ageText(row.reportedAt, now)}` : ""))),
         view.rows.length === 0 ? h("p", { key: "empty", style: muted }, "Nobody to show yet.") : null,
       ];
@@ -865,9 +1093,10 @@ export function apply(ctx) {
   }
 
   function HubPage(props) {
-    const { statuses } = useStore();
-    const { installed, missing, unknown } = counts();
-    const first = rows.find(row => row.source && statuses[row.id] === "absent");
+    const { statuses, details } = useStore();
+    const { installed, missing, unknown, outdated } = counts();
+    const first = rows.find(row => row.source && statuses[row.id] === "absent")
+      ?? rows.find(row => statuses[row.id] === "installed" && details[row.id]?.update === "available");
     return h("section", { "data-el-hub": "", "data-el-page-stack": "" },
       h("style", null, styles),
       h("header", { "data-el-page-header": "" },
@@ -875,21 +1104,23 @@ export function apply(ctx) {
           h("h1", { "data-el-page-title": "" }, "EL Hub"),
           h("p", { "data-el-page-description": "" },
             missing > 0 && "Choose Install, review access in Buzz, then return here for the next plugin. ",
+            outdated > 0 && "Choose Update to review the newer version in Buzz. ",
             unknown > 0 && "Check unknown entries in Settings → Plugins → Manage plugins.",
             installed === rows.length && "Open Setup · Readiness to check credentials and local services.")),
         h("span", { role: "status", "data-el-badge": installed === rows.length ? "success" : "outline" },
-          installed + " of " + rows.length + " installed")),
+          installed + " of " + rows.length + " installed" + (outdated > 0 ? " · " + outdated + " to update" : ""))),
       unknown > 0 && h("div", null, h("button", { ...button(), onClick: refresh }, "Check again")),
       h("ul", { "aria-label": "Companion plugins" },
-        rows.map((row, i) => h(PluginRow, { key: row.id ?? i, row, status: statuses[row.id], first: row === first }))),
+        rows.map((row, i) => h(PluginRow, { key: row.id ?? i, row, status: statuses[row.id], detail: details[row.id], first: row === first }))),
       h(TeamStatus, { pageProps: props }),
       h(Diagnostics, { pageProps: props }));
   }
 
   function Badge() {
     useStore();
-    const { missing } = counts();
-    return missing > 0 ? h("span", { "aria-label": `${missing} to install` }, String(missing)) : null;
+    const c = counts();
+    const n = c.missing + c.outdated;
+    return n > 0 ? h("span", { "aria-label": summary(c) }, String(n)) : null;
   }
 
   const page = { id: PAGE_ID, title: "EL Hub", component: HubPage, primary: true };
