@@ -3,6 +3,31 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const grants = {
+  hub: undefined,
+  setup: undefined,
+  provision: undefined,
+  deck: {
+    commands: [
+      {"id": "daemon-status", "program": "el-deckd", "args": ["status", "--json"], "maxOutputBytes": 65536},
+      {"id": "fleet", "program": "el-deck", "args": ["--no-tui", "--no-autostart", "--topic", "fleet", "--format", "json"], "maxOutputBytes": 1048576},
+      {"id": "dispatch", "program": "el-deck", "args": ["--no-tui", "--no-autostart", "--topic", "dispatch", "--format", "json"], "maxOutputBytes": 1048576},
+      {"id": "mrs", "program": "el-deck", "args": ["--no-tui", "--no-autostart", "--topic", "mrs", "--format", "json"], "maxOutputBytes": 1048576},
+      {"id": "setup-health", "program": "el-deck", "args": ["--no-tui", "--no-autostart", "--topic", "setupHealth", "--format", "json"], "maxOutputBytes": 1048576},
+      {"id": "hygiene", "program": "el-deck", "args": ["--no-tui", "--no-autostart", "--topic", "hygiene", "--format", "json"], "maxOutputBytes": 1048576},
+      {"id": "factory-durability", "program": "el-deck", "args": ["--no-tui", "--no-autostart", "--topic", "factoryDurability", "--format", "json"], "maxOutputBytes": 1048576},
+      {"id": "agent-graph", "program": "el-deck", "args": ["--no-tui", "--no-autostart", "--topic", "agentGraph", "--format", "json"], "maxOutputBytes": 1048576},
+      {"id": "convergence-graph", "program": "el-deck", "args": ["--no-tui", "--no-autostart", "--topic", "convergenceGraph", "--format", "json"], "maxOutputBytes": 1048576},
+    ],
+    processes: [
+      {"id": "operator-agent", "program": "buzz-operator-agent"},
+      {"id": "deck-agent", "program": "el-deck-mac-agent"},
+      {"id": "deck-cli", "program": "el-deck"},
+      {"id": "task-dashboard", "program": "enrichlayer-buzz-dashboard"},
+      {"id": "workbench-cli", "program": "el-workbench"},
+      {"id": "factory-workspace-timeline", "program": "enrichlayer-factory-workspace-timeline"},
+      {"id": "tools-mirror-head", "program": "enrichlayer-tools-mirror"},
+    ],
+  },
   annotations: undefined,
   coding: undefined,
   "el-buzz-theme": undefined,
@@ -23,6 +48,18 @@ for (const [folder, host] of Object.entries(grants)) {
     const source = read("plugin.js").toString("base64");
     const plugin = await import(`data:text/javascript;base64,${source}`);
     assert.equal(typeof plugin.apply, "function");
+    const companions = Object.keys(grants).filter(name => name !== folder).sort();
+    if (folder === "hub") {
+      assert.deepEqual(plugin.CATALOG.map(row => row.source.path).sort(), companions);
+      for (const { id, source } of plugin.CATALOG) {
+        assert.equal(id, `enrichlayer.${source.path}`);
+        assert.equal(source.repository, "https://github.com/enrichlayer/buzz-plugins.git");
+        assert.equal(source.reference, "main");
+      }
+    }
+    if (folder === "setup") {
+      assert.deepEqual(plugin.TEAM_PLUGINS.map(row => row.path).sort(), companions);
+    }
     if (folder === "review") {
       assert.deepEqual(plugin.SERVICE_KEYS, []);
       assert.deepEqual(plugin.SERVICE_ROOT_KEYS, []);

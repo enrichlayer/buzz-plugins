@@ -1,0 +1,78 @@
+{
+  "id": "enrichlayer.deck",
+  "name": "Enrich Layer Operator",
+  "apiVersion": 1,
+  "description": "Operate Enrich Layer from Buzz through a standalone headless runtime, canonical Control Panel usage, live fleet state, and reviewed controls.",
+  "discovery": {
+    "category": "developer-tools-and-integrations",
+    "tags": ["agents", "usage", "fleet", "reviews", "operator"]
+  },
+  "host": {
+    "commands": [
+      {
+        "id": "daemon-status",
+        "program": "el-deckd",
+        "args": ["status", "--json"],
+        "maxOutputBytes": 65536
+      },
+      {
+        "id": "fleet",
+        "program": "el-deck",
+        "args": ["--no-tui", "--no-autostart", "--topic", "fleet", "--format", "json"],
+        "maxOutputBytes": 1048576
+      },
+      {
+        "id": "dispatch",
+        "program": "el-deck",
+        "args": ["--no-tui", "--no-autostart", "--topic", "dispatch", "--format", "json"],
+        "maxOutputBytes": 1048576
+      },
+      {
+        "id": "mrs",
+        "program": "el-deck",
+        "args": ["--no-tui", "--no-autostart", "--topic", "mrs", "--format", "json"],
+        "maxOutputBytes": 1048576
+      },
+      {
+        "id": "setup-health",
+        "program": "el-deck",
+        "args": ["--no-tui", "--no-autostart", "--topic", "setupHealth", "--format", "json"],
+        "maxOutputBytes": 1048576
+      },
+      {
+        "id": "hygiene",
+        "program": "el-deck",
+        "args": ["--no-tui", "--no-autostart", "--topic", "hygiene", "--format", "json"],
+        "maxOutputBytes": 1048576
+      },
+      {
+        "id": "factory-durability",
+        "program": "el-deck",
+        "args": ["--no-tui", "--no-autostart", "--topic", "factoryDurability", "--format", "json"],
+        "maxOutputBytes": 1048576
+      },
+      {
+        "id": "agent-graph",
+        "program": "el-deck",
+        "args": ["--no-tui", "--no-autostart", "--topic", "agentGraph", "--format", "json"],
+        "maxOutputBytes": 1048576
+      },
+      {
+        "id": "convergence-graph",
+        "program": "el-deck",
+        "args": ["--no-tui", "--no-autostart", "--topic", "convergenceGraph", "--format", "json"],
+        "maxOutputBytes": 1048576
+      }
+    ],
+    "processes": [
+      { "id": "operator-agent", "program": "buzz-operator-agent" },
+      { "id": "deck-agent", "program": "el-deck-mac-agent" },
+      { "id": "deck-cli", "program": "el-deck" },
+      { "id": "task-dashboard", "program": "enrichlayer-buzz-dashboard" },
+      { "id": "workbench-cli", "program": "el-workbench" },
+      { "id": "factory-workspace-timeline", "program": "enrichlayer-factory-workspace-timeline" },
+      { "id": "tools-mirror-head", "program": "enrichlayer-tools-mirror" }
+    ]
+  },
+  "updates": { "defaultEnabled": true }
+}

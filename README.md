@@ -1,30 +1,42 @@
 # Buzz plugins
 
-Five independent plugins for [Buzz 1.0](https://github.com/block/buzz-app).
-Install only the ones you want. No build, GitHub account or Enrich Layer
-membership is required.
+**Nine plugins are available on `main`** for [Buzz 1.0](https://github.com/block/buzz-app).
+The `v1.0.0` tag contains the original five. If Buzz shows only five choices,
+select **Back**, change **Branch or tag** to `main`, clear **Folder** and
+choose **Find plugins** again.
 
 ## Install one plugin
 
-1. Open **Settings → Plugins → Manage plugins → Add** in Buzz and choose Git.
-2. Enter the values below. Change the folder to choose a different plugin.
-3. Choose **Find plugins**, review the requested access and select
-   **Install plugin** with **Enable plugin** on.
+1. Open **Settings → Plugins → Manage plugins → Add** and choose Git.
+2. Enter the values below and choose **Find plugins**.
+3. Select a plugin and choose **Continue**. Read its [access and prerequisites](#choose-a-folder),
+   review Buzz's access dialog, then choose **Install plugin** with **Enable plugin** on.
 
 | Field | Value |
 | --- | --- |
 | Repository | `https://github.com/enrichlayer/buzz-plugins.git` |
-| Branch or tag | `v1.0.0` |
-| Folder | `annotations` |
+| Branch or tag | `main` |
+| Folder | Leave blank to see all nine, or enter one folder below. |
 
-The tag selects this release. To follow new versions, use `main` and check
-for updates in Buzz. If you have a checkout, choose **Add from folder → Browse**
-and select the individual folder containing `manifest.json` and `plugin.js`.
-Use **Update and reload** for a folder install.
+No build or GitHub account is required. With a local checkout, choose
+**Add from folder → Browse** and select the folder containing `manifest.json`
+and `plugin.js`. Use **Update and reload** for a folder install.
 
-Already using the team distribution? Keep your current source. These plugins
-use the same IDs and device settings. The two editions aren't intended to run
-side by side.
+## Finish a partial installation
+
+Install **EL Hub** first to see which plugins are missing. Its **Install**
+buttons open Buzz's review for each plugin from public `main`.
+
+**Setup · Readiness** checks the other eight plugins on this computer.
+**7 of 8 installed** means one is unconfirmed. Look above **Installed plugins**
+for its name. For **Not installed**, use EL Hub or the Git steps above.
+For **Unknown**, check **Manage plugins** first. **8 of 8 installed** means
+all nine are present. Credentials and local services may still need setup.
+
+Already using **Recommended by Vertical Int**? Keep your existing source.
+The public and managed editions share plugin IDs. Use the
+[private team guide](https://github.com/enrichlayer/el-buzz-plugins#install-the-team-plugins-recommended)
+for pinned releases, team services and local helpers.
 
 ## Choose a folder
 
@@ -35,6 +47,10 @@ side by side.
 | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
 | [`coding`](coding) | Answer questions, approve or deny permission requests and track a coding agent's plan inside a thread. | A compatible agent that publishes Buzz question or permission artifacts. The plugin doesn't start an agent. Decisions are sent to the thread. |
 | [`review`](review) | Open a compatible review thread, inspect a diff, comment on lines and send a signed verdict. | Local diffs require a checkout, file access and Git or Jujutsu (`jj`). No review service is trusted by default. Comments and verdicts go to the relay. |
+| [`hub`](hub) | Open EL Hub and install missing plugins. | Each installation requires your review. |
+| [`setup`](setup) | Check readiness and browse channels. | Reads plugin status and the current community’s channel list. |
+| [`deck`](deck) | Open Operator to monitor agents and dispatch work. | Runs [local programs](deck/manifest.json) with your access. Requires team services and Tools. Factory message actions require the managed edition. |
+| [`provision`](provision) | Create team agent identities for the signed-in owner. | **Buzz’s access dialog omits native access.** This plugin can list agents, create identities and change agent types through native Buzz commands. Enable only if you trust it and need these actions. |
 
 ## Connect Linear
 

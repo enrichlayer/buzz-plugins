@@ -1,0 +1,11 @@
+{
+  "id": "enrichlayer.provision",
+  "name": "Provision",
+  "apiVersion": 1,
+  "description": "Uses native Buzz commands to list agents, create identities and change agent types. These actions are not listed in the access dialog.",
+  "discovery": {
+    "category": "developer-tools-and-integrations",
+    "tags": ["agents", "automation"]
+  },
+  "updates": { "defaultEnabled": true }
+}

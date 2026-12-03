@@ -1,0 +1,17 @@
+{
+  "id": "enrichlayer.hub",
+  "name": "EL Hub",
+  "apiVersion": 1,
+  "description": "One page that lists the team's Buzz plugins, installs each through Buzz's review, and reminds you when one is missing.",
+  "discovery": {
+    "category": "developer-tools-and-integrations",
+    "tags": [
+      "setup",
+      "plugins",
+      "onboarding"
+    ]
+  },
+  "updates": {
+    "defaultEnabled": true
+  }
+}
