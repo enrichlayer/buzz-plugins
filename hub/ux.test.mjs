@@ -172,7 +172,7 @@ function teamSession(viewerRole) {
   const events = [
     ev(RELAY, ROSTER_KIND, [["member", viewer, viewerRole], ["member", pk(2), "member"], ["member", pk(3), "member"], ["member", pk(4), "member"]]),
     ev(viewer, PROFILE_KIND, [], JSON.stringify({ name: "Olga" })), ev(pk(2), PROFILE_KIND, [], JSON.stringify({ name: "Ben" })),
-    ev(pk(3), PROFILE_KIND, [], JSON.stringify({ name: "pi-kimi" })), ev(pk(4), PROFILE_KIND, [], JSON.stringify({ name: "Cat" })),
+    ev(pk(3), PROFILE_KIND, [], JSON.stringify({ name: "agent-one" })), ev(pk(4), PROFILE_KIND, [], JSON.stringify({ name: "Cat" })),
     ev(viewer, STATUS_KIND, [["d", STATUS_D]], JSON.stringify({ v: 2, plugins: Object.fromEntries(CATALOG.map((c) => [c.id, current])), catalog: CATALOG.map((c) => c.id) })),
     ev(viewer, STATUS_KIND, [["d", "enrichlayer.hub/not-people"]], JSON.stringify({ v: 1, pubkeys: [pk(3)] })),
   ];
@@ -211,7 +211,7 @@ test("Team status: an always-visible section that loads by itself into a table",
   assert.deepEqual(actions, [1, 1, 0]);
   const hidden = find(section(), (n) => n.props?.["data-el-section"] === "hidden-people")[0];
   assert.match(text(hidden), /Hidden as not people \(1\)/);
-  assert.match(text(hidden), /pi-kimi/);
+  assert.match(text(hidden), /agent-one/);
   assert.equal(find(hidden, (n) => n.props?.["data-el-action"] === "undo-not-a-person").length, 1);
   // Confirm first: the action asks before it publishes.
   find(rows[0], (n) => n.props?.["data-el-action"] === "not-a-person")[0].props.onClick();
