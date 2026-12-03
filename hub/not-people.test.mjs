@@ -134,7 +134,7 @@ test("UI (loadTeam + teamStatusModel): hidden rows leave the list; admins can ma
 
   const admin = teamStatusModel(team, OLGA);
   assert.equal(admin.canManage, true);
-  assert.equal(admin.summary, "2 of 5 people installed");
+  assert.equal(admin.summary, "2 up to date · 0 partially · 0 not up to date · 3 not installed");
   assert.equal(admin.agentsLine, "Showing people only. 1 agent hidden.");
   assert.deepEqual(admin.candidates.map((r) => r.name).sort(), ["Adam", "Mia", "Pat", "agent-two"], "every visible member but yourself");
   assert.deepEqual(admin.hidden.map((p) => p.name), ["agent-one"]);

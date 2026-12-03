@@ -108,7 +108,7 @@ test("--json: the agent tool's shape; BUZZ_AUTH_TAG goes in x-auth-tag", async (
   const { code, out, seen } = await run(["--json", "--needs-action"], { ...ENV, BUZZ_AUTH_TAG: tag });
   assert.equal(code, 0);
   const report = JSON.parse(out);
-  assert.deepEqual(Object.keys(report).sort(), ["counts", "filter", "generatedAt", "groups", "notes", "optional", "rosterAvailable", "summary"]);
+  assert.deepEqual(Object.keys(report).sort(), ["counts", "filter", "generatedAt", "groups", "notes", "optional", "rosterAvailable", "statusCounts", "summary"]);
   // Optional plugins are reported per plugin over the people with a report, never as a group.
   assert.deepEqual(report.optional, CATALOG.filter((c) => !c.required).map((c) => ({ name: c.name, installed: 1, notInstalled: 0, outOfDate: 0, couldNotCheck: 0 })));
   assert.equal(report.filter, "needs-action");

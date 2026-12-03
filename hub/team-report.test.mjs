@@ -6,7 +6,7 @@ import {
   STATUS_D, STATUS_KIND, TEAM_TOOL_NAME, apply, buildStatusPayload, buildTeamRows, classifyInstallSource, detectBots,
   formatTeamReport, groupTeam, hasOwnerAttestation, latestReports, loadTeam, parsePluginEntry, parseProfiles,
   parseStatusEvent, pluginUpdateState, registerHubAgentTools, reportRowState, repositoryKey, teamStatusLine,
-  REPORT_VERSION, OLD_HUB_HINT, installCell, isOldHub, teamStatusModel,
+  REPORT_VERSION, OLD_HUB_HINT, isOldHub, teamStatusModel, pluginMark, personStatus, statusTitle, statusCounts, statusLine, PLUGIN_MARKS,
 } from "./plugin.js";
 
 const H = 60 * 60 * 1000;
@@ -368,7 +368,7 @@ test("old EL Hub: a v1 report is classified old-hub, keeps what it lists, and is
   assert.equal(team.counts.oldHub, 1);
   assert.equal(team.counts.upToDate, 1);
   assert.deepEqual(team.rows.map((r) => r.state), ["old-hub", "no-report", "all-set"], "old EL Hub sorts first");
-  assert.deepEqual(installCell(old), { installed: false, oldHub: true, label: "Old EL Hub", title: OLD_HUB_HINT });
+  assert.equal(old.status, "old-hub");
   assert.equal(OLD_HUB_HINT, "Installed from the old repository. Delete EL Hub and add it again from buzz-plugins main.");
   assert.match(teamStatusLine(old), /^Old EL Hub: Installed from the old repository/);
 });
@@ -379,8 +379,10 @@ test("old EL Hub on all three surfaces: in-app Team status, hub_team_status JSON
   // In-app: Ben is "Old EL Hub" (not installed), sorted with the Not installed group, and not counted.
   const team = await loadTeam(fakeSession(events), CATALOG, NOW);
   const model = teamStatusModel(team, ana);
-  assert.equal(model.summary, "1 of 2 people installed");
-  assert.deepEqual(model.rows.map((r) => [r.name, r.install.label]), [["Ben", "Old EL Hub"], ["Ana", "Installed"]]);
+  assert.equal(model.summary, "1 up to date · 0 partially · 0 not up to date · 0 not installed · 1 old EL Hub");
+  assert.deepEqual(model.rows.map((r) => [r.name, r.chip.label, r.chip.tone]), [["Ben", "Old EL Hub", "danger"], ["Ana", "Up to date", "success"]]);
+  assert.equal(model.rows[0].chip.title, OLD_HUB_HINT);
+  assert.ok(Object.values(model.rows[0].marks).every((m) => m === "unknown"), "cells still show what the v1 report has");
   // Agent tool: a separate oldHub group, counted as needing action.
   const { client } = toolClient(events);
   const out = JSON.parse(await registeredTool().call(client, {}, {}));
@@ -391,4 +393,77 @@ test("old EL Hub on all three surfaces: in-app Team status, hub_team_status JSON
   assert.match(out.summary, /^1 of 2 people need action: 0 no report, 1 old EL Hub, /);
   // CLI text (hub/report.mjs prints formatTeamReport(groupTeam(...))).
   assert.match(formatTeamReport(groupTeam(team, { now: NOW })), /\nOld EL Hub \(reinstall from main\) \(1\)\n {2}- Ben \(00000000…0002\) · Installed from the old repository/);
+});
+
+// ---- Team status matrix: per-plugin marks and the overall status, shared by all three surfaces ----
+const M = [
+  { id: "r.a", name: "A", required: true }, { id: "r.b", name: "B", required: true },
+  { id: "o.x", name: "X", required: false },
+];
+const st = (plugins, v = 2) => personStatus({ version: v, plugins }, M);
+const cur = { state: "installed", update: "current" };
+const unk = { state: "installed", update: "unknown" };
+const upd = { state: "installed", update: "available" };
+const pin = { state: "installed", update: "pinned" };
+const off = { state: "not-installed" };
+
+test("matrix: the cell mark per plugin state", () => {
+  assert.equal(pluginMark(cur), "up-to-date");
+  assert.equal(pluginMark(upd), "update-available");
+  assert.equal(pluginMark(pin), "pinned");
+  assert.equal(pluginMark(unk), "unknown");
+  assert.equal(pluginMark({ state: "installed" }), "unknown", "no update field (v1) is unknown");
+  assert.equal(pluginMark(off), "not-installed");
+  assert.equal(pluginMark(undefined), "no-data", "not in the report");
+  assert.equal(pluginMark({ state: "unknown" }), "no-data");
+  assert.equal(pluginMark(cur, false), "no-data", "never reported");
+  assert.deepEqual(Object.keys(PLUGIN_MARKS), ["up-to-date", "update-available", "pinned", "unknown", "not-installed", "no-data"]);
+});
+
+test("matrix: the overall status from required plugins only", () => {
+  assert.equal(st({ "r.a": cur, "r.b": cur, "o.x": off }).status, "up-to-date", "optional missing does not matter");
+  assert.equal(st({ "r.a": cur, "r.b": unk, "o.x": upd }).status, "up-to-date", "unknown does not downgrade; optional update does not matter");
+  const partial = st({ "r.a": cur, "r.b": upd });
+  assert.equal(partial.status, "partial");
+  assert.deepEqual(partial.issues, { missing: [], outOfDate: ["B"], pinned: [], couldNotCheck: [] });
+  assert.equal(statusTitle("partial", partial.issues), "Update available: B");
+  assert.equal(st({ "r.a": unk, "r.b": off }).status, "partial");
+  assert.equal(st({ "r.a": cur }).status, "partial", "a required plugin missing from the report");
+  assert.equal(statusTitle("partial", st({ "r.a": cur }).issues), "Not reported: B");
+  assert.equal(st({ "r.a": pin, "r.b": off, "o.x": cur }).status, "not-up-to-date", "nothing required installed and current");
+  assert.equal(statusTitle("not-up-to-date", st({ "r.a": pin, "r.b": off }).issues), "Missing: B · Pinned to an old version: A");
+  assert.equal(personStatus(undefined, M).status, "not-installed");
+  assert.deepEqual(personStatus(undefined, M).marks, { "r.a": "no-data", "r.b": "no-data", "o.x": "no-data" });
+  const v1 = st({ "r.a": { state: "installed" }, "r.b": { state: "installed" } }, 1);
+  assert.equal(v1.status, "old-hub", "a v1 report is an old EL Hub, even with everything installed");
+  assert.deepEqual(v1.marks, { "r.a": "unknown", "r.b": "unknown", "o.x": "no-data" }, "cells show what the v1 report has");
+  assert.equal(statusTitle("old-hub"), OLD_HUB_HINT);
+  assert.match(statusTitle("not-installed"), /No report/);
+});
+
+test("matrix: sort order, header line and the same status in the agent/CLI JSON", () => {
+  const people = { [pk(1)]: "Zed", [pk(2)]: "Amy", [pk(3)]: "Bo", [pk(4)]: "Cy", [pk(5)]: "Di", [pk(6)]: "Ed" };
+  const cat = M.map((c) => ({ ...c, id: c.id === "r.a" ? "enrichlayer.setup" : c.id === "r.b" ? "enrichlayer.linear" : "enrichlayer.deck" }));
+  const p = (a, b, x = off) => ({ "enrichlayer.setup": a, "enrichlayer.linear": b, "enrichlayer.deck": x });
+  const reports = latestReports([
+    report(pk(1), p(cur, cur)), report(pk(2), p(cur, cur, cur)), report(pk(3), p(cur, off)), report(pk(4), p(off, off)),
+    ev(pk(5), STATUS_KIND, { tags: [["d", STATUS_D]], content: JSON.stringify({ v: 1, plugins: { "enrichlayer.setup": "installed" } }) }),
+  ]);
+  const team = buildTeamRows({ roster: Object.keys(people).map((pubkey) => ({ pubkey })), reports, catalog: cat, profile: (k) => ({ name: people[k] }), now: NOW });
+  const model = teamStatusModel(team, pk(1));
+  assert.deepEqual(model.rows.map((r) => [r.name, r.status]), [
+    ["Ed", "not-installed"], ["Di", "old-hub"], ["Cy", "not-up-to-date"], ["Bo", "partial"], ["Amy", "up-to-date"], ["Zed", "up-to-date"],
+  ]);
+  assert.deepEqual(model.columns.map((c) => [c.name, c.required]), [["A", true], ["B", true], ["X", false]], "required first, then optional");
+  assert.deepEqual(statusCounts(model.rows), { upToDate: 2, partial: 1, notUpToDate: 1, notInstalled: 1, oldHub: 1 });
+  assert.equal(model.summary, "2 up to date · 1 partially · 1 not up to date · 1 not installed · 1 old EL Hub");
+  assert.equal(statusLine({ upToDate: 1, partial: 0, notUpToDate: 0, notInstalled: 2, oldHub: 0 }), "1 up to date · 0 partially · 0 not up to date · 2 not installed");
+  const grouped = groupTeam(team, { now: NOW });
+  assert.deepEqual(grouped.statusCounts, statusCounts(model.rows));
+  const bo = grouped.groups.missing.find((x) => x.name === "Bo");
+  assert.equal(bo.status, "partial");
+  assert.deepEqual(bo.pluginStatus, { A: "up-to-date", B: "not-installed", X: "not-installed" });
+  assert.equal(grouped.groups.noReport[0].status, "not-installed");
+  assert.deepEqual(grouped.groups.noReport[0].pluginStatus, { A: "no-data", B: "no-data", X: "no-data" });
+  assert.equal(grouped.groups.oldHub[0].status, "old-hub");
 });
