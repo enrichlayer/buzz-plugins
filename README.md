@@ -96,6 +96,7 @@ longer use are still installed (`retired`, only when there are any), nothing
 else. The **Team status** table on the EL Hub page loads by itself and lists
 each person with one status: **Installed** (their latest report shows every team
 plugin installed; optional plugins don't count) or **Not installed** (anything else, including no report).
+**Old EL Hub** (red) means their EL Hub came from the archived repository and never updates: delete EL Hub and add it again from `main`.
 Team status lists people only: bots and agents are left out. The CLI and the
 `hub_team_status` agent tool keep the detailed groups (missing, out of date,
 remove, no report) for the team plugins and list optional plugins separately.

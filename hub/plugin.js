@@ -499,6 +499,13 @@ export function updateRefreshDue(snapshot, lastAttempt, now) {
 }
 
 /**
+ * The current status report version. A person whose latest report has a lower `v` runs an old EL Hub
+ * (installed from the archived private repository): it never updates, so Team status counts them as
+ * not set up ("Old EL Hub") whatever the report lists.
+ */
+export const REPORT_VERSION = 2;
+
+/**
  * The report content for this person:
  * { v: 2, plugins: { id: { state, revision?, update?, latest? } }, catalog: [ids], retired?: [ids], updatedAt }.
  * retired lists installed plugins we no longer ship; it is left out when empty, and older EL Hubs
@@ -523,7 +530,7 @@ export function buildStatusPayload(statuses, ids, now, details, retired = []) {
     }
     plugins[id] = entry;
   }
-  return { v: 2, plugins, catalog, ...(old.length ? { retired: old } : {}), updatedAt: new Date(now).toISOString() };
+  return { v: REPORT_VERSION, plugins, catalog, ...(old.length ? { retired: old } : {}), updatedAt: new Date(now).toISOString() };
 }
 
 /** Order-independent identity of a payload's meaning; updatedAt is left out on purpose. */
@@ -827,7 +834,7 @@ export function detectBots({ pubkeys = [], roster = null, events = [], authoriti
   return new Map([...signals].map(([pk, s]) => [pk, [...s].sort()]));
 }
 
-const STATE_ORDER = { missing: 0, outdated: 1, remove: 2, "no-report": 3, unclear: 4, unchecked: 5, "all-set": 6 };
+const STATE_ORDER = { "old-hub": -1, missing: 0, outdated: 1, remove: 2, "no-report": 3, unclear: 4, unchecked: 5, "all-set": 6 };
 const RETIRED_NAMES = new Map(RETIRED.map((r) => [r.id, r.name]));
 
 /**
@@ -884,7 +891,7 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
   const optionalIds = (catalog ?? []).filter((r) => r.required === false).map((r) => r.id);
   const reportsMap = reports instanceof Map ? reports : new Map();
   const members = roster ? roster : [...reportsMap.keys()].map((pubkey) => ({ pubkey, role: undefined }));
-  const counts = { upToDate: 0, missing: 0, outdated: 0, remove: 0, noReport: 0, unclear: 0, unchecked: 0, bots: 0, hidden: 0, archived: 0, noProfile: 0 };
+  const counts = { upToDate: 0, oldHub: 0, missing: 0, outdated: 0, remove: 0, noReport: 0, unclear: 0, unchecked: 0, bots: 0, hidden: 0, archived: 0, noProfile: 0 };
   const rows = [];
   const seen = new Set();
   for (const { pubkey, role } of members) {
@@ -904,6 +911,10 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
     if (!report) {
       row.state = "no-report";
       counts.noReport++;
+    } else if (isOldHub(report)) {
+      // The v1 lists still fill the row (what the old report says), but the person is not set up.
+      Object.assign(row, reportRowState(report, ids, names, RETIRED_NAMES, optionalIds), { state: "old-hub" });
+      counts.oldHub++;
     } else {
       Object.assign(row, reportRowState(report, ids, names, RETIRED_NAMES, optionalIds));
       if (row.missing.length) counts.missing++;
@@ -921,9 +932,15 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
 
 export const NO_PROFILE_LABEL = "no profile: check this is a person";
 
+/** True for a report from an EL Hub older than REPORT_VERSION. */
+export const isOldHub = (report) => !!report && Number(report.version) < REPORT_VERSION;
+export const OLD_HUB_LABEL = "Old EL Hub";
+export const OLD_HUB_HINT = "Installed from the old repository. Delete EL Hub and add it again from buzz-plugins main.";
+
 /** One line per member; missing and out of date are combined when both apply. */
 export function teamStatusLine(row) {
   if (row.state === "no-report") return "No report (Hub not installed or never opened)";
+  if (row.state === "old-hub") return `${OLD_HUB_LABEL}: ${OLD_HUB_HINT}`;
   if (row.state === "all-set") return "All set & up to date";
   const parts = [];
   if (row.missing?.length) parts.push(`Missing: ${row.missing.join(", ")}`);
@@ -940,7 +957,7 @@ export function teamStatusLine(row) {
 }
 
 export function teamSummary(counts) {
-  const parts = [`${counts.upToDate} up to date`, `${counts.missing} missing`, `${counts.outdated ?? 0} out of date`, `${counts.noReport} no report`];
+  const parts = [`${counts.upToDate} up to date`, ...(counts.oldHub ? [`${counts.oldHub} old EL Hub`] : []), `${counts.missing} missing`, `${counts.outdated ?? 0} out of date`, `${counts.noReport} no report`];
   if (counts.remove > 0) parts.push(`${counts.remove} to remove old plugins`);
   if (counts.unchecked > 0) parts.push(`${counts.unchecked} update status unknown`);
   if (counts.unclear > 0) parts.push(`${counts.unclear} could not check`);
@@ -956,6 +973,7 @@ export function teamSummary(counts) {
  * the missing required plugins, those it could not check, or that there is no report.
  */
 export function installCell(row) {
+  if (row?.state === "old-hub") return { installed: false, oldHub: true, label: OLD_HUB_LABEL, title: OLD_HUB_HINT };
   const installed = !!row?.reportedAt && !(row.missing ?? []).length && !(row.unclear ?? []).length;
   const why = [];
   if (!installed && !row?.reportedAt) why.push("No report (EL Hub not installed or never opened)");
@@ -1009,6 +1027,7 @@ export function notPeopleChange(team, viewer, { hide = [], show = [] } = {}) {
 
 export const REPORT_GROUPS = [
   ["noReport", "No report (EL Hub not installed or never opened)"],
+  ["oldHub", "Old EL Hub (reinstall from main)"],
   ["missing", "Missing"],
   ["outOfDate", "Out of date"],
   ["remove", "No longer used: remove"],
@@ -1042,6 +1061,7 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
   });
   for (const row of team?.rows ?? []) {
     if (row.state === "no-report") groups.noReport.push(person(row, []));
+    if (row.state === "old-hub") { groups.oldHub.push(person(row, [], { note: OLD_HUB_HINT })); continue; }
     if (row.missing?.length) groups.missing.push(person(row, row.missing));
     if (row.outdated?.length || row.pinned?.length) groups.outOfDate.push(person(row, [...row.outdated, ...row.pinned.map((n) => `${n} (pinned: reinstall from main)`)]));
     if (row.remove?.length) groups.remove.push(person(row, row.remove));
@@ -1056,6 +1076,7 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
     allSet: groups.allSet.length,
     needsAction: (team?.rows ?? []).filter((r) => r.state !== "all-set").length,
     noReport: groups.noReport.length,
+    oldHub: groups.oldHub.length,
     missing: groups.missing.length,
     outOfDate: groups.outOfDate.length,
     remove: groups.remove.length,
@@ -1076,7 +1097,7 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
   if (!team?.rosterAvailable) notes.push(`The member list could not be read${team?.rosterNote ? ` (${team.rosterNote})` : ""}: only people whose EL Hub has reported are listed, so "No report" is incomplete.`);
   if (team?.botNote) notes.push(team.botNote);
   if (team?.notPeopleNote) notes.push(team.notPeopleNote);
-  const summary = `${counts.needsAction} of ${counts.people} people need action: ${counts.noReport} no report, ${counts.missing} missing, ${counts.outOfDate} out of date, ${counts.remove ? `${counts.remove} remove old plugins, ` : ""}${counts.couldNotCheck} could not check; ${counts.allSet} all set. ${counts.botsExcluded} bot${counts.botsExcluded === 1 ? "" : "s"} excluded.${counts.agentsExcluded ? ` ${counts.agentsExcluded} agent${counts.agentsExcluded === 1 ? "" : "s"} excluded (hidden as agents by an admin).` : ""}`;
+  const summary = `${counts.needsAction} of ${counts.people} people need action: ${counts.noReport} no report, ${counts.oldHub ? `${counts.oldHub} old EL Hub, ` : ""}${counts.missing} missing, ${counts.outOfDate} out of date, ${counts.remove ? `${counts.remove} remove old plugins, ` : ""}${counts.couldNotCheck} could not check; ${counts.allSet} all set. ${counts.botsExcluded} bot${counts.botsExcluded === 1 ? "" : "s"} excluded.${counts.agentsExcluded ? ` ${counts.agentsExcluded} agent${counts.agentsExcluded === 1 ? "" : "s"} excluded (hidden as agents by an admin).` : ""}`;
   return { summary, generatedAt: new Date(now).toISOString(), filter, rosterAvailable: !!team?.rosterAvailable, counts, groups, optional, notes };
 }
 
@@ -1084,7 +1105,7 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
 export function formatTeamReport(report) {
   const lines = ["EL Hub team status", report.summary];
   for (const note of report.notes ?? []) lines.push(`Note: ${note}`);
-  const counted = { noReport: "noReport", missing: "missing", outOfDate: "outOfDate", remove: "remove", couldNotCheck: "couldNotCheck", allSet: "allSet" };
+  const counted = { noReport: "noReport", oldHub: "oldHub", missing: "missing", outOfDate: "outOfDate", remove: "remove", couldNotCheck: "couldNotCheck", allSet: "allSet" };
   for (const [key, title] of REPORT_GROUPS) {
     const people = report.groups[key] ?? [];
     if (!people.length) continue;
@@ -1275,7 +1296,8 @@ export const TEAM_TOOL = {
     "\"plugin install report\". People only: bots and agents are excluded, including agents an owner/admin hid in Team status. Reads only; never publishes. " +
     "Groups and counts cover the required team plugins; optional plugins (Operator, Provision) never put a person in a group and are " +
     "reported in optional (per plugin) and each person's optional field. " +
-    "Returns JSON with summary (one line to quote), counts, groups noReport, missing, outOfDate, remove, couldNotCheck, allSet, and optional.",
+    "People on an old EL Hub (a report older than v2, from the archived repository) are in oldHub and need action. " +
+    "Returns JSON with summary (one line to quote), counts, groups noReport, oldHub, missing, outOfDate, remove, couldNotCheck, allSet, and optional.",
   inputSchema: {
     type: "object", additionalProperties: false,
     properties: { filter: { type: "string", enum: ["needs-action", "all"], description: "needs-action (default) omits the all-set list; all includes it." } },

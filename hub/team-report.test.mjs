@@ -6,6 +6,7 @@ import {
   STATUS_D, STATUS_KIND, TEAM_TOOL_NAME, apply, buildStatusPayload, buildTeamRows, classifyInstallSource, detectBots,
   formatTeamReport, groupTeam, hasOwnerAttestation, latestReports, loadTeam, parsePluginEntry, parseProfiles,
   parseStatusEvent, pluginUpdateState, registerHubAgentTools, reportRowState, repositoryKey, teamStatusLine,
+  REPORT_VERSION, OLD_HUB_HINT, installCell, isOldHub, teamStatusModel,
 } from "./plugin.js";
 
 const H = 60 * 60 * 1000;
@@ -207,7 +208,7 @@ test("groupTeam: grouped people, one person in two groups, needs-action filter, 
   assert.deepEqual(names("outOfDate"), ["Ben"], "missing and out of date at once");
   assert.deepEqual(names("couldNotCheck"), ["Cat"]);
   assert.deepEqual(names("allSet"), ["Ana", "Eve"]);
-  assert.deepEqual(g.counts, { people: 5, allSet: 2, needsAction: 3, noReport: 1, missing: 1, outOfDate: 1, remove: 0, couldNotCheck: 1, botsExcluded: 0, agentsExcluded: 0, archivedExcluded: 0, noProfile: 0 });
+  assert.deepEqual(g.counts, { people: 5, allSet: 2, needsAction: 3, noReport: 1, oldHub: 0, missing: 1, outOfDate: 1, remove: 0, couldNotCheck: 1, botsExcluded: 0, agentsExcluded: 0, archivedExcluded: 0, noProfile: 0 });
   assert.equal(g.summary, "3 of 5 people need action: 1 no report, 1 missing, 1 out of date, 1 could not check; 2 all set. 0 bots excluded.");
   const ana = g.groups.allSet[0];
   assert.deepEqual([ana.role, ana.reportAge, ana.shortPubkey], ["owner", "2 h ago", `${pk(1).slice(0, 8)}…${pk(1).slice(-4)}`]);
@@ -347,4 +348,47 @@ test("the real catalog: theme, Linear, Annotations, Coding controls, Reviews and
   // The published status payload still lists every catalog plugin, required or not.
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   assert.deepEqual(Object.keys(buildStatusPayload(statuses, CATALOG.map((c) => c.id), NOW).plugins).sort(), CATALOG.map((c) => c.id).sort());
+});
+
+// ---- Old EL Hub: a report older than REPORT_VERSION means the person is not set up ----
+const v1report = (pubkey, plugins) => ev(pubkey, STATUS_KIND, { tags: [["d", STATUS_D]], content: JSON.stringify({ v: 1, plugins, catalog: Object.keys(plugins) }) });
+const v1all = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
+
+test("old EL Hub: a v1 report is classified old-hub, keeps what it lists, and is not installed", () => {
+  assert.equal(REPORT_VERSION, 2);
+  assert.equal(buildStatusPayload({}, [], NOW).v, REPORT_VERSION);
+  const parsed = parseStatusEvent(v1report(pk(1), v1all));
+  assert.equal(isOldHub(parsed), true);
+  assert.equal(isOldHub(parseStatusEvent(report(pk(2), fullCurrent))), false);
+  assert.equal(isOldHub(undefined), false);
+  const team = buildTeamRows({ roster: [{ pubkey: pk(1) }, { pubkey: pk(2) }, { pubkey: pk(3) }], reports: latestReports([v1report(pk(1), v1all), report(pk(2), fullCurrent)]), catalog: CATALOG, now: NOW });
+  const old = team.rows.find((r) => r.pubkey === pk(1));
+  assert.equal(old.state, "old-hub");
+  assert.equal(old.missing.length, 0, "the v1 lists still fill the row");
+  assert.equal(team.counts.oldHub, 1);
+  assert.equal(team.counts.upToDate, 1);
+  assert.deepEqual(team.rows.map((r) => r.state), ["old-hub", "no-report", "all-set"], "old EL Hub sorts first");
+  assert.deepEqual(installCell(old), { installed: false, oldHub: true, label: "Old EL Hub", title: OLD_HUB_HINT });
+  assert.equal(OLD_HUB_HINT, "Installed from the old repository. Delete EL Hub and add it again from buzz-plugins main.");
+  assert.match(teamStatusLine(old), /^Old EL Hub: Installed from the old repository/);
+});
+
+test("old EL Hub on all three surfaces: in-app Team status, hub_team_status JSON and the CLI text", async () => {
+  const [ana, ben] = [pk(1), pk(2)];
+  const events = [rosterEv([[ana], [ben]]), profileEv(ana, { name: "Ana" }), profileEv(ben, { name: "Ben" }), report(ana, fullCurrent), v1report(ben, v1all)];
+  // In-app: Ben is "Old EL Hub" (not installed), sorted with the Not installed group, and not counted.
+  const team = await loadTeam(fakeSession(events), CATALOG, NOW);
+  const model = teamStatusModel(team, ana);
+  assert.equal(model.summary, "1 of 2 people installed");
+  assert.deepEqual(model.rows.map((r) => [r.name, r.install.label]), [["Ben", "Old EL Hub"], ["Ana", "Installed"]]);
+  // Agent tool: a separate oldHub group, counted as needing action.
+  const { client } = toolClient(events);
+  const out = JSON.parse(await registeredTool().call(client, {}, {}));
+  assert.deepEqual(out.groups.oldHub.map((p) => [p.name, p.note]), [["Ben", OLD_HUB_HINT]]);
+  assert.deepEqual(out.groups.couldNotCheck, [], "not also listed as update status unknown");
+  assert.equal(out.counts.oldHub, 1);
+  assert.equal(out.counts.needsAction, 1);
+  assert.match(out.summary, /^1 of 2 people need action: 0 no report, 1 old EL Hub, /);
+  // CLI text (hub/report.mjs prints formatTeamReport(groupTeam(...))).
+  assert.match(formatTeamReport(groupTeam(team, { now: NOW })), /\nOld EL Hub \(reinstall from main\) \(1\)\n {2}- Ben \(00000000…0002\) · Installed from the old repository/);
 });

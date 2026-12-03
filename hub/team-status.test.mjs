@@ -272,14 +272,14 @@ test("team rows: roster x reports, agents and archived dropped, missing members 
   const outdated = { state: "installed", revision: "cd".repeat(6), update: "available" };
   const reports = latestReports([
     v2Event(owner, allCurrent, { at: NOW - 2 * H }),
-    // v1 (older Hub): missing found, update state unknown.
-    statusEvent(ana, { ...allInstalled, "enrichlayer.linear": "not-installed", "enrichlayer.review": "not-installed" }),
+    v2Event(ana, { ...allCurrent, "enrichlayer.linear": { state: "not-installed" }, "enrichlayer.review": { state: "not-installed" } }),
     v2Event(eve, { ...allCurrent, "enrichlayer.review": outdated }),
     v2Event(fay, { ...allCurrent, "enrichlayer.setup": { state: "not-installed" }, "enrichlayer.linear": outdated }),
     // cat's Hub predates enrichlayer.review: that id counts as unclear, not missing.
-    statusEvent(cat, { "enrichlayer.setup": "installed", "enrichlayer.linear": "installed" }),
-    statusEvent(agent, { "enrichlayer.setup": "not-installed" }),
-    statusEvent(outsider, allInstalled),
+    v2Event(cat, { "enrichlayer.setup": current(), "enrichlayer.linear": current() }),
+    v2Event(agent, { "enrichlayer.setup": { state: "not-installed" } }),
+    v2Event(outsider, allCurrent),
+    // v1 (an old EL Hub from the archived repository): not set up, whatever it lists.
     statusEvent(dan, allInstalled, { at: NOW - REPORT_STALE_MS - H }),
   ]);
   const profiles = new Map([
@@ -291,9 +291,9 @@ test("team rows: roster x reports, agents and archived dropped, missing members 
     roster, reports, catalog, profile: (k) => profiles.get(k), archived: new Set([gone]), now: NOW,
   });
   assert.equal(rosterAvailable, true);
-  assert.deepEqual(counts, { upToDate: 1, missing: 2, outdated: 2, remove: 0, noReport: 1, unclear: 1, unchecked: 1, bots: 1, hidden: 0, archived: 1, noProfile: 0 });
+  assert.deepEqual(counts, { upToDate: 1, oldHub: 1, missing: 2, outdated: 2, remove: 0, noReport: 1, unclear: 1, unchecked: 0, bots: 1, hidden: 0, archived: 1, noProfile: 0 });
   assert.deepEqual(rows.map((r) => [r.name, r.state]), [
-    ["Ana", "missing"], ["Fay", "missing"], ["Eve", "outdated"], ["Ben", "no-report"], ["Cat", "unclear"], ["Dan", "unchecked"], ["Owner", "all-set"],
+    ["Dan", "old-hub"], ["Ana", "missing"], ["Fay", "missing"], ["Eve", "outdated"], ["Ben", "no-report"], ["Cat", "unclear"], ["Owner", "all-set"],
   ]);
   const by = Object.fromEntries(rows.map((r) => [r.name, r]));
   assert.equal(teamStatusLine(by.Ana), "Missing: Linear, Reviews");
@@ -301,7 +301,7 @@ test("team rows: roster x reports, agents and archived dropped, missing members 
   assert.equal(teamStatusLine(by.Eve), "Out of date: Reviews");
   assert.equal(teamStatusLine(by.Ben), "No report (Hub not installed or never opened)");
   assert.equal(teamStatusLine(by.Cat), "Could not check: Reviews");
-  assert.equal(teamStatusLine(by.Dan), "All installed · Update status not reported (older EL Hub)");
+  assert.equal(teamStatusLine(by.Dan), "Old EL Hub: Installed from the old repository. Delete EL Hub and add it again from buzz-plugins main.");
   assert.equal(teamStatusLine(by.Owner), "All set & up to date");
   assert.equal(by.Ana.picture, "https://img.example/a.png");
   assert.equal(by.Ben.picture, undefined, "only https pictures");
@@ -312,16 +312,17 @@ test("team rows: roster x reports, agents and archived dropped, missing members 
   assert.equal(by.Cat.role, "admin");
   assert.ok(!rows.some((r) => r.pubkey === outsider), "a reporter who is not a member is left out");
   assert.ok(!rows.some((r) => r.pubkey === agent || r.pubkey === gone));
-  assert.equal(teamSummary(counts), "1 up to date / 2 missing / 2 out of date / 1 no report / 1 update status unknown / 1 could not check / 1 bot excluded");
+  assert.equal(teamSummary(counts), "1 up to date / 1 old EL Hub / 2 missing / 2 out of date / 1 no report / 1 could not check / 1 bot excluded");
   assert.equal(teamSummary({ upToDate: 3, missing: 0, outdated: 1, noReport: 2, unclear: 0, unchecked: 0 }), "3 up to date / 0 missing / 1 out of date / 2 no report");
 });
 
 test("team rows without a roster list the reporters only; unknown profiles get a short key", () => {
-  const reports = latestReports([statusEvent(pk(1), allInstalled), statusEvent(pk(2), { "enrichlayer.setup": "not-installed" })]);
+  const unknown = Object.fromEntries(ids.map((id) => [id, { state: "installed", update: "unknown" }]));
+  const reports = latestReports([v2Event(pk(1), unknown), v2Event(pk(2), { "enrichlayer.setup": { state: "not-installed" } })]);
   const { rows, counts, rosterAvailable } = buildTeamRows({ roster: null, reports, catalog, now: NOW });
   assert.equal(rosterAvailable, false);
   assert.equal(counts.noReport, 0, "nobody without a report can be found without the roster");
-  assert.deepEqual(rows.map((r) => r.state), ["missing", "unchecked"], "v1 reports: update state unknown");
+  assert.deepEqual(rows.map((r) => r.state), ["missing", "unchecked"], "update state unknown");
   assert.equal(rows[0].name, `${pk(2).slice(0, 8)}…`);
   const empty = buildTeamRows({ roster: [], reports: new Map(), catalog, now: NOW });
   assert.deepEqual(empty.rows, []);
@@ -526,7 +527,7 @@ test("loadTeam reads reports by kind and d, the relay member list, and profiles"
     workflowAuthority: relay,
     async readRemote(f, opts) {
       filters.push({ f, opts });
-      if (f[0].kinds[0] === STATUS_KIND) return [statusEvent(pk(1), allInstalled), statusEvent(pk(5), allInstalled)];
+      if (f[0].kinds[0] === STATUS_KIND) return [v2Event(pk(1), Object.fromEntries(ids.map((id) => [id, { state: "installed", update: "unknown" }]))), statusEvent(pk(5), allInstalled)];
       return [roster];
     },
     profiles: {
