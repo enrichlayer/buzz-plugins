@@ -59,12 +59,12 @@ select **Find**. Read the [access and prerequisites](#choose-a-folder), review
 Buzz’s prompt, then select **Install plugin**. Return to EL Hub and repeat.
 Each install needs your approval.
 
-EL Hub lists **Team plugins** first: Enrich Layer theme, Linear, Annotations,
-Coding controls and Reviews, which everyone needs (with EL Hub itself).
-**Optional** plugins follow: Operator and Provision need internal programs or
-services, or are admin tools. Their rows still offer **Install**,
-but **Set me up**, the reminder and the count leave them out:
-**5 of 5 installed** means every team plugin is present. For **Unknown**, check
+EL Hub lists **Team plugins** first: Linear, Annotations, Coding controls and
+Reviews, which everyone needs (with EL Hub itself). **Optional** plugins follow:
+the Enrich Layer theme is a matter of taste, and Operator and Provision need
+internal programs or services, or are admin tools. Their rows still offer
+**Install**, but **Set me up**, the reminder and the count leave them out:
+**4 of 4 installed** means every team plugin is present. For **Unknown**, check
 **Manage plugins** before reinstalling.
 
 The EL Hub page has these parts, top to bottom:

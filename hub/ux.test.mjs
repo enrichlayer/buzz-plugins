@@ -8,7 +8,7 @@ import { fakeReact, find, mount, render, statefulReact, text } from "./test-help
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
 const NOW = Date.now();
-const [A, B] = [CATALOG[0], CATALOG[1]];
+const [A, B] = CATALOG.filter((c) => c.required); // Set me up and the count cover required plugins
 const allInstalled = () => Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
 
 function host({ statuses, snapshot = { status: "fresh", checkedAt: NOW, candidates: [], errors: [] }, source = "git", install = async () => "cancelled", refresh } = {}) {
@@ -224,11 +224,11 @@ test("Team status: an always-visible Name / Status / Details table in plain text
   const details = (r) => find(find(r, (n) => n.props?.["data-label"] === "Details")[0], (n) => n.type === "p").map((n) => [text(n), n.props["data-el-quiet"] !== undefined]);
   assert.deepEqual(details(rows[0]), [["EL Hub is not installed or has never been opened.", false]]);
   assert.deepEqual(details(rows[1]), [
-    ["Out of date: Linear", false], ["Not installed: Annotations", false], ["Installed: Enrich Layer theme, Coding controls", false],
+    ["Out of date: Linear", false], ["Not installed: Annotations", false], ["Installed: Coding controls", false],
     ["Not checked for updates: Reviews", false], ["Remove: Vertical Int Setup", false],
-    ["Optional: Operator installed · Provision not installed", true],
+    ["Optional: Enrich Layer theme, Operator installed · Provision not installed", true],
   ]);
-  assert.deepEqual(details(rows[2]), [["All plugins installed and up to date.", false], ["Optional: Operator, Provision installed", true]]);
+  assert.deepEqual(details(rows[2]), [["All plugins installed and up to date.", false], ["Optional: Enrich Layer theme, Operator, Provision installed", true]]);
   // No dots, marks, legend or sideways scroll.
   for (const attr of ["data-el-mark", "data-el-dot", "data-el-legend", "data-el-matrix-scroll"]) assert.equal(find(section(), (n) => n.props?.[attr] !== undefined).length, 0, attr);
   const teamBar = find(tree, (n) => n.props?.["data-el-toolbar"] === "team")[0];

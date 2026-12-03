@@ -342,9 +342,9 @@ test("required vs optional: only required plugins decide Installed, missing and 
   assert.deepEqual(reportRowState({ plugins: { a: off } }, ["a"]).missing, ["a"]);
 });
 
-test("the real catalog: theme, Linear, Annotations, Coding controls, Reviews and EL Hub's companions are required; Operator and Provision optional", () => {
-  assert.deepEqual(CATALOG.filter((c) => c.required).map((c) => c.name), ["Enrich Layer theme", "Linear", "Annotations", "Coding controls", "Reviews"]);
-  assert.deepEqual(CATALOG.filter((c) => !c.required).map((c) => c.name), ["Operator", "Provision"]);
+test("the real catalog: Linear, Annotations, Coding controls and Reviews are required; Enrich Layer theme, Operator and Provision optional", () => {
+  assert.deepEqual(CATALOG.filter((c) => c.required).map((c) => c.name), ["Linear", "Annotations", "Coding controls", "Reviews"]);
+  assert.deepEqual(CATALOG.filter((c) => !c.required).map((c) => c.name), ["Enrich Layer theme", "Operator", "Provision"]);
   // The published status payload still lists every catalog plugin, required or not.
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   assert.deepEqual(Object.keys(buildStatusPayload(statuses, CATALOG.map((c) => c.id), NOW).plugins).sort(), CATALOG.map((c) => c.id).sort());

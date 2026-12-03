@@ -12,16 +12,16 @@ const BUZZ_COMPONENT_CSS = "/* Buzz adapter for el-lander packages/ui/{Buttons,I
 
 /**
  * Catalog entry: { id, name, description, required, source?: { repository, reference, path?, commit? } }.
- * required: every team member needs it. Optional plugins need internal programs or services, or are admin
- * tools: they still get Install and Update rows, but Set me up, the installed count, reminders and Team
- * status's "Installed" cover required plugins only.
+ * required: every team member needs it. Optional plugins (the theme, a matter of taste; Operator and
+ * Provision, which need internal programs or services or are admin tools) still get Install rows, but
+ * Set me up, the installed count, reminders and Team status's classification cover required plugins only.
  */
 // The team plugins, in install order. They live in enrichlayer/buzz-plugins; the folder name is the path.
 const TEAM_REPOSITORY = "https://github.com/enrichlayer/buzz-plugins.git";
 const team = (id, name, description, path, required) => ({ id, name, description, required, source: { repository: TEAM_REPOSITORY, reference: "main", path } });
 
 export const CATALOG = [
-  team("enrichlayer.el-buzz-theme", "Enrich Layer theme", "Customize Buzz colors, icons and code display.", "el-buzz-theme", true),
+  team("enrichlayer.el-buzz-theme", "Enrich Layer theme", "Customize Buzz colors, icons and code display.", "el-buzz-theme", false),
   team("enrichlayer.linear", "Linear", "Preview issues and move cards using your Linear key.", "linear", true),
   team("enrichlayer.annotations", "Annotations", "Reply to a selected passage or lines of code.", "annotations", true),
   team("enrichlayer.coding", "Coding controls", "Answer agent questions and review requests in a thread.", "coding", true),
@@ -1412,7 +1412,7 @@ export const TEAM_TOOL = {
     "no longer use installed (Remove: X), and who is all set. " +
     "Use for questions like \"who hasn't installed EL Hub / the team plugins?\", \"who is out of date?\" or " +
     "\"plugin install report\". People only: bots and agents are excluded, including agents an owner/admin hid in Team status. Reads only; never publishes. " +
-    "Groups and counts cover the required team plugins; optional plugins (Operator, Provision) never put a person in a group and are " +
+    "Groups and counts cover the required team plugins; optional plugins (Enrich Layer theme, Operator, Provision) never put a person in a group and are " +
     "reported in optional (per plugin) and each person's optional field. " +
     "People on an old EL Hub (a report older than v2, from the archived repository) are in oldHub and need action. " +
     "Each person also has status (up-to-date | partial | not-up-to-date | not-installed | old-hub, from required plugins) and " +
@@ -2505,7 +2505,7 @@ export function apply(ctx) {
         pluginList(teamRows, "Team plugins")),
       extraRows.length > 0 && h("section", { "data-el-plugin-group": "optional", "aria-labelledby": "el-hub-optional-plugins" },
         h("h2", { "data-el-section-title": "", id: "el-hub-optional-plugins" }, "Optional"),
-        h("p", { "data-el-section-note": "" }, "Need internal programs or services, or are admin tools. Not counted above and not part of Set me up."),
+        h("p", { "data-el-section-note": "" }, "Not everyone needs these. Not counted above and not part of Set me up."),
         pluginList(extraRows, "Optional plugins")),
       h(RetiredRows, null),
       // Team status right after the plugin list; every collapsible/secondary section below it.
