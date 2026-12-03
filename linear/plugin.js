@@ -1181,78 +1181,96 @@ export function apply(ctx) {
   let helperStatus = "unknown";
 
   const toolRead = (query, variables) => linearQuery(queryHost, currentKey, query, variables);
+  // Agent tools across the plugins: names are <plugin>_<verb_object>; a description says when to use the
+  // tool, then its inputs, then "Read-only." or "Writes: …"; errors read "<Plugin name>: <sentence>.".
+  // A cancellation (the client's abort reason or an AbortError) passes through unchanged.
+  const toolCall = (call) => async (client, context, args) => {
+    try {
+      return await call(client, context, args);
+    } catch (error) {
+      if ((client?.signal?.aborted && error === client.signal.reason) || error?.name === "AbortError") throw error;
+      let message = String(error?.message ?? error).trim().replace(/^Linear:\s*/, "").replace(/^Linear request failed/, "Request failed");
+      if (!/[.!?]$/.test(message)) message += ".";
+      throw new Error(`Linear: ${message}`, { cause: error });
+    }
+  };
   ctx.agents?.addInstructions({
     id: "linear-tools",
     text: "Use Linear tools only with exact issue UUIDs/identifiers and canonical linear.app URLs. Do not infer Buzz work from titles. Change workflow state only when the owner explicitly requested that exact transition; check cancellation before writing and report the independent readback.",
   });
   ctx.agents?.addTool({
     name: "linear_get_issue",
-    description: "Read one Linear issue by exact identifier, UUID or canonical linear.app issue URL, including its description and latest bounded comments.",
+    description: "Use to read one Linear issue in full, with its description and latest bounded comments. " +
+      "Inputs: id, an exact identifier such as TEAM-123, an issue UUID or a canonical linear.app issue URL. Read-only.",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string", description: "TEAM-123, issue UUID, or canonical Linear issue URL" } },
       required: ["id"], additionalProperties: false,
     },
-    async call(_client, _context, args) {
+    call: toolCall(async (_client, _context, args) => {
       const input = args?.id;
-      if (typeof input !== "string" || input.length > 2_048) throw new Error("id must be an exact Linear identifier, UUID or URL");
+      if (typeof input !== "string" || input.length > 2_048) throw new Error("id must be an exact Linear identifier, UUID or URL.");
       const id = issueIdFromUrl(input) ?? input.trim();
-      if (!/^(?:[A-Za-z][A-Za-z0-9]*-\d+|[0-9a-f-]{36})$/i.test(id)) throw new Error("Invalid Linear issue id");
+      if (!/^(?:[A-Za-z][A-Za-z0-9]*-\d+|[0-9a-f-]{36})$/i.test(id)) throw new Error("id is not a valid Linear issue identifier or UUID.");
       const data = await toolRead(QUERIES.issue, { id });
-      if (!data.issue) throw new Error(`Linear issue ${id} was not found or is not readable`);
+      if (!data.issue) throw new Error(`Issue ${id} was not found or is not readable.`);
       return JSON.stringify(data.issue, null, 2);
-    },
+    }),
   });
   ctx.agents?.addTool({
     name: "linear_search_issues",
-    description: "Search Linear issues with a bounded result set. This searches Linear only; it does not infer Buzz conversation or review associations.",
+    description: "Use to find Linear issues by text. Inputs: query, 1-200 characters. Returns a bounded result set from Linear only; " +
+      "it does not infer Buzz conversation or review associations. Read-only.",
     inputSchema: {
       type: "object",
       properties: { query: { type: "string", description: "Linear search text, 1-200 characters" } },
       required: ["query"], additionalProperties: false,
     },
-    async call(_client, _context, args) {
+    call: toolCall(async (_client, _context, args) => {
       const query = args?.query?.trim();
-      if (!query || query.length > 200) throw new Error("query must contain 1-200 characters");
+      if (!query || query.length > 200) throw new Error("query must contain 1-200 characters.");
       const data = await toolRead(QUERIES.search, { term: query });
       return JSON.stringify(data.searchIssues.nodes, null, 2);
-    },
+    }),
   });
   ctx.agents?.addTool({
-    name: "linear_workflow_states",
-    description: "List Linear teams and their exact workflow-state UUIDs. Use these IDs rather than guessing a state ID for a transition.",
+    name: "linear_list_workflow_states",
+    description: "Use before linear_set_issue_state to get exact workflow-state UUIDs instead of guessing a state ID. " +
+      "No inputs. Returns Linear teams and their workflow states. Read-only.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
-    async call() {
+    call: toolCall(async () => {
       const data = await toolRead(QUERIES.workflowStates, {});
       return JSON.stringify(data.teams.nodes, null, 2);
-    },
+    }),
   });
   ctx.agents?.addTool({
     name: "linear_set_issue_state",
-    description: "Move a Linear issue to an exact workflow-state UUID after the owner explicitly requested that transition, then independently read the issue back. Requires the issue UUID, not its identifier.",
+    description: "Use only when the owner explicitly requested moving an issue to a specific workflow state. " +
+      "Inputs: id, the issue UUID (not its identifier), and stateId, a UUID from linear_list_workflow_states. " +
+      "The change is read back independently. Writes: the issue's workflow state in Linear.",
     inputSchema: {
       type: "object",
       properties: {
         id: { type: "string", description: "Linear issue UUID" },
-        stateId: { type: "string", description: "Workflow-state UUID from linear_workflow_states" },
+        stateId: { type: "string", description: "Workflow-state UUID from linear_list_workflow_states" },
       },
       required: ["id", "stateId"], additionalProperties: false,
     },
-    async call(client, _context, args) {
+    call: toolCall(async (client, _context, args) => {
       const { id, stateId } = args ?? {};
       const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-      if (!uuid.test(id ?? "") || !uuid.test(stateId ?? "")) throw new Error("id and stateId must be Linear UUIDs");
+      if (!uuid.test(id ?? "") || !uuid.test(stateId ?? "")) throw new Error("id and stateId must be Linear UUIDs.");
       const credential = currentKey;
       client?.signal?.throwIfAborted();
       const result = await linearQuery(queryHost, credential, MUTATIONS.updateState, { id, stateId });
-      if (credential !== currentKey) throw new Error("Linear credentials changed before the write could be verified");
-      if (!result.issueUpdate?.success || !result.issueUpdate.issue) throw new Error("Linear did not confirm the workflow-state change");
+      if (credential !== currentKey) throw new Error("The credentials changed before the write could be verified.");
+      if (!result.issueUpdate?.success || !result.issueUpdate.issue) throw new Error("The workflow-state change was not confirmed.");
       client?.signal?.throwIfAborted();
       const readback = await toolRead(QUERIES.issue, { id });
-      if (readback.issue?.state?.id !== stateId) throw new Error("Linear readback did not confirm the requested workflow state");
+      if (readback.issue?.state?.id !== stateId) throw new Error("The readback did not show the requested workflow state.");
       if (credential === currentKey) patchCachedIssue(readback.issue);
       return JSON.stringify(readback.issue, null, 2);
-    },
+    }),
   });
 
   // Visible messages often repeat one issue. Keep these reads local to this plugin

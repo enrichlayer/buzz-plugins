@@ -103,7 +103,7 @@ plugins only: **Up to date**, **Partially up to date**, **Not up to date**,
 table updates row by row as reports arrive, without reloading.
 **Old EL Hub** means their EL Hub came from the archived repository and never updates: delete EL Hub and add it again from `main`.
 Team status lists people only: bots and agents are left out. The CLI and the
-`hub_team_status` agent tool keep the detailed groups (missing, out of date,
+`hub_get_team_status` agent tool keep the detailed groups (missing, out of date,
 remove, no report) for the team plugins, list optional plugins separately, and give
 each person the same status and Details wording as the table.
 Admins can hide agents that Buzz doesn't mark as agents (Team status → Hide agents).
@@ -156,7 +156,7 @@ answer “who hasn't installed the EL Hub plugins?”. It reads only and exits
 with a non-zero code and a message if the relay or the key is refused.
 
 Ask any Buzz agent: “who hasn't installed the EL Hub plugins?” EL Hub adds the
-`hub_team_status` agent tool, which returns the same report from chat, without
+`hub_get_team_status` agent tool, which returns the same report from chat, without
 a checkout or keys.
 
 ## Install one plugin

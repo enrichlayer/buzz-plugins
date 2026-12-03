@@ -239,7 +239,7 @@ function registeredTool() {
   return tool;
 }
 
-test("hub_team_status registers with a Buzz-valid name, description and schema", () => {
+test("hub_get_team_status registers with a Buzz-valid name, description and schema", () => {
   const tool = registeredTool();
   assert.equal(tool.name, TEAM_TOOL_NAME);
   assert.match(tool.name, /^[a-z][a-z0-9_]{0,63}$/);
@@ -253,7 +253,7 @@ test("hub_team_status registers with a Buzz-valid name, description and schema",
   assert.equal(registerHubAgentTools({}), false);
 });
 
-test("hub_team_status returns the CLI's grouped JSON; reads only; people only", async () => {
+test("hub_get_team_status returns the CLI's grouped JSON; reads only; people only", async () => {
   const [ana, ben, bot] = [pk(1), pk(2), pk(3)];
   const events = [rosterEv([[ana], [ben], [bot]]), profileEv(ana, { name: "Ana" }), profileEv(ben, { name: "Ben" }), profileEv(bot, { name: "Bot", is_agent: true }), report(ana, fullCurrent)];
   const { client, calls } = toolClient(events, { signal: AbortSignal.timeout(5000) });
@@ -269,15 +269,15 @@ test("hub_team_status returns the CLI's grouped JSON; reads only; people only", 
   assert.deepEqual(Object.keys(client).sort(), ["query", "relayAuthor", "signal"], "nothing to publish with");
   const all = JSON.parse(await tool.call(client, {}, { filter: "all" }));
   assert.deepEqual(all.groups.allSet.map((p) => p.name), ["Ana"]);
-  await assert.rejects(tool.call(client, {}, { filter: "everyone" }), /filter must be/);
+  await assert.rejects(tool.call(client, {}, { filter: "everyone" }), /EL Hub: filter must be "needs-action" or "all"\./);
 });
 
-test("hub_team_status degrades with clear errors", async () => {
+test("hub_get_team_status degrades with clear errors", async () => {
   const tool = registeredTool();
   const ana = pk(1);
   // Reports unreadable: a tool error naming the cause.
-  await assert.rejects(tool.call({ relayAuthor: RELAY, query: async () => { throw new Error("offline"); } }, {}, {}), /EL Hub team status: Could not read status reports: offline/);
-  await assert.rejects(tool.call({}, {}, {}), /cannot read the community/);
+  await assert.rejects(tool.call({ relayAuthor: RELAY, query: async () => { throw new Error("offline"); } }, {}, {}), /EL Hub: Could not read status reports: offline/);
+  await assert.rejects(tool.call({}, {}, {}), /EL Hub: This agent cannot read the community\./);
   // Roster unreadable: reporters only, with a note.
   const { client } = toolClient([report(ana, fullCurrent), profileEv(ana, { name: "Ana" })]);
   const failing = { ...client, query: (f, o) => (f[0].kinds.includes(ROSTER_KIND) ? Promise.reject(new Error("restricted")) : client.query(f, o)) };
@@ -296,7 +296,7 @@ test("hub_team_status degrades with clear errors", async () => {
   assert.match(res.notes[0], /no key/);
 });
 
-test("apply registers hub_team_status when Buzz offers agent tools, and starts without them", () => {
+test("apply registers hub_get_team_status when Buzz offers agent tools, and starts without them", () => {
   const React = { createElement: () => null, useState: (v) => [v, () => {}], useEffect: () => {}, useSyncExternalStore: (_s, g) => g() };
   const run = (services) => {
     const cleanups = [];
@@ -307,7 +307,7 @@ test("apply registers hub_team_status when Buzz offers agent tools, and starts w
   run({ agents: { addTool: (t) => added.push(t.name) } });
   assert.deepEqual(added, [TEAM_TOOL_NAME]);
   assert.doesNotThrow(() => run({}));
-  assert.doesNotThrow(() => run({ agents: { addTool: () => { throw new Error("Another plugin adds agent tool hub_team_status"); } } }));
+  assert.doesNotThrow(() => run({ agents: { addTool: () => { throw new Error("Another plugin adds agent tool hub_get_team_status"); } } }));
   assert.ok(CATALOG.length > 0);
 });
 
@@ -373,7 +373,7 @@ test("old EL Hub: a v1 report is classified old-hub, keeps what it lists, and is
   assert.match(teamStatusLine(old), /^Old EL Hub: Installed from the old repository/);
 });
 
-test("old EL Hub on all three surfaces: in-app Team status, hub_team_status JSON and the CLI text", async () => {
+test("old EL Hub on all three surfaces: in-app Team status, hub_get_team_status JSON and the CLI text", async () => {
   const [ana, ben] = [pk(1), pk(2)];
   const events = [rosterEv([[ana], [ben]]), profileEv(ana, { name: "Ana" }), profileEv(ben, { name: "Ben" }), report(ana, fullCurrent), v1report(ben, v1all)];
   // In-app: Ben is "Old EL Hub" (not installed), sorted with the Not installed group, and not counted.

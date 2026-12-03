@@ -1863,7 +1863,7 @@ function planStepDetails(item) {
     details.criterion = item.criterion;
   }
   if (item.questionEvent !== undefined) {
-    if (typeof item.questionEvent !== "string" || !HEX_64.test(item.questionEvent)) throw new Error("Use the exact coding_ask question event ID.");
+    if (typeof item.questionEvent !== "string" || !HEX_64.test(item.questionEvent)) throw new Error("Use the exact coding_ask_question question event ID.");
     details.questionEvent = item.questionEvent;
   }
   if (item.evidence !== undefined) {
@@ -2040,17 +2040,38 @@ async function codingPlan(client, context, args, locks) {
   });
 }
 
+/**
+ * Agent tools across the plugins: names are <plugin>_<verb_object>; a description says when to use the
+ * tool, then its inputs, then "Read-only." or "Writes: …"; errors read "<Plugin name>: <sentence>.".
+ * A cancellation (the client's abort reason or an AbortError) passes through unchanged.
+ */
+export function codingToolCall(call) {
+  return async (client, context, args) => {
+    try {
+      return await call(client, context, args);
+    } catch (error) {
+      if ((client?.signal?.aborted && error === client.signal.reason) || error?.name === "AbortError") throw error;
+      let message = String(error?.message ?? error).trim().replace(/^Coding controls:\s*/, "");
+      if (!/[.!?]$/.test(message)) message += ".";
+      throw new Error(`Coding controls: ${message}`, { cause: error });
+    }
+  };
+}
+
 export function registerCodingAgentTools(agents) {
   if (!agents?.addTool) return;
   const locks = new Map();
-  agents.addTool({ name: "coding_plan", description:
-    "Maintain the shared task list for this coding thread. Give the complete list to create or edit it in place, or no items to read its latest state. Use ifRevision when updating from a previous read.",
+  agents.addTool({ name: "coding_update_plan", description:
+    "Use for multi-step work in a coding thread: create, update or read the thread's shared task list. " +
+    "Inputs: items, the complete list (omit to read the latest state), each with text and status plus optional criterion, questionEvent, " +
+    "evidence, detail, issue, blocker, waits and results; ifRevision when updating from a previous read. " +
+    "Writes: the work-plan message in this thread, created or edited in place (nothing when reading).",
     inputSchema: { type: "object", additionalProperties: false, properties: {
       items: { type: "array", minItems: 1, maxItems: 32, items: { type: "object", additionalProperties: false,
         required: ["text", "status"], properties: { text: { type: "string", minLength: 1, maxLength: 240 },
           status: { type: "string", enum: Object.keys(PLAN_STATES) },
           criterion: { type: "string", minLength: 1, maxLength: 240, description: "Observable completion criterion for this step." },
-          questionEvent: { type: "string", pattern: HEX_64.source, description: "Exact questionEvent returned by coding_ask in this thread." },
+          questionEvent: { type: "string", pattern: HEX_64.source, description: "Exact questionEvent returned by coding_ask_question in this thread." },
           evidence: { type: "array", maxItems: 8, items: { type: "object", additionalProperties: false,
             required: ["messageId", "kind", "url"], properties: {
               messageId: { type: "string", pattern: HEX_64.source, description: "ID of the source message in this thread." },
@@ -2073,22 +2094,25 @@ export function registerCodingAgentTools(agents) {
               title: { type: "string", minLength: 1, maxLength: 240 }, url: { type: "string", minLength: 9, maxLength: 2048, pattern: "^https://\\S+$", description: "https link to the result." },
               note: { type: "string", minLength: 1, maxLength: 240 } } } } } } },
       ifRevision: { type: "string", pattern: HEX_64.source } } },
-    call: (client, context, args) => codingPlan(client, context, args, locks) });
-  agents.addTool({ name: "coding_ask", description: "Ask a person a multiple-choice question in this coding thread. " +
-    "Use the same key, question and options to recover a pending answer. The response is input for the task and grants no permissions.",
+    call: codingToolCall((client, context, args) => codingPlan(client, context, args, locks)) });
+  agents.addTool({ name: "coding_ask_question", description:
+    "Use when a decision in a coding thread needs a person: ask a multiple-choice question in the thread and read the answer. " +
+    "Inputs: key (stable per decision), question, options (1-8), optional allowOther, and answerEvent (the reply's event ID when woken by one); " +
+    "the same key, question and options recover a pending answer. The answer is input for the task and grants no permissions. " +
+    "Writes: the question message in this thread (nothing when only reading an answer).",
     inputSchema: { type: "object", additionalProperties: false, required: ["key", "question", "options"],
       properties: { key: { type: "string", pattern: ID.source, description: "A stable identifier for this decision within this thread." },
         question: { type: "string", minLength: 1, maxLength: 2000 },
         options: { type: "array", minItems: 1, maxItems: 8, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: 80 } },
         allowOther: { type: "boolean" },
         answerEvent: { type: "string", pattern: HEX_64.source, description: "When woken by a reply, provide its event ID for an immediate check of the question's accepted answer." } } },
-    call: (client, context, args) => codingQuestion(client, context, args, locks) });
+    call: codingToolCall((client, context, args) => codingQuestion(client, context, args, locks)) });
   agents.addInstructions?.({ id: "coding-thread", text:
-    "For multi-step work in a coding thread, use coding_plan at the start and update the same list when tasks start or finish. Use Buzz send for meaningful progress while you work, with audience everyone, final false and the triggering request ID when available. " +
-    "For work-plan steps, include an observable criterion when known. Bind evidence with its exact posted messageId, attachment kind and URL; use the questionEvent from coding_ask for a related decision. Keep those fields when updating a step. " +
+    "For multi-step work in a coding thread, use coding_update_plan at the start and update the same list when tasks start or finish. Use Buzz send for meaningful progress while you work, with audience everyone, final false and the triggering request ID when available. " +
+    "For work-plan steps, include an observable criterion when known. Bind evidence with its exact posted messageId, attachment kind and URL; use the questionEvent from coding_ask_question for a related decision. Keep those fields when updating a step. " +
     "Mark a step blocked with a blocker naming what blocks it, or skipped with a detail saying why. Add waits for CI, deploys or reviewers a step waits on, results for what a finished step produced, and the issue key it works on. The tool records when each blocker and wait began. " +
     "When sharing a visual-evidence run, use send with files to post its capture.json and the corresponding artifacts together in the work thread. Keep their original names. Include the published review URL when available. " +
-    "Use coding_ask for each decision that needs the operator, with a separate stable key so each question has its own checklist item and reply branch. After a !choose reply, call coding_ask with the same question and key to read the signed answer before continuing." });
+    "Use coding_ask_question for each decision that needs the operator, with a separate stable key so each question has its own checklist item and reply branch. After a !choose reply, call coding_ask_question with the same question and key to read the signed answer before continuing." });
 }
 
 // Only capture-declared fields describe the evidence. Names and URLs identify which

@@ -876,7 +876,7 @@ export function reportRowState(report, ids, names = new Map(), retiredNames = RE
   return out;
 }
 
-// ---- Per-person status over the catalog: one helper for Team status, hub_team_status and the CLI ----
+// ---- Per-person status over the catalog: one helper for Team status, hub_get_team_status and the CLI ----
 
 /** Per-plugin state from a person's latest report; one vocabulary for the matrix cells and the JSON. */
 export const PLUGIN_MARKS = {
@@ -960,7 +960,7 @@ export const OLD_HUB_DETAIL = "On an old EL Hub from the old repository. Delete 
 export const ALL_SET_DETAIL = "All plugins installed and up to date.";
 
 /**
- * The plain-text Details lines for one person, shared by Team status, hub_team_status and hub/report.mjs.
+ * The plain-text Details lines for one person, shared by Team status, hub_get_team_status and hub/report.mjs.
  * row: buildTeamRows row (status, marks, remove); columns: [{ id, name, required }].
  * Returns [{ text, quiet? }]; every line names plugins and appears only when it has entries. Required
  * plugins are all accounted for: Out of date, Not installed, Installed (listed whenever anything else is),
@@ -1190,7 +1190,7 @@ export function notPeopleChange(team, viewer, { hide = [], show = [] } = {}) {
   return notPeopleEventInput(nextNotPeopleList({ own, hidden, hide, show }));
 }
 
-// ---- Grouped report: the CLI (hub/report.mjs), its --json and the hub_team_status agent tool ----
+// ---- Grouped report: the CLI (hub/report.mjs), its --json and the hub_get_team_status agent tool ----
 
 export const REPORT_GROUPS = [
   ["noReport", "No report (EL Hub not installed or never opened)"],
@@ -1454,49 +1454,63 @@ export async function loadTeam(session, catalog, now = Date.now()) {
   };
 }
 
-// ---- Agent tool: hub_team_status ----
+// ---- Agent tool: hub_get_team_status ----
+// Agent tools across the plugins: names are <plugin>_<verb_object>; a description says when to use the
+// tool, then its inputs, then "Read-only." or "Writes: …"; errors read "<Plugin name>: <sentence>.".
 
-export const TEAM_TOOL_NAME = "hub_team_status";
+export const TEAM_TOOL_NAME = "hub_get_team_status";
 export const TEAM_TOOL = {
   name: TEAM_TOOL_NAME,
   description:
-    "EL Hub team plugin report: which people in this community have not installed EL Hub or the team Buzz plugins, " +
-    "who is missing plugins, whose plugins are out of date or pinned to an old version, who still has a plugin we " +
-    "no longer use installed (Remove: X), and who is all set. " +
-    "Use for questions like \"who hasn't installed EL Hub / the team plugins?\", \"who is out of date?\" or " +
-    "\"plugin install report\". People only: bots and agents are excluded, including agents an owner/admin hid in Team status. Reads only; never publishes. " +
-    "Groups and counts cover the required team plugins; optional plugins (Enrich Layer theme, Operator, Provision) never put a person in a group and are " +
-    "reported in optional (per plugin) and each person's optional field. " +
-    "People on an old EL Hub (a report older than v2, from the archived repository) are in oldHub and need action. " +
-    "Each person also has status (up-to-date | partial | not-up-to-date | not-installed | old-hub, from required plugins) and " +
-    "pluginStatus (plugin name -> up-to-date | update-available | pinned | unknown | not-installed | no-data) and details " +
-    "(the plain-text lines EL Hub's Team status shows, such as \"Out of date: Linear\"; quote these). " +
-    "Returns JSON with summary (one line to quote), counts, statusCounts, groups noReport, oldHub, missing, outOfDate, remove, couldNotCheck, allSet, and optional.",
+    "Use to answer who in this community has not installed EL Hub or the team Buzz plugins, who is missing plugins, " +
+    "whose plugins are out of date or pinned to an old version, who is on an old EL Hub, who still has a plugin we no longer use " +
+    "installed (Remove: X), and who is all set (for example \"who hasn't installed the EL Hub plugins?\" or \"who is out of date?\"). " +
+    "Inputs: filter, \"needs-action\" (default; omits the all-set list) or \"all\". " +
+    "Returns JSON: summary (one line to quote), counts, statusCounts, groups noReport, oldHub, missing, outOfDate, remove, " +
+    "couldNotCheck, allSet, and optional. Each person has status (up-to-date | partial | not-up-to-date | not-installed | old-hub, " +
+    "from required plugins), pluginStatus (plugin name -> up-to-date | update-available | pinned | unknown | not-installed | no-data), " +
+    "details (the plain-text lines EL Hub's Team status shows, such as \"Out of date: Linear\"; quote these) and reportedAt/reportAge " +
+    "(the last update). Groups cover the required team plugins; optional plugins (Enrich Layer theme, Operator, Provision) never put a " +
+    "person in a group and are reported in optional. People only: bots and agents are excluded, including agents an owner/admin hid " +
+    "in Team status. Read-only.",
   inputSchema: {
     type: "object", additionalProperties: false,
     properties: { filter: { type: "string", enum: ["needs-action", "all"], description: "needs-action (default) omits the all-set list; all includes it." } },
   },
 };
 
-/** The tool body: the same grouped JSON as `node hub/report.mjs --json`, read through the agent's client. */
-export async function teamStatusTool(client, args = {}, catalog = CATALOG, now = Date.now()) {
-  const filter = args?.filter ?? "needs-action";
-  if (filter !== "needs-action" && filter !== "all") throw new Error('filter must be "needs-action" or "all"');
-  if (typeof client?.query !== "function") throw new Error("EL Hub team status: this agent cannot read the community.");
-  let relayAuthor = [client.relayAuthor, client.signingAuthority].find(isHex);
-  let lookupNote = "";
-  if (!relayAuthor && typeof client.relayAuthorLookup === "function") {
-    try { relayAuthor = await client.relayAuthorLookup(); } catch (e) { lookupNote = errText(e); }
-  }
-  const signal = client.signal;
-  const session = { relayAuthor, readRemote: (filters) => client.query(filters, signal ? { signal } : undefined) };
-  const team = await loadTeam(session, validateCatalog(catalog).filter((r) => r.ok), now);
-  if (team.error) throw new Error(`EL Hub team status: ${team.error}`);
-  if (!team.rosterAvailable && lookupNote) team.rosterNote = `${team.rosterNote}; relay key: ${lookupNote}`;
-  return JSON.stringify(groupTeam(team, { now, filter }));
+/** "EL Hub: <sentence>." for an error from the tool; a cancellation reason passes through unchanged. */
+export function hubToolError(error, client) {
+  if (client?.signal?.aborted && error === client.signal.reason) return error;
+  if (error?.name === "AbortError") return error;
+  let message = String(error?.message ?? error).trim().replace(/^EL Hub:\s*/, "");
+  if (!/[.!?]$/.test(message)) message += ".";
+  return new Error(`EL Hub: ${message}`, { cause: error });
 }
 
-/** Adds hub_team_status when the host offers agent tools; quiet on hosts without them. */
+/** The tool body: the same grouped JSON as `node hub/report.mjs --json`, read through the agent's client. */
+export async function teamStatusTool(client, args = {}, catalog = CATALOG, now = Date.now()) {
+  try {
+    const filter = args?.filter ?? "needs-action";
+    if (filter !== "needs-action" && filter !== "all") throw new Error('filter must be "needs-action" or "all"');
+    if (typeof client?.query !== "function") throw new Error("This agent cannot read the community.");
+    let relayAuthor = [client.relayAuthor, client.signingAuthority].find(isHex);
+    let lookupNote = "";
+    if (!relayAuthor && typeof client.relayAuthorLookup === "function") {
+      try { relayAuthor = await client.relayAuthorLookup(); } catch (e) { lookupNote = errText(e); }
+    }
+    const signal = client.signal;
+    const session = { relayAuthor, readRemote: (filters) => client.query(filters, signal ? { signal } : undefined) };
+    const team = await loadTeam(session, validateCatalog(catalog).filter((r) => r.ok), now);
+    if (team.error) throw new Error(team.error);
+    if (!team.rosterAvailable && lookupNote) team.rosterNote = `${team.rosterNote}; relay key: ${lookupNote}`;
+    return JSON.stringify(groupTeam(team, { now, filter }));
+  } catch (error) {
+    throw hubToolError(error, client);
+  }
+}
+
+/** Adds hub_get_team_status when the host offers agent tools; quiet on hosts without them. */
 export function registerHubAgentTools(agents) {
   if (!agents?.addTool) return false;
   agents.addTool({ ...TEAM_TOOL, call: (client, _context, args) => teamStatusTool(client, args) });
@@ -2183,7 +2197,7 @@ export function apply(ctx) {
 
   /**
    * Who on the team is set up: an always-visible section with a Name / Status / Details table. Details
-   * name the plugins in plain text (personDetails, the same wording as hub_team_status and the CLI).
+   * name the plugins in plain text (personDetails, the same wording as hub_get_team_status and the CLI).
    * Reads the relay and writes nothing, except an admin's own hidden-agents list when they save the
    * "Which of these are agents?" panel.
    */
@@ -2764,7 +2778,7 @@ export function apply(ctx) {
       notice ? h("p", { role: notice.kind === "alert" ? "alert" : "status" }, notice.text) : null);
   }
 
-  // hub_team_status: lets any Buzz agent answer "who hasn't installed the EL Hub plugins?" from chat.
+  // hub_get_team_status: lets any Buzz agent answer "who hasn't installed the EL Hub plugins?" from chat.
   try { registerHubAgentTools(service(ctx, "agents")); } catch {}
 
   const page = { id: PAGE_ID, title: "EL Hub", component: HubPage, primary: true };
