@@ -202,7 +202,7 @@ function publishingSession(viewerRole) {
   });
 }
 
-test("Team status: an always-visible people × plugins matrix with a status chip, marks with labels, a legend; people only", async () => {
+test("Team status: an always-visible Name / Status / Details table in plain text, people only", async () => {
   const p = page({ react: true, statuses: allInstalled(), session: teamSession("owner") });
   let tree = p.view();
   const section = () => find(tree, (n) => n.props?.["data-el-section"] === "team-status")[0];
@@ -212,41 +212,32 @@ test("Team status: an always-visible people × plugins matrix with a status chip
   tree = p.view();
   const table = find(section(), (n) => n.type === "table")[0];
   assert.ok(table, "a real table");
-  const required = CATALOG.filter((c) => c.required);
-  const optional = CATALOG.filter((c) => !c.required);
-  // Columns: Name, Status, required plugins, then optional ones under an "Optional" header; full names in titles.
-  const headRows = find(find(table, (n) => n.type === "thead")[0], (n) => n.type === "tr");
-  assert.equal(text(headRows[0]), "Optional");
-  const heads = find(headRows[1], (n) => n.type === "th");
-  assert.deepEqual(heads.slice(0, 2).map(text), ["Name", "Status"]);
-  assert.deepEqual(heads.slice(2).map((h) => h.props.title), [...required, ...optional].map((c) => c.name));
-  assert.deepEqual(heads.slice(2).map((h) => h.props["data-el-col"]), [...required.map(() => "plugin"), ...optional.map(() => "optional")]);
-  assert.deepEqual(heads.slice(2).map(text), ["Theme", "Linear", "Annot.", "Coding", "Reviews", "Operator", "Provision"]);
-  assert.equal(find(table, (n) => n.type === "col").length, 2 + CATALOG.length, "fixed-width columns");
+  assert.deepEqual(find(find(table, (n) => n.type === "thead")[0], (n) => n.type === "th").map(text), ["Name", "Status", "Details"]);
+  assert.equal(find(table, (n) => n.type === "col").length, 3, "three fixed columns, no per-plugin columns");
   // Rows: Not installed first, then Partially, then Up to date.
   const rows = find(table, (n) => n.type === "tr" && n.props["data-status"]);
   assert.deepEqual(rows.map((r) => [nameOf(r), r.props["data-status"]]), [["Cat", "not-installed"], ["Ben", "partial"], ["Olga", "up-to-date"]]);
+  for (const r of rows) assert.equal(find(r, (n) => n.type === "td" || n.type === "th").length, 3);
   const chip = (r) => find(r, (n) => n.props?.["data-el-status"])[0];
-  assert.deepEqual(rows.map((r) => [text(chip(r)), chip(r).props["data-el-badge"]]), [["Not installed", "danger"], ["Partially up to date", "warning"], ["Up to date", "success"]]);
+  assert.deepEqual(rows.map((r) => text(chip(r))), ["Not installed", "Partially up to date", "Up to date"]);
   assert.equal(chip(rows[1]).props.title, "Missing: Annotations · Update available: Linear");
-  assert.equal(text(find(rows[1], (n) => n.props?.["data-el-remove-note"] !== undefined)[0]), "Remove: Vertical Int Setup", "a retired plugin adds a note, not a colour");
-  const marks = (r) => find(r, (n) => n.props?.["data-el-mark"]).map((m) => m.props);
-  assert.deepEqual(marks(rows[1]).map((m) => m["data-el-mark"]), ["up-to-date", "update-available", "not-installed", "up-to-date", "unknown", "pinned", "not-installed"]);
-  assert.deepEqual(marks(rows[1]).map((m) => m["aria-label"]).slice(0, 3), ["Enrich Layer theme: Up to date", "Linear: Update available", "Annotations: Not installed"]);
-  assert.ok(marks(rows[1]).every((m) => m.role === "img" && m.title === m["aria-label"]), "every mark has a text label");
-  assert.ok(marks(rows[0]).every((m) => m["data-el-mark"] === "no-data"), "no report: a dash in every cell");
-  assert.equal(text(find(rows[0], (n) => n.props?.["data-el-mark"])[0]), "–");
-  // Legend, header line, people only.
-  const legend = find(section(), (n) => n.props?.["data-el-legend"] !== undefined)[0];
-  assert.equal(text(legend), "Up to dateUpdate availableUpdate status unknownNot installed–No report");
+  const details = (r) => find(find(r, (n) => n.props?.["data-label"] === "Details")[0], (n) => n.type === "p").map((n) => [text(n), n.props["data-el-quiet"] !== undefined]);
+  assert.deepEqual(details(rows[0]), [["EL Hub is not installed or has never been opened.", false]]);
+  assert.deepEqual(details(rows[1]), [
+    ["Out of date: Linear", false], ["Not installed: Annotations", false], ["Installed: Enrich Layer theme, Coding controls", false],
+    ["Not checked for updates: Reviews", false], ["Remove: Vertical Int Setup", false],
+    ["Optional: Operator installed · Provision not installed", true],
+  ]);
+  assert.deepEqual(details(rows[2]), [["All plugins installed and up to date.", false], ["Optional: Operator, Provision installed", true]]);
+  // No dots, marks, legend or sideways scroll.
+  for (const attr of ["data-el-mark", "data-el-dot", "data-el-legend", "data-el-matrix-scroll"]) assert.equal(find(section(), (n) => n.props?.[attr] !== undefined).length, 0, attr);
   const teamBar = find(tree, (n) => n.props?.["data-el-toolbar"] === "team")[0];
   assert.equal(text(find(teamBar, (n) => n.props?.["data-el-toolbar-summary"] !== undefined)[0]), "1 up to date · 1 partially · 0 not up to date · 1 not installed");
   const all = text(section());
   assert.doesNotMatch(all, /agent-one/);
   assert.match(all, /Showing people only\. 1 agent hidden\./);
-  // Hide agents stays under the table.
   const seq = find(section(), (n) => n.type === "table" || n.props?.["data-el-action"] === "hide-agents").map((n) => n.type === "table" ? "table" : "hide-agents");
-  assert.deepEqual(seq, ["table", "hide-agents"]);
+  assert.deepEqual(seq, ["table", "hide-agents"], "Hide agents stays under the table");
   for (const r of rows) assert.equal(find(r, (n) => n.type === "button").length, 0, "no per-row controls");
   p.stop();
 });
@@ -312,7 +303,7 @@ test("Team status: a member sees only the hidden-agents count, with no controls"
   await settle();
   const tree = p.view();
   const table = find(tree, (n) => n.type === "table")[0];
-  assert.deepEqual(find(table, (n) => n.type === "th" && n.props.scope === "col").slice(0, 2).map(text), ["Name", "Status"]);
+  assert.deepEqual(find(table, (n) => n.type === "th" && n.props.scope === "col").map(text), ["Name", "Status", "Details"]);
   const section = text(find(tree, (n) => n.props?.["data-el-section"] === "team-status")[0]);
   assert.match(section, /Showing people only\. 1 agent hidden\./);
   assert.doesNotMatch(section, /Manage|Hide agents|Agents showing up here/);

@@ -72,7 +72,7 @@ test("parse, row state, line and groups show Remove: X", () => {
   assert.equal(g.counts.remove, 1);
   assert.equal(g.counts.needsAction, 1);
   assert.match(g.summary, /1 remove old plugins/);
-  assert.match(formatTeamReport(g), /No longer used: remove \(1\)\n {2}- Ana \(.*\) · Vertical Int Setup, el.unknown/);
+  assert.match(formatTeamReport(g), /No longer used: remove \(1\)\n {2}- Ana \(.*\) · .*Remove: Vertical Int Setup, el.unknown/);
 });
 
 test("Hub shows a Remove row that opens the plugin in Manage plugins", async () => {

@@ -6,7 +6,7 @@ import {
   STATUS_D, STATUS_KIND, TEAM_TOOL_NAME, apply, buildStatusPayload, buildTeamRows, classifyInstallSource, detectBots,
   formatTeamReport, groupTeam, hasOwnerAttestation, latestReports, loadTeam, parsePluginEntry, parseProfiles,
   parseStatusEvent, pluginUpdateState, registerHubAgentTools, reportRowState, repositoryKey, teamStatusLine,
-  REPORT_VERSION, OLD_HUB_HINT, isOldHub, teamStatusModel, pluginMark, personStatus, statusTitle, statusCounts, statusLine, PLUGIN_MARKS,
+  REPORT_VERSION, OLD_HUB_HINT, isOldHub, teamStatusModel, personDetails, pluginMark, personStatus, statusTitle, statusCounts, statusLine, PLUGIN_MARKS,
 } from "./plugin.js";
 
 const H = 60 * 60 * 1000;
@@ -219,7 +219,7 @@ test("groupTeam: grouped people, one person in two groups, needs-action filter, 
   assert.equal(n.counts.allSet, 2);
   const text = formatTeamReport(g);
   for (const title of ["No report (EL Hub not installed or never opened) (1)", "Missing (1)", "Out of date (1)", "Could not check / update unknown (1)", "All set (2)"]) assert.ok(text.includes(title), title);
-  assert.match(text, /Ben \(00000000…0002\) · Setup · reported 1 h ago/);
+  assert.match(text, /Ben \(00000000…0002\) · Out of date: Linear · Not installed: Setup · reported 1 h ago/);
   assert.match(text, /Dan .* never reported/);
   const noRoster = groupTeam({ ...mixedTeam(), rosterAvailable: false, rosterNote: "restricted" }, { now: NOW });
   assert.match(noRoster.notes[0], /member list could not be read \(restricted\)/);
@@ -392,10 +392,10 @@ test("old EL Hub on all three surfaces: in-app Team status, hub_team_status JSON
   assert.equal(out.counts.needsAction, 1);
   assert.match(out.summary, /^1 of 2 people need action: 0 no report, 1 old EL Hub, /);
   // CLI text (hub/report.mjs prints formatTeamReport(groupTeam(...))).
-  assert.match(formatTeamReport(groupTeam(team, { now: NOW })), /\nOld EL Hub \(reinstall from main\) \(1\)\n {2}- Ben \(00000000…0002\) · Installed from the old repository/);
+  assert.match(formatTeamReport(groupTeam(team, { now: NOW })), /\nOld EL Hub \(reinstall from main\) \(1\)\n {2}- Ben \(00000000…0002\) · On an old EL Hub from the old repository\. Delete EL Hub and add it again from buzz-plugins main\. · Installed: /);
 });
 
-// ---- Team status matrix: per-plugin marks and the overall status, shared by all three surfaces ----
+// ---- Team status: per-plugin states, the overall status and the Details lines, shared by all three surfaces ----
 const M = [
   { id: "r.a", name: "A", required: true }, { id: "r.b", name: "B", required: true },
   { id: "o.x", name: "X", required: false },
@@ -407,7 +407,7 @@ const upd = { state: "installed", update: "available" };
 const pin = { state: "installed", update: "pinned" };
 const off = { state: "not-installed" };
 
-test("matrix: the cell mark per plugin state", () => {
+test("status: the per-plugin state from a report", () => {
   assert.equal(pluginMark(cur), "up-to-date");
   assert.equal(pluginMark(upd), "update-available");
   assert.equal(pluginMark(pin), "pinned");
@@ -420,7 +420,7 @@ test("matrix: the cell mark per plugin state", () => {
   assert.deepEqual(Object.keys(PLUGIN_MARKS), ["up-to-date", "update-available", "pinned", "unknown", "not-installed", "no-data"]);
 });
 
-test("matrix: the overall status from required plugins only", () => {
+test("status: the overall status from required plugins only", () => {
   assert.equal(st({ "r.a": cur, "r.b": cur, "o.x": off }).status, "up-to-date", "optional missing does not matter");
   assert.equal(st({ "r.a": cur, "r.b": unk, "o.x": upd }).status, "up-to-date", "unknown does not downgrade; optional update does not matter");
   const partial = st({ "r.a": cur, "r.b": upd });
@@ -441,7 +441,7 @@ test("matrix: the overall status from required plugins only", () => {
   assert.match(statusTitle("not-installed"), /No report/);
 });
 
-test("matrix: sort order, header line and the same status in the agent/CLI JSON", () => {
+test("status: sort order, header line and the same status and details in the agent/CLI JSON", () => {
   const people = { [pk(1)]: "Zed", [pk(2)]: "Amy", [pk(3)]: "Bo", [pk(4)]: "Cy", [pk(5)]: "Di", [pk(6)]: "Ed" };
   const cat = M.map((c) => ({ ...c, id: c.id === "r.a" ? "enrichlayer.setup" : c.id === "r.b" ? "enrichlayer.linear" : "enrichlayer.deck" }));
   const p = (a, b, x = off) => ({ "enrichlayer.setup": a, "enrichlayer.linear": b, "enrichlayer.deck": x });
@@ -454,7 +454,7 @@ test("matrix: sort order, header line and the same status in the agent/CLI JSON"
   assert.deepEqual(model.rows.map((r) => [r.name, r.status]), [
     ["Ed", "not-installed"], ["Di", "old-hub"], ["Cy", "not-up-to-date"], ["Bo", "partial"], ["Amy", "up-to-date"], ["Zed", "up-to-date"],
   ]);
-  assert.deepEqual(model.columns.map((c) => [c.name, c.required]), [["A", true], ["B", true], ["X", false]], "required first, then optional");
+  assert.deepEqual(team.columns.map((c) => [c.name, c.required]), [["A", true], ["B", true], ["X", false]], "required first, then optional");
   assert.deepEqual(statusCounts(model.rows), { upToDate: 2, partial: 1, notUpToDate: 1, notInstalled: 1, oldHub: 1 });
   assert.equal(model.summary, "2 up to date · 1 partially · 1 not up to date · 1 not installed · 1 old EL Hub");
   assert.equal(statusLine({ upToDate: 1, partial: 0, notUpToDate: 0, notInstalled: 2, oldHub: 0 }), "1 up to date · 0 partially · 0 not up to date · 2 not installed");
@@ -466,4 +466,28 @@ test("matrix: sort order, header line and the same status in the agent/CLI JSON"
   assert.equal(grouped.groups.noReport[0].status, "not-installed");
   assert.deepEqual(grouped.groups.noReport[0].pluginStatus, { A: "no-data", B: "no-data", X: "no-data" });
   assert.equal(grouped.groups.oldHub[0].status, "old-hub");
+});
+
+test("details: plain-text lines per case, accounting for every required plugin", () => {
+  const cols = [{ id: "r.a", name: "A", required: true }, { id: "r.b", name: "B", required: true }, { id: "r.c", name: "C", required: true },
+    { id: "o.x", name: "X", required: false }, { id: "o.y", name: "Y", required: false }];
+  const row = (plugins, extra = {}) => ({ ...personStatus({ version: 2, plugins }, cols), remove: [], ...extra });
+  const text = (r) => personDetails(r, cols).map((l) => (l.quiet ? `(${l.text})` : l.text));
+  assert.deepEqual(text(row({ "r.a": cur, "r.b": cur, "r.c": cur })), ["All plugins installed and up to date."]);
+  assert.deepEqual(text(row({ "r.a": cur, "r.b": cur, "r.c": cur, "o.x": cur, "o.y": off })),
+    ["All plugins installed and up to date.", "(Optional: X installed · Y not installed)"]);
+  assert.deepEqual(text(row({ "r.a": upd, "r.b": off, "r.c": cur })), ["Out of date: A", "Not installed: B", "Installed: C"]);
+  assert.deepEqual(text(row({ "r.a": pin, "r.b": cur, "r.c": cur })), ["Out of date: A (pinned to an old version)", "Installed: B, C"]);
+  assert.deepEqual(text(row({ "r.a": unk, "r.b": cur, "r.c": cur })), ["Installed: B, C", "Not checked for updates: A"]);
+  assert.deepEqual(text(row({ "r.a": cur, "r.b": cur })), ["Installed: A, B", "Not reported: C"]);
+  assert.deepEqual(text(row({ "r.a": cur, "r.b": cur, "r.c": cur }, { remove: ["Old plugin"] })), ["All plugins installed and up to date.", "Remove: Old plugin"]);
+  const old = { ...personStatus({ version: 1, plugins: { "r.a": { state: "installed" }, "r.b": off, "o.x": { state: "installed" } } }, cols), remove: [] };
+  assert.deepEqual(text(old), [
+    "On an old EL Hub from the old repository. Delete EL Hub and add it again from buzz-plugins main.",
+    "Installed: A", "Not installed: B", "(Optional: X installed)",
+  ]);
+  assert.deepEqual(text({ ...personStatus(undefined, cols), remove: [] }), ["EL Hub is not installed or has never been opened."]);
+  // The JSON carries the same lines.
+  const team = { rows: [{ ...row({ "r.a": upd, "r.b": off, "r.c": cur }), pubkey: pk(1), name: "Ana", reportedAt: NOW, state: "missing", missing: ["B"], outdated: ["A"], pinned: [], unclear: [], unchecked: [], remove: [] }], columns: cols, counts: {} };
+  assert.deepEqual(groupTeam(team, { now: NOW }).groups.missing[0].details, ["Out of date: A", "Not installed: B", "Installed: C"]);
 });

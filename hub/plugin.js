@@ -953,6 +953,50 @@ export function statusLine(c) {
   return `${c.upToDate} up to date · ${c.partial} partially · ${c.notUpToDate} not up to date · ${c.notInstalled} not installed${c.oldHub ? ` · ${c.oldHub} old EL Hub` : ""}`;
 }
 
+export const NO_REPORT_DETAIL = "EL Hub is not installed or has never been opened.";
+export const OLD_HUB_DETAIL = "On an old EL Hub from the old repository. Delete EL Hub and add it again from buzz-plugins main.";
+export const ALL_SET_DETAIL = "All plugins installed and up to date.";
+
+/**
+ * The plain-text Details lines for one person, shared by Team status, hub_team_status and hub/report.mjs.
+ * row: buildTeamRows row (status, marks, remove); columns: [{ id, name, required }].
+ * Returns [{ text, quiet? }]; every line names plugins and appears only when it has entries. Required
+ * plugins are all accounted for: Out of date, Not installed, Installed (listed whenever anything else is),
+ * Not checked for updates, Not reported. Then Remove (retired plugins) and a quiet Optional line.
+ */
+export function personDetails(row, columns = []) {
+  if (!row || row.status === "not-installed" || !row.marks) return [{ text: NO_REPORT_DETAIL }];
+  const names = (required, ...marks) => columns.filter((c) => c.required === required && marks.includes(row.marks[c.id])).map((c) => c.name);
+  const lines = [];
+  const add = (label, list, extra = {}) => { if (list.length) lines.push({ text: `${label}: ${list.join(", ")}`, ...extra }); };
+  if (row.status === "old-hub") {
+    lines.push({ text: OLD_HUB_DETAIL });
+    add("Installed", names(true, "up-to-date", "update-available", "pinned", "unknown"));
+    add("Not installed", names(true, "not-installed"));
+  } else {
+    const outOfDate = columns.filter((c) => c.required && (row.marks[c.id] === "update-available" || row.marks[c.id] === "pinned"))
+      .map((c) => (row.marks[c.id] === "pinned" ? `${c.name} (pinned to an old version)` : c.name));
+    const missing = names(true, "not-installed");
+    const unknown = names(true, "unknown");
+    const unreported = names(true, "no-data");
+    const current = names(true, "up-to-date");
+    if (!outOfDate.length && !missing.length && !unknown.length && !unreported.length) lines.push({ text: ALL_SET_DETAIL });
+    else {
+      add("Out of date", outOfDate);
+      add("Not installed", missing);
+      add("Installed", current);
+      add("Not checked for updates", unknown);
+      add("Not reported", unreported);
+    }
+  }
+  add("Remove", row.remove ?? []);
+  const optionalIn = names(false, "up-to-date", "update-available", "pinned", "unknown");
+  const optionalOut = names(false, "not-installed");
+  const optional = [optionalIn.length ? `${optionalIn.join(", ")} installed` : "", optionalOut.length ? `${optionalOut.join(", ")} not installed` : ""].filter(Boolean);
+  if (optional.length) lines.push({ text: `Optional: ${optional.join(" · ")}`, quiet: true });
+  return lines;
+}
+
 /**
  * Joins the member roster with the latest reports. With roster null, lists the reporters only.
  * Drops bots (any detectBots signal, or profile isAgent) and archived identities; reporters who are
@@ -1050,14 +1094,10 @@ export function teamSummary(counts) {
 
 const agentsText = (n) => `${n} agent${n === 1 ? "" : "s"} hidden`;
 
-/** Short column headers for the Team status matrix; the full name goes in the title. */
-const COLUMN_SHORT = { "enrichlayer.el-buzz-theme": "Theme", "enrichlayer.annotations": "Annot.", "enrichlayer.coding": "Coding" };
-export const columnLabel = (col) => COLUMN_SHORT[col.id] ?? col.name;
-
 /**
  * What the in-app Team status shows for a loadTeam result and the signed-in viewer: summary (the
- * statusLine), counts (statusCounts), columns (required plugins, then optional), rows sorted by status
- * rank then name, each with chip { label, tone, title }, agentsHidden (automatic bots plus admin-hidden
+ * statusLine), counts (statusCounts), rows sorted by status rank then name, each with chip
+ * { label, tone, title } and details (personDetails lines), agentsHidden (automatic bots plus admin-hidden
  * agents), agentsLine, hidden (admin-hidden agents) and candidates (visible members an admin may mark
  * as agents; never the viewer). Only a roster owner/admin manages the list, and only when the lists
  * were read (otherwise a publish could drop entries).
@@ -1067,7 +1107,7 @@ export function teamStatusModel(team, viewer) {
   const rank = (r) => PERSON_STATUS[r.status]?.rank ?? 0;
   const rows = (team?.rows ?? []).map((row) => {
     const s = PERSON_STATUS[row.status] ?? PERSON_STATUS["not-installed"];
-    return { ...row, chip: { label: s.label, tone: s.tone, title: statusTitle(row.status, row.issues) } };
+    return { ...row, chip: { label: s.label, tone: s.tone, title: statusTitle(row.status, row.issues) }, details: personDetails(row, team?.columns ?? []) };
   }).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
   const counts = statusCounts(rows);
   const agentsHidden = (team?.counts?.bots ?? 0) + (team?.counts?.hidden ?? 0);
@@ -1075,7 +1115,6 @@ export function teamStatusModel(team, viewer) {
     canManage,
     summary: statusLine(counts),
     counts,
-    columns: team?.columns ?? [],
     rows,
     agentsHidden,
     agentsLine: `Showing people only. ${agentsText(agentsHidden)}.`,
@@ -1134,6 +1173,7 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
     ...(optionalOf(row) ? { optional: optionalOf(row) } : {}),
     ...(row.status ? { status: row.status } : {}),
     ...(row.marks ? { pluginStatus: Object.fromEntries((team?.columns ?? []).map((c) => [c.name, row.marks[c.id]])) } : {}),
+    details: personDetails(row, team?.columns ?? []).map((l) => l.text),
     ...extra,
   });
   for (const row of team?.rows ?? []) {
@@ -1190,8 +1230,9 @@ export function formatTeamReport(report) {
     for (const p of people) {
       const bits = [`  - ${p.name} (${p.shortPubkey})`];
       if (p.role) bits.push(p.role);
-      if (p.plugins.length) bits.push(p.plugins.join(", "));
-      if (p.note) bits.push(p.note);
+      if (p.noProfile) bits.push(NO_PROFILE_LABEL);
+      // The same Details lines as EL Hub's Team status (personDetails).
+      for (const line of p.details ?? []) bits.push(line);
       bits.push(p.reportAge ? `reported ${p.reportAge}${p.stale ? " (old report)" : ""}` : "never reported");
       lines.push(bits.join(" · "));
     }
@@ -1375,7 +1416,8 @@ export const TEAM_TOOL = {
     "reported in optional (per plugin) and each person's optional field. " +
     "People on an old EL Hub (a report older than v2, from the archived repository) are in oldHub and need action. " +
     "Each person also has status (up-to-date | partial | not-up-to-date | not-installed | old-hub, from required plugins) and " +
-    "pluginStatus (plugin name -> up-to-date | update-available | pinned | unknown | not-installed | no-data), as in EL Hub's Team status table. " +
+    "pluginStatus (plugin name -> up-to-date | update-available | pinned | unknown | not-installed | no-data) and details " +
+    "(the plain-text lines EL Hub's Team status shows, such as \"Out of date: Linear\"; quote these). " +
     "Returns JSON with summary (one line to quote), counts, statusCounts, groups noReport, oldHub, missing, outOfDate, remove, couldNotCheck, allSet, and optional.",
   inputSchema: {
     type: "object", additionalProperties: false,
@@ -2018,39 +2060,20 @@ export function apply(ctx) {
     [data-el-hub] [data-el-section="team-status"] { display: grid; gap: 1rem; min-width: 0; }
     :root:root:root [data-el-hub] [data-el-section="team-status"] > [data-el-section-title] { margin: 0; }
     [data-el-hub] [data-el-section="team-status"] > p { margin: 0; font-size: .875rem; }
-    /* Team status matrix: fixed column widths so nothing shifts; scrolls sideways with a sticky Name. */
-    [data-el-hub] [data-el-matrix-scroll] { overflow-x: auto; max-width: 100%; border: 1px solid var(--border); }
-    [data-el-hub] [data-el-matrix-scroll]:focus-visible { outline: 2px solid var(--border-focus, var(--ring, currentColor)); outline-offset: 2px; }
-    [data-el-hub] [data-el-team-matrix] { table-layout: fixed; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: .875rem; }
-    [data-el-hub] [data-el-team-matrix] col[data-el-col="name"] { width: 10.5rem; }
-    [data-el-hub] [data-el-team-matrix] col[data-el-col="status"] { width: 11rem; }
-    [data-el-hub] [data-el-team-matrix] col:is([data-el-col="plugin"],[data-el-col="optional"]) { width: 4.25rem; }
-    [data-el-hub] [data-el-team-matrix] :is(th,td) { padding: .625rem .75rem; vertical-align: middle; border-top: 1px solid var(--border); text-align: start; }
-    [data-el-hub] [data-el-team-matrix] thead :is(th,td) { border-top: 0; font-weight: 500; color: var(--muted-foreground); white-space: nowrap; }
-    [data-el-hub] [data-el-team-matrix] thead tr:last-child > * { border-bottom: 1px solid var(--border); }
-    [data-el-hub] [data-el-team-matrix] tbody tr:first-child > * { border-top: 0; }
-    [data-el-hub] [data-el-team-matrix] :is(th,td):is([data-el-col="plugin"],[data-el-col="optional"]) { text-align: center; padding-inline: .25rem; }
-    [data-el-hub] [data-el-team-matrix] [data-el-col="plugin"] + [data-el-col="optional"],
-    [data-el-hub] [data-el-team-matrix] [data-el-optional] { border-inline-start: 2px solid var(--border); }
-    [data-el-hub] [data-el-team-matrix] [data-el-group-row] > * { padding-block: .375rem 0; font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; font-family: var(--el-font-label); text-align: center; }
-    [data-el-hub] [data-el-team-matrix] abbr { text-decoration: none; cursor: help; }
-    [data-el-hub] [data-el-team-matrix] [data-el-col="name"] { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--background, var(--neutral-1, Canvas)); overflow: hidden; text-overflow: ellipsis; }
-    [data-el-hub] [data-el-team-matrix] tbody th[data-el-col="name"] { font-weight: 600; }
+    /* Team status: Name and Status have fixed widths so nothing shifts; Details wraps. */
+    [data-el-hub] [data-el-team-table] { width: 100%; table-layout: fixed; border-collapse: collapse; border: 1px solid var(--border); font-size: .875rem; }
+    [data-el-hub] [data-el-team-table] col[data-el-col="name"] { width: 12rem; }
+    [data-el-hub] [data-el-team-table] col[data-el-col="status"] { width: 11.5rem; }
+    [data-el-hub] [data-el-team-table] :is(th,td) { padding: .75rem 1rem; vertical-align: top; text-align: start; border-top: 1px solid var(--border); }
+    [data-el-hub] [data-el-team-table] thead th { font-weight: 500; color: var(--muted-foreground); padding-block: .625rem; border-top: 0; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    [data-el-hub] [data-el-team-table] tbody th { font-weight: 600; }
+    [data-el-hub] [data-el-team-table] td[data-label="Details"] p { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+    [data-el-hub] [data-el-team-table] td[data-label="Details"] p + p { margin-top: .125rem; }
+    [data-el-hub] [data-el-team-table] [data-el-quiet] { color: var(--muted-foreground); font-size: .8125rem; }
     [data-el-hub] [data-el-person] { display: inline-flex; align-items: center; gap: .75rem; min-width: 0; max-width: 100%; }
     [data-el-hub] [data-el-person] > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     [data-el-hub] [data-el-status] { white-space: nowrap; }
     [data-el-hub] [data-el-badge="danger"] { color: var(--text-danger, #dc2626); background: color-mix(in srgb, currentColor 10%, transparent); border-color: color-mix(in srgb, currentColor 20%, transparent); }
-    [data-el-hub] [data-el-remove-note] { display: block; margin-top: .25rem; color: var(--muted-foreground); font-size: .75rem; }
-    /* Marks: shape and fill differ as well as colour; every mark has a text label. */
-    [data-el-hub] [data-el-mark] { display: inline-block; box-sizing: border-box; width: .75rem; height: .75rem; border-radius: 50%; vertical-align: middle; flex: 0 0 auto; }
-    [data-el-hub] [data-el-mark="up-to-date"] { background: var(--text-success, #16a34a); }
-    [data-el-hub] [data-el-mark="update-available"], [data-el-hub] [data-el-mark="pinned"] { background: var(--text-warning, #d97706); }
-    [data-el-hub] [data-el-mark="unknown"] { border: 2px dashed var(--neutral-11, currentColor); }
-    [data-el-hub] [data-el-mark="not-installed"] { background: var(--text-danger, #dc2626); }
-    [data-el-hub] [data-el-mark="no-data"] { width: auto; height: auto; border-radius: 0; color: var(--muted-foreground); line-height: 1; }
-    [data-el-hub] [data-el-cell-name] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-    [data-el-hub] [data-el-legend] { display: flex; flex-wrap: wrap; gap: .375rem 1rem; margin: 0; color: var(--muted-foreground); font-size: .8125rem; }
-    [data-el-hub] [data-el-legend] > span { display: inline-flex; align-items: center; gap: .375rem; }
     [data-el-hub] [data-el-size="sm"] { --el-control-min-height: 28px; padding-inline: 8px !important; font-size: .8125rem !important; }
     [data-el-hub] [data-el-agents] { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; color: var(--muted-foreground); }
     [data-el-hub] [data-el-section="hide-agents"] { display: grid; gap: .75rem; margin: 0; padding: 1rem; border: 1px solid var(--border); min-width: 0; }
@@ -2065,17 +2088,13 @@ export function apply(ctx) {
       [data-el-hub] [data-el-last-checked] { text-align: start; }
     }
     @container (max-width: 30rem) {
-      /* The matrix becomes one card per person, with the plugins as a wrapped chip list. */
-      [data-el-hub] [data-el-matrix-scroll] { overflow: visible; border: 0; }
-      :root [data-el-hub] [data-el-team-matrix] { width: 100% !important; min-width: 0; }
-      [data-el-hub] [data-el-team-matrix] :is(colgroup,thead) { display: none; }
-      [data-el-hub] [data-el-team-matrix] :is(tbody,tr) { display: block; }
-      [data-el-hub] [data-el-team-matrix] tr { display: flex; flex-wrap: wrap; gap: .5rem; padding: .75rem; border: 1px solid var(--border); margin-bottom: .5rem; }
-      [data-el-hub] [data-el-team-matrix] tr > * { border: 0; padding: 0; }
-      [data-el-hub] [data-el-team-matrix] :is([data-el-col="name"],td[data-el-col="status"]) { position: static; flex: 1 1 100%; display: block; background: none; }
-      [data-el-hub] [data-el-team-matrix] td:is([data-el-col="plugin"],[data-el-col="optional"]) { display: inline-flex; align-items: center; gap: .375rem; padding: .125rem .5rem; border: 1px solid var(--border); font-size: .8125rem; }
-      [data-el-hub] [data-el-team-matrix] tr > [data-el-col="plugin"] + [data-el-col="optional"] { border-inline-start-width: 1px; }
-      [data-el-hub] [data-el-team-matrix] [data-el-cell-name] { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+      /* The table stacks each person as a card: name, status chip, then the details. */
+      [data-el-hub] [data-el-team-table] { border: 0; }
+      [data-el-hub] [data-el-team-table] :is(colgroup,thead) { display: none; }
+      [data-el-hub] [data-el-team-table] :is(tbody,tr,th,td) { display: block; }
+      [data-el-hub] [data-el-team-table] tr { padding: .75rem 1rem; border: 1px solid var(--border); margin-bottom: .5rem; }
+      [data-el-hub] [data-el-team-table] tr > * { border: 0; padding: 0; }
+      [data-el-hub] [data-el-team-table] tr > * + * { margin-top: .5rem; }
     }
     @container (max-width: 29rem) {
       [data-el-hub] li { flex-direction: column; align-items: stretch; gap: .75rem; }
@@ -2096,16 +2115,9 @@ export function apply(ctx) {
       : h("span", { "aria-hidden": "true", style: avatarStyle }, row.name.slice(0, 1).toUpperCase());
   }
 
-  /** One Team status cell mark: a shape plus a text label, never colour alone. */
-  function Mark({ mark, label }) {
-    return mark === "no-data"
-      ? h("span", { "data-el-mark": mark, role: "img", "aria-label": label, title: label }, "–")
-      : h("span", { "data-el-mark": mark, role: "img", "aria-label": label, title: label });
-  }
-
   /**
-   * Who on the team has which plugin: an always-visible section with a people × plugins matrix
-   * (Name, Status, one column per catalog plugin, required first, then Optional).
+   * Who on the team is set up: an always-visible section with a Name / Status / Details table. Details
+   * name the plugins in plain text (personDetails, the same wording as hub_team_status and the CLI).
    * Reads the relay and writes nothing, except an admin's own hidden-agents list when they save the
    * "Which of these are agents?" panel.
    */
@@ -2167,36 +2179,13 @@ export function apply(ctx) {
         view.botNote ? h("p", { role: "status" }, view.botNote) : null,
         view.notPeopleNote ? h("p", { role: "status" }, view.notPeopleNote) : null,
         model.rows.length
-          ? h(React.Fragment, null,
-              h("div", { "data-el-matrix-scroll": "", tabIndex: 0, role: "region", "aria-label": "Team status table, scrolls sideways" },
-                h("table", { "data-el-team-table": "", "data-el-team-matrix": "", "aria-label": "Team status",
-                  // Fixed layout needs a definite width: the sum of the fixed columns (see the col rules).
-                  style: { width: `${10.5 + 11 + 4.25 * model.columns.length}rem` } },
-                  h("colgroup", null, h("col", { "data-el-col": "name" }), h("col", { "data-el-col": "status" }),
-                    model.columns.map((c) => h("col", { key: c.id, "data-el-col": c.required ? "plugin" : "optional" }))),
-                  h("thead", null,
-                    model.columns.some((c) => !c.required) ? h("tr", { "data-el-group-row": "" },
-                      h("td", { colSpan: 2 + model.columns.filter((c) => c.required).length }),
-                      h("th", { scope: "colgroup", colSpan: model.columns.filter((c) => !c.required).length, "data-el-optional": "" }, "Optional")) : null,
-                    h("tr", null,
-                      h("th", { scope: "col", "data-el-col": "name" }, "Name"),
-                      h("th", { scope: "col", "data-el-col": "status" }, "Status"),
-                      model.columns.map((c) => h("th", { key: c.id, scope: "col", title: c.name, "data-el-col": c.required ? "plugin" : "optional" },
-                        h("abbr", { title: c.name }, columnLabel(c)))))),
-                  h("tbody", null, model.rows.map((row) => h("tr", { key: row.pubkey, "data-status": row.status },
-                    h("th", { scope: "row", "data-el-col": "name" }, h("span", { "data-el-person": "" }, h(Avatar, { row, session }), h("span", { title: row.name }, row.name))),
-                    h("td", { "data-el-col": "status" },
-                      h("span", { "data-el-status": row.status, "data-el-badge": row.chip.tone, title: row.chip.title }, row.chip.label),
-                      row.remove?.length ? h("small", { "data-el-remove-note": "" }, `Remove: ${row.remove.join(", ")}`) : null),
-                    model.columns.map((c) => {
-                      const mark = row.marks?.[c.id] ?? "no-data";
-                      return h("td", { key: c.id, "data-el-col": c.required ? "plugin" : "optional", "data-label": c.name },
-                        h(Mark, { mark, label: `${c.name}: ${PLUGIN_MARKS[mark]}` }),
-                        h("span", { "data-el-cell-name": "" }, c.name));
-                    })))))),
-              h("p", { "data-el-legend": "" },
-                [["up-to-date", "Up to date"], ["update-available", "Update available"], ["unknown", "Update status unknown"], ["not-installed", "Not installed"], ["no-data", "No report"]]
-                  .map(([mark, label]) => h("span", { key: mark }, h(Mark, { mark, label }), label))))
+          ? h("table", { "data-el-team-table": "", "aria-label": "Team status" },
+              h("colgroup", null, h("col", { "data-el-col": "name" }), h("col", { "data-el-col": "status" }), h("col", { "data-el-col": "details" })),
+              h("thead", null, h("tr", null, ["Name", "Status", "Details"].map((c) => h("th", { key: c, scope: "col" }, c)))),
+              h("tbody", null, model.rows.map((row) => h("tr", { key: row.pubkey, "data-status": row.status },
+                h("th", { scope: "row", "data-label": "Name" }, h("span", { "data-el-person": "" }, h(Avatar, { row, session }), h("span", { title: row.name }, row.name))),
+                h("td", { "data-label": "Status" }, h("span", { "data-el-status": row.status, "data-el-badge": row.chip.tone, title: row.chip.title }, row.chip.label)),
+                h("td", { "data-label": "Details" }, row.details.map((line, i) => h("p", { key: i, ...(line.quiet ? { "data-el-quiet": "" } : {}) }, line.text)))))))
           : h("p", { "data-el-muted": "" }, "Nobody to show yet."),
         h("p", { "data-el-agents": "" },
           h("span", null, model.agentsLine),
