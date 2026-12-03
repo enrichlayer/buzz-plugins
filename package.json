@@ -6,6 +6,10 @@
   "engines": {
     "node": ">=22"
   },
+  "scripts": {
+    "sync": "node scripts/sync-buzz-components.mjs",
+    "sync:check": "node scripts/sync-buzz-components.mjs --check"
+  },
   "dependencies": {
     "nostr-tools": "^2.26.1"
   }

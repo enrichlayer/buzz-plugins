@@ -201,9 +201,11 @@ saving the key. Never put a key in a checkout, conversation or bug report.
 
 ## Checks and licenses
 
-Run `npm install`, then `node --test plugins.test.mjs hub/*.test.mjs` with
-Node.js 22 or later to check the entry points, public access defaults and the
-team report. The plugin folders themselves need no package installation or
+Run `npm install`, then `node --test plugins.test.mjs hub/*.test.mjs shared/*.test.mjs` with
+Node.js 22 or later to check the entry points, public access defaults, the
+team report and the shared styles. Every plugin embeds the same component
+stylesheet from `shared/buzz-components.css`: edit that file, then run
+`npm run sync` to update the copies; `npm run sync:check` fails if any copy is stale. The plugin folders themselves need no package installation or
 build; only the command-line report uses `nostr-tools`.
 
 Enrich Layer's code is [MIT licensed](LICENSE). Third-party notices are
