@@ -154,19 +154,20 @@ test("install source shapes: main, repository default, tag, branch, other reposi
   assert.equal(repositoryKey("https://www.github.com/enrichlayer/buzz-plugins.git/"), "github.com/enrichlayer/buzz-plugins");
 });
 
-test("update verdict uses the source: pinned never current; unknown source never current", () => {
+test("update verdict uses the source: pinned never current; unknown source (host hides the reference) can be current", () => {
   const id = "enrichlayer.setup";
   const rev = "1".repeat(64);
   const fresh = { status: "fresh", checkedAt: NOW - 60_000, candidates: [], errors: [] };
   const base = { id, status: "installed", source: "git", revision: rev, snapshot: fresh, now: NOW };
   assert.deepEqual(pluginUpdateState({ ...base, origin: "pinned" }), { revision: rev, update: "pinned" });
-  assert.deepEqual(pluginUpdateState({ ...base, origin: "unknown" }), { revision: rev, update: "unknown", unverified: true });
-  assert.equal(pluginUpdateState({ ...base }).update, "unknown", "origin defaults to unknown");
+  assert.deepEqual(pluginUpdateState({ ...base, origin: "unknown" }), { revision: rev, update: "current", checkedAt: NOW - 60_000 });
+  assert.equal(pluginUpdateState({ ...base }).update, "current", "origin defaults to unknown");
   assert.equal(pluginUpdateState({ ...base, origin: "main" }).update, "current");
   const cand = { token: "t", id, installedRevision: rev, candidateRevision: "2".repeat(64) };
   assert.equal(pluginUpdateState({ ...base, origin: "pinned", snapshot: { ...fresh, candidates: [cand] } }).update, "available", "a known update wins");
   const previous = { revision: rev, update: "current", at: NOW - H };
-  assert.equal(pluginUpdateState({ ...base, origin: "unknown", snapshot: { ...fresh, status: "stale" }, previous }).update, "unknown");
+  assert.equal(pluginUpdateState({ ...base, origin: "unknown", snapshot: { ...fresh, status: "stale" }, previous }).update, "current", "a recent current verdict holds");
+  assert.equal(pluginUpdateState({ ...base, origin: "pinned", snapshot: { ...fresh, status: "stale" }, previous }).update, "pinned");
 });
 
 test("pinned travels through the report: payload, parse, row state, groups", () => {

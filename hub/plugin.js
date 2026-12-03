@@ -38,7 +38,6 @@ const UPDATE_HINT = "Buzz could not open the update review here. In Settings →
 const INSTALL_HINT = "In Settings → Plugins → Manage plugins → Add, use github.com/enrichlayer/buzz-plugins on main and select folder ";
 const PINNED_HINT = "Installed from a tag, another branch or another repository, so Buzz never finds updates for it. In Settings → Plugins → Manage plugins, remove it, then install it again from github.com/enrichlayer/buzz-plugins on main, folder ";
 const NO_UPDATES_HINT = "Use Settings → Plugins → Look for updates";
-const SOURCE_HINT = "Buzz does not tell plugins which branch or tag each one came from, so EL Hub cannot confirm Up to date. A plugin installed from the v1.0.0 tag never shows an update: reinstall it from main.";
 
 /**
  * Event kinds layer 2 might publish; diagnostics only asks session.outbox.supports(kind), never sends.
@@ -278,8 +277,9 @@ export function reportState(status) {
 //   crates/plugin-manager/src/imports.rs clone_tip: an empty reference clones without --branch, so it
 //   follows the repository default branch (main here). A commit beside an empty reference is the
 //   installed revision, not a pin.
-// So a host that only gives the kind yields origin "unknown" and never "current". A host that returns
-// { repository, reference, ... } from getInstallationSource gets the full main/pinned check.
+// So with a host that only gives the kind (origin "unknown"), a clean fresh git check counts as
+// "current": a tag-pinned install then also reads "current" (known gap, see README). A host that
+// returns { repository, reference, ... } from getInstallationSource gets the full main/pinned check.
 export const TEAM_REPO_KEY = "github.com/enrichlayer/buzz-plugins";
 
 /** "host/owner/repo" for https, ssh and scp-style git URLs (lowercase, no .git, no trailing slash); null otherwise. */
@@ -358,13 +358,12 @@ export function readSourceInfo(installer, id) {
 }
 
 /**
- * Update verdict for one plugin: { update?, revision?, latest?, token?, checkedAt?, unverified? }.
+ * Update verdict for one plugin: { update?, revision?, latest?, token?, checkedAt? }.
  * id: plugin id; status: installer status; source: saved source kind; origin: classifyInstallSource(...);
  * revision: full installed digest or undefined;
  * snapshot: updates.getSnapshot() or null; previous: an earlier { revision, update: "current", at }.
  * update is set only for installed plugins and is "available" | "current" | "pinned" | "unknown".
- * "current" needs origin "main": with origin unknown, a fresh check that found nothing newer is only
- * "unknown" with unverified: true (the check may have followed an old tag).
+ * "current" needs origin "main" or "unknown" (the host hides the reference); "pinned" never is.
  */
 export function pluginUpdateState({ id, status, source, origin = "unknown", revision, snapshot, previous, now }) {
   if (status !== "installed") return {};
@@ -382,9 +381,8 @@ export function pluginUpdateState({ id, status, source, origin = "unknown", revi
   if (candidate || errors.some((e) => e && e.id === id) || source !== "git") return { ...base, update: "unknown" };
   const checkedAt = Number(snapshot?.checkedAt);
   if ((snapshot?.status === "fresh" || snapshot?.status === "error") && Number.isFinite(checkedAt) && checkedAt > 0) {
-    return origin === "main" ? { ...base, update: "current", checkedAt } : { ...base, update: "unknown", unverified: true };
+    return { ...base, update: "current", checkedAt };
   }
-  if (origin !== "main") return { ...base, update: "unknown" };
   const at = Number(previous?.at);
   if (rev && previous?.update === "current" && previous.revision === rev && Number.isFinite(at) && at <= now && now - at < UPDATE_VERDICT_MS) {
     return { ...base, update: "current", checkedAt: at };
@@ -1441,7 +1439,6 @@ export function apply(ctx) {
   function HubPage(props) {
     const { statuses, details } = useStore();
     const { installed, missing, unknown, outdated, pinned } = counts();
-    const unverified = rows.some((row) => statuses[row.id] === "installed" && details[row.id]?.unverified);
     const first = rows.find(row => row.source && statuses[row.id] === "absent")
       ?? rows.find(row => statuses[row.id] === "installed" && details[row.id]?.update === "available");
     return h("section", { "data-el-hub": "", "data-el-page-stack": "" },
@@ -1453,7 +1450,6 @@ export function apply(ctx) {
             missing > 0 && "Choose Install, review access in Buzz, then return here for the next plugin. ",
             outdated > 0 && "Choose Update to review the newer version in Buzz. ",
             pinned > 0 && "Reinstall pinned plugins from main to get updates. ",
-            unverified && SOURCE_HINT + " ",
             unknown > 0 && "Check unknown entries in Settings → Plugins → Manage plugins.",
             installed === rows.length && "Open Setup · Readiness to check credentials and local services.")),
         h("div", { "data-el-page-actions": "" },

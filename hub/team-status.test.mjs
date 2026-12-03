@@ -478,7 +478,7 @@ test("reporter asks Buzz's checker once, publishes update flags, keeps current w
   assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", revision: "eeeeeeeeeeee", update: "current" });
   assert.equal(body.plugins["enrichlayer.coding"].update, "unknown", "a folder install is not checked by Buzz");
   assert.equal(body.plugins["enrichlayer.el-buzz-theme"].update, "pinned", "installed from the v1.0.0 tag");
-  assert.equal(body.plugins["enrichlayer.annotations"].update, "unknown", "kind only: the reference is not visible, so never current");
+  assert.equal(body.plugins["enrichlayer.annotations"].update, "current", "kind only: a clean fresh git check counts as current");
   assert.ok(!outbox.sent[0].content.includes("tok-deck"));
 
   // The check ages past Buzz's 1h freshness: the current verdicts hold, so nothing is re-sent.

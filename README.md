@@ -75,8 +75,8 @@ repository never gets updates, because Buzz checks the source it was installed
 from. It counts as **Pinned to an old version**: remove it and install it again
 from `main`. An empty **Branch or tag** (Buzz shows **Repository default**)
 follows `main`. Buzz currently tells plugins only the kind of source, not the
-branch or tag, so EL Hub shows the update status as unknown instead of
-**Up to date** until Buzz shares it.
+branch or tag, so EL Hub cannot spot a pin yet: a plugin installed from a tag
+shows **Up to date**. Check **Settings → Plugins** if in doubt.
 
 Already using **Recommended by Vertical Int**? Keep your managed source.
 The public and managed editions share plugin IDs. Use the
