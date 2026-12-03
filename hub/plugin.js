@@ -234,6 +234,50 @@ export function statusChip(status, update) {
   return status === "absent" ? "Not installed" : "Unknown";
 }
 
+// ---- Set me up: everything needing action, one Buzz review at a time ----
+
+/**
+ * The Set me up steps, in order: installs (catalog order), then updates Buzz can open a review for,
+ * then retired plugins to remove. rows: validateCatalog output; statuses/details: as on the page;
+ * retired: installed retired ids; canUpdate: the host has updates.queueUpdates.
+ * Step: { kind: "install" | "update" | "remove", id, name, source? (install), token? (update) }.
+ * Pinned plugins are not steps (a reinstall needs a delete first); unknown states are skipped.
+ */
+export function setupQueue({ rows = [], statuses = {}, details = {}, retired = [], canUpdate = true, retiredList = RETIRED } = {}) {
+  const valid = rows.filter((r) => r.ok);
+  const steps = [];
+  for (const r of valid) if (statuses[r.id] === "absent" && r.source) steps.push({ kind: "install", id: r.id, name: r.name, source: r.source });
+  if (canUpdate) {
+    for (const r of valid) {
+      const d = details[r.id];
+      if (statuses[r.id] === "installed" && d?.update === "available" && typeof d.token === "string") steps.push({ kind: "update", id: r.id, name: r.name, token: d.token });
+    }
+  }
+  for (const id of retired) {
+    const r = retiredList.find((x) => x.id === id);
+    if (r) steps.push({ kind: "remove", id, name: r.name });
+  }
+  return steps;
+}
+
+const STEP_VERB = { install: "Install", update: "Update", remove: "Remove" };
+/** "Install Linear". */
+export const stepLabel = (step) => `${STEP_VERB[step.kind] ?? step.kind} ${step.name}`;
+/** "2 of 5" for the zero-based index. */
+export const progressText = (index, total) => `${Math.min(index + 1, total)} of ${total}`;
+
+/** The update queue's final state, or null while it is still running. */
+export function queueOutcome(queue) {
+  const s = queue?.status;
+  return s === "completed" || s === "cancelled" || s === "failed" || s === "partial" ? s : null;
+}
+
+/** Hint for copies installed from the old team repository or a tag, which plugins cannot detect yet. */
+export const OLD_SOURCE_HINT =
+  "Installed from the old team repository or the v1.0.0 tag? Those copies never get updates, and Buzz does not tell EL Hub where a plugin came from. " +
+  "Reinstall from main: in Settings → Plugins → Manage plugins, open the plugin, choose ⋯ (More actions) → Delete, then Add it again with " +
+  "repository https://github.com/enrichlayer/buzz-plugins.git, branch main and its folder (EL Hub is folder hub).";
+
 export function reminderText(missing) {
   return missing === 1 ? "1 company plugin to install" : `${missing} company plugins to install`;
 }
@@ -1281,10 +1325,12 @@ export function apply(ctx) {
     const now = Date.now();
     const statuses = {};
     const details = {};
+    let sourceDetails = false;
     for (const r of validRows) {
       const status = readStatus(installer, r.id);
       statuses[r.id] = status;
       const source = readSourceInfo(installer, r.id);
+      if (source.details) sourceDetails = true;
       const d = pluginUpdateState({
         id: r.id, status, source: source.kind, origin: classifyInstallSource(source.details), revision: readRevision(installer, r.id),
         snapshot, previous: verdicts.get(r.id), now,
@@ -1295,7 +1341,7 @@ export function apply(ctx) {
     }
     const retiredStatuses = {};
     for (const r of RETIRED) retiredStatuses[r.id] = readStatus(installer, r.id);
-    return { statuses, details, retiredStatuses, retired: installedRetired(retiredStatuses), checker: snapshot ? { status: snapshot.status, checkedAt: snapshot.checkedAt ?? null } : null };
+    return { statuses, details, sourceDetails, retiredStatuses, retired: installedRetired(retiredStatuses), checker: snapshot ? { status: snapshot.status, checkedAt: snapshot.checkedAt ?? null } : null };
   };
   const stateKey = (s) => JSON.stringify([validRows.map((r) => [s.statuses[r.id], s.details[r.id]]), s.retiredStatuses, s.checker]);
   let state = readAll();
@@ -1811,6 +1857,136 @@ export function apply(ctx) {
     }));
   }
 
+  // ---- Set me up runner: one step at a time, each through Buzz's own review; stops on cancel ----
+  // run: { status: "idle" | "running" | "remove" | "done" | "stopped" | "failed", steps, index, message }
+  let run = { status: "idle", steps: [], index: 0, message: "" };
+  const runListeners = new Set();
+  const subscribeRun = (fn) => { runListeners.add(fn); return () => runListeners.delete(fn); };
+  const setRun = (patch) => { run = { ...run, ...patch }; for (const fn of [...runListeners]) { try { fn(); } catch {} } };
+  let stopRequested = false;
+  let removeChoice = null; // resolves the wait on a remove step: "next" | "stop"
+  let activeQueue = null;
+  const currentSteps = () => setupQueue({ rows, statuses: state.statuses, details: state.details, retired: state.retired,
+    canUpdate: typeof getInstaller()?.updates?.queueUpdates === "function" });
+
+  /** Waits for Buzz's update review to finish; resolves with its final status. */
+  function waitForQueue(updates, queue) {
+    return new Promise((resolve) => {
+      let stop = () => {};
+      const check = () => {
+        let q = queue;
+        try { q = updates.getQueue?.(queue.id) ?? queue; } catch {}
+        const outcome = queueOutcome(q);
+        if (outcome) { stop(); resolve(outcome); }
+      };
+      try { stop = updates.subscribeQueue?.(queue.id, check) ?? (() => {}); } catch {}
+      if (typeof updates.subscribeQueue !== "function") {
+        const t = setInterval(check, 1000);
+        stop = () => clearInterval(t);
+      }
+      check();
+    });
+  }
+
+  /** Waits until a retired plugin is gone, or the person chooses Continue or Stop. */
+  function waitForRemoval(id) {
+    return new Promise((resolve) => {
+      const stops = [];
+      const done = (value) => { for (const s of stops.splice(0)) { try { s(); } catch {} } removeChoice = null; resolve(value); };
+      removeChoice = done;
+      const check = () => { if (readStatus(getInstaller(), id) === "absent") done("removed"); };
+      try { const off = getInstaller()?.subscribeInstallationStatus?.(id, check); if (typeof off === "function") stops.push(off); } catch {}
+      check();
+    });
+  }
+
+  async function runStep(step) {
+    const installer = getInstaller();
+    if (step.kind === "install") {
+      if (readStatus(installer, step.id) === "installed") return "done";
+      let outcome = "unavailable";
+      try { if (typeof installer?.requestInstall === "function") outcome = await installer.requestInstall(step.source); } catch {}
+      if (outcome === "installed" || outcome === "updated") return "done";
+      if (outcome === "cancelled") return "cancelled";
+      return { failed: INSTALL_HINT + step.source.path + "." };
+    }
+    if (step.kind === "update") {
+      const updates = installer?.updates;
+      let queue;
+      try { queue = updates?.queueUpdates?.([step.token]); } catch {}
+      if (!queue) return { failed: UPDATE_HINT };
+      activeQueue = { updates, id: queue.id };
+      const outcome = await waitForQueue(updates, queue);
+      activeQueue = null;
+      if (outcome === "completed") return "done";
+      if (outcome === "cancelled") return "cancelled";
+      return { failed: `Buzz could not finish the update of ${step.name} (${outcome}). Try Update again, or use Settings → Plugins → Look for updates.` };
+    }
+    if (readStatus(installer, step.id) !== "installed") return "done";
+    const failed = await openRemove(step.id, step.name);
+    setRun({ status: "remove", message: failed ? `${failed} ${removeSteps(step.name)}` : `Opened ${step.name} in Manage plugins. Choose ⋯ (More actions) → Delete, then Delete plugin. EL Hub continues when it is gone.` });
+    const choice = await waitForRemoval(step.id);
+    setRun({ status: "running", message: "" });
+    return choice === "stop" ? "cancelled" : "done";
+  }
+
+  async function setMeUp() {
+    if (run.status === "running" || run.status === "remove") return;
+    refresh();
+    const steps = currentSteps();
+    stopRequested = false;
+    if (!steps.length) return setRun({ status: "done", steps, index: 0, message: "Nothing to do: everything is installed and up to date." });
+    setRun({ status: "running", steps, index: 0, message: "" });
+    for (let i = 0; i < steps.length; i++) {
+      if (stopRequested) return setRun({ status: "stopped", index: i, message: `Stopped before step ${progressText(i, steps.length)}.` });
+      setRun({ status: "running", index: i, message: "" });
+      let result;
+      try { result = await runStep(steps[i]); } catch (e) { result = { failed: errText(e) }; }
+      refresh();
+      if (result === "cancelled" || stopRequested) return setRun({ status: "stopped", index: i, message: `Stopped at ${progressText(i, steps.length)}: ${stepLabel(steps[i])} was not finished. Choose Set me up to continue.` });
+      if (result?.failed) return setRun({ status: "failed", index: i, message: `${stepLabel(steps[i])}: ${result.failed}` });
+    }
+    setRun({ status: "done", index: steps.length, message: `Done: ${steps.length} step${steps.length === 1 ? "" : "s"} finished.` });
+  }
+
+  function stopSetup() {
+    stopRequested = true;
+    if (activeQueue) { try { activeQueue.updates.cancelQueue?.(activeQueue.id); } catch {} }
+    if (removeChoice) removeChoice("stop");
+  }
+
+  /** The prominent one-click button and its progress ("Step 2 of 5"). */
+  function SetMeUp() {
+    useStore();
+    const r = React.useSyncExternalStore(subscribeRun, () => run, () => run);
+    const pending = currentSteps();
+    const busy = r.status === "running" || r.status === "remove";
+    const step = r.steps[r.index];
+    if (!busy && !pending.length && r.status === "idle") return null;
+    return h("div", { "data-el-section": "set-me-up", role: "group", "aria-label": "Set me up",
+      style: { display: "flex", flexDirection: "column", gap: ".5rem", padding: "1rem", border: "1px solid var(--border)" } },
+      h("div", { style: { display: "flex", flexWrap: "wrap", gap: ".5rem", alignItems: "center" } },
+        busy
+          ? h("button", { ...button(), "data-el-action": "stop-setup", onClick: stopSetup }, "Stop")
+          : pending.length > 0 && h("button", { ...button(true), "data-el-action": "set-me-up", onClick: () => { void setMeUp(); } },
+              `Set me up (${pending.length} step${pending.length === 1 ? "" : "s"})`),
+        h("span", { role: "status", "aria-live": "polite" },
+          busy && step ? `Step ${progressText(r.index, r.steps.length)}: ${stepLabel(step)}. ${r.status === "remove" ? "" : "Review it in Buzz."}` :
+          !busy && pending.length ? `Installs, updates and removals one at a time. Each opens Buzz's review: ${pending.map(stepLabel).join(", ")}.` : "")),
+      r.message && h("p", { role: r.status === "failed" ? "alert" : "status", style: { margin: 0 } }, r.message),
+      r.status === "remove" && h("div", null,
+        h("button", { ...button(), "data-el-action": "removed-continue", onClick: () => removeChoice?.("next") }, "Continue")));
+  }
+
+  /** Copies from the old team repository or a tag cannot be detected yet; say how to reinstall from main. */
+  function OldSourceHint() {
+    const { sourceDetails } = useStore();
+    if (sourceDetails) return null; // this Buzz names the source: pinned copies show their own row label
+    return h("details", { "data-el-section": "old-source" },
+      h("summary", null, "Installed from the old repo or the v1.0.0 tag? Reinstall from main"),
+      h("p", null, OLD_SOURCE_HINT));
+  }
+
   /** Settings → Plugins → Manage plugins (where "Recommended by" sources show), and Browse channels. */
   function MoreLinks() {
     const [notice, setNotice] = React.useState("");
@@ -1824,8 +2000,8 @@ export function apply(ctx) {
   function HubPage(props) {
     const { statuses, details } = useStore();
     const { installed, missing, unknown, outdated, pinned, remove } = counts();
-    const first = rows.find(row => row.source && statuses[row.id] === "absent")
-      ?? rows.find(row => statuses[row.id] === "installed" && details[row.id]?.update === "available");
+    // Set me up is the prominent action; a row's own button is prominent only when Set me up has no step for it.
+    const first = currentSteps().length ? undefined : rows.find(row => row.source && statuses[row.id] === "absent");
     return h("section", { "data-el-hub": "", "data-el-page-stack": "" },
       h("style", null, styles),
       h("header", { "data-el-page-header": "" },
@@ -1843,10 +2019,12 @@ export function apply(ctx) {
             installed + " of " + rows.length + " installed" + (outdated > 0 ? " · " + outdated + " to update" : "") + (pinned > 0 ? " · " + pinned + " pinned" : "")),
           h(UpdateCheck, null),
           h(UpdateAll, null))),
+      h(SetMeUp, null),
       unknown > 0 && h("div", null, h("button", { ...button(), onClick: refresh }, "Check again")),
       h("ul", { "aria-label": "Companion plugins" },
         rows.map((row, i) => h(PluginRow, { key: row.id ?? i, row, status: statuses[row.id], detail: details[row.id], first: row === first }))),
       h(RetiredRows, null),
+      h(OldSourceHint, null),
       h(MoreLinks, null),
       h(Readiness, null),
       h(TeamStatus, { pageProps: props }),

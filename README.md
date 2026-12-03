@@ -37,7 +37,22 @@ The `v1.0.0` tag predates EL Hub.
 
 ## Finish a partial installation
 
-Choose **Install** beside a plugin in EL Hub. If Buzz opens a prefilled Git form, keep the values and
+Choose **Set me up** at the top of EL Hub. It goes through everything that
+needs action, one at a time: missing plugins are installed, plugins with an
+update are updated and plugins we no longer use are removed. Each step opens
+Buzz's own review, and EL Hub shows where it is (**Step 2 of 5**). Cancel a
+review or choose **Stop** to stop; choose **Set me up** again later to carry on.
+For a removal, Buzz opens the plugin in **Manage plugins**: choose **⋯ → Delete**,
+then **Delete plugin**, and EL Hub moves on by itself (or choose **Continue**).
+
+**Installed from the old repo or the v1.0.0 tag?** Those copies never get
+updates, and Buzz doesn't tell EL Hub where a plugin came from, so EL Hub can't
+spot them yet. Reinstall each one from `main`: in **Manage plugins**, open the
+plugin, choose **⋯ → Delete**, then add it again with the
+[Git steps above](#install-el-hub) and its folder. EL Hub flags such copies by
+itself on a Buzz that reports the install source.
+
+To install a single plugin instead, choose **Install** beside it in EL Hub. If Buzz opens a prefilled Git form, keep the values and
 select **Find**. Read the [access and prerequisites](#choose-a-folder), review
 Buzz’s prompt, then select **Install plugin**. Return to EL Hub and repeat.
 Each install needs your approval.
