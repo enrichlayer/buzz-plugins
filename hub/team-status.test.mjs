@@ -78,7 +78,7 @@ test("update verdict comes from Buzz's own checker and never infers current from
   const rev = "1".repeat(64);
   const cand = { token: "t1", id, name: "Setup", installedRevision: rev, candidateRevision: "2".repeat(64) };
   const fresh = { status: "fresh", checkedAt: NOW - 60_000, candidates: [], errors: [] };
-  const base = { id, status: "installed", source: "git", revision: rev, now: NOW };
+  const base = { id, status: "installed", source: "git", origin: "main", revision: rev, now: NOW };
   assert.deepEqual(pluginUpdateState({ ...base, status: "absent", snapshot: fresh }), {});
   assert.deepEqual(pluginUpdateState({ ...base, snapshot: { ...fresh, candidates: [cand] } }),
     { revision: rev, update: "available", token: "t1", latest: "222222222222" });
@@ -117,8 +117,12 @@ test("update verdict comes from Buzz's own checker and never infers current from
 test("own checklist counts and labels out-of-date plugins", () => {
   const rows = [{ ok: true, id: "a" }, { ok: true, id: "b" }, { ok: true, id: "c" }, { ok: false }];
   const c = countStatuses(rows, { a: "installed", b: "installed", c: "absent" }, { a: { update: "available" }, b: { update: "current" } });
-  assert.deepEqual(c, { missing: 1, unknown: 0, installed: 2, outdated: 1 });
+  assert.deepEqual(c, { missing: 1, unknown: 0, installed: 2, outdated: 1, pinned: 0 });
   assert.equal(summary(c), "1 to install, 1 to update");
+  const p = countStatuses(rows, { a: "installed", b: "installed", c: "installed" }, { a: { update: "pinned" }, b: { update: "current" } });
+  assert.deepEqual(p, { missing: 0, unknown: 0, installed: 3, outdated: 0, pinned: 1 });
+  assert.equal(summary(p), "1 to reinstall from main");
+  assert.equal(statusChip("installed", "pinned"), "Pinned to an old version · Reinstall from main");
   assert.equal(summary({ missing: 0, unknown: 0, outdated: 2 }), "2 to update");
   assert.equal(summary({ missing: 0, unknown: 0 }), "All installed");
   assert.equal(statusChip("installed", "available"), "Update available");
@@ -287,7 +291,7 @@ test("team rows: roster x reports, agents and archived dropped, missing members 
     roster, reports, catalog, profile: (k) => profiles.get(k), archived: new Set([gone]), now: NOW,
   });
   assert.equal(rosterAvailable, true);
-  assert.deepEqual(counts, { upToDate: 1, missing: 2, outdated: 2, noReport: 1, unclear: 1, unchecked: 1, agents: 1, archived: 1 });
+  assert.deepEqual(counts, { upToDate: 1, missing: 2, outdated: 2, noReport: 1, unclear: 1, unchecked: 1, bots: 1, archived: 1, noProfile: 0 });
   assert.deepEqual(rows.map((r) => [r.name, r.state]), [
     ["Ana", "missing"], ["Fay", "missing"], ["Eve", "outdated"], ["Ben", "no-report"], ["Cat", "unclear"], ["Dan", "unchecked"], ["Owner", "all-set"],
   ]);
@@ -308,7 +312,7 @@ test("team rows: roster x reports, agents and archived dropped, missing members 
   assert.equal(by.Cat.role, "admin");
   assert.ok(!rows.some((r) => r.pubkey === outsider), "a reporter who is not a member is left out");
   assert.ok(!rows.some((r) => r.pubkey === agent || r.pubkey === gone));
-  assert.equal(teamSummary(counts), "1 up to date / 2 missing / 2 out of date / 1 no report / 1 update status unknown / 1 could not check");
+  assert.equal(teamSummary(counts), "1 up to date / 2 missing / 2 out of date / 1 no report / 1 update status unknown / 1 could not check / 1 bot excluded");
   assert.equal(teamSummary({ upToDate: 3, missing: 0, outdated: 1, noReport: 2, unclear: 0, unchecked: 0 }), "3 up to date / 0 missing / 1 out of date / 2 no report");
 });
 
@@ -458,7 +462,11 @@ test("reporter asks Buzz's checker once, publishes update flags, keeps current w
   const outbox = fakeOutbox();
   const a = harness({ outbox, statuses, installerExtra: {
     updates,
-    getInstallationSource: (id) => (id === "enrichlayer.coding" ? "folder" : "git"),
+    // A host that returns the saved git source (upstream Buzz returns the kind only).
+    getInstallationSource: (id) => (id === "enrichlayer.coding" ? "folder"
+      : id === "enrichlayer.el-buzz-theme" ? { repository: "https://github.com/enrichlayer/buzz-plugins", reference: "v1.0.0", path: "el-buzz-theme", commit: "b".repeat(40) }
+      : id === "enrichlayer.annotations" ? "git"
+      : { repository: "https://github.com/enrichlayer/buzz-plugins.git", reference: "main", path: id.slice(12) }),
     getInstallationArtifactHash: (id) => ({ status: "available", sha256: rev(id) }),
   } });
   mock.timers.tick(3000);
@@ -469,6 +477,8 @@ test("reporter asks Buzz's checker once, publishes update flags, keeps current w
   assert.deepEqual(body.plugins["enrichlayer.deck"], { state: "installed", revision: "dddddddddddd", update: "available", latest: "999999999999" });
   assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", revision: "eeeeeeeeeeee", update: "current" });
   assert.equal(body.plugins["enrichlayer.coding"].update, "unknown", "a folder install is not checked by Buzz");
+  assert.equal(body.plugins["enrichlayer.el-buzz-theme"].update, "pinned", "installed from the v1.0.0 tag");
+  assert.equal(body.plugins["enrichlayer.annotations"].update, "unknown", "kind only: the reference is not visible, so never current");
   assert.ok(!outbox.sent[0].content.includes("tok-deck"));
 
   // The check ages past Buzz's 1h freshness: the current verdicts hold, so nothing is re-sent.
@@ -533,7 +543,7 @@ test("loadTeam reads reports by kind and d, the relay member list, and profiles"
   assert.deepEqual(ensured.sort(), [pk(1), pk(2), pk(5)]);
   assert.equal(view.rosterAvailable, true);
   assert.deepEqual(view.rows.map((r) => [r.name, r.state]), [["Ana", "no-report"], ["Owner", "unchecked"]]);
-  assert.equal(view.counts.agents, 1);
+  assert.equal(view.counts.bots, 1);
 
   // Roster read refused: reporters only, with the reason kept for the UI.
   const gap = await loadTeam({ ...session, async readRemote(f) { if (f[0].kinds[0] === ROSTER_KIND) throw new Error("restricted"); return [statusEvent(pk(1), allInstalled)]; } }, catalog, NOW);

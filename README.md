@@ -56,7 +56,8 @@ plugin IDs, installed or not, the first 12 characters of the installed
 revision digest and whether your Buzz found an update, nothing else. Open
 **Team status** on the EL Hub page to see who is all set and up to date, who
 is missing plugins, whose plugins are out of date, and who has not reported
-(EL Hub not installed or never opened).
+(EL Hub not installed or never opened). Team status lists people only: bots
+and agents are excluded and counted separately.
 
 Update information comes from your own Buzz update checker, so EL Hub needs
 no extra access. It shows **Up to date** only after a recent check found
@@ -66,12 +67,49 @@ plugins when update checks are turned off. Buzz does not tell plugins about
 update checks turned off for a single plugin, so that plugin can show as up
 to date. When a plugin is out of date, choose **Update** on
 EL Hub to open Buzz's update review. Reports from older EL Hub versions show
-that the update status was not reported.
+that the update status was not reported. Select **Check for updates** next to
+the installed count to ask Buzz to check now.
+
+A plugin installed from a tag such as `v1.0.0`, another branch or another
+repository never gets updates, because Buzz checks the source it was installed
+from. It counts as **Pinned to an old version**: remove it and install it again
+from `main`. An empty **Branch or tag** (Buzz shows **Repository default**)
+follows `main`. Buzz currently tells plugins only the kind of source, not the
+branch or tag, so EL Hub shows the update status as unknown instead of
+**Up to date** until Buzz shares it.
 
 Already using **Recommended by Vertical Int**? Keep your managed source.
 The public and managed editions share plugin IDs. Use the
 [private team guide](https://github.com/enrichlayer/el-buzz-plugins#install-the-team-plugins-recommended)
 for pinned releases, team services and local helpers.
+
+## Team report from the command line
+
+The same Team status, without opening Buzz. Run it with the key of a community
+member, set the way the `buzz` CLI expects:
+
+| Variable | Value |
+| --- | --- |
+| `BUZZ_RELAY_URL` | Your community's relay (`https://`, `wss://` or a bare host) |
+| `BUZZ_PRIVATE_KEY` | A member's key, hex or `nsec` |
+| `BUZZ_AUTH_TAG` | Optional. The NIP-OA auth tag JSON, for an agent key |
+
+```sh
+npm install
+node hub/report.mjs                 # grouped summary
+node hub/report.mjs --json          # machine-readable, for agents
+node hub/report.mjs --needs-action  # leave out people who are all set
+```
+
+It lists people with no report (EL Hub not installed or never opened), missing
+plugins, out-of-date or pinned plugins, and plugins it could not check, with
+each person's report age. Bots and agents are excluded. An agent can run it to
+answer “who hasn't installed the EL Hub plugins?”. It reads only and exits
+with a non-zero code and a message if the relay or the key is refused.
+
+Ask any Buzz agent: “who hasn't installed the EL Hub plugins?” EL Hub adds the
+`hub_team_status` agent tool, which returns the same report from chat, without
+a checkout or keys.
 
 ## Install one plugin
 
@@ -116,8 +154,10 @@ saving the key. Never put a key in a checkout, conversation or bug report.
 
 ## Checks and licenses
 
-Run `node --test` with Node.js 22 or later to check the independent entry
-points and public access defaults. No package installation is required.
+Run `npm install`, then `node --test plugins.test.mjs hub/*.test.mjs` with
+Node.js 22 or later to check the entry points, public access defaults and the
+team report. The plugin folders themselves need no package installation or
+build; only the command-line report uses `nostr-tools`.
 
 Enrich Layer's code is [MIT licensed](LICENSE). Third-party notices are
 included in the plugins. Inter is distributed under the

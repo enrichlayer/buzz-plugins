@@ -1,0 +1,310 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  AGENT_PROFILE_KIND, ARCHIVED_KIND, CATALOG, CHANNEL_MEMBERS_KIND, MANAGED_AGENT_KIND, PROFILE_KIND, ROSTER_KIND,
+  STATUS_D, STATUS_KIND, TEAM_TOOL_NAME, apply, buildStatusPayload, buildTeamRows, classifyInstallSource, detectBots,
+  formatTeamReport, groupTeam, hasOwnerAttestation, latestReports, loadTeam, parsePluginEntry, parseProfiles,
+  parseStatusEvent, pluginUpdateState, registerHubAgentTools, reportRowState, repositoryKey, teamStatusLine,
+} from "./plugin.js";
+
+const H = 60 * 60 * 1000;
+const NOW = Date.parse("2026-12-03T12:00:00Z");
+const pk = (n) => n.toString(16).padStart(64, "0");
+const RELAY = "f".repeat(64);
+const SIG = "ab".repeat(64);
+const catalog = [{ id: "enrichlayer.setup", name: "Setup" }, { id: "enrichlayer.linear", name: "Linear" }];
+const current = { state: "installed", revision: "ab".repeat(6), update: "current" };
+const allCurrent = { "enrichlayer.setup": current, "enrichlayer.linear": current };
+let seq = 0;
+const ev = (pubkey, kind, { tags = [], content = "", at = NOW - H } = {}) =>
+  ({ id: (++seq).toString(16).padStart(64, "0"), pubkey, kind, created_at: Math.floor(at / 1000), tags, content });
+const report = (pubkey, plugins = allCurrent, opts = {}) =>
+  ev(pubkey, STATUS_KIND, { ...opts, tags: [["d", STATUS_D], ...(opts.tags ?? [])], content: JSON.stringify({ v: 2, plugins, catalog: Object.keys(plugins), updatedAt: "x" }) });
+const profileEv = (pubkey, body, tags = []) => ev(pubkey, PROFILE_KIND, { content: JSON.stringify(body), tags });
+const rosterEv = (members) => ev(RELAY, ROSTER_KIND, { tags: [["-"], ...members.map(([k, role = "member"]) => ["member", k, role])] });
+
+/** A fake relay session: answers each filter by kind, records the filters it was asked. */
+function fakeSession(events, { relayAuthor = RELAY, fail = () => false } = {}) {
+  const asked = [];
+  return {
+    asked,
+    relayAuthor,
+    async readRemote(filters) {
+      asked.push(filters);
+      if (fail(filters)) throw new Error("restricted");
+      return events.filter((e) => filters.some((f) => f.kinds.includes(e.kind) &&
+        (!f.authors || f.authors.includes(e.pubkey)) &&
+        (!f["#d"] || e.tags.some((t) => t[0] === "d" && f["#d"].includes(t[1])))));
+    },
+  };
+}
+
+// One person (Ana) plus the identity under test. Ana always stays; the bot is dropped from rows and counts.
+async function expectBot(botEvents, { role = "member", extra = [] } = {}) {
+  const [ana, bot] = [pk(1), pk(2)];
+  const events = [rosterEv([[ana], [bot, role], ...extra]), profileEv(ana, { name: "Ana" }), report(ana), ...botEvents];
+  const team = await loadTeam(fakeSession(events), catalog, NOW);
+  assert.deepEqual(team.rows.map((r) => r.pubkey), [ana], "only the person is listed");
+  assert.equal(team.counts.bots, 1);
+  assert.equal(team.counts.noReport, 0, "a bot without a report is not counted as no report");
+  const g = groupTeam(team, { now: NOW });
+  assert.equal(g.counts.people, 1);
+  assert.match(g.summary, /1 bot excluded/);
+  return team;
+}
+
+test("bot signal: profile flags is_agent, isAgent and NIP-24 bot", async () => {
+  for (const body of [{ name: "B", is_agent: true }, { name: "B", isAgent: true }, { name: "B", bot: true }]) {
+    const team = await expectBot([profileEv(pk(2), body)]);
+    assert.deepEqual(team.botSignals[pk(2)], ["profile-flag"]);
+  }
+  // is_agent false or a string is not a flag.
+  const p = parseProfiles([profileEv(pk(3), { name: "C", is_agent: "true", bot: false })]);
+  assert.deepEqual(p.get(pk(3)), { name: "C" });
+});
+
+test("bot signal: Buzz's own profile projection isAgent", async () => {
+  const [ana, bot] = [pk(1), pk(2)];
+  const session = fakeSession([rosterEv([[ana], [bot]]), report(ana)]);
+  session.profiles = { snapshot: () => new Map([[ana, { name: "Ana" }], [bot, { name: "Bot", isAgent: true }]]) };
+  const team = await loadTeam(session, catalog, NOW);
+  assert.deepEqual(team.rows.map((r) => r.name), ["Ana"]);
+  assert.equal(team.counts.bots, 1);
+});
+
+test("bot signal: NIP-OA owner attestation on a profile or on a status report", async () => {
+  const auth = ["auth", pk(9), "kind=1", SIG];
+  let team = await expectBot([profileEv(pk(2), { name: "B" }, [auth])]);
+  assert.ok(team.botSignals[pk(2)].includes("owner-attestation"));
+  team = await expectBot([report(pk(2), allCurrent, { tags: [auth] })]);
+  assert.deepEqual(team.botSignals[pk(2)], ["owner-attestation"]);
+  // Malformed tags are not attestations: wrong length, bad sig, owner is the signer, owner not hex.
+  for (const bad of [["auth", pk(9), SIG], ["auth", pk(9), "", "zz"], ["auth", pk(2), "", SIG], ["auth", "x", "", SIG]]) {
+    assert.equal(hasOwnerAttestation({ pubkey: pk(2), tags: [bad] }), false, JSON.stringify(bad));
+  }
+  assert.equal(hasOwnerAttestation({ pubkey: pk(2), tags: [auth] }), true);
+});
+
+test("bot signal: kind 10100 agent profile authored by the identity", async () => {
+  const team = await expectBot([ev(pk(2), AGENT_PROFILE_KIND, { content: "{}" })]);
+  assert.deepEqual(team.botSignals[pk(2)], ["agent-profile"]);
+});
+
+test("bot signal: kind 30177 managed-agent record by a member; ignored from a non-member", async () => {
+  const team = await expectBot([ev(pk(1), MANAGED_AGENT_KIND, { tags: [["d", pk(2)]], content: "{}" })]);
+  assert.deepEqual(team.botSignals[pk(2)], ["managed-agent"]);
+  const bots = detectBots({ pubkeys: [pk(2)], roster: [{ pubkey: pk(2) }], events: [ev(pk(7), MANAGED_AGENT_KIND, { tags: [["d", pk(2)]] })] });
+  assert.equal(bots.size, 0, "an outsider cannot hide a person");
+  const self = detectBots({ pubkeys: [pk(2)], roster: [{ pubkey: pk(2) }], events: [ev(pk(2), MANAGED_AGENT_KIND, { tags: [["d", pk(2)]] })] });
+  assert.equal(self.size, 0, "a record about oneself is not a managed agent");
+});
+
+test("bot signal: relay-signed channel member role bot (39002) and NIP-43 roster role", async () => {
+  let team = await expectBot([ev(RELAY, CHANNEL_MEMBERS_KIND, { tags: [["d", "chan"], ["p", pk(1), "", "member"], ["p", pk(2), "", "bot"]] })]);
+  assert.deepEqual(team.botSignals[pk(2)], ["member-role"]);
+  const forged = detectBots({ pubkeys: [pk(2)], authorities: [RELAY], events: [ev(pk(7), CHANNEL_MEMBERS_KIND, { tags: [["p", pk(2), "", "bot"]] })] });
+  assert.equal(forged.size, 0, "a list not signed by the relay is ignored");
+  team = await expectBot([], { role: "bot" });
+  assert.deepEqual(team.botSignals[pk(2)], ["member-role"]);
+});
+
+test("loadTeam reads every bot signal with kind-named filters and tolerates a failed signal read", async () => {
+  const [ana, ben] = [pk(1), pk(2)];
+  const session = fakeSession([rosterEv([[ana], [ben]]), profileEv(ana, { name: "Ana" }), report(ana)]);
+  await loadTeam(session, catalog, NOW);
+  const flat = session.asked.flat();
+  assert.ok(flat.every((f) => Array.isArray(f.kinds) && f.kinds.length), "every filter names its kinds");
+  for (const kind of [STATUS_KIND, ROSTER_KIND, ARCHIVED_KIND, PROFILE_KIND, AGENT_PROFILE_KIND, MANAGED_AGENT_KIND, CHANNEL_MEMBERS_KIND]) {
+    assert.ok(flat.some((f) => f.kinds.includes(kind)), `reads kind ${kind}`);
+  }
+  assert.deepEqual(flat.find((f) => f.kinds.includes(MANAGED_AGENT_KIND))["#d"].sort(), [ana, ben]);
+  assert.deepEqual(flat.find((f) => f.kinds.includes(CHANNEL_MEMBERS_KIND)).authors, [RELAY]);
+  const partial = await loadTeam(fakeSession([rosterEv([[ana]]), report(ana)], { fail: (f) => f[0].kinds.includes(PROFILE_KIND) }), catalog, NOW);
+  assert.match(partial.botNote, /bot checks could not be read/);
+  assert.match(groupTeam(partial, { now: NOW }).notes.join(" "), /bot checks/);
+});
+
+test("no profile at all: kept and labelled; a profile without a name is not 'no profile'", async () => {
+  const [ana, ghost, nameless] = [pk(1), pk(2), pk(3)];
+  const team = await loadTeam(fakeSession([rosterEv([[ana], [ghost], [nameless]]), profileEv(ana, { name: "Ana" }), profileEv(nameless, { about: "x" }), report(ana)]), catalog, NOW);
+  const by = Object.fromEntries(team.rows.map((r) => [r.pubkey, r]));
+  assert.equal(by[ghost].noProfile, true);
+  assert.equal(by[ghost].name, `${ghost.slice(0, 8)}…`);
+  assert.equal(by[nameless].noProfile, undefined);
+  assert.equal(team.counts.noProfile, 1);
+  const g = groupTeam(team, { now: NOW });
+  const person = g.groups.noReport.find((p) => p.pubkey === ghost);
+  assert.equal(person.noProfile, true);
+  assert.match(person.note, /no profile/);
+  assert.match(formatTeamReport(g), /no profile: check this is a person/);
+});
+
+test("install source shapes: main, repository default, tag, branch, other repository, kind only", () => {
+  const repo = "https://github.com/enrichlayer/buzz-plugins.git";
+  assert.equal(classifyInstallSource({ repository: repo, reference: "main", path: "setup" }), "main");
+  assert.equal(classifyInstallSource({ repository: "https://github.com/enrichlayer/buzz-plugins", reference: "", path: "hub", commit: "8516a8f".padEnd(40, "0") }), "main",
+    "empty reference follows the repository default branch; the commit is the installed revision");
+  assert.equal(classifyInstallSource({ repository: "https://github.com/enrichlayer/buzz-plugins", reference: "v1.0.0", commit: "b1440c9".padEnd(40, "0") }), "pinned");
+  assert.equal(classifyInstallSource({ repository: repo, reference: "some-branch" }), "pinned");
+  assert.equal(classifyInstallSource({ repository: "https://github.com/someone/fork.git", reference: "main" }), "pinned");
+  assert.equal(classifyInstallSource({ repository: "git@github.com:enrichlayer/buzz-plugins.git", reference: "main" }), "main");
+  assert.equal(classifyInstallSource({ repository: "ssh://git@github.com/EnrichLayer/buzz-plugins/", reference: "refs/heads/main" }), "main");
+  for (const s of ["git", undefined, null, {}, { repository: "not a url", reference: "main" }]) assert.equal(classifyInstallSource(s), "unknown", JSON.stringify(s));
+  assert.equal(repositoryKey("https://www.github.com/enrichlayer/buzz-plugins.git/"), "github.com/enrichlayer/buzz-plugins");
+});
+
+test("update verdict uses the source: pinned never current; unknown source never current", () => {
+  const id = "enrichlayer.setup";
+  const rev = "1".repeat(64);
+  const fresh = { status: "fresh", checkedAt: NOW - 60_000, candidates: [], errors: [] };
+  const base = { id, status: "installed", source: "git", revision: rev, snapshot: fresh, now: NOW };
+  assert.deepEqual(pluginUpdateState({ ...base, origin: "pinned" }), { revision: rev, update: "pinned" });
+  assert.deepEqual(pluginUpdateState({ ...base, origin: "unknown" }), { revision: rev, update: "unknown", unverified: true });
+  assert.equal(pluginUpdateState({ ...base }).update, "unknown", "origin defaults to unknown");
+  assert.equal(pluginUpdateState({ ...base, origin: "main" }).update, "current");
+  const cand = { token: "t", id, installedRevision: rev, candidateRevision: "2".repeat(64) };
+  assert.equal(pluginUpdateState({ ...base, origin: "pinned", snapshot: { ...fresh, candidates: [cand] } }).update, "available", "a known update wins");
+  const previous = { revision: rev, update: "current", at: NOW - H };
+  assert.equal(pluginUpdateState({ ...base, origin: "unknown", snapshot: { ...fresh, status: "stale" }, previous }).update, "unknown");
+});
+
+test("pinned travels through the report: payload, parse, row state, groups", () => {
+  const payload = buildStatusPayload({ "enrichlayer.setup": "installed" }, ["enrichlayer.setup"], NOW, { "enrichlayer.setup": { update: "pinned", revision: "c".repeat(64) } });
+  assert.deepEqual(payload.plugins["enrichlayer.setup"], { state: "installed", revision: "cccccccccccc", update: "pinned" });
+  assert.deepEqual(parsePluginEntry({ state: "installed", update: "pinned" }, 2), { state: "installed", update: "pinned" });
+  const parsed = parseStatusEvent(report(pk(1), { "enrichlayer.setup": { state: "installed", update: "pinned" }, "enrichlayer.linear": current }));
+  assert.equal(parsed.plugins["enrichlayer.setup"].update, "pinned");
+  const row = reportRowState(parsed, catalog.map((c) => c.id), new Map(catalog.map((c) => [c.id, c.name])));
+  assert.deepEqual([row.state, row.pinned], ["outdated", ["Setup"]]);
+  const team = buildTeamRows({ roster: [{ pubkey: pk(1) }], reports: new Map([[pk(1), parsed]]), catalog, profile: () => ({ name: "Ana" }), now: NOW });
+  assert.equal(team.counts.outdated, 1);
+  assert.match(teamStatusLine(team.rows[0]), /Pinned to an old version \(reinstall from main\): Setup/);
+  const g = groupTeam(team, { now: NOW });
+  assert.deepEqual(g.groups.outOfDate[0].plugins, ["Setup (pinned: reinstall from main)"]);
+  assert.equal(g.counts.needsAction, 1);
+});
+
+function mixedTeam() {
+  const [ana, ben, cat, dan, eve] = [1, 2, 3, 4, 5].map(pk);
+  const outdated = { state: "installed", revision: "cd".repeat(6), update: "available" };
+  const reports = latestReports([
+    report(ana, allCurrent, { at: NOW - 2 * H }),
+    report(ben, { "enrichlayer.setup": { state: "not-installed" }, "enrichlayer.linear": outdated }),
+    report(cat, { "enrichlayer.setup": { state: "installed", update: "unknown" }, "enrichlayer.linear": current }),
+    report(eve, allCurrent, { at: NOW - 9 * 24 * H }),
+  ]);
+  const names = { [ana]: "Ana", [ben]: "Ben", [cat]: "Cat", [dan]: "Dan", [eve]: "Eve" };
+  return buildTeamRows({ roster: [ana, ben, cat, dan, eve].map((pubkey) => ({ pubkey, role: pubkey === ana ? "owner" : "member" })), reports, catalog, profile: (k) => ({ name: names[k] }), now: NOW });
+}
+
+test("groupTeam: grouped people, one person in two groups, needs-action filter, summary", () => {
+  const g = groupTeam(mixedTeam(), { now: NOW });
+  const names = (k) => g.groups[k].map((p) => p.name);
+  assert.deepEqual(names("noReport"), ["Dan"]);
+  assert.deepEqual(names("missing"), ["Ben"]);
+  assert.deepEqual(names("outOfDate"), ["Ben"], "missing and out of date at once");
+  assert.deepEqual(names("couldNotCheck"), ["Cat"]);
+  assert.deepEqual(names("allSet"), ["Ana", "Eve"]);
+  assert.deepEqual(g.counts, { people: 5, allSet: 2, needsAction: 3, noReport: 1, missing: 1, outOfDate: 1, couldNotCheck: 1, botsExcluded: 0, archivedExcluded: 0, noProfile: 0 });
+  assert.equal(g.summary, "3 of 5 people need action: 1 no report, 1 missing, 1 out of date, 1 could not check; 2 all set. 0 bots excluded.");
+  const ana = g.groups.allSet[0];
+  assert.deepEqual([ana.role, ana.reportAge, ana.shortPubkey], ["owner", "2 h ago", `${pk(1).slice(0, 8)}…${pk(1).slice(-4)}`]);
+  assert.equal(g.groups.allSet[1].stale, true);
+  assert.equal(g.groups.noReport[0].reportedAt, null);
+  const n = groupTeam(mixedTeam(), { now: NOW, filter: "needs-action" });
+  assert.deepEqual(n.groups.allSet, []);
+  assert.equal(n.counts.allSet, 2);
+  const text = formatTeamReport(g);
+  for (const title of ["No report (EL Hub not installed or never opened) (1)", "Missing (1)", "Out of date (1)", "Could not check / update unknown (1)", "All set (2)"]) assert.ok(text.includes(title), title);
+  assert.match(text, /Ben \(00000000…0002\) · Setup · reported 1 h ago/);
+  assert.match(text, /Dan .* never reported/);
+  const noRoster = groupTeam({ ...mixedTeam(), rosterAvailable: false, rosterNote: "restricted" }, { now: NOW });
+  assert.match(noRoster.notes[0], /member list could not be read \(restricted\)/);
+});
+
+// ---- Agent tool (uses the real catalog) ----
+const fullCurrent = Object.fromEntries(CATALOG.map((c) => [c.id, current]));
+
+function toolClient(events, extra = {}) {
+  const session = fakeSession(events);
+  const calls = [];
+  return { calls, client: { relayAuthor: RELAY, query: async (filters, opts) => { calls.push(opts); return session.readRemote(filters); }, ...extra } };
+}
+function registeredTool() {
+  let tool;
+  assert.equal(registerHubAgentTools({ addTool: (t) => { tool = t; } }), true);
+  return tool;
+}
+
+test("hub_team_status registers with a Buzz-valid name, description and schema", () => {
+  const tool = registeredTool();
+  assert.equal(tool.name, TEAM_TOOL_NAME);
+  assert.match(tool.name, /^[a-z][a-z0-9_]{0,63}$/);
+  assert.match(tool.description, /installed/);
+  assert.match(tool.description, /out of date/);
+  assert.match(tool.description, /bots and agents are excluded/);
+  assert.equal(tool.inputSchema.type, "object");
+  assert.deepEqual(tool.inputSchema.properties.filter.enum, ["needs-action", "all"]);
+  assert.doesNotThrow(() => JSON.parse(JSON.stringify(tool.inputSchema)));
+  assert.equal(registerHubAgentTools(undefined), false);
+  assert.equal(registerHubAgentTools({}), false);
+});
+
+test("hub_team_status returns the CLI's grouped JSON; reads only; people only", async () => {
+  const [ana, ben, bot] = [pk(1), pk(2), pk(3)];
+  const events = [rosterEv([[ana], [ben], [bot]]), profileEv(ana, { name: "Ana" }), profileEv(ben, { name: "Ben" }), profileEv(bot, { name: "Bot", is_agent: true }), report(ana, fullCurrent)];
+  const { client, calls } = toolClient(events, { signal: AbortSignal.timeout(5000) });
+  const tool = registeredTool();
+  const out = JSON.parse(await tool.call(client, {}, {}));
+  assert.equal(out.filter, "needs-action");
+  assert.deepEqual(out.groups.noReport.map((p) => p.name), ["Ben"]);
+  assert.deepEqual(out.groups.allSet, []);
+  assert.equal(out.counts.allSet, 1);
+  assert.equal(out.counts.botsExcluded, 1);
+  assert.match(out.summary, /^1 of 2 people need action/);
+  assert.ok(calls.every((o) => o?.signal), "the agent's cancellation signal is passed to reads");
+  assert.deepEqual(Object.keys(client).sort(), ["query", "relayAuthor", "signal"], "nothing to publish with");
+  const all = JSON.parse(await tool.call(client, {}, { filter: "all" }));
+  assert.deepEqual(all.groups.allSet.map((p) => p.name), ["Ana"]);
+  await assert.rejects(tool.call(client, {}, { filter: "everyone" }), /filter must be/);
+});
+
+test("hub_team_status degrades with clear errors", async () => {
+  const tool = registeredTool();
+  const ana = pk(1);
+  // Reports unreadable: a tool error naming the cause.
+  await assert.rejects(tool.call({ relayAuthor: RELAY, query: async () => { throw new Error("offline"); } }, {}, {}), /EL Hub team status: Could not read status reports: offline/);
+  await assert.rejects(tool.call({}, {}, {}), /cannot read the community/);
+  // Roster unreadable: reporters only, with a note.
+  const { client } = toolClient([report(ana, fullCurrent), profileEv(ana, { name: "Ana" })]);
+  const failing = { ...client, query: (f, o) => (f[0].kinds.includes(ROSTER_KIND) ? Promise.reject(new Error("restricted")) : client.query(f, o)) };
+  const out = JSON.parse(await tool.call(failing, {}, { filter: "all" }));
+  assert.equal(out.rosterAvailable, false);
+  assert.match(out.notes[0], /restricted/);
+  // The relay key from signingAuthority, or from relayAuthorLookup.
+  for (const extra of [{ relayAuthor: undefined, signingAuthority: RELAY }, { relayAuthor: undefined, relayAuthorLookup: async () => RELAY }]) {
+    const { client: c } = toolClient([rosterEv([[ana]]), report(ana, fullCurrent), profileEv(ana, { name: "Ana" })], extra);
+    const res = JSON.parse(await tool.call(c, {}, { filter: "all" }));
+    assert.equal(res.rosterAvailable, true);
+    assert.equal(res.counts.allSet, 1);
+  }
+  const { client: lost } = toolClient([report(ana, fullCurrent)], { relayAuthor: undefined, relayAuthorLookup: async () => { throw new Error("no key"); } });
+  const res = JSON.parse(await tool.call(lost, {}, {}));
+  assert.match(res.notes[0], /no key/);
+});
+
+test("apply registers hub_team_status when Buzz offers agent tools, and starts without them", () => {
+  const React = { createElement: () => null, useState: (v) => [v, () => {}], useEffect: () => {}, useSyncExternalStore: (_s, g) => g() };
+  const run = (services) => {
+    const cleanups = [];
+    apply({ react: React, reflect: { get: (n) => services[n] }, pages: { register: () => {} }, effect: (fn) => { cleanups.push(fn()); } });
+    cleanups.forEach((c) => c?.());
+  };
+  const added = [];
+  run({ agents: { addTool: (t) => added.push(t.name) } });
+  assert.deepEqual(added, [TEAM_TOOL_NAME]);
+  assert.doesNotThrow(() => run({}));
+  assert.doesNotThrow(() => run({ agents: { addTool: () => { throw new Error("Another plugin adds agent tool hub_team_status"); } } }));
+  assert.ok(CATALOG.length > 0);
+});

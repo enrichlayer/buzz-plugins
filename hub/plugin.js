@@ -36,6 +36,9 @@ export const DOCK_ICON = "data:image/svg+xml," + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#282828"/><svg x="12" y="10" width="40" height="44" viewBox="6 3 40 44"><polygon points="7.261 18.9527 32.827 14.916 15.2552 12.7424 7.261 18.9527" fill="#688466"/><polygon points="7.2611 12.2248 7.261 18.9527 15.2552 12.7424 7.2611 12.2248" fill="#597358"/><polygon points="15.2552 12.7424 32.827 14.916 36.8637 4.1514 15.2552 12.7424" fill="#8eaa8c"/><polygon points="7.261 32.7449 26.0991 32.0721 13.1011 27.2819 7.261 32.7449" fill="#688466"/><polygon points="7.2611 25.3442 7.261 32.7449 13.1011 27.2819 7.2611 25.3442" fill="#597358"/><polygon points="13.1011 27.2819 26.0991 32.0721 30.1358 19.9619 13.1011 27.2819" fill="#8eaa8c"/><polygon points="30.1357 19.9621 7.2611 25.3442 13.1011 27.2819 30.1357 19.9621" fill="#769174"/><polygon points="7.2611 12.2248 15.2552 12.7424 36.8635 4.1514 7.2611 12.2248" fill="#769174"/><polygon points="7.261 45.8643 32.827 45.8643 15.2552 41.4196 7.261 45.8643" fill="#688466"/><polygon points="7.2612 39.1364 7.261 45.8643 15.2552 41.4196 7.2612 39.1364" fill="#597358"/><polygon points="15.2552 41.4196 32.827 45.8643 36.8637 35.8046 15.2552 41.4196" fill="#8eaa8c"/><polygon points="7.2612 39.1364 15.2552 41.4195 36.8637 35.8046 7.2612 39.1364" fill="#769174"/><path d="M44.9372,12.2248v6.7279l-12.1102-4.0367,4.0367-10.7646,8.0735,8.0735ZM26.0991,32.0721l18.8381.6728v-7.4007l-14.8014-5.3823-4.0367,12.1102ZM32.827,45.8643h12.1102v-6.7279l-8.0735-3.3317-4.0367,10.0596Z" fill="#f3eee8"/></svg></svg>');
 const UPDATE_HINT = "Buzz could not open the update review here. In Settings → Plugins → Manage plugins, choose Look for updates, then Update.";
 const INSTALL_HINT = "In Settings → Plugins → Manage plugins → Add, use github.com/enrichlayer/buzz-plugins on main and select folder ";
+const PINNED_HINT = "Installed from a tag, another branch or another repository, so Buzz never finds updates for it. In Settings → Plugins → Manage plugins, remove it, then install it again from github.com/enrichlayer/buzz-plugins on main, folder ";
+const NO_UPDATES_HINT = "Use Settings → Plugins → Look for updates";
+const SOURCE_HINT = "Buzz does not tell plugins which branch or tag each one came from, so EL Hub cannot confirm Up to date. A plugin installed from the v1.0.0 tag never shows an update: reinstall it from main.";
 
 /**
  * Event kinds layer 2 might publish; diagnostics only asks session.outbox.supports(kind), never sends.
@@ -170,15 +173,16 @@ export function readStatus(installer, id) {
   }
 }
 
-/** Counts over the valid rows: { missing, unknown, installed, outdated }. details: { id: { update } }. */
+/** Counts over the valid rows: { missing, unknown, installed, outdated, pinned }. details: { id: { update } }. */
 export function countStatuses(rows, statuses, details) {
-  const out = { missing: 0, unknown: 0, installed: 0, outdated: 0 };
+  const out = { missing: 0, unknown: 0, installed: 0, outdated: 0, pinned: 0 };
   for (const r of rows) {
     if (!r.ok) continue;
     const s = statuses[r.id];
     if (s === "installed") {
       out.installed++;
       if (details?.[r.id]?.update === "available") out.outdated++;
+      else if (details?.[r.id]?.update === "pinned") out.pinned++;
     } else if (s === "absent") out.missing++;
     else out.unknown++;
   }
@@ -186,18 +190,23 @@ export function countStatuses(rows, statuses, details) {
 }
 
 /** Page header text. */
-export function summary({ missing, unknown, outdated = 0 }) {
+export function summary({ missing, unknown, outdated = 0, pinned = 0 }) {
   const parts = [];
   if (missing > 0) parts.push(`${missing} to install`);
   if (outdated > 0) parts.push(`${outdated} to update`);
+  if (pinned > 0) parts.push(`${pinned} to reinstall from main`);
   if (parts.length) return parts.join(", ");
   if (unknown > 0) return "Could not check yet";
   return "All installed";
 }
 
-/** Checklist chip. update: "available" | "current" | "unknown" | undefined (only read when installed). */
+/** Checklist chip. update: "available" | "current" | "pinned" | "unknown" | undefined (only read when installed). */
 export function statusChip(status, update) {
-  if (status === "installed") return update === "available" ? "Update available" : update === "current" ? "Up to date" : "Installed";
+  if (status === "installed") {
+    if (update === "available") return "Update available";
+    if (update === "pinned") return "Pinned to an old version · Reinstall from main";
+    return update === "current" ? "Up to date" : "Installed";
+  }
   return status === "absent" ? "Not installed" : "Unknown";
 }
 
@@ -256,10 +265,58 @@ export function reportState(status) {
 //   checks) and it has no candidate and no error. A "current" verdict is kept for 24h while the same
 //   revision stays installed, so the report does not flip to unknown when the 1h freshness lapses.
 // - updates.queueUpdates([token]) opens Buzz's own update review; it never updates silently.
+//
+// Install source ("Pinned to an old version"). Buzz's checker follows the saved reference: a plugin
+// installed from the v1.0.0 tag is checked against that tag, which never moves, so the check finds
+// nothing newer. "current" therefore also needs the install source to be this repository's main.
+// Checked against upstream block/buzz-app:
+// - src/plugins/installer.ts: getInstallationSource(id) returns only the source kind
+//   ("git" | "url" | "folder" | "bundled" | "absent" | "unavailable"); no repository or reference.
+//   compareInstallationRelease needs a signed publisher and a saved commit, so it answers "unknown"
+//   for these unsigned plugins. Plugins cannot see the reference today.
+// - src/plugins/update-checks.ts: checkGit(repository, reference, ..., gitScope(undefined, path)) and
+//   crates/plugin-manager/src/imports.rs clone_tip: an empty reference clones without --branch, so it
+//   follows the repository default branch (main here). A commit beside an empty reference is the
+//   installed revision, not a pin.
+// So a host that only gives the kind yields origin "unknown" and never "current". A host that returns
+// { repository, reference, ... } from getInstallationSource gets the full main/pinned check.
+export const TEAM_REPO_KEY = "github.com/enrichlayer/buzz-plugins";
+
+/** "host/owner/repo" for https, ssh and scp-style git URLs (lowercase, no .git, no trailing slash); null otherwise. */
+export function repositoryKey(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  let v = value.trim();
+  const scp = scpRepositoryRe.exec(v);
+  if (scp) v = `ssh://${scp[1]}@${scp[2]}/${scp[3]}`;
+  try {
+    const url = new URL(v);
+    if (!["https:", "ssh:", "http:", "git:"].includes(url.protocol) || !url.hostname) return null;
+    const path = url.pathname.replace(/\/+$/, "").replace(/\.git$/i, "").replace(/^\/+/, "");
+    return path ? `${url.hostname.toLowerCase().replace(/^www\./, "")}/${path.toLowerCase()}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Where an installed plugin follows updates from: "main" (this repository, main or the repository
+ * default), "pinned" (a tag, another branch or another repository) or "unknown" (no details).
+ * source: a kind string (all upstream Buzz gives plugins today) or { repository, reference, path?, commit? }.
+ */
+export function classifyInstallSource(source, home = TEAM_REPO_KEY) {
+  if (!source || typeof source !== "object" || Array.isArray(source)) return "unknown";
+  const repo = repositoryKey(source.repository);
+  if (!repo) return "unknown";
+  if (repo !== home) return "pinned";
+  const ref = typeof source.reference === "string" ? source.reference.trim() : source.reference == null ? "" : null;
+  if (ref === null) return "unknown";
+  return ref === "" || ref === "main" || ref === "refs/heads/main" ? "main" : "pinned";
+}
+
 export const REVISION_CHARS = 12;
 export const UPDATE_VERDICT_MS = 24 * 60 * 60 * 1000;
 export const UPDATE_REFRESH_MS = 12 * 60 * 60 * 1000;
-const UPDATE_STATES = new Set(["available", "current", "unknown"]);
+const UPDATE_STATES = new Set(["available", "current", "pinned", "unknown"]);
 const REVISION_RE = /^[0-9a-f]{7,64}$/;
 const shortRevision = (v) => (typeof v === "string" && REVISION_RE.test(v.toLowerCase()) ? v.toLowerCase().slice(0, REVISION_CHARS) : undefined);
 
@@ -285,21 +342,31 @@ export function readRevision(installer, id) {
 
 /** Saved source kind ("git" | "url" | "folder" | "bundled" | ...) or undefined. Never throws. */
 export function readSource(installer, id) {
+  const s = readSourceInfo(installer, id);
+  return s.kind;
+}
+
+/** { kind?, details? }: details only when the host returns the saved git source object. Never throws. */
+export function readSourceInfo(installer, id) {
   try {
     const s = installer?.getInstallationSource?.(id);
-    return typeof s === "string" ? s : undefined;
-  } catch {
-    return undefined;
-  }
+    if (typeof s === "string") return { kind: s };
+    if (s && typeof s === "object" && typeof s.repository === "string") return { kind: "git", details: s };
+    if (s && typeof s === "object" && typeof s.kind === "string") return { kind: s.kind };
+  } catch {}
+  return {};
 }
 
 /**
- * Update verdict for one plugin: { update?, revision?, latest?, token?, checkedAt? }.
- * id: plugin id; status: installer status; source: saved source kind; revision: full installed digest or undefined;
+ * Update verdict for one plugin: { update?, revision?, latest?, token?, checkedAt?, unverified? }.
+ * id: plugin id; status: installer status; source: saved source kind; origin: classifyInstallSource(...);
+ * revision: full installed digest or undefined;
  * snapshot: updates.getSnapshot() or null; previous: an earlier { revision, update: "current", at }.
- * update is set only for installed plugins and is "available" | "current" | "unknown".
+ * update is set only for installed plugins and is "available" | "current" | "pinned" | "unknown".
+ * "current" needs origin "main": with origin unknown, a fresh check that found nothing newer is only
+ * "unknown" with unverified: true (the check may have followed an old tag).
  */
-export function pluginUpdateState({ id, status, source, revision, snapshot, previous, now }) {
+export function pluginUpdateState({ id, status, source, origin = "unknown", revision, snapshot, previous, now }) {
   if (status !== "installed") return {};
   const candidates = Array.isArray(snapshot?.candidates) ? snapshot.candidates : [];
   const errors = Array.isArray(snapshot?.errors) ? snapshot.errors : [];
@@ -311,11 +378,13 @@ export function pluginUpdateState({ id, status, source, revision, snapshot, prev
     const latest = shortRevision(candidate.candidateRevision);
     return { ...base, update: "available", token: candidate.token, ...(latest ? { latest } : {}) };
   }
+  if (origin === "pinned") return { ...base, update: "pinned" };
   if (candidate || errors.some((e) => e && e.id === id) || source !== "git") return { ...base, update: "unknown" };
   const checkedAt = Number(snapshot?.checkedAt);
   if ((snapshot?.status === "fresh" || snapshot?.status === "error") && Number.isFinite(checkedAt) && checkedAt > 0) {
-    return { ...base, update: "current", checkedAt };
+    return origin === "main" ? { ...base, update: "current", checkedAt } : { ...base, update: "unknown", unverified: true };
   }
+  if (origin !== "main") return { ...base, update: "unknown" };
   const at = Number(previous?.at);
   if (rev && previous?.update === "current" && previous.revision === rev && Number.isFinite(at) && at <= now && now - at < UPDATE_VERDICT_MS) {
     return { ...base, update: "current", checkedAt: at };
@@ -475,40 +544,137 @@ export function parseArchived(events, authorities) {
   return new Set((list?.tags ?? []).filter((t) => Array.isArray(t) && t[0] === "p" && isHex(t[1])).map((t) => t[1]));
 }
 
+// ---- Bots: only people need the plugins ----
+//
+// An identity is a bot when any of these signals says so (checked against upstream block/buzz and
+// block/buzz-app; see README "Team report from the command line" for file references):
+// - "profile-flag": kind 0 content is_agent / isAgent true (buzz-app features/relay/profiles.ts) or
+//   the NIP-24 bot flag true; also Buzz's own profile projection isAgent.
+// - "owner-attestation": a NIP-OA ["auth", owner, conditions, sig] tag on any event the identity signed
+//   (profiles.ts marks such a kind 0 as an agent; buzz-app features/agents/owner-attestation.ts).
+// - "agent-profile": the identity published a kind 10100 agent profile (buzz-core kind.rs
+//   KIND_AGENT_PROFILE: "Agent metadata + owner reference (agent-authored)").
+// - "managed-agent": a community member published a kind 30177 managed-agent record whose d tag is
+//   this identity (buzz-core kind.rs KIND_MANAGED_AGENT, keyed by agent pubkey).
+// - "member-role": the relay-signed roles. NIP-43 relay roles are owner/admin/member only (buzz
+//   schema/tables/public/relay_members.sql), so the agent role lives on the relay-signed channel member
+//   lists, kind 39002 ["p", pubkey, relay, "bot"] (buzz-core channel.rs MemberRole::Bot). A "bot" or
+//   "agent" NIP-43 role is honoured too.
+export const PROFILE_KIND = 0;
+export const AGENT_PROFILE_KIND = 10100;
+export const MANAGED_AGENT_KIND = 30177;
+export const CHANNEL_MEMBERS_KIND = 39002;
+const BOT_ROLES = new Set(["bot", "agent"]);
+const SIG128 = /^[0-9a-f]{128}$/;
+
+/** True when the event carries a NIP-OA owner attestation tag (same shape test as Buzz's profiles.ts). */
+export function hasOwnerAttestation(event) {
+  return Array.isArray(event?.tags) && event.tags.some((t) => Array.isArray(t) && t.length === 4 && t[0] === "auth" &&
+    isHex(t[1]) && t[1] !== event.pubkey && typeof t[2] === "string" && SIG128.test(t[3] ?? ""));
+}
+
+function cleanName(value) {
+  if (typeof value !== "string") return undefined;
+  const name = value.trim();
+  return name && !/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}\ufff9-\ufffb]/u.test(name) ? name.slice(0, 80) : undefined;
+}
+
+/** Latest kind 0 per author: Map pubkey -> { name?, picture?, isAgent?, bot? }. display_name wins, as in Buzz. */
+export function parseProfiles(events) {
+  const latest = new Map();
+  for (const e of Array.isArray(events) ? events : []) {
+    if (e?.kind !== PROFILE_KIND || !isHex(e.pubkey) || !Number.isInteger(e.created_at) || !Array.isArray(e.tags)) continue;
+    if (newer(e, latest.get(e.pubkey))) latest.set(e.pubkey, e);
+  }
+  const out = new Map();
+  for (const [pubkey, e] of latest) {
+    let body = {};
+    try { const b = JSON.parse(e.content); if (b && typeof b === "object" && !Array.isArray(b)) body = b; } catch {}
+    const name = cleanName(body.display_name) ?? cleanName(body.name);
+    const picture = typeof body.picture === "string" && /^https:\/\//.test(body.picture) ? body.picture : undefined;
+    const flagged = body.is_agent === true || body.isAgent === true;
+    out.set(pubkey, { ...(name ? { name } : {}), ...(picture ? { picture } : {}), ...(flagged ? { isAgent: true } : {}), ...(body.bot === true ? { bot: true } : {}) });
+  }
+  return out;
+}
+
+/**
+ * Bot signals per identity: Map pubkey -> sorted signal names (only identities with at least one).
+ * roster: [{ pubkey, role }] or null; events: every raw event read (profiles, agent profiles, managed
+ * agents, channel member lists, status reports); authorities: relay keys trusted for kind 39002;
+ * profile(pk): Buzz's profile projection, if any.
+ */
+export function detectBots({ pubkeys = [], roster = null, events = [], authorities = [], profile = () => undefined }) {
+  const wanted = new Set(pubkeys.filter(isHex));
+  const members = new Set((roster ?? []).map((m) => m.pubkey).filter(isHex));
+  const trusted = new Set(authorities.filter(isHex));
+  const signals = new Map();
+  const add = (pk, signal) => {
+    if (!wanted.has(pk)) return;
+    if (!signals.has(pk)) signals.set(pk, new Set());
+    signals.get(pk).add(signal);
+  };
+  for (const m of roster ?? []) if (typeof m.role === "string" && BOT_ROLES.has(m.role.toLowerCase())) add(m.pubkey, "member-role");
+  const list = Array.isArray(events) ? events : [];
+  for (const [pk, p] of parseProfiles(list)) if (p.isAgent || p.bot) add(pk, "profile-flag");
+  for (const e of list) {
+    if (!e || !Array.isArray(e.tags)) continue;
+    if (isHex(e.pubkey) && hasOwnerAttestation(e)) add(e.pubkey, "owner-attestation");
+    if (e.kind === AGENT_PROFILE_KIND && isHex(e.pubkey)) add(e.pubkey, "agent-profile");
+    if (e.kind === MANAGED_AGENT_KIND && members.has(e.pubkey)) {
+      const d = e.tags.find((t) => Array.isArray(t) && t[0] === "d")?.[1];
+      if (isHex(d) && d !== e.pubkey) add(d, "managed-agent");
+    }
+    if (e.kind === CHANNEL_MEMBERS_KIND && trusted.has(e.pubkey)) {
+      for (const t of e.tags) if (Array.isArray(t) && t[0] === "p" && isHex(t[1]) && typeof t[3] === "string" && BOT_ROLES.has(t[3].toLowerCase())) add(t[1], "member-role");
+    }
+  }
+  for (const pk of wanted) {
+    let p;
+    try { p = profile(pk); } catch {}
+    if (p?.isAgent) add(pk, "profile-flag");
+  }
+  return new Map([...signals].map(([pk, s]) => [pk, [...s].sort()]));
+}
+
 const STATE_ORDER = { missing: 0, outdated: 1, "no-report": 2, unclear: 3, unchecked: 4, "all-set": 5 };
 
 /**
  * Per-member lists and state from one parsed report and the catalog ids/names.
- * missing: not installed; outdated: installed with an update available; unclear: install state unknown
- * (or not in the report); unchecked: installed, update state unknown (always so for v1 reports).
- * state: "missing" (also when some are out of date) | "outdated" | "unclear" | "unchecked" | "all-set".
+ * missing: not installed; outdated: installed with an update available; pinned: installed from a tag,
+ * another branch or another repository; unclear: install state unknown (or not in the report);
+ * unchecked: installed, update state unknown (always so for v1 reports).
+ * state: "missing" (also when some are out of date) | "outdated" (also pinned) | "unclear" | "unchecked" | "all-set".
  */
 export function reportRowState(report, ids, names = new Map()) {
-  const out = { missing: [], outdated: [], unclear: [], unchecked: [] };
+  const out = { missing: [], outdated: [], pinned: [], unclear: [], unchecked: [] };
   for (const id of ids) {
     const p = report?.plugins?.[id];
     const name = names.get(id) ?? id;
     if (p?.state === "not-installed") out.missing.push(name);
     else if (p?.state !== "installed") out.unclear.push(name);
     else if (p.update === "available") out.outdated.push(name);
+    else if (p.update === "pinned") out.pinned.push(name);
     else if (p.update !== "current") out.unchecked.push(name);
   }
-  out.state = out.missing.length ? "missing" : out.outdated.length ? "outdated" : out.unclear.length ? "unclear" : out.unchecked.length ? "unchecked" : "all-set";
+  out.state = out.missing.length ? "missing" : out.outdated.length || out.pinned.length ? "outdated" : out.unclear.length ? "unclear" : out.unchecked.length ? "unchecked" : "all-set";
   return out;
 }
 
 /**
  * Joins the member roster with the latest reports. With roster null, lists the reporters only.
- * Drops agents (profile isAgent) and archived identities; reporters who are not members are left out.
+ * Drops bots (any detectBots signal, or profile isAgent) and archived identities; reporters who are
+ * not members are left out. Bots are in no row and no count except counts.bots.
  * catalog: [{ id, name }] as this Hub knows it; a report that omits an id counts that id as unclear.
  * counts.missing and counts.outdated count people with any; one person can be in both.
+ * profile(pk) -> { name?, picture?, isAgent?, nameIsFallback? } | undefined; no profile at all sets row.noProfile.
  */
-export function buildTeamRows({ roster, reports, catalog, profile = () => undefined, archived = new Set(), now }) {
+export function buildTeamRows({ roster, reports, catalog, profile = () => undefined, archived = new Set(), bots = new Map(), now }) {
   const names = new Map((catalog ?? []).map((r) => [r.id, r.name]));
   const ids = [...names.keys()];
   const reportsMap = reports instanceof Map ? reports : new Map();
   const members = roster ? roster : [...reportsMap.keys()].map((pubkey) => ({ pubkey, role: undefined }));
-  const counts = { upToDate: 0, missing: 0, outdated: 0, noReport: 0, unclear: 0, unchecked: 0, agents: 0, archived: 0 };
+  const counts = { upToDate: 0, missing: 0, outdated: 0, noReport: 0, unclear: 0, unchecked: 0, bots: 0, archived: 0, noProfile: 0 };
   const rows = [];
   const seen = new Set();
   for (const { pubkey, role } of members) {
@@ -517,18 +683,20 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
     if (archived.has(pubkey)) { counts.archived++; continue; }
     let p;
     try { p = profile(pubkey); } catch {}
-    if (p?.isAgent) { counts.agents++; continue; }
-    const name = typeof p?.name === "string" && p.name.trim() ? p.name.trim() : `${pubkey.slice(0, 8)}…`;
+    if (p?.isAgent || (typeof role === "string" && BOT_ROLES.has(role.toLowerCase())) || bots.get(pubkey)?.length) { counts.bots++; continue; }
+    const named = typeof p?.name === "string" && p.name.trim() && !p.nameIsFallback ? p.name.trim() : undefined;
+    const name = named ?? `${pubkey.slice(0, 8)}…`;
     const picture = typeof p?.picture === "string" && /^https:\/\//.test(p.picture) ? p.picture : undefined;
     const report = reportsMap.get(pubkey);
-    const row = { pubkey, name, picture, role, reportedAt: report ? report.createdAt : null, stale: !!report && now - report.createdAt > REPORT_STALE_MS, version: report?.version, missing: [], outdated: [], unclear: [], unchecked: [] };
+    const row = { pubkey, name, picture, role, reportedAt: report ? report.createdAt : null, stale: !!report && now - report.createdAt > REPORT_STALE_MS, version: report?.version, missing: [], outdated: [], pinned: [], unclear: [], unchecked: [] };
+    if (!p) { row.noProfile = true; counts.noProfile++; }
     if (!report) {
       row.state = "no-report";
       counts.noReport++;
     } else {
       Object.assign(row, reportRowState(report, ids, names));
       if (row.missing.length) counts.missing++;
-      if (row.outdated.length) counts.outdated++;
+      if (row.outdated.length || row.pinned.length) counts.outdated++;
       if (row.state === "unclear") counts.unclear++;
       else if (row.state === "unchecked") counts.unchecked++;
       else if (row.state === "all-set") counts.upToDate++;
@@ -539,6 +707,8 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
   return { rows, counts, rosterAvailable: !!roster };
 }
 
+export const NO_PROFILE_LABEL = "no profile: check this is a person";
+
 /** One line per member; missing and out of date are combined when both apply. */
 export function teamStatusLine(row) {
   if (row.state === "no-report") return "No report (Hub not installed or never opened)";
@@ -546,6 +716,7 @@ export function teamStatusLine(row) {
   const parts = [];
   if (row.missing?.length) parts.push(`Missing: ${row.missing.join(", ")}`);
   if (row.outdated?.length) parts.push(`Out of date: ${row.outdated.join(", ")}`);
+  if (row.pinned?.length) parts.push(`Pinned to an old version (reinstall from main): ${row.pinned.join(", ")}`);
   if (parts.length) return parts.join(" · ");
   if (row.state === "unclear") return `Could not check: ${row.unclear.join(", ")}`;
   if (row.state === "unchecked") {
@@ -559,7 +730,85 @@ export function teamSummary(counts) {
   const parts = [`${counts.upToDate} up to date`, `${counts.missing} missing`, `${counts.outdated ?? 0} out of date`, `${counts.noReport} no report`];
   if (counts.unchecked > 0) parts.push(`${counts.unchecked} update status unknown`);
   if (counts.unclear > 0) parts.push(`${counts.unclear} could not check`);
+  if (counts.bots > 0) parts.push(`${counts.bots} bot${counts.bots === 1 ? "" : "s"} excluded`);
   return parts.join(" / ");
+}
+
+// ---- Grouped report: the CLI (hub/report.mjs), its --json and the hub_team_status agent tool ----
+
+export const REPORT_GROUPS = [
+  ["noReport", "No report (EL Hub not installed or never opened)"],
+  ["missing", "Missing"],
+  ["outOfDate", "Out of date"],
+  ["couldNotCheck", "Could not check / update unknown"],
+  ["allSet", "All set"],
+];
+
+/**
+ * loadTeam/buildTeamRows output as people grouped by what they need. One person can be in both
+ * missing and outOfDate. filter "needs-action" leaves the allSet list empty (its count stays).
+ */
+export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
+  const groups = Object.fromEntries(REPORT_GROUPS.map(([k]) => [k, []]));
+  const person = (row, plugins, extra = {}) => ({
+    name: row.name, pubkey: row.pubkey, shortPubkey: `${row.pubkey.slice(0, 8)}…${row.pubkey.slice(-4)}`,
+    ...(row.role && row.role !== "member" ? { role: row.role } : {}),
+    ...(row.noProfile ? { noProfile: true, note: NO_PROFILE_LABEL } : {}),
+    plugins,
+    reportedAt: row.reportedAt ? new Date(row.reportedAt).toISOString() : null,
+    reportAge: row.reportedAt ? ageText(row.reportedAt, now) : null,
+    ...(row.stale ? { stale: true } : {}),
+    ...extra,
+  });
+  for (const row of team?.rows ?? []) {
+    if (row.state === "no-report") groups.noReport.push(person(row, []));
+    if (row.missing?.length) groups.missing.push(person(row, row.missing));
+    if (row.outdated?.length || row.pinned?.length) groups.outOfDate.push(person(row, [...row.outdated, ...row.pinned.map((n) => `${n} (pinned: reinstall from main)`)]));
+    if (row.state === "unclear" || row.state === "unchecked") {
+      groups.couldNotCheck.push(person(row, [...row.unclear, ...row.unchecked], row.version === 1 ? { note: "older EL Hub: update status not reported" } : row.unclear.length ? {} : { note: "update status unknown" }));
+    }
+    if (row.state === "all-set") groups.allSet.push(person(row, []));
+  }
+  const c = team?.counts ?? {};
+  const counts = {
+    people: team?.rows?.length ?? 0,
+    allSet: groups.allSet.length,
+    needsAction: (team?.rows ?? []).filter((r) => r.state !== "all-set").length,
+    noReport: groups.noReport.length,
+    missing: groups.missing.length,
+    outOfDate: groups.outOfDate.length,
+    couldNotCheck: groups.couldNotCheck.length,
+    botsExcluded: c.bots ?? 0,
+    archivedExcluded: c.archived ?? 0,
+    noProfile: c.noProfile ?? 0,
+  };
+  if (filter === "needs-action") groups.allSet = [];
+  const notes = [];
+  if (!team?.rosterAvailable) notes.push(`The member list could not be read${team?.rosterNote ? ` (${team.rosterNote})` : ""}: only people whose EL Hub has reported are listed, so "No report" is incomplete.`);
+  if (team?.botNote) notes.push(team.botNote);
+  const summary = `${counts.needsAction} of ${counts.people} people need action: ${counts.noReport} no report, ${counts.missing} missing, ${counts.outOfDate} out of date, ${counts.couldNotCheck} could not check; ${counts.allSet} all set. ${counts.botsExcluded} bot${counts.botsExcluded === 1 ? "" : "s"} excluded.`;
+  return { summary, generatedAt: new Date(now).toISOString(), filter, rosterAvailable: !!team?.rosterAvailable, counts, groups, notes };
+}
+
+/** Plain text for people: header counts, then one block per non-empty group. */
+export function formatTeamReport(report) {
+  const lines = ["EL Hub team status", report.summary];
+  for (const note of report.notes ?? []) lines.push(`Note: ${note}`);
+  const counted = { noReport: "noReport", missing: "missing", outOfDate: "outOfDate", couldNotCheck: "couldNotCheck", allSet: "allSet" };
+  for (const [key, title] of REPORT_GROUPS) {
+    const people = report.groups[key] ?? [];
+    if (!people.length) continue;
+    lines.push("", `${title} (${report.counts[counted[key]]})`);
+    for (const p of people) {
+      const bits = [`  - ${p.name} (${p.shortPubkey})`];
+      if (p.role) bits.push(p.role);
+      if (p.plugins.length) bits.push(p.plugins.join(", "));
+      if (p.note) bits.push(p.note);
+      bits.push(p.reportAge ? `reported ${p.reportAge}${p.stale ? " (old report)" : ""}` : "never reported");
+      lines.push(bits.join(" · "));
+    }
+  }
+  return lines.join("\n");
 }
 
 /** "just now", "12 min ago", "5 h ago", "3 days ago". */
@@ -622,7 +871,7 @@ export function confirmSend(outbox, input, timeoutMs = REPORT_CONFIRM_MS) {
   });
 }
 
-/** Reads reports, the member list and profiles; returns buildTeamRows output plus notes. Rejects only on a programming error. */
+/** Reads reports, the member list, bot signals and profiles; returns buildTeamRows output plus notes. Rejects only on a programming error. */
 export async function loadTeam(session, catalog, now = Date.now()) {
   if (!session || (typeof session.readRemote !== "function" && typeof session.read !== "function")) {
     return { error: "Not connected to a community yet. Open a channel, then Refresh." };
@@ -640,6 +889,21 @@ export async function loadTeam(session, catalog, now = Date.now()) {
   const archived = rosterRead.status === "fulfilled" ? parseArchived(rosterRead.value, authorities) : new Set();
   const rosterNote = roster ? "" : rosterRead.status === "rejected" ? errText(rosterRead.reason) : "The relay returned no member list";
   const pubkeys = [...new Set([...(roster ?? []).map((m) => m.pubkey), ...reports.keys()])];
+  // Bot signals: profiles, agent profiles, managed-agent records and relay-signed channel member lists.
+  const signalReads = [];
+  for (let i = 0; i < pubkeys.length; i += 100) {
+    const batch = pubkeys.slice(i, i + 100);
+    signalReads.push(readConfirmed(session, [
+      { kinds: [PROFILE_KIND], authors: batch, limit: batch.length * 2 },
+      { kinds: [AGENT_PROFILE_KIND], authors: batch, limit: batch.length * 2 },
+      { kinds: [MANAGED_AGENT_KIND], "#d": batch, limit: 500 },
+    ]));
+  }
+  if (authorities.length) signalReads.push(readConfirmed(session, [{ kinds: [CHANNEL_MEMBERS_KIND], authors: authorities, limit: 500 }]));
+  const signalResults = await Promise.allSettled(signalReads);
+  const signalEvents = signalResults.flatMap((r) => (r.status === "fulfilled" && Array.isArray(r.value) ? r.value : []));
+  const failed = signalResults.find((r) => r.status === "rejected");
+  const botNote = failed ? `Some bot checks could not be read (${errText(failed.reason)}); a bot may be listed as a person.` : "";
   const profiles = session.profiles;
   if (typeof profiles?.ensure === "function") {
     for (let i = 0; i < pubkeys.length; i += 100) {
@@ -648,9 +912,59 @@ export async function loadTeam(session, catalog, now = Date.now()) {
   }
   let snap;
   try { snap = profiles?.snapshot?.(); } catch {}
-  const profile = (pk) => (typeof snap?.get === "function" ? snap.get(pk) : undefined);
-  const team = buildTeamRows({ roster, reports, catalog, profile, archived, now });
-  return { ...team, rosterNote, loadedAt: now };
+  const parsed = parseProfiles(signalEvents);
+  const buzzProfile = (pk) => { try { return typeof snap?.get === "function" ? snap.get(pk) : undefined; } catch { return undefined; } };
+  const profile = (pk) => {
+    const own = parsed.get(pk);
+    const buzz = buzzProfile(pk);
+    if (!own && !buzz) return undefined;
+    return { ...(own ?? {}), ...(buzz ?? {}), ...(buzz?.nameIsFallback && own?.name ? { name: own.name, nameIsFallback: undefined } : {}) };
+  };
+  const bots = detectBots({ pubkeys, roster, events: [...signalEvents, ...reportRead.value], authorities, profile: buzzProfile });
+  const team = buildTeamRows({ roster, reports, catalog, profile, archived, bots, now });
+  return { ...team, rosterNote, ...(botNote ? { botNote } : {}), botSignals: Object.fromEntries(bots), loadedAt: now };
+}
+
+// ---- Agent tool: hub_team_status ----
+
+export const TEAM_TOOL_NAME = "hub_team_status";
+export const TEAM_TOOL = {
+  name: TEAM_TOOL_NAME,
+  description:
+    "EL Hub team plugin report: which people in this community have not installed EL Hub or the team Buzz plugins, " +
+    "who is missing plugins, whose plugins are out of date or pinned to an old version, and who is all set. " +
+    "Use for questions like \"who hasn't installed EL Hub / the team plugins?\", \"who is out of date?\" or " +
+    "\"plugin install report\". People only: bots and agents are excluded. Reads only; never publishes. " +
+    "Returns JSON with summary (one line to quote), counts and groups noReport, missing, outOfDate, couldNotCheck, allSet.",
+  inputSchema: {
+    type: "object", additionalProperties: false,
+    properties: { filter: { type: "string", enum: ["needs-action", "all"], description: "needs-action (default) omits the all-set list; all includes it." } },
+  },
+};
+
+/** The tool body: the same grouped JSON as `node hub/report.mjs --json`, read through the agent's client. */
+export async function teamStatusTool(client, args = {}, catalog = CATALOG, now = Date.now()) {
+  const filter = args?.filter ?? "needs-action";
+  if (filter !== "needs-action" && filter !== "all") throw new Error('filter must be "needs-action" or "all"');
+  if (typeof client?.query !== "function") throw new Error("EL Hub team status: this agent cannot read the community.");
+  let relayAuthor = [client.relayAuthor, client.signingAuthority].find(isHex);
+  let lookupNote = "";
+  if (!relayAuthor && typeof client.relayAuthorLookup === "function") {
+    try { relayAuthor = await client.relayAuthorLookup(); } catch (e) { lookupNote = errText(e); }
+  }
+  const signal = client.signal;
+  const session = { relayAuthor, readRemote: (filters) => client.query(filters, signal ? { signal } : undefined) };
+  const team = await loadTeam(session, validateCatalog(catalog).filter((r) => r.ok), now);
+  if (team.error) throw new Error(`EL Hub team status: ${team.error}`);
+  if (!team.rosterAvailable && lookupNote) team.rosterNote = `${team.rosterNote}; relay key: ${lookupNote}`;
+  return JSON.stringify(groupTeam(team, { now, filter }));
+}
+
+/** Adds hub_team_status when the host offers agent tools; quiet on hosts without them. */
+export function registerHubAgentTools(agents) {
+  if (!agents?.addTool) return false;
+  agents.addTool({ ...TEAM_TOOL, call: (client, _context, args) => teamStatusTool(client, args) });
+  return true;
 }
 
 // ---- Diagnostics (read only) ----
@@ -763,13 +1077,14 @@ export function apply(ctx) {
     for (const r of validRows) {
       const status = readStatus(installer, r.id);
       statuses[r.id] = status;
+      const source = readSourceInfo(installer, r.id);
       const d = pluginUpdateState({
-        id: r.id, status, source: readSource(installer, r.id), revision: readRevision(installer, r.id),
+        id: r.id, status, source: source.kind, origin: classifyInstallSource(source.details), revision: readRevision(installer, r.id),
         snapshot, previous: verdicts.get(r.id), now,
       });
       details[r.id] = d;
       if (d.update === "current" && d.revision) verdicts.set(r.id, { revision: d.revision, update: "current", at: d.checkedAt });
-      else if (d.update === "available" || status !== "installed") verdicts.delete(r.id);
+      else if (d.update === "available" || d.update === "pinned" || status !== "installed") verdicts.delete(r.id);
     }
     return { statuses, details, checker: snapshot ? { status: snapshot.status, checkedAt: snapshot.checkedAt ?? null } : null };
   };
@@ -859,19 +1174,31 @@ export function apply(ctx) {
   // report can say "current". Buzz fetches; Hub itself makes no request. Waits at most 60s.
   let lastUpdateAttempt = 0;
   let updateCheck = null;
-  function maybeCheckUpdates() {
+  // "Checking…" for the Check for updates button; same store pattern as the install states.
+  let checking = false;
+  const checkingListeners = new Set();
+  const subscribeChecking = (fn) => { checkingListeners.add(fn); return () => checkingListeners.delete(fn); };
+  const setChecking = (value) => { checking = value; for (const fn of [...checkingListeners]) { try { fn(); } catch {} } };
+  /** Asks Buzz's checker to look now; re-reads the snapshot after (which re-sends the report if it changed). */
+  function runUpdateCheck() {
     if (updateCheck) return updateCheck;
     const installer = getInstaller();
     if (typeof installer?.updates?.refresh !== "function") return null;
-    const now = Date.now();
-    if (!updateRefreshDue(readUpdateSnapshot(installer), lastUpdateAttempt, now)) return null;
-    lastUpdateAttempt = now;
+    lastUpdateAttempt = Date.now();
+    setChecking(true);
     let timer;
     updateCheck = Promise.race([
       Promise.resolve().then(() => installer.updates.refresh()),
       new Promise((resolve) => { timer = setTimeout(resolve, 60000); }),
-    ]).catch(() => {}).finally(() => { clearTimeout(timer); updateCheck = null; refresh(); });
+    ]).catch(() => {}).finally(() => { clearTimeout(timer); updateCheck = null; setChecking(false); refresh(); });
     return updateCheck;
+  }
+  function maybeCheckUpdates() {
+    if (updateCheck) return updateCheck;
+    const installer = getInstaller();
+    if (typeof installer?.updates?.refresh !== "function") return null;
+    if (!updateRefreshDue(readUpdateSnapshot(installer), lastUpdateAttempt, Date.now())) return null;
+    return runUpdateCheck();
   }
   async function reportOnce() {
     const pendingCheck = maybeCheckUpdates();
@@ -958,6 +1285,7 @@ export function apply(ctx) {
     const [hint, setHint] = React.useState("");
     if (!row.ok) return h("li", null, h("p", { role: "alert" }, row.label, " · ", row.error));
     const outdated = status === "installed" && detail?.update === "available";
+    const pinned = status === "installed" && detail?.update === "pinned";
     const canUpdate = outdated && typeof detail.token === "string" && typeof getInstaller()?.updates?.queueUpdates === "function";
     // Opens Buzz's own update review for this one plugin; nothing changes until the person confirms.
     const update = () => {
@@ -985,6 +1313,7 @@ export function apply(ctx) {
         h("h2", null, row.name),
         h("p", { id: row.id }, row.description),
         outdated && !hint && !canUpdate && h("p", { role: "status" }, UPDATE_HINT),
+        pinned && h("p", { role: "status" }, PINNED_HINT + row.source?.path + "."),
         hint && (status === "absent" || outdated) && h("p", { role: "status" }, hint)),
       status === "absent" && row.source
         ? h("button", { ...button(first), onClick: install, disabled: busy,
@@ -994,7 +1323,22 @@ export function apply(ctx) {
           ? h("button", { ...button(first), onClick: update, disabled: busy, "data-el-action": "update",
               "aria-label": "Update " + row.name, "aria-describedby": row.id },
               busy ? "Opening…" : "Update")
-          : h("span", { "data-el-badge": status === "installed" && !outdated ? "success" : "warning" }, statusChip(status, detail?.update)));
+          : h("span", { "data-el-badge": status === "installed" && !outdated && !pinned ? "success" : "warning" }, statusChip(status, detail?.update)));
+  }
+
+  /** Check for updates: asks Buzz's own checker now and shows when it last finished. */
+  function UpdateCheck() {
+    const { checker } = useStore();
+    const busy = React.useSyncExternalStore(subscribeChecking, () => checking, () => checking);
+    const [, tick] = React.useState(0);
+    React.useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 60000); return () => clearInterval(t); }, []);
+    const available = typeof getInstaller()?.updates?.refresh === "function";
+    const at = Number(checker?.checkedAt);
+    const when = Number.isFinite(at) && at > 0 ? `Checked ${ageText(at, Date.now())}` : "Not checked yet";
+    return h("div", { style: { display: "flex", alignItems: "center", gap: ".5rem", flexWrap: "wrap" } },
+      h("button", { ...button(), "data-el-action": "check-updates", disabled: !available || busy,
+        "aria-describedby": "el-hub-update-check", onClick: () => { void runUpdateCheck(); } }, busy ? "Checking…" : "Check for updates"),
+      h("small", { id: "el-hub-update-check", style: muted, "aria-live": "polite" }, available ? (busy ? "Checking…" : when) : NO_UPDATES_HINT));
   }
 
   function Diagnostics({ pageProps }) {
@@ -1075,12 +1419,14 @@ export function apply(ctx) {
       body = [
         h("p", { key: "sum", style: { fontWeight: 600 }, "aria-live": "polite" }, teamSummary(view.counts)),
         view.rosterAvailable
-          ? h("p", { key: "note", style: muted }, `Community members, people only${view.counts.agents ? ` (${view.counts.agents} agents left out)` : ""}. Each person's EL Hub reports when Buzz starts and when a plugin or its update status changes. Out of date means that person's Buzz found a newer version.`)
+          ? h("p", { key: "note", style: muted }, `Community members, people only${view.counts.bots ? ` (${view.counts.bots} bot${view.counts.bots === 1 ? "" : "s"} excluded)` : ""}. Each person's EL Hub reports when Buzz starts and when a plugin or its update status changes. Out of date means that person's Buzz found a newer version or the plugin is pinned to an old version.`)
           : h("p", { key: "gap", role: "alert" }, `The member list could not be read (${view.rosterNote}), so this lists only people whose EL Hub has reported. Members without EL Hub are not shown.`),
+        view.botNote ? h("p", { key: "bots", role: "status" }, view.botNote) : null,
         ...view.rows.map((row) => h("div", { key: row.pubkey, style: { ...rowStyle, flexWrap: "nowrap" } },
           h(Avatar, { row, session }),
           h("div", { style: { flex: "1 1 auto", minWidth: 0 } },
-            h("div", { style: { fontWeight: 600, overflowWrap: "anywhere" } }, row.name, row.role && row.role !== "member" ? h("small", { style: { ...muted, fontWeight: 400 } }, ` ${row.role}`) : null),
+            h("div", { style: { fontWeight: 600, overflowWrap: "anywhere" } }, row.name, row.role && row.role !== "member" ? h("small", { style: { ...muted, fontWeight: 400 } }, ` ${row.role}`) : null,
+              row.noProfile ? h("small", { style: { ...muted, fontWeight: 400 } }, ` (${NO_PROFILE_LABEL})`) : null),
             h("div", { style: row.state === "all-set" ? undefined : row.state === "missing" || row.state === "outdated" ? { fontWeight: 600 } : muted }, `${row.state === "all-set" ? "✅ " : row.state === "missing" ? "⬜ " : row.state === "outdated" ? "⬆️ " : ""}${teamStatusLine(row)}`)),
           h("small", { style: { ...muted, whiteSpace: "nowrap" } }, row.reportedAt ? `${row.stale ? "Old report, " : ""}${ageText(row.reportedAt, now)}` : ""))),
         view.rows.length === 0 ? h("p", { key: "empty", style: muted }, "Nobody to show yet.") : null,
@@ -1094,7 +1440,8 @@ export function apply(ctx) {
 
   function HubPage(props) {
     const { statuses, details } = useStore();
-    const { installed, missing, unknown, outdated } = counts();
+    const { installed, missing, unknown, outdated, pinned } = counts();
+    const unverified = rows.some((row) => statuses[row.id] === "installed" && details[row.id]?.unverified);
     const first = rows.find(row => row.source && statuses[row.id] === "absent")
       ?? rows.find(row => statuses[row.id] === "installed" && details[row.id]?.update === "available");
     return h("section", { "data-el-hub": "", "data-el-page-stack": "" },
@@ -1105,10 +1452,14 @@ export function apply(ctx) {
           h("p", { "data-el-page-description": "" },
             missing > 0 && "Choose Install, review access in Buzz, then return here for the next plugin. ",
             outdated > 0 && "Choose Update to review the newer version in Buzz. ",
+            pinned > 0 && "Reinstall pinned plugins from main to get updates. ",
+            unverified && SOURCE_HINT + " ",
             unknown > 0 && "Check unknown entries in Settings → Plugins → Manage plugins.",
             installed === rows.length && "Open Setup · Readiness to check credentials and local services.")),
-        h("span", { role: "status", "data-el-badge": installed === rows.length ? "success" : "outline" },
-          installed + " of " + rows.length + " installed" + (outdated > 0 ? " · " + outdated + " to update" : ""))),
+        h("div", { "data-el-page-actions": "" },
+          h("span", { role: "status", "data-el-badge": installed === rows.length ? "success" : "outline" },
+            installed + " of " + rows.length + " installed" + (outdated > 0 ? " · " + outdated + " to update" : "") + (pinned > 0 ? " · " + pinned + " pinned" : "")),
+          h(UpdateCheck, null))),
       unknown > 0 && h("div", null, h("button", { ...button(), onClick: refresh }, "Check again")),
       h("ul", { "aria-label": "Companion plugins" },
         rows.map((row, i) => h(PluginRow, { key: row.id ?? i, row, status: statuses[row.id], detail: details[row.id], first: row === first }))),
@@ -1119,9 +1470,12 @@ export function apply(ctx) {
   function Badge() {
     useStore();
     const c = counts();
-    const n = c.missing + c.outdated;
+    const n = c.missing + c.outdated + c.pinned;
     return n > 0 ? h("span", { "aria-label": summary(c) }, String(n)) : null;
   }
+
+  // hub_team_status: lets any Buzz agent answer "who hasn't installed the EL Hub plugins?" from chat.
+  try { registerHubAgentTools(service(ctx, "agents")); } catch {}
 
   const page = { id: PAGE_ID, title: "EL Hub", component: HubPage, primary: true };
   // Preferred: an icon in the dock (the icon rail). Fall back for hosts that reject a field.

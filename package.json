@@ -1,0 +1,11 @@
+{
+  "name": "buzz-plugins-tools",
+  "private": true,
+  "description": "Command-line tools for this repository. The plugin folders need no install or build.",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "nostr-tools": "^2.26.1"
+  }
+}
