@@ -944,6 +944,9 @@ a[data-el-linear-preview] .el-preview-heading { display:flex; align-items:center
 [data-el-linear] .el-live-browse-controls .el-search { margin:0; flex:1 1 18rem; min-width:0; }
 [data-el-linear] .el-live-browse-controls .el-toolbar { margin:0; gap:8px 12px; }
 [data-el-linear] .el-result-summary { display:grid; gap:2px; }
+/* Refresh state of cached reads: one fixed slot per view, so the text never shifts the layout. */
+[data-el-linear] .el-refresh { display:inline-block; min-width:11rem; min-height:1.25em; margin-inline-start:.5rem; font-size:12px; color:var(--neutral-11); vertical-align:baseline; }
+[data-el-linear] .el-refresh .el-link-button { background:none; border:0; padding:0; margin:0; min-height:0 !important; font:inherit; color:inherit; text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
 :root:root:root [data-el-linear] .el-result-summary [data-el-section-title] { margin:0; }
 [data-el-linear] .el-section-bar:has(.el-result-summary) { justify-content:space-between; gap:4px 8px; }
 @container (max-width:560px) {
@@ -1205,6 +1208,7 @@ export function apply(ctx) {
       client?.signal?.throwIfAborted();
       const readback = await toolRead(QUERIES.issue, { id });
       if (readback.issue?.state?.id !== stateId) throw new Error("Linear readback did not confirm the requested workflow state");
+      if (credential === currentKey) patchCachedIssue(readback.issue);
       return JSON.stringify(readback.issue, null, 2);
     },
   });
@@ -1249,8 +1253,66 @@ export function apply(ctx) {
     return entry;
   }
 
+  // Stale-while-revalidate cache for useLinear reads, kept in memory only (no issue content at rest).
+  // Keyed by the read's request string (credential, query, variables, revision), bounded LRU, and
+  // cleared with the credential so nothing crosses accounts. A cached read renders at once and is
+  // refreshed in the background unless it is under READ_FRESH_MS old; identical reads share one fetch.
+  const READ_CACHE_MAX = 64;
+  const READ_FRESH_MS = 30_000;
+  const readCache = new Map(); // request -> { data?, at, inflight? }
+  const readListeners = new Set(); // (request) => void, told when an entry changes outside a fetch
+  let readGeneration = 0;
+  function cachedRead(request, key, query, variables) {
+    let entry = readCache.get(request);
+    if (entry?.inflight) return entry.inflight;
+    if (!entry) { entry = { at: 0 }; readCache.set(request, entry); }
+    const generation = readGeneration;
+    const inflight = linearQuery(queryHost, key, query, variables).then((data) => {
+      if (generation !== readGeneration || readCache.get(request) !== entry) return data;
+      // Keep the old object when nothing changed, so consumers can skip a re-render.
+      if (entry.data === undefined || JSON.stringify(entry.data) !== JSON.stringify(data)) entry.data = data;
+      entry.at = Date.now();
+      return entry.data;
+    }).finally(() => { if (entry.inflight === inflight) delete entry.inflight; });
+    entry.inflight = inflight;
+    // LRU: most recently used last; drop the oldest settled entries over the bound.
+    readCache.delete(request);
+    readCache.set(request, entry);
+    for (const [name, old] of readCache) {
+      if (readCache.size <= READ_CACHE_MAX) break;
+      if (!old.inflight) readCache.delete(name);
+    }
+    return inflight;
+  }
+  /**
+   * After a confirmed write: merge the issue's new fields into every cached read that holds it and
+   * mark those reads stale, so no view shows the pre-write state and the next view revalidates.
+   */
+  function patchCachedIssue(issue) {
+    if (!issue?.id) return;
+    const patch = (value) => {
+      if (Array.isArray(value)) { let changed = false; const out = value.map((v) => { const n = patch(v); changed ||= n !== v; return n; }); return changed ? out : value; }
+      if (!value || typeof value !== "object") return value;
+      let changed = false;
+      const out = {};
+      for (const [name, v] of Object.entries(value)) { const n = patch(v); changed ||= n !== v; out[name] = n; }
+      if (value.id === issue.id) return { ...out, ...issue, ...(issue.state && out.state ? { state: { ...out.state, ...issue.state } } : {}) };
+      return changed ? out : value;
+    };
+    for (const [request, entry] of readCache) {
+      if (entry.data === undefined) continue;
+      const next = patch(entry.data);
+      if (next === entry.data) continue;
+      entry.data = next;
+      entry.at = 0;
+      for (const listener of readListeners) listener(request);
+    }
+  }
+
   function setKey(value) {
     previewCache.clear();
+    readCache.clear();
+    readGeneration++;
     if (value === KEYCHAIN_CREDENTIAL) writeKey("");
     else writeKey(value);
     currentKey = value;
@@ -1287,33 +1349,75 @@ export function apply(ctx) {
     () => setHelperStatus("unavailable"),
   );
 
-  /** Runs a query for `deps`; a newer run or unmount discards the older result. */
+  /**
+   * Runs a query for `deps`; a newer run or unmount discards the older result. Reads go through
+   * readCache: with a cached result the state is { status: "ready", data, refreshing } at once and
+   * the read refreshes in the background (skipped while under READ_FRESH_MS old, unless retried);
+   * a failed background refresh keeps the data and sets refreshError. "loading" only without a cache.
+   */
   function useLinear(key, query, variables, enabled, revision = "") {
-    const [state, setState] = useState({ status: "idle" });
-    const [attempt, setAttempt] = useState(0);
     const serialized = JSON.stringify(variables ?? {});
     // A result belongs to the request that produced it. Until the effect for a
     // changed request settles, the previous result must not be read as this one.
     const request = `${key}\n${query}\n${serialized}\n${revision}`;
+    const cachedState = () => {
+      const entry = enabled && key ? readCache.get(request) : undefined;
+      return entry?.data !== undefined ? { status: "ready", data: entry.data, request, refreshing: Date.now() - entry.at >= READ_FRESH_MS } : null;
+    };
+    const [state, setState] = useState(() => cachedState() ?? { status: "idle" });
+    const [attempt, setAttempt] = useState(0);
+    const [changed, setChanged] = useState(0);
+    const force = useRef(false);
+    useEffect(() => {
+      const listener = (name) => { if (name === request) setChanged((n) => n + 1); };
+      readListeners.add(listener);
+      return () => readListeners.delete(listener);
+    }, [request]);
     useEffect(() => {
       if (!enabled || !key) {
         setState({ status: "idle", request });
         return undefined;
       }
       let current = true;
-      setState({ status: "loading", request });
-      linearQuery(queryHost, key, query, JSON.parse(serialized)).then(
-        (data) => current && setState({ status: "ready", data, request }),
-        (error) =>
-          current && setState({ status: "error", message: error.message, request }),
+      const forced = force.current;
+      force.current = false;
+      const entry = readCache.get(request);
+      const cached = entry?.data !== undefined;
+      if (cached && !forced && !entry.inflight && Date.now() - entry.at < READ_FRESH_MS) {
+        setState((prev) => (prev.request === request && prev.status === "ready" && prev.data === entry.data && !prev.refreshing && !prev.refreshError
+          ? prev : { status: "ready", data: entry.data, request }));
+        return undefined;
+      }
+      setState((prev) => (cached
+        ? { status: "ready", data: entry.data, request, refreshing: true }
+        : prev.request === request && prev.status === "loading" ? prev : { status: "loading", request }));
+      cachedRead(request, key, query, JSON.parse(serialized)).then(
+        (data) => current && setState((prev) => (prev.request === request && prev.status === "ready" && prev.data === data && !prev.refreshing && !prev.refreshError
+          ? prev : { status: "ready", data, request })),
+        (error) => current && setState((prev) => (prev.request === request && prev.status === "ready"
+          ? { status: "ready", data: prev.data, request, refreshError: error.message }
+          : { status: "error", message: error.message, request })),
       );
       return () => {
         current = false;
       };
-    }, [request, enabled, attempt]);
-    const visible =
-      state.request === request ? state : { status: key && enabled ? "loading" : "idle" };
-    return [visible, () => setAttempt((n) => n + 1)];
+    }, [request, enabled, attempt, changed]);
+    const visible = state.request === request ? state : cachedState() ?? { status: key && enabled ? "loading" : "idle" };
+    return [visible, () => { force.current = true; setAttempt((n) => n + 1); }];
+  }
+
+  /**
+   * The one place a view says it is refreshing cached data, or that a background refresh failed.
+   * A fixed-width slot, so the text never moves the layout.
+   */
+  function RefreshNote({ states, retry }) {
+    const failed = states.find((s) => s?.status === "ready" && s.refreshError);
+    const busy = states.some((s) => s?.status === "ready" && s.refreshing);
+    return h("span", { className: "el-refresh", role: "status", "aria-live": "polite" },
+      failed
+        ? h(React.Fragment, null, h("span", { title: failed.refreshError }, "Could not refresh"), " · ",
+            h("button", { type: "button", className: "el-link-button", onClick: retry }, "Retry"))
+        : busy ? "Updating…" : null);
   }
 
   function Status({ state, retry, empty, loading = "Loading from Linear…" }) {
@@ -1677,7 +1781,7 @@ export function apply(ctx) {
             React.Fragment,
             null,
             h("header", { className: "el-detail-heading", "data-el-page-header": "" }, h("div", null,
-              h("p", { className: "el-issue-id", style: { margin: "0 0 6px" } }, issue.identifier),
+              h("p", { className: "el-issue-id", style: { margin: "0 0 6px" } }, issue.identifier, h(RefreshNote, { states: [state], retry })),
               h("h1", { "data-el-page-title": "", style: { maxWidth: "42ch" } }, issue.title))),
             h("dl", {className:"el-properties"},
               [["Status",h(State,{state:issue.state})],["Priority",issue.priorityLabel ?? "No priority"],["Assignee",issue.assignee?.displayName ?? "Unassigned"],["Project",issue.project?.name ?? "No project"]].map(([label,value])=>h("div",{key:label},h("dt",null,label),h("dd",null,value)))),
@@ -2130,6 +2234,9 @@ export function apply(ctx) {
           }
           return updated.set(issue.id, confirmed);
         });
+        // Cached reads (this list, other scopes, the issue panel) must not show the pre-move state.
+        patchCachedIssue(confirmed);
+        for (const id of [placement.previous, placement.next]) if (id && rows.get(id) && unchangedNeighbor(id)) patchCachedIssue(rows.get(id));
         if (actual.state?.id !== targetState.id || !Number.isFinite(actual.sortOrder) ||
             (unchangedNeighbor(placement.previous) && (previous?.state.name !== targetName || !(previous.sortOrder < actual.sortOrder))) ||
             (unchangedNeighbor(placement.next) && (next?.state.name !== targetName || !(actual.sortOrder < next.sortOrder)))) {
@@ -2299,7 +2406,8 @@ export function apply(ctx) {
                 searching ? `Results for “${term}”` : "Assigned to me",
                 state.status === "ready" || loadingMore ? h("span", { className: "el-count" }, ` · ${issues.length} loaded`) : null),
                 h("p", { style: styles.meta }, searching ? "Workspace search · all assignees"
-                  : includeClosed ? "Assignments include completed and canceled issues." : "Open assignments only.")),
+                  : includeClosed ? "Assignments include completed and canceled issues." : "Open assignments only.",
+                  h(RefreshNote, { states: [state, view === "board" ? workflowState : null], retry: () => { retry(); if (view === "board") retryWorkflow(); } }))),
               connection?.pageInfo?.hasNextPage || loadingMore ? h("button", { type: "button", style: styles.button, disabled: loadingMore,
                 "aria-label": loadingMore ? "Loading more issues" : "Load more issues", onClick: loadMore },
                 loadingMore ? "Loading…" : "Load more") : null),
