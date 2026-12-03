@@ -25,6 +25,16 @@ export const CATALOG = [
   team("enrichlayer.provision", "Provision", "Can list agents, create identities and change agent types. Buzz omits this native access from its review.", "provision"),
 ];
 
+/**
+ * Plugins we no longer ship. If one is still installed, Hub shows "No longer used: remove it", counts it
+ * as needing action and reports it (payload field `retired`). Buzz gives plugins no remove call, so
+ * Remove opens the plugin's page in Manage plugins and shows the steps (see REMOVE_STEPS).
+ */
+export const RETIRED = [
+  { id: "enrichlayer.setup", name: "Vertical Int Setup", reason: "EL Hub does everything it did." },
+  { id: "el.hub", name: "EL Hub (old version)", reason: "Replaced by EL Hub from github.com/enrichlayer/buzz-plugins." },
+];
+
 const PLUGIN_ID = "enrichlayer.hub";
 const PAGE_ID = "main";
 const CHANNELS_PAGE_ID = "channels";
@@ -173,9 +183,22 @@ export function readStatus(installer, id) {
   }
 }
 
-/** Counts over the valid rows: { missing, unknown, installed, outdated, pinned }. details: { id: { update } }. */
-export function countStatuses(rows, statuses, details) {
-  const out = { missing: 0, unknown: 0, installed: 0, outdated: 0, pinned: 0 };
+/** Retired plugin ids that are installed here, in RETIRED order. statuses: installer status per id. */
+export function installedRetired(statuses, retired = RETIRED) {
+  return retired.filter((r) => statuses?.[r.id] === "installed").map((r) => r.id);
+}
+
+/** Plain steps to remove one plugin by hand, from the Buzz Manage plugins screen (upstream PluginMenu). */
+export function removeSteps(name) {
+  return `In Settings → Plugins → Manage plugins, open ${name}, choose ⋯ (More actions) → Delete, then Delete plugin.`;
+}
+
+/**
+ * Counts over the valid rows: { missing, unknown, installed, outdated, pinned, remove }.
+ * details: { id: { update } }; retired: installed retired ids (installedRetired).
+ */
+export function countStatuses(rows, statuses, details, retired = []) {
+  const out = { missing: 0, unknown: 0, installed: 0, outdated: 0, pinned: 0, remove: Array.isArray(retired) ? retired.length : 0 };
   for (const r of rows) {
     if (!r.ok) continue;
     const s = statuses[r.id];
@@ -190,11 +213,12 @@ export function countStatuses(rows, statuses, details) {
 }
 
 /** Page header text. */
-export function summary({ missing, unknown, outdated = 0, pinned = 0 }) {
+export function summary({ missing, unknown, outdated = 0, pinned = 0, remove = 0 }) {
   const parts = [];
   if (missing > 0) parts.push(`${missing} to install`);
   if (outdated > 0) parts.push(`${outdated} to update`);
   if (pinned > 0) parts.push(`${pinned} to reinstall from main`);
+  if (remove > 0) parts.push(`${remove} to remove`);
   if (parts.length) return parts.join(", ");
   if (unknown > 0) return "Could not check yet";
   return "All installed";
@@ -401,12 +425,15 @@ export function updateRefreshDue(snapshot, lastAttempt, now) {
 
 /**
  * The report content for this person:
- * { v: 2, plugins: { id: { state, revision?, update?, latest? } }, catalog: [ids], updatedAt }.
+ * { v: 2, plugins: { id: { state, revision?, update?, latest? } }, catalog: [ids], retired?: [ids], updatedAt }.
+ * retired lists installed plugins we no longer ship; it is left out when empty, and older EL Hubs
+ * ignore it, so the payload stays v2 and backward compatible.
  * details: { id: pluginUpdateState(...) }; only state, a 12-character revision, the update flag and
  * the 12-character newer revision are published (never tokens, paths, errors or account data).
  */
-export function buildStatusPayload(statuses, ids, now, details) {
+export function buildStatusPayload(statuses, ids, now, details, retired = []) {
   const catalog = [...new Set((Array.isArray(ids) ? ids : []).filter(isValidPluginId))];
+  const old = [...new Set((Array.isArray(retired) ? retired : []).filter((id) => isValidPluginId(id) && !catalog.includes(id)))].sort();
   const plugins = {};
   for (const id of catalog) {
     const state = reportState(statuses?.[id]);
@@ -421,7 +448,7 @@ export function buildStatusPayload(statuses, ids, now, details) {
     }
     plugins[id] = entry;
   }
-  return { v: 2, plugins, catalog, updatedAt: new Date(now).toISOString() };
+  return { v: 2, plugins, catalog, ...(old.length ? { retired: old } : {}), updatedAt: new Date(now).toISOString() };
 }
 
 /** Order-independent identity of a payload's meaning; updatedAt is left out on purpose. */
@@ -429,7 +456,8 @@ export function reportKey(payload) {
   const plugins = Object.entries(payload?.plugins ?? {})
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([id, p]) => [id, p && typeof p === "object" ? [p.state, p.revision ?? null, p.update ?? null, p.latest ?? null] : p]);
-  return JSON.stringify([[...(payload?.catalog ?? [])].sort(), plugins]);
+  const retired = [...(payload?.retired ?? [])].sort();
+  return JSON.stringify([[...(payload?.catalog ?? [])].sort(), plugins, ...(retired.length ? [retired] : [])]);
 }
 
 /** True when there is no usable last publish, the content changed, or the last one is 24h old (or in the future). */
@@ -496,7 +524,8 @@ export function parseStatusEvent(event) {
     if (entry) plugins[id] = entry;
   }
   const catalog = Array.isArray(body.catalog) ? body.catalog.filter(isValidPluginId) : Object.keys(plugins);
-  return { pubkey: event.pubkey, id: typeof event.id === "string" ? event.id : "", createdAt: event.created_at * 1000, version: body.v, plugins, catalog };
+  const retired = Array.isArray(body.retired) ? [...new Set(body.retired.filter(isValidPluginId))].slice(0, 32) : [];
+  return { pubkey: event.pubkey, id: typeof event.id === "string" ? event.id : "", createdAt: event.created_at * 1000, version: body.v, plugins, catalog, retired };
 }
 
 /** NIP-01 replaceable order: newer created_at wins, then the lower id. */
@@ -636,17 +665,21 @@ export function detectBots({ pubkeys = [], roster = null, events = [], authoriti
   return new Map([...signals].map(([pk, s]) => [pk, [...s].sort()]));
 }
 
-const STATE_ORDER = { missing: 0, outdated: 1, "no-report": 2, unclear: 3, unchecked: 4, "all-set": 5 };
+const STATE_ORDER = { missing: 0, outdated: 1, remove: 2, "no-report": 3, unclear: 4, unchecked: 5, "all-set": 6 };
+const RETIRED_NAMES = new Map(RETIRED.map((r) => [r.id, r.name]));
 
 /**
  * Per-member lists and state from one parsed report and the catalog ids/names.
  * missing: not installed; outdated: installed with an update available; pinned: installed from a tag,
  * another branch or another repository; unclear: install state unknown (or not in the report);
- * unchecked: installed, update state unknown (always so for v1 reports).
- * state: "missing" (also when some are out of date) | "outdated" (also pinned) | "unclear" | "unchecked" | "all-set".
+ * unchecked: installed, update state unknown (always so for v1 reports); remove: retired plugins still
+ * installed (report.retired), by name.
+ * state: "missing" (also when some are out of date) | "outdated" (also pinned) | "remove" | "unclear" |
+ * "unchecked" | "all-set".
  */
-export function reportRowState(report, ids, names = new Map()) {
-  const out = { missing: [], outdated: [], pinned: [], unclear: [], unchecked: [] };
+export function reportRowState(report, ids, names = new Map(), retiredNames = RETIRED_NAMES) {
+  const out = { missing: [], outdated: [], pinned: [], unclear: [], unchecked: [], remove: [] };
+  for (const id of report?.retired ?? []) out.remove.push(retiredNames.get(id) ?? id);
   for (const id of ids) {
     const p = report?.plugins?.[id];
     const name = names.get(id) ?? id;
@@ -656,7 +689,8 @@ export function reportRowState(report, ids, names = new Map()) {
     else if (p.update === "pinned") out.pinned.push(name);
     else if (p.update !== "current") out.unchecked.push(name);
   }
-  out.state = out.missing.length ? "missing" : out.outdated.length || out.pinned.length ? "outdated" : out.unclear.length ? "unclear" : out.unchecked.length ? "unchecked" : "all-set";
+  out.state = out.missing.length ? "missing" : out.outdated.length || out.pinned.length ? "outdated" : out.remove.length ? "remove"
+    : out.unclear.length ? "unclear" : out.unchecked.length ? "unchecked" : "all-set";
   return out;
 }
 
@@ -665,7 +699,7 @@ export function reportRowState(report, ids, names = new Map()) {
  * Drops bots (any detectBots signal, or profile isAgent) and archived identities; reporters who are
  * not members are left out. Bots are in no row and no count except counts.bots.
  * catalog: [{ id, name }] as this Hub knows it; a report that omits an id counts that id as unclear.
- * counts.missing and counts.outdated count people with any; one person can be in both.
+ * counts.missing, counts.outdated and counts.remove count people with any; one person can be in several.
  * profile(pk) -> { name?, picture?, isAgent?, nameIsFallback? } | undefined; no profile at all sets row.noProfile.
  */
 export function buildTeamRows({ roster, reports, catalog, profile = () => undefined, archived = new Set(), bots = new Map(), now }) {
@@ -673,7 +707,7 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
   const ids = [...names.keys()];
   const reportsMap = reports instanceof Map ? reports : new Map();
   const members = roster ? roster : [...reportsMap.keys()].map((pubkey) => ({ pubkey, role: undefined }));
-  const counts = { upToDate: 0, missing: 0, outdated: 0, noReport: 0, unclear: 0, unchecked: 0, bots: 0, archived: 0, noProfile: 0 };
+  const counts = { upToDate: 0, missing: 0, outdated: 0, remove: 0, noReport: 0, unclear: 0, unchecked: 0, bots: 0, archived: 0, noProfile: 0 };
   const rows = [];
   const seen = new Set();
   for (const { pubkey, role } of members) {
@@ -687,7 +721,7 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
     const name = named ?? `${pubkey.slice(0, 8)}…`;
     const picture = typeof p?.picture === "string" && /^https:\/\//.test(p.picture) ? p.picture : undefined;
     const report = reportsMap.get(pubkey);
-    const row = { pubkey, name, picture, role, reportedAt: report ? report.createdAt : null, stale: !!report && now - report.createdAt > REPORT_STALE_MS, version: report?.version, missing: [], outdated: [], pinned: [], unclear: [], unchecked: [] };
+    const row = { pubkey, name, picture, role, reportedAt: report ? report.createdAt : null, stale: !!report && now - report.createdAt > REPORT_STALE_MS, version: report?.version, missing: [], outdated: [], pinned: [], unclear: [], unchecked: [], remove: [] };
     if (!p) { row.noProfile = true; counts.noProfile++; }
     if (!report) {
       row.state = "no-report";
@@ -696,6 +730,7 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
       Object.assign(row, reportRowState(report, ids, names));
       if (row.missing.length) counts.missing++;
       if (row.outdated.length || row.pinned.length) counts.outdated++;
+      if (row.remove.length) counts.remove++;
       if (row.state === "unclear") counts.unclear++;
       else if (row.state === "unchecked") counts.unchecked++;
       else if (row.state === "all-set") counts.upToDate++;
@@ -716,6 +751,7 @@ export function teamStatusLine(row) {
   if (row.missing?.length) parts.push(`Missing: ${row.missing.join(", ")}`);
   if (row.outdated?.length) parts.push(`Out of date: ${row.outdated.join(", ")}`);
   if (row.pinned?.length) parts.push(`Pinned to an old version (reinstall from main): ${row.pinned.join(", ")}`);
+  if (row.remove?.length) parts.push(`Remove: ${row.remove.join(", ")}`);
   if (parts.length) return parts.join(" · ");
   if (row.state === "unclear") return `Could not check: ${row.unclear.join(", ")}`;
   if (row.state === "unchecked") {
@@ -727,6 +763,7 @@ export function teamStatusLine(row) {
 
 export function teamSummary(counts) {
   const parts = [`${counts.upToDate} up to date`, `${counts.missing} missing`, `${counts.outdated ?? 0} out of date`, `${counts.noReport} no report`];
+  if (counts.remove > 0) parts.push(`${counts.remove} to remove old plugins`);
   if (counts.unchecked > 0) parts.push(`${counts.unchecked} update status unknown`);
   if (counts.unclear > 0) parts.push(`${counts.unclear} could not check`);
   if (counts.bots > 0) parts.push(`${counts.bots} bot${counts.bots === 1 ? "" : "s"} excluded`);
@@ -739,6 +776,7 @@ export const REPORT_GROUPS = [
   ["noReport", "No report (EL Hub not installed or never opened)"],
   ["missing", "Missing"],
   ["outOfDate", "Out of date"],
+  ["remove", "No longer used: remove"],
   ["couldNotCheck", "Could not check / update unknown"],
   ["allSet", "All set"],
 ];
@@ -763,6 +801,7 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
     if (row.state === "no-report") groups.noReport.push(person(row, []));
     if (row.missing?.length) groups.missing.push(person(row, row.missing));
     if (row.outdated?.length || row.pinned?.length) groups.outOfDate.push(person(row, [...row.outdated, ...row.pinned.map((n) => `${n} (pinned: reinstall from main)`)]));
+    if (row.remove?.length) groups.remove.push(person(row, row.remove));
     if (row.state === "unclear" || row.state === "unchecked") {
       groups.couldNotCheck.push(person(row, [...row.unclear, ...row.unchecked], row.version === 1 ? { note: "older EL Hub: update status not reported" } : row.unclear.length ? {} : { note: "update status unknown" }));
     }
@@ -776,6 +815,7 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
     noReport: groups.noReport.length,
     missing: groups.missing.length,
     outOfDate: groups.outOfDate.length,
+    remove: groups.remove.length,
     couldNotCheck: groups.couldNotCheck.length,
     botsExcluded: c.bots ?? 0,
     archivedExcluded: c.archived ?? 0,
@@ -785,7 +825,7 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
   const notes = [];
   if (!team?.rosterAvailable) notes.push(`The member list could not be read${team?.rosterNote ? ` (${team.rosterNote})` : ""}: only people whose EL Hub has reported are listed, so "No report" is incomplete.`);
   if (team?.botNote) notes.push(team.botNote);
-  const summary = `${counts.needsAction} of ${counts.people} people need action: ${counts.noReport} no report, ${counts.missing} missing, ${counts.outOfDate} out of date, ${counts.couldNotCheck} could not check; ${counts.allSet} all set. ${counts.botsExcluded} bot${counts.botsExcluded === 1 ? "" : "s"} excluded.`;
+  const summary = `${counts.needsAction} of ${counts.people} people need action: ${counts.noReport} no report, ${counts.missing} missing, ${counts.outOfDate} out of date, ${counts.remove ? `${counts.remove} remove old plugins, ` : ""}${counts.couldNotCheck} could not check; ${counts.allSet} all set. ${counts.botsExcluded} bot${counts.botsExcluded === 1 ? "" : "s"} excluded.`;
   return { summary, generatedAt: new Date(now).toISOString(), filter, rosterAvailable: !!team?.rosterAvailable, counts, groups, notes };
 }
 
@@ -793,7 +833,7 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
 export function formatTeamReport(report) {
   const lines = ["EL Hub team status", report.summary];
   for (const note of report.notes ?? []) lines.push(`Note: ${note}`);
-  const counted = { noReport: "noReport", missing: "missing", outOfDate: "outOfDate", couldNotCheck: "couldNotCheck", allSet: "allSet" };
+  const counted = { noReport: "noReport", missing: "missing", outOfDate: "outOfDate", remove: "remove", couldNotCheck: "couldNotCheck", allSet: "allSet" };
   for (const [key, title] of REPORT_GROUPS) {
     const people = report.groups[key] ?? [];
     if (!people.length) continue;
@@ -931,10 +971,11 @@ export const TEAM_TOOL = {
   name: TEAM_TOOL_NAME,
   description:
     "EL Hub team plugin report: which people in this community have not installed EL Hub or the team Buzz plugins, " +
-    "who is missing plugins, whose plugins are out of date or pinned to an old version, and who is all set. " +
+    "who is missing plugins, whose plugins are out of date or pinned to an old version, who still has a plugin we " +
+    "no longer use installed (Remove: X), and who is all set. " +
     "Use for questions like \"who hasn't installed EL Hub / the team plugins?\", \"who is out of date?\" or " +
     "\"plugin install report\". People only: bots and agents are excluded. Reads only; never publishes. " +
-    "Returns JSON with summary (one line to quote), counts and groups noReport, missing, outOfDate, couldNotCheck, allSet.",
+    "Returns JSON with summary (one line to quote), counts and groups noReport, missing, outOfDate, remove, couldNotCheck, allSet.",
   inputSchema: {
     type: "object", additionalProperties: false,
     properties: { filter: { type: "string", enum: ["needs-action", "all"], description: "needs-action (default) omits the all-set list; all includes it." } },
@@ -1252,14 +1293,16 @@ export function apply(ctx) {
       if (d.update === "current" && d.revision) verdicts.set(r.id, { revision: d.revision, update: "current", at: d.checkedAt });
       else if (d.update === "available" || d.update === "pinned" || status !== "installed") verdicts.delete(r.id);
     }
-    return { statuses, details, checker: snapshot ? { status: snapshot.status, checkedAt: snapshot.checkedAt ?? null } : null };
+    const retiredStatuses = {};
+    for (const r of RETIRED) retiredStatuses[r.id] = readStatus(installer, r.id);
+    return { statuses, details, retiredStatuses, retired: installedRetired(retiredStatuses), checker: snapshot ? { status: snapshot.status, checkedAt: snapshot.checkedAt ?? null } : null };
   };
-  const stateKey = (s) => JSON.stringify([validRows.map((r) => [s.statuses[r.id], s.details[r.id]]), s.checker]);
+  const stateKey = (s) => JSON.stringify([validRows.map((r) => [s.statuses[r.id], s.details[r.id]]), s.retiredStatuses, s.checker]);
   let state = readAll();
   const listeners = new Set();
   const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
   const getState = () => state;
-  const counts = () => countStatuses(rows, state.statuses, state.details);
+  const counts = () => countStatuses(rows, state.statuses, state.details, state.retired);
   let onChange = () => {};
   const refresh = () => {
     const next = readAll();
@@ -1277,7 +1320,7 @@ export function apply(ctx) {
     const installer = getInstaller();
     const stops = [];
     if (typeof installer?.subscribeInstallationStatus === "function") {
-      for (const r of validRows) {
+      for (const r of [...validRows, ...RETIRED]) {
         try { stops.push(installer.subscribeInstallationStatus(r.id, () => refresh())); } catch {}
       }
     }
@@ -1378,7 +1421,7 @@ export function apply(ctx) {
     if (!supported) return setReport("unsupported", 0, `outbox does not accept kind ${STATUS_KIND}`);
     const now = Date.now();
     refresh();
-    const payload = buildStatusPayload(state.statuses, validRows.map((r) => r.id), now, state.details);
+    const payload = buildStatusPayload(state.statuses, validRows.map((r) => r.id), now, state.details, state.retired);
     const key = reportKey(payload);
     const scope = `${isHex(session.relayAuthor) ? session.relayAuthor : "relay"}:${viewer}`;
     let raw = null;
@@ -1520,7 +1563,7 @@ export function apply(ctx) {
       relay: service(ctx, "relay"),
       pageProps,
       owner: (() => { try { return ctx.pluginOwner; } catch { return undefined; } })(),
-      ids: validRows.map((r) => r.id),
+      ids: [...validRows.map((r) => r.id), ...RETIRED.map((r) => `${r.id}`)],
       report,
       details: getState().details,
     });
@@ -1596,7 +1639,7 @@ export function apply(ctx) {
           h("div", { style: { flex: "1 1 auto", minWidth: 0 } },
             h("div", { style: { fontWeight: 600, overflowWrap: "anywhere" } }, row.name, row.role && row.role !== "member" ? h("small", { style: { ...muted, fontWeight: 400 } }, ` ${row.role}`) : null,
               row.noProfile ? h("small", { style: { ...muted, fontWeight: 400 } }, ` (${NO_PROFILE_LABEL})`) : null),
-            h("div", { style: row.state === "all-set" ? undefined : row.state === "missing" || row.state === "outdated" ? { fontWeight: 600 } : muted }, `${row.state === "all-set" ? "✅ " : row.state === "missing" ? "⬜ " : row.state === "outdated" ? "⬆️ " : ""}${teamStatusLine(row)}`)),
+            h("div", { style: row.state === "all-set" ? undefined : row.state === "missing" || row.state === "outdated" || row.state === "remove" ? { fontWeight: 600 } : muted }, `${row.state === "all-set" ? "✅ " : row.state === "missing" ? "⬜ " : row.state === "outdated" ? "⬆️ " : row.state === "remove" ? "🗑️ " : ""}${teamStatusLine(row)}`)),
           h("small", { style: { ...muted, whiteSpace: "nowrap" } }, row.reportedAt ? `${row.stale ? "Old report, " : ""}${ageText(row.reportedAt, now)}` : ""))),
         view.rows.length === 0 ? h("p", { key: "empty", style: muted }, "Nobody to show yet.") : null,
       ];
@@ -1744,6 +1787,30 @@ export function apply(ctx) {
       notice && h("p", { role: notice.kind }, notice.text));
   }
 
+  /**
+   * Opens Buzz's Manage plugins at one plugin so the person can delete it. Buzz gives plugins no remove
+   * call (upstream PluginInstaller has none); "" when it opened, else the failure sentence.
+   */
+  const openRemove = (id, name) => openTarget({ kind: "settings", section: "plugins", pluginId: id }, `${name} in Manage plugins`);
+
+  /** "No longer used: remove it" for every retired plugin still installed here. */
+  function RetiredRows() {
+    const { retired } = useStore();
+    const [opened, setOpened] = React.useState({});
+    if (!retired.length) return null;
+    return h("ul", { "aria-label": "Plugins no longer used", "data-el-section": "retired" }, retired.map((id) => {
+      const r = RETIRED.find((x) => x.id === id);
+      const note = opened[id];
+      return h("li", { key: id, "data-plugin": id },
+        h("div", null,
+          h("h2", null, r.name, " ", h("span", { "data-el-badge": "warning" }, "No longer used: remove it")),
+          h("p", { id: `retired-${id}` }, r.reason),
+          h("p", { role: "status" }, note === undefined ? removeSteps(r.name) : note ? `${note} ${removeSteps(r.name)}` : `Opened Manage plugins. Choose ⋯ (More actions) → Delete, then Delete plugin.`)),
+        h("button", { ...button(), "data-el-action": "remove", "aria-label": `Remove ${r.name}`, "aria-describedby": `retired-${id}`,
+          onClick: async () => { const failed = await openRemove(id, r.name); setOpened((o) => ({ ...o, [id]: failed })); } }, "Remove"));
+    }));
+  }
+
   /** Settings → Plugins → Manage plugins (where "Recommended by" sources show), and Browse channels. */
   function MoreLinks() {
     const [notice, setNotice] = React.useState("");
@@ -1756,7 +1823,7 @@ export function apply(ctx) {
 
   function HubPage(props) {
     const { statuses, details } = useStore();
-    const { installed, missing, unknown, outdated, pinned } = counts();
+    const { installed, missing, unknown, outdated, pinned, remove } = counts();
     const first = rows.find(row => row.source && statuses[row.id] === "absent")
       ?? rows.find(row => statuses[row.id] === "installed" && details[row.id]?.update === "available");
     return h("section", { "data-el-hub": "", "data-el-page-stack": "" },
@@ -1768,8 +1835,9 @@ export function apply(ctx) {
             missing > 0 && "Choose Install, review access in Buzz, then return here for the next plugin. ",
             outdated > 0 && "Choose Update to review the newer version in Buzz. ",
             pinned > 0 && "Reinstall pinned plugins from main to get updates. ",
+            remove > 0 && "Remove the plugins we no longer use. ",
             unknown > 0 && "Check unknown entries in Settings → Plugins → Manage plugins.",
-            installed === rows.length && outdated === 0 && pinned === 0 && "All team plugins are installed. Readiness below checks credentials and local services.")),
+            installed === rows.length && outdated === 0 && pinned === 0 && remove === 0 && "All team plugins are installed. Readiness below checks credentials and local services.")),
         h("div", { "data-el-page-actions": "" },
           h("span", { role: "status", "data-el-badge": installed === rows.length ? "success" : "outline" },
             installed + " of " + rows.length + " installed" + (outdated > 0 ? " · " + outdated + " to update" : "") + (pinned > 0 ? " · " + pinned + " pinned" : "")),
@@ -1778,17 +1846,18 @@ export function apply(ctx) {
       unknown > 0 && h("div", null, h("button", { ...button(), onClick: refresh }, "Check again")),
       h("ul", { "aria-label": "Companion plugins" },
         rows.map((row, i) => h(PluginRow, { key: row.id ?? i, row, status: statuses[row.id], detail: details[row.id], first: row === first }))),
+      h(RetiredRows, null),
       h(MoreLinks, null),
       h(Readiness, null),
       h(TeamStatus, { pageProps: props }),
-      h(SetupReport, null),
+      h(SetupReport, { extraLines: () => state.retired.map((id) => `Remove: ${RETIRED.find((r) => r.id === id)?.name ?? id} (${id}), no longer used`) }),
       h(Diagnostics, { pageProps: props }));
   }
 
   function Badge() {
     useStore();
     const c = counts();
-    const n = c.missing + c.outdated + c.pinned;
+    const n = c.missing + c.outdated + c.pinned + c.remove;
     return n > 0 ? h("span", { "aria-label": summary(c) }, String(n)) : null;
   }
 

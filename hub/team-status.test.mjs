@@ -117,10 +117,10 @@ test("update verdict comes from Buzz's own checker and never infers current from
 test("own checklist counts and labels out-of-date plugins", () => {
   const rows = [{ ok: true, id: "a" }, { ok: true, id: "b" }, { ok: true, id: "c" }, { ok: false }];
   const c = countStatuses(rows, { a: "installed", b: "installed", c: "absent" }, { a: { update: "available" }, b: { update: "current" } });
-  assert.deepEqual(c, { missing: 1, unknown: 0, installed: 2, outdated: 1, pinned: 0 });
+  assert.deepEqual(c, { missing: 1, unknown: 0, installed: 2, outdated: 1, pinned: 0, remove: 0 });
   assert.equal(summary(c), "1 to install, 1 to update");
   const p = countStatuses(rows, { a: "installed", b: "installed", c: "installed" }, { a: { update: "pinned" }, b: { update: "current" } });
-  assert.deepEqual(p, { missing: 0, unknown: 0, installed: 3, outdated: 0, pinned: 1 });
+  assert.deepEqual(p, { missing: 0, unknown: 0, installed: 3, outdated: 0, pinned: 1, remove: 0 });
   assert.equal(summary(p), "1 to reinstall from main");
   assert.equal(statusChip("installed", "pinned"), "Pinned to an old version · Reinstall from main");
   assert.equal(summary({ missing: 0, unknown: 0, outdated: 2 }), "2 to update");
@@ -291,7 +291,7 @@ test("team rows: roster x reports, agents and archived dropped, missing members 
     roster, reports, catalog, profile: (k) => profiles.get(k), archived: new Set([gone]), now: NOW,
   });
   assert.equal(rosterAvailable, true);
-  assert.deepEqual(counts, { upToDate: 1, missing: 2, outdated: 2, noReport: 1, unclear: 1, unchecked: 1, bots: 1, archived: 1, noProfile: 0 });
+  assert.deepEqual(counts, { upToDate: 1, missing: 2, outdated: 2, remove: 0, noReport: 1, unclear: 1, unchecked: 1, bots: 1, archived: 1, noProfile: 0 });
   assert.deepEqual(rows.map((r) => [r.name, r.state]), [
     ["Ana", "missing"], ["Fay", "missing"], ["Eve", "outdated"], ["Ben", "no-report"], ["Cat", "unclear"], ["Dan", "unchecked"], ["Owner", "all-set"],
   ]);

@@ -1,0 +1,62 @@
+// Test helpers for EL Hub views: a tiny stand-in for React (every component runs once with default hook
+// values) and apply() with fake Buzz services. Not the Buzz host: a live check is still needed.
+import { apply } from "./plugin.js";
+
+export const Fragment = Symbol("Fragment");
+export const fakeReact = {
+  Fragment,
+  createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
+  useState: (v) => [typeof v === "function" ? v() : v, () => {}],
+  useEffect: () => {},
+  useMemo: (fn) => fn(),
+  useCallback: (fn) => fn,
+  useRef: (v = null) => ({ current: v }),
+  useSyncExternalStore: (_s, get) => get(),
+};
+
+/** Expands function components; returns the host tree. */
+export function render(node) {
+  if (node == null || node === false || node === true) return null;
+  if (typeof node !== "object") return node;
+  if (Array.isArray(node)) return node.map(render);
+  if (typeof node.type === "function") return render(node.type({ ...node.props, children: node.children }));
+  return { ...node, children: node.children.map(render) };
+}
+
+export function text(node) {
+  if (node == null) return "";
+  if (typeof node !== "object") return String(node);
+  if (Array.isArray(node)) return node.map(text).join("");
+  return node.children.map(text).join("");
+}
+
+export function find(node, pred, out = []) {
+  if (node && typeof node === "object") {
+    if (Array.isArray(node)) node.forEach((n) => find(n, pred, out));
+    else {
+      if (pred(node)) out.push(node);
+      node.children?.forEach((n) => find(n, pred, out));
+    }
+  }
+  return out;
+}
+
+/** apply() with fake services; returns the registered pages and the services. */
+export function mount({ statuses = {}, services: extra = {}, session: sessionExtra = {} } = {}) {
+  const viewer = "1".padStart(64, "0");
+  const session = { viewer, relayAuthor: "f".repeat(64), outbox: { supports: () => false, send: () => "" }, read: async () => [], ...sessionExtra };
+  const pages = [];
+  const services = {
+    pluginInstaller: {
+      getInstallationStatus: (id) => statuses[id] ?? "absent",
+      subscribeInstallationStatus: () => () => {},
+      requestInstall: async () => "cancelled",
+    },
+    relay: { snapshot: () => ({ status: "ready", scope: `wss://relay.example.test:${viewer}`, session }), subscribe: () => () => {} },
+    navigation: { open: async () => ({ status: "opened" }) },
+    ...extra,
+  };
+  const cleanups = [];
+  apply({ react: fakeReact, reflect: { get: (n) => services[n] }, pages: { register: (p) => pages.push(p) }, effect: (fn) => { cleanups.push(fn()); } });
+  return { pages, services, session, stop: () => cleanups.forEach((c) => c?.()) };
+}

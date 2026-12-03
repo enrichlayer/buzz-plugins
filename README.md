@@ -55,14 +55,25 @@ The EL Hub page has these parts, top to bottom:
 | **Share a setup report** | A plain-text summary of this computer's plugins to copy or send to a channel. Only plugin names, states and short revisions. |
 | **Diagnostics** | Technical details for troubleshooting. |
 
-EL Hub replaces the **Vertical Int Setup** plugin, which is no longer used.
+### Plugins we no longer use
+
+EL Hub replaces **Vertical Int Setup** (`enrichlayer.setup`), and the old
+EL Hub (`el.hub`) is replaced by this one. If either is still installed, EL Hub
+shows it as **No longer used: remove it**. Buzz does not let a plugin remove
+another plugin, so **Remove** opens that plugin in **Manage plugins**. There,
+choose **⋯ (More actions) → Delete**, then **Delete plugin**. Without
+**Remove**, go to **Settings → Plugins → Manage plugins**, open the plugin and
+do the same.
 
 **Team status.** EL Hub publishes your install states to your Buzz community
 as a kind 30315 event with `d` = `enrichlayer.hub/status`. The report holds
 plugin IDs, installed or not, the first 12 characters of the installed
-revision digest and whether your Buzz found an update, nothing else. Open
+revision digest, whether your Buzz found an update and which plugins we no
+longer use are still installed (`retired`, only when there are any), nothing
+else. Open
 **Team status** on the EL Hub page to see who is all set and up to date, who
-is missing plugins, whose plugins are out of date, and who has not reported
+is missing plugins, whose plugins are out of date, who still has to remove a
+plugin we no longer use (**Remove: X**), and who has not reported
 (EL Hub not installed or never opened). Team status lists people only: bots
 and agents are excluded and counted separately.
 
@@ -107,7 +118,7 @@ node hub/report.mjs --needs-action  # leave out people who are all set
 ```
 
 It lists people with no report (EL Hub not installed or never opened), missing
-plugins, out-of-date or pinned plugins, and plugins it could not check, with
+plugins, out-of-date or pinned plugins, plugins to remove, and plugins it could not check, with
 each person's report age. Bots and agents are excluded. An agent can run it to
 answer “who hasn't installed the EL Hub plugins?”. It reads only and exits
 with a non-zero code and a message if the relay or the key is refused.
