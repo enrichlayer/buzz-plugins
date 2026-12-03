@@ -73,6 +73,30 @@ for (const [folder, host] of Object.entries(grants)) {
   });
 }
 
+// One name per plugin: the manifest, Hub's catalog and the README all use the same short name.
+const NAMES = {
+  "el-buzz-theme": "Enrich Layer theme",
+  deck: "Operator",
+  review: "Reviews",
+  coding: "Coding controls",
+  annotations: "Annotations",
+  linear: "Linear",
+  provision: "Provision",
+  hub: "EL Hub",
+};
+
+test("each plugin has one name in its manifest, Hub's catalog and the README", async () => {
+  const read = file => readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
+  const hub = await import(`data:text/javascript;base64,${Buffer.from(read("hub/plugin.js")).toString("base64")}`);
+  const readme = read("README.md");
+  assert.deepEqual(Object.keys(NAMES).sort(), Object.keys(grants).sort());
+  for (const [folder, name] of Object.entries(NAMES)) {
+    assert.equal(JSON.parse(read(`${folder}/manifest.json`)).name, name, folder);
+    if (folder !== "hub") assert.equal(hub.CATALOG.find(row => row.source.path === folder).name, name, folder);
+    assert.ok(readme.includes(`| **${name}** | [\`${folder}\`](${folder}) |`), `README row for ${folder}`);
+  }
+});
+
 test("the retired Setup plugin is gone", () => {
   assert.throws(() => readFileSync(new URL("./setup/manifest.json", import.meta.url)));
 });

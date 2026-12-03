@@ -155,16 +155,16 @@ Use **Update and reload** for a folder install.
 
 ## Choose a folder
 
-| Folder | What to try | Access and prerequisites |
-| --- | --- | --- |
-| [`annotations`](annotations) | Select text or lines of code in a message, add a comment and reply with a link back to the selection. | No additional host grants. The quote and comment are visible to people in the thread. |
-| [`el-buzz-theme`](el-buzz-theme) | Open Appearance to try the dark palette, customize focus and status colors or change sidebar icons. | No additional host grants. Preferences stay on the device. |
-| [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
-| [`coding`](coding) | Answer questions, approve or deny permission requests and track a coding agent's plan inside a thread. | A compatible agent that publishes Buzz question or permission artifacts. The plugin doesn't start an agent. Decisions are sent to the thread. |
-| [`review`](review) | Open a compatible review thread, inspect a diff, comment on lines and send a signed verdict. | Local diffs require a checkout, file access and Git or Jujutsu (`jj`). No review service is trusted by default. Comments and verdicts go to the relay. |
-| [`hub`](hub) | Install and update the team plugins, check readiness, see team status and browse channels. | No host grants. Each installation requires your review. Publishes your plugin install states to the community (see Team status). |
-| [`deck`](deck) | Open Operator to monitor agents and dispatch work. | Runs [local programs](deck/manifest.json) with your access. Requires team services and Tools. Factory message actions require the managed edition. |
-| [`provision`](provision) | Create team agent identities for the signed-in owner. | **Buzz’s access dialog omits native access.** This plugin can list agents, create identities and change agent types through native Buzz commands. Enable only if you trust it and need these actions. |
+| Plugin | Folder | What to try | Access and prerequisites |
+| --- | --- | --- | --- |
+| **Annotations** | [`annotations`](annotations) | Select text or lines of code in a message, add a comment and reply with a link back to the selection. | No additional host grants. The quote and comment are visible to people in the thread. |
+| **Enrich Layer theme** | [`el-buzz-theme`](el-buzz-theme) | Open Enrich Layer theme to try the dark palette, customize focus and status colors or change sidebar icons. | No additional host grants. Preferences stay on the device. |
+| **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
+| **Coding controls** | [`coding`](coding) | Answer questions, approve or deny permission requests and track a coding agent's plan inside a thread. | A compatible agent that publishes Buzz question or permission artifacts. The plugin doesn't start an agent. Decisions are sent to the thread. |
+| **Reviews** | [`review`](review) | Open a compatible review thread, inspect a diff, comment on lines and send a signed verdict. | Local diffs require a checkout, file access and Git or Jujutsu (`jj`). No review service is trusted by default. Comments and verdicts go to the relay. |
+| **EL Hub** | [`hub`](hub) | Install and update the team plugins, check readiness, see team status and browse channels. | No host grants. Each installation requires your review. Publishes your plugin install states to the community (see Team status). |
+| **Operator** | [`deck`](deck) | Open Operator to monitor agents and dispatch work. | Runs [local programs](deck/manifest.json) with your access. Requires team services and Tools. Factory message actions require the managed edition. |
+| **Provision** | [`provision`](provision) | Create team agent identities for the signed-in owner. | **Buzz’s access dialog omits native access.** This plugin can list agents, create identities and change agent types through native Buzz commands. Enable only if you trust it and need these actions. |
 
 ## Connect Linear
 

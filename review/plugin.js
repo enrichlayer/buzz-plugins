@@ -4035,7 +4035,7 @@ export function apply(ctx) {
       initialView: route?.review === selected.id ? route.view : "changes" });
     return h(
       "section",
-      { ref: listRef, "data-el-review": "", style: styles.page, "aria-label": "MR and JJ reviews" },
+      { ref: listRef, "data-el-review": "", style: styles.page, "aria-label": "Reviews" },
       h("header", { "data-el-page-header": "" },
         h("div", null, h("h1", { "data-el-page-title": "" }, "Reviews"),
           h("p", { "data-el-page-description": "" }, result.status === "ready" && channel

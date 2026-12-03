@@ -1,6 +1,6 @@
 {
   "id": "enrichlayer.review",
-  "name": "MR and JJ reviews",
+  "name": "Reviews",
   "apiVersion": 1,
   "description": "Review Buzz-native and mirrored MR/PR/JJ changes with interactive diffs, anchored discussions and signed verdicts.",
   "discovery": {

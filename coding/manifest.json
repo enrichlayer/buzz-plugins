@@ -1,6 +1,6 @@
 {
   "id": "enrichlayer.coding",
-  "name": "Remote coding controls",
+  "name": "Coding controls",
   "apiVersion": 1,
   "description": "Answer remote coding-agent questions and permission requests with accessible buttons in ordinary Buzz threads.",
   "discovery": {

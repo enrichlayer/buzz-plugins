@@ -392,10 +392,10 @@ export function apply(ctx) {
             : null;
       return h(
         "section",
-        { "data-el-provision": "", "data-el-page-stack": "", "aria-label": "Provision team agents" },
+        { "data-el-provision": "", "data-el-page-stack": "", "aria-label": "Provision" },
         h("style", null, PROVISION_CSS + BUZZ_COMPONENT_CSS),
         h("header", { "data-el-page-header": "" }, h("div", null,
-          h("h1", { "data-el-page-title": "" }, "Provision team agents"),
+          h("h1", { "data-el-page-title": "" }, "Provision"),
           h("p", { "data-el-page-description": "" },
           target.owner
             ? `Owner ${target.owner.slice(0, 8)}… · ${target.relay ?? "Choose a relay"}`

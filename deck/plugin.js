@@ -4660,7 +4660,7 @@ export function apply(ctx) {
         else focusSelectedTitle.current = true;
       }
     }
-    return h("section", { ref: page, "data-el-deck": "", "aria-label": "Enrich Layer Operator" },
+    return h("section", { ref: page, "data-el-deck": "", "aria-label": "Operator" },
       h("div", { className: "el-deck-layout", "data-work-home": topic === "work" ? "" : undefined },
       h("details", { className: "el-deck-nav-disclosure", open: (wide && topic !== "work") || navOpen,
         onToggle: (event) => { if (!wide || topic === "work") setNavOpen(event.currentTarget.open); } },

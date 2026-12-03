@@ -1,6 +1,6 @@
 {
   "id": "enrichlayer.deck",
-  "name": "Enrich Layer Operator",
+  "name": "Operator",
   "apiVersion": 1,
   "description": "Operate Enrich Layer from Buzz through a standalone headless runtime, canonical Control Panel usage, live fleet state, and reviewed controls.",
   "discovery": {

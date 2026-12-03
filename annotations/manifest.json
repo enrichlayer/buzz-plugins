@@ -1,6 +1,6 @@
 {
   "id": "enrichlayer.annotations",
-  "name": "Selection annotations",
+  "name": "Annotations",
   "apiVersion": 1,
   "description": "Comment on selected message text and send a source-linked reply to the same thread.",
   "discovery": {
