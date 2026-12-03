@@ -14,6 +14,44 @@ export const fakeReact = {
   useSyncExternalStore: (_s, get) => get(),
 };
 
+/**
+ * A React stand-in that keeps hook state between renders (slots by call order) and runs effects after
+ * each render, so a view can load and render again. stop() runs every effect cleanup.
+ */
+export function statefulReact() {
+  const slots = [];
+  const cleanups = [];
+  let i = 0;
+  let pending = [];
+  const react = {
+    ...fakeReact,
+    useState(init) {
+      const k = i++;
+      if (!(k in slots)) slots[k] = typeof init === "function" ? init() : init;
+      return [slots[k], (v) => { slots[k] = typeof v === "function" ? v(slots[k]) : v; }];
+    },
+    useEffect(fn, deps) {
+      const k = i++;
+      const prev = slots[k];
+      if (!prev || !deps || deps.length !== prev.length || deps.some((d, j) => d !== prev[j])) {
+        slots[k] = deps ?? [];
+        pending.push(fn);
+      }
+    },
+  };
+  return {
+    react,
+    render(node) {
+      i = 0;
+      pending = [];
+      const tree = render(node);
+      for (const fn of pending) { const c = fn(); if (typeof c === "function") cleanups.push(c); }
+      return tree;
+    },
+    stop: () => cleanups.splice(0).forEach((c) => c()),
+  };
+}
+
 /** Expands function components; returns the host tree. */
 export function render(node) {
   if (node == null || node === false || node === true) return null;
@@ -42,7 +80,7 @@ export function find(node, pred, out = []) {
 }
 
 /** apply() with fake services; returns the registered pages and the services. */
-export function mount({ statuses = {}, services: extra = {}, session: sessionExtra = {} } = {}) {
+export function mount({ statuses = {}, services: extra = {}, session: sessionExtra = {}, react = fakeReact } = {}) {
   const viewer = "1".padStart(64, "0");
   const session = { viewer, relayAuthor: "f".repeat(64), outbox: { supports: () => false, send: () => "" }, read: async () => [], ...sessionExtra };
   const pages = [];
@@ -57,6 +95,6 @@ export function mount({ statuses = {}, services: extra = {}, session: sessionExt
     ...extra,
   };
   const cleanups = [];
-  apply({ react: fakeReact, reflect: { get: (n) => services[n] }, pages: { register: (p) => pages.push(p) }, effect: (fn) => { cleanups.push(fn()); } });
+  apply({ react, reflect: { get: (n) => services[n] }, pages: { register: (p) => pages.push(p) }, effect: (fn) => { cleanups.push(fn()); } });
   return { pages, services, session, stop: () => cleanups.forEach((c) => c?.()) };
 }

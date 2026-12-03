@@ -234,6 +234,32 @@ export function statusChip(status, update) {
   return status === "absent" ? "Not installed" : "Unknown";
 }
 
+/**
+ * The plugin row's chip in the fixed action column: { tone, label, title? }. Short labels so every state
+ * fits the same column; the row text carries the longer hints. "Installed" without a verdict is
+ * visually distinct (dashed outline) and explains itself in the title.
+ */
+export function rowChip(status, update) {
+  if (status === "installed") {
+    if (update === "available") return { tone: "warning", label: "Update available" };
+    if (update === "pinned") return { tone: "warning", label: "Pinned", title: "Pinned to an old version: reinstall from main" };
+    if (update === "current") return { tone: "success", label: "Up to date" };
+    return { tone: "unknown", label: "Installed", title: "Buzz hasn't checked this one for updates" };
+  }
+  if (status === "absent") return { tone: "warning", label: "Not installed" };
+  return { tone: "unknown", label: "Unknown", title: "Buzz did not say whether this plugin is installed" };
+}
+
+/**
+ * When Buzz's checker last finished, in epoch ms, or null. The snapshot's checkedAt is reset when the
+ * installed set changes (a new install), while the per-plugin verdicts it produced still stand, so the
+ * newest of the snapshot time and the verdict times is the honest "last checked".
+ */
+export function lastCheckedAt(checker, details = {}) {
+  const times = [Number(checker?.checkedAt), ...Object.values(details ?? {}).map((d) => Number(d?.checkedAt))].filter((t) => Number.isFinite(t) && t > 0);
+  return times.length ? Math.max(...times) : null;
+}
+
 // ---- Set me up: everything needing action, one Buzz review at a time ----
 
 /**
@@ -919,6 +945,27 @@ export function teamStatusModel(team, viewer) {
   };
 }
 
+const TEAM_CHIP = {
+  "all-set": ["success", "All set"], missing: ["warning", "Missing"], outdated: ["warning", "Out of date"], remove: ["warning", "Remove"],
+  unclear: ["unknown", "Could not check"], unchecked: ["unknown", "Could not check"], "no-report": ["outline", "No report"],
+};
+
+/**
+ * The Team status table cells for one row: { tone, status, plugins, lastReport, old }. plugins is the
+ * comma list of plugins needing action ("—" when none); lastReport is the report age or "Never".
+ */
+export function teamRowCells(row, now) {
+  const [tone, status] = TEAM_CHIP[row?.state] ?? TEAM_CHIP.unclear;
+  const names = [...(row?.missing ?? []), ...(row?.outdated ?? []), ...(row?.pinned ?? []).map((n) => `${n} (pinned)`), ...(row?.remove ?? [])];
+  if (!names.length && (row?.state === "unclear" || row?.state === "unchecked")) names.push(...(row.unclear ?? []), ...(row.unchecked ?? []));
+  return {
+    tone, status,
+    plugins: names.length ? names.join(", ") : "—",
+    lastReport: row?.reportedAt ? ageText(row.reportedAt, now) : "Never",
+    old: !!row?.stale,
+  };
+}
+
 /** The viewer's next "Not a person" event input after hiding `hide` / undoing `show` (team: loadTeam output). */
 export function notPeopleChange(team, viewer, { hide = [], show = [] } = {}) {
   const own = team?.notPeopleLists?.[viewer];
@@ -1511,8 +1558,10 @@ export function apply(ctx) {
     for (const fn of [...listeners]) { try { fn(); } catch {} }
     onChange();
     onReportChange();
+    onStatusesChanged();
   };
   let onReportChange = () => {};
+  let onStatusesChanged = () => {};
   const useStore = () => React.useSyncExternalStore(subscribe, getState, getState);
 
   // Live status: subscribe first, then read (the documented order).
@@ -1687,7 +1736,6 @@ export function apply(ctx) {
   });
 
   const muted = { opacity: 0.65 };
-  const rowStyle = { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "14px 0", borderTop: "1px solid color-mix(in srgb, currentColor 15%, transparent)" };
 
   function PluginRow({ row, status, detail, first }) {
     const [busy, setBusy] = React.useState(false);
@@ -1717,22 +1765,26 @@ export function apply(ctx) {
       else if (outcome === "installed" || outcome === "updated") refresh();
       setBusy(false);
     };
-    return h("li", null,
+    // The right-hand column has a fixed width and holds exactly one control of one height (button or
+    // chip), so a row never reflows as it goes Install → Opening… → Installed / Up to date / Update.
+    const chip = rowChip(status, detail?.update);
+    const control = status === "absent" && row.source
+      ? h("button", { ...button(first), onClick: install, disabled: busy, "data-el-action": "install", "aria-busy": busy || undefined,
+          "aria-label": "Install " + row.name, "aria-describedby": row.id },
+          busy ? "Opening…" : "Install")
+      : canUpdate
+        ? h("button", { ...button(first), onClick: update, disabled: busy, "data-el-action": "update", "aria-busy": busy || undefined,
+            "aria-label": "Update " + row.name, "aria-describedby": row.id },
+            busy ? "Opening…" : "Update")
+        : h("span", { "data-el-badge": chip.tone, ...(chip.title ? { title: chip.title } : {}) }, chip.label);
+    return h("li", { "data-plugin": row.id },
       h("div", null,
         h("h2", null, row.name),
         h("p", { id: row.id }, row.description),
         outdated && !hint && !canUpdate && h("p", { role: "status" }, UPDATE_HINT),
         pinned && h("p", { role: "status" }, PINNED_HINT + row.source?.path + "."),
         hint && (status === "absent" || outdated) && h("p", { role: "status" }, hint)),
-      status === "absent" && row.source
-        ? h("button", { ...button(first), onClick: install, disabled: busy,
-            "aria-label": "Install " + row.name, "aria-describedby": row.id },
-            busy ? "Opening…" : "Install")
-        : canUpdate
-          ? h("button", { ...button(first), onClick: update, disabled: busy, "data-el-action": "update",
-              "aria-label": "Update " + row.name, "aria-describedby": row.id },
-              busy ? "Opening…" : "Update")
-          : h("span", { "data-el-badge": status === "installed" && !outdated && !pinned ? "success" : "warning" }, statusChip(status, detail?.update)));
+      h("div", { "data-el-row-action": "" }, control));
   }
 
   /** Check for updates: asks Buzz's own checker now and shows when it last finished. */
@@ -1742,12 +1794,14 @@ export function apply(ctx) {
     const [, tick] = React.useState(0);
     React.useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 60000); return () => clearInterval(t); }, []);
     const available = typeof getInstaller()?.updates?.refresh === "function";
-    const at = Number(checker?.checkedAt);
-    const when = Number.isFinite(at) && at > 0 ? `Checked ${ageText(at, Date.now())}` : "Not checked yet";
-    return h("div", { style: { display: "flex", alignItems: "center", gap: ".5rem", flexWrap: "wrap" } },
-      h("button", { ...button(), "data-el-action": "check-updates", disabled: !available || busy,
-        "aria-describedby": "el-hub-update-check", onClick: () => { void runUpdateCheck(); } }, busy ? "Checking…" : "Check for updates"),
-      h("small", { id: "el-hub-update-check", style: muted, "aria-live": "polite" }, available ? (busy ? "Checking…" : when) : NO_UPDATES_HINT));
+    const at = lastCheckedAt(checker, getState().details);
+    const when = at ? `Checked ${ageText(at, Date.now())}` : "Not checked yet";
+    // The button label never changes (only disabled/aria-busy); the reserved slot says "Checking…".
+    return h(React.Fragment, null,
+      h("button", { ...button(), "data-el-action": "check-updates", disabled: !available || busy, "aria-busy": busy || undefined,
+        "aria-describedby": "el-hub-update-check", onClick: () => { void runUpdateCheck(); } }, "Check for updates"),
+      h("small", { id: "el-hub-update-check", "data-el-last-checked": "", "aria-live": "polite", ...(available ? {} : { title: NO_UPDATES_HINT }) },
+        available ? (busy || checker?.status === "checking" ? "Checking…" : when) : "Update checks unavailable"));
   }
 
   function Diagnostics({ pageProps }) {
@@ -1791,9 +1845,61 @@ export function apply(ctx) {
     [data-el-hub] summary { cursor: pointer; color: var(--muted-foreground); }
     [data-el-hub] pre { white-space: pre-wrap; user-select: text; font-size: .875rem; }
     :root:root:root [data-el-hub] :is([data-el-button],summary):focus-visible { outline: 2px solid var(--border-focus, var(--ring, currentColor)); outline-offset: 3px; }
+    [data-el-hub] [data-el-muted] { color: var(--muted-foreground); font-size: .875rem; margin: 0; }
+    :root:root:root [data-el-hub] > [data-el-page-header][data-el-hub-header] { display: block; }
+    /* One control height for every chip and button in a toolbar or a row's action column. */
+    [data-el-hub] :is([data-el-toolbar],[data-el-row-action]) [data-el-badge] { box-sizing: border-box; min-height: var(--el-control-min-height, 36px); padding-inline: .75rem; font-size: .8125rem; }
+    [data-el-hub] [data-el-badge="unknown"] { border-style: dashed; color: var(--neutral-11); cursor: help; }
+    /* Toolbar: summary left, a fixed right-aligned action group with a reserved last-checked slot. */
+    [data-el-hub] [data-el-toolbar] { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem 1rem; min-width: 0; }
+    [data-el-hub] [data-el-toolbar-summary]:not([data-el-badge]) { font-weight: 600; }
+    [data-el-hub] [data-el-toolbar-actions] { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; margin-inline-start: auto; }
+    [data-el-hub] [data-el-last-checked] { box-sizing: border-box; display: inline-block; width: 9.5rem; text-align: end; color: var(--muted-foreground); font-size: .8125rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* Plugin rows: the right-hand column is fixed, so a state change never reflows the row. */
+    [data-el-hub] [data-el-row-action] { flex: 0 0 9.5rem; width: 9.5rem; display: flex; justify-content: stretch; }
+    [data-el-hub] [data-el-row-action] > * { flex: 1 1 auto; width: 100%; min-width: 0; justify-content: center; text-align: center; }
+    [data-el-hub] li [data-el-row-action] button { min-width: 0; }
+    /* Notices: one style for progress, results and hints; padding matches the plugin rows. */
+    [data-el-hub] [data-el-notice] { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem 1rem; padding: 1rem; border: 1px solid var(--border); }
+    [data-el-hub] [data-el-notice="alert"] { border-color: color-mix(in srgb, var(--text-danger, currentColor) 40%, var(--border)); }
+    [data-el-hub] [data-el-notice] > p { margin: 0; flex: 1 1 20rem; min-width: 0; font-size: .875rem; line-height: 1.45; }
+    [data-el-hub] details[data-el-notice] { display: block; }
+    [data-el-hub] details[data-el-notice] > p { margin-top: .5rem; }
+    [data-el-hub] [data-el-notice-actions] { display: flex; gap: .5rem; flex-wrap: wrap; }
+    /* Team status: a section, not a dropdown. */
+    [data-el-hub] [data-el-section="team-status"] { display: grid; gap: 1rem; min-width: 0; }
+    :root:root:root [data-el-hub] [data-el-section="team-status"] > [data-el-section-title] { margin: 0; }
+    [data-el-hub] [data-el-section="team-status"] > p { margin: 0; font-size: .875rem; }
+    [data-el-hub] [data-el-team-table] { width: 100%; border-collapse: collapse; border: 1px solid var(--border); font-size: .875rem; }
+    [data-el-hub] [data-el-team-table] th { text-align: start; font-weight: 500; color: var(--muted-foreground); padding: .625rem 1rem; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    [data-el-hub] [data-el-team-table] td { padding: .75rem 1rem; vertical-align: middle; border-top: 1px solid var(--border); }
+    [data-el-hub] [data-el-team-table] td[data-label="Last report"] { white-space: nowrap; }
+    [data-el-hub] [data-el-team-table] td[data-label="Last report"] [data-el-badge] { margin-inline-start: .5rem; }
+    [data-el-hub] [data-el-team-table] [data-el-cell-action] { width: 1%; white-space: nowrap; text-align: end; }
+    [data-el-hub] [data-el-person] { display: inline-flex; align-items: center; gap: .75rem; font-weight: 600; min-width: 0; }
+    [data-el-hub] [data-el-role] { margin-inline-start: .5rem; font-weight: 400; }
+    [data-el-hub] [data-el-size="sm"] { --el-control-min-height: 28px; padding-inline: 8px !important; font-size: .8125rem !important; }
+    [data-el-hub] [data-el-confirm] { display: inline-flex; align-items: center; gap: .375rem; flex-wrap: wrap; justify-content: flex-end; white-space: normal; }
+    [data-el-hub] [data-el-hub-footer] { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+    @container (max-width: 39.99rem) {
+      [data-el-hub] [data-el-toolbar-actions] { flex-basis: 100%; justify-content: flex-start; margin-inline-start: 0; }
+      [data-el-hub] [data-el-last-checked] { text-align: start; }
+      /* The table stacks each person as a card with labelled cells. */
+      [data-el-hub] [data-el-team-table] thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      [data-el-hub] [data-el-team-table] :is(tbody,tr,td) { display: block; }
+      [data-el-hub] [data-el-team-table] tr { padding: .75rem 1rem; border-top: 1px solid var(--border); }
+      [data-el-hub] [data-el-team-table] tbody tr:first-child { border-top: 0; }
+      [data-el-hub] [data-el-team-table] td { border: 0; padding: .25rem 0; display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: .75rem; align-items: center; }
+      [data-el-hub] [data-el-team-table] td::before { content: attr(data-label); color: var(--muted-foreground); font-size: .8125rem; }
+      [data-el-hub] [data-el-team-table] td[data-label="Person"] { display: block; padding-bottom: .5rem; }
+      [data-el-hub] [data-el-team-table] td[data-label="Person"]::before, [data-el-hub] [data-el-team-table] [data-el-cell-action]::before { content: none; }
+      [data-el-hub] [data-el-team-table] [data-el-cell-action] { display: flex; width: auto; justify-content: flex-start; padding-top: .5rem; }
+    }
     @container (max-width: 29rem) {
-      [data-el-hub] li { flex-direction: column; align-items: flex-start; gap: .75rem; }
+      [data-el-hub] li { flex-direction: column; align-items: stretch; gap: .75rem; }
+      [data-el-hub] [data-el-row-action] { flex-basis: auto; width: 100%; }
       [data-el-hub] li button { width: 100%; }
+      [data-el-hub] [data-el-team-table] td { grid-template-columns: minmax(0, 1fr); gap: .125rem; }
     }
   `;
 
@@ -1809,10 +1915,12 @@ export function apply(ctx) {
       : h("span", { "aria-hidden": "true", style: avatarStyle }, row.name.slice(0, 1).toUpperCase());
   }
 
-  /** Who on the team has every plugin. Loads only when opened; reads the relay, writes nothing. */
+  /**
+   * Who on the team has every plugin: an always-visible section with a table. Loads when the page opens;
+   * reads the relay and writes nothing, except an admin's own "Not a person" list after confirming.
+   */
   function TeamStatus({ pageProps }) {
-    const [open, setOpen] = React.useState(false);
-    const [view, setView] = React.useState({ loading: false });
+    const [view, setView] = React.useState({ loading: true });
     const [nonce, setNonce] = React.useState(0);
     const [confirming, setConfirming] = React.useState(null);
     const [action, setAction] = React.useState({ busy: false, error: "" });
@@ -1826,58 +1934,68 @@ export function apply(ctx) {
       if (!error) setNonce((n) => n + 1);
     }
     React.useEffect(() => {
-      if (!open) return undefined;
       let live = true;
       setView((v) => ({ ...v, loading: true }));
       loadTeam(session, validRows).then((result) => { if (live) setView({ loading: false, ...result }); }, (e) => { if (live) setView({ loading: false, error: errText(e) }); });
       return () => { live = false; };
-    }, [open, nonce, session]);
+    }, [nonce, session]);
     const now = Date.now();
-    let body;
-    if (!open) body = null;
-    else if (view.loading && !view.rows) body = h("p", { style: muted }, "Loading…");
-    else if (view.error) body = h("p", { role: "alert" }, view.error);
-    else if (view.rows) {
-      const model = teamStatusModel(view, viewer);
-      const small = { type: "button", disabled: action.busy, style: { ...muted, fontSize: ".8125rem", padding: "2px 8px", minWidth: 0 } };
-      const hideControls = (row) => {
+    const model = view.rows && !view.error ? teamStatusModel(view, viewer) : null;
+    const toolbar = h("div", { "data-el-toolbar": "team" },
+      h("span", { role: "status", "aria-live": "polite", "data-el-toolbar-summary": "" },
+        model ? model.summary : view.error ? "Could not load" : "Loading…"),
+      h("div", { "data-el-toolbar-actions": "" },
+        h("button", { ...button(), "data-el-action": "refresh", disabled: !!view.loading, "aria-busy": view.loading || undefined, onClick: () => setNonce((n) => n + 1) }, "Refresh"),
+        h("small", { "data-el-last-checked": "" }, view.loading ? "Loading…" : view.loadedAt ? `Loaded ${ageText(view.loadedAt, now)}` : "")));
+    let body = null;
+    if (view.error) body = h("p", { role: "alert" }, view.error);
+    else if (!model) body = h("p", { "data-el-muted": "" }, "Loading team status…");
+    else {
+      const small = { ...button(), "data-el-size": "sm", disabled: action.busy };
+      const hideCell = (row) => {
         if (!row.canHide) return null;
-        if (confirming !== row.pubkey) return h("button", { ...small, "data-el-action": "not-a-person", title: "Hide this identity from Team status for everyone (admins only)", onClick: () => setConfirming(row.pubkey) }, "Not a person");
-        return h("span", { role: "group", "aria-label": `Hide ${row.name}`, style: { display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },
-          h("small", null, `Hide ${row.name} from Team status for everyone?`),
-          h("button", { ...small, style: { ...small.style, opacity: 1 }, "data-el-action": "confirm-not-a-person", onClick: () => void changeNotPeople({ hide: [row.pubkey] }) }, action.busy ? "Saving…" : "Hide"),
+        if (confirming !== row.pubkey) return h("button", { ...small, "data-el-action": "not-a-person", title: "Hide this identity from Team status for everyone (admins only)", "aria-label": `${row.name} is not a person`, onClick: () => setConfirming(row.pubkey) }, "Not a person");
+        return h("span", { role: "group", "aria-label": `Hide ${row.name}`, "data-el-confirm": "" },
+          h("small", null, `Hide ${row.name} for everyone?`),
+          h("button", { ...small, "data-el-action": "confirm-not-a-person", onClick: () => void changeNotPeople({ hide: [row.pubkey] }) }, "Hide"),
           h("button", { ...small, "data-el-action": "cancel-not-a-person", onClick: () => setConfirming(null) }, "Cancel"));
       };
-      body = [
-        h("p", { key: "sum", style: { fontWeight: 600 }, "aria-live": "polite" }, model.summary),
+      const columns = ["Person", "Status", "Plugins needing action", "Last report", ...(model.canManage ? [""] : [])];
+      body = h(React.Fragment, null,
         view.rosterAvailable
-          ? h("p", { key: "note", style: muted }, `Community members, people only${view.counts.bots ? ` (${view.counts.bots} bot${view.counts.bots === 1 ? "" : "s"} excluded)` : ""}${model.canManage ? ". As an admin you can mark an identity \"Not a person\" to hide it for everyone" : ""}. Each person's EL Hub reports when Buzz starts and when a plugin or its update status changes. Out of date means that person's Buzz found a newer version or the plugin is pinned to an old version.`)
-          : h("p", { key: "gap", role: "alert" }, `The member list could not be read (${view.rosterNote}), so this lists only people whose EL Hub has reported. Members without EL Hub are not shown.`),
-        view.botNote ? h("p", { key: "bots", role: "status" }, view.botNote) : null,
-        view.notPeopleNote ? h("p", { key: "notpeople", role: "status" }, view.notPeopleNote) : null,
-        action.error ? h("p", { key: "actionerr", role: "alert" }, action.error) : null,
-        ...model.rows.map((row) => h("div", { key: row.pubkey, style: { ...rowStyle, flexWrap: "nowrap" } },
-          h(Avatar, { row, session }),
-          h("div", { style: { flex: "1 1 auto", minWidth: 0 } },
-            h("div", { style: { fontWeight: 600, overflowWrap: "anywhere" } }, row.name, row.role && row.role !== "member" ? h("small", { style: { ...muted, fontWeight: 400 } }, ` ${row.role}`) : null,
-              row.noProfile ? h("small", { style: { ...muted, fontWeight: 400 } }, ` (${NO_PROFILE_LABEL})`) : null),
-            h("div", { style: row.state === "all-set" ? undefined : row.state === "missing" || row.state === "outdated" || row.state === "remove" ? { fontWeight: 600 } : muted }, `${row.state === "all-set" ? "✅ " : row.state === "missing" ? "⬜ " : row.state === "outdated" ? "⬆️ " : row.state === "remove" ? "🗑️ " : ""}${teamStatusLine(row)}`)),
-          h("div", { style: { display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 } },
-            h("small", { style: { ...muted, whiteSpace: "nowrap" } }, row.reportedAt ? `${row.stale ? "Old report, " : ""}${ageText(row.reportedAt, now)}` : ""),
-            hideControls(row)))),
-        view.rows.length === 0 ? h("p", { key: "empty", style: muted }, "Nobody to show yet.") : null,
-        model.hidden.length ? h("details", { key: "hidden", style: { marginTop: 12 } },
+          ? h("p", { "data-el-muted": "" }, `Community members, people only${view.counts.bots ? ` (${view.counts.bots} bot${view.counts.bots === 1 ? "" : "s"} excluded)` : ""}. Each person's EL Hub reports when Buzz starts and when a plugin or its update status changes. Out of date means that person's Buzz found a newer version or the plugin is pinned to an old version.${model.canManage ? " As an admin you can mark an identity \"Not a person\" to hide it for everyone." : ""}`)
+          : h("p", { role: "alert" }, `The member list could not be read (${view.rosterNote}), so this lists only people whose EL Hub has reported. Members without EL Hub are not shown.`),
+        view.botNote ? h("p", { role: "status" }, view.botNote) : null,
+        view.notPeopleNote ? h("p", { role: "status" }, view.notPeopleNote) : null,
+        action.error ? h("p", { role: "alert" }, action.error) : null,
+        model.rows.length
+          ? h("table", { "data-el-team-table": "", "aria-label": "Team status" },
+              h("thead", null, h("tr", null, columns.map((c, i) => h("th", { key: i, scope: "col", ...(c ? {} : { "aria-label": "Actions" }) }, c)))),
+              h("tbody", null, model.rows.map((row) => {
+                const cells = teamRowCells(row, now);
+                return h("tr", { key: row.pubkey, "data-state": row.state },
+                  h("td", { "data-label": "Person" },
+                    h("span", { "data-el-person": "" }, h(Avatar, { row, session }),
+                      h("span", null, row.name,
+                        row.role && row.role !== "member" ? h("span", { "data-el-badge": "outline", "data-el-role": "" }, row.role) : null,
+                        row.noProfile ? h("small", { "data-el-muted": "" }, ` (${NO_PROFILE_LABEL})`) : null))),
+                  h("td", { "data-label": "Status" }, h("span", { "data-el-badge": cells.tone, title: teamStatusLine(row) }, cells.status)),
+                  h("td", { "data-label": "Plugins needing action" }, cells.plugins),
+                  h("td", { "data-label": "Last report" }, h("span", null, cells.lastReport, cells.old ? h("span", { "data-el-badge": "warning", "data-el-old": "" }, "Old report") : null)),
+                  model.canManage ? h("td", { "data-label": "", "data-el-cell-action": "" }, hideCell(row)) : null);
+              })))
+          : h("p", { "data-el-muted": "" }, "Nobody to show yet."),
+        model.hidden.length ? h("details", { "data-el-section": "hidden-people" },
           h("summary", null, `Hidden as not people (${model.hidden.length})`),
-          h("p", { style: muted }, "An owner or admin marked these identities as not a person (agents Buzz has no marker for). They are left out of the list and the counts for everyone."),
-          ...model.hidden.map((p) => h("div", { key: p.pubkey, style: { ...rowStyle, padding: "8px 0" } },
-            h("span", { style: { flex: "1 1 auto", minWidth: 0, overflowWrap: "anywhere" } }, p.name, h("small", { style: muted }, ` ${p.pubkey.slice(0, 8)}…${p.pubkey.slice(-4)}`)),
-            p.canUndo ? h("button", { ...small, "data-el-action": "undo-not-a-person", onClick: () => void changeNotPeople({ show: [p.pubkey] }) }, action.busy ? "Saving…" : "Undo") : null))) : null,
-      ];
+          h("p", null, "An owner or admin marked these identities as not a person (agents Buzz has no marker for). They are left out of the table and the counts for everyone."),
+          h("ul", { "aria-label": "Hidden as not people" }, model.hidden.map((p) => h("li", { key: p.pubkey },
+            h("div", null, h("h2", null, p.name), h("p", null, `${p.pubkey.slice(0, 8)}…${p.pubkey.slice(-4)}`)),
+            p.canUndo ? h("div", { "data-el-row-action": "" }, h("button", { ...button(), disabled: action.busy, "data-el-action": "undo-not-a-person", "aria-label": `Undo: show ${p.name} again`, onClick: () => void changeNotPeople({ show: [p.pubkey] }) }, "Undo")) : null)))) : null);
     }
-    return h("details", { style: { marginTop: 24 }, onToggle: (e) => setOpen(!!e?.currentTarget?.open) },
-      h("summary", { style: { cursor: "pointer", padding: "10px 0", fontWeight: 600 } }, "Team status"),
-      body,
-      open ? h("button", { type: "button", "data-el-action": "refresh", disabled: !!view.loading, onClick: () => setNonce((n) => n + 1), style: { marginTop: 8 } }, view.loading ? "Loading…" : "Refresh") : null);
+    return h("section", { "data-el-section": "team-status", "aria-labelledby": "el-hub-team-title" },
+      h("h2", { id: "el-hub-team-title", "data-el-section-title": "" }, "Team status"),
+      toolbar,
+      body);
   }
 
   // ---- Navigation, Readiness, Update all, setup report (moved from Setup) ----
@@ -1971,19 +2089,17 @@ export function apply(ctx) {
   }
 
   /** One Buzz review for every update with a token (Setup's "Update all"). Hidden below two updates. */
-  function UpdateAll() {
+  function UpdateAll({ onNotice }) {
     const { details } = useStore();
-    const [hint, setHint] = React.useState("");
     const tokens = validRows.map((r) => details[r.id]).filter((d) => d?.update === "available" && typeof d.token === "string").map((d) => d.token);
     if (tokens.length < 2 || typeof getInstaller()?.updates?.queueUpdates !== "function") return null;
-    return h(React.Fragment, null,
-      h("button", { ...button(true), "data-el-action": "update-all", onClick: () => {
-        let queue;
-        try { queue = getInstaller()?.updates?.queueUpdates?.(tokens); } catch {}
-        setHint(queue ? `Opened one review for ${tokens.length} updates. Confirm it in Buzz.` : UPDATE_HINT);
-        refresh();
-      } }, `Update all (${tokens.length})`),
-      hint && h("small", { role: "status" }, hint));
+    // Secondary: Set me up is the one primary action. Its hint goes to the page notice, not the toolbar.
+    return h("button", { ...button(), "data-el-action": "update-all", onClick: () => {
+      let queue;
+      try { queue = getInstaller()?.updates?.queueUpdates?.(tokens); } catch {}
+      onNotice?.(queue ? `Opened one review for ${tokens.length} updates. Confirm it in Buzz.` : UPDATE_HINT);
+      refresh();
+    } }, `Update all (${tokens.length})`);
   }
 
   /** Copy or send a plain-text setup report (Setup's inventory report). Sending is a normal channel message. */
@@ -2036,8 +2152,9 @@ export function apply(ctx) {
           h("h2", null, r.name, " ", h("span", { "data-el-badge": "warning" }, "No longer used: remove it")),
           h("p", { id: `retired-${id}` }, r.reason),
           h("p", { role: "status" }, note === undefined ? removeSteps(r.name) : note ? `${note} ${removeSteps(r.name)}` : `Opened Manage plugins. Choose ⋯ (More actions) → Delete, then Delete plugin.`)),
-        h("button", { ...button(), "data-el-action": "remove", "aria-label": `Remove ${r.name}`, "aria-describedby": `retired-${id}`,
-          onClick: async () => { const failed = await openRemove(id, r.name); setOpened((o) => ({ ...o, [id]: failed })); } }, "Remove"));
+        h("div", { "data-el-row-action": "" },
+          h("button", { ...button(), "data-el-action": "remove", "aria-label": `Remove ${r.name}`, "aria-describedby": `retired-${id}`,
+            onClick: async () => { const failed = await openRemove(id, r.name); setOpened((o) => ({ ...o, [id]: failed })); } }, "Remove")));
     }));
   }
 
@@ -2139,34 +2256,50 @@ export function apply(ctx) {
     if (removeChoice) removeChoice("stop");
   }
 
-  /** The prominent one-click button and its progress ("Step 2 of 5"). */
-  function SetMeUp() {
+  // A result (stopped, failed, done) describes the statuses it saw; any later change makes it stale.
+  onStatusesChanged = () => {
+    if (run.status !== "idle" && run.status !== "running" && run.status !== "remove") setRun({ status: "idle", steps: [], index: 0, message: "" });
+  };
+  const useRun = () => React.useSyncExternalStore(subscribeRun, () => run, () => run);
+
+  /** The one primary action, in the toolbar's action group. Same place and size while it runs. */
+  function SetMeUpButton() {
     useStore();
-    const r = React.useSyncExternalStore(subscribeRun, () => run, () => run);
+    const r = useRun();
+    const pending = currentSteps();
+    const busy = r.status === "running" || r.status === "remove";
+    if (!busy && !pending.length) return null;
+    const count = busy ? r.steps.length : pending.length;
+    return h("button", { ...button(true), "data-el-action": "set-me-up", disabled: busy, "aria-busy": busy || undefined,
+      title: `Installs, updates and removals one at a time. Each opens Buzz's review${pending.length ? `: ${pending.map(stepLabel).join(", ")}` : ""}.`,
+      onClick: () => { void setMeUp(); } }, `Set me up (${count} step${count === 1 ? "" : "s"})`);
+  }
+
+  /** Set me up progress or its result, as a page notice. A stale result clears itself; Dismiss hides it. */
+  function SetMeUpNotice() {
+    useStore();
+    const r = useRun();
     const pending = currentSteps();
     const busy = r.status === "running" || r.status === "remove";
     const step = r.steps[r.index];
-    if (!busy && !pending.length && r.status === "idle") return null;
-    return h("div", { "data-el-section": "set-me-up", role: "group", "aria-label": "Set me up",
-      style: { display: "flex", flexDirection: "column", gap: ".5rem", padding: "1rem", border: "1px solid var(--border)" } },
-      h("div", { style: { display: "flex", flexWrap: "wrap", gap: ".5rem", alignItems: "center" } },
+    if (!busy && (r.status === "idle" || !r.message || (!pending.length && r.status !== "done"))) return null;
+    const text = busy
+      ? `Step ${progressText(r.index, r.steps.length)}: ${step ? stepLabel(step) : ""}. ${r.status === "remove" ? r.message : "Review it in Buzz."}`.trim()
+      : r.message;
+    return h("div", { "data-el-notice": r.status === "failed" ? "alert" : "", "data-el-section": "set-me-up", role: "group", "aria-label": "Set me up" },
+      h("p", { role: r.status === "failed" ? "alert" : "status", "aria-live": "polite" }, text),
+      h("div", { "data-el-notice-actions": "" },
+        r.status === "remove" && h("button", { ...button(), "data-el-action": "removed-continue", onClick: () => removeChoice?.("next") }, "Continue"),
         busy
           ? h("button", { ...button(), "data-el-action": "stop-setup", onClick: stopSetup }, "Stop")
-          : pending.length > 0 && h("button", { ...button(true), "data-el-action": "set-me-up", onClick: () => { void setMeUp(); } },
-              `Set me up (${pending.length} step${pending.length === 1 ? "" : "s"})`),
-        h("span", { role: "status", "aria-live": "polite" },
-          busy && step ? `Step ${progressText(r.index, r.steps.length)}: ${stepLabel(step)}. ${r.status === "remove" ? "" : "Review it in Buzz."}` :
-          !busy && pending.length ? `Installs, updates and removals one at a time. Each opens Buzz's review: ${pending.map(stepLabel).join(", ")}.` : "")),
-      r.message && h("p", { role: r.status === "failed" ? "alert" : "status", style: { margin: 0 } }, r.message),
-      r.status === "remove" && h("div", null,
-        h("button", { ...button(), "data-el-action": "removed-continue", onClick: () => removeChoice?.("next") }, "Continue")));
+          : h("button", { ...button(), "data-el-action": "dismiss-setup", "aria-label": "Dismiss the Set me up result", onClick: () => setRun({ status: "idle", steps: [], index: 0, message: "" }) }, "Dismiss")));
   }
 
   /** Copies from the old team repository or a tag cannot be detected yet; say how to reinstall from main. */
   function OldSourceHint() {
     const { sourceDetails } = useStore();
     if (sourceDetails) return null; // this Buzz names the source: pinned copies show their own row label
-    return h("details", { "data-el-section": "old-source" },
+    return h("details", { "data-el-section": "old-source", "data-el-notice": "" },
       h("summary", null, "Installed from the old repo or the v1.0.0 tag? Reinstall from main"),
       h("p", null, OLD_SOURCE_HINT));
   }
@@ -2175,7 +2308,7 @@ export function apply(ctx) {
   function MoreLinks() {
     const [notice, setNotice] = React.useState("");
     if (typeof getNavigation()?.open !== "function") return h("p", { style: muted }, "Manage plugins: Settings → Plugins → Manage plugins.");
-    return h("div", { style: { display: "flex", flexWrap: "wrap", gap: ".5rem", alignItems: "center" } },
+    return h("footer", { "data-el-hub-footer": "" },
       h("button", { ...button(), "data-el-action": "manage-plugins", onClick: async () => setNotice(await openTarget({ kind: "settings", section: "plugins" }, "Manage plugins")) }, "Manage plugins"),
       h("button", { ...button(), "data-el-action": "browse-channels", onClick: async () => setNotice(await openTarget({ kind: "page", pluginId: PLUGIN_ID, pageId: CHANNELS_PAGE_ID }, "Browse channels")) }, "Browse channels"),
       notice && h("p", { role: "alert" }, notice));
@@ -2186,9 +2319,12 @@ export function apply(ctx) {
     const { installed, missing, unknown, outdated, pinned, remove } = counts();
     // Set me up is the prominent action; a row's own button is prominent only when Set me up has no step for it.
     const first = currentSteps().length ? undefined : rows.find(row => row.source && statuses[row.id] === "absent");
+    const [notice, setNotice] = React.useState("");
+    // Title and description on top; below, one toolbar: the summary on the left and a right-aligned
+    // action group with a reserved last-checked slot. Same placement in every state and width.
     return h("section", { "data-el-hub": "", "data-el-page-stack": "" },
       h("style", null, styles),
-      h("header", { "data-el-page-header": "" },
+      h("header", { "data-el-page-header": "", "data-el-hub-header": "" },
         h("div", null,
           h("h1", { "data-el-page-title": "" }, "EL Hub"),
           h("p", { "data-el-page-description": "" },
@@ -2197,23 +2333,27 @@ export function apply(ctx) {
             pinned > 0 && "Reinstall pinned plugins from main to get updates. ",
             remove > 0 && "Remove the plugins we no longer use. ",
             unknown > 0 && "Check unknown entries in Settings → Plugins → Manage plugins.",
-            installed === rows.length && outdated === 0 && pinned === 0 && remove === 0 && "All team plugins are installed. Readiness below checks credentials and local services.")),
-        h("div", { "data-el-page-actions": "" },
-          h("span", { role: "status", "data-el-badge": installed === rows.length ? "success" : "outline" },
-            installed + " of " + rows.length + " installed" + (outdated > 0 ? " · " + outdated + " to update" : "") + (pinned > 0 ? " · " + pinned + " pinned" : "")),
-          h(UpdateCheck, null),
-          h(UpdateAll, null))),
-      h(SetMeUp, null),
-      unknown > 0 && h("div", null, h("button", { ...button(), onClick: refresh }, "Check again")),
+            installed === rows.length && outdated === 0 && pinned === 0 && remove === 0 && "All team plugins are installed. Readiness below checks credentials and local services."))),
+      h("div", { "data-el-toolbar": "plugins" },
+        h("span", { role: "status", "data-el-toolbar-summary": "", "data-el-badge": installed === rows.length && !outdated && !pinned && !remove ? "success" : "outline" },
+          installed + " of " + rows.length + " installed" + (outdated > 0 ? " · " + outdated + " to update" : "") + (pinned > 0 ? " · " + pinned + " pinned" : "")),
+        h("div", { "data-el-toolbar-actions": "" },
+          h(SetMeUpButton, null),
+          h(UpdateAll, { onNotice: setNotice }),
+          unknown > 0 && h("button", { ...button(), "data-el-action": "check-again", onClick: refresh }, "Check again"),
+          h(UpdateCheck, null))),
+      h(SetMeUpNotice, null),
+      notice && h("div", { "data-el-notice": "" }, h("p", { role: "status" }, notice),
+        h("div", { "data-el-notice-actions": "" }, h("button", { ...button(), "data-el-action": "dismiss-notice", onClick: () => setNotice("") }, "Dismiss"))),
       h("ul", { "aria-label": "Companion plugins" },
         rows.map((row, i) => h(PluginRow, { key: row.id ?? i, row, status: statuses[row.id], detail: details[row.id], first: row === first }))),
       h(RetiredRows, null),
       h(OldSourceHint, null),
-      h(MoreLinks, null),
       h(Readiness, null),
       h(TeamStatus, { pageProps: props }),
       h(SetupReport, { extraLines: () => state.retired.map((id) => `Remove: ${RETIRED.find((r) => r.id === id)?.name ?? id} (${id}), no longer used`) }),
-      h(Diagnostics, { pageProps: props }));
+      h(Diagnostics, { pageProps: props }),
+      h(MoreLinks, null));
   }
 
   function Badge() {

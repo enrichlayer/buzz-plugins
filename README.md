@@ -44,6 +44,8 @@ Buzz's own review, and EL Hub shows where it is (**Step 2 of 5**). Cancel a
 review or choose **Stop** to stop; choose **Set me up** again later to carry on.
 For a removal, Buzz opens the plugin in **Manage plugins**: choose **⋯ → Delete**,
 then **Delete plugin**, and EL Hub moves on by itself (or choose **Continue**).
+A stopped or finished result clears itself once a plugin's state changes, or
+choose **Dismiss**.
 
 **Installed from the old repo or the v1.0.0 tag?** Those copies never get
 updates, and Buzz doesn't tell EL Hub where a plugin came from, so EL Hub can't
@@ -64,11 +66,12 @@ The EL Hub page has these parts, top to bottom:
 
 | Part | What it does |
 | --- | --- |
-| **Plugins** | Each team plugin with **Install**, **Update** or its state. **Check for updates** asks Buzz to look now; **Update all** opens one Buzz review when two or more updates are waiting. **Manage plugins** opens Buzz's plugin settings and **Browse channels** lists the community's open channels to preview or join. |
+| **Plugins** | Each team plugin with **Install**, **Update** or its state (a dashed **Installed** means Buzz has not checked it for updates). **Check for updates** asks Buzz to look now and shows when Buzz last checked; **Update all** opens one Buzz review when two or more updates are waiting. |
 | **Readiness** | Credentials and local services: machine checks (Operator), the Linear connection, team agent roles (Provision) and the theme. Each row shows the last result the plugin recorded in this window and opens the page that runs the check. It opens by itself when something needs attention. |
 | **Team status** | Who on the team is set up (see below). |
 | **Share a setup report** | A plain-text summary of this computer's plugins to copy or send to a channel. Only plugin names, states and short revisions. |
 | **Diagnostics** | Technical details for troubleshooting. |
+| **Manage plugins**, **Browse channels** | Buzz's plugin settings, and the community's open channels to preview or join. |
 
 ### Plugins we no longer use
 
@@ -85,8 +88,7 @@ as a kind 30315 event with `d` = `enrichlayer.hub/status`. The report holds
 plugin IDs, installed or not, the first 12 characters of the installed
 revision digest, whether your Buzz found an update and which plugins we no
 longer use are still installed (`retired`, only when there are any), nothing
-else. Open
-**Team status** on the EL Hub page to see who is all set and up to date, who
+else. The **Team status** table on the EL Hub page loads by itself and shows who is all set and up to date, who
 is missing plugins, whose plugins are out of date, who still has to remove a
 plugin we no longer use (**Remove: X**), and who has not reported
 (EL Hub not installed or never opened). Team status lists people only: bots
