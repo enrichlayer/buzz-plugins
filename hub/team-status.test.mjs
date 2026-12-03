@@ -291,7 +291,7 @@ test("team rows: roster x reports, agents and archived dropped, missing members 
     roster, reports, catalog, profile: (k) => profiles.get(k), archived: new Set([gone]), now: NOW,
   });
   assert.equal(rosterAvailable, true);
-  assert.deepEqual(counts, { upToDate: 1, missing: 2, outdated: 2, remove: 0, noReport: 1, unclear: 1, unchecked: 1, bots: 1, archived: 1, noProfile: 0 });
+  assert.deepEqual(counts, { upToDate: 1, missing: 2, outdated: 2, remove: 0, noReport: 1, unclear: 1, unchecked: 1, bots: 1, hidden: 0, archived: 1, noProfile: 0 });
   assert.deepEqual(rows.map((r) => [r.name, r.state]), [
     ["Ana", "missing"], ["Fay", "missing"], ["Eve", "outdated"], ["Ben", "no-report"], ["Cat", "unclear"], ["Dan", "unchecked"], ["Owner", "all-set"],
   ]);

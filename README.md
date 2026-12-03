@@ -90,7 +90,9 @@ else. Open
 is missing plugins, whose plugins are out of date, who still has to remove a
 plugin we no longer use (**Remove: X**), and who has not reported
 (EL Hub not installed or never opened). Team status lists people only: bots
-and agents are excluded and counted separately.
+and agents are excluded and counted separately. Owners and admins can mark an
+agent that Buzz has no marker for as **Not a person** to hide it for everyone
+(Undo under **Hidden as not people**); lists from other members are ignored.
 
 Update information comes from your own Buzz update checker, so EL Hub needs
 no extra access. It shows **Up to date** only after a recent check found

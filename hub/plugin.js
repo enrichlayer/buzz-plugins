@@ -616,6 +616,93 @@ export function parseArchived(events, authorities) {
   return new Set((list?.tags ?? []).filter((t) => Array.isArray(t) && t[0] === "p" && isHex(t[1])).map((t) => t[1]));
 }
 
+// ---- "Not a person": identities an admin hid from Team status ----
+//
+// Some agents run outside Buzz and carry no bot marker at all (no profile flag, no NIP-OA tag, no agent
+// records), so detectBots cannot see them. Owners and admins can hide those by hand. Each admin's Hub
+// publishes its own list as kind 30315 (the same kind and send path as the status report, see above)
+// with d = NOT_PEOPLE_D and content { v: 1, pubkeys: [...], shown?: [...] }. Only lists by a current
+// owner/admin in the relay-signed member list (kind 13534) or by the relay key count, so a regular
+// member cannot hide anyone. With no member list, no list is applied and everyone stays visible.
+// Lists are joined per identity: the newest counted list that names it decides. `pubkeys` hides,
+// `shown` is an admin's Undo, so one admin can reverse another's mistake. With no Undo involved this
+// is the plain union of every admin's list.
+export const NOT_PEOPLE_D = "enrichlayer.hub/not-people";
+const NOT_PEOPLE_MAX = 500;
+const ADMIN_ROLES = new Set(["owner", "admin"]);
+
+const hexSet = (list) => [...new Set((Array.isArray(list) ? list : []).filter(isHex))];
+
+/** The list content: { v: 1, pubkeys, shown? }, sorted, deduplicated, an identity in one of the two only. */
+export function buildNotPeoplePayload({ pubkeys = [], shown = [] } = {}) {
+  const hide = hexSet(pubkeys).sort().slice(0, NOT_PEOPLE_MAX);
+  const held = new Set(hide);
+  const back = hexSet(shown).filter((pk) => !held.has(pk)).sort().slice(0, NOT_PEOPLE_MAX);
+  return { v: 1, pubkeys: hide, ...(back.length ? { shown: back } : {}) };
+}
+
+/** The event input for the outbox. */
+export function notPeopleEventInput(payload) {
+  return { kind: STATUS_KIND, content: JSON.stringify(buildNotPeoplePayload(payload)), tags: [["d", NOT_PEOPLE_D]] };
+}
+
+/** { pubkey, id, createdAt (seconds), pubkeys, shown } or null when the event is not a valid list. */
+export function parseNotPeopleEvent(event) {
+  if (!event || typeof event !== "object" || event.kind !== STATUS_KIND || !isHex(event.pubkey) || !Number.isInteger(event.created_at) || !Array.isArray(event.tags)) return null;
+  const d = event.tags.filter((t) => Array.isArray(t) && t[0] === "d");
+  if (d.length !== 1 || d[0][1] !== NOT_PEOPLE_D) return null;
+  if (typeof event.content !== "string" || event.content.length > 65536) return null;
+  let body;
+  try { body = JSON.parse(event.content); } catch { return null; }
+  if (!body || body.v !== 1 || !Array.isArray(body.pubkeys)) return null;
+  const { pubkeys, shown = [] } = buildNotPeoplePayload(body);
+  return { pubkey: event.pubkey, id: typeof event.id === "string" ? event.id : "", createdAt: event.created_at, pubkeys, shown };
+}
+
+/** Owners and admins in the member list (roster from parseRoster). */
+export function rosterAdmins(roster) {
+  return hexSet((roster ?? []).filter((m) => typeof m?.role === "string" && ADMIN_ROLES.has(m.role.toLowerCase())).map((m) => m.pubkey));
+}
+
+/**
+ * Joins the counted lists. roster null: nothing applies (applied false). Returns { hidden: Set, lists: Map
+ * author -> parsed list, applied }. Lists by anyone but a roster owner/admin or an authority are ignored.
+ */
+export function resolveNotPeople(events, { roster = null, authorities = [] } = {}) {
+  if (!roster) return { hidden: new Set(), lists: new Map(), applied: false };
+  const trusted = new Set([...rosterAdmins(roster), ...hexSet(authorities)]);
+  const latest = new Map();
+  for (const e of Array.isArray(events) ? events : []) {
+    if (!trusted.has(e?.pubkey)) continue;
+    const list = parseNotPeopleEvent(e);
+    if (list && newer(e, latest.get(e.pubkey)?.event)) latest.set(e.pubkey, { event: e, list });
+  }
+  const decided = new Map();
+  for (const { event, list } of latest.values()) {
+    for (const [pks, hide] of [[list.pubkeys, true], [list.shown, false]]) {
+      for (const pk of pks) {
+        const held = decided.get(pk);
+        if (!held || newer(event, held.event)) decided.set(pk, { event, hide });
+      }
+    }
+  }
+  const hidden = new Set([...decided].filter(([, v]) => v.hide).map(([pk]) => pk));
+  return { hidden, lists: new Map([...latest].map(([pk, v]) => [pk, v.list])), applied: true };
+}
+
+/**
+ * The viewer's next list after hiding `hide` and undoing `show`. own: the viewer's current list (or
+ * undefined); hidden: the joined result. Entries another admin has since overruled are dropped, so
+ * republishing never brings back a decision someone else reversed.
+ */
+export function nextNotPeopleList({ own, hidden = new Set(), hide = [], show = [] }) {
+  const add = new Set(hexSet(hide));
+  const back = new Set(hexSet(show));
+  const pubkeys = [...(own?.pubkeys ?? []).filter((pk) => hidden.has(pk) && !back.has(pk)), ...add];
+  const shown = [...(own?.shown ?? []).filter((pk) => !hidden.has(pk) && !add.has(pk)), ...[...back].filter((pk) => !add.has(pk))];
+  return buildNotPeoplePayload({ pubkeys, shown });
+}
+
 // ---- Bots: only people need the plugins ----
 //
 // An identity is a bot when any of these signals says so (checked against upstream block/buzz and
@@ -741,17 +828,18 @@ export function reportRowState(report, ids, names = new Map(), retiredNames = RE
 /**
  * Joins the member roster with the latest reports. With roster null, lists the reporters only.
  * Drops bots (any detectBots signal, or profile isAgent) and archived identities; reporters who are
- * not members are left out. Bots are in no row and no count except counts.bots.
+ * not members are left out. Bots are in no row and no count except counts.bots. Identities an admin
+ * marked "Not a person" (hidden, from resolveNotPeople) are dropped the same way and counted in counts.hidden.
  * catalog: [{ id, name }] as this Hub knows it; a report that omits an id counts that id as unclear.
  * counts.missing, counts.outdated and counts.remove count people with any; one person can be in several.
  * profile(pk) -> { name?, picture?, isAgent?, nameIsFallback? } | undefined; no profile at all sets row.noProfile.
  */
-export function buildTeamRows({ roster, reports, catalog, profile = () => undefined, archived = new Set(), bots = new Map(), now }) {
+export function buildTeamRows({ roster, reports, catalog, profile = () => undefined, archived = new Set(), bots = new Map(), hidden = new Set(), now }) {
   const names = new Map((catalog ?? []).map((r) => [r.id, r.name]));
   const ids = [...names.keys()];
   const reportsMap = reports instanceof Map ? reports : new Map();
   const members = roster ? roster : [...reportsMap.keys()].map((pubkey) => ({ pubkey, role: undefined }));
-  const counts = { upToDate: 0, missing: 0, outdated: 0, remove: 0, noReport: 0, unclear: 0, unchecked: 0, bots: 0, archived: 0, noProfile: 0 };
+  const counts = { upToDate: 0, missing: 0, outdated: 0, remove: 0, noReport: 0, unclear: 0, unchecked: 0, bots: 0, hidden: 0, archived: 0, noProfile: 0 };
   const rows = [];
   const seen = new Set();
   for (const { pubkey, role } of members) {
@@ -761,6 +849,7 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
     let p;
     try { p = profile(pubkey); } catch {}
     if (p?.isAgent || (typeof role === "string" && BOT_ROLES.has(role.toLowerCase())) || bots.get(pubkey)?.length) { counts.bots++; continue; }
+    if (hidden.has(pubkey)) { counts.hidden++; continue; }
     const named = typeof p?.name === "string" && p.name.trim() && !p.nameIsFallback ? p.name.trim() : undefined;
     const name = named ?? `${pubkey.slice(0, 8)}…`;
     const picture = typeof p?.picture === "string" && /^https:\/\//.test(p.picture) ? p.picture : undefined;
@@ -811,7 +900,30 @@ export function teamSummary(counts) {
   if (counts.unchecked > 0) parts.push(`${counts.unchecked} update status unknown`);
   if (counts.unclear > 0) parts.push(`${counts.unclear} could not check`);
   if (counts.bots > 0) parts.push(`${counts.bots} bot${counts.bots === 1 ? "" : "s"} excluded`);
+  if (counts.hidden > 0) parts.push(`${counts.hidden} agent${counts.hidden === 1 ? "" : "s"} excluded`);
   return parts.join(" / ");
+}
+
+/**
+ * What Team status shows for a loadTeam result and the signed-in viewer: the summary, the rows (each
+ * with canHide), and the "Hidden as not people" entries (each with canUndo). Only a roster owner/admin
+ * manages the list, and only when the lists were read (otherwise a publish could drop entries).
+ */
+export function teamStatusModel(team, viewer) {
+  const canManage = !!team?.rosterAvailable && !team?.notPeopleNote && isHex(viewer) && (team?.admins ?? []).includes(viewer);
+  return {
+    canManage,
+    summary: teamSummary(team?.counts ?? {}),
+    rows: (team?.rows ?? []).map((row) => ({ ...row, canHide: canManage && row.pubkey !== viewer })),
+    hidden: (team?.hiddenPeople ?? []).map((p) => ({ ...p, canUndo: canManage })),
+  };
+}
+
+/** The viewer's next "Not a person" event input after hiding `hide` / undoing `show` (team: loadTeam output). */
+export function notPeopleChange(team, viewer, { hide = [], show = [] } = {}) {
+  const own = team?.notPeopleLists?.[viewer];
+  const hidden = new Set((team?.hiddenPeople ?? []).map((p) => p.pubkey));
+  return notPeopleEventInput(nextNotPeopleList({ own, hidden, hide, show }));
 }
 
 // ---- Grouped report: the CLI (hub/report.mjs), its --json and the hub_team_status agent tool ----
@@ -862,6 +974,7 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
     remove: groups.remove.length,
     couldNotCheck: groups.couldNotCheck.length,
     botsExcluded: c.bots ?? 0,
+    agentsExcluded: c.hidden ?? 0,
     archivedExcluded: c.archived ?? 0,
     noProfile: c.noProfile ?? 0,
   };
@@ -869,7 +982,8 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
   const notes = [];
   if (!team?.rosterAvailable) notes.push(`The member list could not be read${team?.rosterNote ? ` (${team.rosterNote})` : ""}: only people whose EL Hub has reported are listed, so "No report" is incomplete.`);
   if (team?.botNote) notes.push(team.botNote);
-  const summary = `${counts.needsAction} of ${counts.people} people need action: ${counts.noReport} no report, ${counts.missing} missing, ${counts.outOfDate} out of date, ${counts.remove ? `${counts.remove} remove old plugins, ` : ""}${counts.couldNotCheck} could not check; ${counts.allSet} all set. ${counts.botsExcluded} bot${counts.botsExcluded === 1 ? "" : "s"} excluded.`;
+  if (team?.notPeopleNote) notes.push(team.notPeopleNote);
+  const summary = `${counts.needsAction} of ${counts.people} people need action: ${counts.noReport} no report, ${counts.missing} missing, ${counts.outOfDate} out of date, ${counts.remove ? `${counts.remove} remove old plugins, ` : ""}${counts.couldNotCheck} could not check; ${counts.allSet} all set. ${counts.botsExcluded} bot${counts.botsExcluded === 1 ? "" : "s"} excluded.${counts.agentsExcluded ? ` ${counts.agentsExcluded} agent${counts.agentsExcluded === 1 ? "" : "s"} excluded (marked not a person by an admin).` : ""}`;
   return { summary, generatedAt: new Date(now).toISOString(), filter, rosterAvailable: !!team?.rosterAvailable, counts, groups, notes };
 }
 
@@ -954,6 +1068,28 @@ export function confirmSend(outbox, input, timeoutMs = REPORT_CONFIRM_MS) {
   });
 }
 
+/** Publishes a "Not a person" list through the same kind 30315 + confirmSend path as the status report. Resolves "" or an error sentence. */
+export async function publishNotPeople(session, input) {
+  const outbox = session?.outbox;
+  const viewer = session?.viewer;
+  if (typeof outbox?.send !== "function" || !isHex(viewer)) return "Not signed in to this community.";
+  let supported = false;
+  try { supported = outbox.supports?.(STATUS_KIND) === true; } catch {}
+  if (!supported) return `This Buzz does not let plugins publish kind ${STATUS_KIND}.`;
+  try {
+    await confirmSend(outbox, input);
+    return "";
+  } catch (error) {
+    if (isHex(error?.eventId)) {
+      try {
+        const found = await readConfirmed(session, [{ ids: [error.eventId], kinds: [STATUS_KIND], authors: [viewer], limit: 1 }]);
+        if ((found ?? []).some((e) => e?.id === error.eventId && e.pubkey === viewer && e.content === input.content)) return "";
+      } catch {}
+    }
+    return `The relay did not take the change: ${errText(error)}`;
+  }
+}
+
 /** Reads reports, the member list, bot signals and profiles; returns buildTeamRows output plus notes. Rejects only on a programming error. */
 export async function loadTeam(session, catalog, now = Date.now()) {
   if (!session || (typeof session.readRemote !== "function" && typeof session.read !== "function")) {
@@ -983,7 +1119,12 @@ export async function loadTeam(session, catalog, now = Date.now()) {
     ]));
   }
   if (authorities.length) signalReads.push(readConfirmed(session, [{ kinds: [CHANNEL_MEMBERS_KIND], authors: authorities, limit: 500 }]));
-  const signalResults = await Promise.allSettled(signalReads);
+  // "Not a person" lists: only from current owners/admins and the relay key, and only with a member list.
+  const listAuthors = roster ? [...new Set([...rosterAdmins(roster), ...authorities])] : [];
+  const listRead = listAuthors.length
+    ? readConfirmed(session, [{ kinds: [STATUS_KIND], "#d": [NOT_PEOPLE_D], authors: listAuthors, limit: listAuthors.length * 2 }]).then((v) => ({ ok: true, v }), (e) => ({ ok: false, e }))
+    : Promise.resolve({ ok: true, v: [] });
+  const [signalResults, listResult] = await Promise.all([Promise.allSettled(signalReads), listRead]);
   const signalEvents = signalResults.flatMap((r) => (r.status === "fulfilled" && Array.isArray(r.value) ? r.value : []));
   const failed = signalResults.find((r) => r.status === "rejected");
   const botNote = failed ? `Some bot checks could not be read (${errText(failed.reason)}); a bot may be listed as a person.` : "";
@@ -1004,8 +1145,21 @@ export async function loadTeam(session, catalog, now = Date.now()) {
     return { ...(own ?? {}), ...(buzz ?? {}), ...(buzz?.nameIsFallback && own?.name ? { name: own.name, nameIsFallback: undefined } : {}) };
   };
   const bots = detectBots({ pubkeys, roster, events: [...signalEvents, ...reportRead.value], authorities, profile: buzzProfile });
-  const team = buildTeamRows({ roster, reports, catalog, profile, archived, bots, now });
-  return { ...team, rosterNote, ...(botNote ? { botNote } : {}), botSignals: Object.fromEntries(bots), loadedAt: now };
+  const notPeople = resolveNotPeople(listResult.ok ? listResult.v : [], { roster, authorities });
+  const notPeopleNote = !roster
+    ? "Admins' \"Not a person\" lists were not applied because the member list could not be read, so everyone stays listed."
+    : !listResult.ok ? `The "Not a person" lists could not be read (${errText(listResult.e)}); agents an admin hid may be listed as people.` : "";
+  const team = buildTeamRows({ roster, reports, catalog, profile, archived, bots, hidden: notPeople.hidden, now });
+  const hiddenPeople = [...notPeople.hidden].map((pubkey) => {
+    let p;
+    try { p = profile(pubkey); } catch {}
+    const name = typeof p?.name === "string" && p.name.trim() && !p.nameIsFallback ? p.name.trim() : `${pubkey.slice(0, 8)}…`;
+    return { pubkey, name };
+  }).sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    ...team, rosterNote, ...(botNote ? { botNote } : {}), ...(notPeopleNote ? { notPeopleNote } : {}), botSignals: Object.fromEntries(bots),
+    admins: rosterAdmins(roster), hiddenPeople, notPeopleLists: Object.fromEntries(notPeople.lists), loadedAt: now,
+  };
 }
 
 // ---- Agent tool: hub_team_status ----
@@ -1018,7 +1172,7 @@ export const TEAM_TOOL = {
     "who is missing plugins, whose plugins are out of date or pinned to an old version, who still has a plugin we " +
     "no longer use installed (Remove: X), and who is all set. " +
     "Use for questions like \"who hasn't installed EL Hub / the team plugins?\", \"who is out of date?\" or " +
-    "\"plugin install report\". People only: bots and agents are excluded. Reads only; never publishes. " +
+    "\"plugin install report\". People only: bots and agents are excluded, including identities an owner/admin marked \"Not a person\". Reads only; never publishes. " +
     "Returns JSON with summary (one line to quote), counts and groups noReport, missing, outOfDate, remove, couldNotCheck, allSet.",
   inputSchema: {
     type: "object", additionalProperties: false,
@@ -1660,7 +1814,17 @@ export function apply(ctx) {
     const [open, setOpen] = React.useState(false);
     const [view, setView] = React.useState({ loading: false });
     const [nonce, setNonce] = React.useState(0);
+    const [confirming, setConfirming] = React.useState(null);
+    const [action, setAction] = React.useState({ busy: false, error: "" });
     const session = (pageProps?.session && typeof pageProps.session === "object" ? pageProps.session : undefined) ?? getSession();
+    const viewer = session?.viewer;
+    async function changeNotPeople(change) {
+      setAction({ busy: true, error: "" });
+      const error = await publishNotPeople(session, notPeopleChange(view, viewer, change));
+      setConfirming(null);
+      setAction({ busy: false, error });
+      if (!error) setNonce((n) => n + 1);
+    }
     React.useEffect(() => {
       if (!open) return undefined;
       let live = true;
@@ -1674,20 +1838,40 @@ export function apply(ctx) {
     else if (view.loading && !view.rows) body = h("p", { style: muted }, "Loading…");
     else if (view.error) body = h("p", { role: "alert" }, view.error);
     else if (view.rows) {
+      const model = teamStatusModel(view, viewer);
+      const small = { type: "button", disabled: action.busy, style: { ...muted, fontSize: ".8125rem", padding: "2px 8px", minWidth: 0 } };
+      const hideControls = (row) => {
+        if (!row.canHide) return null;
+        if (confirming !== row.pubkey) return h("button", { ...small, "data-el-action": "not-a-person", title: "Hide this identity from Team status for everyone (admins only)", onClick: () => setConfirming(row.pubkey) }, "Not a person");
+        return h("span", { role: "group", "aria-label": `Hide ${row.name}`, style: { display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },
+          h("small", null, `Hide ${row.name} from Team status for everyone?`),
+          h("button", { ...small, style: { ...small.style, opacity: 1 }, "data-el-action": "confirm-not-a-person", onClick: () => void changeNotPeople({ hide: [row.pubkey] }) }, action.busy ? "Saving…" : "Hide"),
+          h("button", { ...small, "data-el-action": "cancel-not-a-person", onClick: () => setConfirming(null) }, "Cancel"));
+      };
       body = [
-        h("p", { key: "sum", style: { fontWeight: 600 }, "aria-live": "polite" }, teamSummary(view.counts)),
+        h("p", { key: "sum", style: { fontWeight: 600 }, "aria-live": "polite" }, model.summary),
         view.rosterAvailable
-          ? h("p", { key: "note", style: muted }, `Community members, people only${view.counts.bots ? ` (${view.counts.bots} bot${view.counts.bots === 1 ? "" : "s"} excluded)` : ""}. Each person's EL Hub reports when Buzz starts and when a plugin or its update status changes. Out of date means that person's Buzz found a newer version or the plugin is pinned to an old version.`)
+          ? h("p", { key: "note", style: muted }, `Community members, people only${view.counts.bots ? ` (${view.counts.bots} bot${view.counts.bots === 1 ? "" : "s"} excluded)` : ""}${model.canManage ? ". As an admin you can mark an identity \"Not a person\" to hide it for everyone" : ""}. Each person's EL Hub reports when Buzz starts and when a plugin or its update status changes. Out of date means that person's Buzz found a newer version or the plugin is pinned to an old version.`)
           : h("p", { key: "gap", role: "alert" }, `The member list could not be read (${view.rosterNote}), so this lists only people whose EL Hub has reported. Members without EL Hub are not shown.`),
         view.botNote ? h("p", { key: "bots", role: "status" }, view.botNote) : null,
-        ...view.rows.map((row) => h("div", { key: row.pubkey, style: { ...rowStyle, flexWrap: "nowrap" } },
+        view.notPeopleNote ? h("p", { key: "notpeople", role: "status" }, view.notPeopleNote) : null,
+        action.error ? h("p", { key: "actionerr", role: "alert" }, action.error) : null,
+        ...model.rows.map((row) => h("div", { key: row.pubkey, style: { ...rowStyle, flexWrap: "nowrap" } },
           h(Avatar, { row, session }),
           h("div", { style: { flex: "1 1 auto", minWidth: 0 } },
             h("div", { style: { fontWeight: 600, overflowWrap: "anywhere" } }, row.name, row.role && row.role !== "member" ? h("small", { style: { ...muted, fontWeight: 400 } }, ` ${row.role}`) : null,
               row.noProfile ? h("small", { style: { ...muted, fontWeight: 400 } }, ` (${NO_PROFILE_LABEL})`) : null),
             h("div", { style: row.state === "all-set" ? undefined : row.state === "missing" || row.state === "outdated" || row.state === "remove" ? { fontWeight: 600 } : muted }, `${row.state === "all-set" ? "✅ " : row.state === "missing" ? "⬜ " : row.state === "outdated" ? "⬆️ " : row.state === "remove" ? "🗑️ " : ""}${teamStatusLine(row)}`)),
-          h("small", { style: { ...muted, whiteSpace: "nowrap" } }, row.reportedAt ? `${row.stale ? "Old report, " : ""}${ageText(row.reportedAt, now)}` : ""))),
+          h("div", { style: { display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 } },
+            h("small", { style: { ...muted, whiteSpace: "nowrap" } }, row.reportedAt ? `${row.stale ? "Old report, " : ""}${ageText(row.reportedAt, now)}` : ""),
+            hideControls(row)))),
         view.rows.length === 0 ? h("p", { key: "empty", style: muted }, "Nobody to show yet.") : null,
+        model.hidden.length ? h("details", { key: "hidden", style: { marginTop: 12 } },
+          h("summary", null, `Hidden as not people (${model.hidden.length})`),
+          h("p", { style: muted }, "An owner or admin marked these identities as not a person (agents Buzz has no marker for). They are left out of the list and the counts for everyone."),
+          ...model.hidden.map((p) => h("div", { key: p.pubkey, style: { ...rowStyle, padding: "8px 0" } },
+            h("span", { style: { flex: "1 1 auto", minWidth: 0, overflowWrap: "anywhere" } }, p.name, h("small", { style: muted }, ` ${p.pubkey.slice(0, 8)}…${p.pubkey.slice(-4)}`)),
+            p.canUndo ? h("button", { ...small, "data-el-action": "undo-not-a-person", onClick: () => void changeNotPeople({ show: [p.pubkey] }) }, action.busy ? "Saving…" : "Undo") : null))) : null,
       ];
     }
     return h("details", { style: { marginTop: 24 }, onToggle: (e) => setOpen(!!e?.currentTarget?.open) },

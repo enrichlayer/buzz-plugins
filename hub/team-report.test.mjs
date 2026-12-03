@@ -207,7 +207,7 @@ test("groupTeam: grouped people, one person in two groups, needs-action filter, 
   assert.deepEqual(names("outOfDate"), ["Ben"], "missing and out of date at once");
   assert.deepEqual(names("couldNotCheck"), ["Cat"]);
   assert.deepEqual(names("allSet"), ["Ana", "Eve"]);
-  assert.deepEqual(g.counts, { people: 5, allSet: 2, needsAction: 3, noReport: 1, missing: 1, outOfDate: 1, remove: 0, couldNotCheck: 1, botsExcluded: 0, archivedExcluded: 0, noProfile: 0 });
+  assert.deepEqual(g.counts, { people: 5, allSet: 2, needsAction: 3, noReport: 1, missing: 1, outOfDate: 1, remove: 0, couldNotCheck: 1, botsExcluded: 0, agentsExcluded: 0, archivedExcluded: 0, noProfile: 0 });
   assert.equal(g.summary, "3 of 5 people need action: 1 no report, 1 missing, 1 out of date, 1 could not check; 2 all set. 0 bots excluded.");
   const ana = g.groups.allSet[0];
   assert.deepEqual([ana.role, ana.reportAge, ana.shortPubkey], ["owner", "2 h ago", `${pk(1).slice(0, 8)}…${pk(1).slice(-4)}`]);
