@@ -88,13 +88,13 @@ as a kind 30315 event with `d` = `enrichlayer.hub/status`. The report holds
 plugin IDs, installed or not, the first 12 characters of the installed
 revision digest, whether your Buzz found an update and which plugins we no
 longer use are still installed (`retired`, only when there are any), nothing
-else. The **Team status** table on the EL Hub page loads by itself and shows who is all set and up to date, who
-is missing plugins, whose plugins are out of date, who still has to remove a
-plugin we no longer use (**Remove: X**), and who has not reported
-(EL Hub not installed or never opened). Team status lists people only: bots
-and agents are excluded and counted separately. Owners and admins can mark an
-agent that Buzz has no marker for as **Not a person** to hide it for everyone
-(Undo under **Hidden as not people**); lists from other members are ignored.
+else. The **Team status** table on the EL Hub page loads by itself and lists
+each person with one status: **Installed** (their latest report shows every team
+plugin installed) or **Not installed** (anything else, including no report).
+Team status lists people only: bots and agents are left out. The CLI and the
+`hub_team_status` agent tool keep the detailed groups (missing, out of date,
+remove, no report).
+Admins can hide agents that Buzz doesn't mark as agents (Team status → Hide agents).
 
 Update information comes from your own Buzz update checker, so EL Hub needs
 no extra access. It shows **Up to date** only after a recent check found

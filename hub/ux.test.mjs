@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CATALOG, PROFILE_KIND, ROSTER_KIND, STATUS_D, STATUS_KIND, lastCheckedAt, rowChip, teamRowCells } from "./plugin.js";
+import { CATALOG, PROFILE_KIND, ROSTER_KIND, STATUS_D, STATUS_KIND, installCell, lastCheckedAt, rowChip } from "./plugin.js";
 import { fakeReact, find, mount, render, statefulReact, text } from "./test-helpers.mjs";
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -56,15 +56,14 @@ test("pure: rowChip short labels, distinct unknown, lastCheckedAt prefers the ne
   assert.equal(lastCheckedAt(null, {}), null);
 });
 
-test("pure: teamRowCells status chip, plugins needing action, last report", () => {
+test("pure: installCell is Installed or Not installed, with missing plugins only in the title", () => {
   const now = Date.parse("2026-12-03T12:00:00Z");
-  const base = { missing: [], outdated: [], pinned: [], unclear: [], unchecked: [], remove: [] };
-  assert.deepEqual(teamRowCells({ ...base, state: "all-set", reportedAt: now - 2 * 3600000 }, now), { tone: "success", status: "All set", plugins: "—", lastReport: "2 h ago", old: false });
-  assert.deepEqual(teamRowCells({ ...base, state: "missing", missing: ["Linear"], outdated: ["Deck"], pinned: ["Review"], reportedAt: now, stale: true }, now),
-    { tone: "warning", status: "Missing", plugins: "Linear, Deck, Review (pinned)", lastReport: "just now", old: true });
-  assert.equal(teamRowCells({ ...base, state: "no-report", reportedAt: null }, now).lastReport, "Never");
-  assert.equal(teamRowCells({ ...base, state: "unchecked", unchecked: ["Linear"] }, now).plugins, "Linear");
-  assert.equal(teamRowCells({ ...base, state: "remove", remove: ["Setup"] }, now).status, "Remove");
+  const base = { missing: [], outdated: [], pinned: [], unclear: [], unchecked: [], remove: [], reportedAt: now };
+  assert.deepEqual(installCell({ ...base, state: "all-set" }), { installed: true, label: "Installed" });
+  for (const state of ["outdated", "remove", "unchecked"]) assert.equal(installCell({ ...base, state, outdated: ["Deck"], remove: ["Setup"] }).installed, true, `${state} still has every plugin`);
+  assert.deepEqual(installCell({ ...base, state: "missing", missing: ["Linear", "Deck"] }), { installed: false, label: "Not installed", title: "Missing: Linear, Deck" });
+  assert.deepEqual(installCell({ ...base, state: "no-report", reportedAt: null }), { installed: false, label: "Not installed" });
+  assert.deepEqual(installCell({ ...base, state: "unclear", unclear: ["Linear"] }), { installed: false, label: "Not installed" });
 });
 
 test("plugin row: the action column keeps one control of one kind of slot in every state", () => {
@@ -174,10 +173,10 @@ function teamSession(viewerRole) {
     ev(viewer, PROFILE_KIND, [], JSON.stringify({ name: "Olga" })), ev(pk(2), PROFILE_KIND, [], JSON.stringify({ name: "Ben" })),
     ev(pk(3), PROFILE_KIND, [], JSON.stringify({ name: "agent-one" })), ev(pk(4), PROFILE_KIND, [], JSON.stringify({ name: "Cat" })),
     ev(viewer, STATUS_KIND, [["d", STATUS_D]], JSON.stringify({ v: 2, plugins: Object.fromEntries(CATALOG.map((c) => [c.id, current])), catalog: CATALOG.map((c) => c.id) })),
-    ev(viewer, STATUS_KIND, [["d", "enrichlayer.hub/not-people"]], JSON.stringify({ v: 1, pubkeys: [pk(3)] })),
+    ev(RELAY, STATUS_KIND, [["d", "enrichlayer.hub/not-people"]], JSON.stringify({ v: 1, pubkeys: [pk(3)] })),
   ];
   return {
-    viewer, relayAuthor: RELAY,
+    viewer, relayAuthor: RELAY, events,
     async readRemote(filters) {
       return events.filter((e) => filters.some((f) => f.kinds.includes(e.kind) && (!f.authors || f.authors.includes(e.pubkey)) &&
         (!f["#d"] || e.tags.some((t) => t[0] === "d" && f["#d"].includes(t[1])))));
@@ -185,7 +184,29 @@ function teamSession(viewerRole) {
   };
 }
 
-test("Team status: an always-visible section that loads by itself into a table", async () => {
+/** The name in a row, without the avatar initial. */
+const nameOf = (r) => text(find(r, (n) => n.props?.["data-el-person"] !== undefined)[0].children[1]);
+
+/** A session whose outbox accepts sends and adds them to the relay, so a saved list is read back. */
+function publishingSession(viewerRole) {
+  const s = teamSession(viewerRole);
+  const sent = [];
+  return Object.assign(s, {
+    sent,
+    outbox: {
+      supports: () => true,
+      send(input) {
+        const e = { ...ev(s.viewer, input.kind, input.tags, input.content), created_at: Math.floor(NOW / 1000) + sent.length };
+        sent.push(e);
+        s.events.push(e);
+        return e.id;
+      },
+      snapshot: () => sent.map((e) => ({ event: { id: e.id }, delivery: "accepted" })),
+    },
+  });
+}
+
+test("Team status: an always-visible section with a Name / Status table, people only", async () => {
   const p = page({ react: true, statuses: allInstalled(), session: teamSession("owner") });
   let tree = p.view();
   const section = () => find(tree, (n) => n.props?.["data-el-section"] === "team-status")[0];
@@ -195,40 +216,89 @@ test("Team status: an always-visible section that loads by itself into a table",
   tree = p.view();
   const table = find(section(), (n) => n.type === "table")[0];
   assert.ok(table, "a real table");
-  assert.deepEqual(find(table, (n) => n.type === "th").map(text), ["Person", "Status", "Plugins needing action", "Last report", ""]);
-  const rows = find(table, (n) => n.type === "tr" && n.props["data-state"]);
-  const person = (r) => find(r, (n) => n.props?.["data-label"] === "Person")[0];
-  assert.deepEqual(rows.map((r) => /Ben|Cat|Olga/.exec(text(person(r)))[0]), ["Ben", "Cat", "Olga"]);
-  assert.equal(text(find(person(rows[2]), (n) => n.props?.["data-el-role"] !== undefined)[0]), "owner", "role tag for admins");
-  assert.deepEqual(rows.map((r) => r.props["data-state"]), ["no-report", "no-report", "all-set"], "needs action first, then all set");
-  for (const r of rows) assert.ok(find(r, (n) => n.type === "td").every((td) => "data-label" in td.props), "cells carry labels for the stacked card layout");
-  const status = find(rows[2], (n) => n.props?.["data-label"] === "Status")[0];
-  assert.equal(text(status), "All set");
-  assert.match(text(section()), /1 agent excluded/);
+  assert.deepEqual(find(table, (n) => n.type === "th").map(text), ["Name", "Status"]);
+  const rows = find(table, (n) => n.type === "tr" && n.props["data-installed"]);
+  assert.deepEqual(rows.map((r) => nameOf(r)), ["Ben", "Cat", "Olga"], "Not installed first, then Installed, by name");
+  assert.deepEqual(rows.map((r) => text(find(r, (n) => n.props?.["data-label"] === "Status")[0])), ["Not installed", "Not installed", "Installed"]);
+  const dots = rows.map((r) => find(r, (n) => n.props?.["data-el-dot"])[0].props);
+  assert.deepEqual(dots.map((d) => d["data-el-dot"]), ["not-installed", "not-installed", "installed"]);
+  assert.ok(dots.every((d) => d["aria-hidden"] === "true"), "the dot is decoration; the text label carries the status");
+  for (const r of rows) assert.equal(find(r, (n) => n.type === "td").length, 2);
+  const all = text(section());
+  assert.doesNotMatch(all, /owner|No report|Out of date|Remove|Could not check|Last report|Old report|Not a person/);
+  const teamBar = find(tree, (n) => n.props?.["data-el-toolbar"] === "team")[0];
+  assert.equal(text(find(teamBar, (n) => n.props?.["data-el-toolbar-summary"] !== undefined)[0]), "1 of 3 people installed");
+  assert.match(all, /Showing people only\. 1 agent hidden\./);
   assert.ok(find(section(), (n) => n.props?.["data-el-action"] === "refresh" && find(tree, (t) => t.props?.["data-el-toolbar"] === "team").length).length, "Refresh in the section toolbar");
-  // Admin: Not a person in the last column (not on your own row), Undo under the table.
-  const actions = rows.map((r) => find(r, (n) => n.props?.["data-el-action"] === "not-a-person").length);
-  assert.deepEqual(actions, [1, 1, 0]);
-  const hidden = find(section(), (n) => n.props?.["data-el-section"] === "hidden-people")[0];
-  assert.match(text(hidden), /Hidden as not people \(1\)/);
-  assert.match(text(hidden), /agent-one/);
-  assert.equal(find(hidden, (n) => n.props?.["data-el-action"] === "undo-not-a-person").length, 1);
-  // Confirm first: the action asks before it publishes.
-  find(rows[0], (n) => n.props?.["data-el-action"] === "not-a-person")[0].props.onClick();
-  tree = p.view();
-  assert.match(text(section()), /Hide Ben for everyone\?/);
-  assert.equal(find(section(), (n) => n.props?.["data-el-action"] === "confirm-not-a-person").length, 1);
+  for (const r of rows) assert.equal(find(r, (n) => n.type === "button").length, 0, "no per-row controls");
   p.stop();
 });
 
-test("Team status: a member sees no admin column and no Undo", async () => {
+test("Team status: an admin opens Hide agents, picks agents and saves the list once; Manage restores one", async () => {
+  const session = publishingSession("owner");
+  const p = page({ react: true, statuses: allInstalled(), session });
+  p.view();
+  await settle();
+  let tree = p.view();
+  const act = (name) => find(tree, (n) => n.props?.["data-el-action"] === name);
+  const panel = () => find(tree, (n) => n.props?.["data-el-section"] === "hide-agents")[0];
+  assert.match(text(tree), /Agents showing up here\?Hide agents/);
+  assert.match(text(tree), /1 agent hidden\.·Manage/);
+  assert.equal(panel(), undefined, "closed until asked");
+  act("hide-agents")[0].props.onClick();
+  tree = p.view();
+  assert.match(text(panel()), /Which of these are agents\?/);
+  const boxes = () => find(panel(), (n) => n.type === "input" && n.props.type === "checkbox");
+  const names = () => find(panel(), (n) => n.type === "label").map((l) => [text(l), find(l, (n) => n.type === "input")[0].props.checked]);
+  assert.deepEqual(names(), [["Aagent-one", true], ["BBen", false], ["CCat", false]], "the hidden one checked, then visible members (not yourself), with avatars");
+  assert.equal(act("hide-agents").length, 0);
+  // Cancel closes without publishing.
+  act("cancel-agents")[0].props.onClick();
+  tree = p.view();
+  assert.equal(panel(), undefined);
+  assert.equal(session.sent.length, 0);
+  // Mark Cat, save: one list with both.
+  act("hide-agents")[0].props.onClick();
+  tree = p.view();
+  boxes().find((b) => b.props["data-el-agent-choice"] === pk(4)).props.onChange();
+  tree = p.view();
+  act("save-agents")[0].props.onClick();
+  await settle();
+  tree = p.view();
+  assert.equal(session.sent.length, 1, "published once");
+  assert.deepEqual(JSON.parse(session.sent[0].content), { v: 1, pubkeys: [pk(4)] }, "your own list; the relay's entry stays the relay's");
+  assert.equal(panel(), undefined, "closes after saving");
+  await settle();
+  tree = p.view();
+  assert.deepEqual(find(tree, (n) => n.type === "tr" && n.props["data-installed"]).map(nameOf), ["Ben", "Olga"]);
+  assert.match(text(tree), /Showing people only\. 2 agents hidden\./);
+  // Manage: uncheck agent-one to restore it.
+  act("manage-agents")[0].props.onClick();
+  tree = p.view();
+  assert.deepEqual(boxes().filter((b) => b.props.checked).map((b) => b.props["data-el-agent-choice"]), [pk(3), pk(4)]);
+  boxes().find((b) => b.props["data-el-agent-choice"] === pk(3)).props.onChange();
+  tree = p.view();
+  act("save-agents")[0].props.onClick();
+  await settle();
+  tree = p.view();
+  await settle();
+  tree = p.view();
+  assert.equal(session.sent.length, 2);
+  assert.deepEqual(JSON.parse(session.sent[1].content), { v: 1, pubkeys: [pk(4)], shown: [pk(3)] });
+  assert.ok(find(tree, (n) => n.type === "tr" && n.props["data-installed"]).some((r) => /agent-one/.test(text(r))), "restored");
+  p.stop();
+});
+
+test("Team status: a member sees only the hidden-agents count, with no controls", async () => {
   const p = page({ react: true, statuses: allInstalled(), session: teamSession("member") });
   p.view();
   await settle();
   const tree = p.view();
   const table = find(tree, (n) => n.type === "table")[0];
-  assert.deepEqual(find(table, (n) => n.type === "th").map(text), ["Person", "Status", "Plugins needing action", "Last report"]);
-  assert.equal(find(tree, (n) => n.props?.["data-el-action"] === "not-a-person").length, 0);
-  assert.equal(find(tree, (n) => n.props?.["data-el-action"] === "undo-not-a-person").length, 0);
+  assert.deepEqual(find(table, (n) => n.type === "th").map(text), ["Name", "Status"]);
+  const section = text(find(tree, (n) => n.props?.["data-el-section"] === "team-status")[0]);
+  assert.match(section, /Showing people only\. 1 agent hidden\./);
+  assert.doesNotMatch(section, /Manage|Hide agents|Agents showing up here/);
+  for (const a of ["hide-agents", "manage-agents", "save-agents"]) assert.equal(find(tree, (n) => n.props?.["data-el-action"] === a).length, 0);
   p.stop();
 });

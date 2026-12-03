@@ -1,4 +1,4 @@
-// "Not a person": admin-published hidden-identity lists, applied in Team status, the agent tool and the CLI.
+// Hidden agents: admin-published hidden-identity lists, applied in Team status, the agent tool and the CLI.
 // Fake pubkeys only.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -8,7 +8,7 @@ import { bytesToHex } from "nostr-tools/utils";
 import {
   CATALOG, NOT_PEOPLE_D, PROFILE_KIND, ROSTER_KIND, STATUS_D, STATUS_KIND, buildNotPeoplePayload, buildTeamRows, groupTeam,
   loadTeam, nextNotPeopleList, notPeopleChange, notPeopleEventInput, parseNotPeopleEvent, registerHubAgentTools,
-  resolveNotPeople, rosterAdmins, teamStatusModel, teamSummary,
+  hideAgentsChange, resolveNotPeople, rosterAdmins, teamStatusModel, teamSummary,
 } from "./plugin.js";
 import { main } from "./report.mjs";
 
@@ -121,7 +121,7 @@ test("buildTeamRows: hidden identities leave rows and counts, like bots", () => 
   assert.doesNotMatch(teamSummary({ ...team.counts, hidden: 0 }), /agent/);
 });
 
-test("UI (loadTeam + teamStatusModel): hidden rows leave the list; admins get Not a person and Undo, members do not", async () => {
+test("UI (loadTeam + teamStatusModel): hidden rows leave the list; admins can manage the list, members only see the count", async () => {
   const events = [...base(), listEv(ADAM, { v: 1, pubkeys: [AGENT1] }), listEv(MIA, { v: 1, pubkeys: [PAT] })];
   const session = fakeSession(events);
   const team = await loadTeam(session, CATALOG, NOW);
@@ -134,13 +134,16 @@ test("UI (loadTeam + teamStatusModel): hidden rows leave the list; admins get No
 
   const admin = teamStatusModel(team, OLGA);
   assert.equal(admin.canManage, true);
-  assert.match(admin.summary, /1 agent excluded/);
-  assert.ok(admin.rows.every((r) => r.canHide === (r.pubkey !== OLGA)), "every row but your own");
-  assert.deepEqual(admin.hidden.map((p) => [p.name, p.canUndo]), [["agent-one", true]]);
+  assert.equal(admin.summary, "2 of 5 people installed");
+  assert.equal(admin.agentsLine, "Showing people only. 1 agent hidden.");
+  assert.deepEqual(admin.candidates.map((r) => r.name).sort(), ["Adam", "Mia", "Pat", "agent-two"], "every visible member but yourself");
+  assert.deepEqual(admin.hidden.map((p) => p.name), ["agent-one"]);
+  assert.ok(admin.rows.every((r) => !("canHide" in r)), "no per-row control");
   const member = teamStatusModel(team, MIA);
   assert.equal(member.canManage, false);
-  assert.ok(member.rows.every((r) => !r.canHide));
-  assert.ok(member.hidden.every((p) => !p.canUndo));
+  assert.equal(member.agentsLine, "Showing people only. 1 agent hidden.");
+  assert.deepEqual(member.candidates, []);
+  assert.deepEqual(hideAgentsChange([AGENT1], [AGENT2]), { hide: [AGENT2], show: [AGENT1] });
 
   // Olga hides agent-two: her own list starts from scratch and keeps Adam's entry to Adam.
   const hide = notPeopleChange(team, OLGA, { hide: [AGENT2] });
@@ -162,7 +165,7 @@ test("roster unreadable: lists ignored, people stay visible, noted; a failed lis
   assert.equal(noRoster.rosterAvailable, false);
   assert.equal(noRoster.counts.hidden, 0);
   assert.match(noRoster.notPeopleNote, /not applied because the member list could not be read/);
-  assert.ok(groupTeam(noRoster, { now: NOW }).notes.some((n) => /Not a person/.test(n)));
+  assert.ok(groupTeam(noRoster, { now: NOW }).notes.some((n) => /hidden-agent lists were not applied/.test(n)));
   const listFail = await loadTeam(fakeSession(events, { fail: (f) => f[0]["#d"]?.includes(NOT_PEOPLE_D) }), CATALOG, NOW);
   assert.ok(listFail.rows.some((r) => r.pubkey === AGENT1), "kept visible");
   assert.match(listFail.notPeopleNote, /could not be read \(restricted\)/);

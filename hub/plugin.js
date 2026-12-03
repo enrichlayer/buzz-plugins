@@ -642,7 +642,7 @@ export function parseArchived(events, authorities) {
   return new Set((list?.tags ?? []).filter((t) => Array.isArray(t) && t[0] === "p" && isHex(t[1])).map((t) => t[1]));
 }
 
-// ---- "Not a person": identities an admin hid from Team status ----
+// ---- Hidden agents: identities an admin hid from Team status ----
 //
 // Some agents run outside Buzz and carry no bot marker at all (no profile flag, no NIP-OA tag, no agent
 // records), so detectBots cannot see them. Owners and admins can hide those by hand. Each admin's Hub
@@ -855,7 +855,7 @@ export function reportRowState(report, ids, names = new Map(), retiredNames = RE
  * Joins the member roster with the latest reports. With roster null, lists the reporters only.
  * Drops bots (any detectBots signal, or profile isAgent) and archived identities; reporters who are
  * not members are left out. Bots are in no row and no count except counts.bots. Identities an admin
- * marked "Not a person" (hidden, from resolveNotPeople) are dropped the same way and counted in counts.hidden.
+ * hid as agents (hidden, from resolveNotPeople) are dropped the same way and counted in counts.hidden.
  * catalog: [{ id, name }] as this Hub knows it; a report that omits an id counts that id as unclear.
  * counts.missing, counts.outdated and counts.remove count people with any; one person can be in several.
  * profile(pk) -> { name?, picture?, isAgent?, nameIsFallback? } | undefined; no profile at all sets row.noProfile.
@@ -931,42 +931,50 @@ export function teamSummary(counts) {
 }
 
 /**
- * What Team status shows for a loadTeam result and the signed-in viewer: the summary, the rows (each
- * with canHide), and the "Hidden as not people" entries (each with canUndo). Only a roster owner/admin
+ * The in-app Team status cell for one row: { installed, label, title }. Installed means the person's
+ * latest report shows every catalog plugin installed (out of date, pinned or retired extras still count
+ * as installed); everything else, including no report, is "Not installed". title lists missing plugins.
+ */
+export function installCell(row) {
+  const installed = !!row?.reportedAt && !(row.missing ?? []).length && !(row.unclear ?? []).length;
+  const title = !installed && row?.missing?.length ? `Missing: ${row.missing.join(", ")}` : undefined;
+  return { installed, label: installed ? "Installed" : "Not installed", ...(title ? { title } : {}) };
+}
+
+const agentsText = (n) => `${n} agent${n === 1 ? "" : "s"} hidden`;
+
+/**
+ * What the in-app Team status shows for a loadTeam result and the signed-in viewer: summary
+ * ("N of M people installed"), rows (Not installed first, then Installed, by name; each with install),
+ * agentsHidden (automatic bots plus admin-hidden agents), agentsLine, hidden (admin-hidden agents) and
+ * candidates (visible members an admin may mark as agents; never the viewer). Only a roster owner/admin
  * manages the list, and only when the lists were read (otherwise a publish could drop entries).
  */
 export function teamStatusModel(team, viewer) {
   const canManage = !!team?.rosterAvailable && !team?.notPeopleNote && isHex(viewer) && (team?.admins ?? []).includes(viewer);
+  const rows = (team?.rows ?? []).map((row) => ({ ...row, install: installCell(row) }))
+    .sort((a, b) => Number(a.install.installed) - Number(b.install.installed) || a.name.localeCompare(b.name));
+  const installed = rows.filter((r) => r.install.installed).length;
+  const agentsHidden = (team?.counts?.bots ?? 0) + (team?.counts?.hidden ?? 0);
   return {
     canManage,
-    summary: teamSummary(team?.counts ?? {}),
-    rows: (team?.rows ?? []).map((row) => ({ ...row, canHide: canManage && row.pubkey !== viewer })),
-    hidden: (team?.hiddenPeople ?? []).map((p) => ({ ...p, canUndo: canManage })),
+    summary: `${installed} of ${rows.length} people installed`,
+    rows,
+    agentsHidden,
+    agentsLine: `Showing people only. ${agentsText(agentsHidden)}.`,
+    hidden: team?.hiddenPeople ?? [],
+    candidates: canManage ? rows.filter((r) => r.pubkey !== viewer).map(({ pubkey, name, picture }) => ({ pubkey, name, picture })) : [],
   };
 }
 
-const TEAM_CHIP = {
-  "all-set": ["success", "All set"], missing: ["warning", "Missing"], outdated: ["warning", "Out of date"], remove: ["warning", "Remove"],
-  unclear: ["unknown", "Could not check"], unchecked: ["unknown", "Could not check"], "no-report": ["outline", "No report"],
-};
-
-/**
- * The Team status table cells for one row: { tone, status, plugins, lastReport, old }. plugins is the
- * comma list of plugins needing action ("—" when none); lastReport is the report age or "Never".
- */
-export function teamRowCells(row, now) {
-  const [tone, status] = TEAM_CHIP[row?.state] ?? TEAM_CHIP.unclear;
-  const names = [...(row?.missing ?? []), ...(row?.outdated ?? []), ...(row?.pinned ?? []).map((n) => `${n} (pinned)`), ...(row?.remove ?? [])];
-  if (!names.length && (row?.state === "unclear" || row?.state === "unchecked")) names.push(...(row.unclear ?? []), ...(row.unchecked ?? []));
-  return {
-    tone, status,
-    plugins: names.length ? names.join(", ") : "—",
-    lastReport: row?.reportedAt ? ageText(row.reportedAt, now) : "Never",
-    old: !!row?.stale,
-  };
+/** The hide/show change an admin's "Which of these are agents?" selection makes against the hidden list. */
+export function hideAgentsChange(hiddenPubkeys, selected) {
+  const was = new Set(hiddenPubkeys);
+  const now = new Set(selected);
+  return { hide: [...now].filter((pk) => !was.has(pk)), show: [...was].filter((pk) => !now.has(pk)) };
 }
 
-/** The viewer's next "Not a person" event input after hiding `hide` / undoing `show` (team: loadTeam output). */
+/** The viewer's next hidden-agents list event input after hiding `hide` / restoring `show` (team: loadTeam output). */
 export function notPeopleChange(team, viewer, { hide = [], show = [] } = {}) {
   const own = team?.notPeopleLists?.[viewer];
   const hidden = new Set((team?.hiddenPeople ?? []).map((p) => p.pubkey));
@@ -1030,7 +1038,7 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
   if (!team?.rosterAvailable) notes.push(`The member list could not be read${team?.rosterNote ? ` (${team.rosterNote})` : ""}: only people whose EL Hub has reported are listed, so "No report" is incomplete.`);
   if (team?.botNote) notes.push(team.botNote);
   if (team?.notPeopleNote) notes.push(team.notPeopleNote);
-  const summary = `${counts.needsAction} of ${counts.people} people need action: ${counts.noReport} no report, ${counts.missing} missing, ${counts.outOfDate} out of date, ${counts.remove ? `${counts.remove} remove old plugins, ` : ""}${counts.couldNotCheck} could not check; ${counts.allSet} all set. ${counts.botsExcluded} bot${counts.botsExcluded === 1 ? "" : "s"} excluded.${counts.agentsExcluded ? ` ${counts.agentsExcluded} agent${counts.agentsExcluded === 1 ? "" : "s"} excluded (marked not a person by an admin).` : ""}`;
+  const summary = `${counts.needsAction} of ${counts.people} people need action: ${counts.noReport} no report, ${counts.missing} missing, ${counts.outOfDate} out of date, ${counts.remove ? `${counts.remove} remove old plugins, ` : ""}${counts.couldNotCheck} could not check; ${counts.allSet} all set. ${counts.botsExcluded} bot${counts.botsExcluded === 1 ? "" : "s"} excluded.${counts.agentsExcluded ? ` ${counts.agentsExcluded} agent${counts.agentsExcluded === 1 ? "" : "s"} excluded (hidden as agents by an admin).` : ""}`;
   return { summary, generatedAt: new Date(now).toISOString(), filter, rosterAvailable: !!team?.rosterAvailable, counts, groups, notes };
 }
 
@@ -1115,7 +1123,7 @@ export function confirmSend(outbox, input, timeoutMs = REPORT_CONFIRM_MS) {
   });
 }
 
-/** Publishes a "Not a person" list through the same kind 30315 + confirmSend path as the status report. Resolves "" or an error sentence. */
+/** Publishes a hidden-agents list through the same kind 30315 + confirmSend path as the status report. Resolves "" or an error sentence. */
 export async function publishNotPeople(session, input) {
   const outbox = session?.outbox;
   const viewer = session?.viewer;
@@ -1166,7 +1174,7 @@ export async function loadTeam(session, catalog, now = Date.now()) {
     ]));
   }
   if (authorities.length) signalReads.push(readConfirmed(session, [{ kinds: [CHANNEL_MEMBERS_KIND], authors: authorities, limit: 500 }]));
-  // "Not a person" lists: only from current owners/admins and the relay key, and only with a member list.
+  // Hidden-agent lists: only from current owners/admins and the relay key, and only with a member list.
   const listAuthors = roster ? [...new Set([...rosterAdmins(roster), ...authorities])] : [];
   const listRead = listAuthors.length
     ? readConfirmed(session, [{ kinds: [STATUS_KIND], "#d": [NOT_PEOPLE_D], authors: listAuthors, limit: listAuthors.length * 2 }]).then((v) => ({ ok: true, v }), (e) => ({ ok: false, e }))
@@ -1194,14 +1202,15 @@ export async function loadTeam(session, catalog, now = Date.now()) {
   const bots = detectBots({ pubkeys, roster, events: [...signalEvents, ...reportRead.value], authorities, profile: buzzProfile });
   const notPeople = resolveNotPeople(listResult.ok ? listResult.v : [], { roster, authorities });
   const notPeopleNote = !roster
-    ? "Admins' \"Not a person\" lists were not applied because the member list could not be read, so everyone stays listed."
-    : !listResult.ok ? `The "Not a person" lists could not be read (${errText(listResult.e)}); agents an admin hid may be listed as people.` : "";
+    ? "Admins' hidden-agent lists were not applied because the member list could not be read, so everyone stays listed."
+    : !listResult.ok ? `The hidden-agent lists could not be read (${errText(listResult.e)}); agents an admin hid may be listed as people.` : "";
   const team = buildTeamRows({ roster, reports, catalog, profile, archived, bots, hidden: notPeople.hidden, now });
   const hiddenPeople = [...notPeople.hidden].map((pubkey) => {
     let p;
     try { p = profile(pubkey); } catch {}
     const name = typeof p?.name === "string" && p.name.trim() && !p.nameIsFallback ? p.name.trim() : `${pubkey.slice(0, 8)}…`;
-    return { pubkey, name };
+    const picture = typeof p?.picture === "string" && /^https:\/\//.test(p.picture) ? p.picture : undefined;
+    return { pubkey, name, ...(picture ? { picture } : {}) };
   }).sort((a, b) => a.name.localeCompare(b.name));
   return {
     ...team, rosterNote, ...(botNote ? { botNote } : {}), ...(notPeopleNote ? { notPeopleNote } : {}), botSignals: Object.fromEntries(bots),
@@ -1219,7 +1228,7 @@ export const TEAM_TOOL = {
     "who is missing plugins, whose plugins are out of date or pinned to an old version, who still has a plugin we " +
     "no longer use installed (Remove: X), and who is all set. " +
     "Use for questions like \"who hasn't installed EL Hub / the team plugins?\", \"who is out of date?\" or " +
-    "\"plugin install report\". People only: bots and agents are excluded, including identities an owner/admin marked \"Not a person\". Reads only; never publishes. " +
+    "\"plugin install report\". People only: bots and agents are excluded, including agents an owner/admin hid in Team status. Reads only; never publishes. " +
     "Returns JSON with summary (one line to quote), counts and groups noReport, missing, outOfDate, remove, couldNotCheck, allSet.",
   inputSchema: {
     type: "object", additionalProperties: false,
@@ -1873,13 +1882,19 @@ export function apply(ctx) {
     [data-el-hub] [data-el-team-table] { width: 100%; border-collapse: collapse; border: 1px solid var(--border); font-size: .875rem; }
     [data-el-hub] [data-el-team-table] th { text-align: start; font-weight: 500; color: var(--muted-foreground); padding: .625rem 1rem; border-bottom: 1px solid var(--border); white-space: nowrap; }
     [data-el-hub] [data-el-team-table] td { padding: .75rem 1rem; vertical-align: middle; border-top: 1px solid var(--border); }
-    [data-el-hub] [data-el-team-table] td[data-label="Last report"] { white-space: nowrap; }
-    [data-el-hub] [data-el-team-table] td[data-label="Last report"] [data-el-badge] { margin-inline-start: .5rem; }
-    [data-el-hub] [data-el-team-table] [data-el-cell-action] { width: 1%; white-space: nowrap; text-align: end; }
+    [data-el-hub] [data-el-team-table] td[data-label="Status"] { white-space: nowrap; }
     [data-el-hub] [data-el-person] { display: inline-flex; align-items: center; gap: .75rem; font-weight: 600; min-width: 0; }
-    [data-el-hub] [data-el-role] { margin-inline-start: .5rem; font-weight: 400; }
+    [data-el-hub] [data-el-install] { display: inline-flex; align-items: center; gap: .5rem; }
+    [data-el-hub] [data-el-dot] { width: .625rem; height: .625rem; border-radius: 50%; flex: 0 0 auto; background: #dc2626; }
+    [data-el-hub] [data-el-dot="installed"] { background: #16a34a; }
     [data-el-hub] [data-el-size="sm"] { --el-control-min-height: 28px; padding-inline: 8px !important; font-size: .8125rem !important; }
-    [data-el-hub] [data-el-confirm] { display: inline-flex; align-items: center; gap: .375rem; flex-wrap: wrap; justify-content: flex-end; white-space: normal; }
+    [data-el-hub] [data-el-agents] { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; color: var(--muted-foreground); }
+    [data-el-hub] [data-el-section="hide-agents"] { display: grid; gap: .75rem; margin: 0; padding: 1rem; border: 1px solid var(--border); min-width: 0; }
+    [data-el-hub] [data-el-section="hide-agents"] legend { font-weight: 600; padding-inline: .25rem; }
+    [data-el-hub] [data-el-section="hide-agents"] ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+    [data-el-hub] [data-el-section="hide-agents"] li { display: block; padding: 0; border: 0; }
+    [data-el-hub] [data-el-section="hide-agents"] label { display: inline-flex; align-items: center; gap: .75rem; cursor: pointer; }
+    [data-el-hub] [data-el-section="hide-agents"] li button { width: auto; }
     [data-el-hub] [data-el-hub-footer] { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
     @container (max-width: 39.99rem) {
       [data-el-hub] [data-el-toolbar-actions] { flex-basis: 100%; justify-content: flex-start; margin-inline-start: 0; }
@@ -1891,9 +1906,8 @@ export function apply(ctx) {
       [data-el-hub] [data-el-team-table] tbody tr:first-child { border-top: 0; }
       [data-el-hub] [data-el-team-table] td { border: 0; padding: .25rem 0; display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: .75rem; align-items: center; }
       [data-el-hub] [data-el-team-table] td::before { content: attr(data-label); color: var(--muted-foreground); font-size: .8125rem; }
-      [data-el-hub] [data-el-team-table] td[data-label="Person"] { display: block; padding-bottom: .5rem; }
-      [data-el-hub] [data-el-team-table] td[data-label="Person"]::before, [data-el-hub] [data-el-team-table] [data-el-cell-action]::before { content: none; }
-      [data-el-hub] [data-el-team-table] [data-el-cell-action] { display: flex; width: auto; justify-content: flex-start; padding-top: .5rem; }
+      [data-el-hub] [data-el-team-table] td[data-label="Name"] { display: block; padding-bottom: .5rem; }
+      [data-el-hub] [data-el-team-table] td[data-label="Name"]::before { content: none; }
     }
     @container (max-width: 29rem) {
       [data-el-hub] li { flex-direction: column; align-items: stretch; gap: .75rem; }
@@ -1916,23 +1930,17 @@ export function apply(ctx) {
   }
 
   /**
-   * Who on the team has every plugin: an always-visible section with a table. Loads when the page opens;
-   * reads the relay and writes nothing, except an admin's own "Not a person" list after confirming.
+   * Who on the team has every plugin: an always-visible section with a two-column table (Name, Status).
+   * Reads the relay and writes nothing, except an admin's own hidden-agents list when they save the
+   * "Which of these are agents?" panel.
    */
   function TeamStatus({ pageProps }) {
     const [view, setView] = React.useState({ loading: true });
     const [nonce, setNonce] = React.useState(0);
-    const [confirming, setConfirming] = React.useState(null);
+    const [picking, setPicking] = React.useState(null);
     const [action, setAction] = React.useState({ busy: false, error: "" });
     const session = (pageProps?.session && typeof pageProps.session === "object" ? pageProps.session : undefined) ?? getSession();
     const viewer = session?.viewer;
-    async function changeNotPeople(change) {
-      setAction({ busy: true, error: "" });
-      const error = await publishNotPeople(session, notPeopleChange(view, viewer, change));
-      setConfirming(null);
-      setAction({ busy: false, error });
-      if (!error) setNonce((n) => n + 1);
-    }
     React.useEffect(() => {
       let live = true;
       setView((v) => ({ ...v, loading: true }));
@@ -1941,6 +1949,15 @@ export function apply(ctx) {
     }, [nonce, session]);
     const now = Date.now();
     const model = view.rows && !view.error ? teamStatusModel(view, viewer) : null;
+    const openPanel = () => { setAction({ busy: false, error: "" }); setPicking(model.hidden.map((p) => p.pubkey)); };
+    async function saveAgents() {
+      const change = hideAgentsChange(model.hidden.map((p) => p.pubkey), picking);
+      if (!change.hide.length && !change.show.length) { setPicking(null); return; }
+      setAction({ busy: true, error: "" });
+      const error = await publishNotPeople(session, notPeopleChange(view, viewer, change));
+      setAction({ busy: false, error });
+      if (!error) { setPicking(null); setNonce((n) => n + 1); }
+    }
     const toolbar = h("div", { "data-el-toolbar": "team" },
       h("span", { role: "status", "aria-live": "polite", "data-el-toolbar-summary": "" },
         model ? model.summary : view.error ? "Could not load" : "Loading…"),
@@ -1952,45 +1969,46 @@ export function apply(ctx) {
     else if (!model) body = h("p", { "data-el-muted": "" }, "Loading team status…");
     else {
       const small = { ...button(), "data-el-size": "sm", disabled: action.busy };
-      const hideCell = (row) => {
-        if (!row.canHide) return null;
-        if (confirming !== row.pubkey) return h("button", { ...small, "data-el-action": "not-a-person", title: "Hide this identity from Team status for everyone (admins only)", "aria-label": `${row.name} is not a person`, onClick: () => setConfirming(row.pubkey) }, "Not a person");
-        return h("span", { role: "group", "aria-label": `Hide ${row.name}`, "data-el-confirm": "" },
-          h("small", null, `Hide ${row.name} for everyone?`),
-          h("button", { ...small, "data-el-action": "confirm-not-a-person", onClick: () => void changeNotPeople({ hide: [row.pubkey] }) }, "Hide"),
-          h("button", { ...small, "data-el-action": "cancel-not-a-person", onClick: () => setConfirming(null) }, "Cancel"));
-      };
-      const columns = ["Person", "Status", "Plugins needing action", "Last report", ...(model.canManage ? [""] : [])];
+      const picked = new Set(picking ?? []);
+      const toggle = (pk) => setPicking((cur) => (cur.includes(pk) ? cur.filter((x) => x !== pk) : [...cur, pk]));
+      const choices = [...model.hidden, ...model.candidates];
+      const panel = picking ? h("fieldset", { "data-el-section": "hide-agents" },
+        h("legend", null, "Which of these are agents?"),
+        h("p", { "data-el-muted": "" }, `Checked identities are hidden from Team status for everyone. Uncheck one to show it again.${view.counts?.bots ? " Agents Buzz already marks are hidden automatically and are not listed." : ""}`),
+        choices.length
+          ? h("ul", { "aria-label": "Team members" }, choices.map((p) => h("li", { key: p.pubkey },
+              h("label", null,
+                h("input", { type: "checkbox", "data-el-agent-choice": p.pubkey, checked: picked.has(p.pubkey), disabled: action.busy, onChange: () => toggle(p.pubkey) }),
+                h(Avatar, { row: p, session }),
+                h("span", null, p.name)))))
+          : h("p", { "data-el-muted": "" }, "Nobody to choose from."),
+        h("div", { "data-el-notice-actions": "" },
+          h("button", { ...button(true), disabled: action.busy, "aria-busy": action.busy || undefined, "data-el-action": "save-agents", onClick: () => void saveAgents() }, "Save"),
+          h("button", { ...button(), disabled: action.busy, "data-el-action": "cancel-agents", onClick: () => { setPicking(null); setAction({ busy: false, error: "" }); } }, "Cancel"))) : null;
       body = h(React.Fragment, null,
         view.rosterAvailable
-          ? h("p", { "data-el-muted": "" }, `Community members, people only${view.counts.bots ? ` (${view.counts.bots} bot${view.counts.bots === 1 ? "" : "s"} excluded)` : ""}. Each person's EL Hub reports when Buzz starts and when a plugin or its update status changes. Out of date means that person's Buzz found a newer version or the plugin is pinned to an old version.${model.canManage ? " As an admin you can mark an identity \"Not a person\" to hide it for everyone." : ""}`)
+          ? h("p", { "data-el-muted": "" }, "Installed means the person's latest EL Hub report shows every team plugin installed.")
           : h("p", { role: "alert" }, `The member list could not be read (${view.rosterNote}), so this lists only people whose EL Hub has reported. Members without EL Hub are not shown.`),
         view.botNote ? h("p", { role: "status" }, view.botNote) : null,
         view.notPeopleNote ? h("p", { role: "status" }, view.notPeopleNote) : null,
-        action.error ? h("p", { role: "alert" }, action.error) : null,
         model.rows.length
           ? h("table", { "data-el-team-table": "", "aria-label": "Team status" },
-              h("thead", null, h("tr", null, columns.map((c, i) => h("th", { key: i, scope: "col", ...(c ? {} : { "aria-label": "Actions" }) }, c)))),
-              h("tbody", null, model.rows.map((row) => {
-                const cells = teamRowCells(row, now);
-                return h("tr", { key: row.pubkey, "data-state": row.state },
-                  h("td", { "data-label": "Person" },
-                    h("span", { "data-el-person": "" }, h(Avatar, { row, session }),
-                      h("span", null, row.name,
-                        row.role && row.role !== "member" ? h("span", { "data-el-badge": "outline", "data-el-role": "" }, row.role) : null,
-                        row.noProfile ? h("small", { "data-el-muted": "" }, ` (${NO_PROFILE_LABEL})`) : null))),
-                  h("td", { "data-label": "Status" }, h("span", { "data-el-badge": cells.tone, title: teamStatusLine(row) }, cells.status)),
-                  h("td", { "data-label": "Plugins needing action" }, cells.plugins),
-                  h("td", { "data-label": "Last report" }, h("span", null, cells.lastReport, cells.old ? h("span", { "data-el-badge": "warning", "data-el-old": "" }, "Old report") : null)),
-                  model.canManage ? h("td", { "data-label": "", "data-el-cell-action": "" }, hideCell(row)) : null);
-              })))
+              h("thead", null, h("tr", null, ["Name", "Status"].map((c) => h("th", { key: c, scope: "col" }, c)))),
+              h("tbody", null, model.rows.map((row) => h("tr", { key: row.pubkey, "data-installed": String(row.install.installed) },
+                h("td", { "data-label": "Name" }, h("span", { "data-el-person": "" }, h(Avatar, { row, session }), h("span", null, row.name))),
+                h("td", { "data-label": "Status" },
+                  h("span", { "data-el-install": "", ...(row.install.title ? { title: row.install.title } : {}) },
+                    h("span", { "data-el-dot": row.install.installed ? "installed" : "not-installed", "aria-hidden": "true" }),
+                    row.install.label))))))
           : h("p", { "data-el-muted": "" }, "Nobody to show yet."),
-        model.hidden.length ? h("details", { "data-el-section": "hidden-people" },
-          h("summary", null, `Hidden as not people (${model.hidden.length})`),
-          h("p", null, "An owner or admin marked these identities as not a person (agents Buzz has no marker for). They are left out of the table and the counts for everyone."),
-          h("ul", { "aria-label": "Hidden as not people" }, model.hidden.map((p) => h("li", { key: p.pubkey },
-            h("div", null, h("h2", null, p.name), h("p", null, `${p.pubkey.slice(0, 8)}…${p.pubkey.slice(-4)}`)),
-            p.canUndo ? h("div", { "data-el-row-action": "" }, h("button", { ...button(), disabled: action.busy, "data-el-action": "undo-not-a-person", "aria-label": `Undo: show ${p.name} again`, onClick: () => void changeNotPeople({ show: [p.pubkey] }) }, "Undo")) : null)))) : null);
+        h("p", { "data-el-agents": "" },
+          h("span", null, model.agentsLine),
+          model.canManage && model.hidden.length && !picking ? h(React.Fragment, null, h("span", { "aria-hidden": "true" }, "·"),
+            h("button", { ...small, "data-el-action": "manage-agents", onClick: openPanel }, "Manage")) : null),
+        model.canManage && !picking ? h("p", { "data-el-agents": "" }, "Agents showing up here?",
+          h("button", { ...small, "data-el-action": "hide-agents", onClick: openPanel }, "Hide agents")) : null,
+        panel,
+        action.error ? h("p", { role: "alert" }, action.error) : null);
     }
     return h("section", { "data-el-section": "team-status", "aria-labelledby": "el-hub-team-title" },
       h("h2", { id: "el-hub-team-title", "data-el-section-title": "" }, "Team status"),
@@ -2348,9 +2366,10 @@ export function apply(ctx) {
       h("ul", { "aria-label": "Companion plugins" },
         rows.map((row, i) => h(PluginRow, { key: row.id ?? i, row, status: statuses[row.id], detail: details[row.id], first: row === first }))),
       h(RetiredRows, null),
+      // Team status right after the plugin list; every collapsible/secondary section below it.
+      h(TeamStatus, { pageProps: props }),
       h(OldSourceHint, null),
       h(Readiness, null),
-      h(TeamStatus, { pageProps: props }),
       h(SetupReport, { extraLines: () => state.retired.map((id) => `Remove: ${RETIRED.find((r) => r.id === id)?.name ?? id} (${id}), no longer used`) }),
       h(Diagnostics, { pageProps: props }),
       h(MoreLinks, null));

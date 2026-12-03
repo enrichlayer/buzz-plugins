@@ -22,6 +22,26 @@ test("Hub renders Plugins, Readiness, Team status, setup report and Diagnostics"
   m.stop();
 });
 
+test("Hub page order: header, toolbar, plugin list, Team status, then the collapsibles, footer last", () => {
+  const m = mount({ statuses: Object.fromEntries(CATALOG.map((c) => [c.id, "installed"])) });
+  const main = m.pages.find((p) => p.id === "main");
+  const hub = render(fakeReact.createElement(main.component, {}));
+  const label = (n) => {
+    const p = n.props ?? {};
+    if (n.type === "style") return null;
+    if (n.type === "header") return "header";
+    if (p["data-el-toolbar"] === "plugins") return "toolbar";
+    if (n.type === "ul" && p["aria-label"] === "Companion plugins") return "plugins";
+    if (p["data-el-section"]) return p["data-el-section"];
+    if (n.type === "details" && /^Diagnostics/.test(text(n.children.find((c) => c?.type === "summary")))) return "diagnostics";
+    if (n.type === "footer" || p["data-el-hub-footer"] !== undefined) return "footer";
+    return `other:${n.type}`;
+  };
+  const order = hub.children.filter((c) => c && typeof c === "object").map(label).filter(Boolean);
+  assert.deepEqual(order, ["header", "toolbar", "plugins", "team-status", "old-source", "readiness", "report", "diagnostics", "footer"]);
+  m.stop();
+});
+
 test("Browse channels page renders without a channel directory", () => {
   const m = mount();
   const page = m.pages.find((p) => p.id === "channels");
