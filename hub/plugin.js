@@ -2,7 +2,8 @@ const BUZZ_COMPONENT_CSS = "/* Buzz adapter for el-lander packages/ui/{Buttons,I
 // EL Hub: one page that lists the team plugins, shows which are installed, opens Buzz's own
 // install review for each missing one, and reminds people while something is missing.
 // Buzz plugin API v1: single self-contained module, React from ctx.react, no imports, no build step.
-// No host grants, no network, no secrets. The only write is one localStorage key for the reminder time.
+// No host grants, no network, no secrets. Local writes: two localStorage keys (reminder time, last status report).
+// Relay write: one team-status report per person (see "Team status" below), plugin install states only.
 //
 // Add it once (Settings > Plugins > Add a plugin, this repository, folder `hub`), then install the
 // rest from its page. It never installs silently: every Install button opens Buzz's review.
@@ -40,8 +41,9 @@ const INSTALL_HINT = "In Settings → Plugins → Manage plugins → Add, use gi
  */
 export const DIAGNOSTIC_KINDS = [
   { kind: 9, label: "channel message (baseline)" },
-  { kind: 1078, label: "regular app event (candidate: status report)" },
-  { kind: 30078, label: "addressable app data (candidate: catalog and per-person status)" },
+  { kind: 1078, label: "regular app event (not in the Buzz write list)" },
+  { kind: 30078, label: "addressable app data (Buzz signs it only as an encrypted channel recipe)" },
+  { kind: 30315, label: "user status (team status reports use this)" },
 ];
 
 // ---- Validation: same grammar as Buzz src/plugins/installer.ts (git sources) ----
@@ -202,13 +204,301 @@ export function reminderDue(missing, last, now) {
   return now - t >= REMINDER_GAP_MS;
 }
 
+// ---- Team status: one report per person, read by everyone in the community ----
+//
+// Kind: 30315 (NIP-38 user status) with its own d tag. Checked against upstream source:
+// - buzz-app signs every kind 30078 through `relay_kit_sign`, which only accepts an encrypted channel
+//   recipe, so a plain JSON 30078 is refused before it reaches the relay (30078 is not usable here).
+// - 30315 is in the native write list and `relay_sign` passes it without content rules; the relay
+//   stores it globally (not channel scoped), keyed by (pubkey, kind, d), and it is not an author-only
+//   kind, so any member can read anyone's. Buzz's own status UI reads only d = "general", so this
+//   d tag never shows up as a person's visible status.
+// The content is plugin install states and nothing else. Every community member can read it.
+export const STATUS_KIND = 30315;
+export const STATUS_D = "enrichlayer.hub/status";
+/** NIP-43 member list, signed by the relay: ["member", pubkey, role] tags. */
+export const ROSTER_KIND = 13534;
+/** NIP-IA archived identities, signed by the relay: ["p", pubkey] tags. */
+export const ARCHIVED_KIND = 13535;
+const REPORT_KEY = "enrichlayer.hub:lastReport";
+export const REPORT_REFRESH_MS = 24 * 60 * 60 * 1000;
+export const REPORT_STALE_MS = 7 * 24 * 60 * 60 * 1000;
+const REPORT_DEBOUNCE_MS = 3000;
+const REPORT_CONFIRM_MS = 15000;
+const REPORT_STATES = new Set(["installed", "not-installed", "unknown"]);
+const HEX64 = /^[0-9a-f]{64}$/;
+const isHex = (v) => typeof v === "string" && HEX64.test(v);
+
+/** Installer status ("installed" | "absent" | anything) to the reported word. */
+export function reportState(status) {
+  return status === "installed" ? "installed" : status === "absent" ? "not-installed" : "unknown";
+}
+
+/** The report content for this person: { v: 1, plugins: { id: state }, catalog: [ids], updatedAt }. */
+export function buildStatusPayload(statuses, ids, now) {
+  const catalog = [...new Set((Array.isArray(ids) ? ids : []).filter(isValidPluginId))];
+  const plugins = {};
+  for (const id of catalog) plugins[id] = reportState(statuses?.[id]);
+  return { v: 1, plugins, catalog, updatedAt: new Date(now).toISOString() };
+}
+
+/** Order-independent identity of a payload's meaning; updatedAt is left out on purpose. */
+export function reportKey(payload) {
+  const plugins = Object.entries(payload?.plugins ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return JSON.stringify([[...(payload?.catalog ?? [])].sort(), plugins]);
+}
+
+/** True when there is no usable last publish, the content changed, or the last one is 24h old (or in the future). */
+export function publishDue(last, key, now) {
+  if (!last || typeof last !== "object" || last.key !== key) return true;
+  const at = Number(last.at);
+  if (!Number.isFinite(at) || at <= 0 || at > now) return true;
+  return now - at >= REPORT_REFRESH_MS;
+}
+
+/** Last publish for one community and identity, from the stored map; null when absent or unreadable. */
+export function readLastReport(raw, scope) {
+  try {
+    const all = JSON.parse(raw);
+    const entry = all && typeof all === "object" && !Array.isArray(all) ? all[scope] : null;
+    return entry && typeof entry === "object" && typeof entry.key === "string" ? { key: entry.key, at: Number(entry.at) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The stored map with this scope's last publish set; keeps the 8 most recent scopes. */
+export function writeLastReport(raw, scope, key, at) {
+  let all = {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) all = parsed;
+  } catch {}
+  all[scope] = { key, at };
+  const kept = Object.entries(all).filter(([, v]) => v && typeof v === "object").sort(([, a], [, b]) => Number(b.at) - Number(a.at)).slice(0, 8);
+  return JSON.stringify(Object.fromEntries(kept));
+}
+
+/** A valid status report event as { pubkey, id, createdAt (ms), plugins, catalog }, or null. */
+export function parseStatusEvent(event) {
+  if (!event || typeof event !== "object" || event.kind !== STATUS_KIND || !isHex(event.pubkey)) return null;
+  if (!Number.isInteger(event.created_at) || event.created_at <= 0 || !Array.isArray(event.tags)) return null;
+  const d = event.tags.filter((t) => Array.isArray(t) && t[0] === "d");
+  if (d.length !== 1 || d[0][1] !== STATUS_D) return null;
+  if (typeof event.content !== "string" || event.content.length > 16384) return null;
+  let body;
+  try { body = JSON.parse(event.content); } catch { return null; }
+  if (!body || body.v !== 1 || !body.plugins || typeof body.plugins !== "object" || Array.isArray(body.plugins)) return null;
+  const plugins = {};
+  for (const [id, state] of Object.entries(body.plugins)) {
+    if (isValidPluginId(id) && REPORT_STATES.has(state)) plugins[id] = state;
+  }
+  const catalog = Array.isArray(body.catalog) ? body.catalog.filter(isValidPluginId) : Object.keys(plugins);
+  return { pubkey: event.pubkey, id: typeof event.id === "string" ? event.id : "", createdAt: event.created_at * 1000, plugins, catalog };
+}
+
+/** NIP-01 replaceable order: newer created_at wins, then the lower id. */
+function newer(a, b) {
+  if (!b) return true;
+  if (a.created_at !== b.created_at) return a.created_at > b.created_at;
+  return String(a.id) < String(b.id);
+}
+
+/** Latest valid report per author: Map pubkey -> report. */
+export function latestReports(events) {
+  const best = new Map();
+  for (const event of Array.isArray(events) ? events : []) {
+    const report = parseStatusEvent(event);
+    if (!report) continue;
+    const held = best.get(report.pubkey);
+    if (!held || newer(event, held.event)) best.set(report.pubkey, { event, report });
+  }
+  return new Map([...best].map(([k, v]) => [k, v.report]));
+}
+
+function newestFrom(events, kind, authorities) {
+  let found;
+  for (const e of Array.isArray(events) ? events : []) {
+    if (e?.kind === kind && authorities.includes(e.pubkey) && Array.isArray(e.tags) && Number.isInteger(e.created_at) && newer(e, found)) found = e;
+  }
+  return found;
+}
+
+/** Members from the newest relay-signed 13534 list: [{ pubkey, role }], or null when there is none. */
+export function parseRoster(events, authorities) {
+  const list = newestFrom(events, ROSTER_KIND, (authorities ?? []).filter(isHex));
+  if (!list) return null;
+  const seen = new Map();
+  for (const t of list.tags) {
+    if (Array.isArray(t) && t[0] === "member" && isHex(t[1]) && !seen.has(t[1])) seen.set(t[1], typeof t[2] === "string" ? t[2] : "member");
+  }
+  return [...seen].map(([pubkey, role]) => ({ pubkey, role }));
+}
+
+/** Archived identities from the newest relay-signed 13535 list (empty when there is none). */
+export function parseArchived(events, authorities) {
+  const list = newestFrom(events, ARCHIVED_KIND, (authorities ?? []).filter(isHex));
+  return new Set((list?.tags ?? []).filter((t) => Array.isArray(t) && t[0] === "p" && isHex(t[1])).map((t) => t[1]));
+}
+
+const STATE_ORDER = { missing: 0, "no-report": 1, unclear: 2, "all-set": 3 };
+
+/**
+ * Joins the member roster with the latest reports. With roster null, lists the reporters only.
+ * Drops agents (profile isAgent) and archived identities; reporters who are not members are left out.
+ * catalog: [{ id, name }] as this Hub knows it; a report that omits an id counts that id as unclear.
+ */
+export function buildTeamRows({ roster, reports, catalog, profile = () => undefined, archived = new Set(), now }) {
+  const names = new Map((catalog ?? []).map((r) => [r.id, r.name]));
+  const ids = [...names.keys()];
+  const reportsMap = reports instanceof Map ? reports : new Map();
+  const members = roster ? roster : [...reportsMap.keys()].map((pubkey) => ({ pubkey, role: undefined }));
+  const counts = { allSet: 0, missing: 0, noReport: 0, unclear: 0, agents: 0, archived: 0 };
+  const rows = [];
+  const seen = new Set();
+  for (const { pubkey, role } of members) {
+    if (!isHex(pubkey) || seen.has(pubkey)) continue;
+    seen.add(pubkey);
+    if (archived.has(pubkey)) { counts.archived++; continue; }
+    let p;
+    try { p = profile(pubkey); } catch {}
+    if (p?.isAgent) { counts.agents++; continue; }
+    const name = typeof p?.name === "string" && p.name.trim() ? p.name.trim() : `${pubkey.slice(0, 8)}…`;
+    const picture = typeof p?.picture === "string" && /^https:\/\//.test(p.picture) ? p.picture : undefined;
+    const report = reportsMap.get(pubkey);
+    const row = { pubkey, name, picture, role, reportedAt: report ? report.createdAt : null, stale: !!report && now - report.createdAt > REPORT_STALE_MS, missing: [], unclear: [] };
+    if (!report) {
+      row.state = "no-report";
+      counts.noReport++;
+    } else {
+      for (const id of ids) {
+        const s = report.plugins[id];
+        if (s === "not-installed") row.missing.push(names.get(id));
+        else if (s !== "installed") row.unclear.push(names.get(id));
+      }
+      row.state = row.missing.length ? "missing" : row.unclear.length ? "unclear" : "all-set";
+      if (row.state === "missing") counts.missing++;
+      else if (row.state === "unclear") counts.unclear++;
+      else counts.allSet++;
+    }
+    rows.push(row);
+  }
+  rows.sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.name.localeCompare(b.name));
+  return { rows, counts, rosterAvailable: !!roster };
+}
+
+/** One line per member. */
+export function teamStatusLine(row) {
+  if (row.state === "all-set") return "All set";
+  if (row.state === "missing") return `Missing: ${row.missing.join(", ")}`;
+  if (row.state === "unclear") return `Could not check: ${row.unclear.join(", ")}`;
+  return "No report (Hub not installed or never opened)";
+}
+
+export function teamSummary(counts) {
+  const parts = [`${counts.allSet} all set`, `${counts.missing} missing`, `${counts.noReport} no report`];
+  if (counts.unclear > 0) parts.push(`${counts.unclear} could not check`);
+  return parts.join(" / ");
+}
+
+/** "just now", "12 min ago", "5 h ago", "3 days ago". */
+export function ageText(at, now) {
+  const ms = now - at;
+  if (!Number.isFinite(ms) || ms < 60000) return "just now";
+  if (ms < 3600000) return `${Math.floor(ms / 60000)} min ago`;
+  if (ms < 86400000) return `${Math.floor(ms / 3600000)} h ago`;
+  const days = Math.floor(ms / 86400000);
+  return days === 1 ? "1 day ago" : `${days} days ago`;
+}
+
+/** Fresh relay read, the same way coding/plugin.js does it: confirmed events only. */
+async function readConfirmed(session, filters) {
+  if (typeof session.readRemote === "function") return session.readRemote(filters, { fresh: true });
+  const events = await session.read(filters, { fresh: true });
+  return (events ?? []).filter((e) => e && (!e.delivery || e.delivery === "accepted" || e.delivery === "seen"));
+}
+
+/**
+ * Sends through the outbox and resolves with the event id once the relay accepted it
+ * (outbox delivery "accepted"/"seen" or a send receipt); rejects on failure or timeout.
+ * Same pattern as waitForOutboxDelivery in coding/plugin.js.
+ */
+export function confirmSend(outbox, input, timeoutMs = REPORT_CONFIRM_MS) {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    let id;
+    const receipts = new Set();
+    const cleanups = [];
+    const finish = (error) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      for (const stop of cleanups.splice(0)) { try { stop(); } catch {} }
+      if (error) reject(Object.assign(error instanceof Error ? error : new Error(String(error)), { eventId: id }));
+      else resolve(id);
+    };
+    let pending = false;
+    const check = () => {
+      if (!id || done) return;
+      if (receipts.has(id)) return finish();
+      let item;
+      try { item = outbox.snapshot?.().find((entry) => entry?.event?.id === id); } catch {}
+      // The outbox lists outstanding sends only; one it held that is gone without a failure was confirmed.
+      if (!item) { if (pending) finish(); return; }
+      pending = true;
+      if (item.delivery === "accepted" || item.delivery === "seen") finish();
+      else if (item.delivery === "failed" || item.delivery === "unknown" || item.refused) finish(new Error(item.error || "The relay did not accept the status report"));
+    };
+    const timer = setTimeout(() => finish(new Error("Timed out waiting for the relay")), timeoutMs);
+    try {
+      if (typeof outbox.observeSend === "function") cleanups.push(outbox.observeSend((event) => () => { receipts.add(event.id); check(); }));
+      if (typeof outbox.subscribe === "function") cleanups.push(outbox.subscribe(check));
+      id = outbox.send(input);
+      check();
+    } catch (error) {
+      finish(error);
+    }
+  });
+}
+
+/** Reads reports, the member list and profiles; returns buildTeamRows output plus notes. Rejects only on a programming error. */
+export async function loadTeam(session, catalog, now = Date.now()) {
+  if (!session || (typeof session.readRemote !== "function" && typeof session.read !== "function")) {
+    return { error: "Not connected to a community yet. Open a channel, then Refresh." };
+  }
+  const authorities = [...new Set([session.workflowAuthority, session.relayAuthor].filter(isHex))];
+  const [reportRead, rosterRead] = await Promise.allSettled([
+    readConfirmed(session, [{ kinds: [STATUS_KIND], "#d": [STATUS_D], limit: 500 }]),
+    authorities.length
+      ? readConfirmed(session, authorities.flatMap((a) => [{ kinds: [ROSTER_KIND], authors: [a], limit: 1 }, { kinds: [ARCHIVED_KIND], authors: [a], limit: 1 }]))
+      : Promise.reject(new Error("This relay does not name its signing key")),
+  ]);
+  if (reportRead.status === "rejected") return { error: `Could not read status reports: ${errText(reportRead.reason)}` };
+  const reports = latestReports(reportRead.value);
+  const roster = rosterRead.status === "fulfilled" ? parseRoster(rosterRead.value, authorities) : null;
+  const archived = rosterRead.status === "fulfilled" ? parseArchived(rosterRead.value, authorities) : new Set();
+  const rosterNote = roster ? "" : rosterRead.status === "rejected" ? errText(rosterRead.reason) : "The relay returned no member list";
+  const pubkeys = [...new Set([...(roster ?? []).map((m) => m.pubkey), ...reports.keys()])];
+  const profiles = session.profiles;
+  if (typeof profiles?.ensure === "function") {
+    for (let i = 0; i < pubkeys.length; i += 100) {
+      try { await profiles.ensure(pubkeys.slice(i, i + 100), "background"); } catch {}
+    }
+  }
+  let snap;
+  try { snap = profiles?.snapshot?.(); } catch {}
+  const profile = (pk) => (typeof snap?.get === "function" ? snap.get(pk) : undefined);
+  const team = buildTeamRows({ roster, reports, catalog, profile, archived, now });
+  return { ...team, rosterNote, loadedAt: now };
+}
+
 // ---- Diagnostics (read only) ----
 
 const yn = (v) => (v ? "yes" : "no");
 const errText = (e) => String(e?.message ?? e).slice(0, 120);
 
 /** Plain text lines describing what this Buzz and relay offer. Reads only; never throws. */
-export function collectDiagnostics({ installer, relay, pageProps, owner, ids = [] }) {
+export function collectDiagnostics({ installer, relay, pageProps, owner, ids = [], report }) {
   const lines = [];
   const add = (label, fn) => {
     try { lines.push(`${label}: ${fn()}`); } catch (e) { lines.push(`${label}: error (${errText(e)})`); }
@@ -258,6 +548,11 @@ export function collectDiagnostics({ installer, relay, pageProps, owner, ids = [
     const channels = session.channels.list()?.channels ?? [];
     return yn(channels.some((c) => typeof c?.name === "string" && c.name.trim().replace(/^#/, "").toLowerCase() === "el-hub"));
   });
+  add("team status report", () => {
+    if (!report) return "not started";
+    const at = report.at ? ` at ${new Date(report.at).toISOString()}` : "";
+    return `${report.status}${at}${report.detail ? ` (${report.detail})` : ""}`;
+  });
   add("plugin apiVersion", () => `${API_VERSION} (from this plugin manifest)`);
   add("plugin revision", () => (owner ? `${owner.id} ${owner.revision ?? "?"}` : "not exposed"));
   add("Buzz app version", () => "not exposed to plugins");
@@ -304,7 +599,9 @@ export function apply(ctx) {
     state = { statuses: next };
     for (const fn of [...listeners]) { try { fn(); } catch {} }
     onChange();
+    onReportChange();
   };
+  let onReportChange = () => {};
   const useStore = () => React.useSyncExternalStore(subscribe, getState, getState);
 
   // Live status: subscribe first, then read (the documented order).
@@ -356,6 +653,95 @@ export function apply(ctx) {
     "data-el-button": primary ? "primary" : "outline",
   });
 
+  // Team status reporter: publish this person's install states to the relay (see "Team status" above).
+  const getSession = () => {
+    try {
+      const s = service(ctx, "relay")?.snapshot?.()?.session;
+      return s && typeof s === "object" ? s : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  let report = { status: "waiting" };
+  const setReport = (status, at, detail) => { report = { status, ...(at ? { at } : {}), ...(detail ? { detail } : {}) }; };
+  const storage = () => { try { return globalThis.localStorage ?? undefined; } catch { return undefined; } };
+  async function reportOnce() {
+    const session = getSession();
+    const outbox = session?.outbox;
+    const viewer = session?.viewer;
+    if (!session || typeof outbox?.send !== "function" || !isHex(viewer)) return setReport("no relay session");
+    let supported = false;
+    try { supported = outbox.supports?.(STATUS_KIND) === true; } catch {}
+    if (!supported) return setReport("unsupported", 0, `outbox does not accept kind ${STATUS_KIND}`);
+    const now = Date.now();
+    const payload = buildStatusPayload(state.statuses, validRows.map((r) => r.id), now);
+    const key = reportKey(payload);
+    const scope = `${isHex(session.relayAuthor) ? session.relayAuthor : "relay"}:${viewer}`;
+    let raw = null;
+    try { raw = storage()?.getItem(REPORT_KEY) ?? null; } catch {}
+    const last = readLastReport(raw, scope);
+    if (!publishDue(last, key, now)) return setReport("up to date", last.at);
+    const input = { kind: STATUS_KIND, content: JSON.stringify(payload), tags: [["d", STATUS_D]] };
+    try {
+      await confirmSend(outbox, input);
+    } catch (error) {
+      // As coding/plugin.js does: a send whose confirmation was lost may still have landed. Look it up once.
+      let landed = false;
+      if (isHex(error?.eventId)) {
+        try {
+          const found = await readConfirmed(session, [{ ids: [error.eventId], kinds: [STATUS_KIND], authors: [viewer], limit: 1 }]);
+          landed = (found ?? []).some((e) => e?.id === error.eventId && e.pubkey === viewer && e.content === input.content);
+        } catch {}
+      }
+      if (!landed) return setReport("failed", now, errText(error));
+    }
+    try { storage()?.setItem(REPORT_KEY, writeLastReport(raw, scope, key, now)); } catch {}
+    setReport("sent", now);
+  }
+  let reportTimer;
+  let reporting = false;
+  let reportAgain = false;
+  let reportStopped = true;
+  async function runReport() {
+    if (reportStopped) return;
+    if (reporting) { reportAgain = true; return; }
+    reporting = true;
+    try { await reportOnce(); } catch (e) { setReport("failed", Date.now(), errText(e)); } finally {
+      reporting = false;
+      if (reportAgain) { reportAgain = false; scheduleReport(); }
+    }
+  }
+  function scheduleReport(delay = REPORT_DEBOUNCE_MS) {
+    if (reportStopped) return;
+    clearTimeout(reportTimer);
+    reportTimer = setTimeout(() => void runReport(), delay);
+  }
+  ctx.effect(() => {
+    reportStopped = false;
+    onReportChange = () => scheduleReport();
+    scheduleReport();
+    // A new community or sign-in changes the session; report there too.
+    let lastSession = getSession();
+    let stopRelay;
+    try {
+      stopRelay = service(ctx, "relay")?.subscribe?.(() => {
+        const s = getSession();
+        if (s !== lastSession) { lastSession = s; scheduleReport(); }
+      });
+    } catch {}
+    const t = setInterval(() => scheduleReport(0), REMINDER_CHECK_MS); // re-send once the 24h mark passes
+    return () => {
+      reportStopped = true;
+      onReportChange = () => {};
+      clearTimeout(reportTimer);
+      clearInterval(t);
+      try { if (typeof stopRelay === "function") stopRelay(); } catch {}
+    };
+  });
+
+  const muted = { opacity: 0.65 };
+  const rowStyle = { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "14px 0", borderTop: "1px solid color-mix(in srgb, currentColor 15%, transparent)" };
+
   function PluginRow({ row, status, first }) {
     const [busy, setBusy] = React.useState(false);
     const [hint, setHint] = React.useState("");
@@ -398,6 +784,7 @@ export function apply(ctx) {
       pageProps,
       owner: (() => { try { return ctx.pluginOwner; } catch { return undefined; } })(),
       ids: validRows.map((r) => r.id),
+      report,
     });
     return h("details", null,
       h("summary", null, "Diagnostics"),
@@ -426,6 +813,57 @@ export function apply(ctx) {
     }
   `;
 
+  const avatarStyle = { width: 32, height: 32, borderRadius: "50%", flex: "0 0 32px", objectFit: "cover", display: "inline-flex", alignItems: "center", justifyContent: "center", background: "color-mix(in srgb, currentColor 12%, transparent)", fontWeight: 600 };
+
+  function Avatar({ row, session }) {
+    let src;
+    if (row.picture) {
+      try { const m = session?.media?.(row.picture, "small"); src = typeof m === "string" && m ? m : row.picture; } catch { src = row.picture; }
+    }
+    return src
+      ? h("img", { src, alt: "", style: avatarStyle, referrerPolicy: "no-referrer" })
+      : h("span", { "aria-hidden": "true", style: avatarStyle }, row.name.slice(0, 1).toUpperCase());
+  }
+
+  /** Who on the team has every plugin. Loads only when opened; reads the relay, writes nothing. */
+  function TeamStatus({ pageProps }) {
+    const [open, setOpen] = React.useState(false);
+    const [view, setView] = React.useState({ loading: false });
+    const [nonce, setNonce] = React.useState(0);
+    const session = (pageProps?.session && typeof pageProps.session === "object" ? pageProps.session : undefined) ?? getSession();
+    React.useEffect(() => {
+      if (!open) return undefined;
+      let live = true;
+      setView((v) => ({ ...v, loading: true }));
+      loadTeam(session, validRows).then((result) => { if (live) setView({ loading: false, ...result }); }, (e) => { if (live) setView({ loading: false, error: errText(e) }); });
+      return () => { live = false; };
+    }, [open, nonce, session]);
+    const now = Date.now();
+    let body;
+    if (!open) body = null;
+    else if (view.loading && !view.rows) body = h("p", { style: muted }, "Loading…");
+    else if (view.error) body = h("p", { role: "alert" }, view.error);
+    else if (view.rows) {
+      body = [
+        h("p", { key: "sum", style: { fontWeight: 600 }, "aria-live": "polite" }, teamSummary(view.counts)),
+        view.rosterAvailable
+          ? h("p", { key: "note", style: muted }, `Community members, people only${view.counts.agents ? ` (${view.counts.agents} agents left out)` : ""}. Each person's EL Hub reports when Buzz starts and when a plugin changes.`)
+          : h("p", { key: "gap", role: "alert" }, `The member list could not be read (${view.rosterNote}), so this lists only people whose EL Hub has reported. Members without EL Hub are not shown.`),
+        ...view.rows.map((row) => h("div", { key: row.pubkey, style: { ...rowStyle, flexWrap: "nowrap" } },
+          h(Avatar, { row, session }),
+          h("div", { style: { flex: "1 1 auto", minWidth: 0 } },
+            h("div", { style: { fontWeight: 600, overflowWrap: "anywhere" } }, row.name, row.role && row.role !== "member" ? h("small", { style: { ...muted, fontWeight: 400 } }, ` ${row.role}`) : null),
+            h("div", { style: row.state === "all-set" ? undefined : row.state === "missing" ? { fontWeight: 600 } : muted }, `${row.state === "all-set" ? "✅ " : row.state === "missing" ? "⬜ " : ""}${teamStatusLine(row)}`)),
+          h("small", { style: { ...muted, whiteSpace: "nowrap" } }, row.reportedAt ? `${row.stale ? "Old report, " : ""}${ageText(row.reportedAt, now)}` : ""))),
+        view.rows.length === 0 ? h("p", { key: "empty", style: muted }, "Nobody to show yet.") : null,
+      ];
+    }
+    return h("details", { style: { marginTop: 24 }, onToggle: (e) => setOpen(!!e?.currentTarget?.open) },
+      h("summary", { style: { cursor: "pointer", padding: "10px 0", fontWeight: 600 } }, "Team status"),
+      body,
+      open ? h("button", { type: "button", "data-el-action": "refresh", disabled: !!view.loading, onClick: () => setNonce((n) => n + 1), style: { marginTop: 8 } }, view.loading ? "Loading…" : "Refresh") : null);
+  }
+
   function HubPage(props) {
     const { statuses } = useStore();
     const { installed, missing, unknown } = counts();
@@ -444,6 +882,7 @@ export function apply(ctx) {
       unknown > 0 && h("div", null, h("button", { ...button(), onClick: refresh }, "Check again")),
       h("ul", { "aria-label": "Companion plugins" },
         rows.map((row, i) => h(PluginRow, { key: row.id ?? i, row, status: statuses[row.id], first: row === first }))),
+      h(TeamStatus, { pageProps: props }),
       h(Diagnostics, { pageProps: props }));
   }
 

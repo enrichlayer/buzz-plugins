@@ -46,6 +46,12 @@ EL Hub and **Setup · Readiness** each check the other eight plugins.
 **Manage plugins** before reinstalling. Open **Setup · Readiness** for any
 remaining credential or local service steps.
 
+**Team status.** EL Hub publishes your install states (plugin IDs and
+installed or not, nothing else) to your Buzz community as a kind 30315 event
+with `d` = `enrichlayer.hub/status`. Open **Team status** on the EL Hub page
+to see which members have every plugin, which are missing some, and which
+have not reported (EL Hub not installed or never opened).
+
 Already using **Recommended by Vertical Int**? Keep your managed source.
 The public and managed editions share plugin IDs. Use the
 [private team guide](https://github.com/enrichlayer/el-buzz-plugins#install-the-team-plugins-recommended)
