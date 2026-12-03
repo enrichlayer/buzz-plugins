@@ -76,3 +76,10 @@ for (const [folder, host] of Object.entries(grants)) {
     }
   });
 }
+
+test("Hub and Readiness embed the same Buzz component adapter", () => {
+  const adapter = folder => readFileSync(new URL(`./${folder}/plugin.js`, import.meta.url), "utf8")
+    .match(/^const BUZZ_COMPONENT_CSS = (.+);$/m)?.[1];
+  assert.ok(adapter("hub"));
+  assert.equal(adapter("hub"), adapter("setup"));
+});

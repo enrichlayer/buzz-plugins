@@ -1,3 +1,4 @@
+const BUZZ_COMPONENT_CSS = "/* Buzz adapter for el-lander packages/ui/{Buttons,Inputs,Cards,Sidebar}.\n * Buttons, fields and cards are square. SegmentedControl uses 8px/4px.\n * Regenerate embedded copies with node scripts/sync-buzz-components.mjs.\n */\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) {\n  --el-control-min-height: 36px;\n  --el-font-ui: var(--font-inter, \"EL Buzz Inter\", Inter, system-ui, sans-serif);\n  --el-font-label: var(--font-retron, \"EL Buzz Retron\", Retron2000, ui-monospace, monospace);\n  font-family: var(--el-font-ui);\n}\n\n/* Workspace pages follow the Control Panel's space-y-6 section layout.\n * Percentage padding follows the host pane even inside a wide window. */\n[data-el-page-stack] {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  align-content: start;\n  gap: 1.5rem;\n  box-sizing: border-box;\n  padding: clamp(1rem, 3%, 1.5rem);\n}\n:root:root:root [data-el-page-stack] > [data-el-page-header] { margin-block-end: 0; }\n\n/* Cards/PageHeader: the title and its metadata form one group, and actions\n * have their own trailing slot. Use the available pane width on desktop. */\n:root:root:root [data-el-page-header] {\n  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;\n  gap: .75rem 1rem; margin: 0 0 1.5rem; min-width: 0;\n}\n:root:root:root [data-el-page-header] > :first-child { min-width: 0; }\n:root:root:root [data-el-page-title] {\n  font-family: var(--el-font-ui); color: var(--neutral-12); font-size: 1.5rem;\n  line-height: 2rem; font-weight: 400; letter-spacing: normal; margin: 0; overflow-wrap: anywhere;\n}\n:root:root:root [data-el-page-description] {\n  font-family: var(--el-font-ui); color: var(--neutral-11); font-size: .875rem;\n  line-height: 1.25rem; font-weight: 400; margin: .25rem 0 0;\n}\n:root:root:root [data-el-page-actions] {\n  display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; min-width: 0;\n}\n@container (max-width:39.99rem) {\n  :root:root:root [data-el-page-actions] { flex-basis: 100%; }\n}\n/* Cards/SectionHeader: captions group records. Keep record titles and\n * decision prompts in sentence case using the surrounding content face. */\n:root:root:root [data-el-section-title] {\n  font-family: var(--el-font-label); font-size: .75rem; line-height: 1rem; font-weight: 400;\n  letter-spacing: .05em; text-transform: uppercase; color: var(--neutral-11); margin: 0 0 1rem;\n}\n[data-el-section-header] {\n  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;\n  gap:.5rem 1rem; margin-block-end:1rem;\n}\n:root:root:root [data-el-section-header] > [data-el-section-title] { margin:0; }\n\n/* Cards/Badge, size sm. The status label provides the meaning in both palettes. */\n[data-el-badge] {\n  display:inline-flex; align-items:center; align-self:center; width:fit-content;\n  padding:.125rem .5rem; font:400 .75rem/1rem var(--el-font-ui);\n  color:var(--neutral-11); border:1px solid var(--border); white-space:nowrap;\n}\n[data-el-badge=\"success\"] { color:var(--text-success); }\n[data-el-badge=\"warning\"] { color:var(--text-warning); }\n[data-el-badge=\"info\"] { color:var(--text-categorical-blue,var(--neutral-11)); }\n:is([data-el-badge=\"success\"],[data-el-badge=\"warning\"],[data-el-badge=\"info\"]) {\n  background:color-mix(in srgb,currentColor 10%,transparent);\n  border-color:color-mix(in srgb,currentColor 20%,transparent);\n}\n:root:root:root :is([data-el-page-actions] :is(button,a),[data-el-button]):has(> svg[aria-hidden=\"true\"]) {\n  display: inline-flex; align-items: center; gap: .5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-annotation],[data-el-theme-settings]) :is(button,a) > svg[aria-hidden=\"true\"] {\n  vertical-align: middle; flex: none; align-self: center;\n}\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) :is(button,input,textarea,select,article),\n:root:root:root button[data-el-annotation], :root:root:root [data-el-annotation=\"editor\"] { border-radius:0 !important; }\n:root:root:root :is([data-el-review],[data-el-linear]) :is(.el-file-picker summary,.el-file-menu,.el-review-notice,.el-notice,.el-connect,.el-credentials[open]) { border-radius:0 !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) { border-radius:8px !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) button { border-radius:4px !important; }\n\n\n/* Button sm / primary / outline / destructive / link from @el/ui/Buttons/buttonStyles.ts. */\n:root:root:root [data-el-review] [data-el-button] { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:var(--el-control-min-height,36px) !important; padding:0 12px !important; font-size:.875rem !important; font-weight:500 !important; line-height:1.4 !important; background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important; transition:background-color 200ms,border-color 200ms,color 200ms; }\n:root:root:root [data-el-review] [data-el-button]:hover:not(:disabled) { background:var(--neutral-4) !important; border-color:var(--border) !important; }\n:root:root:root [data-el-review] :is(.el-approve,.el-review-primary) { background:var(--main,var(--accent-9)) !important; color:var(--accent-contrast) !important; border-color:color-mix(in srgb,var(--neutral-12) 15%,transparent) !important; box-shadow:none; }\n:root:root:root [data-el-review] :is(.el-approve,.el-review-primary):hover:not(:disabled) { background:var(--main-hover,var(--accent-10)) !important; color:var(--accent-contrast) !important; }\n:root:root:root [data-el-review] .el-request { background:var(--destructive-soft,var(--affordance-danger)) !important; color:var(--destructive-soft-foreground,var(--text-danger)) !important; border-color:color-mix(in srgb,var(--destructive-soft-foreground,var(--text-danger)) 30%,transparent) !important; }\n:root:root:root [data-el-review] .el-request:hover:not(:disabled) { background:var(--destructive-soft-hover,var(--affordance-danger-hover)) !important; }\n:root:root:root [data-el-review] .el-review-quiet { background:transparent !important; border-color:transparent !important; }\n:root:root:root [data-el-review] .el-review-quiet:hover:not(:disabled) { text-decoration:underline; text-underline-offset:4px; }\n:root:root:root [data-el-review] [data-el-button]:disabled { pointer-events:none; opacity:.5; }\n:root:root:root [data-el-review] [data-el-button]:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }\n@media (prefers-reduced-motion:reduce) { :root:root:root [data-el-review] [data-el-button] { transition:none; } }\n\n:root:root:root [data-el-review] [data-segments] [data-el-button] { border:0 !important; background:transparent !important; }\n:root:root:root [data-el-review] [data-segments] [data-el-button][aria-pressed=true] { background:var(--main,var(--accent-9)) !important; color:var(--accent-contrast) !important; }\n\n:root:root:root [data-el-review] [data-segments] { height:auto; min-height:40px; }\n\n/* @el/ui size=sm: align single-line fields and their actions at 36px. */\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(input:not([type=checkbox]):not([type=radio]),select) { box-sizing:border-box; height:36px !important; min-height:var(--el-control-min-height,36px) !important; padding-block:0 !important; padding-inline:12px !important; font-size:.875rem !important; line-height:1.4 !important; }\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) button:not(.el-review-line-action):not(.el-drag):not(.el-issue-row):not(.el-review-list-item):not(.el-card-title) { box-sizing:border-box; min-height:var(--el-control-min-height,36px) !important; font-size:.875rem !important; }\n:root:root:root [data-el-review] .el-file-picker summary { box-sizing:border-box; min-height:36px; padding-block:0; font-size:.875rem; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options) { height:auto !important; min-height:40px; }\n/* Inputs/Select, size sm. Keep the native popup and keyboard behavior. */\n:root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]) {\n  appearance:none; -webkit-appearance:none;\n  padding-inline-end:40px !important;\n  background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\") !important;\n  background-repeat:no-repeat !important; background-position:right 1rem center !important;\n}\n:root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]):dir(rtl) { background-position:left 1rem center !important; }\n@media (forced-colors:active) {\n  :root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]) { appearance:auto; -webkit-appearance:auto; background-image:none !important; padding-inline-end:12px !important; }\n}\n@media (pointer:coarse) {\n  :root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) {\n    --el-control-min-height:44px;\n  }\n  :root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(a[data-el-button],button:not(.el-review-line-action):not(.el-drag)) {\n    min-height:var(--el-control-min-height) !important;\n  }\n}\n\n/* @el/ui Cards/DataTable and Inputs/SegmentedControl. The container retains\n * overflow and narrow row layouts set by each view. */\n:root:root:root [data-el-data-table] { width:100%; border-collapse:collapse; font:400 .875rem/1.25rem var(--el-font-ui); }\n:root:root:root [data-el-data-table] thead th { color:var(--neutral-12); font-weight:500; background:var(--neutral-3); border-block-end:1px solid var(--border); }\n:root:root:root [data-el-data-table] tbody tr:hover { background:var(--neutral-2); }\n:root:root:root [data-el-segmented-control] { display:inline-flex; align-items:center; flex-wrap:wrap; gap:.25rem; padding:.125rem; border:1px solid var(--border); border-radius:.5rem; background:var(--neutral-2); }\n:root:root:root [data-el-deck] [data-el-segmented-control] button { min-height:2rem; padding-inline:.75rem; margin:0; border:1px solid transparent; border-radius:.25rem !important; background:transparent; }\n:root:root:root [data-el-segmented-control] button[aria-pressed=true] { color:var(--accent-12); background:var(--accent-4); border-color:var(--accent-7); }\n";
 // EL Hub: one page that lists the team plugins, shows which are installed, opens Buzz's own
 // install review for each missing one, and reminds people while something is missing.
 // Buzz plugin API v1: single self-contained module, React from ctx.react, no imports, no build step.
@@ -12,14 +13,14 @@ const TEAM_REPOSITORY = "https://github.com/enrichlayer/buzz-plugins.git";
 const team = (id, name, description, path) => ({ id, name, description, source: { repository: TEAM_REPOSITORY, reference: "main", path } });
 
 export const CATALOG = [
-  team("enrichlayer.setup", "Vertical Int Setup", "Check this machine and browse every open channel", "setup"),
-  team("enrichlayer.el-buzz-theme", "Enrich Layer theme", "Dark brand palette, status colours and code rendering", "el-buzz-theme"),
-  team("enrichlayer.linear", "Linear", "Linear issues, the writable board and links from Buzz", "linear"),
-  team("enrichlayer.annotations", "Annotations", "Turn a message or code selection into a threaded reply", "annotations"),
-  team("enrichlayer.coding", "Coding controls", "Answer agent questions and permission prompts in the thread", "coding"),
-  team("enrichlayer.review", "Reviews", "Review merge requests, JJ stacks and Buzz review roots", "review"),
-  team("enrichlayer.deck", "Operator", "Usage and limits, fleet, dispatch and el-deck utilities", "deck"),
-  team("enrichlayer.provision", "Provision", "Mint one agent identity per team role for the signed-in owner", "provision"),
+  team("enrichlayer.setup", "Vertical Int Setup", "Check plugin readiness and browse open channels.", "setup"),
+  team("enrichlayer.el-buzz-theme", "Enrich Layer theme", "Customize Buzz colors, icons and code display.", "el-buzz-theme"),
+  team("enrichlayer.linear", "Linear", "Preview issues and move cards using your Linear key.", "linear"),
+  team("enrichlayer.annotations", "Annotations", "Reply to a selected passage or lines of code.", "annotations"),
+  team("enrichlayer.coding", "Coding controls", "Answer agent questions and review requests in a thread.", "coding"),
+  team("enrichlayer.review", "Reviews", "Read diffs and send signed reviews. Local diffs need Git or JJ.", "review"),
+  team("enrichlayer.deck", "Operator", "Monitor agents and dispatch work. Requires team services and local programs.", "deck"),
+  team("enrichlayer.provision", "Provision", "Can list agents, create identities and change agent types. Buzz omits this native access from its review.", "provision"),
 ];
 
 const PLUGIN_ID = "enrichlayer.hub";
@@ -31,7 +32,7 @@ const REMINDER_CHECK_MS = 60 * 60 * 1000;
 /** Dock icon: the Enrich Layer logomark on a dark tile, as an SVG data URL (the pages API takes data:image URLs only). */
 export const DOCK_ICON = "data:image/svg+xml," + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#282828"/><svg x="12" y="10" width="40" height="44" viewBox="6 3 40 44"><polygon points="7.261 18.9527 32.827 14.916 15.2552 12.7424 7.261 18.9527" fill="#688466"/><polygon points="7.2611 12.2248 7.261 18.9527 15.2552 12.7424 7.2611 12.2248" fill="#597358"/><polygon points="15.2552 12.7424 32.827 14.916 36.8637 4.1514 15.2552 12.7424" fill="#8eaa8c"/><polygon points="7.261 32.7449 26.0991 32.0721 13.1011 27.2819 7.261 32.7449" fill="#688466"/><polygon points="7.2611 25.3442 7.261 32.7449 13.1011 27.2819 7.2611 25.3442" fill="#597358"/><polygon points="13.1011 27.2819 26.0991 32.0721 30.1358 19.9619 13.1011 27.2819" fill="#8eaa8c"/><polygon points="30.1357 19.9621 7.2611 25.3442 13.1011 27.2819 30.1357 19.9621" fill="#769174"/><polygon points="7.2611 12.2248 15.2552 12.7424 36.8635 4.1514 7.2611 12.2248" fill="#769174"/><polygon points="7.261 45.8643 32.827 45.8643 15.2552 41.4196 7.261 45.8643" fill="#688466"/><polygon points="7.2612 39.1364 7.261 45.8643 15.2552 41.4196 7.2612 39.1364" fill="#597358"/><polygon points="15.2552 41.4196 32.827 45.8643 36.8637 35.8046 15.2552 41.4196" fill="#8eaa8c"/><polygon points="7.2612 39.1364 15.2552 41.4195 36.8637 35.8046 7.2612 39.1364" fill="#769174"/><path d="M44.9372,12.2248v6.7279l-12.1102-4.0367,4.0367-10.7646,8.0735,8.0735ZM26.0991,32.0721l18.8381.6728v-7.4007l-14.8014-5.3823-4.0367,12.1102ZM32.827,45.8643h12.1102v-6.7279l-8.0735-3.3317-4.0367,10.0596Z" fill="#f3eee8"/></svg></svg>');
-const INSTALL_HINT = "Open Settings > Plugins and try again";
+const INSTALL_HINT = "In Settings → Plugins → Manage plugins → Add, use github.com/enrichlayer/buzz-plugins on main and select folder ";
 
 /**
  * Event kinds layer 2 might publish; diagnostics only asks session.outbox.supports(kind), never sends.
@@ -182,11 +183,11 @@ export function countStatuses(rows, statuses) {
 export function summary({ missing, unknown }) {
   if (missing > 0) return `${missing} to install`;
   if (unknown > 0) return "Could not check yet";
-  return "✅ All set";
+  return "All installed";
 }
 
 export function statusChip(status) {
-  return status === "installed" ? "✅ Installed" : status === "absent" ? "⬜ Not installed" : "Unknown";
+  return status === "installed" ? "Installed" : status === "absent" ? "Not installed" : "Unknown";
 }
 
 export function reminderText(missing) {
@@ -349,20 +350,16 @@ export function apply(ctx) {
     return () => { stopped = true; onChange = () => {}; clearInterval(t); };
   });
 
-  const muted = { opacity: 0.65 };
-  const rowStyle = { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", padding: "14px 0", borderTop: "1px solid color-mix(in srgb, currentColor 15%, transparent)" };
+  const button = (primary = false) => ({
+    type: "button", className: "buzz-button", "data-button-shape": "control",
+    "data-variant": primary ? "prominent" : "outline",
+    "data-el-button": primary ? "primary" : "outline",
+  });
 
-  function PluginRow({ row }) {
-    const s = useStore();
+  function PluginRow({ row, status, first }) {
     const [busy, setBusy] = React.useState(false);
     const [hint, setHint] = React.useState("");
-    if (!row.ok) {
-      return h("div", { style: rowStyle, role: "alert" },
-        h("div", { style: { flex: "1 1 220px", minWidth: 0 } },
-          h("div", { style: { fontWeight: 600 } }, row.label),
-          h("div", { style: muted }, `⚠️ ${row.error}. Please tell the EL Hub owner.`)));
-    }
-    const status = s.statuses[row.id] ?? "unknown";
+    if (!row.ok) return h("li", null, h("p", { role: "alert" }, row.label, " · ", row.error));
     const install = async () => {
       setBusy(true);
       setHint("");
@@ -371,23 +368,20 @@ export function apply(ctx) {
         const installer = getInstaller();
         if (typeof installer?.requestInstall === "function") outcome = await installer.requestInstall(row.source);
       } catch {}
-      if (outcome === "unavailable") setHint(INSTALL_HINT);
+      if (outcome === "unavailable") setHint(INSTALL_HINT + row.source.path + ".");
       else if (outcome === "installed" || outcome === "updated") refresh();
       setBusy(false);
     };
-    let action = null;
-    if (status === "absent") {
-      action = row.source
-        ? h("button", { type: "button", onClick: install, disabled: busy, style: { minHeight: 44, minWidth: 120, padding: "8px 20px", fontSize: "1em" } }, busy ? "Opening…" : "Install")
-        : h("small", { style: muted }, "Install link coming soon");
-    }
-    return h("div", { style: rowStyle },
-      h("div", { style: { flex: "1 1 220px", minWidth: 0 } },
-        h("div", { style: { fontWeight: 600 } }, row.name),
-        row.description ? h("div", { style: muted }, row.description) : null,
-        hint ? h("div", { role: "status", style: { marginTop: 6 } }, hint) : null),
-      h("span", { style: { whiteSpace: "nowrap", ...(status === "unknown" ? muted : {}) } }, statusChip(status)),
-      action);
+    return h("li", null,
+      h("div", null,
+        h("h2", null, row.name),
+        h("p", { id: row.id }, row.description),
+        hint && status === "absent" && h("p", { role: "status" }, hint)),
+      status === "absent" && row.source
+        ? h("button", { ...button(first), onClick: install, disabled: busy,
+            "aria-label": "Install " + row.name, "aria-describedby": row.id },
+            busy ? "Opening…" : "Install")
+        : h("span", { "data-el-badge": status === "installed" ? "success" : "warning" }, statusChip(status)));
   }
 
   function Diagnostics({ pageProps }) {
@@ -405,20 +399,51 @@ export function apply(ctx) {
       owner: (() => { try { return ctx.pluginOwner; } catch { return undefined; } })(),
       ids: validRows.map((r) => r.id),
     });
-    return h("details", { style: { marginTop: 24 } },
-      h("summary", { style: { cursor: "pointer", padding: "10px 0", ...muted } }, "Diagnostics"),
-      h("p", { style: muted }, "For the EL Hub owner. Nothing here changes anything; send a screenshot if asked."),
-      h("pre", { style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", userSelect: "text", fontSize: "0.85em", margin: 0 } }, lines.join("\n")),
-      h("button", { type: "button", onClick: () => tick((n) => n + 1), style: { marginTop: 8 } }, "Refresh"));
+    return h("details", null,
+      h("summary", null, "Diagnostics"),
+      h("p", null, "Technical details for troubleshooting. Review before sharing."),
+      h("pre", null, lines.join("\n")),
+      h("button", { ...button(), onClick: () => { refresh(); tick(n => n + 1); } }, "Refresh"));
   }
 
+  // Bind the same standalone Buzz adapter as Readiness to Hub's own root.
+  const styles = BUZZ_COMPONENT_CSS
+    .replaceAll("[data-el-review]", "[data-el-hub]")
+    .replaceAll(".el-review-primary", '[data-el-button="primary"]') + `
+    [data-el-hub] { max-width: 56rem; margin-inline: auto; container-type: inline-size; overflow-wrap: anywhere; }
+    [data-el-hub] ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); }
+    [data-el-hub] li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem; }
+    [data-el-hub] li + li { border-top: 1px solid var(--border); }
+    [data-el-hub] h2 { font-size: 1rem; font-weight: 600; line-height: 1.35; margin: 0; }
+    [data-el-hub] :is(li,details) p { margin: .25rem 0 0; color: var(--muted-foreground); font-size: .875rem; line-height: 1.45; }
+    [data-el-hub] li button { flex-shrink: 0; min-width: 6rem; }
+    [data-el-hub] summary { cursor: pointer; color: var(--muted-foreground); }
+    [data-el-hub] pre { white-space: pre-wrap; user-select: text; font-size: .875rem; }
+    :root:root:root [data-el-hub] :is([data-el-button],summary):focus-visible { outline: 2px solid var(--border-focus, var(--ring, currentColor)); outline-offset: 3px; }
+    @container (max-width: 29rem) {
+      [data-el-hub] li { flex-direction: column; align-items: flex-start; gap: .75rem; }
+      [data-el-hub] li button { width: 100%; }
+    }
+  `;
+
   function HubPage(props) {
-    useStore();
-    return h("section", { className: "ui-card", style: { padding: "var(--space-panel-inset)", width: "100%", maxWidth: 640, boxSizing: "border-box" } },
-      h("h1", { style: { marginTop: 0 } }, "EL Hub"),
-      h("p", { style: { fontSize: "1.15em", fontWeight: 600 }, "aria-live": "polite" }, summary(counts())),
-      h("p", { style: muted }, "These are the plugins our team uses in Buzz."),
-      ...rows.map((row, i) => h(PluginRow, { key: row.ok ? row.id : `bad-${i}`, row })),
+    const { statuses } = useStore();
+    const { installed, missing, unknown } = counts();
+    const first = rows.find(row => row.source && statuses[row.id] === "absent");
+    return h("section", { "data-el-hub": "", "data-el-page-stack": "" },
+      h("style", null, styles),
+      h("header", { "data-el-page-header": "" },
+        h("div", null,
+          h("h1", { "data-el-page-title": "" }, "EL Hub"),
+          h("p", { "data-el-page-description": "" },
+            missing > 0 && "Choose Install, review access in Buzz, then return here for the next plugin. ",
+            unknown > 0 && "Check unknown entries in Settings → Plugins → Manage plugins.",
+            installed === rows.length && "Open Setup · Readiness to check credentials and local services.")),
+        h("span", { role: "status", "data-el-badge": installed === rows.length ? "success" : "outline" },
+          installed + " of " + rows.length + " installed")),
+      unknown > 0 && h("div", null, h("button", { ...button(), onClick: refresh }, "Check again")),
+      h("ul", { "aria-label": "Companion plugins" },
+        rows.map((row, i) => h(PluginRow, { key: row.id ?? i, row, status: statuses[row.id], first: row === first }))),
       h(Diagnostics, { pageProps: props }));
   }
 

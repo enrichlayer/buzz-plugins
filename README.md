@@ -1,42 +1,62 @@
 # Buzz plugins
 
-**Nine plugins are available on `main`** for [Buzz 1.0](https://github.com/block/buzz-app).
-The `v1.0.0` tag contains the original five. If Buzz shows only five choices,
-select **Back**, change **Branch or tag** to `main`, clear **Folder** and
-choose **Find plugins** again.
+**Install EL Hub first.** It checks which of the other eight plugins are
+installed on this computer and guides you through adding the ones you want.
+You only enter the Git repository once. No build or GitHub account is required.
 
-## Install one plugin
+## Install EL Hub
 
-1. Open **Settings → Plugins → Manage plugins → Add** and choose Git.
-2. Enter the values below and choose **Find plugins**.
-3. Select a plugin and choose **Continue**. Read its [access and prerequisites](#choose-a-folder),
-   review Buzz's access dialog, then choose **Install plugin** with **Enable plugin** on.
+1. In [Buzz](https://github.com/block/buzz-app), open **Settings → Plugins → Manage plugins** and select **Add**.
 
-| Field | Value |
-| --- | --- |
-| Repository | `https://github.com/enrichlayer/buzz-plugins.git` |
-| Branch or tag | `main` |
-| Folder | Leave blank to see all nine, or enter one folder below. |
+   <img src="docs/images/hub-add.jpg" width="620" alt="Add button at the top right of Manage plugins">
 
-No build or GitHub account is required. With a local checkout, choose
-**Add from folder → Browse** and select the folder containing `manifest.json`
-and `plugin.js`. Use **Update and reload** for a folder install.
+2. Fill in the Git fields and select **Find** (or **Find plugins**).
+
+   | Field | Value |
+   | --- | --- |
+   | Git or GitHub repository | `https://github.com/enrichlayer/buzz-plugins.git` |
+   | Branch or tag | `main` |
+   | Folder | `hub` |
+
+   <img src="docs/images/hub-git.jpg" width="408" alt="Buzz Git form filled in with the public repository, main and hub">
+
+3. Review **EL Hub** and its requested access. Leave **Enable plugin** on
+   and select **Install plugin**. If Buzz says **Already installed**, open
+   its details and make sure it’s enabled. Keep your existing source.
+4. Close Settings and open **EL Hub** in the app dock on the left.
+
+**Seeing a list instead?** Select **EL Hub → Continue**. If there are only
+five choices, go **Back** and use `main` and `hub` as shown above.
+The `v1.0.0` tag predates EL Hub.
 
 ## Finish a partial installation
 
-Install **EL Hub** first to see which plugins are missing. Its **Install**
-buttons open Buzz's review for each plugin from public `main`.
+Choose **Install** beside a plugin in EL Hub. Start with **Vertical Int Setup**
+for readiness checks. If Buzz opens a prefilled Git form, keep the values and
+select **Find**. Read the [access and prerequisites](#choose-a-folder), review
+Buzz’s prompt, then select **Install plugin**. Return to EL Hub and repeat.
+Each install needs your approval.
 
-**Setup · Readiness** checks the other eight plugins on this computer.
-**7 of 8 installed** means one is unconfirmed. Look above **Installed plugins**
-for its name. For **Not installed**, use EL Hub or the Git steps above.
-For **Unknown**, check **Manage plugins** first. **8 of 8 installed** means
-all nine are present. Credentials and local services may still need setup.
+<img src="docs/images/hub-checklist.png" width="760" alt="Example EL Hub checklist with Setup installed and the next Install button highlighted">
 
-Already using **Recommended by Vertical Int**? Keep your existing source.
+*Example with one companion installed. Your checklist reflects this computer.*
+
+EL Hub and **Setup · Readiness** each check the other eight plugins.
+**8 of 8 installed** means all nine are present. For **Unknown**, check
+**Manage plugins** before reinstalling. Open **Setup · Readiness** for any
+remaining credential or local service steps.
+
+Already using **Recommended by Vertical Int**? Keep your managed source.
 The public and managed editions share plugin IDs. Use the
 [private team guide](https://github.com/enrichlayer/el-buzz-plugins#install-the-team-plugins-recommended)
 for pinned releases, team services and local helpers.
+
+## Install one plugin
+
+To install directly, use the [Git steps above](#install-el-hub) with a different
+folder, or leave **Folder** blank to see all nine. With a local checkout, choose
+**Browse** and select the folder containing `manifest.json` and `plugin.js`.
+Use **Update and reload** for a folder install.
 
 ## Choose a folder
 
