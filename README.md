@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/buzz-plugins-logo.png" alt="Buzz plugins logo" width="160" height="160">
+</p>
+
 # Buzz plugins
 
 **Install EL Hub first.** It checks which of the other eight plugins are
