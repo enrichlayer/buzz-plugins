@@ -18,7 +18,7 @@ function host({ statuses, snapshot = { status: "fresh", checkedAt: NOW, candidat
     subscribeInstallationStatus: (id, fn) => { subs.set(id, [...(subs.get(id) ?? []), fn]); return () => {}; },
     getInstallationSource: (id) => (typeof source === "function" ? source(id) : source),
     requestInstall: install,
-    updates: { getSnapshot: () => (typeof snapshot === "function" ? snapshot() : snapshot), subscribe: () => () => {}, refresh: refresh ?? (async () => {}), queueUpdates: () => ({ id: "q", status: "reviewing", items: [] }) },
+    updates: { getSnapshot: () => (typeof snapshot === "function" ? snapshot() : snapshot), subscribe: () => () => {}, refresh: refresh ?? (async () => {}) },
   };
   return { installer, notify: (id) => (subs.get(id) ?? []).forEach((fn) => fn()) };
 }
@@ -84,7 +84,7 @@ test("plugin row: the action column keeps one control of one kind of slot in eve
     }
     p.stop();
   }
-  assert.deepEqual(shapes, [["not installed", "button", "Install"], ["up to date", "chip", "Up to date"], ["update unknown", "chip", "Installed"], ["update available", "button", "Update"]]);
+  assert.deepEqual(shapes, [["not installed", "button", "Install"], ["up to date", "chip", "Up to date"], ["update unknown", "chip", "Installed"], ["update available", "chip", "Update available"]]);
 });
 
 test("plugin row: Install stays the same button in the same column while busy", async () => {

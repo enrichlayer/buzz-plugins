@@ -81,7 +81,7 @@ test("update verdict comes from Buzz's own checker and never infers current from
   const base = { id, status: "installed", source: "git", origin: "main", revision: rev, now: NOW };
   assert.deepEqual(pluginUpdateState({ ...base, status: "absent", snapshot: fresh }), {});
   assert.deepEqual(pluginUpdateState({ ...base, snapshot: { ...fresh, candidates: [cand] } }),
-    { revision: rev, update: "available", token: "t1", latest: "222222222222" });
+    { revision: rev, update: "available", latest: "222222222222" });
   // A candidate still listed while it is stale is still a known update.
   assert.equal(pluginUpdateState({ ...base, snapshot: { ...fresh, status: "stale", candidates: [cand] } }).update, "available");
   // A candidate for a revision no longer installed (already updated) is not a verdict.
@@ -445,7 +445,6 @@ test("reporter asks Buzz's checker once, publishes update flags, keeps current w
   let snapshot = { status: "stale", checkedAt: null, candidates: [], errors: [] };
   const listeners = new Set();
   let refreshes = 0;
-  const queued = [];
   const updates = {
     getSnapshot: () => snapshot,
     subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
@@ -457,7 +456,6 @@ test("reporter asks Buzz's checker once, publishes update flags, keeps current w
       for (const fn of listeners) fn();
       return snapshot;
     },
-    queueUpdates: (tokens) => { queued.push(tokens); return { id: "q1", status: "queued", items: [] }; },
   };
   const outbox = fakeOutbox();
   const a = harness({ outbox, statuses, installerExtra: {

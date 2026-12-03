@@ -1,7 +1,7 @@
 const BUZZ_COMPONENT_CSS = "/* Buzz adapter for el-lander packages/ui/{Buttons,Inputs,Cards,Sidebar}.\n * Buttons, fields and cards are square. SegmentedControl uses 8px/4px.\n * Regenerate embedded copies with node scripts/sync-buzz-components.mjs.\n */\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) {\n  --el-control-min-height: 36px;\n  --el-font-ui: var(--font-inter, \"EL Buzz Inter\", Inter, system-ui, sans-serif);\n  --el-font-label: var(--font-retron, \"EL Buzz Retron\", Retron2000, ui-monospace, monospace);\n  font-family: var(--el-font-ui);\n}\n\n/* Workspace pages follow the Control Panel's space-y-6 section layout.\n * Percentage padding follows the host pane even inside a wide window. */\n[data-el-page-stack] {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  align-content: start;\n  gap: 1.5rem;\n  box-sizing: border-box;\n  padding: clamp(1rem, 3%, 1.5rem);\n}\n:root:root:root [data-el-page-stack] > [data-el-page-header] { margin-block-end: 0; }\n\n/* Cards/PageHeader: the title and its metadata form one group, and actions\n * have their own trailing slot. Use the available pane width on desktop. */\n:root:root:root [data-el-page-header] {\n  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;\n  gap: .75rem 1rem; margin: 0 0 1.5rem; min-width: 0;\n}\n:root:root:root [data-el-page-header] > :first-child { min-width: 0; }\n:root:root:root [data-el-page-title] {\n  font-family: var(--el-font-ui); color: var(--neutral-12); font-size: 1.5rem;\n  line-height: 2rem; font-weight: 400; letter-spacing: normal; margin: 0; overflow-wrap: anywhere;\n}\n:root:root:root [data-el-page-description] {\n  font-family: var(--el-font-ui); color: var(--neutral-11); font-size: .875rem;\n  line-height: 1.25rem; font-weight: 400; margin: .25rem 0 0;\n}\n:root:root:root [data-el-page-actions] {\n  display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; min-width: 0;\n}\n@container (max-width:39.99rem) {\n  :root:root:root [data-el-page-actions] { flex-basis: 100%; }\n}\n/* Cards/SectionHeader: captions group records. Keep record titles and\n * decision prompts in sentence case using the surrounding content face. */\n:root:root:root [data-el-section-title] {\n  font-family: var(--el-font-label); font-size: .75rem; line-height: 1rem; font-weight: 400;\n  letter-spacing: .05em; text-transform: uppercase; color: var(--neutral-11); margin: 0 0 1rem;\n}\n[data-el-section-header] {\n  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;\n  gap:.5rem 1rem; margin-block-end:1rem;\n}\n:root:root:root [data-el-section-header] > [data-el-section-title] { margin:0; }\n\n/* Cards/Badge, size sm. The status label provides the meaning in both palettes. */\n[data-el-badge] {\n  display:inline-flex; align-items:center; align-self:center; width:fit-content;\n  padding:.125rem .5rem; font:400 .75rem/1rem var(--el-font-ui);\n  color:var(--neutral-11); border:1px solid var(--border); white-space:nowrap;\n}\n[data-el-badge=\"success\"] { color:var(--text-success); }\n[data-el-badge=\"warning\"] { color:var(--text-warning); }\n[data-el-badge=\"info\"] { color:var(--text-categorical-blue,var(--neutral-11)); }\n:is([data-el-badge=\"success\"],[data-el-badge=\"warning\"],[data-el-badge=\"info\"]) {\n  background:color-mix(in srgb,currentColor 10%,transparent);\n  border-color:color-mix(in srgb,currentColor 20%,transparent);\n}\n:root:root:root :is([data-el-page-actions] :is(button,a),[data-el-button]):has(> svg[aria-hidden=\"true\"]) {\n  display: inline-flex; align-items: center; gap: .5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-annotation],[data-el-theme-settings]) :is(button,a) > svg[aria-hidden=\"true\"] {\n  vertical-align: middle; flex: none; align-self: center;\n}\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) :is(button,input,textarea,select,article),\n:root:root:root button[data-el-annotation], :root:root:root [data-el-annotation=\"editor\"] { border-radius:0 !important; }\n:root:root:root :is([data-el-review],[data-el-linear]) :is(.el-file-picker summary,.el-file-menu,.el-review-notice,.el-notice,.el-connect,.el-credentials[open]) { border-radius:0 !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) { border-radius:8px !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) button { border-radius:4px !important; }\n\n\n/* Button sm / primary / outline / destructive / link from @el/ui/Buttons/buttonStyles.ts. */\n:root:root:root [data-el-review] [data-el-button] { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:var(--el-control-min-height,36px) !important; padding:0 12px !important; font-size:.875rem !important; font-weight:500 !important; line-height:1.4 !important; background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important; transition:background-color 200ms,border-color 200ms,color 200ms; }\n:root:root:root [data-el-review] [data-el-button]:hover:not(:disabled) { background:var(--neutral-4) !important; border-color:var(--border) !important; }\n:root:root:root [data-el-review] :is(.el-approve,.el-review-primary) { background:var(--main,var(--accent-9)) !important; color:var(--accent-contrast) !important; border-color:color-mix(in srgb,var(--neutral-12) 15%,transparent) !important; box-shadow:none; }\n:root:root:root [data-el-review] :is(.el-approve,.el-review-primary):hover:not(:disabled) { background:var(--main-hover,var(--accent-10)) !important; color:var(--accent-contrast) !important; }\n:root:root:root [data-el-review] .el-request { background:var(--destructive-soft,var(--affordance-danger)) !important; color:var(--destructive-soft-foreground,var(--text-danger)) !important; border-color:color-mix(in srgb,var(--destructive-soft-foreground,var(--text-danger)) 30%,transparent) !important; }\n:root:root:root [data-el-review] .el-request:hover:not(:disabled) { background:var(--destructive-soft-hover,var(--affordance-danger-hover)) !important; }\n:root:root:root [data-el-review] .el-review-quiet { background:transparent !important; border-color:transparent !important; }\n:root:root:root [data-el-review] .el-review-quiet:hover:not(:disabled) { text-decoration:underline; text-underline-offset:4px; }\n:root:root:root [data-el-review] [data-el-button]:disabled { pointer-events:none; opacity:.5; }\n:root:root:root [data-el-review] [data-el-button]:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }\n@media (prefers-reduced-motion:reduce) { :root:root:root [data-el-review] [data-el-button] { transition:none; } }\n\n:root:root:root [data-el-review] [data-segments] [data-el-button] { border:0 !important; background:transparent !important; }\n:root:root:root [data-el-review] [data-segments] [data-el-button][aria-pressed=true] { background:var(--main,var(--accent-9)) !important; color:var(--accent-contrast) !important; }\n\n:root:root:root [data-el-review] [data-segments] { height:auto; min-height:40px; }\n\n/* @el/ui size=sm: align single-line fields and their actions at 36px. */\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(input:not([type=checkbox]):not([type=radio]),select) { box-sizing:border-box; height:36px !important; min-height:var(--el-control-min-height,36px) !important; padding-block:0 !important; padding-inline:12px !important; font-size:.875rem !important; line-height:1.4 !important; }\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) button:not(.el-review-line-action):not(.el-drag):not(.el-issue-row):not(.el-review-list-item):not(.el-card-title) { box-sizing:border-box; min-height:var(--el-control-min-height,36px) !important; font-size:.875rem !important; }\n:root:root:root [data-el-review] .el-file-picker summary { box-sizing:border-box; min-height:36px; padding-block:0; font-size:.875rem; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options) { height:auto !important; min-height:40px; }\n/* Inputs/Select, size sm. Keep the native popup and keyboard behavior. */\n:root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]) {\n  appearance:none; -webkit-appearance:none;\n  padding-inline-end:40px !important;\n  background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\") !important;\n  background-repeat:no-repeat !important; background-position:right 1rem center !important;\n}\n:root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]):dir(rtl) { background-position:left 1rem center !important; }\n@media (forced-colors:active) {\n  :root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]) { appearance:auto; -webkit-appearance:auto; background-image:none !important; padding-inline-end:12px !important; }\n}\n@media (pointer:coarse) {\n  :root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) {\n    --el-control-min-height:44px;\n  }\n  :root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(a[data-el-button],button:not(.el-review-line-action):not(.el-drag)) {\n    min-height:var(--el-control-min-height) !important;\n  }\n}\n\n/* @el/ui Cards/DataTable and Inputs/SegmentedControl. The container retains\n * overflow and narrow row layouts set by each view. */\n:root:root:root [data-el-data-table] { width:100%; border-collapse:collapse; font:400 .875rem/1.25rem var(--el-font-ui); }\n:root:root:root [data-el-data-table] thead th { color:var(--neutral-12); font-weight:500; background:var(--neutral-3); border-block-end:1px solid var(--border); }\n:root:root:root [data-el-data-table] tbody tr:hover { background:var(--neutral-2); }\n:root:root:root [data-el-segmented-control] { display:inline-flex; align-items:center; flex-wrap:wrap; gap:.25rem; padding:.125rem; border:1px solid var(--border); border-radius:.5rem; background:var(--neutral-2); }\n:root:root:root [data-el-deck] [data-el-segmented-control] button { min-height:2rem; padding-inline:.75rem; margin:0; border:1px solid transparent; border-radius:.25rem !important; background:transparent; }\n:root:root:root [data-el-segmented-control] button[aria-pressed=true] { color:var(--accent-12); background:var(--accent-4); border-color:var(--accent-7); }\n";
 // EL Hub: one page that lists the team plugins, shows which are installed, opens Buzz's own
 // install review for each missing one, and reminds people while something is missing. It also holds
-// what the retired Setup plugin did: Readiness checks, Update all, the setup report and Browse channels.
+// what the retired Setup plugin did: Readiness checks, the setup report and Browse channels.
 // Buzz plugin API v1: single self-contained module, React from ctx.react, no imports, no build step.
 // No host grants, no network, no secrets. Local writes: two localStorage keys (reminder time, last status report).
 // Relay write: one team-status report per person (see "Team status" below): plugin ids, install states,
@@ -50,7 +50,13 @@ const REMINDER_CHECK_MS = 60 * 60 * 1000;
 /** Dock icon: the Enrich Layer logomark on a dark tile, as an SVG data URL (the pages API takes data:image URLs only). */
 export const DOCK_ICON = "data:image/svg+xml," + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#282828"/><svg x="12" y="10" width="40" height="44" viewBox="6 3 40 44"><polygon points="7.261 18.9527 32.827 14.916 15.2552 12.7424 7.261 18.9527" fill="#688466"/><polygon points="7.2611 12.2248 7.261 18.9527 15.2552 12.7424 7.2611 12.2248" fill="#597358"/><polygon points="15.2552 12.7424 32.827 14.916 36.8637 4.1514 15.2552 12.7424" fill="#8eaa8c"/><polygon points="7.261 32.7449 26.0991 32.0721 13.1011 27.2819 7.261 32.7449" fill="#688466"/><polygon points="7.2611 25.3442 7.261 32.7449 13.1011 27.2819 7.2611 25.3442" fill="#597358"/><polygon points="13.1011 27.2819 26.0991 32.0721 30.1358 19.9619 13.1011 27.2819" fill="#8eaa8c"/><polygon points="30.1357 19.9621 7.2611 25.3442 13.1011 27.2819 30.1357 19.9621" fill="#769174"/><polygon points="7.2611 12.2248 15.2552 12.7424 36.8635 4.1514 7.2611 12.2248" fill="#769174"/><polygon points="7.261 45.8643 32.827 45.8643 15.2552 41.4196 7.261 45.8643" fill="#688466"/><polygon points="7.2612 39.1364 7.261 45.8643 15.2552 41.4196 7.2612 39.1364" fill="#597358"/><polygon points="15.2552 41.4196 32.827 45.8643 36.8637 35.8046 15.2552 41.4196" fill="#8eaa8c"/><polygon points="7.2612 39.1364 15.2552 41.4195 36.8637 35.8046 7.2612 39.1364" fill="#769174"/><path d="M44.9372,12.2248v6.7279l-12.1102-4.0367,4.0367-10.7646,8.0735,8.0735ZM26.0991,32.0721l18.8381.6728v-7.4007l-14.8014-5.3823-4.0367,12.1102ZM32.827,45.8643h12.1102v-6.7279l-8.0735-3.3317-4.0367,10.0596Z" fill="#f3eee8"/></svg></svg>');
-const UPDATE_HINT = "Buzz could not open the update review here. In Settings → Plugins → Manage plugins, choose Look for updates, then Update.";
+/**
+ * Updates happen in Buzz, not here. Buzz's plugin update capability refuses tokens it still lists in its
+ * snapshot (during a check, once a per-plugin check is over an hour old, after its provider is replaced),
+ * and in Buzz 1.0.12-preview.3 Update/Update all were refused live even right after a check. So EL Hub
+ * shows which plugins have an update and points to Buzz's own updater.
+ */
+export const UPDATE_IN_SETTINGS = "Update in Settings → Plugins → Look for updates.";
 const INSTALL_HINT = "In Settings → Plugins → Manage plugins → Add, use github.com/enrichlayer/buzz-plugins on main and select folder ";
 const PINNED_HINT = "Installed from a tag, another branch or another repository, so Buzz never finds updates for it. In Settings → Plugins → Manage plugins, remove it, then install it again from github.com/enrichlayer/buzz-plugins on main, folder ";
 const NO_UPDATES_HINT = "Use Settings → Plugins → Look for updates";
@@ -274,21 +280,15 @@ export function lastCheckedAt(checker, details = {}) {
 // ---- Set me up: everything needing action, one Buzz review at a time ----
 
 /**
- * The Set me up steps, in order: installs (catalog order), then updates Buzz can open a review for,
- * then retired plugins to remove. Required plugins only: optional rows keep their own Install/Update. rows: validateCatalog output; statuses/details: as on the page;
- * retired: installed retired ids; canUpdate: the host has updates.queueUpdates.
- * Step: { kind: "install" | "update" | "remove", id, name, source? (install), token? (update) }.
- * Pinned plugins are not steps (a reinstall needs a delete first); unknown states are skipped.
+ * The Set me up steps, in order: installs of missing required plugins (catalog order), then retired
+ * plugins to remove. rows: validateCatalog output; statuses: as on the page; retired: installed retired ids.
+ * Step: { kind: "install" | "remove", id, name, source? (install) }. Updates are not steps (see
+ * UPDATE_IN_SETTINGS); optional plugins keep their own Install; unknown states are skipped.
  */
-export function setupQueue({ rows = [], statuses = {}, details = {}, retired = [], canUpdate = true, retiredList = RETIRED } = {}) {
-  const valid = rows.filter((r) => r.ok && r.required !== false);
+export function setupQueue({ rows = [], statuses = {}, retired = [], retiredList = RETIRED } = {}) {
   const steps = [];
-  for (const r of valid) if (statuses[r.id] === "absent" && r.source) steps.push({ kind: "install", id: r.id, name: r.name, source: r.source });
-  if (canUpdate) {
-    for (const r of valid) {
-      const d = details[r.id];
-      if (statuses[r.id] === "installed" && d?.update === "available" && typeof d.token === "string") steps.push({ kind: "update", id: r.id, name: r.name, token: d.token });
-    }
+  for (const r of rows) {
+    if (r.ok && r.required !== false && statuses[r.id] === "absent" && r.source) steps.push({ kind: "install", id: r.id, name: r.name, source: r.source });
   }
   for (const id of retired) {
     const r = retiredList.find((x) => x.id === id);
@@ -297,17 +297,11 @@ export function setupQueue({ rows = [], statuses = {}, details = {}, retired = [
   return steps;
 }
 
-const STEP_VERB = { install: "Install", update: "Update", remove: "Remove" };
+const STEP_VERB = { install: "Install", remove: "Remove" };
 /** "Install Linear". */
 export const stepLabel = (step) => `${STEP_VERB[step.kind] ?? step.kind} ${step.name}`;
 /** "2 of 5" for the zero-based index. */
 export const progressText = (index, total) => `${Math.min(index + 1, total)} of ${total}`;
-
-/** The update queue's final state, or null while it is still running. */
-export function queueOutcome(queue) {
-  const s = queue?.status;
-  return s === "completed" || s === "cancelled" || s === "failed" || s === "partial" ? s : null;
-}
 
 /** Hint for copies installed from the old team repository or a tag, which plugins cannot detect yet. */
 export const OLD_SOURCE_HINT =
@@ -369,7 +363,7 @@ export function reportState(status) {
 //   is fresh (Buzz: under 1h old, sources unchanged), the plugin came from git (the only source Buzz
 //   checks) and it has no candidate and no error. A "current" verdict is kept for 24h while the same
 //   revision stays installed, so the report does not flip to unknown when the 1h freshness lapses.
-// - updates.queueUpdates([token]) opens Buzz's own update review; it never updates silently.
+// - EL Hub does not call updates.queueUpdates: see UPDATE_IN_SETTINGS.
 //
 // Install source ("Pinned to an old version"). Buzz's checker follows the saved reference: a plugin
 // installed from the v1.0.0 tag is checked against that tag, which never moves, so the check finds
@@ -464,7 +458,7 @@ export function readSourceInfo(installer, id) {
 }
 
 /**
- * Update verdict for one plugin: { update?, revision?, latest?, token?, checkedAt? }.
+ * Update verdict for one plugin: { update?, revision?, latest?, checkedAt? }.
  * id: plugin id; status: installer status; source: saved source kind; origin: classifyInstallSource(...);
  * revision: full installed digest or undefined;
  * snapshot: updates.getSnapshot() or null; previous: an earlier { revision, update: "current", at }.
@@ -481,7 +475,7 @@ export function pluginUpdateState({ id, status, source, origin = "unknown", revi
   // A candidate for a different installed revision is left over from before an update: not a verdict.
   if (candidate && typeof candidate.token === "string" && (!revision || candidate.installedRevision === revision)) {
     const latest = shortRevision(candidate.candidateRevision);
-    return { ...base, update: "available", token: candidate.token, ...(latest ? { latest } : {}) };
+    return { ...base, update: "available", ...(latest ? { latest } : {}) };
   }
   if (origin === "pinned") return { ...base, update: "pinned" };
   if (candidate || errors.some((e) => e && e.id === id) || source !== "git") return { ...base, update: "unknown" };
@@ -1806,18 +1800,7 @@ export function apply(ctx) {
     const [busy, setBusy] = React.useState(false);
     const [hint, setHint] = React.useState("");
     if (!row.ok) return h("li", null, h("p", { role: "alert" }, row.label, " · ", row.error));
-    const outdated = status === "installed" && detail?.update === "available";
     const pinned = status === "installed" && detail?.update === "pinned";
-    const canUpdate = outdated && typeof detail.token === "string" && typeof getInstaller()?.updates?.queueUpdates === "function";
-    // Opens Buzz's own update review for this one plugin; nothing changes until the person confirms.
-    const update = () => {
-      setBusy(true);
-      let queue;
-      try { queue = getInstaller()?.updates?.queueUpdates?.([detail.token]); } catch {}
-      setHint(queue ? "Opened Buzz's update review. Confirm it there." : UPDATE_HINT);
-      setBusy(false);
-      refresh();
-    };
     const install = async () => {
       setBusy(true);
       setHint("");
@@ -1831,24 +1814,19 @@ export function apply(ctx) {
       setBusy(false);
     };
     // The right-hand column has a fixed width and holds exactly one control of one height (button or
-    // chip), so a row never reflows as it goes Install → Opening… → Installed / Up to date / Update.
+    // chip), so a row never reflows as it goes Install → Opening… → Installed / Up to date / Update available.
     const chip = rowChip(status, detail?.update);
     const control = status === "absent" && row.source
       ? h("button", { ...button(first), onClick: install, disabled: busy, "data-el-action": "install", "aria-busy": busy || undefined,
           "aria-label": "Install " + row.name, "aria-describedby": row.id },
           busy ? "Opening…" : "Install")
-      : canUpdate
-        ? h("button", { ...button(first), onClick: update, disabled: busy, "data-el-action": "update", "aria-busy": busy || undefined,
-            "aria-label": "Update " + row.name, "aria-describedby": row.id },
-            busy ? "Opening…" : "Update")
-        : h("span", { "data-el-badge": chip.tone, ...(chip.title ? { title: chip.title } : {}) }, chip.label);
+      : h("span", { "data-el-badge": chip.tone, ...(chip.title ? { title: chip.title } : {}) }, chip.label);
     return h("li", { "data-plugin": row.id },
       h("div", null,
         h("h2", null, row.name),
         h("p", { id: row.id }, row.description),
-        outdated && !hint && !canUpdate && h("p", { role: "status" }, UPDATE_HINT),
         pinned && h("p", { role: "status" }, PINNED_HINT + row.source?.path + "."),
-        hint && (status === "absent" || outdated) && h("p", { role: "status" }, hint)),
+        hint && status === "absent" && h("p", { role: "status" }, hint)),
       h("div", { "data-el-row-action": "" }, control));
   }
 
@@ -2076,7 +2054,7 @@ export function apply(ctx) {
       body);
   }
 
-  // ---- Navigation, Readiness, Update all, setup report (moved from Setup) ----
+  // ---- Navigation, Readiness, setup report (moved from Setup) ----
   const getNavigation = () => service(ctx, "navigation");
   const getRelay = () => service(ctx, "relay");
   /** Opens a Buzz destination; resolves to "" when it opened, else a sentence for the person. */
@@ -2166,21 +2144,6 @@ export function apply(ctx) {
       notice && h("p", { role: "alert" }, notice));
   }
 
-  /** One Buzz review for every update with a token (Setup's "Update all"). Hidden below two updates. */
-  function UpdateAll({ onNotice }) {
-    const { details } = useStore();
-    const tokens = validRows.map((r) => details[r.id]).filter((d) => d?.update === "available" && typeof d.token === "string").map((d) => d.token);
-    if (tokens.length < 2 || typeof getInstaller()?.updates?.queueUpdates !== "function") return null;
-    // Secondary: Set me up is the one primary action. Its hint goes to the page notice, not the toolbar.
-    return h("button", { ...button(), "data-el-action": "update-all", onClick: () => {
-      let queue;
-      try { queue = getInstaller()?.updates?.queueUpdates?.(tokens); } catch {}
-      onNotice?.(queue ? `Opened one review for ${tokens.length} updates. Confirm it in Buzz.` : UPDATE_HINT);
-      refresh();
-    } }, `Update all (${tokens.length})`);
-  }
-
-  /** Copy or send a plain-text setup report (Setup's inventory report). Sending is a normal channel message. */
   function SetupReport({ extraLines = () => [] }) {
     const { statuses, details, checker } = useStore();
     const [channel, setChannel] = React.useState("");
@@ -2244,28 +2207,7 @@ export function apply(ctx) {
   const setRun = (patch) => { run = { ...run, ...patch }; for (const fn of [...runListeners]) { try { fn(); } catch {} } };
   let stopRequested = false;
   let removeChoice = null; // resolves the wait on a remove step: "next" | "stop"
-  let activeQueue = null;
-  const currentSteps = () => setupQueue({ rows, statuses: state.statuses, details: state.details, retired: state.retired,
-    canUpdate: typeof getInstaller()?.updates?.queueUpdates === "function" });
-
-  /** Waits for Buzz's update review to finish; resolves with its final status. */
-  function waitForQueue(updates, queue) {
-    return new Promise((resolve) => {
-      let stop = () => {};
-      const check = () => {
-        let q = queue;
-        try { q = updates.getQueue?.(queue.id) ?? queue; } catch {}
-        const outcome = queueOutcome(q);
-        if (outcome) { stop(); resolve(outcome); }
-      };
-      try { stop = updates.subscribeQueue?.(queue.id, check) ?? (() => {}); } catch {}
-      if (typeof updates.subscribeQueue !== "function") {
-        const t = setInterval(check, 1000);
-        stop = () => clearInterval(t);
-      }
-      check();
-    });
-  }
+  const currentSteps = () => setupQueue({ rows, statuses: state.statuses, retired: state.retired });
 
   /** Waits until a retired plugin is gone, or the person chooses Continue or Stop. */
   function waitForRemoval(id) {
@@ -2289,18 +2231,6 @@ export function apply(ctx) {
       if (outcome === "cancelled") return "cancelled";
       return { failed: INSTALL_HINT + step.source.path + "." };
     }
-    if (step.kind === "update") {
-      const updates = installer?.updates;
-      let queue;
-      try { queue = updates?.queueUpdates?.([step.token]); } catch {}
-      if (!queue) return { failed: UPDATE_HINT };
-      activeQueue = { updates, id: queue.id };
-      const outcome = await waitForQueue(updates, queue);
-      activeQueue = null;
-      if (outcome === "completed") return "done";
-      if (outcome === "cancelled") return "cancelled";
-      return { failed: `Buzz could not finish the update of ${step.name} (${outcome}). Try Update again, or use Settings → Plugins → Look for updates.` };
-    }
     if (readStatus(installer, step.id) !== "installed") return "done";
     const failed = await openRemove(step.id, step.name);
     setRun({ status: "remove", message: failed ? `${failed} ${removeSteps(step.name)}` : `Opened ${step.name} in Manage plugins. Choose ⋯ (More actions) → Delete, then Delete plugin. EL Hub continues when it is gone.` });
@@ -2314,7 +2244,7 @@ export function apply(ctx) {
     refresh();
     const steps = currentSteps();
     stopRequested = false;
-    if (!steps.length) return setRun({ status: "done", steps, index: 0, message: "Nothing to do: everything is installed and up to date." });
+    if (!steps.length) return setRun({ status: "done", steps, index: 0, message: "Nothing to do: every team plugin is installed." });
     setRun({ status: "running", steps, index: 0, message: "" });
     for (let i = 0; i < steps.length; i++) {
       if (stopRequested) return setRun({ status: "stopped", index: i, message: `Stopped before step ${progressText(i, steps.length)}.` });
@@ -2330,7 +2260,6 @@ export function apply(ctx) {
 
   function stopSetup() {
     stopRequested = true;
-    if (activeQueue) { try { activeQueue.updates.cancelQueue?.(activeQueue.id); } catch {} }
     if (removeChoice) removeChoice("stop");
   }
 
@@ -2349,7 +2278,7 @@ export function apply(ctx) {
     if (!busy && !pending.length) return null;
     const count = busy ? r.steps.length : pending.length;
     return h("button", { ...button(true), "data-el-action": "set-me-up", disabled: busy, "aria-busy": busy || undefined,
-      title: `Installs, updates and removals one at a time. Each opens Buzz's review${pending.length ? `: ${pending.map(stepLabel).join(", ")}` : ""}.`,
+      title: `Installs and removals one at a time. Each opens Buzz's review${pending.length ? `: ${pending.map(stepLabel).join(", ")}` : ""}.`,
       onClick: () => { void setMeUp(); } }, `Set me up (${count} step${count === 1 ? "" : "s"})`);
   }
 
@@ -2400,7 +2329,7 @@ export function apply(ctx) {
     const required = teamRows.filter((r) => r.ok).length;
     const pluginList = (list, label) => h("ul", { "aria-label": label },
       list.map((row, i) => h(PluginRow, { key: row.id ?? i, row, status: statuses[row.id], detail: details[row.id], first: row === first })));
-    const [notice, setNotice] = React.useState("");
+    const anyOutdated = validRows.some((r) => statuses[r.id] === "installed" && details[r.id]?.update === "available");
     // Title and description on top; below, one toolbar: the summary on the left and a right-aligned
     // action group with a reserved last-checked slot. Same placement in every state and width.
     return h("section", { "data-el-hub": "", "data-el-page-stack": "" },
@@ -2410,7 +2339,7 @@ export function apply(ctx) {
           h("h1", { "data-el-page-title": "" }, "EL Hub"),
           h("p", { "data-el-page-description": "" },
             missing > 0 && "Choose Install, review access in Buzz, then return here for the next plugin. ",
-            outdated > 0 && "Choose Update to review the newer version in Buzz. ",
+            anyOutdated && UPDATE_IN_SETTINGS + " ",
             pinned > 0 && "Reinstall pinned plugins from main to get updates. ",
             remove > 0 && "Remove the plugins we no longer use. ",
             unknown > 0 && "Check unknown entries in Settings → Plugins → Manage plugins.",
@@ -2420,12 +2349,9 @@ export function apply(ctx) {
           installed + " of " + required + " installed" + (outdated > 0 ? " · " + outdated + " to update" : "") + (pinned > 0 ? " · " + pinned + " pinned" : "")),
         h("div", { "data-el-toolbar-actions": "" },
           h(SetMeUpButton, null),
-          h(UpdateAll, { onNotice: setNotice }),
           unknown > 0 && h("button", { ...button(), "data-el-action": "check-again", onClick: refresh }, "Check again"),
           h(UpdateCheck, null))),
       h(SetMeUpNotice, null),
-      notice && h("div", { "data-el-notice": "" }, h("p", { role: "status" }, notice),
-        h("div", { "data-el-notice-actions": "" }, h("button", { ...button(), "data-el-action": "dismiss-notice", onClick: () => setNotice("") }, "Dismiss"))),
       h("section", { "data-el-plugin-group": "team", "aria-labelledby": "el-hub-team-plugins" },
         h("h2", { "data-el-section-title": "", id: "el-hub-team-plugins" }, "Team plugins"),
         pluginList(teamRows, "Team plugins")),
