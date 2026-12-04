@@ -224,8 +224,10 @@ export function issueEvents(issue) {
 }
 
 const LAST_SEEN_STORAGE = "enrichlayer.linear.last-seen.v1";
-// UI preference only: whether "Since you last caught up" is folded away.
-const SINCE_COLLAPSED_STORAGE = "enrichlayer.linear.since-collapsed.v1";
+const PLUGIN_ID = "enrichlayer.linear";
+const PAGE_ID = "issues";
+/** How often Buzz's "Linear · For you" sidebar card reloads the assigned issues while it is shown. */
+const FOR_YOU_REFRESH_MS = 5 * 60 * 1000;
 
 /** Issues updated after the last visit, newest first. */
 export function changedSince(issues, lastSeen) {
@@ -504,12 +506,16 @@ export function linearMessageReferences(content) {
   return [...references.values()];
 }
 
-/** Plugin-owned deep links accept a single canonical issue identifier. */
+/**
+ * Plugin-owned deep links accept a single canonical issue identifier, and optionally in: "panel" (the
+ * "For you" sidebar card) to open it in the side panel beside the issues rather than as a full page.
+ */
 export function linearIssueRoute(params) {
   if (!params || typeof params !== "object" || Array.isArray(params) ||
-    Object.keys(params).some((key) => key !== "issue") ||
+    Object.keys(params).some((key) => key !== "issue" && key !== "in") ||
+    (params.in !== undefined && params.in !== "panel") ||
     typeof params.issue !== "string" || !/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(params.issue)) return null;
-  return { issue: params.issue.toUpperCase() };
+  return { issue: params.issue.toUpperCase(), ...(params.in === "panel" ? { panel: true } : {}) };
 }
 
 const eventTags = (event, name) => event.tags.filter((tag) => tag[0] === name);
@@ -927,6 +933,21 @@ a[data-el-linear-preview] .el-preview-heading { display:flex; align-items:center
 [data-el-linear] .el-credentials summary { cursor: pointer; width: fit-content; }
 [data-el-linear] .el-credentials > div { padding-top: 8px; }
 [data-el-linear] { container-type:inline-size; }
+/* The Linear page and Buzz's panel workspace beside it (LinearPage). The page keeps its own scroller;
+ * the panel's width comes from Buzz's split (--secondary-panel-width). Narrow panes: the panel covers the list. */
+.el-linear-split { position:relative; display:grid; grid-template-columns:minmax(0,1fr) auto; height:100%; min-height:0; min-width:0; container:el-linear-split / inline-size; }
+.el-linear-split > [data-el-linear] { min-height:0; }
+.el-issue-panel { position:relative; display:grid; grid-auto-rows:minmax(0,1fr); box-sizing:border-box; width:max(18.75rem, var(--secondary-panel-width, 27.5rem)); min-width:0; min-height:0; border-inline-start:1px solid var(--border); }
+/* In the panel: one column, properties and links first, then description, comments, Journey, planning, Buzz work. */
+.el-issue-panel [data-el-linear] .el-detail-layout { grid-template-columns:minmax(0,1fr) !important; }
+.el-issue-panel [data-el-linear] .el-detail-side { display:contents; }
+.el-issue-panel [data-el-linear] :is(.el-properties,.el-detail-links) { order:-1; }
+.el-issue-panel [data-el-linear] .el-properties { border-top:0; padding-top:0; margin-top:0; }
+.el-issue-panel [data-linear-view=detail] { height:100%; overflow:auto; box-sizing:border-box; padding:var(--space-panel-inset, 16px) !important; }
+@container el-linear-split (max-width:48rem) {
+  .el-issue-panel { position:absolute; inset:0; width:auto; z-index:2; border:0; background:var(--surface-panel, var(--background)); }
+  .el-issue-panel > [data-panel-resize] { display:none; }
+}
 [data-el-linear][data-linear-view=board]:has(> .el-browse-results) { grid-template-rows:auto minmax(0, 1fr); }
 [data-el-linear] .el-browse-results { display:flex; flex-direction:column; gap:var(--space-3, 12px); }
 [data-el-linear] h1:not([data-el-page-title]) { font-size:1.5rem !important; font-weight:600; line-height:1.3; letter-spacing:-.02em; }
@@ -976,7 +997,6 @@ a[data-el-linear-preview] .el-preview-heading { display:flex; align-items:center
 :root:root [data-el-linear] .el-column { display:flex; flex-direction:column; min-height:0 !important; max-height:100%; }
 [data-el-linear] .el-lane-cards { flex:1 1 0; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:2px 2px 8px; }
 [data-el-linear] .el-lane-cards [data-linear-card] { scroll-margin-block:8px; }
-[data-el-linear][data-linear-view=board] .el-since { flex:0 1 auto; max-height:30%; overflow:auto; overscroll-behavior:contain; }
 :root:root [data-el-linear] .el-since li { padding:3px 0; }
 [data-el-linear] .el-since ul { --el-control-min-height:28px; }
 :root:root:root [data-el-linear] .el-since li button { padding:0 10px; font-size:12px !important; }
@@ -1154,13 +1174,10 @@ ${RELAY_WIDTHS.map((width) => `@container el-journey (min-width:${width}rem) {
 [data-el-linear] .el-handoff-arrow { color:var(--neutral-11); }
 [data-el-linear] .el-since { padding:12px; border:1px solid var(--border); background:var(--neutral-2); }
 [data-el-linear] .el-since-quiet { padding:8px 12px; background:none; }
-[data-el-linear] .el-since-head { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; cursor:pointer; list-style:none; min-height:28px; }
-[data-el-linear] .el-since-head::-webkit-details-marker { display:none; }
-[data-el-linear] .el-since-head::before { content:""; width:6px; height:6px; border-inline-end:1.5px solid currentColor; border-block-end:1.5px solid currentColor; transform:rotate(-45deg); margin-inline:2px 4px; }
-[data-el-linear] .el-since[open] > .el-since-head::before { transform:rotate(45deg); }
+[data-el-linear] .el-since-head { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; min-height:28px; }
+[data-el-linear] .el-since-head > button { margin-inline-start:auto; }
 :root:root:root [data-el-linear] .el-since-head h2 { margin:0; font-size:.9375rem !important; display:inline-flex; align-items:center; gap:6px; }
-[data-el-linear] .el-since-foot { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:8px; }
-[data-el-linear] .el-since ul { list-style:none; margin:8px 0 0; padding:0; }
+[data-el-linear] .el-since ul { list-style:none; margin:8px 0 0; padding:0; max-height:16rem; overflow:auto; overscroll-behavior:contain; }
 [data-el-linear] .el-since li { display:grid; grid-template-columns:88px minmax(0,1fr) auto; gap:8px; align-items:center; padding:6px 0; border-top:1px solid var(--border); }
 [data-el-linear] .el-since-title { overflow-wrap:anywhere; }
 @container (max-width:560px) {
@@ -1773,7 +1790,7 @@ export function apply(ctx) {
           recorded >= HISTORY_LIMIT ? h("p", { style: styles.meta }, "Only 50 recorded changes are shown, so some may be missing.") : null)));
   }
 
-  function IssueDetail({ id, onBack, onOpen }) {
+  function IssueDetail({ id, onBack, onOpen, panel = false }) {
     const key = useKey();
     const sectionPrefix = React.useId();
     const relayConnection = React.useSyncExternalStore(
@@ -1839,7 +1856,7 @@ export function apply(ctx) {
     }
     return h(
       "section",
-      { "data-el-linear": "", "data-linear-view": "detail", style: styles.page, "aria-label": `Linear issue ${id}` },
+      { "data-el-linear": "", "data-linear-view": "detail", "data-linear-panel": panel || undefined, style: styles.page, "aria-label": `Linear issue ${id}` },
       onBack
         ? h(
             "div",
@@ -1886,7 +1903,7 @@ export function apply(ctx) {
               [["Status",h(State,{state:issue.state})],["Priority",issue.priorityLabel ?? "No priority"],["Assignee",issue.assignee?.displayName ?? "Unassigned"],["Project",issue.project?.name ?? "No project"]].map(([label,value])=>h("div",{key:label},h("dt",null,label),h("dd",null,value)))),
             h(
               "div",
-              { style: styles.row },
+              { style: styles.row, className: "el-detail-links" },
               issueIdFromUrl(issue.url) === issue.identifier?.toUpperCase()
                 ? h("a", { href: issue.url, target: "_blank", rel: "noopener noreferrer", className: "el-direct-link" }, "Open in Linear") : null,
               h("button", { type: "button", className: "el-copy-link", style: {...styles.button,...styles.row}, onClick: copyLink }, icon("M6 10l4-4M5 11H4a3 3 0 010-6h3M9 5h3a3 3 0 010 6h-1"), "Copy Linear link"),
@@ -1895,14 +1912,14 @@ export function apply(ctx) {
             h(IssueJourney, { issue, sectionId: sectionPrefix + "journey" }),
             (issue.parent || issue.projectMilestone || issue.cycle || issue.relations?.nodes?.length || issue.inverseRelations?.nodes?.length) ? h("section", { className: "el-planning", "aria-label": "Planning and relationships" },
               h("h2", null, "Planning and relationships"),
-              issue.parent ? h("p", null, "Parent: ", onOpen ? h("button", { type: "button", style: styles.button, onClick: () => onOpen(issue.parent.id) }, `${issue.parent.identifier} · ${issue.parent.title}`) : h("a", { href: issue.parent.url }, `${issue.parent.identifier} · ${issue.parent.title}`)) : null,
+              issue.parent ? h("p", null, "Parent: ", onOpen ? h("button", { type: "button", style: styles.button, onClick: () => onOpen(issue.parent.identifier) }, `${issue.parent.identifier} · ${issue.parent.title}`) : h("a", { href: issue.parent.url }, `${issue.parent.identifier} · ${issue.parent.title}`)) : null,
               issue.projectMilestone ? h("p", null, `Milestone: ${issue.projectMilestone.name}${issue.projectMilestone.targetDate ? ` · due ${issue.projectMilestone.targetDate}` : ""}`) : null,
               issue.cycle ? h("p", null, `Cycle: ${issue.cycle.name ?? `#${issue.cycle.number}`}${issue.cycle.startsAt ? ` · ${issue.cycle.startsAt}–${issue.cycle.endsAt ?? "open"}` : ""}`) : null,
               [...(issue.relations?.nodes ?? []).map((relation) => ({ type: relation.type, issue: relation.relatedIssue })),
                 ...(issue.inverseRelations?.nodes ?? []).map((relation) => ({ type: `${relation.type} (inverse)`, issue: relation.issue }))]
                 .filter((relation) => relation.issue?.id && relation.issue.identifier && relation.issue.url).map((relation) =>
                 h("p", { key: `${relation.type}:${relation.issue.id}` }, `${relation.type}: `,
-                  onOpen ? h("button", { type: "button", style: styles.button, onClick: () => onOpen(relation.issue.id) }, `${relation.issue.identifier} · ${relation.issue.title}`) : h("a", { href: relation.issue.url }, `${relation.issue.identifier} · ${relation.issue.title}`)))) : null,
+                  onOpen ? h("button", { type: "button", style: styles.button, onClick: () => onOpen(relation.issue.identifier) }, `${relation.issue.identifier} · ${relation.issue.title}`) : h("a", { href: relation.issue.url }, `${relation.issue.identifier} · ${relation.issue.title}`)))) : null,
             h(IssueWork, { issue, connection: relayConnection, sectionId: sectionPrefix+"work" }))),
           )
         : null,
@@ -2193,53 +2210,157 @@ export function apply(ctx) {
     try { localStorage.setItem(LAST_SEEN_STORAGE, value); } catch { /* The summary works for this visit without storage. */ }
   }
 
-  function readSinceCollapsed() {
-    try { return localStorage.getItem(SINCE_COLLAPSED_STORAGE) === "1"; } catch { return false; }
+  // ---- "For you": the viewer's assigned issues that changed since they last caught up ----
+  // One store for Buzz's sidebar card and the in-page fallback. The Linear page feeds it the assigned
+  // issues it loads; the card loads them itself when the page is not open (every 5 minutes while shown).
+  const forYou = { issues: null, lastSeen: readLastSeen(), error: "", version: 0 };
+  // The first visit records a baseline; changes show from the next visit on.
+  if (!forYou.lastSeen) { forYou.lastSeen = new Date().toISOString(); writeLastSeen(forYou.lastSeen); }
+  const forYouListeners = new Set();
+  const subscribeForYou = (listener) => { forYouListeners.add(listener); return () => forYouListeners.delete(listener); };
+  const forYouVersion = () => forYou.version;
+  const setForYou = (patch) => {
+    Object.assign(forYou, patch);
+    forYou.version += 1;
+    for (const listener of [...forYouListeners]) { try { listener(); } catch { /* one listener must not stop the rest */ } }
+  };
+  const forYouChanged = () => changedSince(forYou.issues ?? [], forYou.lastSeen);
+  let forYouLoading = null;
+  function loadForYou() {
+    if (!currentKey || forYouLoading) return forYouLoading;
+    forYouLoading = linearQuery(queryHost, currentKey, QUERIES.assigned, { filter: { state: { type: { nin: ["completed", "canceled"] } } }, after: null })
+      .then((data) => setForYou({ issues: data.viewer.assignedIssues.nodes ?? [], error: "" }))
+      .catch((error) => setForYou({ error: error instanceof Error ? error.message : String(error) }))
+      .finally(() => { forYouLoading = null; });
+    return forYouLoading;
   }
-  /**
-   * "Since you last caught up", on top of the list or under the board: a full-width section that folds away (its
-   * count stays in the heading; the fold is remembered as a UI preference), or one quiet line when
-   * nothing changed.
-   */
-  function SinceLastLooked({ issues, onOpen, where }) {
-    const [lastSeen, setLastSeen] = useState(readLastSeen);
-    const [collapsed, setCollapsed] = useState(readSinceCollapsed);
+  function caughtUp() {
+    const now = new Date().toISOString();
+    writeLastSeen(now);
+    setForYou({ lastSeen: now });
+  }
+  const forYouDetail = (issue) => `${issue.state?.name ?? "No status"} · updated ${formatSpan(Date.now() - Date.parse(issue.updatedAt))} ago`;
+  /** Short trailing text for Buzz's sidebar row: "Blocked · 1h". */
+  const forYouTrailing = (issue) => `${issue.state?.name ?? "No status"} · ${formatSpan(Date.now() - Date.parse(issue.updatedAt))}`;
+  /** Opens the issue in the side panel beside the Linear page (see LinearPage). */
+  const forYouDestination = (issue) => ({ version: 1, kind: "plugin", pluginId: PLUGIN_ID, pageId: PAGE_ID, params: { issue: issue.identifier, in: "panel" } });
+
+  // Buzz's own panel workspace and split for a plugin page (ctx.panels.ui, upstream
+  // src/features/panels/service.ts and usePanelSplit.tsx). ctx.panels.requestOpen opens a panel only
+  // beside a conversation page, so a plugin page hosts the workspace itself. Older hosts: full-page detail.
+  const panelUi = (() => { try { return ctx.panels?.ui; } catch { return undefined; } })();
+  const canPanel = typeof panelUi?.Workspace === "function" && typeof panelUi?.useSplit === "function";
+
+  /** The body of the "Linear · For you" card in Buzz's sidebar; Buzz draws the title, collapse and Got it. */
+  function ForYouCard({ Row }) {
+    React.useSyncExternalStore(subscribeForYou, forYouVersion, forYouVersion);
+    const key = useKey();
     useEffect(() => {
-      // The first visit records a baseline; changes show from the next visit on.
-      if (!lastSeen) writeLastSeen(new Date().toISOString());
-    }, [lastSeen]);
-    const changed = changedSince(issues, lastSeen);
+      if (!key) return undefined;
+      if (forYou.issues === null) void loadForYou();
+      const timer = setInterval(() => void loadForYou(), FOR_YOU_REFRESH_MS);
+      return () => clearInterval(timer);
+    }, [key]);
+    const quiet = (text) => h("p", { style: { margin: 0, padding: "var(--space-2, 8px)", color: "var(--text-metadata)", fontSize: "12px" } }, text);
+    if (!key) return quiet("Add your Linear key on the Linear page.");
+    if (forYou.issues === null) return quiet(forYou.error || "Loading from Linear…");
+    const changed = forYouChanged();
+    if (!changed.length) return quiet("Nothing new since you last caught up.");
+    return h(React.Fragment, null,
+      quiet(`${changed.length} changed since you last caught up`),
+      changed.map((issue) => h(Row, { key: issue.id, label: `${issue.identifier} ${issue.title}`, trailing: forYouTrailing(issue), destination: forYouDestination(issue) })));
+  }
+
+  // "Linear · For you" in Buzz's sidebar (optional sidebarSections service). registerCard gives the body
+  // Buzz's own Row and a quiet line when nothing changed; older hosts get the rows shorthand. Buzz draws
+  // the title, icon, collapse and the Got it header action. Without the service, sidebarCards stays false
+  // and the Linear page shows the fallback section on top of the list.
+  let sidebarCards = false;
+  const checkIcon = () => h("svg", { viewBox: "0 0 16 16", width: 16, height: 16, "aria-hidden": "true", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round" },
+    h("path", { d: "M3 8.5l3 3 7-7" }));
+  function registerForYouCard() {
+    let sections;
+    try { sections = ctx.reflect?.get?.("sidebarSections"); } catch { sections = undefined; }
+    const title = "Linear · For you";
+    const icon = h("img", { src: PAGE_ICON, alt: "", width: 16, height: 16 });
+    const actions = [{ id: "got-it", label: "Got it", icon: checkIcon(), onSelect: caughtUp }];
+    try {
+      if (typeof sections?.registerCard === "function") {
+        sections.registerCard({ id: "linear-for-you", title, icon, actions, component: ForYouCard });
+        sidebarCards = true;
+      } else if (typeof sections?.register === "function") {
+        let rows = [];
+        let rowsVersion = -1;
+        sections.register({
+          version: 1, id: "linear-for-you", title, icon, actions,
+          rows: {
+            snapshot() {
+              if (rowsVersion !== forYou.version) {
+                rowsVersion = forYou.version;
+                rows = forYouChanged().map((issue) => ({ id: issue.id, label: `${issue.identifier} ${issue.title}`, status: forYouTrailing(issue), issue }));
+              }
+              return rows;
+            },
+            subscribe(listener) {
+              if (forYou.issues === null) void loadForYou();
+              const timer = setInterval(() => void loadForYou(), FOR_YOU_REFRESH_MS);
+              const off = subscribeForYou(listener);
+              return () => { clearInterval(timer); off(); };
+            },
+          },
+          select: (row) => forYouDestination(row.issue),
+        });
+        sidebarCards = true;
+      }
+    } catch (error) {
+      console.warn("[enrichlayer.linear] Buzz refused the For you sidebar card; showing it on the Linear page instead.", error);
+    }
+  }
+
+  /**
+   * Fallback for hosts without sidebar cards: one simple section on top of the list, with every changed
+   * issue and Got it, or one quiet line when nothing changed.
+   */
+  function SinceLastLooked({ onOpen }) {
+    React.useSyncExternalStore(subscribeForYou, forYouVersion, forYouVersion);
+    const changed = forYouChanged();
     if (!changed.length) return h("p", { className: "el-since el-since-quiet", style: styles.meta }, "Nothing new since you last caught up.");
-    function dismiss() {
-      const now = new Date().toISOString();
-      writeLastSeen(now);
-      setLastSeen(now);
-    }
-    function toggle(event) {
-      const open = event.currentTarget.open;
-      setCollapsed(!open);
-      try { localStorage.setItem(SINCE_COLLAPSED_STORAGE, open ? "0" : "1"); } catch { /* a preference for this visit only */ }
-    }
-    return h("details", { className: "el-since", open: !collapsed, onToggle: toggle, "aria-label": "Since you last caught up" },
-      h("summary", { className: "el-since-head" },
+    return h("section", { className: "el-since", "aria-label": "Since you last caught up" },
+      h("div", { className: "el-since-head" },
         h("h2", null, "Since you last caught up", " ", h("span", { className: "el-count" }, changed.length)),
-        h("span", { style: styles.meta }, `${formatSpan(Date.now() - Date.parse(lastSeen))} · ${changed.length} updated`)),
-      h("div", { className: "el-since-body" },
-        h("ul", null, changed.slice(0, 8).map((issue) => h("li", { key: issue.id },
-          h("span", { className: "el-issue-id" }, issue.identifier),
-          h("span", { className: "el-since-title" }, issue.title, h("span", { style: styles.subtle }, ` · now ${issue.state?.name ?? "no status"} · updated ${formatSpan(Date.now() - Date.parse(issue.updatedAt))} ago`)),
-          h("button", { type: "button", style: styles.button, "aria-label": `Open ${issue.identifier}`, onClick: (event) => onOpen(issue, event.currentTarget) }, "Open")))),
-        h("div", { className: "el-since-foot" },
-          changed.length > 8 ? h("span", { style: styles.meta }, `${changed.length - 8} more in the issues ${where}.`) : h("span"),
-          h("button", { type: "button", style: styles.button, onClick: dismiss }, "Got it"))));
+        h("span", { style: styles.meta }, `${formatSpan(Date.now() - Date.parse(forYou.lastSeen))} · ${changed.length} updated`),
+        h("button", { type: "button", style: styles.button, onClick: caughtUp }, "Got it")),
+      h("ul", null, changed.map((issue) => h("li", { key: issue.id },
+        h("span", { className: "el-issue-id" }, issue.identifier),
+        h("span", { className: "el-since-title" }, issue.title, h("span", { style: styles.subtle }, ` · now ${forYouDetail(issue)}`)),
+        h("button", { type: "button", style: styles.button, "aria-label": `Open ${issue.identifier}`, onClick: (event) => onOpen(issue, event.currentTarget) }, "Open")))));
   }
 
   function LinearPage({ navigation } = {}) {
     const relayConnection = React.useSyncExternalStore(
       ctx.relay?.subscribe ?? (() => () => {}), ctx.relay?.snapshot ?? (() => null), ctx.relay?.snapshot ?? (() => null),
     );
-    const routeIssue = linearIssueRoute(navigation?.target?.route?.params)?.issue ?? null;
+    const route = linearIssueRoute(navigation?.target?.route?.params);
+    // A direct link opens the full-page detail; the For you card asks for the side panel instead.
+    const routePanel = Boolean(route?.panel && canPanel);
+    const routeIssue = route && !routePanel ? route.issue : null;
     const key = useKey();
+    // Issues opened from the list or board: tabs in Buzz's own panel workspace beside them (see canPanel).
+    const [tabs, setTabs] = useState(() => (routePanel ? [route.issue] : []));
+    const [tab, setTab] = useState(() => (routePanel ? route.issue : null));
+    const split = canPanel ? panelUi.useSplit(relayConnection?.scope, "enrichlayer.linear.issue", 440, 316) : null;
+    function openInPanel(identifier) {
+      setTabs((current) => (current.includes(identifier) ? current : [...current, identifier]));
+      setTab(identifier);
+    }
+    function closeTab(identifier) {
+      setTabs((current) => {
+        const next = current.filter((id) => id !== identifier);
+        setTab((selected) => (selected === identifier ? next.at(-1) ?? null : selected));
+        return next;
+      });
+    }
+    useEffect(() => { if (routePanel) openInPanel(route.issue); }, [routePanel, route?.issue, navigation?.target]);
     const operations = useRef(new Map());
     const [draft, setDraft] = useState("");
     const [term, setTerm] = useState("");
@@ -2300,6 +2421,11 @@ export function apply(ctx) {
       setMoveErrors({});
     }, [key, scope]);
 
+
+    // The assigned list (not a search) also feeds "For you", so the sidebar card stays in step with the page.
+    useEffect(() => {
+      if (!searching && !includeClosed && state.status === "ready" && !after) setForYou({ issues: state.data.viewer.assignedIssues.nodes ?? [], error: "" });
+    }, [state.status, state.data, searching, includeClosed, after]);
 
     function retryIssues() {
       setAfter(null);
@@ -2398,6 +2524,7 @@ export function apply(ctx) {
       if (document.activeElement === document.body) resultHeading.current?.focus({ preventScroll: true });
     }, [state.status, state.data]);
     function openFromResults(issue, button) {
+      if (canPanel) return openInPanel(issue.identifier);
       const board = button.closest("[aria-label='Linear kanban board']");
       origin.current = { scope: operationScope, id: issue.id, lane: button.closest("[data-linear-state]")?.dataset.linearState,
         top: browsePage.current.scrollTop, boardTop: board?.scrollTop, boardLeft: board?.scrollLeft };
@@ -2456,7 +2583,7 @@ export function apply(ctx) {
         h(RefreshNote, { states: [state, workflowState], retry: () => { retry(); retryWorkflow(); } })),
       connection?.pageInfo?.hasNextPage || loadingMore ? h("button", { type: "button", style: styles.button, disabled: loadingMore,
         "aria-label": "Load more issues", "aria-busy": loadingMore || undefined, onClick: loadMore }, "Load more") : null);
-    return h(
+    const browse = h(
       "section",
       { ref: browsePage, tabIndex: -1, "data-el-linear": "", "data-linear-view": view, "data-el-page-stack": "", style: pageStyle, "aria-label": "Linear" },
       h("header", { "data-el-page-header": "" },
@@ -2544,8 +2671,8 @@ export function apply(ctx) {
                   )
                 : null,
             )),
-            // List view: "Since you last caught up" sits on top, under the search row and above the list.
-            view === "list" && !searching && state.status === "ready" ? h(SinceLastLooked, { issues, onOpen: openFromResults, where: "below" }) : null,
+            // "For you" is a card in Buzz's sidebar; only hosts without sidebar cards show it here, on top of the list.
+            view === "list" && !sidebarCards && !searching && state.status === "ready" ? h(SinceLastLooked, { onOpen: openFromResults }) : null,
             view === "list" ? h("div", { className: "el-section-bar" },
               h("div", { className: "el-result-summary" }, h("h2", { "data-el-section-title": "", className: "el-section-title", tabIndex: -1, ref: resultHeading },
                 searching ? `Results for “${term}”` : "Assigned to me",
@@ -2594,11 +2721,27 @@ export function apply(ctx) {
                   caption: resultCaption,
                 })
               : null,
-            // Board view: a strip pinned under the board (see IssueBoard's scroll model).
-            view === "board" && !searching && state.status === "ready" ? h(SinceLastLooked, { issues, onOpen: openFromResults, where: "above" }) : null,
           )
         : null,
     );
+    if (!split || !tabs.length) return h("div", { ref: split?.ref, className: "el-linear-split" }, browse);
+    // Buzz's own panel workspace beside the list or board: its tabs, Close and resize handle (the width
+    // is remembered per community by useSplit). Narrow panes show the panel over the list.
+    return h("div", { ref: split.ref, className: "el-linear-split", "data-panel-open": "" },
+      browse,
+      h("aside", { className: "el-issue-panel", "aria-label": "Linear issue" },
+        split.handle,
+        h(panelUi.Workspace, {
+          label: "Linear issues",
+          value: tab ?? tabs.at(-1),
+          select: setTab,
+          items: tabs.map((identifier) => ({
+            id: identifier,
+            label: identifier,
+            content: h(IssueDetail, { key: identifier, id: identifier, panel: true, onOpen: openInPanel }),
+            close: () => closeTab(identifier),
+          })),
+        })));
   }
 
   function LinearPanel({ target }) {
@@ -2694,4 +2837,5 @@ export function apply(ctx) {
     matches: (url) => issueIdFromUrl(url) !== null,
     component: LinearPanel,
   });
+  registerForYouCard();
 }
