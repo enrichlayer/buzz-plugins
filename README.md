@@ -194,7 +194,7 @@ Use **Update and reload** for a folder install.
 | --- | --- | --- | --- |
 | **Annotations** | [`annotations`](annotations) | Select text or lines of code in a message, add a comment and reply with a link back to the selection. | No additional host grants. The quote and comment are visible to people in the thread. |
 | **Enrich Layer theme** | [`el-buzz-theme`](el-buzz-theme) | Open Enrich Layer theme to try the dark palette, customize focus and status colors or change sidebar icons. | No additional host grants. Preferences stay on the device. |
-| **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | No extra host access. |
+| **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | Runs the read-only enrichlayer-standups helper for Vertical Int. |
 | **el-unfurl** | [`unfurl`](unfurl) | Preview public X and Twitter posts and media in conversations. | X sees your IP address and requested post IDs. Review the [three HTTPS origins](unfurl/manifest.json). |
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
 | **Coding controls** | [`coding`](coding) | Answer questions, approve or deny permission requests and track a coding agent's plan inside a thread. | A compatible agent that publishes Buzz question or permission artifacts. The plugin doesn't start an agent. Decisions are sent to the thread. |
@@ -248,10 +248,10 @@ locally installed Retron 2000 font. No Retron font file is distributed.
 Install the `standups` folder on its own. Open **Standups** in Buzz search to
 pick a joined channel for this viewer and community. A unique `team-daily`
 is selected by default. The selected channel offers
-**Post standup**, **Check out** and **Team status** beside the main composer.
+**Check in**, **Check out** and **Team status** beside the main composer.
 Replies and ordinary messages stay available. The form sends readable Markdown.
-**Team status** opens the native conversation below a scrollable member roster.
-The first signed standup beginning with a section heading and containing Today
+**Team status** opens the native conversation below a compact summary, blockers and searchable roster.
+Outside Vertical Int, the first signed standup beginning with a section heading and containing Today
 counts as a check-in. The last explicit check-out counts independently.
 Each day follows the member’s Buzz profile time zone, falling back to the
 viewer’s day. The roster reads up to 200 recent events over 27 hours and
@@ -266,3 +266,12 @@ EL Hub to a reviewed release. Installation and updates require user review.
 Merge these entries by plugin ID into an existing policy, preserving unrelated
 entries. Signed policies must be reissued by their owner. The archived private
 catalog follower cannot manage mixed sources.
+
+Vertical Int’s team-daily uses Control Panel’s UTC reporting day, People names
+and required roster across Slack and Buzz. The local helper needs Python 3,
+curl and an existing cloudflared Access login for Control Panel. Install
+`helpers/standups/enrichlayer-standups` on Buzz’s executable search path.
+It reads only the fixed standups endpoint, accepts no arguments, and returns
+the required roster, verified keys, times and blocker excerpts. No tokens
+are passed to Buzz. Without access, requirements are unavailable and posting
+remains enabled. Other communities do not invoke this helper.

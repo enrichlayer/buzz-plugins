@@ -3,6 +3,24 @@
   "name": "Standups",
   "apiVersion": 1,
   "description": "Post daily updates, check out and see team status in a channel you choose. Linear previews are optional.",
-  "discovery": {"category": "developer-tools-and-integrations", "tags": ["standups", "team"]},
-  "updates": {"defaultEnabled": true}
+  "discovery": {
+    "category": "developer-tools-and-integrations",
+    "tags": [
+      "standups",
+      "team"
+    ]
+  },
+  "updates": {
+    "defaultEnabled": true
+  },
+  "host": {
+    "commands": [
+      {
+        "id": "standup-roster",
+        "program": "enrichlayer-standups",
+        "args": [],
+        "maxOutputBytes": 65536
+      }
+    ]
+  }
 }

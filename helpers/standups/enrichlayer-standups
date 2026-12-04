@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Read-only Control Panel projection. No arguments, tokens or raw posts returned."""
+import datetime
+import json
+import re
+import subprocess
+import sys
+from urllib.parse import parse_qs, urlsplit
+
+ORIGIN = "https://cp.enrichlayer.com"
+
+
+def project(data, date):
+    today = data["today"]
+    if (today["date"] != date or data.get("stale") or not data.get("buzzEnabled")
+            or data["channelName"].lstrip("#") != "team-daily"):
+        raise ValueError()
+    waiting = {m["id"]: m for m in today["notPosted"]}
+    people = {}
+    for m in data["heatmap"]["members"]:
+        pid = m["id"]
+        if not today["expected"] or m["exempt"] or (pid not in waiting and m["days"].get(date) != "posted"):
+            continue
+        people[pid] = dict(id=pid, name=m["name"], keys=[], tz=waiting.get(pid, {}).get("timezone"),
+                           first=None, last=None, blocker="")
+    if len(people) != today["expected"]:
+        raise ValueError()
+    channels = set()
+    for day in data["days"]:
+        for msg in day["messages"]:
+            row = people.get(msg["personId"])
+            if msg.get("buzzUrl"):
+                channels.add(parse_qs(urlsplit(msg["buzzUrl"]).query)["channel"][0])
+                if row and re.fullmatch("[0-9a-f]{64}", msg["userId"]) and msg["userId"] not in row["keys"]:
+                    row["keys"].append(msg["userId"])
+            if not row or day["date"] != date:
+                continue
+            ts = float(msg["ts"])
+            if msg["text"].strip() == "**Checked out**":
+                row["last"] = max(row["last"] or ts, ts)
+            else:
+                row["first"] = min(row["first"] or ts, ts)
+    for b in sorted(data["blockers"], key=lambda b: float(b["ts"])):
+        if b["date"] == date and b["personId"] in people:
+            people[b["personId"]].update(blocker=b["excerpt"][:400], blockerTs=float(b["ts"]))
+    if len(channels) != 1:
+        raise ValueError()
+    return dict(channel=channels.pop(), date=date, partial=bool(data.get("warnings") or data.get("truncated")),
+                rows=list(people.values()))
+
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv) != 1:
+            raise ValueError()
+        token = subprocess.check_output(["cloudflared", "access", "token", "--app="+ORIGIN],
+                                        stderr=subprocess.DEVNULL, timeout=8).decode().strip()
+        data = json.loads(subprocess.check_output(
+            ["curl", "-q", "-fsS", "--max-time", "15", "--max-filesize", "4000000",
+             "-H", "@-", ORIGIN+"/api/slack/standups"],
+            input=("cf-access-token: "+token).encode(), stderr=subprocess.DEVNULL, timeout=18))
+        print(json.dumps(project(data, datetime.datetime.now(datetime.timezone.utc).date().isoformat())))
+    except Exception:
+        sys.exit("Control Panel unavailable or incomplete")

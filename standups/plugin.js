@@ -2,11 +2,11 @@
 const BUZZ_COMPONENT_CSS = "/* Shared component styles for every plugin: a Buzz adapter for the el-lander packages/ui\n * {Buttons,Inputs,Cards,Sidebar} conventions. Buttons, fields and cards are square;\n * SegmentedControl uses 8px/4px. Edit this file, then run `npm run sync` to embed it in\n * each plugin.js (scripts/sync-buzz-components.mjs; `npm run sync:check` verifies).\n */\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) {\n  --el-control-min-height: 36px;\n  --el-font-ui: var(--font-inter, \"EL Buzz Inter\", Inter, system-ui, sans-serif);\n  --el-font-label: var(--font-retron, \"EL Buzz Retron\", Retron2000, ui-monospace, monospace);\n  font-family: var(--el-font-ui);\n}\n\n/* Workspace pages follow the Control Panel's space-y-6 section layout.\n * Percentage padding follows the host pane even inside a wide window. */\n[data-el-page-stack] {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  align-content: start;\n  gap: 1.5rem;\n  box-sizing: border-box;\n  padding: clamp(1rem, 3%, 1.5rem);\n}\n:root:root:root [data-el-page-stack] > [data-el-page-header] { margin-block-end: 0; }\n\n/* Cards/PageHeader: the title and its metadata form one group, and actions\n * have their own trailing slot. Use the available pane width on desktop. */\n:root:root:root [data-el-page-header] {\n  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;\n  gap: .75rem 1rem; margin: 0 0 1.5rem; min-width: 0;\n}\n:root:root:root [data-el-page-header] > :first-child { min-width: 0; }\n:root:root:root [data-el-page-title] {\n  font-family: var(--el-font-ui); color: var(--neutral-12); font-size: 1.5rem;\n  line-height: 2rem; font-weight: 400; letter-spacing: normal; margin: 0; overflow-wrap: anywhere;\n}\n:root:root:root [data-el-page-description] {\n  font-family: var(--el-font-ui); color: var(--neutral-11); font-size: .875rem;\n  line-height: 1.25rem; font-weight: 400; margin: .25rem 0 0;\n}\n:root:root:root [data-el-page-actions] {\n  display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; min-width: 0;\n}\n@container (max-width:39.99rem) {\n  :root:root:root [data-el-page-actions] { flex-basis: 100%; }\n}\n/* Cards/SectionHeader: captions group records. Keep record titles and\n * decision prompts in sentence case using the surrounding content face. */\n:root:root:root [data-el-section-title] {\n  font-family: var(--el-font-label); font-size: .75rem; line-height: 1rem; font-weight: 400;\n  letter-spacing: .05em; text-transform: uppercase; color: var(--neutral-11); margin: 0 0 1rem;\n}\n[data-el-section-header] {\n  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;\n  gap:.5rem 1rem; margin-block-end:1rem;\n}\n:root:root:root [data-el-section-header] > [data-el-section-title] { margin:0; }\n\n/* Cards/Badge, size sm. The status label provides the meaning in both palettes. */\n[data-el-badge] {\n  display:inline-flex; align-items:center; align-self:center; width:fit-content;\n  padding:.125rem .5rem; font:400 .75rem/1rem var(--el-font-ui);\n  color:var(--neutral-11); border:1px solid var(--border); white-space:nowrap;\n}\n[data-el-badge=\"success\"] { color:var(--text-success); }\n[data-el-badge=\"warning\"] { color:var(--text-warning); }\n[data-el-badge=\"info\"] { color:var(--text-categorical-blue,var(--neutral-11)); }\n:is([data-el-badge=\"success\"],[data-el-badge=\"warning\"],[data-el-badge=\"info\"]) {\n  background:color-mix(in srgb,currentColor 10%,transparent);\n  border-color:color-mix(in srgb,currentColor 20%,transparent);\n}\n:root:root:root :is([data-el-page-actions] :is(button,a),[data-el-button]):has(> svg[aria-hidden=\"true\"]) {\n  display: inline-flex; align-items: center; gap: .5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-annotation],[data-el-theme-settings]) :is(button,a) > svg[aria-hidden=\"true\"] {\n  vertical-align: middle; flex: none; align-self: center;\n}\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) :is(button,input,textarea,select,article),\n:root:root:root button[data-el-annotation], :root:root:root [data-el-annotation=\"editor\"] { border-radius:0 !important; }\n:root:root:root :is([data-el-review],[data-el-linear]) :is(.el-file-picker summary,.el-file-menu,.el-review-notice,.el-notice,.el-connect,.el-credentials[open]) { border-radius:0 !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) { border-radius:8px !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) button { border-radius:4px !important; }\n\n\n/* Button sm / primary / outline / destructive / link from @el/ui/Buttons/buttonStyles.ts. */\n:root:root:root [data-el-review] [data-el-button] { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:var(--el-control-min-height,36px) !important; padding:0 12px !important; font-size:.875rem !important; font-weight:500 !important; line-height:1.4 !important; background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important; transition:background-color 200ms,border-color 200ms,color 200ms; }\n:root:root:root [data-el-review] [data-el-button]:hover:not(:disabled) { background:var(--neutral-4) !important; border-color:var(--border) !important; }\n:root:root:root [data-el-review] :is(.el-approve,.el-review-primary) { background:var(--main,var(--accent-9)) !important; color:var(--accent-contrast) !important; border-color:color-mix(in srgb,var(--neutral-12) 15%,transparent) !important; box-shadow:none; }\n:root:root:root [data-el-review] :is(.el-approve,.el-review-primary):hover:not(:disabled) { background:var(--main-hover,var(--accent-10)) !important; color:var(--accent-contrast) !important; }\n:root:root:root [data-el-review] .el-request { background:var(--destructive-soft,var(--affordance-danger)) !important; color:var(--destructive-soft-foreground,var(--text-danger)) !important; border-color:color-mix(in srgb,var(--destructive-soft-foreground,var(--text-danger)) 30%,transparent) !important; }\n:root:root:root [data-el-review] .el-request:hover:not(:disabled) { background:var(--destructive-soft-hover,var(--affordance-danger-hover)) !important; }\n:root:root:root [data-el-review] .el-review-quiet { background:transparent !important; border-color:transparent !important; }\n:root:root:root [data-el-review] .el-review-quiet:hover:not(:disabled) { text-decoration:underline; text-underline-offset:4px; }\n:root:root:root [data-el-review] [data-el-button]:disabled { pointer-events:none; opacity:.5; }\n:root:root:root [data-el-review] [data-el-button]:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }\n@media (prefers-reduced-motion:reduce) { :root:root:root [data-el-review] [data-el-button] { transition:none; } }\n\n:root:root:root [data-el-review] [data-segments] [data-el-button] { border:0 !important; background:transparent !important; }\n:root:root:root [data-el-review] [data-segments] [data-el-button][aria-pressed=true] { background:var(--main,var(--accent-9)) !important; color:var(--accent-contrast) !important; }\n\n:root:root:root [data-el-review] [data-segments] { height:auto; min-height:40px; }\n\n/* @el/ui size=sm: align single-line fields and their actions at 36px. */\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(input:not([type=checkbox]):not([type=radio]),select) { box-sizing:border-box; height:36px !important; min-height:var(--el-control-min-height,36px) !important; padding-block:0 !important; padding-inline:12px !important; font-size:.875rem !important; line-height:1.4 !important; }\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) button:not(.el-review-line-action):not(.el-drag):not(.el-issue-row):not(.el-review-list-item):not(.el-card-title) { box-sizing:border-box; min-height:var(--el-control-min-height,36px) !important; font-size:.875rem !important; }\n:root:root:root [data-el-review] .el-file-picker summary { box-sizing:border-box; min-height:36px; padding-block:0; font-size:.875rem; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options) { height:auto !important; min-height:40px; }\n/* Inputs/Select, size sm. Keep the native popup and keyboard behavior. */\n:root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]) {\n  appearance:none; -webkit-appearance:none;\n  padding-inline-end:40px !important;\n  background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\") !important;\n  background-repeat:no-repeat !important; background-position:right 1rem center !important;\n}\n:root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]):dir(rtl) { background-position:left 1rem center !important; }\n@media (forced-colors:active) {\n  :root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]) { appearance:auto; -webkit-appearance:auto; background-image:none !important; padding-inline-end:12px !important; }\n}\n@media (pointer:coarse) {\n  :root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) {\n    --el-control-min-height:44px;\n  }\n  :root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(a[data-el-button],button:not(.el-review-line-action):not(.el-drag)) {\n    min-height:var(--el-control-min-height) !important;\n  }\n}\n\n/* @el/ui Cards/DataTable and Inputs/SegmentedControl. The container retains\n * overflow and narrow row layouts set by each view. */\n:root:root:root [data-el-data-table] { width:100%; border-collapse:collapse; font:400 .875rem/1.25rem var(--el-font-ui); }\n:root:root:root [data-el-data-table] thead th { color:var(--neutral-12); font-weight:500; background:var(--neutral-3); border-block-end:1px solid var(--border); }\n:root:root:root [data-el-data-table] tbody tr:hover { background:var(--neutral-2); }\n:root:root:root [data-el-segmented-control] { display:inline-flex; align-items:center; flex-wrap:wrap; gap:.25rem; padding:.125rem; border:1px solid var(--border); border-radius:.5rem; background:var(--neutral-2); }\n:root:root:root [data-el-deck] [data-el-segmented-control] button { min-height:2rem; padding-inline:.75rem; margin:0; border:1px solid transparent; border-radius:.25rem !important; background:transparent; }\n:root:root:root [data-el-segmented-control] button[aria-pressed=true] { color:var(--accent-12); background:var(--accent-4); border-color:var(--accent-7); }\n\n/* Shared UX rules for every plugin root (the EL Hub consistency rules):\n * one focus ring, one notice style, one outline style for secondary buttons, one chip height,\n * and busy buttons that keep their label and size (aria-busy only). */\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible {\n  outline:2px solid var(--border-focus,var(--accent-9)); outline-offset:2px;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice) {\n  box-sizing:border-box; padding:1rem; border:1px solid var(--border); border-radius:0;\n  background:var(--neutral-2); color:var(--neutral-12); font-size:.875rem; line-height:1.45;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice):is([role=alert],[data-el-notice=alert]) {\n  border-color:color-mix(in srgb,var(--text-danger,#e5484d) 45%,var(--border));\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]) {\n  background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]):hover:not(:disabled) {\n  background:var(--neutral-4) !important; border-color:var(--border) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) [data-el-badge] {\n  box-sizing:border-box; min-height:1.5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) button[aria-busy=true] { cursor:progress; }\n";
 // END shared/buzz-components.css
 // BEGIN version: generated by `npm run sync` from shared/versions.json
-export const VERSION = 2;
+export const VERSION = 3;
 /** Tells EL Hub which version is running: one key in the app's shared storage. Never throws. */
 function announceVersion() { try { globalThis.localStorage?.setItem("enrichlayer.plugin-version:enrichlayer.standups", JSON.stringify({ v: VERSION, at: Date.now() })); } catch {} }
 // END version
-export const inject = ["react","conversation","pages","relay","navigation"];
+export const inject = ["react","conversation","pages","relay","navigation","host"];
 const ISSUE_URL = /^https:\/\/linear\.app\/[^/]+\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:[/?#]|$)/;
 /** The identifier in a linear.app issue link, or null. */
 export function issueIdFromUrl(url) {
@@ -183,16 +183,21 @@ const styles = {
   },
 };
 const CSS = `
-.el-roster { flex:none; padding:12px 16px; max-height:40vh; overflow:auto; border-bottom:1px solid var(--border); color:var(--neutral-12); font:400 .875rem/1.4 system-ui; }
-.el-roster small { display:block; font-size:.75rem; color:var(--neutral-11); }
-.el-people { display:flex; gap:8px; overflow:auto; padding:8px 0 4px; }
-.el-people:focus-visible { outline:2px solid var(--border-focus); }
-.el-people article { box-sizing:border-box; flex:0 0 15rem; min-width:0; overflow-wrap:anywhere; padding:10px 12px; background:var(--neutral-2); border:1px solid var(--border); border-top-width:3px; }
-.el-people [data-status=in] { border-top-color:var(--accent-9); }
-.el-people [data-status=out] { border-top-color:var(--blue-9,#709be3); }
-.el-stamps { display:grid; grid-template-columns:1fr 1fr; margin-top:8px; font-variant-numeric:tabular-nums; }
-.el-stamp b { display:block; color:var(--neutral-11); font-size:.75rem; }
-.el-daily-tools { display:flex; flex-wrap:wrap; gap:6px; }
+.el-roster { flex:none; padding:8px max(12px,calc((100% - 48rem)/2)) 12px; max-height:42vh; overflow:auto; border-bottom:1px solid var(--border); color:var(--neutral-12); font:400 .875rem/1.45 system-ui; }
+.el-roster small,.el-action small { display:block; font-size:.75rem; opacity:.8; font-weight:400; }
+.el-summary,.el-daily-tools { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.el-summary { justify-content:space-between; padding:4px 0; }
+.el-summary strong { font-variant-numeric:tabular-nums; }
+.el-roster input { width:100%; margin:10px 0; background:var(--neutral-2); color:inherit; border:1px solid var(--border); }
+.el-roster article,.el-columns { display:grid; grid-template-columns:1.4fr 1fr 1fr; gap:8px; padding:8px 0; align-items:center; border-bottom:1px solid var(--border); overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.el-columns { font-weight:600; color:var(--neutral-11); }
+.el-alert { border-inline-start:3px solid var(--amber-11,#efc078); padding:5px 10px; margin:6px 0; background:var(--neutral-2); overflow-wrap:anywhere; }
+.el-daily-tools { width:100%; justify-content:center; padding:4px 8px 10px; box-sizing:border-box; container-type:inline-size; }
+.el-action { display:flex; gap:10px; align-items:center; text-align:left; min-height:48px!important; height:auto!important; }
+.el-action svg { width:19px; height:19px; flex:none; }
+.el-action strong { font-size:.875rem; }
+.el-channel-picker { text-align:center; }
+@container (max-width:35rem) { .el-action small { display:none; } .el-action {gap:5px;padding:4px 8px!important;} }
 .el-daily { width:min(46rem, 72vw); max-width:100%; container-type:inline-size; color:var(--neutral-12); font:400 .95rem/1.5 system-ui; }
 .el-daily article, dialog.el-checkin { background:var(--neutral-2); border:1px solid var(--border); color:var(--neutral-12); }
 .el-daily article { display:grid; grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere; white-space:normal; }
@@ -306,7 +311,15 @@ export function apply(ctx) {
     const title = "Linear issues";
     return h("div", { className: "el-daily", "data-el-linear": "" }, h("article", { "aria-label": "Standup" },
       h("section", null, parts.map(({ title, lines }, i) => {
-        const content = lines.join("\n").trim();
+        const content = lines.join("\n").trim().replace(/^• +/gm,"- ")
+          .replace(/(^|[ (])https:\/\/linear\.app\/[a-z0-9_-]+\/issue\/[a-z][a-z0-9]*-\d+(?:\/[a-z0-9-]+)?(?=[)\s]|$)/gi,
+            (match, prefix, offset, source) => {
+              const url = match.slice(prefix.length);
+              const ref = linearIssueReferenceFromUrl(url);
+              if (!ref || source.includes("`") || source[offset-1] === "]" ||
+                  !linked.has(ref.id)) return match;
+              return prefix+"["+ref.id+"]("+url+")";
+            });
         const blocked = /^blockers$/i.test(title) && content && !/^(none|no blockers|n\/a)[.!]?$/i.test(content);
         return h("div", { key: i, className: blocked ? "el-blocked" : "" },
           title && h("strong", { className: "el-caption" }, title),
@@ -327,7 +340,16 @@ export function apply(ctx) {
         })))));
   }
 
+  const Status = React.createContext(null);
   function StandupForm({ session, dailyId }) {
+    const status = React.useContext(Status);
+    const checked = status?.id === dailyId && status.checked;
+    const action = (label,hint,path,fn,primary) => h("button", {
+      type:"button",style:styles.button,className:"el-action"+(primary?" el-primary":""),
+      disabled:busy,onClick:fn,title:hint,
+    },h("svg",{viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:1.8,
+      strokeLinecap:"round",strokeLinejoin:"round","aria-hidden":true},h("path",{d:path})),
+      h("span",null,h("strong",null,label),h("small",null,hint)));
     const channelName = dailyChannel(session)?.name;
     const dialog = useRef(null);
     const [values, set] = useState(["", "", ""]);
@@ -360,9 +382,11 @@ export function apply(ctx) {
       h("button", { type: "button", style: styles.button, className: primary ? "el-primary" : "", disabled, onClick }, label);
     function show(out) { mode(out); fail(""); dialog.current.showModal(); }
     return h("div", { "data-el-linear": "", className:"el-daily-tools" },
-      button("Post standup", () => show(false)),
-      button("Check out", () => show(true)),
-      conversation.ui?.Workspace && ctx.navigation && button("Team status", () =>
+      action(checked?"Update standup":"Check in","Share your plan and blockers",
+        "M4 20l1-5L17 3l4 4L9 19z M14 6l4 4",()=>show(false),!checked),
+      action("Check out","Mark your day complete",
+        "M2 19h20 M6 16a6 6 0 0112 0 M12 2v5 M9 5l3 3 3-3 M3 10l2 2 M21 10l-2 2",()=>show(true),checked),
+      !status && conversation.ui?.Workspace && ctx.navigation && button("Team status", () =>
         ctx.navigation.open({version:1,kind:"page",pluginId:"enrichlayer.standups",pageId:"daily"})),
       h("dialog", { ref: dialog, className: "el-checkin", "aria-label": checkout ? "Check out" : "Daily standup",
         onCancel: e => { if (busy) e.preventDefault(); }, onKeyDown: e => e.stopPropagation() },
@@ -387,7 +411,7 @@ export function apply(ctx) {
       ? h(StandupForm, { key: props.scope + props.channelId, session: props.session, dailyId: props.channelId }) : null,
   });
 
-  function DailyRoster({ session, channel }) {
+  function DailyRoster({ session, channel, scope, setChecked }) {
     const profiles = React.useSyncExternalStore(session.profiles.subscribe, session.profiles.snapshot);
     const [history, setHistory] = useState(null);
     const dailyId = channel.id;
@@ -433,41 +457,89 @@ export function apply(ctx) {
         else roots.set(id, {...root, content:e.content});
       }
     }
-    const rows = (members ?? []).map(id => {
-      const profile = profiles.get(id);
-      const tz = profile?.tz;
-      const today = day(now, tz);
-      let first, last;
+    const [expanded, expand] = useState(false);
+    const [filter, search] = useState("");
+    const [panel, setPanel] = useState(null);
+    const managed = channel.name === "team-daily" &&
+      /^(?:https|wss):\/\/verticalint\.communities\.buzz\.xyz\/?(?::[a-f0-9]{64})?$/.test(scope);
+    useEffect(() => {
+      if (!managed) return;
+      let active = true;
+      async function load() {
+        try {
+          const data = JSON.parse(await ctx.host.runCommand("standup-roster"));
+          if (data.channel !== dailyId || !Array.isArray(data.rows) ||
+              data.date !== new Date().toISOString().slice(0,10)) throw Error();
+          if (active) setPanel(data);
+        } catch { if (active) setPanel({error:true}); }
+      }
+      load();
+      const timer = setInterval(load,60000);
+      return () => { active=false; clearInterval(timer); };
+    },[managed,scope,dailyId]);
+    const people = managed ? panel?.rows ?? [] : (members ?? [])
+      .filter(id => !profiles.get(id)?.isAgent)
+      .map(id => ({id,keys:[id],name:profiles.get(id)?.name ?? id.slice(0,12)}));
+    const rows = people.map(person => {
+      const tz = person.tz || person.keys.map(k=>profiles.get(k)?.tz).find(Boolean);
+      const today = managed ? panel.date : day(now,tz);
+      let first = person.first && new Date(person.first*1000);
+      let last = person.last && new Date(person.last*1000);
+      let blocker = person.blocker || "", blockerTs = person.blockerTs || 0;
       for (const event of roots.values()) {
-        if (event.pubkey !== id) continue;
+        if (!person.keys.includes(event.pubkey)) continue;
         const time = new Date(event.created_at*1000);
-        if (day(time, tz) !== today) continue;
+        if ((managed ? time.toISOString().slice(0,10) : day(time,tz)) !== today) continue;
         if (event.content.trim() === "**Checked out**") {
           if (!last || time > last) last = time;
-        } else if (heading.test(event.content.trimStart().split("\n",1)[0]) &&
-            sections({channelId:dailyId, content:event.content},dailyId) && (!first || time < first)) first = time;
+          continue;
+        }
+        if (!heading.test(event.content.trimStart().split("\n",1)[0])) continue;
+        const parts = sections({channelId:dailyId,content:event.content},dailyId);
+        if (!parts) continue;
+        if (!first || time < first) first = time;
+        const answer = parts.find(p=>/^blockers$/i.test(p.title))?.lines.join(" ").trim();
+        if (answer && event.created_at >= blockerTs) {
+          blockerTs = event.created_at;
+          blocker = /^(none|no blockers|n\/a)[.!]?$/i.test(answer) ? "" : answer.slice(0,400);
+        }
       }
-      return {id, name:profile?.name ?? id.slice(0,12), tz, first, last, today, agent:profile?.isAgent};
-    }).sort((a,b) => a.name.localeCompare(b.name));
-    const available = history && !history.unavailable;
-    return h("section", { "data-el-linear":"", className:"el-roster", "aria-label":"Today’s team status" },
-      h("strong", null, "Today in " + channel.name),
-      available && members && h("span", null, "   ·   " + rows.filter(r=>r.first).length + " checked in   ·   " +
-        rows.filter(r=>r.last).length + " checked out   ·   " + rows.length + " members"),
-      h("small", null, !members ? "Channel roster unavailable" : !history ? "Loading posts…" :
-        history.unavailable ? "Posts unavailable. Retrying automatically." :
-        (history.partial ? "Partial history. " : "") + "First standup and last check-out on each member’s day. Buzz posts only. Slack imports aren’t attributed."),
-      h("div", {className:"el-people", tabIndex:0, "aria-label":"Channel members"}, rows.map(r => {
-        const stamp = (label, time) => h("div", {className:"el-stamp"},
-          h("b", null,label),
-          time ? h("time", {dateTime:time.toISOString()}, r.tz ? clock(time,r.tz) : "—",
-            h("small", null, (day(time) !== day(now) ? day(time)+" " : "") + clock(time) + " for you"))
-            : h("small",null,available ? "Not seen" : "Unknown"));
-        return h("article", {key:r.id, "data-status":r.last ? "out" : r.first ? "in" : "unknown"},
-          h("strong", null,r.name, r.id === session.viewer && " (you)", r.agent && " · Agent"),
-          h("small",null,r.today+" · "+(r.tz?.replaceAll("_"," ") ?? "Zone unknown · your day")),
-          h("div", {className:"el-stamps"}, stamp("In",r.first), stamp("Out",r.last)));
-      })));
+      return {...person,tz,today,first,last,blocker};
+    }).sort((a,b)=>Number(!!b.blocker)-Number(!!a.blocker) || a.name.localeCompare(b.name));
+    const mine = rows.find(r=>r.keys.includes(session.viewer));
+    useEffect(()=>{ setChecked(!!mine?.first); },[!!mine?.first,setChecked]);
+    const available = managed ? panel?.rows : members && history && !history.unavailable;
+    const partial = panel?.partial || history?.partial || history?.unavailable;
+    const blockers = rows.filter(r=>r.blocker);
+    const filtered = rows.filter(r=>r.name.toLowerCase().includes(filter.trim().toLowerCase()));
+    function stamp(r,time) {
+      if (!time) return h("small",null,"Not seen");
+      const local = zone => (day(time,zone) !== day(now,zone) ? day(time,zone)+" " : "") + clock(time,zone);
+      const viewer = local();
+      return h("time",{dateTime:time.toISOString()},r.tz ? local(r.tz) : viewer+" for you",
+        r.tz && local(r.tz)!==viewer && h("small",null,viewer+" for you"));
+    }
+    return h("section",{"data-el-linear":"",className:"el-roster","aria-label":"Team status"},
+      !available ? h("strong",{role:"status"}, managed ? panel?.error ?
+        "Control Panel requirements unavailable. Posting is still enabled." : "Loading Control Panel…" :
+        history?.unavailable || !members ? "Roster unavailable" : "Loading posts…") :
+      h(React.Fragment,null,
+        h("div",{className:"el-summary"},
+          h("strong",null,rows.filter(r=>r.first).length+" / "+rows.length+" checked in"),
+          h("span",null,rows.filter(r=>r.last).length+" checked out"),
+          h("span",null,blockers.length+" reported blockers"),
+          h("button",{type:"button",style:styles.button,"aria-expanded":expanded,
+            onClick:()=>expand(!expanded)},expanded?"Hide team ▴":"View team ▾")),
+        h("small",null,managed ? "Control Panel · Required team · "+panel.date+" UTC · Buzz + Slack" :
+          "Channel members · Local day · Buzz only", partial && " · Partial coverage"),
+        blockers.map(r=>h("div",{key:r.id,className:"el-alert"},h("strong",null,r.name+" · "),r.blocker)),
+        expanded && h("div",null,
+          h("input",{type:"search",placeholder:"Find a teammate","aria-label":"Find a teammate",value:filter,onChange:e=>search(e.target.value)}),
+          partial && h("small",null,"Some posts may be unavailable or lack a verified identity. Not seen does not mean overdue."),
+          h("div",{className:"el-columns"},h("span",null,"Name"),h("span",null,"Check-in"),h("span",null,"Check-out")),
+          !filtered.length && h("small",null,rows.length?"No matching names":"No one required today"),
+          filtered.map(r=>h("article",{key:r.id},h("div",null,h("strong",null,r.name,r===mine && " (you)"),
+            h("small",null,r.tz?.replaceAll("_"," ") ?? "Zone unknown")),stamp(r,r.first),stamp(r,r.last))))));
   }
 
   function DailyWorkspace({ session, scope }) {
@@ -475,6 +547,7 @@ export function apply(ctx) {
     useEffect(() => { session.channels.ensureList?.(); }, [session]);
     const channel = dailyChannel(session);
     const dailyId = channel?.id;
+    const [checked,setChecked] = useState(false);
     const [, refresh] = useState(0);
     const picker = h("label", {className:"el-channel-picker","data-el-linear":""}, "Standups channel",
       h("select", {value:dailyId || "", onChange:e => {
@@ -487,9 +560,9 @@ export function apply(ctx) {
     if (!channel) return picker;
     return h("div", {style:{display:"flex",flexDirection:"column",height:"100%",minHeight:0}},
       picker,
-      h(DailyRoster, {key:dailyId, session, channel}),
+      h(DailyRoster, {key:dailyId, session, channel, scope, setChecked}),
       h("div", {style:{flex:1,minHeight:0,display:"grid",gridTemplateRows:"minmax(0,1fr)",gridTemplateColumns:"minmax(0,1fr)"}},
-        conversation.ui.Workspace && h(conversation.ui.Workspace, {key:dailyId,id:"el-standups-"+dailyId,scope,session,label:channel.name,target:{channelId:dailyId}})));
+        conversation.ui.Workspace && h(Status.Provider,{value:{id:dailyId,checked}},h(conversation.ui.Workspace, {key:dailyId,id:"el-standups-"+dailyId,scope,session,label:channel.name,target:{channelId:dailyId}}))));
   }
   function DailyPage() {
     const connection = React.useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot);

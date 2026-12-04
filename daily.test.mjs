@@ -107,6 +107,8 @@ test("daily roster uses signed roots, local days and edits, never replies or imp
     conversation:{ui:{Workspace:()=>null}},pages:{register:p=>pages[p.id]=p}});
   const view = await render(pages.daily.component);
   try {
+    assert.equal(view.container.querySelectorAll("article").length,0);
+    await act(()=>view.container.querySelector("button").click());
     assert.equal(view.container.querySelectorAll("article").length,3);
     assert.equal(view.container.querySelectorAll("time").length,2);
     assert.match(view.container.textContent,/Zone unknown/);
@@ -157,4 +159,32 @@ test("a viewer can select a joined channel without Linear, scoped to their commu
     connection.scope = "second:viewer";
     assert.equal(entries["daily-card"].matches(message),false);
   } finally { await view.unmount(); stop(); localStorage.clear(); }
+});
+
+test("Control Panel selects required people, shows blockers before expansion and fails closed", async () => {
+  const subscribe=()=>()=>{};
+  const profiles=new Map([["a",{name:"Alias"}]]);
+  const list={channels:[{id:"d",name:"team-daily",members:["a","agent"]}]};
+  const session={viewer:"a",channels:{subscribeList:subscribe,list:()=>list},
+    profiles:{subscribe,snapshot:()=>profiles,ensure(){}},read:async()=>[]};
+  const connection={status:"ready",scope:"https://verticalint.communities.buzz.xyz:"+"a".repeat(64),session};
+  const pages={};
+  let channel="d";
+  const stop=activate(()=>{}, {relay:{subscribe,snapshot:()=>connection},
+    pages:{register:p=>pages[p.id]=p},conversation:{ui:{Workspace:()=>null}},
+    host:{runCommand:async()=>JSON.stringify({channel,date:new Date().toISOString().slice(0,10),
+      rows:[{id:1,keys:["a"],name:"Canonical",first:Date.now()/1000,blocker:"Need review"}]})}});
+  for (channel of ["d","other"]) {
+    const view=await render(pages.daily.component);
+    try {
+      assert.doesNotMatch(view.container.textContent,/Alias|agent/);
+      if(channel==="d"){
+        assert.match(view.container.textContent,/1 \/ 1 checked in/);
+        assert.match(view.container.textContent,/Canonical · Need review/);
+        await act(()=>view.container.querySelector("button").click());
+        assert.equal(view.container.querySelectorAll("article").length,1);
+      } else assert.match(view.container.textContent,/requirements unavailable/);
+    } finally {await view.unmount();}
+  }
+  stop();
 });
