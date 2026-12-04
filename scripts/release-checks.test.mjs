@@ -1,6 +1,7 @@
 // Release checks: the host-access gate (a changed host block needs every teammate's one-time review) and the
 // Buzz version detection and the release completeness check behind the buzzodz workflow.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
@@ -167,6 +168,26 @@ test("macOS budget: one buzzodz run at a time (4 build jobs) plus one managed-po
   assert.equal(policy.match(/runs-on: macos/g).length, 1, "only sign runs on macOS");
   assert.match(buzzodz, /\n      max-parallel: 4 /);
   assert.doesNotMatch(policy, /matrix:/, "sign is a single job");
+});
+
+test("buzzodz patch: the compile step pins its SHA-256, applies it without fuzz, tests, then builds", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/buzzodz.yml", import.meta.url), "utf8");
+  const patch = readFileSync(new URL("../buzzodz/patches/managed-updates-may-narrow-access.patch", import.meta.url));
+  const pinned = workflow.match(/\n          PATCH_SHA256: ([0-9a-f]{64})\n/);
+  assert.ok(pinned, "the compile step's env pins PATCH_SHA256");
+  assert.equal(pinned[1], createHash("sha256").update(patch).digest("hex"), "PATCH_SHA256 is the patch file's SHA-256");
+  const files = [...patch.toString("utf8").matchAll(/^diff --git a\/(\S+) b\/(\S+)$/gm)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(files, [["crates/plugin-manager/src/automatic.rs", "crates/plugin-manager/src/automatic.rs"]], "the patch changes only automatic.rs");
+  const steps = [
+    'echo "$PATCH_SHA256  $patch" | shasum -a 256 -c',
+    'git apply --check "$patch" ||',
+    'git apply "$patch"\n',
+    "cargo test --locked -p buzzodz-plugins --lib automatic\n",
+    "cargo build --release --locked -p buzzodz-plugins --bin buzzodz",
+  ].map((step) => workflow.indexOf(step));
+  assert.ok(steps.every((at) => at > 0), `every step is present: ${steps}`);
+  assert.deepEqual(steps, [...steps].sort((a, b) => a - b), "in this order");
+  assert.doesNotMatch(workflow, /git apply[^\n]*(-C|--unidiff-zero|--reject|-3|--3way)/, "no fuzz");
 });
 
 test("adding a version and the catalog EL Hub reads", () => {

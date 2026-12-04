@@ -201,10 +201,44 @@ checked again only when the policy changed). A run:
 `buzzodz` is Buzz's own plugin CLI, built by
 [a workflow here](.github/workflows/buzzodz.yml) from the matching
 `block/buzz-app` tag with our policy signer compiled in, so Buzz's own code
-applies the update under Buzz's lock. Buzz still leaves an update that changes
-a plugin's host access or publisher for you to review, and never touches a
-plugin installed from a folder. The policy installs nothing by itself:
-installing stays with you, through EL Hub or Buzz's recommendations.
+applies the update under Buzz's lock. Buzz still leaves an update that adds or
+changes a plugin's host access, or changes its publisher, for you to review,
+and never touches a plugin installed from a folder. The policy installs nothing
+by itself: installing stays with you, through EL Hub or Buzz's recommendations.
+
+**Our one change to buzzodz.** Our `buzzodz` differs from upstream by exactly
+one patch,
+[`buzzodz/patches/managed-updates-may-narrow-access.patch`](buzzodz/patches/managed-updates-may-narrow-access.patch)
+(only `crates/plugin-manager/src/automatic.rs`, with its tests). Upstream
+applies a pinned automatic update only when the plugin's host access is
+unchanged. So when EL Hub v21 dropped a command it no longer needed
+(`buzz-version`), the update to it was held for review on every Mac running
+v19 or v20, and `--apply` only said `update available`, which left teammates
+stuck on the old version without knowing it. With the patch, an update from
+the same publisher that only removes access also applies:
+
+- `commands`, `processes` and `networkOrigins` may lose entries. Every entry
+  left must equal an installed entry exactly, after Buzz fills in defaults (a
+  command's `maxOutputBytes`). Each installed entry can match only once, and
+  order does not matter. A changed or dropped field inside an entry (`args`,
+  `program`, `artifact`, `bundled`, a byte limit) counts as a change, not a
+  removal, because dropping a pin or a limit can widen access.
+- `mcp`, `files`, `managedFiles`, `publicImages` and `publicPages` may go from
+  true to false.
+- Every other host field must stay exactly the same. That includes the agent
+  lists, `federatedIdentity`, `fileWrites`, `privateFolders`, and any field a
+  later Buzz adds.
+
+Anything else is still held for review, as upstream does: a new command, a
+changed one, a grant turned on, or a different publisher.
+
+The buzzodz workflow pins the patch's SHA-256, applies it with `git apply`
+(no fuzz) and runs the crate's automatic-update tests before it builds. If the
+patch does not apply to a Buzz tag, that tag's build fails and nothing
+unpatched is published. The fix steps are in the workflow header.
+
+The policy workflow's host-change check (`team/host-changes.json`) still asks
+for an acknowledgement for any host change, narrowing included.
 
 When the update lands, the running Buzz reloads the plugin within about a
 second (an open EL Hub page reloads too) and its row shows **Up to date**.
@@ -215,8 +249,9 @@ plugin; clicking it opens EL Hub):
 
 - **Linear needs your OK: Settings → Plugins → Linear → Review update** only
   when the run's own `buzzodz` output says Buzz left the update for review
-  (the plugin's host access or publisher changed; Buzz treats a removed grant
-  as a change too) and the run installed our policy. Open that plugin in
+  (the plugin's host access was added to or changed, or its publisher changed;
+  our buzzodz applies an update whose only access change is fewer commands, see
+  **Our one change to buzzodz** above) and the run installed our policy. Open that plugin in
   **Settings → Plugins** and choose **Review update** once; the row says the
   same (**Needs your OK: …**). A plugin EL Hub sees as behind for another
   reason (say, a newer version the policy does not pin yet) is never sent

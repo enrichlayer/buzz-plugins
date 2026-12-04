@@ -4,6 +4,21 @@
 # SUMS_MARKER, not the policy domain), and RECIPE (below). EL Hub downloads the binary matching the installed
 # Buzz version and checks both before running it.
 #
+# Our buzzodz differs from upstream by exactly one patch, buzzodz/patches/managed-updates-may-narrow-access.patch
+# (README, Our one change to buzzodz). Upstream applies a pinned automatic update only when the plugin's host
+# access is unchanged and leaves any other for the person's review; so an EL Hub that drops a command it no
+# longer needs (v21 dropped buzz-version) was never applied and teammates stayed on the old one. The patch also
+# applies an update that only removes access: commands, processes and network origins may lose entries (each
+# one left must equal an installed one exactly), and mcp, files, managedFiles, publicImages and publicPages may
+# go from true to false. Every other host field, including any a later Buzz adds, must be equal; the publisher
+# must be the same; anything that adds or changes access is still left for review. The compile step checks the
+# patch's SHA-256 (PATCH_SHA256, so a changed patch is a changed recipe and rebuilds every listed version),
+# applies it with git apply (no fuzz) and runs the crate's automatic-update tests, the patch's included, before
+# it builds. A Buzz tag the patch does not apply to fails its build; nothing unpatched is published. To fix
+# one: apply the patch by hand to a clone of that tag, resolve, re-read HostGrants in
+# crates/plugin-manager/src/lib.rs for new fields, regenerate the patch with git diff, check it still applies to
+# every version in team/buzz-versions.json, and update PATCH_SHA256.
+#
 # New Buzz releases, stable and preview, are picked up hourly and twice after block/buzz-app's usual ~10:15Z
 # preview publish (schedule, or a manual run with detect). Buzz's own updater puts people on the preview
 # channel, which gets a new -preview.N most days. The versions job lists block/buzz-app's published (non-draft)
@@ -71,7 +86,7 @@ name: buzzodz
 on:
   push:
     branches: [main]
-    paths: [".github/workflows/buzzodz.yml", "team/buzz-versions.json"]
+    paths: [".github/workflows/buzzodz.yml", "team/buzz-versions.json", "buzzodz/patches/**"]
   schedule:
     - cron: "17 * * * *" # hourly: a new stable or preview Buzz release, or a listed version left incomplete
     - cron: "25,45 10 * * *" # soon after block/buzz-app's daily preview (~10:15Z)
@@ -223,6 +238,7 @@ jobs:
           sparse-checkout: |
             scripts
             hub
+            buzzodz/patches
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -248,7 +264,7 @@ jobs:
           echo "::error::the managed-policy release has no policy signed by $BUZZ_MANAGED_PLUGINS_SIGNER (README, Rotating the signing key)"
           exit 1
       # runs-on and the `source` and `compile` steps are the recipe (header): changing what they do (not comments,
-      # ids or names) rebuilds every listed release.
+      # ids or names) rebuilds every listed release. PATCH_SHA256 puts the patch's content in the recipe.
       - id: source
         name: Check out Buzz ${{ matrix.version }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -264,10 +280,18 @@ jobs:
           BUZZ_BUILD_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
           TARGET: ${{ matrix.target }}
           VERSION: ${{ matrix.version }}
+          PATCH_SHA256: 5b75bfbcae1c4f9ea61255bc8b3b0a5f859bab512c441009506866ae984ed925
         run: |
           test -n "$BUZZ_BUILD_MANAGED_PLUGINS_SIGNER"
+          # Our one change to upstream (header): exactly this file, applied without fuzz, or no build.
+          patch="$GITHUB_WORKSPACE/ours/buzzodz/patches/managed-updates-may-narrow-access.patch"
+          echo "$PATCH_SHA256  $patch" | shasum -a 256 -c
+          git apply --check "$patch" || { echo "::error::buzzodz/patches/managed-updates-may-narrow-access.patch does not apply to Buzz $VERSION (workflow header: to fix)"; exit 1; }
+          git apply "$patch"
+          git diff --stat
           rustup toolchain install
           rustup target add "$TARGET"
+          cargo test --locked -p buzzodz-plugins --lib automatic
           cargo build --release --locked -p buzzodz-plugins --bin buzzodz --target "$TARGET"
           out="$RUNNER_TEMP/buzzodz-$VERSION-$TARGET"
           cp "target/$TARGET/release/buzzodz" "$out"
