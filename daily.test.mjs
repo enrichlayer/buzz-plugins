@@ -52,6 +52,14 @@ test("team-daily renders standups once and leaves discussion and replies alone",
   const form = contributions["daily-form"];
   const message = { channelId, content: "**Today**\nDEV-1 " + ISSUE.url + "\n\n**Blockers**\nNeed review" };
   assert.ok(card.matches(message));
+  for (const title of ["**_Today_**", "_*Today*_"]) {
+    const imported = {channelId,content:"**Sample** · Slack\n\n"+title+"\n• Write the guide"};
+    assert.ok(card.matches(imported));
+    const plain = await render(card.component,{message:imported});
+    assert.equal(plain.container.querySelector("aside"),null);
+    assert.match(plain.container.textContent,/Write the guide/);
+    await plain.unmount();
+  }
   for (const override of [{threadRootId:"root"}, {channelId:"other"}, {forward:{}}, {content:"Hello"}])
     assert.equal(card.matches({...message, ...override}), false);
   assert.equal(form.component({channelId, threadRootId:"root"}), null);
