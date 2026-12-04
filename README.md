@@ -176,12 +176,46 @@ When the update lands, the running Buzz reloads the plugin within about a
 second (an open EL Hub page reloads too) and its row shows **Up to date**.
 EL Hub announces it with its own notification, **Team plugins updated:
 Linear, Operator**, once per run that moved something, and says nothing when
-nothing changed. When a person is needed, it notifies **Linear needs your OK**
-(at most once a day per plugin; clicking it opens EL Hub): Buzz left the update
-for review because the plugin's host access or publisher changed, or the
-silent path failed (for example no `buzzodz` for this Buzz version) while the
-plugin is out of date. **Diagnostics** says why (**silent updates**). Other
-platforms behave as before, through **Update**.
+nothing changed. When a person is needed, it notifies (at most once a day per
+plugin; clicking it opens EL Hub):
+
+- **Linear needs your OK: Settings → Plugins → Linear → Review update** when
+  Buzz left the update for review (the plugin's host access or publisher
+  changed; Buzz treats a removed grant as a change too), or the run installed
+  the current policy and the plugin is still behind. Open that plugin in
+  **Settings → Plugins** and choose **Review update** once; the row says the
+  same (**Needs your OK: …**).
+- **Linear not updated: silent updates need a supported Buzz …** when this Buzz
+  version has no `buzzodz` release (see below), or **… could not refresh the
+  team plugin policy** when the run failed. Buzz then has nothing to approve,
+  so EL Hub says why instead of pointing at Settings.
+
+**Diagnostics** says why (**silent updates**). Other platforms behave as
+before, through **Update**.
+
+**Supported Buzz versions.** Silent updates work on a Buzz version that has a
+`buzzodz-v<version>` release: the versions in
+[`team/buzz-versions.json`](team/buzz-versions.json). On any other version,
+including Buzz built from source (it reports `1.0.1`), EL Hub shows a notice
+above the plugin list: *Silent updates need a supported Buzz version*, with the
+running version and the current stable Buzz to install from
+`github.com/block/buzz-app/releases/latest`. Its status report says so too, and
+**Team status** flags the person (**Silent updates off: on Buzz 1.0.1 …**, and
+*N on an unsupported Buzz* in the header). The supported versions come from
+`buzz-versions.json` on the `managed-policy` release, written by the buzzodz
+workflow (`{ supported, stable }`, versions with a published release; `stable`
+is the newest stable one, never a preview).
+
+New **stable** Buzz releases are picked up automatically: every hour the
+[buzzodz workflow](.github/workflows/buzzodz.yml) lists `block/buzz-app`
+releases and, when the newest stable one (a plain `vX.Y.Z` tag, not a
+pre-release) is newer than every stable version listed, builds, signs and
+publishes `buzzodz-v<version>`, then adds it to `team/buzz-versions.json` on
+`main`. To test it, run the workflow by hand with **detect**. Previews are not
+picked up; add one to `team/buzz-versions.json` by hand if the team needs it.
+The test policy that proves each binary accepts our signer is signed by
+`scripts/managed-policy.mjs sign-policy`, so a freshly built binary never sees
+the signing key.
 
 The updater writes the policy into Buzz's app data folder before it runs
 `buzzodz`, so Buzz never compares freshly updated plugins with an older
@@ -209,19 +243,41 @@ sets each entry's commit to the last commit on that `main` that changed the
 plugin's folder (the same files as `main`, so pins never lag it, and a plugin
 nobody changed is not reinstalled), checks the result, signs the exact bytes with `buzzodz plugin sign-policy`, checks the
 result with `buzzodz plugin managed` (signed, nothing ignored) and publishes
-both files on the `managed-policy` release. To support a new Buzz version, add
-it to [`team/buzz-versions.json`](team/buzz-versions.json).
+both files on the `managed-policy` release. New stable Buzz versions are added
+by the hourly buzzodz run (above); add a preview to
+[`team/buzz-versions.json`](team/buzz-versions.json) by hand.
+
+**Host access changes cost everyone a review.** Buzz applies an automatic
+update only when the plugin's effective `host` block (commands, processes,
+network origins and the rest, with Buzz's defaults filled in) is exactly the
+one installed and the publisher is unchanged; anything else, including a
+removed grant, waits in **Settings → Plugins → <plugin> → Review update** on
+every Mac. So the same workflow, and `npm run release:tag`, run
+`node scripts/managed-policy.mjs host-check` (also `npm run host:check`): it
+compares each plugin's `host` block with the one at the commit the published
+policy pins and fails, saying that this release will need every teammate to
+approve once, unless [`team/host-changes.json`](team/host-changes.json) lists
+the change: `{"plugin": "enrichlayer.hub", "version": 25}`, the plugin's new
+version from `shared/versions.json` (an entry counts only for versions newer
+than the pinned one). When you add one, tell the team to approve the update
+once.
 
 ### Updates
 
 On a Mac, **Update** and **Update all** first run the silent updater and are
-done when every chosen plugin is up to date. Otherwise, since Buzz's checker
-is off for team plugins, EL Hub opens the plugin in **Settings → Plugins**
-(**Manage plugins** for **Update all**). There Buzz offers its own update:
-**Review update** for a plugin the team policy manages, or **Check for
-updates** and then **Update** for one it does not. If Buzz does list an update
-(someone turned Buzz's checks back on for a plugin), EL Hub opens Buzz's review
-directly as before. **Diagnostics** shows what happened on the last try.
+done when every chosen plugin is up to date. Otherwise, since Buzz's checker is
+off for team plugins, Buzz offers a team plugin's update in Settings only
+against the policy copy in its app data, which only a silent run refreshes. So
+EL Hub opens **Settings → Plugins → <plugin>** (**Manage plugins** for
+**Update all**) only when Buzz has something there: the run installed the
+current policy and Buzz held the update back. The note then reads *Opened
+Settings → Plugins → EL Hub. Choose Review update and approve it once.*
+Otherwise it opens nothing and says why: an unsupported Buzz version (install
+the current stable Buzz), a policy it could not refresh (choose **Check for
+updates** to try again), another organization's policy, or not macOS. If Buzz
+does list an update itself (someone turned Buzz's checks back on for a plugin),
+EL Hub opens Buzz's review directly as before. **Diagnostics** shows what
+happened on the last try.
 Reports from older EL Hub versions show that the update status was not reported.
 
 ### Switch an existing installation to public main

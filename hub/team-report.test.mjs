@@ -465,7 +465,7 @@ test("status: sort order, header line and the same status and details in the age
     ["Ed", "not-installed"], ["Di", "old-hub"], ["Cy", "not-up-to-date"], ["Bo", "partial"], ["Amy", "up-to-date"], ["Zed", "up-to-date"],
   ]);
   assert.deepEqual(team.columns.map((c) => [c.name, c.required]), [["A", true], ["B", true], ["X", false]], "required first, then optional");
-  assert.deepEqual(statusCounts(model.rows), { upToDate: 2, partial: 1, notUpToDate: 1, notInstalled: 1, oldHub: 1 });
+  assert.deepEqual(statusCounts(model.rows), { upToDate: 2, partial: 1, notUpToDate: 1, notInstalled: 1, oldHub: 1, unsupportedBuzz: 0 });
   assert.equal(model.summary, "2 up to date · 1 partially · 1 not up to date · 1 not installed · 1 old EL Hub");
   assert.equal(statusLine({ upToDate: 1, partial: 0, notUpToDate: 0, notInstalled: 2, oldHub: 0 }), "1 up to date · 0 partially · 0 not up to date · 2 not installed");
   const grouped = groupTeam(team, { now: NOW });

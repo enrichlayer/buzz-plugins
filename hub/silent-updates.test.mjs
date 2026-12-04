@@ -440,23 +440,34 @@ test("notifications: updated after a run that moved plugins, needs your OK once 
   let r = updateNotifications({ result: applied, names: NAMES, now });
   assert.deepEqual(r.notes.map((n) => [n.kind, n.body]), [
     ["updated", "Team plugins updated: Linear, Operator"],
-    ["needs-ok", "Provision, Reviews need your OK"],
+    ["needs-ok", "Provision, Reviews need your OK: in Settings → Plugins, choose each, then Review update"],
   ]);
   assert.deepEqual(r.lastNeedsOk, { "enrichlayer.provision": now, "enrichlayer.review": now });
   // Within a day the same plugins are not announced again; the informational one is per applied change.
   const later = updateNotifications({ result: applied, names: NAMES, lastNeedsOk: r.lastNeedsOk, now: now + 60_000 });
   assert.deepEqual(later.notes.map((n) => n.kind), ["updated"]);
   const nextDay = updateNotifications({ result: applied, names: NAMES, lastNeedsOk: r.lastNeedsOk, now: now + NEEDS_OK_GAP_MS });
-  assert.deepEqual(nextDay.notes.map((n) => n.body).at(-1), "Provision, Reviews need your OK");
+  assert.deepEqual(nextDay.notes.map((n) => n.body).at(-1), "Provision, Reviews need your OK: in Settings → Plugins, choose each, then Review update");
   // One plugin left: singular.
   r = updateNotifications({ result: { outcome: "applied", output: "enrichlayer.provision    installed, update available\n" }, names: NAMES, now });
-  assert.deepEqual(r.notes.map((n) => n.body), ["Provision needs your OK"]);
+  assert.deepEqual(r.notes.map((n) => n.body), ["Provision needs your OK: Settings → Plugins → Provision → Review update"]);
+  // The policy is installed and a plugin is still behind (Buzz holds it): named with the path too; one the run
+  // just updated is not, even if it still reads as behind while Buzz reloads it.
+  r = updateNotifications({ result: { ...applied, policyInstalled: true }, names: { ...NAMES, "enrichlayer.hub": "EL Hub" }, outdated: ["enrichlayer.hub", "enrichlayer.linear"], now });
+  assert.deepEqual(r.notes.at(-1).ids, ["enrichlayer.provision", "enrichlayer.review", "enrichlayer.hub"]);
+  r = updateNotifications({ result: { outcome: "applied", output: "", policyInstalled: true }, names: { ...NAMES, "enrichlayer.hub": "EL Hub" }, outdated: ["enrichlayer.hub"], now });
+  assert.deepEqual(r.notes.map((n) => n.body), ["EL Hub needs your OK: Settings → Plugins → EL Hub → Review update"]);
+  // Another organization's policy stays in place (66): only what buzzodz itself reported.
+  r = updateNotifications({ result: { outcome: "applied", output: "", policyInstalled: false }, names: { ...NAMES, "enrichlayer.hub": "EL Hub" }, outdated: ["enrichlayer.hub"], now });
+  assert.deepEqual(r.notes, []);
   // Nothing changed: no notification.
   assert.deepEqual(updateNotifications({ result: { outcome: "applied", output: "enrichlayer.linear       installed, current\n" }, names: NAMES, now }).notes, []);
   assert.deepEqual(updateNotifications({ result: { outcome: "unchanged" }, names: NAMES, outdated: ["enrichlayer.linear"], now }).notes, []);
-  // The silent path failed (no buzzodz for this Buzz): each out-of-date plugin needs a person; skipped runs never notify.
-  const failed = updateNotifications({ result: { outcome: "failed", reason: "no buzzodz for Buzz 1.0.13" }, names: NAMES, outdated: ["enrichlayer.linear"], now });
-  assert.deepEqual(failed.notes.map((n) => n.body), ["Linear needs your OK"]);
+  // The silent path failed: Buzz has nothing to approve, so the note says why instead; skipped runs never notify.
+  const failed = updateNotifications({ result: { outcome: "failed", reason: "no buzzodz for Buzz 1.0.13", unsupported: { version: "1.0.13", stable: "1.0.11" } }, names: NAMES, outdated: ["enrichlayer.linear"], now });
+  assert.deepEqual(failed.notes.map((n) => n.body), ["Linear not updated: silent updates need a supported Buzz (this Mac runs 1.0.13). Install the current stable Buzz (1.0.11)."]);
+  const offline = updateNotifications({ result: { outcome: "failed", reason: "HTTP 500" }, names: NAMES, outdated: ["enrichlayer.linear"], now });
+  assert.deepEqual(offline.notes.map((n) => n.body), ["Linear not updated: EL Hub could not refresh the team plugin policy. Open EL Hub for details."]);
   assert.deepEqual(updateNotifications({ result: { outcome: "failed" }, names: NAMES, outdated: [], now }).notes, [], "nothing out of date");
   assert.deepEqual(updateNotifications({ result: { outcome: "skipped", reason: "not macOS" }, names: NAMES, outdated: ["enrichlayer.linear"], now }).notes, []);
 });
