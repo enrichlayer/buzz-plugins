@@ -15,8 +15,8 @@ const ids = catalog.map((c) => c.id);
 const current = { state: "installed", update: "current" };
 const event = (pubkey, body) => ({ id: "a".repeat(64), pubkey, kind: STATUS_KIND, created_at: Math.floor((NOW - 3600_000) / 1000), tags: [["d", STATUS_D]], content: JSON.stringify(body) });
 
-test("RETIRED starts with Setup and the old EL Hub id, none of them still offered", () => {
-  assert.deepEqual(RETIRED.map((r) => r.id), ["enrichlayer.setup", "el.hub"]);
+test("RETIRED lists Setup, the old EL Hub id and Linear (web), none of them still offered", () => {
+  assert.deepEqual(RETIRED.map((r) => r.id), ["enrichlayer.setup", "el.hub", "enrichlayer.linear-web"]);
   for (const r of RETIRED) assert.ok(!CATALOG.some((c) => c.id === r.id));
 });
 

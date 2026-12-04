@@ -5,7 +5,7 @@
 //   node scripts/sync-buzz-components.mjs --check  change nothing; exit 1 naming stale or missing blocks
 import { readFileSync, writeFileSync } from "node:fs";
 
-export const PLUGINS = ["annotations", "coding", "deck", "el-buzz-theme", "hub", "linear", "linear-web", "provision", "review"];
+export const PLUGINS = ["annotations", "coding", "deck", "el-buzz-theme", "hub", "linear", "provision", "review"];
 export const BEGIN = "// BEGIN shared/buzz-components.css: generated, edit the source and run `npm run sync`";
 export const END = "// END shared/buzz-components.css";
 const root = new URL("../", import.meta.url);
