@@ -1,0 +1,15 @@
+{
+  "id": "enrichlayer.linear-web",
+  "name": "Linear (web)",
+  "apiVersion": 1,
+  "description": "The Linear website inside Buzz, with the Buzz conversations about each issue beside it. macOS only.",
+  "discovery": {
+    "category": "developer-tools-and-integrations",
+    "tags": [
+      "issues"
+    ]
+  },
+  "updates": {
+    "defaultEnabled": true
+  }
+}

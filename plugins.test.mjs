@@ -34,6 +34,7 @@ const grants = {
     networkOrigins: ["https://api.linear.app"],
     processes: [{ id: "linear-credentials", program: "enrichlayer-linear-credentials" }],
   },
+  "linear-web": undefined,
   review: { files: true, processes: [{ id: "git", program: "git" }, { id: "jj", program: "jj" }] },
 };
 
@@ -82,6 +83,7 @@ const NAMES = {
   coding: "Coding controls",
   annotations: "Annotations",
   linear: "Linear",
+  "linear-web": "Linear (web)",
   provision: "Provision",
   hub: "EL Hub",
 };

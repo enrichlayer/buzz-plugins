@@ -4,7 +4,7 @@
 
 # Buzz plugins
 
-**Install EL Hub first.** It checks which of the other seven plugins are
+**Install EL Hub first.** It checks which of the other eight plugins are
 installed on this computer and guides you through adding the ones you want.
 It also checks readiness (credentials and local services) and shows who on the
 team is set up.
@@ -63,8 +63,9 @@ EL Hub lists **Team plugins** first: EL Hub itself, Linear, Annotations,
 Coding controls and Reviews, which everyone needs. EL Hub's own row never
 offers **Install** (it is open), but shows **Update available** like the others.
 **Optional** plugins follow:
-the Enrich Layer theme is a matter of taste, and Operator and Provision need
-internal programs or services, or are admin tools. Their rows still offer
+the Enrich Layer theme is a matter of taste, [Linear (web)](#linear-web) is
+on trial and macOS only, and Operator and Provision need internal programs or
+services, or are admin tools. Their rows still offer
 **Install**, but **Set me up**, the reminder and the count leave them out:
 **5 of 5 installed** means every team plugin is present. For **Unknown**, check
 **Manage plugins** before reinstalling.
@@ -166,7 +167,7 @@ a checkout or keys.
 ## Install one plugin
 
 To install directly, use the [Git steps above](#install-el-hub) with a different
-folder, or leave **Folder** blank to see all eight. With a local checkout, choose
+folder, or leave **Folder** blank to see all nine. With a local checkout, choose
 **Browse** and select the folder containing `manifest.json` and `plugin.js`.
 Use **Update and reload** for a folder install.
 
@@ -177,11 +178,36 @@ Use **Update and reload** for a folder install.
 | **Annotations** | [`annotations`](annotations) | Select text or lines of code in a message, add a comment and reply with a link back to the selection. | No additional host grants. The quote and comment are visible to people in the thread. |
 | **Enrich Layer theme** | [`el-buzz-theme`](el-buzz-theme) | Open Enrich Layer theme to try the dark palette, customize focus and status colors or change sidebar icons. | No additional host grants. Preferences stay on the device. |
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
+| **Linear (web)** | [`linear-web`](linear-web) | Optional, macOS only. Use the Linear website in Buzz with an **In Buzz** sidebar listing the Buzz messages about the issue on screen. See [Linear (web)](#linear-web). | No additional host grants. Uses Buzz's embedded browser; your Linear sign-in stays in Buzz's browser storage. Reads messages only and never posts. |
 | **Coding controls** | [`coding`](coding) | Answer questions, approve or deny permission requests and track a coding agent's plan inside a thread. | A compatible agent that publishes Buzz question or permission artifacts. The plugin doesn't start an agent. Decisions are sent to the thread. |
 | **Reviews** | [`review`](review) | Open a compatible review thread, inspect a diff, comment on lines and send a signed verdict. | Local diffs require a checkout, file access and Git or Jujutsu (`jj`). No review service is trusted by default. Comments and verdicts go to the relay. |
 | **EL Hub** | [`hub`](hub) | Install and update the team plugins, check readiness, see team status and browse channels. | No host grants. Each installation requires your review. Publishes your plugin install states to the community (see Team status). |
 | **Operator** | [`deck`](deck) | Open Operator to monitor agents and dispatch work. | Runs [local programs](deck/manifest.json) with your access. Requires team services and Tools. Factory message actions require the managed edition. |
 | **Provision** | [`provision`](provision) | Create team agent identities for the signed-in owner. | **Buzz’s access dialog omits native access.** This plugin can list agents, create identities and change agent types through native Buzz commands. Enable only if you trust it and need these actions. |
+
+## Linear (web)
+
+An optional, separate plugin (folder `linear-web`, page **Linear (web)**) that
+shows the real linear.app website inside Buzz. It does not replace **Linear**,
+which stays a team plugin; install both if you like. On the right, an
+**In Buzz** sidebar follows the issue on screen and lists the Buzz messages
+that mention it, grouped by channel; select one to read and reply in its
+thread, or **Open in Buzz** to jump to it. On other pages it shows an
+issue-key box and the issues recently talked about in Buzz. The plugin never
+posts anything itself.
+
+Limits:
+
+- **macOS only.** Elsewhere, or on a Buzz without the embedded browser, the
+  page offers **Open Linear in your browser** instead.
+- **Sign in with Linear's email code.** Google sign-in and pop-up windows are
+  blocked in the embedded view, and SAML or passkey sign-in may fail too.
+- Links that open a new tab do nothing in the view. Copy them, or use the
+  address bar.
+- Buzz draws its own browser bar (back, forward, reload and address) above the
+  website.
+- The sidebar searches the 25 most recently active channels you can read, so
+  older or unindexed messages can be missed.
 
 ## Connect Linear
 

@@ -342,7 +342,7 @@ test("required vs optional: only required plugins decide Installed, missing and 
   assert.deepEqual(reportRowState({ plugins: { a: off } }, ["a"]).missing, ["a"]);
 });
 
-test("the real catalog: EL Hub, Linear, Annotations, Coding controls and Reviews are required; Enrich Layer theme, Operator and Provision optional", () => {
+test("the real catalog: EL Hub, Linear, Annotations, Coding controls and Reviews are required; Enrich Layer theme, Linear (web), Operator and Provision optional", () => {
   assert.deepEqual(CATALOG.filter((c) => c.required).map((c) => c.name), ["EL Hub", "Linear", "Annotations", "Coding controls", "Reviews"]);
   // A report from an EL Hub that did not list itself: EL Hub counts as not reported and lowers nothing.
   const { "enrichlayer.hub": _, ...withoutHub } = fullCurrent;
@@ -355,7 +355,7 @@ test("the real catalog: EL Hub, Linear, Annotations, Coding controls and Reviews
   const newer = buildTeamRows({ roster: [{ pubkey: pk(1) }], reports: latestReports([report(pk(1), { ...fullCurrent, "enrichlayer.hub": { state: "installed", update: "available" } })]), catalog: CATALOG, now: NOW });
   assert.equal(newer.rows[0].status, "partial");
   assert.deepEqual(newer.rows[0].outdated, ["EL Hub"]);
-  assert.deepEqual(CATALOG.filter((c) => !c.required).map((c) => c.name), ["Enrich Layer theme", "Operator", "Provision"]);
+  assert.deepEqual(CATALOG.filter((c) => !c.required).map((c) => c.name), ["Enrich Layer theme", "Linear (web)", "Operator", "Provision"]);
   // The published status payload still lists every catalog plugin, required or not.
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   assert.deepEqual(Object.keys(buildStatusPayload(statuses, CATALOG.map((c) => c.id), NOW).plugins).sort(), CATALOG.map((c) => c.id).sort());
