@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import {
   ANIMATED_KEEP_BYTES, animatedImage, apply, createPageStore, downscaleImage, ICON_SIDE, IMAGE_SIDE, createPostStore, createSiteIconStore, fetchPage, imageFits, imageSize, MAX_ICON_PIXELS, MAX_IMAGE_PIXELS,
   MISSING_PAGE_REFRESH_MS, normalisePageUrl, oneTimeLink, PAGE_STORE_KEY, previewsPage, REFRESH_AFTER_MS, SITE_ICON_STORE_KEY,
+  builtInSiteIconHost, MAX_IMAGE_CACHE_BYTES, MAX_SITE_ICON_BYTES, MAX_SITE_ICONS, SITE_ICON_REFRESH_MS,
 } from "./plugin.js";
 
 /** A PNG header naming `width` × `height`: enough for the card to size its image box. */
@@ -132,7 +133,7 @@ test("a Stack Overflow question with only an icon has no image box; a small squa
   assert.equal(so.querySelector(".el-unfurl-site").textContent, "Stack Overflow");
   assert.equal(so.querySelector(".el-unfurl-host").textContent, "stackoverflow.com");
   assert.equal(so.querySelector(".el-unfurl-title").textContent, SO_PAGE.preview.title);
-  assert.ok(so.querySelector(".el-unfurl-icon img"));
+  assert.ok(so.querySelector('.el-unfurl-icon[data-site-icon="stackoverflow.com"] svg'), "the built-in mark, not the declared icon");
   assert.equal(so.querySelector(".el-unfurl-frame, .el-unfurl-thumb"), null);
   assert.equal(thumb.dataset.layout, "thumb");
   assert.equal(thumb.querySelector(".el-unfurl-site"), null);
@@ -362,10 +363,13 @@ test("page images are cached only once a saved page owns them, and the X store n
   await React.act(() => root.render(element(NEWS)));
   for (let i = 0; i < 4; i++) await settle();
   assert.deepEqual([...entries.keys()].sort(), ["https://cdn.example.org/story.jpg", "https://news.example.org/icon.png"],
-    "the stray entry left at start-up; the page's image and icon stayed");
+    "the stray entry left at start-up; the page's image and its host's icon stayed");
   const [[, saved]] = JSON.parse(localStorage.getItem(PAGE_STORE_KEY)).posts;
   assert.equal(saved.media[0].bytes, IMAGES["https://cdn.example.org/story.jpg"].length);
-  assert.equal(saved.icon.bytes, IMAGES["https://news.example.org/icon.png"].length);
+  assert.equal(saved.icon, undefined, "the icon belongs to the host, not the page");
+  const [[host, site]] = JSON.parse(localStorage.getItem(SITE_ICON_STORE_KEY)).posts;
+  assert.equal(host, "https://news.example.org/");
+  assert.equal(site.icon.bytes, IMAGES["https://news.example.org/icon.png"].length);
 });
 
 test("page and post stores share image ownership, expiry and the full-storage rule", () => {
@@ -639,6 +643,179 @@ test("site icon fallback stops at apple-touch-icon.png when it works", async t =
   for (let i = 0; i < 4; i++) await settle();
   assert.deepEqual(bytes, ["https://touch.example.org/apple-touch-icon.png"]);
   assert.ok(document.querySelector(".el-unfurl-icon img"));
+});
+
+test("built-in site icons: common hosts and their subdomains are drawn from the plugin, with no request", async t => {
+  assert.equal(builtInSiteIconHost("music.youtube.com"), "youtube.com");
+  assert.equal(builtInSiteIconHost("gist.github.com"), "github.com");
+  assert.equal(builtInSiteIconHost("meta.stackexchange.com"), "stackexchange.com");
+  assert.equal(builtInSiteIconHost("docs.google.com"), "docs.google.com");
+  assert.equal(builtInSiteIconHost("mail.google.com"), null, "only the listed Google hosts");
+  assert.equal(builtInSiteIconHost("notgithub.com"), null);
+  const declared = "https://cdn.example.org/icon.png";
+  const urls = [
+    ["https://www.youtube.com/watch?v=dQw4w9WgXcQ", "youtube.com"],
+    ["https://youtu.be/aaaaaaaaaaa", "youtu.be"],
+    ["https://m.youtube.com/watch?v=bbbbbbbbbbb", "youtube.com"],
+    ["https://github.com/enrichlayer/buzz-plugins", "github.com"],
+    ["https://en.wikipedia.org/wiki/Tram", "wikipedia.org"],
+    ["https://stackoverflow.com/questions/222/x", "stackoverflow.com"],
+    ["https://x.com/jack", "x.com"],
+  ];
+  const { root, bytes, element, settle } = setup(t, {
+    readPage: url => ({ status: 200, preview: { title: "Page " + url, icon: declared } }),
+  });
+  await React.act(() => root.render(urls.map(([url]) => element(url))));
+  const cards = () => [...document.querySelectorAll("a.el-unfurl-card")];
+  assert.equal(cards().length, 7);
+  for (const [index, card] of cards().entries()) {
+    const [url, expected] = urls[index];
+    const host = builtInSiteIconHost(new URL(normalisePageUrl(url)).hostname);
+    assert.equal(host, expected === "youtu.be" && host === "youtube.com" ? host : expected, url);
+    assert.ok(card.querySelector(`.el-unfurl-icon[data-site-icon="${host}"]`), "drawn in the first frame: " + url);
+  }
+  for (let i = 0; i < 4; i++) await settle();
+  assert.equal(cards().filter(card => card.dataset.state === "ready").length, 7);
+  assert.deepEqual(bytes, [], "no icon is read for a built-in host, not even the one the page declares");
+  assert.equal(document.querySelector(".el-unfurl-icon img"), null);
+  assert.equal(localStorage.getItem(SITE_ICON_STORE_KEY), null);
+  const x = cards()[6].querySelector("[data-site-icon]");
+  assert.equal(x.textContent, "𝕏", "the X card's own mark");
+});
+
+/** A Cache API double kept in `entries`, installed as globalThis.caches for one test. */
+function installCaches(t) {
+  const entries = new Map();
+  globalThis.caches = { async open() { return {
+    async match(key) { return entries.has(key) ? new Response(entries.get(key)) : undefined; },
+    async put(key, response) { entries.set(key, await response.blob()); },
+    async delete(key) { return entries.delete(key); },
+    async keys() { return [...entries.keys()].map(url => ({ url })); },
+  }; }, async delete() { entries.clear(); } };
+  t.after(() => { delete globalThis.caches; });
+  return entries;
+}
+
+test("site icons are kept per host: pages share one download, and a daily page refresh does not download it again", async t => {
+  const entries = installCaches(t);
+  const icon = "https://shop.example.org/icon.png";
+  const [a, b, c] = ["a", "b", "c"].map(path => "https://shop.example.org/" + path);
+  const { root, reads, bytes, element, restart, settle } = setup(t, {
+    readPage: url => ({ status: 200, preview: { title: url, icon } }),
+    requestBytes: url => url === icon
+      ? { status: 200, headers: { "content-type": "image/png" }, body: png(64, 64) }
+      : { status: 404, headers: {}, body: new Uint8Array() },
+  });
+  await React.act(() => root.render([element(a), element(b)]));
+  for (let i = 0; i < 6; i++) await settle();
+  assert.deepEqual(bytes, [icon], "two pages on one host: one download");
+  assert.equal(document.querySelectorAll(".el-unfurl-icon img").length, 2);
+  assert.ok(entries.has(icon));
+  const sites = JSON.parse(localStorage.getItem(SITE_ICON_STORE_KEY)).posts;
+  assert.deepEqual(sites.map(([key, record]) => [key, record.icon.src]), [["https://shop.example.org/", icon]]);
+
+  // A third page on the host paints the icon in its first frame, already shown, with no fade (jsdom fires no load).
+  await React.act(() => root.render([element(a), element(b), element(c)]));
+  const third = document.querySelectorAll("a.el-unfurl-card")[2];
+  assert.ok(third.querySelector(".el-unfurl-icon img[data-loaded]"));
+  for (let i = 0; i < 4; i++) await settle();
+  assert.deepEqual(bytes, [icon]);
+
+  // A day later every page is read again; the host's icon, checked within 30 days, is not.
+  const stale = JSON.parse(localStorage.getItem(PAGE_STORE_KEY));
+  for (const [, record] of stale.posts) record.checkedAt -= REFRESH_AFTER_MS + 1;
+  localStorage.setItem(PAGE_STORE_KEY, JSON.stringify(stale));
+  await React.act(() => root.render(null));
+  restart();
+  reads.length = bytes.length = 0;
+  await React.act(() => root.render([element(a), element(b)]));
+  for (let i = 0; i < 6; i++) await settle();
+  assert.deepEqual(reads.sort(), [a, b], "both pages refreshed");
+  assert.deepEqual(bytes, [], "the icon came from disk");
+  assert.equal(document.querySelectorAll(".el-unfurl-icon img").length, 2);
+});
+
+test("a host's icon is checked again after 30 days, and kept when the check fails", async t => {
+  const entries = installCaches(t);
+  const page = "https://keep.example.org/a";
+  const icon = "https://keep.example.org/apple-touch-icon.png";
+  const checkedAt = Date.now() - SITE_ICON_REFRESH_MS - 1;
+  const { root, bytes, element, restart, settle } = setup(t, {
+    pages: { [page]: { status: 200, preview: { title: "Keep" } } },
+    requestBytes: () => ({ status: 503, headers: {}, body: new Uint8Array() }),
+  });
+  await settle();
+  entries.set(icon, new Blob([png(64, 64)], { type: "image/png" }));
+  localStorage.setItem(SITE_ICON_STORE_KEY, JSON.stringify({ v: 1, posts: [
+    ["https://keep.example.org/", { url: "https://keep.example.org/", icon: { src: icon, bytes: 33, viewedAt: checkedAt }, checkedAt }],
+  ] }));
+  // setup() opened the plugin before the store was written: open it again to read it.
+  restart();
+  await React.act(() => root.render(element(page)));
+  assert.ok(document.querySelector(".el-unfurl-icon"), "the known icon's box is there in the first frame");
+  for (let i = 0; i < 6; i++) await settle();
+  assert.deepEqual(bytes, [icon, "https://keep.example.org/favicon.png"], "checked again, from the site");
+  const [[, record]] = JSON.parse(localStorage.getItem(SITE_ICON_STORE_KEY)).posts;
+  assert.equal(record.icon.src, icon, "the failed check keeps the old icon");
+  assert.ok(record.checkedAt > checkedAt + SITE_ICON_REFRESH_MS, "and waits another 30 days");
+  assert.ok(entries.has(icon));
+  assert.ok(document.querySelector(".el-unfurl-icon img"), "still shown, from disk");
+});
+
+test("site icon cap: at most 500 hosts and 5 MB, least recently viewed first; the shared budget takes icons last", () => {
+  const values = new Map();
+  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  const deleted = [];
+  const imageCache = { async delete(src) { deleted.push(src); } };
+  let at = 1;
+  const now = () => at;
+  const host = i => `https://h${i}.example.org/`;
+  const iconOf = i => host(i) + "favicon.png";
+  const set = (store, i) => store.set(host(i), { url: host(i), icon: { src: iconOf(i) }, checkedAt: at });
+
+  const icons = createSiteIconStore({ storage, imageCache, now });
+  for (let i = 0; i < MAX_SITE_ICONS; i++) set(icons, i);
+  icons.get(host(0));
+  set(icons, MAX_SITE_ICONS);
+  assert.equal(icons.posts.size, MAX_SITE_ICONS);
+  assert.equal(icons.posts.has(host(0)), true, "viewed lately, so kept");
+  assert.equal(icons.posts.has(host(1)), false, "the least recently viewed host leaves");
+
+  // 1 MB each: the sixth puts the icons over 5 MB, and the least recently viewed host with an icon leaves.
+  const sized = createSiteIconStore({ storage: { getItem: () => null, setItem() {} }, imageCache, now });
+  const megabyte = MAX_SITE_ICON_BYTES / 5;
+  for (let i = 0; i < 6; i++) {
+    at = 10 + i;
+    set(sized, i);
+    if (i === 0) sized.get(host(0));
+    sized.imageStored(iconOf(i), megabyte);
+    if (i === 4) sized.get(host(0));
+  }
+  assert.equal(sized.posts.has(host(0)), true);
+  assert.equal(sized.posts.has(host(1)), false);
+  assert.ok(deleted.includes(iconOf(1)));
+
+  // The 100 MB budget shared with pages and posts drops a page image viewed later before an icon viewed earlier.
+  deleted.length = 0;
+  const owners = [];
+  const sharedIcons = createSiteIconStore({ storage: { getItem: () => null, setItem() {} }, imageCache, now, peers: owners });
+  const pages = createPageStore({ storage: { getItem: () => null, setItem() {} }, imageCache, now, peers: owners });
+  owners.push(pages, sharedIcons);
+  at = 100;
+  set(sharedIcons, 0);
+  sharedIcons.imageStored(iconOf(0), 1024);
+  const page = (path, src) => pages.set("https://news.example.org/" + path, {
+    url: "https://news.example.org/" + path, title: path, description: "", siteName: "", video: false,
+    media: [{ src, alt: "", video: false }], checkedAt: at,
+  });
+  at = 200;
+  page("big", "https://cdn.example.org/big.png");
+  pages.imageStored("https://cdn.example.org/big.png", MAX_IMAGE_CACHE_BYTES - 1024);
+  at = 300;
+  page("more", "https://cdn.example.org/more.png");
+  pages.imageStored("https://cdn.example.org/more.png", 1024);
+  assert.deepEqual(deleted, ["https://cdn.example.org/big.png"], "the icon, though viewed first, stays");
+  assert.equal(sharedIcons.posts.get(host(0)).icon.bytes, 1024);
 });
 
 /** A fake decoder and canvas: records each decode and draw; encodes as `encodes` allows, else PNG, as browsers do. */
