@@ -8,7 +8,7 @@ import { fakeReact, find, mount, render, statefulReact, text } from "./test-help
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
 const NOW = Date.now();
-const [A, B] = CATALOG.filter((c) => c.required); // Set me up and the count cover required plugins
+const [A, B] = CATALOG.filter((c) => c.required && c.id !== "enrichlayer.hub"); // Set me up and the count cover required plugins
 const allInstalled = () => Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
 
 function host({ statuses, snapshot = { status: "fresh", checkedAt: NOW, candidates: [], errors: [] }, source = "git", install = async () => "cancelled", refresh } = {}) {
@@ -74,6 +74,13 @@ test("plugin row: the action column keeps one control of one kind of slot in eve
     }
     p.stop();
   }
+  // EL Hub lists itself first and, being open, is never "Not installed" whatever the installer says.
+  const self = page({ statuses: { ...allInstalled(), "enrichlayer.hub": "absent" } });
+  const tree = self.view();
+  assert.equal(find(tree, (n) => n.type === "li" && n.props?.["data-plugin"])[0].props["data-plugin"], "enrichlayer.hub");
+  assert.deepEqual([actionShape(rowOf(tree, "enrichlayer.hub")).kind, actionShape(rowOf(tree, "enrichlayer.hub")).label], ["chip", "Up to date"]);
+  assert.match(text(tree), new RegExp(`${CATALOG.filter((c) => c.required).length} of ${CATALOG.filter((c) => c.required).length} installed`));
+  self.stop();
   assert.deepEqual(shapes, [["not installed", "button", "Install"], ["up to date", "chip", "Up to date"], ["update unknown", "chip", "Installed"], ["update available", "chip", "Update available"]]);
 });
 

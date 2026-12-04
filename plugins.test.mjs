@@ -47,9 +47,10 @@ for (const [folder, host] of Object.entries(grants)) {
     const source = read("plugin.js").toString("base64");
     const plugin = await import(`data:text/javascript;base64,${source}`);
     assert.equal(typeof plugin.apply, "function");
-    const companions = Object.keys(grants).filter(name => name !== folder).sort();
     if (folder === "hub") {
-      assert.deepEqual(plugin.CATALOG.map(row => row.source.path).sort(), companions);
+      // Every plugin in this repository, EL Hub itself first.
+      assert.equal(plugin.CATALOG[0].id, "enrichlayer.hub");
+      assert.deepEqual(plugin.CATALOG.map(row => row.source.path).sort(), Object.keys(grants).sort());
       for (const { id, source } of plugin.CATALOG) {
         assert.equal(id, `enrichlayer.${source.path}`);
         assert.equal(source.repository, "https://github.com/enrichlayer/buzz-plugins.git");
@@ -92,7 +93,7 @@ test("each plugin has one name in its manifest, Hub's catalog and the README", a
   assert.deepEqual(Object.keys(NAMES).sort(), Object.keys(grants).sort());
   for (const [folder, name] of Object.entries(NAMES)) {
     assert.equal(JSON.parse(read(`${folder}/manifest.json`)).name, name, folder);
-    if (folder !== "hub") assert.equal(hub.CATALOG.find(row => row.source.path === folder).name, name, folder);
+    assert.equal(hub.CATALOG.find(row => row.source.path === folder).name, name, folder);
     assert.ok(readme.includes(`| **${name}** | [\`${folder}\`](${folder}) |`), `README row for ${folder}`);
   }
 });

@@ -22,7 +22,16 @@ const BUZZ_COMPONENT_CSS = "/* Shared component styles for every plugin: a Buzz 
 const TEAM_REPOSITORY = "https://github.com/enrichlayer/buzz-plugins.git";
 const team = (id, name, description, path, required) => ({ id, name, description, required, source: { repository: TEAM_REPOSITORY, reference: "main", path } });
 
+/**
+ * EL Hub itself: the first team plugin, so the list and the count cover every plugin a teammate needs.
+ * It is running, so on its own page it is always installed (never an Install button); its update state is
+ * Buzz's like any other row. Reports from EL Hubs before it listed itself have no entry for it: that
+ * counts as not reported and never lowers anyone's status (see personStatus and reportRowState).
+ */
+export const SELF_ID = "enrichlayer.hub";
+
 export const CATALOG = [
+  team(SELF_ID, "EL Hub", "Install and update the team plugins, check readiness and see team status.", "hub", true),
   team("enrichlayer.el-buzz-theme", "Enrich Layer theme", "Customize Buzz colors, icons and code display.", "el-buzz-theme", false),
   team("enrichlayer.linear", "Linear", "Preview issues and move cards using your Linear key.", "linear", true),
   team("enrichlayer.annotations", "Annotations", "Reply to a selected passage or lines of code.", "annotations", true),
@@ -42,7 +51,7 @@ export const RETIRED = [
   { id: "el.hub", name: "EL Hub (old version)", reason: "Replaced by EL Hub from github.com/enrichlayer/buzz-plugins." },
 ];
 
-const PLUGIN_ID = "enrichlayer.hub";
+const PLUGIN_ID = SELF_ID;
 const PAGE_ID = "main";
 const CHANNELS_PAGE_ID = "channels";
 const API_VERSION = 1;
@@ -865,6 +874,7 @@ export function reportRowState(report, ids, names = new Map(), retiredNames = RE
   for (const id of ids) {
     const p = report?.plugins?.[id];
     const name = names.get(id) ?? id;
+    if (selfUnreported(id, p)) continue;
     if (p?.state === "not-installed") out.missing.push(name);
     else if (p?.state !== "installed") out.unclear.push(name);
     else if (p.update === "available") out.outdated.push(name);
@@ -887,6 +897,9 @@ export const PLUGIN_MARKS = {
   "not-installed": "Not installed",
   "no-data": "No data",
 };
+
+/** True for EL Hub's own entry when a report does not give its state (EL Hubs before it listed itself). */
+const selfUnreported = (id, entry) => id === SELF_ID && entry?.state !== "installed" && entry?.state !== "not-installed";
 
 /** entry: a parsed report plugin entry ({ state, update? }); reported: the person has a report at all. */
 export function pluginMark(entry, reported = true) {
@@ -918,7 +931,8 @@ export function personStatus(report, catalog = []) {
   const marks = Object.fromEntries(catalog.map((c) => [c.id, pluginMark(report?.plugins?.[c.id], !!report)]));
   const issues = { missing: [], outOfDate: [], pinned: [], couldNotCheck: [] };
   if (!report) return { status: "not-installed", marks, issues };
-  const required = catalog.filter((c) => c.required !== false);
+  // EL Hub's own entry, when a report does not give it, is left out rather than counted as not reported.
+  const required = catalog.filter((c) => c.required !== false && !selfUnreported(c.id, report.plugins?.[c.id]));
   let good = 0;
   for (const c of required) {
     const m = marks[c.id];
@@ -980,7 +994,7 @@ export function personDetails(row, columns = []) {
       .map((c) => (row.marks[c.id] === "pinned" ? `${c.name} (pinned to an old version)` : c.name));
     const missing = names(true, "not-installed");
     const unknown = names(true, "unknown");
-    const unreported = names(true, "no-data");
+    const unreported = columns.filter((c) => c.required && c.id !== SELF_ID && row.marks[c.id] === "no-data").map((c) => c.name);
     const current = names(true, "up-to-date");
     if (!outOfDate.length && !missing.length && !unknown.length && !unreported.length) lines.push({ text: ALL_SET_DETAIL });
     else {
@@ -1470,7 +1484,8 @@ export const TEAM_TOOL = {
     "couldNotCheck, allSet, and optional. Each person has status (up-to-date | partial | not-up-to-date | not-installed | old-hub, " +
     "from required plugins), pluginStatus (plugin name -> up-to-date | update-available | pinned | unknown | not-installed | no-data), " +
     "details (the plain-text lines EL Hub's Team status shows, such as \"Out of date: Linear\"; quote these) and reportedAt/reportAge " +
-    "(the last update). Groups cover the required team plugins; optional plugins (Enrich Layer theme, Operator, Provision) never put a " +
+    "(the last update). Groups cover the required team plugins (EL Hub itself included; its pluginStatus is no-data for a report from an " +
+    "EL Hub that did not list itself, which never counts against anyone); optional plugins (Enrich Layer theme, Operator, Provision) never put a " +
     "person in a group and are reported in optional. People only: bots and agents are excluded, including agents an owner/admin hid " +
     "in Team status. Read-only.",
   inputSchema: {
@@ -1796,7 +1811,8 @@ export function apply(ctx) {
     const details = {};
     let sourceDetails = false;
     for (const r of validRows) {
-      const status = readStatus(installer, r.id);
+      // EL Hub is running, so it is installed whatever the installer says; its update state is still Buzz's.
+      const status = r.id === SELF_ID ? "installed" : readStatus(installer, r.id);
       statuses[r.id] = status;
       const source = readSourceInfo(installer, r.id);
       if (source.details) sourceDetails = true;

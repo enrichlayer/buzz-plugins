@@ -6,7 +6,7 @@ import {
   STATUS_D, STATUS_KIND, TEAM_TOOL_NAME, apply, buildStatusPayload, buildTeamRows, classifyInstallSource, detectBots,
   formatTeamReport, groupTeam, hasOwnerAttestation, latestReports, loadTeam, parsePluginEntry, parseProfiles,
   parseStatusEvent, pluginUpdateState, registerHubAgentTools, reportRowState, repositoryKey, teamStatusLine,
-  REPORT_VERSION, OLD_HUB_HINT, isOldHub, teamStatusModel, personDetails, pluginMark, personStatus, statusTitle, statusCounts, statusLine, PLUGIN_MARKS,
+  REPORT_VERSION, OLD_HUB_HINT, isOldHub, teamStatusModel, personDetails, pluginMark, personStatus, statusTitle, statusCounts, statusLine, PLUGIN_MARKS, ALL_SET_DETAIL,
 } from "./plugin.js";
 
 const H = 60 * 60 * 1000;
@@ -342,8 +342,19 @@ test("required vs optional: only required plugins decide Installed, missing and 
   assert.deepEqual(reportRowState({ plugins: { a: off } }, ["a"]).missing, ["a"]);
 });
 
-test("the real catalog: Linear, Annotations, Coding controls and Reviews are required; Enrich Layer theme, Operator and Provision optional", () => {
-  assert.deepEqual(CATALOG.filter((c) => c.required).map((c) => c.name), ["Linear", "Annotations", "Coding controls", "Reviews"]);
+test("the real catalog: EL Hub, Linear, Annotations, Coding controls and Reviews are required; Enrich Layer theme, Operator and Provision optional", () => {
+  assert.deepEqual(CATALOG.filter((c) => c.required).map((c) => c.name), ["EL Hub", "Linear", "Annotations", "Coding controls", "Reviews"]);
+  // A report from an EL Hub that did not list itself: EL Hub counts as not reported and lowers nothing.
+  const { "enrichlayer.hub": _, ...withoutHub } = fullCurrent;
+  const older = buildTeamRows({ roster: [{ pubkey: pk(1) }], reports: latestReports([report(pk(1), withoutHub)]), catalog: CATALOG, now: NOW });
+  assert.equal(older.rows[0].status, "up-to-date");
+  assert.equal(older.rows[0].state, "all-set");
+  assert.equal(older.rows[0].marks["enrichlayer.hub"], "no-data");
+  assert.equal(personDetails(older.rows[0], older.columns)[0].text, ALL_SET_DETAIL);
+  // A report that lists EL Hub with an update waiting shows it like any team plugin.
+  const newer = buildTeamRows({ roster: [{ pubkey: pk(1) }], reports: latestReports([report(pk(1), { ...fullCurrent, "enrichlayer.hub": { state: "installed", update: "available" } })]), catalog: CATALOG, now: NOW });
+  assert.equal(newer.rows[0].status, "partial");
+  assert.deepEqual(newer.rows[0].outdated, ["EL Hub"]);
   assert.deepEqual(CATALOG.filter((c) => !c.required).map((c) => c.name), ["Enrich Layer theme", "Operator", "Provision"]);
   // The published status payload still lists every catalog plugin, required or not.
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));

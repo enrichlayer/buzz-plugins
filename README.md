@@ -59,12 +59,14 @@ select **Find**. Read the [access and prerequisites](#choose-a-folder), review
 Buzz’s prompt, then select **Install plugin**. Return to EL Hub and repeat.
 Each install needs your approval.
 
-EL Hub lists **Team plugins** first: Linear, Annotations, Coding controls and
-Reviews, which everyone needs (with EL Hub itself). **Optional** plugins follow:
+EL Hub lists **Team plugins** first: EL Hub itself, Linear, Annotations,
+Coding controls and Reviews, which everyone needs. EL Hub's own row never
+offers **Install** (it is open), but shows **Update available** like the others.
+**Optional** plugins follow:
 the Enrich Layer theme is a matter of taste, and Operator and Provision need
 internal programs or services, or are admin tools. Their rows still offer
 **Install**, but **Set me up**, the reminder and the count leave them out:
-**4 of 4 installed** means every team plugin is present. For **Unknown**, check
+**5 of 5 installed** means every team plugin is present. For **Unknown**, check
 **Manage plugins** before reinstalling.
 
 The EL Hub page has these parts, top to bottom:
@@ -93,7 +95,9 @@ as a kind 30315 event with `d` = `enrichlayer.hub/status`. The report holds
 plugin IDs, installed or not, the first 12 characters of the installed
 revision digest, whether your Buzz found an update and which plugins we no
 longer use are still installed (`retired`, only when there are any), nothing
-else. The **Team status** table on the EL Hub page loads by itself and lists
+else. EL Hub reports itself too, so its update state shows like any team
+plugin; a report from an older EL Hub that did not list itself counts EL Hub
+as not reported and lowers nobody's status. The **Team status** table on the EL Hub page loads by itself and lists
 each person with a **Status** and plain-text **Details**. Status counts team
 plugins only: **Up to date**, **Partially up to date**, **Not up to date**,
 **Not installed** (no report) or **Old EL Hub**. Details name the plugins:
