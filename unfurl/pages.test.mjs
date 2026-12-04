@@ -453,7 +453,7 @@ test("one-time and signed links are never previewed; ordinary pages are", async 
     "https://team.example.com/invite/abc",
     "https://app.example.com/invitations/accept",
     "https://app.example.com/oauth/authorize?client_id=1",
-    "https://app.example.com/auth/callback",
+    "https://app.example.com/auth/callback?state=abc",
     "https://app.example.com/activate/abc",
     "https://app.example.com/sso/start",
     "https://app.example.com/welcome?token=abc",
@@ -486,6 +486,68 @@ test("one-time and signed links are never previewed; ordinary pages are", async 
   await settle();
   assert.equal(document.querySelector("a"), null, "no card");
   assert.deepEqual(reads, [], "and nothing fetched");
+});
+
+test("one-time query names are caught inside longer names; ordinary query names still preview", () => {
+  const names = ["reset_password_token", "confirmation_token", "invitation_token", "unlock_token", "jwt", "api_key",
+    "apikey", "X-Api-Key", "client_secret", "refresh_token", "access_token", "resetPasswordToken", "email_otp",
+    "auth_code", "verification_code", "passcode", "oauth_signature", "new_password"];
+  for (const name of names) {
+    const url = `https://app.example.com/a?${name}=abc`;
+    assert.equal(oneTimeLink(new URL(url)), true, url);
+    assert.equal(previewsPage(url), false, url);
+  }
+  for (const name of ["page", "q", "id", "zip_code", "country_code", "postcode", "promo_code", "keyword", "sort"]) {
+    assert.equal(previewsPage(`https://shop.example.com/search?${name}=abc`), true, name);
+  }
+  assert.equal(previewsPage("https://en.wikipedia.org/wiki/OAuth?utm_source=x"), true, "tracking parameters alone are no query");
+});
+
+test("ordinary pages named for sign-in words still preview; a query string makes those words one-time", () => {
+  const mustPreview = [
+    "https://en.wikipedia.org/wiki/OAuth",
+    "https://en.wikipedia.org/wiki/Magic_Johnson",
+    "https://www.nba.com/magic",
+    "https://developer.mozilla.org/en-US/docs/Glossary/Callback_function",
+    "https://developers.google.com/identity/protocols/oauth2",
+    "https://auth0.com/docs/authenticate/login",
+  ];
+  for (const url of mustPreview) assert.equal(previewsPage(url), true, url);
+  for (const url of ["https://app.example.com/login?next=/home", "https://app.example.com/oauth2/authorize?state=1",
+    "https://app.example.com/magic?email=a@example.com", "https://app.example.com/magic-link/abc"]) {
+    assert.equal(previewsPage(url), false, url);
+  }
+});
+
+test("a redirect to a one-time link stops there: shorteners and email click-tracking links", async () => {
+  const reads = [];
+  const host = pages => ({ async readPage(url) { reads.push(url); return pages[url] ?? { status: 200, preview: { title: "Signed in" } }; } });
+  const short = "https://sho.rt/abc";
+  assert.equal(await fetchPage(host({ [short]: { status: 301, location: "https://app.example.com/welcome?token=secret" } }), short), null);
+  assert.deepEqual(reads, [short], "the one-time target is never read");
+  reads.length = 0;
+  const click = "https://click.mail.example.net/ls/click?upn=abc";
+  const hops = {
+    [click]: { status: 302, location: "https://track.example.net/r/1" },
+    "https://track.example.net/r/1": { status: 302, location: "https://app.example.com/users/password/reset-password/xyz" },
+  };
+  assert.equal(await fetchPage(host(hops), click), null);
+  assert.deepEqual(reads, [click, "https://track.example.net/r/1"]);
+});
+
+test("a long host is cut from its start, so the registrable end stays visible, and the tooltip has all of it", async t => {
+  const long = "https://login.microsoftonline.com.account-security-check.attacker.com/a";
+  const { root, element, settle } = setup(t, {
+    pages: { [long]: { status: 200, preview: { title: "Microsoft – Sign in", siteName: "Microsoft" } } },
+  });
+  await React.act(() => root.render(element(long)));
+  for (let i = 0; i < 4; i++) await settle();
+  const host = document.querySelector("a.el-unfurl-card .el-unfurl-host");
+  const name = "login.microsoftonline.com.account-security-check.attacker.com";
+  assert.equal(host.dir, "rtl", "overflow and its ellipsis fall at the start");
+  assert.equal(host.title, name);
+  assert.equal(host.querySelector("bdi").dir, "ltr", "the name itself still reads left to right");
+  assert.equal(host.textContent, name);
 });
 
 test("a page's site name never replaces its host: Microsoft on another host still shows that host", async t => {
@@ -665,6 +727,39 @@ test("downscale: a small animation is kept as it is; a large one keeps its first
   const bigSmallSide = gif(400, 300, ANIMATED_KEEP_BYTES + 1);
   const frame = await downscaleImage(new Blob([bigSmallSide], { type: "image/gif" }), bigSmallSide, IMAGE_SIDE, api);
   assert.deepEqual(imageSize(new Uint8Array(await frame.arrayBuffer())), { width: 400, height: 300 }, "first frame, not upscaled");
+});
+
+test("GIF: a frame larger than the screen it claims sets the size checked", () => {
+  const bytes = new Uint8Array(64);
+  bytes.set([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 10, 0, 10, 0, 0x80, 0, 0]);
+  let i = 13 + 6; // a two-colour global table
+  bytes.set([0x21, 0xf9, 4, 0, 0, 0, 0, 0], i); // graphic control extension
+  i += 8;
+  bytes.set([0x2c, 0, 0, 0, 0, 0x20, 0x4e, 0x10, 0x27, 0, 2, 2, 0x4c, 1, 0], i); // 20000 x 10000 frame
+  i += 15;
+  bytes[i] = 0x3b;
+  assert.deepEqual(imageSize(bytes), { width: 20000, height: 10000 });
+  assert.equal(imageFits(bytes, 16_000_000), false, "a 10 x 10 screen does not let a 200-megapixel frame through");
+  const plain = new Uint8Array(32);
+  plain.set([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 64, 0, 48, 0, 0, 0, 0, 0x2c, 0, 0, 0, 0, 64, 0, 48, 0, 0, 2, 0, 0x3b]);
+  assert.deepEqual(imageSize(plain), { width: 64, height: 48 });
+});
+
+test("downscale: at most two images decode at a time; the rest wait their turn", async () => {
+  const api = fakeImageApi();
+  const started = [];
+  const decode = api.createImageBitmap;
+  api.createImageBitmap = (blob, options) => new Promise(resolve => started.push(() => resolve(decode(blob, options))));
+  const runs = [1, 2, 3].map(() => downscaleImage(new Blob([png(4000, 2000)], { type: "image/png" }), png(4000, 2000), IMAGE_SIDE, api));
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(started.length, 2, "the third waits");
+  started[0]();
+  await runs[0];
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(started.length, 3, "and starts when one finishes");
+  started[1]();
+  started[2]();
+  for (const out of await Promise.all(runs)) assert.equal(out.type, "image/webp");
 });
 
 test("downscale in a card: the smaller copy goes to the Cache API and the blob URL, and its size is recorded", async t => {
