@@ -37,7 +37,7 @@ test("For you: what changed since the person caught up", () => {
   assert.equal(forYouAge(new Date(now - 72 * 60 * minute).toISOString(), now), "3d");
 });
 
-function harness(t, { key = "lin_api_test", response, legacy = false } = {}) {
+function harness(t, { key = "lin_api_test", response, relay, legacy = false } = {}) {
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   const lastSeen = at(6 * 60 * minute);
@@ -55,7 +55,8 @@ function harness(t, { key = "lin_api_test", response, legacy = false } = {}) {
   apply({
     react: React,
     reflect: { get: (name) => (name === "sidebarSections" ? sections : undefined) },
-    pages: { register() {} },
+    relay,
+    pages: { register(value) { registered.page = value; } },
     panels: { register() {} },
     host: { request: async () => response ?? new Promise(() => {}) },
   });
@@ -199,3 +200,23 @@ test("For you without sidebar cards: the Linear page shows what changed on top o
   await React.act(async () => markSeen.click());
   assert.equal(document.querySelector(".el-since").textContent, "You’re all caught up.");
 });
+
+for (const [label, key, response, expected] of [
+  ["authenticated read", "fixture", assigned([]), "ready"],
+  ["rejected credential", "fixture", { status: 401, body: "" }, "attention"],
+  ["missing credential", "", null, "attention"],
+]) {
+  test(`Linear page reports ${label} to EL Hub in the active window`, async (t) => {
+    const connection = { status: "ready", scope: "community:viewer" };
+    const relay = { snapshot: () => connection, subscribe: () => () => {} };
+    const { root, registered } = harness(t, { key, response, relay });
+    let notified = false;
+    window.addEventListener("el-readiness-changed", () => { notified = true; });
+    await React.act(async () => root.render(React.createElement(registered.page.component)));
+    const result = JSON.parse(window.sessionStorage.getItem("el.readiness.v1:linear:community:viewer"));
+    assert.equal(result.state, expected);
+    assert.ok(result.checkedAt > 0);
+    assert.deepEqual(Object.keys(result).sort(), ["checkedAt", "state", "summary"]);
+    assert.ok(notified);
+  });
+}
