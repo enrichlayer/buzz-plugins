@@ -238,3 +238,32 @@ test("lastCheckText: when EL Hub last checked, or when its last attempt failed a
   assert.equal(lastCheckText({ outcome: "skipped", reason: "not macOS", at: now }, 0, now), "Automatic updates are macOS only");
   assert.equal(lastCheckText({ outcome: "skipped", reason: "another update run is in progress", at: now }, 0, now), "Not checked yet");
 });
+
+test("a failed silent run names its problem, so each failure gets its own sentence", async () => {
+  const v = "1.0.11";
+  const asset = `buzzodz-${v}-aarch64-apple-darwin`;
+  const sums = `${sha("bin")}  ${asset}\n`;
+  const good = policyFiles({ [`${RELEASES}buzzodz-v${v}/SHA256SUMS`]: sums, [`${RELEASES}buzzodz-v${v}/SHA256SUMS.sig`]: sign(sums, SUMS_MARKER) });
+  const run = async (files, opts = {}, patch = (h) => h) => {
+    const host = patch(fakeHost(files, { version: v, ...opts }));
+    return runSilentUpdate({ host, runtime: host.runtime, nav: MAC, signer });
+  };
+  const offline = await run(good, {}, (h) => ({ ...h, request: async () => { throw new Error("network down"); } }));
+  assert.deepEqual([offline.outcome, offline.problem], ["failed", "download"]);
+  assert.equal((await run(good, {}, (h) => { const req = h.request; return { ...h, request: async (r) => (/SHA256SUMS$/.test(r.url) ? { status: 503, headers: {}, body: "" } : req(r)) }; })).problem, "download");
+  const badSums = { ...good, [`${RELEASES}buzzodz-v${v}/SHA256SUMS.sig`]: sign("other", SUMS_MARKER) };
+  assert.equal((await run(badSums)).problem, "signature");
+  const noEntry = `${sha("bin")}  something-else\n`;
+  assert.equal((await run({ ...good, [`${RELEASES}buzzodz-v${v}/SHA256SUMS`]: noEntry, [`${RELEASES}buzzodz-v${v}/SHA256SUMS.sig`]: sign(noEntry, SUMS_MARKER) })).problem, "signature");
+  assert.equal((await run(good, { exit: 70 })).problem, "updater");
+  assert.equal((await run(good, { exit: 65 })).problem, "signature");
+  assert.equal((await run(good, { exit: 69 })).problem, "download");
+  // A version with build metadata has no updater: the unsupported notice, not a generic failure.
+  const build = await run(policyFiles(), { version: "1.0.11+abc" });
+  assert.deepEqual(build.unsupported, { version: "1.0.11+abc", stable: null });
+  assert.equal(silentProblem(build), null);
+  // An unreadable version: the person is told what to do.
+  const unreadable = await run(good, {}, (h) => ({ ...h, runtime: {} }));
+  assert.equal(unreadable.problem, "version");
+  assert.equal(silentProblem(unreadable), SILENT_PROBLEMS.version);
+});
