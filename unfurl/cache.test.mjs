@@ -1,11 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import {
-  apply, createPostStore, MAX_IMAGE_CACHE_BYTES, MAX_POST_AGE_MS, MAX_STORE_CHARS, openImageCache, POST_STORE_KEY,
+  apply, createPageStore, createPostStore, createSiteIconStore, MAX_IMAGE_CACHE_BYTES, MAX_POST_AGE_MS, MAX_STORE_CHARS, openImageCache, POST_STORE_KEY,
 } from "./plugin.js";
+
+/** A JPEG header naming 800 x 600: enough for imageSize, so the image passes the decoded-size limit. */
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, 0x02, 0x58, 0x03, 0x20, 3]);
 
 const SRC = "https://pbs.twimg.com/media/a.jpg?name=small";
 const post = (src = SRC, extra = {}) => ({
@@ -72,12 +77,12 @@ function setup(t, { storage, caches, request, requestBytes }) {
       }),
       async requestBytes(options) {
         bytes.push(options.url);
-        return requestBytes ? requestBytes(options) : { status: 200, headers: { "content-type": "image/jpeg" }, body: new Uint8Array([1, 2, 3]) };
+        return requestBytes ? requestBytes(options) : { status: 200, headers: { "content-type": "image/jpeg" }, body: JPEG };
       },
     },
   });
   restart();
-  const element = id => React.createElement(renderer.component, { key: id, url: "https://x.com/jack/status/" + id, open: () => false });
+  const element = (id, key = id) => React.createElement(renderer.component, { key, url: "https://x.com/jack/status/" + id, open: () => false });
   return { root, bytes, element, restart, urls };
 }
 
@@ -126,7 +131,7 @@ test("images saved before local storage filled up leave unless the saved store s
 
 test("without local storage no image bytes are cached and the old cache is removed", async t => {
   const caches = fakeCaches();
-  caches.entries.set(SRC, new Blob([new Uint8Array([1])], { type: "image/jpeg" }));
+  caches.entries.set(SRC, new Blob([JPEG], { type: "image/jpeg" }));
   const { root, element } = setup(t, { storage: undefined, caches: caches.api });
   await React.act(() => root.render(element("62")));
   await settle(20);
@@ -159,21 +164,94 @@ test("an image recorded after its post left, or never stored, is deleted; start-
   assert.deepEqual([...caches.entries.keys()], [kept]);
 });
 
-test("the image byte cap holds when sizes are recorded, not only on save", () => {
+test("one 100 MB image cap holds whenever a size is recorded: the least recently viewed image leaves, its post stays", () => {
+  assert.equal(MAX_IMAGE_CACHE_BYTES, 100 * 1024 * 1024);
   const deleted = [];
-  const store = createPostStore({ storage: memoryStorage(), imageCache: { async delete(src) { deleted.push(src); } }, now: Date.now });
+  let at = 1000;
+  const store = createPostStore({ storage: memoryStorage(), imageCache: { async delete(src) { deleted.push(src); } }, now: () => at++ });
   const size = 1024 * 1024;
   const count = MAX_IMAGE_CACHE_BYTES / size + 3;
+  const src = id => "https://pbs.twimg.com/media/" + id + ".jpg?name=small";
   for (let id = 1; id <= count; id++) {
-    const src = "https://pbs.twimg.com/media/" + id + ".jpg?name=small";
-    store.set(String(id), post(src));
-    store.imageStored(src, size);
+    store.set(String(id), post(src(id)));
+    store.imageStored(src(id), size);
+    // Post 1 is viewed again before every new image, so it stays the most recently viewed.
+    if (id > 1) store.imageStored(src(1), size);
   }
   let total = 0;
   for (const record of store.posts.values()) for (const item of record.media) total += item.bytes ?? 0;
   assert.ok(total <= MAX_IMAGE_CACHE_BYTES);
-  assert.equal(deleted.length, 3);
-  assert.ok(!store.posts.has("1") && store.posts.has(String(count)));
+  assert.deepEqual(deleted, [src(2), src(3), src(4)], "the least recently viewed leave first");
+  assert.equal(store.posts.size, count, "every post keeps its text");
+  assert.equal(store.posts.get("2").media[0].bytes, undefined, "an evicted image is read again when next shown");
+  assert.equal(store.posts.get("1").media[0].bytes, size);
+});
+
+test("the cap is one budget across X media, page images and icons, persisted with view times", () => {
+  const storage = memoryStorage();
+  const deleted = [];
+  const imageCache = { async delete(src) { deleted.push(src); } };
+  let at = 1;
+  const now = () => at++;
+  const owners = [];
+  const posts = createPostStore({ storage, imageCache, now, peers: owners });
+  const pages = createPageStore({ storage, imageCache, now, peers: owners });
+  const icons = createSiteIconStore({ storage, imageCache, now, peers: owners });
+  owners.push(posts, pages, icons);
+  const third = Math.floor(MAX_IMAGE_CACHE_BYTES / 3);
+  const xSrc = "https://pbs.twimg.com/media/x.jpg?name=small";
+  posts.set("1", post(xSrc));
+  posts.imageStored(xSrc, third);
+  const page = "https://news.example.org/a";
+  const pageImage = "https://cdn.example.org/a.jpg";
+  pages.set(page, { url: page, title: "A", description: "", siteName: "", video: false, media: [{ src: pageImage, alt: "", video: false }],
+    icon: { src: "https://news.example.org/favicon.png" }, checkedAt: Date.now() });
+  pages.imageStored(pageImage, third);
+  icons.set("https://news.example.org/", { url: "https://news.example.org/", icon: { src: "https://news.example.org/favicon.png" }, checkedAt: Date.now() });
+  icons.imageStored("https://news.example.org/favicon.png", 1024);
+  pages.imageStored("https://news.example.org/favicon.png", 1024);
+  assert.deepEqual(deleted, [], "an icon two stores record counts once; all fit");
+  // The X photo and the page image are viewed again; the icon is now the one viewed longest ago.
+  posts.imageStored(xSrc, third);
+  pages.imageStored(pageImage, third);
+  const second = "https://cdn.example.org/b.jpg";
+  pages.set(page + "b", { url: page + "b", title: "B", description: "", siteName: "", video: false, media: [{ src: second, alt: "", video: false }], checkedAt: Date.now() });
+  pages.imageStored(second, third - 4096);
+  assert.deepEqual(deleted, [], "under the cap: nothing leaves");
+  // Re-cached to fill the budget exactly, the icon's 1 KB puts the total over 100 MB: only the icon leaves.
+  pages.imageStored(second, MAX_IMAGE_CACHE_BYTES - 2 * third);
+  assert.deepEqual(deleted, ["https://news.example.org/favicon.png"], "the icon, viewed longest ago, leaves first, from both stores");
+  let total = 0;
+  for (const store of owners) for (const item of store.cachedImages()) total += item.src.endsWith("favicon.png") ? 0 : item.bytes;
+  assert.ok(total <= MAX_IMAGE_CACHE_BYTES);
+  pages.save();
+  posts.save();
+  icons.save();
+  const reread = createPageStore({ storage, imageCache, now });
+  assert.equal(reread.posts.get(page).icon.bytes, undefined);
+  assert.equal(reread.posts.get(page).media[0].bytes, third);
+  assert.ok(Number.isFinite(reread.posts.get(page).media[0].viewedAt), "view times survive a restart");
+  const iconsAgain = createSiteIconStore({ storage, imageCache, now });
+  assert.equal(iconsAgain.posts.get("https://news.example.org/").icon.bytes, undefined);
+});
+
+test("at start, a cache recorded over the budget is trimmed, least recently viewed first, until all fit in 100 MB", async t => {
+  const size = 1024 * 1024;
+  const stored = [];
+  for (let id = 1; id <= 110; id++) {
+    stored.push([String(id), post("https://pbs.twimg.com/media/" + id + ".jpg?name=small", {
+      media: [{ src: "https://pbs.twimg.com/media/" + id + ".jpg?name=small", alt: "Photo", video: false, width: 1200, height: 675, bytes: size, viewedAt: id }],
+    })]);
+  }
+  const caches = fakeCaches();
+  const storage = memoryStorage({ [POST_STORE_KEY]: JSON.stringify({ v: 1, posts: stored }) });
+  setup(t, { storage, caches: caches.api });
+  await settle(10);
+  const kept = JSON.parse(storage.getItem(POST_STORE_KEY)).posts;
+  assert.equal(kept.length, 110, "every post keeps its text");
+  assert.equal(kept.filter(([, record]) => record.media[0].bytes).length, 100);
+  assert.equal(kept.find(([id]) => id === "10")[1].media[0].bytes, undefined, "the ten viewed longest ago lost their bytes");
+  assert.equal(kept.find(([id]) => id === "11")[1].media[0].bytes, size);
 });
 
 test("posts expire after a month, a future check date counts as stale, and reading does not rewrite the store", () => {
@@ -198,7 +276,7 @@ test("a failed image leaves the card instead of a grey box and is asked for agai
   let fail = true;
   const { root, bytes, element } = setup(t, {
     storage: memoryStorage(), caches: undefined,
-    requestBytes: () => fail ? { status: 404, headers: {}, body: new Uint8Array() } : { status: 200, headers: { "content-type": "image/jpeg" }, body: new Uint8Array([1]) },
+    requestBytes: () => fail ? { status: 404, headers: {}, body: new Uint8Array() } : { status: 200, headers: { "content-type": "image/jpeg" }, body: JPEG },
   });
   await React.act(() => root.render(element("63")));
   await settle(20);
@@ -223,7 +301,7 @@ test("a Cache API that does not answer within a second is turned off; its late a
   await settle(1000);
   assert.equal(bytes.length, 1);
   assert.ok(document.querySelector("[data-el-unfurl-frame] img"));
-  late(new Response(new Blob([new Uint8Array([9])], { type: "image/jpeg" })));
+  late(new Response(new Blob([JPEG], { type: "image/jpeg" })));
   await React.act(() => root.render([element("64"), element("65")]));
   await settle(50);
   assert.equal(bytes.length, 2, "the next image does not wait on the cache");
@@ -252,12 +330,110 @@ test("unmounting while a post or image is loading leaves no state update and no 
   await React.act(() => root.render(element("68")));
   await settle(20);
   await React.act(() => root.render(null));
-  answerImage({ status: 200, headers: { "content-type": "image/jpeg" }, body: new Uint8Array([1]) });
+  answerImage({ status: 200, headers: { "content-type": "image/jpeg" }, body: JPEG });
   await settle(10);
   assert.equal(urls.made, 0, "the late image is not turned into an object URL");
   await React.act(() => root.render(element("68")));
   await settle(10);
+  assert.equal(urls.made, 0, "nothing kept the late bytes: the next mount asks again");
+  answerImage({ status: 200, headers: { "content-type": "image/jpeg" }, body: JPEG });
+  await settle(10);
   assert.equal(urls.made, 1);
   await React.act(() => root.render(null));
   assert.equal(urls.revoked, 1);
+});
+
+test("a cached response whose body never arrives is given one second, like the cache read, and the cache is then off", async () => {
+  const caches = fakeCaches({ match: () => ({ blob: () => new Promise(() => {}) }) });
+  const imageCache = openImageCache(caches.api);
+  const started = Date.now();
+  assert.equal(await imageCache.match(SRC), null);
+  const waited = Date.now() - started;
+  assert.ok(waited >= 900 && waited < 3000, `waited ${waited} ms`);
+  await assert.rejects(imageCache.put(SRC, new Blob([JPEG], { type: "image/jpeg" })), /off/);
+});
+
+test("a cached image that fails to decode leaves the card and its cache entry is deleted", async t => {
+  const caches = fakeCaches();
+  const src = "https://pbs.twimg.com/media/69.jpg?name=small";
+  const { root, element } = setup(t, { storage: memoryStorage(), caches: caches.api });
+  caches.entries.set(src, new Blob([JPEG], { type: "image/jpeg" }));
+  await React.act(() => root.render(element("69")));
+  await settle(30);
+  const img = document.querySelector("[data-el-unfurl-frame] img");
+  assert.ok(img, "the cached bytes are shown first");
+  await React.act(() => { img.dispatchEvent(new window.Event("error")); });
+  assert.ok(caches.log.deletes.includes(src), "the entry that did not decode is deleted");
+  assert.equal(document.querySelector("[data-el-unfurl-frame]"), null);
+});
+
+test("X media whose header names more than 16 megapixels, or no size, is not shown", async t => {
+  const huge = new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0x4e, 0x20, 0x4e, 0x20, 3, 0, 0, 0, 0, 0, 0]);
+  let body = huge;
+  const { root, bytes, element } = setup(t, {
+    storage: memoryStorage(), caches: undefined,
+    requestBytes: () => ({ status: 200, headers: { "content-type": "image/jpeg" }, body }),
+  });
+  await React.act(() => root.render(element("70")));
+  await settle(30);
+  assert.equal(bytes.length, 1);
+  assert.equal(document.querySelector("[data-el-unfurl-frame]"), null, "20000 x 20000 is refused");
+  body = new Uint8Array([0xff, 0xd8, 1, 2, 3]);
+  await React.act(() => root.render(null));
+  await React.act(() => root.render(element("70")));
+  await settle(30);
+  assert.equal(bytes.length, 2);
+  assert.equal(document.querySelector("[data-el-unfurl-frame]"), null, "an unknown size is refused");
+});
+
+/** Node's garbage collector, so a test can show that nothing still references a Blob. */
+function collectGarbage() {
+  setFlagsFromString("--expose-gc");
+  return runInNewContext("gc");
+}
+
+test("images live on disk: cards mounted together share one read, and unmounting every card leaves no Blob or object URL", async t => {
+  let matches = 0;
+  const caches = fakeCaches({ match: (key, entries) => { matches++; return entries.has(key) ? new Response(entries.get(key)) : undefined; } });
+  const { root, bytes, element, urls } = setup(t, { storage: memoryStorage(), caches: caches.api });
+  const blobs = [];
+  const made = URL.createObjectURL;
+  URL.createObjectURL = blob => { blobs.push(new WeakRef(blob)); return made(blob); };
+  await React.act(() => root.render([element("71", "a"), element("71", "b")]));
+  await settle(30);
+  assert.equal(document.querySelectorAll("[data-el-unfurl-frame] img").length, 2);
+  assert.equal(bytes.length, 1, "two cards on screen together share one read");
+  assert.equal(urls.made, 2, "each card has its own object URL");
+  assert.ok(caches.entries.has("https://pbs.twimg.com/media/71.jpg?name=small"), "the bytes are on disk");
+
+  await React.act(() => root.render(null));
+  await settle(10);
+  assert.equal(urls.revoked, urls.made, "every object URL is revoked");
+  const gc = collectGarbage();
+  for (let i = 0; i < 5 && blobs.some(ref => ref.deref()); i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+    gc();
+  }
+  assert.ok(blobs.length > 0 && blobs.every(ref => ref.deref() === undefined), "no Blob is referenced once no card shows it");
+
+  const before = matches;
+  await React.act(() => root.render(element("71")));
+  await settle(30);
+  assert.ok(document.querySelector("[data-el-unfurl-frame] img"));
+  assert.ok(matches > before, "the next mount reads the bytes from disk");
+  assert.equal(bytes.length, 1, "not from the network");
+});
+
+test("with the Cache API off, each mount downloads its image again, still within the size checks", async t => {
+  const { root, bytes, element, urls } = setup(t, { storage: memoryStorage(), caches: undefined });
+  await React.act(() => root.render(element("72")));
+  await settle(20);
+  assert.equal(bytes.length, 1);
+  await React.act(() => root.render(null));
+  await React.act(() => root.render(element("72")));
+  await settle(20);
+  assert.equal(bytes.length, 2);
+  assert.ok(document.querySelector("[data-el-unfurl-frame] img"));
+  await React.act(() => root.render(null));
+  assert.equal(urls.revoked, urls.made);
 });

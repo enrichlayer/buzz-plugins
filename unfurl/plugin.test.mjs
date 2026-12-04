@@ -6,6 +6,9 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { apply } from "./plugin.js";
 
+/** A JPEG header naming 800 x 600: enough for imageSize, so the image passes the decoded-size limit. */
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, 0x02, 0x58, 0x03, 0x20, 3]);
+
 test("equivalent status links share a text-only preview and disclose only the ID", async t => {
   const manifest = JSON.parse(readFileSync(new URL("./manifest.json", import.meta.url)));
   assert.deepEqual(manifest.host, {
@@ -111,7 +114,7 @@ test("equivalent status links share a text-only preview and disclose only the ID
       },
       async requestBytes({ url }) {
         images.push(url);
-        return { status: 200, headers: { "content-type": "image/jpeg" }, body: new Uint8Array() };
+        return { status: 200, headers: { "content-type": "image/jpeg" }, body: JPEG };
       },
     },
   });
@@ -308,7 +311,7 @@ test("cached image bytes are reused across restarts and leave with their post", 
   const bytes = [];
   const requestBytes = async ({ url }) => {
     bytes.push(url);
-    return { status: 200, headers: { "content-type": "image/jpeg" }, body: new Uint8Array([1, 2, 3]) };
+    return { status: 200, headers: { "content-type": "image/jpeg" }, body: JPEG };
   };
   const { root, element, restart } = setup(t, {
     stored: [["50", { ...STORED, checkedAt: Date.now() }]], request: () => { throw new Error("none"); }, requestBytes,
@@ -318,7 +321,7 @@ test("cached image bytes are reused across restarts and leave with their post", 
   assert.equal(document.querySelector("[data-el-unfurl-frame] img").alt, "Photo");
   assert.equal(bytes.length, 1);
   const saved = localStorage.getItem(POST_STORE_KEY);
-  assert.equal(JSON.parse(saved).posts[0][1].media[0].bytes, 3);
+  assert.equal(JSON.parse(saved).posts[0][1].media[0].bytes, JPEG.length);
 
   await React.act(() => root.render(null));
   restart();

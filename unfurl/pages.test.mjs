@@ -5,8 +5,8 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-  apply, createPageStore, createPostStore, fetchPage, imageSize, MISSING_PAGE_REFRESH_MS, normalisePageUrl, PAGE_STORE_KEY,
-  previewsPage, REFRESH_AFTER_MS,
+  ANIMATED_KEEP_BYTES, animatedImage, apply, createPageStore, downscaleImage, ICON_SIDE, IMAGE_SIDE, createPostStore, createSiteIconStore, fetchPage, imageFits, imageSize, MAX_ICON_PIXELS, MAX_IMAGE_PIXELS,
+  MISSING_PAGE_REFRESH_MS, normalisePageUrl, oneTimeLink, PAGE_STORE_KEY, previewsPage, REFRESH_AFTER_MS, SITE_ICON_STORE_KEY,
 } from "./plugin.js";
 
 /** A PNG header naming `width` × `height`: enough for the card to size its image box. */
@@ -102,6 +102,7 @@ test("a news page shows its source, title, description and a large image below, 
   assert.equal(card.dataset.layout, "large");
   assert.equal(card.getAttribute("href"), NEWS);
   assert.equal(card.querySelector(".el-unfurl-site").textContent, "The Daily Example");
+  assert.equal(card.querySelector(".el-unfurl-host").textContent, "news.example.org");
   assert.equal(card.querySelector(".el-unfurl-title").textContent, "Council approves <b>new</b> tram line");
   assert.equal(card.querySelector("b, script"), null, "page text is never parsed as HTML");
   assert.match(card.querySelector(".el-unfurl-description").textContent, /harbour/);
@@ -129,11 +130,13 @@ test("a Stack Overflow question with only an icon has no image box; a small squa
   const [so, thumb] = document.querySelectorAll("a.el-unfurl-card");
   assert.equal(so.dataset.layout, "none");
   assert.equal(so.querySelector(".el-unfurl-site").textContent, "Stack Overflow");
+  assert.equal(so.querySelector(".el-unfurl-host").textContent, "stackoverflow.com");
   assert.equal(so.querySelector(".el-unfurl-title").textContent, SO_PAGE.preview.title);
   assert.ok(so.querySelector(".el-unfurl-icon img"));
   assert.equal(so.querySelector(".el-unfurl-frame, .el-unfurl-thumb"), null);
   assert.equal(thumb.dataset.layout, "thumb");
-  assert.equal(thumb.querySelector(".el-unfurl-site").textContent, "blog.example.org", "the host name stands in for a site name");
+  assert.equal(thumb.querySelector(".el-unfurl-site"), null);
+  assert.equal(thumb.querySelector(".el-unfurl-host").textContent, "blog.example.org", "the host name stands in for a site name");
   assert.ok(thumb.querySelector(".el-unfurl-thumb .el-unfurl-frame img"));
   assert.equal(thumb.querySelector(".el-unfurl-description"), null);
 });
@@ -207,7 +210,7 @@ test("a slow page shows a placeholder of the card's box, then the page in the sa
   const card = document.querySelector("a");
   assert.equal(card.dataset.state, "loading");
   assert.equal(card.getAttribute("aria-busy"), "true");
-  assert.equal(card.querySelector(".el-unfurl-site").textContent, "news.example.org");
+  assert.equal(card.querySelector(".el-unfurl-host").textContent, "news.example.org");
   assert.equal(card.querySelectorAll(".el-unfurl-line").length, 4);
   assert.equal(card.querySelector(".el-unfurl-thumb [data-placeholder]").style.aspectRatio, "1 / 1");
   const states = [];
@@ -402,4 +405,305 @@ test("a page whose image fails to load gets a card without an empty image box", 
   assert.equal(card.querySelector(".el-unfurl-frame"), null);
   assert.ok(card.querySelector(".el-unfurl-icon img"));
   assert.equal(bytes.filter(url => url.includes("story")).length, 1);
+});
+
+test("decoded-size limit: a 20000x20000 PNG, an unknown size or an oversized icon is never shown", async t => {
+  assert.equal(imageFits(png(20000, 20000), MAX_IMAGE_PIXELS), false);
+  assert.equal(imageFits(png(20001, 10), MAX_IMAGE_PIXELS), false, "a side past 20,000 is an unknown size");
+  assert.equal(imageFits(new Uint8Array([1, 2, 3]), MAX_IMAGE_PIXELS), false, "an unknown size is refused");
+  assert.equal(imageFits(png(4000, 4000), MAX_IMAGE_PIXELS), true);
+  assert.equal(imageFits(png(1000, 1000), MAX_ICON_PIXELS), true);
+  assert.equal(imageFits(png(1001, 1000), MAX_ICON_PIXELS), false);
+  const huge = "https://huge.example.org/a";
+  const unknown = "https://unknown.example.org/a";
+  const bodies = {
+    "https://cdn.example.org/huge.png": png(20000, 20000),
+    "https://huge.example.org/icon.png": png(2000, 2000),
+    "https://cdn.example.org/unknown.png": new Uint8Array([1, 2, 3]),
+  };
+  const { root, element, settle } = setup(t, {
+    pages: {
+      [huge]: { status: 200, preview: { title: "Huge", image: "https://cdn.example.org/huge.png", icon: "https://huge.example.org/icon.png" } },
+      [unknown]: { status: 200, preview: { title: "Unknown", image: "https://cdn.example.org/unknown.png" } },
+    },
+    requestBytes: url => bodies[url]
+      ? { status: 200, headers: { "content-type": "image/png" }, body: bodies[url] }
+      : { status: 404, headers: {}, body: new Uint8Array() },
+  });
+  await React.act(() => root.render([element(huge), element(unknown)]));
+  for (let i = 0; i < 4; i++) await settle();
+  for (const card of document.querySelectorAll("a.el-unfurl-card")) {
+    assert.equal(card.dataset.state, "ready");
+    assert.equal(card.dataset.layout, "none", "no image box for an image that is never shown");
+    assert.equal(card.querySelector("img"), null);
+    assert.ok(card.querySelector(".el-unfurl-source svg"), "the globe stands in for the icon");
+  }
+});
+
+test("one-time and signed links are never previewed; ordinary pages are", async t => {
+  const skipped = [
+    "https://app.example.com/login?next=/home",
+    "https://app.example.com/auth/sign-in",
+    "https://app.example.com/users/password/reset-password?t=1",
+    "https://app.example.com/email/verify/abc",
+    "https://app.example.com/account/email-verification",
+    "https://app.example.com/confirm/123",
+    "https://list.example.com/unsubscribe/xyz",
+    "https://app.example.com/magic-link/abc",
+    "https://team.example.com/invite/abc",
+    "https://app.example.com/invitations/accept",
+    "https://app.example.com/oauth/authorize?client_id=1",
+    "https://app.example.com/auth/callback",
+    "https://app.example.com/activate/abc",
+    "https://app.example.com/sso/start",
+    "https://app.example.com/welcome?token=abc",
+    "https://app.example.com/welcome?Code=abc",
+    "https://api.example.com/v1/feed?key=abc",
+    "https://files.example.com/a?sig=abc&se=2026",
+    "https://d1.cloudfront.net/report?Expires=1&Signature=abc&Key-Pair-Id=K",
+    "https://bucket.s3.amazonaws.com/report?X-Amz-Algorithm=AWS4&X-Amz-Signature=abc",
+    "https://storage.googleapis.com/b/o?X-Goog-Signature=abc&X-Goog-Expires=60",
+    "https://app.example.com/2fa?otp=123456",
+    "https://app.example.com/a?auth=abc",
+    "https://app.example.com/a?session=abc",
+    "https://app.example.com/a?access_token=abc",
+  ];
+  for (const url of skipped) {
+    assert.equal(oneTimeLink(new URL(url)), true, url);
+    assert.equal(previewsPage(url), false, url);
+  }
+  const previewed = [
+    NEWS, SO, YOUTUBE,
+    "https://www.bbc.co.uk/news/articles/c4g0r9x3",
+    "https://news.example.org/2026/12/05/senate-to-confirm-nominee",
+    "https://news.example.org/2026/12/05/fed-confirms-rate-cut?page=2",
+    "https://github.com/enrichlayer/buzz-plugins/pull/12",
+  ];
+  for (const url of previewed) assert.equal(previewsPage(url), true, url);
+
+  const { root, reads, element, settle } = setup(t, {});
+  await React.act(() => root.render(skipped.slice(0, 5).map(url => element(url))));
+  await settle();
+  assert.equal(document.querySelector("a"), null, "no card");
+  assert.deepEqual(reads, [], "and nothing fetched");
+});
+
+test("a page's site name never replaces its host: Microsoft on another host still shows that host", async t => {
+  const evil = "https://evil.example.net/account-help";
+  const plain = "https://plain.example.org/a";
+  const { root, element, settle } = setup(t, {
+    pages: {
+      [evil]: { status: 200, preview: { title: "Microsoft \u2013 Sign in", siteName: "Microsoft" } },
+      [plain]: { status: 200, preview: { title: "Plain", siteName: "WWW.Plain.Example.org" } },
+    },
+  });
+  await React.act(() => root.render([element(evil), element(plain)]));
+  for (let i = 0; i < 4; i++) await settle();
+  const [spoof, same] = document.querySelectorAll("a.el-unfurl-card");
+  assert.equal(spoof.querySelector(".el-unfurl-site").textContent, "Microsoft");
+  assert.equal(spoof.querySelector(".el-unfurl-host").textContent, "evil.example.net");
+  assert.equal(spoof.querySelector(".el-unfurl-source").textContent, "Microsoft\u00b7evil.example.net");
+  assert.equal(same.querySelector(".el-unfurl-site"), null, "a site name that is the host is shown once");
+  assert.equal(same.querySelector(".el-unfurl-host").textContent, "plain.example.org");
+  const sheet = Array.from(document.querySelectorAll("style"), style => style.textContent).join("\n");
+  assert.match(sheet, /\.el-unfurl-site \{ flex: 0 1000 auto; \}/, "the site name gives way before the host");
+});
+
+test("site icon fallback: apple-touch-icon.png, then favicon.png, remembered per host and probed at most once a day", async t => {
+  const a = "https://shop.example.org/a";
+  const b = "https://shop.example.org/b";
+  const c = "https://shop.example.org/c";
+  const other = "https://other.example.org/x";
+  const ico = "https://shop.example.org/favicon.ico";
+  const bodies = { "https://shop.example.org/favicon.png": png(32, 32) };
+  const { root, bytes, element, restart, settle } = setup(t, {
+    pages: {
+      [a]: { status: 200, preview: { title: "A", icon: ico } },
+      [b]: { status: 200, preview: { title: "B" } },
+      [c]: { status: 200, preview: { title: "C" } },
+      [other]: { status: 200, preview: { title: "Other" } },
+    },
+    requestBytes: url => bodies[url]
+      ? { status: 200, headers: { "content-type": "image/png" }, body: bodies[url] }
+      : url === ico ? { status: 200, headers: { "content-type": "image/x-icon" }, body: new Uint8Array([0, 0, 1, 0]) }
+        : { status: 404, headers: {}, body: new Uint8Array() },
+  });
+  await React.act(() => root.render([element(a), element(b), element(other)]));
+  for (let i = 0; i < 6; i++) await settle();
+  assert.deepEqual(bytes.filter(url => url.startsWith("https://shop.")), [
+    ico, "https://shop.example.org/apple-touch-icon.png", "https://shop.example.org/favicon.png",
+  ], "the declared .ico fails, then one probe in order; the second page on the host shares it");
+  assert.deepEqual(bytes.filter(url => url.startsWith("https://other.")), [
+    "https://other.example.org/apple-touch-icon.png", "https://other.example.org/favicon.png",
+  ]);
+  const [cardA, cardB, cardOther] = document.querySelectorAll("a.el-unfurl-card");
+  assert.ok(cardA.querySelector(".el-unfurl-icon img"), "the site's favicon.png");
+  assert.ok(cardB.querySelector(".el-unfurl-icon img"));
+  assert.equal(cardOther.querySelector(".el-unfurl-icon"), null, "no icon anywhere: the globe");
+  assert.ok(cardOther.querySelector(".el-unfurl-source svg"));
+  const saved = new Map(JSON.parse(localStorage.getItem(SITE_ICON_STORE_KEY)).posts);
+  assert.deepEqual(saved.get("https://shop.example.org/").icon, { src: "https://shop.example.org/favicon.png" });
+  assert.equal(saved.get("https://other.example.org/").missing, true);
+
+  // After a restart, a new page on either host does not probe again within the day.
+  await React.act(() => root.render(null));
+  restart();
+  bytes.length = 0;
+  await React.act(() => root.render([element(c), element(other + "?p=2")]));
+  for (let i = 0; i < 6; i++) await settle();
+  assert.ok(!bytes.includes("https://shop.example.org/apple-touch-icon.png"));
+  assert.ok(!bytes.some(url => url.startsWith("https://other.")), "a host without an icon is not asked again today");
+  assert.ok(document.querySelector("a.el-unfurl-card .el-unfurl-icon"), "the remembered icon is shown");
+
+  // A day later the outcome is stale and the host may be probed once more.
+  let at = 0;
+  const icons = createSiteIconStore({ storage: localStorage, now: () => at });
+  const missing = icons.posts.get("https://other.example.org/");
+  at = missing.checkedAt + REFRESH_AFTER_MS - 1;
+  assert.equal(icons.stale(missing), false);
+  at += 1;
+  assert.equal(icons.stale(missing), true);
+});
+
+test("site icon fallback stops at apple-touch-icon.png when it works", async t => {
+  const page = "https://touch.example.org/a";
+  const { root, bytes, element, settle } = setup(t, {
+    pages: { [page]: { status: 200, preview: { title: "Touch" } } },
+    requestBytes: url => url === "https://touch.example.org/apple-touch-icon.png"
+      ? { status: 200, headers: { "content-type": "image/png" }, body: png(180, 180) }
+      : { status: 404, headers: {}, body: new Uint8Array() },
+  });
+  await React.act(() => root.render(element(page)));
+  for (let i = 0; i < 4; i++) await settle();
+  assert.deepEqual(bytes, ["https://touch.example.org/apple-touch-icon.png"]);
+  assert.ok(document.querySelector(".el-unfurl-icon img"));
+});
+
+/** A fake decoder and canvas: records each decode and draw; encodes as `encodes` allows, else PNG, as browsers do. */
+function fakeImageApi({ encodes = ["image/webp", "image/jpeg", "image/png"], resize = true, offscreen = true, fail = false } = {}) {
+  const log = { decodes: [], draws: [], encodes: [], closed: 0 };
+  const encode = (width, height, type) => {
+    const out = encodes.includes(type) ? type : "image/png";
+    log.encodes.push(type);
+    return new Blob([png(width, height)], { type: out });
+  };
+  class FakeCanvas {
+    constructor(width, height) { Object.assign(this, { width, height }); }
+    getContext() { return { drawImage: (...args) => log.draws.push(args.slice(1)) }; }
+    async convertToBlob({ type, quality }) { assert.equal(quality, 0.82); return encode(this.width, this.height, type); }
+    toBlob(callback, type) { callback(encode(this.width, this.height, type)); }
+  }
+  return {
+    log,
+    async createImageBitmap(blob, options) {
+      if (fail) throw new Error("cannot decode");
+      if (options && !resize) throw new TypeError("no resize options");
+      log.decodes.push(options ?? null);
+      return { close() { log.closed++; } };
+    },
+    ...(offscreen ? { OffscreenCanvas: FakeCanvas } : { document: { createElement: () => new FakeCanvas(0, 0) } }),
+  };
+}
+
+test("downscale: the longest side goes to 1000 px (icons 128 px) as WebP, decoded once; never upscaled", async () => {
+  const api = fakeImageApi();
+  const big = new Blob([png(4000, 2000)], { type: "image/png" });
+  const out = await downscaleImage(big, png(4000, 2000), IMAGE_SIDE, api);
+  assert.equal(out.type, "image/webp");
+  assert.deepEqual(imageSize(new Uint8Array(await out.arrayBuffer())), { width: 1000, height: 500 });
+  assert.deepEqual(api.log.decodes, [{ resizeWidth: 1000, resizeHeight: 500, resizeQuality: "high" }], "one decode, resized by the platform");
+  assert.deepEqual(api.log.draws, [[0, 0, 1000, 500]]);
+  assert.equal(api.log.closed, 1);
+
+  const icon = await downscaleImage(new Blob([png(512, 256)], { type: "image/png" }), png(512, 256), ICON_SIDE, api);
+  assert.deepEqual(imageSize(new Uint8Array(await icon.arrayBuffer())), { width: 128, height: 64 });
+
+  const small = new Blob([png(800, 600)], { type: "image/png" });
+  assert.equal(await downscaleImage(small, png(800, 600), IMAGE_SIDE, api), small, "already small: the original, not upscaled");
+  assert.equal(api.log.decodes.length, 2);
+});
+
+test("downscale: JPEG when WebP cannot be written (PNG for icons); a plain canvas and no resize options also work", async () => {
+  const noWebp = fakeImageApi({ encodes: ["image/jpeg", "image/png"], resize: false, offscreen: false });
+  const out = await downscaleImage(new Blob([png(3000, 3000)], { type: "image/png" }), png(3000, 3000), IMAGE_SIDE, noWebp);
+  assert.equal(out.type, "image/jpeg");
+  assert.deepEqual(noWebp.log.encodes, ["image/webp", "image/jpeg"]);
+  assert.deepEqual(noWebp.log.decodes, [null], "decoded at full size, then drawn scaled");
+  assert.deepEqual(noWebp.log.draws, [[0, 0, 1000, 1000]]);
+  const icon = await downscaleImage(new Blob([png(256, 256)], { type: "image/png" }), png(256, 256), ICON_SIDE, noWebp);
+  assert.equal(icon.type, "image/png", "icons keep their transparency");
+});
+
+test("downscale: without the APIs, or when decoding fails, the checked original is kept", async () => {
+  const blob = new Blob([png(3000, 3000)], { type: "image/png" });
+  assert.equal(await downscaleImage(blob, png(3000, 3000), IMAGE_SIDE, {}), blob);
+  assert.equal(await downscaleImage(blob, png(3000, 3000), IMAGE_SIDE, fakeImageApi({ fail: true })), blob);
+  assert.equal(await downscaleImage(blob, png(3000, 3000), IMAGE_SIDE, fakeImageApi({ encodes: [] })), blob, "nothing but PNG: keep the original");
+});
+
+test("downscale: a small animation is kept as it is; a large one keeps its first frame, scaled", async () => {
+  const gif = (width, height, length) => {
+    const bytes = new Uint8Array(length);
+    bytes.set([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, width & 255, width >> 8, height & 255, height >> 8]);
+    bytes.set(new TextEncoder().encode("NETSCAPE2.0"), 13);
+    return bytes;
+  };
+  const webpAnim = new Uint8Array(30);
+  webpAnim.set(new TextEncoder().encode("RIFF\0\0\0\0WEBPVP8X"));
+  webpAnim[20] = 0x02;
+  assert.equal(animatedImage(webpAnim), true);
+  assert.equal(animatedImage(png(10, 10)), false);
+  const api = fakeImageApi();
+  const smallBytes = gif(1600, 900, 600 * 1024);
+  const small = new Blob([smallBytes], { type: "image/gif" });
+  assert.equal(animatedImage(smallBytes), true);
+  assert.equal(await downscaleImage(small, smallBytes, IMAGE_SIDE, api), small, "small animation: kept, even above 1000 px");
+  const bigBytes = gif(1600, 900, ANIMATED_KEEP_BYTES + 1);
+  const first = await downscaleImage(new Blob([bigBytes], { type: "image/gif" }), bigBytes, IMAGE_SIDE, api);
+  assert.equal(first.type, "image/webp");
+  assert.deepEqual(imageSize(new Uint8Array(await first.arrayBuffer())), { width: 1000, height: 563 });
+  const bigSmallSide = gif(400, 300, ANIMATED_KEEP_BYTES + 1);
+  const frame = await downscaleImage(new Blob([bigSmallSide], { type: "image/gif" }), bigSmallSide, IMAGE_SIDE, api);
+  assert.deepEqual(imageSize(new Uint8Array(await frame.arrayBuffer())), { width: 400, height: 300 }, "first frame, not upscaled");
+});
+
+test("downscale in a card: the smaller copy goes to the Cache API and the blob URL, and its size is recorded", async t => {
+  const api = fakeImageApi();
+  const entries = new Map();
+  const shown = [];
+  const { createObjectURL, revokeObjectURL } = URL;
+  Object.assign(globalThis, {
+    createImageBitmap: api.createImageBitmap, OffscreenCanvas: api.OffscreenCanvas,
+    caches: { async open() { return {
+      async match(key) { return entries.has(key) ? new Response(entries.get(key)) : undefined; },
+      async put(key, response) { entries.set(key, await response.blob()); },
+      async delete(key) { return entries.delete(key); },
+      async keys() { return [...entries.keys()].map(url => ({ url })); },
+    }; } },
+  });
+  URL.createObjectURL = blob => { shown.push(blob); return "blob:test/" + shown.length; };
+  URL.revokeObjectURL = () => {};
+  t.after(() => {
+    for (const key of ["createImageBitmap", "OffscreenCanvas", "caches"]) delete globalThis[key];
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+  });
+  const original = png(4000, 2100);
+  const page = "https://wide.example.org/a";
+  const { root, element, settle } = setup(t, {
+    pages: { [page]: { status: 200, preview: { title: "Wide", image: "https://cdn.example.org/wide.png", icon: "https://wide.example.org/i.png" } } },
+    requestBytes: url => url.endsWith("wide.png") ? { status: 200, headers: { "content-type": "image/png" }, body: original }
+      : url.endsWith("i.png") ? { status: 200, headers: { "content-type": "image/png" }, body: png(512, 512) }
+        : { status: 404, headers: {}, body: new Uint8Array() },
+  });
+  await React.act(() => root.render(element(page)));
+  for (let i = 0; i < 8; i++) await settle();
+  const cachedImage = entries.get("https://cdn.example.org/wide.png");
+  assert.equal(cachedImage.type, "image/webp", "the cache holds the smaller copy");
+  assert.deepEqual(imageSize(new Uint8Array(await cachedImage.arrayBuffer())), { width: 1000, height: 525 });
+  assert.deepEqual(imageSize(new Uint8Array(await entries.get("https://wide.example.org/i.png").arrayBuffer())), { width: 128, height: 128 });
+  assert.ok(shown.length >= 1 && shown.every(blob => blob.type === "image/webp"), "the blob URLs show the smaller copies");
+  const [[, record]] = JSON.parse(localStorage.getItem(PAGE_STORE_KEY)).posts;
+  assert.equal(record.media[0].bytes, cachedImage.size, "the cache cap counts the smaller size");
+  assert.deepEqual([record.media[0].width, record.media[0].height], [1000, 525]);
+  assert.equal(document.querySelector("a.el-unfurl-card").dataset.layout, "large");
 });
