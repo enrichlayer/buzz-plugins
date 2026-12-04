@@ -112,7 +112,13 @@ tell whether the app is still installed. It does not change the Status or the
 counts. On your own EL Hub, **Diagnostics** shows what the last read returned
 (**mobile push leases**: how many, the newest time, whether one is unexpired,
 or the error).
-**Old EL Hub** means their EL Hub came from the archived repository and never updates: delete EL Hub and add it again from `main`.
+**Old EL Hub** means only that their status report uses an old format: an old
+EL Hub, most likely the retired `el.hub`, which is a different plugin ID. The
+current EL Hub then installs beside it with one Buzz review and nothing to
+delete: **Settings → Plugins → Manage plugins → Add**, use
+`github.com/enrichlayer/buzz-plugins` on `main`, folder `hub`. Only if Buzz
+says EL Hub is already installed: **Settings → Plugins → EL Hub → ⋯ → Delete**,
+then add it again the same way.
 Team status lists people only: bots and agents are left out. The CLI and the
 `hub_get_team_status` agent tool keep the detailed groups (missing, out of date,
 remove, no report) for the team plugins, and give
@@ -143,13 +149,18 @@ of every plugin, so it compares for real, whatever branch or tag a plugin was
 installed from and whether or not Buzz has checked: the latest version is
 **Up to date**, a lower one is **Update available**, and a plugin that
 announces no version is code from before version numbers (the old repository
-or the `v1.0.0` tag) and shows **Old version**: reinstall it from `main`.
+or the `v1.0.0` tag) and shows **Old version**. On a Mac the silent updater
+moves it to `main` like any other update: Buzz's team policy compares the
+repository address, commit and folder, never the branch or tag an install
+followed. Only an install from another address (an SSH address, another
+repository) is not moved; its row says so and gives the route (below).
 EL Hub learns about a newer EL Hub from teammates' reports. Team status uses
 the same numbers, for example **Out of date: Linear (v12, latest v15)**.
 
 Releases are tagged `r1`, `r2`, … with every plugin's version in the tag
 message (`npm run release:tag`). Tags only record what shipped: always install
-from `main`, never from a tag, because Buzz never updates a tag-pinned install.
+from `main`, never from a tag. Off a Mac, Buzz's own update check follows the
+recorded branch or tag, so a tag install there does not move.
 
 ### Silent updates (macOS)
 
@@ -160,7 +171,11 @@ never shows its own update notice for them. EL Hub runs the steps below about
 15 seconds after it starts and whenever someone chooses **Check for updates**,
 **Update** or **Update all**. Every 5 minutes it downloads the policy alone
 and goes on only when the policy changed or a team plugin's installed
-revision is no longer the one its last run left. One run at a time; a run
+revision is no longer the one its last run left. Until a run applies, every
+check is a full run, so a newly published updater or policy is picked up
+within 5 minutes with no restart. The toolbar shows when EL Hub last checked,
+or when its last attempt failed and why (**Last check failed 3 min ago: could
+not reach GitHub**). One run at a time; a run
 reuses what it already verified while EL Hub runs (the policy's signature is
 checked again only when the policy changed). A run:
 
@@ -195,28 +210,38 @@ Linear, Operator**, once per run that moved something, and says nothing when
 nothing changed. When a person is needed, it notifies (at most once a day per
 plugin; clicking it opens EL Hub):
 
-- **Linear needs your OK: Settings → Plugins → Linear → Review update** when
-  Buzz left the update for review (the plugin's host access or publisher
-  changed; Buzz treats a removed grant as a change too), or the run installed
-  the current policy and the plugin is still behind. Open that plugin in
+- **Linear needs your OK: Settings → Plugins → Linear → Review update** only
+  when the run's own `buzzodz` output says Buzz left the update for review
+  (the plugin's host access or publisher changed; Buzz treats a removed grant
+  as a change too) and the run installed our policy. Open that plugin in
   **Settings → Plugins** and choose **Review update** once; the row says the
-  same (**Needs your OK: …**).
+  same (**Needs your OK: …**). A plugin EL Hub sees as behind for another
+  reason (say, a newer version the policy does not pin yet) is never sent
+  there.
 - **Linear not updated: silent updates need a supported Buzz …** when this Buzz
-  version has no `buzzodz` release (see below; **Linear not updated yet: …
-  usually arrives within the hour** for a new preview), or **… could not refresh the
-  team plugin policy** when the run failed. Buzz then has nothing to approve,
-  so EL Hub says why instead of pointing at Settings.
+  version has no `buzzodz` release and is not a new preview (see below), or
+  when EL Hub could not read the Buzz version. Buzz then has nothing to
+  approve, so EL Hub says what to do instead of pointing at Settings.
 
-**Diagnostics** says why (**silent updates**). Other platforms behave as
-before, through **Update**.
+Failures EL Hub retries by itself (GitHub unreachable, an update file that
+fails its signature check, an updater that stopped) and a new preview waiting
+for its updater do not notify: the row, the page header and the toolbar each
+say what happened and that there is nothing to do. **Diagnostics** has the
+details (**silent updates**).
+
+On Windows and Linux EL Hub does not install updates. The row says: *EL Hub
+installs team plugin updates by itself on macOS only. On this computer, open
+Settings → Plugins → <plugin> → ⋯ and turn on Check for updates automatically;
+Buzz then offers each update for your review.*
 
 **Supported Buzz versions.** Silent updates work on a Buzz version that has a
 `buzzodz-v<version>` release: the versions in
 [`team/buzz-versions.json`](team/buzz-versions.json), and older ones trimmed
 from it, whose releases stay. On a new preview not built yet (newer than the
-current stable Buzz), EL Hub says *Silent updates are waiting for Buzz
-<version>, a new preview release*: it is usually covered within the hour and
-updates resume on their own. On any other version (an old or unknown one, or
+current stable Buzz), EL Hub says *Silent updates are waiting for EL Hub's
+updater for Buzz <version>, a new preview release. They resume by themselves
+once that updater is published. Nothing to do.* No time is promised: the
+build can lag the Buzz release. On any other version (an old or unknown one, or
 Buzz built from source, which reports `1.0.1`), EL Hub shows a notice
 above the plugin list: *Silent updates need a supported Buzz version*, with the
 running version and the current stable Buzz to install from
@@ -302,12 +327,27 @@ done when every chosen plugin is up to date. Otherwise, since Buzz's checker is
 off for team plugins, Buzz offers a team plugin's update in Settings only
 against the policy copy in its app data, which only a silent run refreshes. So
 EL Hub opens **Settings → Plugins → <plugin>** (**Manage plugins** for
-**Update all**) only when Buzz has something there: the run installed the
-current policy and Buzz held the update back. The note then reads *Opened
-Settings → Plugins → EL Hub. Choose Review update and approve it once.*
-Otherwise it opens nothing and says why: an unsupported Buzz version (install
-the current stable Buzz, or wait for a new preview to be covered), a policy it could not refresh (choose **Check for
-updates** to try again), another organization's policy, or not macOS. If Buzz
+**Update all**) only when Buzz has something there: the run installed our
+policy and its `buzzodz` output says Buzz held the update back. The note then
+reads *Opened Settings → Plugins → EL Hub. Choose Review update and approve it
+once.* Otherwise it opens nothing and says what is really happening, with the
+one action that works or that there is nothing to do: an unsupported Buzz
+version (install the current stable Buzz; a new preview just waits), a version
+the policy does not pin yet, a failed run EL Hub retries by itself, an install
+from another address, another organization's policy, or not macOS. The page
+header says the same, so it never tells anyone to choose **Update** when Buzz
+has nothing to review. In **Set me up**, an update that EL Hub installed
+silently counts as done, and one that installs by itself is reported as such
+instead of stopping the run.
+
+Buzz's policy moves an install only when its recorded address is the policy's
+(same scheme, user, host, port and path; an SSH and an HTTPS address of one
+repository differ). When `buzzodz` reports a team plugin *installed from
+another source*, the row says: *Installed from a different address, so EL
+Hub's automatic updates skip it. It keeps working.* To get updates without
+reinstalling: **Settings → Plugins → <plugin> → ⋯ → Check for updates
+automatically**, then approve each update in Buzz. To have EL Hub update it
+instead: **⋯ → Delete**, then **Install** in EL Hub. If Buzz
 does list an update itself (someone turned Buzz's checks back on for a plugin),
 EL Hub opens Buzz's review directly as before. **Diagnostics** shows what
 happened on the last try.

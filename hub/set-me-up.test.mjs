@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CATALOG, VERSION_KEY_PREFIX, UPDATE_OPENED, progressText, setupQueue, stepLabel, validateCatalog } from "./plugin.js";
+import { CATALOG, VERSION_KEY_PREFIX, UPDATE_IN_SETTINGS, UPDATE_OPENED, progressText, setupQueue, stepLabel, updateStepOutcome, validateCatalog } from "./plugin.js";
 import { announced, fakeReact, find, mapStorage, mount, render, text } from "./test-helpers.mjs";
 
 const rows = validateCatalog(CATALOG);
@@ -136,7 +136,8 @@ test("out-of-date plugins: an Update button in the row slot, Update all from two
   const [update] = find(row, (n) => n.props?.["data-el-action"] === "update");
   assert.equal(text(update), "Update");
   assert.equal(find(tree, (n) => n.props?.["data-el-action"] === "update-all").length, 0, "one update: no Update all");
-  assert.match(text(tree), /Choose Update to review the newer version in Buzz/);
+  // Buzz lists a candidate itself, so the header points at its review.
+  assert.match(text(find(tree, (n) => n.props?.["data-el-page-description"] === "")[0]), /Buzz needs your OK for this update\. Open Settings → Plugins → Annotations → Review update and approve it once\./);
   const [go] = find(tree, (n) => n.props?.["data-el-action"] === "set-me-up");
   assert.equal(text(go), "Set me up (1 step)");
   assert.match(go.props.title, /Update Annotations/);
@@ -218,20 +219,23 @@ test("Uninstall opens the plugin in Settings like Remove and the row flips to In
   m.stop();
 });
 
-test("versions decide: a plugin that announces no version is an old copy to reinstall from main", () => {
+test("versions decide: a plugin that announces no version is an old copy that EL Hub's silent run moves to main", () => {
   const saved = globalThis.localStorage;
   const store = announced();
   store.delete(VERSION_KEY_PREFIX + "enrichlayer.linear"); // an old copy announces nothing
   globalThis.localStorage = mapStorage(store);
   try {
     const { m, view } = setup({ statuses: Object.fromEntries(CATALOG.map((c) => [c.id, "installed"])), candidates: [] });
-    const tree = view();
-    const row = (id) => find(tree, (n) => n.props?.["data-plugin"] === id)[0];
-    assert.match(text(row("enrichlayer.linear")), /Old version/);
-    assert.match(text(row("enrichlayer.linear")), /install it again from github\.com\/enrichlayer\/buzz-plugins on main/);
-    assert.match(text(row("enrichlayer.annotations")), /Up to date/);
-    assert.doesNotMatch(text(tree), /Installed from the old repo or the v1\.0\.0 tag/, "the old caveat is gone");
-    m.stop();
+    try {
+      const tree = view();
+      const row = (id) => find(tree, (n) => n.props?.["data-plugin"] === id)[0];
+      assert.match(text(row("enrichlayer.linear")), /Old version/);
+      // The team policy ignores the installed reference (managed.rs state), so the silent run moves it; no reinstall.
+      assert.match(text(row("enrichlayer.linear")), /EL Hub moves old copies to the current version by itself shortly after it starts; nothing to do\./);
+      assert.doesNotMatch(text(tree), /reinstall|install it again|Delete/i);
+      assert.match(text(row("enrichlayer.annotations")), /Up to date/);
+      assert.doesNotMatch(text(tree), /Installed from the old repo or the v1\.0\.0 tag/, "the old caveat is gone");
+    } finally { m.stop(); }
   } finally {
     globalThis.localStorage = saved;
   }
@@ -272,7 +276,19 @@ test("with Buzz's checker off and no silent run possible, Update explains instea
     assert.match(diag, /refresh: not tried \(no Buzz candidate/);
     assert.match(diag, /fallback: Settings not opened \(no update to offer there: silent run skipped, not macOS\)/);
     row = find(view(), (n) => n.props?.["data-plugin"] === "enrichlayer.linear")[0];
-    assert.match(text(row), /EL Hub updates team plugins on macOS only/);
-    assert.doesNotMatch(text(row), /Choose Update there/);
+    assert.match(text(row), /EL Hub installs team plugin updates by itself on macOS only\. On this computer, open Settings → Plugins → Linear → ⋯ and turn on Check for updates automatically; Buzz then offers each update for your review\./);
+    assert.doesNotMatch(text(row), /Choose Update there|Uninstall the plugin/);
+    assert.doesNotMatch(text(find(view(), (n) => n.props?.["data-el-page-description"] === "")[0]), /Choose Update to review/, "the header states the same, not Update");
   } finally { m.stop(); globalThis.localStorage = saved; }
+});
+
+test("updateStepOutcome: a silent update finishes the step; an update that installs by itself waits instead of stopping", () => {
+  assert.equal(updateStepOutcome({ note: "", result: "updated silently", waits: false }), "done", "not reported as a failure");
+  assert.equal(updateStepOutcome({ note: "", result: "queue completed" }), "done");
+  assert.equal(updateStepOutcome({ note: "", result: "queue gone" }), "done");
+  assert.equal(updateStepOutcome({ note: "", result: "queue cancelled" }), "cancelled");
+  assert.deepEqual(updateStepOutcome({ note: "EL Hub is already updating team plugins; nothing to do.", result: "", waits: true }), { waiting: "EL Hub is already updating team plugins; nothing to do." });
+  assert.deepEqual(updateStepOutcome({ note: "Buzz needs your OK", result: "" }), { stopped: "Buzz needs your OK" });
+  assert.deepEqual(updateStepOutcome({ note: "", result: "" }), { stopped: UPDATE_IN_SETTINGS });
+  assert.match(updateStepOutcome(null).stopped, /Another update is running/);
 });

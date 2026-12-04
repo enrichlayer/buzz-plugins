@@ -141,7 +141,7 @@ test("toolbar: one placement, stable Check for updates label, 'Checking…' show
     await settle();
     tree = renderOnce(main);
     assert.equal(check().props.disabled, false);
-    assert.equal(last(), "Not checked yet", "a failed check is not a check");
+    assert.equal(last(), "Last check failed just now: could not reach GitHub", "a failed check says when and why, not 'Not checked yet'");
     assert.equal(refreshed, 0, "Buzz's checker is never asked");
   } finally {
     m.stop();

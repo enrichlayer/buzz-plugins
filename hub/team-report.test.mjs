@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import {
   AGENT_PROFILE_KIND, ARCHIVED_KIND, CATALOG, CHANNEL_MEMBERS_KIND, MANAGED_AGENT_KIND, PROFILE_KIND, ROSTER_KIND,
-  STATUS_D, STATUS_KIND, TEAM_TOOL_NAME, apply, buildStatusPayload, buildTeamRows, classifyInstallSource, detectBots,
+  STATUS_D, STATUS_KIND, TEAM_TOOL_NAME, apply, buildStatusPayload, buildTeamRows, classifyInstallSource, sameRepository, detectBots,
   formatTeamReport, groupTeam, hasOwnerAttestation, latestReports, loadTeam, parsePluginEntry, parseProfiles,
   parseStatusEvent, pluginUpdateState, registerHubAgentTools, reportRowState, repositoryKey, teamStatusLine,
   REPORT_VERSION, OLD_HUB_HINT, VERSION, LATEST_VERSIONS, latestVersionOf, noteHubVersion, isOldHub, teamStatusModel, personDetails, pluginMark, personStatus, statusTitle, statusCounts, statusLine, PLUGIN_MARKS, ALL_SET_DETAIL,
@@ -149,8 +149,16 @@ test("install source shapes: main, repository default, tag, branch, other reposi
   assert.equal(classifyInstallSource({ repository: "https://github.com/enrichlayer/buzz-plugins", reference: "v1.0.0", commit: "b1440c9".padEnd(40, "0") }), "pinned");
   assert.equal(classifyInstallSource({ repository: repo, reference: "some-branch" }), "pinned");
   assert.equal(classifyInstallSource({ repository: "https://github.com/someone/fork.git", reference: "main" }), "pinned");
-  assert.equal(classifyInstallSource({ repository: "git@github.com:enrichlayer/buzz-plugins.git", reference: "main" }), "main");
-  assert.equal(classifyInstallSource({ repository: "ssh://git@github.com/EnrichLayer/buzz-plugins/", reference: "refs/heads/main" }), "main");
+  // Buzz's same_repository (managed.rs): another scheme, user or path case is another source the policy never moves.
+  assert.equal(classifyInstallSource({ repository: "git@github.com:enrichlayer/buzz-plugins.git", reference: "main" }), "pinned");
+  assert.equal(classifyInstallSource({ repository: "ssh://git@github.com/enrichlayer/buzz-plugins/", reference: "refs/heads/main" }), "pinned");
+  assert.equal(classifyInstallSource({ repository: "https://github.com/EnrichLayer/buzz-plugins", reference: "main" }), "pinned", "the path is case-sensitive");
+  assert.equal(classifyInstallSource({ repository: "https://GitHub.com/enrichlayer/buzz-plugins.git/", reference: "main" }), "main", "host case, trailing / and .git do not count");
+  assert.ok(sameRepository("ssh://git@GitHub.com/a/b.git", "ssh://git@github.com/a/b/"));
+  assert.ok(!sameRepository("ssh://git@github.com/a/b", "ssh://github.com/a/b"), "the user counts");
+  assert.ok(!sameRepository("https://github.com:8443/a/b", "https://github.com/a/b"), "the port counts");
+  assert.ok(sameRepository("https://github.com:443/a/b", "https://github.com/a/b"), "a default port is no port");
+  assert.ok(sameRepository("git@github.com:a/b", "git@github.com:a/b") && !sameRepository("git@github.com:a/b", "git@github.com:a/b.git"), "not a URL: only itself");
   for (const s of ["git", undefined, null, {}, { repository: "not a url", reference: "main" }]) assert.equal(classifyInstallSource(s), "unknown", JSON.stringify(s));
   assert.equal(repositoryKey("https://www.github.com/enrichlayer/buzz-plugins.git/"), "github.com/enrichlayer/buzz-plugins");
 });
@@ -181,9 +189,9 @@ test("pinned travels through the report: payload, parse, row state, groups", () 
   assert.deepEqual([row.state, row.pinned], ["outdated", ["Setup"]]);
   const team = buildTeamRows({ roster: [{ pubkey: pk(1) }], reports: new Map([[pk(1), parsed]]), catalog, profile: () => ({ name: "Ana" }), now: NOW });
   assert.equal(team.counts.outdated, 1);
-  assert.match(teamStatusLine(team.rows[0]), /Pinned to an old version \(reinstall from main\): Setup/);
+  assert.match(teamStatusLine(team.rows[0]), /Pinned to an old version: Setup/);
   const g = groupTeam(team, { now: NOW });
-  assert.deepEqual(g.groups.outOfDate[0].plugins, ["Setup (pinned: reinstall from main)"]);
+  assert.deepEqual(g.groups.outOfDate[0].plugins, ["Setup (old version)"]);
   assert.equal(g.counts.needsAction, 1);
 });
 
@@ -379,8 +387,8 @@ test("old EL Hub: a v1 report is classified old-hub, keeps what it lists, and is
   assert.equal(team.counts.upToDate, 1);
   assert.deepEqual(team.rows.map((r) => r.state), ["old-hub", "no-report", "all-set"], "old EL Hub sorts first");
   assert.equal(old.status, "old-hub");
-  assert.equal(OLD_HUB_HINT, "Installed from the old repository. Delete EL Hub and add it again from buzz-plugins main.");
-  assert.match(teamStatusLine(old), /^Old EL Hub: Installed from the old repository/);
+  assert.equal(OLD_HUB_HINT, "On an old EL Hub. Add the current one from github.com/enrichlayer/buzz-plugins (main, folder hub); delete the old one first only if Buzz says EL Hub is already installed.");
+  assert.match(teamStatusLine(old), /^Old EL Hub: On an old EL Hub\. Add the current one/);
 });
 
 test("old EL Hub on all three surfaces: in-app Team status, hub_get_team_status JSON and the CLI text", async () => {
@@ -402,7 +410,7 @@ test("old EL Hub on all three surfaces: in-app Team status, hub_get_team_status 
   assert.equal(out.counts.needsAction, 1);
   assert.match(out.summary, /^1 of 2 people need action: 0 no report, 1 old EL Hub, /);
   // CLI text (hub/report.mjs prints formatTeamReport(groupTeam(...))).
-  assert.match(formatTeamReport(groupTeam(team, { now: NOW })), /\nOld EL Hub \(reinstall from main\) \(1\)\n {2}- Ben \(00000000…0002\) · On an old EL Hub from the old repository\. Delete EL Hub and add it again from buzz-plugins main\. · Installed: /);
+  assert.match(formatTeamReport(groupTeam(team, { now: NOW })), /\nOld EL Hub \(add the current one from main\) \(1\)\n {2}- Ben \(00000000…0002\) · On an old EL Hub\. To fix: in Settings → Plugins → Manage plugins → Add, use github\.com\/enrichlayer\/buzz-plugins on main, folder hub, and approve Buzz's review\. Only if Buzz says EL Hub is already installed: Settings → Plugins → EL Hub → ⋯ → Delete, then add it again the same way\. · Installed: /);
 });
 
 // ---- Team status: per-plugin states, the overall status and the Details lines, shared by all three surfaces ----
@@ -493,7 +501,7 @@ test("details: plain-text lines per case, accounting for every required plugin",
   assert.deepEqual(text(row({ "r.a": cur, "r.b": cur, "r.c": cur }, { remove: ["Old plugin"] })), ["All plugins installed and up to date.", "Remove: Old plugin"]);
   const old = { ...personStatus({ version: 1, plugins: { "r.a": { state: "installed" }, "r.b": off, "o.x": { state: "installed" } } }, cols), remove: [] };
   assert.deepEqual(text(old), [
-    "On an old EL Hub from the old repository. Delete EL Hub and add it again from buzz-plugins main.",
+    "On an old EL Hub. To fix: in Settings → Plugins → Manage plugins → Add, use github.com/enrichlayer/buzz-plugins on main, folder hub, and approve Buzz's review. Only if Buzz says EL Hub is already installed: Settings → Plugins → EL Hub → ⋯ → Delete, then add it again the same way.",
     "Installed: A", "Not installed: B", "(Optional: X installed)",
   ]);
   assert.deepEqual(text({ ...personStatus(undefined, cols), remove: [] }), ["EL Hub is not installed or has never been opened."]);

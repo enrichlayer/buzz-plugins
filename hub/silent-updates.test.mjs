@@ -10,7 +10,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 
 import {
   POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_SIGNER, SUMS_MARKER, apply, buzzodzAsset, parseSums, runningBuzzVersion, runSilentUpdate, schnorrVerify,
-  silentUpdateLines, silentUpdater, silentUnchanged, parseApplyOutput, updateNotifications, NEEDS_OK_GAP_MS, verifyDetached,
+  silentUpdateLines, silentUpdater, silentUnchanged, parseApplyOutput, updateNotifications, NEEDS_OK_GAP_MS, SILENT_PROBLEMS, verifyDetached,
 } from "./plugin.js";
 
 const SCRIPT = readFileSync(new URL("./updater.sh", import.meta.url), "utf8").replace(/\n$/, "");
@@ -424,14 +424,19 @@ enrichlayer.unfurl       not installed, updates automatically
   https://github.com/enrichlayer/buzz-plugins.git main 1111111111111111111111111111111111111111 (unfurl)
 Could not apply managed plugin enrichlayer.review: Commit x is not on main
 other.plugin             installed, update available
+enrichlayer.chat         installed from another source, updates automatically
+  https://github.com/enrichlayer/buzz-plugins.git main 1111111111111111111111111111111111111111 (chat)
+enrichlayer.alerts       installed, current, updates automatically
 `;
-const IDS = ["enrichlayer.linear", "enrichlayer.deck", "enrichlayer.provision", "enrichlayer.unfurl", "enrichlayer.review"];
+const IDS = ["enrichlayer.linear", "enrichlayer.deck", "enrichlayer.provision", "enrichlayer.unfurl", "enrichlayer.review", "enrichlayer.chat", "enrichlayer.alerts"];
 const NAMES = { "enrichlayer.linear": "Linear", "enrichlayer.deck": "Operator", "enrichlayer.provision": "Provision", "enrichlayer.unfurl": "el-unfurl", "enrichlayer.review": "Reviews" };
 
 test("parseApplyOutput: what moved, and what Buzz left for a person", () => {
-  assert.deepEqual(parseApplyOutput(APPLY_OUTPUT, IDS), { updated: ["enrichlayer.linear", "enrichlayer.deck"], needsOk: ["enrichlayer.provision", "enrichlayer.review"] });
-  assert.deepEqual(parseApplyOutput("", IDS), { updated: [], needsOk: [] });
-  assert.deepEqual(parseApplyOutput(APPLY_OUTPUT, ["enrichlayer.hub"]), { updated: [], needsOk: [] }, "only the ids asked for count (other.plugin is not ours)");
+  // Updated wins over the "installed, current" line printed after the apply; another source is never moved.
+  assert.deepEqual(parseApplyOutput(APPLY_OUTPUT, IDS), { updated: ["enrichlayer.linear", "enrichlayer.deck"], needsOk: ["enrichlayer.provision", "enrichlayer.review"],
+    current: ["enrichlayer.alerts"], other: ["enrichlayer.chat"] });
+  assert.deepEqual(parseApplyOutput("", IDS), { updated: [], needsOk: [], current: [], other: [] });
+  assert.deepEqual(parseApplyOutput(APPLY_OUTPUT, ["enrichlayer.hub"]), { updated: [], needsOk: [], current: [], other: [] }, "only the ids asked for count (other.plugin is not ours)");
 });
 
 test("notifications: updated after a run that moved plugins, needs your OK once a day per plugin, nothing otherwise", () => {
@@ -451,23 +456,29 @@ test("notifications: updated after a run that moved plugins, needs your OK once 
   // One plugin left: singular.
   r = updateNotifications({ result: { outcome: "applied", output: "enrichlayer.provision    installed, update available\n" }, names: NAMES, now });
   assert.deepEqual(r.notes.map((n) => n.body), ["Provision needs your OK: Settings → Plugins → Provision → Review update"]);
-  // The policy is installed and a plugin is still behind (Buzz holds it): named with the path too; one the run
-  // just updated is not, even if it still reads as behind while Buzz reloads it.
+  // Only what buzzodz says Buzz left for review: a plugin EL Hub merely sees as behind (a version the policy does
+  // not pin yet) is not sent to a Review update that does not exist.
   r = updateNotifications({ result: { ...applied, policyInstalled: true }, names: { ...NAMES, "enrichlayer.hub": "EL Hub" }, outdated: ["enrichlayer.hub", "enrichlayer.linear"], now });
-  assert.deepEqual(r.notes.at(-1).ids, ["enrichlayer.provision", "enrichlayer.review", "enrichlayer.hub"]);
+  assert.deepEqual(r.notes.at(-1).ids, ["enrichlayer.provision", "enrichlayer.review"]);
   r = updateNotifications({ result: { outcome: "applied", output: "", policyInstalled: true }, names: { ...NAMES, "enrichlayer.hub": "EL Hub" }, outdated: ["enrichlayer.hub"], now });
-  assert.deepEqual(r.notes.map((n) => n.body), ["EL Hub needs your OK: Settings → Plugins → EL Hub → Review update"]);
+  assert.deepEqual(r.notes, []);
   // Another organization's policy stays in place (66): only what buzzodz itself reported.
   r = updateNotifications({ result: { outcome: "applied", output: "", policyInstalled: false }, names: { ...NAMES, "enrichlayer.hub": "EL Hub" }, outdated: ["enrichlayer.hub"], now });
   assert.deepEqual(r.notes, []);
   // Nothing changed: no notification.
   assert.deepEqual(updateNotifications({ result: { outcome: "applied", output: "enrichlayer.linear       installed, current\n" }, names: NAMES, now }).notes, []);
   assert.deepEqual(updateNotifications({ result: { outcome: "unchanged" }, names: NAMES, outdated: ["enrichlayer.linear"], now }).notes, []);
-  // The silent path failed: Buzz has nothing to approve, so the note says why instead; skipped runs never notify.
-  const failed = updateNotifications({ result: { outcome: "failed", reason: "no buzzodz for Buzz 1.0.13", unsupported: { version: "1.0.13", stable: "1.0.11" } }, names: NAMES, outdated: ["enrichlayer.linear"], now });
-  assert.deepEqual(failed.notes.map((n) => n.body), ["Linear not updated: silent updates need a supported Buzz (this Mac runs 1.0.13). Install the current stable Buzz (1.0.11)."]);
-  const offline = updateNotifications({ result: { outcome: "failed", reason: "HTTP 500" }, names: NAMES, outdated: ["enrichlayer.linear"], now });
-  assert.deepEqual(offline.notes.map((n) => n.body), ["Linear not updated: EL Hub could not refresh the team plugin policy. Open EL Hub for details."]);
+  // The silent path failed: never "needs your OK". Only a failure the person can fix notifies, with what to do.
+  const failed = updateNotifications({ result: { outcome: "failed", reason: "no buzzodz for Buzz 1.0.10", unsupported: { version: "1.0.10", stable: "1.0.11" } }, names: NAMES, outdated: ["enrichlayer.linear"], now });
+  assert.deepEqual(failed.notes.map((n) => [n.kind, n.body]), [["not-updated", "Linear not updated: silent updates need a supported Buzz (this Mac runs 1.0.10). Install the current stable Buzz (1.0.11) from github.com/block/buzz-app/releases/latest."]]);
+  const preview = updateNotifications({ result: { outcome: "failed", reason: "no buzzodz", unsupported: { version: "1.0.12-preview.5", stable: "1.0.11" } }, names: NAMES, outdated: ["enrichlayer.linear"], now });
+  assert.deepEqual(preview.notes, [], "a new preview waiting for its updater: nothing to do, so no notification");
+  const unreadable = updateNotifications({ result: { outcome: "failed", reason: "unknown Buzz version", problem: "version" }, names: NAMES, outdated: ["enrichlayer.linear"], now });
+  assert.deepEqual(unreadable.notes.map((n) => n.body), [`Linear not updated: ${SILENT_PROBLEMS.version.text}`]);
+  for (const problem of ["download", "signature", "updater", undefined]) {
+    const r2 = updateNotifications({ result: { outcome: "failed", reason: "HTTP 500", problem }, names: NAMES, outdated: ["enrichlayer.linear"], now });
+    assert.deepEqual(r2.notes, [], `EL Hub retries ${problem ?? "an unknown failure"} by itself: no notification`);
+  }
   assert.deepEqual(updateNotifications({ result: { outcome: "failed" }, names: NAMES, outdated: [], now }).notes, [], "nothing out of date");
   assert.deepEqual(updateNotifications({ result: { outcome: "skipped", reason: "not macOS" }, names: NAMES, outdated: ["enrichlayer.linear"], now }).notes, []);
 });

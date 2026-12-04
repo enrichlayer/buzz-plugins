@@ -131,8 +131,8 @@ test("own checklist counts and labels out-of-date plugins", () => {
   assert.equal(summary(c), "1 to install, 1 to update");
   const p = countStatuses(rows, { a: "installed", b: "installed", c: "installed" }, { a: { update: "pinned" }, b: { update: "current" } });
   assert.deepEqual(p, { missing: 0, unknown: 0, installed: 3, outdated: 0, pinned: 1, remove: 0 });
-  assert.equal(summary(p), "1 to reinstall from main");
-  assert.equal(statusChip("installed", "pinned"), "Pinned to an old version · Reinstall from main");
+  assert.equal(summary(p), "1 on an old version");
+  assert.equal(statusChip("installed", "pinned"), "Pinned to an old version");
   assert.equal(summary({ missing: 0, unknown: 0, outdated: 2 }), "2 to update");
   assert.equal(summary({ missing: 0, unknown: 0 }), "All installed");
   assert.equal(statusChip("installed", "available"), "Update available");
@@ -311,7 +311,7 @@ test("team rows: roster x reports, agents and archived dropped, missing members 
   assert.equal(teamStatusLine(by.Eve), "Out of date: Reviews");
   assert.equal(teamStatusLine(by.Ben), "No report (Hub not installed or never opened)");
   assert.equal(teamStatusLine(by.Cat), "Could not check: Reviews");
-  assert.equal(teamStatusLine(by.Dan), "Old EL Hub: Installed from the old repository. Delete EL Hub and add it again from buzz-plugins main.");
+  assert.equal(teamStatusLine(by.Dan), "Old EL Hub: On an old EL Hub. Add the current one from github.com/enrichlayer/buzz-plugins (main, folder hub); delete the old one first only if Buzz says EL Hub is already installed.");
   assert.equal(teamStatusLine(by.Owner), "All set & up to date");
   assert.equal(by.Ana.picture, "https://img.example/a.png");
   assert.equal(by.Ben.picture, undefined, "only https pictures");
