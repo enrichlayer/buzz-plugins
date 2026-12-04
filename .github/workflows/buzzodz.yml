@@ -2,28 +2,44 @@
 # signer compiled in (BUZZ_BUILD_MANAGED_PLUGINS_SIGNER), and publishes it as release buzzodz-v<version>:
 # one binary per Mac architecture plus SHA256SUMS and SHA256SUMS.sig (signed with our key under
 # SUMS_MARKER, not the policy domain). EL Hub downloads the binary matching the installed Buzz version and
-# checks both before running it. Add a version to team/buzz-versions.json when the team moves to a new Buzz.
+# checks both before running it.
 #
-# Hardening: push to main and manual runs only (never pull_request_target or workflow_run); actions pinned to
-# commit SHAs; read-only token except the publish job; the signing key is an environment secret of
-# plugin-signing (main only, required reviewers) and reaches only the signing step, through env.
+# New stable Buzz releases are picked up hourly (schedule, or a manual run with detect): the versions job lists
+# block/buzz-app's releases and takes the newest stable one (never a pre-release or -preview tag) when it is
+# newer than every stable version in team/buzz-versions.json; that one version is built and published like any
+# other, then the record job adds it to team/buzz-versions.json on main (a GITHUB_TOKEN push, which starts no
+# workflow). The catalog job uploads buzz-versions.json ({ supported, stable }, the versions with a published
+# release) next to the team policy, for EL Hub's "unsupported Buzz" notice. Previews are added by hand.
+#
+# Hardening: push to main, the hourly schedule and manual runs only (never pull_request_target or
+# workflow_run); actions pinned to commit SHAs; read-only token except the publish, record and catalog jobs; the
+# signing key is an environment secret of plugin-signing (main only) and reaches only our own signing steps
+# (scripts/managed-policy.mjs), through env, never a freshly built buzzodz: the test policy is signed by our
+# script and each new binary only checks it, so an upstream release cannot read the key.
 name: buzzodz
 
 on:
   push:
     branches: [main]
     paths: [".github/workflows/buzzodz.yml", "team/buzz-versions.json"]
+  schedule:
+    - cron: "17 * * * *" # hourly: a new stable Buzz release
   workflow_dispatch:
     inputs:
       versions:
         description: "Buzz versions to build, as a JSON array (default: team/buzz-versions.json)"
         required: false
+      detect:
+        description: "Do what the hourly run does: build only a new stable Buzz release, if there is one"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+# Hourly runs queue among themselves, so a pending push build is never replaced by one.
 concurrency:
-  group: buzzodz
+  group: buzzodz-${{ (github.event_name == 'schedule' || inputs.detect) && 'detect' || 'build' }}
   cancel-in-progress: false
 
 jobs:
@@ -33,6 +49,7 @@ jobs:
       contents: read
     outputs:
       versions: ${{ steps.list.outputs.versions }}
+      detected: ${{ steps.list.outputs.detected }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -40,13 +57,25 @@ jobs:
       - id: list
         env:
           INPUT: ${{ inputs.versions }}
+          DETECT: ${{ github.event_name == 'schedule' || inputs.detect }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          list=${INPUT:-$(cat team/buzz-versions.json)}
-          echo "$list" | jq -e 'type == "array" and length > 0 and all(.[]; test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$"))' >/dev/null
+          if [ "$DETECT" = true ]; then
+            gh api "repos/block/buzz-app/releases?per_page=50" > "$RUNNER_TEMP/releases.json"
+            list=$(node scripts/buzz-versions.mjs new team/buzz-versions.json < "$RUNNER_TEMP/releases.json")
+            # Stable only: plain X.Y.Z, at most one.
+            echo "$list" | jq -e 'type == "array" and length <= 1 and all(.[]; test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' >/dev/null
+            echo "detected=true" >> "$GITHUB_OUTPUT"
+            echo "New stable Buzz release: $list"
+          else
+            list=${INPUT:-$(cat team/buzz-versions.json)}
+            echo "$list" | jq -e 'type == "array" and length > 0 and all(.[]; test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$"))' >/dev/null
+          fi
           echo "versions=$(echo "$list" | jq -c .)" >> "$GITHUB_OUTPUT"
 
   build:
     needs: versions
+    if: needs.versions.outputs.versions != '[]'
     runs-on: macos-15
     permissions:
       contents: read
@@ -114,14 +143,13 @@ jobs:
           shasum -a 256 buzzodz-* > SHA256SUMS
           cat SHA256SUMS
           chmod 755 buzzodz-*
-      - name: Sign a test policy with the arm64 binary
+      - name: Sign a test policy (our script, the same event as buzzodz sign-policy; no new binary sees the key)
         env:
           BUZZ_MANAGED_PLUGINS_SIGNING_KEY: ${{ secrets.BUZZ_MANAGED_PLUGINS_SIGNING_KEY }}
-          VERSION: ${{ matrix.version }}
         run: |
           mkdir -p "$RUNNER_TEMP/check"
           cp team/managed-plugins.json "$RUNNER_TEMP/check/managed-plugins.json"
-          "dist/buzzodz-$VERSION-aarch64-apple-darwin" plugin sign-policy "$RUNNER_TEMP/check/managed-plugins.json" >/dev/null
+          node scripts/managed-policy.mjs sign-policy "$RUNNER_TEMP/check/managed-plugins.json"
       - name: Each binary accepts our signer
         env:
           VERSION: ${{ matrix.version }}
@@ -159,3 +187,56 @@ jobs:
           gh release upload "$tag" dist/buzzodz-* --clobber
           gh release upload "$tag" dist/SHA256SUMS --clobber
           gh release upload "$tag" dist/SHA256SUMS.sig --clobber
+
+  # A version found by the hourly run is listed once its release is out, so push builds keep building it.
+  record:
+    needs: [versions, publish]
+    if: needs.versions.outputs.detected == 'true' && needs.versions.outputs.versions != '[]' && needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+      - name: Add to team/buzz-versions.json on main
+        env:
+          VERSIONS: ${{ needs.versions.outputs.versions }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            for v in $(echo "$VERSIONS" | jq -r '.[]'); do node scripts/buzz-versions.mjs add team/buzz-versions.json "$v"; done
+            git diff --quiet && { echo "already listed"; exit 0; }
+            git commit -q -am "Build buzzodz for Buzz $(echo "$VERSIONS" | jq -r 'join(", ")') (new stable release)" -m "Added by the hourly buzzodz run $GITHUB_RUN_ID after release buzzodz-v$(echo "$VERSIONS" | jq -r '.[0]') was published."
+            git push -q origin HEAD:main && exit 0
+            sleep 5
+          done
+          exit 1
+
+  catalog:
+    needs: [versions, publish, record]
+    if: ${{ !cancelled() && needs.versions.outputs.versions != '[]' && needs.publish.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Upload buzz-versions.json to release managed-policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSIONS: ${{ needs.versions.outputs.versions }}
+        run: |
+          published=()
+          for v in $(jq -r --argjson more "$VERSIONS" '(. + $more) | unique | .[]' team/buzz-versions.json); do
+            if gh release view "buzzodz-v$v" --json assets --jq '.assets[].name' | grep -qx SHA256SUMS.sig; then published+=("$v"); fi
+          done
+          node scripts/buzz-versions.mjs catalog "${published[@]}" > "$RUNNER_TEMP/buzz-versions.json"
+          cat "$RUNNER_TEMP/buzz-versions.json"
+          gh release view managed-policy >/dev/null 2>&1 || { echo "no managed-policy release yet"; exit 0; }
+          gh release upload managed-policy "$RUNNER_TEMP/buzz-versions.json" --clobber

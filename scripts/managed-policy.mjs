@@ -11,12 +11,19 @@
 //   node scripts/managed-policy.mjs verify FILE policy|sums
 //                                                   check FILE.sig exactly as EL Hub does, against
 //                                                   BUZZ_MANAGED_PLUGINS_SIGNER (default: EL Hub's SILENT_SIGNER)
+//   node scripts/managed-policy.mjs sign-policy FILE sign a policy as `buzzodz plugin sign-policy` does (same
+//                                                   key and event), so a freshly built buzzodz never holds the key
+//   node scripts/managed-policy.mjs host-check [POLICY]
+//                                                   fail when a plugin's effective `host` block differs from the one
+//                                                   at the commit the published policy (or POLICY) pins, unless
+//                                                   team/host-changes.json acknowledges it: Buzz holds such an
+//                                                   update for every teammate's review instead of applying it
 // Policies are signed with Buzz's own `buzzodz plugin sign-policy` in CI. SHA256SUMS signatures use the same
 // event shape with another t tag (SUMS_MARKER), so neither signature can stand in for the other.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { CATALOG, POLICY_MARKER, SILENT_SIGNER, SUMS_MARKER, verifyDetached } from "../hub/plugin.js";
+import { CATALOG, POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_SIGNER, SUMS_MARKER, reviewPath, verifyDetached } from "../hub/plugin.js";
 
 const root = new URL("../", import.meta.url);
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -69,6 +76,67 @@ export async function signDetached(bytes, marker, keyText) {
   return JSON.stringify(finalizeEvent({ kind: 1064, created_at: Math.floor(Date.now() / 1000), content: "", tags: [["x", x], ["t", marker]] }, key));
 }
 
+/** Buzz's default for a host command's maxOutputBytes (crates/plugin-manager DEFAULT_HOST_COMMAND_OUTPUT_BYTES). */
+export const DEFAULT_COMMAND_OUTPUT_BYTES = 4096;
+
+/**
+ * A manifest `host` block as Buzz compares it before an automatic update (crates/plugin-manager automatic.rs,
+ * effective_grants): absent is empty, empty lists and nulls are absent, key order does not count, list order
+ * does, and a command without maxOutputBytes gets Buzz's default. Two blocks are the same grants exactly when
+ * JSON.stringify of their effectiveHost is equal.
+ */
+export function effectiveHost(host) {
+  const clean = (v) => {
+    if (Array.isArray(v)) return v.map(clean);
+    if (!v || typeof v !== "object") return v;
+    const out = {};
+    for (const k of Object.keys(v).sort()) {
+      const c = clean(v[k]);
+      if (c === undefined || c === null || (Array.isArray(c) && !c.length)) continue;
+      out[k] = c;
+    }
+    return out;
+  };
+  const h = clean(host ?? {});
+  if (h.commands) h.commands = h.commands.map((c) => clean({ ...c, maxOutputBytes: c.maxOutputBytes ?? DEFAULT_COMMAND_OUTPUT_BYTES }));
+  return h;
+}
+
+/**
+ * Plugins whose host grants differ from what teammates run, and the problems for those not acknowledged.
+ * entries: [{ id, name, commit, pinnedHost, currentHost, pinnedVersion, currentVersion }], one per plugin the
+ * published policy pins. acks: team/host-changes.json, [{ plugin, version }]: an entry counts for a plugin when
+ * its version is newer than the pinned one and not newer than the current one, so an old acknowledgement never
+ * lets a later change through.
+ */
+export function hostChanges(entries, acks = []) {
+  const changed = [];
+  const problems = [];
+  for (const e of entries) {
+    if (JSON.stringify(effectiveHost(e.pinnedHost)) === JSON.stringify(effectiveHost(e.currentHost))) continue;
+    const ok = (Array.isArray(acks) ? acks : []).some((a) => a?.plugin === e.id && Number.isInteger(a.version) && a.version > (e.pinnedVersion ?? 0) && a.version <= e.currentVersion);
+    changed.push({ id: e.id, acknowledged: ok });
+    if (ok) continue;
+    problems.push(`${e.id} (${e.name}): its host access differs from the version teammates run (v${e.pinnedVersion ?? "?"}, pinned at ${String(e.commit).slice(0, 7)} in the published policy).\n`
+      + `  Buzz does not apply such an update silently: this release will need every teammate to approve once, in ${reviewPath(e.name)}.\n`
+      + `  If that is intended, add {"plugin": "${e.id}", "version": ${e.currentVersion}} to team/host-changes.json and tell the team; otherwise restore the host block.`);
+  }
+  return { changed, problems };
+}
+
+/** The published policy, checked against signer like EL Hub checks it. */
+async function publishedPolicy(signer) {
+  const get = async (name) => {
+    const res = await fetch(`${RELEASES}${POLICY_TAG}/${name}`);
+    if (!res.ok) throw new Error(`published policy: HTTP ${res.status} for ${name}`);
+    return res.text();
+  };
+  const [text, sig] = await Promise.all([get("managed-plugins.json"), get("managed-plugins.json.sig")]);
+  const check = await verifyDetached(text, sig, POLICY_MARKER, signer);
+  if (!check.ok) throw new Error(`published policy: ${check.reason}`);
+  return JSON.parse(text);
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const [command, file, kind] = process.argv.slice(2);
   const signer = process.env.BUZZ_MANAGED_PLUGINS_SIGNER || SILENT_SIGNER;
@@ -96,12 +164,38 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (!check.ok) throw new Error(`the key does not sign for ${signer}: ${check.reason}`);
       writeFileSync(`${file}.sig`, sig);
       console.log(`signed ${file} (${check.sha256})`);
+    } else if (command === "sign-policy" && file) {
+      const bytes = readFileSync(file);
+      const sig = await signDetached(bytes, POLICY_MARKER, process.env.BUZZ_MANAGED_PLUGINS_SIGNING_KEY);
+      const check = await verifyDetached(bytes.toString("utf8"), sig, POLICY_MARKER, signer);
+      if (!check.ok) throw new Error(`the key does not sign for ${signer}: ${check.reason}`);
+      writeFileSync(`${file}.sig`, sig);
+      console.log(`signed ${file} (${check.sha256})`);
+    } else if (command === "host-check") {
+      const policy = file ? JSON.parse(readFileSync(file, "utf8")) : await publishedPolicy(signer);
+      const read = (path) => { try { return readFileSync(new URL(path, root), "utf8"); } catch { return null; } };
+      const versionsNow = JSON.parse(read("shared/versions.json")).plugins;
+      const entries = [];
+      for (const p of policy.plugins ?? []) {
+        const now = read(`${p.path}/manifest.json`);
+        if (now === null) continue; // a plugin we no longer ship
+        let then;
+        try { then = git("show", `${p.commit}:${p.path}/manifest.json`); } catch { throw new Error(`${p.id}: ${p.commit} is not in this clone (fetch full history)`); }
+        let pinnedVersion;
+        try { pinnedVersion = JSON.parse(git("show", `${p.commit}:shared/versions.json`)).plugins?.[p.id]?.version; } catch {}
+        const manifest = JSON.parse(now);
+        entries.push({ id: p.id, name: manifest.name, commit: p.commit, pinnedHost: JSON.parse(then).host, currentHost: manifest.host, pinnedVersion, currentVersion: versionsNow[p.id]?.version });
+      }
+      const { changed, problems } = hostChanges(entries, JSON.parse(read("team/host-changes.json") ?? "[]"));
+      for (const c of changed) console.log(`${c.id}: host access changed${c.acknowledged ? " (acknowledged in team/host-changes.json: every teammate approves once)" : ""}`);
+      if (problems.length) throw new Error(problems.join("\n"));
+      console.log(`host access: ${entries.length - changed.length} of ${entries.length} plugins unchanged from the published policy`);
     } else if (command === "verify" && file && (kind === "policy" || kind === "sums")) {
       const check = await verifyDetached(readFileSync(file, "utf8"), readFileSync(`${file}.sig`, "utf8"), kind === "policy" ? POLICY_MARKER : SUMS_MARKER, signer);
       if (!check.ok) throw new Error(`${file}: ${check.reason}`);
       console.log(`${file}: signed by ${signer} (${check.sha256})`);
     } else {
-      throw new Error("Usage: managed-policy.mjs pin TEMPLATE OUT | check FILE | sign-sums FILE | verify FILE policy|sums");
+      throw new Error("Usage: managed-policy.mjs pin TEMPLATE OUT | check FILE | sign-sums FILE | sign-policy FILE | verify FILE policy|sums | host-check [POLICY]");
     }
   } catch (error) {
     console.error(String(error?.message ?? error));

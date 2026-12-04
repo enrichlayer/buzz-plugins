@@ -42,10 +42,14 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts
       - run: npm run sync:check
-      - run: node --test plugins.test.mjs alerts/*.test.mjs hub/*.test.mjs shared/*.test.mjs
+      - run: node --test plugins.test.mjs alerts/*.test.mjs hub/*.test.mjs shared/*.test.mjs scripts/*.test.mjs
       - run: |
           node scripts/managed-policy.mjs pin team/managed-plugins.json "$RUNNER_TEMP/managed-plugins.json"
           node scripts/managed-policy.mjs check "$RUNNER_TEMP/managed-plugins.json"
+      # A changed host block is never applied silently: Buzz holds it for every teammate's review. Fails unless
+      # team/host-changes.json acknowledges the new version (README, Silent updates).
+      - name: Host access unchanged from the published policy
+        run: node scripts/managed-policy.mjs host-check
 
   sign:
     needs: check
