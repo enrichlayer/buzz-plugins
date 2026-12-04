@@ -1,6 +1,6 @@
 // Set me up: the queue order, progress text and the one-at-a-time runner (stops on cancel).
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 
 import { CATALOG, VERSION_KEY_PREFIX, UPDATE_IN_SETTINGS, UPDATE_OPENED, progressText, setupQueue, stepLabel, updateStepOutcome, validateCatalog } from "./plugin.js";
 import { announced, fakeReact, find, mapStorage, mount, render, text } from "./test-helpers.mjs";
@@ -36,7 +36,11 @@ test("labels and progress", () => {
 
 const candidate = (id, token) => ({ token, id, installedRevision: "1".repeat(64), candidateRevision: "2".repeat(64) });
 
-function setup({ statuses, installOutcomes = [], candidates = [candidate("enrichlayer.annotations", "t-ann")], queueUpdates = () => undefined, refresh }) {
+// A test that fails before m.stop() would leave EL Hub's 5-minute check running and the process would never exit.
+const mounted = [];
+afterEach(() => { for (const m of mounted.splice(0)) m.stop(); });
+
+function setup({ statuses, installOutcomes = [], candidates = [candidate("enrichlayer.annotations", "t-ann")], queueUpdates = () => undefined, refresh, snapshotStatus = () => "fresh", subscribe = () => () => {} }) {
   const subs = new Map();
   const notify = (id) => (subs.get(id) ?? []).forEach((fn) => fn(statuses[id]));
   const calls = [];
@@ -53,8 +57,8 @@ function setup({ statuses, installOutcomes = [], candidates = [candidate("enrich
       return outcome;
     },
     updates: {
-      getSnapshot: () => ({ status: "fresh", checkedAt, errors: [], candidates }),
-      subscribe: () => () => {},
+      getSnapshot: () => ({ status: snapshotStatus(), checkedAt, errors: [], candidates }),
+      subscribe,
       queueUpdates(tokens) { calls.push(["update", tokens]); return queueUpdates(tokens); },
       ...(refresh ? { refresh() { calls.push(["refresh"]); checkedAt += 1000; return refresh(); } } : {}),
       getQueue: (id) => queues.get(id),
@@ -63,6 +67,7 @@ function setup({ statuses, installOutcomes = [], candidates = [candidate("enrich
   };
   const opened = [];
   const m = mount({ statuses, services: { pluginInstaller: installer, navigation: { open: async (t) => { opened.push(t); return { status: "opened" }; } } } });
+  mounted.push(m);
   const view = () => render(fakeReact.createElement(m.pages.find((p) => p.id === "main").component, {}));
   const endQueue = (id, status) => { queues.set(id, { ...queues.get(id), status }); queueSubs.get(id)?.(); };
   return { m, view, calls, opened, notify, queues, endQueue };
@@ -291,4 +296,28 @@ test("updateStepOutcome: a silent update finishes the step; an update that insta
   assert.deepEqual(updateStepOutcome({ note: "Buzz needs your OK", result: "" }), { stopped: "Buzz needs your OK" });
   assert.deepEqual(updateStepOutcome({ note: "", result: "" }), { stopped: UPDATE_IN_SETTINGS });
   assert.match(updateStepOutcome(null).stopped, /Another update is running/);
+});
+
+test("Update waiting for Buzz's check: a subscription that fires at once leaves no 1-second poll running", async () => {
+  let status = "checking";
+  const live = new Set();
+  const { setInterval: realSet, clearInterval: realClear } = globalThis;
+  globalThis.setInterval = (fn, ms, ...rest) => { const t = realSet(fn, ms, ...rest); if (ms === 1000) live.add(t); return t; };
+  globalThis.clearInterval = (t) => { live.delete(t); return realClear(t); };
+  try {
+    const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
+    let armed = false; // EL Hub subscribes on mount too; only settleCheck's subscription finds the check over
+    const { m, view, calls } = setup({ statuses, snapshotStatus: () => status, subscribe: (fn) => { if (armed) { status = "fresh"; fn(); } return () => {}; } });
+    const update = find(view(), (n) => n.props?.["data-el-action"] === "update")[0];
+    armed = true;
+    update.props.onClick();
+    await settle();
+    assert.deepEqual(calls[0], ["update", ["t-ann"]], "the check settled at once and the update went ahead");
+    assert.equal(live.size, 0, "settleCheck cleared its poll");
+    m.stop();
+  } finally {
+    for (const t of live) realClear(t);
+    globalThis.setInterval = realSet;
+    globalThis.clearInterval = realClear;
+  }
 });
