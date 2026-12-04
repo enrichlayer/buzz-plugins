@@ -2,7 +2,11 @@
 # (pins advance by editing it), signed with Buzz's own `buzzodz plugin sign-policy` and checked with
 # `buzzodz plugin managed` (it must be signed by our signer and report nothing as ignored). The signature
 # lives on the rolling release "managed-policy", not in the repository, because only CI holds the key.
-# Anyone who can push to main can ship same-access plugin code to every Mac running EL Hub, unreviewed.
+# Anyone who can get a signing run approved can ship same-access plugin code to every Mac running EL Hub.
+#
+# Hardening: push to main and manual runs only (never pull_request_target or workflow_run); actions pinned to
+# commit SHAs; read-only token except the sign job; the signing key is an environment secret of
+# plugin-signing (main only, required reviewers) and reaches only the signing step, through env.
 name: managed-policy
 
 on:
@@ -12,7 +16,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: managed-policy
@@ -23,43 +27,60 @@ env:
   TOOL_VERSION: 1.0.12-preview.3
 
 jobs:
-  policy:
-    runs-on: macos-15
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - run: npm ci
-      - name: Checks
-        run: |
-          npm run sync:check
-          node --test plugins.test.mjs hub/*.test.mjs shared/*.test.mjs
-      - name: Check the policy
-        run: |
-          mkdir -p dist
-          cp team/managed-plugins.json dist/managed-plugins.json
-          node scripts/managed-policy.mjs check dist/managed-plugins.json
+      - run: npm ci --ignore-scripts
+      - run: npm run sync:check
+      - run: node --test plugins.test.mjs hub/*.test.mjs shared/*.test.mjs
+      - run: node scripts/managed-policy.mjs check team/managed-plugins.json
+
+  sign:
+    needs: check
+    runs-on: macos-15
+    environment: plugin-signing
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
       - name: Fetch and verify buzzodz ${{ env.TOOL_VERSION }}
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           BUZZ_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
         run: |
-          mkdir -p tool && cd tool
-          gh release download "buzzodz-v$TOOL_VERSION" -p SHA256SUMS -p SHA256SUMS.sig -p "buzzodz-$TOOL_VERSION-aarch64-apple-darwin"
-          cd ..
+          mkdir -p tool dist
+          cp team/managed-plugins.json dist/managed-plugins.json
+          node scripts/managed-policy.mjs check dist/managed-plugins.json
+          gh release download "buzzodz-v$TOOL_VERSION" -D tool -p SHA256SUMS -p SHA256SUMS.sig -p "buzzodz-$TOOL_VERSION-aarch64-apple-darwin"
           node scripts/managed-policy.mjs verify tool/SHA256SUMS sums
           (cd tool && grep " buzzodz-$TOOL_VERSION-aarch64-apple-darwin\$" SHA256SUMS | shasum -a 256 -c -)
-          chmod 755 "tool/buzzodz-$TOOL_VERSION-aarch64-apple-darwin"
           mv "tool/buzzodz-$TOOL_VERSION-aarch64-apple-darwin" tool/buzzodz
-      - name: Sign and check with buzzodz
+          chmod 755 tool/buzzodz
+      - name: Sign with buzzodz
         env:
           BUZZ_MANAGED_PLUGINS_SIGNING_KEY: ${{ secrets.BUZZ_MANAGED_PLUGINS_SIGNING_KEY }}
+        run: tool/buzzodz plugin sign-policy dist/managed-plugins.json
+      - name: Check as EL Hub and Buzz do
+        env:
           BUZZ_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
         run: |
-          tool/buzzodz plugin sign-policy dist/managed-plugins.json
           node scripts/managed-policy.mjs verify dist/managed-plugins.json policy
           out=$(BUZZ_MANAGED_PLUGINS="$PWD/dist/managed-plugins.json" tool/buzzodz --home "$RUNNER_TEMP/buzz-home" plugin managed)
           echo "$out"
@@ -69,11 +90,11 @@ jobs:
       - name: Publish to release managed-policy
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if ! gh release view managed-policy >/dev/null 2>&1; then
             gh release create managed-policy --target "$GITHUB_SHA" --latest=false --title "Team plugin policy (rolling)" \
-              --notes "The signed Enrich Layer plugin policy EL Hub applies on macOS. Replaced on every push to main; see README, Silent updates."
+              --notes "The signed Enrich Layer plugin policy EL Hub applies on macOS. Replaced whenever team/managed-plugins.json changes on main; see README, Silent updates."
           fi
           gh release upload managed-policy dist/managed-plugins.json --clobber
           gh release upload managed-policy dist/managed-plugins.json.sig --clobber
-          cat dist/managed-plugins.json

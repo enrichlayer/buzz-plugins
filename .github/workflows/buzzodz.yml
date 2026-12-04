@@ -3,6 +3,10 @@
 # one binary per Mac architecture plus SHA256SUMS and SHA256SUMS.sig (signed with our key under
 # SUMS_MARKER, not the policy domain). EL Hub downloads the binary matching the installed Buzz version and
 # checks both before running it. Add a version to team/buzz-versions.json when the team moves to a new Buzz.
+#
+# Hardening: push to main and manual runs only (never pull_request_target or workflow_run); actions pinned to
+# commit SHAs; read-only token except the publish job; the signing key is an environment secret of
+# plugin-signing (main only, required reviewers) and reaches only the signing step, through env.
 name: buzzodz
 
 on:
@@ -16,7 +20,7 @@ on:
         required: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: buzzodz
@@ -25,10 +29,14 @@ concurrency:
 jobs:
   versions:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       versions: ${{ steps.list.outputs.versions }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - id: list
         env:
           INPUT: ${{ inputs.versions }}
@@ -40,6 +48,8 @@ jobs:
   build:
     needs: versions
     runs-on: macos-15
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -47,7 +57,7 @@ jobs:
         target: [aarch64-apple-darwin, x86_64-apple-darwin]
     steps:
       - name: Check out Buzz ${{ matrix.version }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: block/buzz-app
           ref: v${{ matrix.version }}
@@ -57,17 +67,19 @@ jobs:
         working-directory: buzz
         env:
           BUZZ_BUILD_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ matrix.version }}
         run: |
           test -n "$BUZZ_BUILD_MANAGED_PLUGINS_SIGNER"
           rustup toolchain install
-          rustup target add ${{ matrix.target }}
-          cargo build --release --locked -p buzzodz-plugins --bin buzzodz --target ${{ matrix.target }}
-          out="$RUNNER_TEMP/buzzodz-${{ matrix.version }}-${{ matrix.target }}"
-          cp target/${{ matrix.target }}/release/buzzodz "$out"
+          rustup target add "$TARGET"
+          cargo build --release --locked -p buzzodz-plugins --bin buzzodz --target "$TARGET"
+          out="$RUNNER_TEMP/buzzodz-$VERSION-$TARGET"
+          cp "target/$TARGET/release/buzzodz" "$out"
           grep -c "$BUZZ_BUILD_MANAGED_PLUGINS_SIGNER" "$out" >/dev/null || { echo "::error::signer not compiled in"; exit 1; }
           lipo -archs "$out"
-          if [ "${{ matrix.target }}" = aarch64-apple-darwin ]; then "$out" --help | head -3; fi
-      - uses: actions/upload-artifact@v4
+          if [ "$TARGET" = aarch64-apple-darwin ]; then "$out" --help | head -3; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: buzzodz-${{ matrix.version }}-${{ matrix.target }}
           path: ${{ runner.temp }}/buzzodz-${{ matrix.version }}-${{ matrix.target }}
@@ -76,42 +88,52 @@ jobs:
   publish:
     needs: [versions, build]
     runs-on: ubuntu-latest
+    environment: plugin-signing
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
         version: ${{ fromJSON(needs.versions.outputs.versions) }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - run: npm ci
-      - uses: actions/download-artifact@v4
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: buzzodz-${{ matrix.version }}-*
           path: dist
           merge-multiple: true
-      - name: SHA256SUMS, signed
-        env:
-          BUZZ_MANAGED_PLUGINS_SIGNING_KEY: ${{ secrets.BUZZ_MANAGED_PLUGINS_SIGNING_KEY }}
-          BUZZ_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
+      - name: SHA256SUMS
         run: |
           cd dist
           test "$(ls | wc -l)" = 2
           sha256sum buzzodz-* > SHA256SUMS
           cat SHA256SUMS
-          cd ..
-          node scripts/managed-policy.mjs sign-sums dist/SHA256SUMS
-          node scripts/managed-policy.mjs verify dist/SHA256SUMS sums
+      - name: Sign SHA256SUMS
+        env:
+          BUZZ_MANAGED_PLUGINS_SIGNING_KEY: ${{ secrets.BUZZ_MANAGED_PLUGINS_SIGNING_KEY }}
+          BUZZ_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
+        run: node scripts/managed-policy.mjs sign-sums dist/SHA256SUMS
+      - name: Verify as EL Hub does
+        env:
+          BUZZ_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
+        run: node scripts/managed-policy.mjs verify dist/SHA256SUMS sums
       - name: Publish release buzzodz-v${{ matrix.version }}
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           VERSION: ${{ matrix.version }}
+          SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
         run: |
           tag="buzzodz-v$VERSION"
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" --target "$GITHUB_SHA" --latest=false --title "buzzodz for Buzz $VERSION" \
-              --notes "Buzz's plugin CLI built from block/buzz-app v$VERSION with the Enrich Layer policy signer ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }} compiled in. EL Hub runs it to apply signed team plugin updates. SHA256SUMS.sig is a kind 1064 event signed by that key with t=enrichlayer-buzzodz-sha256sums-v1."
+              --notes "Buzz's plugin CLI built from block/buzz-app v$VERSION with the Enrich Layer policy signer $SIGNER compiled in. EL Hub runs it to apply signed team plugin updates. SHA256SUMS.sig is a kind 1064 event signed by that key with t=enrichlayer-buzzodz-sha256sums-v1."
           fi
           # Binaries first, then the sums that name them, then the signature.
           gh release upload "$tag" dist/buzzodz-* --clobber

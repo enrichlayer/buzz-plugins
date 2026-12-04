@@ -156,13 +156,14 @@ the run: nothing is changed, **Diagnostics** says why (**silent updates**), and
 Buzz's own update prompt and EL Hub's **Update** stay the way to update. Other
 platforms, and a Buzz version with no published `buzzodz`, behave as before.
 
-**Risk.** Whoever can push to `main` here (or run the `managed-policy`
-workflow, or read the signing key) can ship plugin code to every Mac running
-EL Hub without anyone reviewing it, as long as the code asks for no new host
-access. A signature never expires, so an older signed policy can roll
+**Risk.** Whoever can push to `main` here and get a signing run approved (or
+read the signing key) can ship plugin code to every Mac running EL Hub without
+anyone reviewing it in Buzz, as long as the code asks for no new host access. A signature never expires, so an older signed policy can roll
 people back to older pins. The private key is in Vault at
-`secret/buzz-plugins/managed-plugins-signing-key` and in the GitHub Actions
-secret `BUZZ_MANAGED_PLUGINS_SIGNING_KEY`; the public key is the Actions
+`secret/buzz-plugins/managed-plugins-signing-key` and in the secret
+`BUZZ_MANAGED_PLUGINS_SIGNING_KEY` of the GitHub environment `plugin-signing`,
+which only `main` can deploy to and whose runs wait for approval by Charles
+(CharlesSOo) or Yury (ytspar). The public key is the Actions
 variable `BUZZ_MANAGED_PLUGINS_SIGNER` and `SILENT_SIGNER` in
 `hub/plugin.js`.
 
