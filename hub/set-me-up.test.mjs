@@ -141,8 +141,8 @@ test("out-of-date plugins: an Update button in the row slot, Update all from two
   const [update] = find(row, (n) => n.props?.["data-el-action"] === "update");
   assert.equal(text(update), "Update");
   assert.equal(find(tree, (n) => n.props?.["data-el-action"] === "update-all").length, 0, "one update: no Update all");
-  // Buzz lists a candidate itself, so the header points at its review.
-  assert.match(text(find(tree, (n) => n.props?.["data-el-page-description"] === "")[0]), /Buzz needs your OK for this update\. Open Settings → Plugins → Annotations → Review update and approve it once\./);
+  // Buzz lists a candidate itself, so Update opens Buzz's review: the header says so, and nothing else.
+  assert.equal(text(find(tree, (n) => n.props?.["data-el-page-description"] === "")[0]), "Choose Update to review the newer version in Buzz. ");
   const [go] = find(tree, (n) => n.props?.["data-el-action"] === "set-me-up");
   assert.equal(text(go), "Set me up (1 step)");
   assert.match(go.props.title, /Update Annotations/);
