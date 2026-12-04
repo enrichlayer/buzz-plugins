@@ -445,17 +445,17 @@ test("notifications: updated after a run that moved plugins, needs your OK once 
   let r = updateNotifications({ result: applied, names: NAMES, now });
   assert.deepEqual(r.notes.map((n) => [n.kind, n.body]), [
     ["updated", "Team plugins updated: Linear, Operator"],
-    ["needs-ok", "Provision, Reviews need your OK: in Settings → Plugins, choose each, then Review update"],
+    ["needs-ok", "Provision, Reviews need your OK: open EL Hub and choose Update all, then approve each in Buzz's review"],
   ]);
   assert.deepEqual(r.lastNeedsOk, { "enrichlayer.provision": now, "enrichlayer.review": now });
   // Within a day the same plugins are not announced again; the informational one is per applied change.
   const later = updateNotifications({ result: applied, names: NAMES, lastNeedsOk: r.lastNeedsOk, now: now + 60_000 });
   assert.deepEqual(later.notes.map((n) => n.kind), ["updated"]);
   const nextDay = updateNotifications({ result: applied, names: NAMES, lastNeedsOk: r.lastNeedsOk, now: now + NEEDS_OK_GAP_MS });
-  assert.deepEqual(nextDay.notes.map((n) => n.body).at(-1), "Provision, Reviews need your OK: in Settings → Plugins, choose each, then Review update");
+  assert.deepEqual(nextDay.notes.map((n) => n.body).at(-1), "Provision, Reviews need your OK: open EL Hub and choose Update all, then approve each in Buzz's review");
   // One plugin left: singular.
   r = updateNotifications({ result: { outcome: "applied", output: "enrichlayer.provision    installed, update available\n" }, names: NAMES, now });
-  assert.deepEqual(r.notes.map((n) => n.body), ["Provision needs your OK: Settings → Plugins → Provision → Review update"]);
+  assert.deepEqual(r.notes.map((n) => n.body), ["Provision needs your OK: open EL Hub and choose Update, then approve it in Buzz's review"]);
   // Only what buzzodz says Buzz left for review: a plugin EL Hub merely sees as behind (a version the policy does
   // not pin yet) is not sent to a Review update that does not exist.
   r = updateNotifications({ result: { ...applied, policyInstalled: true }, names: { ...NAMES, "enrichlayer.hub": "EL Hub" }, outdated: ["enrichlayer.hub", "enrichlayer.linear"], now });

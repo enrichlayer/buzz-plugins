@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
-import { CATALOG, VERSION_KEY_PREFIX, UPDATE_IN_SETTINGS, UPDATE_OPENED, progressText, setupQueue, stepLabel, updateStepOutcome, validateCatalog } from "./plugin.js";
+import { APPROVE_NO_POLICY, CATALOG, VERSION_KEY_PREFIX, UPDATE_FAILED, UPDATE_OPENED, progressText, setupQueue, stepLabel, updateStepOutcome, validateCatalog } from "./plugin.js";
 import { announced, fakeReact, find, mapStorage, mount, render, text } from "./test-helpers.mjs";
 
 const rows = validateCatalog(CATALOG);
@@ -173,16 +173,16 @@ test("Update: fresh tokens, one queueUpdates, Updating… while Buzz's review ru
   m.stop();
 });
 
-test("Update refused twice: refresh in between, then Buzz's own plugin page in Settings, recorded in Diagnostics", async () => {
+test("Update refused twice: refresh in between, then Buzz's review at the team's pin, refused without a verified policy, recorded in Diagnostics", async () => {
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   const { m, view, calls, opened } = setup({ statuses, refresh: async () => ({}) });
   find(view(), (n) => n.props?.["data-el-action"] === "update")[0].props.onClick();
   await settle();
-  assert.deepEqual(calls, [["update", ["t-ann"]], ["refresh"], ["update", ["t-ann"]]]);
-  assert.deepEqual(opened.at(-1), { version: 1, kind: "settings", section: "plugins", pluginId: "enrichlayer.annotations" });
+  assert.deepEqual(calls, [["update", ["t-ann"]], ["refresh"], ["update", ["t-ann"]]], "no requestInstall without a verified policy");
+  assert.deepEqual(opened, [], "Settings is not opened");
   const tree = view();
   const row = find(tree, (n) => n.props?.["data-plugin"] === "enrichlayer.annotations")[0];
-  assert.match(text(row), /Opened Settings → Plugins → Annotations\. Choose Review update and approve it once\./, "Buzz lists a candidate: its Review update is there");
+  assert.ok(text(row).includes(APPROVE_NO_POLICY), "says the team's list could not be checked");
   assert.equal(find(tree, (n) => n.props?.role === "alert" && /update/i.test(text(n))).length, 0, "no error banner");
   const diag = find(tree, (n) => n.type === "pre").map(text).find((t) => t.includes("last update request"));
   assert.match(diag, /ids: enrichlayer\.annotations/);
@@ -191,7 +191,7 @@ test("Update refused twice: refresh in between, then Buzz's own plugin page in S
   assert.match(diag, /try 1: refused \(returned undefined for 1 token\)/);
   assert.match(diag, /refresh: ran a real check/);
   assert.match(diag, /try 2: refused/);
-  assert.match(diag, /fallback: opened settings\/plugins with pluginId enrichlayer\.annotations/);
+  assert.match(diag, /fallback: Buzz review \(requestInstall\): policy not used \(this Buzz has no network host\)/);
   assert.doesNotMatch(diag, /t-ann/, "no tokens in Diagnostics");
   m.stop();
 });
@@ -265,7 +265,7 @@ test("Update and Check for updates run the silent updater first; Check for updat
   } finally { m.stop(); }
 });
 
-test("with Buzz's checker off and no silent run possible, Update explains instead of opening Settings with nothing to offer", async () => {
+test("off macOS without a verified team policy, Update opens no review and says why, never Settings", async () => {
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   const saved = globalThis.localStorage;
   globalThis.localStorage = mapStorage(announced(new Map([[`${VERSION_KEY_PREFIX}enrichlayer.linear`, JSON.stringify({ v: 1, at: 1 })]])));
@@ -276,12 +276,13 @@ test("with Buzz's checker off and no silent run possible, Update explains instea
     find(row, (n) => n.props?.["data-el-action"] === "update")[0].props.onClick();
     await settle();
     assert.deepEqual(calls, [], "no queueUpdates without a token and no Buzz refresh");
-    assert.deepEqual(opened, [], "Settings is not opened: Buzz has no update to offer there");
+    assert.deepEqual(opened, [], "Settings is not opened");
     const diag = find(view(), (n) => n.type === "pre").map(text).find((t) => t.includes("last update request")) ?? "";
     assert.match(diag, /refresh: not tried \(no Buzz candidate/);
-    assert.match(diag, /fallback: Settings not opened \(no update to offer there: silent run skipped, not macOS\)/);
+    assert.match(diag, /fallback: Buzz review \(requestInstall\): policy not used \(this Buzz has no network host\)/);
     row = find(view(), (n) => n.props?.["data-plugin"] === "enrichlayer.linear")[0];
-    assert.match(text(row), /EL Hub installs team plugin updates by itself on macOS only\. On this computer, open Settings → Plugins → Linear → ⋯ and turn on Check for updates automatically; Buzz then offers each update for your review\./);
+    assert.ok(text(row).includes(APPROVE_NO_POLICY), "no unpinned install when the team's list cannot be checked");
+    assert.doesNotMatch(text(row), /Settings/);
     assert.doesNotMatch(text(row), /Choose Update there|Uninstall the plugin/);
     assert.doesNotMatch(text(find(view(), (n) => n.props?.["data-el-page-description"] === "")[0]), /Choose Update to review/, "the header states the same, not Update");
   } finally { m.stop(); globalThis.localStorage = saved; }
@@ -294,7 +295,7 @@ test("updateStepOutcome: a silent update finishes the step; an update that insta
   assert.equal(updateStepOutcome({ note: "", result: "queue cancelled" }), "cancelled");
   assert.deepEqual(updateStepOutcome({ note: "EL Hub is already updating team plugins; nothing to do.", result: "", waits: true }), { waiting: "EL Hub is already updating team plugins; nothing to do." });
   assert.deepEqual(updateStepOutcome({ note: "Buzz needs your OK", result: "" }), { stopped: "Buzz needs your OK" });
-  assert.deepEqual(updateStepOutcome({ note: "", result: "" }), { stopped: UPDATE_IN_SETTINGS });
+  assert.deepEqual(updateStepOutcome({ note: "", result: "" }), { stopped: UPDATE_FAILED });
   assert.match(updateStepOutcome(null).stopped, /Another update is running/);
 });
 
