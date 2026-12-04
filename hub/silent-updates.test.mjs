@@ -11,6 +11,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 import {
   POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_SIGNER, SUMS_MARKER, apply, buzzodzAsset, parseSums, runningBuzzVersion, runSilentUpdate, schnorrVerify,
   silentUpdateLines, silentUpdater, silentUnchanged, parseApplyOutput, updateNotifications, NEEDS_OK_GAP_MS, SILENT_PROBLEMS, verifyDetached,
+  SILENT_POLL_MS, SILENT_RUN_LIMIT_MS,
 } from "./plugin.js";
 
 const SCRIPT = readFileSync(new URL("./updater.sh", import.meta.url), "utf8").replace(/\n$/, "");
@@ -169,6 +170,8 @@ for (const [name, options, reason] of [
     assert.match(result.reason, reason);
     assert.equal(host.spawned.length, 0);
     assert.match(log.join("\n"), reason);
+    // Once the policy checked out, the failure carries its hash (a settled review stays settled); never before.
+    assert.equal(result.policySha, /policy|version 2/.test(name) ? undefined : sha(POLICY));
   });
 }
 
@@ -177,6 +180,7 @@ test("fails closed on the updater's exit codes", async () => {
     const result = await run(fakeHost({ exit: code }));
     assert.equal(result.outcome, outcome, String(code));
     assert.match(result.reason, reason);
+    assert.equal(result.policySha, sha(POLICY), String(code));
   }
   const unsigned = await run(fakeHost({ stdout: "Not signed by the build's policy signer: entries are recommendations\n" }));
   assert.equal(unsigned.outcome, "failed");
@@ -206,6 +210,14 @@ test("never runs concurrently in one EL Hub", async () => {
   release_();
   await c;
   assert.equal(runs, 2); // the second call joined the first; the third ran after it
+  // A slow run outlives several 5-minute polls before EL Hub gives up on it; each poll meanwhile joins it.
+  assert.ok(SILENT_RUN_LIMIT_MS >= 3 * SILENT_POLL_MS, "the updater's time limit is well past the poll interval");
+  const d = go();
+  for (let i = 0; i < 3; i++) assert.equal(go({ again: false }), d);
+  await new Promise((r) => setImmediate(r));
+  release_();
+  await d;
+  assert.equal(runs, 3);
   assert.match(silentUpdateLines(null)[0], /not run yet/);
   assert.match(silentUpdateLines({ outcome: "failed", reason: "x", at: 0, log: ["a"] }).join("\n"), /failed \(x\)[\s\S]*a/);
   assert.match(silentUpdateLines({ outcome: "applied", at: 0, ms: 2400, trigger: "Buzz listed enrichlayer.linear", log: [] })[0], /applied at 1970.*\(Buzz listed enrichlayer\.linear\), took 2\.4s/);
@@ -447,20 +459,27 @@ test("notifications: updated after a run that moved plugins, needs your OK once 
   assert.deepEqual(r.notes.map((n) => [n.kind, n.body]), [
     ["updated", "Team plugins updated: Linear, Operator"],
     ["needs-ok", "Provision needs your OK: open EL Hub and choose Update, then approve it in Buzz's review"],
+    ["not-applied", "EL Hub's updater could not install Reviews. Open EL Hub and choose Update, then approve it in Buzz."],
   ]);
-  assert.deepEqual(r.lastNeedsOk, { "enrichlayer.provision": now }, "Reviews failed to apply: no needs-OK notification");
+  assert.deepEqual(r.lastNeedsOk, { "enrichlayer.provision": now, "enrichlayer.review": now }, "Reviews failed to apply: its own note, not needs-OK");
   // Within a day the same plugins are not announced again; the informational one is per applied change.
   const later = updateNotifications({ result: applied, names: NAMES, lastNeedsOk: r.lastNeedsOk, now: now + 60_000 });
   assert.deepEqual(later.notes.map((n) => n.kind), ["updated"]);
+  // Could not apply: once a day per plugin, also when Buzz kept another organization's policy; settled ones stay quiet.
+  const two = { outcome: "applied", policyInstalled: false, output: "Could not apply managed plugin enrichlayer.review: x\nCould not apply managed plugin enrichlayer.linear: y\n" };
+  assert.deepEqual(updateNotifications({ result: two, names: NAMES, now }).notes.map((n) => n.body),
+    ["EL Hub's updater could not install Linear, Reviews. Open EL Hub and choose Update all, then approve each in Buzz."]);
+  assert.deepEqual(updateNotifications({ result: two, names: NAMES, now, quiet: ["enrichlayer.linear"], lastNeedsOk: { "enrichlayer.review": now - 1000 } }).notes, []);
+  assert.equal(updateNotifications({ result: two, names: NAMES, now, lastNeedsOk: { "enrichlayer.review": now - NEEDS_OK_GAP_MS } }).notes.length, 1);
   const nextDay = updateNotifications({ result: applied, names: NAMES, lastNeedsOk: r.lastNeedsOk, now: now + NEEDS_OK_GAP_MS });
-  assert.deepEqual(nextDay.notes.map((n) => n.body).at(-1), "Provision needs your OK: open EL Hub and choose Update, then approve it in Buzz's review");
+  assert.deepEqual(nextDay.notes.find((n) => n.kind === "needs-ok").body, "Provision needs your OK: open EL Hub and choose Update, then approve it in Buzz's review");
   // One plugin left: singular.
   r = updateNotifications({ result: { outcome: "applied", output: "enrichlayer.provision    installed, update available\n" }, names: NAMES, now });
   assert.deepEqual(r.notes.map((n) => n.body), ["Provision needs your OK: open EL Hub and choose Update, then approve it in Buzz's review"]);
   // Only what buzzodz says Buzz left for review: a plugin EL Hub merely sees as behind (a version the policy does
   // not pin yet) is not sent to a Review update that does not exist.
   r = updateNotifications({ result: { ...applied, policyInstalled: true }, names: { ...NAMES, "enrichlayer.hub": "EL Hub" }, outdated: ["enrichlayer.hub", "enrichlayer.linear"], now });
-  assert.deepEqual(r.notes.at(-1).ids, ["enrichlayer.provision"]);
+  assert.deepEqual(r.notes.find((n) => n.kind === "needs-ok").ids, ["enrichlayer.provision"]);
   r = updateNotifications({ result: { outcome: "applied", output: "", policyInstalled: true }, names: { ...NAMES, "enrichlayer.hub": "EL Hub" }, outdated: ["enrichlayer.hub"], now });
   assert.deepEqual(r.notes, []);
   // Another organization's policy stays in place (66): only what buzzodz itself reported.

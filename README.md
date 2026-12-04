@@ -450,18 +450,23 @@ Buzz. If Buzz said it is already installed from another address, choose Update
 again: EL Hub then asks with the other address.* and the next press uses the
 other spelling. Once the updater has applied the team policy on this Buzz
 (remembered across restarts), every plugin, EL Hub included, starts with `.git`. The
-spelling that worked is remembered for the next update. Only when both were
+spelling that worked is remembered for the next update, and a single Cancel
+does not change it: the note then says *Update cancelled in Buzz. Choose Update
+to try again; …* and only a second cancel in a row moves to the other spelling.
+Only when both were
 cancelled in a row (within 30 minutes) does the note suggest, for a plugin the
 updater held under the policy Buzz has now, **Settings → Plugins → <plugin> →
 Review update** (it ignores `.git`), and otherwise **⋯ → Delete**,
 then **Install** (for EL Hub itself: add it again as above), after one more
 try; the next press starts over, so a real Cancel never fixes a spelling.
+After Buzz answers that it updated a plugin, EL Hub looks for the new version
+for up to about 10 seconds before saying the review left it as it was.
 
 **Update all**
 opens one review per plugin, EL Hub last: approving EL Hub's own update
 reloads EL Hub with the new version. In **Set me up**, an update step counts as
 done only when the installed version really changed; a cancelled review stops
-the run like any other cancel. The page header and notifications say the same
+the run like any other cancel, and Set me up's message repeats the row's note. The page header and notifications say the same
 (*open EL Hub and choose Update*). A failed run EL Hub retries by itself, a
 version the policy does not pin yet and another organization's policy open
 nothing and say what is happening.
@@ -484,7 +489,9 @@ above); any other spelling gets no review from **Update**.
 
 A `Could not apply …` line from the updater is a failure, not a held update:
 the row asks to send **Diagnostics** and **Update** still offers Buzz's review;
-no "needs your OK" notification is sent. Failures that do not heal by
+instead of "needs your OK", a notification at most once a day per plugin says
+*EL Hub's updater could not install <plugin>. Open EL Hub and choose Update,
+then approve it in Buzz.* Failures that do not heal by
 themselves (the updater refused its arguments, Buzz's app data folder cannot be
 written, an unknown Mac model) likewise ask for **Diagnostics** and notify once
 a day, instead of saying there is nothing to do.

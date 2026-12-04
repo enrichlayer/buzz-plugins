@@ -3,9 +3,10 @@
 // (fixtures/, from the managed-policy release), so EL Hub's own signer checks them as in Buzz.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
-  BUZZ_VERSIONS_ASSET, CATALOG, POLICY_TAG, RELEASES, SILENT_SIGNER, VERSION_KEY_PREFIX, fetchTeamPolicy, silentBuzz,
+  APPROVE_SETTLED_KEY, APPROVE_TRY_OTHER, BUZZ_VERSIONS_ASSET, CATALOG, POLICY_TAG, RELEASES, SILENT_SIGNER, VERSION_KEY_PREFIX, fetchTeamPolicy, silentBuzz,
 } from "./plugin.js";
 import { announced, fakeReact, find, mapStorage, mount, render, text } from "./test-helpers.mjs";
 
@@ -133,7 +134,28 @@ test("Buzz 1.0.1: Set me up's update step goes through Buzz's review and counts 
     await settleUntil(() => kept.requests.length > 0 && !/Step 1 of 1/.test(text(kept.view())));
     assert.equal(kept.requests.length, 1);
     assert.doesNotMatch(text(kept.view()), /Done: 1 step finished/, "a cancelled review is not counted");
+    // The row's cancel note (what the next press does) is in Set me up's own message too.
+    const message = text(find(kept.view(), (n) => n.props?.["data-el-section"] === "set-me-up")[0]);
+    assert.ok(message.includes(`was not finished. ${APPROVE_TRY_OTHER} Choose Set me up to continue.`), message);
   } finally { kept.restore(); }
+});
+
+test("Buzz 1.0.1: a review that left Linear as it was stays settled after the failed run; Set me up never says it installs by itself", async () => {
+  const t = setup();
+  try {
+    firstRun(t);
+    await settleUntil(() => find(t.view(), (n) => n.props?.["data-el-action"] === "set-me-up").length > 0);
+    // Pressed while the step still showed: by then Buzz's review (another window) had left Linear as it was.
+    const [go] = find(t.view(), (n) => n.props?.["data-el-action"] === "set-me-up");
+    globalThis.localStorage.setItem(APPROVE_SETTLED_KEY, JSON.stringify({ "enrichlayer.linear": createHash("sha256").update(POLICY).digest("hex") }));
+    assert.equal(find(t.row("enrichlayer.linear"), (n) => n.props?.["data-el-action"] === "update").length, 0, "no Update button for a settled review");
+    assert.equal(find(t.view(), (n) => n.props?.["data-el-action"] === "set-me-up").length, 0);
+    await go.props.onClick();
+    const message = text(find(t.view(), (n) => n.props?.["data-el-section"] === "set-me-up")[0]);
+    assert.doesNotMatch(message, /by themselves|by itself/);
+    assert.match(message, /^Nothing to review now\. Buzz's review left Linear as it was/);
+    assert.equal(t.requests.length, 0);
+  } finally { t.restore(); }
 });
 
 test("Team status still shows who is on a Buzz without automatic updates", () => {

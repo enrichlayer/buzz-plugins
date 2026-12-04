@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 import {
-  APPROVE_BAD_POLICY, APPROVE_CANCELLED, APPROVE_MISS_WINDOW_MS, APPROVE_NO_INSTALLER, APPROVE_SETTLED_KEY, APPROVE_TRY_OTHER, APPROVE_NO_POLICY, APPROVE_UNAVAILABLE,
+  APPROVE_BAD_POLICY, APPROVE_CANCELLED, APPROVE_CANCELLED_KEPT, APPROVE_MISS_WINDOW_MS, APPROVE_MOVE_WAIT_MS, APPROVE_NO_INSTALLER, APPROVE_SETTLED_KEY, APPROVE_TRY_OTHER, APPROVE_NO_POLICY, APPROVE_UNAVAILABLE,
   POLICY_MARKER, POLICY_TAG, RELEASES, UPDATER_APPLIED_KEY, approvalSource, approveInBuzz, fetchTeamPolicy, updateStepOutcome,
 } from "./plugin.js";
 
@@ -225,6 +225,19 @@ test("approveInBuzz: EL Hub's own update starts without .git where the updater n
   const byHand = recordingBuzz(BARE);
   assert.equal((await press(byHand, false)).result, "approved in Buzz");
   assert.deepEqual(byHand.calls, [BARE], "hand-added from the README's older address: one press");
+  // Hand-added from the README's current .git address, no updater: the first press is refused and its note says
+  // to choose Update again; that works, and .git is then remembered (a later Cancel keeps it).
+  const byHandNow = recordingBuzz(REPO);
+  const handStore = memoryStorage();
+  assert.equal((await press(byHandNow, false, handStore)).note, APPROVE_TRY_OTHER);
+  assert.match(APPROVE_TRY_OTHER, /choose Update again: EL Hub then asks with the other address\.$/);
+  assert.equal((await press(byHandNow, false, handStore)).result, "approved in Buzz");
+  assert.equal((await press(byHandNow, false, handStore)).result, "approved in Buzz");
+  assert.deepEqual(byHandNow.calls, [BARE, REPO, REPO]);
+  const cancelOnce = recordingBuzz(REPO, { personCancels: 1 });
+  assert.equal((await press(cancelOnce, false, handStore)).note, APPROVE_CANCELLED_KEPT);
+  assert.equal((await press(cancelOnce, false, handStore)).result, "approved in Buzz");
+  assert.deepEqual(cancelOnce.calls, [REPO, REPO]);
   const managed = recordingBuzz(REPO);
   assert.equal((await press(managed, true)).result, "approved in Buzz");
   assert.deepEqual(managed.calls, [REPO]);
@@ -256,8 +269,9 @@ test("approveInBuzz: both spellings refused gives Delete, then install as the la
   assert.match(heldNote, /go to Settings → Plugins → EL Hub → Review update instead\.$/);
   assert.doesNotMatch(heldNote, /Delete/);
 
-  // Recorded with .git, the person cancels: the next press tries without .git (refused), and the one after
-  // is back on .git and works. Bounded: at most three presses after a genuine Cancel.
+  // Recorded with .git, no spelling has worked here yet, the person cancels: the next press tries without .git
+  // (refused), and the one after is back on .git and works. Bounded: at most three presses after a genuine Cancel.
+  // (Once a spelling has worked, a single Cancel keeps it: see the next test.)
   const cancels = recordingBuzz(REPO, { personCancels: 1 });
   const s2 = memoryStorage();
   assert.equal((await press(cancels, s2)).note, APPROVE_TRY_OTHER);
@@ -273,6 +287,58 @@ test("approveInBuzz: both spellings refused gives Delete, then install as the la
   assert.equal((await press(later, s3)).note, APPROVE_TRY_OTHER);
   assert.equal((await press(later, s3)).result, "approved in Buzz");
   assert.deepEqual(later.calls, [REPO, BARE, REPO]);
+});
+
+test("approveInBuzz: a spelling that has worked survives a person's Cancel; only two cancels in a row on it try the other", async () => {
+  const policy = await fetchTeamPolicy({ host: published([entry("enrichlayer.linear", "linear", FRESH)]), signer });
+  let clock = 1_000_000;
+  const press = (buzz, storage) => approveInBuzz({ installer: buzz, policy, ids: ["enrichlayer.linear"], names: { "enrichlayer.linear": "Linear" }, revision: (i) => buzz.revisions[i], sleep: noSleep, storage, now: () => clock });
+  const storage = memoryStorage();
+  assert.equal((await press(recordingBuzz(REPO), storage)).result, "approved in Buzz");
+
+  // A real Cancel: the next press asks with .git again (never Buzz's "remove it first" dialog).
+  const person = recordingBuzz(REPO, { personCancels: 1 });
+  const cancelled = await press(person, storage);
+  assert.equal(cancelled.note, APPROVE_CANCELLED_KEPT);
+  assert.equal(updateStepOutcome(cancelled), "cancelled");
+  assert.equal((await press(person, storage)).result, "approved in Buzz");
+  assert.deepEqual(person.calls, [REPO, REPO]);
+
+  // Cancels far apart are each a first cancel: the good spelling stays.
+  const slow = recordingBuzz(REPO, { personCancels: 2 });
+  assert.equal((await press(slow, storage)).note, APPROVE_CANCELLED_KEPT);
+  clock += APPROVE_MISS_WINDOW_MS + 1;
+  assert.equal((await press(slow, storage)).note, APPROVE_CANCELLED_KEPT);
+  assert.equal((await press(slow, storage)).result, "approved in Buzz");
+  assert.deepEqual(slow.calls, [REPO, REPO, REPO]);
+
+  // Re-added since from the other address: two cancels in a row on .git, then the other spelling, remembered.
+  const readded = recordingBuzz(BARE);
+  assert.equal((await press(readded, storage)).note, APPROVE_CANCELLED_KEPT);
+  clock += 60_000;
+  assert.equal((await press(readded, storage)).note, APPROVE_TRY_OTHER);
+  assert.equal((await press(readded, storage)).result, "approved in Buzz");
+  assert.equal((await press(readded, storage)).result, "approved in Buzz");
+  assert.deepEqual(readded.calls, [REPO, REPO, BARE, BARE]);
+});
+
+test("approveInBuzz: after Buzz answers updated, the new revision is awaited for up to about 10 s before calling it unchanged", async () => {
+  const policy = await fetchTeamPolicy({ host: published([entry("enrichlayer.linear", "linear", FRESH)]), signer });
+  const names = { "enrichlayer.linear": "Linear" };
+  // Buzz's catalog shows the new revision only after 4 s: moved, not "left as it was".
+  const lagging = fakeInstaller(["updated"], { keepRevision: true });
+  let clock = 0;
+  const revision = (id) => (clock >= 4000 ? "r-new" : lagging.revisions[id]);
+  const slow = await approveInBuzz({ installer: lagging, policy, ids: ["enrichlayer.linear"], names, revision, sleep: async (ms) => { clock += ms; }, storage: memoryStorage() });
+  assert.deepEqual(slow, { note: "", result: "approved in Buzz", moved: ["enrichlayer.linear"] });
+  assert.equal(clock, 4000, "stops looking as soon as it moved");
+  // Never moves: unchanged only after the whole wait.
+  const same = fakeInstaller(["updated"], { keepRevision: true });
+  let waited = 0;
+  const r = await approveInBuzz({ installer: same, policy, ids: ["enrichlayer.linear"], names, revision: (id) => same.revisions[id], sleep: async (ms) => { waited += ms; }, storage: memoryStorage() });
+  assert.equal(r.result, "approve: unchanged");
+  assert.equal(waited, APPROVE_MOVE_WAIT_MS);
+  assert.equal(APPROVE_MOVE_WAIT_MS, 10_000);
 });
 
 test("updateOffer: a pinned row offers Update (it has the button); settled, unreported and stale-updated states say what is true", async () => {
