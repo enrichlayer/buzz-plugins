@@ -61,7 +61,7 @@ EL Hub lists **Team plugins** first: EL Hub itself, Linear, Annotations,
 Coding controls and Reviews, which everyone needs. EL Hub's own row never
 offers **Install** (it is open), but shows **Update** like the others.
 **Optional** plugins follow:
-el-unfurl previews public X posts, the theme customizes Buzz, and Operator and Provision need internal programs or
+Standups adds daily updates and team status, el-unfurl previews public X posts, the theme customizes Buzz, and Operator and Provision need internal programs or
 services, or are admin tools. Their rows still offer
 **Install**, but **Set me up**, the reminder and the count leave them out:
 **5 of 5 installed** means every team plugin is present. For **Unknown**, check
@@ -201,6 +201,7 @@ Use **Update and reload** for a folder install.
 | --- | --- | --- | --- |
 | **Annotations** | [`annotations`](annotations) | Select text or lines of code in a message, add a comment and reply with a link back to the selection. | No additional host grants. The quote and comment are visible to people in the thread. |
 | **Enrich Layer theme** | [`el-buzz-theme`](el-buzz-theme) | Open Enrich Layer theme to try the dark palette, customize focus and status colors or change sidebar icons. | No additional host grants. Preferences stay on the device. |
+| **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | Optional. No extra host access. |
 | **el-unfurl** | [`unfurl`](unfurl) | Preview public X and Twitter posts and media in conversations. | Optional. X sees your IP address and requested post IDs. Review the [three HTTPS origins](unfurl/manifest.json). |
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
 | **Coding controls** | [`coding`](coding) | Answer questions, approve or deny permission requests and track a coding agent's plan inside a thread. | A compatible agent that publishes Buzz question or permission artifacts. The plugin doesn't start an agent. Decisions are sent to the thread. |
@@ -235,7 +236,7 @@ saving the key. Never put a key in a checkout, conversation or bug report.
 
 ## Checks and licenses
 
-Run `npm install`, then `node --test plugins.test.mjs hub/*.test.mjs shared/*.test.mjs unfurl/*.test.mjs` with
+Run `npm install`, then `node --test daily.test.mjs plugins.test.mjs hub/*.test.mjs shared/*.test.mjs unfurl/*.test.mjs` with
 Node.js 22 or later to check the entry points, public access defaults, the
 team report and the shared styles. Every plugin embeds the same component
 stylesheet from `shared/buzz-components.css`: edit that file, then run
@@ -248,3 +249,21 @@ Enrich Layer's code is [MIT licensed](LICENSE). Third-party notices are
 included in the plugins. Inter is distributed under the
 [SIL Open Font License](el-buzz-theme/Inter-OFL.txt). The theme can use a
 locally installed Retron 2000 font. No Retron font file is distributed.
+
+### Daily standups
+
+Install the `standups` folder on its own. Open **Standups** in Buzz search to
+pick a joined channel for this viewer and community. A unique `team-daily`
+is selected by default. The selected channel offers
+**Post standup**, **Check out** and **Team status** beside the main composer.
+Replies and ordinary messages stay available. The form sends readable Markdown.
+**Team status** opens the native conversation below a scrollable member roster.
+The first signed standup beginning with a section heading and containing Today
+counts as a check-in. The last explicit check-out counts independently.
+Each day follows the member’s Buzz profile time zone, falling back to the
+viewer’s day. The roster reads up to 200 recent events over 27 hours and
+refreshes every minute. Missing evidence is shown as **Not seen**.
+
+Updates without issues use the full card width. Linear URLs appear as links
+on the right. Enable and connect the current Linear plugin for titles, status,
+bare issue keys and the issue detail panel. Standups never needs a Linear key.
