@@ -46,6 +46,14 @@ test("GitLab comment survives a lost acknowledgement, keeps both rename paths, a
   await assert.rejects(call({...comment,content:"note\n/merge"}), /command/);
   await assert.rejects(call({...comment,version:"stale"}), /revision changed/);
   await assert.rejects(call({viewer:"wrong"}),/identity/);
+  const original = rows[0].notes[0];
+  original.position.head_sha = "e".repeat(40);
+  const remapped = (await call()).findings[0];
+  assert.equal(remapped.revision,head);
+  assert.equal(remapped.anchorRevision,original.position.head_sha);
+  original.body = original.body.replace(":" + head + " -->", " -->");
+  assert.equal((await call()).findings[0].revision,null);
+  await assert.rejects(call(comment), /earlier post changed/);
   user.id++;
   await assert.rejects(call(comment),/identity/);
   assert.equal(writes,2);

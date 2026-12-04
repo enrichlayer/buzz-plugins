@@ -70,7 +70,12 @@ function note(n) {
   const line = p ? p.new_line ?? p.old_line : n.original_line;
   const user = n.author ?? n.user;
   return { id: n.id, author: user?.username ?? user?.login, actor: user?.id, content: n.body ?? "",
-    commit: p?.head_sha ?? n.original_commit_id ?? n.commit_id,
+    // GitLab moves positions after pushes. The marker records author-reported
+    // provenance only, never authority to approve or apply a change.
+    commit: n.original_commit_id ?? (n.author
+      ? /\n\n<!-- buzz-review:[a-f0-9]{64}:([a-f0-9]{40}) -->$/.exec(n.body)?.[1] ?? null
+      : n.commit_id),
+    anchorRevision: p?.head_sha ?? n.original_commit_id ?? n.commit_id ?? null,
     anchor: line ? { path: p?.new_path ?? n.path, side, line } : null };
 }
 function gitlabThreads(rows) {
@@ -175,8 +180,8 @@ export async function provider(req, config, transport) {
     const { content, anchor } = req;
     check(req.action === "comment" && typeof content === "string" && content.trim() && content.length <= 60000 &&
       !/^\s*\//m.test(content) && !content.includes("<!-- buzz-review:") && (!thread || thread.reply && !anchor), "Unsupported comment or provider command.");
-    const marker = "<!-- buzz-review:" + digest([version, req.thread, anchor, content]) + " -->";
-    const fields = { body: content + "\n\n" + marker };
+    const marker = "<!-- buzz-review:" + digest([version, req.thread, anchor, content]);
+    const fields = { body: content + "\n\n" + marker + (gl ? ":" + head : "") + " -->" };
     let path = gl ? base + "/discussions" : general;
     if (thread) path = gl ? path + "/" + encodeURIComponent(thread.id) + "/notes" : base + "/comments/" + thread.root.id + "/replies";
     if (anchor) {
@@ -192,7 +197,7 @@ export async function provider(req, config, transport) {
     }
     confirmed = rows => rows.some(d => (!thread || d.id === thread.id) &&
       (thread ? d.replies : [d.root]).some(n => n.actor === user.id && n.content === fields.body &&
-        (!anchor || n.commit === head && n.anchor?.path === anchor.path && n.anchor.line === (fields.position?.new_line ?? anchor.line) && n.anchor.side === (fields.position?.new_line ? "new" : anchor.side))));
+        (!anchor || n.anchorRevision === head && n.anchor?.path === anchor.path && n.anchor.line === (fields.position?.new_line ?? anchor.line) && n.anchor.side === (fields.position?.new_line ? "new" : anchor.side))));
     if (confirmed(discussions)) return report();
     check(!discussions.some(d => [d.root,...d.replies].some(n => n.actor === user.id && n.content.includes(marker))),
       "An earlier post changed. Inspect it before retrying.");
