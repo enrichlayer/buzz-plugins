@@ -428,12 +428,14 @@ in one sentence why the plugin did not update by itself:
 | State | The row says |
 |---|---|
 | Its access changed | *Linear asks for different access, so Buzz does not update it by itself. Choose Update: Buzz opens its review, and you approve Linear once.* |
-| No updater for this Buzz | *EL Hub's automatic updates cannot run on this Buzz version (1.0.1) yet. Choose Update: …* |
+| No updater for this Buzz | *Automatic updates can't run on this Buzz version (1.0.1). Choose Update: …* |
 | Windows or Linux | *EL Hub installs team plugin updates by itself on macOS only. Choose Update: …* |
 | Another Buzz copy | *EL Hub's automatic updates reach only the main Buzz app, not this copy of Buzz. Choose Update: …* (the updater reported the update, but this Buzz's own installed version did not change) |
 
-If Buzz already has another review open, the note says *Buzz already has a
-review open. Finish or close it, then choose Update again.*
+If Buzz still cannot take the request after about 10 seconds, the note says
+*Buzz did not open its review: it may already have a review open, or it is
+still loading its plugins. Finish or close any open review, then choose Update
+again.*
 
 Buzz offers its **Update** only when the address EL Hub sends is the one it
 recorded for the plugin, written the same way (`.git` counts), and it does not
@@ -444,9 +446,14 @@ updater has not applied to, which was usually added by hand without `.git`. When
 the spelling does not match, Buzz's review says the plugin is *already
 installed from …; remove it first* and offers only Cancel; EL Hub cannot tell
 that from a Cancel, so after any cancel the note says *Update cancelled in
-Buzz. Choose Update again.* and the next press uses the other spelling. The
+Buzz. If Buzz said it is already installed from another address, choose Update
+again: EL Hub then asks with the other address.* and the next press uses the
+other spelling. Once the updater has applied the team policy on this Buzz
+(remembered across restarts), every plugin, EL Hub included, starts with `.git`. The
 spelling that worked is remembered for the next update. Only when both were
-cancelled in a row (within 30 minutes) does the note suggest **⋯ → Delete**,
+cancelled in a row (within 30 minutes) does the note suggest, for a plugin the
+updater held under the policy Buzz has now, **Settings → Plugins → <plugin> →
+Review update** (it ignores `.git`), and otherwise **⋯ → Delete**,
 then **Install** (for EL Hub itself: add it again as above), after one more
 try; the next press starts over, so a real Cancel never fixes a spelling.
 

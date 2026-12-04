@@ -435,9 +435,9 @@ test("parseApplyOutput: what moved, and what Buzz left for a person", () => {
   // Updated wins over the "installed, current" line printed after the apply; another source is never moved.
   // "Could not apply" is a failure, not a review (a held access change prints only "installed, update available").
   assert.deepEqual(parseApplyOutput(APPLY_OUTPUT, IDS), { updated: ["enrichlayer.linear", "enrichlayer.deck"], needsOk: ["enrichlayer.provision"],
-    current: ["enrichlayer.alerts"], other: ["enrichlayer.chat"], failed: ["enrichlayer.review"] });
-  assert.deepEqual(parseApplyOutput("", IDS), { updated: [], needsOk: [], current: [], other: [], failed: [] });
-  assert.deepEqual(parseApplyOutput(APPLY_OUTPUT, ["enrichlayer.hub"]), { updated: [], needsOk: [], current: [], other: [], failed: [] }, "only the ids asked for count (other.plugin is not ours)");
+    current: ["enrichlayer.alerts"], other: ["enrichlayer.chat"], failed: ["enrichlayer.review"], revisions: { "enrichlayer.linear": "0123abcd", "enrichlayer.deck": "4567ef01" } });
+  assert.deepEqual(parseApplyOutput("", IDS), { updated: [], needsOk: [], current: [], other: [], failed: [], revisions: {} });
+  assert.deepEqual(parseApplyOutput(APPLY_OUTPUT, ["enrichlayer.hub"]), { updated: [], needsOk: [], current: [], other: [], failed: [], revisions: {} }, "only the ids asked for count (other.plugin is not ours)");
 });
 
 test("notifications: updated after a run that moved plugins, needs your OK once a day per plugin, nothing otherwise", () => {
@@ -480,6 +480,12 @@ test("notifications: updated after a run that moved plugins, needs your OK once 
   assert.deepEqual(preview.notes.map((n) => n.body), [`Updates for ${NAMES["enrichlayer.linear"]}, ${NAMES["enrichlayer.review"]} are waiting for your approval: open EL Hub and choose Update all`], "a preview without its updater yet: same, it may last a while");
   const unreadable = updateNotifications({ result: { outcome: "failed", reason: "unknown Buzz version", problem: "version" }, names: NAMES, outdated: ["enrichlayer.linear"], now });
   assert.deepEqual(unreadable.notes.map((n) => n.body), [`Linear not updated: ${SILENT_PROBLEMS.version.text}`]);
+  // Update works in that state: the notification leads with it; installing Buzz is optional, never the only way.
+  assert.match(unreadable.notes[0].body, /^Linear not updated: open EL Hub and choose Update, then approve it in Buzz's review\. /);
+  assert.match(unreadable.notes[0].body, /installing the current stable Buzz from \S+ is optional/);
+  // Buzz's review already left a plugin as it was under this policy: quiet until the policy changes.
+  const quiet = updateNotifications({ result: { outcome: "failed", policySha: "p1", unsupported: { version: "1.0.1", stable: "1.0.11" } }, names: NAMES, outdated: ["enrichlayer.linear"], now, quiet: ["enrichlayer.linear"] });
+  assert.deepEqual(quiet.notes, []);
   for (const problem of ["download", "signature", "updater", undefined]) {
     const r2 = updateNotifications({ result: { outcome: "failed", reason: "HTTP 500", problem }, names: NAMES, outdated: ["enrichlayer.linear"], now });
     assert.deepEqual(r2.notes, [], `EL Hub retries ${problem ?? "an unknown failure"} by itself: no notification`);
