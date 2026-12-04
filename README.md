@@ -98,20 +98,23 @@ plugins only: **Up to date**, **Partially up to date**, **Not up to date**,
 **Last update** says when their EL Hub last reported (exact time on hover). The
 table updates row by row as reports arrive, without reloading.
 
-**Mobile: connected, last seen 2 days ago** in Details means that person
-turned on notifications in the Buzz mobile app in this community, and when the
-app last registered for them. Their own EL Hub finds this out by reading their
-own notification registrations (kind 30350, which the relay shows only to
-them) and adds the time to their report (`mobile.seenAt`), so teammates can
-see it. EL Hub keeps the time after the registration expires, so the line also
-shows people who used the app once. It shows nothing, rather than "no", for
-someone who uses the mobile app with notifications off, whose EL Hub is not
-installed, is older or has not been opened since, or whose EL Hub could not
-read their registrations. It cannot tell iPhone from Android, and it cannot
-tell whether the app is still installed. It does not change the Status or the
-counts. On your own EL Hub, **Diagnostics** shows what the last read returned
-(**mobile push leases**: how many, the newest time, whether one is unexpired,
-or the error).
+**Mobile: yes (notifications last registered 2 days ago)** in Details means
+that person's Buzz mobile app registered for notifications in this community,
+and on which day it last did (**today**, **yesterday** or **N days ago**,
+counted in UTC days). Turning notifications off also counts as a registration,
+so the line does not say whether notifications are on now. Their own EL Hub
+finds this out by reading their own notification registrations (kind 30350,
+which the relay shows only to them) and adds the day to their report
+(`mobile.seenAt`, rounded down to the start of the UTC day, never the time of
+day), so teammates can see it. EL Hub keeps the day after the registration
+expires, so the line also shows people who used the app once. It cannot tell
+whether the app is still installed, or iPhone from Android. It shows nothing,
+rather than "no", for someone who never turned notifications on in the mobile
+app, whose EL Hub is not installed, is older or has not been opened since, or
+whose EL Hub could not read their registrations. It does not change the Status
+or the counts. On your own EL Hub, **Diagnostics** shows what the last read
+returned (**mobile push leases**: how many, the exact newest time, whether one
+is unexpired, or the error) and the exact time it keeps.
 **Old EL Hub** means their EL Hub came from the archived repository and never updates: delete EL Hub and add it again from `main`.
 Team status lists people only: bots and agents are left out. The CLI and the
 `hub_get_team_status` agent tool keep the detailed groups (missing, out of date,
