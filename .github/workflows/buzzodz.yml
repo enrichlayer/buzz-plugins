@@ -110,7 +110,7 @@ jobs:
       - name: SHA256SUMS
         run: |
           cd dist
-          test "$(ls | wc -l)" = 2
+          test "$(ls | wc -l | tr -d ' ')" = 2
           shasum -a 256 buzzodz-* > SHA256SUMS
           cat SHA256SUMS
           chmod 755 buzzodz-*
