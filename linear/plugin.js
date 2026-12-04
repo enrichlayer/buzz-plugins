@@ -2176,11 +2176,11 @@ export function apply(ctx) {
     try { return localStorage.getItem(SINCE_COLLAPSED_STORAGE) === "1"; } catch { return false; }
   }
   /**
-   * "Since you last caught up", below the board or list: a full-width section that folds away (its
+   * "Since you last caught up", on top of the list or under the board: a full-width section that folds away (its
    * count stays in the heading; the fold is remembered as a UI preference), or one quiet line when
    * nothing changed.
    */
-  function SinceLastLooked({ issues, onOpen }) {
+  function SinceLastLooked({ issues, onOpen, where }) {
     const [lastSeen, setLastSeen] = useState(readLastSeen);
     const [collapsed, setCollapsed] = useState(readSinceCollapsed);
     useEffect(() => {
@@ -2209,7 +2209,7 @@ export function apply(ctx) {
           h("span", { className: "el-since-title" }, issue.title, h("span", { style: styles.subtle }, ` · now ${issue.state?.name ?? "no status"} · updated ${formatSpan(Date.now() - Date.parse(issue.updatedAt))} ago`)),
           h("button", { type: "button", style: styles.button, "aria-label": `Open ${issue.identifier}`, onClick: (event) => onOpen(issue, event.currentTarget) }, "Open")))),
         h("div", { className: "el-since-foot" },
-          changed.length > 8 ? h("span", { style: styles.meta }, `${changed.length - 8} more in the issues above.`) : h("span"),
+          changed.length > 8 ? h("span", { style: styles.meta }, `${changed.length - 8} more in the issues ${where}.`) : h("span"),
           h("button", { type: "button", style: styles.button, onClick: dismiss }, "Got it"))));
   }
 
@@ -2523,6 +2523,8 @@ export function apply(ctx) {
                   )
                 : null,
             )),
+            // List view: "Since you last caught up" sits on top, under the search row and above the list.
+            view === "list" && !searching && state.status === "ready" ? h(SinceLastLooked, { issues, onOpen: openFromResults, where: "below" }) : null,
             view === "list" ? h("div", { className: "el-section-bar" },
               h("div", { className: "el-result-summary" }, h("h2", { "data-el-section-title": "", className: "el-section-title", tabIndex: -1, ref: resultHeading },
                 searching ? `Results for “${term}”` : "Assigned to me",
@@ -2571,8 +2573,8 @@ export function apply(ctx) {
                   caption: resultCaption,
                 })
               : null,
-            // Below the main list or board, in the same place in both views.
-            !searching && state.status === "ready" ? h(SinceLastLooked, { issues, onOpen: openFromResults }) : null,
+            // Board view: a strip pinned under the board (see IssueBoard's scroll model).
+            view === "board" && !searching && state.status === "ready" ? h(SinceLastLooked, { issues, onOpen: openFromResults, where: "above" }) : null,
           )
         : null,
     );
