@@ -40,20 +40,45 @@ test("equivalent status links share a text-only preview and disclose only the ID
   }
   const urls = ["https://mobile.twitter.com/i/web/status/20?s=private", "https://x.com/jack/status/20/photo/1"];
   let opened;
+  let handled = false;
   function card(url) {
     assert.ok(renderer.matches(url));
-    return React.createElement(renderer.component, { key: url, url, open: () => { opened = url; } });
+    return React.createElement(renderer.component, { key: url, url, open: () => { opened = url; return handled; } });
+  }
+  function click(element, init = {}) {
+    const event = new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init });
+    element.dispatchEvent(event);
+    return event;
   }
   await React.act(() => root.render(urls.map(card)));
   assert.deepEqual(requests, ["https://publish.x.com/oembed?url=https%3A%2F%2Fx.com%2Fi%2Fstatus%2F20&omit_script=true"]);
-  const buttons = document.querySelectorAll("button");
-  assert.equal(buttons.length, 2);
-  assert.equal(buttons[0].textContent, "Jack @jack · XA & B\nlink");
-  assert.equal(document.querySelector("img, script, a"), null);
-  buttons[1].click();
-  assert.equal(opened, urls[1]);
-  await React.act(() => root.render(card("https://x.com/i/status/21")));
+  const cards = document.querySelectorAll("main > a");
+  assert.equal(cards.length, 2);
   assert.equal(document.querySelector("button"), null);
+  for (const [index, link] of cards.entries()) {
+    assert.equal(link.getAttribute("href"), urls[index]);
+    assert.equal(link.getAttribute("target"), "_blank");
+    assert.equal(link.getAttribute("rel"), "noopener noreferrer");
+    assert.equal(link.title, "Open post on X");
+    assert.equal(link.style.textDecoration, "none");
+  }
+  assert.equal(cards[0].textContent, "Jack @jack · XA & B\nlink");
+  assert.equal(document.querySelector("img, script, a a, a button"), null);
+  // The host declines (an external URL): the native link opens the browser.
+  assert.equal(click(cards[1]).defaultPrevented, false);
+  assert.equal(opened, urls[1]);
+  // The host handles it in the app: no browser.
+  handled = true;
+  opened = undefined;
+  assert.equal(click(cards[0]).defaultPrevented, true);
+  assert.equal(opened, urls[0]);
+  // A modifier click is left to the browser without asking the host.
+  opened = undefined;
+  assert.equal(click(cards[0], { metaKey: true }).defaultPrevented, false);
+  assert.equal(opened, undefined);
+  handled = false;
+  await React.act(() => root.render(card("https://x.com/i/status/21")));
+  assert.equal(document.querySelector("a"), null);
 
   const images = [];
   apply({
@@ -85,6 +110,9 @@ test("equivalent status links share a text-only preview and disclose only the ID
   await React.act(() => root.render(card(urls[0])));
   assert.deepEqual(Array.from(document.images, img => img.alt), ["Photo", "Video thumbnail"]);
   assert.match(document.body.textContent, /Watch on X/);
+  assert.equal(document.querySelectorAll("a").length, 1);
+  assert.ok(document.querySelector("a img"));
+  assert.equal(document.querySelector("a a, a button"), null);
   assert.doesNotMatch(document.body.textContent, /pic.twitter/);
   await React.act(() => root.render(card("https://x.com/i/status/22")));
   assert.equal(document.images.length, 0);
