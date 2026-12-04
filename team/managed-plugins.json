@@ -3,6 +3,14 @@
   "source": "Enrich Layer",
   "plugins": [
     {
+      "id": "enrichlayer.alerts",
+      "path": "alerts",
+      "commit": "77913981ffb98d61606e8f33a06ae3a5d44562f0",
+      "reference": "main",
+      "repository": "https://github.com/enrichlayer/buzz-plugins.git",
+      "update": "automatic"
+    },
+    {
       "id": "enrichlayer.annotations",
       "path": "annotations",
       "commit": "114dec78158868a66729de81a6138cdbb5d2f558",
@@ -77,7 +85,7 @@
     {
       "id": "enrichlayer.hub",
       "path": "hub",
-      "commit": "d93d7a5bd04a0e8df1d8d1a3e77222de54cc00ac",
+      "commit": "77913981ffb98d61606e8f33a06ae3a5d44562f0",
       "reference": "main",
       "repository": "https://github.com/enrichlayer/buzz-plugins.git",
       "update": "automatic"
