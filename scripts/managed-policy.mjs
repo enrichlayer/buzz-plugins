@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 // The signed team policy behind EL Hub's silent updates (README "Silent updates"), and our SHA256SUMS signatures.
+//   node scripts/managed-policy.mjs pin TEMPLATE OUT
+//                                                   write the policy CI signs: TEMPLATE (ids, paths, modes) with
+//                                                   each entry's commit set to the last commit on HEAD that
+//                                                   changed its folder, so every plugin ships exactly what HEAD has
 //   node scripts/managed-policy.mjs check FILE      check the team policy: version 2, every catalog plugin
 //                                                   pinned to a commit on HEAD, updates automatic
 //   node scripts/managed-policy.mjs sign-sums FILE  sign a SHA256SUMS file (BUZZ_MANAGED_PLUGINS_SIGNING_KEY,
@@ -20,7 +24,7 @@ const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8"
 /**
  * Problems with the team policy (team/managed-plugins.json) as EL Hub applies it: Enrich Layer's version 2
  * policy, every catalog plugin pinned to a full commit on main of this repository, updates automatic.
- * Installs keep Buzz's default (recommend). Pins advance by editing the file, as before.
+ * Installs keep Buzz's default (recommend). The committed file is a template: CI pins every entry (pinPolicy).
  */
 export function policyProblems(policy) {
   const problems = [];
@@ -41,6 +45,20 @@ export function policyProblems(policy) {
   return problems;
 }
 
+/**
+ * The template with each entry's commit replaced by commitFor(entry) (a full commit id). A plugin folder is
+ * all Buzz installs, so the last commit that changed it holds the same files as HEAD, and a plugin nobody
+ * changed keeps its pin (no reinstall on every Mac for an unrelated push). Returns the policy as written.
+ */
+export function pinPolicy(template, commitFor) {
+  const plugins = template.plugins.map((entry) => {
+    const commit = commitFor(entry);
+    if (!/^[0-9a-f]{40}$/.test(commit ?? "")) throw new Error(`${entry.id}: no commit for ${entry.path}/`);
+    return { ...entry, commit };
+  });
+  return `${JSON.stringify({ ...template, plugins }, null, 2)}\n`;
+}
+
 /** A detached signature event, the shape Buzz uses for policies (kind 1064, x = SHA-256, t = marker). */
 export async function signDetached(bytes, marker, keyText) {
   const { finalizeEvent, nip19 } = await import("nostr-tools");
@@ -55,7 +73,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const [command, file, kind] = process.argv.slice(2);
   const signer = process.env.BUZZ_MANAGED_PLUGINS_SIGNER || SILENT_SIGNER;
   try {
-    if (command === "check" && file) {
+    if (command === "pin" && file && kind) {
+      const text = pinPolicy(JSON.parse(readFileSync(file, "utf8")), (entry) => git("rev-list", "-1", "HEAD", "--", `${entry.path}/`));
+      writeFileSync(kind, text);
+      const problems = policyProblems(JSON.parse(text));
+      if (problems.length) throw new Error(problems.join("\n"));
+      for (const p of JSON.parse(text).plugins) console.log(`${p.id} ${p.commit.slice(0, 12)}`);
+    } else if (command === "check" && file) {
       const policy = JSON.parse(readFileSync(file, "utf8"));
       const problems = policyProblems(policy);
       for (const p of policy.plugins ?? []) {
@@ -77,7 +101,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (!check.ok) throw new Error(`${file}: ${check.reason}`);
       console.log(`${file}: signed by ${signer} (${check.sha256})`);
     } else {
-      throw new Error("Usage: managed-policy.mjs check FILE | sign-sums FILE | verify FILE policy|sums");
+      throw new Error("Usage: managed-policy.mjs pin TEMPLATE OUT | check FILE | sign-sums FILE | verify FILE policy|sums");
     }
   } catch (error) {
     console.error(String(error?.message ?? error));

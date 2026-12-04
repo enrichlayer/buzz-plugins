@@ -1,18 +1,19 @@
-# Publishes the signed team policy EL Hub applies silently: team/managed-plugins.json exactly as committed
-# (pins advance by editing it), signed with Buzz's own `buzzodz plugin sign-policy` and checked with
+# Publishes the signed team policy EL Hub applies silently, on every push to main: team/managed-plugins.json is
+# the template (ids, paths, modes); `managed-policy.mjs pin` sets each entry's commit to the last commit on the
+# pushed main that changed the plugin's folder (the same files as main), so pins never lag main and nobody
+# edits commits by hand. The result is signed with Buzz's own `buzzodz plugin sign-policy` and checked with
 # `buzzodz plugin managed` (it must be signed by our signer and report nothing as ignored). The signature
 # lives on the rolling release "managed-policy", not in the repository, because only CI holds the key.
-# Anyone who can get a signing run approved can ship same-access plugin code to every Mac running EL Hub.
+# Every push to main is a release: anyone who can push to main ships same-access plugin code to every Mac running EL Hub.
 #
 # Hardening: push to main and manual runs only (never pull_request_target or workflow_run); actions pinned to
 # commit SHAs; read-only token except the sign job; the signing key is an environment secret of
-# plugin-signing (main only, required reviewers) and reaches only the signing step, through env.
+# plugin-signing (main only, no reviewers) and reaches only the signing step, through env.
 name: managed-policy
 
 on:
   push:
     branches: [main]
-    paths: ["team/managed-plugins.json", ".github/workflows/managed-policy.yml", "scripts/managed-policy.mjs"]
   workflow_dispatch:
 
 permissions:
@@ -42,7 +43,9 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run sync:check
       - run: node --test plugins.test.mjs hub/*.test.mjs shared/*.test.mjs
-      - run: node scripts/managed-policy.mjs check team/managed-plugins.json
+      - run: |
+          node scripts/managed-policy.mjs pin team/managed-plugins.json "$RUNNER_TEMP/managed-plugins.json"
+          node scripts/managed-policy.mjs check "$RUNNER_TEMP/managed-plugins.json"
 
   sign:
     needs: check
@@ -66,7 +69,7 @@ jobs:
           BUZZ_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
         run: |
           mkdir -p tool dist
-          cp team/managed-plugins.json dist/managed-plugins.json
+          node scripts/managed-policy.mjs pin team/managed-plugins.json dist/managed-plugins.json
           node scripts/managed-policy.mjs check dist/managed-plugins.json
           gh release download "buzzodz-v$TOOL_VERSION" -D tool -p SHA256SUMS -p SHA256SUMS.sig -p "buzzodz-$TOOL_VERSION-aarch64-apple-darwin"
           node scripts/managed-policy.mjs verify tool/SHA256SUMS sums
@@ -92,9 +95,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          # A newer push publishes its own policy; never replace it with this older one.
+          head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then echo "main moved on to $head; its run publishes"; exit 0; fi
           if ! gh release view managed-policy >/dev/null 2>&1; then
             gh release create managed-policy --target "$GITHUB_SHA" --latest=false --title "Team plugin policy (rolling)" \
-              --notes "The signed Enrich Layer plugin policy EL Hub applies on macOS. Replaced whenever team/managed-plugins.json changes on main; see README, Silent updates."
+              --notes "The signed Enrich Layer plugin policy EL Hub applies on macOS. Replaced on every push to main; see README, Silent updates."
           fi
           gh release upload managed-policy dist/managed-plugins.json --clobber
           gh release upload managed-policy dist/managed-plugins.json.sig --clobber

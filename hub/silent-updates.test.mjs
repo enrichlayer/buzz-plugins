@@ -398,3 +398,22 @@ test("Update's silent path: done once the rows stop reading out of date, else Bu
   assert.deepEqual(failed, { done: false, text: "failed (no buzzodz for Buzz 1.0.13)" });
   assert.equal(asked, false, "nothing to wait for when the updater did not apply");
 });
+
+test("CI pins every entry from the template: only commits change, each to the last change of its folder", async () => {
+  const { pinPolicy, policyProblems } = await import("../scripts/managed-policy.mjs");
+  const template = JSON.parse(readFileSync(new URL("../team/managed-plugins.json", import.meta.url), "utf8"));
+  const commits = Object.fromEntries(template.plugins.map((p, i) => [p.path, String(i).repeat(40)]));
+  const text = pinPolicy(template, (entry) => commits[entry.path]);
+  assert.ok(text.endsWith("}\n"));
+  const pinned = JSON.parse(text);
+  assert.deepEqual(policyProblems(pinned), []);
+  assert.deepEqual(pinned.plugins.map((p) => p.commit), template.plugins.map((p) => commits[p.path]));
+  const strip = (policy) => ({ ...policy, plugins: policy.plugins.map(({ commit, ...rest }) => rest) });
+  assert.deepEqual(strip(pinned), strip(template), "ids, paths, order and modes come from the template");
+  assert.throws(() => pinPolicy(template, () => ""), /no commit for/);
+  // The real repository: every folder resolves to a commit whose folder matches HEAD's.
+  const { execFileSync: run_ } = await import("node:child_process");
+  const git = (...a) => run_("git", a, { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim();
+  const real = JSON.parse(pinPolicy(template, (entry) => git("rev-list", "-1", "HEAD", "--", `${entry.path}/`)));
+  for (const p of real.plugins) assert.equal(git("rev-parse", `${p.commit}:${p.path}`), git("rev-parse", `HEAD:${p.path}`), p.id);
+});

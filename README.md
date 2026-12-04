@@ -167,23 +167,28 @@ the run: nothing is changed, **Diagnostics** says why (**silent updates**), and
 Buzz's own update prompt and EL Hub's **Update** stay the way to update. Other
 platforms, and a Buzz version with no published `buzzodz`, behave as before.
 
-**Risk.** Whoever can push to `main` here and get a signing run approved (or
-read the signing key) can ship plugin code to every Mac running EL Hub without
-anyone reviewing it in Buzz, as long as the code asks for no new host access. A signature never expires, so an older signed policy can roll
+**Risk.** Every push to `main` is a release: CI signs a policy pinning every
+plugin to what `main` now holds, without anyone approving the run, and every Mac
+running EL Hub installs it the next time EL Hub runs its updater (when Buzz
+starts, or when someone chooses **Check for updates** or **Update**), with no
+review in Buzz as long as the code asks for no new host access. Anyone who can
+push to `main` (or read the signing key) can therefore ship plugin code to the
+whole team. A signature never expires, so an older signed policy can roll
 people back to older pins. The private key is in Vault at
 `secret/buzz-plugins/managed-plugins-signing-key` and in the secret
 `BUZZ_MANAGED_PLUGINS_SIGNING_KEY` of the GitHub environment `plugin-signing`,
-which only `main` can deploy to and whose runs wait for approval by Charles
-(CharlesSOo) or Yury (ytspar). The public key is the Actions
+which only `main` can deploy to. The public key is the Actions
 variable `BUZZ_MANAGED_PLUGINS_SIGNER` and `SILENT_SIGNER` in
 `hub/plugin.js`.
 
-The policy is [`team/managed-plugins.json`](team/managed-plugins.json):
-version 2, every team plugin pinned to a commit on `main`, `update: "automatic"`,
-installs left as recommendations, EL Hub listed last (its own update reloads
-it and ends the run; the next run finishes the rest). Pins advance as before,
-by editing the file. On each change [a workflow](.github/workflows/managed-policy.yml)
-checks it, signs the exact bytes with `buzzodz plugin sign-policy`, checks the
+The policy template is [`team/managed-plugins.json`](team/managed-plugins.json):
+version 2, every team plugin, `update: "automatic"`, installs left as
+recommendations, EL Hub listed last (its own update reloads it and ends the run;
+the new EL Hub's first run finishes the rest). Its `commit` values are
+placeholders: on every push to `main`, [a workflow](.github/workflows/managed-policy.yml)
+sets each entry's commit to the last commit on that `main` that changed the
+plugin's folder (the same files as `main`, so pins never lag it, and a plugin
+nobody changed is not reinstalled), checks the result, signs the exact bytes with `buzzodz plugin sign-policy`, checks the
 result with `buzzodz plugin managed` (signed, nothing ignored) and publishes
 both files on the `managed-policy` release. To support a new Buzz version, add
 it to [`team/buzz-versions.json`](team/buzz-versions.json).
