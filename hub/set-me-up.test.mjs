@@ -13,16 +13,16 @@ test("queue: required installs in catalog order, then required updates, then rem
   statuses["enrichlayer.review"] = "absent";
   statuses["enrichlayer.linear"] = "absent";
   statuses["enrichlayer.coding"] = "unknown";
-  statuses["enrichlayer.provision"] = "absent"; // optional: never a Set me up step
+  statuses["enrichlayer.provision"] = "absent"; // required even when its local helper is unavailable
   const details = { "enrichlayer.annotations": { update: "available" }, "enrichlayer.deck": { update: "available" } };
   const steps = setupQueue({ rows, statuses, details, retired: ["el.hub", "enrichlayer.setup", "not.retired"] });
   assert.deepEqual(steps.map((s) => [s.kind, s.id]), [
     ["install", "enrichlayer.linear"], ["install", "enrichlayer.review"],
-    ["update", "enrichlayer.annotations"],
+    ["install", "enrichlayer.provision"], ["update", "enrichlayer.annotations"], ["update", "enrichlayer.deck"],
     ["remove", "el.hub"], ["remove", "enrichlayer.setup"],
   ]);
   assert.equal(steps[0].source.path, "linear");
-  assert.deepEqual(setupQueue({ rows, statuses: Object.fromEntries(CATALOG.map((c) => [c.id, "installed"])), details }).map((s) => s.kind + " " + s.id), ["update enrichlayer.annotations"], "only required updates; no token kept in the step");
+  assert.deepEqual(setupQueue({ rows, statuses: Object.fromEntries(CATALOG.map((c) => [c.id, "installed"])), details }).map((s) => s.kind + " " + s.id), ["update enrichlayer.annotations", "update enrichlayer.deck"], "only required updates; no token kept in the step");
   assert.equal("token" in setupQueue({ rows, statuses: Object.fromEntries(CATALOG.map((c) => [c.id, "installed"])), details })[0], false);
   assert.deepEqual(setupQueue(), []);
 });
@@ -113,7 +113,7 @@ test("Set me up reports a host without plugin installs instead of looping", asyn
   m.stop();
 });
 
-test("Set me up and the installed count leave optional plugins out; their rows still offer Install", () => {
+test("All catalog rows count toward team installation", () => {
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, c.required ? "installed" : "absent"]));
   const m = mount({ statuses });
   const tree = render(fakeReact.createElement(m.pages.find((p) => p.id === "main").component, {}));
@@ -121,9 +121,7 @@ test("Set me up and the installed count leave optional plugins out; their rows s
   assert.equal(find(tree, (n) => n.props?.["data-el-action"] === "set-me-up").length, 0, "nothing required to do");
   assert.equal(text(find(tree, (n) => n.props?.["data-el-toolbar-summary"] !== undefined)[0]), `${required} of ${required} installed`);
   const optional = find(tree, (n) => n.props?.["data-el-plugin-group"] === "optional")[0];
-  assert.match(text(optional), /Optional/);
-  const installs = find(optional, (n) => n.props?.["data-el-action"] === "install").map((n) => n.props["aria-label"]);
-  assert.deepEqual(installs, CATALOG.filter((c) => !c.required).map((c) => `Install ${c.name}`));
+  assert.equal(optional, undefined);
   const team = find(tree, (n) => n.props?.["data-el-plugin-group"] === "team")[0];
   assert.match(text(team), /Team plugins/);
   assert.equal(find(team, (n) => n.props?.["data-plugin"]).length, required);

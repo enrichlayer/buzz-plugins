@@ -57,21 +57,14 @@ select **Find**. Read the [access and prerequisites](#choose-a-folder), review
 Buzz’s prompt, then select **Install plugin**. Return to EL Hub and repeat.
 Each install needs your approval.
 
-EL Hub lists **Team plugins** first: EL Hub itself, Linear, Annotations,
-Coding controls and Reviews, which everyone needs. EL Hub's own row never
-offers **Install** (it is open), but shows **Update** like the others.
-**Optional** plugins follow:
-Standups adds daily updates and team status, el-unfurl previews public X posts, the theme customizes Buzz, and Operator and Provision need internal programs or
-services, or are admin tools. Their rows still offer
-**Install**, but **Set me up**, the reminder and the count leave them out:
-**5 of 5 installed** means every team plugin is present. For **Unknown**, check
+All ten public plugins are required for team setup. EL Hub counts every plugin in **Set me up**, reminders and team status. Individual Buzz users can install any plugin separately. For **Unknown**, check
 **Manage plugins** before reinstalling.
 
 The EL Hub page has these parts, top to bottom:
 
 | Part | What it does |
 | --- | --- |
-| **Plugins** | **Team plugins**, then **Optional**: each plugin with its state (**Not installed**, **Update available**, **Up to date**, or a dashed **Not checked** when Buzz has not checked it for updates), then **Install** or **Update** when one applies, then **⋯ → Uninstall** for an installed plugin (a plain **Uninstall** button on Buzz versions without the host menu). Uninstall opens the plugin in **Settings → Plugins**; choose **⋯ → Delete** there, and the row turns back to **Install** once it is gone. **Check for updates** asks Buzz to look now and shows when Buzz itself last checked; **Update all** opens one Buzz review when two or more updates are waiting. |
+| **Plugins** | **Team plugins**: each plugin with its state (**Not installed**, **Update available**, **Up to date**, or a dashed **Not checked** when Buzz has not checked it for updates), then **Install** or **Update** when one applies, then **⋯ → Uninstall** for an installed plugin (a plain **Uninstall** button on Buzz versions without the host menu). Uninstall opens the plugin in **Settings → Plugins**; choose **⋯ → Delete** there, and the row turns back to **Install** once it is gone. **Check for updates** asks Buzz to look now and shows when Buzz itself last checked; **Update all** opens one Buzz review when two or more updates are waiting. |
 | **Readiness** | Credentials and local services: machine checks (Operator), the Linear connection, team agent roles (Provision) and the theme. Each row shows the last result the plugin recorded in this window and opens the page that runs the check. It opens by itself when something needs attention. |
 | **Team status** | Who on the team is set up (see below). |
 | **Share a setup report** | A plain-text summary of this computer's plugins to copy or send to a channel. Only plugin names, states and short revisions. |
@@ -100,13 +93,13 @@ each person with a **Status** and plain-text **Details**. Status counts team
 plugins only: **Up to date**, **Partially up to date**, **Not up to date**,
 **Not installed** (no report) or **Old EL Hub**. Details name the plugins:
 **Out of date**, **Not installed**, **Installed**, **Not checked for updates**,
-**Remove** for a plugin we no longer use, and a quieter **Optional** line.
+**Remove** for a plugin we no longer use.
 **Last update** says when their EL Hub last reported (exact time on hover). The
 table updates row by row as reports arrive, without reloading.
 **Old EL Hub** means their EL Hub came from the archived repository and never updates: delete EL Hub and add it again from `main`.
 Team status lists people only: bots and agents are left out. The CLI and the
 `hub_get_team_status` agent tool keep the detailed groups (missing, out of date,
-remove, no report) for the team plugins, list optional plugins separately, and give
+remove, no report) for the team plugins, and give
 each person the same status and Details wording as the table.
 Admins can hide agents that Buzz doesn't mark as agents (Team status → Hide agents).
 
@@ -201,8 +194,8 @@ Use **Update and reload** for a folder install.
 | --- | --- | --- | --- |
 | **Annotations** | [`annotations`](annotations) | Select text or lines of code in a message, add a comment and reply with a link back to the selection. | No additional host grants. The quote and comment are visible to people in the thread. |
 | **Enrich Layer theme** | [`el-buzz-theme`](el-buzz-theme) | Open Enrich Layer theme to try the dark palette, customize focus and status colors or change sidebar icons. | No additional host grants. Preferences stay on the device. |
-| **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | Optional. No extra host access. |
-| **el-unfurl** | [`unfurl`](unfurl) | Preview public X and Twitter posts and media in conversations. | Optional. X sees your IP address and requested post IDs. Review the [three HTTPS origins](unfurl/manifest.json). |
+| **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | No extra host access. |
+| **el-unfurl** | [`unfurl`](unfurl) | Preview public X and Twitter posts and media in conversations. | X sees your IP address and requested post IDs. Review the [three HTTPS origins](unfurl/manifest.json). |
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
 | **Coding controls** | [`coding`](coding) | Answer questions, approve or deny permission requests and track a coding agent's plan inside a thread. | A compatible agent that publishes Buzz question or permission artifacts. The plugin doesn't start an agent. Decisions are sent to the thread. |
 | **Reviews** | [`review`](review) | Open a compatible review thread, inspect a diff, comment on lines and send a signed verdict. | Local diffs require a checkout, file access and Git or Jujutsu (`jj`). No review service is trusted by default. Comments and verdicts go to the relay. |

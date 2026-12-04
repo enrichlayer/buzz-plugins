@@ -65,13 +65,12 @@ test("setup report: names, states and short revisions, no tokens", () => {
   const details = { "enrichlayer.linear": { update: "available", token: "secret-token", revision: "e".repeat(64) } };
   const text = setupReportText({ host: "relay.example.test", viewer, rows, statuses, details, checker: { status: "fresh", checkedAt: NOW }, generatedAt: "now", extra: ["Remove: Old plugin"] });
   assert.match(text, /^\*\*EL Hub setup report\*\*/);
-  // The count covers required plugins only: Operator (optional) missing does not count as "to install".
   const required = CATALOG.filter((c) => c.required).length;
-  assert.match(text, new RegExp(`Team plugins: ${required} of ${required} installed · 0 to install · 1 to update`));
-  assert.match(setupReportText({ rows, statuses: { ...statuses, "enrichlayer.linear": "absent" } }), new RegExp(`Team plugins: ${required - 1} of ${required} installed · 1 to install`));
+  assert.match(text, new RegExp(`Team plugins: ${required - 1} of ${required} installed · 1 to install · 1 to update`));
+  assert.match(setupReportText({ rows, statuses: { ...statuses, "enrichlayer.linear": "absent" } }), new RegExp(`Team plugins: ${required - 2} of ${required} installed · 2 to install`));
   assert.match(text, /Identity: aaaaaaaa…/);
   assert.match(text, /- Linear \(enrichlayer.linear\): Update available · eeeeeeeeeeee/);
-  assert.match(text, /- Operator \(enrichlayer.deck\) · optional: Not installed/);
+  assert.match(text, /- Operator \(enrichlayer.deck\): Not installed/);
   assert.match(text, /Remove: Old plugin/);
   assert.match(text, /Update check: fresh · 2026-12-03T12:00:00.000Z/);
   assert.ok(!text.includes("secret-token"));
