@@ -76,9 +76,8 @@ jobs:
           cargo build --release --locked -p buzzodz-plugins --bin buzzodz --target "$TARGET"
           out="$RUNNER_TEMP/buzzodz-$VERSION-$TARGET"
           cp "target/$TARGET/release/buzzodz" "$out"
-          grep -c "$BUZZ_BUILD_MANAGED_PLUGINS_SIGNER" "$out" >/dev/null || { echo "::error::signer not compiled in"; exit 1; }
           lipo -archs "$out"
-          if [ "$TARGET" = aarch64-apple-darwin ]; then "$out" --help | head -3; fi
+          # The publish job proves the signer is compiled in by checking a signed policy with each binary.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: buzzodz-${{ matrix.version }}-${{ matrix.target }}
@@ -87,7 +86,7 @@ jobs:
 
   publish:
     needs: [versions, build]
-    runs-on: ubuntu-latest
+    runs-on: macos-15
     environment: plugin-signing
     permissions:
       contents: write
@@ -112,8 +111,29 @@ jobs:
         run: |
           cd dist
           test "$(ls | wc -l)" = 2
-          sha256sum buzzodz-* > SHA256SUMS
+          shasum -a 256 buzzodz-* > SHA256SUMS
           cat SHA256SUMS
+          chmod 755 buzzodz-*
+      - name: Sign a test policy with the arm64 binary
+        env:
+          BUZZ_MANAGED_PLUGINS_SIGNING_KEY: ${{ secrets.BUZZ_MANAGED_PLUGINS_SIGNING_KEY }}
+          VERSION: ${{ matrix.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/check"
+          cp team/managed-plugins.json "$RUNNER_TEMP/check/managed-plugins.json"
+          "dist/buzzodz-$VERSION-aarch64-apple-darwin" plugin sign-policy "$RUNNER_TEMP/check/managed-plugins.json" >/dev/null
+      - name: Each binary accepts our signer
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          /usr/bin/pgrep -q oahd || softwareupdate --install-rosetta --agree-to-license >/dev/null
+          for target in aarch64 x86_64; do
+            run="dist/buzzodz-$VERSION-$target-apple-darwin"
+            [ "$target" = x86_64 ] && run="arch -x86_64 $run"
+            out=$(BUZZ_MANAGED_PLUGINS="$RUNNER_TEMP/check/managed-plugins.json" $run --home "$RUNNER_TEMP/home-$target" plugin managed)
+            echo "$out" | head -4
+            echo "$out" | grep -q "Signed by the build's policy signer: automatic entries apply" || { echo "::error::$target does not accept our signer"; exit 1; }
+          done
       - name: Sign SHA256SUMS
         env:
           BUZZ_MANAGED_PLUGINS_SIGNING_KEY: ${{ secrets.BUZZ_MANAGED_PLUGINS_SIGNING_KEY }}
