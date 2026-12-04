@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 
 import { MAX_FAILED_RUNS, MAX_PREVIEWS, addVersion, addVersions, catalog, compareStable, compareVersions, keepVersions, newReleases, recipeHash, releaseProblems, retryable, wantedVersions } from "./buzz-versions.mjs";
+import { grantsSource, reviewedHashes } from "./buzzodz-grants.mjs";
 import { effectiveHost, hostChanges, signDetached } from "./managed-policy.mjs";
 import { POLICY_MARKER, SUMS_MARKER, verifyDetached } from "../hub/plugin.js";
 
@@ -170,7 +171,7 @@ test("macOS budget: one buzzodz run at a time (4 build jobs) plus one managed-po
   assert.doesNotMatch(policy, /matrix:/, "sign is a single job");
 });
 
-test("buzzodz patch: the compile step pins its SHA-256, applies it without fuzz, tests, then builds", () => {
+test("buzzodz patch: the compile step checks the reviewed grants hash, pins the patch, applies it without fuzz, counts its tests, then builds", () => {
   const workflow = readFileSync(new URL("../.github/workflows/buzzodz.yml", import.meta.url), "utf8");
   const patch = readFileSync(new URL("../buzzodz/patches/managed-updates-may-narrow-access.patch", import.meta.url));
   const pinned = workflow.match(/\n          PATCH_SHA256: ([0-9a-f]{64})\n/);
@@ -179,15 +180,34 @@ test("buzzodz patch: the compile step pins its SHA-256, applies it without fuzz,
   const files = [...patch.toString("utf8").matchAll(/^diff --git a\/(\S+) b\/(\S+)$/gm)].map((m) => [m[1], m[2]]);
   assert.deepEqual(files, [["crates/plugin-manager/src/automatic.rs", "crates/plugin-manager/src/automatic.rs"]], "the patch changes only automatic.rs");
   const steps = [
+    'node "$GITHUB_WORKSPACE/ours/scripts/buzzodz-grants.mjs" check . "$GITHUB_WORKSPACE/ours/buzzodz/reviewed-grants.txt" "$VERSION"\n',
     'echo "$PATCH_SHA256  $patch" | shasum -a 256 -c',
     'git apply --check "$patch" ||',
     'git apply "$patch"\n',
-    "cargo test --locked -p buzzodz-plugins --lib automatic\n",
+    'cargo test --locked -p buzzodz-plugins --lib automatic > "$tests" 2>&1 || { cat "$tests"; exit 1; }\n',
+    'test "$ran" -eq "$PATCH_TESTS" ||',
     "cargo build --release --locked -p buzzodz-plugins --bin buzzodz",
   ].map((step) => workflow.indexOf(step));
   assert.ok(steps.every((at) => at > 0), `every step is present: ${steps}`);
   assert.deepEqual(steps, [...steps].sort((a, b) => a - b), "in this order");
   assert.doesNotMatch(workflow, /git apply[^\n]*(-C|--unidiff-zero|--reject|-3|--3way)/, "no fuzz");
+  const patchTests = workflow.match(/\n          PATCH_TESTS: (\d+)\n/);
+  assert.ok(patchTests, "the compile step's env pins PATCH_TESTS");
+  assert.equal(Number(patchTests[1]), patch.toString("utf8").match(/^\+    #\[test\]$/gm).length, "PATCH_TESTS is the patch's test count");
+  assert.match(workflow, /sparse-checkout: \|\n            scripts\n            hub\n            buzzodz\n/, "the reviewed list is checked out");
+});
+
+test("buzzodz reviewed grants: the list parses, covers every listed Buzz version's tag once, and the hash script fails closed", () => {
+  const list = readFileSync(new URL("../buzzodz/reviewed-grants.txt", import.meta.url), "utf8");
+  const reviewed = reviewedHashes(list);
+  assert.ok(reviewed.length > 0);
+  const tags = reviewed.flatMap((entry) => entry.tags);
+  assert.equal(new Set(tags).size, tags.length, "a tag is listed once");
+  const versions = JSON.parse(readFileSync(new URL("../team/buzz-versions.json", import.meta.url), "utf8"));
+  for (const version of versions) assert.ok(tags.includes(`v${version}`), `v${version} is reviewed`);
+  assert.throws(() => reviewedHashes("abc v1 note"), /bad reviewed-grants line/);
+  assert.throws(() => reviewedHashes(`${"a".repeat(64)} v1`), /bad reviewed-grants line/);
+  assert.throws(() => grantsSource(new URL("./fixtures-that-do-not-exist", import.meta.url).pathname), /ENOENT/);
 });
 
 test("adding a version and the catalog EL Hub reads", () => {

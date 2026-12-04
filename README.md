@@ -215,27 +215,57 @@ unchanged. So when EL Hub v21 dropped a command it no longer needed
 (`buzz-version`), the update to it was held for review on every Mac running
 v19 or v20, and `--apply` only said `update available`, which left teammates
 stuck on the old version without knowing it. With the patch, an update from
-the same publisher that only removes access also applies:
+the same publisher whose only change to host access is fewer commands also
+applies:
 
-- `commands`, `processes` and `networkOrigins` may lose entries. Every entry
-  left must equal an installed entry exactly, after Buzz fills in defaults (a
-  command's `maxOutputBytes`). Each installed entry can match only once, and
-  order does not matter. A changed or dropped field inside an entry (`args`,
-  `program`, `artifact`, `bundled`, a byte limit) counts as a change, not a
-  removal, because dropping a pin or a limit can widen access.
-- `mcp`, `files`, `managedFiles`, `publicImages` and `publicPages` may go from
-  true to false.
-- Every other host field must stay exactly the same. That includes the agent
-  lists, `federatedIdentity`, `fileWrites`, `privateFolders`, and any field a
-  later Buzz adds.
+- `commands` may lose entries. Every command left must equal an installed
+  command exactly (`id`, `program`, `args`, `artifact`, `maxInputBytes`,
+  `maxOutputBytes`), after Buzz fills in defaults (a command's
+  `maxOutputBytes`). Each installed command can match only once, and order
+  does not matter. A changed or dropped field inside a command counts as a
+  change, not a removal, because dropping a pin or a limit can widen access.
+- Every other host field must stay exactly the same: `processes`,
+  `networkOrigins`, every true/false grant, the agent lists,
+  `federatedIdentity`, `fileWrites`, `privateFolders`, and any field a later
+  Buzz adds. Dropping a process or an origin, or turning a grant off, is held
+  for review like any other change: we have not traced what an empty
+  `networkOrigins` or a missing process means at run time, and EL Hub does not
+  need it.
 
 Anything else is still held for review, as upstream does: a new command, a
-changed one, a grant turned on, or a different publisher.
+changed one, any other change to host access (even alongside a dropped
+command), or a different publisher.
 
-The buzzodz workflow pins the patch's SHA-256, applies it with `git apply`
-(no fuzz) and runs the crate's automatic-update tests before it builds. If the
-patch does not apply to a Buzz tag, that tag's build fails and nothing
-unpatched is published. The fix steps are in the workflow header.
+Why fewer commands means less access: Buzz runs a plugin's host command only
+through `plugin_host_run_command` (`src-tauri/src/host_command.rs`, lines
+204-219 at v1.0.11 and v1.0.12-preview.3, 200-215 at v1.0.12-preview.4). It
+reads the grants of the plugin's installed revision (`host_grants` and
+`current_artifact` in `crates/plugin-manager/src/lib.rs`: lines 1690 and 1707
+at v1.0.11 and preview.3, 1813 at preview.4; a revision other than the
+installed one is refused), looks the requested id up in `commands`, and
+answers `Command is not declared` and runs nothing when it is not there. A
+plugin only chooses the id; the program, arguments and artifact come from the
+installed manifest. A missing `host` is `HostGrants::default()`, which has no
+commands; there is no wildcard or fallback.
+
+The buzzodz workflow, before it builds each Buzz tag, hashes the upstream
+source that this argument rests on (`scripts/buzzodz-grants.mjs`: the grant
+types from `HostGrants` through `ProcessArtifactSibling`, `effective_grants`,
+`host_grants`, `current_artifact` and `plugin_host_run_command`) and stops
+unless the hash is in
+[`buzzodz/reviewed-grants.txt`](buzzodz/reviewed-grants.txt), which a person
+fills in after re-reading that source at the new tag. Then it pins the
+patch's SHA-256, applies it with `git apply` (no fuzz), runs the crate's
+automatic-update tests and checks that all of the patch's tests ran, before
+it builds. If the hash is new or the patch does not apply, that tag's build
+fails and nothing unreviewed or unpatched is published. The fix steps are in
+the workflow header.
+
+A policy pin can already move a plugin to an older version silently when its
+host access is equal (Buzz compares pins, not version numbers). With the
+patch, it can also move silently to an older version that has fewer
+commands. Either way it takes a policy signed with our key, so this is the
+same kind of change as before.
 
 The policy workflow's host-change check (`team/host-changes.json`) still asks
 for an acknowledgement for any host change, narrowing included.

@@ -8,16 +8,19 @@
 # (README, Our one change to buzzodz). Upstream applies a pinned automatic update only when the plugin's host
 # access is unchanged and leaves any other for the person's review; so an EL Hub that drops a command it no
 # longer needs (v21 dropped buzz-version) was never applied and teammates stayed on the old one. The patch also
-# applies an update that only removes access: commands, processes and network origins may lose entries (each
-# one left must equal an installed one exactly), and mcp, files, managedFiles, publicImages and publicPages may
-# go from true to false. Every other host field, including any a later Buzz adds, must be equal; the publisher
-# must be the same; anything that adds or changes access is still left for review. The compile step checks the
+# applies an update whose only change to host access is fewer commands: each candidate command must equal one
+# installed command exactly. processes, networkOrigins, every boolean and every other host field, including any
+# a later Buzz adds, must be equal; the publisher must be the same; anything else is still left for review.
+# The compile step first hashes the upstream source that defines the grants and runs host commands
+# (scripts/buzzodz-grants.mjs) and stops unless the hash is in buzzodz/reviewed-grants.txt, then checks the
 # patch's SHA-256 (PATCH_SHA256, so a changed patch is a changed recipe and rebuilds every listed version),
-# applies it with git apply (no fuzz) and runs the crate's automatic-update tests, the patch's included, before
-# it builds. A Buzz tag the patch does not apply to fails its build; nothing unpatched is published. To fix
-# one: apply the patch by hand to a clone of that tag, resolve, re-read HostGrants in
-# crates/plugin-manager/src/lib.rs for new fields, regenerate the patch with git diff, check it still applies to
-# every version in team/buzz-versions.json, and update PATCH_SHA256.
+# applies it with git apply (no fuzz), runs the crate's automatic-update tests and checks that all PATCH_TESTS
+# of the patch's tests ran, before it builds. A Buzz tag whose grants hash is new, or that the patch does not
+# apply to, fails its build; nothing unreviewed or unpatched is published. To fix a new hash: read the pieces
+# the script names at that tag, confirm plugin_host_run_command still refuses a command id the installed
+# manifest lacks and nothing grants commands by default, and add the hash with its tags and a note. To fix a
+# patch that does not apply: apply it by hand to a clone of that tag, resolve, regenerate it with git diff,
+# check it still applies to every version in team/buzz-versions.json, and update PATCH_SHA256.
 #
 # New Buzz releases, stable and preview, are picked up hourly and twice after block/buzz-app's usual ~10:15Z
 # preview publish (schedule, or a manual run with detect). Buzz's own updater puts people on the preview
@@ -86,7 +89,7 @@ name: buzzodz
 on:
   push:
     branches: [main]
-    paths: [".github/workflows/buzzodz.yml", "team/buzz-versions.json", "buzzodz/patches/**"]
+    paths: [".github/workflows/buzzodz.yml", "team/buzz-versions.json", "buzzodz/**", "scripts/buzzodz-grants.mjs"]
   schedule:
     - cron: "17 * * * *" # hourly: a new stable or preview Buzz release, or a listed version left incomplete
     - cron: "25,45 10 * * *" # soon after block/buzz-app's daily preview (~10:15Z)
@@ -238,7 +241,7 @@ jobs:
           sparse-checkout: |
             scripts
             hub
-            buzzodz/patches
+            buzzodz
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -280,9 +283,12 @@ jobs:
           BUZZ_BUILD_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
           TARGET: ${{ matrix.target }}
           VERSION: ${{ matrix.version }}
-          PATCH_SHA256: 5b75bfbcae1c4f9ea61255bc8b3b0a5f859bab512c441009506866ae984ed925
+          PATCH_SHA256: 2fb792635c99f204d8eaa8a5c4c2ffdea7d2ed1948de1cfbd94de10d4f8a72bf
+          PATCH_TESTS: 8
         run: |
           test -n "$BUZZ_BUILD_MANAGED_PLUGINS_SIGNER"
+          # What a grant means, reviewed by a person (header): a tag that changes it stops here.
+          node "$GITHUB_WORKSPACE/ours/scripts/buzzodz-grants.mjs" check . "$GITHUB_WORKSPACE/ours/buzzodz/reviewed-grants.txt" "$VERSION"
           # Our one change to upstream (header): exactly this file, applied without fuzz, or no build.
           patch="$GITHUB_WORKSPACE/ours/buzzodz/patches/managed-updates-may-narrow-access.patch"
           echo "$PATCH_SHA256  $patch" | shasum -a 256 -c
@@ -291,7 +297,14 @@ jobs:
           git diff --stat
           rustup toolchain install
           rustup target add "$TARGET"
-          cargo test --locked -p buzzodz-plugins --lib automatic
+          tests="$RUNNER_TEMP/automatic-tests-$TARGET.log"
+          cargo test --locked -p buzzodz-plugins --lib automatic > "$tests" 2>&1 || { cat "$tests"; exit 1; }
+          cat "$tests"
+          ran=0
+          for name in $(grep -A1 -x '+    #\[test\]' "$patch" | sed -n 's/^+    fn \([a-z0-9_]*\)().*/\1/p'); do
+            if grep -qx "test automatic::tests::$name ... ok" "$tests"; then ran=$((ran + 1)); fi
+          done
+          test "$ran" -eq "$PATCH_TESTS" || { echo "::error::$ran of the patch's $PATCH_TESTS tests ran and passed"; exit 1; }
           cargo build --release --locked -p buzzodz-plugins --bin buzzodz --target "$TARGET"
           out="$RUNNER_TEMP/buzzodz-$VERSION-$TARGET"
           cp "target/$TARGET/release/buzzodz" "$out"

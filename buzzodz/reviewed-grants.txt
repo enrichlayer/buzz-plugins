@@ -1,0 +1,6 @@
+# Grants hashes (scripts/buzzodz-grants.mjs) a person has read: what each host grant means, and that
+# plugin_host_run_command runs only a command id the installed manifest's host.commands declares (an absent,
+# empty or shorter list grants no other command). One line each: <sha256> <tags> <note>. The buzzodz compile
+# step fails for a Buzz tag whose hash is not here (README, Our one change to buzzodz).
+02d75c6632a76eabb5d0cc0c2d151431c8c28f152bde13161eab1c77dcb47724 v1.0.11,v1.0.12-preview.3 host_command.rs:204-219 refuses an undeclared id; lib.rs host_grants reads the current revision's manifest, HostGrants derives Default (no commands)
+ac7143f707b54e3ae761d2499cbb224e65f47981a147924857121178bb72bfc8 v1.0.12-preview.4 host_command.rs:200-215 refuses an undeclared id; adds fileWrites, privateFolders, processes[].managed (compared exactly by the patch)

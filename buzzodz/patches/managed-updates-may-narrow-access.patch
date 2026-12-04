@@ -1,5 +1,5 @@
 diff --git a/crates/plugin-manager/src/automatic.rs b/crates/plugin-manager/src/automatic.rs
-index 3a219ae..c071084 100644
+index 3a219ae..0c58374 100644
 --- a/crates/plugin-manager/src/automatic.rs
 +++ b/crates/plugin-manager/src/automatic.rs
 @@ -204,9 +204,11 @@ fn apply_one(
@@ -9,7 +9,7 @@ index 3a219ae..c071084 100644
 -            let unchanged = effective_grants(candidate.manifest.host.clone().unwrap_or_default())
 -                == effective_grants(installed.manifest.host.clone().unwrap_or_default());
 -            if !unchanged || candidate.publisher != installed.publisher {
-+            let not_widened = narrows_or_keeps(
++            let not_widened = keeps_or_drops_commands(
 +                effective_grants(candidate.manifest.host.clone().unwrap_or_default()),
 +                effective_grants(installed.manifest.host.clone().unwrap_or_default()),
 +            );
@@ -17,58 +17,38 @@ index 3a219ae..c071084 100644
                  return Ok(None);
              }
              Some((installed.revision.clone(), installed.update_source.clone()))
-@@ -254,6 +256,50 @@ fn apply_one(
+@@ -254,6 +256,30 @@ fn apply_one(
          .then_some(change))
  }
  
-+/// Enrich Layer build (buzz-plugins buzzodz/patches): whether `candidate` keeps or
-+/// only removes access that `installed` grants, both after [`effective_grants`].
-+/// `commands`, `processes` and `networkOrigins` may lose entries; every entry left
-+/// must equal one installed entry exactly, each installed entry matched at most once,
-+/// in any order. `mcp`, `files`, `managedFiles`, `publicImages` and `publicPages` may
-+/// go from true to false. Every other field, including any a later Buzz adds, must be
-+/// equal, so an update that changes one is left for review.
-+fn narrows_or_keeps(mut candidate: crate::HostGrants, mut installed: crate::HostGrants) -> bool {
-+    fn kept<T: PartialEq>(candidate: &[T], installed: &[T]) -> bool {
-+        let mut matched = vec![false; installed.len()];
-+        for entry in candidate {
-+            let Some(index) = (0..installed.len()).find(|&i| !matched[i] && installed[i] == *entry)
-+            else {
-+                return false;
-+            };
-+            matched[index] = true;
-+        }
-+        true
++/// Enrich Layer build (buzz-plugins buzzodz/patches): whether `candidate` grants the
++/// same host access as `installed` except possibly fewer commands, both after
++/// [`effective_grants`]. Every candidate command must equal one installed command
++/// exactly (id, program, args, artifact and byte limits), each installed command
++/// matched at most once, in any order. Every other field, including any a later Buzz
++/// adds, must be equal, so an update that changes one is left for review.
++fn keeps_or_drops_commands(
++    mut candidate: crate::HostGrants,
++    mut installed: crate::HostGrants,
++) -> bool {
++    let mut matched = vec![false; installed.commands.len()];
++    for command in &candidate.commands {
++        let Some(index) = (0..installed.commands.len())
++            .find(|&i| !matched[i] && installed.commands[i] == *command)
++        else {
++            return false;
++        };
++        matched[index] = true;
 +    }
-+    let lists = kept(&candidate.commands, &installed.commands)
-+        && kept(&candidate.processes, &installed.processes)
-+        && kept(&candidate.network_origins, &installed.network_origins);
-+    let flags = [
-+        (candidate.mcp, installed.mcp),
-+        (candidate.files, installed.files),
-+        (candidate.managed_files, installed.managed_files),
-+        (candidate.public_images, installed.public_images),
-+        (candidate.public_pages, installed.public_pages),
-+    ]
-+    .into_iter()
-+    .all(|(candidate, installed)| !candidate || installed);
-+    for grants in [&mut candidate, &mut installed] {
-+        grants.commands.clear();
-+        grants.processes.clear();
-+        grants.network_origins.clear();
-+        grants.mcp = false;
-+        grants.files = false;
-+        grants.managed_files = false;
-+        grants.public_images = false;
-+        grants.public_pages = false;
-+    }
-+    lists && flags && candidate == installed
++    candidate.commands.clear();
++    installed.commands.clear();
++    candidate == installed
 +}
 +
  fn read_receipt(manager: &Manager) -> Result<BTreeSet<String>> {
      match fs::read(manager.root.join(RECEIPT)) {
          Ok(bytes) => serde_json::from_slice(&bytes).map_err(err),
-@@ -593,6 +639,245 @@ mod tests {
+@@ -593,6 +619,324 @@ mod tests {
          assert_eq!(info(&manager, "example.one").unwrap().revision, v1.1);
      }
  
@@ -77,7 +57,7 @@ index 3a219ae..c071084 100644
 +        r#","host":{"commands":[{"id":"machine","program":"sysctl","args":["-n","hw.model"]}]}"#;
 +
 +    #[test]
-+    fn an_update_that_only_removes_host_access_applies_and_one_that_adds_is_held() {
++    fn an_update_that_only_drops_a_command_applies_and_one_that_adds_it_back_is_held() {
 +        let fixture = Fixture::new();
 +        let v1 = fixture.artifact(
 +            "example.one",
@@ -115,8 +95,33 @@ index 3a219ae..c071084 100644
 +        assert_eq!(plugins[0].state, ManagedState::Outdated, "left for review");
 +    }
 +
-+    #[test]
-+    fn a_publisher_change_is_left_for_review_even_when_access_narrows() {
++    /// A folder release of `example.one` with `host`, signed with `key` when given.
++    fn release_folder(
++        fixture: &Fixture,
++        name: &str,
++        host: &str,
++        key: Option<&str>,
++    ) -> std::path::PathBuf {
++        let folder = fixture.sources.path().join(name);
++        fs::create_dir_all(&folder).unwrap();
++        fs::write(
++            folder.join("manifest.json"),
++            format!(r#"{{"id":"example.one","name":"Example example.one","apiVersion":1{host}}}"#),
++        )
++        .unwrap();
++        fs::write(
++            folder.join("plugin.js"),
++            format!("export function apply() {{}} // {name}"),
++        )
++        .unwrap();
++        if let Some(key) = key {
++            crate::sign_release(&folder, key).unwrap();
++        }
++        folder
++    }
++    /// Installs an unsigned `example.one` with two commands from a URL, then pins a
++    /// new entry and applies `folder` as its fetched release.
++    fn update_to_folder(folder: &Path) -> (Vec<Change>, String, String) {
 +        let fixture = Fixture::new();
 +        let v1 = fixture.artifact(
 +            "example.one",
@@ -125,34 +130,43 @@ index 3a219ae..c071084 100644
 +        );
 +        fixture.policy(&[("example.one", &v1, AUTO)]);
 +        let manager = fixture.manager();
-+        fixture.apply(&manager);
-+        let signed = fixture.sources.path().join("signed");
-+        fs::create_dir_all(&signed).unwrap();
-+        fs::write(
-+            signed.join("manifest.json"),
-+            format!(
-+                r#"{{"id":"example.one","name":"Example example.one","apiVersion":1{ONE_COMMAND}}}"#
-+            ),
-+        )
-+        .unwrap();
-+        fs::write(signed.join("plugin.js"), "export function apply() {} // 2").unwrap();
-+        crate::sign_release(&signed, &"01".repeat(32)).unwrap();
-+        let v2 = (format!("{BASE}signed.json"), "b".repeat(64));
++        assert_eq!(fixture.apply(&manager).len(), 1);
++        let v2 = (format!("{BASE}folder.json"), "b".repeat(64));
 +        fixture.policy(&[("example.one", &v2, AUTO)]);
-+        let fetch = |_: &Manager, _: &ManagedPlugin| imports::prepare_folder(Path::new(&signed));
-+        assert!(apply(&manager, &fetch).unwrap().is_empty());
-+        assert_eq!(info(&manager, "example.one").unwrap().revision, v1.1);
++        let fetch = |_: &Manager, _: &ManagedPlugin| imports::prepare_folder(folder);
++        let changes = apply(&manager, &fetch).unwrap();
++        (
++            changes,
++            v1.1,
++            info(&manager, "example.one").unwrap().revision,
++        )
 +    }
 +
-+    /// [`narrows_or_keeps`] on two `host` objects, normalised as `apply_one` does.
++    #[test]
++    fn a_publisher_change_is_left_for_review_even_when_only_a_command_is_dropped() {
++        let fixture = Fixture::new();
++        // Control: the same release unsigned (same publisher, none) applies, so the
++        // signed case below is held for its publisher, not for fetching or installing.
++        let unsigned = release_folder(&fixture, "unsigned", ONE_COMMAND, None);
++        let (changes, v1, now) = update_to_folder(&unsigned);
++        assert_eq!(changes.len(), 1);
++        assert_eq!(changes[0].action, Action::Updated);
++        assert_ne!(now, v1);
++        let signed = release_folder(&fixture, "signed", ONE_COMMAND, Some(&"01".repeat(32)));
++        let (changes, v1, now) = update_to_folder(&signed);
++        assert!(changes.is_empty(), "no publisher -> a publisher");
++        assert_eq!(now, v1);
++    }
++
++    /// [`keeps_or_drops_commands`] on two `host` objects, normalised as `apply_one` does.
 +    fn not_widened(candidate: &str, installed: &str) -> bool {
 +        let grants = |json: &str| effective_grants(serde_json::from_str(json).unwrap());
-+        narrows_or_keeps(grants(candidate), grants(installed))
++        keeps_or_drops_commands(grants(candidate), grants(installed))
 +    }
 +    const HOST: &str = r#"{
 +        "commands": [
 +            {"id": "version", "program": "plutil", "args": ["-p"], "maxOutputBytes": 100},
-+            {"id": "tool", "program": "tool", "args": [], "artifact": {"path": "~/bin/tool", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
++            {"id": "tool", "program": "tool", "args": [], "maxInputBytes": 10, "artifact": {"path": "~/bin/tool", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "siblings": [{"name": "lib.so", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]}}
 +        ],
 +        "processes": [
 +            {"id": "server", "program": "node", "args": ["server.js"], "bundled": true},
@@ -167,6 +181,8 @@ index 3a219ae..c071084 100644
 +        assert_eq!(HOST.matches(from).count(), 1, "{from}");
 +        HOST.replace(from, to)
 +    }
++    const VERSION_COMMAND: &str =
++        r#"{"id": "version", "program": "plutil", "args": ["-p"], "maxOutputBytes": 100},"#;
 +
 +    #[test]
 +    fn identical_and_reordered_access_is_not_widened() {
@@ -174,7 +190,7 @@ index 3a219ae..c071084 100644
 +        assert!(not_widened("{}", "{}"));
 +        let reordered = r#"{
 +            "commands": [
-+                {"id": "tool", "program": "tool", "args": [], "artifact": {"path": "~/bin/tool", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
++                {"id": "tool", "program": "tool", "args": [], "maxInputBytes": 10, "artifact": {"path": "~/bin/tool", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "siblings": [{"name": "lib.so", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]}},
 +                {"id": "version", "program": "plutil", "args": ["-p"], "maxOutputBytes": 100}
 +            ],
 +            "processes": [
@@ -185,8 +201,13 @@ index 3a219ae..c071084 100644
 +            "agentHooks": ["example.one/hook"],
 +            "mcp": true, "files": true, "managedFiles": true, "publicImages": true, "publicPages": true
 +        }"#;
-+        assert!(not_widened(reordered, HOST));
-+        assert!(not_widened(HOST, reordered));
++        assert!(
++            !not_widened(reordered, HOST),
++            "process and origin order is compared as is"
++        );
++        let swapped = r#"{"commands": [{"id": "b", "program": "b", "args": []}, {"id": "a", "program": "a", "args": []}]}"#;
++        let ordered = r#"{"commands": [{"id": "a", "program": "a", "args": []}, {"id": "b", "program": "b", "args": []}]}"#;
++        assert!(not_widened(swapped, ordered), "commands match in any order");
 +        // effective_grants: an omitted maxOutputBytes is the default.
 +        assert!(not_widened(
 +            r#"{"commands": [{"id": "a", "program": "a", "args": []}]}"#,
@@ -195,30 +216,43 @@ index 3a219ae..c071084 100644
 +    }
 +
 +    #[test]
-+    fn removing_a_command_process_or_origin_is_not_widened() {
-+        let one_command = host_with(
-+            r#"{"id": "version", "program": "plutil", "args": ["-p"], "maxOutputBytes": 100},"#,
-+            "",
-+        );
++    fn only_dropping_commands_is_not_widened() {
++        let one_command = host_with(VERSION_COMMAND, "");
 +        assert!(not_widened(&one_command, HOST));
-+        let one_process = host_with(
-+            r#"{"id": "server", "program": "node", "args": ["server.js"], "bundled": true},"#,
++        let no_commands = host_with(
++            r#"{"id": "tool", "program": "tool", "args": [], "maxInputBytes": 10, "artifact": {"path": "~/bin/tool", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "siblings": [{"name": "lib.so", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]}}"#,
 +            "",
-+        );
-+        assert!(not_widened(&one_process, HOST));
-+        let one_origin = host_with(r#""https://one.example", "#, "");
-+        assert!(not_widened(&one_origin, HOST));
++        )
++        .replace(VERSION_COMMAND, "");
++        assert!(not_widened(&no_commands, HOST));
++        assert!(not_widened(&no_commands, &one_command));
 +        assert!(!not_widened(HOST, &one_command), "a command added");
-+        assert!(!not_widened(HOST, &one_process), "a process added");
-+        assert!(!not_widened(HOST, &one_origin), "an origin added");
++        assert!(!not_widened(&one_command, &no_commands), "a command added");
++        assert!(
++            !not_widened(
++                r#"{"commands": [{"id": "a", "program": "a", "args": []}]}"#,
++                "{}"
++            ),
++            "widening from no host access"
++        );
++        assert!(!not_widened(HOST, "{}"), "widening from no host access");
 +        assert!(
 +            !not_widened("{}", HOST),
-+            "agentHooks, unclassified, must stay equal"
++            "processes, origins and grants dropped"
 +        );
 +    }
 +
 +    #[test]
-+    fn a_grant_may_go_from_true_to_false_only() {
++    fn dropping_a_process_origin_or_grant_is_held() {
++        let one_process = host_with(
++            r#"{"id": "server", "program": "node", "args": ["server.js"], "bundled": true},"#,
++            "",
++        );
++        assert!(!not_widened(&one_process, HOST), "a process dropped");
++        assert!(!not_widened(HOST, &one_process), "a process added");
++        let one_origin = host_with(r#""https://one.example", "#, "");
++        assert!(!not_widened(&one_origin, HOST), "an origin dropped");
++        assert!(!not_widened(HOST, &one_origin), "an origin added");
 +        for flag in [
 +            "mcp",
 +            "files",
@@ -230,13 +264,45 @@ index 3a219ae..c071084 100644
 +                &format!(r#""{flag}": true"#),
 +                &format!(r#""{flag}": false"#),
 +            );
-+            assert!(not_widened(&off, HOST), "{flag} true to false");
++            assert!(!not_widened(&off, HOST), "{flag} true to false");
 +            assert!(!not_widened(HOST, &off), "{flag} false to true");
 +        }
 +    }
 +
 +    #[test]
-+    fn changing_or_dropping_a_field_inside_an_entry_is_held() {
++    fn dropping_a_command_while_changing_anything_else_is_held() {
++        for (from, to) in [
++            (r#""publicPages": true"#, r#""publicPages": false"#),
++            (r#""https://one.example", "#, ""),
++            (
++                r#""https://one.example", "#,
++                r#""https://one.example", "https://three.example", "#,
++            ),
++            (
++                r#"{"id": "agent", "program": "agent"}"#,
++                r#"{"id": "agent", "program": "agent", "agentEnv": true}"#,
++            ),
++            (
++                r#""agentHooks": ["example.one/hook"]"#,
++                r#""agentHooks": ["example.one/hook", "example.one/other"]"#,
++            ),
++            (r#""maxInputBytes": 10"#, r#""maxInputBytes": 20"#),
++        ] {
++            let changed = host_with(from, to).replace(VERSION_COMMAND, "");
++            assert!(!not_widened(&changed, HOST), "{from} -> {to}");
++        }
++        let swapped = host_with(
++            VERSION_COMMAND,
++            r#"{"id": "other", "program": "plutil", "args": ["-p"], "maxOutputBytes": 100},"#,
++        );
++        assert!(
++            !not_widened(&swapped, HOST),
++            "one command dropped, another added"
++        );
++    }
++
++    #[test]
++    fn changing_or_dropping_a_field_inside_a_command_is_held() {
 +        for (from, to) in [
 +            (r#""args": ["-p"]"#, r#""args": ["-p", "-x"]"#),
 +            (r#""args": ["-p"]"#, r#""args": []"#),
@@ -248,22 +314,21 @@ index 3a219ae..c071084 100644
 +                r#", "maxOutputBytes": 100"#,
 +                r#", "maxOutputBytes": 100, "maxInputBytes": 10"#,
 +            ),
++            (r#", "maxInputBytes": 10"#, ""),
++            (r#", "maxInputBytes": 10"#, r#", "maxInputBytes": 20"#),
 +            (
 +                r#""sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa""#,
 +                r#""sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb""#,
 +            ),
++            (r#""path": "~/bin/tool""#, r#""path": "~/bin/other""#),
 +            (
-+                r#", "artifact": {"path": "~/bin/tool", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
++                r#", "siblings": [{"name": "lib.so", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]"#,
 +                "",
 +            ),
++            (r#""name": "lib.so""#, r#""name": "lib2.so""#),
 +            (
-+                r#""args": ["server.js"], "bundled": true"#,
-+                r#""args": ["server.js"]"#,
-+            ),
-+            (r#""args": ["server.js"]"#, r#""args": []"#),
-+            (
-+                r#"{"id": "agent", "program": "agent"}"#,
-+                r#"{"id": "agent", "program": "agent", "agentEnv": true}"#,
++                r#", "artifact": {"path": "~/bin/tool", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "siblings": [{"name": "lib.so", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]}"#,
++                "",
 +            ),
 +        ] {
 +            let changed = host_with(from, to);
@@ -273,14 +338,11 @@ index 3a219ae..c071084 100644
 +
 +    #[test]
 +    fn unclassified_fields_and_duplicates_must_not_change() {
++        let doubled = format!("{VERSION_COMMAND}{VERSION_COMMAND}");
 +        for (from, to) in [
 +            (
 +                r#""agentHooks": ["example.one/hook"]"#,
 +                r#""agentHooks": []"#,
-+            ),
-+            (
-+                r#""agentHooks": ["example.one/hook"]"#,
-+                r#""agentHooks": ["example.one/hook", "example.one/other"]"#,
 +            ),
 +            (
 +                r#""agentHooks": ["example.one/hook"]"#,
@@ -294,10 +356,7 @@ index 3a219ae..c071084 100644
 +                r#""agentHooks": ["example.one/hook"]"#,
 +                r#""agentHooks": ["example.one/hook"], "federatedIdentity": {"authority": "x", "operations": [{"method": "GET", "path": "/"}]}"#,
 +            ),
-+            (
-+                r#""https://one.example", "#,
-+                r#""https://one.example", "https://one.example", "#,
-+            ),
++            (VERSION_COMMAND, doubled.as_str()),
 +        ] {
 +            let changed = host_with(from, to);
 +            assert!(!not_widened(&changed, HOST), "{from} -> {to}");
