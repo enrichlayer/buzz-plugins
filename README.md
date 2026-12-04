@@ -93,7 +93,7 @@ your mobile app last registered for notifications (`mobile`, see below),
 nothing else. EL Hub reports itself too, so its update state shows like any team
 plugin; a report from an older EL Hub that did not list itself counts EL Hub
 as not reported and lowers nobody's status. The **Team status** table on the EL Hub page loads by itself and lists
-each person with a **Status** and plain-text **Details**. Status counts team
+each person with a **Status**, **Mobile** and plain-text **Details**. Status counts team
 plugins only: **Up to date**, **Partially up to date**, **Not up to date**,
 **Not installed** (no report) or **Old EL Hub**. Details name the plugins:
 **Out of date**, **Not installed**, **Installed**, **Not checked for updates**,
@@ -101,17 +101,21 @@ plugins only: **Up to date**, **Partially up to date**, **Not up to date**,
 **Last update** says when their EL Hub last reported (exact time on hover). The
 table updates row by row as reports arrive, without reloading.
 
-**Mobile: yes (notifications last registered 2 days ago)** in Details means
-that person's Buzz mobile app registered for notifications in this community,
-and on which day it last did (**today**, **yesterday** or **N days ago**,
-counted in UTC days). Turning notifications off also counts as a registration,
+**Mobile** says **Yes · 2 days ago** when that person's Buzz mobile app
+registered for notifications in this community, and on which day it last did
+(**today**, **yesterday** or **N days ago**, counted in UTC days; the date is
+on hover), or a quiet **—** when nothing is known, which is not a no. A line
+under the table says so. `hub_get_team_status` and `hub/report.mjs`, which
+have no columns, keep it as a Details line: **Mobile: yes (notifications last
+registered 2 days ago)**. In a narrow window the table becomes one card per
+person, with the cell labelled **Mobile:**. Turning notifications off also counts as a registration,
 so the line does not say whether notifications are on now. Their own EL Hub
 finds this out by reading their own notification registrations (kind 30350,
 which the relay shows only to them) and adds the day to their report
 (`mobile.seenAt`, rounded down to the start of the UTC day, never the time of
 day), so teammates can see it. EL Hub keeps the day after the registration
 expires, so the line also shows people who used the app once. It cannot tell
-whether the app is still installed, or iPhone from Android. It shows nothing,
+whether the app is still installed, or iPhone from Android. It shows **—**,
 rather than "no", for someone who never turned notifications on in the mobile
 app, whose EL Hub is not installed, is older or has not been opened since, or
 whose EL Hub could not read their registrations. It does not change the Status
@@ -329,10 +333,13 @@ informational notice above the plugin list: *Automatic updates can't run on
 this Buzz version (1.0.1). Everything else works: choose Update on a plugin that
 is out of date and approve it in Buzz.* It ends with *To get them back
 (optional), install a supported Buzz such as 1.0.11 from
-github.com/block/buzz-app/releases/latest*, or, on a new preview, *They come
+github.com/block/buzz-app/releases/latest, or the latest preview from
+github.com/block/buzz-app/releases* (plain text: Buzz gives plugins no safe
+way to open a web address), or, on a new preview, *They come
 back by themselves once EL Hub's updater for this preview is published* (no
 time is promised). Its status report says so too, and
-**Team status** flags the person (**Silent updates off: on Buzz 1.0.1 …**, and
+**Team status** flags the person (**Automatic updates off on this Buzz (1.0.1);
+they update with Update in EL Hub.**, and
 *N on an unsupported Buzz* in the header). The supported versions come from
 `buzz-versions.json` on the `managed-policy` release, written by the buzzodz
 workflow (`{ supported, stable }`, versions with a published release; `stable`

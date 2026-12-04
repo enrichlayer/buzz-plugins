@@ -170,7 +170,8 @@ test("a new preview without a buzzodz yet is told to wait; an old one to install
   assert.equal(wait.text, "Automatic updates can't run on this Buzz version (1.0.12-preview.4). Choose Update: Buzz opens its review, and you approve Linear once.");
   // The page notice: what works now first; a supported Buzz only as the optional way back to automatic updates.
   assert.equal(unsupportedBuzzText("1.0.12-preview.4", "1.0.11"), "Automatic updates can't run on this Buzz version (1.0.12-preview.4). Everything else works: choose Update on a plugin that is out of date and approve it in Buzz. They come back by themselves once EL Hub's updater for this preview is published.");
-  assert.equal(unsupportedBuzzText("1.0.1", "1.0.11"), "Automatic updates can't run on this Buzz version (1.0.1). Everything else works: choose Update on a plugin that is out of date and approve it in Buzz. To get them back (optional), install a supported Buzz such as 1.0.11 from github.com/block/buzz-app/releases/latest.");
+  assert.equal(unsupportedBuzzText("1.0.1", "1.0.11"), "Automatic updates can't run on this Buzz version (1.0.1). Everything else works: choose Update on a plugin that is out of date and approve it in Buzz. To get them back (optional), install a supported Buzz such as 1.0.11 from github.com/block/buzz-app/releases/latest, or the latest preview from github.com/block/buzz-app/releases.");
+  assert.match(unsupportedBuzzText("1.0.1", null), /install a supported Buzz from github\.com\/block\/buzz-app\/releases\/latest, or the latest preview from github\.com\/block\/buzz-app\/releases\.$/);
 
   assert.match(unsupportedBuzzDetail("1.0.12-preview.4"), /a preview EL Hub has no updater for yet\. On a new preview they resume by themselves once its updater is published; an older preview needs the current stable Buzz\.$/);
   assert.doesNotMatch(unsupportedBuzzDetail("1.0.12-preview.4"), /hour/);
@@ -194,9 +195,11 @@ test("Team status flags people on an unsupported Buzz; reports without it read a
   const [row] = team.rows;
   assert.equal(row.issues.unsupportedBuzz, "1.0.1");
   assert.equal(team.counts.unsupportedBuzz, 1);
-  const detail = "Silent updates off: on Buzz 1.0.1, which EL Hub cannot update on. Needs the current stable Buzz.";
+  // Update works on such a Buzz, so the line no longer says it needs another Buzz.
+  const detail = "Automatic updates off on this Buzz (1.0.1); they update with Update in EL Hub.";
   assert.deepEqual(personDetails(row, [{ id: "enrichlayer.a", name: "A", required: true }])[0], { text: detail });
-  assert.match(statusTitle(row.status, row.issues), /Silent updates off: on Buzz 1\.0\.1/);
+  assert.doesNotMatch(detail, /cannot update|Needs the current stable/);
+  assert.match(statusTitle(row.status, row.issues), /Automatic updates off on this Buzz \(1\.0\.1\)/);
   assert.equal(teamStatusLine(row), `All set & up to date · ${detail}`);
   assert.match(teamSummary(team.counts), /1 on an unsupported Buzz \(no silent updates\)/);
   assert.match(statusLine(statusCounts(team.rows)), /· 1 on an unsupported Buzz$/);

@@ -5,6 +5,7 @@ import {
   CATALOG, MOBILE_LEASE_KIND, REPORT_REFRESH_MS, STATUS_D, STATUS_KIND,
   apply, buildStatusPayload, buildTeamRows, collectDiagnostics, formatTeamReport, groupTeam, mobileAge, mobileDiagnostics, mobileLeaseSummary,
   nextMobileSeen, parseMobileEntry, parseStatusEvent, personDetails, readMobileSeen, reportKey, teamStatusModel, writeMobileSeen,
+  MOBILE_UNKNOWN_TITLE, mobileCell,
 } from "./plugin.js";
 import { announced } from "./test-helpers.mjs";
 
@@ -154,7 +155,29 @@ const parsed = (n, mobile, payloadExtra = {}) => {
   return [pk(n), parseStatusEvent(reportEvent(pk(n), payload))];
 };
 
-test("mobile: Team status Details, the agent tool JSON and the CLI show one line when the report says so, nothing otherwise", () => {
+test("mobile: Team status has its own Mobile cell (Yes · age, or — for unknown), with the exact UTC day and meaning in its title", () => {
+  const yes = (text, day) => ({ text, age: text.slice("Yes · ".length), known: true,
+    title: `The Buzz mobile app registered for notifications on ${day} (UTC). EL Hub cannot tell whether the app is still installed.` });
+  assert.deepEqual(mobileCell(DAY0 * 1000, NOW), yes("Yes · today", "2026-12-03"));
+  assert.deepEqual(mobileCell((DAY0 - 86400) * 1000, NOW), yes("Yes · yesterday", "2026-12-02"));
+  assert.deepEqual(mobileCell((DAY0 - 12 * 86400) * 1000, NOW), yes("Yes · 12 days ago", "2026-11-21"));
+  const unknown = { text: "—", age: null, known: false, title: MOBILE_UNKNOWN_TITLE };
+  assert.deepEqual(mobileCell(undefined, NOW), unknown);
+  assert.equal(MOBILE_UNKNOWN_TITLE, "No mobile registration seen. This is not a no: the person may use mobile with notifications never turned on, or their EL Hub is not installed or is older than v31.");
+
+  const team = teamOf(new Map([parsed(1, { seenAt: NOW_S - 7200 }), parsed(2, { seenAt: NOW_S - 12 * 86400 }), parsed(3, null)]));
+  const model = teamStatusModel(team, pk(9), NOW);
+  const row = (n) => model.rows.find((r) => r.pubkey === pk(n));
+  assert.equal(row(1).mobile.text, "Yes · today");
+  assert.equal(row(2).mobile.text, "Yes · 12 days ago");
+  assert.deepEqual(row(3).mobile, unknown);
+  for (const n of [1, 2, 3]) assert.ok(!row(n).details.some((l) => l.text.startsWith("Mobile")), "the table shows it once, in its own column");
+  // No report at all: unknown too.
+  const none = teamStatusModel(buildTeamRows({ roster: [{ pubkey: pk(6), role: "member" }], reports: new Map(), catalog, now: NOW }), pk(9), NOW);
+  assert.deepEqual(none.rows[0].mobile, unknown);
+});
+
+test("mobile: the agent tool JSON and the CLI (no columns) show one Details line when the report says so, nothing otherwise", () => {
   const reports = new Map([
     parsed(1, { seenAt: NOW_S - 2 * 86400 }),
     parsed(2, { seenAt: NOW_S - 40 * 86400 }),
@@ -177,7 +200,8 @@ test("mobile: Team status Details, the agent tool JSON and the CLI show one line
   const model = teamStatusModel(team, pk(9), NOW);
   assert.deepEqual(new Set(model.rows.map((r) => r.chip.label)), new Set(["Up to date"]));
   assert.equal(model.counts.upToDate, 5);
-  assert.equal(model.rows.find((r) => r.pubkey === pk(1)).details.at(-1).text, "Mobile: yes (notifications last registered 2 days ago)");
+  assert.equal(model.rows.find((r) => r.pubkey === pk(1)).mobile.text, "Yes · 2 days ago");
+  assert.deepEqual(model.rows.find((r) => r.pubkey === pk(1)).details, [{ text: "All plugins installed and up to date." }], "not twice in the table");
 
   const report = groupTeam(team, { now: NOW, filter: "all" });
   const person = (n) => report.groups.allSet.find((p) => p.pubkey === pk(n));
@@ -193,16 +217,17 @@ test("mobile: Team status Details, the agent tool JSON and the CLI show one line
 
 test("mobile: an open table's Mobile age moves on when the UTC day changes; other rows keep their cached object", () => {
   const team = teamOf(new Map([parsed(1, { seenAt: NOW_S - 3600 }), parsed(2, null)]));
-  const mobileText = (model) => model.rows.find((r) => r.pubkey === pk(1)).details.at(-1).text;
+  const mobileText = (model) => model.rows.find((r) => r.pubkey === pk(1)).mobile.text;
   const first = teamStatusModel(team, pk(9), NOW);
-  assert.equal(mobileText(first), "Mobile: yes (notifications last registered today)");
+  assert.equal(mobileText(first), "Yes · today");
   const sameDay = teamStatusModel(team, pk(9), NOW + 11 * H);
   assert.deepEqual(sameDay.rows.map((r) => r.pubkey), first.rows.map((r) => r.pubkey));
   sameDay.rows.forEach((r, i) => assert.equal(r, first.rows[i], "same UTC day: the same row objects, so nothing re-renders"));
   const nextDay = teamStatusModel(team, pk(9), NOW + 13 * H);
-  assert.equal(mobileText(nextDay), "Mobile: yes (notifications last registered yesterday)");
+  assert.equal(mobileText(nextDay), "Yes · yesterday");
   assert.equal(nextDay.rows.find((r) => r.pubkey === pk(2)), first.rows.find((r) => r.pubkey === pk(2)), "a row without a Mobile line stays cached");
-  assert.equal(mobileText(teamStatusModel(team, pk(9), NOW + 3 * D)), "Mobile: yes (notifications last registered 3 days ago)");
+  assert.equal(mobileText(teamStatusModel(team, pk(9), NOW + 3 * D)), "Yes · 3 days ago");
+  assert.equal(nextDay.rows.find((r) => r.pubkey === pk(2)).mobile.text, "—");
 });
 
 test("mobile: old reports (no field, v1, an old EL Hub) read as before and show no Mobile line", () => {
@@ -213,6 +238,7 @@ test("mobile: old reports (no field, v1, an old EL Hub) read as before and show 
     assert.equal("mobileSeenAt" in r, false);
     assert.ok(!personDetails(r, team.columns, NOW).some((l) => l.text.startsWith("Mobile")));
   }
+  for (const r of teamStatusModel(team, pk(9), NOW).rows) assert.equal(r.mobile.text, "—", "old reports: unknown in the Mobile column");
   // No report at all: the no-report line only.
   const none = buildTeamRows({ roster: [{ pubkey: pk(6), role: "member" }], reports: new Map(), catalog, now: NOW });
   assert.deepEqual(personDetails(none.rows[0], none.columns, NOW), [{ text: "EL Hub is not installed or has never been opened." }]);

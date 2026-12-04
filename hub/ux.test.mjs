@@ -192,7 +192,9 @@ function teamSession(viewerRole) {
     ev(RELAY, ROSTER_KIND, [["member", viewer, viewerRole], ["member", pk(2), "member"], ["member", pk(3), "member"], ["member", pk(4), "member"]]),
     ev(viewer, PROFILE_KIND, [], JSON.stringify({ name: "Olga" })), ev(pk(2), PROFILE_KIND, [], JSON.stringify({ name: "Ben" })),
     ev(pk(3), PROFILE_KIND, [], JSON.stringify({ name: "agent-one" })), ev(pk(4), PROFILE_KIND, [], JSON.stringify({ name: "Cat" })),
-    ev(viewer, STATUS_KIND, [["d", STATUS_D]], JSON.stringify({ v: 2, plugins: Object.fromEntries(CATALOG.map((c) => [c.id, current])), catalog: CATALOG.map((c) => c.id) })),
+    // Olga: her mobile app registered for notifications 12 UTC days ago.
+    ev(viewer, STATUS_KIND, [["d", STATUS_D]], JSON.stringify({ v: 2, plugins: Object.fromEntries(CATALOG.map((c) => [c.id, current])), catalog: CATALOG.map((c) => c.id),
+      mobile: { seenAt: Math.floor(NOW / 1000) - 12 * 86400 } })),
     // Ben: partly set up, with an update waiting, an unchecked plugin, optional extras and a retired plugin.
     ev(pk(2), STATUS_KIND, [["d", STATUS_D]], JSON.stringify({ v: 2, catalog: CATALOG.map((c) => c.id), retired: ["enrichlayer.setup"], plugins: {
       "enrichlayer.el-buzz-theme": current, "enrichlayer.linear": { ...current, update: "available" }, "enrichlayer.annotations": { state: "not-installed" },
@@ -242,12 +244,31 @@ test("Team status: an always-visible Name / Status / Details table in plain text
   tree = p.view();
   const table = find(section(), (n) => n.type === "table")[0];
   assert.ok(table, "a real table");
-  assert.deepEqual(find(find(table, (n) => n.type === "thead")[0], (n) => n.type === "th").map(text), ["Name", "Status", "Details", "Last update"]);
-  assert.equal(find(table, (n) => n.type === "col").length, 4, "four fixed columns, no per-plugin columns");
+  assert.deepEqual(find(find(table, (n) => n.type === "thead")[0], (n) => n.type === "th").map(text), ["Name", "Status", "Mobile", "Details", "Last update"]);
+  assert.equal(find(table, (n) => n.type === "col").length, 5, "five fixed columns, no per-plugin columns");
   // Rows: Not installed first, then Partially, then Up to date.
   const rows = find(table, (n) => n.type === "tr" && n.props["data-status"]);
   assert.deepEqual(rows.map((r) => [nameOf(r), r.props["data-status"]]), [["Cat", "not-installed"], ["Ben", "partial"], ["Olga", "up-to-date"]]);
-  for (const r of rows) assert.equal(find(r, (n) => n.type === "td" || n.type === "th").length, 4);
+  for (const r of rows) assert.equal(find(r, (n) => n.type === "td" || n.type === "th").length, 5);
+  // Every cell names its column for the narrow (card) layout; Mobile is its own cell, a quiet — when unknown.
+  for (const r of rows) assert.deepEqual(find(r, (n) => n.type === "td" || n.type === "th").map((c) => c.props["data-label"]), ["Name", "Status", "Mobile", "Details", "Last update"]);
+  const mobile = (r) => find(find(r, (n) => n.props?.["data-label"] === "Mobile")[0], (n) => n.props?.["data-el-mobile"])[0];
+  for (const r of rows.slice(0, 2)) {
+    assert.equal(text(mobile(r)), "—", "no report, or a report without a mobile day: unknown");
+    assert.equal(mobile(r).props["data-el-quiet"], "");
+    assert.match(mobile(r).props.title, /^No mobile registration seen\. This is not a no/);
+  }
+  assert.equal(text(mobile(rows[2])), "Yes · 12 days ago");
+  assert.equal(mobile(rows[2]).props["data-el-quiet"], undefined);
+  assert.deepEqual(mobile(rows[2]).children.filter((c) => typeof c === "object").map(text), ["Yes ·", "12 days ago"], "each phrase stays whole");
+  assert.match(mobile(rows[2]).props.title, /^The Buzz mobile app registered for notifications on \d{4}-\d\d-\d\d \(UTC\)\. EL Hub cannot tell whether the app is still installed\.$/);
+  // Narrow layout: cards, with the Mobile cell labelled from its data-label; the five columns leave Details its room.
+  const css = text(find(tree, (n) => n.type === "style")[0]);
+  const narrow = css.slice(css.indexOf("@container (max-width: 51.99rem)"));
+  assert.match(narrow, /^@container \(max-width: 51\.99rem\) \{[^@]*\[data-el-team-table\] :is\(tbody,tr,th,td\) \{ display: block; \}[^@]*td\[data-label="Mobile"\]::before \{ content: attr\(data-label\) ": "/);
+  assert.match(css, /col\[data-el-col="mobile"\] \{ width: 8\.5rem; \}/);
+  assert.match(css, /\[data-el-mobile\] > span \{ white-space: nowrap; \}/);
+  assert.match(text(section()), /Mobile shows who has turned on notifications in the Buzz mobile app; — means unknown, not no\./);
   const updated = (r) => find(find(r, (n) => n.props?.["data-label"] === "Last update")[0], (n) => n.type === "span")[0];
   assert.equal(text(updated(rows[0])), "Never", "no report");
   assert.match(text(updated(rows[2])), /ago$/);
@@ -336,7 +357,7 @@ test("Team status: a member sees only the hidden-agents count, with no controls"
   await settle();
   const tree = p.view();
   const table = find(tree, (n) => n.type === "table")[0];
-  assert.deepEqual(find(table, (n) => n.type === "th" && n.props.scope === "col").map(text), ["Name", "Status", "Details", "Last update"]);
+  assert.deepEqual(find(table, (n) => n.type === "th" && n.props.scope === "col").map(text), ["Name", "Status", "Mobile", "Details", "Last update"]);
   const section = text(find(tree, (n) => n.props?.["data-el-section"] === "team-status")[0]);
   assert.match(section, /Showing people only\. 1 agent hidden\./);
   assert.doesNotMatch(section, /Manage|Hide agents|Agents showing up here/);

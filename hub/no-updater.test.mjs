@@ -94,7 +94,8 @@ test("Buzz 1.0.1 (no updater): Update opens Buzz's review at the published pin; 
 
     const notice = find(t.view(), (n) => n.props?.["data-el-section"] === "silent-updates")[0];
     assert.equal(notice.props["data-el-notice"], "", "informational, not an alert");
-    assert.equal(text(notice), "Automatic updates can't run on this Buzz version (1.0.1). Everything else works: choose Update on a plugin that is out of date and approve it in Buzz. To get them back (optional), install a supported Buzz such as 1.0.11 from github.com/block/buzz-app/releases/latest.");
+    assert.equal(text(notice), "Automatic updates can't run on this Buzz version (1.0.1). Everything else works: choose Update on a plugin that is out of date and approve it in Buzz. To get them back (optional), install a supported Buzz such as 1.0.11 from github.com/block/buzz-app/releases/latest, or the latest preview from github.com/block/buzz-app/releases.");
+    assert.equal(find(notice, (n) => n.type === "a").length, 0, "plain text: Buzz gives plugins no safe way to open a web address");
   } finally { t.restore(); }
 });
 
