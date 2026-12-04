@@ -220,3 +220,75 @@ for (const [label, key, response, expected] of [
     assert.ok(notified);
   });
 }
+
+/** Specificity [ids, classes, types] of one selector, enough for the selectors in these sheets. */
+function specificity(selector) {
+  const total = [0, 0, 0];
+  const add = (s) => s.forEach((n, k) => { total[k] += n; });
+  const identEnd = (i) => { while (i < selector.length && /[\w-]/.test(selector[i])) i++; return i; };
+  const closeParen = (i) => { for (let depth = 0; ; i++) { if (selector[i] === "(") depth++; else if (selector[i] === ")" && --depth === 0) return i; } };
+  for (let i = 0; i < selector.length;) {
+    const ch = selector[i];
+    if (ch === "#") { total[0]++; i = identEnd(i + 1); }
+    else if (ch === ".") { total[1]++; i = identEnd(i + 1); }
+    else if (ch === "[") { total[1]++; i = selector.indexOf("]", i) + 1; }
+    else if (ch === ":") {
+      const end = identEnd(i + 1), name = selector.slice(i + 1, end);
+      i = end;
+      if (selector[i] !== "(") { total[1]++; continue; }
+      const close = closeParen(i), args = selector.slice(i + 1, close);
+      i = close + 1;
+      if (name === "where") continue;
+      if (["is", "not", "has"].includes(name)) add(selectorList(args).map(specificity).reduce((a, b) => (compareSpecificity(a, b) >= 0 ? a : b)));
+      else total[1]++;
+    } else if (/[a-z]/i.test(ch)) { total[2]++; i = identEnd(i); }
+    else i++;
+  }
+  return total;
+}
+const compareSpecificity = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+function selectorList(text) {
+  const parts = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if ("([".includes(text[i])) depth++;
+    else if (")]".includes(text[i])) depth--;
+    else if (text[i] === "," && depth === 0) { parts.push(text.slice(start, i)); start = i + 1; }
+  }
+  return [...parts, text.slice(start)].map((part) => part.trim());
+}
+/** The display a browser gives `element`: the matching declaration with the highest specificity, later winning ties. */
+function cascadedDisplay(element) {
+  let winner = null;
+  for (const sheet of element.ownerDocument.styleSheets) {
+    for (const rule of sheet.cssRules) {
+      const display = rule.style?.getPropertyValue("display");
+      if (!display) continue;
+      for (const selector of selectorList(rule.selectorText)) {
+        if (selector.includes("::") || !element.matches(selector)) continue;
+        const weight = specificity(selector);
+        if (!winner || compareSpecificity(weight, winner.weight) >= 0) winner = { weight, display, selector };
+      }
+    }
+  }
+  return winner;
+}
+
+test("Preview styles: a plugin's hide rule keeps a reused preview link hidden (Standups' bare-ID fallback)", (t) => {
+  harness(t, { key: null });
+  // Standups draws Linear's preview and, after it, a bare-ID link with the same hook that it hides.
+  // Its sheet goes first here, so only specificity, not source order, can keep the link hidden.
+  const host = document.createElement("style");
+  host.textContent = ".el-daily a[data-el-linear-preview] { display:grid; }\n.el-daily .el-ticket > a + a[data-el-linear-preview] { display:none; }";
+  document.head.prepend(host);
+  document.querySelector("main").innerHTML = `<div class="el-daily"><div class="el-ticket">
+    <a data-el-linear-preview href="https://linear.app/el/issue/GRO-1442"><span class="el-preview-heading"><small>GRO-1442</small></span><strong>Title</strong></a>
+    <a data-el-linear-preview href="https://linear.app/el/issue/GRO-1442">GRO-1442</a></div></div>
+    <p><a data-el-linear-preview href="https://linear.app/el/issue/GRO-7">card</a></p>`;
+  const [preview, bareId, elsewhere] = document.querySelectorAll("a");
+  assert.equal(cascadedDisplay(bareId).display, "none");
+  assert.equal(cascadedDisplay(preview).display, "grid");
+  // Without a host rule, Linear's own card layout applies.
+  assert.equal(cascadedDisplay(elsewhere).display, "flex");
+  assert.equal(cascadedDisplay(preview.querySelector(".el-preview-heading")).display, "flex");
+});
