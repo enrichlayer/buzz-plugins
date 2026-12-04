@@ -886,6 +886,18 @@ const styles = {
 
 const boardSelectStyle = { ...styles.input, width: "100%", fontSize: "12px", cursor: "pointer" };
 
+/**
+ * Container widths (rem) at which Journey may lay its stages side by side. relayMinWidth picks the
+ * smallest that fits every label on one line (about .5rem per character at 12px plus the marker gap);
+ * "none" keeps it vertical, as with ten states such as "Image Production".
+ */
+const RELAY_WIDTHS = [24, 32, 40, 48, 56, 64, 72, 80];
+export function relayMinWidth(stages) {
+  const longest = Math.max(0, ...stages.map((stage) => String(stage.label ?? "").length));
+  const needed = stages.length * Math.max(4.5, longest * 0.5 + 1.25);
+  return RELAY_WIDTHS.find((width) => width >= needed) ?? "none";
+}
+
 const LINEAR_CSS = `
 a[data-el-linear-preview] {
   display:grid; gap:.25rem; box-sizing:border-box; width:fit-content; max-width:min(100%,36rem);
@@ -1020,7 +1032,7 @@ a[data-el-linear-preview] .el-preview-heading { display:flex; align-items:center
 [data-el-linear] .el-notice[role=alert] { color:var(--red-11,#f4a6b5); }
 [data-el-linear] .el-properties { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 24px; margin:4px 0 12px; padding:16px 0; border-block:1px solid var(--border); }
 [data-el-linear] .el-properties dt { font-size:.75rem; color:var(--neutral-11); margin-bottom:4px; }
-[data-el-linear] .el-properties dd { margin:0; font-size:.875rem; overflow-wrap:anywhere; }
+[data-el-linear] .el-properties dd { margin:0; font-size:.875rem; overflow-wrap:break-word; }
 [data-el-linear] .el-rich-text { font-size:1rem; line-height:1.65; overflow-wrap:anywhere; }
 [data-el-linear] .el-rich-text :is(p,ul,ol,pre) { margin:0 0 1rem; }
 [data-el-linear] .el-rich-text :is(h2,h3,h4,h5,h6) { font-size:1.0625rem; line-height:1.35; font-weight:600; margin:1.75rem 0 .75rem; }
@@ -1102,28 +1114,40 @@ a[data-el-linear-preview] .el-preview-heading { display:flex; align-items:center
 [data-el-linear] .el-rel-link { color:var(--accent-11); text-decoration:underline; text-underline-offset:.2em; text-align:left; border:0; padding:2px; font:inherit; background:transparent; cursor:pointer; }
 @container (max-width:560px) { [data-el-linear] .el-issue-row { grid-template-columns:72px minmax(0,1fr) !important; } [data-el-linear] .el-issue-row > :last-child { grid-column:2; } [data-el-linear] .el-list-head { display:none; } [data-el-linear] .el-properties { grid-template-columns:1fr; } }
 @media (max-width: 640px) { [data-el-linear]:not([data-el-page-stack]) { padding: 16px !important; } [data-el-linear] li button { grid-template-columns: 70px minmax(0,1fr) !important; } [data-el-linear] li button > :last-child { grid-column: 2; } }
-[data-el-linear] .el-relay { display:flex; list-style:none; margin:0; padding:0; max-width:760px; }
-[data-el-linear] .el-relay li { flex:1 1 0; min-width:0; position:relative; display:grid; justify-items:center; align-content:start; gap:2px; text-align:center; font-size:12px; padding:0 2px; }
-[data-el-linear] .el-relay li::before { content:""; position:absolute; top:6px; right:50%; width:100%; height:2px; background:var(--border); }
+/* Journey: a vertical stepper (marker and line on the left, the label on one line, wrapping only at
+ * spaces) unless its own container fits every label side by side; see relayMinWidth and RELAY_WIDTHS. */
+[data-el-linear] .el-journey { container:el-journey / inline-size; }
+[data-el-linear] .el-relay { display:grid; list-style:none; margin:0; padding:0; }
+[data-el-linear] .el-relay li { position:relative; display:grid; grid-template-columns:14px minmax(0,1fr) auto; align-items:center; column-gap:10px; padding:5px 0; font-size:13px; text-align:start; }
+[data-el-linear] .el-relay li::before { content:""; position:absolute; left:6px; top:-50%; width:2px; height:100%; background:var(--border); }
 [data-el-linear] .el-relay li:first-child::before { display:none; }
 [data-el-linear] .el-relay li:is([data-status=done],[data-status=current],[data-status=stopped])::before { background:var(--accent-9); }
 [data-el-linear] .el-relay-node { position:relative; z-index:1; width:14px; height:14px; box-sizing:border-box; border-radius:50%; border:2px solid var(--neutral-8); background:var(--neutral-1,var(--background)); }
 [data-el-linear] .el-relay [data-status=done] .el-relay-node { background:var(--accent-9); border-color:var(--accent-9); }
-[data-el-linear] .el-relay [data-status=current] .el-relay-node { border-color:var(--accent-9); box-shadow:0 0 0 4px var(--accent-overlay,transparent); }
+[data-el-linear] .el-relay [data-status=current] .el-relay-node { background:var(--accent-9); border-color:var(--accent-9); box-shadow:0 0 0 4px var(--accent-overlay,color-mix(in srgb,var(--accent-9) 25%,transparent)); }
 [data-el-linear] .el-relay [data-status=stopped] .el-relay-node { border-color:var(--red-11,#f4a6b5); }
 [data-el-linear] .el-relay [data-status=ahead] { color:var(--neutral-11); }
 [data-el-linear] .el-relay [data-status=ahead] .el-relay-node { border-style:dashed; }
 [data-el-linear] .el-relay [aria-current=step] .el-relay-label { font-weight:600; }
-[data-el-linear] .el-relay-label { overflow-wrap:anywhere; }
+[data-el-linear] .el-relay-label { min-width:0; overflow-wrap:normal; word-break:normal; hyphens:none; }
+${RELAY_WIDTHS.map((width) => `@container el-journey (min-width:${width}rem) {
+  [data-el-linear] .el-relay[data-relay-min="${width}"] { display:flex; }
+  [data-el-linear] .el-relay[data-relay-min="${width}"] li { flex:1 1 0; min-width:0; display:grid; grid-template-columns:none; justify-items:center; align-content:start; gap:2px; padding:0 2px; text-align:center; font-size:12px; }
+  [data-el-linear] .el-relay[data-relay-min="${width}"] li::before { left:auto; top:6px; right:50%; width:100%; height:2px; }
+}`).join("\n")}
 [data-el-linear] .el-relay-note { color:var(--neutral-11); font-size:11px; font-variant-numeric:tabular-nums; }
 [data-el-linear] .el-visually-hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 [data-el-linear] .el-journey { display:grid; gap:12px; max-width:760px; padding:16px 0; border-bottom:1px solid var(--border); }
+[data-el-linear] .el-detail-side .el-journey { max-width:none; }
+/* Planning links read as text: start-aligned and wrapping only at spaces in the narrow sidebar. */
+[data-el-linear] .el-planning button { display:block; width:100%; margin-top:4px; text-align:start; white-space:normal; overflow-wrap:break-word; }
 [data-el-linear] .el-journey h2 { margin:0; }
 [data-el-linear] .el-journey h3 { margin:0 0 6px; font-size:.75rem; font-weight:600; color:var(--neutral-11); }
-[data-el-linear] .el-journey-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 24px; }
+[data-el-linear] .el-journey-columns { display:grid; grid-template-columns:minmax(0,1fr); gap:16px 24px; }
+@container el-journey (min-width:40rem) { [data-el-linear] .el-journey-columns { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 [data-el-linear] :is(.el-handoffs,.el-events) { list-style:none; margin:0; padding:0; }
 [data-el-linear] :is(.el-handoffs,.el-events) li { display:grid; gap:6px; align-items:baseline; padding:6px 0; border-top:1px solid var(--border); }
-[data-el-linear] .el-handoffs li { grid-template-columns:minmax(0,1fr) 1.25rem minmax(0,1fr) 4.5rem; }
+[data-el-linear] .el-handoffs li { grid-template-columns:minmax(0,1fr) 4.5rem; }
 [data-el-linear] :is(.el-handoffs,.el-events) time { text-align:end; }
 [data-el-linear] .el-events li { grid-template-columns:minmax(0,1fr) 4.5rem; }
 [data-el-linear] :is(.el-handoffs,.el-events) time { color:var(--neutral-11); font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
@@ -1140,9 +1164,6 @@ a[data-el-linear-preview] .el-preview-heading { display:flex; align-items:center
 [data-el-linear] .el-since li { display:grid; grid-template-columns:88px minmax(0,1fr) auto; gap:8px; align-items:center; padding:6px 0; border-top:1px solid var(--border); }
 [data-el-linear] .el-since-title { overflow-wrap:anywhere; }
 @container (max-width:560px) {
-  [data-el-linear] .el-journey-columns { grid-template-columns:1fr; }
-  [data-el-linear] .el-relay li { font-size:11px; }
-  [data-el-linear] .el-relay-note { display:none; }
   [data-el-linear] .el-since li { grid-template-columns:minmax(0,1fr) auto; }
   [data-el-linear] .el-since li .el-issue-id { grid-column:1 / -1; }
 }
@@ -1720,7 +1741,7 @@ export function apply(ctx) {
 
   // Adapter for shared UI HandoffRelay; same states and list semantics.
   function Relay({ stages, label }) {
-    return h("ol", { className: "el-relay", "aria-label": label },
+    return h("ol", { className: "el-relay", "aria-label": label, "data-relay-min": relayMinWidth(stages) },
       stages.map((stage) => h("li", { key: stage.id, "data-status": stage.status, "aria-current": stage.current ? "step" : undefined },
         h("span", { className: "el-relay-node", "aria-hidden": true }),
         h("span", { className: "el-relay-label" }, stage.label),
@@ -1740,7 +1761,7 @@ export function apply(ctx) {
         h("div", null,
           h("h3", null, "Handoffs"),
           handoffs.length ? h("ul", { className: "el-handoffs" }, handoffs.map((handoff) => h("li", { key: handoff.id },
-            h("span", null, handoff.from), h("span", { className: "el-handoff-arrow" }, h("span", { "aria-hidden": "true" }, "→"), h("span", { className: "el-visually-hidden" }, " to ")), h("span", null, handoff.to),
+            h("span", null, handoff.from, " ", h("span", { className: "el-handoff-arrow" }, h("span", { "aria-hidden": "true" }, "→"), h("span", { className: "el-visually-hidden" }, " to ")), " ", handoff.to),
             h("time", { dateTime: handoff.at, title: new Date(handoff.at).toLocaleString() }, `${formatSpan(Date.now() - Date.parse(handoff.at))} ago`))))
             : h("p", { style: styles.subtle }, issue.assignee ? `Assigned to ${issue.assignee.displayName}; no handoffs recorded.` : "Unassigned; no handoffs recorded.")),
         h("div", null,
