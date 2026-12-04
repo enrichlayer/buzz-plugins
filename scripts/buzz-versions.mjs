@@ -2,7 +2,8 @@
 // The Buzz versions EL Hub can update team plugins on (team/buzz-versions.json; one buzzodz release each).
 //   node scripts/buzz-versions.mjs new FILE < releases.json
 //        print a JSON array (newest first) of the block/buzz-app releases EL Hub should cover (wanted, below)
-//        that FILE does not list yet, else []. releases.json: GitHub's /repos/block/buzz-app/releases list.
+//        that are newer than every version FILE lists (new, below), else []. releases.json: GitHub's
+//        /repos/block/buzz-app/releases list.
 //        Drafts and anything that is not a vX.Y.Z or vX.Y.Z-<pre> tag are ignored.
 //   node scripts/buzz-versions.mjs add FILE VERSION...
 //        put each VERSION first in FILE (no-op when listed), then trim FILE to the kept set (keep, below)
@@ -14,10 +15,18 @@
 //        (GitHub's release, absent when there is none), SHA256SUMS, SHA256SUMS.sig and RECIPE (each absent when
 //        the release lacks it). RECIPE is the hash of the build recipe the workflow builds with now. Signer:
 //        BUZZ_MANAGED_PLUGINS_SIGNER (default: EL Hub's SILENT_SIGNER).
+//   node scripts/buzz-versions.mjs recipe < build-job.json
+//        print the build recipe hash (recipeHash, below) of the buzzodz workflow's build job, given as JSON
+//        (yq -o=json '.jobs.build' .github/workflows/buzzodz.yml).
+//   node scripts/buzz-versions.mjs retry FAILED.json VERSION...
+//        print a JSON array of the VERSIONs to try again now (retryable, below). FAILED.json: one array per
+//        failed buzzodz run of the last RETRY_WINDOW_HOURS, of the names of that run's failed jobs.
 //
 // The rule (README "Silent updates"). Buzz's own updater puts people on the preview channel, which gets a
 // new pre-release most days, so both channels are covered:
 //   wanted: the newest stable release, plus the MAX_PREVIEWS newest pre-releases newer than it.
+//   new:    the wanted versions newer than the newest version FILE lists, so an older release is never
+//           backfilled.
 //   keep:   FILE's KEEP_STABLE newest stable versions, plus its MAX_PREVIEWS newest previews newer than the
 //           newest stable one it lists.
 // Everything wanted is kept, so a trimmed version is never wanted again (no rebuild loop). Trimming a version
@@ -25,12 +34,13 @@
 // anyone still on it keeps silent updates.
 // The buzzodz workflow runs these hourly and on every build; EL Hub shows `stable` to people on a Buzz
 // without a buzzodz release.
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { SILENT_SIGNER, SUMS_MARKER, parseSums, verifyDetached } from "../hub/plugin.js";
 
-export const MAX_PREVIEWS = 6;
+export const MAX_PREVIEWS = 3;
 export const KEEP_STABLE = 2;
 
 export const isStable = (v) => typeof v === "string" && /^\d+\.\d+\.\d+$/.test(v);
@@ -85,13 +95,13 @@ export function upstreamVersions(releases) {
 export const wantedVersions = (releases) => bounded(upstreamVersions(releases), 1);
 
 /**
- * Wanted versions that are not listed yet (newest first): what the hourly run builds. Only versions newer
- * than every listed stable one, and only those the list keeps once they are added, so the run never builds a
- * version that record trims straight away (which would then be built again every hour).
+ * Wanted versions newer than the newest listed one (newest first): what the hourly run builds. Never an
+ * older release nobody runs any more (no backfill), and only versions the list keeps once they are added, so
+ * the run never builds a version that record trims straight away (which would then be built again every hour).
  */
 export function newReleases(releases, listed) {
-  const stable = newestFirst(listed.filter(isStable))[0];
-  const found = wantedVersions(releases).filter((v) => !listed.includes(v) && (!stable || compareVersions(v, stable) > 0));
+  const newest = newestFirst(listed.filter((v) => ANY.test(v)))[0];
+  const found = wantedVersions(releases).filter((v) => !newest || compareVersions(v, newest) > 0);
   const kept = addVersions(listed, found);
   return found.filter((v) => kept.includes(v));
 }
@@ -143,6 +153,49 @@ export async function releaseProblems(version, files, recipe, signer = SILENT_SI
   return problems;
 }
 
+/** A run script without its blank and comment-only lines (comments do not change the binary). */
+const runCommands = (run) => run.split("\n").filter((line) => line.trim() !== "" && !line.trim().startsWith("#")).join("\n");
+
+const canonical = (value) =>
+  Array.isArray(value) ? value.map(canonical)
+  : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((k) => [k, canonical(value[k])]))
+  : value;
+
+/**
+ * RECIPE: the SHA-256 (hex) of what decides a buzzodz binary, from the workflow's build job (parsed YAML):
+ * its runs-on label and its steps with id source and compile, each without its id and name, with run
+ * scripts reduced to their command lines (blank and comment-only lines dropped), as JSON with sorted keys.
+ * YAML comments, key order, ids, names and every other step do not count.
+ */
+export function recipeHash(buildJob) {
+  const step = (id) => {
+    const found = (buildJob?.steps ?? []).filter((s) => s?.id === id);
+    if (found.length !== 1) throw new Error(`the build job needs exactly one step with id ${id}`);
+    const { id: _id, name: _name, ...rest } = found[0];
+    return typeof rest.run === "string" ? { ...rest, run: runCommands(rest.run) } : rest;
+  };
+  if (buildJob?.["runs-on"] == null) throw new Error("the build job needs runs-on");
+  const parts = canonical([buildJob["runs-on"], step("source"), step("compile")]);
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+}
+
+/** A version whose build or publish failed in this many runs of the last RETRY_WINDOW_HOURS waits. */
+export const MAX_FAILED_RUNS = 3;
+export const RETRY_WINDOW_HOURS = 24;
+
+/**
+ * The versions to try again now: those whose build or publish job failed in fewer than MAX_FAILED_RUNS of
+ * failedRuns (one array per failed run, of its failed job names, e.g. "build (1.0.12, aarch64-apple-darwin)"
+ * or "publish (1.0.12)"). So an unbuildable version costs at most 2 × MAX_FAILED_RUNS macOS jobs a window.
+ */
+export function retryable(versions, failedRuns) {
+  const failedIn = (v) => failedRuns.filter((names) => names.some((name) => {
+    const words = String(name).split(/[\s(),]+/).filter(Boolean);
+    return (words[0] === "build" || words[0] === "publish") && words.includes(v);
+  })).length;
+  return versions.filter((v) => failedIn(v) < MAX_FAILED_RUNS);
+}
+
 const readList = (file) => {
   const list = JSON.parse(readFileSync(file, "utf8"));
   if (!Array.isArray(list) || !list.every((v) => typeof v === "string" && ANY.test(v))) throw new Error(`${file}: not a list of Buzz versions`);
@@ -173,8 +226,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         if (problems.length) build.push(version);
       }
       console.log(JSON.stringify(build));
+    } else if (command === "recipe" && rest.length === 0) {
+      console.log(recipeHash(JSON.parse(readFileSync(0, "utf8"))));
+    } else if (command === "retry" && rest.length >= 1) {
+      const [file, ...versions] = rest;
+      const failedRuns = JSON.parse(readFileSync(file, "utf8"));
+      if (!Array.isArray(failedRuns) || !failedRuns.every(Array.isArray)) throw new Error(`${file}: not a list of job name lists`);
+      for (const version of versions) if (!ANY.test(version)) throw new Error(`not a Buzz version: ${version}`);
+      console.log(JSON.stringify(retryable(versions, failedRuns)));
     } else {
-      throw new Error("Usage: buzz-versions.mjs new FILE < releases.json | add FILE VERSION... | catalog VERSION... | incomplete DIR RECIPE VERSION...");
+      throw new Error("Usage: buzz-versions.mjs new FILE < releases.json | add FILE VERSION... | catalog VERSION... | incomplete DIR RECIPE VERSION... | recipe < build-job.json | retry FAILED.json VERSION...");
     }
   } catch (error) {
     console.error(String(error?.message ?? error));

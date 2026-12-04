@@ -216,16 +216,18 @@ Buzz's own updater puts people on the preview channel, and `block/buzz-app`
 publishes a new `-preview.N` most days at about 10:15 UTC. Every hour (and at
 10:25 and 10:45 UTC) the [buzzodz workflow](.github/workflows/buzzodz.yml)
 lists `block/buzz-app`'s published, non-draft releases and builds, signs and
-publishes `buzzodz-v<version>` for each *wanted* one that
-`team/buzz-versions.json` does not list, then adds them to it on `main`. The
-rule ([`scripts/buzz-versions.mjs`](scripts/buzz-versions.mjs)):
+publishes `buzzodz-v<version>` for each *wanted* one newer than the newest
+version `team/buzz-versions.json` lists, then adds each one whose release is
+out (has `SHA256SUMS.sig`) to it on `main`; a version that failed does not hold
+back the others. The rule ([`scripts/buzz-versions.mjs`](scripts/buzz-versions.mjs)):
 
-- **Wanted:** the newest stable release (a plain `vX.Y.Z` tag) and the 6 newest
+- **Wanted:** the newest stable release (a plain `vX.Y.Z` tag) and the 3 newest
   previews (`vX.Y.Z-…` tags) newer than it. Only versions newer than every
-  listed stable one are built.
-- **Kept in the list:** the 2 newest stable versions and the 6 newest previews
+  listed one are built, so an older release nobody runs any more is never
+  backfilled.
+- **Kept in the list:** the 2 newest stable versions and the 3 newest previews
   newer than the newest of them. When a stable release ships, the previews
-  before it drop out. The list bounds what the workflow looks after (at most 8
+  before it drop out. The list bounds what the workflow looks after (at most 5
   versions): a trimmed version is no longer checked or rebuilt, but its release
   is never deleted, so anyone still on it keeps silent updates.
 
@@ -236,18 +238,37 @@ version's release and build it only when it is not complete
 no release yet; a binary, `SHA256SUMS`, `SHA256SUMS.sig` or `RECIPE` missing;
 `SHA256SUMS` not signed by the current signer; a binary whose SHA-256 differs
 from `SHA256SUMS` (a publish that stopped halfway); or a `RECIPE` other than the
-current one. `RECIPE` is the SHA-256 of what decides the binary: the build
-job's runner and its `source` and `compile` steps, so editing those rebuilds
-every listed version once, and editing anything else rebuilds nothing. A complete
-release is never re-uploaded, so its hashes stay put and no Mac downloads it
-again; a push or hourly run with nothing missing runs no macOS job, and the
-hourly run retries a listed version whose publish failed. To rebuild anyway,
-run the workflow by hand with **rebuild** (every Mac then downloads the new
-binaries). To test detection, run it by hand with **detect**.
+current one. `RECIPE`'s first word is the SHA-256 of what decides the binary
+(`recipeHash`): the build job's `runs-on` label and its `source` and `compile`
+steps without their `id` and `name`, each `run` script reduced to its command
+lines (blank and comment-only lines dropped), as JSON with sorted keys. So
+changing a command, `uses`, `with`, `env` or `working-directory` in those steps,
+or the runner label, rebuilds every listed version once; comments, key order,
+ids, names, other steps and GitHub's updates to the runner image rebuild
+nothing. Its other lines name the run and commit that built the binaries and
+are not compared. A complete release is never re-uploaded, so its hashes stay
+put and no Mac downloads it again; a push or hourly run with nothing missing
+runs no macOS job. To rebuild anyway, run the workflow by hand with
+**rebuild** (every Mac then downloads the new binaries). To test detection,
+run it by hand with **detect**.
+
+A failed build or publish is tried again by later runs. Hourly and detect
+runs skip a version whose build or publish failed in 3 runs of the last 24
+hours, with a warning in the run's annotations and summary, so a tag that never
+builds costs at most 6 macOS jobs a day; pushes and manual runs always try. A
+new version still failing when a newer one is recorded is not tried again.
+
+Only one buzzodz run goes at a time, whatever started it: runs write the same
+releases. GitHub keeps one more waiting and replaces it with any newer one.
+That loses nothing for a push or hourly run, since every run works out what
+to build from the releases (a push run does not look for new Buzz releases;
+the next hourly run does), but a replaced manual run with **versions** or
+**rebuild** has to be started again.
 
 Only the build jobs need macOS: 2 per Buzz version (one per architecture), at
-most 4 at a time so a run stays within the GitHub Free plan's 5 concurrent
-macOS jobs and leaves one for `managed-policy`. Each build job proves its binary
+most 4 at a time, so with one run at a time the workflow stays within the
+GitHub Free plan's 5 concurrent macOS jobs and leaves one for `managed-policy`
+(whose own runs also go one at a time). Each build job proves its binary
 accepts our signer by running it against the published signed team policy
 (checked first with our own script; no policy signed by the current key, no
 build: see *Rotating the signing key* below), so no job that runs a freshly
@@ -258,8 +279,8 @@ Releases are created at `main`, not at the run's commit: GitHub refuses
 (HTTP 403, *Resource not accessible by integration*) to let `GITHUB_TOKEN`
 create a tag at a commit whose `.github/workflows` differ from the default
 branch's, which is what happens when `main` moves on with a workflow change
-while a run is in flight. The release notes and `RECIPE` record the run and
-commit that built the binaries.
+while a run is in flight. `RECIPE` records the run and commit that built the
+current binaries.
 
 The updater writes the policy into Buzz's app data folder before it runs
 `buzzodz`, so Buzz never compares freshly updated plugins with an older

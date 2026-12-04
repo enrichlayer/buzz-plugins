@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 
-import { MAX_PREVIEWS, addVersion, addVersions, catalog, compareStable, compareVersions, keepVersions, newReleases, releaseProblems, wantedVersions } from "./buzz-versions.mjs";
+import { MAX_FAILED_RUNS, MAX_PREVIEWS, addVersion, addVersions, catalog, compareStable, compareVersions, keepVersions, newReleases, recipeHash, releaseProblems, retryable, wantedVersions } from "./buzz-versions.mjs";
 import { effectiveHost, hostChanges, signDetached } from "./managed-policy.mjs";
 import { POLICY_MARKER, SUMS_MARKER, verifyDetached } from "../hub/plugin.js";
 
@@ -78,6 +78,12 @@ test("the hourly run builds new stable and preview releases, bounded", () => {
   assert.deepEqual(newReleases([rel("v1.0.10"), rel("v1.0.9")], ["1.0.9-preview.1"]), ["1.0.10"], "no stable listed yet");
   assert.deepEqual(newReleases([rel("v1.0.12;rm -rf /"), rel("1.0.13"), rel("v1.0.13-x y"), { tag_name: 5 }, null], listed), [], "odd tags are ignored");
   assert.deepEqual(newReleases([rel("v1.0.100"), rel("v1.0.11")], listed), ["1.0.100"], "numeric order");
+  // No backfill: older previews nobody runs any more are never built, only what is newer than the list.
+  const today = ["1.0.12-preview.4", "1.0.12-preview.3", "1.0.11"];
+  const upstream = [4, 3, 2, 1].map((n) => rel(`v1.0.12-preview.${n}`, true)).concat(rel("v1.0.11"));
+  assert.deepEqual(newReleases(upstream, today), [], "preview.1 and preview.2 are not backfilled");
+  assert.deepEqual(newReleases([rel("v1.0.12-preview.5", true), ...upstream], today), ["1.0.12-preview.5"]);
+  assert.deepEqual(newReleases([rel("v1.0.12-preview.3", true), rel("v1.0.11")], ["1.0.12-preview.4", "1.0.11"]), [], "nothing older than the newest listed");
   // A long preview streak: only the newest MAX_PREVIEWS are built.
   const streak = Array.from({ length: 12 }, (_, i) => rel(`v1.0.12-preview.${i + 1}`, true));
   const built = newReleases([...streak, rel("v1.0.11")], listed);
@@ -102,6 +108,65 @@ test("record trims the list; wanted versions are always kept (no rebuild loop)",
     const listed = addVersions(["1.0.12-preview.3", "1.0.11"], newReleases(releases, ["1.0.12-preview.3", "1.0.11"]));
     assert.deepEqual(newReleases(releases, listed), [], JSON.stringify(listed));
   }
+});
+
+test("recipeHash: only what builds the binary counts, not ids, names, comments or key order", () => {
+  const job = () => ({
+    "runs-on": "macos-15",
+    strategy: { matrix: { target: ["aarch64-apple-darwin"] } },
+    steps: [
+      { name: "Fetch the signed team policy", run: "curl policy\n" },
+      { id: "source", name: "Check out Buzz ${{ matrix.version }}", uses: "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+        with: { repository: "block/buzz-app", ref: "v${{ matrix.version }}", path: "buzz", "persist-credentials": false } },
+      { id: "compile", name: "Build buzzodz", "working-directory": "buzz", env: { TARGET: "${{ matrix.target }}" },
+        run: "rustup target add \"$TARGET\"\ncargo build --release --locked -p buzzodz-plugins --bin buzzodz --target \"$TARGET\"\n" },
+      { name: "The binary accepts our signer", run: "buzzodz plugin managed\n" },
+    ],
+  });
+  const base = recipeHash(job());
+  assert.match(base, /^[0-9a-f]{64}$/);
+  const variant = (change) => { const j = job(); change(j, j.steps[1], j.steps[2]); return recipeHash(j); };
+  const same = {
+    "no id or name on other steps, another name": (j, source, compile) => { compile.name = "Compile"; delete source.name; },
+    "comments and blank lines in run": (j, source, compile) => { compile.run = `# The signer check follows.\n\n${compile.run.replace("\n", "\n   # indented comment\n\n")}\n`; },
+    "no trailing newline": (j, source, compile) => { compile.run = compile.run.trimEnd(); },
+    "key order": (j, source, compile) => { j.steps[2] = Object.fromEntries(Object.entries(compile).reverse()); },
+    "other steps and the matrix": (j) => { j.steps[0].run = "curl other\n"; j.steps[3].run = "true\n"; j.strategy.matrix.target.push("x86_64-apple-darwin"); },
+  };
+  for (const [what, change] of Object.entries(same)) assert.equal(variant(change), base, what);
+  const different = {
+    "a changed command": (j, source, compile) => { compile.run = compile.run.replace(" --locked", ""); },
+    "an added command": (j, source, compile) => { compile.run += "strip buzzodz\n"; },
+    "a checkout input": (j, source) => { source.with.ref = "main"; },
+    "an action version": (j, source) => { source.uses = "actions/checkout@v5"; },
+    "a build env": (j, source, compile) => { compile.env.RUSTFLAGS = "-C debuginfo=0"; },
+    "the runner label": (j) => { j["runs-on"] = "macos-14"; },
+  };
+  for (const [what, change] of Object.entries(different)) assert.notEqual(variant(change), base, what);
+  assert.throws(() => variant((j, source) => { delete source.id; }), /id source/);
+  assert.throws(() => variant((j) => { j.steps.push({ id: "compile", run: "x" }); }), /id compile/);
+});
+
+test("retryable: a version that failed in MAX_FAILED_RUNS runs of the window waits", () => {
+  const failedBuild = (v) => [`build (${v}, aarch64-apple-darwin)`, `build (${v}, x86_64-apple-darwin)`, `publish (${v})`];
+  const versions = ["1.0.12", "1.0.12-preview.5"];
+  assert.deepEqual(retryable(versions, []), versions);
+  const runs = Array.from({ length: MAX_FAILED_RUNS }, () => failedBuild("1.0.12-preview.5"));
+  assert.deepEqual(retryable(versions, runs), ["1.0.12"], "1.0.12 is not 1.0.12-preview.5");
+  assert.deepEqual(retryable(versions, runs.slice(1)), versions, "fewer failed runs: try again");
+  assert.deepEqual(retryable(versions, Array.from({ length: MAX_FAILED_RUNS }, () => ["publish (1.0.12)"])), ["1.0.12-preview.5"], "a failed publish counts");
+  assert.deepEqual(retryable(versions, Array.from({ length: MAX_FAILED_RUNS }, () => ["catalog", "record", "versions"])), versions, "other jobs do not count");
+});
+
+test("macOS budget: one buzzodz run at a time (4 build jobs) plus one managed-policy sign job stays within 5", () => {
+  const read = (file) => readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), "utf8");
+  const buzzodz = read("buzzodz.yml"), policy = read("managed-policy.yml");
+  assert.match(buzzodz, /\nconcurrency:\n  group: buzzodz\n  cancel-in-progress: false\n/, "one group for every event");
+  assert.match(policy, /\nconcurrency:\n  group: managed-policy\n  cancel-in-progress: false\n/);
+  assert.equal(buzzodz.match(/runs-on: macos/g).length, 1, "only build runs on macOS");
+  assert.equal(policy.match(/runs-on: macos/g).length, 1, "only sign runs on macOS");
+  assert.match(buzzodz, /\n      max-parallel: 4 /);
+  assert.doesNotMatch(policy, /matrix:/, "sign is a single job");
 });
 
 test("adding a version and the catalog EL Hub reads", () => {
@@ -150,4 +215,7 @@ test("releaseProblems: a buzzodz release is rebuilt only when it is missing, inc
   const oneLineSig = await signDetached(Buffer.from(oneLine), SUMS_MARKER, Buffer.from(key).toString("hex"));
   assert.deepEqual(await problems({ sums: oneLine, sig: oneLineSig }), ["buzzodz-1.0.12-x86_64-apple-darwin differs from SHA256SUMS"], "sums that leave out a binary");
   assert.deepEqual(await problems({ recipe: `${"b".repeat(64)}\n` }), ["built by another recipe"], "the build job changed");
+  const builtBy = (run, commit) => `${recipe}  recipe of .github/workflows/buzzodz.yml jobs.build (header)\nrun: https://github.com/enrichlayer/buzz-plugins/actions/runs/${run}\ncommit: ${commit}\n`;
+  assert.deepEqual(await problems({ recipe: builtBy(47344149808, "a3f20b2a7e22980adf0c56b4162a27aa148ea261") }), [], "the run and commit lines are not compared");
+  assert.deepEqual(await problems({ recipe: builtBy(1, "0".repeat(40)) }), []);
 });
