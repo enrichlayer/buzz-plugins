@@ -258,17 +258,16 @@ test("Team status: an always-visible Name / Status / Details table in plain text
     assert.equal(mobile(r).props["data-el-quiet"], "");
     assert.match(mobile(r).props.title, /^No mobile registration seen\. This is not a no/);
   }
-  assert.equal(text(mobile(rows[2])), "Yes · 12 days ago");
+  assert.equal(text(mobile(rows[2])), "Yes", "12 days ago reads only Yes: never when");
   assert.equal(mobile(rows[2]).props["data-el-quiet"], undefined);
-  assert.deepEqual(mobile(rows[2]).children.filter((c) => typeof c === "object").map(text), ["Yes ·", "12 days ago"], "each phrase stays whole");
-  assert.match(mobile(rows[2]).props.title, /^The Buzz mobile app registered for notifications on \d{4}-\d\d-\d\d \(UTC\)\. EL Hub cannot tell whether the app is still installed\.$/);
+  assert.equal(mobile(rows[2]).props.title, "This person has used the Buzz mobile app with notifications on at least once.");
+  for (const r of rows) assert.doesNotMatch(text(mobile(r)) + " " + mobile(r).props.title, /\d{4}-\d\d-\d\d|today|yesterday|ago|UTC/);
   // Narrow layout: cards, with the Mobile cell labelled from its data-label; the five columns leave Details its room.
   const css = text(find(tree, (n) => n.type === "style")[0]);
   const narrow = css.slice(css.indexOf("@container (max-width: 51.99rem)"));
   assert.match(narrow, /^@container \(max-width: 51\.99rem\) \{[^@]*\[data-el-team-table\] :is\(tbody,tr,th,td\) \{ display: block; \}[^@]*td\[data-label="Mobile"\]::before \{ content: attr\(data-label\) ": "/);
-  assert.match(css, /col\[data-el-col="mobile"\] \{ width: 8\.5rem; \}/);
-  assert.match(css, /\[data-el-mobile\] > span \{ white-space: nowrap; \}/);
-  assert.match(text(section()), /Mobile shows who has turned on notifications in the Buzz mobile app; — means unknown, not no\./);
+  assert.match(css, /col\[data-el-col="mobile"\] \{ width: 6\.5rem; \}/);
+  assert.match(text(section()), /Mobile shows who has ever used the Buzz mobile app with notifications on; — means unknown, not no\./);
   const updated = (r) => find(find(r, (n) => n.props?.["data-label"] === "Last update")[0], (n) => n.type === "span")[0];
   assert.equal(text(updated(rows[0])), "Never", "no report");
   assert.match(text(updated(rows[2])), /ago$/);

@@ -89,7 +89,7 @@ as a kind 30315 event with `d` = `enrichlayer.hub/status`. The report holds
 plugin IDs, installed or not, the first 12 characters of the installed
 revision digest, whether your Buzz found an update and which plugins we no
 longer use are still installed (`retired`, only when there are any) and when
-your mobile app last registered for notifications (`mobile`, see below),
+the UTC day your mobile app last registered for notifications (`mobile`, see below),
 nothing else. EL Hub reports itself too, so its update state shows like any team
 plugin; a report from an older EL Hub that did not list itself counts EL Hub
 as not reported and lowers nobody's status. The **Team status** table on the EL Hub page loads by itself and lists
@@ -101,20 +101,21 @@ plugins only: **Up to date**, **Partially up to date**, **Not up to date**,
 **Last update** says when their EL Hub last reported (exact time on hover). The
 table updates row by row as reports arrive, without reloading.
 
-**Mobile** says **Yes · 2 days ago** when that person's Buzz mobile app
-registered for notifications in this community, and on which day it last did
-(**today**, **yesterday** or **N days ago**, counted in UTC days; the date is
-on hover), or a quiet **—** when nothing is known, which is not a no. A line
-under the table says so. `hub_get_team_status` and `hub/report.mjs`, which
-have no columns, keep it as a Details line: **Mobile: yes (notifications last
-registered 2 days ago)**. In a narrow window the table becomes one card per
+**Mobile** says **Yes** when that person has used the Buzz mobile app with
+notifications on in this community at least once, or a quiet **—** when
+nothing is known, which is not a no. It never says when: no date or age shows
+in the cell, its hover text, the line under the table, `hub_get_team_status`
+(`mobile: true` or `"unknown"`) or `hub/report.mjs`, which have no columns and
+keep it as a Details line: **Mobile: yes (has used the Buzz mobile app with
+notifications on)**. In a narrow window the table becomes one card per
 person, with the cell labelled **Mobile:**. Turning notifications off also counts as a registration,
-so the line does not say whether notifications are on now. Their own EL Hub
+so it does not say whether notifications are on now. Their own EL Hub
 finds this out by reading their own notification registrations (kind 30350,
 which the relay shows only to them) and adds the day to their report
 (`mobile.seenAt`, rounded down to the start of the UTC day, never the time of
-day), so teammates can see it. EL Hub keeps the day after the registration
-expires, so the line also shows people who used the app once. It cannot tell
+day), which older EL Hubs read to show the column; current EL Hubs show only
+Yes. EL Hub keeps the day after the registration
+expires, so it also shows people who used the app once. It cannot tell
 whether the app is still installed, or iPhone from Android. It shows **—**,
 rather than "no", for someone who never turned notifications on in the mobile
 app, whose EL Hub is not installed, is older or has not been opened since, or
@@ -665,15 +666,15 @@ Use **Update and reload** for a folder install.
 
 The card is drawn with Buzz's own design tokens (`--radius-container`, `--border-standard`, `--affordance-subtle`, `--text-subtle`, `--space-*`, `--surface-inset`, `--bg-media-glass` and the motion tokens), so it follows Buzz's light and dark palettes: a rounded card with a muted `x.com` source row, the author in bold with the handle muted, the post text, and images attached to the bottom edge with a play mark on video stills.
 
-A post you have seen before paints its card in the first frame when a chat opens: el-unfurl keeps up to 200 posts (author, handle, text and image sizes; no tokens) in Buzz's local storage under `enrichlayer.unfurl.posts.v1`, at most 100,000 characters, least recently used first; a post not checked for 30 days is dropped when Buzz starts. It asks X about a stored post at most once a day, in the background, and keeps the card when X does not answer. A new post shows a placeholder card with quiet skeleton lines (static with reduced motion) until X answers; a post that does not exist folds away. Image boxes take their size from the post data before the image arrives, and images are kept in the Cache API (`enrichlayer.unfurl.media.v1`, 32 MB across all stored posts, removed with their post) so they show again without a download. An image stays in that cache only while a saved post shows it: when local storage is blocked or full, el-unfurl keeps posts in memory and caches no images for the session, leftovers are removed once per start, and a cache that takes over a second to answer is turned off for the session. An image that fails to load leaves the card and is tried again the next time the post is shown.
+A post you have seen before paints its card in the first frame when a chat opens: el-unfurl keeps up to 200 posts (author, handle, text and image sizes; no tokens) in Buzz's local storage under `enrichlayer.unfurl.posts.v1`, at most 100,000 characters, least recently used first; a post not checked for 30 days is dropped when Buzz starts. It asks X about a stored post at most once a day, in the background, and keeps the card when X does not answer. A new post shows a placeholder card with quiet skeleton lines (static with reduced motion) until X answers; a post that does not exist folds away. Image boxes take their size from the post data before the image arrives, and images are kept in the Cache API (`enrichlayer.unfurl.media.v1`, one 100 MB budget for X photos, page images and icons together, counted with the downscaled sizes; past it the least recently viewed images leave first while their posts stay, and an image leaves with its post) so they show again without a download. An image stays in that cache only while a saved post shows it: when local storage is blocked or full, el-unfurl keeps posts in memory and caches no images for the session, leftovers are removed once per start, and a cache that takes over a second to answer is turned off for the session. An image that fails to load leaves the card and is tried again the next time the post is shown.
 
 ### el-unfurl page cards
 
-Any other https link in a sent message gets a card in the same style: the site's icon and name (or the host name), the page title in bold (two lines at most), its description muted (three lines at most) and the page's image. A large landscape image sits full width at the bottom; a small or square one becomes a square thumbnail on the trailing edge; a YouTube still is shown full width with the same quiet play mark as an X video. A page that names no title gets no card. X posts keep their own card, and any other plugin's preview (for example Linear issues) wins over this one, because Buzz draws one card per link and this card registers last in order.
+Any other https link in a sent message gets a card in the same style: the site's icon, its name and then the real host name (`The Verge · theverge.com`; only the host when the page names none or names the host), so a page cannot pass itself off as another site, the page title in bold (two lines at most), its description muted (three lines at most) and the page's image. A large landscape image sits full width at the bottom; a small or square one becomes a square thumbnail on the trailing edge; a YouTube still is shown full width with the same quiet play mark as an X video. A page that names no title gets no card. X posts keep their own card, and any other plugin's preview (for example Linear issues) wins over this one, because Buzz draws one card per link and this card registers last in order.
 
-Privacy: opening a conversation with a link makes Buzz fetch that page's title, description, image and icon from the site, without cookies. The site sees your IP address. Buzz reads only the page's head and hands el-unfurl the named fields, never the page itself; it refuses plain http, other ports, localhost and private, shared or reserved addresses, and el-unfurl also refuses IP literals and local names such as `.local` or `.internal`, on every redirect. Tracking parameters (`utm_*`, `fbclid`, `gclid`, `si` and similar) and fragments are dropped before asking. A card is read only once it is on screen.
+Privacy: opening a conversation with a link makes Buzz fetch that page's title, description, image and icon from the site, without cookies. The site sees your IP address. Buzz reads only the page's head and hands el-unfurl the named fields, never the page itself; it refuses plain http, other ports, localhost and private, shared or reserved addresses, and el-unfurl also refuses IP literals and local names such as `.local` or `.internal`, on every redirect. Tracking parameters (`utm_*`, `fbclid`, `gclid`, `si` and similar) and fragments are dropped before asking. A card is read only once it is on screen. Links that act when opened or carry a secret are never previewed: a path segment such as `login`, `signin`, `oauth`, `callback`, `reset`, `verify`, `confirm`, `unsubscribe`, `magic`, `invite` or `activate`, or a query key such as `token`, `code`, `key`, `sig`, `signature`, `otp`, `auth`, `session`, `X-Amz-*` or `X-Goog-*`. Images are shown only when their header names a size of at most 16 megapixels (icons: 1 megapixel); an image of unknown size is not shown. Where Buzz can decode and re-encode images (`createImageBitmap` and a canvas), el-unfurl keeps only a smaller copy: the longest side at most 1,000 pixels for page images and X photos and 128 for icons, never enlarged, as WebP (JPEG where WebP cannot be written; PNG for icons). That copy is what the card shows and what goes in the image cache, and its size counts against the cache cap. An animation under 1 MB is kept as it is; a larger one keeps its first frame. Without those APIs the checked original is used, as before. Image bytes live on disk, not in memory: a card reads them from the image cache when it appears and lets go of them when it leaves the screen, and only cards shown at the same time share one read. With the image cache off, each card downloads its image again, within the same limits.
 
-Pages are cached like posts, with the same rules: up to 200 pages under `enrichlayer.unfurl.pages.v1`, at most 100,000 characters, least recently used first, dropped after 30 days without a check, read again at most once a day in the background, and kept when a refresh fails. A page without a title is remembered for an hour. Images and icons share the post image cache (32 MB per store) and, like post images, stay there only while a saved page shows them. This needs Buzz's `host.publicPages` and `host.publicImages` grants, so this release asks every teammate to approve the update once.
+Pages are cached like posts, with the same rules: up to 200 pages under `enrichlayer.unfurl.pages.v1`, at most 100,000 characters, least recently used first, dropped after 30 days without a check, read again at most once a day in the background, and kept when a refresh fails. A page without a title is remembered for an hour. When a page names no icon Buzz can read (Buzz reads PNG, JPEG, GIF, WebP and AVIF, not `.ico` or SVG), el-unfurl tries the site's `/apple-touch-icon.png`, then `/favicon.png`, with the same limits, and remembers the result per host under `enrichlayer.unfurl.icons.v1` (same caps and expiry), so a host is probed at most once a day; with neither, the card shows a globe. Images and icons share the post image cache and its single 100 MB budget and, like post images, stay there only while a saved page shows them. This needs Buzz's `host.publicPages` and `host.publicImages` grants, so this release asks every teammate to approve the update once.
 
 ## Parked
 
