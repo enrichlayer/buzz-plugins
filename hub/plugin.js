@@ -278,7 +278,7 @@ export function rowChip(status, update) {
     if (update === "available") return { tone: "warning", label: "Update available" };
     if (update === "pinned") return { tone: "warning", label: "Pinned", title: "Pinned to an old version: reinstall from main" };
     if (update === "current") return { tone: "success", label: "Up to date" };
-    return { tone: "unknown", label: "Installed", title: "Buzz hasn't checked this one for updates" };
+    return { tone: "unknown", label: "Not checked", title: "Installed. Buzz hasn't checked this one for updates" };
   }
   if (status === "absent") return { tone: "warning", label: "Not installed" };
   return { tone: "unknown", label: "Unknown", title: "Buzz did not say whether this plugin is installed" };
@@ -337,16 +337,18 @@ export function updateRequestLines(attempt) {
 // ---- Set me up: everything needing action, one Buzz review at a time ----
 
 /**
- * The Set me up steps, in order: installs of missing required plugins (catalog order), then retired
- * plugins to remove. rows: validateCatalog output; statuses: as on the page; retired: installed retired ids.
- * Step: { kind: "install" | "remove", id, name, source? (install) }. Updates are not steps: they have
- * their own Update and Update all (requestUpdates); optional plugins keep their own Install; unknown states are skipped.
+ * The Set me up steps, in order: installs of missing required plugins (catalog order), then updates of
+ * required plugins Buzz lists with one, then retired plugins to remove. rows: validateCatalog output;
+ * statuses, details: as on the page; retired: installed retired ids.
+ * Step: { kind: "install" | "update" | "remove", id, name, source? (install) }. An update step runs the
+ * same requestUpdates as the row's Update (tokens are read when it runs). Optional plugins keep their own
+ * Install and Update; unknown states are skipped; a current plugin is never uninstalled.
  */
-export function setupQueue({ rows = [], statuses = {}, retired = [], retiredList = RETIRED } = {}) {
+export function setupQueue({ rows = [], statuses = {}, details = {}, retired = [], retiredList = RETIRED } = {}) {
   const steps = [];
-  for (const r of rows) {
-    if (r.ok && r.required !== false && statuses[r.id] === "absent" && r.source) steps.push({ kind: "install", id: r.id, name: r.name, source: r.source });
-  }
+  const valid = rows.filter((r) => r.ok && r.required !== false);
+  for (const r of valid) if (statuses[r.id] === "absent" && r.source) steps.push({ kind: "install", id: r.id, name: r.name, source: r.source });
+  for (const r of valid) if (statuses[r.id] === "installed" && details[r.id]?.update === "available") steps.push({ kind: "update", id: r.id, name: r.name });
   for (const id of retired) {
     const r = retiredList.find((x) => x.id === id);
     if (r) steps.push({ kind: "remove", id, name: r.name });
@@ -354,7 +356,7 @@ export function setupQueue({ rows = [], statuses = {}, retired = [], retiredList
   return steps;
 }
 
-const STEP_VERB = { install: "Install", remove: "Remove" };
+const STEP_VERB = { install: "Install", update: "Update", remove: "Remove" };
 /** "Install Linear". */
 export const stepLabel = (step) => `${STEP_VERB[step.kind] ?? step.kind} ${step.name}`;
 /** "2 of 5" for the zero-based index. */
@@ -2056,9 +2058,11 @@ export function apply(ctx) {
   }
 
   /** Note under the row (or the toolbar) once Buzz's review is over. */
+  let activeQueue = null; // { updates, id } while Buzz's review is open, so Set me up's Stop can cancel it
   async function followQueue(updates, queue, scope, attempt) {
     setUpdateNote(scope, UPDATE_OPENED);
-    const outcome = await waitForQueue(updates, queue);
+    activeQueue = { updates, id: queue.id };
+    const outcome = await waitForQueue(updates, queue).finally(() => { activeQueue = null; });
     attempt.result = `queue ${outcome}`;
     if (outcome === "completed" || outcome === "gone") return "";
     if (outcome === "not followed") return UPDATE_OPENED;
@@ -2074,7 +2078,7 @@ export function apply(ctx) {
    * plugins for Update all), else say where to go. Records each step for Diagnostics. Never throws.
    */
   async function requestUpdates(ids, scope) {
-    if (updateState.busyIds.length || !ids.length) return;
+    if (updateState.busyIds.length || !ids.length) return null;
     const attempt = { at: Date.now(), ids: [...ids] };
     lastUpdateRequest = attempt;
     setUpdateState({ busyIds: [...ids], scope, notes: { ...updateState.notes, [scope]: "" } });
@@ -2087,6 +2091,7 @@ export function apply(ctx) {
     }
     setUpdateState({ busyIds: [], scope: null, notes: { ...updateState.notes, [scope]: note } });
     refresh();
+    return { note, result: attempt.result ?? "" };
   }
 
   async function runUpdateRequest(ids, scope, attempt) {
@@ -2246,11 +2251,18 @@ export function apply(ctx) {
       else if (outcome === "installed" || outcome === "updated") refresh();
       setBusy(false);
     };
-    // The right-hand column has a fixed width and holds exactly one control of one height (button or
-    // chip), so a row never reflows as it goes Install → Opening… → Installed / Up to date, or
-    // Update → Updating… → Up to date.
+    const [removing, setRemoving] = React.useState(false);
+    const [removeNote, setRemoveNote] = React.useState("");
+    const uninstall = async () => {
+      setRemoving(true);
+      setRemoveNote(await openUninstall(row.id, row.name));
+      setRemoving(false);
+    };
+    // The right-hand column has three fixed slots, so a row never reflows between states: the status
+    // chip, the primary action (Install / Opening…, Update / Updating…, or reserved empty space) and,
+    // for installed plugins, More (Buzz's ui.Menu with Uninstall) or a plain Uninstall button.
     const chip = rowChip(status, detail?.update);
-    const control = status === "absent" && row.source
+    const primary = status === "absent" && row.source
       ? h("button", { ...button(first), onClick: install, disabled: busy, "data-el-action": "install", "aria-busy": busy || undefined,
           "aria-label": "Install " + row.name, "aria-describedby": row.id },
           busy ? "Opening…" : "Install")
@@ -2258,15 +2270,26 @@ export function apply(ctx) {
         ? h("button", { ...button(), onClick: () => { void requestUpdates([row.id], row.id); }, disabled: u.busyIds.length > 0,
             "data-el-action": "update", "aria-busy": updating || undefined, "aria-label": "Update " + row.name, "aria-describedby": row.id },
             updating ? "Updating…" : "Update")
-        : h("span", { "data-el-badge": chip.tone, ...(chip.title ? { title: chip.title } : {}) }, chip.label);
-    return h("li", { "data-plugin": row.id },
+        : null;
+    const Menu = hostMenu();
+    const more = status !== "installed" ? null
+      : Menu
+        ? h(Menu, { items: [{ label: "Uninstall", tone: "destructive", onSelect: () => { void uninstall(); }, disabled: removing || updating }],
+            "aria-label": "More actions for " + row.name, align: "end" })
+        : h("button", { ...button(), onClick: () => { void uninstall(); }, disabled: removing || updating, "data-el-action": "uninstall",
+            "aria-busy": removing || undefined, "aria-label": "Uninstall " + row.name, "aria-describedby": row.id }, "Uninstall");
+    return h("li", { "data-plugin": row.id, "data-el-plugin-row": "" },
       h("div", null,
         h("h2", null, row.name),
         h("p", { id: row.id }, row.description),
         pinned && h("p", { role: "status" }, PINNED_HINT + row.source?.path + "."),
         hint && status === "absent" && h("p", { role: "status" }, hint),
-        updateNote && (outdated || updating) && h("p", { role: "status", "data-el-update-note": "" }, updateNote)),
-      h("div", { "data-el-row-action": "" }, control));
+        updateNote && (outdated || updating) && h("p", { role: "status", "data-el-update-note": "" }, updateNote),
+        removeNote && status === "installed" && h("p", { role: "status", "data-el-remove-note": "" }, removeNote)),
+      h("div", { "data-el-row-action": "plugin", "data-el-more": Menu ? "menu" : "button" },
+        h("span", { "data-el-slot": "status" }, h("span", { "data-el-badge": chip.tone, ...(chip.title ? { title: chip.title } : {}) }, chip.label)),
+        h("span", { "data-el-slot": "primary" }, primary),
+        h("span", { "data-el-slot": "more" }, more)));
   }
 
   /** Check for updates: asks Buzz's own checker now and shows when it last finished. */
@@ -2343,6 +2366,11 @@ export function apply(ctx) {
     [data-el-hub] [data-el-row-action] { flex: 0 0 9.5rem; width: 9.5rem; display: flex; justify-content: stretch; }
     [data-el-hub] [data-el-row-action] > * { flex: 1 1 auto; width: 100%; min-width: 0; justify-content: center; text-align: center; }
     [data-el-hub] li [data-el-row-action] button { min-width: 0; }
+    /* Plugin rows: three fixed slots (status chip, Install/Update or empty, More or Uninstall). */
+    [data-el-hub] [data-el-row-action="plugin"] { flex: 0 0 auto; width: auto; display: grid; grid-template-columns: 8rem 6.5rem 2.25rem; gap: .5rem; align-items: center; }
+    [data-el-hub] [data-el-row-action="plugin"][data-el-more="button"] { grid-template-columns: 8rem 6.5rem 6.5rem; }
+    [data-el-hub] [data-el-row-action="plugin"] > [data-el-slot] { display: flex; min-width: 0; }
+    [data-el-hub] [data-el-row-action="plugin"] > [data-el-slot] > * { flex: 1 1 auto; width: 100%; min-width: 0; justify-content: center; text-align: center; }
     /* Notices: one style for progress, results and hints; padding matches the plugin rows. */
     [data-el-hub] [data-el-notice] { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem 1rem; padding: 1rem; border: 1px solid var(--border); }
     [data-el-hub] [data-el-notice="alert"] { border-color: color-mix(in srgb, var(--text-danger, currentColor) 40%, var(--border)); }
@@ -2386,6 +2414,9 @@ export function apply(ctx) {
     @container (max-width: 39.99rem) {
       [data-el-hub] [data-el-toolbar-actions] { flex-basis: 100%; justify-content: flex-start; margin-inline-start: 0; }
       [data-el-hub] [data-el-last-checked] { text-align: start; }
+      [data-el-hub] li[data-el-plugin-row] { flex-direction: column; align-items: stretch; gap: .75rem; }
+      [data-el-hub] [data-el-row-action="plugin"] { width: 100%; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 2.25rem; }
+      [data-el-hub] [data-el-row-action="plugin"][data-el-more="button"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
     @container (max-width: 30rem) {
       /* The table stacks each person as a card: name, status chip, then the details. */
@@ -2688,6 +2719,17 @@ export function apply(ctx) {
    * call (upstream PluginInstaller has none); "" when it opened, else the failure sentence.
    */
   const openRemove = (id, name) => openTarget({ kind: "settings", section: "plugins", pluginId: id }, `${name} in Manage plugins`);
+  /**
+   * The one uninstall path (retired Remove, a row's Uninstall, Set me up's remove step): opens the plugin
+   * in Settings → Plugins and returns the line to show. The row flips to Not installed by itself through
+   * subscribeInstallationStatus once the person deletes it there.
+   */
+  async function openUninstall(id, name) {
+    const failed = await openRemove(id, name);
+    return failed ? `${failed} ${removeSteps(name)}` : `Opened ${name} in Settings. Choose ⋯ → Delete, then Delete plugin.`;
+  }
+  /** Buzz's own action menu (ui.Menu, newer hosts), or null. */
+  const hostMenu = () => { try { const m = service(ctx, "ui")?.Menu; return typeof m === "function" ? m : null; } catch { return null; } };
 
   /** "No longer used: remove it" for every retired plugin still installed here. */
   function RetiredRows() {
@@ -2701,10 +2743,10 @@ export function apply(ctx) {
         h("div", null,
           h("h2", null, r.name, " ", h("span", { "data-el-badge": "warning" }, "No longer used: remove it")),
           h("p", { id: `retired-${id}` }, r.reason),
-          h("p", { role: "status" }, note === undefined ? removeSteps(r.name) : note ? `${note} ${removeSteps(r.name)}` : `Opened Manage plugins. Choose ⋯ (More actions) → Delete, then Delete plugin.`)),
+          h("p", { role: "status" }, note === undefined ? removeSteps(r.name) : note)),
         h("div", { "data-el-row-action": "" },
           h("button", { ...button(), "data-el-action": "remove", "aria-label": `Remove ${r.name}`, "aria-describedby": `retired-${id}`,
-            onClick: async () => { const failed = await openRemove(id, r.name); setOpened((o) => ({ ...o, [id]: failed })); } }, "Remove")));
+            onClick: async () => { const line = await openUninstall(id, r.name); setOpened((o) => ({ ...o, [id]: line })); } }, "Remove")));
     }));
   }
 
@@ -2716,7 +2758,7 @@ export function apply(ctx) {
   const setRun = (patch) => { run = { ...run, ...patch }; for (const fn of [...runListeners]) { try { fn(); } catch {} } };
   let stopRequested = false;
   let removeChoice = null; // resolves the wait on a remove step: "next" | "stop"
-  const currentSteps = () => setupQueue({ rows, statuses: state.statuses, retired: state.retired });
+  const currentSteps = () => setupQueue({ rows, statuses: state.statuses, details: state.details, retired: state.retired });
 
   /** Waits until a retired plugin is gone, or the person chooses Continue or Stop. */
   function waitForRemoval(id) {
@@ -2740,9 +2782,17 @@ export function apply(ctx) {
       if (outcome === "cancelled") return "cancelled";
       return { failed: INSTALL_HINT + step.source.path + "." };
     }
+    if (step.kind === "update") {
+      if (state.details[step.id]?.update !== "available") return "done";
+      const r = await requestUpdates([step.id], step.id);
+      if (!r) return { stopped: "Another update is running. Choose Set me up again when it has finished." };
+      if (r.result === "queue completed" || r.result === "queue gone") return "done";
+      if (r.result === "queue cancelled") return "cancelled";
+      return { stopped: r.note || UPDATE_IN_SETTINGS };
+    }
     if (readStatus(installer, step.id) !== "installed") return "done";
-    const failed = await openRemove(step.id, step.name);
-    setRun({ status: "remove", message: failed ? `${failed} ${removeSteps(step.name)}` : `Opened ${step.name} in Manage plugins. Choose ⋯ (More actions) → Delete, then Delete plugin. EL Hub continues when it is gone.` });
+    const line = await openUninstall(step.id, step.name);
+    setRun({ status: "remove", message: `${line} EL Hub continues when it is gone.` });
     const choice = await waitForRemoval(step.id);
     setRun({ status: "running", message: "" });
     return choice === "stop" ? "cancelled" : "done";
@@ -2753,7 +2803,7 @@ export function apply(ctx) {
     refresh();
     const steps = currentSteps();
     stopRequested = false;
-    if (!steps.length) return setRun({ status: "done", steps, index: 0, message: "Nothing to do: every team plugin is installed." });
+    if (!steps.length) return setRun({ status: "done", steps, index: 0, message: "Nothing to do: every team plugin is installed and up to date." });
     setRun({ status: "running", steps, index: 0, message: "" });
     for (let i = 0; i < steps.length; i++) {
       if (stopRequested) return setRun({ status: "stopped", index: i, message: `Stopped before step ${progressText(i, steps.length)}.` });
@@ -2762,6 +2812,7 @@ export function apply(ctx) {
       try { result = await runStep(steps[i]); } catch (e) { result = { failed: errText(e) }; }
       refresh();
       if (result === "cancelled" || stopRequested) return setRun({ status: "stopped", index: i, message: `Stopped at ${progressText(i, steps.length)}: ${stepLabel(steps[i])} was not finished. Choose Set me up to continue.` });
+      if (result?.stopped) return setRun({ status: "stopped", index: i, message: `${stepLabel(steps[i])}: ${result.stopped} Then choose Set me up to continue.` });
       if (result?.failed) return setRun({ status: "failed", index: i, message: `${stepLabel(steps[i])}: ${result.failed}` });
     }
     setRun({ status: "done", index: steps.length, message: `Done: ${steps.length} step${steps.length === 1 ? "" : "s"} finished.` });
@@ -2769,6 +2820,7 @@ export function apply(ctx) {
 
   function stopSetup() {
     stopRequested = true;
+    if (activeQueue) { try { activeQueue.updates.cancelQueue?.(activeQueue.id); } catch {} }
     if (removeChoice) removeChoice("stop");
   }
 
@@ -2787,7 +2839,7 @@ export function apply(ctx) {
     if (!busy && !pending.length) return null;
     const count = busy ? r.steps.length : pending.length;
     return h("button", { ...button(true), "data-el-action": "set-me-up", disabled: busy, "aria-busy": busy || undefined,
-      title: `Installs and removals one at a time. Each opens Buzz's review${pending.length ? `: ${pending.map(stepLabel).join(", ")}` : ""}.`,
+      title: `Installs, updates and removals one at a time. Each opens Buzz's review${pending.length ? `: ${pending.map(stepLabel).join(", ")}` : ""}.`,
       onClick: () => { void setMeUp(); } }, `Set me up (${count} step${count === 1 ? "" : "s"})`);
   }
 

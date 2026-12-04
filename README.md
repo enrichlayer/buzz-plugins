@@ -38,8 +38,9 @@ The `v1.0.0` tag predates EL Hub.
 ## Finish a partial installation
 
 Choose **Set me up** at the top of EL Hub. It goes through everything that
-needs action, one at a time: missing team plugins are installed and plugins we
-no longer use are removed. Updates have their own **Update** buttons (see below). Each step opens
+needs action, one at a time: missing team plugins are installed, team plugins
+with an update are updated (as with **Update**, below) and plugins we no longer
+use are removed. It never uninstalls a plugin the team still uses. Each step opens
 Buzz's own review, and EL Hub shows where it is (**Step 2 of 5**). Cancel a
 review or choose **Stop** to stop; choose **Set me up** again later to carry on.
 For a removal, Buzz opens the plugin in **Manage plugins**: choose **⋯ → Delete**,
@@ -73,7 +74,7 @@ The EL Hub page has these parts, top to bottom:
 
 | Part | What it does |
 | --- | --- |
-| **Plugins** | **Team plugins**, then **Optional**: each plugin with **Install**, **Update** or its state (**Up to date**, or a dashed **Installed** when Buzz has not checked it for updates). **Check for updates** asks Buzz to look now and shows when Buzz itself last checked; **Update all** opens one Buzz review when two or more updates are waiting. |
+| **Plugins** | **Team plugins**, then **Optional**: each plugin with its state (**Not installed**, **Update available**, **Up to date**, or a dashed **Not checked** when Buzz has not checked it for updates), then **Install** or **Update** when one applies, then **⋯ → Uninstall** for an installed plugin (a plain **Uninstall** button on Buzz versions without the host menu). Uninstall opens the plugin in **Settings → Plugins**; choose **⋯ → Delete** there, and the row turns back to **Install** once it is gone. **Check for updates** asks Buzz to look now and shows when Buzz itself last checked; **Update all** opens one Buzz review when two or more updates are waiting. |
 | **Readiness** | Credentials and local services: machine checks (Operator), the Linear connection, team agent roles (Provision) and the theme. Each row shows the last result the plugin recorded in this window and opens the page that runs the check. It opens by itself when something needs attention. |
 | **Team status** | Who on the team is set up (see below). |
 | **Share a setup report** | A plain-text summary of this computer's plugins to copy or send to a channel. Only plugin names, states and short revisions. |

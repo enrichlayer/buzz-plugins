@@ -8,7 +8,7 @@ import { fakeReact, find, mount, render, text } from "./test-helpers.mjs";
 const rows = validateCatalog(CATALOG);
 const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
 
-test("queue: required installs in catalog order, then removals; never updates or optional plugins", () => {
+test("queue: required installs in catalog order, then required updates, then removals; never optional plugins", () => {
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   statuses["enrichlayer.review"] = "absent";
   statuses["enrichlayer.linear"] = "absent";
@@ -18,10 +18,12 @@ test("queue: required installs in catalog order, then removals; never updates or
   const steps = setupQueue({ rows, statuses, details, retired: ["el.hub", "enrichlayer.setup", "not.retired"] });
   assert.deepEqual(steps.map((s) => [s.kind, s.id]), [
     ["install", "enrichlayer.linear"], ["install", "enrichlayer.review"],
+    ["update", "enrichlayer.annotations"],
     ["remove", "el.hub"], ["remove", "enrichlayer.setup"],
   ]);
   assert.equal(steps[0].source.path, "linear");
-  assert.deepEqual(setupQueue({ rows, statuses: Object.fromEntries(CATALOG.map((c) => [c.id, "installed"])), details }), [], "updates are not steps");
+  assert.deepEqual(setupQueue({ rows, statuses: Object.fromEntries(CATALOG.map((c) => [c.id, "installed"])), details }).map((s) => s.kind + " " + s.id), ["update enrichlayer.annotations"], "only required updates; no token kept in the step");
+  assert.equal("token" in setupQueue({ rows, statuses: Object.fromEntries(CATALOG.map((c) => [c.id, "installed"])), details })[0], false);
   assert.deepEqual(setupQueue(), []);
 });
 
@@ -71,7 +73,7 @@ test("Set me up walks install and remove one at a time, reports progress and nev
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   statuses["enrichlayer.linear"] = "absent";
   statuses["enrichlayer.setup"] = "installed";
-  const { m, view, calls, opened, notify } = setup({ statuses });
+  const { m, view, calls, opened, notify } = setup({ statuses, candidates: [] });
   const [go] = find(view(), (n) => n.props?.["data-el-action"] === "set-me-up");
   assert.equal(text(go), "Set me up (2 steps)");
   go.props.onClick();
@@ -94,7 +96,7 @@ test("Set me up stops cleanly when a review is cancelled", async () => {
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   statuses["enrichlayer.linear"] = "absent";
   statuses["enrichlayer.review"] = "absent";
-  const { m, view, calls } = setup({ statuses, installOutcomes: ["installed", "cancelled"] });
+  const { m, view, calls } = setup({ statuses, installOutcomes: ["installed", "cancelled"], candidates: [] });
   find(view(), (n) => n.props?.["data-el-action"] === "set-me-up")[0].props.onClick();
   await settle();
   assert.deepEqual(calls, [["install", "linear"], ["install", "review"]]);
@@ -129,7 +131,7 @@ test("Set me up and the installed count leave optional plugins out; their rows s
   m.stop();
 });
 
-test("out-of-date plugins: an Update button in the row slot, Update all from two, not Set me up steps", () => {
+test("out-of-date plugins: an Update button in the row slot, Update all from two, and a Set me up step", () => {
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   let { m, view, calls } = setup({ statuses });
   let tree = view();
@@ -138,7 +140,9 @@ test("out-of-date plugins: an Update button in the row slot, Update all from two
   assert.equal(text(update), "Update");
   assert.equal(find(tree, (n) => n.props?.["data-el-action"] === "update-all").length, 0, "one update: no Update all");
   assert.match(text(tree), /Choose Update to review the newer version in Buzz/);
-  assert.equal(find(tree, (n) => n.props?.["data-el-action"] === "set-me-up").length, 0, "an update alone is not a Set me up step");
+  const [go] = find(tree, (n) => n.props?.["data-el-action"] === "set-me-up");
+  assert.equal(text(go), "Set me up (1 step)");
+  assert.match(go.props.title, /Update Annotations/);
   assert.deepEqual(calls, [], "nothing is queued before a click");
   m.stop();
   ({ m, view } = setup({ statuses, candidates: [candidate("enrichlayer.annotations", "t-ann"), candidate("enrichlayer.review", "t-rev")] }));
@@ -186,6 +190,34 @@ test("Update refused twice: refresh in between, then Buzz's own plugin page in S
   assert.match(diag, /try 2: refused/);
   assert.match(diag, /fallback: opened settings\/plugins with pluginId enrichlayer\.annotations/);
   assert.doesNotMatch(diag, /t-ann/, "no tokens in Diagnostics");
+  m.stop();
+});
+
+test("Set me up's update step runs the same routine: fresh token, Buzz's review, done when it completes", async () => {
+  const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
+  const { m, view, calls, queues, endQueue } = setup({ statuses, queueUpdates: () => { const q = { id: "q2", status: "reviewing", items: [] }; queues.set("q2", q); return q; } });
+  find(view(), (n) => n.props?.["data-el-action"] === "set-me-up")[0].props.onClick();
+  await settle();
+  assert.deepEqual(calls, [["update", ["t-ann"]]]);
+  assert.match(text(view()), /Step 1 of 1: Update Annotations/);
+  endQueue("q2", "completed");
+  await settle();
+  assert.match(text(view()), /Done: 1 step finished/);
+  m.stop();
+});
+
+test("Uninstall opens the plugin in Settings like Remove and the row flips to Install once it is gone", async () => {
+  const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
+  const { m, view, opened, notify } = setup({ statuses, candidates: [] });
+  const row = () => find(view(), (n) => n.props?.["data-plugin"] === "enrichlayer.review")[0];
+  find(row(), (n) => n.props?.["data-el-action"] === "uninstall")[0].props.onClick();
+  await settle();
+  assert.deepEqual(opened.at(-1), { version: 1, kind: "settings", section: "plugins", pluginId: "enrichlayer.review" });
+  statuses["enrichlayer.review"] = "absent";
+  notify("enrichlayer.review");
+  await settle();
+  assert.equal(text(find(row(), (n) => n.props?.["data-el-action"] === "install")[0]), "Install");
+  assert.equal(find(row(), (n) => n.props?.["data-el-action"] === "uninstall").length, 0);
   m.stop();
 });
 

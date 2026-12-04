@@ -34,15 +34,24 @@ function page({ react, ...opts } = {}) {
 const renderOnce = (main) => render(fakeReact.createElement(main.component, {}));
 
 const rowOf = (tree, id) => find(tree, (n) => n.type === "li" && n.props?.["data-plugin"] === id)[0];
-/** The action column of a plugin row: [tag of the column, tag and kind of its only child]. */
+/**
+ * The action column of a plugin row: always the same three slots (status chip, primary action, more).
+ * Returns { chip, kind, label, props } where kind/label/props describe the primary button, or the chip
+ * when the primary slot is empty; more is the label of the third slot's control ("" when empty).
+ */
 function actionShape(li) {
   const cols = li.children.filter((c) => c && typeof c === "object");
   const col = cols.at(-1);
-  assert.equal(col.props["data-el-row-action"], "", "the last child is the fixed action column");
-  const kids = col.children.filter((c) => c && typeof c === "object");
-  assert.equal(kids.length, 1, "exactly one control in the column");
-  const k = kids[0];
-  return { kind: k.type === "button" ? "button" : k.props["data-el-badge"] !== undefined ? "chip" : "other", label: text(k), props: k.props };
+  assert.equal(col.props["data-el-row-action"], "plugin", "the last child is the fixed action column");
+  const slots = col.children.filter((c) => c && typeof c === "object");
+  assert.deepEqual(slots.map((c) => c.props["data-el-slot"]), ["status", "primary", "more"], "the same three slots in every state");
+  const one = (slot) => { const kids = slot.children.filter((c) => c && typeof c === "object"); assert.ok(kids.length <= 1); return kids[0]; };
+  const chip = one(slots[0]);
+  assert.ok(chip.props["data-el-badge"] !== undefined, "the status slot holds the chip");
+  const primary = one(slots[1]);
+  const more = one(slots[2]);
+  const k = primary ?? chip;
+  return { chip: text(chip), kind: primary ? "button" : "chip", label: text(k), props: k.props, more: more ? text(more) : "" };
 }
 
 test("pure: rowChip short labels, distinct unknown, lastCheckedAt prefers the newest known check", () => {
@@ -56,7 +65,7 @@ test("pure: rowChip short labels, distinct unknown, lastCheckedAt prefers the ne
   assert.equal(lastCheckedAt(null, {}), null);
 });
 
-test("plugin row: the action column keeps one control of one kind of slot in every state", () => {
+test("plugin row: the action column keeps the same three slots (chip, primary, more) in every state", () => {
   const shapes = [];
   const states = [
     ["not installed", { [A.id]: "absent" }, {}],
@@ -67,9 +76,10 @@ test("plugin row: the action column keeps one control of one kind of slot in eve
   for (const [name, override, opts] of states) {
     const p = page({ statuses: { ...allInstalled(), ...override }, ...opts });
     const shape = actionShape(rowOf(p.view(), A.id));
-    shapes.push([name, shape.kind, shape.label]);
+    shapes.push([name, shape.chip, shape.kind, shape.label, shape.more]);
     if (name === "update unknown") {
       assert.equal(shape.props["data-el-badge"], "unknown");
+      assert.equal(shape.label, "Not checked");
       assert.match(shape.props.title, /hasn't checked this one/);
     }
     p.stop();
@@ -81,7 +91,12 @@ test("plugin row: the action column keeps one control of one kind of slot in eve
   assert.deepEqual([actionShape(rowOf(tree, "enrichlayer.hub")).kind, actionShape(rowOf(tree, "enrichlayer.hub")).label], ["chip", "Up to date"]);
   assert.match(text(tree), new RegExp(`${CATALOG.filter((c) => c.required).length} of ${CATALOG.filter((c) => c.required).length} installed`));
   self.stop();
-  assert.deepEqual(shapes, [["not installed", "button", "Install"], ["up to date", "chip", "Up to date"], ["update unknown", "chip", "Installed"], ["update available", "button", "Update"]]);
+  assert.deepEqual(shapes, [
+    ["not installed", "Not installed", "button", "Install", ""],
+    ["up to date", "Up to date", "chip", "Up to date", "Uninstall"],
+    ["update unknown", "Not checked", "chip", "Not checked", "Uninstall"],
+    ["update available", "Update available", "button", "Update", "Uninstall"],
+  ]);
 });
 
 test("plugin row: Install stays the same button in the same column while busy", async () => {
