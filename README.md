@@ -39,7 +39,7 @@ The `v1.0.0` tag predates EL Hub.
 
 Choose **Set me up** at the top of EL Hub. It goes through everything that
 needs action, one at a time: missing team plugins are installed and plugins we
-no longer use are removed. Updates are not part of it (see below). Each step opens
+no longer use are removed. Updates have their own **Update** buttons (see below). Each step opens
 Buzz's own review, and EL Hub shows where it is (**Step 2 of 5**). Cancel a
 review or choose **Stop** to stop; choose **Set me up** again later to carry on.
 For a removal, Buzz opens the plugin in **Manage plugins**: choose **⋯ → Delete**,
@@ -61,7 +61,7 @@ Each install needs your approval.
 
 EL Hub lists **Team plugins** first: EL Hub itself, Linear, Annotations,
 Coding controls and Reviews, which everyone needs. EL Hub's own row never
-offers **Install** (it is open), but shows **Update available** like the others.
+offers **Install** (it is open), but shows **Update** like the others.
 **Optional** plugins follow:
 the Enrich Layer theme is a matter of taste, [Linear (web)](#linear-web) is
 on trial and macOS only, and Operator and Provision need internal programs or
@@ -74,7 +74,7 @@ The EL Hub page has these parts, top to bottom:
 
 | Part | What it does |
 | --- | --- |
-| **Plugins** | **Team plugins**, then **Optional**: each plugin with **Install** or its state (**Update available**, **Up to date**, or a dashed **Installed** when Buzz has not checked it for updates). **Check for updates** asks Buzz to look now and shows when Buzz last checked. |
+| **Plugins** | **Team plugins**, then **Optional**: each plugin with **Install**, **Update** or its state (**Up to date**, or a dashed **Installed** when Buzz has not checked it for updates). **Check for updates** asks Buzz to look now and shows when Buzz itself last checked; **Update all** opens one Buzz review when two or more updates are waiting. |
 | **Readiness** | Credentials and local services: machine checks (Operator), the Linear connection, team agent roles (Provision) and the theme. Each row shows the last result the plugin recorded in this window and opens the page that runs the check. It opens by itself when something needs attention. |
 | **Team status** | Who on the team is set up (see below). |
 | **Share a setup report** | A plain-text summary of this computer's plugins to copy or send to a channel. Only plugin names, states and short revisions. |
@@ -119,9 +119,11 @@ nothing newer for a plugin installed from Git. Folder installs and Buzz
 versions without the checker show the update status as unknown, as do all
 plugins when update checks are turned off. Buzz does not tell plugins about
 update checks turned off for a single plugin, so that plugin can show as up
-to date. When a plugin shows **Update available**, update it in
-**Settings → Plugins → Look for updates**: Buzz did not reliably accept update
-requests from a plugin, so EL Hub has no Update button. Reports from older EL Hub versions show
+to date. When a plugin is out of date, choose **Update** (or **Update all**) to
+open Buzz's update review and confirm it there. If Buzz refuses the request,
+EL Hub asks it to check again and tries once more; if Buzz still refuses, EL Hub
+opens the plugin in **Settings → Plugins** so you can choose **Update** there.
+**Diagnostics** shows what happened on the last try. Reports from older EL Hub versions show
 that the update status was not reported. Select **Check for updates** next to
 the installed count to ask Buzz to check now.
 

@@ -3,7 +3,7 @@ const BUZZ_COMPONENT_CSS = "/* Shared component styles for every plugin: a Buzz 
 // END shared/buzz-components.css
 // EL Hub: one page that lists the team plugins, shows which are installed, opens Buzz's own
 // install review for each missing one, and reminds people while something is missing. It also holds
-// what the retired Setup plugin did: Readiness checks, the setup report and Browse channels.
+// what the retired Setup plugin did: Readiness checks, Update all, the setup report and Browse channels.
 // Buzz plugin API v1: single self-contained module, React from ctx.react, no imports, no build step.
 // No host grants, no network, no secrets. Local writes: two localStorage keys (reminder time, last status report).
 // Relay write: one team-status report per person (see "Team status" below): plugin ids, install states,
@@ -64,12 +64,17 @@ const REMINDER_CHECK_MS = 60 * 60 * 1000;
 export const DOCK_ICON = "data:image/svg+xml," + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#282828"/><svg x="12" y="10" width="40" height="44" viewBox="6 3 40 44"><polygon points="7.261 18.9527 32.827 14.916 15.2552 12.7424 7.261 18.9527" fill="#688466"/><polygon points="7.2611 12.2248 7.261 18.9527 15.2552 12.7424 7.2611 12.2248" fill="#597358"/><polygon points="15.2552 12.7424 32.827 14.916 36.8637 4.1514 15.2552 12.7424" fill="#8eaa8c"/><polygon points="7.261 32.7449 26.0991 32.0721 13.1011 27.2819 7.261 32.7449" fill="#688466"/><polygon points="7.2611 25.3442 7.261 32.7449 13.1011 27.2819 7.2611 25.3442" fill="#597358"/><polygon points="13.1011 27.2819 26.0991 32.0721 30.1358 19.9619 13.1011 27.2819" fill="#8eaa8c"/><polygon points="30.1357 19.9621 7.2611 25.3442 13.1011 27.2819 30.1357 19.9621" fill="#769174"/><polygon points="7.2611 12.2248 15.2552 12.7424 36.8635 4.1514 7.2611 12.2248" fill="#769174"/><polygon points="7.261 45.8643 32.827 45.8643 15.2552 41.4196 7.261 45.8643" fill="#688466"/><polygon points="7.2612 39.1364 7.261 45.8643 15.2552 41.4196 7.2612 39.1364" fill="#597358"/><polygon points="15.2552 41.4196 32.827 45.8643 36.8637 35.8046 15.2552 41.4196" fill="#8eaa8c"/><polygon points="7.2612 39.1364 15.2552 41.4195 36.8637 35.8046 7.2612 39.1364" fill="#769174"/><path d="M44.9372,12.2248v6.7279l-12.1102-4.0367,4.0367-10.7646,8.0735,8.0735ZM26.0991,32.0721l18.8381.6728v-7.4007l-14.8014-5.3823-4.0367,12.1102ZM32.827,45.8643h12.1102v-6.7279l-8.0735-3.3317-4.0367,10.0596Z" fill="#f3eee8"/></svg></svg>');
 /**
- * Updates happen in Buzz, not here. Buzz's plugin update capability refuses tokens it still lists in its
- * snapshot (during a check, once a per-plugin check is over an hour old, after its provider is replaced),
- * and in Buzz 1.0.12-preview.3 Update/Update all were refused live even right after a check. So EL Hub
- * shows which plugins have an update and points to Buzz's own updater.
+ * Update and Update all go through requestUpdates (see "Updates" in apply). Buzz's queueUpdates refuses
+ * tokens it still lists in its snapshot while a check runs, once a plugin's own check is over an hour
+ * old, and after its provider is replaced, so requestUpdates reads fresh tokens, waits out a running
+ * check, refreshes and retries once, then opens Buzz's own plugin page in Settings. These are its texts.
  */
-export const UPDATE_IN_SETTINGS = "Update in Settings → Plugins → Look for updates.";
+export const UPDATE_OPENED = "Buzz opened the update review. Confirm it there.";
+export const UPDATE_IN_SETTINGS_OPENED = "Opened Settings. Choose Update there.";
+export const UPDATE_IN_SETTINGS = "In Settings → Plugins → Manage plugins, choose Look for updates, then Update.";
+/** How long requestUpdates waits for a running check, and Buzz's per-caller refresh throttle. */
+export const UPDATE_SETTLE_MS = 30000;
+export const UPDATE_THROTTLE_MS = 60000;
 const INSTALL_HINT = "In Settings → Plugins → Manage plugins → Add, use github.com/enrichlayer/buzz-plugins on main and select folder ";
 const PINNED_HINT = "Installed from a tag, another branch or another repository, so Buzz never finds updates for it. In Settings → Plugins → Manage plugins, remove it, then install it again from github.com/enrichlayer/buzz-plugins on main, folder ";
 const NO_UPDATES_HINT = "Use Settings → Plugins → Look for updates";
@@ -281,13 +286,53 @@ export function rowChip(status, update) {
 }
 
 /**
- * When Buzz's checker last finished, in epoch ms, or null. The snapshot's checkedAt is reset when the
- * installed set changes (a new install), while the per-plugin verdicts it produced still stand, so the
- * newest of the snapshot time and the verdict times is the honest "last checked".
+ * When Buzz's checker last finished, in epoch ms, or null. Only Buzz's own times count: the snapshot's
+ * checkedAt and the verdict times copied from earlier snapshots (pluginUpdateState), never when Hub
+ * asked. The snapshot's checkedAt is reset when the installed set changes (a new install), while the
+ * per-plugin verdicts it produced still stand, so the newest of those is the honest "last checked".
+ * Times after `now` are ignored, so a skewed clock cannot read as "just now".
  */
-export function lastCheckedAt(checker, details = {}) {
-  const times = [Number(checker?.checkedAt), ...Object.values(details ?? {}).map((d) => Number(d?.checkedAt))].filter((t) => Number.isFinite(t) && t > 0);
+export function lastCheckedAt(checker, details = {}, now = Infinity) {
+  const times = [Number(checker?.checkedAt), ...Object.values(details ?? {}).map((d) => Number(d?.checkedAt))].filter((t) => Number.isFinite(t) && t > 0 && t <= now);
   return times.length ? Math.max(...times) : null;
+}
+
+/** The update queue's final state, or null while it is still running. */
+export function queueOutcome(queue) {
+  const s = queue?.status;
+  return s === "completed" || s === "cancelled" || s === "failed" || s === "partial" ? s : null;
+}
+
+/** [{ id, token? }] for each id from this snapshot's candidates. Read at the moment of use, never kept. */
+export function candidateTokens(snapshot, ids) {
+  const candidates = Array.isArray(snapshot?.candidates) ? snapshot.candidates : [];
+  return ids.map((id) => {
+    const c = candidates.find((x) => x && x.id === id && typeof x.token === "string");
+    return c ? { id, token: c.token } : { id };
+  });
+}
+
+const secondsText = (ms) => `${Math.max(0, Math.round(ms / 1000))} s`;
+/** "fresh, checkedAt 12 s before" for a snapshot summary { status, checkedAt } taken at `at`. */
+export const snapshotText = (s, at) => !s ? "no snapshot"
+  : `${s.status ?? "?"}, checkedAt ${Number(s.checkedAt) > 0 ? `${secondsText(at - Number(s.checkedAt))} before` : "none"}`;
+
+/** Plain Diagnostics lines for the last update request (requestUpdates). Ids and results only, no tokens. */
+export function updateRequestLines(attempt) {
+  if (!attempt) return ["last update request: none"];
+  const has = (list) => (list ?? []).map((c) => `${c.id} ${c.token ? "candidate with token" : "no candidate"}`).join("; ") || "none";
+  return [
+    `last update request: ${new Date(attempt.at).toISOString()}`,
+    `  ids: ${attempt.ids.join(", ")}`,
+    `  snapshot before try 1: ${snapshotText(attempt.before, attempt.at)}${attempt.waited != null ? ` (waited ${secondsText(attempt.waited)} for a running check)` : ""}`,
+    `  candidates for try 1: ${has(attempt.candidates)}`,
+    `  try 1: ${attempt.try1 ?? "not reached"}`,
+    `  refresh: ${attempt.refresh ?? "not needed"}`,
+    ...(attempt.candidates2 ? [`  snapshot before try 2: ${snapshotText(attempt.before2, attempt.at2)}`, `  candidates for try 2: ${has(attempt.candidates2)}`] : []),
+    `  try 2: ${attempt.try2 ?? "not needed"}`,
+    `  fallback: ${attempt.fallback ?? "not needed"}`,
+    ...(attempt.result ? [`  result: ${attempt.result}`] : []),
+  ];
 }
 
 // ---- Set me up: everything needing action, one Buzz review at a time ----
@@ -295,8 +340,8 @@ export function lastCheckedAt(checker, details = {}) {
 /**
  * The Set me up steps, in order: installs of missing required plugins (catalog order), then retired
  * plugins to remove. rows: validateCatalog output; statuses: as on the page; retired: installed retired ids.
- * Step: { kind: "install" | "remove", id, name, source? (install) }. Updates are not steps (see
- * UPDATE_IN_SETTINGS); optional plugins keep their own Install; unknown states are skipped.
+ * Step: { kind: "install" | "remove", id, name, source? (install) }. Updates are not steps: they have
+ * their own Update and Update all (requestUpdates); optional plugins keep their own Install; unknown states are skipped.
  */
 export function setupQueue({ rows = [], statuses = {}, retired = [], retiredList = RETIRED } = {}) {
   const steps = [];
@@ -376,7 +421,8 @@ export function reportState(status) {
 //   is fresh (Buzz: under 1h old, sources unchanged), the plugin came from git (the only source Buzz
 //   checks) and it has no candidate and no error. A "current" verdict is kept for 24h while the same
 //   revision stays installed, so the report does not flip to unknown when the 1h freshness lapses.
-// - EL Hub does not call updates.queueUpdates: see UPDATE_IN_SETTINGS.
+// - updates.queueUpdates(tokens) opens Buzz's own update review; it never updates silently. EL Hub
+//   calls it only from requestUpdates, with tokens read from the snapshot at that moment.
 //
 // Install source ("Pinned to an old version"). Buzz's checker follows the saved reference: a plugin
 // installed from the v1.0.0 tag is checked against that tag, which never moves, so the check finds
@@ -1933,11 +1979,167 @@ export function apply(ctx) {
     setChecking(true);
     let timer;
     updateCheck = Promise.race([
-      Promise.resolve().then(() => installer.updates.refresh()),
+      Promise.resolve().then(() => { noteRefreshCall(Date.now()); return installer.updates.refresh(); }),
       new Promise((resolve) => { timer = setTimeout(resolve, 60000); }),
     ]).catch(() => {}).finally(() => { clearTimeout(timer); updateCheck = null; setChecking(false); refresh(); });
     return updateCheck;
   }
+  // Buzz runs at most one real check per 60s for plugin callers (any plugin's call starts the 60s) and
+  // otherwise returns the old snapshot. refreshAnchor mirrors that for Hub's own calls only.
+  let refreshAnchor = 0;
+  function noteRefreshCall(now) { if (now - refreshAnchor >= UPDATE_THROTTLE_MS) refreshAnchor = now; }
+
+  // ---- Updates: one routine behind Update, Update all ----
+  // updateState: { busyIds, scope ("all" or a plugin id) while running, notes: { [scope]: text } }.
+  let updateState = { busyIds: [], scope: null, notes: {} };
+  let lastUpdateRequest = null; // Diagnostics: the last attempt (updateRequestLines); never holds tokens
+  const updateListeners = new Set();
+  const subscribeUpdates = (fn) => { updateListeners.add(fn); return () => updateListeners.delete(fn); };
+  const setUpdateState = (patch) => {
+    updateState = { ...updateState, ...patch };
+    for (const fn of [...updateListeners]) { try { fn(); } catch {} }
+  };
+  const setUpdateNote = (scope, text) => setUpdateState({ notes: { ...updateState.notes, [scope]: text } });
+  const useUpdates = () => React.useSyncExternalStore(subscribeUpdates, () => updateState, () => updateState);
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const snapshotSummary = (s) => (s ? { status: s.status, checkedAt: s.checkedAt ?? null } : null);
+
+  /** Waits (max UPDATE_SETTLE_MS) while the snapshot says "checking"; resolves with the ms waited. */
+  function settleCheck(updates) {
+    const started = Date.now();
+    return new Promise((resolve) => {
+      let off = () => {};
+      let timer;
+      let poll;
+      const done = () => { try { off(); } catch {} clearTimeout(timer); clearInterval(poll); resolve(Date.now() - started); };
+      const check = () => { if (readUpdateSnapshot(getInstaller())?.status !== "checking") done(); };
+      try { const stop = updates?.subscribe?.(check); if (typeof stop === "function") off = stop; } catch {}
+      timer = setTimeout(done, UPDATE_SETTLE_MS);
+      poll = setInterval(check, 1000); // in case a subscription never fires
+      check();
+    });
+  }
+
+  /** Calls queueUpdates once with every token found; { queue?, text } for Diagnostics. Never throws. */
+  function tryQueue(updates, found) {
+    const tokens = found.filter((f) => f.token).map((f) => f.token);
+    if (typeof updates?.queueUpdates !== "function") return { text: "not called (this Buzz has no queueUpdates)" };
+    if (!tokens.length) return { text: "not called (no candidate tokens in the snapshot)" };
+    try {
+      const queue = updates.queueUpdates(tokens);
+      return queue ? { queue, text: `queue opened (${tokens.length} token${tokens.length === 1 ? "" : "s"}, status ${queue.status ?? "?"})` }
+        : { text: `refused (returned ${queue === null ? "null" : "undefined"} for ${tokens.length} token${tokens.length === 1 ? "" : "s"})` };
+    } catch (e) {
+      return { text: `error (${errText(e)})` };
+    }
+  }
+
+  /** Follows Buzz's update review to its end; resolves with queueOutcome, "gone" or "not followed". */
+  function waitForQueue(updates, queue) {
+    if (typeof updates?.getQueue !== "function") return Promise.resolve("not followed");
+    return new Promise((resolve) => {
+      let stop = () => {};
+      let finished = false;
+      const check = () => {
+        if (finished) return;
+        let q;
+        try { q = updates.getQueue(queue.id); } catch {}
+        const outcome = q ? queueOutcome(q) : "gone";
+        if (outcome) { finished = true; try { stop(); } catch {} resolve(outcome); }
+      };
+      try { const off = updates.subscribeQueue?.(queue.id, check); if (typeof off === "function") stop = off; } catch {}
+      if (typeof updates.subscribeQueue !== "function") {
+        const t = setInterval(check, 1000);
+        stop = () => clearInterval(t);
+      }
+      check();
+    });
+  }
+
+  /** Note under the row (or the toolbar) once Buzz's review is over. */
+  async function followQueue(updates, queue, scope, attempt) {
+    setUpdateNote(scope, UPDATE_OPENED);
+    const outcome = await waitForQueue(updates, queue);
+    attempt.result = `queue ${outcome}`;
+    if (outcome === "completed" || outcome === "gone") return "";
+    if (outcome === "not followed") return UPDATE_OPENED;
+    if (outcome === "cancelled") return "Update cancelled in Buzz.";
+    return `Buzz could not finish the update (${outcome}). Choose Update to try again.`;
+  }
+
+  /**
+   * The one update routine behind Update and Update all. ids: catalog ids; scope: "all" or the row id.
+   * 1. Fresh snapshot and tokens now; wait out a running check. 2. queueUpdates once with all tokens.
+   * 3. If refused: refresh (wait out Buzz's 60s throttle if the snapshot did not advance), fresh tokens,
+   * queueUpdates once more. 4. Still refused: open Buzz's own plugin page in Settings (or Manage
+   * plugins for Update all), else say where to go. Records each step for Diagnostics. Never throws.
+   */
+  async function requestUpdates(ids, scope) {
+    if (updateState.busyIds.length || !ids.length) return;
+    const attempt = { at: Date.now(), ids: [...ids] };
+    lastUpdateRequest = attempt;
+    setUpdateState({ busyIds: [...ids], scope, notes: { ...updateState.notes, [scope]: "" } });
+    let note = "";
+    try {
+      note = await runUpdateRequest(ids, scope, attempt);
+    } catch (e) {
+      attempt.result = `error (${errText(e)})`;
+      note = UPDATE_IN_SETTINGS;
+    }
+    setUpdateState({ busyIds: [], scope: null, notes: { ...updateState.notes, [scope]: note } });
+    refresh();
+  }
+
+  async function runUpdateRequest(ids, scope, attempt) {
+    const installer = getInstaller();
+    const updates = installer?.updates;
+    let snap = readUpdateSnapshot(installer);
+    attempt.before = snapshotSummary(snap);
+    if (snap?.status === "checking") { attempt.waited = await settleCheck(updates); snap = readUpdateSnapshot(installer); }
+    let found = candidateTokens(snap, ids);
+    attempt.candidates = found.map(({ id, token }) => ({ id, token: !!token }));
+    let tried = tryQueue(updates, found);
+    attempt.try1 = tried.text;
+    if (tried.queue) return followQueue(updates, tried.queue, scope, attempt);
+
+    if (typeof updates?.refresh === "function") {
+      const before = Number(readUpdateSnapshot(installer)?.checkedAt) || 0;
+      const calledAt = Date.now();
+      await runUpdateCheck();
+      if ((Number(readUpdateSnapshot(installer)?.checkedAt) || 0) > before) attempt.refresh = "ran a real check";
+      else {
+        // Throttled (or the check did not finish): wait until 60s after the call that started the
+        // throttle. Another plugin may have started it, so at most 60s after this call.
+        const anchor = refreshAnchor < calledAt ? refreshAnchor : calledAt;
+        const wait = Math.max(0, anchor + UPDATE_THROTTLE_MS - Date.now()) + 500;
+        await sleep(wait);
+        await runUpdateCheck();
+        const advanced = (Number(readUpdateSnapshot(installer)?.checkedAt) || 0) > before;
+        attempt.refresh = `first refresh did not advance checkedAt; waited ${secondsText(wait)}, refreshed again: ${advanced ? "ran a real check" : "still no new check"}`;
+      }
+    } else {
+      attempt.refresh = "not available (this Buzz has no updates.refresh)";
+    }
+    snap = readUpdateSnapshot(installer);
+    if (snap?.status === "checking") { await settleCheck(updates); snap = readUpdateSnapshot(installer); }
+    attempt.at2 = Date.now();
+    attempt.before2 = snapshotSummary(snap);
+    found = candidateTokens(snap, ids);
+    attempt.candidates2 = found.map(({ id, token }) => ({ id, token: !!token }));
+    tried = tryQueue(updates, found);
+    attempt.try2 = tried.text;
+    if (tried.queue) return followQueue(updates, tried.queue, scope, attempt);
+
+    // Still refused: Buzz's own updater, at the plugin (same target as Remove) or Manage plugins.
+    const one = scope !== "all" && ids.length === 1;
+    const name = validRows.find((r) => r.id === ids[0])?.name ?? ids[0];
+    const destination = one ? { kind: "settings", section: "plugins", pluginId: ids[0] } : { kind: "settings", section: "plugins" };
+    const failed = await openTarget(destination, one ? `${name} in Manage plugins` : "Manage plugins");
+    const described = one ? `settings/plugins with pluginId ${ids[0]}` : "settings/plugins (Manage plugins)";
+    attempt.fallback = failed ? `instruction text (navigation to ${described} failed: ${failed})` : `opened ${described}`;
+    return failed ? UPDATE_IN_SETTINGS : UPDATE_IN_SETTINGS_OPENED;
+  }
+
   function maybeCheckUpdates() {
     if (updateCheck) return updateCheck;
     const installer = getInstaller();
@@ -2027,8 +2229,12 @@ export function apply(ctx) {
   function PluginRow({ row, status, detail, first }) {
     const [busy, setBusy] = React.useState(false);
     const [hint, setHint] = React.useState("");
+    const u = useUpdates();
     if (!row.ok) return h("li", null, h("p", { role: "alert" }, row.label, " · ", row.error));
     const pinned = status === "installed" && detail?.update === "pinned";
+    const outdated = status === "installed" && detail?.update === "available";
+    const updating = u.busyIds.includes(row.id);
+    const updateNote = updating && u.scope === "all" ? "" : u.notes[row.id];
     const install = async () => {
       setBusy(true);
       setHint("");
@@ -2042,19 +2248,25 @@ export function apply(ctx) {
       setBusy(false);
     };
     // The right-hand column has a fixed width and holds exactly one control of one height (button or
-    // chip), so a row never reflows as it goes Install → Opening… → Installed / Up to date / Update available.
+    // chip), so a row never reflows as it goes Install → Opening… → Installed / Up to date, or
+    // Update → Updating… → Up to date.
     const chip = rowChip(status, detail?.update);
     const control = status === "absent" && row.source
       ? h("button", { ...button(first), onClick: install, disabled: busy, "data-el-action": "install", "aria-busy": busy || undefined,
           "aria-label": "Install " + row.name, "aria-describedby": row.id },
           busy ? "Opening…" : "Install")
-      : h("span", { "data-el-badge": chip.tone, ...(chip.title ? { title: chip.title } : {}) }, chip.label);
+      : outdated || updating
+        ? h("button", { ...button(), onClick: () => { void requestUpdates([row.id], row.id); }, disabled: u.busyIds.length > 0,
+            "data-el-action": "update", "aria-busy": updating || undefined, "aria-label": "Update " + row.name, "aria-describedby": row.id },
+            updating ? "Updating…" : "Update")
+        : h("span", { "data-el-badge": chip.tone, ...(chip.title ? { title: chip.title } : {}) }, chip.label);
     return h("li", { "data-plugin": row.id },
       h("div", null,
         h("h2", null, row.name),
         h("p", { id: row.id }, row.description),
         pinned && h("p", { role: "status" }, PINNED_HINT + row.source?.path + "."),
-        hint && status === "absent" && h("p", { role: "status" }, hint)),
+        hint && status === "absent" && h("p", { role: "status" }, hint),
+        updateNote && (outdated || updating) && h("p", { role: "status", "data-el-update-note": "" }, updateNote)),
       h("div", { "data-el-row-action": "" }, control));
   }
 
@@ -2065,7 +2277,7 @@ export function apply(ctx) {
     const [, tick] = React.useState(0);
     React.useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 60000); return () => clearInterval(t); }, []);
     const available = typeof getInstaller()?.updates?.refresh === "function";
-    const at = lastCheckedAt(checker, getState().details);
+    const at = lastCheckedAt(checker, getState().details, Date.now()); // Buzz's own check times only
     const when = at ? `Checked ${ageText(at, Date.now())}` : "Not checked yet";
     // The button label never changes (only disabled/aria-busy); the reserved slot says "Checking…".
     return h(React.Fragment, null,
@@ -2083,6 +2295,7 @@ export function apply(ctx) {
       try { return relay.subscribe(() => tick((n) => n + 1)); } catch { return undefined; }
     }, []);
     useStore();
+    useUpdates();
     const lines = collectDiagnostics({
       installer: getInstaller(),
       relay: service(ctx, "relay"),
@@ -2091,7 +2304,7 @@ export function apply(ctx) {
       ids: [...validRows.map((r) => r.id), ...RETIRED.map((r) => `${r.id}`)],
       report,
       details: getState().details,
-    });
+    }).concat(updateRequestLines(lastUpdateRequest));
     return h("details", null,
       h("summary", null, "Diagnostics"),
       h("p", null, "Technical details for troubleshooting. Review before sharing."),
@@ -2125,6 +2338,7 @@ export function apply(ctx) {
     [data-el-hub] [data-el-toolbar] { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem 1rem; min-width: 0; }
     [data-el-hub] [data-el-toolbar-summary]:not([data-el-badge]) { font-weight: 600; }
     [data-el-hub] [data-el-toolbar-actions] { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; margin-inline-start: auto; }
+    [data-el-hub] [data-el-action="update-all"] { min-width: 9.5rem; justify-content: center; }
     [data-el-hub] [data-el-last-checked] { box-sizing: border-box; display: inline-block; width: 9.5rem; text-align: end; color: var(--muted-foreground); font-size: .8125rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     /* Plugin rows: the right-hand column is fixed, so a state change never reflows the row. */
     [data-el-hub] [data-el-row-action] { flex: 0 0 9.5rem; width: 9.5rem; display: flex; justify-content: stretch; }
@@ -2617,6 +2831,34 @@ export function apply(ctx) {
       notice && h("p", { role: "alert" }, notice));
   }
 
+  /** Catalog ids (team and optional) that Buzz lists with an update. */
+  const outdatedIds = (statuses, details) =>
+    validRows.filter((r) => statuses[r.id] === "installed" && details[r.id]?.update === "available").map((r) => r.id);
+
+  /** Update all (N): one requestUpdates for every out-of-date plugin. Hidden below two. */
+  function UpdateAll() {
+    const { statuses, details } = useStore();
+    const u = useUpdates();
+    const ids = outdatedIds(statuses, details);
+    const running = u.scope === "all";
+    if (!running && ids.length < 2) return null;
+    // Secondary: Set me up is the one primary action. Same place and size while it runs.
+    return h("button", { ...button(), "data-el-action": "update-all", disabled: u.busyIds.length > 0, "aria-busy": running || undefined,
+      onClick: () => { void requestUpdates(ids, "all"); } }, running ? "Updating…" : `Update all (${ids.length})`);
+  }
+
+  /** Update all's status line, below the toolbar. Dismiss hides it. */
+  function UpdateAllNotice() {
+    const { statuses, details } = useStore();
+    const u = useUpdates();
+    const note = u.notes.all;
+    if (!note || (u.scope !== "all" && !outdatedIds(statuses, details).length)) return null;
+    return h("div", { "data-el-notice": "", "data-el-section": "updates", role: "group", "aria-label": "Update all" },
+      h("p", { role: "status", "aria-live": "polite" }, note),
+      u.scope !== "all" && h("div", { "data-el-notice-actions": "" },
+        h("button", { ...button(), "data-el-action": "dismiss-updates", onClick: () => setUpdateNote("all", "") }, "Dismiss")));
+  }
+
   function HubPage(props) {
     const { statuses, details } = useStore();
     const { installed, missing, unknown, outdated, pinned, remove } = counts();
@@ -2625,7 +2867,7 @@ export function apply(ctx) {
     const required = teamRows.filter((r) => r.ok).length;
     const pluginList = (list, label) => h("ul", { "aria-label": label },
       list.map((row, i) => h(PluginRow, { key: row.id ?? i, row, status: statuses[row.id], detail: details[row.id], first: row === first })));
-    const anyOutdated = validRows.some((r) => statuses[r.id] === "installed" && details[r.id]?.update === "available");
+    const anyOutdated = outdatedIds(statuses, details).length > 0;
     // Title and description on top; below, one toolbar: the summary on the left and a right-aligned
     // action group with a reserved last-checked slot. Same placement in every state and width.
     return h("section", { "data-el-hub": "", "data-el-page-stack": "" },
@@ -2635,7 +2877,7 @@ export function apply(ctx) {
           h("h1", { "data-el-page-title": "" }, "EL Hub"),
           h("p", { "data-el-page-description": "" },
             missing > 0 && "Choose Install, review access in Buzz, then return here for the next plugin. ",
-            anyOutdated && UPDATE_IN_SETTINGS + " ",
+            anyOutdated && "Choose Update to review the newer version in Buzz. ",
             pinned > 0 && "Reinstall pinned plugins from main to get updates. ",
             remove > 0 && "Remove the plugins we no longer use. ",
             unknown > 0 && "Check unknown entries in Settings → Plugins → Manage plugins.",
@@ -2645,9 +2887,11 @@ export function apply(ctx) {
           installed + " of " + required + " installed" + (outdated > 0 ? " · " + outdated + " to update" : "") + (pinned > 0 ? " · " + pinned + " pinned" : "")),
         h("div", { "data-el-toolbar-actions": "" },
           h(SetMeUpButton, null),
+          h(UpdateAll, null),
           unknown > 0 && h("button", { ...button(), "data-el-action": "check-again", onClick: refresh }, "Check again"),
           h(UpdateCheck, null))),
       h(SetMeUpNotice, null),
+      h(UpdateAllNotice, null),
       h("section", { "data-el-plugin-group": "team", "aria-labelledby": "el-hub-team-plugins" },
         h("h2", { "data-el-section-title": "", id: "el-hub-team-plugins" }, "Team plugins"),
         pluginList(teamRows, "Team plugins")),

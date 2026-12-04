@@ -81,7 +81,7 @@ test("plugin row: the action column keeps one control of one kind of slot in eve
   assert.deepEqual([actionShape(rowOf(tree, "enrichlayer.hub")).kind, actionShape(rowOf(tree, "enrichlayer.hub")).label], ["chip", "Up to date"]);
   assert.match(text(tree), new RegExp(`${CATALOG.filter((c) => c.required).length} of ${CATALOG.filter((c) => c.required).length} installed`));
   self.stop();
-  assert.deepEqual(shapes, [["not installed", "button", "Install"], ["up to date", "chip", "Up to date"], ["update unknown", "chip", "Installed"], ["update available", "chip", "Update available"]]);
+  assert.deepEqual(shapes, [["not installed", "button", "Install"], ["up to date", "chip", "Up to date"], ["update unknown", "chip", "Installed"], ["update available", "button", "Update"]]);
 });
 
 test("plugin row: Install stays the same button in the same column while busy", async () => {

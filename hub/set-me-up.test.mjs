@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CATALOG, OLD_SOURCE_HINT, UPDATE_IN_SETTINGS, progressText, setupQueue, stepLabel, validateCatalog } from "./plugin.js";
+import { CATALOG, OLD_SOURCE_HINT, UPDATE_IN_SETTINGS_OPENED, UPDATE_OPENED, progressText, setupQueue, stepLabel, validateCatalog } from "./plugin.js";
 import { fakeReact, find, mount, render, text } from "./test-helpers.mjs";
 
 const rows = validateCatalog(CATALOG);
@@ -33,12 +33,15 @@ test("labels and progress", () => {
   assert.match(OLD_SOURCE_HINT, /buzz-plugins\.git, branch main/);
 });
 
-function setup({ statuses, installOutcomes = [], queueEnd = "completed" }) {
+const candidate = (id, token) => ({ token, id, installedRevision: "1".repeat(64), candidateRevision: "2".repeat(64) });
+
+function setup({ statuses, installOutcomes = [], candidates = [candidate("enrichlayer.annotations", "t-ann")], queueUpdates = () => undefined, refresh }) {
   const subs = new Map();
   const notify = (id) => (subs.get(id) ?? []).forEach((fn) => fn(statuses[id]));
   const calls = [];
   const queueSubs = new Map();
   const queues = new Map();
+  let checkedAt = Date.now() - 5000;
   const installer = {
     getInstallationStatus: (id) => statuses[id] ?? "absent",
     subscribeInstallationStatus: (id, fn) => { subs.set(id, [...(subs.get(id) ?? []), fn]); return () => {}; },
@@ -49,15 +52,19 @@ function setup({ statuses, installOutcomes = [], queueEnd = "completed" }) {
       return outcome;
     },
     updates: {
-      getSnapshot: () => ({ status: "fresh", checkedAt: Date.now(), errors: [], candidates: [{ token: "t-ann", id: "enrichlayer.annotations", installedRevision: "1".repeat(64), candidateRevision: "2".repeat(64) }] }),
+      getSnapshot: () => ({ status: "fresh", checkedAt, errors: [], candidates }),
       subscribe: () => () => {},
-      queueUpdates(tokens) { calls.push(["update", tokens]); return undefined; },
+      queueUpdates(tokens) { calls.push(["update", tokens]); return queueUpdates(tokens); },
+      ...(refresh ? { refresh() { calls.push(["refresh"]); checkedAt += 1000; return refresh(); } } : {}),
+      getQueue: (id) => queues.get(id),
+      subscribeQueue: (id, fn) => { queueSubs.set(id, fn); return () => queueSubs.delete(id); },
     },
   };
   const opened = [];
   const m = mount({ statuses, services: { pluginInstaller: installer, navigation: { open: async (t) => { opened.push(t); return { status: "opened" }; } } } });
   const view = () => render(fakeReact.createElement(m.pages.find((p) => p.id === "main").component, {}));
-  return { m, view, calls, opened, notify };
+  const endQueue = (id, status) => { queues.set(id, { ...queues.get(id), status }); queueSubs.get(id)?.(); };
+  return { m, view, calls, opened, notify, queues, endQueue };
 }
 
 test("Set me up walks install and remove one at a time, reports progress and never queues an update", async () => {
@@ -122,16 +129,63 @@ test("Set me up and the installed count leave optional plugins out; their rows s
   m.stop();
 });
 
-test("out-of-date plugins: an Update available chip and one line pointing to Buzz's updater, no Update buttons", () => {
+test("out-of-date plugins: an Update button in the row slot, Update all from two, not Set me up steps", () => {
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
-  const { m, view, calls } = setup({ statuses });
-  const tree = view();
-  assert.equal(find(tree, (n) => ["update", "update-all"].includes(n.props?.["data-el-action"])).length, 0);
+  let { m, view, calls } = setup({ statuses });
+  let tree = view();
   const row = find(tree, (n) => n.props?.["data-plugin"] === "enrichlayer.annotations")[0];
-  assert.match(text(row), /Update available/);
-  assert.equal(text(tree).split(UPDATE_IN_SETTINGS).length - 1, 1, "the line appears once");
+  const [update] = find(row, (n) => n.props?.["data-el-action"] === "update");
+  assert.equal(text(update), "Update");
+  assert.equal(find(tree, (n) => n.props?.["data-el-action"] === "update-all").length, 0, "one update: no Update all");
+  assert.match(text(tree), /Choose Update to review the newer version in Buzz/);
   assert.equal(find(tree, (n) => n.props?.["data-el-action"] === "set-me-up").length, 0, "an update alone is not a Set me up step");
-  assert.deepEqual(calls, []);
+  assert.deepEqual(calls, [], "nothing is queued before a click");
+  m.stop();
+  ({ m, view } = setup({ statuses, candidates: [candidate("enrichlayer.annotations", "t-ann"), candidate("enrichlayer.review", "t-rev")] }));
+  tree = view();
+  assert.equal(text(find(tree, (n) => n.props?.["data-el-action"] === "update-all")[0]), "Update all (2)");
+  m.stop();
+});
+
+test("Update: fresh tokens, one queueUpdates, Updating… while Buzz's review runs, then done", async () => {
+  const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
+  const { m, view, calls, queues, endQueue } = setup({ statuses, queueUpdates: (tokens) => { const q = { id: "q1", status: "reviewing", items: [] }; queues.set("q1", q); return q; } });
+  find(view(), (n) => n.props?.["data-el-action"] === "update")[0].props.onClick();
+  await settle();
+  assert.deepEqual(calls, [["update", ["t-ann"]]]);
+  let row = find(view(), (n) => n.props?.["data-plugin"] === "enrichlayer.annotations")[0];
+  const [busy] = find(row, (n) => n.props?.["data-el-action"] === "update");
+  assert.equal(text(busy), "Updating…");
+  assert.equal(busy.props.disabled, true);
+  assert.match(text(row), new RegExp(UPDATE_OPENED));
+  endQueue("q1", "completed");
+  await settle();
+  row = find(view(), (n) => n.props?.["data-plugin"] === "enrichlayer.annotations")[0];
+  assert.equal(text(find(row, (n) => n.props?.["data-el-action"] === "update")[0]), "Update");
+  assert.doesNotMatch(text(row), new RegExp(UPDATE_OPENED));
+  m.stop();
+});
+
+test("Update refused twice: refresh in between, then Buzz's own plugin page in Settings, recorded in Diagnostics", async () => {
+  const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
+  const { m, view, calls, opened } = setup({ statuses, refresh: async () => ({}) });
+  find(view(), (n) => n.props?.["data-el-action"] === "update")[0].props.onClick();
+  await settle();
+  assert.deepEqual(calls, [["update", ["t-ann"]], ["refresh"], ["update", ["t-ann"]]]);
+  assert.deepEqual(opened.at(-1), { version: 1, kind: "settings", section: "plugins", pluginId: "enrichlayer.annotations" });
+  const tree = view();
+  const row = find(tree, (n) => n.props?.["data-plugin"] === "enrichlayer.annotations")[0];
+  assert.match(text(row), new RegExp(UPDATE_IN_SETTINGS_OPENED));
+  assert.equal(find(tree, (n) => n.props?.role === "alert" && /update/i.test(text(n))).length, 0, "no error banner");
+  const diag = find(tree, (n) => n.type === "pre").map(text).find((t) => t.includes("last update request"));
+  assert.match(diag, /ids: enrichlayer\.annotations/);
+  assert.match(diag, /snapshot before try 1: fresh, checkedAt \d+ s before/);
+  assert.match(diag, /candidates for try 1: enrichlayer\.annotations candidate with token/);
+  assert.match(diag, /try 1: refused \(returned undefined for 1 token\)/);
+  assert.match(diag, /refresh: ran a real check/);
+  assert.match(diag, /try 2: refused/);
+  assert.match(diag, /fallback: opened settings\/plugins with pluginId enrichlayer\.annotations/);
+  assert.doesNotMatch(diag, /t-ann/, "no tokens in Diagnostics");
   m.stop();
 });
 
