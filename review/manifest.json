@@ -22,6 +22,10 @@
       {
         "id": "jj",
         "program": "jj"
+      },
+      {
+        "id": "review-provider",
+        "program": "enrichlayer-review-provider"
       }
     ]
   },

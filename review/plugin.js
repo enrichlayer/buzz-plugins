@@ -25,7 +25,7 @@ SOFTWARE.
 const BUZZ_COMPONENT_CSS = "/* Shared component styles for every plugin: a Buzz adapter for the el-lander packages/ui\n * {Buttons,Inputs,Cards,Sidebar} conventions. Buttons, fields and cards are square;\n * SegmentedControl uses 8px/4px. Edit this file, then run `npm run sync` to embed it in\n * each plugin.js (scripts/sync-buzz-components.mjs; `npm run sync:check` verifies).\n */\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) {\n  --el-control-min-height: 36px;\n  --el-font-ui: var(--font-inter, \"EL Buzz Inter\", Inter, system-ui, sans-serif);\n  --el-font-label: var(--font-retron, \"EL Buzz Retron\", Retron2000, ui-monospace, monospace);\n  font-family: var(--el-font-ui);\n}\n\n/* Workspace pages follow the Control Panel's space-y-6 section layout.\n * Percentage padding follows the host pane even inside a wide window. */\n[data-el-page-stack] {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  align-content: start;\n  gap: 1.5rem;\n  box-sizing: border-box;\n  padding: clamp(1rem, 3%, 1.5rem);\n}\n:root:root:root [data-el-page-stack] > [data-el-page-header] { margin-block-end: 0; }\n\n/* Cards/PageHeader: the title and its metadata form one group, and actions\n * have their own trailing slot. Use the available pane width on desktop. */\n:root:root:root [data-el-page-header] {\n  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;\n  gap: .75rem 1rem; margin: 0 0 1.5rem; min-width: 0;\n}\n:root:root:root [data-el-page-header] > :first-child { min-width: 0; }\n:root:root:root [data-el-page-title] {\n  font-family: var(--el-font-ui); color: var(--neutral-12); font-size: 1.5rem;\n  line-height: 2rem; font-weight: 400; letter-spacing: normal; margin: 0; overflow-wrap: anywhere;\n}\n:root:root:root [data-el-page-description] {\n  font-family: var(--el-font-ui); color: var(--neutral-11); font-size: .875rem;\n  line-height: 1.25rem; font-weight: 400; margin: .25rem 0 0;\n}\n:root:root:root [data-el-page-actions] {\n  display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; min-width: 0;\n}\n@container (max-width:39.99rem) {\n  :root:root:root [data-el-page-actions] { flex-basis: 100%; }\n}\n/* Cards/SectionHeader: captions group records. Keep record titles and\n * decision prompts in sentence case using the surrounding content face. */\n:root:root:root [data-el-section-title] {\n  font-family: var(--el-font-label); font-size: .75rem; line-height: 1rem; font-weight: 400;\n  letter-spacing: .05em; text-transform: uppercase; color: var(--neutral-11); margin: 0 0 1rem;\n}\n[data-el-section-header] {\n  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;\n  gap:.5rem 1rem; margin-block-end:1rem;\n}\n:root:root:root [data-el-section-header] > [data-el-section-title] { margin:0; }\n\n/* Cards/Badge, size sm. The status label provides the meaning in both palettes. */\n[data-el-badge] {\n  display:inline-flex; align-items:center; align-self:center; width:fit-content;\n  padding:.125rem .5rem; font:400 .75rem/1rem var(--el-font-ui);\n  color:var(--neutral-11); border:1px solid var(--border); white-space:nowrap;\n}\n[data-el-badge=\"success\"] { color:var(--text-success); }\n[data-el-badge=\"warning\"] { color:var(--text-warning); }\n[data-el-badge=\"info\"] { color:var(--text-categorical-blue,var(--neutral-11)); }\n:is([data-el-badge=\"success\"],[data-el-badge=\"warning\"],[data-el-badge=\"info\"]) {\n  background:color-mix(in srgb,currentColor 10%,transparent);\n  border-color:color-mix(in srgb,currentColor 20%,transparent);\n}\n:root:root:root :is([data-el-page-actions] :is(button,a),[data-el-button]):has(> svg[aria-hidden=\"true\"]) {\n  display: inline-flex; align-items: center; gap: .5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-annotation],[data-el-theme-settings]) :is(button,a) > svg[aria-hidden=\"true\"] {\n  vertical-align: middle; flex: none; align-self: center;\n}\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) :is(button,input,textarea,select,article),\n:root:root:root button[data-el-annotation], :root:root:root [data-el-annotation=\"editor\"] { border-radius:0 !important; }\n:root:root:root :is([data-el-review],[data-el-linear]) :is(.el-file-picker summary,.el-file-menu,.el-review-notice,.el-notice,.el-connect,.el-credentials[open]) { border-radius:0 !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) { border-radius:8px !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) button { border-radius:4px !important; }\n\n\n/* Button sm / primary / outline / destructive / link from @el/ui/Buttons/buttonStyles.ts. */\n:root:root:root [data-el-review] [data-el-button] { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:var(--el-control-min-height,36px) !important; padding:0 12px !important; font-size:.875rem !important; font-weight:500 !important; line-height:1.4 !important; background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important; transition:background-color 200ms,border-color 200ms,color 200ms; }\n:root:root:root [data-el-review] [data-el-button]:hover:not(:disabled) { background:var(--neutral-4) !important; border-color:var(--border) !important; }\n:root:root:root [data-el-review] :is(.el-approve,.el-review-primary) { background:var(--main,var(--accent-9)) !important; color:var(--accent-contrast) !important; border-color:color-mix(in srgb,var(--neutral-12) 15%,transparent) !important; box-shadow:none; }\n:root:root:root [data-el-review] :is(.el-approve,.el-review-primary):hover:not(:disabled) { background:var(--main-hover,var(--accent-10)) !important; color:var(--accent-contrast) !important; }\n:root:root:root [data-el-review] .el-request { background:var(--destructive-soft,var(--affordance-danger)) !important; color:var(--destructive-soft-foreground,var(--text-danger)) !important; border-color:color-mix(in srgb,var(--destructive-soft-foreground,var(--text-danger)) 30%,transparent) !important; }\n:root:root:root [data-el-review] .el-request:hover:not(:disabled) { background:var(--destructive-soft-hover,var(--affordance-danger-hover)) !important; }\n:root:root:root [data-el-review] .el-review-quiet { background:transparent !important; border-color:transparent !important; }\n:root:root:root [data-el-review] .el-review-quiet:hover:not(:disabled) { text-decoration:underline; text-underline-offset:4px; }\n:root:root:root [data-el-review] [data-el-button]:disabled { pointer-events:none; opacity:.5; }\n:root:root:root [data-el-review] [data-el-button]:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }\n@media (prefers-reduced-motion:reduce) { :root:root:root [data-el-review] [data-el-button] { transition:none; } }\n\n:root:root:root [data-el-review] [data-segments] [data-el-button] { border:0 !important; background:transparent !important; }\n:root:root:root [data-el-review] [data-segments] [data-el-button][aria-pressed=true] { background:var(--main,var(--accent-9)) !important; color:var(--accent-contrast) !important; }\n\n:root:root:root [data-el-review] [data-segments] { height:auto; min-height:40px; }\n\n/* @el/ui size=sm: align single-line fields and their actions at 36px. */\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(input:not([type=checkbox]):not([type=radio]),select) { box-sizing:border-box; height:36px !important; min-height:var(--el-control-min-height,36px) !important; padding-block:0 !important; padding-inline:12px !important; font-size:.875rem !important; line-height:1.4 !important; }\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) button:not(.el-review-line-action):not(.el-drag):not(.el-issue-row):not(.el-review-list-item):not(.el-card-title) { box-sizing:border-box; min-height:var(--el-control-min-height,36px) !important; font-size:.875rem !important; }\n:root:root:root [data-el-review] .el-file-picker summary { box-sizing:border-box; min-height:36px; padding-block:0; font-size:.875rem; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options) { height:auto !important; min-height:40px; }\n/* Inputs/Select, size sm. Keep the native popup and keyboard behavior. */\n:root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]) {\n  appearance:none; -webkit-appearance:none;\n  padding-inline-end:40px !important;\n  background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\") !important;\n  background-repeat:no-repeat !important; background-position:right 1rem center !important;\n}\n:root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]):dir(rtl) { background-position:left 1rem center !important; }\n@media (forced-colors:active) {\n  :root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]) { appearance:auto; -webkit-appearance:auto; background-image:none !important; padding-inline-end:12px !important; }\n}\n@media (pointer:coarse) {\n  :root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) {\n    --el-control-min-height:44px;\n  }\n  :root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(a[data-el-button],button:not(.el-review-line-action):not(.el-drag)) {\n    min-height:var(--el-control-min-height) !important;\n  }\n}\n\n/* @el/ui Cards/DataTable and Inputs/SegmentedControl. The container retains\n * overflow and narrow row layouts set by each view. */\n:root:root:root [data-el-data-table] { width:100%; border-collapse:collapse; font:400 .875rem/1.25rem var(--el-font-ui); }\n:root:root:root [data-el-data-table] thead th { color:var(--neutral-12); font-weight:500; background:var(--neutral-3); border-block-end:1px solid var(--border); }\n:root:root:root [data-el-data-table] tbody tr:hover { background:var(--neutral-2); }\n:root:root:root [data-el-segmented-control] { display:inline-flex; align-items:center; flex-wrap:wrap; gap:.25rem; padding:.125rem; border:1px solid var(--border); border-radius:.5rem; background:var(--neutral-2); }\n:root:root:root [data-el-deck] [data-el-segmented-control] button { min-height:2rem; padding-inline:.75rem; margin:0; border:1px solid transparent; border-radius:.25rem !important; background:transparent; }\n:root:root:root [data-el-segmented-control] button[aria-pressed=true] { color:var(--accent-12); background:var(--accent-4); border-color:var(--accent-7); }\n\n/* Shared UX rules for every plugin root (the EL Hub consistency rules):\n * one focus ring, one notice style, one outline style for secondary buttons, one chip height,\n * and busy buttons that keep their label and size (aria-busy only). */\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible {\n  outline:2px solid var(--border-focus,var(--accent-9)); outline-offset:2px;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice) {\n  box-sizing:border-box; padding:1rem; border:1px solid var(--border); border-radius:0;\n  background:var(--neutral-2); color:var(--neutral-12); font-size:.875rem; line-height:1.45;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice):is([role=alert],[data-el-notice=alert]) {\n  border-color:color-mix(in srgb,var(--text-danger,#e5484d) 45%,var(--border));\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]) {\n  background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]):hover:not(:disabled) {\n  background:var(--neutral-4) !important; border-color:var(--border) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) [data-el-badge] {\n  box-sizing:border-box; min-height:1.5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) button[aria-busy=true] { cursor:progress; }\n";
 // END shared/buzz-components.css
 // BEGIN version: generated by `npm run sync` from shared/versions.json
-export const VERSION = 1;
+export const VERSION = 2;
 /** Tells EL Hub which version is running: one key in the app's shared storage. Never throws. */
 function announceVersion() { try { globalThis.localStorage?.setItem("enrichlayer.plugin-version:enrichlayer.review", JSON.stringify({ v: VERSION, at: Date.now() })); } catch {} }
 // END version
@@ -1470,6 +1470,7 @@ const CHECKOUT_STORAGE = "enrichlayer.review.checkouts.v1";
 const VIEWED_STORAGE = "enrichlayer.review.viewed.v1";
 const MAX_DIFF = 16 * 1024 * 1024;
 
+
 export async function sha256(text) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
@@ -1643,6 +1644,8 @@ export function reviewModel(root, related = [], evidence = null) {
     commit: tag(root, "c"),
     mergeBase: tag(root, "merge-base"),
     branchName: tag(root, "branch-name"),
+    // Anyone can sign a review root, and its diff loads on open: a root may name a host, never a path on this computer.
+    cloneUrls: hostedCloneUrls(tags(root, "clone").map((value) => value[1])).filter((url) => url.startsWith("https://")),
     channelId: tag(root, "h"),
     conversationId: tags(root, "e").find((value) => value[3] === "buzz-session" && HEX64.test(value[1]))?.[1]?.toLowerCase() ?? null,
     reviewers: tags(root, "p").map((value) => value[1].toLowerCase()),
@@ -2375,13 +2378,13 @@ export function parseDiff(text) {
       continue;
     }
     if (!file) continue;
-    if (line.startsWith("--- ")) {
+    if (!file.rows.length && line.startsWith("--- ")) {
       const raw = line.slice(4);
       file.oldPath = raw === "/dev/null" ? null : cleanPath(raw.replace(/^a\//, ""));
       if (raw !== "/dev/null" && !file.oldPath) throw new Error("The diff contains an unsafe file path.");
       continue;
     }
-    if (line.startsWith("+++ ")) {
+    if (!file.rows.length && line.startsWith("+++ ")) {
       const raw = line.slice(4);
       file.newPath = raw === "/dev/null" ? null : cleanPath(raw.replace(/^b\//, ""));
       if (raw !== "/dev/null" && !file.newPath) throw new Error("The diff contains an unsafe file path.");
@@ -2975,8 +2978,9 @@ export function apply(ctx) {
   }
   const useSyncExternalStore = React.useSyncExternalStore;
 
-  function CommentForm({ label, visible, onCancel, onSend }) {
+  function CommentForm({ destination, finding, fixHead, label, visible, onCancel, onSend }) {
     const [draft, setDraft] = useState("");
+    const [prefix, setPrefix] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     async function submit(event) {
@@ -2985,7 +2989,8 @@ export function apply(ctx) {
       setBusy(true);
       setError("");
       try {
-        if (await onSend(draft)) {
+        if (await onSend(prefix + draft)) {
+          setPrefix("");
           setDraft("");
           onCancel();
         }
@@ -2998,6 +3003,11 @@ export function apply(ctx) {
     return h(
       "form",
       { onSubmit: submit, style: { display: visible ? "grid" : "none", gap: "0.5rem", margin: "0.5rem 0" } },
+      (finding || fixHead) && h("select", { "aria-label": "Feedback type", value: prefix, style: styles.input, onChange: e => setPrefix(e.target.value) },
+        h("option", { value: "" }, "Discussion"),
+        finding && h("option", { value: "[Blocking] " }, "Blocking finding"),
+        finding && h("option", { value: "[Advisory] " }, "Advisory finding"),
+        fixHead && h("option", { value: "Fixed in " + fixHead + "\n" }, "Submit fix at " + fixHead.slice(0, 12) + " for verification")),
       h("label", { className: "el-review-field" }, label, h("textarea", {
         rows: 3, maxLength: 60_000, value: draft, disabled: busy,
         "aria-label": label, placeholder: label,
@@ -3008,7 +3018,7 @@ export function apply(ctx) {
       h(
         "div",
         { style: styles.row },
-        h("button", { type: "submit", disabled: busy || !draft.trim(), className: "el-review-primary", "data-el-button": "primary", style: styles.button }, busy ? "Queueing…" : "Comment"),
+        h("button", { type: "submit", disabled: busy || !draft.trim(), className: "el-review-primary", "data-el-button": "primary", style: styles.button }, busy ? "Sending…" : destination ? "Post to " + destination : "Comment"),
         h("button", { type: "button", disabled: busy, onClick: onCancel, className: "el-review-quiet", "data-el-button": "link", style: styles.button }, "Cancel"),
       ),
     );
@@ -3023,6 +3033,7 @@ export function apply(ctx) {
       "article",
       { "aria-label": "Review discussion", className: "el-review-discussion" },
       h("p", { className: "el-review-prose" }, thread.root.content),
+      reviewFindings([thread], model.commit)[0]?.verificationRequested && h("strong", null, "Ready for verification"),
       thread.root.anchor ? h("p", { style: styles.meta }, `${thread.root.anchor.frame ? `${VisualReview.frameTitle(thread.root.anchor.frame)} frame` : `${thread.root.anchor.path} · ${thread.root.anchor.side} line ${thread.root.anchor.line}`}${thread.root.commit !== model.commit ? " · earlier revision" : ""}`) : null,
       thread.replies.map((reply) => h("p", { key: reply.id, className: "el-review-prose" }, reply.content)),
       h(
@@ -3051,7 +3062,7 @@ export function apply(ctx) {
         h("button", { type: "button", style: styles.button, "data-el-button": "link", className: "el-review-quiet", onClick: () => setReplyOpen(true) }, "Reply"),
       ),
       h(CommentForm, {
-        label: "Reply to discussion", visible: replyOpen,
+        fixHead: model.commit, label: "Reply to discussion", visible: replyOpen,
         onCancel: () => setReplyOpen(false),
         onSend: (content) => publish(reviewEventInput(model, viewer, { thread, content })),
       }),
@@ -3076,8 +3087,8 @@ export function apply(ctx) {
       setAnchor(value);
       setOpen(true);
     };
-    const oldButton = oldAnchor && h("button", { type: "button", className: "el-review-line-action", "aria-label": `Comment on old line ${oldAnchor.line}`, onClick: () => choose(oldAnchor) }, plus());
-    const newButton = newAnchor && h("button", { type: "button", className: "el-review-line-action", "aria-label": `Comment on new line ${newAnchor.line}`, onClick: () => choose(newAnchor) }, plus());
+    const oldButton = !model.readOnly && oldAnchor && h("button", { type: "button", className: "el-review-line-action", "aria-label": `Comment on old line ${oldAnchor.line}`, onClick: () => choose(oldAnchor) }, plus());
+    const newButton = !model.readOnly && newAnchor && h("button", { type: "button", className: "el-review-line-action", "aria-label": `Comment on new line ${newAnchor.line}`, onClick: () => choose(newAnchor) }, plus());
     return h(
       "div",
       { className: "el-review-line", "data-review-search-active": highlighted ? "true" : undefined },
@@ -3102,7 +3113,8 @@ export function apply(ctx) {
         label: `Comment on ${anchor.path} ${anchor.side} line ${anchor.line}`,
         visible: open,
         onCancel: () => setOpen(false),
-        onSend: (content) => publish(reviewEventInput(model, model.viewer, { content, anchor })),
+        finding: true, destination: model.provider,
+        onSend: (content) => publish(model.provider ? { action: "comment", content, anchor } : reviewEventInput(model, model.viewer, { content, anchor })),
       }) : null,
     );
   }
@@ -3185,7 +3197,7 @@ export function apply(ctx) {
             configured && reportedAt && Number.isFinite(reportedAt.getTime())
               ? h("time", { dateTime: reportedAt.toISOString() }, ` Reported ${reportedAt.toLocaleString()}.`)
               : null),
-          h("p", { style: styles.meta }, diffLoaded ? "Local diff loaded for this head." : "Local diff has not been loaded for this head.")),
+          h("p", { style: styles.meta }, diffLoaded ? "Diff loaded for this head." : "Diff has not been loaded for this head.")),
         h("p", { style: styles.meta }, "Your verdict records a review of this head. Merging is a separate action.")),
       h("label", { style: { display: "grid", gap: "8px", fontWeight: 600 } }, "Review summary", h("textarea", { rows: 3, maxLength: 60_000, value: draft, disabled: busy, onInput: (event) => setDraft(event.target.value), "aria-label": "Review summary", "aria-describedby": "review-summary-help", placeholder: "Share your review…", className: "el-review-summary", style: { fontWeight: 400 } })),
       h("p", { id: "review-summary-help", style: { ...styles.meta, margin: "0 0 4px" } }, "Optional for approval. Required when requesting changes."),
@@ -3228,7 +3240,7 @@ export function apply(ctx) {
       error ? h("span", { role: "alert" }, error) : null);
   }
 
-  function BundleDecision({ bundle, members, model, publish, currentIdentity, adapter, directory, onIdentities }) {
+  function BundleDecision({ bundle, members, model, publish, currentIdentity, adapter, directory, localSource, onIdentities }) {
     const summaryHelp = React.useId();
     const [draft, setDraft] = useState("");
     const [busy, setBusy] = useState(false);
@@ -3248,8 +3260,8 @@ export function apply(ctx) {
         for (const member of members) {
           if (member.id === model.id && currentIdentity) identities[member.id] = currentIdentity;
           else {
-            const patch = await loadLocalDiff(ctx.host, adapter, directory, member);
-            identities[member.id] = await computeDiffIdentity(ctx.host, patch);
+            const patch = await loadReviewDiff(ctx.host, { ...member, viewer: model.viewer }, { hosted: member.cloneUrls.length > 0 && !localSource, adapter, directory });
+            identities[member.id] = await computeDiffIdentity(ctx.host, patch.diff);
           }
         }
         onIdentities(identities);
@@ -3415,6 +3427,7 @@ export function apply(ctx) {
     const [adapter, setAdapter] = useState("jj");
     const [directory, setDirectory] = useState(() => readCheckouts()[tag(root, "a")] ?? "");
     const [editingCheckout, setEditingCheckout] = useState(false);
+    const [localSource, setLocalSource] = useState(false);
     const [diff, setDiff] = useState({ status: "idle", files: [] });
     const [diffIdentity, setDiffIdentity] = useState(null);
     const [bundleIdentities, setBundleIdentities] = useState({});
@@ -3492,6 +3505,18 @@ export function apply(ctx) {
       setFilePath("");
       setNotice("");
     }, [root.id, model?.commit]);
+    // A review that names a hosted repository shows its diff without being asked.
+    const hasHosted = (model?.cloneUrls.length ?? 0) > 0;
+    const useHosted = hasHosted && !localSource;
+    useEffect(() => {
+      if (useHosted) void readDiff();
+      // Choosing the local checkout drops a hosted load still under way.
+      return () => {
+        ++diffGeneration.current;
+        diffAbort.current?.abort();
+        setDiff((previous) => (previous.status === "loading" ? { status: "idle", files: [] } : previous));
+      };
+    }, [root.id, model?.commit, model?.mergeBase, useHosted]);
 
     async function publish(input, verification = model) {
       setNotice("");
@@ -3526,14 +3551,15 @@ export function apply(ctx) {
       setDiff({ status: "loading", files: [] });
       setDiffIdentity(null);
       try {
-        const content = await loadLocalDiff(ctx.host, adapter, directory, model, controller.signal);
+        const loaded = await loadReviewDiff(ctx.host, model, { hosted: useHosted, adapter, directory, signal: controller.signal });
+        const content = loaded.diff;
         const files = parseDiff(content);
         const identity = await computeDiffIdentity(ctx.host, content, controller.signal);
         if (diffGeneration.current !== current) return;
         setDiffIdentity(identity);
         setBundleIdentities((previous) => ({ ...previous, [model.id]: identity }));
-        writeCheckout(model.repoAddress, directory);
-        setDiff({ status: "ready", files, raw: content, head: model.commit, adapter, directory });
+        if (!useHosted) writeCheckout(model.repoAddress, directory);
+        setDiff({ status: "ready", files, raw: content, head: model.commit, label: loaded.label });
         setEditingCheckout(false);
         setFilePath((currentPath) => files.some((file) => file.path === currentPath) ? currentPath : files[0]?.path ?? "");
       } catch (error) {
@@ -3708,7 +3734,7 @@ export function apply(ctx) {
         h("div", { style: styles.row }, members.map((member, index) => h("button", { key: member.id, type: "button", "data-el-button": "outline", style: styles.button, "aria-pressed": member.id === model.id, onClick: () => onOpenMember(member.root) }, `${index + 1}. ${member.title} · ${member.commit.slice(0, 8)}`))),
         latestVerdict ? h("p", { role: "status" }, `${latestVerdict.decision === "bundle-approval" ? "Bundle approved" : "Bundle changes requested"} · ${latestVerdict.current ? "current heads" : "historical heads"}${latestVerdict.trusted ? "" : " · untrusted signer"}`) : h("p", { style: styles.meta }, "No bundle verdict covers these members."),
         h(BundleDecision, { bundle: snapshot.bundle, members, model, publish, currentIdentity: diffIdentity,
-          adapter, directory, onIdentities: setBundleIdentities }),
+          adapter, directory, localSource, onIdentities: setBundleIdentities }),
       ) : null,
       notice ? h("p", { role: "status" }, notice) : null,
       snapshot.status === "error" ? h("p", { role: "alert" }, snapshot.message) : null,
@@ -3723,9 +3749,14 @@ export function apply(ctx) {
         buttonStyle: styles.button, inputStyle: { ...styles.input, resize: "vertical" },
       }) : h(React.Fragment, null,
       loadedForHead && h("div", { style: styles.row }, h("span", { style: styles.meta },
-        `${diff.adapter.toUpperCase()} · ${diff.directory}`), h("button", { type: "button", "data-el-button": "outline", style: styles.button,
+        diff.label), h("button", { type: "button", "data-el-button": "outline", style: styles.button,
         "aria-expanded": editingCheckout, onClick: () => setEditingCheckout(!editingCheckout) }, editingCheckout ? "Hide checkout settings" : "Change checkout")),
-      (!loadedForHead || editingCheckout) && h(
+      hasHosted && (!loadedForHead || editingCheckout) && h("div", { style: { ...styles.row, margin: "20px 0 8px" } },
+        h("div", { role: "group", "aria-label": "Read the diff from", "data-segments": "" },
+          [[false, "Hosted repository"], [true, "Local checkout"]].map(([value, label]) => h("button", { key: label, type: "button", "data-el-button": "outline", style: styles.button, "aria-pressed": localSource === value, onClick: () => setLocalSource(value) }, label))),
+        useHosted && h("button", { type: "button", disabled: diff.status === "loading", "data-el-button": "outline", style: styles.button, onClick: () => void readDiff() }, diff.status === "loading" ? "Loading…" : "Load diff"),
+      ),
+      !useHosted && (!loadedForHead || editingCheckout) && h(
         "form",
         { className: "el-review-toolbar", style: { ...styles.row, margin: "20px 0 8px" }, onSubmit: (event) => { event.preventDefault(); void readDiff(); } },
         h("input", { "aria-label": "Local checkout path", value: directory, onInput: (event) => setDirectory(event.target.value), placeholder: "/path/to/checkout", required: true, style: { ...styles.input, flex: "1 1 18rem" } }),
@@ -3733,9 +3764,11 @@ export function apply(ctx) {
           ["jj", "git"].map((value) => h("button", { key: value, type: "button", "data-el-button": "outline", style: styles.button, "aria-pressed": adapter === value, onClick: () => setAdapter(value) }, value === "jj" ? "JJ" : "Git"))),
         h("button", { type: "submit", disabled: diff.status === "loading", "data-el-button": "outline", style: styles.button }, diff.status === "loading" ? "Loading…" : "Load diff"),
       ),
-      (!loadedForHead || editingCheckout) && h("p", { style: styles.meta }, "Load a read-only diff from a local checkout containing this review’s commits."),
+      (!loadedForHead || editingCheckout) && h("p", { style: styles.meta }, useHosted
+        ? "The diff is read from the hosted repository this review names. Nothing is typed, and no checkout is needed."
+        : "Load a read-only diff from a local checkout containing this review’s commits."),
       diff.status === "error" && h("div", null, h("p", { role: "alert" }, diff.message), diff.detail &&
-        h("details", null, h("summary", null, "Show checkout diagnostic"), h("pre", { className: "el-review-diagnostic" }, diff.detail))),
+        h("details", null, h("summary", null, useHosted ? "Show diagnostic" : "Show checkout diagnostic"), h("pre", { className: "el-review-diagnostic" }, diff.detail))),
       diff.files.length ? h(
         React.Fragment,
         null,
@@ -3875,6 +3908,73 @@ export function apply(ctx) {
               status ? `CI ${status.ci.state}${status.stale ? " (stale)" : ""}` : "No CI run"))))),
       !hasCi && h("p", { style: { ...styles.meta, margin: 0 } }, servicePubkeys.size
         ? "No CI run has been reported for these heads." : "CI reporting is not configured."));
+  }
+
+  function ChannelLinks({ session, scope, channel, refresh }) {
+    const [inbox, setInbox] = useState(null);
+    const [enabled, setEnabled] = useState(false);
+    const [filter, setFilter] = useState("requested");
+    const [queued, setQueued] = useState({});
+    const [rows, setRows] = useState([]);
+    const [notice, setNotice] = useState("");
+    useEffect(() => {
+      let live = true;
+      let pending = false;
+      const load = async () => {
+        if (pending) return;
+        pending = true;
+        try {
+          const messages = await readConfirmedReviews(session, [{ kinds: [9], "#h": [channel], limit: 250 }]);
+          const found = new Map();
+          for (const event of messages.filter(e => topLevelMessage(e, channel)).sort(byTime)) {
+            for (const link of providerLinks(event)) if (!found.has(link.url)) found.set(link.url, { thread: event.id, link });
+          }
+          if (live) { setRows([...found.values()].reverse()); setNotice(""); }
+          if (enabled) {
+            const snapshot = await providerCall(ctx.host, { viewer: session.viewer, action: "inbox" });
+            if (live) setInbox(snapshot);
+          }
+        } catch { if (live) { setInbox(null); setNotice("Check the desktop review helper and channel access, then refresh."); } }
+        finally { pending = false; }
+      };
+      void load();
+      const timer = setInterval(() => { if (!document.hidden) void load(); }, 180000);
+      return () => { live = false; clearInterval(timer); };
+    }, [session, scope, channel, refresh, enabled]);
+    async function start(item) {
+      setQueued(q => ({ ...q, [item.url]: "Pending" }));
+      try {
+        const marker = "review-link-" + await sha256(item.url);
+        const prior = await readConfirmedReviews(session, [{ kinds: [9], "#h": [channel], "#t": [marker], limit: 50 }]);
+        const previous = prior.find(e => topLevelMessage(e, channel) && providerLinks(e).some(l => l.url === item.url));
+        const id = previous?.id ?? await session.outbox.send({ kind: 9, tags: [["h",channel],["t",marker]], content: item.url });
+        const events = await readConfirmedReviews(session, [{ ids:[id], kinds:[9], "#h":[channel] }]);
+        if (events.some(e => e.id === id && topLevelMessage(e,channel) && providerLinks(e).some(l => l.url === item.url)))
+          setRows(rows => [{thread:id,link:item}, ...rows.filter(row => row.link.url !== item.url)]);
+      } catch { setQueued(q => ({ ...q, [item.url]: "Check channel before retrying" })); }
+    }
+    const items = inbox?.items.filter(item => filter === "all" || item[filter]);
+    return h("section", { "aria-label": "Linked reviews", style: { overflowWrap: "anywhere" } },
+      !enabled && h("button", { "data-el-button":"outline", onClick: () => setEnabled(true) }, "Show my provider inbox"),
+      enabled && !inbox && !notice && h("p", {role:"status"}, "Checking open reviews…"),
+      inbox && h("div", null, h("h2", null, "Open on GitLab and GitHub"),
+        h("div", {role:"group", "aria-label":"Provider reviews", "data-segments":""},
+          [["requested","Assigned to me"],["authored","Mine"],["all","All open"]].map(([key,text]) =>
+            h("button", {key, "data-el-button":"outline","aria-pressed":key === filter,onClick:()=>setFilter(key)}, text))),
+        !items.length && h("p",null,"No matching reviews in configured repositories."),
+        items.map(item => {
+          const row = rows.find(row => row.link.url === item.url);
+          return h("article", {key:item.url,className:"el-review-discussion"},
+            h("strong",null,item.title), h("p",null,item.url),
+            h("p",null,item.head.slice(0,12) + " · " + (item.reviewers.join(", ") || "No reviewers assigned")),
+            row ? h(OpenThreadButton,{session,scope,channel,thread:row.thread},"Open thread") :
+              inbox.destination?.channel === channel && scope === inbox.destination.relay + ":" + session.viewer && h("button",{"data-el-button":"outline",disabled:!!queued[item.url],onClick:()=>start(item)},
+                queued[item.url] || "Post link to #reviews"));
+        })),
+      rows.length > 0 && h("h2", null, "Recent provider threads"),
+      notice && h("p", { role: "status" }, notice),
+      rows.map(({ thread, link }) => h("div", { key: link.url, style: styles.row },
+        h(OpenThreadButton, { session, scope, channel, thread }, link.name + " · " + link.repo + " · " + link.number))));
   }
 
   function ReviewBrowser({ session, scope, storageKey, route }) {
@@ -4081,6 +4181,7 @@ export function apply(ctx) {
       result.status === "ready" && !result.reviews.length && h("div", { className: "el-review-notice" },
         h("p", { role: "status" }, result.next || result.crowded ? "No matching reviews in the history loaded so far." : "No Buzz reviews in this channel."),
         channels.channels.length > 1 && h("button", { type: "button", style: styles.button, onClick: () => channelSelect.current?.focus() }, "Choose another channel")),
+      channel && /^reviews$/i.test(channelName) && h(ChannelLinks, { key: scope + channel, session, scope, channel, refresh }),
       result.reviews.length > 0 && h(ReviewQueue, { reviews: result.reviews, viewer: session.viewer,
         statusEvents, servicePubkeys: trust.servicePubkeys, openRoot }),
       result.crowded && h("p", { style: styles.meta }, "At least 500 reviews share a timestamp. Use the review event ID to open an omitted review."),
@@ -4274,6 +4375,114 @@ export function apply(ctx) {
     return h("span", { "data-el-review": "", className: "el-review-thread-activity" },
       h(OpenThreadButton, { session, scope, channel: channelId, thread, open, reviewId: row.reviewId, view: row.visual ? "visual" : "changes" }, row.label));
   }
+  function ProviderPanel({ target, context, close }) {
+    const connection = connectionSnapshot();
+    const session = connection.status === "ready" ? connection.session : null;
+    const channel = context?.channelId, thread = context?.rootId;
+    const intent = React.useMemo(() => ({}), [session, connection.scope, channel, thread, target]);
+    const [verified, setVerified] = useState(null);
+    useReviewStyles();
+    useEffect(() => {
+      let live = true;
+      if (session && channel && HEX64.test(thread || "")) {
+        readConfirmedReviews(session, [{ kinds: [9], ids: [thread], "#h": [channel], limit: 1 }]).then(events => {
+          const root = events.find(event => event.id === thread && topLevelMessage(event, channel));
+          const link = providerLinks(root).find(l => providerTarget(l) === target);
+          if (live) setVerified({ intent, link });
+        }, () => { if (live) setVerified({ intent }); });
+      }
+      return () => { live = false; };
+    }, [intent]);
+    if (!session || verified?.intent !== intent) return h("p", null, "Checking the review thread…");
+    return verified.link ? h(ProviderReview, { link: verified.link, viewer: session.viewer, close }) :
+      h("p", { role: "alert" }, "This review link could not be verified in this thread.");
+  }
+
+  function ProviderReview({ link, viewer, close }) {
+    const [data, setData] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const [notice, setNotice] = useState("");
+    const [reply, setReply] = useState(null);
+    const [path, setPath] = useState("");
+    const running = React.useRef(false);
+    const { name, url } = link;
+    async function submit(input = { action: "read" }) {
+      if (running.current) return false;
+      running.current = true;
+      setBusy(true);
+      setNotice(input.action === "read" ? "Loading " + name + "…" : "Pending confirmation from " + name + "…");
+      try {
+        const snapshot = await providerCall(ctx.host, { viewer, url, version: data?.version, ...input });
+        if (snapshot.url !== url || !snapshot.version) throw new Error("Provider returned a different review.");
+        setData(snapshot);
+        setNotice(input.action === "read" ? "" : "Confirmed on " + name);
+        return true;
+      } catch (e) {
+        if (input.action === "read") setData(null);
+        setNotice(e.message + " Check the desktop review helper and refresh.");
+        return false;
+      } finally {
+        running.current = false;
+        setBusy(false);
+      }
+    }
+    useEffect(() => { void submit(); }, []);
+    useEffect(() => {
+      if (!data) return;
+      let live = true, checking = false;
+      const timer = setInterval(async () => {
+        if (document.hidden || running.current || checking) return;
+        checking = true;
+        try {
+          const next = await providerCall(ctx.host, { viewer, url, action:"read" });
+          if (!live || running.current || next.url !== url) return;
+          if (next.version !== data.version) setNotice("Revision changed. Copy any draft and refresh before posting.");
+          else setData(next);
+        } catch {
+          if (live && !running.current) { setData(null); setNotice("Access or connection changed. Refresh this review."); }
+        } finally { checking = false; }
+      }, 180000);
+      return () => { live = false; clearInterval(timer); };
+    }, [data]);
+    const file = data?.files.find(f => f.path === path) ?? data?.files[0];
+    const button = (text, action) => h("button", { type: "button", "data-el-button": "outline", disabled: busy, onClick: action }, text);
+    const comment = (id, label) => data.writable && (reply === id
+      ? h(CommentForm, { key: id, finding: !id, fixHead: id ? data.head : null, visible: true, destination: name, label, onCancel: () => setReply(null),
+        onSend: content => submit({ action: "comment", content, thread: id || undefined }) })
+      : button(label, () => setReply(id)));
+    return h("section", { "data-el-review": "", style: { ...styles.page, overflowWrap: "anywhere", minWidth: 0 }, "aria-label": name + " review" },
+      h("div", { style: styles.row }, button("Back to thread", close), button("Refresh", () => submit()),
+        h("a", { href: url, "data-el-button": "link" }, "Open in " + name)),
+      h("p", { role: "status" }, notice),
+      data && h("div", { key: data.version },
+        h("header", { "data-el-page-header": "" }, h("div", null,
+          h("p", { style: styles.meta }, link.repo + " · " + link.number + " · " + data.state),
+          h("h1", { "data-el-page-title": "" }, data.title),
+          h("p", null, data.branch + " · " + data.head.slice(0,12)))),
+        h("p", null, data.reviewers.length ? "Reviewers · " + data.reviewers.join(", ") : "No reviewers assigned"),
+        h("p", { className: "el-review-notice" }, (data.writable ? "Posts to " : "Read-only view of ") + name +
+          " as @" + data.actor + ". Buzz replies stay in this channel. Check approvals and merge on " + name + "."),
+        data.partial && h("p", { role: "alert" }, "Some changes have no complete text diff. Inspect them on " + name + "."),
+        h("details", { open: true }, h("summary", null, "Discussions · " + data.discussions.length),
+          comment("", "Comment on " + name),
+          data.discussions.map(d => h("details", { key: d.id, className: "el-review-discussion" },
+            h("summary", null, "@" + d.root.author + " · " +
+              (reviewFindings([d], data.head)[0]?.verificationRequested ? "Ready for verification · " : d.resolved === true ? "Resolved · " : d.resolved === false ? "Open · " : "") +
+              (d.root.anchor ? d.root.anchor.path + " · " + d.root.anchor.side + " " + d.root.anchor.line +
+                (d.root.commit !== data.head ? " · earlier revision" : "") : "Discussion") +
+              " · " + displayBody(d.root.content).slice(0,96)),
+            [d.root,...d.replies].map(n => h("p", { key: n.id, className: "el-review-prose" }, "@" + n.author + "\n" + displayBody(n.content))),
+            d.reply && comment(d.id, "Reply on " + name),
+            data.writable && d.resolvable && button((d.resolved ? "Reopen" : "Resolve") + " on " + name,
+              () => submit({ action: d.resolved ? "reopen" : "resolve", thread: d.id, discussionVersion: d.version }))))),
+        file && h("label", { className: "el-review-field" }, "Changed files · " + data.files.length,
+          h("select", { style: { ...styles.input, maxWidth: "100%" }, value: file.path, onChange: e => setPath(e.target.value) },
+            data.files.map(f => h("option", { key: f.path, value: f.path }, f.path)))),
+        file && (file.partial ? h("p", null, "Open this file on " + name + ".") :
+          h(FileDiff, { key: file.path, file, model: { threads: [], provider: name, readOnly: !data.writable },
+            publish: submit, split: false }))));
+  }
+
   function ReviewComposerCard(props) {
     const { session, scope, channelId, threadRootId } = props;
     const [seen, setSeen] = useState(null);
@@ -4284,9 +4493,14 @@ export function apply(ctx) {
       readConfirmedReviews(session, [{ kinds: [9], ids: [threadRootId], "#h": [channelId], limit: 1 }]).then((events) => {
         const anchor = events.find((event) => event.id === threadRootId && topLevelMessage(event, channelId));
         if (live && anchor && (parseReviewOpen(anchor, channelId) || roles(anchor).includes(REVIEW_THREAD))) setSeen({ intent, anchor });
+        else if (live && anchor) setSeen({ intent, links: providerLinks(anchor) });
       }, () => {});
       return () => { live = false; };
     }, [intent]);
+    if (seen?.intent === intent && seen.links) return seen.links.map(link =>
+      h("button", { key: link.url, type: "button", "data-el-button": "outline", onClick: () =>
+        ctx.panels?.requestOpen ? ctx.panels.requestOpen({ target: providerTarget(link), channelId, rootId: threadRootId }) :
+        props.open?.(providerTarget(link)) }, "Inspect " + link.name + " · " + link.repo + " · " + link.number));
     return seen?.intent === intent ? h(BoundReviewCard, { ...props, anchor: seen.anchor }) : null;
   }
   function BoundReviewCard({ session, scope, channelId, threadRootId, anchor, open }) {
@@ -4396,6 +4610,8 @@ export function apply(ctx) {
     }, [session, ready, scope, ids, refresh, audience, trust.servicePubkeys, connection.status, list.status, onSnapshot]);
     return null;
   }
+  ctx.panels?.register({ id: "provider-review", title: "Provider review", matches: target =>
+    typeof target === "string" && target.startsWith("enrichlayer.review:provider:"), component: ProviderPanel });
   ctx.panels?.register({ id: "thread-review", title: "Review details", matches: (target) => typeof target === "string" && REVIEW_PANEL_ROUTE.test(target),
     addressable: true, keepOpen: true, component: ThreadPanel });
   // The message body is a signed interchange record. Give the conversation a
@@ -4429,5 +4645,72 @@ export function apply(ctx) {
     primary: true,
     route: { version: 1, validate: (params) => reviewRoute(params) !== null },
     component: ReviewPage,
+  });
+}
+
+function hostedCloneUrls(values) {
+  return values.filter(url => /^https:\/\/[a-f0-9]{32}\.artifacts\.cloudflare\.net\/git\/[\w-]+\/[\w.-]+\.git$/.test(url));
+}
+
+// Only literal, standalone, canonical links. No redirects or inferred repositories.
+export function forgeLink(url) {
+  const match = /^https:\/\/(gitlab|github)\.com\/([\w.-]+(?:\/[\w.-]+)+)\/(\-\/merge_requests|pull)\/([1-9]\d{0,8})$/.exec(url);
+  if (!match) return null;
+  const [, host, repo, type, number] = match;
+  if (repo.split("/").some(s => !/^[\w][\w.-]*$/.test(s)) ||
+      (host === "github" && repo.split("/").length !== 2) ||
+      (host === "github") !== (type === "pull")) return null;
+  return { url, host, repo, number, name: host === "github" ? "GitHub" : "GitLab" };
+}
+
+async function providerCall(host, input, signal) {
+  let data = "";
+  signal?.throwIfAborted();
+  const child = await host.spawn("review-provider", { args: [], onStdout(chunk) {
+    if (data.length <= MAX_DIFF * 4) data += chunk;
+  } });
+  const stop = () => child.kill();
+  signal?.addEventListener("abort", stop, { once: true });
+  const timer = setTimeout(stop, 180000);
+  try {
+    if (signal?.aborted) stop();
+    await child.end(JSON.stringify(input));
+    const code = await child.exited;
+    signal?.throwIfAborted();
+    if (data.length > MAX_DIFF * 4) throw new Error("Review exceeds the desktop size limit.");
+    const result = JSON.parse(data || "{}");
+    if (code || result.error) throw new Error(result.error || "Review helper stopped. Refresh before retrying.");
+    return result;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
+  }
+}
+
+export async function loadReviewDiff(host, review, { hosted, adapter, directory, signal } = {}) {
+  if (!hosted) return { diff: await loadLocalDiff(host, adapter, directory, review, signal),
+    label: String(adapter).toUpperCase() + " · " + directory };
+  const { id, commit, mergeBase, viewer, cloneUrls } = review;
+  const result = await providerCall(host, { action: "artifacts", id, commit, mergeBase, viewer, cloneUrls }, signal);
+  if (result.commit !== commit || typeof result.diff !== "string") throw new Error("Hosted revision was not confirmed.");
+  return { diff: result.diff, label: "Artifacts · " + commit.slice(0, 12) };
+}
+
+function providerTarget(link) { return "enrichlayer.review:provider:" + link.url; }
+function providerLinks(root) {
+  return [...new Set((root?.content ?? "").split(/\s+/))].map(forgeLink).filter(Boolean).slice(0, 12);
+}
+function displayBody(body) { return body.replace(/\n\n<!-- buzz-review:[a-f0-9]{64} -->$/, ""); }
+
+// A repair claim is evidence for a reviewer, never a resolution or approval.
+export function reviewFindings(threads, head) {
+  return threads.filter(d => d.resolved !== true).map(d => {
+    const { root, replies } = d;
+    const severity = /^\[(Blocking|Advisory)\] /.exec(root.content)?.[1].toLowerCase() ?? "unclassified";
+    const claim = replies.findLast(n => /^Fixed in [0-9a-f]{40}\b/.test(n.content));
+    return { id: String(d.id ?? root.id), author: root.author, revision: root.commit ?? null, anchor: root.anchor,
+      severity, content: displayBody(root.content), resolution: d.resolved === false ? "open" : "unknown",
+      replies: replies.map(n => ({ id: n.id, author: n.author, content: displayBody(n.content) })),
+      verificationRequested: !!claim && claim.content.startsWith("Fixed in " + head) };
   });
 }

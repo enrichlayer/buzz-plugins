@@ -36,7 +36,7 @@ const grants = {
     networkOrigins: ["https://api.linear.app"],
     processes: [{ id: "linear-credentials", program: "enrichlayer-linear-credentials" }],
   },
-  review: { files: true, processes: [{ id: "git", program: "git" }, { id: "jj", program: "jj" }] },
+  review: { files: true, processes: [{ id: "git", program: "git" }, { id: "jj", program: "jj" }, { id: "review-provider", program: "enrichlayer-review-provider" }] },
 };
 
 for (const [folder, host] of Object.entries(grants)) {
