@@ -8,6 +8,12 @@
 //        put each VERSION first in FILE (no-op when listed), then trim FILE to the kept set (keep, below)
 //   node scripts/buzz-versions.mjs catalog VERSION...
 //        print buzz-versions.json for the policy release: { supported: [VERSION...], stable: newest stable }
+//   node scripts/buzz-versions.mjs incomplete DIR RECIPE VERSION...
+//        print a JSON array of the VERSIONs whose release buzzodz-v<VERSION> is not complete (releaseProblems,
+//        below), with the reasons on stderr. DIR/<VERSION>/ holds what the workflow fetched: release.json
+//        (GitHub's release, absent when there is none), SHA256SUMS, SHA256SUMS.sig and RECIPE (each absent when
+//        the release lacks it). RECIPE is the hash of the build recipe the workflow builds with now. Signer:
+//        BUZZ_MANAGED_PLUGINS_SIGNER (default: EL Hub's SILENT_SIGNER).
 //
 // The rule (README "Silent updates"). Buzz's own updater puts people on the preview channel, which gets a
 // new pre-release most days, so both channels are covered:
@@ -15,11 +21,14 @@
 //   keep:   FILE's KEEP_STABLE newest stable versions, plus its MAX_PREVIEWS newest previews newer than the
 //           newest stable one it lists.
 // Everything wanted is kept, so a trimmed version is never wanted again (no rebuild loop). Trimming a version
-// only stops the workflow rebuilding and re-signing it on push; its buzzodz release stays published, so
+// only stops the workflow checking it and rebuilding it when incomplete; its buzzodz release stays published, so
 // anyone still on it keeps silent updates.
 // The buzzodz workflow runs these hourly and on every build; EL Hub shows `stable` to people on a Buzz
 // without a buzzodz release.
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { SILENT_SIGNER, SUMS_MARKER, parseSums, verifyDetached } from "../hub/plugin.js";
 
 export const MAX_PREVIEWS = 6;
 export const KEEP_STABLE = 2;
@@ -87,7 +96,7 @@ export function newReleases(releases, listed) {
   return found.filter((v) => kept.includes(v));
 }
 
-/** The listed versions the workflow keeps rebuilding (the rest keep their published release). */
+/** The listed versions the workflow keeps looking after (the rest keep their published release). */
 export const keepVersions = (listed) => bounded(listed.filter((v) => ANY.test(v)), KEEP_STABLE);
 
 /** The list with version first (unchanged when it is already listed). */
@@ -105,6 +114,35 @@ export function catalog(versions) {
   return { supported, stable: supported.filter(isStable).sort(compareStable).at(-1) ?? null };
 }
 
+/** The Mac architectures each buzzodz release has a binary for: buzzodz-<version>-<target>. */
+export const TARGETS = ["aarch64-apple-darwin", "x86_64-apple-darwin"];
+
+/**
+ * Why release buzzodz-v<version> has to be built (again); [] when it is complete: both binaries, SHA256SUMS
+ * signed by signer and naming each binary with the SHA-256 GitHub reports for that asset (so a half-replaced
+ * release is caught), and a RECIPE asset naming recipe, the build the workflow does now. files: release
+ * (GitHub's release JSON, or null when there is none) and the text of SHA256SUMS, SHA256SUMS.sig and RECIPE
+ * (null when the release lacks it).
+ */
+export async function releaseProblems(version, files, recipe, signer = SILENT_SIGNER) {
+  const { release, sums, sig, recipe: builtWith } = files;
+  if (!release) return ["no release"];
+  if (release.draft) return ["a draft release"];
+  const assets = new Map((release.assets ?? []).map((a) => [a.name, a]));
+  const binaries = TARGETS.map((t) => `buzzodz-${version}-${t}`);
+  const problems = [...binaries, "SHA256SUMS", "SHA256SUMS.sig", "RECIPE"].filter((n) => !assets.has(n)).map((n) => `no ${n}`);
+  if (sums != null && sig != null) {
+    const check = await verifyDetached(sums, sig, SUMS_MARKER, signer);
+    if (!check.ok) problems.push(`SHA256SUMS.sig: ${check.reason}`);
+    const listed = parseSums(sums);
+    for (const name of binaries.filter((n) => assets.has(n))) {
+      if (assets.get(name).digest !== `sha256:${listed.get(name)}`) problems.push(`${name} differs from SHA256SUMS`);
+    }
+  }
+  if (builtWith != null && builtWith.split(/\s/)[0] !== recipe) problems.push("built by another recipe");
+  return problems;
+}
+
 const readList = (file) => {
   const list = JSON.parse(readFileSync(file, "utf8"));
   if (!Array.isArray(list) || !list.every((v) => typeof v === "string" && ANY.test(v))) throw new Error(`${file}: not a list of Buzz versions`);
@@ -120,8 +158,23 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       writeFileSync(rest[0], `${JSON.stringify(addVersions(readList(rest[0]), rest.slice(1)), null, 2)}\n`);
     } else if (command === "catalog") {
       console.log(JSON.stringify(catalog(rest)));
+    } else if (command === "incomplete" && rest.length >= 2) {
+      const [dir, recipe, ...versions] = rest;
+      if (!/^[0-9a-f]{64}$/.test(recipe)) throw new Error(`not a recipe hash: ${recipe}`);
+      const signer = process.env.BUZZ_MANAGED_PLUGINS_SIGNER || SILENT_SIGNER;
+      const read = (version, name) => (existsSync(join(dir, version, name)) ? readFileSync(join(dir, version, name), "utf8") : null);
+      const build = [];
+      for (const version of versions) {
+        if (!ANY.test(version)) throw new Error(`not a Buzz version: ${version}`);
+        const release = read(version, "release.json");
+        const files = { release: release && JSON.parse(release), sums: read(version, "SHA256SUMS"), sig: read(version, "SHA256SUMS.sig"), recipe: read(version, "RECIPE") };
+        const problems = await releaseProblems(version, files, recipe, signer);
+        console.error(`buzzodz-v${version}: ${problems.length ? problems.join("; ") : "complete"}`);
+        if (problems.length) build.push(version);
+      }
+      console.log(JSON.stringify(build));
     } else {
-      throw new Error("Usage: buzz-versions.mjs new FILE < releases.json | add FILE VERSION... | catalog VERSION...");
+      throw new Error("Usage: buzz-versions.mjs new FILE < releases.json | add FILE VERSION... | catalog VERSION... | incomplete DIR RECIPE VERSION...");
     }
   } catch (error) {
     console.error(String(error?.message ?? error));

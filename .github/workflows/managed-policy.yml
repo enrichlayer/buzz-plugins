@@ -103,7 +103,8 @@ jobs:
           head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
           if [ "$head" != "$GITHUB_SHA" ]; then echo "main moved on to $head; its run publishes"; exit 0; fi
           if ! gh release view managed-policy >/dev/null 2>&1; then
-            gh release create managed-policy --target "$GITHUB_SHA" --latest=false --title "Team plugin policy (rolling)" \
+            # --target main: GITHUB_TOKEN cannot tag a commit whose workflows differ from main's (buzzodz.yml header).
+            gh release create managed-policy --target main --latest=false --title "Team plugin policy (rolling)" \
               --notes "The signed Enrich Layer plugin policy EL Hub applies on macOS. Replaced on every push to main; see README, Silent updates."
           fi
           gh release upload managed-policy dist/managed-plugins.json --clobber

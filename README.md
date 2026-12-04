@@ -225,14 +225,41 @@ rule ([`scripts/buzz-versions.mjs`](scripts/buzz-versions.mjs)):
   listed stable one are built.
 - **Kept in the list:** the 2 newest stable versions and the 6 newest previews
   newer than the newest of them. When a stable release ships, the previews
-  before it drop out. The list bounds the build matrix (at most 8 versions):
-  a trimmed version is no longer rebuilt on push, but its release is never
-  deleted, so anyone still on it keeps silent updates.
+  before it drop out. The list bounds what the workflow looks after (at most 8
+  versions): a trimmed version is no longer checked or rebuilt, but its release
+  is never deleted, so anyone still on it keeps silent updates.
 
-To test it, run the workflow by hand with **detect**.
-The test policy that proves each binary accepts our signer is signed by
-`scripts/managed-policy.mjs sign-policy`, so a freshly built binary never sees
-the signing key.
+**Only incomplete releases are built.** A push that changes the workflow or
+`team/buzz-versions.json`, and every hourly run, check each listed (or new)
+version's release and build it only when it is not complete
+(`releaseProblems` in [`scripts/buzz-versions.mjs`](scripts/buzz-versions.mjs)):
+no release yet; a binary, `SHA256SUMS`, `SHA256SUMS.sig` or `RECIPE` missing;
+`SHA256SUMS` not signed by the current signer; a binary whose SHA-256 differs
+from `SHA256SUMS` (a publish that stopped halfway); or a `RECIPE` other than the
+current one. `RECIPE` is the SHA-256 of what decides the binary: the build
+job's runner and its `source` and `compile` steps, so editing those rebuilds
+every listed version once, and editing anything else rebuilds nothing. A complete
+release is never re-uploaded, so its hashes stay put and no Mac downloads it
+again; a push or hourly run with nothing missing runs no macOS job, and the
+hourly run retries a listed version whose publish failed. To rebuild anyway,
+run the workflow by hand with **rebuild** (every Mac then downloads the new
+binaries). To test detection, run it by hand with **detect**.
+
+Only the build jobs need macOS: 2 per Buzz version (one per architecture), at
+most 4 at a time so a run stays within the GitHub Free plan's 5 concurrent
+macOS jobs and leaves one for `managed-policy`. Each build job proves its binary
+accepts our signer by running it against the published signed team policy
+(checked first with our own script; no policy signed by the current key, no
+build: see *Rotating the signing key* below), so no job that runs a freshly
+built binary holds the signing key. Publishing
+(hashing, signing `SHA256SUMS`, uploading) runs on Linux and runs no binary.
+
+Releases are created at `main`, not at the run's commit: GitHub refuses
+(HTTP 403, *Resource not accessible by integration*) to let `GITHUB_TOKEN`
+create a tag at a commit whose `.github/workflows` differ from the default
+branch's, which is what happens when `main` moves on with a workflow change
+while a run is in flight. The release notes and `RECIPE` record the run and
+commit that built the binaries.
 
 The updater writes the policy into Buzz's app data folder before it runs
 `buzzodz`, so Buzz never compares freshly updated plugins with an older
@@ -250,6 +277,39 @@ people back to older pins. The private key is in Vault at
 which only `main` can deploy to. The public key is the Actions
 variable `BUZZ_MANAGED_PLUGINS_SIGNER` and `SILENT_SIGNER` in
 `hub/plugin.js`.
+
+**Rotating the signing key.** CI cannot do this alone: each buzzodz build job
+proves its new binary has our signer compiled in by running it against the
+policy published on the `managed-policy` release, which must therefore be
+signed by the new key; and the managed-policy workflow only publishes a policy
+that its `buzzodz` (`TOOL_VERSION`), built with the old signer, accepts. Neither
+workflow can go first, so one policy is signed and uploaded by hand:
+
+1. Generate the new key. Store the private key in Vault at
+   `secret/buzz-plugins/managed-plugins-signing-key` and in the
+   `BUZZ_MANAGED_PLUGINS_SIGNING_KEY` secret of the `plugin-signing`
+   environment; set the Actions variable `BUZZ_MANAGED_PLUGINS_SIGNER` and
+   `SILENT_SIGNER` in `hub/plugin.js` to the new public key (`sign-sums`
+   refuses to sign while they differ) and push. The managed-policy run for
+   that push fails; that is expected.
+2. On an up-to-date `main`, sign the policy with the new key and upload it
+   (the one manual upload that breaks the deadlock):
+   ```sh
+   node scripts/managed-policy.mjs pin team/managed-plugins.json /tmp/managed-plugins.json
+   BUZZ_MANAGED_PLUGINS_SIGNER=<new public key> BUZZ_MANAGED_PLUGINS_SIGNING_KEY=<new private key> \
+     node scripts/managed-policy.mjs sign-policy /tmp/managed-plugins.json
+   gh release upload managed-policy /tmp/managed-plugins.json /tmp/managed-plugins.json.sig --clobber
+   ```
+3. Run the buzzodz workflow by hand. Every listed release now fails the
+   completeness check (its `SHA256SUMS.sig` is by the old key), so all are
+   rebuilt with the new signer and re-signed.
+4. Make sure `TOOL_VERSION` in
+   [`managed-policy.yml`](.github/workflows/managed-policy.yml) names a version
+   rebuilt in step 3 (or run buzzodz by hand with `versions` set to it), then
+   run the managed-policy workflow: CI signs and publishes the policy again.
+
+Macs keep ignoring policies signed by the new key until their EL Hub has the
+new `SILENT_SIGNER`.
 
 The policy template is [`team/managed-plugins.json`](team/managed-plugins.json):
 version 2, every team plugin, `update: "automatic"`, installs left as

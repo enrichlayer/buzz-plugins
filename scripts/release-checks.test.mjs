@@ -1,13 +1,13 @@
 // Release checks: the host-access gate (a changed host block needs every teammate's one-time review) and the
-// stable-only Buzz version detection behind the hourly buzzodz build.
+// Buzz version detection and the release completeness check behind the buzzodz workflow.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 
-import { MAX_PREVIEWS, addVersion, addVersions, catalog, compareStable, compareVersions, keepVersions, newReleases, wantedVersions } from "./buzz-versions.mjs";
+import { MAX_PREVIEWS, addVersion, addVersions, catalog, compareStable, compareVersions, keepVersions, newReleases, releaseProblems, wantedVersions } from "./buzz-versions.mjs";
 import { effectiveHost, hostChanges, signDetached } from "./managed-policy.mjs";
-import { POLICY_MARKER, verifyDetached } from "../hub/plugin.js";
+import { POLICY_MARKER, SUMS_MARKER, verifyDetached } from "../hub/plugin.js";
 
 test("effectiveHost compares grants the way Buzz does", () => {
   const same = (a, b) => JSON.stringify(effectiveHost(a)) === JSON.stringify(effectiveHost(b));
@@ -110,4 +110,44 @@ test("adding a version and the catalog EL Hub reads", () => {
   assert.throws(() => addVersion([], "1.0.12\n"));
   assert.deepEqual(catalog(["1.0.12-preview.3", "1.0.11", "1.0.9"]), { supported: ["1.0.12-preview.3", "1.0.11", "1.0.9"], stable: "1.0.11" });
   assert.deepEqual(catalog(["1.0.12-preview.3"]), { supported: ["1.0.12-preview.3"], stable: null });
+});
+
+test("workflows create releases at main: GITHUB_TOKEN cannot tag a commit whose workflows differ from main's", () => {
+  for (const file of ["buzzodz.yml", "managed-policy.yml"]) {
+    const text = readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), "utf8");
+    const creates = text.split("\n").filter((line) => /gh release create /.test(line));
+    assert.ok(creates.length > 0, file);
+    for (const line of creates) assert.match(line, /--target main /, `${file}: ${line.trim()}`);
+  }
+});
+
+test("releaseProblems: a buzzodz release is rebuilt only when it is missing, incomplete, unsigned, mismatched or built by another recipe", async () => {
+  const key = generateSecretKey();
+  const signer = getPublicKey(key);
+  const recipe = "a".repeat(64);
+  const hash = { aarch64: "1".repeat(64), x86_64: "2".repeat(64) };
+  const sums = `${hash.aarch64}  buzzodz-1.0.12-aarch64-apple-darwin\n${hash.x86_64}  buzzodz-1.0.12-x86_64-apple-darwin\n`;
+  const sig = await signDetached(Buffer.from(sums), SUMS_MARKER, Buffer.from(key).toString("hex"));
+  const asset = (name, digest) => ({ name, digest: digest && `sha256:${digest}` });
+  const assets = [asset("buzzodz-1.0.12-aarch64-apple-darwin", hash.aarch64), asset("buzzodz-1.0.12-x86_64-apple-darwin", hash.x86_64),
+    asset("SHA256SUMS", "3".repeat(64)), asset("SHA256SUMS.sig", "4".repeat(64)), asset("RECIPE", "5".repeat(64))];
+  const complete = { release: { draft: false, assets }, sums, sig, recipe: `${recipe}  .github/workflows/buzzodz.yml jobs.build at 0123abc\n` };
+  const problems = (files) => releaseProblems("1.0.12", { ...complete, ...files }, recipe, signer);
+
+  assert.deepEqual(await problems({}), [], "complete: nothing to build");
+  assert.deepEqual(await problems({ release: null }), ["no release"]);
+  assert.deepEqual(await problems({ release: { draft: true, assets } }), ["a draft release"]);
+  assert.deepEqual(await problems({ release: { draft: false, assets: assets.slice(0, 3) }, recipe: null, sig: null }), ["no SHA256SUMS.sig", "no RECIPE"], "a publish that stopped after SHA256SUMS");
+  assert.deepEqual(await problems({ release: { draft: false, assets: assets.filter((a) => a.name !== "RECIPE") }, recipe: null }), ["no RECIPE"], "a release from before RECIPE");
+  assert.deepEqual(await problems({ release: { draft: false, assets: [assets[0], ...assets.slice(2)] } }), ["no buzzodz-1.0.12-x86_64-apple-darwin"]);
+  const replaced = [asset("buzzodz-1.0.12-aarch64-apple-darwin", "9".repeat(64)), ...assets.slice(1)];
+  assert.deepEqual(await problems({ release: { draft: false, assets: replaced } }), ["buzzodz-1.0.12-aarch64-apple-darwin differs from SHA256SUMS"], "binaries replaced, sums not yet");
+  const noDigest = [asset("buzzodz-1.0.12-aarch64-apple-darwin", null), ...assets.slice(1)];
+  assert.deepEqual(await problems({ release: { draft: false, assets: noDigest } }), ["buzzodz-1.0.12-aarch64-apple-darwin differs from SHA256SUMS"], "no digest from GitHub: cannot tell, so rebuild");
+  assert.match((await problems({ sig: await signDetached(Buffer.from(sums), SUMS_MARKER, Buffer.from(generateSecretKey()).toString("hex")) }))[0], /^SHA256SUMS\.sig: signed by another key/, "a rotated signer");
+  assert.match((await problems({ sig: await signDetached(Buffer.from(sums), POLICY_MARKER, Buffer.from(key).toString("hex")) }))[0], /^SHA256SUMS\.sig: /, "a policy signature is not a sums signature");
+  const oneLine = sums.split("\n")[0] + "\n";
+  const oneLineSig = await signDetached(Buffer.from(oneLine), SUMS_MARKER, Buffer.from(key).toString("hex"));
+  assert.deepEqual(await problems({ sums: oneLine, sig: oneLineSig }), ["buzzodz-1.0.12-x86_64-apple-darwin differs from SHA256SUMS"], "sums that leave out a binary");
+  assert.deepEqual(await problems({ recipe: `${"b".repeat(64)}\n` }), ["built by another recipe"], "the build job changed");
 });

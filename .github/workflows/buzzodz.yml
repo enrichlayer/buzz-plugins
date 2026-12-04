@@ -1,25 +1,48 @@
 # Builds buzzodz, Buzz's plugin CLI, from block/buzz-app at each Buzz version EL Hub supports, with our policy
 # signer compiled in (BUZZ_BUILD_MANAGED_PLUGINS_SIGNER), and publishes it as release buzzodz-v<version>:
 # one binary per Mac architecture plus SHA256SUMS and SHA256SUMS.sig (signed with our key under
-# SUMS_MARKER, not the policy domain). EL Hub downloads the binary matching the installed Buzz version and
-# checks both before running it.
+# SUMS_MARKER, not the policy domain), and RECIPE (below). EL Hub downloads the binary matching the installed
+# Buzz version and checks both before running it.
 #
 # New Buzz releases, stable and preview, are picked up hourly and twice after block/buzz-app's usual ~10:15Z
 # preview publish (schedule, or a manual run with detect). Buzz's own updater puts people on the preview
 # channel, which gets a new -preview.N most days. The versions job lists block/buzz-app's published (non-draft)
 # releases and takes the wanted ones not yet in team/buzz-versions.json: the newest stable release plus the
-# newest previews after it (scripts/buzz-versions.mjs has the exact rule and its bounds). Each is built and
-# published like any other, then the record job adds them to team/buzz-versions.json on main and trims it to
-# the current and previous stable plus the newest previews after the stable one (a GITHUB_TOKEN push, which
-# starts no workflow). Trimming only stops rebuilds of a version; its release stays for anyone still on it.
+# newest previews after it (scripts/buzz-versions.mjs has the exact rule and its bounds). Once their releases
+# are out, the record job adds them to team/buzz-versions.json on main and trims it to the current and previous
+# stable plus the newest previews after the stable one (a GITHUB_TOKEN push, which starts no workflow).
+# Trimming only stops the workflow looking after a version; its release stays for anyone still on it.
 # The catalog job uploads buzz-versions.json ({ supported, stable }, the listed versions with a published
 # release) next to the team policy, for EL Hub's "unsupported Buzz" notice.
 #
+# Only incomplete releases are built. Each run considers the listed versions (and, hourly, the new ones; or a
+# manual run's versions) and builds a version only when its release is not complete
+# (buzz-versions.mjs releaseProblems): no release yet, a binary, SHA256SUMS, SHA256SUMS.sig or RECIPE missing,
+# SHA256SUMS not signed by BUZZ_MANAGED_PLUGINS_SIGNER (a rotated signer rebuilds everything), a binary
+# whose SHA-256 differs from SHA256SUMS (a publish that stopped halfway), or a RECIPE other than the current
+# one. RECIPE is the SHA-256 of what decides the binary: the build job's runs-on and its `source` and `compile`
+# steps (as parsed YAML, so comments and the other steps do not count); editing them rebuilds every listed
+# version once. A manual run with rebuild builds the chosen versions regardless. So a push, or the hourly run,
+# with nothing missing runs no macOS job, published binaries keep their hashes (no Mac downloads them again),
+# and the hourly run retries a listed version whose publish failed.
+#
+# macOS jobs: only build (it compiles for macOS and runs each new binary once, against the published signed
+# team policy, to prove our signer is compiled in; so rotating the key needs one policy uploaded by hand: README,
+# Rotating the signing key). At most 4 build jobs run at once, so a run stays within the
+# 5 macOS jobs the GitHub Free plan runs at a time and managed-policy's sign job still gets a runner. A new Buzz
+# release costs 2 macOS jobs. publish runs on Linux: it hashes, signs and uploads, and runs no binary.
+#
+# Releases are created with target main, not GITHUB_SHA. GitHub refuses to create a tag (403 "Resource not
+# accessible by integration") at a commit whose .github/workflows differ from the default branch unless the
+# token may modify workflows, which GITHUB_TOKEN never may; so a run whose commit is no longer main's head
+# (main moved on with a workflow change, or a manual run of an older commit) could not create its release. The
+# tag only names the release; the notes record the run and commit that built it.
+#
 # Hardening: push to main, the hourly schedule and manual runs only (never pull_request_target or
 # workflow_run); actions pinned to commit SHAs; read-only token except the publish, record and catalog jobs; the
-# signing key is an environment secret of plugin-signing (main only) and reaches only our own signing steps
-# (scripts/managed-policy.mjs), through env, never a freshly built buzzodz: the test policy is signed by our
-# script and each new binary only checks it, so an upstream release cannot read the key.
+# signing key is an environment secret of plugin-signing (main only) and reaches only our own signing step
+# (scripts/managed-policy.mjs sign-sums) in publish, through env. No job that holds the key runs a buzzodz, and
+# the build jobs, which run upstream code, hold no key and no write token, so an upstream release cannot read it.
 name: buzzodz
 
 on:
@@ -27,15 +50,19 @@ on:
     branches: [main]
     paths: [".github/workflows/buzzodz.yml", "team/buzz-versions.json"]
   schedule:
-    - cron: "17 * * * *" # hourly: a new stable or preview Buzz release
+    - cron: "17 * * * *" # hourly: a new stable or preview Buzz release, or a listed version left incomplete
     - cron: "25,45 10 * * *" # soon after block/buzz-app's daily preview (~10:15Z)
   workflow_dispatch:
     inputs:
       versions:
-        description: "Buzz versions to build, as a JSON array (default: team/buzz-versions.json)"
+        description: "Buzz versions to build, as a JSON array (default: team/buzz-versions.json); complete releases are skipped unless rebuild"
         required: false
       detect:
-        description: "Do what the hourly run does: build only new Buzz releases (stable or preview), if there are any"
+        description: "Do what the hourly run does: build new Buzz releases (stable or preview) and any listed version whose release is incomplete"
+        type: boolean
+        default: false
+      rebuild:
+        description: "Rebuild and re-publish the chosen versions even when their release is complete (new binaries: every Mac downloads them again)"
         type: boolean
         default: false
 
@@ -53,8 +80,9 @@ jobs:
     permissions:
       contents: read
     outputs:
-      versions: ${{ steps.list.outputs.versions }}
-      detected: ${{ steps.list.outputs.detected }}
+      new: ${{ steps.list.outputs.new }}
+      build: ${{ steps.list.outputs.build }}
+      recipe: ${{ steps.list.outputs.recipe }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -63,41 +91,119 @@ jobs:
         env:
           INPUT: ${{ inputs.versions }}
           DETECT: ${{ github.event_name == 'schedule' || inputs.detect }}
+          REBUILD: ${{ inputs.rebuild }}
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUZZ_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
         run: |
+          valid='type == "array" and all(.[]; test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$"))'
+          new='[]'
           if [ "$DETECT" = true ]; then
             gh api "repos/block/buzz-app/releases?per_page=50" > "$RUNNER_TEMP/releases.json"
-            list=$(node scripts/buzz-versions.mjs new team/buzz-versions.json < "$RUNNER_TEMP/releases.json")
+            new=$(node scripts/buzz-versions.mjs new team/buzz-versions.json < "$RUNNER_TEMP/releases.json")
             # The newest stable and at most 6 previews (buzz-versions.mjs MAX_PREVIEWS).
-            echo "$list" | jq -e 'type == "array" and length <= 7 and all(.[]; test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$"))' >/dev/null
-            echo "detected=true" >> "$GITHUB_OUTPUT"
-            echo "New Buzz releases: $list"
+            echo "$new" | jq -e "$valid and length <= 7" >/dev/null
+            echo "New Buzz releases: $new"
+            list=$(jq -c --argjson new "$new" '$new + . | unique' team/buzz-versions.json)
           else
             list=${INPUT:-$(cat team/buzz-versions.json)}
-            echo "$list" | jq -e 'type == "array" and length > 0 and all(.[]; test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$"))' >/dev/null
+            echo "$list" | jq -e "length > 0" >/dev/null
           fi
-          echo "versions=$(echo "$list" | jq -c .)" >> "$GITHUB_OUTPUT"
+          echo "$list" | jq -e "$valid" >/dev/null
+          mapfile -t versions < <(echo "$list" | jq -r '.[]')
+
+          # RECIPE (header): the build job's runs-on and its source and compile steps, canonical JSON.
+          parts=$(yq -o=json '.jobs.build | [.["runs-on"], (.steps[] | select(.id == "source" or .id == "compile"))]' .github/workflows/buzzodz.yml | jq -cS .)
+          echo "$parts" | jq -e 'length == 3' >/dev/null || { echo "::error::the build job needs runs-on and the steps source and compile"; exit 1; }
+          recipe=$(printf '%s' "$parts" | sha256sum | cut -c1-64)
+          echo "Recipe: $recipe"
+
+          if [ "$REBUILD" = true ]; then
+            build=$(echo "$list" | jq -c .)
+          else
+            # What each release has now; a release that does not exist yet is a 404, any other error fails the run.
+            for v in "${versions[@]}"; do
+              dir="$RUNNER_TEMP/releases/$v"
+              mkdir -p "$dir"
+              if ! gh api "repos/$GH_REPO/releases/tags/buzzodz-v$v" > "$dir/release.json" 2> "$dir/error"; then
+                grep -q "HTTP 404" "$dir/error" || { cat "$dir/error"; exit 1; }
+                rm "$dir/release.json"
+                continue
+              fi
+              for name in SHA256SUMS SHA256SUMS.sig RECIPE; do
+                if jq -e --arg name "$name" 'any(.assets[]; .name == $name)' "$dir/release.json" >/dev/null; then
+                  gh release download "buzzodz-v$v" -D "$dir" -p "$name"
+                fi
+              done
+            done
+            build=$(node scripts/buzz-versions.mjs incomplete "$RUNNER_TEMP/releases" "$recipe" "${versions[@]}")
+          fi
+          echo "$build" | jq -e "$valid" >/dev/null
+          echo "To build: $build"
+          {
+            echo "new=$(echo "$new" | jq -c .)"
+            echo "build=$build"
+            echo "recipe=$recipe"
+          } >> "$GITHUB_OUTPUT"
 
   build:
     needs: versions
-    if: needs.versions.outputs.versions != '[]'
+    if: needs.versions.outputs.build != '[]'
     runs-on: macos-15
     permissions:
       contents: read
     strategy:
       fail-fast: false
+      max-parallel: 4 # header: at most 5 macOS jobs at a time, one kept for managed-policy
       matrix:
-        version: ${{ fromJSON(needs.versions.outputs.versions) }}
+        version: ${{ fromJSON(needs.versions.outputs.build) }}
         target: [aarch64-apple-darwin, x86_64-apple-darwin]
     steps:
-      - name: Check out Buzz ${{ matrix.version }}
+      # The published team policy, which our key signed, is what proves our signer is compiled in (last step).
+      # Fetched like EL Hub fetches it (no token; this job holds no key) and checked with our own script before
+      # any upstream code runs, so a bad download fails here and not as a rejecting binary. Fails closed: no
+      # policy signed by BUZZ_MANAGED_PLUGINS_SIGNER, no build (README, Rotating the signing key).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: ours
+          sparse-checkout: |
+            scripts
+            hub
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Fetch the signed team policy
+        env:
+          BUZZ_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
+          POLICY: https://github.com/${{ github.repository }}/releases/download/managed-policy
+        run: |
+          test -n "$BUZZ_MANAGED_PLUGINS_SIGNER"
+          dir="$RUNNER_TEMP/policy"
+          mkdir -p "$dir"
+          # managed-policy replaces the policy and then its signature, so a fetch between the two can mismatch.
+          for attempt in 1 2 3; do
+            if curl -fsSL --proto =https -o "$dir/managed-plugins.json" "$POLICY/managed-plugins.json" &&
+              curl -fsSL --proto =https -o "$dir/managed-plugins.json.sig" "$POLICY/managed-plugins.json.sig" &&
+              node ours/scripts/managed-policy.mjs verify "$dir/managed-plugins.json" policy | tee /dev/stderr | grep -q ": signed by $BUZZ_MANAGED_PLUGINS_SIGNER "; then
+              exit 0
+            fi
+            echo "attempt $attempt: no policy signed by $BUZZ_MANAGED_PLUGINS_SIGNER"
+            sleep 20
+          done
+          echo "::error::the managed-policy release has no policy signed by $BUZZ_MANAGED_PLUGINS_SIGNER (README, Rotating the signing key)"
+          exit 1
+      # The `source` and `compile` steps and runs-on are the recipe (header): editing them rebuilds every release.
+      - id: source
+        name: Check out Buzz ${{ matrix.version }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: block/buzz-app
           ref: v${{ matrix.version }}
           path: buzz
           persist-credentials: false
-      - name: Build buzzodz
+      - id: compile
+        name: Build buzzodz
         working-directory: buzz
         env:
           BUZZ_BUILD_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
@@ -111,23 +217,38 @@ jobs:
           out="$RUNNER_TEMP/buzzodz-$VERSION-$TARGET"
           cp "target/$TARGET/release/buzzodz" "$out"
           lipo -archs "$out"
-          # The publish job proves the signer is compiled in by checking a signed policy with each binary.
+      # Proves our signer is compiled in: the new binary must accept the policy our key signed (first steps).
+      - name: The binary accepts our signer
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ matrix.version }}
+        run: |
+          bin=("$RUNNER_TEMP/buzzodz-$VERSION-$TARGET")
+          if [ "$TARGET" = x86_64-apple-darwin ]; then
+            /usr/bin/pgrep -q oahd || softwareupdate --install-rosetta --agree-to-license >/dev/null
+            bin=(arch -x86_64 "${bin[@]}")
+          fi
+          out=$(BUZZ_MANAGED_PLUGINS="$RUNNER_TEMP/policy/managed-plugins.json" "${bin[@]}" --home "$RUNNER_TEMP/buzz-home" plugin managed)
+          echo "$out" | head -4
+          echo "$out" | grep -q "Signed by the build's policy signer: automatic entries apply" || { echo "::error::$TARGET does not accept our signer"; exit 1; }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: buzzodz-${{ matrix.version }}-${{ matrix.target }}
           path: ${{ runner.temp }}/buzzodz-${{ matrix.version }}-${{ matrix.target }}
           if-no-files-found: error
 
+  # One version's failed build does not hold back the others: each publish checks its own two binaries.
   publish:
     needs: [versions, build]
-    runs-on: macos-15
+    if: ${{ !cancelled() && needs.versions.result == 'success' && needs.versions.outputs.build != '[]' }}
+    runs-on: ubuntu-latest
     environment: plugin-signing
     permissions:
       contents: write
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(needs.versions.outputs.versions) }}
+        version: ${{ fromJSON(needs.versions.outputs.build) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -141,32 +262,16 @@ jobs:
           pattern: buzzodz-${{ matrix.version }}-*
           path: dist
           merge-multiple: true
-      - name: SHA256SUMS
-        run: |
-          cd dist
-          test "$(ls | wc -l | tr -d ' ')" = 2
-          shasum -a 256 buzzodz-* > SHA256SUMS
-          cat SHA256SUMS
-          chmod 755 buzzodz-*
-      - name: Sign a test policy (our script, the same event as buzzodz sign-policy; no new binary sees the key)
-        env:
-          BUZZ_MANAGED_PLUGINS_SIGNING_KEY: ${{ secrets.BUZZ_MANAGED_PLUGINS_SIGNING_KEY }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/check"
-          cp team/managed-plugins.json "$RUNNER_TEMP/check/managed-plugins.json"
-          node scripts/managed-policy.mjs sign-policy "$RUNNER_TEMP/check/managed-plugins.json"
-      - name: Each binary accepts our signer
+      - name: SHA256SUMS and RECIPE
         env:
           VERSION: ${{ matrix.version }}
+          RECIPE: ${{ needs.versions.outputs.recipe }}
         run: |
-          /usr/bin/pgrep -q oahd || softwareupdate --install-rosetta --agree-to-license >/dev/null
-          for target in aarch64 x86_64; do
-            run="dist/buzzodz-$VERSION-$target-apple-darwin"
-            [ "$target" = x86_64 ] && run="arch -x86_64 $run"
-            out=$(BUZZ_MANAGED_PLUGINS="$RUNNER_TEMP/check/managed-plugins.json" $run --home "$RUNNER_TEMP/home-$target" plugin managed)
-            echo "$out" | head -4
-            echo "$out" | grep -q "Signed by the build's policy signer: automatic entries apply" || { echo "::error::$target does not accept our signer"; exit 1; }
-          done
+          cd dist
+          test -f "buzzodz-$VERSION-aarch64-apple-darwin" && test -f "buzzodz-$VERSION-x86_64-apple-darwin"
+          sha256sum "buzzodz-$VERSION-aarch64-apple-darwin" "buzzodz-$VERSION-x86_64-apple-darwin" > SHA256SUMS
+          cat SHA256SUMS
+          echo "$RECIPE  .github/workflows/buzzodz.yml jobs.build (runs-on, source, compile) at $GITHUB_SHA" > RECIPE
       - name: Sign SHA256SUMS
         env:
           BUZZ_MANAGED_PLUGINS_SIGNING_KEY: ${{ secrets.BUZZ_MANAGED_PLUGINS_SIGNING_KEY }}
@@ -185,18 +290,23 @@ jobs:
         run: |
           tag="buzzodz-v$VERSION"
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --target "$GITHUB_SHA" --latest=false --title "buzzodz for Buzz $VERSION" \
-              --notes "Buzz's plugin CLI built from block/buzz-app v$VERSION with the Enrich Layer policy signer $SIGNER compiled in. EL Hub runs it to apply signed team plugin updates. SHA256SUMS.sig is a kind 1064 event signed by that key with t=enrichlayer-buzzodz-sha256sums-v1."
+            # --target main (header): GITHUB_TOKEN cannot tag a commit whose workflows differ from main's.
+            # A failed create is fine when another run created the release meanwhile.
+            gh release create "$tag" --target main --latest=false --title "buzzodz for Buzz $VERSION" \
+              --notes "Buzz's plugin CLI built from block/buzz-app v$VERSION with the Enrich Layer policy signer $SIGNER compiled in. EL Hub runs it to apply signed team plugin updates. SHA256SUMS.sig is a kind 1064 event signed by that key with t=enrichlayer-buzzodz-sha256sums-v1. First published by run $GITHUB_RUN_ID at $GITHUB_SHA; RECIPE names the run's commit for the current binaries." \
+              || gh release view "$tag" >/dev/null
           fi
-          # Binaries first, then the sums that name them, then the signature.
-          gh release upload "$tag" dist/buzzodz-* --clobber
+          # Binaries first, then the sums that name them, then the signature, and RECIPE last: until it is
+          # replaced, the release counts as incomplete and is built again.
+          gh release upload "$tag" "dist/buzzodz-$VERSION-aarch64-apple-darwin" "dist/buzzodz-$VERSION-x86_64-apple-darwin" --clobber
           gh release upload "$tag" dist/SHA256SUMS --clobber
           gh release upload "$tag" dist/SHA256SUMS.sig --clobber
+          gh release upload "$tag" dist/RECIPE --clobber
 
-  # Versions found by a detect run are listed once their releases are out, so push builds keep building them.
+  # Versions found by a detect run are listed once their releases are out (built now or already complete).
   record:
     needs: [versions, publish]
-    if: needs.versions.outputs.detected == 'true' && needs.versions.outputs.versions != '[]' && needs.publish.result == 'success'
+    if: ${{ !cancelled() && needs.versions.result == 'success' && needs.versions.outputs.new != '[]' && (needs.publish.result == 'success' || (needs.publish.result == 'skipped' && needs.versions.outputs.build == '[]')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -206,7 +316,7 @@ jobs:
           ref: main
       - name: Add to team/buzz-versions.json on main
         env:
-          VERSIONS: ${{ needs.versions.outputs.versions }}
+          VERSIONS: ${{ needs.versions.outputs.new }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -222,9 +332,10 @@ jobs:
           done
           exit 1
 
+  # Runs when a release was published or a version was added: otherwise nothing it lists changed.
   catalog:
     needs: [versions, publish, record]
-    if: ${{ !cancelled() && needs.versions.outputs.versions != '[]' && needs.publish.result != 'skipped' }}
+    if: ${{ !cancelled() && needs.versions.result == 'success' && (needs.publish.result != 'skipped' || needs.record.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -237,10 +348,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSIONS: ${{ needs.versions.outputs.versions }}
+          NEW: ${{ needs.versions.outputs.new }}
+          BUILT: ${{ needs.versions.outputs.build }}
         run: |
           published=()
-          for v in $(jq -r --argjson more "$VERSIONS" '(. + $more) | unique | .[]' team/buzz-versions.json); do
+          for v in $(jq -r --argjson new "$NEW" --argjson built "$BUILT" '(. + $new + $built) | unique | .[]' team/buzz-versions.json); do
             if gh release view "buzzodz-v$v" --json assets --jq '.assets[].name' | grep -qx SHA256SUMS.sig; then published+=("$v"); fi
           done
           node scripts/buzz-versions.mjs catalog "${published[@]}" > "$RUNNER_TEMP/buzz-versions.json"
