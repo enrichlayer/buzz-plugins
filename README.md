@@ -347,7 +347,7 @@ Use **Update and reload** for a folder install.
 | **Grafana Alerts** | [`alerts`](alerts) | Optional incident queue and acknowledgement cards. | Requires private channel membership. Reads incidents in Buzz and sends a thread reply as you when clicked. |
 | **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | Runs the read-only enrichlayer-standups helper for Vertical Int. |
 | **el-unfurl** | [`unfurl`](unfurl) | Preview public X and Twitter posts and media in conversations. | X sees your IP address and requested post IDs. Review the [three HTTPS origins](unfurl/manifest.json). |
-| **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
+| **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up: each with its status, title and age, a summary of what is new, moved or updated (hover a row for the issue ID and the change), the five newest and a row to the rest, and **Mark all as seen** in its header. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
 | **Coding controls** | [`coding`](coding) | Answer questions, approve or deny permission requests and track a coding agent's plan inside a thread. | A compatible agent that publishes Buzz question or permission artifacts. The plugin doesn't start an agent. Decisions are sent to the thread. |
 | **Reviews** | [`review`](review) | Open a compatible review thread, inspect a diff, comment on lines and send a signed verdict. | Local diffs require a checkout, file access and Git or Jujutsu (`jj`). No review service is trusted by default. Native comments and verdicts go to the relay. The optional [review provider helper](docs/review-providers.md) reads hosted code and posts to explicitly enabled MRs and PRs. |
 | **EL Hub** | [`hub`](hub) | Install and update the team plugins, check readiness, see team status and browse channels. | Each installation requires your review. Publishes your plugin install states to the community (see Team status). On macOS, reads the Buzz version, fetches from GitHub releases and runs its updater, which applies signed team updates without review (see [Silent updates](#silent-updates-macos)). |
@@ -380,7 +380,7 @@ saving the key. Never put a key in a checkout, conversation or bug report.
 
 ## Checks and licenses
 
-Run `npm install`, then `node --test daily.test.mjs plugins.test.mjs alerts/*.test.mjs hub/*.test.mjs shared/*.test.mjs unfurl/*.test.mjs` with
+Run `npm install`, then `node --test daily.test.mjs plugins.test.mjs alerts/*.test.mjs hub/*.test.mjs linear/*.test.mjs shared/*.test.mjs unfurl/*.test.mjs` with
 Node.js 22 or later to check the entry points, public access defaults, the
 team report and the shared styles. Every plugin embeds the same component
 stylesheet from the el-lander design system. Run `npm run sync` after changing any plugin. It
