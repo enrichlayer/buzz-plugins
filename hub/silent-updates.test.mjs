@@ -9,8 +9,8 @@ import { test } from "node:test";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 
 import {
-  POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_SIGNER, SUMS_MARKER, buzzodzAsset, parseSums, runSilentUpdate, schnorrVerify,
-  silentUpdateLines, silentUpdater, verifyDetached,
+  POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_SIGNER, SUMS_MARKER, apply, buzzodzAsset, parseSums, runSilentUpdate, schnorrVerify,
+  silentUpdateLines, silentUpdater, silentUnchanged, teamCandidateKeys, verifyDetached,
 } from "./plugin.js";
 
 const SCRIPT = readFileSync(new URL("./updater.sh", import.meta.url), "utf8").replace(/\n$/, "");
@@ -98,6 +98,46 @@ test("applies with the signed hashes", async () => {
   assert.equal(result.outcome, "applied", log.join("\n"));
   assert.deepEqual(host.spawned, [{ id: "apply-updates", args: [sha(POLICY), sha(files[`${RELEASES}${POLICY_TAG}/managed-plugins.json.sig`]), ASSET, sha(BINARY), `buzzodz-v${VERSION}`] }]);
   assert.equal(log.at(-1), "applied");
+  assert.equal(result.policySha, sha(POLICY));
+});
+
+test("a poll with nothing changed stops after the policy check", async () => {
+  const files = release();
+  const fetched = [];
+  const host = fakeHost({ files });
+  const request = host.request;
+  host.request = async (r) => { fetched.push(r.url); return request(r); };
+  const asked = [];
+  const result = await run(host, { unchanged: (x) => { asked.push(x); return true; } });
+  assert.deepEqual(result, { outcome: "unchanged", policySha: sha(POLICY) });
+  assert.deepEqual(asked, [{ policySha: sha(POLICY) }]);
+  assert.equal(host.spawned.length, 0);
+  assert.deepEqual(fetched, [`${RELEASES}${POLICY_TAG}/managed-plugins.json`, `${RELEASES}${POLICY_TAG}/managed-plugins.json.sig`]);
+  // A policy that fails its signature is never "unchanged": the run fails before asking.
+  const bad = fakeHost({ files: release({ [`${RELEASES}${POLICY_TAG}/managed-plugins.json.sig`]: sign(POLICY, POLICY_MARKER, generateSecretKey()) }) });
+  assert.equal((await run(bad, { unchanged: () => true })).outcome, "failed");
+  assert.equal((await run(fakeHost(), { unchanged: () => false })).outcome, "applied");
+});
+
+test("silentUnchanged: same policy, same revisions and no Buzz update", () => {
+  const last = { policySha: "a", revisions: { x: "r1", y: null } };
+  assert.equal(silentUnchanged({ last, policySha: "a", revisions: { x: "r1", y: null }, candidates: [] }), true);
+  assert.equal(silentUnchanged({ last: null, policySha: "a", revisions: {}, candidates: [] }), false, "never applied in this window");
+  assert.equal(silentUnchanged({ last, policySha: "b", revisions: last.revisions, candidates: [] }), false, "new policy");
+  assert.equal(silentUnchanged({ last, policySha: "a", revisions: { x: "r2", y: null }, candidates: [] }), false, "a plugin changed");
+  assert.equal(silentUnchanged({ last, policySha: "a", revisions: { x: "r1", y: "r9" }, candidates: [] }), false, "a plugin was installed");
+  assert.equal(silentUnchanged({ last, policySha: "a", revisions: last.revisions, candidates: ["x:r1:r2"] }), false, "Buzz lists an update");
+});
+
+test("teamCandidateKeys: team plugins only, stable keys", () => {
+  const snapshot = { status: "fresh", candidates: [
+    { id: "enrichlayer.linear", token: "t", installedRevision: "a", candidateRevision: "b" },
+    { id: "other.plugin", token: "u", installedRevision: "c", candidateRevision: "d" },
+    { id: "enrichlayer.hub", token: "v", installedRevision: "e", candidateRevision: "f" },
+  ] };
+  assert.deepEqual(teamCandidateKeys(snapshot, ["enrichlayer.linear", "enrichlayer.hub"]), ["enrichlayer.hub:e:f", "enrichlayer.linear:a:b"]);
+  assert.deepEqual(teamCandidateKeys(null, ["enrichlayer.linear"]), []);
+  assert.deepEqual(teamCandidateKeys({ candidates: "x" }, ["enrichlayer.linear"]), []);
 });
 
 test("follows GitHub's redirect only to a declared origin", async () => {
@@ -168,6 +208,8 @@ test("never runs concurrently in one EL Hub", async () => {
   assert.equal(runs, 2); // the second call joined the first; the third ran after it
   assert.match(silentUpdateLines(null)[0], /not run yet/);
   assert.match(silentUpdateLines({ outcome: "failed", reason: "x", at: 0, log: ["a"] }).join("\n"), /failed \(x\)[\s\S]*a/);
+  assert.match(silentUpdateLines(null, 1).join("\n"), /policy unchanged at 1970/);
+  assert.match(silentUpdateLines({ outcome: "applied", at: 0, log: [] }, 1).join("\n"), /applied[\s\S]*policy unchanged/);
 });
 
 // ---- hub/updater.sh, as Buzz runs it (sh -c SCRIPT el-hub-updater ARGS), with a stub curl ----
@@ -270,4 +312,50 @@ test("team policy: version 2, every catalog plugin updates automatically, instal
   const sig = await signDetached(Buffer.from(SUMS), SUMS_MARKER, hexKey);
   assert.equal((await verifyDetached(SUMS, sig, SUMS_MARKER, signer)).ok, true);
   assert.equal((await verifyDetached(SUMS, sig, POLICY_MARKER, signer)).ok, false);
+});
+
+test("EL Hub runs the updater at once for each new team update Buzz lists, and passes options through", async () => {
+  const opts = [];
+  const go = silentUpdater(async (o) => { opts.push(o); });
+  await go({ poll: true });
+  await go();
+  assert.deepEqual(opts, [{ poll: true }, undefined]);
+
+  const React = { createElement: () => null, useState: (v) => [v, () => {}], useEffect: () => {}, useSyncExternalStore: (_s, g) => g() };
+  let snapshot = { status: "fresh", candidates: [] };
+  let listener = null;
+  const installer = { updates: { getSnapshot: () => snapshot, subscribe: (fn) => { listener = fn; return () => { listener = null; }; } } };
+  const requested = [];
+  // Count runs by policy downloads: on a Mac each run fetches the policy first (404 here ends it).
+  const nav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { value: MAC, configurable: true, writable: true });
+  const host = { runCommand: async () => null, spawn: async () => ({}), request: async ({ url }) => { requested.push(url); return { status: 404, headers: {}, body: "" }; } };
+  const services = { pluginInstaller: installer, host };
+  const cleanups = [];
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+  try {
+    apply({ react: React, reflect: { get: (n) => services[n] }, pages: { register: () => {} }, effect: (fn) => { cleanups.push(fn()); } });
+    await settle();
+    assert.equal(requested.length, 0, "nothing listed: no run before the timer");
+    assert.ok(listener, "subscribed to Buzz's update snapshot");
+    snapshot = { status: "fresh", candidates: [{ id: "enrichlayer.linear", token: "t", installedRevision: "a", candidateRevision: "b" }] };
+    listener();
+    await settle();
+    assert.equal(requested.length, 1, "a new team update starts one run");
+    listener();
+    await settle();
+    assert.equal(requested.length, 1, "the same update listed again does not repeat it");
+    snapshot = { status: "fresh", candidates: [{ id: "other.plugin", token: "u", installedRevision: "c", candidateRevision: "d" }] };
+    listener();
+    await settle();
+    assert.equal(requested.length, 1, "another organization's plugin is not ours to update");
+    snapshot = { status: "fresh", candidates: [{ id: "enrichlayer.linear", token: "t2", installedRevision: "b", candidateRevision: "c" }] };
+    listener();
+    await settle();
+    assert.equal(requested.length, 2, "a newer update starts another run");
+  } finally {
+    cleanups.forEach((c) => c?.());
+    if (nav) Object.defineProperty(globalThis, "navigator", nav); else delete globalThis.navigator;
+  }
+  assert.equal(listener, null, "unsubscribed on cleanup");
 });

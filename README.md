@@ -122,8 +122,12 @@ from `main`, never from a tag, because Buzz never updates a tag-pinned install.
 ### Silent updates (macOS)
 
 On a Mac, EL Hub keeps the team plugins at the versions the team policy pins,
-with no prompt and no click. About 15 seconds after it starts, and every 30
-minutes, it:
+with no prompt and no click. About 15 seconds after it starts, every 30
+minutes, and at once whenever Buzz's own checker lists a team plugin update it
+had not listed before, it runs the steps below. Every 5 minutes it also
+checks the policy and stops there when nothing changed (same signed policy as
+its last applied run, the same installed revisions, no update listed by Buzz).
+A run:
 
 1. reads the Buzz version from `/Applications/Buzz.app/Contents/Info.plist`
    and the machine type (`uname -m`);
