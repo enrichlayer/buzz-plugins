@@ -1,0 +1,16 @@
+{
+  "id": "enrichlayer.alerts",
+  "name": "Grafana Alerts",
+  "apiVersion": 1,
+  "description": "View incidents in a verified private channel and claim one with a Buzz thread reply.",
+  "discovery": {
+    "category": "developer-tools-and-integrations",
+    "tags": [
+      "alerts",
+      "grafana"
+    ]
+  },
+  "updates": {
+    "defaultEnabled": false
+  }
+}

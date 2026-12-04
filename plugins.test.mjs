@@ -11,6 +11,7 @@ const grants = {
     processes: [{ id: "apply-updates", program: "sh", args: ["-c", readFileSync(new URL("./hub/updater.sh", import.meta.url), "utf8").replace(/\n$/, ""), "el-hub-updater"] }],
     networkOrigins: ["https://github.com", "https://release-assets.githubusercontent.com", "https://objects.githubusercontent.com"],
   },
+  alerts: undefined,
   provision: undefined,
   deck: {
     commands: [
@@ -89,6 +90,7 @@ const NAMES = {
   deck: "Operator",
   review: "Reviews",
   coding: "Coding controls",
+  alerts: "Grafana Alerts",
   standups: "Standups",
   annotations: "Annotations",
   linear: "Linear",

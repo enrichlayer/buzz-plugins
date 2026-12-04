@@ -363,7 +363,7 @@ test("Update's silent path: done once the rows stop reading out of date, else Bu
 test("CI pins every entry from the template: only commits change, each to the last change of its folder", async () => {
   const { pinPolicy, policyProblems } = await import("../scripts/managed-policy.mjs");
   const template = JSON.parse(readFileSync(new URL("../team/managed-plugins.json", import.meta.url), "utf8"));
-  const commits = Object.fromEntries(template.plugins.map((p, i) => [p.path, String(i).repeat(40)]));
+  const commits = Object.fromEntries(template.plugins.map((p, i) => [p.path, i.toString(16).padStart(40, "0")]));
   const text = pinPolicy(template, (entry) => commits[entry.path]);
   assert.ok(text.endsWith("}\n"));
   const pinned = JSON.parse(text);

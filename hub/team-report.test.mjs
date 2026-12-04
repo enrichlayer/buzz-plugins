@@ -342,8 +342,7 @@ test("required vs optional: only required plugins decide Installed, missing and 
   assert.deepEqual(reportRowState({ plugins: { a: off } }, ["a"]).missing, ["a"]);
 });
 
-test("every public plugin is required by the team", () => {
-  assert.ok(CATALOG.every(c=>c.required));
+test("only Grafana Alerts is optional", () => {
   // A report from an EL Hub that did not list itself: EL Hub counts as not reported and lowers nothing.
   const { "enrichlayer.hub": _, ...withoutHub } = fullCurrent;
   const older = buildTeamRows({ roster: [{ pubkey: pk(1) }], reports: latestReports([report(pk(1), withoutHub)]), catalog: CATALOG, now: NOW });
@@ -355,7 +354,7 @@ test("every public plugin is required by the team", () => {
   const newer = buildTeamRows({ roster: [{ pubkey: pk(1) }], reports: latestReports([report(pk(1), { ...fullCurrent, "enrichlayer.hub": { state: "installed", update: "available" } })]), catalog: CATALOG, now: NOW });
   assert.equal(newer.rows[0].status, "partial");
   assert.deepEqual(newer.rows[0].outdated, ["EL Hub"]);
-  assert.deepEqual(CATALOG.filter((c) => !c.required).map((c) => c.name), []);
+  assert.deepEqual(CATALOG.filter((c) => !c.required).map((c) => c.name), ["Grafana Alerts"]);
   // The published status payload still lists every catalog plugin, required or not.
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   assert.deepEqual(Object.keys(buildStatusPayload(statuses, CATALOG.map((c) => c.id), NOW).plugins).sort(), CATALOG.map((c) => c.id).sort());

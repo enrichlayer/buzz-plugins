@@ -113,7 +113,7 @@ test("Set me up reports a host without plugin installs instead of looping", asyn
   m.stop();
 });
 
-test("All catalog rows count toward team installation", () => {
+test("Alerts is optional and does not block team setup", () => {
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, c.required ? "installed" : "absent"]));
   const m = mount({ statuses });
   const tree = render(fakeReact.createElement(m.pages.find((p) => p.id === "main").component, {}));
@@ -121,7 +121,7 @@ test("All catalog rows count toward team installation", () => {
   assert.equal(find(tree, (n) => n.props?.["data-el-action"] === "set-me-up").length, 0, "nothing required to do");
   assert.equal(text(find(tree, (n) => n.props?.["data-el-toolbar-summary"] !== undefined)[0]), `${required} of ${required} installed`);
   const optional = find(tree, (n) => n.props?.["data-el-plugin-group"] === "optional")[0];
-  assert.equal(optional, undefined);
+  assert.match(text(optional), /Grafana Alerts/);
   const team = find(tree, (n) => n.props?.["data-el-plugin-group"] === "team")[0];
   assert.match(text(team), /Team plugins/);
   assert.equal(find(team, (n) => n.props?.["data-plugin"]).length, required);

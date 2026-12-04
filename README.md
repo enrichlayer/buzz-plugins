@@ -57,7 +57,7 @@ select **Find**. Read the [access and prerequisites](#choose-a-folder), review
 Buzz’s prompt, then select **Install plugin**. Return to EL Hub and repeat.
 Each install needs your approval.
 
-All ten public plugins are required for team setup. EL Hub counts every plugin in **Set me up**, reminders and team status. Individual Buzz users can install any plugin separately. For **Unknown**, check
+Grafana Alerts is optional. EL Hub counts the ten required plugins in **Set me up**, reminders and team status. Individual Buzz users can install any plugin separately. For **Unknown**, check
 **Manage plugins** before reinstalling.
 
 The EL Hub page has these parts, top to bottom:
@@ -288,6 +288,7 @@ Use **Update and reload** for a folder install.
 | --- | --- | --- | --- |
 | **Annotations** | [`annotations`](annotations) | Select text or lines of code in a message, add a comment and reply with a link back to the selection. | No additional host grants. The quote and comment are visible to people in the thread. |
 | **Enrich Layer theme** | [`el-buzz-theme`](el-buzz-theme) | Open Enrich Layer theme to try the dark palette, customize focus and status colors or change sidebar icons. | No additional host grants. Preferences stay on the device. |
+| **Grafana Alerts** | [`alerts`](alerts) | Optional incident queue and acknowledgement cards. | Requires private channel membership. Reads incidents in Buzz and sends a thread reply as you when clicked. |
 | **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | Runs the read-only enrichlayer-standups helper for Vertical Int. |
 | **el-unfurl** | [`unfurl`](unfurl) | Preview public X and Twitter posts and media in conversations. | X sees your IP address and requested post IDs. Review the [three HTTPS origins](unfurl/manifest.json). |
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
@@ -323,7 +324,7 @@ saving the key. Never put a key in a checkout, conversation or bug report.
 
 ## Checks and licenses
 
-Run `npm install`, then `node --test daily.test.mjs plugins.test.mjs hub/*.test.mjs shared/*.test.mjs unfurl/*.test.mjs` with
+Run `npm install`, then `node --test daily.test.mjs plugins.test.mjs alerts/*.test.mjs hub/*.test.mjs shared/*.test.mjs unfurl/*.test.mjs` with
 Node.js 22 or later to check the entry points, public access defaults, the
 team report and the shared styles. Every plugin embeds the same component
 stylesheet from the el-lander design system. Run `npm run sync` after changing any plugin. It
@@ -373,6 +374,18 @@ included in the plugins. Inter is distributed under the
 [SIL Open Font License](el-buzz-theme/Inter-OFL.txt). The theme can use a
 locally installed Retron 2000 font. No Retron font file is distributed.
 
+### Grafana Alerts
+
+Choose **Install** under **Optional** in EL Hub, review access in Buzz and enable
+the plugin. Search Buzz for **Grafana Alerts** to see incidents needing an owner.
+Open a thread and choose **Acknowledge & take ownership**, then wait for the
+publisher to confirm. On mobile, reply `ack` directly to the incident.
+
+Access depends on existing membership in the configured private channel.
+The plugin verifies the community, channel and publisher together on this
+device. It declares no additional host, network or credential access.
+The queue covers recent Buzz history. Slack continues in parallel.
+
 ### Daily standups
 
 Install the `standups` folder on its own. Open **Standups** in Buzz search to
@@ -391,8 +404,7 @@ Updates without issues use the full card width. Linear URLs appear as links
 on the right. Enable and connect the current Linear plugin for titles, status,
 bare issue keys and the issue detail panel. Standups never needs a Linear key.
 
-[Managed recommendations](team/managed-plugins.json) pin all ten required team plugins, including
-EL Hub to a reviewed release. Installation requires user review; on macOS, EL Hub
+[Managed recommendations](team/managed-plugins.json) pin the required plugins and optional Grafana Alerts to reviewed releases. Installation requires user review. On macOS, EL Hub
 applies the pinned updates silently (see [Silent updates](#silent-updates-macos)).
 The signature covers the file's exact bytes, so EL Hub never merges it into another
 policy: it installs ours only where there is none or ours, and leaves another
