@@ -6,8 +6,9 @@ import {
   ageText, apply, loadTeam, buildStatusPayload, buildTeamRows, confirmSend, latestReports, parseArchived, parseRoster,
   parseStatusEvent, publishDue, readLastReport, reportKey, reportState, teamStatusLine, teamSummary, writeLastReport,
   UPDATE_REFRESH_MS, UPDATE_VERDICT_MS, countStatuses, parsePluginEntry, pluginUpdateState, reportRowState, statusChip, summary,
-  updateRefreshDue,
+  updateRefreshDue, LATEST_VERSIONS,
 } from "./plugin.js";
+import { announced } from "./test-helpers.mjs";
 
 const H = 60 * 60 * 1000;
 const NOW = Date.parse("2026-12-03T12:00:00Z");
@@ -112,6 +113,15 @@ test("update verdict comes from Buzz's own checker and never infers current from
   assert.equal(updateRefreshDue({ status: "stale", checkedAt: NOW - H }, 0, NOW), false);
   assert.equal(updateRefreshDue({ status: "stale", checkedAt: NOW - UPDATE_REFRESH_MS }, NOW - H, NOW), false, "Hub tried an hour ago");
   assert.equal(updateRefreshDue({ status: "stale", checkedAt: NOW - UPDATE_REFRESH_MS }, NOW - UPDATE_REFRESH_MS, NOW), true);
+  // With a latest version known, the versions decide; Buzz's candidate still wins for its token.
+  const v = { ...base, snapshot: { ...fresh, status: "stale" }, latestVersion: 5 };
+  assert.equal(pluginUpdateState({ ...v, version: 3 }).update, "available", "a lower announced version is out of date");
+  assert.deepEqual(pluginUpdateState({ ...v, version: 3 }), { revision: rev, version: 3, latestVersion: 5, update: "available" });
+  assert.equal(pluginUpdateState({ ...v, version: 5 }).update, "current", "the latest version is current even with a stale check");
+  assert.equal(pluginUpdateState({ ...v, version: 6 }).update, "current", "newer than this EL Hub's catalog");
+  assert.equal(pluginUpdateState({ ...v, version: undefined }).update, "pinned", "nothing announced: code from before the version stamps");
+  assert.equal(pluginUpdateState({ ...v, version: 5, snapshot: { ...fresh, candidates: [cand] } }).update, "available");
+  assert.equal(pluginUpdateState({ ...v, version: 5, origin: "pinned" }).update, "pinned", "a tag install stays pinned");
 });
 
 test("own checklist counts and labels out-of-date plugins", () => {
@@ -377,7 +387,7 @@ test("confirmSend resolves only once the relay accepted the event", async () => 
 });
 
 // Reporter, through apply with a fake relay service. Not the Buzz host: a live check is still needed.
-function harness({ outbox, statuses, store = new Map(), relayAuthor = "f".repeat(64), installerExtra = {} }) {
+function harness({ outbox, statuses, store = announced(), relayAuthor = "f".repeat(64), installerExtra = {} }) {
   globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
   const session = { viewer: pk(1), relayAuthor, outbox, read: async () => [] };
   const subs = [];
@@ -415,7 +425,8 @@ test("reporter publishes one 30315 report, skips unchanged, re-sends on change",
   assert.deepEqual(Object.keys(body).sort(), ["catalog", "plugins", "updatedAt", "v"]);
   assert.equal(body.v, 2);
   assert.deepEqual(body.plugins["enrichlayer.deck"], { state: "not-installed" });
-  assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", update: "unknown" }, "host without update API");
+  assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", update: "current", version: LATEST_VERSIONS["enrichlayer.linear"] },
+    "host without update API: the announced version decides");
   assert.deepEqual(body.catalog, CATALOG.map((c) => c.id));
   a.stop();
 
@@ -473,9 +484,11 @@ test("reporter asks Buzz's checker once, publishes update flags, keeps current w
   assert.equal(refreshes, 1, "a stale check is refreshed once");
   assert.equal(outbox.sent.length, 1);
   const body = JSON.parse(outbox.sent[0].content);
-  assert.deepEqual(body.plugins["enrichlayer.deck"], { state: "installed", revision: "dddddddddddd", update: "available", latest: "999999999999" });
-  assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", revision: "eeeeeeeeeeee", update: "current" });
-  assert.equal(body.plugins["enrichlayer.coding"].update, "unknown", "a folder install is not checked by Buzz");
+  const v = (id) => LATEST_VERSIONS[id];
+  assert.deepEqual(body.plugins["enrichlayer.deck"], { state: "installed", revision: "dddddddddddd", update: "available", latest: "999999999999", version: v("enrichlayer.deck") },
+    "Buzz's candidate still wins");
+  assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", revision: "eeeeeeeeeeee", update: "current", version: v("enrichlayer.linear") });
+  assert.equal(body.plugins["enrichlayer.coding"].update, "current", "a folder install at the latest version is current: the versions decide");
   assert.equal(body.plugins["enrichlayer.el-buzz-theme"].update, "pinned", "installed from the v1.0.0 tag");
   assert.equal(body.plugins["enrichlayer.annotations"].update, "current", "kind only: a clean fresh git check counts as current");
   assert.ok(!outbox.sent[0].content.includes("tok-deck"));

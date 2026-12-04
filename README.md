@@ -49,11 +49,10 @@ A stopped or finished result clears itself once a plugin's state changes, or
 choose **Dismiss**.
 
 **Installed from the old repo or the v1.0.0 tag?** Those copies never get
-updates, and Buzz doesn't tell EL Hub where a plugin came from, so EL Hub can't
-spot them yet. Reinstall each one from `main`: in **Manage plugins**, open the
-plugin, choose **⋯ → Delete**, then add it again with the
-[Git steps above](#install-el-hub) and its folder. EL Hub flags such copies by
-itself on a Buzz that reports the install source.
+updates, and EL Hub marks them **Old version** (see [Versions](#versions)).
+Reinstall each one from `main`: in **Manage plugins**, open the plugin, choose
+**⋯ → Delete**, then add it again with the [Git steps above](#install-el-hub)
+and its folder.
 
 To install a single plugin instead, choose **Install** beside it in EL Hub. If Buzz opens a prefilled Git form, keep the values and
 select **Find**. Read the [access and prerequisites](#choose-a-folder), review
@@ -113,13 +112,26 @@ remove, no report) for the team plugins, list optional plugins separately, and g
 each person the same status and Details wording as the table.
 Admins can hide agents that Buzz doesn't mark as agents (Team status → Hide agents).
 
-Update information comes from your own Buzz update checker, so EL Hub needs
-no extra access. It shows **Up to date** only after a recent check found
-nothing newer for a plugin installed from Git. Folder installs and Buzz
-versions without the checker show the update status as unknown, as do all
-plugins when update checks are turned off. Buzz does not tell plugins about
-update checks turned off for a single plugin, so that plugin can show as up
-to date. When a plugin is out of date, choose **Update** (or **Update all**) to
+### Versions
+
+Every plugin has a version number that goes up whenever its shipped files
+change, and announces it when Buzz starts it. EL Hub knows the latest version
+of every plugin, so it compares for real, whatever branch or tag a plugin was
+installed from and whether or not Buzz has checked: the latest version is
+**Up to date**, a lower one is **Update available**, and a plugin that
+announces no version is code from before version numbers (the old repository
+or the `v1.0.0` tag) and shows **Old version**: reinstall it from `main`.
+EL Hub learns about a newer EL Hub from teammates' reports. Team status uses
+the same numbers, for example **Out of date: Linear (v12, latest v15)**.
+
+Releases are tagged `r1`, `r2`, … with every plugin's version in the tag
+message (`npm run release:tag`). Tags only record what shipped: always install
+from `main`, never from a tag, because Buzz never updates a tag-pinned install.
+
+### Updates
+
+Buzz's own update checker supplies the review that installs an update, so
+EL Hub needs no extra access. When a plugin is out of date, choose **Update** (or **Update all**) to
 open Buzz's update review and confirm it there. If Buzz refuses the request,
 EL Hub asks it to check again and tries once more; if Buzz still refuses, EL Hub
 opens the plugin in **Settings → Plugins** so you can choose **Update** there.
@@ -129,11 +141,9 @@ the installed count to ask Buzz to check now.
 
 A plugin installed from a tag such as `v1.0.0`, another branch or another
 repository never gets updates, because Buzz checks the source it was installed
-from. It counts as **Pinned to an old version**: remove it and install it again
-from `main`. An empty **Branch or tag** (Buzz shows **Repository default**)
-follows `main`. Buzz currently tells plugins only the kind of source, not the
-branch or tag, so EL Hub cannot spot a pin yet: a plugin installed from a tag
-shows **Up to date**. Check **Settings → Plugins** if in doubt.
+from. It shows **Old version** (Team status: **Pinned to an old version**):
+remove it and install it again from `main`. An empty **Branch or tag** (Buzz
+shows **Repository default**) follows `main`.
 
 Already using a **Recommended by** source in **Manage plugins**? Keep it.
 The plugin IDs are the same.
@@ -216,7 +226,9 @@ Run `npm install`, then `node --test plugins.test.mjs hub/*.test.mjs shared/*.te
 Node.js 22 or later to check the entry points, public access defaults, the
 team report and the shared styles. Every plugin embeds the same component
 stylesheet from `shared/buzz-components.css`: edit that file, then run
-`npm run sync` to update the copies; `npm run sync:check` fails if any copy is stale. The plugin folders themselves need no package installation or
+`npm run sync` to update the copies. Run `npm run sync` after changing any plugin, too: it
+raises that plugin's version (and EL Hub's list of latest versions) in `shared/versions.json` and
+the `VERSION` stamps. `npm run sync:check` fails if a copy or a stamp is stale. The plugin folders themselves need no package installation or
 build; only the command-line report uses `nostr-tools`.
 
 Enrich Layer's code is [MIT licensed](LICENSE). Third-party notices are

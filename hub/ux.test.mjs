@@ -57,8 +57,9 @@ function actionShape(li) {
 test("pure: rowChip short labels, distinct unknown, lastCheckedAt prefers the newest known check", () => {
   assert.deepEqual(rowChip("installed", "current"), { tone: "success", label: "Up to date" });
   assert.equal(rowChip("installed", "unknown").tone, "unknown");
+  assert.equal(rowChip("installed", "unknown").label, "Not checked");
   assert.match(rowChip("installed", undefined).title, /hasn't checked this one/);
-  assert.equal(rowChip("installed", "pinned").label, "Pinned");
+  assert.equal(rowChip("installed", "pinned").label, "Old version");
   assert.equal(rowChip("absent").label, "Not installed");
   assert.equal(lastCheckedAt({ checkedAt: null }, { a: { checkedAt: 5 }, b: { checkedAt: 9 }, c: {} }), 9, "snapshot reset after an install: the verdict time still stands");
   assert.equal(lastCheckedAt({ checkedAt: 20 }, { a: { checkedAt: 9 } }), 20);
@@ -70,18 +71,13 @@ test("plugin row: the action column keeps the same three slots (chip, primary, m
   const states = [
     ["not installed", { [A.id]: "absent" }, {}],
     ["up to date", {}, {}],
-    ["update unknown", {}, { source: "folder" }],
+    ["folder install, latest version", {}, { source: "folder" }],
     ["update available", {}, { snapshot: { status: "fresh", checkedAt: NOW, errors: [], candidates: [{ token: "t", id: A.id, installedRevision: "1".repeat(64), candidateRevision: "2".repeat(64) }] } }],
   ];
   for (const [name, override, opts] of states) {
     const p = page({ statuses: { ...allInstalled(), ...override }, ...opts });
     const shape = actionShape(rowOf(p.view(), A.id));
     shapes.push([name, shape.chip, shape.kind, shape.label, shape.more]);
-    if (name === "update unknown") {
-      assert.equal(shape.props["data-el-badge"], "unknown");
-      assert.equal(shape.label, "Not checked");
-      assert.match(shape.props.title, /hasn't checked this one/);
-    }
     p.stop();
   }
   // EL Hub lists itself first and, being open, is never "Not installed" whatever the installer says.
@@ -94,7 +90,7 @@ test("plugin row: the action column keeps the same three slots (chip, primary, m
   assert.deepEqual(shapes, [
     ["not installed", "Not installed", "button", "Install", ""],
     ["up to date", "Up to date", "chip", "Up to date", "Uninstall"],
-    ["update unknown", "Not checked", "chip", "Not checked", "Uninstall"],
+    ["folder install, latest version", "Up to date", "chip", "Up to date", "Uninstall"],
     ["update available", "Update available", "button", "Update", "Uninstall"],
   ]);
 });

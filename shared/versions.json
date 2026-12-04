@@ -1,0 +1,37 @@
+{
+  "release": 1,
+  "plugins": {
+    "enrichlayer.annotations": {
+      "version": 1,
+      "hash": "d9e45863b57ec415"
+    },
+    "enrichlayer.coding": {
+      "version": 1,
+      "hash": "2d9cfdc5b10c93a0"
+    },
+    "enrichlayer.deck": {
+      "version": 1,
+      "hash": "1f384bfca9a2536e"
+    },
+    "enrichlayer.el-buzz-theme": {
+      "version": 1,
+      "hash": "e636aae7eb34281c"
+    },
+    "enrichlayer.hub": {
+      "version": 1,
+      "hash": "31e03068b1816917"
+    },
+    "enrichlayer.linear": {
+      "version": 1,
+      "hash": "10093994ab8d6e58"
+    },
+    "enrichlayer.provision": {
+      "version": 1,
+      "hash": "f0b97cbf92a04bf9"
+    },
+    "enrichlayer.review": {
+      "version": 1,
+      "hash": "24dddc40b4280c84"
+    }
+  }
+}

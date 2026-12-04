@@ -1,6 +1,14 @@
 // BEGIN shared/buzz-components.css: generated, edit the source and run `npm run sync`
 const BUZZ_COMPONENT_CSS = "/* Shared component styles for every plugin: a Buzz adapter for the el-lander packages/ui\n * {Buttons,Inputs,Cards,Sidebar} conventions. Buttons, fields and cards are square;\n * SegmentedControl uses 8px/4px. Edit this file, then run `npm run sync` to embed it in\n * each plugin.js (scripts/sync-buzz-components.mjs; `npm run sync:check` verifies).\n */\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) {\n  --el-control-min-height: 36px;\n  --el-font-ui: var(--font-inter, \"EL Buzz Inter\", Inter, system-ui, sans-serif);\n  --el-font-label: var(--font-retron, \"EL Buzz Retron\", Retron2000, ui-monospace, monospace);\n  font-family: var(--el-font-ui);\n}\n\n/* Workspace pages follow the Control Panel's space-y-6 section layout.\n * Percentage padding follows the host pane even inside a wide window. */\n[data-el-page-stack] {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  align-content: start;\n  gap: 1.5rem;\n  box-sizing: border-box;\n  padding: clamp(1rem, 3%, 1.5rem);\n}\n:root:root:root [data-el-page-stack] > [data-el-page-header] { margin-block-end: 0; }\n\n/* Cards/PageHeader: the title and its metadata form one group, and actions\n * have their own trailing slot. Use the available pane width on desktop. */\n:root:root:root [data-el-page-header] {\n  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;\n  gap: .75rem 1rem; margin: 0 0 1.5rem; min-width: 0;\n}\n:root:root:root [data-el-page-header] > :first-child { min-width: 0; }\n:root:root:root [data-el-page-title] {\n  font-family: var(--el-font-ui); color: var(--neutral-12); font-size: 1.5rem;\n  line-height: 2rem; font-weight: 400; letter-spacing: normal; margin: 0; overflow-wrap: anywhere;\n}\n:root:root:root [data-el-page-description] {\n  font-family: var(--el-font-ui); color: var(--neutral-11); font-size: .875rem;\n  line-height: 1.25rem; font-weight: 400; margin: .25rem 0 0;\n}\n:root:root:root [data-el-page-actions] {\n  display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; min-width: 0;\n}\n@container (max-width:39.99rem) {\n  :root:root:root [data-el-page-actions] { flex-basis: 100%; }\n}\n/* Cards/SectionHeader: captions group records. Keep record titles and\n * decision prompts in sentence case using the surrounding content face. */\n:root:root:root [data-el-section-title] {\n  font-family: var(--el-font-label); font-size: .75rem; line-height: 1rem; font-weight: 400;\n  letter-spacing: .05em; text-transform: uppercase; color: var(--neutral-11); margin: 0 0 1rem;\n}\n[data-el-section-header] {\n  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;\n  gap:.5rem 1rem; margin-block-end:1rem;\n}\n:root:root:root [data-el-section-header] > [data-el-section-title] { margin:0; }\n\n/* Cards/Badge, size sm. The status label provides the meaning in both palettes. */\n[data-el-badge] {\n  display:inline-flex; align-items:center; align-self:center; width:fit-content;\n  padding:.125rem .5rem; font:400 .75rem/1rem var(--el-font-ui);\n  color:var(--neutral-11); border:1px solid var(--border); white-space:nowrap;\n}\n[data-el-badge=\"success\"] { color:var(--text-success); }\n[data-el-badge=\"warning\"] { color:var(--text-warning); }\n[data-el-badge=\"info\"] { color:var(--text-categorical-blue,var(--neutral-11)); }\n:is([data-el-badge=\"success\"],[data-el-badge=\"warning\"],[data-el-badge=\"info\"]) {\n  background:color-mix(in srgb,currentColor 10%,transparent);\n  border-color:color-mix(in srgb,currentColor 20%,transparent);\n}\n:root:root:root :is([data-el-page-actions] :is(button,a),[data-el-button]):has(> svg[aria-hidden=\"true\"]) {\n  display: inline-flex; align-items: center; gap: .5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-annotation],[data-el-theme-settings]) :is(button,a) > svg[aria-hidden=\"true\"] {\n  vertical-align: middle; flex: none; align-self: center;\n}\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) :is(button,input,textarea,select,article),\n:root:root:root button[data-el-annotation], :root:root:root [data-el-annotation=\"editor\"] { border-radius:0 !important; }\n:root:root:root :is([data-el-review],[data-el-linear]) :is(.el-file-picker summary,.el-file-menu,.el-review-notice,.el-notice,.el-connect,.el-credentials[open]) { border-radius:0 !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) { border-radius:8px !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) button { border-radius:4px !important; }\n\n\n/* Button sm / primary / outline / destructive / link from @el/ui/Buttons/buttonStyles.ts. */\n:root:root:root [data-el-review] [data-el-button] { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:var(--el-control-min-height,36px) !important; padding:0 12px !important; font-size:.875rem !important; font-weight:500 !important; line-height:1.4 !important; background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important; transition:background-color 200ms,border-color 200ms,color 200ms; }\n:root:root:root [data-el-review] [data-el-button]:hover:not(:disabled) { background:var(--neutral-4) !important; border-color:var(--border) !important; }\n:root:root:root [data-el-review] :is(.el-approve,.el-review-primary) { background:var(--main,var(--accent-9)) !important; color:var(--accent-contrast) !important; border-color:color-mix(in srgb,var(--neutral-12) 15%,transparent) !important; box-shadow:none; }\n:root:root:root [data-el-review] :is(.el-approve,.el-review-primary):hover:not(:disabled) { background:var(--main-hover,var(--accent-10)) !important; color:var(--accent-contrast) !important; }\n:root:root:root [data-el-review] .el-request { background:var(--destructive-soft,var(--affordance-danger)) !important; color:var(--destructive-soft-foreground,var(--text-danger)) !important; border-color:color-mix(in srgb,var(--destructive-soft-foreground,var(--text-danger)) 30%,transparent) !important; }\n:root:root:root [data-el-review] .el-request:hover:not(:disabled) { background:var(--destructive-soft-hover,var(--affordance-danger-hover)) !important; }\n:root:root:root [data-el-review] .el-review-quiet { background:transparent !important; border-color:transparent !important; }\n:root:root:root [data-el-review] .el-review-quiet:hover:not(:disabled) { text-decoration:underline; text-underline-offset:4px; }\n:root:root:root [data-el-review] [data-el-button]:disabled { pointer-events:none; opacity:.5; }\n:root:root:root [data-el-review] [data-el-button]:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }\n@media (prefers-reduced-motion:reduce) { :root:root:root [data-el-review] [data-el-button] { transition:none; } }\n\n:root:root:root [data-el-review] [data-segments] [data-el-button] { border:0 !important; background:transparent !important; }\n:root:root:root [data-el-review] [data-segments] [data-el-button][aria-pressed=true] { background:var(--main,var(--accent-9)) !important; color:var(--accent-contrast) !important; }\n\n:root:root:root [data-el-review] [data-segments] { height:auto; min-height:40px; }\n\n/* @el/ui size=sm: align single-line fields and their actions at 36px. */\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(input:not([type=checkbox]):not([type=radio]),select) { box-sizing:border-box; height:36px !important; min-height:var(--el-control-min-height,36px) !important; padding-block:0 !important; padding-inline:12px !important; font-size:.875rem !important; line-height:1.4 !important; }\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) button:not(.el-review-line-action):not(.el-drag):not(.el-issue-row):not(.el-review-list-item):not(.el-card-title) { box-sizing:border-box; min-height:var(--el-control-min-height,36px) !important; font-size:.875rem !important; }\n:root:root:root [data-el-review] .el-file-picker summary { box-sizing:border-box; min-height:36px; padding-block:0; font-size:.875rem; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options) { height:auto !important; min-height:40px; }\n/* Inputs/Select, size sm. Keep the native popup and keyboard behavior. */\n:root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]) {\n  appearance:none; -webkit-appearance:none;\n  padding-inline-end:40px !important;\n  background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\") !important;\n  background-repeat:no-repeat !important; background-position:right 1rem center !important;\n}\n:root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]):dir(rtl) { background-position:left 1rem center !important; }\n@media (forced-colors:active) {\n  :root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]) { appearance:auto; -webkit-appearance:auto; background-image:none !important; padding-inline-end:12px !important; }\n}\n@media (pointer:coarse) {\n  :root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) {\n    --el-control-min-height:44px;\n  }\n  :root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(a[data-el-button],button:not(.el-review-line-action):not(.el-drag)) {\n    min-height:var(--el-control-min-height) !important;\n  }\n}\n\n/* @el/ui Cards/DataTable and Inputs/SegmentedControl. The container retains\n * overflow and narrow row layouts set by each view. */\n:root:root:root [data-el-data-table] { width:100%; border-collapse:collapse; font:400 .875rem/1.25rem var(--el-font-ui); }\n:root:root:root [data-el-data-table] thead th { color:var(--neutral-12); font-weight:500; background:var(--neutral-3); border-block-end:1px solid var(--border); }\n:root:root:root [data-el-data-table] tbody tr:hover { background:var(--neutral-2); }\n:root:root:root [data-el-segmented-control] { display:inline-flex; align-items:center; flex-wrap:wrap; gap:.25rem; padding:.125rem; border:1px solid var(--border); border-radius:.5rem; background:var(--neutral-2); }\n:root:root:root [data-el-deck] [data-el-segmented-control] button { min-height:2rem; padding-inline:.75rem; margin:0; border:1px solid transparent; border-radius:.25rem !important; background:transparent; }\n:root:root:root [data-el-segmented-control] button[aria-pressed=true] { color:var(--accent-12); background:var(--accent-4); border-color:var(--accent-7); }\n\n/* Shared UX rules for every plugin root (the EL Hub consistency rules):\n * one focus ring, one notice style, one outline style for secondary buttons, one chip height,\n * and busy buttons that keep their label and size (aria-busy only). */\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible {\n  outline:2px solid var(--border-focus,var(--accent-9)); outline-offset:2px;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice) {\n  box-sizing:border-box; padding:1rem; border:1px solid var(--border); border-radius:0;\n  background:var(--neutral-2); color:var(--neutral-12); font-size:.875rem; line-height:1.45;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice):is([role=alert],[data-el-notice=alert]) {\n  border-color:color-mix(in srgb,var(--text-danger,#e5484d) 45%,var(--border));\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]) {\n  background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]):hover:not(:disabled) {\n  background:var(--neutral-4) !important; border-color:var(--border) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) [data-el-badge] {\n  box-sizing:border-box; min-height:1.5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) button[aria-busy=true] { cursor:progress; }\n";
 // END shared/buzz-components.css
+// BEGIN version: generated by `npm run sync` from shared/versions.json
+export const VERSION = 1;
+/** Tells EL Hub which version is running: one key in the app's shared storage. Never throws. */
+function announceVersion() { try { globalThis.localStorage?.setItem("enrichlayer.plugin-version:enrichlayer.hub", JSON.stringify({ v: VERSION, at: Date.now() })); } catch {} }
+// END version
+// BEGIN latest versions: generated by `npm run sync` from shared/versions.json
+export const LATEST_VERSIONS = {"enrichlayer.annotations":1,"enrichlayer.coding":1,"enrichlayer.deck":1,"enrichlayer.el-buzz-theme":1,"enrichlayer.linear":1,"enrichlayer.provision":1,"enrichlayer.review":1};
+// END latest versions
 // EL Hub: one page that lists the team plugins, shows which are installed, opens Buzz's own
 // install review for each missing one, and reminds people while something is missing. It also holds
 // what the retired Setup plugin did: Readiness checks, Update all, the setup report and Browse channels.
@@ -75,7 +83,7 @@ export const UPDATE_IN_SETTINGS = "In Settings → Plugins → Manage plugins, c
 export const UPDATE_SETTLE_MS = 30000;
 export const UPDATE_THROTTLE_MS = 60000;
 const INSTALL_HINT = "In Settings → Plugins → Manage plugins → Add, use github.com/enrichlayer/buzz-plugins on main and select folder ";
-const PINNED_HINT = "Installed from a tag, another branch or another repository, so Buzz never finds updates for it. In Settings → Plugins → Manage plugins, remove it, then install it again from github.com/enrichlayer/buzz-plugins on main, folder ";
+const PINNED_HINT = "An old copy (installed from a tag, another branch, the old repository or before version numbers), so it never gets updates. In Settings → Plugins → Manage plugins, remove it, then install it again from github.com/enrichlayer/buzz-plugins on main, folder ";
 const NO_UPDATES_HINT = "Use Settings → Plugins → Look for updates";
 
 /**
@@ -276,7 +284,7 @@ export function statusChip(status, update) {
 export function rowChip(status, update) {
   if (status === "installed") {
     if (update === "available") return { tone: "warning", label: "Update available" };
-    if (update === "pinned") return { tone: "warning", label: "Pinned", title: "Pinned to an old version: reinstall from main" };
+    if (update === "pinned") return { tone: "warning", label: "Old version", title: "An old copy (a tag, the old repository or before version stamps): reinstall from main" };
     if (update === "current") return { tone: "success", label: "Up to date" };
     return { tone: "unknown", label: "Not checked", title: "Installed. Buzz hasn't checked this one for updates" };
   }
@@ -361,12 +369,6 @@ const STEP_VERB = { install: "Install", update: "Update", remove: "Remove" };
 export const stepLabel = (step) => `${STEP_VERB[step.kind] ?? step.kind} ${step.name}`;
 /** "2 of 5" for the zero-based index. */
 export const progressText = (index, total) => `${Math.min(index + 1, total)} of ${total}`;
-
-/** Hint for copies installed from the old team repository or a tag, which plugins cannot detect yet. */
-export const OLD_SOURCE_HINT =
-  "Installed from the old team repository or the v1.0.0 tag? Those copies never get updates, and Buzz does not tell EL Hub where a plugin came from. " +
-  "Reinstall from main: in Settings → Plugins → Manage plugins, open the plugin, choose ⋯ (More actions) → Delete, then Add it again with " +
-  "repository https://github.com/enrichlayer/buzz-plugins.git, branch main and its folder (EL Hub is folder hub).";
 
 export function reminderText(missing) {
   return missing === 1 ? "1 company plugin to install" : `${missing} company plugins to install`;
@@ -517,16 +519,52 @@ export function readSourceInfo(installer, id) {
   return {};
 }
 
+// ---- Plugin versions (npm run sync stamps VERSION in every plugin and LATEST_VERSIONS in EL Hub) ----
+// Each plugin's apply() first writes { v: VERSION, at } to localStorage under VERSION_KEY_PREFIX + id;
+// external plugins are ES modules in the same app window (upstream src/plugins/modules.ts), so EL Hub
+// reads them. Code from before the stamps (the old repository, the v1.0.0 tag) announces nothing.
+export const VERSION_KEY_PREFIX = "enrichlayer.plugin-version:";
+const validVersion = (v) => (Number.isInteger(v) && v > 0 && v < 1e6 ? v : undefined);
+
+/** The version a plugin announced at its last activation in this app, or undefined. Never throws. */
+export function readAnnouncedVersion(id, storage = globalThis.localStorage) {
+  if (id === SELF_ID) return VERSION;
+  try { return validVersion(JSON.parse(storage?.getItem(VERSION_KEY_PREFIX + id) ?? "null")?.v); } catch { return undefined; }
+}
+
+// The highest EL Hub version in teammates' reports: EL Hub cannot know a newer EL Hub exists otherwise.
+let seenHubVersion = 0;
+const hubVersionListeners = new Set();
+/** Records an EL Hub version seen in a report; listeners hear about a new highest one. */
+export function noteHubVersion(version) {
+  const v = validVersion(version);
+  if (!v || v <= seenHubVersion) return;
+  seenHubVersion = v;
+  for (const fn of [...hubVersionListeners]) { try { fn(); } catch {} }
+}
+
+/** The latest version of a catalog plugin this EL Hub knows: its stamped catalog, or for itself its own. */
+export function latestVersionOf(id) {
+  return id === SELF_ID ? Math.max(VERSION, seenHubVersion) : validVersion(LATEST_VERSIONS[id]);
+}
+
 /**
- * Update verdict for one plugin: { update?, revision?, latest?, checkedAt? }.
+ * Update verdict for one plugin: { update?, revision?, latest?, checkedAt?, version?, latestVersion? }.
  * id: plugin id; status: installer status; source: saved source kind; origin: classifyInstallSource(...);
  * revision: full installed digest or undefined;
  * snapshot: updates.getSnapshot() or null; previous: an earlier { revision, update: "current", at }.
  * update is set only for installed plugins and is "available" | "current" | "pinned" | "unknown".
  * "current" needs origin "main" or "unknown" (the host hides the reference); "pinned" never is.
+ * version: what the plugin announced (readAnnouncedVersion); latestVersion: latestVersionOf(id). With a
+ * latest version known, the versions decide, whatever Buzz's checker says: none announced → "pinned"
+ * (code from before the stamps: reinstall from main), lower → "available", same or higher → "current".
+ * Buzz's own candidate still wins, so the Update button can use its token.
  */
-export function pluginUpdateState({ id, status, source, origin = "unknown", revision, snapshot, previous, now }) {
+export function pluginUpdateState({ id, status, source, origin = "unknown", revision, snapshot, previous, now, version, latestVersion }) {
   if (status !== "installed") return {};
+  const known = validVersion(latestVersion);
+  const announced = validVersion(version);
+  const versions = known ? { ...(announced ? { version: announced } : {}), latestVersion: known } : {};
   const candidates = Array.isArray(snapshot?.candidates) ? snapshot.candidates : [];
   const errors = Array.isArray(snapshot?.errors) ? snapshot.errors : [];
   const candidate = candidates.find((c) => c && c.id === id);
@@ -535,9 +573,16 @@ export function pluginUpdateState({ id, status, source, origin = "unknown", revi
   // A candidate for a different installed revision is left over from before an update: not a verdict.
   if (candidate && typeof candidate.token === "string" && (!revision || candidate.installedRevision === revision)) {
     const latest = shortRevision(candidate.candidateRevision);
-    return { ...base, update: "available", ...(latest ? { latest } : {}) };
+    return { ...base, ...versions, update: "available", ...(latest ? { latest } : {}) };
   }
-  if (origin === "pinned") return { ...base, update: "pinned" };
+  if (origin === "pinned") return { ...base, ...versions, update: "pinned" };
+  if (known) {
+    if (!announced) return { ...base, ...versions, update: "pinned" };
+    if (announced < known) return { ...base, ...versions, update: "available" };
+    const checked = Number(snapshot?.checkedAt);
+    const fresh = (snapshot?.status === "fresh" || snapshot?.status === "error") && Number.isFinite(checked) && checked > 0;
+    return { ...base, ...versions, update: "current", ...(fresh && source === "git" ? { checkedAt: checked } : {}) };
+  }
   if (candidate || errors.some((e) => e && e.id === id) || source !== "git") return { ...base, update: "unknown" };
   const checkedAt = Number(snapshot?.checkedAt);
   if ((snapshot?.status === "fresh" || snapshot?.status === "error") && Number.isFinite(checkedAt) && checkedAt > 0) {
@@ -567,7 +612,8 @@ export const REPORT_VERSION = 2;
 
 /**
  * The report content for this person:
- * { v: 2, plugins: { id: { state, revision?, update?, latest? } }, catalog: [ids], retired?: [ids], updatedAt }.
+ * { v: 2, plugins: { id: { state, revision?, update?, latest?, version? } }, catalog: [ids], retired?: [ids], updatedAt }.
+ * version is the plugin's announced VERSION; older EL Hubs ignore it, so the payload stays v2.
  * retired lists installed plugins we no longer ship; it is left out when empty, and older EL Hubs
  * ignore it, so the payload stays v2 and backward compatible.
  * details: { id: pluginUpdateState(...) }; only state, a 12-character revision, the update flag and
@@ -587,6 +633,8 @@ export function buildStatusPayload(statuses, ids, now, details, retired = []) {
       entry.update = UPDATE_STATES.has(d.update) ? d.update : "unknown";
       const latest = entry.update === "available" ? shortRevision(d.latest) : undefined;
       if (latest) entry.latest = latest;
+      const version = validVersion(d.version);
+      if (version) entry.version = version;
     }
     plugins[id] = entry;
   }
@@ -597,7 +645,7 @@ export function buildStatusPayload(statuses, ids, now, details, retired = []) {
 export function reportKey(payload) {
   const plugins = Object.entries(payload?.plugins ?? {})
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([id, p]) => [id, p && typeof p === "object" ? [p.state, p.revision ?? null, p.update ?? null, p.latest ?? null] : p]);
+    .map(([id, p]) => [id, p && typeof p === "object" ? [p.state, p.revision ?? null, p.update ?? null, p.latest ?? null, ...(p.version ? [p.version] : [])] : p]);
   const retired = [...(payload?.retired ?? [])].sort();
   return JSON.stringify([[...(payload?.catalog ?? [])].sort(), plugins, ...(retired.length ? [retired] : [])]);
 }
@@ -644,6 +692,8 @@ export function parsePluginEntry(value, version) {
   entry.update = UPDATE_STATES.has(value.update) ? value.update : "unknown";
   const latest = entry.update === "available" ? shortRevision(value.latest) : undefined;
   if (latest) entry.latest = latest;
+  const v = validVersion(value.version);
+  if (v) entry.version = v;
   return entry;
 }
 
@@ -665,6 +715,7 @@ export function parseStatusEvent(event) {
     const entry = isValidPluginId(id) ? parsePluginEntry(value, body.v) : null;
     if (entry) plugins[id] = entry;
   }
+  if (plugins[SELF_ID]?.version) noteHubVersion(plugins[SELF_ID].version);
   const catalog = Array.isArray(body.catalog) ? body.catalog.filter(isValidPluginId) : Object.keys(plugins);
   const retired = Array.isArray(body.retired) ? [...new Set(body.retired.filter(isValidPluginId))].slice(0, 32) : [];
   return { pubkey: event.pubkey, id: typeof event.id === "string" ? event.id : "", createdAt: event.created_at * 1000, version: body.v, plugins, catalog, retired };
@@ -916,7 +967,7 @@ export function reportRowState(report, ids, names = new Map(), retiredNames = RE
     else if (p?.state !== "installed") out.optional.unclear.push(name);
     else {
       out.optional.installed.push(name);
-      if (p.update === "available" || p.update === "pinned") out.optional.outdated.push(name);
+      if (p.update === "available" || p.update === "pinned" || versionBehind(p, latestVersionOf(id))) out.optional.outdated.push(name + versionNote(p, latestVersionOf(id)));
     }
   }
   for (const id of report?.retired ?? []) out.remove.push(retiredNames.get(id) ?? id);
@@ -926,7 +977,7 @@ export function reportRowState(report, ids, names = new Map(), retiredNames = RE
     if (selfUnreported(id, p)) continue;
     if (p?.state === "not-installed") out.missing.push(name);
     else if (p?.state !== "installed") out.unclear.push(name);
-    else if (p.update === "available") out.outdated.push(name);
+    else if (p.update === "available" || versionBehind(p, latestVersionOf(id))) out.outdated.push(name + versionNote(p, latestVersionOf(id)));
     else if (p.update === "pinned") out.pinned.push(name);
     else if (p.update !== "current") out.unchecked.push(name);
   }
@@ -947,15 +998,20 @@ export const PLUGIN_MARKS = {
   "no-data": "No data",
 };
 
+/** True when a reported version is lower than the latest this EL Hub knows (its own catalog). */
+const versionBehind = (entry, latest) => Boolean(entry?.version && latest && entry.version < latest);
+/** " (v12, latest v15)" after a name when the report says which older version is installed. */
+export const versionNote = (entry, latest) => (versionBehind(entry, latest) ? ` (v${entry.version}, latest v${latest})` : "");
+
 /** True for EL Hub's own entry when a report does not give its state (EL Hubs before it listed itself). */
 const selfUnreported = (id, entry) => id === SELF_ID && entry?.state !== "installed" && entry?.state !== "not-installed";
 
 /** entry: a parsed report plugin entry ({ state, update? }); reported: the person has a report at all. */
-export function pluginMark(entry, reported = true) {
+export function pluginMark(entry, reported = true, latest = undefined) {
   if (!reported) return "no-data";
   if (entry?.state === "not-installed") return "not-installed";
   if (entry?.state !== "installed") return "no-data"; // not in the report, or its state was unknown
-  if (entry.update === "available") return "update-available";
+  if (entry.update === "available" || versionBehind(entry, latest)) return "update-available";
   if (entry.update === "pinned") return "pinned";
   return entry.update === "current" ? "up-to-date" : "unknown";
 }
@@ -977,7 +1033,7 @@ export const PERSON_STATUS = {
  * "not-up-to-date": none; "not-installed": no report; "old-hub": a report older than REPORT_VERSION.
  */
 export function personStatus(report, catalog = []) {
-  const marks = Object.fromEntries(catalog.map((c) => [c.id, pluginMark(report?.plugins?.[c.id], !!report)]));
+  const marks = Object.fromEntries(catalog.map((c) => [c.id, pluginMark(report?.plugins?.[c.id], !!report, latestVersionOf(c.id))]));
   const issues = { missing: [], outOfDate: [], pinned: [], couldNotCheck: [] };
   if (!report) return { status: "not-installed", marks, issues };
   // EL Hub's own entry, when a report does not give it, is left out rather than counted as not reported.
@@ -987,7 +1043,7 @@ export function personStatus(report, catalog = []) {
     const m = marks[c.id];
     if (m === "up-to-date" || m === "unknown") good++;
     else if (m === "not-installed") issues.missing.push(c.name);
-    else if (m === "update-available") issues.outOfDate.push(c.name);
+    else if (m === "update-available") issues.outOfDate.push(c.name + versionNote(report.plugins?.[c.id], latestVersionOf(c.id)));
     else if (m === "pinned") issues.pinned.push(c.name);
     else issues.couldNotCheck.push(c.name);
   }
@@ -1780,7 +1836,8 @@ export function collectDiagnostics({ installer, relay, pageProps, owner, ids = [
       const source = typeof installer?.getInstallationSource === "function" ? installer.getInstallationSource(id) : "n/a";
       const d = details?.[id];
       const rev = d?.revision ? `, revision ${d.revision.slice(0, REVISION_CHARS)}` : "";
-      return `status ${status}, source ${source}${rev}, update ${d?.update ?? "n/a"}`;
+      const version = d?.latestVersion ? `, version ${d.version ?? "none announced"} (latest ${d.latestVersion})` : "";
+      return `status ${status}, source ${source}${rev}, update ${d?.update ?? "n/a"}${version}`;
     });
   }
 
@@ -1840,6 +1897,7 @@ function service(ctx, name) {
 export const inject = ["react", "pages"];
 
 export function apply(ctx) {
+  announceVersion(); // first, so EL Hub sees this version even if activation fails later
   const React = ctx.react;
   const h = React.createElement;
   const rows = validateCatalog(CATALOG);
@@ -1868,6 +1926,7 @@ export function apply(ctx) {
       const d = pluginUpdateState({
         id: r.id, status, source: source.kind, origin: classifyInstallSource(source.details), revision: readRevision(installer, r.id),
         snapshot, previous: verdicts.get(r.id), now,
+        version: readAnnouncedVersion(r.id), latestVersion: latestVersionOf(r.id),
       });
       details[r.id] = d;
       if (d.update === "current" && d.revision) verdicts.set(r.id, { revision: d.revision, update: "current", at: d.checkedAt });
@@ -1910,6 +1969,10 @@ export function apply(ctx) {
     if (typeof installer?.updates?.subscribe === "function") {
       try { stops.push(installer.updates.subscribe(() => refresh())); } catch {}
     }
+    // Versions: a newer EL Hub seen in a report, and plugins that activate after EL Hub and announce late.
+    hubVersionListeners.add(refresh);
+    stops.push(() => hubVersionListeners.delete(refresh));
+    for (const delay of [2000, 10000]) { const t = setTimeout(refresh, delay); stops.push(() => clearTimeout(t)); }
     refresh();
     return () => { for (const stop of stops) { try { stop(); } catch {} } listeners.clear(); };
   });
@@ -2863,15 +2926,6 @@ export function apply(ctx) {
           : h("button", { ...button(), "data-el-action": "dismiss-setup", "aria-label": "Dismiss the Set me up result", onClick: () => setRun({ status: "idle", steps: [], index: 0, message: "" }) }, "Dismiss")));
   }
 
-  /** Copies from the old team repository or a tag cannot be detected yet; say how to reinstall from main. */
-  function OldSourceHint() {
-    const { sourceDetails } = useStore();
-    if (sourceDetails) return null; // this Buzz names the source: pinned copies show their own row label
-    return h("details", { "data-el-section": "old-source", "data-el-notice": "" },
-      h("summary", null, "Installed from the old repo or the v1.0.0 tag? Reinstall from main"),
-      h("p", null, OLD_SOURCE_HINT));
-  }
-
   /** Settings → Plugins → Manage plugins (where "Recommended by" sources show), and Browse channels. */
   function MoreLinks() {
     const [notice, setNotice] = React.useState("");
@@ -2929,13 +2983,13 @@ export function apply(ctx) {
           h("p", { "data-el-page-description": "" },
             missing > 0 && "Choose Install, review access in Buzz, then return here for the next plugin. ",
             anyOutdated && "Choose Update to review the newer version in Buzz. ",
-            pinned > 0 && "Reinstall pinned plugins from main to get updates. ",
+            pinned > 0 && "Reinstall old versions from main to get updates. ",
             remove > 0 && "Remove the plugins we no longer use. ",
             unknown > 0 && "Check unknown entries in Settings → Plugins → Manage plugins.",
             installed === required && outdated === 0 && pinned === 0 && remove === 0 && "All team plugins are installed. Readiness below checks credentials and local services."))),
       h("div", { "data-el-toolbar": "plugins" },
         h("span", { role: "status", "data-el-toolbar-summary": "", "data-el-badge": installed === required && !outdated && !pinned && !remove ? "success" : "outline" },
-          installed + " of " + required + " installed" + (outdated > 0 ? " · " + outdated + " to update" : "") + (pinned > 0 ? " · " + pinned + " pinned" : "")),
+          installed + " of " + required + " installed" + (outdated > 0 ? " · " + outdated + " to update" : "") + (pinned > 0 ? " · " + pinned + (pinned === 1 ? " old version" : " old versions") : "")),
         h("div", { "data-el-toolbar-actions": "" },
           h(SetMeUpButton, null),
           h(UpdateAll, null),
@@ -2953,7 +3007,6 @@ export function apply(ctx) {
       h(RetiredRows, null),
       // Team status right after the plugin list; every collapsible/secondary section below it.
       h(TeamStatus, { pageProps: props }),
-      h(OldSourceHint, null),
       h(Readiness, null),
       h(SetupReport, { extraLines: () => state.retired.map((id) => `Remove: ${RETIRED.find((r) => r.id === id)?.name ?? id} (${id}), no longer used`) }),
       h(Diagnostics, { pageProps: props }),

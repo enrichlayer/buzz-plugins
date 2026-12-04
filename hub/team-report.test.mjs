@@ -6,7 +6,7 @@ import {
   STATUS_D, STATUS_KIND, TEAM_TOOL_NAME, apply, buildStatusPayload, buildTeamRows, classifyInstallSource, detectBots,
   formatTeamReport, groupTeam, hasOwnerAttestation, latestReports, loadTeam, parsePluginEntry, parseProfiles,
   parseStatusEvent, pluginUpdateState, registerHubAgentTools, reportRowState, repositoryKey, teamStatusLine,
-  REPORT_VERSION, OLD_HUB_HINT, isOldHub, teamStatusModel, personDetails, pluginMark, personStatus, statusTitle, statusCounts, statusLine, PLUGIN_MARKS, ALL_SET_DETAIL,
+  REPORT_VERSION, OLD_HUB_HINT, VERSION, LATEST_VERSIONS, latestVersionOf, noteHubVersion, isOldHub, teamStatusModel, personDetails, pluginMark, personStatus, statusTitle, statusCounts, statusLine, PLUGIN_MARKS, ALL_SET_DETAIL,
 } from "./plugin.js";
 
 const H = 60 * 60 * 1000;
@@ -501,4 +501,24 @@ test("details: plain-text lines per case, accounting for every required plugin",
   // The JSON carries the same lines.
   const team = { rows: [{ ...row({ "r.a": upd, "r.b": off, "r.c": cur }), pubkey: pk(1), name: "Ana", reportedAt: NOW, state: "missing", missing: ["B"], outdated: ["A"], pinned: [], unclear: [], unchecked: [], remove: [] }], columns: cols, counts: {} };
   assert.deepEqual(groupTeam(team, { now: NOW }).groups.missing[0].details, ["Out of date: A", "Not installed: B", "Installed: C"]);
+});
+
+// Last in this file: noteHubVersion raises the highest EL Hub version seen for the rest of the process.
+test("versions in reports: parsed, published, and a teammate behind this EL Hub's catalog is out of date", () => {
+  assert.equal(parsePluginEntry({ state: "installed", update: "current", version: 4 }, 2).version, 4);
+  assert.equal(parsePluginEntry({ state: "installed", update: "current", version: "4" }, 2).version, undefined, "integers only");
+  assert.equal(buildStatusPayload({ "enrichlayer.linear": "installed" }, ["enrichlayer.linear"], Date.now(), { "enrichlayer.linear": { update: "current", version: 3 } }).plugins["enrichlayer.linear"].version, 3);
+  // A newer EL Hub in someone's report raises what "latest" means for EL Hub here.
+  const ahead = VERSION + 3;
+  noteHubVersion(ahead);
+  assert.equal(latestVersionOf("enrichlayer.hub"), ahead);
+  assert.equal(latestVersionOf("enrichlayer.linear"), LATEST_VERSIONS["enrichlayer.linear"]);
+  const catalog = CATALOG.filter((c) => c.required);
+  const plugins = Object.fromEntries(catalog.map((c) => [c.id, { state: "installed", update: "current", version: latestVersionOf(c.id) }]));
+  plugins["enrichlayer.hub"] = { state: "installed", update: "current", version: VERSION };
+  const report = { version: REPORT_VERSION, plugins, catalog: catalog.map((c) => c.id), retired: [] };
+  const st = personStatus(report, catalog);
+  assert.equal(st.marks["enrichlayer.hub"], "update-available");
+  assert.deepEqual(st.issues.outOfDate, [`EL Hub (v${VERSION}, latest v${ahead})`]);
+  assert.match(statusTitle(st.status, st.issues), new RegExp(`EL Hub \\(v${VERSION}, latest v${ahead}\\)`));
 });

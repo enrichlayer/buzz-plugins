@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CATALOG, OLD_SOURCE_HINT, UPDATE_IN_SETTINGS_OPENED, UPDATE_OPENED, progressText, setupQueue, stepLabel, validateCatalog } from "./plugin.js";
-import { fakeReact, find, mount, render, text } from "./test-helpers.mjs";
+import { CATALOG, UPDATE_IN_SETTINGS_OPENED, VERSION_KEY_PREFIX, UPDATE_OPENED, progressText, setupQueue, stepLabel, validateCatalog } from "./plugin.js";
+import { announced, fakeReact, find, mapStorage, mount, render, text } from "./test-helpers.mjs";
 
 const rows = validateCatalog(CATALOG);
 const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
@@ -32,7 +32,6 @@ test("labels and progress", () => {
   assert.equal(stepLabel({ kind: "remove", name: "Vertical Int Setup" }), "Remove Vertical Int Setup");
   assert.equal(progressText(1, 5), "2 of 5");
   assert.equal(progressText(9, 5), "5 of 5");
-  assert.match(OLD_SOURCE_HINT, /buzz-plugins\.git, branch main/);
 });
 
 const candidate = (id, token) => ({ token, id, installedRevision: "1".repeat(64), candidateRevision: "2".repeat(64) });
@@ -221,10 +220,21 @@ test("Uninstall opens the plugin in Settings like Remove and the row flips to In
   m.stop();
 });
 
-test("old-repo hint shows while Buzz hides the install source", () => {
-  const m = mount({ statuses: Object.fromEntries(CATALOG.map((c) => [c.id, "installed"])) });
-  const tree = render(fakeReact.createElement(m.pages.find((p) => p.id === "main").component, {}));
-  assert.match(text(tree), /Installed from the old repo or the v1.0.0 tag\? Reinstall from main/);
-  assert.equal(find(tree, (n) => n.props?.["data-el-action"] === "set-me-up").length, 0, "nothing to do: no button");
-  m.stop();
+test("versions decide: a plugin that announces no version is an old copy to reinstall from main", () => {
+  const saved = globalThis.localStorage;
+  const store = announced();
+  store.delete(VERSION_KEY_PREFIX + "enrichlayer.linear"); // an old copy announces nothing
+  globalThis.localStorage = mapStorage(store);
+  try {
+    const { m, view } = setup({ statuses: Object.fromEntries(CATALOG.map((c) => [c.id, "installed"])), candidates: [] });
+    const tree = view();
+    const row = (id) => find(tree, (n) => n.props?.["data-plugin"] === id)[0];
+    assert.match(text(row("enrichlayer.linear")), /Old version/);
+    assert.match(text(row("enrichlayer.linear")), /install it again from github\.com\/enrichlayer\/buzz-plugins on main/);
+    assert.match(text(row("enrichlayer.annotations")), /Up to date/);
+    assert.doesNotMatch(text(tree), /Installed from the old repo or the v1\.0\.0 tag/, "the old caveat is gone");
+    m.stop();
+  } finally {
+    globalThis.localStorage = saved;
+  }
 });

@@ -38,7 +38,7 @@ test("Hub page order: header, toolbar, Team plugins, Optional, Team status, then
     return `other:${n.type}`;
   };
   const order = hub.children.filter((c) => c && typeof c === "object").map(label).filter(Boolean);
-  assert.deepEqual(order, ["header", "toolbar", "plugins:team", "plugins:optional", "team-status", "old-source", "readiness", "report", "diagnostics", "footer"]);
+  assert.deepEqual(order, ["header", "toolbar", "plugins:team", "plugins:optional", "team-status", "readiness", "report", "diagnostics", "footer"]);
   m.stop();
 });
 
