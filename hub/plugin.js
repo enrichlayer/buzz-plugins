@@ -3643,6 +3643,94 @@ export function apply(ctx) {
       h("button", { ...button(), onClick: () => { refresh(); retry(n => n + 1); } }, "Refresh"));
   }
 
+  /*
+   * Buzz-native look for EL Hub, layered after the pinned export (which stays untouched for its action
+   * icons, focus rings and data-el-* hooks). Modelled on block/buzz-app v1.0.12-preview.4:
+   * plugin lists and Readiness are .buzz-settings-group[data-layout="rows"] with .buzz-preference-row
+   * rows; chips are .buzz-badge; buttons are .buzz-button (control shape, outline); notices are Buzz's
+   * inset callout surface. Colours come from Buzz's role tokens, which the Enrich Layer theme feeds
+   * (--neutral-*, --accent-*, --text-success/-warning/-danger, --affordance-*, --border-focus), so a
+   * person's theme still shows; each fallback is Buzz's light value. :root:root:root:root outranks the
+   * export's :root:root:root !important rules, which other plugins also inject globally.
+   */
+  const N = ":root:root:root:root [data-el-hub]";
+  // The disclosure chevron of Buzz's accordion, as a mask so it takes the text colour.
+  const CHEVRON = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>')}")`;
+  const HUB_NATIVE_CSS = `
+    ${N} { color: var(--text-standard, #191919); font-size: var(--text-body-sm, .875rem); }
+    ${N} [data-el-page-title] { color: var(--text-standard, #191919); }
+    ${N} :is([data-el-page-description], [data-el-muted], [data-el-section-note], [data-el-last-checked], [data-el-plugin-version], [data-el-quiet], summary, [data-el-agents]) { color: var(--text-subtle, #525252); }
+    /* Section captions: sentence case in the content face, as Buzz's navigation section headings. */
+    ${N} [data-el-section-title] { font-family: inherit; text-transform: none; letter-spacing: normal; font-size: var(--text-caption, .75rem); line-height: 1rem; font-weight: var(--type-weight-semibold, 500); color: var(--text-subtle, #525252); padding-inline: var(--space-1, .25rem); }
+    ${N} [data-el-plugin-group] { gap: var(--space-2, .5rem); }
+    ${N} [data-el-section-note] { font-size: var(--text-caption, .75rem); padding-inline: var(--space-1, .25rem); }
+    /* Lists: a rounded settings group; rows divided by Buzz's standard border. */
+    ${N} > ul, ${N} :is(section, details) > ul { border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); padding: 0 var(--space-4, 1rem); background: transparent; }
+    ${N} > ul > li, ${N} :is(section, details) > ul > li { padding: var(--space-3, .75rem) 0; border: 0; }
+    ${N} > ul > li + li, ${N} :is(section, details) > ul > li + li { border-top: 1px solid var(--border-standard, #e8e8e8); }
+    ${N} details > ul { border-width: 1px 0 0; border-radius: 0; padding: 0; margin-top: var(--space-3, .75rem); }
+    ${N} li h2 { font-size: var(--text-body-sm, .875rem); line-height: 1.25rem; font-weight: var(--type-weight-semibold, 500); color: var(--text-standard, #191919); }
+    ${N} :is(li, details) p { color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); line-height: 1rem; margin-top: var(--space-half, .125rem); }
+    ${N} li [role=status] { color: var(--text-standard, #191919); }
+    /* Badges: Buzz's pill badge; status tones from the theme's status roles. */
+    ${N} [data-el-badge] { min-height: var(--space-5, 1.25rem); padding: var(--space-half, .125rem) var(--space-2, .5rem); border: 0; border-radius: var(--radius-pill, 9999px); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font: var(--type-weight-semibold, 500) var(--text-caption, .75rem)/1rem inherit; vertical-align: middle; }
+    ${N} [data-el-badge="success"] { background: var(--affordance-success, #e6f6eb); color: var(--text-success, #1e7a3c); }
+    ${N} [data-el-badge="warning"] { background: var(--affordance-warning, #fff4d6); color: var(--text-warning, #6b4b00); }
+    ${N} [data-el-badge="danger"] { background: var(--affordance-danger, #fde8e8); color: var(--text-danger, #b42318); }
+    ${N} [data-el-badge="unknown"] { background: transparent; box-shadow: inset 0 0 0 1px var(--border-standard, #e8e8e8); color: var(--text-subtle, #525252); }
+    ${N} [data-el-row-action] [data-el-badge] { font-size: var(--text-caption, .75rem); }
+    ${N} [data-el-row-action="plugin"] > [data-el-slot="status"] { justify-content: flex-end; }
+    ${N} [data-el-row-action="plugin"] > [data-el-slot="status"] > [data-el-badge] { flex: 0 0 auto; width: auto; }
+    /* Buttons: Buzz's control-shape button. Outline is a 1px ring on the panel; the primary keeps the
+       theme's primary colour (the export's chain), in Buzz's shape. */
+    ${N} [data-el-button] { min-height: var(--size-control-sm, 2rem) !important; padding: 0 var(--space-4, 1rem) !important; border-radius: var(--radius-control, 1.25rem) !important; font-size: var(--text-body-sm, .875rem) !important; font-weight: var(--type-weight-semibold, 500) !important; line-height: 1.25rem !important; transition: background-color var(--duration-state, 150ms) var(--easing-state, ease), color var(--duration-state, 150ms) var(--easing-state, ease), box-shadow var(--duration-state, 150ms) var(--easing-state, ease) !important; }
+    ${N} :is([data-el-button="outline"], [data-variant="outline"]) { background: transparent !important; border: 1px solid var(--border-standard, #e8e8e8) !important; color: var(--text-standard, #191919) !important; }
+    ${N} :is([data-el-button="outline"], [data-variant="outline"]):hover:not(:disabled) { background: var(--affordance-subtle, #f5f5f6) !important; border-color: var(--border-standard, #e8e8e8) !important; }
+    ${N} [data-el-button="primary"] { border: 1px solid transparent !important; background: var(--component-button-primary-bg, var(--main, var(--accent-9, #000))) !important; color: var(--component-button-primary-fg, var(--accent-contrast, #fff)) !important; }
+    ${N} [data-el-button="primary"]:hover:not(:disabled) { background: var(--component-button-primary-hover, var(--main-hover, var(--accent-10, var(--accent-9, #000)))) !important; }
+    ${N} [data-el-size="sm"] { min-height: 1.75rem !important; padding-inline: var(--space-3, .75rem) !important; font-size: var(--text-caption, .75rem) !important; }
+    ${N} :is([data-el-button], summary):focus-visible { outline-offset: 2px; }
+    /* Notices: Buzz's inset callout surface, rounded, no rule. */
+    ${N} [data-el-notice] { border: 0; border-radius: var(--radius-container, 1rem); background: var(--surface-inset, #f5f5f6); padding: var(--space-3, .75rem) var(--space-4, 1rem); }
+    ${N} [data-el-notice="alert"] { background: var(--affordance-danger, #fde8e8); }
+    ${N} [data-el-notice] > p:not([role=alert]) { font-size: var(--text-body-sm, .875rem); color: var(--text-standard, #191919); }
+    /* Team status: a rounded list with Buzz's caption header, rows divided like a settings group. */
+    ${N} [data-el-section="team-status"] { gap: var(--space-3, .75rem); }
+    ${N} [data-el-team-table] { border-collapse: separate; border-spacing: 0; border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); overflow: clip; font-size: var(--text-body-sm, .875rem); }
+    ${N} [data-el-team-table] :is(th, td) { padding: var(--space-3, .75rem) var(--space-4, 1rem); border-top: 1px solid var(--border-standard, #e8e8e8); }
+    ${N} [data-el-team-table] thead th { padding-block: var(--space-2, .5rem); border: 0; font-size: var(--text-caption, .75rem); font-weight: var(--type-weight-semibold, 500); color: var(--text-subtle, #525252); }
+    ${N} [data-el-team-table] tbody th { font-weight: var(--type-weight-semibold, 500); }
+    ${N} [data-el-team-table] tbody tr { transition: background-color var(--duration-state, 150ms) var(--easing-state, ease); }
+    ${N} [data-el-team-table] tbody tr:hover { background: var(--affordance-row-hover, var(--affordance-subtle, #f5f5f6)); }
+    ${N} [data-el-team-table] td[data-label="Details"] p { color: var(--text-standard, #191919); }
+    ${N} [data-el-team-table] [data-el-quiet], ${N} [data-el-team-table] td[data-label="Details"] p[data-el-quiet] { color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); }
+    ${N} [data-el-person] { gap: var(--space-2, .5rem); }
+    ${N} [data-el-section="hide-agents"] { border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); padding: var(--space-3, .75rem) var(--space-4, 1rem); }
+    ${N} [data-el-section="hide-agents"] legend { float: left; width: 100%; padding: 0; font-size: var(--text-caption, .75rem); font-weight: var(--type-weight-semibold, 500); color: var(--text-subtle, #525252); }
+    /* Readiness, setup report and Diagnostics: a rounded disclosure like Buzz's settings accordion. */
+    ${N} > details { border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); padding: 0 var(--space-4, 1rem); }
+    ${N} > details > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2, .5rem); min-height: 2.75rem; list-style: none; font-weight: var(--type-weight-semibold, 500); color: var(--text-standard, #191919); }
+    ${N} > details > summary::-webkit-details-marker { display: none; }
+    ${N} > details > summary::after { content: ""; flex: none; width: 1rem; height: 1rem; background: var(--text-subtle, #525252); -webkit-mask: ${CHEVRON} center / contain no-repeat; mask: ${CHEVRON} center / contain no-repeat; transition: transform var(--duration-state, 150ms) var(--easing-state, ease); }
+    ${N} > details[open] > summary::after { transform: rotate(180deg); }
+    ${N} > details[open] { padding-bottom: var(--space-4, 1rem); }
+    ${N} > details > p { margin-top: 0; }
+    ${N} pre { margin-bottom: var(--space-3, .75rem); padding: var(--space-3, .75rem) var(--space-4, 1rem); border-radius: var(--space-3, .75rem); background: var(--surface-inset, #f5f5f6); color: var(--text-standard, #191919); font-size: var(--text-caption, .75rem); line-height: 1.125rem; }
+    /* Fields (Browse channels filter, report channel): Buzz's rounded search field. */
+    ${N} :is(input[type=search], select) { min-height: var(--size-control-sm, 2rem); padding: 0 var(--space-4, 1rem); border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-pill, 9999px) !important; background: var(--surface-panel, #fff); color: var(--text-standard, #191919); font: inherit; }
+    ${N} :is(input[type=search], select):focus-visible { outline: 2px solid var(--border-focus, #000); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { ${N} :is([data-el-button], [data-el-team-table] tbody tr, details > summary::after) { transition: none !important; } }
+    @container (max-width: 39.99rem) {
+      ${N} [data-el-row-action="plugin"] > [data-el-slot="status"] { justify-content: flex-start; }
+    }
+    @container (max-width: 51.99rem) {
+      ${N} [data-el-team-table] { border: 0; border-radius: 0; overflow: visible; }
+      ${N} [data-el-team-table] tr { border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); padding: var(--space-3, .75rem) var(--space-4, 1rem); }
+      ${N} [data-el-team-table] tr > * { border: 0; padding: 0; }
+      ${N} [data-el-team-table] td[data-label="Mobile"]::before { color: var(--text-subtle, #525252); }
+    }
+  `;
+
   // Bind the same standalone Buzz adapter as Readiness to Hub's own root.
   const styles = BUZZ_COMPONENT_CSS
     .replaceAll("[data-el-review]", "[data-el-hub]")
@@ -3751,9 +3839,9 @@ export function apply(ctx) {
       [data-el-hub] [data-el-row-action] { flex-basis: auto; width: 100%; }
       [data-el-hub] li button { width: 100%; }
     }
-  `;
+  ` + HUB_NATIVE_CSS;
 
-  const avatarStyle = { width: 32, height: 32, borderRadius: "50%", flex: "0 0 32px", objectFit: "cover", display: "inline-flex", alignItems: "center", justifyContent: "center", background: "color-mix(in srgb, currentColor 12%, transparent)", fontWeight: 600 };
+  const avatarStyle = { width: 32, height: 32, borderRadius: "50%", flex: "0 0 32px", objectFit: "cover", display: "inline-flex", alignItems: "center", justifyContent: "center", background: "var(--affordance-subtle, #f5f5f6)", color: "var(--text-subtle, #525252)", fontSize: "var(--text-caption, .75rem)", fontWeight: 500 };
 
   function Avatar({ row, session }) {
     let src;
