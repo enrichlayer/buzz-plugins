@@ -4,12 +4,16 @@
 # SUMS_MARKER, not the policy domain). EL Hub downloads the binary matching the installed Buzz version and
 # checks both before running it.
 #
-# New stable Buzz releases are picked up hourly (schedule, or a manual run with detect): the versions job lists
-# block/buzz-app's releases and takes the newest stable one (never a pre-release or -preview tag) when it is
-# newer than every stable version in team/buzz-versions.json; that one version is built and published like any
-# other, then the record job adds it to team/buzz-versions.json on main (a GITHUB_TOKEN push, which starts no
-# workflow). The catalog job uploads buzz-versions.json ({ supported, stable }, the versions with a published
-# release) next to the team policy, for EL Hub's "unsupported Buzz" notice. Previews are added by hand.
+# New Buzz releases, stable and preview, are picked up hourly and twice after block/buzz-app's usual ~10:15Z
+# preview publish (schedule, or a manual run with detect). Buzz's own updater puts people on the preview
+# channel, which gets a new -preview.N most days. The versions job lists block/buzz-app's published (non-draft)
+# releases and takes the wanted ones not yet in team/buzz-versions.json: the newest stable release plus the
+# newest previews after it (scripts/buzz-versions.mjs has the exact rule and its bounds). Each is built and
+# published like any other, then the record job adds them to team/buzz-versions.json on main and trims it to
+# the current and previous stable plus the newest previews after the stable one (a GITHUB_TOKEN push, which
+# starts no workflow). Trimming only stops rebuilds of a version; its release stays for anyone still on it.
+# The catalog job uploads buzz-versions.json ({ supported, stable }, the listed versions with a published
+# release) next to the team policy, for EL Hub's "unsupported Buzz" notice.
 #
 # Hardening: push to main, the hourly schedule and manual runs only (never pull_request_target or
 # workflow_run); actions pinned to commit SHAs; read-only token except the publish, record and catalog jobs; the
@@ -23,14 +27,15 @@ on:
     branches: [main]
     paths: [".github/workflows/buzzodz.yml", "team/buzz-versions.json"]
   schedule:
-    - cron: "17 * * * *" # hourly: a new stable Buzz release
+    - cron: "17 * * * *" # hourly: a new stable or preview Buzz release
+    - cron: "25,45 10 * * *" # soon after block/buzz-app's daily preview (~10:15Z)
   workflow_dispatch:
     inputs:
       versions:
         description: "Buzz versions to build, as a JSON array (default: team/buzz-versions.json)"
         required: false
       detect:
-        description: "Do what the hourly run does: build only a new stable Buzz release, if there is one"
+        description: "Do what the hourly run does: build only new Buzz releases (stable or preview), if there are any"
         type: boolean
         default: false
 
@@ -63,10 +68,10 @@ jobs:
           if [ "$DETECT" = true ]; then
             gh api "repos/block/buzz-app/releases?per_page=50" > "$RUNNER_TEMP/releases.json"
             list=$(node scripts/buzz-versions.mjs new team/buzz-versions.json < "$RUNNER_TEMP/releases.json")
-            # Stable only: plain X.Y.Z, at most one.
-            echo "$list" | jq -e 'type == "array" and length <= 1 and all(.[]; test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' >/dev/null
+            # The newest stable and at most 6 previews (buzz-versions.mjs MAX_PREVIEWS).
+            echo "$list" | jq -e 'type == "array" and length <= 7 and all(.[]; test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$"))' >/dev/null
             echo "detected=true" >> "$GITHUB_OUTPUT"
-            echo "New stable Buzz release: $list"
+            echo "New Buzz releases: $list"
           else
             list=${INPUT:-$(cat team/buzz-versions.json)}
             echo "$list" | jq -e 'type == "array" and length > 0 and all(.[]; test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$"))' >/dev/null
@@ -188,7 +193,7 @@ jobs:
           gh release upload "$tag" dist/SHA256SUMS --clobber
           gh release upload "$tag" dist/SHA256SUMS.sig --clobber
 
-  # A version found by the hourly run is listed once its release is out, so push builds keep building it.
+  # Versions found by a detect run are listed once their releases are out, so push builds keep building them.
   record:
     needs: [versions, publish]
     if: needs.versions.outputs.detected == 'true' && needs.versions.outputs.versions != '[]' && needs.publish.result == 'success'
@@ -205,11 +210,13 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for attempt in 1 2 3; do
+          for _ in 1 2 3; do
             git fetch -q origin main && git reset -q --hard origin/main
-            for v in $(echo "$VERSIONS" | jq -r '.[]'); do node scripts/buzz-versions.mjs add team/buzz-versions.json "$v"; done
+            # Adds them and trims the list (buzz-versions.mjs keep rule).
+            mapfile -t new < <(echo "$VERSIONS" | jq -r '.[]')
+            node scripts/buzz-versions.mjs add team/buzz-versions.json "${new[@]}"
             git diff --quiet && { echo "already listed"; exit 0; }
-            git commit -q -am "Build buzzodz for Buzz $(echo "$VERSIONS" | jq -r 'join(", ")') (new stable release)" -m "Added by the hourly buzzodz run $GITHUB_RUN_ID after release buzzodz-v$(echo "$VERSIONS" | jq -r '.[0]') was published."
+            git commit -q -am "Build buzzodz for Buzz $(echo "$VERSIONS" | jq -r 'join(", ")') (new Buzz release)" -m "Added by the buzzodz detect run $GITHUB_RUN_ID after releases $(echo "$VERSIONS" | jq -r 'map("buzzodz-v" + .) | join(", ")') were published."
             git push -q origin HEAD:main && exit 0
             sleep 5
           done

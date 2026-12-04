@@ -186,7 +186,8 @@ plugin; clicking it opens EL Hub):
   **Settings → Plugins** and choose **Review update** once; the row says the
   same (**Needs your OK: …**).
 - **Linear not updated: silent updates need a supported Buzz …** when this Buzz
-  version has no `buzzodz` release (see below), or **… could not refresh the
+  version has no `buzzodz` release (see below; **Linear not updated yet: …
+  usually arrives within the hour** for a new preview), or **… could not refresh the
   team plugin policy** when the run failed. Buzz then has nothing to approve,
   so EL Hub says why instead of pointing at Settings.
 
@@ -195,8 +196,12 @@ before, through **Update**.
 
 **Supported Buzz versions.** Silent updates work on a Buzz version that has a
 `buzzodz-v<version>` release: the versions in
-[`team/buzz-versions.json`](team/buzz-versions.json). On any other version,
-including Buzz built from source (it reports `1.0.1`), EL Hub shows a notice
+[`team/buzz-versions.json`](team/buzz-versions.json), and older ones trimmed
+from it, whose releases stay. On a new preview not built yet (newer than the
+current stable Buzz), EL Hub says *Silent updates are waiting for Buzz
+<version>, a new preview release*: it is usually covered within the hour and
+updates resume on their own. On any other version (an old or unknown one, or
+Buzz built from source, which reports `1.0.1`), EL Hub shows a notice
 above the plugin list: *Silent updates need a supported Buzz version*, with the
 running version and the current stable Buzz to install from
 `github.com/block/buzz-app/releases/latest`. Its status report says so too, and
@@ -206,13 +211,25 @@ running version and the current stable Buzz to install from
 workflow (`{ supported, stable }`, versions with a published release; `stable`
 is the newest stable one, never a preview).
 
-New **stable** Buzz releases are picked up automatically: every hour the
-[buzzodz workflow](.github/workflows/buzzodz.yml) lists `block/buzz-app`
-releases and, when the newest stable one (a plain `vX.Y.Z` tag, not a
-pre-release) is newer than every stable version listed, builds, signs and
-publishes `buzzodz-v<version>`, then adds it to `team/buzz-versions.json` on
-`main`. To test it, run the workflow by hand with **detect**. Previews are not
-picked up; add one to `team/buzz-versions.json` by hand if the team needs it.
+New Buzz releases, **stable and preview**, are picked up automatically.
+Buzz's own updater puts people on the preview channel, and `block/buzz-app`
+publishes a new `-preview.N` most days at about 10:15 UTC. Every hour (and at
+10:25 and 10:45 UTC) the [buzzodz workflow](.github/workflows/buzzodz.yml)
+lists `block/buzz-app`'s published, non-draft releases and builds, signs and
+publishes `buzzodz-v<version>` for each *wanted* one that
+`team/buzz-versions.json` does not list, then adds them to it on `main`. The
+rule ([`scripts/buzz-versions.mjs`](scripts/buzz-versions.mjs)):
+
+- **Wanted:** the newest stable release (a plain `vX.Y.Z` tag) and the 6 newest
+  previews (`vX.Y.Z-…` tags) newer than it. Only versions newer than every
+  listed stable one are built.
+- **Kept in the list:** the 2 newest stable versions and the 6 newest previews
+  newer than the newest of them. When a stable release ships, the previews
+  before it drop out. The list bounds the build matrix (at most 8 versions):
+  a trimmed version is no longer rebuilt on push, but its release is never
+  deleted, so anyone still on it keeps silent updates.
+
+To test it, run the workflow by hand with **detect**.
 The test policy that proves each binary accepts our signer is signed by
 `scripts/managed-policy.mjs sign-policy`, so a freshly built binary never sees
 the signing key.
@@ -243,9 +260,9 @@ sets each entry's commit to the last commit on that `main` that changed the
 plugin's folder (the same files as `main`, so pins never lag it, and a plugin
 nobody changed is not reinstalled), checks the result, signs the exact bytes with `buzzodz plugin sign-policy`, checks the
 result with `buzzodz plugin managed` (signed, nothing ignored) and publishes
-both files on the `managed-policy` release. New stable Buzz versions are added
-by the hourly buzzodz run (above); add a preview to
-[`team/buzz-versions.json`](team/buzz-versions.json) by hand.
+both files on the `managed-policy` release. New Buzz versions, stable and
+preview, are added to [`team/buzz-versions.json`](team/buzz-versions.json) by
+the hourly buzzodz run (above).
 
 **Host access changes cost everyone a review.** Buzz applies an automatic
 update only when the plugin's effective `host` block (commands, processes,
@@ -273,7 +290,7 @@ EL Hub opens **Settings → Plugins → <plugin>** (**Manage plugins** for
 current policy and Buzz held the update back. The note then reads *Opened
 Settings → Plugins → EL Hub. Choose Review update and approve it once.*
 Otherwise it opens nothing and says why: an unsupported Buzz version (install
-the current stable Buzz), a policy it could not refresh (choose **Check for
+the current stable Buzz, or wait for a new preview to be covered), a policy it could not refresh (choose **Check for
 updates** to try again), another organization's policy, or not macOS. If Buzz
 does list an update itself (someone turned Buzz's checks back on for a plugin),
 EL Hub opens Buzz's review directly as before. **Diagnostics** shows what

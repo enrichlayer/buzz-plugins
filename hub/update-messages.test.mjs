@@ -9,7 +9,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 import {
   BUZZ_VERSIONS_ASSET, CATALOG, POLICY_MARKER, POLICY_TAG, RELEASES, STATUS_D, STATUS_KIND, SUMS_MARKER, VERSION_KEY_PREFIX,
   buildStatusPayload, buildTeamRows, isStableVersion, parseBuzzVersions, parseStatusEvent, personDetails, reportKey, reviewPath,
-  runSilentUpdate, silentBuzz, statusCounts, statusLine, statusTitle, teamStatusLine, teamSummary, unsupportedBuzzText, updateOffer,
+  runSilentUpdate, silentBuzz, statusCounts, statusLine, statusTitle, teamStatusLine, teamSummary, unsupportedBuzzText, updateOffer, newBuzzPreview, unsupportedBuzzDetail,
 } from "./plugin.js";
 import { announced, fakeReact, find, mapStorage, mount, render, text } from "./test-helpers.mjs";
 
@@ -114,6 +114,28 @@ test("updateOffer: Settings only when Buzz has an update there, the exact path, 
     assert.match(o.text, re);
     assert.doesNotMatch(o.text, /Choose Update there/);
   }
+});
+
+test("a new preview without a buzzodz yet is told to wait; an old one to install the stable Buzz", () => {
+  assert.equal(newBuzzPreview("1.0.12-preview.4", "1.0.11"), true);
+  assert.equal(newBuzzPreview("1.1.0-preview.1", "1.0.11"), true);
+  assert.equal(newBuzzPreview("1.0.12-preview.4", null), true, "stable unknown: a preview is most likely new");
+  assert.equal(newBuzzPreview("1.0.12-preview.4", "1.0.12"), false, "older than its own release");
+  assert.equal(newBuzzPreview("1.0.7-preview.12", "1.0.11"), false);
+  assert.equal(newBuzzPreview("1.0.13", "1.0.11"), false, "stable versions are never waited for here");
+  assert.equal(newBuzzPreview(undefined, "1.0.11"), false);
+
+  const wait = updateOffer({ silent: { outcome: "failed", unsupported: { version: "1.0.12-preview.4", stable: "1.0.11" } }, names: ["Linear"] });
+  assert.equal(wait.open, false);
+  assert.match(wait.text, /^Silent updates are waiting for Buzz 1\.0\.12-preview\.4, a new preview release\. .*within the hour; silent updates then resume on their own, with nothing to install\.$/);
+  assert.doesNotMatch(wait.text, /Install/);
+  assert.equal(wait.hint, "Not updated yet: EL Hub's updater for Buzz 1.0.12-preview.4 (a new preview) usually arrives within the hour, then updates resume on their own.");
+
+  const old = updateOffer({ silent: { outcome: "failed", unsupported: { version: "1.0.7-preview.12", stable: "1.0.11" } }, names: ["Linear"] });
+  assert.match(old.text, /This Mac runs Buzz 1\.0\.7-preview\.12, which EL Hub cannot update team plugins on \(an old or unknown version, or a build from source\)\. Install the current stable Buzz \(1\.0\.11\)/);
+  assert.equal(old.hint, "Not updated: silent updates need a supported Buzz (this Mac runs 1.0.7-preview.12). Install the current stable Buzz (1.0.11).");
+
+  assert.match(unsupportedBuzzDetail("1.0.12-preview.4"), /a preview EL Hub has no updater for\. A new preview is usually covered within the hour; an older one needs the current stable Buzz\.$/);
 });
 
 test("Team status flags people on an unsupported Buzz; reports without it read as before", () => {
