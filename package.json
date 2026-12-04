@@ -13,5 +13,10 @@
   },
   "dependencies": {
     "nostr-tools": "^2.26.1"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }

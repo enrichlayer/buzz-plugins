@@ -27,6 +27,7 @@ const grants = {
       {"id": "tools-mirror-head", "program": "enrichlayer-tools-mirror"},
     ],
   },
+  unfurl: { networkOrigins: ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com"] },
   annotations: undefined,
   coding: undefined,
   "el-buzz-theme": undefined,
@@ -83,6 +84,7 @@ const NAMES = {
   annotations: "Annotations",
   linear: "Linear",
   provision: "Provision",
+  unfurl: "el-unfurl",
   hub: "EL Hub",
 };
 

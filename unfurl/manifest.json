@@ -1,0 +1,10 @@
+{
+  "id": "enrichlayer.unfurl",
+  "name": "el-unfurl",
+  "apiVersion": 1,
+  "description": "Preview public X and Twitter posts below links in conversations.",
+  "host": {
+    "networkOrigins": ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com"]
+  },
+  "updates": { "defaultEnabled": true }
+}

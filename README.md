@@ -48,11 +48,9 @@ then **Delete plugin**, and EL Hub moves on by itself (or choose **Continue**).
 A stopped or finished result clears itself once a plugin's state changes, or
 choose **Dismiss**.
 
-**Installed from the old repo or the v1.0.0 tag?** Those copies never get
-updates, and EL Hub marks them **Old version** (see [Versions](#versions)).
-Reinstall each one from `main`: in **Manage plugins**, open the plugin, choose
-**⋯ → Delete**, then add it again with the [Git steps above](#install-el-hub)
-and its folder.
+**Installed from the archived repo, a tag or a local folder?** See
+[Switch an existing installation to public main](#switch-an-existing-installation-to-public-main)
+before deleting a copy.
 
 To install a single plugin instead, choose **Install** beside it in EL Hub. If Buzz opens a prefilled Git form, keep the values and
 select **Find**. Read the [access and prerequisites](#choose-a-folder), review
@@ -63,7 +61,7 @@ EL Hub lists **Team plugins** first: EL Hub itself, Linear, Annotations,
 Coding controls and Reviews, which everyone needs. EL Hub's own row never
 offers **Install** (it is open), but shows **Update** like the others.
 **Optional** plugins follow:
-the Enrich Layer theme is a matter of taste, and Operator and Provision need internal programs or
+el-unfurl previews public X posts, the theme customizes Buzz, and Operator and Provision need internal programs or
 services, or are admin tools. Their rows still offer
 **Install**, but **Set me up**, the reminder and the count leave them out:
 **5 of 5 installed** means every team plugin is present. For **Unknown**, check
@@ -139,14 +137,28 @@ opens the plugin in **Settings → Plugins** so you can choose **Update** there.
 that the update status was not reported. Select **Check for updates** next to
 the installed count to ask Buzz to check now.
 
-A plugin installed from a tag such as `v1.0.0`, another branch or another
-repository never gets updates, because Buzz checks the source it was installed
-from. It shows **Old version** (Team status: **Pinned to an old version**):
-remove it and install it again from `main`. An empty **Branch or tag** (Buzz
-shows **Repository default**) follows `main`.
+### Switch an existing installation to public main
 
-Already using a **Recommended by** source in **Manage plugins**? Keep it.
-The plugin IDs are the same.
+Buzz checks the source recorded for each plugin ID. **Already installed** or
+**Installed from a different source** can mean a folder copy is in use. Its
+**Update** reloads that folder. A check with zero updates can still leave you
+on an older release. The archived repository and pinned tags such as `v1.0.0`
+cannot follow public `main`.
+
+If your team manages the plugin under **Recommended by**, keep that source.
+Choose **Review update** when offered and check the pinned tag, commit, folder
+and requested access. For a manual migration, switch one plugin at a time.
+
+1. In **Settings → Plugins → Manage plugins**, open the plugin and check its
+   ID and source. For a developer folder, compare `manifest.json` and
+   `plugin.js` with the [public folder](#choose-a-folder) and save local work.
+2. Choose **⋯ → Delete** and read the removal dialog. Deletion removes the
+   installed copy and rollback history. Save any local data you need before
+   confirming **Delete plugin**.
+3. Follow the [Git install steps](#install-el-hub) with `main` and the matching
+   folder. Review the source and requested access, then select **Install plugin**.
+4. Verify the source and enabled state in the plugin details. In EL Hub, select
+   **Check for updates** before moving to the next plugin.
 
 ## Team report from the command line
 
@@ -189,6 +201,7 @@ Use **Update and reload** for a folder install.
 | --- | --- | --- | --- |
 | **Annotations** | [`annotations`](annotations) | Select text or lines of code in a message, add a comment and reply with a link back to the selection. | No additional host grants. The quote and comment are visible to people in the thread. |
 | **Enrich Layer theme** | [`el-buzz-theme`](el-buzz-theme) | Open Enrich Layer theme to try the dark palette, customize focus and status colors or change sidebar icons. | No additional host grants. Preferences stay on the device. |
+| **el-unfurl** | [`unfurl`](unfurl) | Preview public X and Twitter posts and media in conversations. | Optional. X sees your IP address and requested post IDs. Review the [three HTTPS origins](unfurl/manifest.json). |
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
 | **Coding controls** | [`coding`](coding) | Answer questions, approve or deny permission requests and track a coding agent's plan inside a thread. | A compatible agent that publishes Buzz question or permission artifacts. The plugin doesn't start an agent. Decisions are sent to the thread. |
 | **Reviews** | [`review`](review) | Open a compatible review thread, inspect a diff, comment on lines and send a signed verdict. | Local diffs require a checkout, file access and Git or Jujutsu (`jj`). No review service is trusted by default. Comments and verdicts go to the relay. |
@@ -222,7 +235,7 @@ saving the key. Never put a key in a checkout, conversation or bug report.
 
 ## Checks and licenses
 
-Run `npm install`, then `node --test plugins.test.mjs hub/*.test.mjs shared/*.test.mjs` with
+Run `npm install`, then `node --test plugins.test.mjs hub/*.test.mjs shared/*.test.mjs unfurl/*.test.mjs` with
 Node.js 22 or later to check the entry points, public access defaults, the
 team report and the shared styles. Every plugin embeds the same component
 stylesheet from `shared/buzz-components.css`: edit that file, then run
