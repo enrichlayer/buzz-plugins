@@ -213,18 +213,15 @@ Linear, Operator**, once per run that moved something, and says nothing when
 nothing changed. When a person is needed, it notifies (at most once a day per
 plugin; clicking it opens EL Hub):
 
-- **Linear needs your OK: Settings → Plugins → Linear → Review update** only
-  when the run's own `buzzodz` output says Buzz left the update for review
-  (the plugin's host access or publisher changed; Buzz treats a removed grant
-  as a change too) and the run installed our policy. Open that plugin in
-  **Settings → Plugins** and choose **Review update** once; the row says the
-  same (**Needs your OK: …**). A plugin EL Hub sees as behind for another
-  reason (say, a newer version the policy does not pin yet) is never sent
-  there.
-- **Linear not updated: silent updates need a supported Buzz …** when this Buzz
-  version has no `buzzodz` release and is not a new preview (see below), or
-  when EL Hub could not read the Buzz version. Buzz then has nothing to
-  approve, so EL Hub says what to do instead of pointing at Settings.
+- **Linear needs your OK: open EL Hub and choose Update, then approve it in
+  Buzz's review** only when the run's own `buzzodz` output says Buzz left the
+  update for review (the plugin's host access or publisher changed; Buzz treats
+  a removed grant as a change too) and the run installed our policy. A plugin
+  EL Hub sees as behind for another reason (say, a newer version the policy
+  does not pin yet) is never sent there.
+- **Linear not updated: …** when this Buzz version has no `buzzodz` release and
+  is not a new preview (see below), or when EL Hub could not read the Buzz
+  version.
 
 Failures EL Hub retries by itself (GitHub unreachable, an update file that
 fails its signature check, an updater that stopped) and a new preview waiting
@@ -232,10 +229,10 @@ for its updater do not notify: the row, the page header and the toolbar each
 say what happened and that there is nothing to do. **Diagnostics** has the
 details (**silent updates**).
 
-On Windows and Linux EL Hub does not install updates. The row says: *EL Hub
-installs team plugin updates by itself on macOS only. On this computer, open
-Settings → Plugins → <plugin> → ⋯ and turn on Check for updates automatically;
-Buzz then offers each update for your review.*
+On Windows and Linux EL Hub does not install updates by itself. The row says:
+*EL Hub installs team plugin updates by itself on macOS only. Choose Update:
+Buzz opens its review, and you approve <plugin> once.* (see **Manual update**
+below).
 
 **Supported Buzz versions.** Silent updates work on a Buzz version that has a
 `buzzodz-v<version>` release: the versions in
@@ -407,22 +404,39 @@ once.
 ### Updates
 
 On a Mac, **Update** and **Update all** first run the silent updater and are
-done when every chosen plugin is up to date. Otherwise, since Buzz's checker is
-off for team plugins, Buzz offers a team plugin's update in Settings only
-against the policy copy in its app data, which only a silent run refreshes. So
-EL Hub opens **Settings → Plugins → <plugin>** (**Manage plugins** for
-**Update all**) only when Buzz has something there: the run installed our
-policy and its `buzzodz` output says Buzz held the update back. The note then
-reads *Opened Settings → Plugins → EL Hub. Choose Review update and approve it
-once.* Otherwise it opens nothing and says what is really happening, with the
-one action that works or that there is nothing to do: an unsupported Buzz
-version (install the current stable Buzz; a new preview just waits), a version
-the policy does not pin yet, a failed run EL Hub retries by itself, an install
-from another address, another organization's policy, or not macOS. The page
-header says the same, so it never tells anyone to choose **Update** when Buzz
-has nothing to review. In **Set me up**, an update that EL Hub installed
-silently counts as done, and one that installs by itself is reported as such
-instead of stopping the run.
+done when every chosen plugin is up to date. If Buzz itself lists an update for
+the plugin (someone turned Buzz's checks back on for it), EL Hub opens Buzz's
+update review with Buzz's own token, as before.
+
+#### Manual update
+
+When a plugin is still behind after that, **Update** is the manual fallback:
+one click in EL Hub, then one approval in Buzz, with nothing to uninstall.
+EL Hub downloads the team policy from the `managed-policy` release at that
+moment, checks its signature, and asks Buzz to install the plugin at the
+commit that policy pins (`pluginInstaller.requestInstall`, the same call
+**Install** uses). Buzz opens its own review with an **Update** button; check
+the access it lists and approve. It never uses Buzz's local copy of the policy
+and never installs an unpinned version: if the policy cannot be downloaded or
+its signature does not check out, it opens nothing and says so. Each row says
+in one sentence why the plugin did not update by itself:
+
+| State | The row says |
+|---|---|
+| Its access changed | *Linear asks for different access, so Buzz does not update it by itself. Choose Update: Buzz opens its review, and you approve Linear once.* |
+| No updater for this Buzz | *EL Hub's automatic updates cannot run on this Buzz version (1.0.1) yet. Choose Update: …* |
+| Windows or Linux | *EL Hub installs team plugin updates by itself on macOS only. Choose Update: …* |
+| Another Buzz copy | *EL Hub's automatic updates reach only the main Buzz app, not this copy of Buzz. Choose Update: …* (the updater reported the update, but this Buzz's own installed version did not change) |
+
+If Buzz already has another review open, the note says *Buzz already has a
+review open. Finish or close it, then choose Update again.* **Update all**
+opens one review per plugin, EL Hub last: approving EL Hub's own update
+reloads EL Hub with the new version. In **Set me up**, an update step counts as
+done only when the installed version really changed; a cancelled review stops
+the run like any other cancel. The page header and notifications say the same
+(*open EL Hub and choose Update*). A failed run EL Hub retries by itself, a
+version the policy does not pin yet and another organization's policy open
+nothing and say what is happening.
 
 Buzz's policy moves an install only when its recorded address is the policy's
 (same scheme, user, host, port and path; an SSH and an HTTPS address of one
@@ -431,10 +445,9 @@ another source*, the row says: *Installed from a different address, so EL
 Hub's automatic updates skip it. It keeps working.* To get updates without
 reinstalling: **Settings → Plugins → <plugin> → ⋯ → Check for updates
 automatically**, then approve each update in Buzz. To have EL Hub update it
-instead: **⋯ → Delete**, then **Install** in EL Hub. If Buzz
-does list an update itself (someone turned Buzz's checks back on for a plugin),
-EL Hub opens Buzz's review directly as before. **Diagnostics** shows what
-happened on the last try.
+instead: **⋯ → Delete**, then **Install** in EL Hub. Buzz refuses a review
+from the team's address for such a plugin, so **Update** cannot help there.
+**Diagnostics** shows what happened on the last try.
 Reports from older EL Hub versions show that the update status was not reported.
 
 ### Switch an existing installation to public main
