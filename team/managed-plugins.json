@@ -69,7 +69,7 @@
     {
       "id": "enrichlayer.unfurl",
       "path": "unfurl",
-      "commit": "3b2df15cbd24f6c7a266725cfc378a2a88b20115",
+      "commit": "380bcb96ec75fa7d8067533d21fdcede73e252d7",
       "reference": "main",
       "repository": "https://github.com/enrichlayer/buzz-plugins.git",
       "update": "automatic"
@@ -77,7 +77,7 @@
     {
       "id": "enrichlayer.hub",
       "path": "hub",
-      "commit": "01595af5b5a97bc3d9b4b8cc0c22889491805b48",
+      "commit": "380bcb96ec75fa7d8067533d21fdcede73e252d7",
       "reference": "main",
       "repository": "https://github.com/enrichlayer/buzz-plugins.git",
       "update": "automatic"
