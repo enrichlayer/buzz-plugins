@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "source": "Enrich Layer",
   "plugins": [
     {
@@ -7,70 +7,80 @@
       "path": "annotations",
       "commit": "3b2df15cbd24f6c7a266725cfc378a2a88b20115",
       "reference": "main",
-      "repository": "https://github.com/enrichlayer/buzz-plugins.git"
+      "repository": "https://github.com/enrichlayer/buzz-plugins.git",
+      "update": "automatic"
     },
     {
       "id": "enrichlayer.coding",
       "path": "coding",
       "commit": "3b2df15cbd24f6c7a266725cfc378a2a88b20115",
       "reference": "main",
-      "repository": "https://github.com/enrichlayer/buzz-plugins.git"
+      "repository": "https://github.com/enrichlayer/buzz-plugins.git",
+      "update": "automatic"
     },
     {
       "id": "enrichlayer.deck",
       "path": "deck",
       "commit": "3b2df15cbd24f6c7a266725cfc378a2a88b20115",
       "reference": "main",
-      "repository": "https://github.com/enrichlayer/buzz-plugins.git"
+      "repository": "https://github.com/enrichlayer/buzz-plugins.git",
+      "update": "automatic"
     },
     {
       "id": "enrichlayer.el-buzz-theme",
       "path": "el-buzz-theme",
       "commit": "3b2df15cbd24f6c7a266725cfc378a2a88b20115",
       "reference": "main",
-      "repository": "https://github.com/enrichlayer/buzz-plugins.git"
-    },
-    {
-      "id": "enrichlayer.hub",
-      "path": "hub",
-      "commit": "6395966909d7cd503541aa2030843801ddd4c7fb",
-      "reference": "main",
-      "repository": "https://github.com/enrichlayer/buzz-plugins.git"
+      "repository": "https://github.com/enrichlayer/buzz-plugins.git",
+      "update": "automatic"
     },
     {
       "id": "enrichlayer.linear",
       "path": "linear",
       "commit": "3b2df15cbd24f6c7a266725cfc378a2a88b20115",
       "reference": "main",
-      "repository": "https://github.com/enrichlayer/buzz-plugins.git"
+      "repository": "https://github.com/enrichlayer/buzz-plugins.git",
+      "update": "automatic"
     },
     {
       "id": "enrichlayer.provision",
       "path": "provision",
       "commit": "3b2df15cbd24f6c7a266725cfc378a2a88b20115",
       "reference": "main",
-      "repository": "https://github.com/enrichlayer/buzz-plugins.git"
+      "repository": "https://github.com/enrichlayer/buzz-plugins.git",
+      "update": "automatic"
     },
     {
       "id": "enrichlayer.review",
       "path": "review",
       "commit": "6395966909d7cd503541aa2030843801ddd4c7fb",
       "reference": "main",
-      "repository": "https://github.com/enrichlayer/buzz-plugins.git"
+      "repository": "https://github.com/enrichlayer/buzz-plugins.git",
+      "update": "automatic"
     },
     {
       "id": "enrichlayer.standups",
       "path": "standups",
       "commit": "4ec75b556249afa4ef3eca9d6fa1815aee3db0a3",
       "reference": "main",
-      "repository": "https://github.com/enrichlayer/buzz-plugins.git"
+      "repository": "https://github.com/enrichlayer/buzz-plugins.git",
+      "update": "automatic"
     },
     {
       "id": "enrichlayer.unfurl",
       "path": "unfurl",
       "commit": "3b2df15cbd24f6c7a266725cfc378a2a88b20115",
       "reference": "main",
-      "repository": "https://github.com/enrichlayer/buzz-plugins.git"
+      "repository": "https://github.com/enrichlayer/buzz-plugins.git",
+      "update": "automatic"
+    },
+    {
+      "id": "enrichlayer.hub",
+      "path": "hub",
+      "commit": "6395966909d7cd503541aa2030843801ddd4c7fb",
+      "reference": "main",
+      "repository": "https://github.com/enrichlayer/buzz-plugins.git",
+      "update": "automatic"
     }
   ]
 }

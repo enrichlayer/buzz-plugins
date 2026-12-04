@@ -1,0 +1,273 @@
+// Silent updates: signature checks, the fail-closed gates in runSilentUpdate, and hub/updater.sh itself.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
+
+import {
+  POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_SIGNER, SUMS_MARKER, buzzodzAsset, parseSums, runSilentUpdate, schnorrVerify,
+  silentUpdateLines, silentUpdater, verifyDetached,
+} from "./plugin.js";
+
+const SCRIPT = readFileSync(new URL("./updater.sh", import.meta.url), "utf8").replace(/\n$/, "");
+const sha = (text) => createHash("sha256").update(text).digest("hex");
+const key = generateSecretKey();
+const signer = getPublicKey(key);
+const sign = (text, marker, sk = key) =>
+  JSON.stringify(finalizeEvent({ kind: 1064, created_at: 1_700_000_000, content: "", tags: [["x", sha(text)], ["t", marker]] }, sk));
+
+const VERSION = "1.0.12-preview.3";
+const ASSET = `buzzodz-${VERSION}-aarch64-apple-darwin`;
+const BINARY = "#!/bin/sh\necho 'Status: current'\n";
+const POLICY = JSON.stringify({ version: 2, source: "Enrich Layer", plugins: [] }, null, 2) + "\n";
+const SUMS = `${sha(BINARY)}  ${ASSET}\n${sha("x")}  buzzodz-${VERSION}-x86_64-apple-darwin\n`;
+const MAC = { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit" };
+
+function release(overrides = {}) {
+  const files = {
+    [`${RELEASES}buzzodz-v${VERSION}/SHA256SUMS`]: SUMS,
+    [`${RELEASES}buzzodz-v${VERSION}/SHA256SUMS.sig`]: sign(SUMS, SUMS_MARKER),
+    [`${RELEASES}${POLICY_TAG}/managed-plugins.json`]: POLICY,
+    [`${RELEASES}${POLICY_TAG}/managed-plugins.json.sig`]: sign(POLICY, POLICY_MARKER),
+    ...overrides,
+  };
+  return files;
+}
+
+function fakeHost({ files = release(), version = VERSION, machine = "arm64", exit = 0, stdout = "Status: current\n" } = {}) {
+  const spawned = [];
+  return {
+    spawned,
+    runCommand: async (id) => (id === "buzz-version" ? version : id === "machine" ? machine : null),
+    request: async ({ url }) => {
+      if (url in files && files[url] !== undefined) {
+        const body = files[url];
+        if (body?.redirect) return { status: 302, headers: { Location: body.redirect }, body: "" };
+        return { status: 200, headers: {}, body };
+      }
+      return { status: 404, headers: {}, body: "Not Found" };
+    },
+    spawn: async (id, { args, onStdout }) => {
+      spawned.push({ id, args });
+      onStdout?.(stdout);
+      return { end: async () => {}, exited: Promise.resolve(exit) };
+    },
+  };
+}
+const run = (host, extra = {}) => runSilentUpdate({ host, nav: MAC, signer, ...extra });
+
+test("schnorrVerify agrees with nostr-tools and rejects tampering", async () => {
+  const event = JSON.parse(sign("hello", POLICY_MARKER));
+  assert.equal(await schnorrVerify(event.sig, event.id, signer), true);
+  const flipped = event.sig.slice(0, 127) + (event.sig[127] === "0" ? "1" : "0");
+  assert.equal(await schnorrVerify(flipped, event.id, signer), false);
+  assert.equal(await schnorrVerify(event.sig, sha("other"), signer), false);
+  assert.equal(await schnorrVerify(event.sig, event.id, getPublicKey(generateSecretKey())), false);
+  assert.equal(await schnorrVerify("zz", event.id, signer), false);
+});
+
+test("verifyDetached: right bytes, key and purpose only", async () => {
+  assert.equal((await verifyDetached(POLICY, sign(POLICY, POLICY_MARKER), POLICY_MARKER, signer)).ok, true);
+  assert.equal((await verifyDetached(POLICY + " ", sign(POLICY, POLICY_MARKER), POLICY_MARKER, signer)).reason, "signature is for other bytes");
+  // A SHA256SUMS signature cannot stand in for a policy signature, and the other way round.
+  assert.equal((await verifyDetached(POLICY, sign(POLICY, SUMS_MARKER), POLICY_MARKER, signer)).reason, "signature is for another purpose");
+  assert.equal((await verifyDetached(SUMS, sign(SUMS, POLICY_MARKER), SUMS_MARKER, signer)).reason, "signature is for another purpose");
+  assert.equal((await verifyDetached(POLICY, sign(POLICY, POLICY_MARKER, generateSecretKey()), POLICY_MARKER, signer)).reason, "signed by another key");
+  const forged = { ...JSON.parse(sign(POLICY, POLICY_MARKER)), created_at: 1 };
+  assert.equal((await verifyDetached(POLICY, JSON.stringify(forged), POLICY_MARKER, signer)).reason, "signature event id mismatch");
+  assert.match(SILENT_SIGNER, /^[0-9a-f]{64}$/);
+});
+
+test("asset names and SHA256SUMS", () => {
+  assert.deepEqual(buzzodzAsset(" 1.0.12-preview.3\n", "arm64\n"), { tag: "buzzodz-v1.0.12-preview.3", name: ASSET });
+  assert.equal(buzzodzAsset("1.0.12", "x86_64").name, "buzzodz-1.0.12-x86_64-apple-darwin");
+  for (const [v, m] of [["", "arm64"], ["1.0", "arm64"], ["1.0.12;rm", "arm64"], ["1.0.12", "ppc"], [null, null]]) assert.equal(buzzodzAsset(v, m), null);
+  assert.equal(parseSums(SUMS).get(ASSET), sha(BINARY));
+  assert.equal(parseSums("junk\n../x  y").size, 0);
+});
+
+test("applies with the signed hashes", async () => {
+  const files = release();
+  const host = fakeHost({ files });
+  const log = [];
+  const result = await run(host, { log: (l) => log.push(l) });
+  assert.equal(result.outcome, "applied", log.join("\n"));
+  assert.deepEqual(host.spawned, [{ id: "apply-updates", args: [sha(POLICY), sha(files[`${RELEASES}${POLICY_TAG}/managed-plugins.json.sig`]), ASSET, sha(BINARY), `buzzodz-v${VERSION}`] }]);
+  assert.equal(log.at(-1), "applied");
+});
+
+test("follows GitHub's redirect only to a declared origin", async () => {
+  const sumsUrl = `${RELEASES}buzzodz-v${VERSION}/SHA256SUMS`;
+  const ok = release({ [sumsUrl]: { redirect: "https://release-assets.githubusercontent.com/x" }, "https://release-assets.githubusercontent.com/x": SUMS });
+  assert.equal((await run(fakeHost({ files: ok }))).outcome, "applied");
+  const bad = release({ [sumsUrl]: { redirect: "https://evil.example/x" } });
+  const host = fakeHost({ files: bad });
+  assert.equal((await run(host)).outcome, "failed");
+  assert.equal(host.spawned.length, 0);
+});
+
+// Every gate below fails closed: nothing is started, and the reason is logged for Diagnostics.
+for (const [name, options, reason] of [
+  ["bad SHA256SUMS signature", { files: release({ [`${RELEASES}buzzodz-v${VERSION}/SHA256SUMS.sig`]: sign(SUMS, SUMS_MARKER, generateSecretKey()) }) }, /SHA256SUMS: signed by another key/],
+  ["tampered SHA256SUMS", { files: release({ [`${RELEASES}buzzodz-v${VERSION}/SHA256SUMS`]: SUMS.replace(/^./, "0") }) }, /SHA256SUMS: signature is for other bytes/],
+  ["unsigned policy", { files: release({ [`${RELEASES}${POLICY_TAG}/managed-plugins.json.sig`]: undefined }) }, /policy is unsigned/],
+  ["policy signed as SHA256SUMS", { files: release({ [`${RELEASES}${POLICY_TAG}/managed-plugins.json.sig`]: sign(POLICY, SUMS_MARKER) }) }, /policy: signature is for another purpose/],
+  ["version 1 policy", { files: release({ [`${RELEASES}${POLICY_TAG}/managed-plugins.json`]: "{\"version\":1}", [`${RELEASES}${POLICY_TAG}/managed-plugins.json.sig`]: sign("{\"version\":1}", POLICY_MARKER) }) }, /not Enrich Layer's version 2/],
+  ["no buzzodz for this Buzz version", { version: "1.0.13" }, /no buzzodz for Buzz 1\.0\.13/],
+  ["version not in SHA256SUMS", { files: release({ [`${RELEASES}buzzodz-v${VERSION}/SHA256SUMS`]: "", [`${RELEASES}buzzodz-v${VERSION}/SHA256SUMS.sig`]: sign("", SUMS_MARKER) }) }, /lists no buzzodz/],
+  ["unreadable Buzz version", { version: null }, /unknown Buzz version/],
+]) {
+  test(`fails closed: ${name}`, async () => {
+    const host = fakeHost(options);
+    const log = [];
+    const result = await run(host, { log: (l) => log.push(l) });
+    assert.equal(result.outcome, "failed");
+    assert.match(result.reason, reason);
+    assert.equal(host.spawned.length, 0);
+    assert.match(log.join("\n"), reason);
+  });
+}
+
+test("fails closed on the updater's exit codes", async () => {
+  for (const [code, outcome, reason] of [[65, "failed", /did not match its signed SHA-256/], [70, "failed", /buzzodz failed/], [75, "skipped", /in progress/], [1, "failed", /exit 1/]]) {
+    const result = await run(fakeHost({ exit: code }));
+    assert.equal(result.outcome, outcome, String(code));
+    assert.match(result.reason, reason);
+  }
+  const unsigned = await run(fakeHost({ stdout: "Not signed by the build's policy signer: entries are recommendations\n" }));
+  assert.equal(unsigned.outcome, "failed");
+  assert.equal((await run(fakeHost({ exit: 66 }))).outcome, "applied");
+});
+
+test("skips off macOS or without a process host", async () => {
+  const host = fakeHost();
+  assert.equal((await runSilentUpdate({ host, nav: { userAgent: "Linux x86_64" }, signer })).outcome, "skipped");
+  assert.equal((await runSilentUpdate({ host: {}, nav: MAC, signer })).outcome, "skipped");
+  assert.equal(host.spawned.length, 0);
+});
+
+test("never runs concurrently in one EL Hub", async () => {
+  let release_;
+  let runs = 0;
+  const go = silentUpdater(() => { runs++; return new Promise((r) => { release_ = r; }); });
+  const a = go();
+  const b = go();
+  assert.equal(a, b);
+  await new Promise((r) => setImmediate(r));
+  release_();
+  await a;
+  const c = go();
+  assert.notEqual(c, a);
+  await new Promise((r) => setImmediate(r));
+  release_();
+  await c;
+  assert.equal(runs, 2); // the second call joined the first; the third ran after it
+  assert.match(silentUpdateLines(null)[0], /not run yet/);
+  assert.match(silentUpdateLines({ outcome: "failed", reason: "x", at: 0, log: ["a"] }).join("\n"), /failed \(x\)[\s\S]*a/);
+});
+
+// ---- hub/updater.sh, as Buzz runs it (sh -c SCRIPT el-hub-updater ARGS), with a stub curl ----
+
+test("updater.sh fits Buzz's 1024-byte argument limit", () => {
+  assert.ok(Buffer.byteLength(SCRIPT) <= 1024, `${Buffer.byteLength(SCRIPT)} bytes`);
+  execFileSync("sh", ["-n", "-c", SCRIPT]);
+});
+
+function sandbox({ binary = BINARY, served = {} } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "el-hub-updater-"));
+  const home = join(root, "home"), bin = join(root, "bin"), fixtures = join(root, "fixtures");
+  const support = join(home, "Library/Application Support");
+  for (const d of [bin, fixtures, join(support, "xyz.block.buzz.desktop")]) mkdirSync(d, { recursive: true });
+  const sig = sign(POLICY, POLICY_MARKER);
+  const files = { "managed-policy_managed-plugins.json": POLICY, "managed-policy_managed-plugins.json.sig": sig, [`buzzodz-v${VERSION}_${ASSET}`]: binary, ...served };
+  for (const [name, body] of Object.entries(files)) writeFileSync(join(fixtures, name), body);
+  writeFileSync(join(bin, "curl"), `#!/bin/sh
+while [ $# -gt 1 ]; do case $1 in -o) out=$2; shift;; esac; shift; done
+echo "$1" >> "${root}/curl.log"
+name=$(printf %s "$1" | sed 's#^https://github.com/enrichlayer/buzz-plugins/releases/download/##' | tr / _)
+[ -f "${fixtures}/$name" ] || exit 22
+cp "${fixtures}/$name" "$out"
+`);
+  chmodSync(join(bin, "curl"), 0o755);
+  const args = [sha(POLICY), sha(sig), ASSET, sha(BINARY), `buzzodz-v${VERSION}`];
+  const exec = (a = args) => spawnSync("sh", ["-c", SCRIPT, "el-hub-updater", ...a], {
+    env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` }, encoding: "utf8",
+  });
+  return { root, support, hub: join(support, "enrichlayer.hub"), app: join(support, "xyz.block.buzz.desktop"), args, exec };
+}
+
+test("updater.sh: verifies, runs buzzodz and installs the policy", () => {
+  const s = sandbox();
+  const r = s.exec();
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Status: current/);
+  assert.equal(readFileSync(join(s.app, "managed-plugins.json"), "utf8"), POLICY);
+  assert.ok(existsSync(join(s.app, "managed-plugins.json.sig")));
+  assert.ok(!existsSync(join(s.hub, "lock")), "lock released");
+  // A second run reuses the verified files and downloads nothing.
+  writeFileSync(join(s.root, "curl.log"), "");
+  assert.equal(s.exec().status, 0);
+  assert.equal(readFileSync(join(s.root, "curl.log"), "utf8"), "");
+});
+
+test("updater.sh: bad checksum fails closed and runs nothing", () => {
+  const s = sandbox({ binary: "#!/bin/sh\ntouch \"$HOME/ran\"\n" });
+  const r = s.exec();
+  assert.equal(r.status, 65);
+  assert.ok(!existsSync(join(s.root, "home/ran")));
+  assert.ok(!existsSync(join(s.hub, ASSET)));
+  assert.ok(!existsSync(join(s.app, "managed-plugins.json")));
+});
+
+test("updater.sh: refuses odd arguments and a missing download", () => {
+  const s = sandbox();
+  assert.equal(s.exec([...s.args.slice(0, 4), "../x"]).status, 64);
+  assert.equal(s.exec(s.args.slice(0, 4)).status, 64);
+  assert.equal(s.exec([...s.args.slice(0, 4), "buzzodz-v9.9.9"]).status, 69);
+  assert.ok(!existsSync(join(s.app, "managed-plugins.json")));
+});
+
+test("updater.sh: one run at a time; a dead run's lock is taken over", () => {
+  const s = sandbox();
+  mkdirSync(join(s.hub, "lock"), { recursive: true });
+  writeFileSync(join(s.hub, "lock/p"), String(process.pid)); // alive
+  assert.equal(s.exec().status, 75);
+  assert.ok(!existsSync(join(s.app, "managed-plugins.json")));
+  writeFileSync(join(s.hub, "lock/p"), "999999999"); // gone
+  assert.equal(s.exec().status, 0);
+});
+
+test("updater.sh: leaves another organization's policy alone", () => {
+  const s = sandbox();
+  const theirs = JSON.stringify({ version: 1, source: "Other Org", plugins: [] });
+  writeFileSync(join(s.app, "managed-plugins.json"), theirs);
+  const r = s.exec();
+  assert.equal(r.status, 66);
+  assert.match(r.stdout, /Status: current/, "updates still applied");
+  assert.equal(readFileSync(join(s.app, "managed-plugins.json"), "utf8"), theirs);
+});
+
+// ---- team/managed-plugins.json and scripts/managed-policy.mjs ----
+
+test("team policy: version 2, every catalog plugin updates automatically, installs stay as today", async () => {
+  const { policyProblems, signDetached } = await import("../scripts/managed-policy.mjs");
+  const { CATALOG } = await import("./plugin.js");
+  const policy = JSON.parse(readFileSync(new URL("../team/managed-plugins.json", import.meta.url), "utf8"));
+  assert.deepEqual(policyProblems(policy), []);
+  assert.equal(policy.plugins.length, CATALOG.length);
+  assert.ok(policy.plugins.every((p) => p.update === "automatic" && !("install" in p)));
+  assert.deepEqual(policyProblems({ ...policy, version: 1 }), ["must be Enrich Layer's version 2 policy"]);
+  assert.match(policyProblems({ ...policy, plugins: policy.plugins.slice(0, -1) }).join(), /enrichlayer.hub is missing/);
+  assert.match(policyProblems({ ...policy, plugins: policy.plugins.map((p) => ({ ...p, update: "review" })) }).join(), /update must be "automatic"/);
+  assert.match(policyProblems({ ...policy, plugins: [...policy.plugins].reverse() }).join(), /enrichlayer.hub last/);
+  assert.match(policyProblems({ ...policy, plugins: policy.plugins.map((p) => ({ ...p, commit: "main" })) }).join(), /full commit id/);
+  // SHA256SUMS signatures from the script pass EL Hub's check, and only as SHA256SUMS.
+  const hexKey = Buffer.from(key).toString("hex");
+  const sig = await signDetached(Buffer.from(SUMS), SUMS_MARKER, hexKey);
+  assert.equal((await verifyDetached(SUMS, sig, SUMS_MARKER, signer)).ok, true);
+  assert.equal((await verifyDetached(SUMS, sig, POLICY_MARKER, signer)).ok, false);
+});

@@ -1,0 +1,119 @@
+# Builds buzzodz, Buzz's plugin CLI, from block/buzz-app at each Buzz version EL Hub supports, with our policy
+# signer compiled in (BUZZ_BUILD_MANAGED_PLUGINS_SIGNER), and publishes it as release buzzodz-v<version>:
+# one binary per Mac architecture plus SHA256SUMS and SHA256SUMS.sig (signed with our key under
+# SUMS_MARKER, not the policy domain). EL Hub downloads the binary matching the installed Buzz version and
+# checks both before running it. Add a version to team/buzz-versions.json when the team moves to a new Buzz.
+name: buzzodz
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/buzzodz.yml", "team/buzz-versions.json"]
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: "Buzz versions to build, as a JSON array (default: team/buzz-versions.json)"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: buzzodz
+  cancel-in-progress: false
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    outputs:
+      versions: ${{ steps.list.outputs.versions }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        env:
+          INPUT: ${{ inputs.versions }}
+        run: |
+          list=${INPUT:-$(cat team/buzz-versions.json)}
+          echo "$list" | jq -e 'type == "array" and length > 0 and all(.[]; test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$"))' >/dev/null
+          echo "versions=$(echo "$list" | jq -c .)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: versions
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.versions.outputs.versions) }}
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    steps:
+      - name: Check out Buzz ${{ matrix.version }}
+        uses: actions/checkout@v4
+        with:
+          repository: block/buzz-app
+          ref: v${{ matrix.version }}
+          path: buzz
+          persist-credentials: false
+      - name: Build buzzodz
+        working-directory: buzz
+        env:
+          BUZZ_BUILD_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
+        run: |
+          test -n "$BUZZ_BUILD_MANAGED_PLUGINS_SIGNER"
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+          cargo build --release --locked -p buzzodz-plugins --bin buzzodz --target ${{ matrix.target }}
+          out="$RUNNER_TEMP/buzzodz-${{ matrix.version }}-${{ matrix.target }}"
+          cp target/${{ matrix.target }}/release/buzzodz "$out"
+          grep -c "$BUZZ_BUILD_MANAGED_PLUGINS_SIGNER" "$out" >/dev/null || { echo "::error::signer not compiled in"; exit 1; }
+          lipo -archs "$out"
+          if [ "${{ matrix.target }}" = aarch64-apple-darwin ]; then "$out" --help | head -3; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: buzzodz-${{ matrix.version }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/buzzodz-${{ matrix.version }}-${{ matrix.target }}
+          if-no-files-found: error
+
+  publish:
+    needs: [versions, build]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.versions.outputs.versions) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: buzzodz-${{ matrix.version }}-*
+          path: dist
+          merge-multiple: true
+      - name: SHA256SUMS, signed
+        env:
+          BUZZ_MANAGED_PLUGINS_SIGNING_KEY: ${{ secrets.BUZZ_MANAGED_PLUGINS_SIGNING_KEY }}
+          BUZZ_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
+        run: |
+          cd dist
+          test "$(ls | wc -l)" = 2
+          sha256sum buzzodz-* > SHA256SUMS
+          cat SHA256SUMS
+          cd ..
+          node scripts/managed-policy.mjs sign-sums dist/SHA256SUMS
+          node scripts/managed-policy.mjs verify dist/SHA256SUMS sums
+      - name: Publish release buzzodz-v${{ matrix.version }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ matrix.version }}
+        run: |
+          tag="buzzodz-v$VERSION"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --latest=false --title "buzzodz for Buzz $VERSION" \
+              --notes "Buzz's plugin CLI built from block/buzz-app v$VERSION with the Enrich Layer policy signer ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }} compiled in. EL Hub runs it to apply signed team plugin updates. SHA256SUMS.sig is a kind 1064 event signed by that key with t=enrichlayer-buzzodz-sha256sums-v1."
+          fi
+          # Binaries first, then the sums that name them, then the signature.
+          gh release upload "$tag" dist/buzzodz-* --clobber
+          gh release upload "$tag" dist/SHA256SUMS --clobber
+          gh release upload "$tag" dist/SHA256SUMS.sig --clobber

@@ -2,7 +2,7 @@
 const BUZZ_COMPONENT_CSS = "/* Shared component styles for every plugin: a Buzz adapter for the el-lander packages/ui\n * {Buttons,Inputs,Cards,Sidebar} conventions. Buttons, fields and cards are square;\n * SegmentedControl uses 8px/4px. Edit this file, then run `npm run sync` to embed it in\n * each plugin.js (scripts/sync-buzz-components.mjs; `npm run sync:check` verifies).\n */\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) {\n  --el-control-min-height: 36px;\n  --el-font-ui: var(--font-inter, \"EL Buzz Inter\", Inter, system-ui, sans-serif);\n  --el-font-label: var(--font-retron, \"EL Buzz Retron\", Retron2000, ui-monospace, monospace);\n  font-family: var(--el-font-ui);\n}\n\n/* Workspace pages follow the Control Panel's space-y-6 section layout.\n * Percentage padding follows the host pane even inside a wide window. */\n[data-el-page-stack] {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  align-content: start;\n  gap: 1.5rem;\n  box-sizing: border-box;\n  padding: clamp(1rem, 3%, 1.5rem);\n}\n:root:root:root [data-el-page-stack] > [data-el-page-header] { margin-block-end: 0; }\n\n/* Cards/PageHeader: the title and its metadata form one group, and actions\n * have their own trailing slot. Use the available pane width on desktop. */\n:root:root:root [data-el-page-header] {\n  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;\n  gap: .75rem 1rem; margin: 0 0 1.5rem; min-width: 0;\n}\n:root:root:root [data-el-page-header] > :first-child { min-width: 0; }\n:root:root:root [data-el-page-title] {\n  font-family: var(--el-font-ui); color: var(--neutral-12); font-size: 1.5rem;\n  line-height: 2rem; font-weight: 400; letter-spacing: normal; margin: 0; overflow-wrap: anywhere;\n}\n:root:root:root [data-el-page-description] {\n  font-family: var(--el-font-ui); color: var(--neutral-11); font-size: .875rem;\n  line-height: 1.25rem; font-weight: 400; margin: .25rem 0 0;\n}\n:root:root:root [data-el-page-actions] {\n  display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; min-width: 0;\n}\n@container (max-width:39.99rem) {\n  :root:root:root [data-el-page-actions] { flex-basis: 100%; }\n}\n/* Cards/SectionHeader: captions group records. Keep record titles and\n * decision prompts in sentence case using the surrounding content face. */\n:root:root:root [data-el-section-title] {\n  font-family: var(--el-font-label); font-size: .75rem; line-height: 1rem; font-weight: 400;\n  letter-spacing: .05em; text-transform: uppercase; color: var(--neutral-11); margin: 0 0 1rem;\n}\n[data-el-section-header] {\n  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;\n  gap:.5rem 1rem; margin-block-end:1rem;\n}\n:root:root:root [data-el-section-header] > [data-el-section-title] { margin:0; }\n\n/* Cards/Badge, size sm. The status label provides the meaning in both palettes. */\n[data-el-badge] {\n  display:inline-flex; align-items:center; align-self:center; width:fit-content;\n  padding:.125rem .5rem; font:400 .75rem/1rem var(--el-font-ui);\n  color:var(--neutral-11); border:1px solid var(--border); white-space:nowrap;\n}\n[data-el-badge=\"success\"] { color:var(--text-success); }\n[data-el-badge=\"warning\"] { color:var(--text-warning); }\n[data-el-badge=\"info\"] { color:var(--text-categorical-blue,var(--neutral-11)); }\n:is([data-el-badge=\"success\"],[data-el-badge=\"warning\"],[data-el-badge=\"info\"]) {\n  background:color-mix(in srgb,currentColor 10%,transparent);\n  border-color:color-mix(in srgb,currentColor 20%,transparent);\n}\n:root:root:root :is([data-el-page-actions] :is(button,a),[data-el-button]):has(> svg[aria-hidden=\"true\"]) {\n  display: inline-flex; align-items: center; gap: .5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-annotation],[data-el-theme-settings]) :is(button,a) > svg[aria-hidden=\"true\"] {\n  vertical-align: middle; flex: none; align-self: center;\n}\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) :is(button,input,textarea,select,article),\n:root:root:root button[data-el-annotation], :root:root:root [data-el-annotation=\"editor\"] { border-radius:0 !important; }\n:root:root:root :is([data-el-review],[data-el-linear]) :is(.el-file-picker summary,.el-file-menu,.el-review-notice,.el-notice,.el-connect,.el-credentials[open]) { border-radius:0 !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) { border-radius:8px !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) button { border-radius:4px !important; }\n\n\n/* Button sm / primary / outline / destructive / link from @el/ui/Buttons/buttonStyles.ts. */\n:root:root:root [data-el-review] [data-el-button] { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:var(--el-control-min-height,36px) !important; padding:0 12px !important; font-size:.875rem !important; font-weight:500 !important; line-height:1.4 !important; background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important; transition:background-color 200ms,border-color 200ms,color 200ms; }\n:root:root:root [data-el-review] [data-el-button]:hover:not(:disabled) { background:var(--neutral-4) !important; border-color:var(--border) !important; }\n:root:root:root [data-el-review] :is(.el-approve,.el-review-primary) { background:var(--main,var(--accent-9)) !important; color:var(--accent-contrast) !important; border-color:color-mix(in srgb,var(--neutral-12) 15%,transparent) !important; box-shadow:none; }\n:root:root:root [data-el-review] :is(.el-approve,.el-review-primary):hover:not(:disabled) { background:var(--main-hover,var(--accent-10)) !important; color:var(--accent-contrast) !important; }\n:root:root:root [data-el-review] .el-request { background:var(--destructive-soft,var(--affordance-danger)) !important; color:var(--destructive-soft-foreground,var(--text-danger)) !important; border-color:color-mix(in srgb,var(--destructive-soft-foreground,var(--text-danger)) 30%,transparent) !important; }\n:root:root:root [data-el-review] .el-request:hover:not(:disabled) { background:var(--destructive-soft-hover,var(--affordance-danger-hover)) !important; }\n:root:root:root [data-el-review] .el-review-quiet { background:transparent !important; border-color:transparent !important; }\n:root:root:root [data-el-review] .el-review-quiet:hover:not(:disabled) { text-decoration:underline; text-underline-offset:4px; }\n:root:root:root [data-el-review] [data-el-button]:disabled { pointer-events:none; opacity:.5; }\n:root:root:root [data-el-review] [data-el-button]:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }\n@media (prefers-reduced-motion:reduce) { :root:root:root [data-el-review] [data-el-button] { transition:none; } }\n\n:root:root:root [data-el-review] [data-segments] [data-el-button] { border:0 !important; background:transparent !important; }\n:root:root:root [data-el-review] [data-segments] [data-el-button][aria-pressed=true] { background:var(--main,var(--accent-9)) !important; color:var(--accent-contrast) !important; }\n\n:root:root:root [data-el-review] [data-segments] { height:auto; min-height:40px; }\n\n/* @el/ui size=sm: align single-line fields and their actions at 36px. */\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(input:not([type=checkbox]):not([type=radio]),select) { box-sizing:border-box; height:36px !important; min-height:var(--el-control-min-height,36px) !important; padding-block:0 !important; padding-inline:12px !important; font-size:.875rem !important; line-height:1.4 !important; }\n:root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) button:not(.el-review-line-action):not(.el-drag):not(.el-issue-row):not(.el-review-list-item):not(.el-card-title) { box-sizing:border-box; min-height:var(--el-control-min-height,36px) !important; font-size:.875rem !important; }\n:root:root:root [data-el-review] .el-file-picker summary { box-sizing:border-box; min-height:36px; padding-block:0; font-size:.875rem; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options) { height:auto !important; min-height:40px; }\n/* Inputs/Select, size sm. Keep the native popup and keyboard behavior. */\n:root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]) {\n  appearance:none; -webkit-appearance:none;\n  padding-inline-end:40px !important;\n  background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\") !important;\n  background-repeat:no-repeat !important; background-position:right 1rem center !important;\n}\n:root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]):dir(rtl) { background-position:left 1rem center !important; }\n@media (forced-colors:active) {\n  :root:root:root :is([data-el-linear],[data-el-review],[data-el-deck]) select:not([size]):not([multiple]) { appearance:auto; -webkit-appearance:auto; background-image:none !important; padding-inline-end:12px !important; }\n}\n@media (pointer:coarse) {\n  :root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) {\n    --el-control-min-height:44px;\n  }\n  :root:root:root :is([data-el-review],[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(a[data-el-button],button:not(.el-review-line-action):not(.el-drag)) {\n    min-height:var(--el-control-min-height) !important;\n  }\n}\n\n/* @el/ui Cards/DataTable and Inputs/SegmentedControl. The container retains\n * overflow and narrow row layouts set by each view. */\n:root:root:root [data-el-data-table] { width:100%; border-collapse:collapse; font:400 .875rem/1.25rem var(--el-font-ui); }\n:root:root:root [data-el-data-table] thead th { color:var(--neutral-12); font-weight:500; background:var(--neutral-3); border-block-end:1px solid var(--border); }\n:root:root:root [data-el-data-table] tbody tr:hover { background:var(--neutral-2); }\n:root:root:root [data-el-segmented-control] { display:inline-flex; align-items:center; flex-wrap:wrap; gap:.25rem; padding:.125rem; border:1px solid var(--border); border-radius:.5rem; background:var(--neutral-2); }\n:root:root:root [data-el-deck] [data-el-segmented-control] button { min-height:2rem; padding-inline:.75rem; margin:0; border:1px solid transparent; border-radius:.25rem !important; background:transparent; }\n:root:root:root [data-el-segmented-control] button[aria-pressed=true] { color:var(--accent-12); background:var(--accent-4); border-color:var(--accent-7); }\n\n/* Shared UX rules for every plugin root (the EL Hub consistency rules):\n * one focus ring, one notice style, one outline style for secondary buttons, one chip height,\n * and busy buttons that keep their label and size (aria-busy only). */\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible {\n  outline:2px solid var(--border-focus,var(--accent-9)); outline-offset:2px;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice) {\n  box-sizing:border-box; padding:1rem; border:1px solid var(--border); border-radius:0;\n  background:var(--neutral-2); color:var(--neutral-12); font-size:.875rem; line-height:1.45;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice):is([role=alert],[data-el-notice=alert]) {\n  border-color:color-mix(in srgb,var(--text-danger,#e5484d) 45%,var(--border));\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]) {\n  background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]):hover:not(:disabled) {\n  background:var(--neutral-4) !important; border-color:var(--border) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) [data-el-badge] {\n  box-sizing:border-box; min-height:1.5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-review],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) button[aria-busy=true] { cursor:progress; }\n";
 // END shared/buzz-components.css
 // BEGIN version: generated by `npm run sync` from shared/versions.json
-export const VERSION = 7;
+export const VERSION = 8;
 /** Tells EL Hub which version is running: one key in the app's shared storage. Never throws. */
 function announceVersion() { try { globalThis.localStorage?.setItem("enrichlayer.plugin-version:enrichlayer.hub", JSON.stringify({ v: VERSION, at: Date.now() })); } catch {} }
 // END version
@@ -1883,6 +1883,212 @@ export function collectDiagnostics({ installer, relay, pageProps, owner, ids = [
   return lines;
 }
 
+// ---- Silent updates (macOS) ----
+// EL Hub keeps team plugins at the versions the signed policy pins, without a review, through Buzz's own
+// code: buzzodz (Buzz's plugin CLI) built with our policy signer compiled in, running
+// `buzzodz plugin managed --apply`. Buzz still leaves an update that changes host access or publisher for
+// review and never replaces a folder install. Everything here fails closed: anything unsigned, mismatched,
+// missing or failing is logged to Diagnostics and Buzz's own update prompt (and Hub's Update) stays the path.
+// Steps: read Buzz's version and the machine, fetch SHA256SUMS(.sig) for that Buzz version and the policy
+// (.sig), check both signatures against SILENT_SIGNER, then start the declared "apply-updates" process
+// (hub/updater.sh, verbatim in manifest.json) with the hashes. It downloads the files again, refuses any whose
+// SHA-256 differs, runs buzzodz against our copy of the policy, then installs the policy in Buzz's app data
+// folder unless another organization's policy is there.
+
+export const SILENT_SIGNER = "2372a688a8aa4b246bad7df5eb91e22ebf39d18d764585cf7c72fc32b7cb2b3b";
+export const SILENT_SOURCE = "Enrich Layer";
+export const POLICY_MARKER = "buzz-managed-plugins-v2"; // Buzz's own domain for policy signatures
+export const SUMS_MARKER = "enrichlayer-buzzodz-sha256sums-v1"; // ours, so neither signature stands in for the other
+export const SIGNATURE_KIND = 1064;
+export const RELEASES = "https://github.com/enrichlayer/buzz-plugins/releases/download/";
+export const POLICY_TAG = "managed-policy";
+export const SILENT_ORIGINS = ["https://github.com", "https://release-assets.githubusercontent.com", "https://objects.githubusercontent.com"];
+export const SILENT_INTERVAL_MS = 30 * 60 * 1000;
+export const SILENT_FIRST_MS = 15 * 1000;
+export const SILENT_EXIT = {
+  64: "the updater refused its arguments", 65: "a download did not match its signed SHA-256", 66: "another organization's plugin policy is installed; updates applied, policy left alone",
+  69: "download failed", 70: "buzzodz failed", 71: "could not write the policy to Buzz's app data folder", 75: "another update run is in progress", 143: "stopped",
+};
+
+const hexBytes = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (b) => parseInt(b, 16));
+const bytesHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+const utf8 = (text) => new TextEncoder().encode(text);
+export async function sha256(bytes) {
+  return new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", typeof bytes === "string" ? utf8(bytes) : bytes));
+}
+
+// BIP-340 Schnorr verification over secp256k1 (Nostr signatures), BigInt and Jacobian points.
+const FP = 2n ** 256n - 0x1000003d1n;
+const FN = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+const G = [0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798n, 0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8n, 1n];
+const md = (a, m = FP) => ((a % m) + m) % m;
+function mpow(b, e) { let r = 1n; b = md(b); while (e > 0n) { if (e & 1n) r = (r * b) % FP; b = (b * b) % FP; e >>= 1n; } return r; }
+const ZERO = [0n, 1n, 0n];
+function pdbl([X, Y, Z]) {
+  if (Z === 0n || Y === 0n) return ZERO;
+  const YY = (Y * Y) % FP, S = (4n * X * YY) % FP, M = (3n * X * X) % FP;
+  const X3 = md(M * M - 2n * S);
+  return [X3, md(M * (S - X3) - 8n * YY * YY), (2n * Y * Z) % FP];
+}
+function padd(a, b) {
+  const [X1, Y1, Z1] = a, [X2, Y2, Z2] = b;
+  if (Z1 === 0n) return b;
+  if (Z2 === 0n) return a;
+  const Z1Z1 = (Z1 * Z1) % FP, Z2Z2 = (Z2 * Z2) % FP;
+  const U1 = (X1 * Z2Z2) % FP, U2 = (X2 * Z1Z1) % FP, S1 = (Y1 * Z2 * Z2Z2) % FP, S2 = (Y2 * Z1 * Z1Z1) % FP;
+  if (U1 === U2) return S1 === S2 ? pdbl(a) : ZERO;
+  const H = md(U2 - U1), R = md(S2 - S1), HH = (H * H) % FP, HHH = (H * HH) % FP, V = (U1 * HH) % FP;
+  const X3 = md(R * R - HHH - 2n * V);
+  return [X3, md(R * (V - X3) - S1 * HHH), (H * Z1 * Z2) % FP];
+}
+function pmul(k, p) { let r = ZERO; while (k > 0n) { if (k & 1n) r = padd(r, p); p = pdbl(p); k >>= 1n; } return r; }
+const big = (bytes) => BigInt("0x" + (bytesHex(bytes) || "0"));
+async function taggedHash(tag, ...parts) {
+  const t = await sha256(tag);
+  const all = new Uint8Array(64 + parts.reduce((n, p) => n + p.length, 0));
+  all.set(t, 0); all.set(t, 32);
+  let at = 64;
+  for (const p of parts) { all.set(p, at); at += p.length; }
+  return sha256(all);
+}
+/** True when sig (128 hex) is pubkey's (64 hex, x-only) BIP-340 signature of msg (64 hex). */
+export async function schnorrVerify(sigHex, msgHex, pubHex) {
+  if (![sigHex, msgHex, pubHex].every((v, i) => typeof v === "string" && /^[0-9a-f]+$/.test(v) && v.length === [128, 64, 64][i])) return false;
+  const x = BigInt("0x" + pubHex);
+  if (x >= FP) return false;
+  const c = md(x ** 3n + 7n);
+  let y = mpow(c, (FP + 1n) / 4n);
+  if ((y * y) % FP !== c) return false;
+  if (y & 1n) y = FP - y;
+  const r = BigInt("0x" + sigHex.slice(0, 64)), s = BigInt("0x" + sigHex.slice(64));
+  if (r >= FP || s >= FN) return false;
+  const e = big(await taggedHash("BIP0340/challenge", hexBytes(sigHex.slice(0, 64)), hexBytes(pubHex), hexBytes(msgHex))) % FN;
+  const [X, Y, Z] = padd(pmul(s, G), pmul(md(FN - e, FN), [x, y, 1n]));
+  if (Z === 0n) return false;
+  const zi = mpow(Z, FP - 2n), z2 = (zi * zi) % FP;
+  return ((Y * z2 * zi) % FP) % 2n === 0n && (X * z2) % FP === r;
+}
+
+/**
+ * Checks a detached signature the way Buzz checks a policy's (crates/plugin-manager/src/lib.rs
+ * policy_signer): a kind 1064 event with empty content, exactly one x tag (the file's SHA-256) and one t tag
+ * (marker), signed by signer. Resolves { ok: true, sha256 } or { ok: false, reason }.
+ */
+export async function verifyDetached(text, sigText, marker, signer = SILENT_SIGNER) {
+  const fail = (reason) => ({ ok: false, reason });
+  let event;
+  try { event = JSON.parse(sigText); } catch { return fail("signature is not JSON"); }
+  if (!event || typeof event !== "object") return fail("signature is not an event");
+  if (event.pubkey !== signer) return fail("signed by another key");
+  if (event.kind !== SIGNATURE_KIND || event.content !== "" || !Array.isArray(event.tags) || !Number.isInteger(event.created_at)) return fail("not a signature event");
+  const digest = bytesHex(await sha256(text));
+  for (const [key, want] of [["x", digest], ["t", marker]]) {
+    const values = event.tags.filter((t) => Array.isArray(t) && t[0] === key);
+    if (values.length !== 1 || values[0].length !== 2 || values[0][1] !== want) return fail(key === "x" ? "signature is for other bytes" : "signature is for another purpose");
+  }
+  const id = bytesHex(await sha256(JSON.stringify([0, event.pubkey, event.created_at, event.kind, event.tags, event.content])));
+  if (event.id !== id) return fail("signature event id mismatch");
+  if (!(await schnorrVerify(event.sig, id, signer))) return fail("bad signature");
+  return { ok: true, sha256: digest };
+}
+
+/** The buzzodz release asset for Buzz `version` on `machine` (uname -m), or null. */
+export function buzzodzAsset(version, machine) {
+  const arch = { arm64: "aarch64", aarch64: "aarch64", x86_64: "x86_64" }[String(machine ?? "").trim()];
+  const v = String(version ?? "").trim();
+  if (!arch || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(v) || v.includes("..")) return null;
+  return { tag: `buzzodz-v${v}`, name: `buzzodz-${v}-${arch}-apple-darwin` };
+}
+
+/** SHA256SUMS text to Map(name → sha256). */
+export function parseSums(text) {
+  const sums = new Map();
+  for (const line of String(text).split("\n")) {
+    const m = /^([0-9a-f]{64}) [ *]([A-Za-z0-9._-]+)$/.exec(line.trim());
+    if (m) sums.set(m[2], m[1]);
+  }
+  return sums;
+}
+
+export const isMac = (nav = globalThis.navigator) => /Mac OS X|Macintosh/.test(String(nav?.userAgent ?? nav?.platform ?? ""));
+
+/** GET text from a release URL with host.request, following GitHub's redirects within SILENT_ORIGINS. */
+export async function fetchRelease(host, url) {
+  for (let hop = 0; hop < 4; hop++) {
+    if (!SILENT_ORIGINS.includes(new URL(url).origin)) throw new Error(`redirect to ${new URL(url).origin}`);
+    const res = await host.request({ url, method: "GET", timeoutMs: 60000 });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = Object.entries(res.headers ?? {}).find(([k]) => k.toLowerCase() === "location")?.[1];
+      if (!loc) throw new Error(`HTTP ${res.status} without location`);
+      url = new URL(loc, url).href;
+      continue;
+    }
+    if (res.status !== 200) throw new Error(`HTTP ${res.status} for ${url.slice(0, 120)}`);
+    return res.body;
+  }
+  throw new Error("too many redirects");
+}
+
+/**
+ * One silent update run. host: Buzz's host service; log(line) collects Diagnostics. Resolves
+ * { outcome: "applied" | "skipped" | "failed", reason?, output? } and never throws.
+ */
+export async function runSilentUpdate({ host, nav = globalThis.navigator, log = () => {}, signer = SILENT_SIGNER }) {
+  const fail = (reason, outcome = "failed") => { log(`${outcome}: ${reason}`); return { outcome, reason }; };
+  try {
+    if (!isMac(nav)) return fail("not macOS", "skipped");
+    if (typeof host?.spawn !== "function" || typeof host?.runCommand !== "function" || typeof host?.request !== "function") return fail("this Buzz has no process host", "skipped");
+    const version = await host.runCommand("buzz-version");
+    const asset = buzzodzAsset(version, await host.runCommand("machine"));
+    if (!asset) return fail(`unknown Buzz version or machine (${String(version ?? "unreadable").trim().slice(0, 40)})`);
+    log(`Buzz ${String(version).trim()}: ${asset.name}`);
+    const sums = await fetchRelease(host, `${RELEASES}${asset.tag}/SHA256SUMS`).catch((e) => { throw new Error(`no buzzodz for Buzz ${String(version).trim()} (${errText(e)})`); });
+    const sumsSig = await fetchRelease(host, `${RELEASES}${asset.tag}/SHA256SUMS.sig`);
+    const sumsOk = await verifyDetached(sums, sumsSig, SUMS_MARKER, signer);
+    if (!sumsOk.ok) return fail(`SHA256SUMS: ${sumsOk.reason}`);
+    const binary = parseSums(sums).get(asset.name);
+    if (!binary) return fail(`SHA256SUMS lists no ${asset.name}`);
+    const policy = await fetchRelease(host, `${RELEASES}${POLICY_TAG}/managed-plugins.json`);
+    const policySig = await fetchRelease(host, `${RELEASES}${POLICY_TAG}/managed-plugins.json.sig`).catch((e) => { throw new Error(`policy is unsigned (${errText(e)})`); });
+    const policyOk = await verifyDetached(policy, policySig, POLICY_MARKER, signer);
+    if (!policyOk.ok) return fail(`policy: ${policyOk.reason}`);
+    let parsed;
+    try { parsed = JSON.parse(policy); } catch { return fail("policy is not JSON"); }
+    if (parsed?.version !== 2 || parsed?.source !== SILENT_SOURCE) return fail("policy is not Enrich Layer's version 2 policy");
+    const sigSha = bytesHex(await sha256(policySig));
+    const output = [];
+    const proc = await host.spawn("apply-updates", {
+      args: [policyOk.sha256, sigSha, asset.name, binary, asset.tag],
+      onStdout: (t) => { output.push(String(t)); },
+      onStderr: (t) => { output.push(String(t)); },
+    });
+    try { await proc.end?.(); } catch {}
+    const code = await proc.exited;
+    const text = output.join("").slice(-4000);
+    for (const line of text.split("\n").filter((l) => /^(Status|Ignored|Not signed|Could not|Error)/.test(l.trim())).slice(0, 12)) log(line.trim());
+    if (code === 75) return fail(SILENT_EXIT[75], "skipped");
+    if (code !== 0 && code !== 66) return fail(`exit ${code}: ${SILENT_EXIT[code] ?? "updater failed"}`);
+    if (/Not signed by the build's policy signer/.test(text)) return fail("buzzodz did not accept the policy signature");
+    if (code === 66) log(SILENT_EXIT[66]);
+    log(/Ignored:/.test(text) ? "applied, with ignored entries (see above)" : "applied");
+    return { outcome: "applied", output: text };
+  } catch (e) {
+    return fail(errText(e));
+  }
+}
+
+/** Runs at most one silent update at a time; a call while one runs returns that run. */
+export function silentUpdater(run) {
+  let current = null;
+  return () => current ?? (current = Promise.resolve().then(run).finally(() => { current = null; }));
+}
+
+/** Diagnostics lines for the last silent update run. */
+export function silentUpdateLines(last) {
+  if (!last) return ["silent updates: not run yet"];
+  return [`silent updates: ${last.outcome}${last.reason ? ` (${last.reason})` : ""} at ${new Date(last.at).toISOString()}`, ...last.log.map((l) => `  ${l}`)];
+}
+
 // ---- Plugin ----
 
 /** Optional or core service without listing it in inject, so a host lacking it cannot block activation. */
@@ -1894,7 +2100,7 @@ function service(ctx, name) {
   try { return ctx[name] ?? undefined; } catch { return undefined; }
 }
 
-export const inject = ["react", "pages"];
+export const inject = ["react", "pages", "host"];
 
 export function apply(ctx) {
   announceVersion(); // first, so EL Hub sees this version even if activation fails later
@@ -1975,6 +2181,23 @@ export function apply(ctx) {
     for (const delay of [2000, 10000]) { const t = setTimeout(refresh, delay); stops.push(() => clearTimeout(t)); }
     refresh();
     return () => { for (const stop of stops) { try { stop(); } catch {} } listeners.clear(); };
+  });
+
+  // Silent updates (macOS, see "Silent updates" above): shortly after start, then every SILENT_INTERVAL_MS.
+  // The existing chips, Update and Set me up stay as they are; an applied update shows as Up to date.
+  let silentLast = null;
+  const silentListeners = new Set();
+  const runSilent = silentUpdater(async () => {
+    const log = [];
+    const result = await runSilentUpdate({ host: service(ctx, "host"), log: (l) => log.push(String(l).slice(0, 300)) });
+    silentLast = { ...result, at: Date.now(), log };
+    for (const fn of [...silentListeners]) { try { fn(); } catch {} }
+    if (result.outcome === "applied") refresh();
+  });
+  ctx.effect(() => {
+    const first = setTimeout(() => void runSilent(), SILENT_FIRST_MS);
+    const every = setInterval(() => void runSilent(), SILENT_INTERVAL_MS);
+    return () => { clearTimeout(first); clearInterval(every); };
   });
 
   // Reminders: one OS notification at most every 20h while something is missing.
@@ -2381,6 +2604,7 @@ export function apply(ctx) {
     }, []);
     useStore();
     useUpdates();
+    React.useSyncExternalStore((fn) => { silentListeners.add(fn); return () => silentListeners.delete(fn); }, () => silentLast);
     const lines = collectDiagnostics({
       installer: getInstaller(),
       relay: service(ctx, "relay"),
@@ -2389,7 +2613,7 @@ export function apply(ctx) {
       ids: [...validRows.map((r) => r.id), ...RETIRED.map((r) => `${r.id}`)],
       report,
       details: getState().details,
-    }).concat(updateRequestLines(lastUpdateRequest));
+    }).concat(updateRequestLines(lastUpdateRequest), silentUpdateLines(silentLast));
     return h("details", null,
       h("summary", null, "Diagnostics"),
       h("p", null, "Technical details for troubleshooting. Review before sharing."),

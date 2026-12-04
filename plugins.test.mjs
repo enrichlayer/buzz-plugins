@@ -3,7 +3,15 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const grants = {
-  hub: undefined,
+  // Silent updates (macOS): the declared updater script is hub/updater.sh, byte for byte.
+  hub: {
+    commands: [
+      { id: "buzz-version", program: "plutil", args: ["-extract", "CFBundleShortVersionString", "raw", "-o", "-", "/Applications/Buzz.app/Contents/Info.plist"] },
+      { id: "machine", program: "uname", args: ["-m"] },
+    ],
+    processes: [{ id: "apply-updates", program: "sh", args: ["-c", readFileSync(new URL("./hub/updater.sh", import.meta.url), "utf8").replace(/\n$/, ""), "el-hub-updater"] }],
+    networkOrigins: ["https://github.com", "https://release-assets.githubusercontent.com", "https://objects.githubusercontent.com"],
+  },
   provision: undefined,
   deck: {
     commands: [

@@ -119,10 +119,66 @@ Releases are tagged `r1`, `r2`, … with every plugin's version in the tag
 message (`npm run release:tag`). Tags only record what shipped: always install
 from `main`, never from a tag, because Buzz never updates a tag-pinned install.
 
+### Silent updates (macOS)
+
+On a Mac, EL Hub keeps the team plugins at the versions the team policy pins,
+with no prompt and no click. About 15 seconds after it starts, and every 30
+minutes, it:
+
+1. reads the Buzz version from `/Applications/Buzz.app/Contents/Info.plist`
+   and the machine type (`uname -m`);
+2. fetches `SHA256SUMS` and `SHA256SUMS.sig` from the release
+   `buzzodz-v<Buzz version>`, and the policy `managed-plugins.json` and
+   `managed-plugins.json.sig` from the release `managed-policy`, and checks both
+   signatures against the public key built into EL Hub
+   (`2372a688…cb2b3b`);
+3. starts its declared updater ([`hub/updater.sh`](hub/updater.sh), shown in
+   full in Buzz's access review) with those SHA-256 values. The updater
+   downloads the same files into `~/Library/Application Support/enrichlayer.hub/`,
+   refuses any whose SHA-256 differs, runs
+   `buzzodz plugin managed --apply` against that copy of the policy, then
+   writes the policy into Buzz's app data folder (temporary file, then
+   rename). It never replaces another organization's policy there. One run at
+   a time.
+
+`buzzodz` is Buzz's own plugin CLI, built by
+[a workflow here](.github/workflows/buzzodz.yml) from the matching
+`block/buzz-app` tag with our policy signer compiled in, so Buzz's own code
+applies the update under Buzz's lock. Buzz still leaves an update that changes
+a plugin's host access or publisher for you to review, and never touches a
+plugin installed from a folder. The policy installs nothing by itself:
+installing stays with you, through EL Hub or Buzz's recommendations.
+
+When the update lands, the running Buzz reloads the plugin within about a
+second (an open EL Hub page reloads too) and its row shows **Up to date**.
+Buzz shows no notice. Anything unsigned, mismatched, missing or failing stops
+the run: nothing is changed, **Diagnostics** says why (**silent updates**), and
+Buzz's own update prompt and EL Hub's **Update** stay the way to update. Other
+platforms, and a Buzz version with no published `buzzodz`, behave as before.
+
+**Risk.** Whoever can push to `main` here (or run the `managed-policy`
+workflow, or read the signing key) can ship plugin code to every Mac running
+EL Hub without anyone reviewing it, as long as the code asks for no new host
+access. A signature never expires, so an older signed policy can roll
+people back to older pins. The private key is in Vault at
+`secret/buzz-plugins/managed-plugins-signing-key` and in the GitHub Actions
+secret `BUZZ_MANAGED_PLUGINS_SIGNING_KEY`; the public key is the Actions
+variable `BUZZ_MANAGED_PLUGINS_SIGNER` and `SILENT_SIGNER` in
+`hub/plugin.js`.
+
+The policy is [`team/managed-plugins.json`](team/managed-plugins.json):
+version 2, every team plugin pinned to a commit on `main`, `update: "automatic"`,
+installs left as recommendations, EL Hub listed last (its own update reloads
+it and ends the run; the next run finishes the rest). Pins advance as before,
+by editing the file. On each change [a workflow](.github/workflows/managed-policy.yml)
+checks it, signs the exact bytes with `buzzodz plugin sign-policy`, checks the
+result with `buzzodz plugin managed` (signed, nothing ignored) and publishes
+both files on the `managed-policy` release. To support a new Buzz version, add
+it to [`team/buzz-versions.json`](team/buzz-versions.json).
+
 ### Updates
 
-Buzz's own update checker supplies the review that installs an update, so
-EL Hub needs no extra access. When a plugin is out of date, choose **Update** (or **Update all**) to
+Buzz's own update checker supplies the review that installs an update. When a plugin is out of date, choose **Update** (or **Update all**) to
 open Buzz's update review and confirm it there. If Buzz refuses the request,
 EL Hub asks it to check again and tries once more; if Buzz still refuses, EL Hub
 opens the plugin in **Settings → Plugins** so you can choose **Update** there.
@@ -199,7 +255,7 @@ Use **Update and reload** for a folder install.
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
 | **Coding controls** | [`coding`](coding) | Answer questions, approve or deny permission requests and track a coding agent's plan inside a thread. | A compatible agent that publishes Buzz question or permission artifacts. The plugin doesn't start an agent. Decisions are sent to the thread. |
 | **Reviews** | [`review`](review) | Open a compatible review thread, inspect a diff, comment on lines and send a signed verdict. | Local diffs require a checkout, file access and Git or Jujutsu (`jj`). No review service is trusted by default. Native comments and verdicts go to the relay. The optional [review provider helper](docs/review-providers.md) reads hosted code and posts to explicitly enabled MRs and PRs. |
-| **EL Hub** | [`hub`](hub) | Install and update the team plugins, check readiness, see team status and browse channels. | No host grants. Each installation requires your review. Publishes your plugin install states to the community (see Team status). |
+| **EL Hub** | [`hub`](hub) | Install and update the team plugins, check readiness, see team status and browse channels. | Each installation requires your review. Publishes your plugin install states to the community (see Team status). On macOS, reads the Buzz version, fetches from GitHub releases and runs its updater, which applies signed team updates without review (see [Silent updates](#silent-updates-macos)). |
 | **Operator** | [`deck`](deck) | Open Operator to monitor agents and dispatch work. | Runs [local programs](deck/manifest.json) with your access. Requires team services and Tools. Factory message actions require the managed edition. |
 | **Provision** | [`provision`](provision) | Create team agent identities for the signed-in owner. | **Buzz’s access dialog omits native access.** This plugin can list agents, create identities and change agent types through native Buzz commands. Enable only if you trust it and need these actions. |
 
@@ -262,10 +318,12 @@ on the right. Enable and connect the current Linear plugin for titles, status,
 bare issue keys and the issue detail panel. Standups never needs a Linear key.
 
 [Managed recommendations](team/managed-plugins.json) pin all ten required team plugins, including
-EL Hub to a reviewed release. Installation and updates require user review.
-Merge these entries by plugin ID into an existing policy, preserving unrelated
-entries. Signed policies must be reissued by their owner. The archived private
-catalog follower cannot manage mixed sources.
+EL Hub to a reviewed release. Installation requires user review; on macOS, EL Hub
+applies the pinned updates silently (see [Silent updates](#silent-updates-macos)).
+The signature covers the file's exact bytes, so EL Hub never merges it into another
+policy: it installs ours only where there is none or ours, and leaves another
+organization's policy in place (that organization must reissue and sign its own).
+The archived private catalog follower cannot manage mixed sources.
 
 Vertical Int’s team-daily uses Control Panel’s UTC reporting day, People names
 and required roster across Slack and Buzz. The local helper needs Python 3,
