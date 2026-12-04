@@ -1,9 +1,13 @@
 // Release checks: the host-access gate (a changed host block needs every teammate's one-time review) and the
 // Buzz version detection and the release completeness check behind the buzzodz workflow.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 
 import { MAX_FAILED_RUNS, MAX_PREVIEWS, addVersion, addVersions, catalog, compareStable, compareVersions, keepVersions, newReleases, recipeHash, releaseProblems, retryable, wantedVersions } from "./buzz-versions.mjs";
@@ -180,13 +184,16 @@ test("buzzodz patch: the compile step checks the reviewed grants hash, pins the 
   const files = [...patch.toString("utf8").matchAll(/^diff --git a\/(\S+) b\/(\S+)$/gm)].map((m) => [m[1], m[2]]);
   assert.deepEqual(files, [["crates/plugin-manager/src/automatic.rs", "crates/plugin-manager/src/automatic.rs"]], "the patch changes only automatic.rs");
   const steps = [
-    'node "$GITHUB_WORKSPACE/ours/scripts/buzzodz-grants.mjs" check . "$GITHUB_WORKSPACE/ours/buzzodz/reviewed-grants.txt" "$VERSION"\n',
+    'grants=$(node "$GITHUB_WORKSPACE/ours/scripts/buzzodz-grants.mjs" check . "$GITHUB_WORKSPACE/ours/buzzodz/reviewed-grants.txt" "$VERSION") || { echo "$grants"; exit 1; }\n',
+    "echo \"$grants\" | grep -q '^grants hash [0-9a-f]\\{64\\} reviewed: ' || {",
     'echo "$PATCH_SHA256  $patch" | shasum -a 256 -c',
     'git apply --check "$patch" ||',
     'git apply "$patch"\n',
     'cargo test --locked -p buzzodz-plugins --lib automatic > "$tests" 2>&1 || { cat "$tests"; exit 1; }\n',
     'test "$ran" -eq "$PATCH_TESTS" ||',
     "cargo build --release --locked -p buzzodz-plugins --bin buzzodz",
+    'archs=$(lipo -archs "$out")\n',
+    '[ "$archs" = "$want" ] || {',
   ].map((step) => workflow.indexOf(step));
   assert.ok(steps.every((at) => at > 0), `every step is present: ${steps}`);
   assert.deepEqual(steps, [...steps].sort((a, b) => a - b), "in this order");
@@ -197,17 +204,30 @@ test("buzzodz patch: the compile step checks the reviewed grants hash, pins the 
   assert.match(workflow, /sparse-checkout: \|\n            scripts\n            hub\n            buzzodz\n/, "the reviewed list is checked out");
 });
 
-test("buzzodz reviewed grants: the list parses, covers every listed Buzz version's tag once, and the hash script fails closed", () => {
+test("buzzodz reviewed grants: the list is keyed by hash, parses, is non-empty and lists a hash once, and the hash script fails closed", () => {
   const list = readFileSync(new URL("../buzzodz/reviewed-grants.txt", import.meta.url), "utf8");
   const reviewed = reviewedHashes(list);
   assert.ok(reviewed.length > 0);
-  const tags = reviewed.flatMap((entry) => entry.tags);
-  assert.equal(new Set(tags).size, tags.length, "a tag is listed once");
-  const versions = JSON.parse(readFileSync(new URL("../team/buzz-versions.json", import.meta.url), "utf8"));
-  for (const version of versions) assert.ok(tags.includes(`v${version}`), `v${version} is reviewed`);
-  assert.throws(() => reviewedHashes("abc v1 note"), /bad reviewed-grants line/);
-  assert.throws(() => reviewedHashes(`${"a".repeat(64)} v1`), /bad reviewed-grants line/);
+  assert.ok(reviewed.every((entry) => entry.note.trim()), "every hash has a note");
+  assert.throws(() => reviewedHashes("abc note"), /bad reviewed-grants line/);
+  assert.throws(() => reviewedHashes("a".repeat(64)), /bad reviewed-grants line/);
+  assert.throws(() => reviewedHashes(`${"a".repeat(64)} one\n${"a".repeat(64)} two`), /listed twice/);
   assert.throws(() => grantsSource(new URL("./fixtures-that-do-not-exist", import.meta.url).pathname), /ENOENT/);
+});
+
+test("buzzodz grants check: runs (and fails closed) through a symlinked path, never exiting 0 without its success line", () => {
+  const dir = mkdtempSync(join(tmpdir(), "buzzodz grants %20 "));
+  try {
+    const script = fileURLToPath(new URL("./buzzodz-grants.mjs", import.meta.url));
+    const linked = join(dir, "linked.mjs");
+    symlinkSync(script, linked);
+    const run = spawnSync(process.execPath, [linked, "check", join(dir, "no-buzz-app"), join(dir, "no-list"), "9.9.9"], { encoding: "utf8" });
+    assert.equal(run.status, 1, run.stdout + run.stderr);
+    assert.match(run.stdout, /::error::Buzz 9\.9\.9 grants source: .*ENOENT/);
+    assert.doesNotMatch(run.stdout, /^grants hash /m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("adding a version and the catalog EL Hub reads", () => {

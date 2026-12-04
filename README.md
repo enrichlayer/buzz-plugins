@@ -234,7 +234,9 @@ applies:
 
 Anything else is still held for review, as upstream does: a new command, a
 changed one, any other change to host access (even alongside a dropped
-command), or a different publisher.
+command), two commands with the same `id` in either version (Buzz runs the
+first match, so dropping one could run another program under that id), or a
+different publisher.
 
 Why fewer commands means less access: Buzz runs a plugin's host command only
 through `plugin_host_run_command` (`src-tauri/src/host_command.rs`, lines
@@ -251,15 +253,30 @@ commands; there is no wildcard or fallback.
 The buzzodz workflow, before it builds each Buzz tag, hashes the upstream
 source that this argument rests on (`scripts/buzzodz-grants.mjs`: the grant
 types from `HostGrants` through `ProcessArtifactSibling`, `effective_grants`,
-`host_grants`, `current_artifact` and `plugin_host_run_command`) and stops
-unless the hash is in
+`host_grants`, `current_artifact`, `Manifest::validate`'s host command checks
+(which reject a duplicate command id), `plugin_host_run_command`, and every
+line in `src-tauri/src` and `crates/plugin-manager/src` (`*.rs`) that calls
+`host_grants(` or reads `.commands`, sorted with its file name, so a new call
+site or a second dispatcher changes the hash) and stops unless the script
+prints that the hash is in
 [`buzzodz/reviewed-grants.txt`](buzzodz/reviewed-grants.txt), which a person
-fills in after re-reading that source at the new tag. Then it pins the
-patch's SHA-256, applies it with `git apply` (no fuzz), runs the crate's
-automatic-update tests and checks that all of the patch's tests ran, before
-it builds. If the hash is new or the patch does not apply, that tag's build
-fails and nothing unreviewed or unpatched is published. The fix steps are in
-the workflow header.
+fills in after re-reading that source at the new tag. The list is keyed by
+hash; a later Buzz tag with an already reviewed hash builds without a new
+line. Then it pins the patch's SHA-256, applies it with `git apply` (no
+fuzz), runs the crate's automatic-update tests and checks that all of the
+patch's tests ran, before it builds, and checks that the binary's
+architecture matches the target. If the hash is new or the patch does not
+apply, that tag's build fails and nothing unreviewed or unpatched is
+published. The fix steps are in the workflow header.
+
+What the hash does not cover: Rust outside those two folders, the
+TypeScript front end, code that reaches the command list without the text
+`host_grants(` or `.commands` (for example by destructuring `HostGrants` or
+through a macro), and the helpers `validate` calls (`valid_id`,
+`valid_program`, `valid_artifact`). A change there that lets a plugin run a
+command its installed manifest does not declare (or that reads fewer commands
+as more access) would not stop the build, so a person reading a new Buzz
+release should look for one.
 
 A policy pin can already move a plugin to an older version silently when its
 host access is equal (Buzz compares pins, not version numbers). With the

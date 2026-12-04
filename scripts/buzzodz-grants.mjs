@@ -2,14 +2,18 @@
 // the buzzodz build until a person has re-read it (README, Our one change to buzzodz). The pieces, in order:
 // crates/plugin-manager/src/lib.rs from HostGrants' attributes through ProcessArtifactSibling (every grant type),
 // DEFAULT_HOST_COMMAND_OUTPUT_BYTES and effective_grants (the normalisation the patch compares after),
-// Manager::host_grants and current_artifact (the installed manifest's grants, read on every command run), and
-// src-tauri/src/host_command.rs plugin_host_run_command (runs only a command id those grants declare).
+// Manager::host_grants and current_artifact (the installed manifest's grants, read on every command run),
+// Manifest::validate's host command loop (it rejects a duplicate command id, so the dispatcher's first match is
+// the only match), src-tauri/src/host_command.rs plugin_host_run_command (runs only a command id those grants
+// declare), and every line under src-tauri/src and crates/plugin-manager/src (*.rs) that calls host_grants( or
+// reads .commands, as "<path>: <trimmed line>" sorted, so a new call site or a second dispatcher changes the hash.
 //
 //   node scripts/buzzodz-grants.mjs hash <buzz-app checkout>
 //   node scripts/buzzodz-grants.mjs check <buzz-app checkout> <reviewed list> <version>
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /**
  * Lines from the one line starting with `start` (and the attribute lines right above it) through the first
@@ -30,6 +34,28 @@ function piece(lines, start, end, through = start) {
   return lines.slice(from, to + 1).join("\n");
 }
 
+/** Every `.rs` file under `dir`, recursively. */
+function rustFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return rustFiles(path);
+    return entry.isFile() && entry.name.endsWith(".rs") ? [path] : [];
+  });
+}
+
+/** Lines that call `host_grants(` or read `.commands`, as `<path>: <trimmed line>`, sorted. */
+function grantUses(root) {
+  return ["src-tauri/src", "crates/plugin-manager/src"]
+    .flatMap((dir) => rustFiles(join(root, dir)))
+    .flatMap((file) =>
+      readFileSync(file, "utf8")
+        .split("\n")
+        .filter((line) => /host_grants\(|\.commands\b/.test(line))
+        .map((line) => `${relative(root, file)}: ${line.trim()}`),
+    )
+    .sort();
+}
+
 /** The grant-defining source of a buzz-app checkout. Throws when a piece is missing or ambiguous. */
 export function grantsSource(root) {
   const lib = readFileSync(join(root, "crates/plugin-manager/src/lib.rs"), "utf8").split("\n");
@@ -41,7 +67,9 @@ export function grantsSource(root) {
     piece(lib, "fn effective_grants(", "}"),
     piece(lib, "    pub fn host_grants(", "    }"),
     piece(lib, "    fn current_artifact(", "    }"),
+    piece(lib, "            let mut command_ids = std::collections::HashSet::new();", "            }", "            for command in &host.commands {"),
     piece(dispatch, "pub(crate) async fn plugin_host_run_command(", "}"),
+    grantUses(root).join("\n"),
   ].join("\n\n");
 }
 
@@ -49,19 +77,35 @@ export function grantsHash(root) {
   return createHash("sha256").update(grantsSource(root)).digest("hex");
 }
 
-/** Reviewed hashes from the list: one `<sha256> <tags> <note>` per line; `#` lines and blank lines are skipped. */
+/**
+ * Reviewed hashes from the list: one `<sha256> <note>` per line, the note free text (which tags were read, and
+ * what). `#` lines and blank lines are skipped; a hash is listed once.
+ */
 export function reviewedHashes(text) {
-  return text
+  const reviewed = text
     .split("\n")
     .filter((line) => line.trim() && !line.startsWith("#"))
     .map((line) => {
-      const [hash, tags, ...note] = line.split(" ");
-      if (!/^[0-9a-f]{64}$/.test(hash) || !tags || note.join(" ").trim() === "") throw new Error(`bad reviewed-grants line: ${line}`);
-      return { hash, tags: tags.split(","), note: note.join(" ") };
+      const [hash, ...note] = line.split(" ");
+      if (!/^[0-9a-f]{64}$/.test(hash) || note.join(" ").trim() === "") throw new Error(`bad reviewed-grants line: ${line}`);
+      return { hash, note: note.join(" ") };
     });
+  const hashes = reviewed.map((entry) => entry.hash);
+  if (new Set(hashes).size !== hashes.length) throw new Error("a hash is listed twice in reviewed-grants");
+  return reviewed;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+/** Whether this file is the script node was asked to run, by real path (a symlink or percent-encoding is the same file). */
+function isMain() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isMain()) {
   const [command, root, list, version] = process.argv.slice(2);
   try {
     const hash = grantsHash(root);
@@ -72,13 +116,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (!reviewed) {
         console.log(
           `::error::Buzz ${version} changed the source that defines host grants or runs host commands (grants hash ${hash}). ` +
-            "Do not publish: a person must re-read HostGrants, effective_grants, host_grants and plugin_host_run_command " +
+            "Do not publish: a person must re-read HostGrants, effective_grants, host_grants, Manifest::validate's command checks, " +
+            "plugin_host_run_command and every host_grants( or .commands line " +
             "(scripts/buzzodz-grants.mjs), confirm a command id the installed manifest lacks is still refused, then add the hash " +
             "to buzzodz/reviewed-grants.txt (README, Our one change to buzzodz).",
         );
         process.exit(1);
       }
-      console.log(`grants hash ${hash} reviewed (${reviewed.tags.join(", ")}): ${reviewed.note}`);
+      console.log(`grants hash ${hash} reviewed: ${reviewed.note}`);
     } else {
       throw new Error("usage: buzzodz-grants.mjs hash <buzz-app> | check <buzz-app> <reviewed list> <version>");
     }

@@ -12,15 +12,17 @@
 # installed command exactly. processes, networkOrigins, every boolean and every other host field, including any
 # a later Buzz adds, must be equal; the publisher must be the same; anything else is still left for review.
 # The compile step first hashes the upstream source that defines the grants and runs host commands
-# (scripts/buzzodz-grants.mjs) and stops unless the hash is in buzzodz/reviewed-grants.txt, then checks the
-# patch's SHA-256 (PATCH_SHA256, so a changed patch is a changed recipe and rebuilds every listed version),
-# applies it with git apply (no fuzz), runs the crate's automatic-update tests and checks that all PATCH_TESTS
-# of the patch's tests ran, before it builds. A Buzz tag whose grants hash is new, or that the patch does not
+# (scripts/buzzodz-grants.mjs) and stops unless the script prints that the hash is in
+# buzzodz/reviewed-grants.txt, then checks the patch's SHA-256 (PATCH_SHA256, so a changed patch is a changed
+# recipe and rebuilds every listed version), applies it with git apply (no fuzz), runs the crate's
+# automatic-update tests and checks that all PATCH_TESTS of the patch's tests ran, before it builds; the built
+# binary's architecture must match the target. A Buzz tag whose grants hash is new, or that the patch does not
 # apply to, fails its build; nothing unreviewed or unpatched is published. To fix a new hash: read the pieces
-# the script names at that tag, confirm plugin_host_run_command still refuses a command id the installed
-# manifest lacks and nothing grants commands by default, and add the hash with its tags and a note. To fix a
-# patch that does not apply: apply it by hand to a clone of that tag, resolve, regenerate it with git diff,
-# check it still applies to every version in team/buzz-versions.json, and update PATCH_SHA256.
+# the script names at that tag, confirm Manifest::validate still rejects a duplicate command id,
+# plugin_host_run_command still refuses a command id the installed manifest lacks, nothing grants commands by
+# default and no other host_grants( or .commands line runs a command, and add the hash with a note naming the
+# tag. To fix a patch that does not apply: apply it by hand to a clone of that tag, resolve, regenerate it with
+# git diff, check it still applies to every version in team/buzz-versions.json, and update PATCH_SHA256.
 #
 # New Buzz releases, stable and preview, are picked up hourly and twice after block/buzz-app's usual ~10:15Z
 # preview publish (schedule, or a manual run with detect). Buzz's own updater puts people on the preview
@@ -283,12 +285,15 @@ jobs:
           BUZZ_BUILD_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
           TARGET: ${{ matrix.target }}
           VERSION: ${{ matrix.version }}
-          PATCH_SHA256: 2fb792635c99f204d8eaa8a5c4c2ffdea7d2ed1948de1cfbd94de10d4f8a72bf
-          PATCH_TESTS: 8
+          PATCH_SHA256: 7b265c52e644bd9a6de9ab542cfd4c6c8c05886f17845e3ff3f13d95c76f0d38
+          PATCH_TESTS: 10
         run: |
           test -n "$BUZZ_BUILD_MANAGED_PLUGINS_SIGNER"
-          # What a grant means, reviewed by a person (header): a tag that changes it stops here.
-          node "$GITHUB_WORKSPACE/ours/scripts/buzzodz-grants.mjs" check . "$GITHUB_WORKSPACE/ours/buzzodz/reviewed-grants.txt" "$VERSION"
+          # What a grant means, reviewed by a person (header): a tag that changes it stops here, and so does a
+          # run that prints no success line (a check that did not run).
+          grants=$(node "$GITHUB_WORKSPACE/ours/scripts/buzzodz-grants.mjs" check . "$GITHUB_WORKSPACE/ours/buzzodz/reviewed-grants.txt" "$VERSION") || { echo "$grants"; exit 1; }
+          echo "$grants"
+          echo "$grants" | grep -q '^grants hash [0-9a-f]\{64\} reviewed: ' || { echo "::error::scripts/buzzodz-grants.mjs printed no reviewed grants hash for Buzz $VERSION"; exit 1; }
           # Our one change to upstream (header): exactly this file, applied without fuzz, or no build.
           patch="$GITHUB_WORKSPACE/ours/buzzodz/patches/managed-updates-may-narrow-access.patch"
           echo "$PATCH_SHA256  $patch" | shasum -a 256 -c
@@ -308,7 +313,10 @@ jobs:
           cargo build --release --locked -p buzzodz-plugins --bin buzzodz --target "$TARGET"
           out="$RUNNER_TEMP/buzzodz-$VERSION-$TARGET"
           cp "target/$TARGET/release/buzzodz" "$out"
-          lipo -archs "$out"
+          case "$TARGET" in aarch64-apple-darwin) want=arm64 ;; x86_64-apple-darwin) want=x86_64 ;; *) echo "::error::no architecture for $TARGET"; exit 1 ;; esac
+          archs=$(lipo -archs "$out")
+          echo "$archs"
+          [ "$archs" = "$want" ] || { echo "::error::$out is $archs, not $want ($TARGET)"; exit 1; }
       # Proves our signer is compiled in: the new binary must accept the policy our key signed (first steps).
       - name: The binary accepts our signer
         env:

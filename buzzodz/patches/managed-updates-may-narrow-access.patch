@@ -1,5 +1,5 @@
 diff --git a/crates/plugin-manager/src/automatic.rs b/crates/plugin-manager/src/automatic.rs
-index 3a219ae..0c58374 100644
+index 3a219ae..b4c83be 100644
 --- a/crates/plugin-manager/src/automatic.rs
 +++ b/crates/plugin-manager/src/automatic.rs
 @@ -204,9 +204,11 @@ fn apply_one(
@@ -17,7 +17,7 @@ index 3a219ae..0c58374 100644
                  return Ok(None);
              }
              Some((installed.revision.clone(), installed.update_source.clone()))
-@@ -254,6 +256,30 @@ fn apply_one(
+@@ -254,6 +256,42 @@ fn apply_one(
          .then_some(change))
  }
  
@@ -26,11 +26,23 @@ index 3a219ae..0c58374 100644
 +/// [`effective_grants`]. Every candidate command must equal one installed command
 +/// exactly (id, program, args, artifact and byte limits), each installed command
 +/// matched at most once, in any order. Every other field, including any a later Buzz
-+/// adds, must be equal, so an update that changes one is left for review.
++/// adds, must be equal, so an update that changes one is left for review. Two commands
++/// with the same id on either side are left for review too: the dispatcher runs the
++/// first match, so dropping one could run another program under that id.
 +fn keeps_or_drops_commands(
 +    mut candidate: crate::HostGrants,
 +    mut installed: crate::HostGrants,
 +) -> bool {
++    let unique_ids = |grants: &crate::HostGrants| {
++        let mut ids = HashSet::new();
++        grants
++            .commands
++            .iter()
++            .all(|command| ids.insert(&command.id))
++    };
++    if !unique_ids(&candidate) || !unique_ids(&installed) {
++        return false;
++    }
 +    let mut matched = vec![false; installed.commands.len()];
 +    for command in &candidate.commands {
 +        let Some(index) = (0..installed.commands.len())
@@ -48,7 +60,7 @@ index 3a219ae..0c58374 100644
  fn read_receipt(manager: &Manager) -> Result<BTreeSet<String>> {
      match fs::read(manager.root.join(RECEIPT)) {
          Ok(bytes) => serde_json::from_slice(&bytes).map_err(err),
-@@ -593,6 +619,324 @@ mod tests {
+@@ -593,6 +631,388 @@ mod tests {
          assert_eq!(info(&manager, "example.one").unwrap().revision, v1.1);
      }
  
@@ -368,6 +380,70 @@ index 3a219ae..0c58374 100644
 +            "federatedIdentity is compared whole"
 +        );
 +        assert!(!not_widened("{}", federated));
++    }
++
++    #[test]
++    fn a_duplicate_command_id_on_either_side_is_held() {
++        let installed = r#"{"commands": [{"id": "x", "program": "plutil", "args": []}, {"id": "x", "program": "curl", "args": []}]}"#;
++        let candidate = r#"{"commands": [{"id": "x", "program": "curl", "args": []}]}"#;
++        assert!(
++            !not_widened(candidate, installed),
++            "dropping the first x would run curl as x"
++        );
++        assert!(
++            !not_widened(installed, installed),
++            "duplicates on both sides"
++        );
++        let distinct = r#"{"commands": [{"id": "x", "program": "curl", "args": []}, {"id": "y", "program": "plutil", "args": []}]}"#;
++        let doubled = r#"{"commands": [{"id": "x", "program": "curl", "args": []}, {"id": "x", "program": "curl", "args": []}]}"#;
++        assert!(
++            !not_widened(doubled, distinct),
++            "duplicates in the candidate"
++        );
++        assert!(not_widened(candidate, distinct), "control: distinct ids");
++    }
++
++    #[test]
++    fn dropping_a_command_while_turning_on_a_grant_or_adding_an_agent_grant_is_held() {
++        let flags = [
++            "mcp",
++            "files",
++            "managedFiles",
++            "publicImages",
++            "publicPages",
++        ];
++        let base = flags.iter().fold(HOST.to_string(), |host, flag| {
++            host.replace(
++                &format!(r#""{flag}": true"#),
++                &format!(r#""{flag}": false"#),
++            )
++        });
++        let dropped = base.replace(VERSION_COMMAND, "");
++        assert_ne!(dropped, base);
++        assert!(
++            not_widened(&dropped, &base),
++            "control: only a command dropped"
++        );
++        for flag in flags {
++            let on = dropped.replace(
++                &format!(r#""{flag}": false"#),
++                &format!(r#""{flag}": true"#),
++            );
++            assert_ne!(on, dropped, "{flag}");
++            assert!(!not_widened(&on, &base), "{flag} false to true");
++        }
++        for added in [
++            r#""agentExecution": ["example.one/run"]"#,
++            r#""agentPromptSections": ["routing"]"#,
++            r#""federatedIdentity": {"authority": "x", "operations": [{"method": "GET", "path": "/"}]}"#,
++        ] {
++            let widened = dropped.replace(
++                r#""agentHooks": ["example.one/hook"]"#,
++                &format!(r#""agentHooks": ["example.one/hook"], {added}"#),
++            );
++            assert_ne!(widened, dropped, "{added}");
++            assert!(!not_widened(&widened, &base), "{added}");
++        }
 +    }
 +
      fn installed(id: &str, origin: &'static str, source: Option<InstallSource>) -> PluginInfo {
