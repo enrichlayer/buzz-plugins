@@ -64,7 +64,7 @@ The EL Hub page has these parts, top to bottom:
 
 | Part | What it does |
 | --- | --- |
-| **Plugins** | **Team plugins**: each plugin with its state (**Not installed**, **Update available**, **Up to date**, or a dashed **Not checked** when Buzz has not checked it for updates), then **Install** or **Update** when one applies, then **⋯ → Uninstall** for an installed plugin (a plain **Uninstall** button on Buzz versions without the host menu). Uninstall opens the plugin in **Settings → Plugins**; choose **⋯ → Delete** there, and the row turns back to **Install** once it is gone. **Check for updates** asks Buzz to look now and shows when Buzz itself last checked; **Update all** opens one Buzz review when two or more updates are waiting. |
+| **Plugins** | **Team plugins**: each plugin with its state (**Not installed**, **Update available**, **Up to date**, or a dashed **Not checked** when Buzz has not checked it for updates), then **Install** or **Update** when one applies, then **⋯ → Uninstall** for an installed plugin (a plain **Uninstall** button on Buzz versions without the host menu). Uninstall opens the plugin in **Settings → Plugins**; choose **⋯ → Delete** there, and the row turns back to **Install** once it is gone. **Check for updates** runs the silent updater (macOS), then asks Buzz to look now, and shows when Buzz itself last checked; **Update all** opens one Buzz review when two or more updates are waiting. |
 | **Readiness** | Credentials and local services: machine checks (Operator), the Linear connection, team agent roles (Provision) and the theme. Each row shows the last result the plugin recorded in this window and opens the page that runs the check. It opens by itself when something needs attention. |
 | **Team status** | Who on the team is set up (see below). |
 | **Share a setup report** | A plain-text summary of this computer's plugins to copy or send to a channel. Only plugin names, states and short revisions. |
@@ -122,12 +122,19 @@ from `main`, never from a tag, because Buzz never updates a tag-pinned install.
 ### Silent updates (macOS)
 
 On a Mac, EL Hub keeps the team plugins at the versions the team policy pins,
-with no prompt and no click. About 15 seconds after it starts, every 30
-minutes, and at once whenever Buzz's own checker lists a team plugin update it
-had not listed before, it runs the steps below. Every 5 minutes it also
-checks the policy and stops there when nothing changed (same signed policy as
-its last applied run, the same installed revisions, no update listed by Buzz).
-A run:
+with no prompt and no click. It has no timer: it runs the steps below once a
+few seconds after it starts, at once whenever Buzz's own checker lists a team
+plugin update it had not listed before (one more run follows if that happens
+during a run), and first when you choose **Check for updates**, **Update** or
+**Update all** (Buzz's own check or review follows only if a plugin is still
+out of date). Once EL Hub has written the policy into Buzz's app data folder,
+Buzz checks each team plugin against its pinned commit, not against `main`, so
+a push to `main` shows no Buzz notice and starts nothing: a newly signed policy
+reaches a Mac when Buzz (and so EL Hub) next starts, or when someone chooses
+**Check for updates** or **Update**. A run reuses what it already verified
+while EL Hub runs: it downloads the policy again, and its signature only when
+the policy changed; the updater keeps its files and downloads one again only
+when its signed SHA-256 changed. A run:
 
 1. reads the Buzz version from `/Applications/Buzz.app/Contents/Info.plist`
    and the machine type (`uname -m`);
@@ -189,7 +196,9 @@ EL Hub asks it to check again and tries once more; if Buzz still refuses, EL Hub
 opens the plugin in **Settings → Plugins** so you can choose **Update** there.
 **Diagnostics** shows what happened on the last try. Reports from older EL Hub versions show
 that the update status was not reported. Select **Check for updates** next to
-the installed count to ask Buzz to check now.
+the installed count to run the silent updater (on a Mac) and then ask Buzz to
+check now. On a Mac, **Update** and **Update all** also run the silent updater
+first and open Buzz's review only for a plugin that is still out of date.
 
 ### Switch an existing installation to public main
 

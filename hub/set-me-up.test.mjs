@@ -236,3 +236,22 @@ test("versions decide: a plugin that announces no version is an old copy to rein
     globalThis.localStorage = saved;
   }
 });
+
+test("Update and Check for updates run the silent updater first; when it cannot apply, Buzz's flow follows as before", async () => {
+  const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
+  const { m, view, calls, queues } = setup({ statuses, refresh: async () => {}, queueUpdates: () => { const q = { id: "q1", status: "reviewing", items: [] }; queues.set("q1", q); return q; } });
+  try {
+    await settle(); // the run EL Hub starts because Buzz already lists Annotations
+    find(view(), (n) => n.props?.["data-el-action"] === "update")[0].props.onClick();
+    await settle();
+    assert.deepEqual(calls, [["update", ["t-ann"]]], "Buzz's review still opens");
+    // Node is not macOS: the silent run is skipped and Diagnostics says so, before Buzz's own try.
+    const diag = () => find(view(), (n) => n.type === "pre").map(text).find((t) => t.includes("last update request")) ?? "";
+    assert.match(diag(), /silent update first: skipped \(not macOS\)[\s\S]*try 1: queue opened/);
+    assert.match(diag(), /silent updates: skipped \(not macOS\).*\(Update enrichlayer\.annotations\)/);
+    find(view(), (n) => n.props?.["data-el-action"] === "check-updates")[0].props.onClick();
+    await settle();
+    assert.deepEqual(calls.at(-1), ["refresh"], "Buzz's check runs after the silent run");
+    assert.match(diag(), /silent updates: skipped \(not macOS\).*\(Check for updates\)/);
+  } finally { m.stop(); }
+});
