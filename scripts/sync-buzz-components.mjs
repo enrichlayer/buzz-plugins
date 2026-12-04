@@ -22,9 +22,25 @@ export const LATEST_END = "// END latest versions";
 export const VERSION_KEY_PREFIX = "enrichlayer.plugin-version:";
 const root = new URL("../", import.meta.url);
 const VERSIONS_FILE = new URL("shared/versions.json", root);
+const CSS_FILE = new URL("shared/buzz-components.css", root);
+const PIN_FILE = new URL("shared/components-source.json", root);
+
+/** Verify the vendored el-lander export before embedding it in any plugin. */
+export function verifyStyles(css, pin) {
+  if (!/^[a-f0-9]{40}$/.test(pin.revision) ||
+      createHash("sha256").update(css).digest("hex") !== pin.sha256) {
+    throw new Error("Shared styles differ from the pinned el-lander export. See Updating shared styles in README.md.");
+  }
+  return css;
+}
+
+function pinnedStyles() {
+  const css = readFileSync(CSS_FILE, "utf8");
+  return verifyStyles(css, JSON.parse(readFileSync(PIN_FILE, "utf8")));
+}
 
 /** The embedded block for the current shared source. */
-export function block(css = readFileSync(new URL("shared/buzz-components.css", root), "utf8")) {
+export function block(css = pinnedStyles()) {
   return `${BEGIN}\nconst BUZZ_COMPONENT_CSS = ${JSON.stringify(css)};\n${END}`;
 }
 

@@ -3,8 +3,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  BEGIN, END, PLUGINS, VERSION_BEGIN, VERSION_END, block, nextVersion, plan, pluginHash, syncSource, versionBlock, versionsText,
+  BEGIN, END, PLUGINS, VERSION_BEGIN, VERSION_END, block, nextVersion, plan, pluginHash, syncSource, verifyStyles, versionBlock, versionsText,
 } from "../scripts/sync-buzz-components.mjs";
+
+test("sync refuses local design changes and missing source revisions", () => {
+  const pin = JSON.parse(readFileSync(new URL("components-source.json", import.meta.url), "utf8"));
+  const css = readFileSync(new URL("buzz-components.css", import.meta.url), "utf8");
+  assert.throws(() => verifyStyles(css + " ", pin), /pinned el-lander/);
+  assert.throws(() => verifyStyles(css, { ...pin, revision: "main" }), /pinned el-lander/);
+});
 
 test("each plugin embeds the current shared component stylesheet (run npm run sync if this fails)", () => {
   const expected = block();

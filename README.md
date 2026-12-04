@@ -289,11 +289,47 @@ saving the key. Never put a key in a checkout, conversation or bug report.
 Run `npm install`, then `node --test daily.test.mjs plugins.test.mjs hub/*.test.mjs shared/*.test.mjs unfurl/*.test.mjs` with
 Node.js 22 or later to check the entry points, public access defaults, the
 team report and the shared styles. Every plugin embeds the same component
-stylesheet from `shared/buzz-components.css`: edit that file, then run
-`npm run sync` to update the copies. Run `npm run sync` after changing any plugin, too: it
+stylesheet from the el-lander design system. Run `npm run sync` after changing any plugin. It
 raises that plugin's version (and EL Hub's list of latest versions) in `shared/versions.json` and
 the `VERSION` stamps. `npm run sync:check` fails if a copy or a stamp is stale. The plugin folders themselves need no package installation or
 build; only the command-line report uses `nostr-tools`.
+
+### Labeled actions
+
+Use a native button with a visible label and a matching `data-el-action`.
+Use `data-el-plugin` on the plugin root to opt into the standard controls.
+EL Hub uses `install`, `update` and `refresh`. Additional icons include
+`acknowledge`, `recover` and `reset`. Mark one main action with
+`data-el-emphasis="primary"` when the host has no primary variant.
+
+```html
+<section data-el-plugin>
+  <button type="button" data-el-button data-el-action="acknowledge" data-el-emphasis="primary">
+    Acknowledge &amp; take ownership
+  </button>
+</section>
+```
+
+The local SVG mask follows the text color. Controls give hover, press and
+keyboard focus feedback and respect reduced motion. While an action is
+pending, disable the button, set `aria-busy="true"` and change the label
+to describe the wait. If you use `aria-disabled` to retain focus, also
+guard the event handler. Announce the result in a nearby status region.
+
+### Updating shared styles
+
+`shared/buzz-components.css` is generated. Make design changes in el-lander.
+The adapter there binds its Button styles, tokens and icons to plugin markup.
+The export includes the icon license. Buzz loads each plugin offline.
+
+For an independent comparison, use an authorized el-lander workspace at the
+revision in `shared/components-source.json`. With its locked dependencies,
+run `pnpm exec tsx scripts/export-buzz-components.mts /tmp/buzz.css`.
+Retrieve the exported file and run `cmp /tmp/buzz.css shared/buzz-components.css`
+here. For a new release, copy the reviewed export into that path, record the
+full source revision and file SHA-256 in `shared/components-source.json`, then
+run `npm run sync` and `npm run sync:check`. Both commands check the pinned
+digest offline before checking or writing embedded copies.
 
 Enrich Layer's code is [MIT licensed](LICENSE). Third-party notices are
 included in the plugins. Inter is distributed under the
