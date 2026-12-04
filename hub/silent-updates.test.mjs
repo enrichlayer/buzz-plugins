@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 
 import {
-  POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_SIGNER, SUMS_MARKER, apply, buzzodzAsset, parseSums, runSilentUpdate, schnorrVerify,
+  POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_SIGNER, SUMS_MARKER, apply, buzzodzAsset, parseSums, runningBuzzVersion, runSilentUpdate, schnorrVerify,
   silentUpdateLines, silentUpdater, silentUnchanged, parseApplyOutput, updateNotifications, NEEDS_OK_GAP_MS, verifyDetached,
 } from "./plugin.js";
 
@@ -42,7 +42,8 @@ function fakeHost({ files = release(), version = VERSION, machine = "arm64", exi
   const spawned = [];
   return {
     spawned,
-    runCommand: async (id) => (id === "buzz-version" ? version : id === "machine" ? machine : null),
+    runtime: { __TAURI_INTERNALS__: { invoke: async () => version } },
+    runCommand: async (id) => (id === "machine" ? machine : null),
     request: async ({ url }) => {
       if (url in files && files[url] !== undefined) {
         const body = files[url];
@@ -58,7 +59,7 @@ function fakeHost({ files = release(), version = VERSION, machine = "arm64", exi
     },
   };
 }
-const run = (host, extra = {}) => runSilentUpdate({ host, nav: MAC, signer, ...extra });
+const run = (host, extra = {}) => runSilentUpdate({ host, runtime: host.runtime, nav: MAC, signer, ...extra });
 
 test("schnorrVerify agrees with nostr-tools and rejects tampering", async () => {
   const event = JSON.parse(sign("hello", POLICY_MARKER));
@@ -114,7 +115,7 @@ test("a triggered run reuses what it verified: only the policy is downloaded aga
   fetched.length = 0;
   assert.equal((await run(host, { cache })).outcome, "applied");
   assert.deepEqual(fetched, [`${RELEASES}${POLICY_TAG}/managed-plugins.json`], "same policy: no signature or SHA256SUMS download");
-  assert.deepEqual(commands, ["buzz-version", "machine"], "Buzz version and machine read once");
+  assert.deepEqual(commands, ["machine"], "only the architecture requires a command");
   assert.deepEqual(host.spawned[1].args, host.spawned[0].args);
 
   // A new policy is verified again, and one whose signature fails never reaches the updater.
@@ -458,4 +459,22 @@ test("notifications: updated after a run that moved plugins, needs your OK once 
   assert.deepEqual(failed.notes.map((n) => n.body), ["Linear needs your OK"]);
   assert.deepEqual(updateNotifications({ result: { outcome: "failed" }, names: NAMES, outdated: [], now }).notes, [], "nothing out of date");
   assert.deepEqual(updateNotifications({ result: { outcome: "skipped", reason: "not macOS" }, names: NAMES, outdated: ["enrichlayer.linear"], now }).notes, []);
+});
+
+test("version comes from the running app on all desktop platforms", async () => {
+  for (const platform of ["MacIntel", "Win32", "Linux x86_64"]) {
+    const calls = [];
+    const runtime = { navigator: { platform }, __TAURI_INTERNALS__: {
+      invoke: async (...args) => { calls.push(args); return "1.0.11"; },
+    }};
+    assert.equal(await runningBuzzVersion(runtime), "1.0.11");
+    assert.deepEqual(calls, [["plugin:app|version"]]);
+    runtime.__TAURI__ = { app: { getVersion: async () => "2.0.0-beta.1+dev" } };
+    assert.equal(await runningBuzzVersion(runtime), "2.0.0-beta.1+dev");
+    assert.equal(calls.length, 1);
+  }
+  assert.equal(await runningBuzzVersion({}), null);
+  for (const getVersion of [() => Promise.reject(Error()), () => "../1.2.3", () => ({})]) {
+    assert.equal(await runningBuzzVersion({ __TAURI__: { app: { getVersion } } }), null);
+  }
 });

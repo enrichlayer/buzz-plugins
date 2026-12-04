@@ -15,18 +15,6 @@
   "host": {
     "commands": [
       {
-        "id": "buzz-version",
-        "program": "plutil",
-        "args": [
-          "-extract",
-          "CFBundleShortVersionString",
-          "raw",
-          "-o",
-          "-",
-          "/Applications/Buzz.app/Contents/Info.plist"
-        ]
-      },
-      {
         "id": "machine",
         "program": "uname",
         "args": [

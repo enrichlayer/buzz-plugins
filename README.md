@@ -148,7 +148,7 @@ revision is no longer the one its last run left. One run at a time; a run
 reuses what it already verified while EL Hub runs (the policy's signature is
 checked again only when the policy changed). A run:
 
-1. reads the Buzz version from `/Applications/Buzz.app/Contents/Info.plist`
+1. reads the running Buzz version through Tauri’s app API (also shown in Diagnostics on macOS, Windows and Linux, regardless of install location)
    and the machine type (`uname -m`);
 2. fetches `SHA256SUMS` and `SHA256SUMS.sig` from the release
    `buzzodz-v<Buzz version>`, and the policy `managed-plugins.json` and
