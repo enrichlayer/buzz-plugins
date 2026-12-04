@@ -1,1 +1,3 @@
-[]
+[
+  { "plugin": "enrichlayer.unfurl", "version": 9 }
+]

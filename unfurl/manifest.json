@@ -2,9 +2,11 @@
   "id": "enrichlayer.unfurl",
   "name": "el-unfurl",
   "apiVersion": 1,
-  "description": "Preview public X and Twitter posts below links in conversations.",
+  "description": "Preview links in conversations: X posts, and the title, description and image any public web page names. Opening a conversation with a link makes Buzz fetch that page's title and image from the site, without cookies; the site sees your IP address.",
   "host": {
-    "networkOrigins": ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com"]
+    "networkOrigins": ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com"],
+    "publicPages": true,
+    "publicImages": true
   },
   "updates": { "defaultEnabled": false }
 }

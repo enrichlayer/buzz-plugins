@@ -35,7 +35,7 @@ const grants = {
       {"id": "tools-mirror-head", "program": "enrichlayer-tools-mirror"},
     ],
   },
-  unfurl: { networkOrigins: ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com"] },
+  unfurl: { networkOrigins: ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com"], publicPages: true, publicImages: true },
   standups: {"commands": [{"id": "standup-roster", "program": "enrichlayer-standups", "args": [], "maxOutputBytes": 65536}]},
   annotations: undefined,
   coding: undefined,
