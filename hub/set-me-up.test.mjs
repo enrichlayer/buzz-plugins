@@ -237,7 +237,7 @@ test("versions decide: a plugin that announces no version is an old copy to rein
   }
 });
 
-test("Update and Check for updates run the silent updater first; when it cannot apply, Buzz's flow follows as before", async () => {
+test("Update and Check for updates run the silent updater first; Check for updates never runs Buzz's checker", async () => {
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   const { m, view, calls, queues } = setup({ statuses, refresh: async () => {}, queueUpdates: () => { const q = { id: "q1", status: "reviewing", items: [] }; queues.set("q1", q); return q; } });
   try {
@@ -251,7 +251,26 @@ test("Update and Check for updates run the silent updater first; when it cannot 
     assert.match(diag(), /silent updates: skipped \(not macOS\).*\(Update enrichlayer\.annotations\)/);
     find(view(), (n) => n.props?.["data-el-action"] === "check-updates")[0].props.onClick();
     await settle();
-    assert.deepEqual(calls.at(-1), ["refresh"], "Buzz's check runs after the silent run");
+    assert.ok(!calls.some((c) => c[0] === "refresh"), "Buzz's checker is not asked");
     assert.match(diag(), /silent updates: skipped \(not macOS\).*\(Check for updates\)/);
   } finally { m.stop(); }
+});
+
+test("with Buzz's checker off, a version behind still shows Update available, and Update opens the plugin in Settings", async () => {
+  const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
+  const saved = globalThis.localStorage;
+  globalThis.localStorage = mapStorage(announced(new Map([[`${VERSION_KEY_PREFIX}enrichlayer.linear`, JSON.stringify({ v: 1, at: 1 })]])));
+  const { m, view, calls, opened } = setup({ statuses, candidates: [], refresh: async () => {} });
+  try {
+    let row = find(view(), (n) => n.props?.["data-plugin"] === "enrichlayer.linear")[0];
+    assert.match(text(row), /Update available/, "EL Hub's own version check, no Buzz candidate");
+    find(row, (n) => n.props?.["data-el-action"] === "update")[0].props.onClick();
+    await settle();
+    assert.deepEqual(calls, [], "no queueUpdates without a token and no Buzz refresh");
+    assert.deepEqual(opened.at(-1), { version: 1, kind: "settings", section: "plugins", pluginId: "enrichlayer.linear" });
+    const diag = find(view(), (n) => n.type === "pre").map(text).find((t) => t.includes("last update request")) ?? "";
+    assert.match(diag, /refresh: not tried \(no Buzz candidate/);
+    row = find(view(), (n) => n.props?.["data-plugin"] === "enrichlayer.linear")[0];
+    assert.match(text(row), new RegExp(UPDATE_IN_SETTINGS_OPENED.slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  } finally { m.stop(); globalThis.localStorage = saved; }
 });

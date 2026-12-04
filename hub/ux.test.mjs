@@ -111,30 +111,42 @@ test("plugin row: Install stays the same button in the same column while busy", 
   p.stop();
 });
 
-test("toolbar: one placement, stable Check for updates label, 'Checking…' shown once, honest last checked", async () => {
-  let done;
-  const snap = { status: "stale", checkedAt: null, candidates: [], errors: [] };
-  const p = page({ statuses: allInstalled(), snapshot: () => snap, refresh: () => new Promise((r) => { done = r; }) });
-  let tree = p.view();
-  const toolbar = () => find(tree, (n) => n.props?.["data-el-toolbar"] === "plugins")[0];
-  assert.ok(toolbar(), "the plugin toolbar sits outside the page header");
-  assert.equal(find(tree, (n) => n.props?.["data-el-page-header"] !== undefined && find(n, (c) => c.props?.["data-el-action"] === "check-updates").length).length, 0);
-  const check = () => find(toolbar(), (n) => n.props?.["data-el-action"] === "check-updates")[0];
-  assert.equal(text(check()), "Check for updates");
-  check().props.onClick();
-  await settle();
-  tree = p.view();
-  assert.equal(text(check()), "Check for updates", "the button label does not change");
-  assert.equal(check().props.disabled, true);
-  assert.equal(text(tree).split("Checking…").length - 1, 1, "Checking… appears once");
-  assert.ok(find(toolbar(), (n) => n.props?.["data-el-last-checked"] !== undefined && text(n) === "Checking…").length);
-  snap.status = "fresh";
-  snap.checkedAt = Date.now();
-  done();
-  await settle();
-  tree = p.view();
-  assert.equal(text(find(toolbar(), (n) => n.props?.["data-el-last-checked"] !== undefined)[0]), "Checked just now");
-  p.stop();
+test("toolbar: one placement, stable Check for updates label, 'Checking…' shown once while EL Hub checks, never Buzz's checker", async () => {
+  // A Mac whose policy download is held open: the check stays running until released.
+  const nav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { value: { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" }, configurable: true, writable: true });
+  let release;
+  let refreshed = 0;
+  const hostService = { runCommand: async () => null, spawn: async () => ({}), request: () => new Promise((r) => { release = () => r({ status: 404, headers: {}, body: "" }); }) };
+  const h = host({ statuses: allInstalled(), refresh: async () => { refreshed++; } });
+  const m = mount({ statuses: allInstalled(), services: { pluginInstaller: h.installer, host: hostService } });
+  const main = m.pages.find((p) => p.id === "main");
+  try {
+    let tree = renderOnce(main);
+    const toolbar = () => find(tree, (n) => n.props?.["data-el-toolbar"] === "plugins")[0];
+    assert.ok(toolbar(), "the plugin toolbar sits outside the page header");
+    assert.equal(find(tree, (n) => n.props?.["data-el-page-header"] !== undefined && find(n, (c) => c.props?.["data-el-action"] === "check-updates").length).length, 0);
+    const check = () => find(toolbar(), (n) => n.props?.["data-el-action"] === "check-updates")[0];
+    const last = () => text(find(toolbar(), (n) => n.props?.["data-el-last-checked"] !== undefined)[0]);
+    assert.equal(text(check()), "Check for updates");
+    assert.equal(last(), "Not checked yet", "EL Hub's own check time, not Buzz's");
+    check().props.onClick();
+    await settle();
+    tree = renderOnce(main);
+    assert.equal(text(check()), "Check for updates", "the button label does not change");
+    assert.equal(check().props.disabled, true);
+    assert.equal(text(tree).split("Checking…").length - 1, 1, "Checking… appears once");
+    assert.equal(last(), "Checking…");
+    release();
+    await settle();
+    tree = renderOnce(main);
+    assert.equal(check().props.disabled, false);
+    assert.equal(last(), "Not checked yet", "a failed check is not a check");
+    assert.equal(refreshed, 0, "Buzz's checker is never asked");
+  } finally {
+    m.stop();
+    if (nav) Object.defineProperty(globalThis, "navigator", nav); else delete globalThis.navigator;
+  }
 });
 
 test("Set me up: the stopped notice clears once statuses change, and can be dismissed", async () => {

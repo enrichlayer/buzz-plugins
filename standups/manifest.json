@@ -11,7 +11,7 @@
     ]
   },
   "updates": {
-    "defaultEnabled": true
+    "defaultEnabled": false
   },
   "host": {
     "commands": [

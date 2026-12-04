@@ -449,12 +449,15 @@ test("reporter publishes one 30315 report, skips unchanged, re-sends on change",
   b.stop();
 });
 
-test("reporter asks Buzz's checker once, publishes update flags, keeps current while the check ages", async (t) => {
+test("reporter never asks Buzz's checker, publishes update flags, keeps current while a check ages", async (t) => {
   t.after(() => { mock.timers.reset(); delete globalThis.localStorage; });
   mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   const rev = (id) => (id === "enrichlayer.deck" ? "d" : "e").repeat(64);
-  let snapshot = { status: "stale", checkedAt: null, candidates: [], errors: [] };
+  // A person who turned Buzz's checks back on for Operator: Buzz lists a candidate on its own.
+  let snapshot = { status: "fresh", checkedAt: NOW, errors: [], candidates: [
+    { token: "tok-deck", id: "enrichlayer.deck", name: "Operator", installedRevision: rev("enrichlayer.deck"), candidateRevision: "9".repeat(64) },
+  ] };
   const listeners = new Set();
   let refreshes = 0;
   const updates = {
@@ -481,7 +484,7 @@ test("reporter asks Buzz's checker once, publishes update flags, keeps current w
   } });
   mock.timers.tick(3000);
   await settle();
-  assert.equal(refreshes, 1, "a stale check is refreshed once");
+  assert.equal(refreshes, 0, "Buzz's checker is off for team plugins: EL Hub never starts it");
   assert.equal(outbox.sent.length, 1);
   const body = JSON.parse(outbox.sent[0].content);
   const v = (id) => LATEST_VERSIONS[id];
@@ -499,7 +502,7 @@ test("reporter asks Buzz's checker once, publishes update flags, keeps current w
   mock.timers.tick(3000);
   await settle();
   assert.equal(outbox.sent.length, 1);
-  assert.equal(refreshes, 1, "no refresh within 12h of the last check");
+  assert.equal(refreshes, 0);
   a.stop();
 });
 

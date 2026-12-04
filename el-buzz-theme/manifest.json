@@ -4,6 +4,6 @@
   "apiVersion": 1,
   "description": "Enrich Layer charcoal surfaces, sage controls and restrained pink accents for dark mode.",
   "updates": {
-    "defaultEnabled": true
+    "defaultEnabled": false
   }
 }

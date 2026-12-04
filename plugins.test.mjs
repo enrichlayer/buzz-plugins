@@ -113,3 +113,11 @@ test("each plugin has one name in its manifest, Hub's catalog and the README", a
 test("the retired Setup plugin is gone", () => {
   assert.throws(() => readFileSync(new URL("./setup/manifest.json", import.meta.url)));
 });
+
+test("Buzz's own update checker is off for every team plugin: EL Hub updates them and announces it", async () => {
+  const { CATALOG } = await import("./hub/plugin.js");
+  for (const row of CATALOG) {
+    const manifest = JSON.parse(readFileSync(new URL(`./${row.source.path}/manifest.json`, import.meta.url), "utf8"));
+    assert.deepEqual(manifest.updates, { defaultEnabled: false }, row.id);
+  }
+});

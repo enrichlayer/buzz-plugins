@@ -64,7 +64,7 @@ The EL Hub page has these parts, top to bottom:
 
 | Part | What it does |
 | --- | --- |
-| **Plugins** | **Team plugins**: each plugin with its state (**Not installed**, **Update available**, **Up to date**, or a dashed **Not checked** when Buzz has not checked it for updates), then **Install** or **Update** when one applies, then **⋯ → Uninstall** for an installed plugin (a plain **Uninstall** button on Buzz versions without the host menu). Uninstall opens the plugin in **Settings → Plugins**; choose **⋯ → Delete** there, and the row turns back to **Install** once it is gone. **Check for updates** runs the silent updater (macOS), then asks Buzz to look now, and shows when Buzz itself last checked; **Update all** opens one Buzz review when two or more updates are waiting. |
+| **Plugins** | **Team plugins**: each plugin with its state (**Not installed**, **Update available**, **Up to date**, or a dashed **Not checked** when Buzz has not checked it for updates), then **Install** or **Update** when one applies, then **⋯ → Uninstall** for an installed plugin (a plain **Uninstall** button on Buzz versions without the host menu). Uninstall opens the plugin in **Settings → Plugins**; choose **⋯ → Delete** there, and the row turns back to **Install** once it is gone. States come from EL Hub's own version check (each plugin's announced version against the versions EL Hub ships with), not from Buzz's checker. **Check for updates** runs the silent updater now (macOS) and shows when EL Hub last read the team policy; **Update all** appears when two or more plugins are out of date. |
 | **Readiness** | Credentials and local services: machine checks (Operator), the Linear connection, team agent roles (Provision) and the theme. Each row shows the last result the plugin recorded in this window and opens the page that runs the check. It opens by itself when something needs attention. |
 | **Team status** | Who on the team is set up (see below). |
 | **Share a setup report** | A plain-text summary of this computer's plugins to copy or send to a channel. Only plugin names, states and short revisions. |
@@ -122,19 +122,15 @@ from `main`, never from a tag, because Buzz never updates a tag-pinned install.
 ### Silent updates (macOS)
 
 On a Mac, EL Hub keeps the team plugins at the versions the team policy pins,
-with no prompt and no click. It has no timer: it runs the steps below once a
-few seconds after it starts, at once whenever Buzz's own checker lists a team
-plugin update it had not listed before (one more run follows if that happens
-during a run), and first when you choose **Check for updates**, **Update** or
-**Update all** (Buzz's own check or review follows only if a plugin is still
-out of date). Once EL Hub has written the policy into Buzz's app data folder,
-Buzz checks each team plugin against its pinned commit, not against `main`, so
-a push to `main` shows no Buzz notice and starts nothing: a newly signed policy
-reaches a Mac when Buzz (and so EL Hub) next starts, or when someone chooses
-**Check for updates** or **Update**. A run reuses what it already verified
-while EL Hub runs: it downloads the policy again, and its signature only when
-the policy changed; the updater keeps its files and downloads one again only
-when its signed SHA-256 changed. A run:
+with no prompt and no click. Buzz's own update checker is off for every team
+plugin (`"updates": { "defaultEnabled": false }` in each manifest), so Buzz
+never shows its own update notice for them. EL Hub runs the steps below about
+15 seconds after it starts and whenever someone chooses **Check for updates**,
+**Update** or **Update all**. Every 5 minutes it downloads the policy alone
+and goes on only when the policy changed or a team plugin's installed
+revision is no longer the one its last run left. One run at a time; a run
+reuses what it already verified while EL Hub runs (the policy's signature is
+checked again only when the policy changed). A run:
 
 1. reads the Buzz version from `/Applications/Buzz.app/Contents/Info.plist`
    and the machine type (`uname -m`);
@@ -162,16 +158,23 @@ installing stays with you, through EL Hub or Buzz's recommendations.
 
 When the update lands, the running Buzz reloads the plugin within about a
 second (an open EL Hub page reloads too) and its row shows **Up to date**.
-Buzz shows no notice. Anything unsigned, mismatched, missing or failing stops
-the run: nothing is changed, **Diagnostics** says why (**silent updates**), and
-Buzz's own update prompt and EL Hub's **Update** stay the way to update. Other
-platforms, and a Buzz version with no published `buzzodz`, behave as before.
+EL Hub announces it with its own notification, **Team plugins updated:
+Linear, Operator**, once per run that moved something, and says nothing when
+nothing changed. When a person is needed, it notifies **Linear needs your OK**
+(at most once a day per plugin; clicking it opens EL Hub): Buzz left the update
+for review because the plugin's host access or publisher changed, or the
+silent path failed (for example no `buzzodz` for this Buzz version) while the
+plugin is out of date. **Diagnostics** says why (**silent updates**). Other
+platforms behave as before, through **Update**.
+
+The updater writes the policy into Buzz's app data folder before it runs
+`buzzodz`, so Buzz never compares freshly updated plugins with an older
+policy. (In the other order Buzz briefly offered the older version back.)
 
 **Risk.** Every push to `main` is a release: CI signs a policy pinning every
 plugin to what `main` now holds, without anyone approving the run, and every Mac
-running EL Hub installs it the next time EL Hub runs its updater (when Buzz
-starts, or when someone chooses **Check for updates** or **Update**), with no
-review in Buzz as long as the code asks for no new host access. Anyone who can
+running EL Hub installs it within about 5 minutes (EL Hub's policy check), with
+no review in Buzz as long as the code asks for no new host access. Anyone who can
 push to `main` (or read the signing key) can therefore ship plugin code to the
 whole team. A signature never expires, so an older signed policy can roll
 people back to older pins. The private key is in Vault at
@@ -195,15 +198,15 @@ it to [`team/buzz-versions.json`](team/buzz-versions.json).
 
 ### Updates
 
-Buzz's own update checker supplies the review that installs an update. When a plugin is out of date, choose **Update** (or **Update all**) to
-open Buzz's update review and confirm it there. If Buzz refuses the request,
-EL Hub asks it to check again and tries once more; if Buzz still refuses, EL Hub
-opens the plugin in **Settings → Plugins** so you can choose **Update** there.
-**Diagnostics** shows what happened on the last try. Reports from older EL Hub versions show
-that the update status was not reported. Select **Check for updates** next to
-the installed count to run the silent updater (on a Mac) and then ask Buzz to
-check now. On a Mac, **Update** and **Update all** also run the silent updater
-first and open Buzz's review only for a plugin that is still out of date.
+On a Mac, **Update** and **Update all** first run the silent updater and are
+done when every chosen plugin is up to date. Otherwise, since Buzz's checker
+is off for team plugins, EL Hub opens the plugin in **Settings → Plugins**
+(**Manage plugins** for **Update all**). There Buzz offers its own update:
+**Review update** for a plugin the team policy manages, or **Check for
+updates** and then **Update** for one it does not. If Buzz does list an update
+(someone turned Buzz's checks back on for a plugin), EL Hub opens Buzz's review
+directly as before. **Diagnostics** shows what happened on the last try.
+Reports from older EL Hub versions show that the update status was not reported.
 
 ### Switch an existing installation to public main
 

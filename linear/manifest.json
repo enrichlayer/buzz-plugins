@@ -21,6 +21,6 @@
     ]
   },
   "updates": {
-    "defaultEnabled": true
+    "defaultEnabled": false
   }
 }

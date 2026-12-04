@@ -7,5 +7,5 @@
     "category": "developer-tools-and-integrations",
     "tags": ["agents", "automation"]
   },
-  "updates": { "defaultEnabled": true }
+  "updates": { "defaultEnabled": false }
 }

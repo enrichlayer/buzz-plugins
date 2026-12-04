@@ -74,5 +74,5 @@
       { "id": "tools-mirror-head", "program": "enrichlayer-tools-mirror" }
     ]
   },
-  "updates": { "defaultEnabled": true }
+  "updates": { "defaultEnabled": false }
 }

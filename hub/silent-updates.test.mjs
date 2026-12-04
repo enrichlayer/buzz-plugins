@@ -10,7 +10,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 
 import {
   POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_SIGNER, SUMS_MARKER, apply, buzzodzAsset, parseSums, runSilentUpdate, schnorrVerify,
-  silentUpdateLines, silentUpdater, teamCandidateKeys, verifyDetached,
+  silentUpdateLines, silentUpdater, silentUnchanged, parseApplyOutput, updateNotifications, NEEDS_OK_GAP_MS, verifyDetached,
 } from "./plugin.js";
 
 const SCRIPT = readFileSync(new URL("./updater.sh", import.meta.url), "utf8").replace(/\n$/, "");
@@ -139,17 +139,6 @@ test("a triggered run reuses what it verified: only the policy is downloaded aga
   assert.equal(c2.binaries, undefined);
 });
 
-test("teamCandidateKeys: team plugins only, stable keys", () => {
-  const snapshot = { status: "fresh", candidates: [
-    { id: "enrichlayer.linear", token: "t", installedRevision: "a", candidateRevision: "b" },
-    { id: "other.plugin", token: "u", installedRevision: "c", candidateRevision: "d" },
-    { id: "enrichlayer.hub", token: "v", installedRevision: "e", candidateRevision: "f" },
-  ] };
-  assert.deepEqual(teamCandidateKeys(snapshot, ["enrichlayer.linear", "enrichlayer.hub"]), ["enrichlayer.hub:e:f", "enrichlayer.linear:a:b"]);
-  assert.deepEqual(teamCandidateKeys(null, ["enrichlayer.linear"]), []);
-  assert.deepEqual(teamCandidateKeys({ candidates: "x" }, ["enrichlayer.linear"]), []);
-});
-
 test("follows GitHub's redirect only to a declared origin", async () => {
   const sumsUrl = `${RELEASES}buzzodz-v${VERSION}/SHA256SUMS`;
   const ok = release({ [sumsUrl]: { redirect: "https://release-assets.githubusercontent.com/x" }, "https://release-assets.githubusercontent.com/x": SUMS });
@@ -265,6 +254,17 @@ test("updater.sh: verifies, runs buzzodz and installs the policy", () => {
   assert.equal(readFileSync(join(s.root, "curl.log"), "utf8"), "");
 });
 
+test("updater.sh: Buzz's copy of the policy is written before buzzodz runs, never after", () => {
+  // Buzz compares installs with the policy in its folder; an older policy there during the apply made it
+  // offer the old version. The stub buzzodz records what Buzz's copy held when it ran.
+  const binary = "#!/bin/sh\ncat \"$HOME/Library/Application Support/xyz.block.buzz.desktop/managed-plugins.json\" > \"$HOME/seen\"\n";
+  const s = sandbox({ binary });
+  writeFileSync(join(s.app, "managed-plugins.json"), JSON.stringify({ version: 2, source: "Enrich Layer", plugins: [], old: true }));
+  const r = s.exec([s.args[0], s.args[1], ASSET, sha(binary), s.args[4]]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(join(s.root, "home/seen"), "utf8"), POLICY);
+});
+
 test("updater.sh: bad checksum fails closed and runs nothing", () => {
   const s = sandbox({ binary: "#!/bin/sh\ntouch \"$HOME/ran\"\n" });
   const r = s.exec();
@@ -340,46 +340,6 @@ test("a candidate that arrives mid-run gets one more run after it", async () => 
   assert.equal(runs, 2);
 });
 
-test("EL Hub runs the updater at once for each new team update Buzz lists", async () => {
-
-  const React = { createElement: () => null, useState: (v) => [v, () => {}], useEffect: () => {}, useSyncExternalStore: (_s, g) => g() };
-  let snapshot = { status: "fresh", candidates: [] };
-  let listener = null;
-  const installer = { updates: { getSnapshot: () => snapshot, subscribe: (fn) => { listener = fn; return () => { listener = null; }; } } };
-  const requested = [];
-  // Count runs by Buzz version reads: unreadable here, so each run reads it again and stops.
-  const nav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
-  Object.defineProperty(globalThis, "navigator", { value: MAC, configurable: true, writable: true });
-  const host = { runCommand: async (id) => { if (id === "buzz-version") requested.push(id); return null; }, spawn: async () => ({}), request: async () => ({ status: 404, headers: {}, body: "" }) };
-  const services = { pluginInstaller: installer, host };
-  const cleanups = [];
-  const settle = () => new Promise((r) => setTimeout(r, 20));
-  try {
-    apply({ react: React, reflect: { get: (n) => services[n] }, pages: { register: () => {} }, effect: (fn) => { cleanups.push(fn()); } });
-    await settle();
-    assert.equal(requested.length, 0, "nothing listed: no run before the timer");
-    assert.ok(listener, "subscribed to Buzz's update snapshot");
-    snapshot = { status: "fresh", candidates: [{ id: "enrichlayer.linear", token: "t", installedRevision: "a", candidateRevision: "b" }] };
-    listener();
-    await settle();
-    assert.equal(requested.length, 1, "a new team update starts one run");
-    listener();
-    await settle();
-    assert.equal(requested.length, 1, "the same update listed again does not repeat it");
-    snapshot = { status: "fresh", candidates: [{ id: "other.plugin", token: "u", installedRevision: "c", candidateRevision: "d" }] };
-    listener();
-    await settle();
-    assert.equal(requested.length, 1, "another organization's plugin is not ours to update");
-    snapshot = { status: "fresh", candidates: [{ id: "enrichlayer.linear", token: "t2", installedRevision: "b", candidateRevision: "c" }] };
-    listener();
-    await settle();
-    assert.equal(requested.length, 2, "a newer update starts another run");
-  } finally {
-    cleanups.forEach((c) => c?.());
-    if (nav) Object.defineProperty(globalThis, "navigator", nav); else delete globalThis.navigator;
-  }
-  assert.equal(listener, null, "unsubscribed on cleanup");
-});
 
 test("Update's silent path: done once the rows stop reading out of date, else Buzz's review follows", async () => {
   const { silentThenSettled } = await import("./plugin.js");
@@ -416,4 +376,86 @@ test("CI pins every entry from the template: only commits change, each to the la
   const git = (...a) => run_("git", a, { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim();
   const real = JSON.parse(pinPolicy(template, (entry) => git("rev-list", "-1", "HEAD", "--", `${entry.path}/`)));
   for (const p of real.plugins) assert.equal(git("rev-parse", `${p.commit}:${p.path}`), git("rev-parse", `HEAD:${p.path}`), p.id);
+});
+
+test("the 5-minute check: only the policy is downloaded, and buzzodz runs only when something changed", async () => {
+  const fetched = [];
+  const host = fakeHost();
+  const request = host.request;
+  host.request = async (r) => { fetched.push(r.url); return request(r); };
+  const cache = {};
+  const first = await run(host, { cache });
+  assert.equal(first.outcome, "applied");
+  assert.equal(first.policySha, sha(POLICY));
+  fetched.length = 0;
+  const asked = [];
+  const polled = await run(host, { cache, unchanged: (x) => { asked.push(x); return true; } });
+  assert.deepEqual(polled, { outcome: "unchanged", policySha: sha(POLICY) });
+  assert.deepEqual(asked, [{ policySha: sha(POLICY) }]);
+  assert.deepEqual(fetched, [`${RELEASES}${POLICY_TAG}/managed-plugins.json`]);
+  assert.equal(host.spawned.length, 1, "no buzzodz work");
+  // A badly signed policy fails before the question is asked.
+  const bad = fakeHost({ files: release({ [`${RELEASES}${POLICY_TAG}/managed-plugins.json.sig`]: sign(POLICY, POLICY_MARKER, generateSecretKey()) }) });
+  assert.equal((await run(bad, { unchanged: () => true })).outcome, "failed");
+
+  const last = { policySha: "a", revisions: { x: "r1", y: null } };
+  assert.equal(silentUnchanged({ last, policySha: "a", revisions: { x: "r1", y: null } }), true);
+  assert.equal(silentUnchanged({ last: null, policySha: "a", revisions: {} }), false, "nothing applied yet");
+  assert.equal(silentUnchanged({ last, policySha: "b", revisions: last.revisions }), false, "a new policy");
+  assert.equal(silentUnchanged({ last, policySha: "a", revisions: { x: "r2", y: null } }), false, "a revision changed");
+  assert.equal(silentUnchanged({ last, policySha: "a", revisions: { x: "r1", y: "r9" } }), false, "a plugin was installed");
+});
+
+// buzzodz plugin managed --apply output, as crates/plugin-manager/src/main.rs print_managed writes it.
+const APPLY_OUTPUT = `Policy: /Users/x/Library/Application Support/enrichlayer.hub/managed-plugins.json
+Managed by: Enrich Layer
+Signed by the build's policy signer: automatic entries apply
+
+Updated Linear (enrichlayer.linear) at 0123abcd
+Updated Operator (enrichlayer.deck) at 4567ef01
+enrichlayer.linear       installed, current, updates automatically
+  https://github.com/enrichlayer/buzz-plugins.git main 1111111111111111111111111111111111111111 (linear)
+enrichlayer.deck         installed, current, updates automatically
+  https://github.com/enrichlayer/buzz-plugins.git main 1111111111111111111111111111111111111111 (deck)
+enrichlayer.provision    installed, update available, updates automatically
+  https://github.com/enrichlayer/buzz-plugins.git main 1111111111111111111111111111111111111111 (provision)
+enrichlayer.unfurl       not installed, updates automatically
+  https://github.com/enrichlayer/buzz-plugins.git main 1111111111111111111111111111111111111111 (unfurl)
+Could not apply managed plugin enrichlayer.review: Commit x is not on main
+other.plugin             installed, update available
+`;
+const IDS = ["enrichlayer.linear", "enrichlayer.deck", "enrichlayer.provision", "enrichlayer.unfurl", "enrichlayer.review"];
+const NAMES = { "enrichlayer.linear": "Linear", "enrichlayer.deck": "Operator", "enrichlayer.provision": "Provision", "enrichlayer.unfurl": "el-unfurl", "enrichlayer.review": "Reviews" };
+
+test("parseApplyOutput: what moved, and what Buzz left for a person", () => {
+  assert.deepEqual(parseApplyOutput(APPLY_OUTPUT, IDS), { updated: ["enrichlayer.linear", "enrichlayer.deck"], needsOk: ["enrichlayer.provision", "enrichlayer.review"] });
+  assert.deepEqual(parseApplyOutput("", IDS), { updated: [], needsOk: [] });
+  assert.deepEqual(parseApplyOutput(APPLY_OUTPUT, ["enrichlayer.hub"]), { updated: [], needsOk: [] }, "only the ids asked for count (other.plugin is not ours)");
+});
+
+test("notifications: updated after a run that moved plugins, needs your OK once a day per plugin, nothing otherwise", () => {
+  const now = 1_800_000_000_000;
+  const applied = { outcome: "applied", output: APPLY_OUTPUT };
+  let r = updateNotifications({ result: applied, names: NAMES, now });
+  assert.deepEqual(r.notes.map((n) => [n.kind, n.body]), [
+    ["updated", "Team plugins updated: Linear, Operator"],
+    ["needs-ok", "Provision, Reviews need your OK"],
+  ]);
+  assert.deepEqual(r.lastNeedsOk, { "enrichlayer.provision": now, "enrichlayer.review": now });
+  // Within a day the same plugins are not announced again; the informational one is per applied change.
+  const later = updateNotifications({ result: applied, names: NAMES, lastNeedsOk: r.lastNeedsOk, now: now + 60_000 });
+  assert.deepEqual(later.notes.map((n) => n.kind), ["updated"]);
+  const nextDay = updateNotifications({ result: applied, names: NAMES, lastNeedsOk: r.lastNeedsOk, now: now + NEEDS_OK_GAP_MS });
+  assert.deepEqual(nextDay.notes.map((n) => n.body).at(-1), "Provision, Reviews need your OK");
+  // One plugin left: singular.
+  r = updateNotifications({ result: { outcome: "applied", output: "enrichlayer.provision    installed, update available\n" }, names: NAMES, now });
+  assert.deepEqual(r.notes.map((n) => n.body), ["Provision needs your OK"]);
+  // Nothing changed: no notification.
+  assert.deepEqual(updateNotifications({ result: { outcome: "applied", output: "enrichlayer.linear       installed, current\n" }, names: NAMES, now }).notes, []);
+  assert.deepEqual(updateNotifications({ result: { outcome: "unchanged" }, names: NAMES, outdated: ["enrichlayer.linear"], now }).notes, []);
+  // The silent path failed (no buzzodz for this Buzz): each out-of-date plugin needs a person; skipped runs never notify.
+  const failed = updateNotifications({ result: { outcome: "failed", reason: "no buzzodz for Buzz 1.0.13" }, names: NAMES, outdated: ["enrichlayer.linear"], now });
+  assert.deepEqual(failed.notes.map((n) => n.body), ["Linear needs your OK"]);
+  assert.deepEqual(updateNotifications({ result: { outcome: "failed" }, names: NAMES, outdated: [], now }).notes, [], "nothing out of date");
+  assert.deepEqual(updateNotifications({ result: { outcome: "skipped", reason: "not macOS" }, names: NAMES, outdated: ["enrichlayer.linear"], now }).notes, []);
 });
