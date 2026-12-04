@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 
-import { MAX_PREVIEWS, addVersion, addVersions, catalog, compareStable, compareVersions, keepVersions, newReleases, wantedVersions } from "./buzz-versions.mjs";
+import { addVersion, catalog, compareStable, newStableRelease } from "./buzz-versions.mjs";
 import { effectiveHost, hostChanges, signDetached } from "./managed-policy.mjs";
 import { POLICY_MARKER, verifyDetached } from "../hub/plugin.js";
 
@@ -55,53 +55,18 @@ test("sign-policy signs exactly as Buzz's sign-policy (kind 1064, x = SHA-256, t
 
 const rel = (tag, prerelease = false, draft = false) => ({ tag_name: tag, prerelease, draft });
 
-test("semver order: previews before their release, numeric identifiers", () => {
-  const sorted = ["1.0.12", "1.0.12-preview.10", "1.0.11", "1.0.12-preview.2", "1.0.12-preview.9", "1.0.10", "1.0.12-beta.1", "1.0.100-preview.1"]
-    .sort(compareVersions);
-  assert.deepEqual(sorted, ["1.0.10", "1.0.11", "1.0.12-beta.1", "1.0.12-preview.2", "1.0.12-preview.9", "1.0.12-preview.10", "1.0.12", "1.0.100-preview.1"]);
-  assert.equal(compareVersions("1.0.12-preview.4", "1.0.12-preview.4"), 0);
-  assert.ok(compareVersions("1.0.12-preview", "1.0.12-preview.1") < 0);
-  assert.ok(compareStable("1.0.9", "1.0.10") < 0);
-});
-
-test("the hourly run builds new stable and preview releases, bounded", () => {
+test("only a newer stable block/buzz-app release is picked up; previews never are", () => {
   const listed = ["1.0.12-preview.3", "1.0.11"];
-  assert.deepEqual(newReleases([rel("v1.0.12-preview.4", true), rel("v1.0.12-preview.3", true), rel("v1.0.11"), rel("v1.0.1")], listed), ["1.0.12-preview.4"], "a new preview");
-  assert.deepEqual(newReleases([rel("v1.0.12-preview.3", true), rel("v1.0.11")], listed), [], "nothing new");
-  assert.deepEqual(newReleases([rel("v1.0.12"), rel("v1.0.12-preview.4", true), rel("v1.0.11")], listed), ["1.0.12"], "a new stable; previews before it are not wanted");
-  assert.deepEqual(newReleases([rel("v1.0.13-preview.1", true), rel("v1.0.12")], listed), ["1.0.13-preview.1", "1.0.12"]);
-  assert.deepEqual(newReleases([rel("v1.0.12-preview.5", false), rel("v1.0.11")], listed), ["1.0.12-preview.5"], "a preview tag is a preview, flag or not");
-  assert.deepEqual(newReleases([rel("v1.0.13", false, true), rel("v1.0.13-preview.1", true, true), rel("v1.0.11")], listed), [], "drafts are skipped");
-  assert.deepEqual(newReleases([rel("v1.0.13", true), rel("v1.0.11")], listed), [], "a plain tag marked pre-release is skipped");
-  assert.deepEqual(newReleases([rel("v1.0.10"), rel("v1.0.9")], listed), [], "an older stable is never built (it would be trimmed again)");
-  assert.deepEqual(newReleases([rel("v1.0.11-preview.1", true), rel("v1.0.11")], listed), [], "a preview older than the stable one");
-  assert.deepEqual(newReleases([rel("v1.0.10"), rel("v1.0.9")], ["1.0.9-preview.1"]), ["1.0.10"], "no stable listed yet");
-  assert.deepEqual(newReleases([rel("v1.0.12;rm -rf /"), rel("1.0.13"), rel("v1.0.13-x y"), { tag_name: 5 }, null], listed), [], "odd tags are ignored");
-  assert.deepEqual(newReleases([rel("v1.0.100"), rel("v1.0.11")], listed), ["1.0.100"], "numeric order");
-  // A long preview streak: only the newest MAX_PREVIEWS are built.
-  const streak = Array.from({ length: 12 }, (_, i) => rel(`v1.0.12-preview.${i + 1}`, true));
-  const built = newReleases([...streak, rel("v1.0.11")], listed);
-  assert.equal(built.length, MAX_PREVIEWS);
-  assert.equal(built[0], "1.0.12-preview.12");
-  assert.deepEqual(wantedVersions([...streak, rel("v1.0.11")]), ["1.0.12-preview.12", ...built.slice(1), "1.0.11"].slice(0, MAX_PREVIEWS + 1));
-});
-
-test("record trims the list; wanted versions are always kept (no rebuild loop)", () => {
-  assert.deepEqual(addVersions(["1.0.12-preview.3", "1.0.11"], ["1.0.12-preview.4"]), ["1.0.12-preview.4", "1.0.12-preview.3", "1.0.11"]);
-  assert.deepEqual(addVersions(["1.0.12-preview.4", "1.0.12-preview.3", "1.0.11", "1.0.10"], ["1.0.12"]), ["1.0.12", "1.0.11"], "a stable release drops the previews before it and the third stable");
-  assert.deepEqual(keepVersions(["1.0.9", "1.0.12-preview.1", "1.0.11", "1.0.10"]), ["1.0.12-preview.1", "1.0.11", "1.0.10"]);
-  const many = Array.from({ length: 10 }, (_, i) => `1.0.12-preview.${i + 1}`);
-  assert.deepEqual(keepVersions([...many, "1.0.11"]).length, MAX_PREVIEWS + 1);
-  // Whatever the release list, adding what newReleases finds leaves nothing for the next hour.
-  const shapes = [
-    [rel("v1.0.12"), rel("v1.0.12-preview.4", true), rel("v1.0.13-preview.1", true)],
-    [rel("v1.0.10"), rel("v1.0.10-preview.2", true)],
-    Array.from({ length: 9 }, (_, i) => rel(`v1.0.12-preview.${i + 1}`, true)),
-  ];
-  for (const releases of shapes) {
-    const listed = addVersions(["1.0.12-preview.3", "1.0.11"], newReleases(releases, ["1.0.12-preview.3", "1.0.11"]));
-    assert.deepEqual(newReleases(releases, listed), [], JSON.stringify(listed));
-  }
+  assert.equal(newStableRelease([rel("v1.0.12-preview.4", true), rel("v1.0.11"), rel("v1.0.1")], listed), null);
+  assert.equal(newStableRelease([rel("v1.0.12-preview.4", true), rel("v1.0.12"), rel("v1.0.11")], listed), "1.0.12");
+  assert.equal(newStableRelease([rel("v1.0.12-preview.5", false)], listed), null, "a preview tag not marked pre-release is still skipped");
+  assert.equal(newStableRelease([rel("v1.0.13", false, true)], listed), null, "drafts are skipped");
+  assert.equal(newStableRelease([rel("v1.0.13", true)], listed), null, "pre-releases are skipped");
+  assert.equal(newStableRelease([rel("v1.0.10"), rel("v1.0.9")], listed), null, "an older stable is not added");
+  assert.equal(newStableRelease([rel("v1.0.10"), rel("v1.0.9")], ["1.0.9-preview.1"]), "1.0.10", "no stable listed yet");
+  assert.equal(newStableRelease([rel("v1.0.12;rm -rf /"), rel("1.0.13"), { tag_name: 5 }], listed), null, "odd tags are ignored");
+  assert.equal(newStableRelease([rel("v1.0.100"), rel("v1.0.11")], listed), "1.0.100", "numeric order");
+  assert.ok(compareStable("1.0.9", "1.0.10") < 0);
 });
 
 test("adding a version and the catalog EL Hub reads", () => {
