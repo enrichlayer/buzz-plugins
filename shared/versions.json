@@ -1,5 +1,5 @@
 {
-  "release": 38,
+  "release": 39,
   "plugins": {
     "enrichlayer.alerts": {
       "version": 1,
@@ -22,8 +22,8 @@
       "hash": "858aa3f91d92422d"
     },
     "enrichlayer.hub": {
-      "version": 38,
-      "hash": "125126405fb6b510"
+      "version": 39,
+      "hash": "af3728bec544b94a"
     },
     "enrichlayer.linear": {
       "version": 6,
@@ -42,8 +42,8 @@
       "hash": "7db3b83a75af8612"
     },
     "enrichlayer.unfurl": {
-      "version": 6,
-      "hash": "b4779a2ad0260b06"
+      "version": 7,
+      "hash": "26e9f3f63d7fe638"
     }
   }
 }
