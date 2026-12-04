@@ -1,5 +1,5 @@
 import { pathToFileURL } from "node:url";
-import { readReviewById, reviewModel, reviewFindings } from "../review/plugin.js";
+import { readConfirmedReviews, readReviewById, reviewModel, reviewFindings } from "../review/plugin.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { matchFilter, verifyEvent } from "nostr-tools";
@@ -34,7 +34,7 @@ export async function handoff(session, channel, id, expectedHead) {
     { kinds: [9], "#h": [channel], "#e": [id] },
     { kinds: changes, "#E": [id] }, { kinds: changes, "#e": [id] },
   ];
-  const related = await session.readRemote(filters.map(filter => ({ ...filter, limit: 500 })));
+  const related = await readConfirmedReviews(session, filters.map(filter => ({ ...filter, limit: 500 })));
   if (related.length >= 500) throw new Error("Review may be truncated.");
   const model = reviewModel(root, related);
   if (!expectedHead || expectedHead !== model.commit) throw new Error("Review revision changed.");

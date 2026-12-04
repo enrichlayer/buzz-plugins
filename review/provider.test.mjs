@@ -73,3 +73,14 @@ test("hunk content resembling headers preserves paths and subsequent anchors", (
   assert.deepEqual(file.rows.slice(1).map(r => [r.text, r.oldLine ?? r.newLine]),
     [["-- heading",1],["old",2],["++ heading",1],["new",2]]);
 });
+
+test("hosted reference reads recover comments and exclude foreign or ambiguous channels", async () => {
+  const { readConfirmedReviews } = await import("./plugin.js");
+  const ref = ["e", REVIEW_ID, "", "review"];
+  const own = event(9,[ref, ["h","channel"]]);
+  const rows = [own,event(9,[ref,["h","other"]]),event(9,[...own.tags,["h","other"]])];
+  const session = {readRemote: async ([f]) => f["#h"] ? [] : rows.slice(0,f.limit)};
+  const filter = {kinds:[9],"#h":["channel"],"#e":[REVIEW_ID],limit:10};
+  assert.deepEqual(await readConfirmedReviews(session,[filter]),[own]);
+  await assert.rejects(readConfirmedReviews(session,[{...filter,limit:2}]),/truncated/);
+});
