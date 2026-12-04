@@ -33,7 +33,7 @@
     {
       "id": "enrichlayer.hub",
       "path": "hub",
-      "commit": "ddd25de6c190b11b21f383dceec7d37478d6b4ff",
+      "commit": "4ec75b556249afa4ef3eca9d6fa1815aee3db0a3",
       "reference": "main",
       "repository": "https://github.com/enrichlayer/buzz-plugins.git"
     },
@@ -61,7 +61,7 @@
     {
       "id": "enrichlayer.standups",
       "path": "standups",
-      "commit": "ddd25de6c190b11b21f383dceec7d37478d6b4ff",
+      "commit": "4ec75b556249afa4ef3eca9d6fa1815aee3db0a3",
       "reference": "main",
       "repository": "https://github.com/enrichlayer/buzz-plugins.git"
     },
