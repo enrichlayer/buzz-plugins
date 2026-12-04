@@ -443,11 +443,23 @@ Buzz's policy moves an install only when its recorded address is the policy's
 (same scheme, user, host, port and path; an SSH and an HTTPS address of one
 repository differ). When `buzzodz` reports a team plugin *installed from
 another source*, the row says: *Installed from a different address, so EL
-Hub's automatic updates skip it. It keeps working.* To get updates without
-reinstalling: **Settings → Plugins → <plugin> → ⋯ → Check for updates
-automatically**, then approve each update in Buzz. To have EL Hub update it
-instead: **⋯ → Delete**, then **Install** in EL Hub. Buzz refuses a review
-from the team's address for such a plugin, so **Update** cannot help there.
+Hub's automatic updates skip it. It keeps working.* To update it from that
+address: **Settings → Plugins → <plugin> → Check for updates**, then
+**Update**. To have EL Hub update it instead: **⋯ → Delete**, then **Install**
+in EL Hub. A plugin installed from a folder gets only the Delete, then Install
+route (a folder has no update source). Buzz refuses a review from the team's
+address for such a plugin, so EL Hub's **Update** cannot help there. When
+adding a plugin by hand, use the full address
+`https://github.com/enrichlayer/buzz-plugins.git`: Buzz compares addresses as
+written, so an install from `github.com/enrichlayer/buzz-plugins` gets no
+review from **Update**.
+
+A `Could not apply …` line from the updater is a failure, not a held update:
+the row asks to send **Diagnostics** and **Update** still offers Buzz's review;
+no "needs your OK" notification is sent. Failures that do not heal by
+themselves (the updater refused its arguments, Buzz's app data folder cannot be
+written, an unknown Mac model) likewise ask for **Diagnostics** and notify once
+a day, instead of saying there is nothing to do.
 **Diagnostics** shows what happened on the last try.
 Reports from older EL Hub versions show that the update status was not reported.
 

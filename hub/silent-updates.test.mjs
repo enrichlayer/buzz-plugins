@@ -433,10 +433,11 @@ const NAMES = { "enrichlayer.linear": "Linear", "enrichlayer.deck": "Operator", 
 
 test("parseApplyOutput: what moved, and what Buzz left for a person", () => {
   // Updated wins over the "installed, current" line printed after the apply; another source is never moved.
-  assert.deepEqual(parseApplyOutput(APPLY_OUTPUT, IDS), { updated: ["enrichlayer.linear", "enrichlayer.deck"], needsOk: ["enrichlayer.provision", "enrichlayer.review"],
-    current: ["enrichlayer.alerts"], other: ["enrichlayer.chat"] });
-  assert.deepEqual(parseApplyOutput("", IDS), { updated: [], needsOk: [], current: [], other: [] });
-  assert.deepEqual(parseApplyOutput(APPLY_OUTPUT, ["enrichlayer.hub"]), { updated: [], needsOk: [], current: [], other: [] }, "only the ids asked for count (other.plugin is not ours)");
+  // "Could not apply" is a failure, not a review (a held access change prints only "installed, update available").
+  assert.deepEqual(parseApplyOutput(APPLY_OUTPUT, IDS), { updated: ["enrichlayer.linear", "enrichlayer.deck"], needsOk: ["enrichlayer.provision"],
+    current: ["enrichlayer.alerts"], other: ["enrichlayer.chat"], failed: ["enrichlayer.review"] });
+  assert.deepEqual(parseApplyOutput("", IDS), { updated: [], needsOk: [], current: [], other: [], failed: [] });
+  assert.deepEqual(parseApplyOutput(APPLY_OUTPUT, ["enrichlayer.hub"]), { updated: [], needsOk: [], current: [], other: [], failed: [] }, "only the ids asked for count (other.plugin is not ours)");
 });
 
 test("notifications: updated after a run that moved plugins, needs your OK once a day per plugin, nothing otherwise", () => {
@@ -445,21 +446,21 @@ test("notifications: updated after a run that moved plugins, needs your OK once 
   let r = updateNotifications({ result: applied, names: NAMES, now });
   assert.deepEqual(r.notes.map((n) => [n.kind, n.body]), [
     ["updated", "Team plugins updated: Linear, Operator"],
-    ["needs-ok", "Provision, Reviews need your OK: open EL Hub and choose Update all, then approve each in Buzz's review"],
+    ["needs-ok", "Provision needs your OK: open EL Hub and choose Update, then approve it in Buzz's review"],
   ]);
-  assert.deepEqual(r.lastNeedsOk, { "enrichlayer.provision": now, "enrichlayer.review": now });
+  assert.deepEqual(r.lastNeedsOk, { "enrichlayer.provision": now }, "Reviews failed to apply: no needs-OK notification");
   // Within a day the same plugins are not announced again; the informational one is per applied change.
   const later = updateNotifications({ result: applied, names: NAMES, lastNeedsOk: r.lastNeedsOk, now: now + 60_000 });
   assert.deepEqual(later.notes.map((n) => n.kind), ["updated"]);
   const nextDay = updateNotifications({ result: applied, names: NAMES, lastNeedsOk: r.lastNeedsOk, now: now + NEEDS_OK_GAP_MS });
-  assert.deepEqual(nextDay.notes.map((n) => n.body).at(-1), "Provision, Reviews need your OK: open EL Hub and choose Update all, then approve each in Buzz's review");
+  assert.deepEqual(nextDay.notes.map((n) => n.body).at(-1), "Provision needs your OK: open EL Hub and choose Update, then approve it in Buzz's review");
   // One plugin left: singular.
   r = updateNotifications({ result: { outcome: "applied", output: "enrichlayer.provision    installed, update available\n" }, names: NAMES, now });
   assert.deepEqual(r.notes.map((n) => n.body), ["Provision needs your OK: open EL Hub and choose Update, then approve it in Buzz's review"]);
   // Only what buzzodz says Buzz left for review: a plugin EL Hub merely sees as behind (a version the policy does
   // not pin yet) is not sent to a Review update that does not exist.
   r = updateNotifications({ result: { ...applied, policyInstalled: true }, names: { ...NAMES, "enrichlayer.hub": "EL Hub" }, outdated: ["enrichlayer.hub", "enrichlayer.linear"], now });
-  assert.deepEqual(r.notes.at(-1).ids, ["enrichlayer.provision", "enrichlayer.review"]);
+  assert.deepEqual(r.notes.at(-1).ids, ["enrichlayer.provision"]);
   r = updateNotifications({ result: { outcome: "applied", output: "", policyInstalled: true }, names: { ...NAMES, "enrichlayer.hub": "EL Hub" }, outdated: ["enrichlayer.hub"], now });
   assert.deepEqual(r.notes, []);
   // Another organization's policy stays in place (66): only what buzzodz itself reported.
