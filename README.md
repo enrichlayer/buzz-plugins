@@ -388,3 +388,7 @@ It reads only the fixed standups endpoint, accepts no arguments, and returns
 the required roster, verified keys, times and blocker excerpts. No tokens
 are passed to Buzz. Without access, requirements are unavailable and posting
 remains enabled. Other communities do not invoke this helper.
+
+The current helper requires Control Panel attendance version 2. That feed
+accepts top-level updates with a nonempty Today section and treats check-outs
+separately. Install the matching helper when updating the plugin.
