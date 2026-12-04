@@ -654,6 +654,12 @@ Use **Update and reload** for a folder install.
 | **Operator** | [`deck`](deck) | Open Operator to monitor agents and dispatch work. | Runs [local programs](deck/manifest.json) with your access. Requires team services and Tools. Factory message actions require the managed edition. |
 | **Provision** | [`provision`](provision) | Create team agent identities for the signed-in owner. | **Buzz’s access dialog omits native access.** This plugin can list agents, create identities and change agent types through native Buzz commands. Enable only if you trust it and need these actions. |
 
+### el-unfurl post cards
+
+The card is drawn with Buzz's own design tokens (`--radius-container`, `--border-standard`, `--affordance-subtle`, `--text-subtle`, `--space-*`, `--surface-inset`, `--bg-media-glass` and the motion tokens), so it follows Buzz's light and dark palettes: a rounded card with a muted `x.com` source row, the author in bold with the handle muted, the post text, and images attached to the bottom edge with a play mark on video stills.
+
+A post you have seen before paints its card in the first frame when a chat opens: el-unfurl keeps up to 200 posts (author, handle, text and image sizes; no tokens) in Buzz's local storage under `enrichlayer.unfurl.posts.v1`, at most 400,000 characters, least recently used first. It asks X about a stored post at most once a day, in the background, and keeps the card when X does not answer. A new post shows a placeholder card with quiet skeleton lines (static with reduced motion) until X answers; a post that does not exist folds away. Image boxes take their size from the post data before the image arrives, and images are kept in the Cache API (`enrichlayer.unfurl.media.v1`, 32 MB across all stored posts, removed with their post) so they show again without a download.
+
 ## Parked
 
 Linear (web), an embedded linear.app view, is parked on the `parked/linear-web` branch: the embedded view cannot use password managers or passkeys.
