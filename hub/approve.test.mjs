@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 import {
-  APPROVE_CANCELLED, APPROVE_NO_INSTALLER, APPROVE_NO_POLICY, APPROVE_UNAVAILABLE, POLICY_MARKER, POLICY_TAG, RELEASES,
+  APPROVE_CANCELLED, APPROVE_MISS_WINDOW_MS, APPROVE_NO_INSTALLER, APPROVE_TRY_OTHER, APPROVE_NO_POLICY, APPROVE_UNAVAILABLE, POLICY_MARKER, POLICY_TAG, RELEASES,
   approvalSource, approveInBuzz, fetchTeamPolicy, updateStepOutcome,
 } from "./plugin.js";
 
@@ -69,7 +69,7 @@ test("fetchTeamPolicy: the published, signed policy's pins; a bad signature, a w
 
 test("approvalSource: the recorded repository text when it names the same repository and folder, else the policy's", () => {
   const pin = { repository: REPO, reference: "main", path: "linear", commit: FRESH.toUpperCase() };
-  assert.deepEqual(approvalSource(pin, undefined), { repository: REPO, reference: "main", path: "linear", commit: FRESH });
+  assert.deepEqual(approvalSource(pin, undefined), { repository: REPO, reference: "main", path: "linear", commit: FRESH, recorded: false });
   assert.equal(approvalSource(pin, { repository: "https://github.com/enrichlayer/buzz-plugins", path: "linear" }).repository, "https://github.com/enrichlayer/buzz-plugins");
   assert.equal(approvalSource(pin, { repository: "https://github.com/someone/fork.git", path: "linear" }).repository, REPO);
   assert.equal(approvalSource(pin, { repository: REPO.replace(".git", ""), path: "other" }).repository, REPO);
@@ -108,7 +108,10 @@ test("approveInBuzz: no verified policy or no requestInstall opens nothing; unav
   assert.deepEqual(busy, { note: APPROVE_UNAVAILABLE, result: "approve unavailable", moved: [] });
   assert.equal(APPROVE_UNAVAILABLE, "Buzz already has a review open. Finish or close it, then choose Update again.");
   const cancelled = await approveInBuzz({ installer: fakeInstaller(["cancelled"]), policy, ids: ["enrichlayer.linear"], sleep: noSleep });
-  assert.equal(cancelled.note, APPROVE_CANCELLED);
+  assert.equal(cancelled.note, APPROVE_TRY_OTHER);
+  const known = { "enrichlayer.linear": { repository: REPO, path: "linear" } };
+  const cancelledKnown = await approveInBuzz({ installer: fakeInstaller(["cancelled"], { recorded: known }), policy, ids: ["enrichlayer.linear"], sleep: noSleep });
+  assert.equal(cancelledKnown.note, APPROVE_CANCELLED, "with the recorded address known, a cancel is only a cancel");
   assert.equal(updateStepOutcome(cancelled), "cancelled");
   const throwing = { requestInstall: async () => { throw new Error("Plugin installs must be requested by an installed plugin"); } };
   const err = await approveInBuzz({ installer: throwing, policy, ids: ["enrichlayer.linear"], names: { "enrichlayer.linear": "Linear" }, sleep: noSleep });
@@ -125,4 +128,96 @@ test("approveInBuzz: EL Hub's own update is requested last, after every other pl
   assert.deepEqual(installer.calls.map((c) => c.path), ["linear", "hub"]);
   assert.deepEqual(opened, ["enrichlayer.linear", "enrichlayer.hub"]);
   assert.equal(r.result, "approved in Buzz");
+});
+
+// Buzz exposes only the source kind, so EL Hub sends one of the two spellings of the team's address and, after
+// a cancel (how Buzz ends a review that says "already installed from …; remove it first"), the other one.
+const BARE = REPO.replace(/\.git$/, "");
+const memoryStorage = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), map: m }; };
+/** A Buzz whose recorded address for every plugin is `recorded`: any other spelling is cancelled. */
+function recordingBuzz(recorded, { personCancels = 0 } = {}) {
+  const calls = [];
+  const revisions = { "enrichlayer.linear": "r-old", "enrichlayer.hub": "h-old" };
+  return {
+    calls, revisions,
+    getInstallationSource: () => "git",
+    async requestInstall(source) {
+      calls.push(source.repository);
+      assert.equal(source.commit, FRESH, "the pinned commit is always sent");
+      if (source.repository !== recorded || personCancels-- > 0) return "cancelled";
+      revisions[`enrichlayer.${source.path}`] = `r-${calls.length}`;
+      return "updated";
+    },
+  };
+}
+
+test("approveInBuzz: both recorded spellings update, on the first press or the second, and the working one is reused", async () => {
+  const policy = await fetchTeamPolicy({ host: published([entry("enrichlayer.hub", "hub", FRESH), entry("enrichlayer.linear", "linear", FRESH)]), signer });
+  const press = (buzz, storage, id = "enrichlayer.linear", extra = {}) => approveInBuzz({ installer: buzz, policy, ids: [id], names: { [id]: id === "enrichlayer.hub" ? "EL Hub" : "Linear" }, revision: (i) => buzz.revisions[i], sleep: noSleep, storage, now: () => 1_000_000, ...extra });
+
+  // Recorded with .git (EL Hub's Install, the updater): first press.
+  const withGit = recordingBuzz(REPO);
+  assert.equal((await press(withGit, memoryStorage())).result, "approved in Buzz");
+  assert.deepEqual(withGit.calls, [REPO]);
+
+  // Recorded without .git: the first press is refused, the note says only to choose Update again, the second works.
+  const bare = recordingBuzz(BARE);
+  const storage = memoryStorage();
+  const first = await press(bare, storage);
+  assert.equal(first.note, APPROVE_TRY_OTHER);
+  assert.doesNotMatch(first.note, /Delete|remove|reinstall/i);
+  assert.equal(updateStepOutcome(first), "cancelled");
+  assert.equal((await press(bare, storage)).result, "approved in Buzz");
+  assert.deepEqual(bare.calls, [REPO, BARE]);
+  // Remembered: the next update goes straight to the spelling that worked.
+  assert.equal((await press(bare, storage)).result, "approved in Buzz");
+  assert.deepEqual(bare.calls, [REPO, BARE, BARE]);
+});
+
+test("approveInBuzz: EL Hub's own update starts without .git where the updater never applied, with .git where it did", async () => {
+  const policy = await fetchTeamPolicy({ host: published([entry("enrichlayer.hub", "hub", FRESH)]), signer });
+  const press = (buzz, updaterApplied) => approveInBuzz({ installer: buzz, policy, ids: ["enrichlayer.hub"], revision: (i) => buzz.revisions[i], sleep: noSleep, storage: memoryStorage(), updaterApplied });
+  const byHand = recordingBuzz(BARE);
+  assert.equal((await press(byHand, false)).result, "approved in Buzz");
+  assert.deepEqual(byHand.calls, [BARE], "hand-added from the README's older address: one press");
+  const managed = recordingBuzz(REPO);
+  assert.equal((await press(managed, true)).result, "approved in Buzz");
+  assert.deepEqual(managed.calls, [REPO]);
+});
+
+test("approveInBuzz: both spellings refused gives Delete, then install as the last resort; a person's Cancel never pins a spelling", async () => {
+  const policy = await fetchTeamPolicy({ host: published([entry("enrichlayer.hub", "hub", FRESH), entry("enrichlayer.linear", "linear", FRESH)]), signer });
+  let clock = 1_000_000;
+  const press = (buzz, storage, id = "enrichlayer.linear") => approveInBuzz({ installer: buzz, policy, ids: [id], names: { [id]: id === "enrichlayer.hub" ? "EL Hub" : "Linear" }, revision: (i) => buzz.revisions[i], sleep: noSleep, storage, now: () => clock });
+
+  // Recorded from some other address: both spellings refused, then the last-resort text.
+  const elsewhere = recordingBuzz("git@github.com:enrichlayer/buzz-plugins.git");
+  const storage = memoryStorage();
+  assert.equal((await press(elsewhere, storage)).note, APPROVE_TRY_OTHER);
+  clock += 60_000;
+  const both = await press(elsewhere, storage);
+  assert.match(both.note, /^Buzz did not update Linear from either spelling of the team's address\. Choose Update once more; .*⋯ → Delete, then choose Install here\.$/);
+  assert.deepEqual(elsewhere.calls, [REPO, BARE], "only the two spellings of the policy's address are ever sent");
+  const self = recordingBuzz("git@github.com:enrichlayer/buzz-plugins.git");
+  const selfStorage = memoryStorage();
+  await press(self, selfStorage, "enrichlayer.hub");
+  assert.match((await press(self, selfStorage, "enrichlayer.hub")).note, /add EL Hub again as the EL Hub README says\.$/);
+
+  // Recorded with .git, the person cancels: the next press tries without .git (refused), and the one after
+  // is back on .git and works. Bounded: at most three presses after a genuine Cancel.
+  const cancels = recordingBuzz(REPO, { personCancels: 1 });
+  const s2 = memoryStorage();
+  assert.equal((await press(cancels, s2)).note, APPROVE_TRY_OTHER);
+  assert.match((await press(cancels, s2)).note, /^Buzz did not update Linear from either spelling/);
+  assert.equal((await press(cancels, s2)).result, "approved in Buzz");
+  assert.deepEqual(cancels.calls, [REPO, BARE, REPO]);
+
+  // A cancel long after the previous one is a first cancel again, not both refused.
+  const later = recordingBuzz(REPO, { personCancels: 1 });
+  const s3 = memoryStorage();
+  await press(later, s3);
+  clock += APPROVE_MISS_WINDOW_MS + 1;
+  assert.equal((await press(later, s3)).note, APPROVE_TRY_OTHER);
+  assert.equal((await press(later, s3)).result, "approved in Buzz");
+  assert.deepEqual(later.calls, [REPO, BARE, REPO]);
 });

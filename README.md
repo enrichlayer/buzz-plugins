@@ -24,6 +24,9 @@ You only enter the Git repository once. No build or GitHub account is required.
    | Branch or tag | `main` |
    | Folder | `hub` |
 
+   Type the repository address exactly as shown, ending in `.git`: Buzz
+   remembers it as written, and EL Hub's own installs and updates use this form.
+
    <img src="docs/images/hub-git.jpg" width="408" alt="Buzz Git form filled in with the public repository, main and hub">
 
 3. Review **EL Hub** and its requested access. Leave **Enable plugin** on
@@ -430,7 +433,24 @@ in one sentence why the plugin did not update by itself:
 | Another Buzz copy | *EL Hub's automatic updates reach only the main Buzz app, not this copy of Buzz. Choose Update: …* (the updater reported the update, but this Buzz's own installed version did not change) |
 
 If Buzz already has another review open, the note says *Buzz already has a
-review open. Finish or close it, then choose Update again.* **Update all**
+review open. Finish or close it, then choose Update again.*
+
+Buzz offers its **Update** only when the address EL Hub sends is the one it
+recorded for the plugin, written the same way (`.git` counts), and it does not
+tell plugins that address. EL Hub therefore sends one of the two spellings of
+the policy's address, always with the pinned commit: with `.git` (what EL Hub's
+**Install** and the updater record), except for EL Hub itself on a Buzz the
+updater has not applied to, which was usually added by hand without `.git`. When
+the spelling does not match, Buzz's review says the plugin is *already
+installed from …; remove it first* and offers only Cancel; EL Hub cannot tell
+that from a Cancel, so after any cancel the note says *Update cancelled in
+Buzz. Choose Update again.* and the next press uses the other spelling. The
+spelling that worked is remembered for the next update. Only when both were
+cancelled in a row (within 30 minutes) does the note suggest **⋯ → Delete**,
+then **Install** (for EL Hub itself: add it again as above), after one more
+try; the next press starts over, so a real Cancel never fixes a spelling.
+
+**Update all**
 opens one review per plugin, EL Hub last: approving EL Hub's own update
 reloads EL Hub with the new version. In **Set me up**, an update step counts as
 done only when the installed version really changed; a cancelled review stops
@@ -451,8 +471,9 @@ route (a folder has no update source). Buzz refuses a review from the team's
 address for such a plugin, so EL Hub's **Update** cannot help there. When
 adding a plugin by hand, use the full address
 `https://github.com/enrichlayer/buzz-plugins.git`: Buzz compares addresses as
-written, so an install from `github.com/enrichlayer/buzz-plugins` gets no
-review from **Update**.
+written. An install from `https://github.com/enrichlayer/buzz-plugins` (no
+`.git`) still updates through **Update**, on the second press at most (see
+above); any other spelling gets no review from **Update**.
 
 A `Could not apply …` line from the updater is a failure, not a held update:
 the row asks to send **Diagnostics** and **Update** still offers Buzz's review;
