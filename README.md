@@ -261,7 +261,7 @@ Updates without issues use the full card width. Linear URLs appear as links
 on the right. Enable and connect the current Linear plugin for titles, status,
 bare issue keys and the issue detail panel. Standups never needs a Linear key.
 
-[Managed recommendations](team/managed-plugins.json) pin Standups, Linear and
+[Managed recommendations](team/managed-plugins.json) pin all ten required team plugins, including
 EL Hub to a reviewed release. Installation and updates require user review.
 Merge these entries by plugin ID into an existing policy, preserving unrelated
 entries. Signed policies must be reissued by their owner. The archived private
