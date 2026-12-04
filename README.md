@@ -101,7 +101,23 @@ Team status lists people only: bots and agents are left out. The CLI and the
 `hub_get_team_status` agent tool keep the detailed groups (missing, out of date,
 remove, no report) for the team plugins, and give
 each person the same status and Details wording as the table.
-Admins can hide agents that Buzz doesn't mark as agents (Team status → Hide agents).
+Native Buzz agents are identified by their agent records or owner attestations.
+After admitting a standalone bot or service, use the same command for its
+initial profile and every edit. Run `npm ci` and supply `BUZZ_RELAY_URL`,
+`BUZZ_AGENT_PUBKEY` and the matching bot's `BUZZ_PRIVATE_KEY` through the
+integration's environment.
+
+```sh
+node scripts/bot-profile.mjs --name "Build reporter"
+node scripts/bot-profile.mjs --about "Reports build results"
+```
+
+The command merges the supplied fields, enforces the NIP-24 boolean
+`"bot": true`, and verifies the signed profile on the relay. Run it without
+arguments to repair an existing named profile. Buzz CLI's `users set-profile`
+can drop this flag. EL Hub watches for identity and membership changes and
+excludes marked keys from the table and totals.
+For legacy unmarked identities, admins can use Team status → Hide agents.
 
 ### Versions
 

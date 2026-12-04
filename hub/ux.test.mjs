@@ -343,3 +343,39 @@ test("Team status: a member sees only the hidden-agents count, with no controls"
   for (const a of ["hide-agents", "manage-agents", "save-agents"]) assert.equal(find(tree, (n) => n.props?.["data-el-action"] === a).length, 0);
   p.stop();
 });
+
+test("a new member's delayed bot profile removes only that key from the open team table", async () => {
+  const session = teamSession("owner");
+  let deliver;
+  session.observe = (filters) => {
+    let latest;
+    return {
+      snapshot: () => ({ events: [latest] }),
+      subscribe(listener) {
+        deliver = (event) => {
+          assert.ok(filters.some((f) => f.kinds.includes(event.kind) && f.authors?.includes(event.pubkey)));
+          latest = { ...event, created_at: Math.floor(Date.now() / 1000) };
+          session.events.push(latest);
+          listener();
+        };
+        return () => {};
+      },
+    };
+  };
+  const p = page({ react: true, statuses: allInstalled(), session });
+  const names = async () => {
+    p.view();
+    await settle();
+    return find(p.view(), (n) => n.type === "tr" && n.props["data-status"]).map(nameOf);
+  };
+  try {
+    const initial = await names();
+    session.events.push(ev(pk(5), PROFILE_KIND, [], JSON.stringify({ name: "Cat" })));
+    deliver(ev(RELAY, ROSTER_KIND, [...session.events[0].tags, ["member", pk(5), "member"]]));
+    assert.equal((await names()).filter((name) => name === "Cat").length, 2);
+    deliver(ev(pk(5), PROFILE_KIND, [], JSON.stringify({ name: "Cat", bot: true })));
+    assert.deepEqual(await names(), initial);
+  } finally {
+    p.stop();
+  }
+});
