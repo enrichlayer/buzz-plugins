@@ -77,7 +77,7 @@
     {
       "id": "enrichlayer.hub",
       "path": "hub",
-      "commit": "6395966909d7cd503541aa2030843801ddd4c7fb",
+      "commit": "98c8c57039152dec7976b26db2e99bbc9a60da05",
       "reference": "main",
       "repository": "https://github.com/enrichlayer/buzz-plugins.git",
       "update": "automatic"
