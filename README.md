@@ -89,7 +89,7 @@ as a kind 30315 event with `d` = `enrichlayer.hub/status`. The report holds
 plugin IDs, installed or not, the first 12 characters of the installed
 revision digest, whether your Buzz found an update and which plugins we no
 longer use are still installed (`retired`, only when there are any) and when
-your mobile app last registered for notifications (`mobile`, see below),
+the UTC day your mobile app last registered for notifications (`mobile`, see below),
 nothing else. EL Hub reports itself too, so its update state shows like any team
 plugin; a report from an older EL Hub that did not list itself counts EL Hub
 as not reported and lowers nobody's status. The **Team status** table on the EL Hub page loads by itself and lists
@@ -101,20 +101,21 @@ plugins only: **Up to date**, **Partially up to date**, **Not up to date**,
 **Last update** says when their EL Hub last reported (exact time on hover). The
 table updates row by row as reports arrive, without reloading.
 
-**Mobile** says **Yes · 2 days ago** when that person's Buzz mobile app
-registered for notifications in this community, and on which day it last did
-(**today**, **yesterday** or **N days ago**, counted in UTC days; the date is
-on hover), or a quiet **—** when nothing is known, which is not a no. A line
-under the table says so. `hub_get_team_status` and `hub/report.mjs`, which
-have no columns, keep it as a Details line: **Mobile: yes (notifications last
-registered 2 days ago)**. In a narrow window the table becomes one card per
+**Mobile** says **Yes** when that person has used the Buzz mobile app with
+notifications on in this community at least once, or a quiet **—** when
+nothing is known, which is not a no. It never says when: no date or age shows
+in the cell, its hover text, the line under the table, `hub_get_team_status`
+(`mobile: true` or `"unknown"`) or `hub/report.mjs`, which have no columns and
+keep it as a Details line: **Mobile: yes (has used the Buzz mobile app with
+notifications on)**. In a narrow window the table becomes one card per
 person, with the cell labelled **Mobile:**. Turning notifications off also counts as a registration,
-so the line does not say whether notifications are on now. Their own EL Hub
+so it does not say whether notifications are on now. Their own EL Hub
 finds this out by reading their own notification registrations (kind 30350,
 which the relay shows only to them) and adds the day to their report
 (`mobile.seenAt`, rounded down to the start of the UTC day, never the time of
-day), so teammates can see it. EL Hub keeps the day after the registration
-expires, so the line also shows people who used the app once. It cannot tell
+day), which older EL Hubs read to show the column; current EL Hubs show only
+Yes. EL Hub keeps the day after the registration
+expires, so it also shows people who used the app once. It cannot tell
 whether the app is still installed, or iPhone from Android. It shows **—**,
 rather than "no", for someone who never turned notifications on in the mobile
 app, whose EL Hub is not installed, is older or has not been opened since, or
