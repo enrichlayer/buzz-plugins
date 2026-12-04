@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "source": "Enrich Layer",
+  "plugins": [
+    {
+      "id": "enrichlayer.standups",
+      "path": "standups",
+      "commit": "656a41b6b096e560a0907dae2b5d76fb2e473d98",
+      "reference": "main",
+      "repository": "https://github.com/enrichlayer/buzz-plugins.git"
+    },
+    {
+      "id": "enrichlayer.linear",
+      "path": "linear",
+      "commit": "656a41b6b096e560a0907dae2b5d76fb2e473d98",
+      "reference": "main",
+      "repository": "https://github.com/enrichlayer/buzz-plugins.git"
+    },
+    {
+      "id": "enrichlayer.hub",
+      "path": "hub",
+      "commit": "656a41b6b096e560a0907dae2b5d76fb2e473d98",
+      "reference": "main",
+      "repository": "https://github.com/enrichlayer/buzz-plugins.git"
+    }
+  ]
+}
