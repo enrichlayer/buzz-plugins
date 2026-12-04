@@ -842,11 +842,15 @@ export async function linearQuery(host, key, query, variables) {
   return payload.data;
 }
 
+// Inline styles carry Buzz's tokens (block/buzz-app src/shared/design-system/styles/tokens.css) with
+// Buzz's light values as fallbacks; LINEAR_NATIVE_CSS draws the rest. Inputs follow Buzz's search field
+// (search-field.css), buttons Buzz's Button (components.css .buzz-button, capsule), board cards and
+// lanes the conversation cards el-unfurl draws (LinkPreviews.module.css .setup).
 const pageStyle = {
-  fontSize: "13px",
-  lineHeight: 1.5,
+  fontSize: "var(--text-body-sm, .875rem)",
+  lineHeight: "var(--text-body-sm--line-height, 1.4286)",
   boxSizing: "border-box",
-  color: "var(--neutral-12)",
+  color: "var(--text-standard, #0f0f0f)",
   minHeight: 0,
   height: "100%",
   overflow: "auto",
@@ -857,39 +861,40 @@ const styles = {
     ...pageStyle,
     display: "flex",
     flexDirection: "column",
-    gap: "var(--space-3, 12px)",
-    padding: "24px",
+    gap: "var(--space-3, .75rem)",
+    padding: "var(--space-panel-inset, 1.5rem)",
   },
-  row: { display: "flex", gap: "var(--space-2, 8px)", alignItems: "center", flexWrap: "wrap" },
+  row: { display: "flex", gap: "var(--space-2, .5rem)", alignItems: "center", flexWrap: "wrap" },
   input: {
     flex: "1 1 12rem",
     minWidth: 0,
-    padding: "0.375rem 0.5rem",
-    color: "var(--neutral-12)",
-    background: "var(--neutral-2)",
-    border: "1px solid var(--border)",
-    borderRadius: 0,
+    padding: "0 var(--space-control-inset, 1rem)",
+    color: "var(--text-standard, #0f0f0f)",
+    background: "var(--surface-panel, #fff)",
+    border: "1px solid var(--border-prominent, #808080)",
+    borderRadius: "var(--radius-pill, 9999px)",
     font: "inherit",
-    minHeight: "36px",
+    minHeight: "var(--size-control-sm, 2rem)",
     boxSizing: "border-box",
   },
   button: {
-    padding: "0.375rem 0.75rem",
-    color: "var(--neutral-12)",
-    background: "var(--neutral-raised)",
-    border: "1px solid var(--border)",
-    borderRadius: 0,
+    padding: "0 var(--space-4, 1rem)",
+    color: "var(--text-standard, #0f0f0f)",
+    background: "var(--affordance-subtle, #f5f5f6)",
+    border: 0,
+    borderRadius: "var(--radius-capsule, 2.125rem)",
     font: "inherit",
-    minHeight: "36px",
+    fontWeight: "var(--type-weight-semibold, 500)",
+    minHeight: "var(--size-control-sm, 2rem)",
     cursor: "pointer",
   },
   list: { listStyle: "none", margin: 0, padding: 0 },
-  subtle: { color: "var(--neutral-11)" },
-  meta: { color: "var(--neutral-11)", fontSize: "12px", margin: 0 },
+  subtle: { color: "var(--text-subtle, #525252)" },
+  meta: { color: "var(--text-subtle, #525252)", fontSize: "var(--text-caption, .75rem)", margin: 0 },
   body: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0, lineHeight: 1.7, maxWidth: "72ch" },
   comment: {
-    padding: "16px 0",
-    borderTop: "1px solid var(--border)",
+    padding: "var(--space-4, 1rem) 0",
+    borderTop: "1px solid var(--border-standard, #e8e8e8)",
   },
   board: {
     display: "flex",
@@ -899,30 +904,30 @@ const styles = {
     overflowX: "auto",
     overflowY: "hidden",
     alignItems: "stretch",
-    gap: "var(--space-3, 12px)",
-    paddingBottom: "var(--space-3, 12px)",
+    gap: "var(--space-3, .75rem)",
+    paddingBottom: "var(--space-3, .75rem)",
   },
   column: {
     flex: "1 0 clamp(15rem, 22%, 19rem)",
     alignSelf: "stretch",
     boxSizing: "border-box",
     minHeight: "14rem",
-    padding: "var(--space-2, 8px)",
-    background: "transparent",
+    padding: "var(--space-2, .5rem)",
+    background: "var(--surface-inset, #f5f5f6)",
     border: 0,
-    borderRadius: 0,
+    borderRadius: "var(--radius-container, 1rem)",
   },
-  columnTitle: { margin: "0 0 12px", fontSize: "12px", display: "flex", alignItems: "center", gap: "8px", fontWeight: 600 },
+  columnTitle: { margin: "0 0 var(--space-2, .5rem)", padding: "var(--space-1, .25rem) var(--space-2, .5rem)", fontSize: "var(--text-caption, .75rem)", display: "flex", alignItems: "center", gap: "var(--space-2, .5rem)", fontWeight: "var(--type-weight-semibold, 500)" },
   card: {
     position: "relative",
     display: "grid",
-    gap: "var(--space-2, 8px)",
-    marginBottom: "var(--space-2, 8px)",
-    padding: "12px",
-    color: "var(--neutral-12)",
-    background: "var(--neutral-raised)",
-    border: "1px solid var(--border)",
-    borderRadius: 0,
+    gap: "var(--space-1, .25rem)",
+    marginBottom: "var(--space-2, .5rem)",
+    padding: "var(--space-3, .75rem)",
+    color: "var(--text-standard, #0f0f0f)",
+    background: "var(--surface-panel, #fff)",
+    border: "1px solid var(--border-standard, #e8e8e8)",
+    borderRadius: "var(--radius-row, 1rem)",
   },
   cardButton: {
     padding: 0,
@@ -933,7 +938,7 @@ const styles = {
     font: "inherit",
     cursor: "pointer",
   },
-  cardTitle: { display: "block", marginTop: "4px", paddingRight: "16px", lineHeight: 1.45 },
+  cardTitle: { display: "block", marginTop: "var(--space-1, .25rem)", paddingRight: "var(--space-4, 1rem)", lineHeight: 1.45 },
 };
 
 const boardSelectStyle = { ...styles.input, width: "100%", fontSize: "12px", cursor: "pointer" };
@@ -1233,10 +1238,137 @@ ${RELAY_WIDTHS.map((width) => `@container el-journey (min-width:${width}rem) {
 @media (prefers-reduced-motion: reduce) { [data-el-linear] * { transition: none !important; } }
 `;
 
+// Linear's own Buzz-native look, drawn on top of the pinned shared component styles
+// (BUZZ_COMPONENT_CSS, still injected): :root×4 outranks them, and the few properties they force with
+// !important are forced back here. It restyles shape, spacing and type only; icons, labels, focus rings
+// and the data-el-* hooks stay. Colours come from Buzz's tokens (block/buzz-app
+// src/shared/design-system/styles tokens.css, components.css) with Buzz's light value as the fallback,
+// so the Enrich Layer theme (el-buzz-theme), which writes those same tokens, still shows through; where
+// the theme's palette is applied, the primary button and state icons take its accent and status
+// tokens, as the shared styles do. Models, by surface:
+//   page header and section titles: content-header.css / typography (.text-heading, caption labels);
+//   buttons: .buzz-button (capsule; data-variant="subtle" fill; "prominent" for the primary action);
+//   search and selects: search-field.css (.search-field: pill, --surface-panel, --border-prominent);
+//   List / Board toggle: .buzz-tabs[data-variant="segmented"];
+//   issue rows and group heads: .navigation-item / .navigation-section-heading (rounded rows, no rules);
+//   board lanes and cards, notices, the key form: el-unfurl's card (LinkPreviews.module.css .setup);
+//   the move menu: .buzz-menu-popup; badges: .buzz-badge; the issue panel: Panels.module.css, its
+//   properties as .buzz-preference-row rows (label left, value right).
+const R = ":root:root:root:root";
+const LINEAR_NATIVE_CSS = `
+${R} [data-el-linear] { --el-control-min-height: var(--size-control-sm, 2rem); color: var(--text-standard, #0f0f0f); }
+${R} [data-el-linear] ::selection { background: var(--affordance-selected, #e8e8e8); }
+${R} [data-el-linear] { scrollbar-color: var(--border-standard, #e8e8e8) transparent; }
+${R} [data-el-linear] input::placeholder { color: var(--text-subtle, #525252); }
+${R} [data-el-linear] input { caret-color: var(--text-standard, #0f0f0f); }
+${R} [data-el-linear] :is(button,input,select) { transition: background-color var(--duration-state, 150ms) var(--easing-state, ease), color var(--duration-state, 150ms) var(--easing-state, ease); }
+${R} [data-el-linear] button:hover:not(:disabled) { background: var(--affordance-subtle-hover, #f1f1f2) !important; }
+${R} [data-el-linear] :is(button,input,select,textarea,summary,a):focus-visible { outline: 2px solid var(--border-focus, #000); outline-offset: 2px; }
+${R} [data-el-linear] :disabled { opacity: .5; }
+/* The shared styles force square corners and 36px fields with !important; Buzz's shapes are forced back. */
+${R} [data-el-linear] :is(input:not([type=checkbox]):not([type=radio]),select) { height: var(--size-control-sm, 2rem) !important; min-height: var(--size-control-sm, 2rem) !important; padding-inline: var(--space-control-inset, 1rem) !important; border-radius: var(--radius-pill, 9999px) !important; }
+${R} [data-el-linear] button:not(.el-issue-row):not(.el-card-title) { border-radius: var(--radius-capsule, 2.125rem) !important; }
+${R} [data-el-linear] select:not([size]):not([multiple]) { padding-inline-end: calc(var(--space-control-inset, 1rem) + 1.5rem) !important; }
+/* Page frame (content-header.css): title in Buzz's heading size, quiet captions, Buzz's panel inset. */
+${R} [data-el-page-stack] { display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: var(--space-4, 1rem); box-sizing: border-box; padding: var(--space-panel-inset, 1.5rem); }
+${R} [data-el-page-header] { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3, .75rem) var(--space-4, 1rem); margin: 0; min-width: 0; }
+${R} [data-el-page-header] > :first-child { min-width: 0; }
+${R} [data-el-linear] [data-el-page-title] { font-family: inherit; color: var(--text-standard, #0f0f0f); font-size: var(--text-heading-sm, 1.25rem) !important; line-height: 1.3; font-weight: var(--type-weight-semibold, 500); letter-spacing: -.01em; margin: 0; overflow-wrap: anywhere; }
+${R} [data-el-linear] [data-el-section-title] { font-family: inherit; font-size: var(--text-caption, .75rem) !important; line-height: var(--text-caption--line-height, 1.3333); font-weight: var(--type-weight-semibold, 500); letter-spacing: normal; text-transform: none; color: var(--text-subtle, #525252); margin: 0; }
+${R} [data-el-linear] h1:not([data-el-page-title]) { font-size: var(--text-heading-sm, 1.25rem) !important; font-weight: var(--type-weight-semibold, 500); letter-spacing: -.01em; }
+${R} [data-el-linear] .el-count, ${R} [data-el-badge] { display: inline-flex; align-items: center; min-height: 1.25rem; box-sizing: border-box; padding: var(--space-half, .125rem) var(--space-1h, .375rem); border: 0; border-radius: var(--radius-pill, 9999px); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font: inherit; font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333); font-weight: var(--type-weight-semibold, 500); text-transform: none; letter-spacing: normal; white-space: nowrap; }
+${R} [data-el-button] { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-control-sm, 2rem); padding: 0 var(--space-4, 1rem); border: 0; border-radius: var(--radius-capsule, 2.125rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-standard, #0f0f0f); font: inherit; font-size: var(--text-body-sm, .875rem); font-weight: var(--type-weight-semibold, 500); cursor: pointer; }
+${R} [data-el-button]:hover { background: var(--affordance-subtle-hover, #f1f1f2); }
+/* Primary action: .buzz-button[data-variant="prominent"]. */
+${R} [data-el-linear] .el-primary { background: var(--affordance-prominent, #0f0f0f) !important; color: var(--text-on-prominent, #fff) !important; font-weight: var(--type-weight-semibold, 500); }
+${R} [data-el-linear] .el-primary:hover:not(:disabled) { background: var(--affordance-prominent, #0f0f0f) !important; opacity: .88; }
+/* With the Enrich Layer theme's palette applied, the primary takes its accent, as [data-el-emphasis=primary] does. */
+${R}:is([data-el-buzz-theme-status=active],[data-el-buzz-theme-status=check]) [data-el-linear] .el-primary,
+${R}:is([data-el-buzz-theme-status=active],[data-el-buzz-theme-status=check]) [data-el-linear] .el-primary:hover:not(:disabled) { background: var(--component-button-primary-bg, var(--main, var(--accent-9))) !important; color: var(--component-button-primary-fg, var(--accent-contrast, var(--neutral-1, #151715))) !important; }
+/* State icons: with the Enrich Layer theme present, its status colours (warning, success). */
+${R}[data-el-buzz-theme] [data-el-linear] [data-state-type=started] .el-state-icon { color: var(--icon-status-progress, var(--amber-11, #efc078)); }
+${R}[data-el-buzz-theme] [data-el-linear] [data-state-type=completed] .el-state-icon { color: var(--icon-status-complete, var(--accent-11)); }
+${R} [data-el-linear] .el-copy-link, ${R} [data-el-linear] .el-back { background: transparent !important; }
+/* List / Board: .buzz-tabs[data-variant="segmented"]. */
+${R} [data-el-linear] .el-segments { --el-control-min-height: calc(var(--size-control-sm, 2rem) - 2 * var(--space-1, .25rem)); min-height: 0; display: inline-flex; gap: var(--space-1, .25rem); padding: var(--space-1, .25rem); border: 0; border-radius: var(--radius-pill, 9999px) !important; background: var(--surface-inset, #f5f5f6); }
+${R} [data-el-linear] .el-segments button { min-width: 4.5rem; min-height: calc(var(--size-control-sm, 2rem) - 2 * var(--space-1, .25rem)) !important; padding: 0 var(--space-3, .75rem) !important; border-radius: var(--radius-pill, 9999px) !important; background: transparent !important; color: var(--text-subtle, #525252) !important; }
+${R} [data-el-linear] .el-segments button:hover:not([aria-pressed=true]) { background: var(--affordance-subtle-hover, #f1f1f2) !important; color: var(--text-standard, #0f0f0f) !important; }
+${R} [data-el-linear] .el-segments button[aria-pressed=true] { background: var(--surface-control-selected, #fff) !important; color: var(--text-control-selected, #0f0f0f) !important; box-shadow: var(--shadow-xs, 0 1px 2px rgba(0,0,0,.05)); font-weight: var(--type-weight-semibold, 500); }
+/* Issue list: .navigation-item rows (rounded, hover fill, no rules) under a caption header. */
+${R} [data-el-linear] .el-list-head { padding: var(--space-1, .25rem) var(--space-3, .75rem); border: 0; color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); }
+${R} [data-el-linear] button.el-issue-row { min-height: var(--size-control, 2.5rem); padding: var(--space-2, .5rem) var(--space-3, .75rem) !important; border: 0; border-radius: var(--radius-row, 1rem) !important; background: transparent !important; align-items: center; }
+${R} [data-el-linear] button.el-issue-row:hover { background: var(--affordance-row-hover, #f5f5f6) !important; }
+${R} [data-el-linear] .el-issue-title { font-weight: var(--type-weight-semibold, 500); }
+${R} [data-el-linear] :is(.el-issue-id, .el-col-extra, .el-group-count, .el-card-meta, .el-refresh, .el-column-empty) { color: var(--text-subtle, #525252); }
+${R} [data-el-linear] .el-assignment-groups { gap: var(--space-4, 1rem); }
+${R} [data-el-linear] .el-assignment-groups .el-group-head { min-height: var(--size-row, 2rem); padding: 0 var(--space-3, .75rem); border: 0; border-radius: var(--radius-row, 1rem); background: transparent; font-size: var(--text-caption, .75rem) !important; color: var(--text-subtle, #525252); }
+${R} [data-el-linear] .el-assignment-groups .el-group-head .el-state { font-weight: var(--type-weight-semibold, 500); color: var(--text-standard, #0f0f0f); }
+${R} [data-el-linear] .el-assignment-groups button.el-issue-row { min-height: var(--size-row, 2rem); padding: var(--space-1h, .375rem) var(--space-3, .75rem) !important; }
+/* Board: lanes on --surface-inset, cards drawn like Buzz's conversation cards. */
+${R} [data-el-linear] .el-column { border-top: 0 !important; padding-top: var(--space-2, .5rem) !important; }
+${R} [data-el-linear] .el-column .el-count { background: var(--surface-panel, #fff); }
+${R} [data-el-linear] .el-column[data-drop] { background: var(--affordance-subtle-hover, #f1f1f2); }
+${R} [data-el-linear] .el-board-card { border-radius: var(--radius-row, 1rem) !important; transition: border-color var(--duration-state, 150ms) var(--easing-state, ease); }
+${R} [data-el-linear] .el-board-card:hover { border-color: var(--border-prominent, #808080); }
+${R} [data-el-linear] .el-board-card .el-card-title:hover { background: transparent !important; }
+${R} [data-el-linear] .el-board-card[data-insert]::before, ${R} [data-el-linear] .el-board-end[data-insert]::before { height: 2px; border-radius: var(--radius-pill, 9999px); background: var(--border-focus, #000); }
+${R} [data-el-linear] .el-drag-preview { padding: var(--space-2, .5rem) var(--space-3, .75rem); border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-row, 1rem); background: var(--surface-panel, #fff); box-shadow: var(--shadow-popover, 0 8px 24px rgba(0,0,0,.12)); }
+${R} [data-el-linear] .el-card-actions summary { border-radius: var(--radius-pill, 9999px); color: var(--text-subtle, #525252); }
+${R} [data-el-linear] .el-card-actions summary:hover { background: var(--affordance-subtle-hover, #f1f1f2); }
+${R} [data-el-linear] .el-move-menu { gap: 0; padding: var(--space-1, .25rem); border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); background: var(--surface-panel, #fff); box-shadow: var(--shadow-popover, 0 8px 24px rgba(0,0,0,.12)); }
+${R} [data-el-linear] .el-move-menu button { min-height: var(--size-row, 2rem); padding: 0 var(--space-2, .5rem); border-radius: var(--radius-row, 1rem) !important; }
+${R} [data-el-linear] .el-move-menu label { display: grid; gap: var(--space-1, .25rem); margin-top: var(--space-1, .25rem); padding: var(--space-2, .5rem) var(--space-2, .5rem) var(--space-1, .25rem); border-top: 1px solid var(--border-standard, #e8e8e8); }
+/* Contained blocks (notices, key form, credentials, since-last-looked, code): rounded inset containers. */
+${R} [data-el-linear] :is(.el-notice, .el-connect, .el-credentials[open], .el-since, .el-rich-text pre, .el-mirror-graph) { border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem) !important; background: var(--surface-inset, #f5f5f6); }
+${R} [data-el-linear] .el-since-quiet { background: none; border-color: transparent; }
+${R} [data-el-linear] .el-notice { padding: var(--space-3, .75rem) var(--space-4, 1rem); }
+${R} [data-el-linear] .el-connect { padding: var(--space-4, 1rem); }
+${R} [data-el-linear] :is(.el-since li, .el-graph-edges li, .el-handoffs li, .el-events li) { border-top-color: var(--border-standard, #e8e8e8); }
+${R} [data-el-linear] .el-graph-node { border-color: var(--border-standard, #e8e8e8); border-radius: var(--radius-row, 1rem); background: var(--surface-panel, #fff); }
+${R} [data-el-linear] .el-graph-node[aria-current="true"] { border-color: var(--border-focus, #000); }
+${R} [data-el-linear] :is(.el-issue-nav a, .el-direct-link, .el-rich-text a, .el-rel-link) { color: var(--text-standard, #0f0f0f); }
+/* Issue detail, on the page and in Buzz's panel (Panels.module.css): properties as caption/value pairs. */
+${R} [data-el-linear] .el-properties { border-block: 0; padding: 0; gap: var(--space-3, .75rem) var(--space-6, 1.5rem); }
+${R} [data-el-linear] .el-properties dt { color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); }
+${R} [data-el-linear] .el-properties dd { font-size: var(--text-body-sm, .875rem); }
+/* In Buzz's side panel the properties are .buzz-preference-row rows: label left, value right. Below
+   18rem of panel width a row stacks the value under its label. */
+${R} .el-issue-panel [data-el-linear] .el-properties { grid-template-columns: minmax(0,1fr); gap: 0; margin-inline: calc(-1 * var(--space-3, .75rem)); }
+${R} .el-issue-panel [data-el-linear] .el-properties > div { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4, 1rem); min-height: var(--size-row, 2rem); box-sizing: border-box; padding: var(--space-2, .5rem) var(--space-3, .75rem); border-radius: var(--radius-row, 1rem); }
+${R} .el-issue-panel [data-el-linear] .el-properties dt { flex: none; margin: 0; color: var(--text-standard, #0f0f0f); font-size: var(--text-body-sm, .875rem); }
+${R} .el-issue-panel [data-el-linear] .el-properties dd { min-width: 0; text-align: end; color: var(--text-subtle, #525252); }
+${R} .el-issue-panel [data-el-linear] .el-properties dd .el-state { font-size: inherit; }
+@container (max-width: 18rem) {
+  ${R} .el-issue-panel [data-el-linear] .el-properties > div { display: grid; gap: var(--space-half, .125rem); }
+  ${R} .el-issue-panel [data-el-linear] .el-properties dt { color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); }
+  ${R} .el-issue-panel [data-el-linear] .el-properties dd { text-align: start; color: var(--text-standard, #0f0f0f); }
+}
+${R} [data-el-linear] .el-journey { border-bottom-color: var(--border-standard, #e8e8e8); }
+${R} [data-el-linear] .el-rich-text { font-size: var(--text-body, 1rem); }
+${R} [data-el-linear] .el-rich-text code { background: var(--surface-inset, #f5f5f6); border-radius: var(--radius-badge, .375rem); }
+.el-issue-panel { border-inline-start-color: var(--border-standard, #e8e8e8); }
+/* The issue preview under a link or message: el-unfurl's card (LinkPreviews.module.css .setup). */
+${R} a[data-el-linear-preview] {
+  display: flex; flex-direction: column; gap: var(--space-half, .125rem); box-sizing: border-box; width: 32.5rem; max-width: 100%; min-width: 0;
+  margin-block: var(--space-half, .125rem); padding: var(--space-2, .5rem) var(--space-3, .75rem);
+  border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem);
+  background: var(--affordance-subtle, #f5f5f6); color: var(--text-standard, #0f0f0f); text-decoration: none; overflow-wrap: anywhere;
+  font: inherit; font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4286);
+  transition: background-color var(--duration-state, 150ms) var(--easing-state, ease);
+}
+${R} a[data-el-linear-preview]:hover { background: var(--affordance-subtle-hover, #f1f1f2); color: var(--text-standard, #0f0f0f); text-decoration: none; }
+${R} a[data-el-linear-preview]:focus-visible { outline: 2px solid var(--border-focus, #000); outline-offset: 2px; }
+${R} a[data-el-linear-preview] small { font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333); color: var(--text-subtle, #525252); }
+${R} a[data-el-linear-preview] strong { font-weight: var(--type-weight-semibold, 500); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+${R} a[data-el-linear-preview] .el-preview-heading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1, .25rem) var(--space-2, .5rem); }
+${R} a[data-el-linear-preview] [data-el-badge] { min-height: 0; padding: 0 var(--space-1h, .375rem); background: var(--surface-panel, #fff); font-weight: var(--type-weight-semibold, 500); }
+@media (prefers-reduced-motion: reduce) { ${R} :is([data-el-linear], a[data-el-linear-preview]), ${R} :is([data-el-linear], a[data-el-linear-preview]) * { transition: none !important; } }
+`;
+
 export function apply(ctx) {
   announceVersion(); // first, so EL Hub sees this version even if activation fails later
   const sheet = document.createElement("style");
-  sheet.textContent = LINEAR_CSS + BUZZ_COMPONENT_CSS;
+  sheet.textContent = LINEAR_CSS + BUZZ_COMPONENT_CSS + LINEAR_NATIVE_CSS;
   document.head.appendChild(sheet);
   ctx.effect?.(() => () => sheet.remove());
   const React = ctx.react;
