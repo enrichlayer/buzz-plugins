@@ -311,7 +311,7 @@ test("team rows: roster x reports, agents and archived dropped, missing members 
   assert.equal(teamStatusLine(by.Eve), "Out of date: Reviews");
   assert.equal(teamStatusLine(by.Ben), "No report (Hub not installed or never opened)");
   assert.equal(teamStatusLine(by.Cat), "Could not check: Reviews");
-  assert.equal(teamStatusLine(by.Dan), "Old EL Hub: On an old EL Hub. Add the current one from github.com/enrichlayer/buzz-plugins (main, folder hub); delete the old one first only if Buzz says EL Hub is already installed.");
+  assert.equal(teamStatusLine(by.Dan), "Old EL Hub: On an old EL Hub. Add the current one from https://github.com/enrichlayer/buzz-plugins.git (main, folder hub); delete the old one first only if Buzz says EL Hub is already installed.");
   assert.equal(teamStatusLine(by.Owner), "All set & up to date");
   assert.equal(by.Ana.picture, "https://img.example/a.png");
   assert.equal(by.Ben.picture, undefined, "only https pictures");

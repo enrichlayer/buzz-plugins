@@ -387,7 +387,7 @@ test("old EL Hub: a v1 report is classified old-hub, keeps what it lists, and is
   assert.equal(team.counts.upToDate, 1);
   assert.deepEqual(team.rows.map((r) => r.state), ["old-hub", "no-report", "all-set"], "old EL Hub sorts first");
   assert.equal(old.status, "old-hub");
-  assert.equal(OLD_HUB_HINT, "On an old EL Hub. Add the current one from github.com/enrichlayer/buzz-plugins (main, folder hub); delete the old one first only if Buzz says EL Hub is already installed.");
+  assert.equal(OLD_HUB_HINT, "On an old EL Hub. Add the current one from https://github.com/enrichlayer/buzz-plugins.git (main, folder hub); delete the old one first only if Buzz says EL Hub is already installed.");
   assert.match(teamStatusLine(old), /^Old EL Hub: On an old EL Hub\. Add the current one/);
 });
 
@@ -410,7 +410,7 @@ test("old EL Hub on all three surfaces: in-app Team status, hub_get_team_status 
   assert.equal(out.counts.needsAction, 1);
   assert.match(out.summary, /^1 of 2 people need action: 0 no report, 1 old EL Hub, /);
   // CLI text (hub/report.mjs prints formatTeamReport(groupTeam(...))).
-  assert.match(formatTeamReport(groupTeam(team, { now: NOW })), /\nOld EL Hub \(add the current one from main\) \(1\)\n {2}- Ben \(00000000…0002\) · On an old EL Hub\. To fix: in Settings → Plugins → Manage plugins → Add, use github\.com\/enrichlayer\/buzz-plugins on main, folder hub, and approve Buzz's review\. Only if Buzz says EL Hub is already installed: Settings → Plugins → EL Hub → ⋯ → Delete, then add it again the same way\. · Installed: /);
+  assert.match(formatTeamReport(groupTeam(team, { now: NOW })), /\nOld EL Hub \(add the current one from main\) \(1\)\n {2}- Ben \(00000000…0002\) · On an old EL Hub\. To fix: in Settings → Plugins → Manage plugins → Add, use https:\/\/github\.com\/enrichlayer\/buzz-plugins\.git on main, folder hub, and approve Buzz's review\. Only if Buzz says EL Hub is already installed: Settings → Plugins → EL Hub → ⋯ → Delete, then add it again the same way\. · Installed: /);
 });
 
 // ---- Team status: per-plugin states, the overall status and the Details lines, shared by all three surfaces ----
@@ -501,7 +501,7 @@ test("details: plain-text lines per case, accounting for every required plugin",
   assert.deepEqual(text(row({ "r.a": cur, "r.b": cur, "r.c": cur }, { remove: ["Old plugin"] })), ["All plugins installed and up to date.", "Remove: Old plugin"]);
   const old = { ...personStatus({ version: 1, plugins: { "r.a": { state: "installed" }, "r.b": off, "o.x": { state: "installed" } } }, cols), remove: [] };
   assert.deepEqual(text(old), [
-    "On an old EL Hub. To fix: in Settings → Plugins → Manage plugins → Add, use github.com/enrichlayer/buzz-plugins on main, folder hub, and approve Buzz's review. Only if Buzz says EL Hub is already installed: Settings → Plugins → EL Hub → ⋯ → Delete, then add it again the same way.",
+    "On an old EL Hub. To fix: in Settings → Plugins → Manage plugins → Add, use https://github.com/enrichlayer/buzz-plugins.git on main, folder hub, and approve Buzz's review. Only if Buzz says EL Hub is already installed: Settings → Plugins → EL Hub → ⋯ → Delete, then add it again the same way.",
     "Installed: A", "Not installed: B", "(Optional: X installed)",
   ]);
   assert.deepEqual(text({ ...personStatus(undefined, cols), remove: [] }), ["EL Hub is not installed or has never been opened."]);
