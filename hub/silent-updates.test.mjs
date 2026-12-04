@@ -468,11 +468,15 @@ test("notifications: updated after a run that moved plugins, needs your OK once 
   // Nothing changed: no notification.
   assert.deepEqual(updateNotifications({ result: { outcome: "applied", output: "enrichlayer.linear       installed, current\n" }, names: NAMES, now }).notes, []);
   assert.deepEqual(updateNotifications({ result: { outcome: "unchanged" }, names: NAMES, outdated: ["enrichlayer.linear"], now }).notes, []);
-  // The silent path failed: never "needs your OK". Only a failure the person can fix notifies, with what to do.
-  const failed = updateNotifications({ result: { outcome: "failed", reason: "no buzzodz for Buzz 1.0.10", unsupported: { version: "1.0.10", stable: "1.0.11" } }, names: NAMES, outdated: ["enrichlayer.linear"], now });
-  assert.deepEqual(failed.notes.map((n) => [n.kind, n.body]), [["not-updated", "Linear not updated: silent updates need a supported Buzz (this Mac runs 1.0.10). Install the current stable Buzz (1.0.11) from github.com/block/buzz-app/releases/latest."]]);
-  const preview = updateNotifications({ result: { outcome: "failed", reason: "no buzzodz", unsupported: { version: "1.0.12-preview.5", stable: "1.0.11" } }, names: NAMES, outdated: ["enrichlayer.linear"], now });
-  assert.deepEqual(preview.notes, [], "a new preview waiting for its updater: nothing to do, so no notification");
+  // No updater for this Buzz (an old build, a build from source, a preview not built yet): every out-of-date plugin
+  // waits for one approval in Buzz, named, never "reinstall Buzz"; once a day per plugin like needs-ok.
+  const failed = updateNotifications({ result: { outcome: "failed", reason: "no buzzodz for Buzz 1.0.1", unsupported: { version: "1.0.1", stable: "1.0.11" } }, names: NAMES, outdated: ["enrichlayer.linear"], now });
+  assert.deepEqual(failed.notes.map((n) => [n.kind, n.body]), [["needs-ok", "An update for Linear is waiting for your approval: open EL Hub and choose Update"]]);
+  assert.doesNotMatch(failed.notes[0].body, /Install|stable|supported/);
+  const again = updateNotifications({ result: { outcome: "failed", unsupported: { version: "1.0.1", stable: "1.0.11" } }, names: NAMES, outdated: ["enrichlayer.linear"], lastNeedsOk: failed.lastNeedsOk, now: now + 1000 });
+  assert.deepEqual(again.notes, [], "at most once a day per plugin");
+  const preview = updateNotifications({ result: { outcome: "failed", reason: "no buzzodz", unsupported: { version: "1.0.12-preview.5", stable: "1.0.11" } }, names: NAMES, outdated: ["enrichlayer.linear", "enrichlayer.review"], now });
+  assert.deepEqual(preview.notes.map((n) => n.body), [`Updates for ${NAMES["enrichlayer.linear"]}, ${NAMES["enrichlayer.review"]} are waiting for your approval: open EL Hub and choose Update all`], "a preview without its updater yet: same, it may last a while");
   const unreadable = updateNotifications({ result: { outcome: "failed", reason: "unknown Buzz version", problem: "version" }, names: NAMES, outdated: ["enrichlayer.linear"], now });
   assert.deepEqual(unreadable.notes.map((n) => n.body), [`Linear not updated: ${SILENT_PROBLEMS.version.text}`]);
   for (const problem of ["download", "signature", "updater", undefined]) {

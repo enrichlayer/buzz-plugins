@@ -120,7 +120,8 @@ test("updateOffer: Buzz's review at the team's pin when only an approval is miss
 
   const unsupported = updateOffer({ silent: { outcome: "failed", unsupported: { version: "1.0.1", stable: "1.0.11" } }, ids: ["enrichlayer.linear"], names: ["Linear"] });
   assert.equal(unsupported.approve, true);
-  assert.equal(unsupported.text, `EL Hub's automatic updates cannot run on this Buzz version (1.0.1) yet. ${review}`);
+  assert.equal(unsupported.text, `Automatic updates can't run on this Buzz version (1.0.1). ${review}`);
+  assert.doesNotMatch(unsupported.text, /Install|stable|reopen/, "the row leads with what works now");
 
   // Each failure has its own sentence; a download or signature problem opens no review (the list cannot be checked).
   const cases = [
@@ -158,9 +159,10 @@ test("a new preview without a buzzodz yet is told to wait; an old one to install
   const wait = updateOffer({ silent: { outcome: "failed", unsupported: { version: "1.0.12-preview.4", stable: "1.0.11" } }, ids: ["enrichlayer.linear"], names: ["Linear"] });
   assert.equal(wait.approve, true);
   assert.equal(wait.waits, false);
-  assert.equal(wait.text, "EL Hub's automatic updates cannot run on this Buzz version (1.0.12-preview.4) yet. Choose Update: Buzz opens its review, and you approve Linear once.");
-  assert.equal(unsupportedBuzzText("1.0.12-preview.4", "1.0.11"), "Silent updates are waiting for EL Hub's updater for Buzz 1.0.12-preview.4, a new preview release. They resume by themselves once that updater is published. Nothing to do.");
-  assert.match(unsupportedBuzzText("1.0.7-preview.12", "1.0.11"), /This Mac runs Buzz 1\.0\.7-preview\.12, which EL Hub cannot update team plugins on \(an old or unknown version, or a build from source\)\. Install the current stable Buzz \(1\.0\.11\)/);
+  assert.equal(wait.text, "Automatic updates can't run on this Buzz version (1.0.12-preview.4). Choose Update: Buzz opens its review, and you approve Linear once.");
+  // The page notice: what works now first; a supported Buzz only as the optional way back to automatic updates.
+  assert.equal(unsupportedBuzzText("1.0.12-preview.4", "1.0.11"), "Automatic updates can't run on this Buzz version (1.0.12-preview.4). Everything else works: choose Update on a plugin that is out of date and approve it in Buzz. They come back by themselves once EL Hub's updater for this preview is published.");
+  assert.equal(unsupportedBuzzText("1.0.1", "1.0.11"), "Automatic updates can't run on this Buzz version (1.0.1). Everything else works: choose Update on a plugin that is out of date and approve it in Buzz. To get them back (optional), install a supported Buzz such as 1.0.11 from github.com/block/buzz-app/releases/latest.");
 
   assert.match(unsupportedBuzzDetail("1.0.12-preview.4"), /a preview EL Hub has no updater for yet\. On a new preview they resume by themselves once its updater is published; an older preview needs the current stable Buzz\.$/);
   assert.doesNotMatch(unsupportedBuzzDetail("1.0.12-preview.4"), /hour/);
@@ -233,8 +235,8 @@ test("lastCheckText: when EL Hub last checked, or when its last attempt failed a
   const failed = { outcome: "failed", problem: "download", at: now - 120_000 };
   assert.equal(lastCheckText(failed, 0, now), `Last check failed ${ageText(now - 120_000, now)}: could not reach GitHub`);
   assert.equal(lastCheckText(failed, now - 60_000, now), `Checked ${ageText(now - 60_000, now)}`, "a later good check wins");
-  assert.equal(lastCheckText({ outcome: "failed", at: now, unsupported: { version: "1.0.12-preview.5", stable: "1.0.11" } }, 0, now), `Checked ${ageText(now, now)}: waiting for EL Hub's updater for Buzz 1.0.12-preview.5`);
-  assert.equal(lastCheckText({ outcome: "failed", at: now, unsupported: { version: "1.0.1", stable: "1.0.11" } }, 0, now), `Checked ${ageText(now, now)}: Buzz 1.0.1 is not supported`);
+  assert.equal(lastCheckText({ outcome: "failed", at: now, unsupported: { version: "1.0.12-preview.5", stable: "1.0.11" } }, 0, now), `Checked ${ageText(now, now)}: automatic updates can't run on Buzz 1.0.12-preview.5`);
+  assert.equal(lastCheckText({ outcome: "failed", at: now, unsupported: { version: "1.0.1", stable: "1.0.11" } }, 0, now), `Checked ${ageText(now, now)}: automatic updates can't run on Buzz 1.0.1`);
   assert.equal(lastCheckText({ outcome: "skipped", reason: "not macOS", at: now }, 0, now), "Automatic updates are macOS only");
   assert.equal(lastCheckText({ outcome: "skipped", reason: "another update run is in progress", at: now }, 0, now), "Not checked yet");
 });

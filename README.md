@@ -219,13 +219,12 @@ plugin; clicking it opens EL Hub):
   a removed grant as a change too) and the run installed our policy. A plugin
   EL Hub sees as behind for another reason (say, a newer version the policy
   does not pin yet) is never sent there.
-- **Linear not updated: …** when this Buzz version has no `buzzodz` release and
-  is not a new preview (see below), or when EL Hub could not read the Buzz
-  version.
+- **An update for Linear is waiting for your approval: open EL Hub and choose
+  Update** when this Buzz version has no `buzzodz` release (see below).
+- **Linear not updated: …** when EL Hub could not read the Buzz version.
 
 Failures EL Hub retries by itself (GitHub unreachable, an update file that
-fails its signature check, an updater that stopped) and a new preview waiting
-for its updater do not notify: the row, the page header and the toolbar each
+fails its signature check, an updater that stopped) do not notify: the row, the page header and the toolbar each
 say what happened and that there is nothing to do. **Diagnostics** has the
 details (**silent updates**).
 
@@ -237,15 +236,17 @@ below).
 **Supported Buzz versions.** Silent updates work on a Buzz version that has a
 `buzzodz-v<version>` release: the versions in
 [`team/buzz-versions.json`](team/buzz-versions.json), and older ones trimmed
-from it, whose releases stay. On a new preview not built yet (newer than the
-current stable Buzz), EL Hub says *Silent updates are waiting for EL Hub's
-updater for Buzz <version>, a new preview release. They resume by themselves
-once that updater is published. Nothing to do.* No time is promised: the
-build can lag the Buzz release. On any other version (an old or unknown one, or
-Buzz built from source, which reports `1.0.1`), EL Hub shows a notice
-above the plugin list: *Silent updates need a supported Buzz version*, with the
-running version and the current stable Buzz to install from
-`github.com/block/buzz-app/releases/latest`. Its status report says so too, and
+from it, whose releases stay. A Buzz without one (a new preview not built yet,
+an old or unknown version, or Buzz built from source, which reports `1.0.1`) is
+fully usable, for as long as someone stays on it: every out-of-date plugin
+updates through **Update** (see **Manual update**). EL Hub shows an
+informational notice above the plugin list: *Automatic updates can't run on
+this Buzz version (1.0.1). Everything else works: choose Update on a plugin that
+is out of date and approve it in Buzz.* It ends with *To get them back
+(optional), install a supported Buzz such as 1.0.11 from
+github.com/block/buzz-app/releases/latest*, or, on a new preview, *They come
+back by themselves once EL Hub's updater for this preview is published* (no
+time is promised). Its status report says so too, and
 **Team status** flags the person (**Silent updates off: on Buzz 1.0.1 …**, and
 *N on an unsupported Buzz* in the header). The supported versions come from
 `buzz-versions.json` on the `managed-policy` release, written by the buzzodz
