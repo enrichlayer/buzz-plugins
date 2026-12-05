@@ -41,8 +41,15 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
+      # Plugins written in TypeScript (<folder>/src, found by scripts/build-plugins.mjs): strict types, and a
+      # committed plugin.js that is exactly what its src builds to (sync:check checks the build too).
+      - run: npm run typecheck
+      - run: npm run build:check
       - run: npm run sync:check
-      - run: node --test plugins.test.mjs alerts/*.test.mjs enrich/*.test.mjs hub/*.test.mjs linear/*.test.mjs shared/*.test.mjs scripts/*.test.mjs
+      # The listed folders, plus every plugin built from TypeScript, so a converted plugin's tests run with no edit here.
+      - run: |
+          built=$(node scripts/build-plugins.mjs --list | grep -vxE 'alerts|enrich|hub|linear' | sed 's|$|/*.test.mjs|' || true)
+          node --test plugins.test.mjs alerts/*.test.mjs enrich/*.test.mjs hub/*.test.mjs linear/*.test.mjs shared/*.test.mjs scripts/*.test.mjs template/*.test.mjs $built
       - run: |
           node scripts/managed-policy.mjs pin team/managed-plugins.json "$RUNNER_TEMP/managed-plugins.json"
           node scripts/managed-policy.mjs check "$RUNNER_TEMP/managed-plugins.json"

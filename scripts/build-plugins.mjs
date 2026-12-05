@@ -3,6 +3,7 @@
 // listed), into its committed plugin.js, with scripts/plugin-build-config.mjs. docs/converting-a-plugin.md.
 //   node scripts/build-plugins.mjs [folder ...]          write <folder>/plugin.js
 //   node scripts/build-plugins.mjs --check [folder ...]  write nothing; exit 1 naming each stale plugin.js
+//   node scripts/build-plugins.mjs --list                 print the folders it builds, one per line (CI runs their tests)
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -66,6 +67,7 @@ export async function buildAll(folders = sourcePlugins(), { check = false, versi
 export const readVersions = () => JSON.parse(readFileSync(join(root, "shared/versions.json"), "utf8"));
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  if (process.argv.includes("--list")) { if (sourcePlugins().length) console.log(sourcePlugins().join("\n")); process.exit(0); }
   const check = process.argv.includes("--check");
   const named = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
   const folders = named.length ? named : sourcePlugins();

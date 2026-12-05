@@ -1,0 +1,9 @@
+{
+  "id": "{{id}}",
+  "name": "{{name}}",
+  "apiVersion": 1,
+  "description": "{{name}} for Buzz.",
+  "updates": {
+    "defaultEnabled": false
+  }
+}

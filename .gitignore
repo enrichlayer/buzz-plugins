@@ -1,1 +1,3 @@
 node_modules/
+# scripts/new-plugin.test.mjs builds a throwaway plugin here
+.new-plugin-test-*/

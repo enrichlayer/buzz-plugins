@@ -22,7 +22,7 @@ export function tsconfigProblems(folder, text) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const named = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
-  const folders = named.length ? named : sourcePlugins();
+  const folders = named.length ? named : [...sourcePlugins(), "template"];
   const tsc = join(root, "node_modules/.bin/tsc");
   let failed = false;
   for (const folder of folders) {
