@@ -722,7 +722,7 @@ cannot be reached (**Try again**).
 
 ### Team boards and hidden lanes
 
-The page has one toolbar row: a search field (press Enter to search; **×** clears
+The page has one toolbar row: a search field (results update as you type; **×** clears
 the search and goes back to the board), **List / Board**, and **View**. **View**
 holds **Include closed**, the lanes you have hidden and, on the board, how to move
 cards. **Jump to lane** sits at the end of the board's caption line.
@@ -738,6 +738,24 @@ time, while the caption says **Loading…**; the caption counts every issue load
 (**Growth · 213 issues**) and so do the lanes. A view reads at most 1,000 issues
 and then says **First 1,000 issues; search to find others.** If a later page
 fails, the issues already loaded stay and the connection notice offers **Try again**.
+
+Search is instant: each keystroke filters the issues already on this device (the
+view and your other saved views) by ID (`GRO-1449` or `1449`), title, labels, project
+and assignee, ignoring case and accents, and marks the matching text. About 300 ms
+after you stop typing (at once on Enter) it also asks Linear, so a brand-new issue
+is found: Linear's results that are not already shown appear under **More from
+Linear**, with **Searching Linear…** while it runs and **Couldn't reach Linear;
+showing saved issues** if it fails.
+
+The page keeps a saved copy of up to five views (My issues and the team boards
+you open, 1,000 issues each, least recently used dropped first) on this device and
+paints it at once, then reads Linear again. While Buzz runs, every 3 minutes it reads
+only the issues changed since the last sync and updates the saved views (closed,
+moved, unassigned and archived issues drop out); every 30 minutes a view is read in
+full, which also drops deleted issues. It waits while offline and backs off when
+Linear rate limits. The caption says how fresh the view is (**Growth · 307 issues ·
+updated 2 min ago**, or **Syncing…**). Removing or replacing the Linear key deletes
+the saved copy.
 
 **Ask agent** is a button after **View** wherever this Buzz runs one of your agents.
 It is off for you until you first click it: that click turns it on (remembered for you
