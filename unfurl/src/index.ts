@@ -1,0 +1,21 @@
+// el-unfurl for Buzz: link preview cards drawn the way Buzz draws its own. An X post's card shows its text and
+// images (X's oEmbed answer and embed widget, through host.request and host.requestBytes); any other public https
+// page gets a card with its title, description, image and site icon (host.readPage, Buzz 1.0.11 and later), behind
+// every other plugin's previews. One-time and signed links get no card, since every viewer's client would fetch
+// them. Posts, pages and site icons are remembered in local storage and their images, downscaled, in the Cache API,
+// so a card seen before paints in its first frame.
+
+export {
+  POST_STORE_KEY, MAX_STORED_POSTS, MAX_STORE_CHARS, MAX_IMAGE_CACHE_BYTES, REFRESH_AFTER_MS, MAX_POST_AGE_MS,
+  PAGE_STORE_KEY, MISSING_PAGE_REFRESH_MS, MAX_IMAGE_PIXELS, MAX_ICON_PIXELS, SITE_ICON_STORE_KEY, SITE_ICON_REFRESH_MS,
+  MAX_SITE_ICONS, MAX_SITE_ICON_BYTES, IMAGE_SIDE, ICON_SIDE, ANIMATED_KEEP_BYTES,
+} from "./constants";
+export { BUILT_IN_SITE_ICONS, builtInSiteIconHost } from "./site-icons";
+export { publicUrl, normalisePageUrl, youtubeId, oneTimeLink, previewsPage, siteKey } from "./links";
+export { imageFits, imageSize, animatedImage, downscaleImage } from "./images";
+export { fetchPage, pageLayout } from "./pages";
+export { createPostStore, createPageStore, createSiteIconStore } from "./store";
+export { openImageCache } from "./image-cache";
+export { apply } from "./apply";
+
+export const inject = ["react", "conversation", "host"];
