@@ -65,3 +65,23 @@ test("publicationPlan: copies what changed, deletes tests and fixtures gone from
     rmSync(clone, { recursive: true, force: true });
   }
 });
+
+test("publicationPlan: a plugin folder with src/ also publishes its source and the build setup that rebuilds plugin.js", () => {
+  const source = plugin({ "src/index.ts": "export function apply() {}\n" });
+  const lock = { name: "p", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "p", version: "1.0.0" } } };
+  const clone = folder({ "manifest.json": JSON.stringify(manifest), "src/gone.ts": "", "package.json": JSON.stringify({ name: "p", version: "1.0.0", scripts: { test: "node --test" } }, null, 2) + "\n", "package-lock.json": JSON.stringify(lock, null, 2) + "\n" });
+  try {
+    const { write, remove } = publicationPlan(source, clone, "2.0.0");
+    for (const file of ["src/index.ts", "tsconfig.json", "vite.config.ts", "plugin-build-config.mjs"]) assert.ok(file in write, file);
+    assert.ok(Object.keys(write).some((file) => /^vendor\/buzz-author-.*\.tgz$/.test(file)), "the @buzz/author types");
+    assert.deepEqual(remove, ["src/gone.ts"]);
+    const pkg = JSON.parse(write["package.json"]);
+    assert.deepEqual([pkg.version, pkg.scripts.build, pkg.scripts.test], ["2.0.0", "tsc && vite build", "node --test"]);
+    assert.deepEqual(Object.keys(pkg.devDependencies), ["@buzz/author", "typescript", "vite"]);
+    assert.deepEqual(JSON.parse(write["tsconfig.json"]).include, ["src"]);
+    assert.ok(isPublished("src/api.ts") && !isPublished("vite.config.ts"), "the build setup is generated, never deleted as unpublished");
+  } finally {
+    rmSync(source, { recursive: true, force: true });
+    rmSync(clone, { recursive: true, force: true });
+  }
+});

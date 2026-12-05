@@ -4,8 +4,11 @@
 //   npm run publish:enrich -- <clone> [--dry-run]
 // Refuses unless this repository is clean, on main and at origin/main, and enrich/ passes the publication checks
 // (publicationProblems). Copies manifest.json, plugin.js, LICENSE, the tests and fixtures (deleting tests and
-// fixtures enrich/ no longer has), sets package.json and package-lock.json to plugin.js's VERSION, runs the clone's
-// `npm test`, commits "Enrich Layer <version>" with the clone's own git identity, runs Block's checker on that commit
+// fixtures enrich/ no longer has), sets package.json and package-lock.json to plugin.js's VERSION. With enrich/src
+// (TypeScript), also copies src/ and the build setup (buildSetupFiles: tsconfig.json, vite.config.ts,
+// plugin-build-config.mjs, the @buzz/author types in vendor/), adds build and typecheck scripts and their dev
+// dependencies, runs `npm install` and `npm run build` there and refuses unless that rebuilds plugin.js byte for byte.
+// Then runs the clone's `npm test`, commits "Enrich Layer <version>" with the clone's own git identity, runs Block's checker on that commit
 // (undoing it on a FAIL other than "not pushed") and prints the push command. Never touches the clone's README, listing, assets, fonts or workflows, and never pushes.
 // --dry-run: only lists what would change.
 import { execFileSync } from "node:child_process";
@@ -44,7 +47,47 @@ function filesUnder(dir, prefix = "") {
 }
 
 /** Whether a path (relative to the plugin folder or the clone) is one this command publishes and keeps in sync. */
-export const isPublished = (path) => ["manifest.json", "plugin.js", "LICENSE"].includes(path) || /^[^/]+\.test\.mjs$/.test(path) || path.startsWith("fixtures/");
+export const isPublished = (path) => ["manifest.json", "plugin.js", "LICENSE"].includes(path) || /^[^/]+\.test\.mjs$/.test(path) || path.startsWith("fixtures/") || path.startsWith("src/");
+
+/** The @buzz/author types tarball this repository builds with (package.json devDependencies). */
+const rootPackage = () => JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const authorTarball = () => rootPackage().devDependencies["@buzz/author"].replace(/^file:/, "");
+
+/** The public repository's vite.config.ts: this repository's build (plugin-build-config.mjs), version from package.json. */
+export const VITE_CONFIG = `// Builds src/ into plugin.js exactly as Enrich Layer's team repository does (plugin-build-config.mjs, copied from it).
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { defineConfig } from "vite";
+import { pluginViteConfig, versionBlock } from "./plugin-build-config.mjs";
+
+const root = fileURLToPath(new URL(".", import.meta.url));
+const { version } = JSON.parse(readFileSync(new URL("package.json", import.meta.url), "utf8"));
+const { id } = JSON.parse(readFileSync(new URL("manifest.json", import.meta.url), "utf8"));
+export default defineConfig(pluginViteConfig({ root, entry: "src/index.ts", banner: versionBlock(id, version) }));
+`;
+
+/** { path: text or bytes }: the build setup a clone needs to build src/ (only for a plugin folder with src/). */
+export function buildSetupFiles() {
+  const base = JSON.parse(readFileSync(join(root, "tsconfig.base.json"), "utf8"));
+  const tarball = authorTarball();
+  return {
+    "tsconfig.json": `${JSON.stringify({ compilerOptions: base.compilerOptions, include: ["src"] }, null, 2)}\n`,
+    "vite.config.ts": VITE_CONFIG,
+    "plugin-build-config.mjs": readFileSync(join(root, "scripts/plugin-build-config.mjs"), "utf8"),
+    [tarball]: readFileSync(join(root, tarball)),
+  };
+}
+
+/** package.json for a clone that builds src/: build and typecheck scripts, and their pinned dev dependencies. */
+export function withBuild(pkg) {
+  const dev = rootPackage().devDependencies;
+  return {
+    ...pkg,
+    description: "Enrich Layer for Buzz. src/ is the source; npm run build writes plugin.js (committed), which Buzz loads.",
+    scripts: { ...pkg.scripts, build: "tsc && vite build", typecheck: "tsc", test: "node --test" },
+    devDependencies: Object.fromEntries(Object.entries({ ...pkg.devDependencies, "@buzz/author": dev["@buzz/author"], typescript: dev.typescript, vite: dev.vite }).sort(([a], [b]) => (a < b ? -1 : 1))),
+  };
+}
 
 /** The files of the plugin folder dir this command publishes. */
 export const publishedFiles = (dir) => filesUnder(dir).filter(isPublished);
@@ -69,9 +112,9 @@ export function publicationProblems(dir, terms = FORBIDDEN_TERMS) {
 /** The `export const VERSION = "x.y.z";` plugin.js declares, or undefined. */
 export const declaredVersion = (source) => /^export const VERSION = "(\d+\.\d+\.\d+)";$/m.exec(source)?.[1];
 
-/** package.json and package-lock.json texts with their own version set to version. */
-export function versionedPackageFiles(packageText, lockText, version) {
-  const pkg = JSON.parse(packageText);
+/** package.json and package-lock.json texts with their own version set to version (and build setup, with build). */
+export function versionedPackageFiles(packageText, lockText, version, build = false) {
+  const pkg = build ? withBuild(JSON.parse(packageText)) : JSON.parse(packageText);
   const lock = JSON.parse(lockText);
   pkg.version = version;
   lock.version = version;
@@ -87,8 +130,15 @@ export function publicationPlan(dir, clone, version) {
     const text = readFileSync(join(dir, file), "utf8");
     if (!existsSync(join(clone, file)) || readFileSync(join(clone, file), "utf8") !== text) write[file] = text;
   }
+  const build = existsSync(join(dir, "src"));
+  if (build) {
+    for (const [file, content] of Object.entries(buildSetupFiles())) {
+      const same = existsSync(join(clone, file)) && Buffer.compare(readFileSync(join(clone, file)), Buffer.from(content)) === 0;
+      if (!same) write[file] = content;
+    }
+  }
   const remove = filesUnder(clone).filter((file) => isPublished(file) && !existsSync(join(dir, file)));
-  const packages = versionedPackageFiles(readFileSync(join(clone, "package.json"), "utf8"), readFileSync(join(clone, "package-lock.json"), "utf8"), version);
+  const packages = versionedPackageFiles(readFileSync(join(clone, "package.json"), "utf8"), readFileSync(join(clone, "package-lock.json"), "utf8"), version, build);
   for (const [file, text] of Object.entries(packages)) if (readFileSync(join(clone, file), "utf8") !== text) write[file] = text;
   return { write, remove };
 }
@@ -135,7 +185,17 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   for (const [file, text] of Object.entries(write)) { mkdirSync(dirname(join(clone, file)), { recursive: true }); writeFileSync(join(clone, file), text); }
   for (const file of remove) rmSync(join(clone, file));
 
-  // (e) The clone's tests; then commit (f) and run Block's checker on the commit, whose "not pushed" FAIL is expected.
+  // (e) A clone that builds src/: install its build tools, rebuild, and refuse unless plugin.js comes out the same.
+  const undo = () => { cloneGit("checkout", "--", "."); cloneGit("clean", "-fdq", "--", "."); };
+  if (existsSync(join(enrich, "src"))) {
+    try {
+      execFileSync("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: clone, stdio: "inherit" });
+      execFileSync("npm", ["run", "build"], { cwd: clone, stdio: "inherit" });
+    } catch { undo(); fail("npm install or npm run build failed in the clone; it is back as it was."); }
+    if (readFileSync(join(clone, "plugin.js"), "utf8") !== readFileSync(join(enrich, "plugin.js"), "utf8")) { undo(); fail("The clone's npm run build does not rebuild enrich/plugin.js byte for byte; it is back as it was."); }
+    write["package-lock.json"] = readFileSync(join(clone, "package-lock.json"), "utf8");
+  }
+  // The clone's tests; then commit (f) and run Block's checker on the commit, whose "not pushed" FAIL is expected.
   try { execFileSync("npm", ["test"], { cwd: clone, stdio: "inherit" }); } catch {
     cloneGit("checkout", "--", "."); cloneGit("clean", "-fdq", "--", ".");
     fail("npm test failed in the clone; it is back as it was.");
