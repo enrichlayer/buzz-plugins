@@ -2,7 +2,7 @@ import type { ComposerAccessoryProps, Context, Page, Panel } from "@buzz/author"
 import type { ComponentProps, ComponentType, KeyboardEvent, ReactNode, SyntheticEvent } from "react";
 import type { HostAgents, HostMessage, HostNavigation, HostPanel, HostPanels, LinkProps, PluginButtonProps, PluginMenuItem, PluginMenuProps, PluginUi, ToolClient } from "./host-ui";
 import { isNotices, isPluginUi } from "./host-ui";
-import type { BracketRun, Company, CompanyEntry, CompanyLookupResult, CompanyPending, CompanyQuery, CompanySearch, ErrorState, HistoryEntry, Identifier, IdentifierFields, Listener, LookupError, LookupResult, LookupVia, MessageWebsite, PendingLookup, PersonEntry, ProfileSection, RelayEventLike, SectionItem, SeriesPoint, SharedBy, TeamCompanyLookup, TeamHeld, TeamLookup, PersonProfile, TeamRow as TeamRowData, TeamState } from "./types";
+import type { BracketRun, Company, CompanyEntry, CompanyLookupResult, CompanyPending, CompanyQuery, CompanySearch, ErrorState, HistoryEntry, IdentifierFields, Listener, LookupError, LookupResult, LookupVia, MessageWebsite, PendingLookup, PersonEntry, ProfileSection, RelayEventLike, SeriesPoint, SharedBy, TeamCompanyLookup, TeamHeld, TeamLookup, PersonProfile, TeamRow as TeamRowData, TeamState } from "./types";
 import { ACCOUNT_PROBLEMS, ERROR_STATES, EnrichError, companyDomain, companyErrorState, companyHasDomain, companyNameKey, companySize, createBackoff, lookupCompanyProfile, lookupPerson, searchCompanies } from "./api";
 import { companyEnriched, companyEntryKey, createCompanyHistory } from "./company-history";
 import { agentCompany, companyProfileSections, companyProfileSummary } from "./company-profile";
@@ -11,11 +11,11 @@ import { ALL_SECTIONS, CONFIRM_TIMEOUT_MS, HISTORY_KINDS, PRIVACY_URL, SEARCH_LA
 import { createHistory } from "./history";
 import { GLOBE_PATHS, LOCK_PATHS, LOGOMARK_COLOUR_LAYERS, LOGOMARK_COLOUR_PATHS, LOGOMARK_PATHS, LOGOTYPE_PATHS, PAGE_ICON } from "./icons";
 import { PERSON_PANEL_PREFIX, companyKey, isCompanySite, messageIdentifiers, messageWebsites, ownEmailsFrom, parseCompanyQuery, parseIdentifier, personKey, personPanelTarget, registrableDomain, webLinkKey, websiteDomain } from "./identifiers";
-import { agentProfile, count, creditText, dayOf, durationText, formatDate, formatDay, initials, join, profileSections, profileSummary, timeAgo, words } from "./profile";
+import { agentProfile, creditText, dayOf, durationText, formatDate, formatDay, initials, join, profileSections, profileSummary, timeAgo } from "./profile";
 import { ASK_AGENT_STORAGE, TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_STORAGE, TEAM_SHARING_STORAGE, followsTeamDefault, readAskAgent, readKey, readTeamSharing, removeKey, saveKey } from "./settings";
 import { ENRICH_CSS } from "./styles";
 import { fieldOf, finite, isRecord, storageEventKey } from "./json";
-import { HEX64, hex64, TEAM_INDEX_D, TEAM_KIND, TEAM_LOOKUP_D, TEAM_READ_TIMEOUT_MS, companyLookupEvent, indexEvent, lookupEvent, parseCompanyLookupEvent, parseLookupEvent, peopleFrom, teamRows } from "./team";
+import { hex64, TEAM_INDEX_D, TEAM_KIND, TEAM_LOOKUP_D, TEAM_READ_TIMEOUT_MS, companyLookupEvent, indexEvent, lookupEvent, parseCompanyLookupEvent, parseLookupEvent, peopleFrom, teamRows } from "./team";
 import { within } from "./timing";
 
 // ---------------------------------------------------------------------------------------------------------------

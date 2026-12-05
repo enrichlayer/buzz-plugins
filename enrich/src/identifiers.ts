@@ -21,8 +21,8 @@ export function unwrapInput(input: unknown): string {
     const before = text;
     text = text.replace(/[.,;:!?\u2026]+$/u, "").trim();
     if (text.length > 1 && pairs[text[0]] === text.at(-1)) text = text.slice(1, -1).trim();
-    else if (text.length > 1 && Object.values(pairs).includes(text.at(-1)!)
-      && !text.slice(0, -1).includes(Object.keys(pairs).find((open) => pairs[open] === text.at(-1))!)) text = text.slice(0, -1).trim(); // "acme.com)"
+    else if (text.length > 1 && Object.values(pairs).includes(text[text.length - 1])
+      && !text.slice(0, -1).includes(String(Object.keys(pairs).find((open) => pairs[open] === text.at(-1))))) text = text.slice(0, -1).trim(); // "acme.com)"
     else if (text.length > 1 && pairs[text[0]] && !text.slice(1).includes(pairs[text[0]])) text = text.slice(1).trim(); // "(acme.com"
     if (text === before) break;
   }
