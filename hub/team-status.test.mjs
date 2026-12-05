@@ -425,7 +425,7 @@ test("reporter publishes one 30315 report, skips unchanged, re-sends on change",
   assert.deepEqual(Object.keys(body).sort(), ["catalog", "plugins", "updatedAt", "v"]);
   assert.equal(body.v, 2);
   assert.deepEqual(body.plugins["enrichlayer.deck"], { state: "not-installed" });
-  assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", update: "current", version: LATEST_VERSIONS["enrichlayer.linear"] },
+  assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", update: "current", version: 11, semver: LATEST_VERSIONS["enrichlayer.linear"] },
     "host without update API: the announced version decides");
   assert.deepEqual(body.catalog, CATALOG.map((c) => c.id));
   a.stop();
@@ -488,9 +488,9 @@ test("reporter never asks Buzz's checker, publishes update flags, keeps current 
   assert.equal(outbox.sent.length, 1);
   const body = JSON.parse(outbox.sent[0].content);
   const v = (id) => LATEST_VERSIONS[id];
-  assert.deepEqual(body.plugins["enrichlayer.deck"], { state: "installed", revision: "dddddddddddd", update: "available", latest: "999999999999", version: v("enrichlayer.deck") },
+  assert.deepEqual(body.plugins["enrichlayer.deck"], { state: "installed", revision: "dddddddddddd", update: "available", latest: "999999999999", version: 3, semver: v("enrichlayer.deck") },
     "Buzz's candidate still wins");
-  assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", revision: "eeeeeeeeeeee", update: "current", version: v("enrichlayer.linear") });
+  assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", revision: "eeeeeeeeeeee", update: "current", version: 11, semver: v("enrichlayer.linear") });
   assert.equal(body.plugins["enrichlayer.coding"].update, "current", "a folder install at the latest version is current: the versions decide");
   assert.equal(body.plugins["enrichlayer.el-buzz-theme"].update, "pinned", "installed from the v1.0.0 tag");
   assert.equal(body.plugins["enrichlayer.annotations"].update, "current", "kind only: a clean fresh git check counts as current");

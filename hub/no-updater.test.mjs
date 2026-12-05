@@ -57,7 +57,7 @@ function setup({ version = "1.0.1", behind = ["enrichlayer.linear"], outcomes = 
       if (outcome === "updated" && id) {
         // Buzz installs the reviewed version and reloads the plugin, which announces its version again.
         revisions[id] = "0".repeat(63) + "2";
-        globalThis.localStorage.setItem(`${VERSION_KEY_PREFIX}${id}`, JSON.stringify({ v: LATEST[id].version, at: Date.now() }));
+        globalThis.localStorage.setItem(`${VERSION_KEY_PREFIX}${id}`, JSON.stringify({ v: 51, semver: LATEST[id].version, at: Date.now() }));
       }
       return outcome;
     },

@@ -29,26 +29,28 @@ test("effectiveHost compares grants the way Buzz does", () => {
 });
 
 test("hostChanges: unchanged passes, a change fails with the teammate cost unless acknowledged for this release", () => {
-  const entry = { id: "enrichlayer.hub", name: "EL Hub", commit: "105357d0000", pinnedVersion: 19, currentVersion: 23,
+  const entry = { id: "enrichlayer.hub", name: "EL Hub", commit: "105357d0000", pinnedVersion: "1.2.0", currentVersion: "2.0.0",
     pinnedHost: { commands: [{ id: "machine", program: "uname" }, { id: "buzz-version", program: "plutil" }] },
     currentHost: { commands: [{ id: "machine", program: "uname" }] } };
   assert.deepEqual(hostChanges([{ ...entry, currentHost: entry.pinnedHost }]), { changed: [], problems: [] });
   const r = hostChanges([entry]);
   assert.deepEqual(r.changed, [{ id: "enrichlayer.hub", acknowledged: false }]);
   assert.equal(r.problems.length, 1);
-  assert.match(r.problems[0], /^enrichlayer\.hub \(EL Hub\): its host access differs from the version teammates run \(v19, pinned at 105357d/);
+  assert.match(r.problems[0], /^enrichlayer\.hub \(EL Hub\): its host access differs from the version teammates run \(v1\.2\.0, pinned at 105357d/);
   assert.match(r.problems[0], /this release will need every teammate to approve once, in Settings → Plugins → EL Hub → Review update/);
-  assert.match(r.problems[0], /add \{"plugin": "enrichlayer\.hub", "version": 23\} to team\/host-changes\.json/);
-  for (const version of [20, 23]) assert.deepEqual(hostChanges([entry], [{ plugin: "enrichlayer.hub", version }]).problems, [], `v${version} acknowledged`);
-  for (const ack of [{ plugin: "enrichlayer.hub", version: 19 }, { plugin: "enrichlayer.hub", version: 24 }, { plugin: "enrichlayer.linear", version: 23 }, { plugin: "enrichlayer.hub", version: "23" }]) {
+  assert.match(r.problems[0], /add \{"plugin": "enrichlayer\.hub", "version": "2\.0\.0"\} to team\/host-changes\.json/);
+  for (const version of ["1.2.1", "2.0.0"]) assert.deepEqual(hostChanges([entry], [{ plugin: "enrichlayer.hub", version }]).problems, [], `v${version} acknowledged`);
+  for (const ack of [{ plugin: "enrichlayer.hub", version: "1.2.0" }, { plugin: "enrichlayer.hub", version: "2.0.1" }, { plugin: "enrichlayer.linear", version: "2.0.0" }, { plugin: "enrichlayer.hub", version: 23 }]) {
     assert.equal(hostChanges([entry], [ack]).problems.length, 1, `not acknowledged by ${JSON.stringify(ack)}`);
   }
+  // The first release after the reset: teammates run a pre-reset integer, older than every 1.x.
+  assert.deepEqual(hostChanges([{ ...entry, pinnedVersion: 50, currentVersion: "1.0.0" }], [{ plugin: "enrichlayer.hub", version: "1.0.0" }]).problems, []);
 });
 
-test("team/host-changes.json is a list of { plugin, version }", () => {
+test("team/host-changes.json is a list of { plugin, version } with semantic versions", () => {
   const acks = JSON.parse(readFileSync(new URL("../team/host-changes.json", import.meta.url), "utf8"));
   assert.ok(Array.isArray(acks));
-  for (const a of acks) assert.ok(/^enrichlayer\.[a-z0-9-]+$/.test(a.plugin) && Number.isInteger(a.version), JSON.stringify(a));
+  for (const a of acks) assert.ok(/^enrichlayer\.[a-z0-9-]+$/.test(a.plugin) && /^\d+\.\d+\.\d+$/.test(a.version), JSON.stringify(a));
 });
 
 test("sign-policy signs exactly as Buzz's sign-policy (kind 1064, x = SHA-256, t = policy marker)", async () => {

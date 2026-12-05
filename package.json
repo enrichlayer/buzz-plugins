@@ -9,6 +9,7 @@
   "scripts": {
     "sync": "node scripts/sync-buzz-components.mjs",
     "sync:check": "node scripts/sync-buzz-components.mjs --check",
+    "bump": "node scripts/bump.mjs",
     "release:tag": "node scripts/release-tag.mjs",
     "host:check": "node scripts/managed-policy.mjs host-check"
   },

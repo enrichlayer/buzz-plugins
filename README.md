@@ -154,24 +154,27 @@ For legacy unmarked identities, admins can use Team status → Hide agents.
 
 ### Versions
 
-Every plugin has a version number that goes up whenever its shipped files
-change, and announces it when Buzz starts it. EL Hub knows the latest version
-of every plugin, so it compares for real, whatever branch or tag a plugin was
-installed from and whether or not Buzz has checked: the latest version is
-**Up to date**, a lower one is **Update available**, and a plugin that
-announces no version is code from before version numbers (the old repository
-or the `v1.0.0` tag) and shows **Old version**. On a Mac the silent updater
+Every plugin has its own semantic version (`v1.0.0`), raised with
+`npm run bump -- <folder> patch|minor|major` only when its own shipped files
+change, once per push to `main`. [VERSIONING.md](VERSIONING.md) is the rule,
+including the frozen integer kept for EL Hubs from before the reset to 1.0.0.
+Each plugin announces its version when Buzz starts it, and EL Hub compares it
+with the latest it knows (its own table, written at EL Hub's own release, or a
+newer one in teammates' reports), whatever branch or tag a plugin was
+installed from: the latest version is **Up to date**, a lower one is **Update
+available**, and a plugin that announces no version is code from before
+version numbers and shows **Old version**. On a Mac the silent updater
 moves it to `main` like any other update: Buzz's team policy compares the
 repository address, commit and folder, never the branch or tag an install
 followed. Only an install from another address (an SSH address, another
 repository) is not moved; its row says so and gives the route (below).
-EL Hub learns about a newer EL Hub from teammates' reports. Team status uses
-the same numbers, for example **Out of date: Linear (v12, latest v15)**.
+Team status uses the same versions, for example **Out of date: Linear
+(v1.0.0, latest v1.1.0)**.
 
-Releases are tagged `r1`, `r2`, … with every plugin's version in the tag
-message (`npm run release:tag`). Tags only record what shipped: always install
-from `main`, never from a tag. Off a Mac, Buzz's own update check follows the
-recorded branch or tag, so a tag install there does not move.
+Each plugin version is tagged `<folder>/v<version>` (`npm run release:tag`).
+Tags only record what shipped: always install from `main`, never from a tag.
+Off a Mac, Buzz's own update check follows the recorded branch or tag, so a
+tag install there does not move.
 
 ### Silent updates (macOS)
 

@@ -59,7 +59,7 @@ test("installed rows show the version line; EL Hub's own row too; absent rows do
     const row = (id) => find(tree, (n) => n.props?.["data-plugin"] === id)[0];
     const line = (id) => find(row(id), (n) => n.props?.["data-el-plugin-version"] !== undefined)[0];
     assert.match(text(line("enrichlayer.standups")), /^v4 · updated today \d{1,2}:\d{2} [AP]M$/);
-    assert.match(text(line("enrichlayer.hub")), /^v\d+$/);
+    assert.match(text(line("enrichlayer.hub")), /^v\d+\.\d+\.\d+$/);
     assert.equal(line("enrichlayer.linear"), undefined);
   } finally {
     m?.stop();

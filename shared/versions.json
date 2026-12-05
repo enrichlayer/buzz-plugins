@@ -1,48 +1,58 @@
 {
-  "release": 51,
   "plugins": {
     "enrichlayer.alerts": {
-      "version": 1,
+      "version": "1.0.0",
+      "legacy": 1,
       "hash": "b67aa5b29590a6df"
     },
     "enrichlayer.annotations": {
-      "version": 3,
+      "version": "1.0.0",
+      "legacy": 3,
       "hash": "1eebe61e1caef2a8"
     },
     "enrichlayer.coding": {
-      "version": 3,
+      "version": "1.0.0",
+      "legacy": 3,
       "hash": "a6252f6a355eb88e"
     },
     "enrichlayer.deck": {
-      "version": 3,
+      "version": "1.0.0",
+      "legacy": 3,
       "hash": "f37e189335bf35f6"
     },
     "enrichlayer.el-buzz-theme": {
-      "version": 3,
+      "version": "1.0.0",
+      "legacy": 3,
       "hash": "858aa3f91d92422d"
     },
     "enrichlayer.hub": {
-      "version": 51,
-      "hash": "a859b009630c3036"
+      "version": "1.0.0",
+      "legacy": 51,
+      "hash": "25b8ec0d8d436306"
     },
     "enrichlayer.linear": {
-      "version": 11,
+      "version": "1.0.0",
+      "legacy": 11,
       "hash": "277863b4af02b636"
     },
     "enrichlayer.provision": {
-      "version": 3,
+      "version": "1.0.0",
+      "legacy": 3,
       "hash": "bb65ba937ca10a48"
     },
     "enrichlayer.review": {
-      "version": 7,
+      "version": "1.0.0",
+      "legacy": 7,
       "hash": "97799b28e84a4104"
     },
     "enrichlayer.standups": {
-      "version": 6,
+      "version": "1.0.0",
+      "legacy": 6,
       "hash": "7db3b83a75af8612"
     },
     "enrichlayer.unfurl": {
-      "version": 13,
+      "version": "1.0.0",
+      "legacy": 13,
       "hash": "38450d9278b9dc88"
     }
   }

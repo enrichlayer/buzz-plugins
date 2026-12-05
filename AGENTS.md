@@ -1,5 +1,9 @@
 # buzz-plugins: instructions for agents
 
+## Versions
+
+Follow [VERSIONING.md](VERSIONING.md): bump a plugin with `npm run bump -- <folder> patch|minor|major` only when its own files change, once per push to `main`; never bump other plugins or EL Hub for it.
+
 ## Design: look native to Buzz
 
 Anything we draw inside Buzz must look like Buzz drew it. A person should not be able to tell where Buzz ends and our plugin begins.

@@ -6,7 +6,7 @@ import {
   STATUS_D, STATUS_KIND, TEAM_TOOL_NAME, apply, buildStatusPayload, buildTeamRows, classifyInstallSource, sameRepository, detectBots,
   formatTeamReport, groupTeam, hasOwnerAttestation, latestReports, loadTeam, parsePluginEntry, parseProfiles,
   parseStatusEvent, pluginUpdateState, registerHubAgentTools, reportRowState, repositoryKey, teamStatusLine,
-  REPORT_VERSION, OLD_HUB_HINT, VERSION, LATEST_VERSIONS, latestVersionOf, noteHubVersion, isOldHub, teamStatusModel, personDetails, pluginMark, personStatus, statusTitle, statusCounts, statusLine, PLUGIN_MARKS, ALL_SET_DETAIL,
+  REPORT_VERSION, OLD_HUB_HINT, VERSION, LATEST_VERSIONS, LEGACY_VERSIONS, compareVersions, latestVersionOf, noteHubVersion, isOldHub, teamStatusModel, personDetails, pluginMark, personStatus, statusTitle, statusCounts, statusLine, PLUGIN_MARKS, ALL_SET_DETAIL,
 } from "./plugin.js";
 
 const H = 60 * 60 * 1000;
@@ -510,22 +510,64 @@ test("details: plain-text lines per case, accounting for every required plugin",
   assert.deepEqual(groupTeam(team, { now: NOW }).groups.missing[0].details, ["Out of date: A", "Not installed: B", "Installed: C"]);
 });
 
+test("versions: semantic versions compare by number; any old integer is older than every 1.x", () => {
+  assert.ok(compareVersions("1.0.10", "1.0.9") > 0);
+  assert.ok(compareVersions("1.2.0", "1.10.0") < 0);
+  assert.equal(compareVersions("1.0.0", "1.0.0"), 0);
+  for (const old of [1, 13, 50, 51, 999]) assert.ok(compareVersions(old, "1.0.0") < 0 && compareVersions("1.0.0", old) > 0, `v${old} older than 1.0.0`);
+  assert.ok(compareVersions(13, 50) < 0);
+  // Locally: a plugin still announcing only an integer runs pre-reset code, so it is behind the 1.0.0 catalog.
+  const state = (version) => pluginUpdateState({ id: "enrichlayer.linear", status: "installed", source: "git", origin: "main", snapshot: null, now: 1, version, latestVersion: "1.0.0" }).update;
+  assert.equal(state(13), "available");
+  assert.equal(state(51), "available");
+  assert.equal(state("1.0.0"), "current");
+  assert.equal(state("1.0.1"), "current");
+  assert.equal(state(undefined), "pinned");
+});
+
+test("a mixed fleet: old reports (integers up to 51) give no version verdict, new 1.0.0 reports are up to date", () => {
+  assert.equal(VERSION, "1.0.0");
+  const catalog = CATALOG.filter((c) => c.required);
+  const ids = catalog.map((c) => c.id);
+  const event = (plugins, n) => ({ kind: STATUS_KIND, pubkey: "c".repeat(63) + n, created_at: 1_800_000_000, tags: [["d", STATUS_D]], id: "e".repeat(63) + n,
+    content: JSON.stringify({ v: 2, plugins, catalog: ids, updatedAt: "2027-01-01T00:00:00Z" }) });
+  // An EL Hub v50 reporting old plugins (EL Hub v50, others v10) and one reporting new plugins through their frozen integers.
+  const oldHub = Object.fromEntries(ids.map((id) => [id, { state: "installed", update: "current", version: id === "enrichlayer.hub" ? 50 : 10 }]));
+  const oldHubNewPlugins = Object.fromEntries(ids.map((id) => [id, { state: "installed", update: "current", version: LEGACY_VERSIONS[id] }]));
+  const newHub = buildStatusPayload(Object.fromEntries(ids.map((id) => [id, "installed"])), ids, Date.now(), Object.fromEntries(ids.map((id) => [id, { update: "current", version: "1.0.0" }]))).plugins;
+  assert.deepEqual(newHub["enrichlayer.linear"], { state: "installed", update: "current", version: 11, semver: "1.0.0" }, "old readers get Linear's frozen integer");
+  for (const [n, plugins] of [[1, oldHub], [2, oldHubNewPlugins], [3, newHub]]) {
+    const report = parseStatusEvent(event(plugins, n));
+    const st = personStatus(report, catalog);
+    assert.deepEqual(st.issues.outOfDate, [], `report ${n}: no false Update available`);
+    for (const id of ids) assert.equal(st.marks[id], "up-to-date", `report ${n}: ${id}`);
+  }
+  // Integers in reports, even 50 or 51 for EL Hub, never mean a newer EL Hub exists.
+  assert.equal(latestVersionOf("enrichlayer.hub"), "1.0.0");
+  assert.equal(latestVersionOf("enrichlayer.linear"), LATEST_VERSIONS["enrichlayer.linear"]);
+});
+
 // Last in this file: noteHubVersion raises the highest EL Hub version seen for the rest of the process.
-test("versions in reports: parsed, published, and a teammate behind this EL Hub's catalog is out of date", () => {
+test("versions in reports: parsed, published, and a teammate behind the latest known is out of date", () => {
   assert.equal(parsePluginEntry({ state: "installed", update: "current", version: 4 }, 2).version, 4);
   assert.equal(parsePluginEntry({ state: "installed", update: "current", version: "4" }, 2).version, undefined, "integers only");
-  assert.equal(buildStatusPayload({ "enrichlayer.linear": "installed" }, ["enrichlayer.linear"], Date.now(), { "enrichlayer.linear": { update: "current", version: 3 } }).plugins["enrichlayer.linear"].version, 3);
+  assert.deepEqual(parsePluginEntry({ state: "installed", update: "current", version: 51, semver: "1.2.3" }, 2), { state: "installed", update: "current", version: 51, semver: "1.2.3" });
+  assert.equal(parsePluginEntry({ state: "installed", update: "current", semver: "1.2" }, 2).semver, undefined, "x.y.z only");
+  assert.equal(buildStatusPayload({ "enrichlayer.linear": "installed" }, ["enrichlayer.linear"], Date.now(), { "enrichlayer.linear": { update: "current", version: 3 } }).plugins["enrichlayer.linear"].version, 3, "a pre-reset plugin's integer passes through");
+  noteHubVersion(50);
+  assert.equal(latestVersionOf("enrichlayer.hub"), VERSION, "an integer never raises EL Hub's latest");
   // A newer EL Hub in someone's report raises what "latest" means for EL Hub here.
-  const ahead = VERSION + 3;
+  const ahead = "1.3.0";
   noteHubVersion(ahead);
+  noteHubVersion("1.2.9");
   assert.equal(latestVersionOf("enrichlayer.hub"), ahead);
   assert.equal(latestVersionOf("enrichlayer.linear"), LATEST_VERSIONS["enrichlayer.linear"]);
   const catalog = CATALOG.filter((c) => c.required);
-  const plugins = Object.fromEntries(catalog.map((c) => [c.id, { state: "installed", update: "current", version: latestVersionOf(c.id) }]));
-  plugins["enrichlayer.hub"] = { state: "installed", update: "current", version: VERSION };
+  const plugins = Object.fromEntries(catalog.map((c) => [c.id, { state: "installed", update: "current", version: LEGACY_VERSIONS[c.id], semver: latestVersionOf(c.id) }]));
+  plugins["enrichlayer.hub"] = { state: "installed", update: "current", version: LEGACY_VERSIONS["enrichlayer.hub"], semver: VERSION };
   const report = { version: REPORT_VERSION, plugins, catalog: catalog.map((c) => c.id), retired: [] };
   const st = personStatus(report, catalog);
   assert.equal(st.marks["enrichlayer.hub"], "update-available");
   assert.deepEqual(st.issues.outOfDate, [`EL Hub (v${VERSION}, latest v${ahead})`]);
-  assert.match(statusTitle(st.status, st.issues), new RegExp(`EL Hub \\(v${VERSION}, latest v${ahead}\\)`));
+  assert.match(statusTitle(st.status, st.issues), new RegExp(`EL Hub \\(v${VERSION.replaceAll(".", "\\.")}, latest v${ahead.replaceAll(".", "\\.")}\\)`));
 });

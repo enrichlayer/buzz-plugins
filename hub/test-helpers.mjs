@@ -1,10 +1,10 @@
 // Test helpers for EL Hub views: a tiny stand-in for React (every component runs once with default hook
 // values) and apply() with fake Buzz services. Not the Buzz host: a live check is still needed.
-import { LATEST_VERSIONS, VERSION_KEY_PREFIX, apply } from "./plugin.js";
+import { LATEST_VERSIONS, LEGACY_VERSIONS, VERSION_KEY_PREFIX, apply } from "./plugin.js";
 
 /** Storage entries as current plugins write them at activation: every catalog plugin at its latest version. */
 export function announced(store = new Map()) {
-  for (const [id, v] of Object.entries(LATEST_VERSIONS)) if (!store.has(VERSION_KEY_PREFIX + id)) store.set(VERSION_KEY_PREFIX + id, JSON.stringify({ v, at: 1 }));
+  for (const [id, v] of Object.entries(LATEST_VERSIONS)) if (!store.has(VERSION_KEY_PREFIX + id)) store.set(VERSION_KEY_PREFIX + id, JSON.stringify({ v: LEGACY_VERSIONS[id], semver: v, at: 1 }));
   return store;
 }
 /** A localStorage stand-in over a Map. */

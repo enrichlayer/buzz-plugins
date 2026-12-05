@@ -23,7 +23,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { CATALOG, POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_SIGNER, SUMS_MARKER, reviewPath, verifyDetached } from "../hub/plugin.js";
+import { CATALOG, POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_SIGNER, SUMS_MARKER, compareVersions, reviewPath, validSemver, verifyDetached } from "../hub/plugin.js";
 
 const root = new URL("../", import.meta.url);
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -114,12 +114,14 @@ export function hostChanges(entries, acks = []) {
   const problems = [];
   for (const e of entries) {
     if (JSON.stringify(effectiveHost(e.pinnedHost)) === JSON.stringify(effectiveHost(e.currentHost))) continue;
-    const ok = (Array.isArray(acks) ? acks : []).some((a) => a?.plugin === e.id && Number.isInteger(a.version) && a.version > (e.pinnedVersion ?? 0) && a.version <= e.currentVersion);
+    // Versions are semantic ("1.2.0"); a pinned integer is from before the reset (VERSIONING.md), older than any.
+    const ok = (Array.isArray(acks) ? acks : []).some((a) => a?.plugin === e.id && validSemver(a.version) && validSemver(e.currentVersion)
+      && (e.pinnedVersion === undefined || compareVersions(a.version, e.pinnedVersion) > 0) && compareVersions(a.version, e.currentVersion) <= 0);
     changed.push({ id: e.id, acknowledged: ok });
     if (ok) continue;
     problems.push(`${e.id} (${e.name}): its host access differs from the version teammates run (v${e.pinnedVersion ?? "?"}, pinned at ${String(e.commit).slice(0, 7)} in the published policy).\n`
       + `  Buzz does not apply such an update silently: this release will need every teammate to approve once, in ${reviewPath(e.name)}.\n`
-      + `  If that is intended, add {"plugin": "${e.id}", "version": ${e.currentVersion}} to team/host-changes.json and tell the team; otherwise restore the host block.`);
+      + `  If that is intended, add {"plugin": "${e.id}", "version": "${e.currentVersion}"} to team/host-changes.json and tell the team; otherwise restore the host block.`);
   }
   return { changed, problems };
 }
