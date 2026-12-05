@@ -6,9 +6,9 @@
       "hash": "3dd23a24be6b212e"
     },
     "enrichlayer.annotations": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "legacy": 3,
-      "hash": "1eebe61e1caef2a8"
+      "hash": "788787ef736b2e44"
     },
     "enrichlayer.coding": {
       "version": "1.0.0",
