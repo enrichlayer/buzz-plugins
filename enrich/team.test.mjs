@@ -1,0 +1,312 @@
+// Team lookups: sharing each lookup through the community relay, the Team list, reuse before asking Enrich Layer,
+// and the panel's Refresh, against fakes of Buzz's APIs (host, relay session with outbox and reads, panels).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { JSDOM } from "jsdom";
+import React from "react";
+import { act } from "react";
+import {
+  apply, HISTORY_STORAGE, KEY_STORAGE, VIEW_STORAGE, TEAM_KIND, TEAM_LOOKUP_D, TEAM_INDEX_D, TEAM_EVENT_MAX_BYTES,
+  lookupEvent, indexEvent, teamRows, parseLookupEvent, dayOf,
+} from "./plugin.js";
+
+{
+  const boot = new JSDOM("<!doctype html><html><body></body></html>");
+  globalThis.window = boot.window;
+  globalThis.document = boot.window.document;
+  globalThis.navigator ??= boot.window.navigator;
+}
+const { createRoot } = await import("react-dom/client");
+delete globalThis.window;
+delete globalThis.document;
+
+const fixture = JSON.parse(readFileSync(new URL("./fixtures/person.json", import.meta.url), "utf8"));
+const h = React.createElement;
+const ME = "a".repeat(64);
+const ALICE = "b".repeat(64);
+const BOB = "c".repeat(64);
+const DANA = { key: "profile:dana-whitfield-demo", kind: "profile", value: "dana-whitfield-demo", label: "linkedin.com/in/dana-whitfield-demo" };
+const DEC_1 = Date.UTC(2026, 11, 1, 12);
+const DEC_3 = Date.UTC(2026, 11, 3, 12);
+
+const dOf = (event) => event.tags.find((tag) => tag[0] === "d")?.[1];
+
+/** A community relay as a plugin sees it: kind 30315 replaced per (author, d), reads by kinds, authors and #d. */
+function fakeRelay(events = []) {
+  let clock = 1_800_000_000;
+  let next = 0;
+  const store = events.map((event) => ({ id: `seed-${next++}`, ...event }));
+  const sent = [];
+  const reads = [];
+  const matches = (filter, event) => (!filter.kinds || filter.kinds.includes(event.kind)) && (!filter.authors || filter.authors.includes(event.pubkey))
+    && (!filter["#d"] || filter["#d"].includes(dOf(event)));
+  const session = {
+    viewer: ME,
+    relayAuthor: "d".repeat(64),
+    outbox: {
+      supports: (kind) => kind === TEAM_KIND || kind === 9,
+      send: async (input) => {
+        sent.push(input);
+        const event = { ...input, id: `sent-${next++}`, pubkey: ME, created_at: ++clock };
+        const same = store.findIndex((old) => old.kind === event.kind && old.pubkey === ME && dOf(old) === dOf(event));
+        if (same >= 0) store.splice(same, 1);
+        store.push(event);
+        return event.id;
+      },
+    },
+    readRemote: async (filters) => { reads.push(filters); return store.filter((event) => filters.some((filter) => matches(filter, event))); },
+  };
+  return { session, store, sent, reads };
+}
+
+function sharedLookup(pubkey, identifier, at, profile) {
+  return { ...lookupEvent({ ...identifier, at, profile }), pubkey, created_at: Math.floor(at / 1000) };
+}
+function sharedIndex(pubkey, entries, at) {
+  return { ...indexEvent(entries), pubkey, created_at: Math.floor(at / 1000) };
+}
+const profileEvent = (pubkey, name, picture) => ({ kind: 0, pubkey, created_at: 1, tags: [], content: JSON.stringify({ display_name: name, picture }) });
+
+function fakeBuzz({ relay, respond = () => ({ status: 200, body: JSON.stringify(fixture) }), panels } = {}) {
+  const registered = { tools: {}, pages: [] };
+  const requests = [];
+  const connection = { status: "ready", scope: "community:me", session: relay?.session }; // stable, as Buzz's snapshot is
+  const ctx = {
+    react: React,
+    effect: () => {},
+    host: { request: async (req) => { requests.push(req); return respond(req); } },
+    relay: { subscribe: () => () => {}, snapshot: () => connection },
+    agents: { addTool: (tool) => { registered.tools[tool.name] = tool; }, addInstructions: () => {} },
+    pages: { register: (page) => registered.pages.push(page) },
+    panels,
+  };
+  return { ctx, registered, requests };
+}
+
+function memoryStorage() {
+  const data = new Map();
+  return { getItem: (k) => (data.has(k) ? data.get(k) : null), setItem: (k, v) => data.set(k, String(v)), removeItem: (k) => data.delete(k), clear: () => data.clear() };
+}
+function withStorage(fn) {
+  return async () => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", { value: memoryStorage(), configurable: true, writable: true });
+    try { await fn(globalThis.localStorage); } finally {
+      if (previous) Object.defineProperty(globalThis, "localStorage", previous); else delete globalThis.localStorage;
+    }
+  };
+}
+function installDom() {
+  const dom = new JSDOM("<!doctype html><html><head></head><body><div id=root></div></body></html>", { url: "https://buzz.test/" });
+  const keys = ["window", "document", "navigator", "HTMLElement", "Node", "Event", "MouseEvent", "KeyboardEvent", "getComputedStyle", "localStorage"];
+  const previous = Object.fromEntries(keys.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  for (const k of keys) Object.defineProperty(globalThis, k, { value: k === "window" ? dom.window : dom.window[k], configurable: true, writable: true });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  return { dom, restore() { for (const k of keys) { if (previous[k]) Object.defineProperty(globalThis, k, previous[k]); else delete globalThis[k]; } dom.window.close(); } };
+}
+const fakePanels = { ui: {
+  useSplit: () => ({ ref: null, handle: null }),
+  Workspace: ({ items, value }) => h("div", { "data-workspace": "" }, items.map((item) => h("span", { key: item.id, role: "tab", "aria-selected": item.id === value }, item.label)), items.find((item) => item.id === value)?.content),
+} };
+const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+async function renderPage(buzz, dom) {
+  apply(buzz.ctx);
+  const root = createRoot(dom.window.document.getElementById("root"));
+  await act(async () => root.render(h(buzz.registered.pages[0].component, {})));
+  await flush();
+  const doc = dom.window.document;
+  const search = async (value) => {
+    const input = doc.querySelector('input[type="search"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value").set.call(input, value);
+      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => doc.querySelector('form[role="search"]').dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+    await flush();
+  };
+  return { root, doc, search };
+}
+
+test("team: a lookup is published as one replaceable event per identifier plus the person's list", withStorage(async (storage) => {
+  storage.setItem(KEY_STORAGE, "sk_test");
+  const relay = fakeRelay();
+  const buzz = fakeBuzz({ relay });
+  apply(buzz.ctx);
+  const tool = buzz.registered.tools.enrich_contact;
+  const out = JSON.parse(await tool.call({}, {}, { identifier: "linkedin.com/in/dana-whitfield-demo" }));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(out.source, "Enrich Layer");
+  assert.equal(buzz.requests.length, 1);
+  assert.deepEqual(relay.sent.map((input) => [input.kind, dOf(input)]), [[TEAM_KIND, TEAM_LOOKUP_D + DANA.key], [TEAM_KIND, TEAM_INDEX_D]]);
+  const shared = JSON.parse(relay.sent[0].content);
+  assert.equal(shared.key, DANA.key);
+  assert.equal(shared.via, "agent");
+  assert.equal(shared.profile.fullName, "Dana Whitfield");
+  for (const field of ["activities", "similarNames", "relatedProfiles", "recommendations", "groups"]) assert.equal(field in shared.profile, false, field);
+  assert.deepEqual(JSON.parse(relay.sent[1].content).lookups.map((item) => [item.key, item.name]), [[DANA.key, "Dana Whitfield"]]);
+}));
+
+test("team: shared events stay under Buzz's 32 KiB outbox limit; a huge profile is shared as a summary", () => {
+  const huge = { ...fixture, about: "x".repeat(60_000) };
+  const input = lookupEvent({ ...DANA, at: DEC_1, profile: huge });
+  assert.ok(new TextEncoder().encode(JSON.stringify(input)).byteLength <= TEAM_EVENT_MAX_BYTES);
+  const body = JSON.parse(input.content);
+  assert.equal(body.profile, undefined);
+  assert.equal(body.summary.name, "Dana Whitfield");
+  assert.equal(parseLookupEvent({ ...input, pubkey: ALICE, created_at: 1 }).profile, null, "a summary-only lookup is not reused; opening it asks Enrich Layer's cache");
+  const many = Array.from({ length: 400 }, (_, i) => ({ key: `email:p${i}@example.com`, kind: "email", value: `p${i}@example.com`, label: `p${i}@example.com`, at: DEC_1 - i, profile: fixture }));
+  const index = indexEvent(many);
+  assert.ok(new TextEncoder().encode(JSON.stringify(index)).byteLength <= TEAM_EVENT_MAX_BYTES);
+  const kept = JSON.parse(index.content).lookups;
+  assert.ok(kept.length > 50 && kept.length < 400);
+  assert.equal(kept[0].key, "email:p0@example.com", "the newest are kept");
+});
+
+test("team rows: one row per identifier, newest first, with everyone who looked them up", () => {
+  const other = { key: "email:sam@example.com", kind: "email", value: "sam@example.com", label: "sam@example.com" };
+  const rows = teamRows([
+    sharedIndex(ALICE, [{ ...DANA, at: DEC_1, profile: fixture }], DEC_1),
+    sharedIndex(BOB, [{ ...other, at: DEC_1 - 5000, profile: { fullName: "Sam Lee" } }, { ...DANA, at: DEC_3, profile: fixture }], DEC_3),
+    sharedIndex(BOB, [], DEC_1 - 99_000), // an older list of Bob's is replaced by his newest
+    { kind: TEAM_KIND, pubkey: ALICE, created_at: 5, tags: [["d", "general"]], content: "Busy" }, // Buzz's own status is not a lookup
+  ]);
+  assert.deepEqual(rows.map((row) => [row.key, row.name, row.lookers.map((l) => l.pubkey)]), [
+    [DANA.key, "Dana Whitfield", [BOB, ALICE]],
+    [other.key, "Sam Lee", [BOB]],
+  ]);
+  assert.equal(rows[0].at, DEC_3);
+});
+
+test("page: Personal is the default, the Team view lists everyone's lookups with Looked up by, and the choice is remembered", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    const relay = fakeRelay([
+      sharedIndex(ALICE, [{ ...DANA, at: DEC_1, profile: fixture }], DEC_1),
+      sharedIndex(BOB, [{ ...DANA, at: DEC_3, profile: fixture }], DEC_3),
+      profileEvent(ALICE, "Alice Park", "https://example.com/alice.png"),
+      profileEvent(BOB, "Bob Ruiz", ""),
+    ]);
+    const buzz = fakeBuzz({ relay, panels: fakePanels });
+    const { root, doc } = await renderPage(buzz, dom);
+    const pressed = () => [...doc.querySelectorAll(".el-enrich-segmented button")].map((b) => `${b.textContent}:${b.getAttribute("aria-pressed")}`);
+    assert.deepEqual(pressed(), ["Personal:true", "Team:false"]);
+    assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "History");
+    assert.equal(relay.reads.length, 0, "Personal reads nothing from the relay");
+    await act(async () => doc.querySelector('.el-enrich-segmented button[data-view="team"]').click());
+    await flush();
+    assert.deepEqual(pressed(), ["Personal:false", "Team:true"]);
+    assert.equal(globalThis.localStorage.getItem(VIEW_STORAGE), "team");
+    assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "Team · 1");
+    assert.equal(doc.querySelector(".el-enrich-hint").textContent, "Lookups you make are shared with your Buzz community.");
+    assert.deepEqual([...doc.querySelectorAll(".el-enrich-list-head span")].map((n) => n.textContent), ["", "Name", "Title", "Company", "Looked up by", "Looked up"]);
+    const by = doc.querySelector(".el-enrich-item .el-enrich-by");
+    assert.equal(by.querySelector("span:not(.el-enrich-avatar):not(.el-enrich-more)").textContent, "Bob Ruiz", "the newest looker first");
+    assert.equal(by.querySelector(".el-enrich-more").textContent, "+1");
+    assert.equal(by.title, `Looked up by\nBob Ruiz · ${dayOf(DEC_3)}\nAlice Park · ${dayOf(DEC_1)}`);
+    await act(async () => root.unmount());
+    // A new page remembers Team.
+    const again = fakeBuzz({ relay, panels: fakePanels });
+    const second = await renderPage(again, dom);
+    assert.deepEqual([...second.doc.querySelectorAll(".el-enrich-segmented button")].map((b) => b.getAttribute("aria-pressed")), ["false", "true"]);
+    await act(async () => second.root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("page: a search found in the Personal history or the team's lookups opens with no Enrich Layer request", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ key: "email:old@example.com", kind: "email", value: "old@example.com", label: "old@example.com", at: DEC_1, profile: { fullName: "Old Lookup" } }]));
+    const relay = fakeRelay([sharedLookup(ALICE, DANA, DEC_3, fixture), profileEvent(ALICE, "Alice Park", "")]);
+    const buzz = fakeBuzz({ relay, panels: fakePanels });
+    const { root, doc, search } = await renderPage(buzz, dom);
+    await search("old@example.com");
+    assert.equal(buzz.requests.length, 0);
+    assert.equal(doc.querySelector(".el-enrich-hint").textContent, "From your history");
+    assert.equal(doc.querySelector('[role="tab"][aria-selected="true"]').textContent, "Old Lookup");
+    await search("https://www.linkedin.com/in/dana-whitfield-demo/");
+    assert.equal(buzz.requests.length, 0, "a teammate's lookup is reused");
+    assert.equal(doc.querySelector(".el-enrich-hint").textContent, `From Alice Park's lookup · ${dayOf(DEC_3)}`);
+    const panel = doc.querySelector("[data-workspace]");
+    assert.equal(panel.querySelector(".el-enrich-detail-head h1").textContent, "Dana Whitfield");
+    assert.equal(panel.querySelector('[data-source="team"]').textContent, `From Alice Park's lookup · ${dayOf(DEC_3)} · linkedin.com/in/dana-whitfield-demo`);
+    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE)).map((e) => e.key), ["email:old@example.com"], "a teammate's lookup is not added to Personal");
+    assert.equal(relay.sent.length, 0, "nothing is republished");
+    // Someone nobody has looked up goes to Enrich Layer, once.
+    await search("new@example.com");
+    assert.equal(buzz.requests.length, 1);
+    assert.equal(new URL(buzz.requests[0].url).searchParams.get("email"), "new@example.com");
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("agent: reuses the Personal history and the team's lookups, and says where the result came from", withStorage(async (storage) => {
+  storage.setItem(KEY_STORAGE, "sk_test");
+  storage.setItem(HISTORY_STORAGE, JSON.stringify([{ key: "email:old@example.com", kind: "email", value: "old@example.com", label: "old@example.com", at: DEC_1, profile: { fullName: "Old Lookup" } }]));
+  const relay = fakeRelay([sharedLookup(ALICE, DANA, DEC_3, fixture), profileEvent(ALICE, "Alice Park", "")]);
+  const buzz = fakeBuzz({ relay });
+  apply(buzz.ctx);
+  const call = async (identifier) => JSON.parse(await buzz.registered.tools.enrich_contact.call({}, {}, { identifier }));
+  const mine = await call("old@example.com");
+  assert.equal(mine.name, "Old Lookup");
+  assert.equal(mine.source, `The owner's Enrich history (looked up ${dayOf(DEC_1)}); no new Enrich Layer request`);
+  const theirs = await call("dana-whitfield-demo");
+  assert.equal(theirs.name, "Dana Whitfield");
+  assert.equal(theirs.source, `Alice Park's lookup · ${dayOf(DEC_3)}, shared in the owner's Buzz community; no new Enrich Layer request`);
+  assert.equal(buzz.requests.length, 0);
+  assert.equal(relay.sent.length, 0);
+}));
+
+test("panel: Refresh asks Enrich Layer for a fresh profile (maxAgeSeconds=0), updates the history and republishes; a 409 keeps the profile", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ ...DANA, at: DEC_1, profile: { ...fixture, headline: "Old headline" } }]));
+    let status = 200;
+    const conflict = { code: 409, name: "Conflict", description: "A fresh profile could not be fetched; a cached profile exists but is older than the requested maxAgeSeconds." };
+    const relay = fakeRelay();
+    const buzz = fakeBuzz({ relay, panels: fakePanels, respond: () => (status === 200 ? { status, body: JSON.stringify(fixture) } : { status, body: JSON.stringify(conflict) }) });
+    const { root, doc } = await renderPage(buzz, dom);
+    await act(async () => doc.querySelector(".el-enrich-item").click());
+    assert.equal(buzz.requests.length, 0, "opening a Personal row asks nothing");
+    const refresh = () => act(async () => doc.querySelector("[data-workspace] button[data-refresh]").click());
+    assert.equal(doc.querySelector("[data-workspace] .el-enrich-detail-head p").textContent, "Old headline");
+    await refresh();
+    await flush();
+    assert.equal(buzz.requests.length, 1);
+    assert.equal(new URL(buzz.requests[0].url).searchParams.get("maxAgeSeconds"), "0");
+    const stored = JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE));
+    assert.equal(stored[0].profile.headline, fixture.headline);
+    assert.ok(stored[0].at > DEC_1);
+    assert.equal(doc.querySelector("[data-workspace] .el-enrich-detail-head p").textContent, fixture.headline);
+    assert.deepEqual(relay.sent.map(dOf), [TEAM_LOOKUP_D + DANA.key, TEAM_INDEX_D], "the fresh profile is shared again");
+    // A second Refresh replaces the shared events instead of adding to them.
+    await refresh();
+    await flush();
+    assert.equal(relay.sent.length, 4);
+    assert.equal(relay.store.filter((event) => dOf(event) === TEAM_LOOKUP_D + DANA.key).length, 1);
+    assert.equal(relay.store.filter((event) => dOf(event) === TEAM_INDEX_D).length, 1);
+    // 409: the profile stays, with a plain note; nothing is published.
+    status = 409;
+    await refresh();
+    await flush();
+    assert.equal(buzz.requests.length, 3);
+    assert.equal(new URL(buzz.requests[2].url).searchParams.get("maxAgeSeconds"), "0");
+    const notice = doc.querySelector('[data-workspace] [data-error="stale-refresh"]');
+    assert.equal(notice.querySelector("strong").textContent, "No fresh copy available");
+    assert.equal(doc.querySelector("[data-workspace] .el-enrich-detail-head h1").textContent, "Dana Whitfield", "the profile is kept");
+    assert.equal(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE))[0].profile.headline, fixture.headline);
+    assert.equal(relay.sent.length, 4);
+    assert.equal(buzz.requests.length, 3, "nothing refreshes on its own");
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});

@@ -697,7 +697,7 @@ Use **Update and reload** for a folder install.
 | **Annotations** | [`annotations`](annotations) | Select text or lines of code in a message, add a comment and reply with a link back to the selection. | No additional host grants. The quote and comment are visible to people in the thread. |
 | **Enrich Layer theme** | [`el-buzz-theme`](el-buzz-theme) | Open Enrich Layer theme to try the dark palette, customize focus and status colors or change sidebar icons. | No additional host grants. Preferences stay on the device. |
 | **Grafana Alerts** | [`alerts`](alerts) | Optional incident queue and acknowledgement cards. | Requires private channel membership. Reads incidents in Buzz and sends a thread reply as you when clicked. |
-| **Enrich** | [`enrich`](enrich) | Optional. Look up a person by LinkedIn URL, username or email with your own Enrich Layer API key; keeps a history of lookups and lets your Buzz agent enrich contacts. | Network access to `https://api.enrichlayer.com` only. The key, history and results stay on this Mac. |
+| **Enrich** | [`enrich`](enrich) | Optional. Look up a person by LinkedIn URL, username or email with your own Enrich Layer API key; keeps a history of lookups, shows what the team looked up and reuses it, and lets your Buzz agent enrich contacts. | Network access to `https://api.enrichlayer.com` only. The key and your history stay on this Mac; each lookup is shared with your Buzz community. |
 | **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | Runs the read-only enrichlayer-standups helper for Vertical Int. |
 | **el-unfurl** | [`unfurl`](unfurl) | Preview links in conversations: X posts, and the title, description and image of any public web page. | Opening a conversation with a link makes Buzz fetch that page's title and image from the site, without cookies; the site (or X) sees your IP address. Review the [three HTTPS origins and the public page and image reads](unfurl/manifest.json). |
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up: each with its status, title and age, a summary of what is new, moved or updated (hover a row for the issue ID and the change), the five newest and a row to the rest, and **Mark all as seen** in its header. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
@@ -908,11 +908,21 @@ Choose **Install** next to **Enrich** under **Optional** in EL Hub (or install t
    name, title, company, LinkedIn or email, when); the full profile (experience, education,
    location and the rest, and **Data from** the date Enrich Layer recorded it) opens in the panel
    beside it.
-   Looking someone up again refreshes them and moves them to the top.
-3. Ask your Buzz agent to "enrich this contact jane@example.com". It looks the person up
-   with your key, tells you who they are and adds them to the same history.
+   Searching for someone already in your history, or someone a teammate already looked up, opens
+   what is there with no new Enrich Layer request and says so quietly (**From your history** or
+   **From Alice's lookup · Dec 3, 2026**). **Refresh** in the panel asks Enrich Layer for a freshly
+   fetched copy (`maxAgeSeconds=0`), updates your history and shares it again; if Enrich Layer cannot
+   fetch a fresh copy (409), the profile you have stays and the panel says no fresh copy is available.
+   Nothing refreshes on its own.
+3. **Personal | Team** beside the search switches between your own lookups (the default; your choice
+   is remembered) and everyone's: one row per person looked up, newest first, with **Looked up by**
+   (the latest person's Buzz name and picture, `+2` when others looked them up too; hover for who
+   and when).
+4. Ask your Buzz agent to "enrich this contact jane@example.com". It checks your history and the
+   team's lookups first, otherwise looks the person up with your key, tells you who they are and
+   where the result came from, and adds a new lookup to the same history.
 
-Every lookup accepts Enrich Layer's cached profile, however old (`maxAgeSeconds` of 10 years), so
+Every lookup except **Refresh** accepts Enrich Layer's cached profile, however old (`maxAgeSeconds` of 10 years), so
 Enrich Layer answers from its cache instead of trying a live fetch; if it still has no profile to
 return, the panel says so plainly. After a rate-limit answer (trial keys allow 2 lookups a
 minute) Enrich waits before sending again, 1 minute at first and twice as long after each further
@@ -924,9 +934,15 @@ reports what a lookup cost, the panel shows it quietly (**Used 1 credit**).
 Privacy: lookups go from Buzz on your Mac straight to Enrich Layer with your own key.
 Optional sections (contact details, career
 insight, activities and the like) are never requested. The key, the history (the last
-200 people) and their stored profiles are kept only in Buzz's local storage on this
-Mac: not in the Keychain, not synced, not shared with the team or the relay.
-**Clear history** deletes the history; **Remove key** deletes the key.
+200 people) and their stored profiles are kept in Buzz's local storage on this
+Mac: not in the Keychain, not synced. **Lookups you make are shared with your Buzz community**:
+each one is published through the community's relay as a replaceable event (kind 30315, one per
+person looked up, so looking someone up again replaces it) with who looked them up, when, the
+LinkedIn name or email and the profile without its long lists (posts, similar names, people also
+viewed, recommendations, groups; a profile still over Buzz's 32 KiB event limit is shared as a
+summary), plus a short list of your recent lookups for the Team view. Anyone who can read the
+community, its agents included, can read them. The API key is never shared.
+**Clear history** deletes the history on this Mac (what was shared stays); **Remove key** deletes the key.
 
 ### Daily standups
 
