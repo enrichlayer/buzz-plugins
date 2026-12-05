@@ -29,7 +29,7 @@ export const HISTORY_STORAGE = "enrichlayer.enrich.history.v1";
 /** Most lookups the history keeps; the least recently used go first. */
 export const HISTORY_MAX = 200;
 /** Most characters the stored history may take (localStorage holds about 5 MB per origin, shared with every plugin). */
-export const HISTORY_MAX_CHARS = 1_500_000;
+export const HISTORY_MAX_CHARS = 600_000;
 /**
  * Freshness asked of Enrich Layer: any age, so it answers from its cache instead of trying a live fetch (a live
  * fetch that fails answers 409). The v3 OpenAPI sets no maximum and no "any age" value (integer, minimum 0,

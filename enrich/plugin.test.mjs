@@ -506,5 +506,5 @@ test("history: big profiles stay under the size cap; older lookups give up their
   assert.ok(tight.length >= 2);
   assert.equal(fitHistory(entries, one + 10).length, 1, "the newest stays, alone");
   assert.deepEqual(fitHistory(entries, 100), []);
-  assert.equal(HISTORY_MAX_CHARS, 1_500_000);
+  assert.equal(HISTORY_MAX_CHARS, 600_000);
 });
