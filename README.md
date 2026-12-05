@@ -730,8 +730,14 @@ cards. **Jump to lane** sits at the end of the board's caption line.
 The menu beside the **Linear** title picks the board: **My issues** (your assigned
 issues, the default) or any team your key can see, named with the prefix of its
 issue IDs, such as **Growth · GRO**. Your own teams come first. A team
-board shows all of that team's issues with its own lanes, pages like My issues,
-and keeps **Include closed**, search (within the team) and the card Move menu.
+board shows all of that team's issues with its own lanes, and keeps **Include
+closed**, search (within the team) and the card Move menu.
+
+The first 100 issues show at once and the rest load by themselves, one page at a
+time, while the caption says **Loading…**; the caption counts every issue loaded
+(**Growth · 213 issues**) and so do the lanes. A view reads at most 1,000 issues
+and then says **First 1,000 issues; search to find others.** If a later page
+fails, the issues already loaded stay and the connection notice offers **Try again**.
 
 Each lane's **⋯** button has **Hide lane**. Hidden lanes leave the board and
 **Jump to lane**, and the same states are hidden as groups in the List view

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { apply, boardScopeKey, browseRequest, caughtUpStates, forYouAge, forYouChange, forYouChangeText, forYouSummary, FOR_YOU_LIMIT, readBoardPrefs, teamChoices, teamLabel, withLaneHidden } from "./plugin.js";
+import { apply, boardScopeKey, browseRequest, caughtUpStates, forYouAge, forYouChange, forYouChangeText, forYouSummary, FOR_YOU_LIMIT, BROWSE_ISSUE_LIMIT, readBoardPrefs, teamChoices, teamLabel, withLaneHidden } from "./plugin.js";
 
 const minute = 60_000;
 const at = (ago) => new Date(Date.now() - ago).toISOString();
@@ -370,8 +370,8 @@ function linearApi() {
   return { request, requests };
 }
 
-async function settle(condition, label) {
-  for (let i = 0; i < 20 && !condition(); i += 1) await React.act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+async function settle(condition, label, tries = 20) {
+  for (let i = 0; i < tries && !condition(); i += 1) await React.act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   assert.ok(condition(), `${label}: ${document.querySelector("main").textContent.slice(0, 400)}`);
 }
 const lanes = () => [...document.querySelectorAll("[data-linear-state]")].map((lane) => lane.dataset.linearState);
@@ -471,9 +471,9 @@ test("Team board: the switch reads one team's issues, keeps its own hidden lanes
   await React.act(async () => buttonNamed("Growth · GRO", scope).click());
   assert.equal(scope.open, false, "picking a scope closes the menu");
   assert.equal(document.querySelector(".el-scope summary").textContent, "Growth · GRO");
-  await settle(() => /Growth · 3 loaded/.test(document.querySelector(".el-board-nav h2")?.textContent ?? ""), "team caption");
+  await settle(() => /Growth · 3 issues/.test(document.querySelector(".el-board-nav h2")?.textContent ?? ""), "team caption");
   const read = api.requests.find((request) => request.name === "TeamIssues");
-  assert.deepEqual(read.variables, { filter: { team: { id: { eq: "team-g" } }, state: { type: { nin: ["completed", "canceled"] } } }, after: null });
+  assert.deepEqual(read.variables, { filter: { team: { id: { eq: "team-g" } }, state: { type: { nin: ["completed", "canceled"] } } } });
   // Growth's own lanes; My issues' hidden Draft lane is not hidden here.
   assert.deepEqual(lanes(), ["Triage", "Draft", "Todo", "In Progress"]);
   assert.equal(document.querySelector(".el-hidden-lanes"), null);
@@ -496,7 +496,7 @@ test("Team board: the switch reads one team's issues, keeps its own hidden lanes
 
   // The scope is remembered; switching back brings back My issues' own hidden lanes.
   await reopen();
-  await settle(() => /Growth · 3 loaded/.test(document.querySelector(".el-section-bar h2")?.textContent ?? ""), "remembered team scope");
+  await settle(() => /Growth · 3 issues/.test(document.querySelector(".el-section-bar h2")?.textContent ?? ""), "remembered team scope");
   await React.act(async () => buttonNamed("My issues", document.querySelector(".el-scope")).click());
   await React.act(async () => buttonNamed("Board").click());
   await settle(() => /Assigned to me/.test(document.querySelector(".el-board-nav h2")?.textContent ?? "") && lanes().length > 0, "back to my issues");
@@ -556,7 +556,7 @@ const notice = () => document.querySelector(".el-connection-notice");
 
 test("Connection: once connected the header shows no connection line and the key controls sit last in the View menu", async (t) => {
   await openPage(t, { request: linearApi().request });
-  await settle(() => /2 loaded/.test(document.querySelector("[data-el-section-title]")?.textContent ?? ""), "issues");
+  await settle(() => /2 issues/.test(document.querySelector("[data-el-section-title]")?.textContent ?? ""), "issues");
   assert.equal(header().querySelector("details:not(.el-scope)"), null, "no connection details under the title");
   assert.doesNotMatch(header().textContent, /Connected|Linear key|Remove key/);
   assert.equal(notice(), null);
@@ -596,7 +596,7 @@ test("Connection: when Linear cannot be reached the notice says so and Try again
   assert.deepEqual([...notice().querySelectorAll("button")].map((button) => button.textContent), ["Try again"]);
   online = true;
   await React.act(async () => buttonNamed("Try again", notice()).click());
-  await settle(() => !notice() && /2 loaded/.test(document.querySelector("[data-el-section-title]")?.textContent ?? ""), "reconnected");
+  await settle(() => !notice() && /2 issues/.test(document.querySelector("[data-el-section-title]")?.textContent ?? ""), "reconnected");
 });
 
 test("Connection: without a key the page shows the key form and no notice", async (t) => {
@@ -604,4 +604,129 @@ test("Connection: without a key the page shows the key form and no notice", asyn
   assert.ok(document.querySelector("form.el-connect #enrichlayer-linear-key"));
   assert.equal(notice(), null);
   assert.equal(document.querySelector(".el-view-menu"), null);
+});
+
+/**
+ * A Linear stand-in with many issues: My issues and Growth's issues in pages of 100, cursors being offsets.
+ * `hold` keeps every later page waiting until `release()`; `fail(after)` makes that page unreachable.
+ */
+function pagedApi({ mine = 2, growth = 0 } = {}) {
+  const todo = { id: "g-todo", name: "Todo", type: "unstarted", position: 2 };
+  const draft = { id: "g-draft", name: "Draft", type: "backlog", position: 1 };
+  const teams = [
+    { id: "team-g", name: "Growth", key: "GRO", states: { nodes: [draft, todo] } },
+    { id: "team-e", name: "Engineering", key: "ENG", states: { nodes: [draft, todo] } },
+  ];
+  const make = (key, teamId, name, count) => Array.from({ length: count }, (_, n) => ({
+    id: `${key}-${n}`, identifier: `${key}-${n}`, title: `Issue ${key} ${n}`, url: `https://linear.app/el/issue/${key}-${n}`,
+    updatedAt: at(n * minute), sortOrder: n, priorityLabel: "No priority", state: n % 3 === 0 ? draft : todo, team: { id: teamId, key, name } }));
+  const issues = { Assigned: make("ENG", "team-e", "Engineering", mine), TeamIssues: make("GRO", "team-g", "Growth", growth) };
+  const requests = [];
+  const held = [];
+  const failing = new Set();
+  let hold = false;
+  let inflight = 0;
+  let maxInflight = 0;
+  const reply = (data) => ({ status: 200, body: JSON.stringify({ data }) });
+  async function request({ body }) {
+    const { query, variables } = JSON.parse(body);
+    const name = /^\s*(?:query|mutation) (\w+)/.exec(query)[1];
+    requests.push({ name, variables });
+    inflight += 1;
+    maxInflight = Math.max(maxInflight, inflight);
+    try {
+      if (hold && variables.after) await new Promise((resolve) => held.push(resolve));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (failing.has(variables.after)) throw new Error("offline");
+      const start = Number(variables.after ?? 0);
+      const page = () => ({ nodes: issues[name].slice(start, start + 100),
+        pageInfo: { hasNextPage: start + 100 < issues[name].length, endCursor: String(start + 100) } });
+      switch (name) {
+        case "WorkflowStates": return reply({ viewer: { teams: { nodes: [{ id: "team-e" }] } }, teams: { nodes: teams } });
+        case "Assigned": return reply({ organization: { name: "EL" }, viewer: { displayName: "Me", assignedIssues: page() } });
+        case "TeamIssues": return reply({ organization: { name: "EL" }, viewer: { displayName: "Me" }, issues: page() });
+        default: return reply({});
+      }
+    } finally {
+      inflight -= 1;
+    }
+  }
+  return {
+    request, requests, maxInflight: () => maxInflight,
+    pages: (name) => requests.filter((item) => item.name === name).map((item) => item.variables.after ?? null),
+    hold: (value) => { hold = value; },
+    release: () => { for (const resolve of held.splice(0)) resolve(); },
+    fail: (after, value = true) => { if (value) failing.add(after); else failing.delete(after); },
+  };
+}
+const caption = () => document.querySelector("[data-el-section-title]")?.textContent ?? "";
+const refreshSlot = () => document.querySelector(".el-result-summary .el-refresh")?.textContent ?? "";
+const growthPrefs = () => localStorage.setItem("enrichlayer.linear.board-prefs.v1",
+  JSON.stringify({ team: { id: "team-g", name: "Growth", key: "GRO" }, hidden: {} }));
+
+test("Paging: every page loads one after another without a Load more button, and the lanes count them all", async (t) => {
+  const api = pagedApi({ growth: 213 });
+  const { open } = pageHarness(t, api);
+  growthPrefs();
+  await open();
+  await settle(() => /Growth · 213 issues/.test(caption()), "all pages loaded", 100);
+  assert.deepEqual(api.pages("TeamIssues"), [null, "100", "200"], "pages in order, each after the one before");
+  assert.equal(api.maxInflight(), 2, "one issue page at a time beside the teams read, never a burst");
+  assert.equal(refreshSlot(), "", "no Loading… once every page is in");
+  assert.equal(buttonNamed("Load more"), undefined);
+  assert.equal(buttonNamed("Load more issues"), undefined);
+  assert.equal(document.querySelector(".el-limit-note"), null);
+  await React.act(async () => buttonNamed("Board").click());
+  await settle(() => lanes().length === 2, "board lanes");
+  const laneCount = (name) => document.querySelector(`[data-linear-state="${name}"] h3 .el-count`).textContent;
+  assert.deepEqual([laneCount("Draft"), laneCount("Todo")], ["71", "142"]);
+  assert.match(document.querySelector(".el-board-nav h2").textContent, /Growth · 213 issues/);
+});
+
+test("Paging: a view stops at the limit and says so in the caption", async (t) => {
+  const api = pagedApi({ growth: BROWSE_ISSUE_LIMIT + 150 });
+  const { open } = pageHarness(t, api);
+  growthPrefs();
+  await open();
+  await settle(() => /Growth · 1,000 issues/.test(caption()) && document.querySelector(".el-limit-note"), "capped view", 200);
+  assert.equal(document.querySelector(".el-limit-note").textContent, "First 1,000 issues; search to find others.");
+  assert.equal(api.pages("TeamIssues").length, 10, "no page past the limit is read");
+  assert.equal(refreshSlot(), "");
+});
+
+test("Paging: switching team stops the old paging and none of its late pages show", async (t) => {
+  const api = pagedApi({ mine: 2, growth: 250 });
+  const { open } = pageHarness(t, api);
+  growthPrefs();
+  api.hold(true);
+  await open();
+  await settle(() => /Growth · 100 issues/.test(caption()) && api.pages("TeamIssues").includes("100"), "first page, second waiting");
+  assert.equal(refreshSlot(), "Loading…", "the caption says pages are still arriving");
+  const scope = document.querySelector("[data-el-page-header] .el-scope");
+  await React.act(async () => scope.querySelector("summary").click());
+  await React.act(async () => buttonNamed("My issues", scope).click());
+  api.hold(false);
+  api.release();
+  await settle(() => /Assigned to me · 2 issues/.test(caption()), "my issues");
+  for (let i = 0; i < 10; i += 1) await React.act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  assert.deepEqual(api.pages("TeamIssues"), [null, "100"], "the Growth paging stopped at the page in flight");
+  assert.match(caption(), /Assigned to me · 2 issues/);
+  assert.equal(document.querySelector('[data-open-issue^="GRO-"], [data-open-issue="GRO-100"]'), null);
+  assert.ok(!document.querySelector("main").textContent.includes("Issue GRO"), "no Growth issue was applied late");
+  assert.equal(refreshSlot(), "");
+});
+
+test("Paging: a failed page keeps what loaded, shows the connection notice, and Try again finishes the view", async (t) => {
+  const api = pagedApi({ growth: 250 });
+  const { open } = pageHarness(t, api);
+  growthPrefs();
+  api.fail("200");
+  await open();
+  await settle(() => notice(), "connection notice", 100);
+  assert.match(caption(), /Growth · 200 issues/);
+  assert.match(notice().textContent, /Linear cannot be reached/);
+  assert.equal(refreshSlot(), "");
+  api.fail("200", false);
+  await React.act(async () => buttonNamed("Try again", notice()).click());
+  await settle(() => !notice() && /Growth · 250 issues/.test(caption()), "after Try again", 100);
 });
