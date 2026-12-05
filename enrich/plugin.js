@@ -898,15 +898,36 @@ export function apply(ctx) {
     if (held) return { entry: held.entry, source: "team", by: held };
     pending.set(identifier.key, { identifier, state: "loading" });
     notifyPending();
-    let found = null;
-    try { found = await findTeamLookup(identifier); } catch {}
+    const found = await earlierLookup(identifier);
     if (found) {
-      teamProfiles.set(identifier.key, found);
       pending.delete(identifier.key);
       notifyPending();
-      return { entry: found.entry, source: "team", by: found };
+      return found;
     }
     return { entry: await enrich(identifier, { via }), source: "api" };
+  }
+  /** A lookup already here or shared by the team, without asking Enrich Layer, or null. Never throws. */
+  async function earlierLookup(identifier) {
+    const own = history.get(identifier.key);
+    if (own) return { entry: own, source: "history" };
+    const held = teamProfiles.get(identifier.key);
+    if (held) return { entry: held.entry, source: "team", by: held };
+    let found = null;
+    try { found = await findTeamLookup(identifier); } catch {}
+    if (!found) return null;
+    teamProfiles.set(identifier.key, found);
+    notifyPending();
+    return { entry: found.entry, source: "team", by: found };
+  }
+  /** What the agent says about where a result came from: "From Yury's lookup on Dec 4, 2026; no new Enrich Layer request". */
+  function agentSource(result) {
+    const none = "; no new Enrich Layer request";
+    if (result.source === "history") return `From the owner's Enrich history (looked up ${dayOf(result.entry.at)})${none}`;
+    if (result.source === "team") {
+      const name = personName(result.by.pubkey, relaySession()?.viewer);
+      return `From ${name === "You" ? "the owner's own" : `${name}'s`} lookup on ${dayOf(result.by.at)}, shared in their Buzz community${none}`;
+    }
+    return "Enrich Layer, a new lookup; saved to the owner's history and shared with their Buzz community";
   }
   /** "From Dana's lookup · Dec 3, 2026" or "From your history". */
   function sourceNote(result) {
@@ -920,17 +941,25 @@ export function apply(ctx) {
     id: "enrich-tools",
     text: "When the owner asks to enrich or look up a contact by LinkedIn profile URL, LinkedIn username or email address " +
       "(for example \"enrich this contact jane@acme.com\"), call enrich_contact with that identifier exactly as given. " +
+      "It answers from the owner's history or a teammate's earlier lookup when there is one; tell the owner where the result came from (its `source`). " +
+      "Pass refresh: true only when the owner explicitly asks for fresh or updated data about that person. " +
       "Do not look up people the owner did not name.",
   });
   ctx.agents?.addTool?.({
     name: "enrich_contact",
     description: "Look up one person with Enrich Layer by LinkedIn profile URL, LinkedIn username or email address. " +
       "Returns name, headline, company, location, " +
-      "LinkedIn URL and recent experience and education, and `source`: where the result came from (the owner's history, " +
-      "a teammate's earlier lookup, or Enrich Layer); the full profile appears on the owner's Enrich page.",
+      "LinkedIn URL and recent experience and education, and `source`: where the result came from. It checks the owner's " +
+      "history first, then the lookups their Buzz community shared, and answers from those with no Enrich Layer request; only " +
+      "someone nobody has looked up is requested from Enrich Layer, saved to the owner's history and shared with the community. " +
+      "With refresh: true it always asks Enrich Layer for freshly fetched data (use only when the owner asks for fresh or updated data). " +
+      "The full profile appears on the owner's Enrich page.",
     inputSchema: {
       type: "object",
-      properties: { identifier: { type: "string", description: "A LinkedIn profile URL (linkedin.com/in/<name>), a LinkedIn username, or an email address" } },
+      properties: {
+        identifier: { type: "string", description: "A LinkedIn profile URL (linkedin.com/in/<name>), a LinkedIn username, or an email address" },
+        refresh: { type: "boolean", default: false, description: "Ask Enrich Layer for freshly fetched data instead of an earlier lookup. Only when the owner explicitly asks for fresh or updated data." },
+      },
       required: ["identifier"],
       additionalProperties: false,
     },
@@ -938,12 +967,21 @@ export function apply(ctx) {
       const identifier = parseIdentifier(args?.identifier);
       if (identifier.error) throw new Error(`Enrich: ${identifier.error}`);
       if (!readKey(storage)) throw new Error("Enrich: the owner has not added an Enrich Layer API key. They can add it on the Enrich page. Nothing was looked up.");
+      const answer = (result, source) => JSON.stringify({ ...compactProfile(result.entry.profile, identifier), source }, null, 2);
       try {
+        if (args?.refresh === true) {
+          // As the panel's Refresh: a freshly fetched profile, saved and shared; a 409 answers with the copy already there.
+          try {
+            return answer({ entry: await enrich(identifier, { fresh: true, via: "agent" }) }, "Enrich Layer, freshly fetched just now; saved to the owner's history and shared with their Buzz community");
+          } catch (error) {
+            if (error?.kind !== "stale") throw error;
+            const kept = await earlierLookup(identifier);
+            if (!kept) throw error;
+            return answer(kept, `No fresh copy available from Enrich Layer just now; this is ${agentSource(kept).replace(/^From /, "from ").replace(/; no new Enrich Layer request$/, "")}`);
+          }
+        }
         const result = await lookup(identifier, { via: "agent" });
-        const source = result.source === "history" ? `The owner's Enrich history (looked up ${dayOf(result.entry.at)}); no new Enrich Layer request`
-          : result.source === "team" ? `${sourceNote(result).replace(/^From /, "")}, shared in the owner's Buzz community; no new Enrich Layer request`
-            : "Enrich Layer";
-        return JSON.stringify({ ...compactProfile(result.entry.profile, identifier), source }, null, 2);
+        return answer(result, agentSource(result));
       } catch (error) {
         const state = ERROR_STATES[error?.kind];
         const accountProblem = ACCOUNT_PROBLEMS.includes(error?.kind);

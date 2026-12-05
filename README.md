@@ -918,9 +918,12 @@ Choose **Install** next to **Enrich** under **Optional** in EL Hub (or install t
    is remembered) and everyone's: one row per person looked up, newest first, with **Looked up by**
    (the latest person's Buzz name and picture, `+2` when others looked them up too; hover for who
    and when).
-4. Ask your Buzz agent to "enrich this contact jane@example.com". It checks your history and the
-   team's lookups first, otherwise looks the person up with your key, tells you who they are and
-   where the result came from, and adds a new lookup to the same history.
+4. Ask your Buzz agent to "enrich this contact jane@example.com". It checks your history, then the
+   team's lookups, and answers from those with no Enrich Layer request, saying where the result came
+   from (for example "from Yury's lookup on Dec 4, 2026"); only someone nobody has looked up is
+   requested with your key, saved to your history and shared with the team. Ask it for fresh or
+   updated data and it does what **Refresh** does (`refresh: true`); if no fresh copy is available it
+   answers with the one already there and says so.
 
 Every lookup except **Refresh** accepts Enrich Layer's cached profile, however old (`maxAgeSeconds` of 10 years), so
 Enrich Layer answers from its cache instead of trying a live fetch; if it still has no profile to

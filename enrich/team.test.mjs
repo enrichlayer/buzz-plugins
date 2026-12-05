@@ -137,7 +137,8 @@ test("team: a lookup is published as one replaceable event per identifier plus t
   const tool = buzz.registered.tools.enrich_contact;
   const out = JSON.parse(await tool.call({}, {}, { identifier: "linkedin.com/in/dana-whitfield-demo" }));
   await new Promise((r) => setTimeout(r, 0));
-  assert.equal(out.source, "Enrich Layer");
+  assert.equal(out.source, "Enrich Layer, a new lookup; saved to the owner's history and shared with their Buzz community");
+  assert.equal(new URL(buzz.requests[0].url).searchParams.get("maxAgeSeconds"), "315360000", "without refresh, any cached age");
   assert.equal(buzz.requests.length, 1);
   assert.deepEqual(relay.sent.map((input) => [input.kind, dOf(input)]), [[TEAM_KIND, TEAM_LOOKUP_D + DANA.key], [TEAM_KIND, TEAM_INDEX_D]]);
   const shared = JSON.parse(relay.sent[0].content);
@@ -256,12 +257,67 @@ test("agent: reuses the Personal history and the team's lookups, and says where 
   const call = async (identifier) => JSON.parse(await buzz.registered.tools.enrich_contact.call({}, {}, { identifier }));
   const mine = await call("old@example.com");
   assert.equal(mine.name, "Old Lookup");
-  assert.equal(mine.source, `The owner's Enrich history (looked up ${dayOf(DEC_1)}); no new Enrich Layer request`);
+  assert.equal(mine.source, `From the owner's Enrich history (looked up ${dayOf(DEC_1)}); no new Enrich Layer request`);
   const theirs = await call("dana-whitfield-demo");
   assert.equal(theirs.name, "Dana Whitfield");
-  assert.equal(theirs.source, `Alice Park's lookup · ${dayOf(DEC_3)}, shared in the owner's Buzz community; no new Enrich Layer request`);
+  assert.equal(theirs.source, `From Alice Park's lookup on ${dayOf(DEC_3)}, shared in their Buzz community; no new Enrich Layer request`);
   assert.equal(buzz.requests.length, 0);
   assert.equal(relay.sent.length, 0);
+  assert.deepEqual(JSON.parse(storage.getItem(HISTORY_STORAGE)).map((e) => e.key), ["email:old@example.com"], "a reused team lookup is not added to Personal");
+}));
+
+test("agent: refresh is optional (default false) and the instructions keep it for explicit requests for fresh data", withStorage(async () => {
+  const buzz = fakeBuzz({ relay: fakeRelay() });
+  const instructions = [];
+  buzz.ctx.agents.addInstructions = (item) => instructions.push(item);
+  apply(buzz.ctx);
+  const schema = buzz.registered.tools.enrich_contact.inputSchema;
+  assert.deepEqual(schema.required, ["identifier"]);
+  assert.equal(schema.properties.refresh.type, "boolean");
+  assert.equal(schema.properties.refresh.default, false);
+  assert.match(schema.properties.refresh.description, /explicitly asks for fresh or updated data/);
+  assert.match(instructions[0].text, /refresh: true only when the owner explicitly asks for fresh or updated data/);
+  assert.match(buzz.registered.tools.enrich_contact.description, /history first, then the lookups their Buzz community shared/);
+}));
+
+test("agent: refresh: true asks Enrich Layer for fresh data (maxAgeSeconds=0), saves it and shares it, as the panel's Refresh", withStorage(async (storage) => {
+  storage.setItem(KEY_STORAGE, "sk_test");
+  storage.setItem(HISTORY_STORAGE, JSON.stringify([{ ...DANA, at: DEC_1, profile: { ...fixture, headline: "Old headline" } }]));
+  const relay = fakeRelay();
+  const buzz = fakeBuzz({ relay });
+  apply(buzz.ctx);
+  const out = JSON.parse(await buzz.registered.tools.enrich_contact.call({}, {}, { identifier: "dana-whitfield-demo", refresh: true }));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(buzz.requests.length, 1, "the history copy is not used");
+  assert.equal(new URL(buzz.requests[0].url).searchParams.get("maxAgeSeconds"), "0");
+  assert.equal(out.headline, fixture.headline);
+  assert.match(out.source, /^Enrich Layer, freshly fetched just now; saved to the owner's history and shared/);
+  const stored = JSON.parse(storage.getItem(HISTORY_STORAGE));
+  assert.equal(stored[0].profile.headline, fixture.headline);
+  assert.ok(stored[0].at > DEC_1);
+  assert.deepEqual(relay.sent.map(dOf), [TEAM_LOOKUP_D + DANA.key, TEAM_INDEX_D]);
+  assert.equal(JSON.parse(relay.sent[0].content).via, "agent");
+  // refresh: false (the default) answers from the history again, with no request.
+  await buzz.registered.tools.enrich_contact.call({}, {}, { identifier: "dana-whitfield-demo", refresh: false });
+  assert.equal(buzz.requests.length, 1);
+}));
+
+test("agent: refresh: true on a 409 answers with the copy already there and says no fresh copy is available", withStorage(async (storage) => {
+  storage.setItem(KEY_STORAGE, "sk_test");
+  const conflict = { code: 409, name: "Conflict", description: "A fresh profile could not be fetched; a cached profile exists but is older than the requested maxAgeSeconds." };
+  const relay = fakeRelay([sharedLookup(ALICE, DANA, DEC_3, fixture), profileEvent(ALICE, "Yury Petrov", "")]);
+  const buzz = fakeBuzz({ relay, respond: () => ({ status: 409, body: JSON.stringify(conflict) }) });
+  apply(buzz.ctx);
+  const out = JSON.parse(await buzz.registered.tools.enrich_contact.call({}, {}, { identifier: "dana-whitfield-demo", refresh: true }));
+  assert.equal(buzz.requests.length, 1);
+  assert.equal(new URL(buzz.requests[0].url).searchParams.get("maxAgeSeconds"), "0");
+  assert.equal(out.name, "Dana Whitfield");
+  assert.equal(out.source, `No fresh copy available from Enrich Layer just now; this is from Yury Petrov's lookup on ${dayOf(DEC_3)}, shared in their Buzz community`);
+  assert.equal(relay.sent.length, 0, "nothing is republished");
+  assert.equal(storage.getItem(HISTORY_STORAGE), null);
+  // With nothing to fall back on, the 409 is reported as before.
+  await assert.rejects(buzz.registered.tools.enrich_contact.call({}, {}, { identifier: "nobody@example.com", refresh: true }),
+    { message: "Enrich: No profile available. Enrich Layer could not return a profile for this person just now. Try again later." });
 }));
 
 test("panel: Refresh asks Enrich Layer for a fresh profile (maxAgeSeconds=0), updates the history and republishes; a 409 keeps the profile", async () => {
