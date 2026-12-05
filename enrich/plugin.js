@@ -513,10 +513,12 @@ ${R} [data-el-enrich] h1 { margin: 0; font-size: var(--text-heading-sm, 1.25rem)
 ${R} [data-el-enrich] .el-enrich-sub { margin: var(--space-1, .25rem) 0 0; color: var(--text-subtle, #525252); }
 ${R} [data-el-enrich] h2 { margin: 0 0 var(--space-2, .5rem); font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333); font-weight: var(--type-weight-semibold, 500); color: var(--text-subtle, #525252); }
 /* Search field: Buzz's search-field.css pill. */
-${R} [data-el-enrich] .el-enrich-search { display: flex; align-items: center; gap: var(--space-2, .5rem); width: 100%; min-height: var(--size-control, 2.5rem); padding: 0 var(--space-1, .25rem) 0 var(--space-control-inset, 1rem); border: 1px solid var(--border-prominent, #c9c9c9); border-radius: var(--radius-pill, 9999px); background: var(--surface-panel, #fff); color: var(--text-subtle, #525252); transition: border-color var(--duration-state, 150ms) var(--easing-state, ease); }
+${R} [data-el-enrich] .el-enrich-search { display: flex; align-items: center; gap: var(--space-2, .5rem); width: 100%; flex: 1; min-width: 0; min-height: var(--size-control-sm, 2rem); padding: 0 var(--space-control-inset, 1rem); border: 1px solid var(--border-prominent, #c9c9c9); border-radius: var(--radius-pill, 9999px); background: var(--surface-panel, #fff); color: var(--text-subtle, #525252); transition: border-color var(--duration-state, 150ms) var(--easing-state, ease); }
+${R} [data-el-enrich] .el-enrich-search-row { display: flex; align-items: center; gap: var(--space-2, .5rem); }
+${R} [data-el-enrich] .el-enrich-search-row button svg { width: 1rem; height: 1rem; }
 ${R} [data-el-enrich] .el-enrich-search:focus-within { border-color: var(--border-focus, #000); }
 ${R} [data-el-enrich] .el-enrich-search svg { flex: none; width: 1rem; height: 1rem; }
-${R} [data-el-enrich] .el-enrich-search input { flex: 1; width: 0; min-width: 0; height: calc(var(--size-control, 2.5rem) - 2px); margin: 0; padding: 0; border: 0; outline: none; box-shadow: none; background: transparent; color: var(--text-standard, #0f0f0f); font: inherit; }
+${R} [data-el-enrich] .el-enrich-search input { flex: 1; width: 0; min-width: 0; height: calc(var(--size-control-sm, 2rem) - 2px); margin: 0; padding: 0; border: 0; outline: none; box-shadow: none; background: transparent; color: var(--text-standard, #0f0f0f); font: inherit; }
 ${R} [data-el-enrich] .el-enrich-hint { margin: calc(-1 * var(--space-2, .5rem)) 0 0; padding-inline-start: var(--space-control-inset, 1rem); color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); min-height: 1rem; }
 ${R} [data-el-enrich] .el-enrich-hint[data-invalid] { color: var(--text-danger, #b42318); }
 /* Buttons: Buzz's .buzz-button capsule; prominent for the primary action. */
@@ -524,6 +526,8 @@ ${R} [data-el-enrich] button.el-enrich-button { display: inline-flex; align-item
 ${R} [data-el-enrich] button.el-enrich-button:hover:not(:disabled) { background: var(--affordance-subtle-hover, #f1f1f2); }
 ${R} [data-el-enrich] button.el-enrich-button[data-variant=prominent] { background: var(--affordance-prominent, #0f0f0f); color: var(--text-on-prominent, #fff); }
 ${R} [data-el-enrich] button.el-enrich-button[data-variant=prominent]:hover:not(:disabled) { opacity: .88; }
+/* With the Enrich Layer theme's palette applied, the primary takes its accent, as Linear's primary does. */
+${R}:is([data-el-buzz-theme-status=active],[data-el-buzz-theme-status=check]) [data-el-enrich] button.el-enrich-button[data-variant=prominent] { background: var(--component-button-primary-bg, var(--main, var(--accent-9, #0f0f0f))); color: var(--component-button-primary-fg, var(--accent-contrast, var(--neutral-1, #fff))); }
 ${R} [data-el-enrich] button.el-enrich-button[data-variant=ghost] { background: transparent; color: var(--text-subtle, #525252); }
 ${R} [data-el-enrich] button.el-enrich-button[data-variant=danger] { color: var(--text-danger, #b42318); }
 ${R} [data-el-enrich] button:disabled { opacity: .5; cursor: default; }
@@ -531,23 +535,33 @@ ${R} [data-el-enrich] :is(button, a, input, [role=button]):focus-visible { outli
 /* Cards and notices: el-unfurl's card (LinkPreviews.module.css .setup). */
 ${R} [data-el-enrich] .el-enrich-card { display: grid; gap: var(--space-3, .75rem); padding: var(--space-3, .75rem) var(--space-4, 1rem); border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); background: var(--surface-inset, #fafafa); }
 ${R} [data-el-enrich] .el-enrich-card p { margin: 0; }
+${R} [data-el-enrich] .el-enrich-card-title { margin: 0; font-size: var(--text-body-sm, .875rem); font-weight: var(--type-weight-semibold, 500); }
 ${R} [data-el-enrich] .el-enrich-note { color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); }
 ${R} [data-el-enrich] .el-enrich-row-actions { display: flex; flex-wrap: wrap; gap: var(--space-2, .5rem); align-items: center; }
 ${R} [data-el-enrich] .el-enrich-key { flex: 1 1 14rem; min-width: 0; min-height: var(--size-control-sm, 2rem); padding: 0 var(--space-3, .75rem); border: 1px solid var(--border-prominent, #c9c9c9); border-radius: var(--radius-pill, 9999px); background: var(--surface-panel, #fff); color: var(--text-standard, #0f0f0f); font: inherit; outline: none; }
 ${R} [data-el-enrich] .el-enrich-key:focus { border-color: var(--border-focus, #000); }
-/* History: Buzz's list rows. */
-${R} [data-el-enrich] .el-enrich-list { display: grid; gap: var(--space-half, .125rem); margin: 0; padding: 0; list-style: none; }
-${R} [data-el-enrich] .el-enrich-item { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: var(--space-3, .75rem); width: 100%; min-height: 3.25rem; padding: var(--space-2, .5rem) var(--space-3, .75rem); border: 0; border-radius: var(--radius-row, 1rem); background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-state, 150ms) var(--easing-state, ease); }
+/* History: one rounded list of compact one-line rows divided by thin lines, as EL Hub's Team status list
+   (Buzz's row height 2.75rem, 24px avatar, each cell cut with an ellipsis). */
+${R} [data-el-enrich] .el-enrich-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); overflow: clip; container: el-enrich-list / inline-size; }
+${R} [data-el-enrich] .el-enrich-empty { margin: 0; padding: var(--space-4, 1rem); border: 1px dashed var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); color: var(--text-subtle, #525252); text-align: center; }
+${R} [data-el-enrich] .el-enrich-list > li + li { border-top: 1px solid var(--border-standard, #e8e8e8); }
+${R} [data-el-enrich] .el-enrich-item { display: grid; grid-template-columns: 1.5rem minmax(0, max-content) minmax(0, 1fr) auto; align-items: center; gap: var(--space-3, .75rem); width: 100%; min-height: 2.75rem; margin: 0; padding: var(--space-2, .5rem) var(--space-4, 1rem); border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-state, 150ms) var(--easing-state, ease); }
 ${R} [data-el-enrich] .el-enrich-item:hover { background: var(--affordance-row-hover, var(--affordance-subtle, #f5f5f6)); }
 ${R} [data-el-enrich] .el-enrich-item[aria-current=true] { background: var(--affordance-subtle, #f5f5f6); }
-${R} [data-el-enrich] .el-enrich-item-text { display: grid; min-width: 0; }
-${R} [data-el-enrich] .el-enrich-item-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+${R} [data-el-enrich] .el-enrich-item:focus-visible { outline-offset: -2px; }
+${R} [data-el-enrich] .el-enrich-item > :is(.el-enrich-name, .el-enrich-meta) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+${R} [data-el-enrich] .el-enrich-item > .el-enrich-name { max-width: 16rem; }
 ${R} [data-el-enrich] .el-enrich-name { font-weight: var(--type-weight-semibold, 500); }
 ${R} [data-el-enrich] .el-enrich-meta { color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); }
-${R} [data-el-enrich] .el-enrich-time { color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); white-space: nowrap; }
+${R} [data-el-enrich] .el-enrich-item > .el-enrich-meta { font-size: inherit; }
+${R} [data-el-enrich] .el-enrich-time { color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); white-space: nowrap; font-variant-numeric: tabular-nums; }
+@container el-enrich-list (max-width: 30rem) {
+  ${R} [data-el-enrich] .el-enrich-item > .el-enrich-name { max-width: 10rem; }
+}
 ${R} [data-el-enrich] .el-enrich-item[data-state=error] .el-enrich-meta { color: var(--text-danger, #b42318); }
 /* Avatar: Buzz's round avatar; initials while the picture loads or when it cannot. */
 ${R} [data-el-enrich] .el-enrich-avatar { position: relative; display: grid; place-items: center; flex: none; width: 2.25rem; height: 2.25rem; overflow: hidden; border-radius: 9999px; background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); font-weight: var(--type-weight-semibold, 500); }
+${R} [data-el-enrich] .el-enrich-avatar[data-size=sm] { width: 1.5rem; height: 1.5rem; font-size: calc(var(--text-caption, .75rem) * .8); }
 ${R} [data-el-enrich] .el-enrich-avatar[data-size=lg] { width: 3.5rem; height: 3.5rem; font-size: var(--text-body-sm, .875rem); }
 ${R} [data-el-enrich] .el-enrich-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--duration-enter, 200ms) var(--ease-out, ease-out); }
 ${R} [data-el-enrich] .el-enrich-avatar img[data-loaded] { opacity: 1; }
@@ -583,7 +597,7 @@ ${R} [data-el-enrich] .el-enrich-fade { animation: el-enrich-fade var(--duration
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
 
 function initials(name) {
-  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => [...word][0]?.toUpperCase() ?? "").join("") || "?";
+  return name.split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((word) => [...word][0]?.toUpperCase() ?? "").join("") || "?";
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -627,7 +641,7 @@ export function apply(ctx) {
       return entry;
     } catch (error) {
       const failure = error instanceof EnrichError ? error : new EnrichError("service", String(error?.message ?? error));
-      pending.set(identifier.key, { identifier, state: "error", error: { kind: failure.kind, message: failure.message, status: failure.status, cachedProfileAgeSeconds: failure.cachedProfileAgeSeconds } });
+      pending.set(identifier.key, { identifier, state: "error", error: { kind: failure.kind, message: failure.message, status: failure.status, cachedProfileAgeSeconds: failure.cachedProfileAgeSeconds, retryAt: failure.retryAt } });
       notifyPending();
       throw failure;
     }
@@ -701,9 +715,10 @@ export function apply(ctx) {
       try { saveKey(storage, draft); setDraft(""); setProblem(""); notifyKey(); onDone?.(); } catch (error) { setProblem(error.message); }
     };
     return h("section", { className: "el-enrich-card", "aria-label": "Enrich Layer API key" },
+      h("h3", { className: "el-enrich-card-title" }, "Enrich Layer API key"),
       apiKey
-        ? h("p", null, "Your Enrich Layer API key is saved on this Mac.")
-        : h("p", null, "Add your Enrich Layer API key to look people up. Lookups use your Enrich Layer credits."),
+        ? h("p", null, "Your key is saved on this Mac.")
+        : h("p", null, "Add your key to look people up. Lookups use your Enrich Layer credits."),
       h("form", { className: "el-enrich-row-actions", onSubmit: save },
         h("input", { className: "el-enrich-key", type: "password", autoComplete: "off", spellCheck: false, placeholder: apiKey ? "Replace with a new key" : "Paste your API key",
           "aria-label": "Enrich Layer API key", value: draft, onChange: (event) => setDraft(event.target.value) }),
@@ -714,14 +729,23 @@ export function apply(ctx) {
       h("p", { className: "el-enrich-note" }, "Stored only in Buzz's local storage on this Mac, never shared or synced. Lookups and their results stay on this Mac too; Remove key and Clear history delete them. Get a key at enrichlayer.com/dashboard."));
   }
 
+  // Enrich Layer's own text where it says more than our title (which identifier part is wrong, which account
+  // problem); elsewhere our advice alone. A rate limit says when the next lookup can go.
+  function errorDetail(error, state) {
+    if (error.kind === "rate-limit" && Number.isFinite(error.retryAt)) {
+      return `${state.advice.replace(/ Wait and try again\.$/, "")} Try again after ${new Date(error.retryAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
+    }
+    const own = ["bad-input", "forbidden", "credits", "top-up-limit", "network"].includes(error.kind) && error.message && error.message !== state.title;
+    return own ? `${error.message} ${state.advice}` : state.advice;
+  }
   function StateNotice({ error, identifier }) {
     const state = ERROR_STATES[error.kind] ?? ERROR_STATES.service;
     const cachedAge = error.kind === "stale" && Number.isFinite(error.cachedProfileAgeSeconds) ? error.cachedProfileAgeSeconds : null;
     return h("div", { className: "el-enrich-state el-enrich-fade", role: "alert", "data-error": error.kind },
       h("strong", null, state.title),
-      h("p", null, error.message && error.message !== state.title ? `${error.message} ${state.advice}` : state.advice),
+      h("p", null, errorDetail(error, state)),
       cachedAge !== null ? h("div", { className: "el-enrich-row-actions" },
-        h("button", { type: "button", className: "el-enrich-button", onClick: () => enrich(identifier, { maxAgeSeconds: cachedMaxAge(cachedAge) }).catch(() => {}) }, "Use the cached profile"),
+        h("button", { type: "button", className: "el-enrich-button", "data-variant": "prominent", onClick: () => enrich(identifier, { maxAgeSeconds: cachedMaxAge(cachedAge) }).catch(() => {}) }, "Use the cached profile"),
         h("span", { className: "el-enrich-note" }, `${ageText(cachedAge)} old`)) : null);
   }
 
@@ -772,8 +796,9 @@ export function apply(ctx) {
       : lookup?.state === "error" && !entry ? (ERROR_STATES[lookup.error.kind] ?? ERROR_STATES.service).title
       : [summary.headline, summary.company && !summary.headline.includes(summary.company) ? summary.company : "", identifier.label].filter(Boolean).join(" · ");
     return h("li", null, h("button", { type: "button", className: "el-enrich-item", "aria-current": current ? "true" : undefined, "data-state": entry ? "done" : lookup?.state, onClick: () => open(identifier.key) },
-      h(Avatar, { name, src: summary?.avatar }),
-      h("span", { className: "el-enrich-item-text" }, h("span", { className: "el-enrich-name" }, name), h("span", { className: "el-enrich-meta" }, meta)),
+      h(Avatar, { name: summary?.name ?? identifier.value, src: summary?.avatar, size: "sm" }),
+      h("span", { className: "el-enrich-name", title: name }, name),
+      h("span", { className: "el-enrich-meta", title: meta }, meta),
       h("span", { className: "el-enrich-time" }, entry ? timeAgo(entry.at) : lookup?.state === "loading" ? "" : "Failed")));
   }
 
@@ -827,11 +852,12 @@ export function apply(ctx) {
         apiKey ? h("button", { type: "button", className: "el-enrich-button", "aria-expanded": settings, onClick: () => setSettings((value) => !value) }, settings ? "Done" : "API key and history") : null),
       !apiKey || settings ? h(KeyCard, { apiKey, onDone: () => { setSettings(false); inputRef.current?.focus?.(); } }) : null,
       h("form", { role: "search", onSubmit: submit, style: { display: "grid", gap: "var(--space-3, .75rem)" } },
-        h("label", { className: "el-enrich-search" },
-          h("span", { dangerouslySetInnerHTML: { __html: SEARCH_ICON }, style: { display: "contents" } }),
-          h("input", { ref: inputRef, type: "search", value: query, disabled: !apiKey, placeholder: "LinkedIn URL, username or email", "aria-label": "LinkedIn profile URL, username or email",
-            "aria-invalid": invalid ? "true" : undefined, onChange: (event) => { setQuery(event.target.value); setProblem(""); } }),
-          h("button", { type: "submit", className: "el-enrich-button", "data-variant": "prominent", disabled: !apiKey || !parsed || Boolean(parsed.error) }, "Look up")),
+        h("div", { className: "el-enrich-search-row" },
+          h("label", { className: "el-enrich-search" },
+            h("input", { ref: inputRef, type: "search", value: query, disabled: !apiKey, placeholder: "LinkedIn URL, username or email", "aria-label": "LinkedIn profile URL, username or email",
+              "aria-invalid": invalid ? "true" : undefined, onChange: (event) => { setQuery(event.target.value); setProblem(""); } })),
+          h("button", { type: "submit", className: "el-enrich-button", "data-variant": "prominent", disabled: !apiKey || !parsed || Boolean(parsed.error) },
+            h("span", { dangerouslySetInnerHTML: { __html: SEARCH_ICON }, style: { display: "contents" } }), "Look up")),
         h("p", { className: "el-enrich-hint", "data-invalid": invalid ? "" : undefined, "aria-live": "polite" }, hint)),
       h("section", { "aria-label": "Lookup history" },
         h("h2", null, entries.length || pendingRows.length ? `History · ${entries.length}` : "History"),
@@ -839,7 +865,7 @@ export function apply(ctx) {
           ? h("ul", { className: "el-enrich-list" },
             pendingRows.map((lookup) => h(HistoryRow, { key: lookup.identifier.key, lookup, identifier: lookup.identifier, current: selected === lookup.identifier.key, open })),
             entries.map((entry) => h(HistoryRow, { key: entry.key, entry, lookup: pending.get(entry.key), identifier: entry, current: selected === entry.key, open })))
-          : h("p", { className: "el-enrich-note" }, "People you look up appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too."))));
+          : h("p", { className: "el-enrich-empty" }, "People you look up appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too."))));
     if (!canPanel || !tabs.length) return h("div", { style: { height: "100%", overflow: "auto" } }, browse);
     // Buzz's own panel workspace beside the history: its tabs, Close and resize handle (the width is remembered
     // per community by useSplit). Narrow panes show the panel over the list.
