@@ -1,4 +1,4 @@
-export const VERSION = "1.7.1";
+export const VERSION = "1.7.2";
 // Enrich Layer for Buzz (plugin API v1, no build step).
 //
 // Looks up a person with the Enrich Layer v3 Person API (GET https://api.enrichlayer.com/v3/person), and a company
