@@ -270,10 +270,7 @@ async function downscaleImage(blob, bytes, maxSide, env = globalThis) {
 		const encode = (type) => typeof surface.convertToBlob === "function" ? surface.convertToBlob({
 			type,
 			quality: ENCODE_QUALITY
-		}) : new Promise((resolve) => {
-			if (typeof surface.toBlob !== "function") throw new TypeError("surface.toBlob is not a function");
-			surface.toBlob(resolve, type, ENCODE_QUALITY);
-		});
+		}) : new Promise((resolve) => surface.toBlob(resolve, type, ENCODE_QUALITY));
 		for (const type of ["image/webp", maxSide <= 128 ? "image/png" : "image/jpeg"]) {
 			const out = await encode(type);
 			if (out?.type === type && out.size > 0) return out;

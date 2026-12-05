@@ -92,20 +92,32 @@ interface DrawingContext {
   drawImage(image: ImageBitmap, dx: number, dy: number, dw: number, dh: number): void;
 }
 
-/** An OffscreenCanvas (convertToBlob) or a canvas element (toBlob). */
-interface Surface {
+/** What a downscale draws on: an OffscreenCanvas or a canvas element. */
+interface DrawingSurface {
   width: number;
   height: number;
   getContext(contextId: "2d"): DrawingContext | null;
-  convertToBlob?(options?: ImageEncodeOptions): Promise<Blob>;
-  toBlob?(callback: BlobCallback, type?: string, quality?: number): void;
 }
+
+/** An OffscreenCanvas, which encodes with convertToBlob. */
+interface OffscreenSurface extends DrawingSurface {
+  convertToBlob(options?: ImageEncodeOptions): Promise<Blob>;
+  toBlob?: undefined;
+}
+
+/** A canvas element, which encodes with toBlob. */
+interface CanvasSurface extends DrawingSurface {
+  convertToBlob?: undefined;
+  toBlob(callback: BlobCallback, type?: string, quality?: number): void;
+}
+
+type Surface = OffscreenSurface | CanvasSurface;
 
 /** Where downscaleImage decodes and encodes: the page by default, any of it possibly missing. */
 export interface DownscaleEnv {
   createImageBitmap?: (image: Blob, options?: ImageBitmapOptions) => Promise<ImageBitmap>;
-  OffscreenCanvas?: new (width: number, height: number) => Surface;
-  document?: { createElement(tagName: "canvas"): Surface };
+  OffscreenCanvas?: new (width: number, height: number) => OffscreenSurface;
+  document?: { createElement(tagName: "canvas"): CanvasSurface };
 }
 
 /**
@@ -147,11 +159,7 @@ export async function downscaleImage(blob: Blob, bytes: Uint8Array, maxSide: num
     context.drawImage(bitmap, 0, 0, width, height);
     const encode = (type: string): Promise<Blob | null> => typeof surface.convertToBlob === "function"
       ? surface.convertToBlob({ type, quality: ENCODE_QUALITY })
-      : new Promise(resolve => {
-        // A canvas element. One without toBlob either rejects here, as calling the missing method did.
-        if (typeof surface.toBlob !== "function") throw new TypeError("surface.toBlob is not a function");
-        surface.toBlob(resolve, type, ENCODE_QUALITY);
-      });
+      : new Promise(resolve => surface.toBlob(resolve, type, ENCODE_QUALITY));
     for (const type of ["image/webp", maxSide <= ICON_SIDE ? "image/png" : "image/jpeg"]) {
       const out = await encode(type);
       // A platform that cannot write `type` hands back PNG instead: try the next one.
