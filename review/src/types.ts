@@ -1,8 +1,8 @@
 // The review's own types: the review model built from signed events, the diff it shows and the relay session it reads.
 import type { RelaySnapshot } from "@buzz/author";
-import type { DiffIdentity, Frame, FrameDecision, FrameDecisionMap, SignedEvent } from "./visual-review/types";
+import type { DiffIdentity, EventInput, Frame, FrameDecision, FrameDecisionMap, SignedEvent } from "./visual-review/types";
 
-export type { DiffIdentity, SignedEvent };
+export type { DiffIdentity, EventInput, SignedEvent };
 
 /** Buzz's relay session (the SDK names it only through RelaySnapshot). */
 export type RelaySession = RelaySnapshot["session"];
@@ -16,8 +16,6 @@ export type ViewerReader = ReviewReader & Pick<RelaySession, "viewer">;
 /** A channel event as Buzz delivers it: its local rows may say they are replies (threadRootId, replyParentId). */
 export type ChannelEvent = SignedEvent & Readonly<{ threadRootId?: string; replyParentId?: string }>;
 
-/** An unsigned event for Buzz's outbox. */
-export type EventInput = { kind: number; content: string; tags: string[][] };
 
 /** A comment's place in a diff: one line on one side, or one visual review frame. */
 export type LineAnchor = Readonly<{ path: string; side: "old" | "new"; line: number; frame?: undefined }>;

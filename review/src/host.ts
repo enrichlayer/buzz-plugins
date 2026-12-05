@@ -8,8 +8,6 @@ import type { DecisionFeedSnapshot } from "./discovery";
 
 /** A running host process (host.spawn). */
 export type HostProcess = Awaited<ReturnType<NonNullable<Host["spawn"]>>>;
-/** host.spawn's options. */
-export type HostProcessOptions = NonNullable<Parameters<NonNullable<Host["spawn"]>>[1]>;
 
 /** Buzz's host as Reviews reads it: resolveDirectory takes `create` (false: a missing directory rejects). */
 export type ReviewHost = Omit<Host, "resolveDirectory"> & {
