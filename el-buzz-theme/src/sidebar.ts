@@ -44,7 +44,7 @@ export function unmarkSidebarEntries(document: ParentNode): void {
 
 /** One icon rule per distinct saved color; colors are validated #rrggbb only. */
 export function sidebarEntryCss(entries: Readonly<Record<string, unknown>>): string {
-  const colors = [...new Set(Object.values(entries).map(parseColor).filter((color): color is string => Boolean(color)))];
+  const colors = [...new Set(Object.values(entries).map(parseColor).filter(Boolean))];
   return colors.map((color) =>
     `:root[${MARK}] ${SIDEBAR_MARKUP.row}[${ENTRY_ATTRIBUTE}="${color}"] ${SIDEBAR_MARKUP.icon} { color: ${color}; }\n`).join("");
 }

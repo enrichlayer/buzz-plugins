@@ -8,6 +8,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+/** A value whose fields `value?.[key]` reads: an object or a function (a primitive has none of the color ids). */
+function hasFields(value: unknown): value is Readonly<Record<string, unknown>> {
+  return isRecord(value) || typeof value === "function";
+}
+
 export function readAccent(): string {
   try {
     const saved = localStorage.getItem(ACCENT_PREFERENCE);
@@ -38,7 +43,7 @@ export function parseAppearance(raw: unknown): Appearance {
   if (!isRecord(value)) return { colors, entries };
   const savedColors = value.colors;
   for (const option of THEME_COLOR_OPTIONS) {
-    const color = parseColor(isRecord(savedColors) ? savedColors[option.id] : undefined);
+    const color = parseColor(hasFields(savedColors) ? savedColors[option.id] : undefined);
     if (color) colors[option.id] = color;
   }
   const saved = isRecord(value.entries) ? Object.entries(value.entries) : [];

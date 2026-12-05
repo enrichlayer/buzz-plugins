@@ -3,7 +3,7 @@
 import type { Context, Navigation, Page, SettingsCard } from "@buzz/author";
 import type { ChangeEvent, ComponentProps, ComponentPropsWithoutRef, ReactNode } from "react";
 import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
-import { ACCENT_PREFERENCE, APPEARANCE_ICON, APPEARANCE_PAGE_ID, APPEARANCE_PREFERENCE, MARK, MAX_SIDEBAR_ENTRIES, STATUS, STYLE_ID, UNCLASSIFIED } from "./constants";
+import { ACCENT_PREFERENCE, APPEARANCE_ICON, APPEARANCE_PAGE_ID, APPEARANCE_PREFERENCE, MARK, MAX_SIDEBAR_ENTRIES, STATUS, STYLE_ID } from "./constants";
 import { auditThemeTokenCoverage, hostColorTokens } from "./coverage";
 import { THEME_FONT_CSS } from "./font";
 import { ACCENT_CHOICES, BUZZ_PALETTE, PAGE, THEME_COLOR_OPTIONS, TOKEN_COUNT, themeCss, themeTokens } from "./palette";
@@ -64,7 +64,7 @@ export function apply(ctx: Context): void {
   const listeners = new Set<(snapshot: ThemeSnapshot) => void>();
   const previousMark = root.getAttribute(MARK);
   const previousStatus = root.getAttribute(STATUS);
-  const previousUnclassified = root.getAttribute(UNCLASSIFIED);
+  const previousUnclassified = root.getAttribute("data-el-buzz-theme-unclassified");
   let accent = readAccent();
   let appearance = readAppearance();
   let sidebarEntries: string[] = [];
@@ -111,7 +111,7 @@ export function apply(ctx: Context): void {
           : "check";
     }
     root.setAttribute(STATUS, status);
-    root.setAttribute(UNCLASSIFIED, String(diagnostics?.unclassified.length ?? 0));
+    root.setAttribute("data-el-buzz-theme-unclassified", String(diagnostics?.unclassified.length ?? 0));
   }
   // Sidebar rows remount as Buzz navigates; re-mark them after DOM changes,
   // coalesced to one scan per task. Only attributes are written, and attribute
@@ -160,8 +160,8 @@ export function apply(ctx: Context): void {
     else root.setAttribute(MARK, previousMark);
     if (previousStatus === null) root.removeAttribute(STATUS);
     else root.setAttribute(STATUS, previousStatus);
-    if (previousUnclassified === null) root.removeAttribute(UNCLASSIFIED);
-    else root.setAttribute(UNCLASSIFIED, previousUnclassified);
+    if (previousUnclassified === null) root.removeAttribute("data-el-buzz-theme-unclassified");
+    else root.setAttribute("data-el-buzz-theme-unclassified", previousUnclassified);
     listeners.clear();
   });
 
