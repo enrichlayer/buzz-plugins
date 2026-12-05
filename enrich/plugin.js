@@ -266,6 +266,8 @@ var LOCK_PATHS = [["rect", {
 // src/json.ts
 /** Whether a value is an object whose fields can be read (an array counts, as `typeof` says). */
 var isRecord = (value) => Boolean(value) && typeof value === "object";
+/** Whether a value is an object and not an array: the shape of a profile, an entry or an event's body. */
+var isPlainRecord = (value) => isRecord(value) && !Array.isArray(value);
 /**
 * Number.isFinite as a type guard: true only for a finite number. Its false branch also excludes NaN and the
 * infinities, which are numbers: use it where the false branch does not read the value as a number.
@@ -275,6 +277,22 @@ var finite = (value) => Number.isFinite(value);
 function list(value) {
 	return Array.isArray(value) ? value : [];
 }
+/** A store event's `detail.source` (which store wrote), or undefined for an event without one. */
+function eventDetailSource(event) {
+	const detail = "detail" in event ? event.detail : void 0;
+	return isRecord(detail) ? detail.source : void 0;
+}
+/** A `storage` event's key (null when the whole storage was cleared), or undefined for an event without one. */
+function storageEventKey(event) {
+	return "key" in event ? event.key : void 0;
+}
+/**
+* Enrich Layer's Person API response, once known to be a non-array object. A boundary: the API's fields are not
+* checked one by one here; every reader treats each as possibly missing or of another type (str, arr, finite).
+*/
+var personProfileOf = (record) => record;
+/** The Company API's response, once known to be a non-array object; the same boundary as personProfileOf. */
+var companyProfileOf = (record) => record;
 // src/identifiers.ts
 var EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]{2,}$/;
 /** A public profile handle: letters (any script), digits, hyphens and underscores, 3-100 characters. */
@@ -1150,8 +1168,12 @@ function initials(name) {
 	return name.split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((word) => [...word][0]?.toUpperCase() ?? "").join("") || "?";
 }
 // src/history.ts
+/**
+* Whether stored JSON is a history entry. A boundary: entries are this plugin's own writes (put, fail), so it checks
+* what a lookup needs (key, kind, value, at, and a profile object or an error) and trusts the rest as written.
+*/
 function validEntry(entry) {
-	return entry && typeof entry === "object" && typeof entry.key === "string" && /^(profile|email):./.test(entry.key) && (entry.kind === "profile" || entry.kind === "email") && typeof entry.value === "string" && Number.isFinite(entry.at) && (entry.profile && typeof entry.profile === "object" && !Array.isArray(entry.profile) || entry.profile === void 0 && entry.error && typeof entry.error === "object" && typeof entry.error.kind === "string" && typeof entry.error.message === "string");
+	return isRecord(entry) && typeof entry.key === "string" && /^(profile|email):./.test(entry.key) && (entry.kind === "profile" || entry.kind === "email") && typeof entry.value === "string" && Number.isFinite(entry.at) && (isPlainRecord(entry.profile) || entry.profile === void 0 && isRecord(entry.error) && typeof entry.error.kind === "string" && typeof entry.error.message === "string");
 }
 /** The entry with its posts and articles cut to `keep` each (newest first), marked activitiesTrimmed. */
 function trimActivities(entry, keep) {
@@ -1183,9 +1205,10 @@ function fitHistory(entries, maxChars) {
 	const total = () => sizes.reduce((sum, size) => sum + size, 0) + Math.max(0, next.length - 1) + 2;
 	const trim = (from, to) => {
 		for (const keep of [5, 0]) for (let i = from; i >= to && total() > maxChars; i -= 1) {
-			const activities = next[i].profile?.activities;
-			if (!(keep ? arr(activities?.posts).length > keep || arr(activities?.articles).length > keep : activities !== void 0)) continue;
-			next[i] = trimActivities(next[i], keep);
+			const entry = next[i];
+			const activities = entry.profile?.activities;
+			if (!(keep ? arr(activities?.posts).length > keep || arr(activities?.articles).length > keep : activities !== void 0) || !entry.profile) continue;
+			next[i] = trimActivities(entry, keep);
 			sizes[i] = JSON.stringify(next[i]).length;
 		}
 	};
@@ -1222,10 +1245,11 @@ function createHistory(storage, { max = 200, maxChars = HISTORY_MAX_CHARS, event
 		notify();
 	};
 	const onHistoryEvent = (event) => {
-		if (event?.detail?.source !== source) reread();
+		if (eventDetailSource(event) !== source) reread();
 	};
 	const onStorage = (event) => {
-		if (event?.key === "enrichlayer.enrich.history.v1" || event?.key === null) reread();
+		const key = storageEventKey(event);
+		if (key === "enrichlayer.enrich.history.v1" || key === null) reread();
 	};
 	const listen = typeof events?.addEventListener === "function";
 	if (listen) {
@@ -1248,7 +1272,7 @@ function createHistory(storage, { max = 200, maxChars = HISTORY_MAX_CHARS, event
 			parsed = [];
 		}
 		const seen = /* @__PURE__ */ new Set();
-		cache = (Array.isArray(parsed) ? parsed : []).filter((entry) => validEntry(entry) && !seen.has(entry.key) && seen.add(entry.key)).map(withHandleLabel).sort((a, b) => b.at - a.at).slice(0, max);
+		cache = list(parsed).filter((entry) => validEntry(entry) && !seen.has(entry.key) && Boolean(seen.add(entry.key))).map(withHandleLabel).sort((a, b) => b.at - a.at).slice(0, max);
 		return cache;
 	}
 	function write(entries) {
@@ -1364,11 +1388,10 @@ var EnrichError = class extends Error {
 };
 /** Credits Enrich Layer charged for one response (its X-EnrichLayer-Credit-Cost header), or undefined when absent. */
 function creditCostOf(headers) {
-	if (!headers || typeof headers !== "object") return void 0;
+	if (!isRecord(headers)) return void 0;
 	const name = Object.keys(headers).find((key) => key.toLowerCase() === "x-enrichlayer-credit-cost");
-	const fields = headers;
-	const value = name === void 0 ? NaN : Number(String(fields[name]).trim());
-	return Number.isFinite(value) && value >= 0 && String(fields[name]).trim() !== "" ? value : void 0;
+	const value = name === void 0 ? NaN : Number(String(headers[name]).trim());
+	return name !== void 0 && Number.isFinite(value) && value >= 0 && String(headers[name]).trim() !== "" ? value : void 0;
 }
 /** The page's title and advice for each failure kind (Enrich Layer v3's documented error responses). */
 var ERROR_STATES = {
@@ -1456,7 +1479,7 @@ var COMPANY_ERROR_STATES = {
 var companyErrorState = (kind) => COMPANY_ERROR_STATES[kind] ?? ERROR_STATES[kind] ?? ERROR_STATES.service;
 /** The EnrichError for a non-2xx response; `subject` names what a 404 did not find. */
 function errorFor(status, payload, subject = "Person") {
-	const description = payload?.description;
+	const description = isRecord(payload) ? payload.description : void 0;
 	const said = typeof description === "string" && description.trim() ? description.trim().slice(0, 300) : "";
 	const make = (kind, fallback, details) => new EnrichError(kind, said || fallback, status, details);
 	if (status === 400) return make("bad-input", "Enrich Layer could not read that identifier.");
@@ -1512,12 +1535,14 @@ function createBackoff({ baseMs = 6e4, maxMs = 96e4 } = {}) {
 		}
 	};
 }
+/** Whether Buzz's host can make network requests for this plugin. */
+var canRequest = (host) => typeof host?.request === "function";
 function waitText(ms) {
 	const seconds = Math.ceil(ms / 1e3);
 	return seconds < 90 ? `${seconds} s` : `${Math.ceil(seconds / 60)} min`;
 }
 async function lookupPerson(host, apiKey, identifier, { backoff, fresh = false, now = () => Date.now() } = {}) {
-	return requestProfile(host, apiKey, () => personRequest(apiKey, identifier, { fresh }), {
+	return requestProfile(host, apiKey, () => personRequest(apiKey, identifier, { fresh }), personProfileOf, {
 		backoff,
 		now,
 		subject: "Person"
@@ -1544,15 +1569,16 @@ function companyProfileRequest(apiKey, pageUrl, { fresh = false } = {}) {
 }
 /** One Company API lookup through Buzz's host, as lookupPerson: { profile, creditCost?, durationMs } or an EnrichError. */
 async function lookupCompanyProfile(host, apiKey, pageUrl, { backoff, fresh = false, now = () => Date.now() } = {}) {
-	return requestProfile(host, apiKey, () => companyProfileRequest(apiKey, pageUrl, { fresh }), {
+	return requestProfile(host, apiKey, () => companyProfileRequest(apiKey, pageUrl, { fresh }), companyProfileOf, {
 		backoff,
 		now,
 		subject: "Company"
 	});
 }
-async function requestProfile(host, apiKey, makeRequest, { backoff, now, subject }) {
+/** One profile request (`read` gives the response's object its type), as lookupPerson describes. */
+async function requestProfile(host, apiKey, makeRequest, read, { backoff, now, subject }) {
 	if (!apiKey) throw new EnrichError("no-key", "Add your Enrich Layer API key first.");
-	if (typeof host?.request !== "function") throw new EnrichError("network", "This Buzz cannot make network requests for plugins.");
+	if (!canRequest(host)) throw new EnrichError("network", "This Buzz cannot make network requests for plugins.");
 	const wait = backoff?.waitMs(now()) ?? 0;
 	if (wait > 0) throw new EnrichError("rate-limit", `Enrich Layer is rate limiting this key. Try again in ${waitText(wait)}.`, 429, { retryAt: now() + wait });
 	const started = now();
@@ -1562,7 +1588,7 @@ async function requestProfile(host, apiKey, makeRequest, { backoff, now, subject
 			throw new EnrichError("timeout", "Enrich Layer did not answer in time.");
 		});
 	} catch (error) {
-		if (error?.kind === "timeout") throw error;
+		if (isRecord(error) && error.kind === "timeout") throw error;
 		throw new EnrichError("network", "Could not reach Enrich Layer.");
 	}
 	let payload = null;
@@ -1572,14 +1598,14 @@ async function requestProfile(host, apiKey, makeRequest, { backoff, now, subject
 	const status = Number(response?.status);
 	const creditCost = creditCostOf(response?.headers);
 	if (status >= 200 && status < 300) {
-		if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status, { creditCost });
+		if (!isPlainRecord(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status, { creditCost });
 		backoff?.succeeded();
 		const durationMs = Math.max(0, now() - started);
 		return creditCost === void 0 ? {
-			profile: payload,
+			profile: read(payload),
 			durationMs
 		} : {
-			profile: payload,
+			profile: read(payload),
 			creditCost,
 			durationMs
 		};
@@ -1629,7 +1655,7 @@ var COMPANY_PAGE = /^https:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,}\/company\/[^/?#\s]+\/?
 * network key of its own), or "". The Company API takes it to return the full profile.
 */
 function companyPageUrl(item) {
-	if (!item || typeof item !== "object") return "";
+	if (!isRecord(item)) return "";
 	return Object.values(item).map((value) => typeof value === "string" ? value.trim() : "").find((value) => COMPANY_PAGE.test(value)) ?? "";
 }
 /**
@@ -1639,20 +1665,21 @@ function companyPageUrl(item) {
 */
 function pickCompany(item) {
 	const text = (value) => typeof value === "string" && value.trim() ? value.trim().slice(0, 300) : "";
-	const domain = item?.domain && typeof item.domain === "object" ? item.domain : {};
+	const fields = isRecord(item) ? item : {};
+	const domain = isRecord(fields.domain) ? fields.domain : {};
 	const resolved = lowerHost(domain.resolved);
 	const original = lowerHost(domain.original);
 	return {
-		name: text(item?.companyName),
-		logoUrl: /^https:\/\//i.test(text(item?.logoUrl)) ? text(item.logoUrl) : "",
+		name: text(fields.companyName),
+		logoUrl: /^https:\/\//i.test(text(fields.logoUrl)) ? text(fields.logoUrl) : "",
 		domain: {
 			resolved,
 			original,
-			alternatives: (Array.isArray(domain.alternatives) ? domain.alternatives : []).map(lowerHost).filter(Boolean).slice(0, 20)
+			alternatives: list(domain.alternatives).map(lowerHost).filter(Boolean).slice(0, 20)
 		},
-		industry: text(item?.industry),
-		employeeCount: Number.isFinite(item?.employeeCount) ? item.employeeCount : null,
-		location: companyLocation(item?.location),
+		industry: text(fields.industry),
+		employeeCount: finite(fields.employeeCount) ? fields.employeeCount : null,
+		location: companyLocation(fields.location),
 		pageUrl: companyPageUrl(item)
 	};
 }
@@ -1662,17 +1689,17 @@ function pickCompany(item) {
 */
 function companyLocation(location) {
 	if (typeof location === "string") return location.trim().slice(0, 300);
-	if (!location || typeof location !== "object") return "";
+	if (!isRecord(location)) return "";
 	return [
 		location.city,
 		location.state,
 		location.country
-	].filter((part) => typeof part === "string" && part.trim()).map((part) => part.trim()).join(", ").slice(0, 300);
+	].filter((part) => typeof part === "string" && Boolean(part.trim())).map((part) => part.trim()).join(", ").slice(0, 300);
 }
 /** A company name compared across sources: lower case, letters and digits only, legal suffixes (Inc, LLC, Ltd…) dropped. */
 function companyNameKey(name) {
 	const words = String(name ?? "").toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
-	while (words.length > 1 && /^(inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|ag|sa|plc|bv|pty|srl|sas)$/.test(words.at(-1))) words.pop();
+	while (words.length > 1 && /^(inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|ag|sa|plc|bv|pty|srl|sas)$/.test(words.at(-1) ?? "")) words.pop();
 	return words.join("");
 }
 /** A company's website domain: the resolved one, else the original. */
@@ -1688,29 +1715,23 @@ function companyHasDomain(company, domain) {
 }
 /** "1,200 employees" for a company's size; "" when unknown. */
 function companySize(company) {
-	return Number.isFinite(company?.employeeCount) ? `${company.employeeCount.toLocaleString("en-US")} employee${company.employeeCount === 1 ? "" : "s"}` : "";
+	const employees = company?.employeeCount;
+	return finite(employees) ? `${employees.toLocaleString("en-US")} employee${employees === 1 ? "" : "s"}` : "";
 }
-/**
-* One company search through Buzz's host for a parseCompanyQuery result. Resolves to
-* { companies, creditCost?, durationMs, closestByName? }. A name asks Company Search and keeps every company found
-* (picked). A website first asks the company logo endpoint, which resolves domains, and keeps the companies with that
-* domain (the resolved match first); with none, it asks Company Search for the site's main name and keeps those with the
-* domain; with still none, it returns Company Search's companies as closestByName. creditCost adds up what Enrich Layer
-* reported; durationMs is how long the requests took. Throws an EnrichError as lookupPerson does.
-*/
 async function searchCompanies(host, apiKey, query, { now = () => Date.now() } = {}) {
 	if (!apiKey) throw new EnrichError("no-key", "Add your Enrich Layer API key first.");
-	if (typeof host?.request !== "function") throw new EnrichError("network", "This Buzz cannot make network requests for plugins.");
+	if (!canRequest(host)) throw new EnrichError("network", "This Buzz cannot make network requests for plugins.");
 	const started = now();
 	const costs = [];
+	const buzz = host;
 	async function ask(request) {
 		let response;
 		try {
-			response = await within(host.request(request), LOOKUP_TIMEOUT_MS, () => {
+			response = await within(buzz.request(request), LOOKUP_TIMEOUT_MS, () => {
 				throw new EnrichError("timeout", "Enrich Layer did not answer in time.");
 			});
 		} catch (error) {
-			if (error?.kind === "timeout") throw error;
+			if (isRecord(error) && error.kind === "timeout") throw error;
 			throw new EnrichError("network", "Could not reach Enrich Layer.");
 		}
 		let payload = null;
@@ -1723,7 +1744,7 @@ async function searchCompanies(host, apiKey, query, { now = () => Date.now() } =
 		if (status === 404) return [];
 		if (!(status >= 200 && status < 300)) throw errorFor(status, payload);
 		if (!Array.isArray(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status);
-		return payload.filter((item) => item && typeof item === "object").map(pickCompany).filter((company) => company.name);
+		return payload.filter(isRecord).map(pickCompany).filter((company) => company.name);
 	}
 	const domains = [query.domain, ...query.registrable ? [query.registrable] : []];
 	const withDomain = (companies) => companies.filter((company) => domains.some((domain) => companyHasDomain(company, domain))).sort((a, b) => Number(domains.includes(b.domain.resolved)) - Number(domains.includes(a.domain.resolved)));
@@ -1768,7 +1789,7 @@ var PROFILE_FIELDS = [
 * Whether a company entry holds the full Company API profile (marked sections: ALL_SECTIONS, as a person's lookup).
 * An entry with only the free search summary (any saved before 1.17.0, or from a search alone) is not enriched.
 */
-var companyEnriched = (entry) => Boolean(entry?.profile) && entry.sections === "all";
+var companyEnriched = (entry) => Boolean(entry?.profile) && entry?.sections === "all";
 /** An entry without its full profile (the free summary stays), marked profileTrimmed. */
 function withoutProfile(entry) {
 	const out = {
@@ -1830,10 +1851,11 @@ function createCompanyHistory(storage, { max = 200, maxChars = COMPANY_HISTORY_M
 		notify();
 	};
 	const onHistoryEvent = (event) => {
-		if (event?.detail?.source !== source) reread();
+		if (eventDetailSource(event) !== source) reread();
 	};
 	const onStorage = (event) => {
-		if (event?.key === "enrichlayer.enrich.company-history.v1" || event?.key === null) reread();
+		const key = storageEventKey(event);
+		if (key === "enrichlayer.enrich.company-history.v1" || key === null) reread();
 	};
 	const listen = typeof events?.addEventListener === "function";
 	if (listen) {
@@ -1847,8 +1869,8 @@ function createCompanyHistory(storage, { max = 200, maxChars = COMPANY_HISTORY_M
 			events.dispatchEvent(new Custom(COMPANY_HISTORY_EVENT, { detail: { source } }));
 		} catch {}
 	}
-	const valid = (entry) => entry && typeof entry === "object" && typeof entry.key === "string" && /^company:./.test(entry.key) && Number.isFinite(entry.at) && entry.company && typeof entry.company === "object" && typeof entry.company.name === "string" && entry.company.name;
-	const isProfile = (value) => value && typeof value === "object" && !Array.isArray(value);
+	const valid = (entry) => isRecord(entry) && typeof entry.key === "string" && /^company:./.test(entry.key) && finite(entry.at) && isRecord(entry.company) && typeof entry.company.name === "string" && Boolean(entry.company.name);
+	const isProfile = isPlainRecord;
 	function read() {
 		if (cache) return cache;
 		let parsed;
@@ -1858,20 +1880,20 @@ function createCompanyHistory(storage, { max = 200, maxChars = COMPANY_HISTORY_M
 			parsed = [];
 		}
 		const seen = /* @__PURE__ */ new Set();
-		cache = (Array.isArray(parsed) ? parsed : []).filter((entry) => valid(entry) && !seen.has(entry.key) && seen.add(entry.key)).map((entry) => ({
+		cache = list(parsed).filter((entry) => valid(entry) && !seen.has(entry.key) && Boolean(seen.add(entry.key))).map((entry) => ({
 			key: entry.key,
 			at: entry.at,
 			company: pickCompany({
 				...entry.company,
 				companyName: entry.company.name
 			}),
-			...Number.isFinite(entry.durationMs) ? { durationMs: entry.durationMs } : {},
+			...finite(entry.durationMs) ? { durationMs: entry.durationMs } : {},
 			...isProfile(entry.profile) ? {
-				profile: entry.profile,
+				profile: companyProfileOf(entry.profile),
 				sections: "all",
-				profileAt: Number.isFinite(entry.profileAt) ? entry.profileAt : entry.at,
-				...Number.isFinite(entry.creditCost) ? { creditCost: entry.creditCost } : {},
-				...Number.isFinite(entry.profileDurationMs) ? { profileDurationMs: entry.profileDurationMs } : {},
+				profileAt: finite(entry.profileAt) ? entry.profileAt : entry.at,
+				...finite(entry.creditCost) ? { creditCost: entry.creditCost } : {},
+				...finite(entry.profileDurationMs) ? { profileDurationMs: entry.profileDurationMs } : {},
 				...entry.private === true ? { private: true } : {},
 				...entry.activitiesTrimmed === true ? { activitiesTrimmed: true } : {}
 			} : {},
@@ -1894,7 +1916,10 @@ function createCompanyHistory(storage, { max = 200, maxChars = COMPANY_HISTORY_M
 	}
 	const profileOf = (entry) => {
 		const out = {};
-		for (const field of PROFILE_FIELDS) if (entry?.[field] !== void 0) out[field] = entry[field];
+		const copy = (field, from) => {
+			out[field] = from[field];
+		};
+		for (const field of PROFILE_FIELDS) if (entry?.[field] !== void 0) copy(field, entry);
 		return out;
 	};
 	return {

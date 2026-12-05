@@ -1,3 +1,4 @@
+import type { Host } from "@buzz/author";
 import type { CompanyResponse, PersonResponse } from "./api-types";
 
 /** A JSON object (from the API, localStorage or a relay event) whose fields are not checked yet. */
@@ -71,6 +72,17 @@ export interface LookupFacts {
   durationMs?: number;
   private?: boolean;
 }
+
+/** Buzz's host, through which every Enrich Layer request goes; missing in a Buzz without network access for plugins. */
+export type RequestHost = Partial<Pick<Host, "request">> | null | undefined;
+
+/** The page's title and advice for one failure kind (ERROR_STATES). */
+export interface ErrorState {
+  readonly title: string;
+  readonly advice: string;
+}
+/** Every failure kind's ErrorState, by kind; `service` is the fallback for a kind without one. */
+export type ErrorStates = Readonly<Record<string, ErrorState | undefined>> & Readonly<{ service: ErrorState }>;
 
 /** Why a lookup failed, as the page keeps it: an EnrichError's kind and message, and what Enrich Layer reported. */
 export interface LookupError {

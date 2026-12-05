@@ -17,6 +17,15 @@ export const finite = (value: unknown): value is number => Number.isFinite(value
 export function list(value: unknown): readonly unknown[] {
   return Array.isArray(value) ? value : [];
 }
+/** A store event's `detail.source` (which store wrote), or undefined for an event without one. */
+export function eventDetailSource(event: Event): unknown {
+  const detail = "detail" in event ? event.detail : undefined;
+  return isRecord(detail) ? detail.source : undefined;
+}
+/** A `storage` event's key (null when the whole storage was cleared), or undefined for an event without one. */
+export function storageEventKey(event: Event): unknown {
+  return "key" in event ? event.key : undefined;
+}
 /** JSON.parse of a value read as text, as JSON.parse reads it (its argument is converted with String; throws alike). */
 export function parseJson(text: unknown): unknown {
   return JSON.parse(String(text));
