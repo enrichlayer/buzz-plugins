@@ -1,0 +1,195 @@
+{
+  "slug": {},
+  "profileImageUrl": {},
+  "backgroundImageUrl": {},
+  "firstName": "Dana",
+  "lastName": "Whitfield",
+  "fullName": "Dana Whitfield",
+  "middleName": null,
+  "nickname": null,
+  "suffix": null,
+  "headline": "Head of Data Partnerships at Northwind Analytics",
+  "headlineOverTime": [],
+  "jobTitle": "Head of Data Partnerships",
+  "currentCompanies": [
+    "Northwind Analytics"
+  ],
+  "about": "I build data partnerships that help sales teams reach the right people.\nPreviously led integrations at Contoso.",
+  "websiteUrl": "https://dana.example.com",
+  "location": {
+    "country": "US",
+    "countryIso3": "USA",
+    "countryFullName": "United States",
+    "city": "Austin",
+    "state": "TX",
+    "stateFullName": "Texas",
+    "rawLocationString": "Austin, Texas, United States",
+    "coordinates": {
+      "latitude": 30.27,
+      "longitude": -97.74
+    }
+  },
+  "experience": [
+    {
+      "startDate": "2022-03",
+      "endDate": null,
+      "company": {
+        "name": "Northwind Analytics",
+        "slug": {},
+        "url": "https://example.com/company/northwind-analytics/",
+        "websiteUrl": "https://northwind.example.com",
+        "industries": [
+          {
+            "id": 4,
+            "value": "Software Development",
+            "primary": true
+          }
+        ]
+      },
+      "title": "Head of Data Partnerships",
+      "description": "Own the partner program and the data supply roadmap.",
+      "location": "Austin, Texas",
+      "logoUrl": null,
+      "seniority": [
+        "head"
+      ],
+      "isDecisionMaker": true,
+      "employmentType": [
+        "full_time"
+      ],
+      "jobFunction": [
+        "business_development"
+      ]
+    },
+    {
+      "startDate": "2018-06",
+      "endDate": "2022-02",
+      "company": {
+        "name": "Contoso",
+        "slug": {},
+        "url": "https://example.com/company/contoso/",
+        "industries": []
+      },
+      "title": "Integrations Lead",
+      "description": null,
+      "location": "Remote",
+      "logoUrl": null
+    }
+  ],
+  "volunteering": [
+    {
+      "startDate": "2019",
+      "endDate": "2021",
+      "title": "Mentor",
+      "cause": "education",
+      "organization": {
+        "name": "Code Club Austin",
+        "slug": {}
+      },
+      "description": null,
+      "logoUrl": null
+    }
+  ],
+  "education": [
+    {
+      "startDate": "2010",
+      "endDate": "2014",
+      "fieldOfStudy": "Statistics",
+      "degreeName": "BSc",
+      "school": {
+        "name": "University of Texas at Austin",
+        "slug": {},
+        "url": "https://example.com/school/university-of-texas-at-austin/"
+      },
+      "description": null,
+      "logoUrl": null,
+      "grade": null,
+      "activities": null
+    }
+  ],
+  "certifications": [
+    {
+      "startDate": "2020-05",
+      "endDate": null,
+      "name": "Certified Data Steward",
+      "licenseNumber": null,
+      "displaySource": null,
+      "organization": {
+        "name": "Data Governance Institute",
+        "slug": {}
+      },
+      "url": null
+    }
+  ],
+  "accomplishments": {
+    "organizations": [],
+    "honorsAwards": [
+      {
+        "title": "Partner of the Year",
+        "issuer": "Contoso",
+        "issuedDate": "2021-11",
+        "description": null
+      }
+    ],
+    "courses": [],
+    "projects": [
+      {
+        "startDate": "2023-01",
+        "endDate": null,
+        "title": "Open enrichment benchmark",
+        "description": "A public benchmark for contact data quality.",
+        "url": "https://bench.example.com"
+      }
+    ],
+    "testScores": [],
+    "publications": [],
+    "patents": []
+  },
+  "languages": [
+    {
+      "name": "English",
+      "proficiency": "Native or bilingual"
+    },
+    {
+      "name": "Spanish",
+      "proficiency": "Professional working"
+    }
+  ],
+  "interests": [
+    "Data quality",
+    "Running"
+  ],
+  "gender": null,
+  "industries": [
+    {
+      "id": 4,
+      "value": "Software Development",
+      "primary": true
+    }
+  ],
+  "socialPresence": {
+    "followers": {},
+    "followerCountOverTime": [],
+    "connections": {}
+  },
+  "relatedProfiles": [
+    {
+      "url": "https://example.com/in/sam-example/",
+      "name": "Sam Example",
+      "headline": "VP Sales at Northwind Analytics",
+      "location": "Austin, Texas"
+    }
+  ],
+  "recommendations": [],
+  "activities": {
+    "posts": [],
+    "articles": []
+  },
+  "similarNames": [],
+  "groups": [],
+  "meta": {
+    "updatedAt": "2026-11-28T09:15:00Z",
+    "activityAt": "2026-11-20T00:00:00Z",
+    "experienceRestrictedOn": null
+  }
+}

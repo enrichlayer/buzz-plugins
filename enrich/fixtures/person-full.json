@@ -1,0 +1,636 @@
+{
+  "slug": {
+    "github": "danaw",
+    "facebook": "dana.whitfield",
+    "twitter": "danawhit"
+  },
+  "profileImageUrl": {
+    "twitter": "https://media.example.com/dana-x.jpg",
+    "github": "https://media.example.com/dana-gh.png"
+  },
+  "backgroundImageUrl": {
+    "twitter": null,
+    "github": null
+  },
+  "firstName": "Dana",
+  "lastName": "Whitfield",
+  "fullName": "Dana Whitfield",
+  "middleName": "Rose",
+  "nickname": "Dee",
+  "suffix": "PhD",
+  "headline": "Head of Data Partnerships at Northwind Analytics",
+  "headlineOverTime": [
+    {
+      "date": "2024-01-10",
+      "value": "Partnerships at Northwind Analytics"
+    },
+    {
+      "date": "2022-04-02",
+      "value": "Integrations Lead at Contoso"
+    }
+  ],
+  "jobTitle": "Head of Data Partnerships",
+  "currentCompanies": [
+    "Northwind Analytics",
+    "Open Data Guild"
+  ],
+  "about": "I build data partnerships that help sales teams reach the right people.\nPreviously led integrations at Contoso.",
+  "websiteUrl": "https://dana.example.com",
+  "location": {
+    "country": "US",
+    "countryIso3": "USA",
+    "countryFullName": "United States",
+    "city": "Austin",
+    "state": "TX",
+    "stateFullName": "Texas",
+    "rawLocationString": "Austin, Texas, United States",
+    "coordinates": {
+      "latitude": 30.27,
+      "longitude": -97.74
+    }
+  },
+  "experience": [
+    {
+      "startDate": "2022-03",
+      "endDate": null,
+      "company": {
+        "name": "Northwind Analytics",
+        "slug": {
+          "twitter": "northwind",
+          "facebook": null,
+          "crunchbase": "northwind-analytics"
+        },
+        "url": "https://example.com/company/northwind-analytics/",
+        "websiteUrl": "https://northwind.example.com",
+        "industries": [
+          {
+            "id": 4,
+            "value": "Software Development",
+            "primary": true
+          }
+        ]
+      },
+      "title": "Head of Data Partnerships",
+      "description": "Own the partner program and the data supply roadmap.",
+      "location": "Austin, Texas",
+      "logoUrl": null,
+      "seniority": [
+        "head"
+      ],
+      "isDecisionMaker": true,
+      "employmentType": [
+        "full_time"
+      ],
+      "jobFunction": [
+        "business_development"
+      ]
+    },
+    {
+      "startDate": "2018-06",
+      "endDate": "2022-02",
+      "company": {
+        "name": "Contoso",
+        "slug": {
+          "twitter": null,
+          "facebook": null,
+          "crunchbase": null
+        },
+        "url": "https://example.com/company/contoso/",
+        "websiteUrl": null,
+        "industries": [
+          {
+            "id": 6,
+            "value": "IT Services and IT Consulting",
+            "primary": null
+          }
+        ]
+      },
+      "title": "Integrations Lead",
+      "description": null,
+      "location": "Remote",
+      "logoUrl": null,
+      "seniority": null,
+      "isDecisionMaker": null,
+      "employmentType": null,
+      "jobFunction": null
+    },
+    {
+      "startDate": "2023-05",
+      "endDate": null,
+      "company": {
+        "name": "Open Data Guild",
+        "slug": {
+          "twitter": null,
+          "facebook": null,
+          "crunchbase": null
+        },
+        "url": "https://example.com/company/open-data-guild/",
+        "websiteUrl": "https://guild.example.org",
+        "industries": [
+          {
+            "id": 9,
+            "value": "Non-profit Organizations",
+            "primary": true
+          }
+        ]
+      },
+      "title": "Board Member",
+      "description": "Advises on data sharing standards.",
+      "location": "Remote",
+      "logoUrl": "https://media.example.com/guild.png",
+      "seniority": [
+        "board"
+      ],
+      "isDecisionMaker": false,
+      "employmentType": [
+        "part_time"
+      ],
+      "jobFunction": [
+        "advisory"
+      ]
+    }
+  ],
+  "volunteering": [
+    {
+      "startDate": "2019",
+      "endDate": "2021",
+      "title": "Mentor",
+      "cause": "education",
+      "organization": {
+        "name": "Code Club Austin",
+        "slug": {
+          "twitter": null,
+          "facebook": null,
+          "crunchbase": null
+        },
+        "url": "https://example.com/company/code-club-austin/"
+      },
+      "description": "Weekly Python sessions.",
+      "logoUrl": "https://media.example.com/cc.png"
+    }
+  ],
+  "education": [
+    {
+      "startDate": "2010",
+      "endDate": "2014",
+      "fieldOfStudy": "Statistics",
+      "degreeName": "BSc",
+      "school": {
+        "name": "University of Texas at Austin",
+        "slug": {
+          "twitter": null,
+          "facebook": null,
+          "crunchbase": null
+        },
+        "url": "https://example.com/school/university-of-texas-at-austin/"
+      },
+      "description": "Thesis on sampling.",
+      "logoUrl": "https://media.example.com/ut.png",
+      "grade": "3.8 GPA",
+      "activities": "Data science club"
+    }
+  ],
+  "certifications": [
+    {
+      "startDate": "2020-05",
+      "endDate": null,
+      "name": "Certified Data Steward",
+      "licenseNumber": "CDS-1234",
+      "displaySource": "dgi.example.org",
+      "organization": {
+        "name": "Data Governance Institute",
+        "slug": {
+          "twitter": null,
+          "facebook": null,
+          "crunchbase": null
+        },
+        "url": "https://example.com/company/dgi/"
+      },
+      "url": "https://dgi.example.org/cds"
+    }
+  ],
+  "accomplishments": {
+    "organizations": [
+      {
+        "startDate": "2019-01",
+        "endDate": "2021-12",
+        "name": "Women in Data",
+        "position": "Chapter lead",
+        "description": "Ran monthly meetups."
+      }
+    ],
+    "honorsAwards": [
+      {
+        "title": "Partner of the Year",
+        "issuer": "Contoso",
+        "issuedDate": "2021-11",
+        "description": null
+      }
+    ],
+    "courses": [
+      {
+        "name": "Machine Learning",
+        "number": "CS229"
+      }
+    ],
+    "projects": [
+      {
+        "startDate": "2023-01",
+        "endDate": null,
+        "title": "Open enrichment benchmark",
+        "description": "A public benchmark for contact data quality.",
+        "url": "https://bench.example.com"
+      }
+    ],
+    "testScores": [
+      {
+        "name": "GRE",
+        "score": "330",
+        "date": "2014-03",
+        "description": "Quantitative 170"
+      }
+    ],
+    "publications": [
+      {
+        "title": "Measuring contact data decay",
+        "publisher": "Data Journal",
+        "publishedDate": "2024-06",
+        "description": "How fast contact data goes stale.",
+        "url": "https://journal.example.com/decay"
+      }
+    ],
+    "patents": [
+      {
+        "title": "Identity matching across sources",
+        "issuer": "USPTO",
+        "issuedDate": "2025-02",
+        "description": "Matching records without shared keys.",
+        "applicationNumber": "US17/123,456",
+        "patentNumber": "US 12,345,678",
+        "url": "https://patents.example.com/12345678"
+      }
+    ]
+  },
+  "languages": [
+    {
+      "name": "English",
+      "proficiency": "Native or bilingual"
+    },
+    {
+      "name": "Spanish",
+      "proficiency": "Professional working"
+    }
+  ],
+  "interests": [
+    "Data quality",
+    "Running"
+  ],
+  "gender": "female",
+  "industries": [
+    {
+      "id": 4,
+      "value": "Software Development",
+      "primary": true
+    }
+  ],
+  "socialPresence": {
+    "followers": {
+      "twitter": 830,
+      "facebook": null,
+      "github": 57
+    },
+    "followerCountOverTime": [
+      {
+        "date": "2026-01-01",
+        "value": 2100
+      },
+      {
+        "date": "2026-11-01",
+        "value": 2410
+      }
+    ],
+    "connections": {
+      "twitter": null,
+      "facebook": null,
+      "github": null
+    }
+  },
+  "relatedProfiles": [
+    {
+      "url": "https://example.com/in/sam-example/",
+      "name": "Sam Example",
+      "headline": "VP Sales at Northwind Analytics",
+      "location": "Austin, Texas"
+    },
+    {
+      "url": "https://example.com/in/related-0/",
+      "name": "Related Person 0",
+      "headline": "Data at Somewhere",
+      "location": "Austin, Texas"
+    },
+    {
+      "url": "https://example.com/in/related-1/",
+      "name": "Related Person 1",
+      "headline": "Data at Somewhere",
+      "location": "Austin, Texas"
+    },
+    {
+      "url": "https://example.com/in/related-2/",
+      "name": "Related Person 2",
+      "headline": "Data at Somewhere",
+      "location": "Austin, Texas"
+    },
+    {
+      "url": "https://example.com/in/related-3/",
+      "name": "Related Person 3",
+      "headline": "Data at Somewhere",
+      "location": "Austin, Texas"
+    },
+    {
+      "url": "https://example.com/in/related-4/",
+      "name": "Related Person 4",
+      "headline": "Data at Somewhere",
+      "location": "Austin, Texas"
+    },
+    {
+      "url": "https://example.com/in/related-5/",
+      "name": "Related Person 5",
+      "headline": "Data at Somewhere",
+      "location": "Austin, Texas"
+    }
+  ],
+  "recommendations": [
+    "Dana built our partner program from nothing.",
+    "A thoughtful leader.",
+    "Always ships.",
+    "Great at partnerships."
+  ],
+  "activities": {
+    "posts": [
+      {
+        "title": "Post 2: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_2",
+        "publishedDate": "2026-11-27",
+        "likes": 99,
+        "comments": 1
+      },
+      {
+        "title": "Post 1: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_1",
+        "publishedDate": "2026-11-28",
+        "likes": 100,
+        "comments": 0
+      },
+      {
+        "title": "Post 3: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_3",
+        "publishedDate": "2026-11-26",
+        "likes": 98,
+        "comments": 2
+      },
+      {
+        "title": "Post 4: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_4",
+        "publishedDate": "2026-11-25",
+        "likes": 97,
+        "comments": 3
+      },
+      {
+        "title": "Post 5: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_5",
+        "publishedDate": "2026-11-24",
+        "likes": 96,
+        "comments": 4
+      },
+      {
+        "title": "Post 6: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_6",
+        "publishedDate": "2026-11-23",
+        "likes": 95,
+        "comments": 5
+      },
+      {
+        "title": "Post 7: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_7",
+        "publishedDate": "2026-11-22",
+        "likes": 94,
+        "comments": 6
+      },
+      {
+        "title": "Post 8: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_8",
+        "publishedDate": "2026-11-21",
+        "likes": 93,
+        "comments": 7
+      },
+      {
+        "title": "Post 9: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_9",
+        "publishedDate": "2026-11-20",
+        "likes": 92,
+        "comments": 8
+      },
+      {
+        "title": "Post 10: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_10",
+        "publishedDate": "2026-11-19",
+        "likes": 91,
+        "comments": 9
+      },
+      {
+        "title": "Post 11: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_11",
+        "publishedDate": "2026-11-18",
+        "likes": 90,
+        "comments": 10
+      },
+      {
+        "title": "Post 12: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_12",
+        "publishedDate": "2026-11-17",
+        "likes": 89,
+        "comments": 11
+      },
+      {
+        "title": "Post 13: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_13",
+        "publishedDate": "2026-11-16",
+        "likes": 88,
+        "comments": 12
+      },
+      {
+        "title": "Post 14: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_14",
+        "publishedDate": "2026-11-15",
+        "likes": 87,
+        "comments": 13
+      },
+      {
+        "title": "Post 15: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_15",
+        "publishedDate": "2026-11-14",
+        "likes": 86,
+        "comments": 14
+      },
+      {
+        "title": "Post 16: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_16",
+        "publishedDate": "2026-11-13",
+        "likes": 85,
+        "comments": 15
+      },
+      {
+        "title": "Post 17: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_17",
+        "publishedDate": "2026-11-12",
+        "likes": 84,
+        "comments": 16
+      },
+      {
+        "title": "Post 18: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_18",
+        "publishedDate": "2026-11-11",
+        "likes": 83,
+        "comments": 17
+      },
+      {
+        "title": "Post 19: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_19",
+        "publishedDate": "2026-11-10",
+        "likes": 82,
+        "comments": 18
+      },
+      {
+        "title": "Post 20: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_20",
+        "publishedDate": "2026-11-09",
+        "likes": 81,
+        "comments": 19
+      },
+      {
+        "title": "Post 21: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_21",
+        "publishedDate": "2026-11-08",
+        "likes": 80,
+        "comments": 20
+      },
+      {
+        "title": "Post 22: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_22",
+        "publishedDate": "2026-11-07",
+        "likes": 79,
+        "comments": 21
+      },
+      {
+        "title": "Post 23: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_23",
+        "publishedDate": "2026-11-06",
+        "likes": 78,
+        "comments": 22
+      },
+      {
+        "title": "Post 24: notes on data partnerships",
+        "url": "https://example.com/posts/dana-whitfield-demo_24",
+        "publishedDate": "2026-11-05",
+        "likes": 77,
+        "comments": 23
+      },
+      {
+        "title": "An undated post",
+        "url": null,
+        "publishedDate": null,
+        "likes": 1,
+        "comments": 0
+      }
+    ],
+    "articles": [
+      {
+        "title": "Why enrichment needs consent",
+        "url": "https://example.com/pulse/consent-dana",
+        "publishedDate": "2026-09-01",
+        "author": "Dana Whitfield",
+        "imageUrl": "https://media.example.com/a.jpg"
+      }
+    ]
+  },
+  "similarNames": [
+    {
+      "name": "Dana Whitfield",
+      "url": "https://example.com/in/dana-whitfield-2/",
+      "headline": "Nurse",
+      "location": "Leeds, United Kingdom"
+    }
+  ],
+  "groups": [
+    {
+      "id": 42,
+      "name": "Data Partnerships Network",
+      "url": "https://example.com/groups/42/"
+    }
+  ],
+  "meta": {
+    "updatedAt": "2026-11-28T09:15:00Z",
+    "activityAt": "2026-11-20T00:00:00Z",
+    "experienceRestrictedOn": null
+  },
+  "contactInformation": {
+    "emails": [
+      {
+        "email": "dana@northwind.example.com",
+        "normalized": "dana@northwind.example.com",
+        "validity": "valid",
+        "validatedAt": "2026-11-20T00:00:00Z",
+        "gateway": "google",
+        "type": "work"
+      },
+      {
+        "email": "dana.w@mail.example.com",
+        "normalized": "dana.w@mail.example.com",
+        "validity": "valid",
+        "validatedAt": "2026-11-01T00:00:00Z",
+        "gateway": "smtp",
+        "type": "personal"
+      }
+    ],
+    "phoneNumbers": [
+      "+1 512 555 0142"
+    ],
+    "socialLinks": {
+      "githubUrl": "https://github.com/danaw",
+      "facebookUrl": "https://www.facebook.com/dana.whitfield",
+      "twitterUrl": "https://x.com/danawhit"
+    }
+  },
+  "developerProfile": {
+    "github": {
+      "username": "danaw",
+      "avatarUrl": "https://media.example.com/dana-gh.png",
+      "followersCount": 57,
+      "followingCount": 12,
+      "publicReposCount": 14,
+      "publicGistsCount": 3,
+      "languages": [
+        "Python",
+        "SQL"
+      ],
+      "contributionsCount": 412
+    }
+  },
+  "careerInsight": {
+    "estimatedSalary": {
+      "min": 180000,
+      "max": 220000
+    },
+    "seniority": {
+      "totalExperienceYears": 12,
+      "currentTenureYears": 4,
+      "averageTenureYears": 3.5,
+      "isInfluencer": true
+    },
+    "skills": [
+      "Partnerships",
+      "SQL",
+      "Data governance"
+    ]
+  }
+}

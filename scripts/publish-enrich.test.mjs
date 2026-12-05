@@ -1,0 +1,63 @@
+// npm run publish:enrich: what stops a publication of enrich/, and what it copies, versions and deletes in the clone.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { declaredVersion, isPublished, publicationPlan, publicationProblems, publishedFiles } from "./publish-enrich.mjs";
+
+const enrich = fileURLToPath(new URL("../enrich/", import.meta.url));
+const manifest = { apiVersion: 1, id: "enrichlayer.enrich", name: "Enrich Layer", description: "Look up a person." };
+
+function folder(files) {
+  const dir = mkdtempSync(join(tmpdir(), "publish-enrich-"));
+  for (const [path, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), text); }
+  return dir;
+}
+const plugin = (extra = {}) => folder({ "manifest.json": JSON.stringify(manifest), "plugin.js": 'export const VERSION = "2.0.0";\n', LICENSE: "PolyForm", "a.test.mjs": "", "fixtures/person.json": "{}", ...extra });
+
+test("enrich/ as it is now can be published", () => {
+  assert.deepEqual(publicationProblems(enrich), []);
+  assert.ok(publishedFiles(enrich).includes("fixtures/person.json"));
+  assert.ok(publishedFiles(enrich).every(isPublished));
+});
+
+test("publicationProblems: LinkedIn in any case, its image host, the owner's full address, and a manifest Buzz refuses", () => {
+  const dirs = [];
+  const problems = (extra) => { const dir = plugin(extra); dirs.push(dir); return publicationProblems(dir); };
+  try {
+    assert.deepEqual(problems(), []);
+    assert.deepEqual(problems({ "a.test.mjs": "const url = 'https://www.LinkedIn.com/in/x';" }), ["a.test.mjs names LinkedIn"]);
+    assert.deepEqual(problems({ "fixtures/person.json": '{"photo":"https://media.licdn.com/x.jpg"}' }), ["fixtures/person.json names LinkedIn"]);
+    assert.deepEqual(problems({ "plugin.js": `// ask ${["charlesc", "enrichlayer.com"].join("@")}\n` }), ["plugin.js has the owner's full email address"]);
+    assert.deepEqual(problems({ "plugin.js": "// Email charlesc at enrichlayer dot com\n" }), [], "the spelled-out form is fine");
+    assert.deepEqual(problems({ "manifest.json": JSON.stringify({ ...manifest, description: "x".repeat(281) }) }), ["manifest.json: description 1–280 bytes, is 281"]);
+    assert.deepEqual(problems({ "manifest.json": "{" })[0].startsWith("manifest.json: "), true);
+    assert.deepEqual(problems({ "README.md": "linkedin", "assets/x.svg": "licdn" }), [], "files it does not publish are not its business");
+  } finally {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("publicationPlan: copies what changed, deletes tests and fixtures gone from enrich/, sets both package versions, leaves the rest", () => {
+  const source = plugin();
+  const lock = { name: "p", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "p", version: "1.0.0" } } };
+  const clone = folder({ "manifest.json": JSON.stringify(manifest), "plugin.js": "old", LICENSE: "PolyForm", "a.test.mjs": "", "gone.test.mjs": "", "fixtures/person.json": "{}", "fixtures/old.json": "{}",
+    "README.md": "readme", "assets/logo.svg": "<svg/>", "package.json": JSON.stringify({ name: "p", version: "1.0.0" }, null, 2) + "\n", "package-lock.json": JSON.stringify(lock, null, 2) + "\n" });
+  try {
+    assert.equal(declaredVersion(readFileSync(join(source, "plugin.js"), "utf8")), "2.0.0");
+    const { write, remove } = publicationPlan(source, clone, "2.0.0");
+    assert.deepEqual(Object.keys(write).sort(), ["package-lock.json", "package.json", "plugin.js"]);
+    assert.deepEqual(remove, ["fixtures/old.json", "gone.test.mjs"]);
+    assert.equal(JSON.parse(write["package.json"]).version, "2.0.0");
+    assert.deepEqual([JSON.parse(write["package-lock.json"]).version, JSON.parse(write["package-lock.json"]).packages[""].version], ["2.0.0", "2.0.0"]);
+    for (const [file, text] of Object.entries(write)) writeFileSync(join(clone, file), text);
+    for (const file of remove) rmSync(join(clone, file));
+    assert.deepEqual(publicationPlan(source, clone, "2.0.0"), { write: {}, remove: [] }, "then nothing to change");
+    assert.equal(readFileSync(join(clone, "README.md"), "utf8"), "readme");
+  } finally {
+    rmSync(source, { recursive: true, force: true });
+    rmSync(clone, { recursive: true, force: true });
+  }
+});

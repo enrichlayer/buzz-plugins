@@ -1,10 +1,18 @@
 # buzz-plugins: instructions for agents
 
-`enrich/` is a generated copy of [enrichlayer/EnrichLayer-Buzz-Plugin](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin): do not edit it here. Edit Enrich Layer in that repository; `node scripts/mirror-enrich.mjs` (run by the managed-policy workflow) copies it.
-
 ## Versions
 
 Follow [VERSIONING.md](VERSIONING.md): bump a plugin with `npm run bump -- <folder> patch|minor|major` only when its own files change, once per push to `main`; never bump other plugins or EL Hub for it.
+
+## Release Enrich Layer to its public repository
+
+`enrich/` is Enrich Layer's source; the team installs it from here like any plugin. Publish a version to the public
+[enrichlayer/EnrichLayer-Buzz-Plugin](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin) only when the owner
+says so: on a clean `main` matching `origin/main`, run `npm run publish:enrich -- <path to its clone>` (`--dry-run`
+first to see what would change). It checks the files (no `linkedin`/`licdn`, no full owner email, Buzz's manifest
+limits), copies `manifest.json`, `plugin.js`, `LICENSE`, the tests and fixtures, sets the package version, runs that
+repository's `npm test` and Block's checker, commits `Enrich Layer <version>` and prints the push command. Its README,
+listing, assets, fonts and workflows are edited there by hand.
 
 ## Design: look native to Buzz
 

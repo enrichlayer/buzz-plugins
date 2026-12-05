@@ -1,0 +1,146 @@
+// Company search: the query parser, the website filter, the Company Search request, the company history, message
+// website buttons' detection and the enrich_company agent tool, against a fake of Buzz's host.
+import test from "node:test";
+import assert from "node:assert/strict";
+import React from "react";
+import {
+  apply, COMPANY_HISTORY_STORAGE, COMPANY_SEARCH_URL, companyKey, companySearchRequest, companySize, createCompanyHistory, isCompanySite, KEY_STORAGE,
+  messageWebsites, NOT_COMPANY_SITES, parseCompanyQuery, parseIdentifier, personKey, personPanelTarget, pickCompany, searchCompanies, websiteDomain,
+} from "./plugin.js";
+
+function memoryStorage() {
+  const data = new Map();
+  return {
+    getItem: (key) => (data.has(key) ? data.get(key) : null),
+    setItem: (key, value) => { data.set(key, String(value)); },
+    removeItem: (key) => { data.delete(key); },
+  };
+}
+
+/** Company Search results shaped like the v3 OpenAPI, synthetic companies only. */
+const RESULTS = [
+  { companyName: "Northwind", logoUrl: "https://logos.example.com/northwind.png", domain: { resolved: "northwind.example", original: "northwind.example", alternatives: [] },
+    industry: "Software", employeeCount: 1200, location: "Austin, Texas" },
+  { companyName: "Northwind Analytics", logoUrl: "http://logos.example.com/plain.png", domain: { resolved: "northwind-analytics.example", original: "nwa.example", alternatives: ["www.northwind.example"] },
+    industry: "Data", employeeCount: 1, location: null },
+  { companyName: "Northwind Labs", logoUrl: null, domain: { resolved: "labs.example", original: null, alternatives: [] }, industry: null, employeeCount: null, location: "Berlin" },
+];
+const fakeHost = (respond) => {
+  const requests = [];
+  return { requests, request: async (req) => { requests.push(req); return respond(req); } };
+};
+const ok = (body) => () => ({ status: 200, headers: { "X-EnrichLayer-Credit-Cost": "0" }, body: JSON.stringify(body) });
+
+test("parseCompanyQuery: a website searches by its main name and keeps its domain; anything else is a name", () => {
+  assert.deepEqual(parseCompanyQuery("stripe.com"), { name: "stripe", domain: "stripe.com", key: "company:stripe.com", label: "stripe.com" });
+  assert.deepEqual(parseCompanyQuery("https://www.Acme.co.uk/about?x=1"), { name: "acme", domain: "acme.co.uk", key: "company:acme.co.uk", label: "acme.co.uk" });
+  assert.equal(parseCompanyQuery("app.northwind.example").name, "northwind");
+  assert.deepEqual(parseCompanyQuery("  Stripe   Inc "), { name: "Stripe Inc", domain: null, key: "company:stripe inc", label: "Stripe Inc" });
+  for (const input of ["", "  ", null, "a@b.co", "https://example.com/in/dana-whitfield-demo", "x".repeat(201)]) assert.ok(parseCompanyQuery(input).error, String(input));
+  // A person's identifier is never a company, and a bare handle is no longer a person.
+  assert.ok(parseIdentifier("stripe.com").error);
+  assert.ok(parseIdentifier("dana-whitfield-demo").error);
+});
+
+test("websiteDomain and isCompanySite: hosts lower case without www.; platforms, shorteners, chat and free email are not companies", () => {
+  assert.equal(websiteDomain("https://WWW.Northwind.Example/pricing"), "northwind.example");
+  assert.equal(websiteDomain("northwind.example"), "northwind.example");
+  assert.equal(websiteDomain("not a site"), null);
+  assert.equal(websiteDomain("a@b.co"), null);
+  assert.equal(isCompanySite("northwind.example"), true);
+  for (const site of ["youtube.com", "m.youtube.com", "github.com", "bit.ly", "zoom.us", "gmail.com", "medium.com", "x.com"]) assert.equal(isCompanySite(site), false, site);
+  assert.ok(NOT_COMPANY_SITES.length > 30);
+});
+
+test("messageWebsites: company links in text order, deduped, at most 3; profile links, platforms and code are skipped", () => {
+  const text = "See https://northwind.example/pricing and https://www.northwind.example/ (again), `https://code.example/x`, "
+    + "https://youtube.com/watch?v=1 https://example.com/in/dana-whitfield-demo https://labs.example. https://one.example https://two.example";
+  assert.deepEqual(messageWebsites(text).map((w) => w.key), ["company:northwind.example", "company:labs.example", "company:one.example"]);
+  assert.deepEqual(messageWebsites("https://labs.example")[0], { key: "company:labs.example", domain: "labs.example", label: "labs.example" });
+  for (const nothing of ["", null, 42, "acme.com without a scheme", "mail me at a@b.co"]) assert.deepEqual(messageWebsites(nothing), []);
+});
+
+test("companyKey: company panel targets and routes; person keys stay person keys", () => {
+  assert.equal(companyKey(personPanelTarget("company:stripe.com")), "company:stripe.com");
+  assert.equal(companyKey("company:stripe inc"), "company:stripe inc");
+  assert.equal(companyKey("company:"), null);
+  assert.equal(companyKey("profile:dana-whitfield-demo"), null);
+  assert.equal(personKey("company:stripe.com"), null);
+  assert.equal(personKey("profile:dana-whitfield-demo"), "profile:dana-whitfield-demo");
+});
+
+test("request: GET /v3/company/search?q=<name> with the Bearer key", () => {
+  const req = companySearchRequest("sk_test", "stripe");
+  assert.equal(req.method, "GET");
+  assert.equal(req.url, `${COMPANY_SEARCH_URL}?q=stripe`);
+  assert.equal(req.headers.Authorization, "Bearer sk_test");
+});
+
+test("pickCompany: only the shown fields, https logos only, domains lower case", () => {
+  const picked = pickCompany({ ...RESULTS[1], extraUrl: "https://elsewhere.example/c/1" });
+  assert.deepEqual(picked, { name: "Northwind Analytics", logoUrl: "", domain: { resolved: "northwind-analytics.example", original: "nwa.example", alternatives: ["northwind.example"] },
+    industry: "Data", employeeCount: 1, location: "" });
+  assert.equal(companySize(picked), "1 employee");
+  assert.equal(companySize(pickCompany(RESULTS[0])), "1,200 employees");
+  assert.equal(companySize(pickCompany(RESULTS[2])), "");
+});
+
+test("searchCompanies: a name returns every result; a website keeps only its domain, the exact (resolved) match first", async () => {
+  const host = fakeHost(ok(RESULTS));
+  const byName = await searchCompanies(host, "sk_test", parseCompanyQuery("Northwind"));
+  assert.deepEqual(byName.companies.map((c) => c.name), ["Northwind", "Northwind Analytics", "Northwind Labs"]);
+  assert.equal(byName.creditCost, 0);
+  assert.equal(new URL(host.requests[0].url).searchParams.get("q"), "Northwind");
+  const byDomain = await searchCompanies(host, "sk_test", parseCompanyQuery("https://www.northwind.example"));
+  assert.equal(new URL(host.requests[1].url).searchParams.get("q"), "northwind", "a website is searched by its main name");
+  assert.deepEqual(byDomain.companies.map((c) => c.name), ["Northwind", "Northwind Analytics"], "the resolved match first, then an alternative match");
+  const none = await searchCompanies(host, "sk_test", parseCompanyQuery("nowhere.example"));
+  assert.deepEqual(none.companies, []);
+  await assert.rejects(searchCompanies(fakeHost(() => ({ status: 401, body: "{}" })), "sk_test", parseCompanyQuery("Northwind")), { kind: "invalid-key" });
+  await assert.rejects(searchCompanies(fakeHost(ok({ not: "a list" })), "sk_test", parseCompanyQuery("Northwind")), { kind: "service" });
+  await assert.rejects(searchCompanies(host, "", parseCompanyQuery("Northwind")), { kind: "no-key" });
+});
+
+test("company history: newest first, deduped by domain, corrupt data dropped, stored in its own key", () => {
+  const storage = memoryStorage();
+  const companies = createCompanyHistory(storage);
+  companies.put(pickCompany(RESULTS[0]), 1);
+  companies.put(pickCompany(RESULTS[2]), 2);
+  companies.put(pickCompany(RESULTS[0]), 3);
+  assert.deepEqual(companies.list().map((e) => [e.key, e.at]), [["company:northwind.example", 3], ["company:labs.example", 2]]);
+  assert.ok(storage.getItem(COMPANY_HISTORY_STORAGE));
+  storage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([{ key: "nope" }, { key: "company:a.example", at: 1, company: { name: "A" } }]));
+  assert.deepEqual(createCompanyHistory(storage).list().map((e) => e.key), ["company:a.example"]);
+  storage.setItem(COMPANY_HISTORY_STORAGE, "{broken");
+  assert.deepEqual(createCompanyHistory(storage).list(), []);
+});
+
+test("agent tool enrich_company: searches without asking (no credits), filters a domain, keeps the exact match in the history", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const storage = memoryStorage();
+  Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true, writable: true });
+  try {
+    const host = fakeHost(ok(RESULTS));
+    const tools = {};
+    const shown = [];
+    apply({ react: React, effect: () => {}, host, agents: { addTool: (tool) => { tools[tool.name] = tool; }, addInstructions: () => {} }, pages: { register: () => {} },
+      reflect: { get: (name) => (name === "notices" ? { show: async (content) => { shown.push(content); return "allow"; } } : undefined) } });
+    const tool = tools.enrich_company;
+    assert.ok(tool, "enrich_company is registered");
+    assert.deepEqual(tool.inputSchema.required, ["query"]);
+    await assert.rejects(tool.call({}, {}, { query: "northwind.example" }), /not added an Enrich Layer API key/);
+    storage.setItem(KEY_STORAGE, "sk_test");
+    const out = JSON.parse(await tool.call({}, {}, { query: "northwind.example" }));
+    assert.equal(shown.length, 0, "no confirmation: company searches cost nothing");
+    assert.deepEqual(out.companies.map((c) => c.name), ["Northwind", "Northwind Analytics"]);
+    assert.equal("logoUrl" in out.companies[0], false);
+    assert.equal(JSON.parse(storage.getItem(COMPANY_HISTORY_STORAGE))[0].key, "company:northwind.example");
+    const none = JSON.parse(await tool.call({}, {}, { query: "nowhere.example" }));
+    assert.deepEqual(none.companies, []);
+    assert.match(none.message, /No company with the website nowhere\.example/);
+    await assert.rejects(tool.call({}, {}, { query: "a@b.co" }), /That is a person/);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else delete globalThis.localStorage;
+  }
+});

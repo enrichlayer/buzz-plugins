@@ -4,8 +4,6 @@
 
 # Buzz plugins
 
-> `enrich/` is a generated copy of [enrichlayer/EnrichLayer-Buzz-Plugin](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin). Do not edit it here; edit Enrich Layer there ([Enrich Layer](#enrich-layer)).
-
 **Install EL Hub first.** It checks which of the other eight plugins are
 installed on this computer and guides you through adding the ones you want.
 It also checks readiness (credentials and local services) and shows who on the
@@ -910,13 +908,10 @@ The queue covers recent Buzz history. Slack continues in parallel.
 
 ### Enrich Layer
 
-Edited only in [enrichlayer/EnrichLayer-Buzz-Plugin](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin),
-which documents it. [`enrich`](enrich) here is a copy of that repository's `manifest.json`, `plugin.js` and
-`LICENSE` (PolyForm Shield 1.0.0, not this repository's MIT licence): do not edit it. Each push to that
-repository's `main` sends an `enrich-layer-updated` dispatch, and the managed-policy workflow copies the files
-(`node scripts/mirror-enrich.mjs`), commits them to `main` and signs the policy. The team policy keeps installing
-Enrich Layer from this folder because Buzz moves an installed plugin to a new pin only within the repository it
-came from. Choose **Install** next to **Enrich Layer** under **Optional** in EL Hub.
+Developed here in [`enrich`](enrich) (its `LICENSE` is the PolyForm Internal Use License 1.0.0, not this
+repository's MIT licence). The public [enrichlayer/EnrichLayer-Buzz-Plugin](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin)
+gets a release only when the owner says so: `npm run publish:enrich -- <clone of it>` (`--dry-run` to only compare).
+Choose **Install** next to **Enrich Layer** under **Optional** in EL Hub.
 
 Team defaults: on every start EL Hub stores the team's Enrich Layer settings under
 `enrichlayer.team-defaults.v1` (`{"enrich":{"share":true,"askAgent":false}}`, rewritten only when it differs) and
