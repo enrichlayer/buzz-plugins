@@ -4,7 +4,7 @@ import {
   MAX_IMAGE_CACHE_BYTES, MAX_POST_AGE_MS, MAX_SITE_ICON_BYTES, MAX_SITE_ICONS, MAX_STORE_CHARS, MAX_STORED_POSTS,
   MISSING_PAGE_REFRESH_MS, PAGE_STORE_KEY, POST_STORE_KEY, REFRESH_AFTER_MS, SITE_ICON_REFRESH_MS, SITE_ICON_STORE_KEY,
 } from "./constants";
-import { isArray, isObject } from "./json";
+import { isObject } from "./json";
 import { normalisePageUrl, siteKey } from "./links";
 import { cachedFields, storedPage, storedRecord, storedSiteIcon } from "./stored";
 import type {
@@ -52,9 +52,9 @@ function createRecordStore<R extends StoreRecord>({
   const posts = new Map<string, R>();
   try {
     const saved: unknown = JSON.parse(storage?.getItem(storeKey) ?? "null");
-    if (isObject(saved) && saved.v === 1 && isArray(saved.posts)) {
+    if (isObject(saved) && saved.v === 1 && Array.isArray(saved.posts)) {
       for (const pair of saved.posts.slice(-maxRecords)) {
-        if (!isArray(pair) || typeof pair[0] !== "string" || !validKey(pair[0])) continue;
+        if (!Array.isArray(pair) || typeof pair[0] !== "string" || !validKey(pair[0])) continue;
         const record = readRecord(pair[1], pair[0]);
         // Records not checked for a month leave, so a post deleted on X does not stay on this device.
         if (record && now() - record.checkedAt <= maxAgeMs) posts.set(pair[0], record);

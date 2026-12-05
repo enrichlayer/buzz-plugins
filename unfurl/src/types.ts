@@ -10,11 +10,11 @@ export interface ImageItem {
 /** An image the image cache holds, by its record's account. */
 export type CachedImage = ImageItem & { bytes: number };
 
-/** A post's or page's image: its size is known for both sides or for neither. */
-export type MediaItem = ImageItem & { alt: string; video: boolean } & (
-  | { width: number; height: number }
-  | { width?: undefined; height?: undefined }
-);
+/** An image's size as a record keeps it: known for both sides or for neither. */
+export type ImageBox = { width: number; height: number } | { width?: undefined; height?: undefined };
+
+/** A post's or page's image. */
+export type MediaItem = ImageItem & { alt: string; video: boolean } & ImageBox;
 
 /** What a card paints for a post or page that is gone, or failed a moment ago. */
 export type Missing = { missing: true };

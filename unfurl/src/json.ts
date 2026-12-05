@@ -8,11 +8,6 @@ export function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null;
 }
 
-/** Array.isArray without widening its elements to `any`. */
-export function isArray(value: unknown): value is readonly unknown[] {
-  return Array.isArray(value);
-}
-
 /** Number.isInteger, as a type guard. */
 export function isInteger(value: unknown): value is number {
   return Number.isInteger(value);

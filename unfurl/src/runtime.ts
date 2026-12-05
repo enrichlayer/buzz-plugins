@@ -12,7 +12,7 @@ import { publicUrl, siteKey, youtubeId } from "./links";
 import { fetchPage } from "./pages";
 import { builtInSiteIconHost } from "./site-icons";
 import type {
-  ImageCache, ImageOwner, MediaItem, Missing, PageEntry, PageRecord, PostEntry, PostRecord, RecordStore, SiteIconEntry,
+  ImageBox, ImageCache, ImageOwner, MediaItem, Missing, PageEntry, PageRecord, PostEntry, PostRecord, RecordStore, SiteIconEntry,
 } from "./types";
 import { fetchMedia, fetchPost } from "./x";
 
@@ -168,8 +168,8 @@ export function createRuntime({ ctx, now, imageCache, store, pages, siteIcons, o
         ]);
         const media: MediaItem[] = [];
         if (image && fields.image) {
-          const size = imageSize(new Uint8Array(await image.slice(0, 64 * 1024).arrayBuffer()));
-          media.push({ src: fields.image, alt: "", video, ...size ?? {} });
+          const box: ImageBox = imageSize(new Uint8Array(await image.slice(0, 64 * 1024).arrayBuffer())) ?? {};
+          media.push({ src: fields.image, alt: "", video, ...box });
         }
         const record: PageRecord = {
           url: key, title: fields.title, description: fields.description, siteName: fields.siteName, video, media,

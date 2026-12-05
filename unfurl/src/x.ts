@@ -1,8 +1,8 @@
 // X posts: which links are posts, the post's text from X's oEmbed answer, and its images from X's embed widget.
 import type { Requester } from "./host";
 import { dimension } from "./images";
-import { isArray, isObject, jsonObject } from "./json";
-import type { MediaItem } from "./types";
+import { isObject, jsonObject } from "./json";
+import type { ImageBox, MediaItem } from "./types";
 
 export const MEDIA_PATH = /^\/(?:media|amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\/[\w/-]+\.(?:jpe?g|png|webp)$/i;
 
@@ -79,7 +79,7 @@ export async function fetchMedia(host: Requester, id: string): Promise<MediaItem
   if (response.status !== 200 || response.body.length > 512 * 1024) return [];
   const data = jsonObject(JSON.parse(response.body));
   const details = data.mediaDetails;
-  if (data.id_str !== id || data.possibly_sensitive || !isArray(details)) return [];
+  if (data.id_str !== id || data.possibly_sensitive || !Array.isArray(details)) return [];
   return details.slice(0, 4).flatMap((item): MediaItem[] => {
     // `item?.field`: a missing or non-object item has none of its fields.
     const entry = isObject(item) ? item : {};
@@ -91,12 +91,13 @@ export async function fetchMedia(host: Requester, id: string): Promise<MediaItem
     const width = dimension(isObject(info) ? info.width : undefined);
     const height = dimension(isObject(info) ? info.height : undefined);
     const alt = entry.ext_alt_text;
+    const box: ImageBox = width && height ? { width, height } : {};
     return [{
       src,
       alt: typeof alt === "string" && alt ? alt.slice(0, 1000)
         : type === "photo" ? "Post photo" : "Video thumbnail",
       video: type !== "photo",
-      ...(width && height ? { width, height } : {}),
+      ...box,
     }];
   });
 }

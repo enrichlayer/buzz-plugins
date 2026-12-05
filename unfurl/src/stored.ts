@@ -1,10 +1,10 @@
 // Records read back from local storage, which anything may have written: each keeps only what its card shows,
 // every field checked again, and anything else in storage is dropped.
 import { dimension } from "./images";
-import { isArray, isFiniteNumber, isInteger, isObject } from "./json";
+import { isFiniteNumber, isInteger, isObject } from "./json";
 import { publicUrl } from "./links";
 import { cleanText } from "./pages";
-import type { CachedFields, ImageItem, MediaItem, PageEntry, PostEntry, SiteIconEntry } from "./types";
+import type { CachedFields, ImageBox, ImageItem, MediaItem, PageEntry, PostEntry, SiteIconEntry } from "./types";
 import { mediaSrc } from "./x";
 
 /** A stored image's cache fields: its byte size and when a card last showed it (ms), or none. */
@@ -25,7 +25,7 @@ export function storedRecord(value: unknown): PostEntry | null {
   if (typeof author !== "string" || !author || author.length > 200 ||
       typeof handle !== "string" || !/^(?:@\w{1,15})?$/.test(handle) ||
       typeof text !== "string" || !text || text.length > 4000 ||
-      !isArray(items) || items.length > 4) return null;
+      !Array.isArray(items) || items.length > 4) return null;
   const media: MediaItem[] = [];
   for (const item of items) {
     if (!isObject(item)) return null;
@@ -34,8 +34,9 @@ export function storedRecord(value: unknown): PostEntry | null {
         typeof video !== "boolean") return null;
     const width = dimension(item.width);
     const height = dimension(item.height);
+    const box: ImageBox = width && height ? { width, height } : {};
     media.push({ src, alt, video,
-      ...(width && height ? { width, height } : {}), ...cachedFields(item) });
+      ...box, ...cachedFields(item) });
   }
   return { author, handle, text, media, checkedAt };
 }
@@ -50,7 +51,7 @@ export function storedPage(value: unknown, key: string): PageEntry | null {
     typeof field === "string" && field.length <= max && cleanText(field, max) === field;
   const { title, description, siteName, video, media: items } = value;
   if (!text(title, 300) || !title || !text(description, 600) || !text(siteName, 100) ||
-      typeof video !== "boolean" || !isArray(items) || items.length > 1) return null;
+      typeof video !== "boolean" || !Array.isArray(items) || items.length > 1) return null;
   const media: MediaItem[] = [];
   for (const item of items) {
     if (!isObject(item)) return null;
@@ -58,7 +59,8 @@ export function storedPage(value: unknown, key: string): PageEntry | null {
     if (typeof src !== "string" || publicUrl(src)?.href !== src) return null;
     const width = dimension(item.width);
     const height = dimension(item.height);
-    media.push({ src, alt: "", video, ...(width && height ? { width, height } : {}), ...cachedFields(item) });
+    const box: ImageBox = width && height ? { width, height } : {};
+    media.push({ src, alt: "", video, ...box, ...cachedFields(item) });
   }
   let icon: ImageItem | undefined;
   const storedIcon = value.icon;

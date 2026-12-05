@@ -70,5 +70,5 @@ export function pageLayout(page: LaidOutPage): "none" | "large" | "thumb" {
   if (!image) return "none";
   if (page.video) return "large";
   // Without a size, a comparison with it is false: a thumbnail.
-  return image.width !== undefined && image.height !== undefined && image.width >= 400 && image.width / image.height >= 1.3 ? "large" : "thumb";
+  return image.width !== undefined && image.width >= 400 && image.width / image.height >= 1.3 ? "large" : "thumb";
 }
