@@ -299,7 +299,110 @@ test("Team status: an always-visible Name / Status / Details table in plain text
   assert.match(all, /Showing people only\. 1 agent hidden\./);
   const seq = find(section(), (n) => n.type === "table" || n.props?.["data-el-action"] === "hide-agents").map((n) => n.type === "table" ? "table" : "hide-agents");
   assert.deepEqual(seq, ["table", "hide-agents"], "Hide agents stays under the table");
-  for (const r of rows) assert.equal(find(r, (n) => n.type === "button").length, 0, "no per-row controls");
+  for (const r of rows) assert.deepEqual(find(r, (n) => n.type === "button").map((b) => b.props["data-el-team-toggle"]), [""], "one control per row: the narrow layout's toggle");
+  p.stop();
+});
+
+test("Team status: one compact line per person that expands (narrow list and wide table); Expand all / Collapse all", async () => {
+  const session = teamSession("owner");
+  // Ben's Linear key was refused at his last check: a warning glyph.
+  const ben = session.events.find((e) => e.pubkey === pk(2) && e.kind === STATUS_KIND);
+  ben.content = JSON.stringify({ ...JSON.parse(ben.content), linear: { state: "failing", checkedAt: Math.floor(NOW / 1000) - 86400 } });
+  const p = page({ react: true, statuses: allInstalled(), session });
+  p.view();
+  await settle();
+  let tree = p.view();
+  const rows = () => find(tree, (n) => n.type === "tr" && n.props["data-status"]);
+  const toggleOf = (r) => find(r, (n) => n.props?.["data-el-team-toggle"] !== undefined)[0];
+  const expandedNames = () => rows().filter((r) => r.props["data-el-expanded"] !== undefined).map(nameOf);
+
+  // Collapsed by default: the toggle is a native button (Enter and Space click it) in the Name cell, not expanded.
+  assert.deepEqual(expandedNames(), []);
+  for (const r of rows()) {
+    const t = toggleOf(r);
+    assert.equal(t.type, "button");
+    assert.equal(t.props.type, "button");
+    assert.equal(t.props["aria-expanded"], "false");
+    assert.equal(t.props.disabled, undefined);
+    assert.equal(find(r, (n) => n.props?.["data-label"] === "Name")[0].children.includes(t), true, "the toggle sits in the Name cell");
+  }
+  // The collapsed row: avatar and name, the status chip (with its tooltip), the Mobile and Linear glyphs, the last update, a chevron.
+  const summary = (r) => {
+    const t = toggleOf(r);
+    const glyphs = find(t, (n) => n.props?.["data-el-indicator"]);
+    return {
+      name: text(find(t, (n) => n.props?.["data-el-person"] !== undefined)[0].children[1]),
+      chip: text(find(t, (n) => n.props?.["data-el-badge"])[0]),
+      glyphs: glyphs.map((g) => [g.props["data-el-indicator"], g.props.role, g.props["aria-label"], g.props["data-el-indicator-tone"]]),
+      updated: text(find(t, (n) => n.props?.["data-el-team-updated"] !== undefined)[0]),
+      chevron: find(t, (n) => n.props?.["data-el-chevron"] !== undefined)[0]?.props["aria-hidden"],
+    };
+  };
+  const [cat, benRow, olga] = rows();
+  assert.deepEqual(summary(cat), { name: "Cat", chip: "Not installed", updated: "Never", chevron: "true",
+    glyphs: [["mobile", "img", "Mobile: unknown", "unknown"], ["linear", "img", "Linear: unknown", "unknown"]] });
+  assert.deepEqual(summary(benRow).glyphs, [["mobile", "img", "Mobile: unknown", "unknown"], ["linear", "img", "Linear: Check failing", "warning"]]);
+  assert.equal(summary(benRow).chip, "Partially up to date", "a row that needs attention shows its status");
+  assert.deepEqual(summary(olga).glyphs, [["mobile", "img", "Mobile: Yes", "on"], ["linear", "img", "Linear: unknown", "unknown"]]);
+  assert.match(summary(olga).updated, /ago$/);
+  const glyph = (r, kind) => find(toggleOf(r), (n) => n.props?.["data-el-indicator"] === kind)[0];
+  assert.match(glyph(olga, "mobile").props.title, /^Mobile: Yes\. This person has used the Buzz mobile app/);
+  assert.match(glyph(benRow, "linear").props.title, /^Linear: Check failing\. A Linear API key is saved, but the last live check failed/);
+  assert.equal(find(toggleOf(benRow), (n) => n.props?.["data-el-badge"])[0].props.title, find(benRow, (n) => n.props?.["data-el-status"])[0].props.title, "the chip keeps its tooltip");
+
+  // Click (or Enter / Space on the button) expands that person only; again collapses.
+  toggleOf(benRow).props.onClick();
+  tree = p.view();
+  assert.deepEqual(expandedNames(), ["Ben"]);
+  assert.deepEqual(rows().map((r) => toggleOf(r).props["aria-expanded"]), ["false", "true", "false"]);
+  toggleOf(rows()[1]).props.onClick();
+  tree = p.view();
+  assert.deepEqual(expandedNames(), []);
+
+  // Expand all / Collapse all, next to the table's note.
+  const expandAll = () => find(tree, (n) => n.props?.["data-el-team-expand-all"])[0];
+  const note = find(tree, (n) => n.props?.["data-el-team-note"] !== undefined)[0];
+  assert.match(text(note), /^Status counts the team plugins only/);
+  assert.ok(note.children.includes(expandAll()), "in the note's row");
+  assert.equal(text(expandAll()), "Expand all");
+  toggleOf(rows()[2]).props.onClick();
+  tree = p.view();
+  assert.equal(text(expandAll()), "Expand all", "one open is not all open");
+  expandAll().props.onClick();
+  tree = p.view();
+  assert.deepEqual(expandedNames(), ["Cat", "Ben", "Olga"]);
+  assert.equal(text(expandAll()), "Collapse all");
+  expandAll().props.onClick();
+  tree = p.view();
+  assert.deepEqual(expandedNames(), []);
+  assert.equal(text(expandAll()), "Expand all");
+
+  // Both layouts are a tight list: one line per person, no cards. The wide table keeps every cell on one line,
+  // Details joined and cut with an ellipsis (whole text in the cell's tooltip, whole once expanded); the narrow
+  // list shows the toggle's row, a divider between people, and Mobile, Linear and Details under an expanded row.
+  assert.equal(find(cat, (n) => n.props?.["data-label"] === "Details")[0].props.title, "EL Hub is not installed or has never been opened.");
+  assert.equal(find(benRow, (n) => n.props?.["data-label"] === "Details")[0].props.title.split("\n").length, 6, "every Details line in the tooltip");
+  assert.equal(find(toggleOf(cat), (n) => n.props?.["aria-hidden"] === "true" && n.props.style)[0].props.style.width, 24, "a small avatar");
+  const css = text(find(tree, (n) => n.type === "style")[0]);
+  const N = ":root:root:root:root [data-el-hub]";
+  const block = (q) => { const i = css.lastIndexOf(`${q} {`); assert.ok(i >= 0, q); return css.slice(i, css.indexOf("\n    }", i)); };
+  const wide = block("@container (min-width: 60rem)");
+  const narrow = block("@container (max-width: 59.99rem)");
+  assert.ok(css.includes(`${N} [data-el-team-table] :is(th, td) { padding: var(--space-2, .5rem) var(--space-4, 1rem);`), "compact rows");
+  assert.ok(wide.includes(`${N} [data-el-team-table] tbody td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }`));
+  assert.ok(wide.includes(`${N} [data-el-team-table] tr[data-el-expanded] td[data-label="Details"] { white-space: normal; }`));
+  assert.doesNotMatch(wide, /tr > td \{ display: none/, "the wide table shows every cell");
+  assert.doesNotMatch(css, /\[data-el-team-table\] tr \{[^}]*margin-bottom/, "no cards");
+  assert.ok(narrow.includes(`${N} [data-el-team-table] tr + tr { border-top: 1px solid var(--border-standard, #e8e8e8); }`));
+  assert.ok(narrow.includes("min-height: 2.75rem;"), "Buzz's row height");
+  assert.ok(narrow.includes(`${N} [data-el-team-table] tr > td { display: none; }`));
+  assert.ok(narrow.includes(`${N} [data-el-team-table] tr[data-el-expanded] > td[data-label="Details"] { display: block;`));
+  assert.doesNotMatch(narrow, /td\[data-label="(Status|Last update)"\] \{ display: block/, "status and last update stay in the row");
+  const phone = block("@container (max-width: 29rem)");
+  assert.ok(phone.includes(`${N} [data-el-team-updated] { display: none; }`), "at phone width the last update leaves the row...");
+  assert.ok(phone.includes(`${N} [data-el-team-table] tr[data-el-expanded] > td[data-label="Last update"] { display: block;`), "...and shows once expanded");
+  assert.doesNotMatch(css, /\[data-el-team-expand-all\][^{]*\{ display: none/, "Expand all in both layouts");
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[^@]*\[data-el-team-table\] :is\(td, td p\) \{ animation: none !important; \}/);
   p.stop();
 });
 

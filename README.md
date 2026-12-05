@@ -102,14 +102,26 @@ plugins only: **Up to date**, **Partially up to date**, **Not up to date**,
 **Last update** says when their EL Hub last reported (exact time on hover). The
 table updates row by row as reports arrive, without reloading.
 
+Team status is a tight list, one line per person. In a narrow window each row
+shows avatar, name, the Status chip, a phone glyph for **Mobile** and a striped
+disc for **Linear** (quiet when unknown, amber when the Linear check is failing
+or there is no key; hover or a screen reader says, for example, **Mobile: Yes**
+or **Linear: Check failing**) and the last update. Click the row, or press
+Enter or Space on it, to show Mobile, Linear and Details in a compact block
+under it (at phone width the last update moves there too). The wide table keeps
+every cell on one line, with Details cut short (the full text on hover); click a
+name to show Details whole. **Expand all** / **Collapse all** sits beside the
+note above the table. Open rows stay open for the rest of the session (nothing
+is saved).
+
 **Mobile** says **Yes** when that person has used the Buzz mobile app with
 notifications on in this community at least once, or a quiet **—** when
 nothing is known, which is not a no. It never says when: no date or age shows
 in the cell, its hover text, the line under the table, `hub_get_team_status`
 (`mobile: true` or `"unknown"`) or `hub/report.mjs`, which have no columns and
 keep it as a Details line: **Mobile: yes (has used the Buzz mobile app with
-notifications on)**. In a narrow window the table becomes one card per
-person, with the cell labelled **Mobile:**. Turning notifications off also counts as a registration,
+notifications on)**. In a narrow window an expanded row labels the
+cell **Mobile:**. Turning notifications off also counts as a registration,
 so it does not say whether notifications are on now. Their own EL Hub
 finds this out by reading their own notification registrations (kind 30350,
 which the relay shows only to them) and adds the day to their report
