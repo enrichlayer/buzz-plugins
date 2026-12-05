@@ -1,4 +1,5 @@
-const visualReviewStyles = `
+// Visual review's styles, added to the Reviews page's stylesheet after its own.
+export const visualReviewStyles = `
 [data-el-review] .el-visual { display:grid; gap:16px; margin-top:16px; container-type:inline-size; }
 [data-el-review] .el-visual p { margin:0; }
 [data-el-review] .el-visual-header { display:grid; gap:8px; max-width:68ch; }
@@ -25,10 +26,10 @@ const visualReviewStyles = `
 [data-el-review] .el-visual-notice { color:var(--neutral-12); font-size:.8125rem; flex-basis:100%; }
 [data-el-review] .el-visual-compare { display:none; }
 @container (max-width:39.99rem) {
-[data-el-review] .el-visual-compare { display:inline-flex; width:fit-content; }
-[data-el-review] .el-visual-pair:not(.el-visual-single)[data-side="After"] > figure:first-child,
-[data-el-review] .el-visual-pair:not(.el-visual-single)[data-side="Before"] > figure:last-child { display:none; }
-[data-el-review] .el-visual-pair, [data-el-review] .el-visual-pair.el-visual-single { grid-template-columns:minmax(0,1fr); max-width:none; }
+  [data-el-review] .el-visual-compare { display:inline-flex; width:fit-content; }
+  [data-el-review] .el-visual-pair:not(.el-visual-single)[data-side="After"] > figure:first-child,
+  [data-el-review] .el-visual-pair:not(.el-visual-single)[data-side="Before"] > figure:last-child { display:none; }
+  [data-el-review] .el-visual-pair, [data-el-review] .el-visual-pair.el-visual-single { grid-template-columns:minmax(0,1fr); max-width:none; }
 }
 [data-el-review] .el-visual-support { display:grid; gap:.5rem; margin-block:1rem; }
 [data-el-review] .el-visual-support :is(img,video) { max-width:100%; height:auto; }

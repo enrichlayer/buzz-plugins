@@ -1,6 +1,31 @@
-const PAGE_ICON = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M7 12h4m-2-2v4m5-2h4"/></svg>');
+// The Reviews page, its panels and the conversation accessories, on the host's React. One closure, as it was: the
+// components share the plugin's context, its React hooks and the review state they read.
+import type { Context } from "@buzz/author";
+import { bundleVerdict, bundleVerdictInput, parseBundle } from "./bundles";
+import { HEX64, REVIEW_PANEL_ROUTE, REVIEW_PROTOCOL, REVIEW_THREAD, THREAD_PANEL } from "./constants";
+import { computeDiffIdentity, parseDiff, searchDiff, sha256, splitDiffRows } from "./diff";
+import {
+  ReviewUnavailable, channelTag, discoverReviewPage, markedId, readConfirmedReviews, readFeedMemberHistory, readReviewById,
+  readReviewDecisionFeed, resolveReviewThread, reviewRoute, reviewThreadInput, reviewsInThread, threadAuthors, topLevelMessage,
+  verifyReviewConversation,
+} from "./discovery";
+import { byTime, roles, tag, tags } from "./events";
+import {
+  allowedActors, canResolveThread, mergeRequestInput, reviewActors, reviewEventInput, reviewModel, reviewRequestInput, sameAnchor,
+} from "./model";
+import { displayBody, loadReviewDiff, providerCall, providerLinks, providerTarget, reviewFindings } from "./provider";
+import { parseReviewOpen, reviewOpenInput } from "./review-open";
+import {
+  CHANGE_STATUS_TYPE, SERVICE_CONFIG_TYPE, SERVICE_KEYS, SERVICE_KEY_CHANNEL, SERVICE_ROOT_KEYS, serviceKeyConfig,
+  serviceKeyOverride, statusForReview, teamServiceTrust,
+} from "./service-keys";
+import { markFileViewed, readCheckouts, viewedFiles, writeCheckout } from "./storage";
+import { BUZZ_COMPONENT_CSS, REVIEW_CSS, styles } from "./styles";
+import * as VisualReview from "./visual-review";
 
-export const inject = ["react", "pages", "relay", "host", "panels", "navigation", "conversation"];
+declare function announceVersion(): void;
+
+const PAGE_ICON = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M7 12h4m-2-2v4m5-2h4"/></svg>');
 
 export function apply(ctx) {
   announceVersion(); // first, so EL Hub sees this version even if activation fails later

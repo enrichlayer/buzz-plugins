@@ -1,11 +1,20 @@
-export async function sha256(text) {
+// Diffs: parsing unified diffs into rows, searching them, and their canonical identity (git patch-id plus the changed
+// content), which a verdict carries to a later head with the same diff.
+import { MAX_DIFF } from "./constants";
+import { spawns, type HostProcess, type ReviewHost, type SpawningHost } from "./host";
+import type { DiffFile, DiffIdentity, DiffLine, DiffPair } from "./types";
+
+export async function sha256(text: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
 }
 
-export function searchDiff(files, query, split = false, limit = 200, includeLine = false) {
+/** One search match: a row of one file, and with includeLine the matching lines of that row. */
+export type DiffMatch = { filePath: string | null; sourceIndex: number; rows?: DiffLine[] };
+
+export function searchDiff(files: readonly DiffFile[], query: string, split = false, limit = 200, includeLine = false) {
   const needle = query.toLocaleLowerCase();
-  const matches = [];
+  const matches: DiffMatch[] = [];
   if (!needle) return { matches, truncated: false };
   for (const file of files) {
     const rows = split ? splitDiffRows(file.rows) : file.rows.map((row) => ({ left: row, right: row }));
@@ -14,9 +23,9 @@ export function searchDiff(files, query, split = false, limit = 200, includeLine
       const text = `${left?.text ?? ""}\n${right?.text ?? ""}`.toLocaleLowerCase();
       if (!text.includes(needle)) continue;
       if (matches.length >= limit) return { matches, truncated: true };
-      const match = { filePath: file.path, sourceIndex };
+      const match: DiffMatch = { filePath: file.path, sourceIndex };
       if (includeLine) {
-        match.rows = [left, right].filter((row, index, both) => row && both.indexOf(row) === index && row.text.toLocaleLowerCase().includes(needle));
+        match.rows = [left, right].filter((row, index, both): row is DiffLine => row !== null && both.indexOf(row) === index && row.text.toLocaleLowerCase().includes(needle));
       }
       matches.push(match);
     }
@@ -24,7 +33,7 @@ export function searchDiff(files, query, split = false, limit = 200, includeLine
   return { matches, truncated: false };
 }
 
-function cleanPath(path) {
+export function cleanPath(path: string | null | undefined) {
   if (
     typeof path !== "string" ||
     !path ||
@@ -39,7 +48,7 @@ function cleanPath(path) {
   return path;
 }
 
-export function hasOpaqueBinaryChange(diff) {
+export function hasOpaqueBinaryChange(diff: string) {
   let declaresBinary = false;
   let carriesPayload = false;
   const opaque = () => declaresBinary && !carriesPayload;
@@ -59,7 +68,7 @@ export function hasOpaqueBinaryChange(diff) {
   return opaque();
 }
 
-async function changedContentHash(diff) {
+async function changedContentHash(diff: string) {
   const material = [];
   let inHunk = false;
   for (const raw of diff.split("\n")) {
@@ -77,14 +86,14 @@ async function changedContentHash(diff) {
   return sha256(material.join("\n"));
 }
 
-export async function diffHunkEpochs(diff) {
-  const result = [];
-  let header = null;
+export async function diffHunkEpochs(diff: string) {
+  const result: { path: string; hunkEpoch: string }[] = [];
+  let header: string | null = null;
   let path = "";
-  let metadata = [];
-  let body = null;
+  let metadata: string[] = [];
+  let body: string[] | null = null;
   let sawHunk = false;
-  const identity = async (lines) => sha256(lines.join("\n"));
+  const identity = async (lines: readonly string[]) => sha256(lines.join("\n"));
   const flushHunk = async () => {
     if (header !== null && body !== null) result.push({ path, hunkEpoch: await identity([header, ...metadata, "@@", ...body]) });
     body = null;
@@ -120,9 +129,9 @@ export async function diffHunkEpochs(diff) {
   return result;
 }
 
-async function runPatchId(host, diff, signal) {
+async function runPatchId(host: SpawningHost, diff: string, signal: AbortSignal | undefined) {
   let output = "";
-  let child;
+  let child: HostProcess | undefined;
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), 30_000);
   const stop = () => child?.kill();
@@ -139,7 +148,7 @@ async function runPatchId(host, diff, signal) {
     });
     await child.end(diff);
     const code = await child.exited;
-    if (timeout.signal.aborted || signal?.aborted) throw timeout.signal.reason ?? signal.reason;
+    if (timeout.signal.aborted || signal?.aborted) throw timeout.signal.reason ?? signal?.reason;
     if (code !== 0) return null;
     const id = output.trim().split(/\s+/)[0];
     if (!id) return "no-textual-hunks";
@@ -153,8 +162,8 @@ async function runPatchId(host, diff, signal) {
 
 // Canonical identity: stable patch-id plus whitespace-exact
 // changed content. An opaque binary marker can never carry an approval.
-export async function computeDiffIdentity(host, diff, signal) {
-  if (typeof host?.spawn !== "function") throw new Error("Diff identity requires the desktop Git host.");
+export async function computeDiffIdentity(host: ReviewHost | null | undefined, diff: string, signal?: AbortSignal): Promise<DiffIdentity> {
+  if (!spawns(host)) throw new Error("Diff identity requires the desktop Git host.");
   if (diff.length > MAX_DIFF) throw new Error("This diff is too large to identify.");
   signal?.throwIfAborted();
   const opaqueBinary = hasOpaqueBinaryChange(diff);
@@ -170,10 +179,10 @@ export async function computeDiffIdentity(host, diff, signal) {
   };
 }
 
-export function parseDiff(text) {
+export function parseDiff(text: unknown): DiffFile[] {
   if (typeof text !== "string" || text.length > MAX_DIFF) throw new Error("This diff is too large to show.");
-  const files = [];
-  let file = null;
+  const files: DiffFile[] = [];
+  let file: DiffFile | null = null;
   let oldLine = 0;
   let newLine = 0;
   let lines = 0;
@@ -226,8 +235,8 @@ export function parseDiff(text) {
   return files.filter((value) => value.path);
 }
 
-export function splitDiffRows(rows) {
-  const paired = [];
+export function splitDiffRows(rows: readonly DiffLine[]) {
+  const paired: DiffPair[] = [];
   let index = 0;
   while (index < rows.length) {
     const row = rows[index];

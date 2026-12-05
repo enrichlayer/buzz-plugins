@@ -1,6 +1,6 @@
 // Visual feedback: a reviewer's pins and finding responses on one capture run, saved as a signed message in the
 // review's channel (draft or submit) and accepted only from an authorized reviewer of that exact captured head.
-import { REVIEW_PROTOCOL, cleanFrame, frameKey, isList, isObject } from "./protocol";
+import { REVIEW_PROTOCOL, cleanFrame, field, frameKey, isList, isObject } from "./protocol";
 import type {
   Disposition,
   EventInput,
@@ -37,14 +37,14 @@ const shortText = (value: unknown, max: number): value is string => typeof value
 const unit = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1;
 /** Membership in a closed list of strings, as a type guard. */
 const oneOf = <T extends string>(list: readonly T[], value: unknown): value is T => list.some((entry) => entry === value);
-const isDisposition = (value: unknown): value is Disposition => typeof value === "string" && Object.hasOwn(DISPOSITIONS, value);
+export const isDisposition = (value: unknown): value is Disposition => typeof value === "string" && Object.hasOwn(DISPOSITIONS, value);
+export const isPinKind = (value: unknown): value is PinKind => oneOf(PIN_KINDS, value);
 export const emptyVisualFeedback = (): VisualFeedback => ({ version: 1, kind: FEEDBACK_KIND, verdict: "comment", summary: "", pins: [], findingResponses: [] });
 export const findingKey = (frame: Frame, index: unknown) => JSON.stringify([frameKey(frame), index]);
 export function validDeferral(note: unknown): note is string {
   return shortText(note, 4e3) && /\b[A-Z][A-Z0-9]+-\d+\b/.test(note) && note.replace(/\b[A-Z][A-Z0-9]+-\d+\b/g, "").replace(/^[-—:\s]+/, "").trim().length >= 5;
 }
 /** A JSON field of an entry the feedback names (`entry?.[key]`). */
-const field = (value: unknown, key: string): unknown => isObject(value) ? value[key] : undefined;
 function validateFeedback(value: unknown, document: VisualReviewDocument): VisualFeedback {
   check(isObject(value) && value.version === 1 && value.kind === FEEDBACK_KIND && oneOf(VERDICTS, value.verdict) && shortText(value.summary, 4e3), "Invalid feedback summary or verdict.");
   const verdict = value.verdict;

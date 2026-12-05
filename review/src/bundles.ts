@@ -1,10 +1,16 @@
-export function parseBundle(event) {
+// JJ review bundles: several reviews of one repository, decided by one signed bundle verdict.
+import { COMMIT, HEX64, REVIEW_PROTOCOL } from "./constants";
+import { isStockReview, roles, tag, tags } from "./events";
+import { ownerFromAddress, reviewActors } from "./model";
+import type { BundleDecisionKind, DiffIdentities, EventInput, Review, ReviewBundle, SignedEvent } from "./types";
+
+export function parseBundle(event: SignedEvent | null | undefined): ReviewBundle | null {
   if (event?.kind !== 1 || roles(event).length !== 1 || roles(event)[0] !== "review-bundle") return null;
   const memberIds = tags(event, "e")
     .filter((value) => value[3] === "bundle-member" && HEX64.test(value[1]))
     .map((value) => value[1].toLowerCase());
   const repository = tag(event, "a");
-  if (memberIds.length < 2 || new Set(memberIds).size !== memberIds.length || !ownerFromAddress(repository)) {
+  if (memberIds.length < 2 || new Set(memberIds).size !== memberIds.length || !ownerFromAddress(repository) || repository === null) {
     return null;
   }
   return {
@@ -17,8 +23,10 @@ export function parseBundle(event) {
   };
 }
 
+const BUNDLE_DECISIONS: readonly string[] = ["bundle-approval", "bundle-changes-requested"] satisfies BundleDecisionKind[];
+const isBundleDecision = (value: string): value is BundleDecisionKind => BUNDLE_DECISIONS.includes(value);
 
-export function bundleVerdictInput(bundle, members, viewer, decision, content, diffIdentities = null) {
+export function bundleVerdictInput(bundle: ReviewBundle, members: readonly Review[], viewer: string | null | undefined, decision: BundleDecisionKind, content: string | null | undefined, diffIdentities: DiffIdentities | null = null): EventInput {
   if (!["bundle-approval", "bundle-changes-requested"].includes(decision)) {
     throw new Error("Unknown bundle decision.");
   }
@@ -61,12 +69,22 @@ export function bundleVerdictInput(bundle, members, viewer, decision, content, d
   };
 }
 
-export function bundleVerdict(event, bundle, members, diffIdentities = null) {
+/** A bundle verdict as read back (bundleVerdict): whether it covers the members' current heads and who signed it. */
+export type BundleVerdict = Readonly<{
+  id: string;
+  decision: BundleDecisionKind;
+  current: boolean;
+  carried: boolean;
+  trusted: boolean;
+  memberHeads: Readonly<{ id: string | undefined; commit: string }>[];
+  memberVerdicts: string[];
+  createdAt: number;
+}>;
+
+export function bundleVerdict(event: SignedEvent | null | undefined, bundle: ReviewBundle | null | undefined, members: readonly Review[], diffIdentities: DiffIdentities | null = null): BundleVerdict | null {
   if (!bundle || !event || ![1, 9].includes(event.kind)) return null;
   if (event.kind === 9 && !isStockReview(event)) return null;
-  const decision = roles(event).filter((role) =>
-    ["bundle-approval", "bundle-changes-requested"].includes(role)
-  );
+  const decision = roles(event).filter(isBundleDecision);
   const associated = event.kind === 1
     ? event.tags.some((value) => value[0] === "e" && value[1] === bundle.id && value[3] === "root")
     : event.tags.some((value) => value[0] === "e" && value[1] === bundle.id && value[3] === "bundle") &&
@@ -78,11 +96,13 @@ export function bundleVerdict(event, bundle, members, diffIdentities = null) {
   if (heads.length !== members.length || new Set(heads.map((head) => head.id)).size !== heads.length) {
     return null;
   }
-  const byId = new Map(members.map((member) => [member.id, member]));
+  const byId = new Map<string | undefined, Review>(members.map((member) => [member.id, member]));
   if (heads.some((head) => !byId.has(head.id) || !COMMIT.test(head.commit ?? ""))) return null;
   const memberDiffs = new Map(tags(event, "member-diff").map((value) => [value[1]?.toLowerCase(), value[2]]));
   const current = heads.every((head) => {
     const member = byId.get(head.id);
+    // Every head names a member: the check above returned otherwise.
+    if (!member) return false;
     if (member.commit === head.commit) return true;
     const identity = diffIdentities?.[member.id];
     return Boolean(identity && memberDiffs.get(member.id) === identity.diffHash && !identity.opaqueBinary);
@@ -92,7 +112,7 @@ export function bundleVerdict(event, bundle, members, diffIdentities = null) {
     id: event.id,
     decision: decision[0],
     current,
-    carried: heads.some((head) => byId.get(head.id).commit !== head.commit) && current,
+    carried: heads.some((head) => byId.get(head.id)?.commit !== head.commit) && current,
     trusted,
     memberHeads: heads,
     memberVerdicts: tags(event, "e")

@@ -1,7 +1,14 @@
-export async function loadLocalDiff(host, adapter, directory, review, signal) {
+// A review's diff from a local Git or JJ checkout, read-only: the checkout is named explicitly and never changed.
+import { MAX_DIFF } from "./constants";
+import { spawns, type HostProcess, type ReviewHost } from "./host";
+
+/** The revisions a diff is read between: the merge base (when named) and the head. */
+export type DiffRevisions = Readonly<{ commit: string; mergeBase: string | null }>;
+
+export async function loadLocalDiff(host: ReviewHost, adapter: string, directory: string, review: DiffRevisions, signal?: AbortSignal) {
   if (!["git", "jj"].includes(adapter)) throw new Error("Choose Git or JJ.");
   signal?.throwIfAborted();
-  if (typeof host.spawn !== "function" || typeof host.resolveDirectory !== "function") {
+  if (!spawns(host) || typeof host.resolveDirectory !== "function") {
     throw new Error("Local Git/JJ diff loading requires the desktop host.");
   }
   const cwd = await host.resolveDirectory(directory, { create: false });
@@ -15,7 +22,7 @@ export async function loadLocalDiff(host, adapter, directory, review, signal) {
       : ["diff", "--git", "-r", review.commit];
   let output = "";
   let diagnostic = "";
-  let child;
+  let child: HostProcess | undefined;
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), 30_000);
   const stop = () => child?.kill();
@@ -49,7 +56,7 @@ export async function loadLocalDiff(host, adapter, directory, review, signal) {
         const range = [review.mergeBase, review.commit].filter(Boolean).map((value) => value.slice(0, 12)).join(" → ");
         message = `This checkout could not resolve the review revisions (${range}). Fetch the missing revisions or choose a checkout that contains them.`;
       }
-      const error = new Error(message);
+      const error: Error & { detail?: string } = new Error(message);
       error.detail = diagnostic.trim();
       throw error;
     }
@@ -59,41 +66,4 @@ export async function loadLocalDiff(host, adapter, directory, review, signal) {
     timeout.signal.removeEventListener("abort", stop);
     signal?.removeEventListener("abort", stop);
   }
-}
-
-function hostedCloneUrls(values) {
-  return values.filter(url => /^https:\/\/[a-f0-9]{32}\.artifacts\.cloudflare\.net\/git\/[\w-]+\/[\w.-]+\.git$/.test(url));
-}
-
-async function providerCall(host, input, signal) {
-  let data = "";
-  signal?.throwIfAborted();
-  const child = await host.spawn("review-provider", { args: [], onStdout(chunk) {
-    if (data.length <= MAX_DIFF * 4) data += chunk;
-  } });
-  const stop = () => child.kill();
-  signal?.addEventListener("abort", stop, { once: true });
-  const timer = setTimeout(stop, 180000);
-  try {
-    if (signal?.aborted) stop();
-    await child.end(JSON.stringify(input));
-    const code = await child.exited;
-    signal?.throwIfAborted();
-    if (data.length > MAX_DIFF * 4) throw new Error("Review exceeds the desktop size limit.");
-    const result = JSON.parse(data || "{}");
-    if (code || result.error) throw new Error(result.error || "Review helper stopped. Refresh before retrying.");
-    return result;
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", stop);
-  }
-}
-
-export async function loadReviewDiff(host, review, { hosted, adapter, directory, signal } = {}) {
-  if (!hosted) return { diff: await loadLocalDiff(host, adapter, directory, review, signal),
-    label: String(adapter).toUpperCase() + " · " + directory };
-  const { id, commit, mergeBase, viewer, cloneUrls } = review;
-  const result = await providerCall(host, { action: "artifacts", id, commit, mergeBase, viewer, cloneUrls }, signal);
-  if (result.commit !== commit || typeof result.diff !== "string") throw new Error("Hosted revision was not confirmed.");
-  return { diff: result.diff, label: "Artifacts · " + commit.slice(0, 12) };
 }

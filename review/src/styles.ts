@@ -1,4 +1,10 @@
-const REVIEW_CSS = `
+// The Reviews page's own styles, and its inline styles for rows, buttons, inputs and code.
+import type { CSSProperties } from "react";
+import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
+
+export { BUZZ_COMPONENT_CSS };
+
+export const REVIEW_CSS = `
 [data-el-review] { font-size:.8125rem; line-height:1.5; color:var(--neutral-12); }
 [data-el-review] * { box-sizing:border-box; }
 [data-el-review] button, [data-el-review] input, [data-el-review] select, [data-el-review] textarea { font-family:inherit; font-size:.8125rem; line-height:1.4; }
@@ -118,11 +124,11 @@ const REVIEW_CSS = `
 @media (max-width:640px) { [data-el-review] .el-review-toolbar input { flex-basis:100% !important; } }
 @media (prefers-reduced-motion:reduce) { [data-el-review] button { transition:none; } }
 `;
-const styles = {
+export const styles = {
   page: { padding: "clamp(16px,3%,24px)", color: "var(--text-standard,var(--neutral-12))", overflow: "auto", height: "100%", fontSize: ".8125rem", lineHeight: 1.5 },
   row: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" },
   button: { minHeight: "36px", padding: "5px 10px", color: "var(--text-standard,var(--neutral-12))", background: "var(--surface-panel,var(--neutral-2))", border: "1px solid var(--border)", borderRadius: "0", fontSize: ".8125rem", lineHeight: "20px", cursor: "pointer", flexShrink: 0 },
   input: { minHeight: "36px", minWidth: 0, padding: "5px 10px", color: "var(--text-standard,var(--neutral-12))", background: "var(--surface-inset,var(--neutral-1))", border: "1px solid var(--border)", borderRadius: "0", fontSize: ".8125rem", lineHeight: "20px", maxWidth: "100%" },
   meta: { color: "var(--text-subtle,var(--neutral-11))", fontSize: ".75rem", margin: "6px 0 16px", overflowWrap: "anywhere" },
   code: { fontFamily: "var(--font-mono, monospace)", fontSize: "12px", lineHeight: "24px", whiteSpace: "pre", overflowWrap: "normal", padding: "0 8px", overflowX: "auto" },
-};
+} satisfies Record<string, CSSProperties>;

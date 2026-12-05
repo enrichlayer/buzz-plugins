@@ -1,19 +1,65 @@
-const VERDICT_TEXT = { APPROVE: "Approve", NEEDS_WORK: "Needs work", BLOCKER: "Blocker" };
-const DELTA_TEXT = { "exact-match": "exact match", "noise-candidate": "noise candidate", changed: "changed", unknown: "unknown" };
-const STATE_TEXT = { accepted: "accepted", rejected: "rejected", pending: "pending" };
-const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-function verdictText(verdict) {
-  return VERDICT_TEXT[verdict] ?? "No verdict";
+// The Visual review tab: the capture run's frames, their decisions and discussions, and the reviewer's feedback.
+import type { ChangeEvent, CSSProperties, ReactNode } from "react";
+import { DISPOSITIONS, findingKey, isDisposition } from "./feedback";
+import { createFeedbackControls, type FeedbackControls, type MediaResolver, type PublishFeedback, type ReactApi } from "./feedback-view";
+import { readVisualReviewDocument, type MediaSession, type ReadDocumentOptions } from "./media";
+import { frameKey, frameTitle, resolveFrame } from "./protocol";
+import type {
+  DeltaClass, FeedbackSubmission, FindingResponse, Frame, FrameDecision, FrameDraft, FrameDraftMode, FrameRollup,
+  FrameState, FrameStatus, LoadedDocument, MechanicsRow, ReadyVisualReviewState, ResolvedShot, Verdict, VisualDrafts,
+  VisualFeedback, VisualReviewSelection, VisualReviewState,
+} from "./types";
+
+const VERDICT_TEXT: Readonly<Record<Verdict, string>> = { APPROVE: "Approve", NEEDS_WORK: "Needs work", BLOCKER: "Blocker" };
+const DELTA_TEXT: Readonly<Record<DeltaClass, string>> = { "exact-match": "exact match", "noise-candidate": "noise candidate", changed: "changed", unknown: "unknown" };
+const STATE_TEXT: Readonly<Record<FrameState, string>> = { accepted: "accepted", rejected: "rejected", pending: "pending" };
+const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+export function verdictText(verdict: Verdict | null | undefined) {
+  return (verdict ? VERDICT_TEXT[verdict] : undefined) ?? "No verdict";
 }
-function createVisualReview(React) {
+
+/** Reads a run's visual-review.json (readVisualReviewDocument, or a stand-in). */
+type ReadDocument = (session: MediaSession, url: string, signal: AbortSignal, options: ReadDocumentOptions) => Promise<string>;
+
+/** A frame's drafts as kept: frame drafts never use a feedback draft's key. */
+const frameDraft = (value: FrameDraft | VisualFeedback | undefined): FrameDraft | undefined =>
+  value && "mode" in value ? value : undefined;
+/** A frame draft's text for one mode. */
+const draftText = (draft: FrameDraft | undefined, mode: FrameDraftMode | null | undefined) => mode ? draft?.[mode] : undefined;
+/** A frame draft with `text` for `mode` (no text without a mode). */
+const withDraftText = (draft: FrameDraft | undefined, mode: FrameDraftMode | null, text: string): FrameDraft =>
+  ({ ...draft, mode, ...mode ? { [mode]: text } : {} });
+
+/** What the Visual tab is given: the run's state and decisions, and the page's own controls for threads and posting. */
+export type VisualReviewTabProps<Thread> = Readonly<{
+  state: VisualReviewState;
+  rollup: FrameRollup;
+  submissions?: readonly FeedbackSubmission[];
+  onFeedback?: PublishFeedback;
+  viewer: string | undefined;
+  drafts?: VisualDrafts;
+  media: MediaResolver;
+  canDecide: boolean;
+  decideHint: string;
+  threadsFor(frame: Frame): readonly Thread[];
+  renderThread(thread: Thread): ReactNode;
+  onDecide(frame: Frame, decision: FrameDecision, note: string): Promise<unknown>;
+  onAsk(frame: Frame, content: string): Promise<unknown>;
+  buttonStyle?: CSSProperties;
+  inputStyle?: CSSProperties;
+}>;
+type RunProps<Thread> = VisualReviewTabProps<Thread> & Readonly<{ state: ReadyVisualReviewState }>;
+type ShotProps<Thread> = RunProps<Thread> & Readonly<{ controls: FeedbackControls; canEdit: boolean; answers: ReadonlyMap<string, FindingResponse> }>;
+
+export function createVisualReview<Thread>(React: ReactApi) {
   const h = React.createElement;
   const { useEffect, useState, useRef } = React;
   const { useFeedback, Finding, PinEditor, FeedbackSummary } = createFeedbackControls(React);
-  function useVisualReviewDocument(session, selection, read = readVisualReviewDocument) {
+  function useVisualReviewDocument(session: MediaSession, selection: VisualReviewSelection | null, read: ReadDocument = readVisualReviewDocument): LoadedDocument | null {
     const url = selection?.message?.document?.url ?? null;
     const expectedHash = selection?.message?.document?.declaredSha256 ?? null;
     const run = selection?.message?.id;
-    const [loaded, setLoaded] = useState(null);
+    const [loaded, setLoaded] = useState<LoadedDocument | null>(null);
     useEffect(() => {
       if (!url) {
         setLoaded(null);
@@ -34,7 +80,7 @@ function createVisualReview(React) {
     }, [session, url, run, expectedHash]);
     return loaded?.url === url && loaded?.run === run ? loaded : url ? { url, status: "loading" } : null;
   }
-  function Frame({ label, shot, resolve }) {
+  function Frame({ label, shot, resolve }: { label: "Before" | "After"; shot: ResolvedShot; resolve: MediaResolver }) {
     const [failed, setFailed] = useState(false);
     const [zoom, setZoom] = useState(false);
     const record = label === "Before" ? shot.before : shot.after;
@@ -49,7 +95,8 @@ function createVisualReview(React) {
       src && !failed ? h(
         "div",
         { className: "el-frame-scroll", "data-zoom": zoom, tabIndex: zoom ? 0 : undefined, "aria-label": zoom ? "Scroll image at actual size" : undefined },
-        h("img", { src, alt, width: record.width ?? undefined, height: record.height ?? undefined, loading: "lazy", onError: () => setFailed(true) })
+        // The Before frame is drawn only for a shot with a before record.
+        h("img", { src, alt, width: record?.width ?? undefined, height: record?.height ?? undefined, loading: "lazy", onError: () => setFailed(true) })
       ) : h(
         "p",
         { role: "status", className: "el-visual-unavailable" },
@@ -57,32 +104,44 @@ function createVisualReview(React) {
       )
     );
   }
-  function ShotActions({ shot, status, canDecide, decideHint, stale, onDecide, onAsk, buttonStyle, inputStyle, drafts }) {
+  type ShotActionsProps = Readonly<{
+    shot: ResolvedShot;
+    status: FrameStatus | undefined;
+    canDecide: boolean;
+    decideHint: string;
+    stale: boolean;
+    onDecide: VisualReviewTabProps<Thread>["onDecide"];
+    onAsk: VisualReviewTabProps<Thread>["onAsk"];
+    buttonStyle?: CSSProperties;
+    inputStyle?: CSSProperties;
+    drafts?: VisualDrafts;
+  }>;
+  function ShotActions({ shot, status, canDecide, decideHint, stale, onDecide, onAsk, buttonStyle, inputStyle, drafts }: ShotActionsProps) {
     const key = frameKey(shot.frame);
-    const remembered = drafts?.get(key);
+    const remembered = frameDraft(drafts?.get(key));
     const [mode, setMode] = useState(remembered?.mode ?? null);
-    const [draft, setDraft] = useState(remembered?.[remembered?.mode] ?? "");
-    function updateDraft(text2) {
+    const [draft, setDraft] = useState(draftText(remembered, remembered?.mode) ?? "");
+    function updateDraft(text2: string) {
       setDraft(text2);
-      drafts?.set(key, { ...drafts.get(key), mode, [mode]: text2 });
+      drafts?.set(key, withDraftText(frameDraft(drafts.get(key)), mode, text2));
     }
     function discard() {
       setDraft("");
       setMode(null);
       if (drafts) {
-        const current = { ...drafts.get(key), mode: null, [mode]: "" };
+        const current = { ...withDraftText(frameDraft(drafts.get(key)), mode, ""), mode: null };
         if (current.ask || current.reject) drafts.set(key, current);
         else drafts.delete(key);
       }
     }
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
-    const field = useRef(null);
+    const field = useRef<HTMLTextAreaElement>(null);
     const title = frameTitle(shot.frame);
     useEffect(() => {
       if (mode) field.current?.focus();
     }, [mode]);
-    async function run(action) {
+    async function run(action: () => Promise<unknown>) {
       if (busy) return;
       setBusy(true);
       setError("");
@@ -95,13 +154,13 @@ function createVisualReview(React) {
       }
     }
     const decisionsOpen = canDecide && !stale;
-    const open = (next) => {
+    const open = (next: FrameDraftMode) => {
       setError("");
       const active = mode === next ? null : next;
-      const current = drafts?.get(key);
-      setDraft(current?.[active] ?? "");
+      const current = frameDraft(drafts?.get(key));
+      setDraft(draftText(current, active) ?? "");
       setMode(active);
-      if (current) drafts.set(key, { ...current, mode: active });
+      if (current) drafts?.set(key, { ...current, mode: active });
     };
     return h(
       "div",
@@ -154,8 +213,8 @@ function createVisualReview(React) {
             disabled: busy,
             className: "el-review-comment-input",
             style: inputStyle,
-            onInput: (event) => updateDraft(event.target.value),
-            onChange: (event) => updateDraft(event.target.value)
+            onInput: (event: ChangeEvent<HTMLTextAreaElement>) => updateDraft(event.target.value),
+            onChange: (event: ChangeEvent<HTMLTextAreaElement>) => updateDraft(event.target.value)
           })
         ),
         error ? h("p", { role: "alert" }, error) : null,
@@ -168,7 +227,7 @@ function createVisualReview(React) {
       ) : null
     );
   }
-  function ShotCard({ shot, index, rollup, stale, props }) {
+  function ShotCard({ shot, index, rollup, stale, props }: { shot: ResolvedShot; index: number; rollup: FrameRollup; stale: boolean; props: ShotProps<Thread> }) {
     const status = rollup.byFrame.get(frameKey(shot.frame));
     const [side, setSide] = useState("After");
     const titleId = `el-visual-shot-${index}`;
@@ -247,7 +306,7 @@ function createVisualReview(React) {
       ) : null
     );
   }
-  function Header({ state, rollup }) {
+  function Header({ state, rollup }: { state: ReadyVisualReviewState; rollup: FrameRollup }) {
     const document = state.document;
     const short = state.commit.slice(0, 12);
     return h(
@@ -279,7 +338,7 @@ function createVisualReview(React) {
       h("p", { className: "el-visual-meta" }, "Accepting or rejecting a frame does not approve the change. Your review decision below is the verdict that counts.")
     );
   }
-  function Mechanics({ rows }) {
+  function Mechanics({ rows }: { rows: readonly MechanicsRow[] }) {
     if (!rows.length) return null;
     return h(
       "section",
@@ -304,11 +363,13 @@ function createVisualReview(React) {
       )
     );
   }
-  function SupportingEvidence({ state, media }) {
+  /** An improvement round's counts, with how each is named. */
+  const ROUND_COUNTS = [["shotCount", "shots"], ["actionableFindingCount", "actionable"], ["waivedFindingCount", "waived"], ["qaActionCount", "QA actions"]] as const;
+  function SupportingEvidence({ state, media }: { state: ReadyVisualReviewState; media: MediaResolver }) {
     const data = state.document.supporting;
-    const [zoom, setZoom] = useState(null);
+    const [zoom, setZoom] = useState<number | null>(null);
     if (!data) return null;
-    const src = (file) => {
+    const src = (file: Parameters<typeof resolveFrame>[1]) => {
       const resolved = resolveFrame(state.message.attachments, file);
       return resolved.status === "available" ? media(resolved.url) : null;
     };
@@ -327,7 +388,7 @@ function createVisualReview(React) {
             React.Fragment,
             null,
             h("button", { type: "button", "data-el-button": "outline", "aria-pressed": zoom === index, onClick: () => setZoom(zoom === index ? null : index) }, zoom === index ? "Fit image" : "Actual size"),
-            h("div", { className: "el-frame-scroll", "data-zoom": zoom === index, tabIndex: zoom === index ? 0 : undefined }, h("img", { src: src(item.image), alt: item.title, loading: "lazy" }))
+            h("div", { className: "el-frame-scroll", "data-zoom": zoom === index, tabIndex: zoom === index ? 0 : undefined }, h("img", { src: src(item.image) ?? undefined, alt: item.title, loading: "lazy" }))
           ) : h("p", { role: "status" }, "Composite attachment unavailable.")
         ))
       ),
@@ -345,7 +406,7 @@ function createVisualReview(React) {
             item.durationMs ? " · " + Math.round(item.durationMs / 1e3) + "s" : ""
           ),
           src(item.video) ? h("video", {
-            src: src(item.video),
+            src: src(item.video) ?? undefined,
             poster: item.poster ? src(item.poster) || undefined : undefined,
             controls: true,
             preload: "metadata",
@@ -367,7 +428,7 @@ function createVisualReview(React) {
           "Round " + (item.round ?? i + 1),
           item.agent,
           item.overallVerdict,
-          ...[["shotCount", "shots"], ["actionableFindingCount", "actionable"], ["waivedFindingCount", "waived"], ["qaActionCount", "QA actions"]].filter(([key]) => item[key] != null).map(([key, label]) => item[key] + " " + label)
+          ...ROUND_COUNTS.filter(([key]) => item[key] != null).map(([key, label]) => item[key] + " " + label)
         ].filter(Boolean).join(" · ")))),
         data.improveRun.diffScopeNotes.map((note, index) => h("p", { key: index }, note))
       ),
@@ -395,13 +456,13 @@ function createVisualReview(React) {
           f.shotId,
           f.findingIndex != null && "Finding " + (f.findingIndex + 1),
           f.question,
-          Object.hasOwn(DISPOSITIONS, f.disposition) ? DISPOSITIONS[f.disposition] : "",
+          isDisposition(f.disposition) ? DISPOSITIONS[f.disposition] : "",
           f.note
         ].filter(Boolean).join(" · ")))
       )
     );
   }
-  function ReviewRun({ props }) {
+  function ReviewRun({ props }: { props: RunProps<Thread> }) {
     const { state, rollup } = props;
     const submissions = props.submissions ?? [];
     const [selectedSigner, setSelectedSigner] = useState("");
@@ -410,16 +471,17 @@ function createVisualReview(React) {
     const other = submissions.find((row) => row.signer === selectedSigner) ?? (!props.canDecide && !saved ? submissions[0] : null);
     const controls = other && other.signer !== props.viewer ? { ...own, value: other.feedback } : own;
     const [onlyUnanswered, setOnlyUnanswered] = useState(false);
-    const surface = useRef(null);
-    const currentFinding = useRef(null);
+    const surface = useRef<HTMLDivElement>(null);
+    const currentFinding = useRef<HTMLElement | null>(null);
     const answers = new Map(controls.value.findingResponses.map((entry) => [findingKey(entry.frame, entry.findingIndex), entry]));
-    const isUnanswered = (shot, index) => !answers.has(findingKey(shot.frame, index));
+    const isUnanswered = (shot: ResolvedShot, index: number) => !answers.has(findingKey(shot.frame, index));
     const unanswered = state.shots.reduce((total, shot) => total + shot.findings.filter((_, i) => isUnanswered(shot, i)).length, 0);
     const visible = onlyUnanswered ? state.shots.filter((shot) => shot.findings.some((_, i) => isUnanswered(shot, i))) : state.shots;
     const canEdit = Boolean(controls === own && props.onFeedback && props.canDecide && state.freshness === "current" && !state.document.skippedShots);
     function nextFinding() {
-      const nodes = [...surface.current.querySelectorAll("[data-unanswered=true]")];
-      const index = nodes.indexOf(currentFinding.current);
+      // The button calling this is inside the surface, so the surface is mounted.
+      const nodes = [...surface.current?.querySelectorAll<HTMLElement>("[data-unanswered=true]") ?? []];
+      const index = currentFinding.current ? nodes.indexOf(currentFinding.current) : -1;
       const node = nodes[(index + 1) % nodes.length];
       if (node) {
         currentFinding.current = node;
@@ -434,8 +496,9 @@ function createVisualReview(React) {
       submissions.some((row) => row.signer !== props.viewer) && h("label", null, "Show feedback from ", h(
         "select",
         {
-          value: controls === own ? "" : other.signer,
-          onChange: (e) => {
+          // Controls are another reviewer's only when that reviewer's feedback is shown.
+          value: controls === own || !other ? "" : other.signer,
+          onChange: (e: ChangeEvent<HTMLSelectElement>) => {
             setOnlyUnanswered(false);
             setSelectedSigner(e.target.value);
           }
@@ -464,7 +527,7 @@ function createVisualReview(React) {
       h(FeedbackSummary, { controls, canEdit, unanswered, submissions })
     );
   }
-  function VisualReviewTab(props) {
+  function VisualReviewTab(props: VisualReviewTabProps<Thread>) {
     const { state, rollup } = props;
     let body;
     if (state.status === "none") body = h("p", { role: "status", className: "el-review-notice" }, "No visual review was published for this change.");
@@ -477,7 +540,7 @@ function createVisualReview(React) {
         h("p", { className: "el-visual-meta" }, `Published at ${state.commit.slice(0, 12)} by ${state.message.signer.slice(0, 8)}.`)
       );
     } else {
-      body = h(ReviewRun, { key: state.message.id, props });
+      body = h(ReviewRun, { key: state.message.id, props: { ...props, state } });
     }
     return h("section", { className: "el-visual", tabIndex: -1, "aria-label": "Visual review" }, body);
   }

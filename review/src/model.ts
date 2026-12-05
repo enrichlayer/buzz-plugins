@@ -1,19 +1,32 @@
-function signedChangeAuthor(root) {
+// The review model: a signed NIP-34 root, its head updates and the stock Buzz discussion around it, and the signed
+// events the plugin queues to comment, decide and request reviewers or a merge.
+import { COMMIT, HEX64, REVIEW_PROTOCOL, REVIEW_THREAD, ROLES, isCommit, isHex64 } from "./constants";
+import { cleanPath } from "./diff";
+import { byTime, isStockReview, referencesReview, roles, tag, tags } from "./events";
+import { hostedCloneUrls } from "./provider";
+import { SERVICE_KEYS } from "./service-keys";
+import type {
+  Anchor, DiffIdentity, EventInput, Review, ReviewBase, ReviewComment, ReviewDecisionKind, ReviewThread, ReviewVerdict,
+  SignedEvent, ThreadAction,
+} from "./types";
+import * as VisualReview from "./visual-review";
+import type { FrameDecision } from "./visual-review/types";
+
+export function signedChangeAuthor(root: SignedEvent) {
   const author = tag(root, "author");
-  return SERVICE_KEYS.includes(root.pubkey?.toLowerCase()) && HEX64.test(author ?? "") ? author.toLowerCase() : null;
+  return SERVICE_KEYS.includes(root.pubkey?.toLowerCase()) && isHex64(author) ? author.toLowerCase() : null;
 }
 
-function ownerFromAddress(address) {
+export function ownerFromAddress(address: string | null | undefined) {
   const owner = String(address ?? "").split(":")[1] ?? "";
   return HEX64.test(owner) ? owner.toLowerCase() : null;
 }
 
-
-function anchorFrom(event) {
+function anchorFrom(event: SignedEvent): Anchor | null {
   const path = cleanPath(tag(event, "file"));
   const side = tag(event, "side");
   const line = Number(tag(event, "line"));
-  if (!path || !["old", "new"].includes(side) || !Number.isSafeInteger(line) || line < 1) {
+  if (!path || (side !== "old" && side !== "new") || !Number.isSafeInteger(line) || line < 1) {
     // A visual review frame anchor when no line anchor is present.
     const frame = VisualReview.frameAnchorFromEvent(event);
     return frame ? { frame } : null;
@@ -21,12 +34,12 @@ function anchorFrom(event) {
   return { path, side, line };
 }
 
-function sameAnchor(a, b) {
+export function sameAnchor(a: Anchor | null | undefined, b: Anchor | null | undefined) {
   if (a?.frame || b?.frame) return VisualReview.sameFrame(a?.frame, b?.frame);
   return a?.path === b?.path && a?.side === b?.side && a?.line === b?.line;
 }
 
-function parseComment(event) {
+function parseComment(event: SignedEvent): ReviewComment {
   const labels = roles(event);
   const semantic = ROLES.filter((role) => labels.includes(role));
   const role = semantic.length === 1 ? semantic[0] : null;
@@ -54,7 +67,10 @@ function parseComment(event) {
   };
 }
 
-export function canResolveThread(viewer, review, root) {
+/** The people who may resolve or reopen a discussion. */
+type ThreadActors = Readonly<{ owner: string | null; author: string }>;
+
+export function canResolveThread(viewer: string | null | undefined, review: ThreadActors, root: Readonly<{ author: string }>) {
   return Boolean(
     viewer && [review.owner, review.author, root.author].some(
       (actor) => actor?.toLowerCase() === viewer.toLowerCase(),
@@ -62,11 +78,14 @@ export function canResolveThread(viewer, review, root) {
   );
 }
 
-function allowedActors(review) {
+export function allowedActors(review: ThreadActors) {
   return new Set([review.author.toLowerCase(), review.owner].filter(Boolean));
 }
 
-export function reviewActors(review) {
+/** The review's fields that decide who gives a verdict. */
+type VerdictActors = ThreadActors & Readonly<{ reviewers: readonly string[]; changeAuthor: string | null }>;
+
+export function reviewActors(review: VerdictActors) {
   const actors = new Set(review.reviewers);
   for (const actor of allowedActors(review)) {
     if (actor !== review.author.toLowerCase()) actors.add(actor);
@@ -76,14 +95,15 @@ export function reviewActors(review) {
   return actors;
 }
 
-export function reviewModel(root, related = [], evidence = null) {
+export function reviewModel(root: SignedEvent | null | undefined, related: readonly SignedEvent[] = [], evidence: DiffIdentity | null = null): Review {
   if (root?.kind !== 1618 || !HEX64.test(root.id) || !HEX64.test(root.pubkey)) {
     throw new Error("This is not a valid Buzz review root.");
   }
   const repoAddress = tag(root, "a");
   const owner = ownerFromAddress(repoAddress);
-  if (!owner) throw new Error("The review has no valid repository owner.");
-  const base = {
+  // An owner is read from the address, so an address is present whenever an owner is.
+  if (!owner || repoAddress === null) throw new Error("The review has no valid repository owner.");
+  const fields = {
     id: root.id.toLowerCase(),
     author: root.pubkey,
     // Roots a worker signs name the change's author in an `author` tag.
@@ -105,8 +125,10 @@ export function reviewModel(root, related = [], evidence = null) {
     reviewers: tags(root, "p").map((value) => value[1].toLowerCase()),
     root,
   };
-  if (!COMMIT.test(base.commit ?? "")) throw new Error("The review has no valid head commit.");
-  if (base.mergeBase && !COMMIT.test(base.mergeBase)) throw new Error("The merge base is invalid.");
+  if (!isCommit(fields.commit)) throw new Error("The review has no valid head commit.");
+  if (fields.mergeBase && !COMMIT.test(fields.mergeBase)) throw new Error("The merge base is invalid.");
+  // initialCommit is the same tag as commit, checked above.
+  const base: ReviewBase = { ...fields, initialCommit: fields.commit, commit: fields.commit };
 
   const allowed = allowedActors(base);
   const update = related
@@ -117,9 +139,12 @@ export function reviewModel(root, related = [], evidence = null) {
     )
     .sort(byTime)
     .at(-1);
-  if (update && COMMIT.test(tag(update, "c") ?? "")) base.commit = tag(update, "c");
-  if (update && COMMIT.test(tag(update, "merge-base") ?? "")) base.mergeBase = tag(update, "merge-base");
-  if (update && tag(update, "branch-name")) base.branchName = tag(update, "branch-name");
+  const updatedCommit = tag(update, "c");
+  const updatedMergeBase = tag(update, "merge-base");
+  const updatedBranchName = tag(update, "branch-name");
+  if (update && isCommit(updatedCommit)) base.commit = updatedCommit;
+  if (update && isCommit(updatedMergeBase)) base.mergeBase = updatedMergeBase;
+  if (update && updatedBranchName) base.branchName = updatedBranchName;
   const comments = related
     .filter((event) => {
       if ([VisualReview.VISUAL_FEEDBACK, REVIEW_THREAD, "review-bundle", "bundle-approval", "bundle-changes-requested", VisualReview.VISUAL_REVIEW_LABEL].some((role) => roles(event).includes(role))) return false;
@@ -141,7 +166,7 @@ export function reviewModel(root, related = [], evidence = null) {
   }
   base.reviewers = [...new Set(base.reviewers)].filter((key) => key !== base.author.toLowerCase() && key !== base.changeAuthor);
   const trusted = reviewActors(base);
-  const latest = new Map();
+  const latest = new Map<string, ReviewVerdict>();
   for (const comment of comments) {
     if (!comment.decision || !trusted.has(comment.author.toLowerCase())) continue;
     const commit = comment.commit ?? base.initialCommit;
@@ -159,7 +184,7 @@ export function reviewModel(root, related = [], evidence = null) {
   const roots = comments.filter(
     (comment) => !comment.replyTo && !comment.action && !comment.isReviewRequest && comment.decision !== "approval",
   );
-  const threads = new Map(roots.map((comment) => [comment.id, {
+  const threads = new Map(roots.map((comment): [string, ReviewThread] => [comment.id, {
     root: comment,
     replies: [],
     resolved: false,
@@ -193,16 +218,28 @@ export function reviewModel(root, related = [], evidence = null) {
   };
 }
 
-export function reviewEventInput(review, viewer, { thread, content, action, decision, anchor, frameDecision, diffIdentity = null }) {
+/** What a review event says: a comment, reply, verdict, discussion state change or frame decision. */
+export type ReviewEventOptions = Readonly<{
+  thread?: ReviewThread | null;
+  content?: string | null;
+  action?: ThreadAction | null;
+  decision?: ReviewDecisionKind | null;
+  anchor?: Anchor | null;
+  frameDecision?: FrameDecision | null;
+  diffIdentity?: DiffIdentity | null;
+}>;
+
+export function reviewEventInput(review: ReviewBase, viewer: string | null | undefined, { thread, content, action, decision, anchor, frameDecision, diffIdentity = null }: ReviewEventOptions): EventInput {
   if (frameDecision && (!VisualReview.FRAME_DECISIONS.includes(frameDecision) || thread || action || decision || !anchor?.frame)) {
     throw new Error("A frame decision starts its own discussion on one frame.");
   }
   if (frameDecision && !reviewActors(review).has(viewer?.toLowerCase())) {
     throw new Error("Only a requested reviewer or repository owner can accept or reject a frame.");
   }
+  // A frame decision has a frame: the check above throws otherwise.
   const body = action
     ? action === "resolve" ? "Resolved this discussion." : "Reopened this discussion."
-    : frameDecision ? VisualReview.frameDecisionContent(anchor.frame, frameDecision, content)
+    : frameDecision && anchor?.frame ? VisualReview.frameDecisionContent(anchor.frame, frameDecision, content)
     : String(content ?? "").trim();
   if (!body) throw new Error("Comment cannot be empty.");
   if (body.length > 60_000) throw new Error("Comment is too long.");
@@ -238,8 +275,9 @@ export function reviewEventInput(review, viewer, { thread, content, action, deci
     tags: [
       ["h", review.channelId],
       ["e", review.id, "", "review"],
+      // The root is the conversation, else the parent message: channelParent is exactly that whenever it is set.
       ...(channelParent ? [
-        ["e", conversation ?? target.id, "", "root"],
+        ["e", channelParent, "", "root"],
         ["e", channelParent, "", "reply"],
       ] : []),
       ...(target ? [["review-reply", target.id]] : []),
@@ -261,7 +299,7 @@ export function reviewEventInput(review, viewer, { thread, content, action, deci
   };
 }
 
-export function reviewRequestInput(review, viewer, reviewers) {
+export function reviewRequestInput(review: ReviewBase, viewer: string | null | undefined, reviewers: string[] | string): EventInput {
   if (!allowedActors(review).has(viewer?.toLowerCase())) {
     throw new Error("Only the review author or repository owner can request reviewers.");
   }
@@ -290,7 +328,7 @@ export function reviewRequestInput(review, viewer, reviewers) {
 // CLI/worker turns into the root. One root kind, one ledger, no plugin-side
 // review identity.
 
-export function mergeRequestInput(review, viewer) {
+export function mergeRequestInput(review: ReviewBase, viewer: string | null | undefined): EventInput {
   if (!HEX64.test(viewer ?? "")) throw new Error("A connected Buzz identity is required.");
   if (!review.channelId || !COMMIT.test(review.commit ?? "")) throw new Error("The review has no valid channel or head commit.");
   const tags = [["h", review.channelId], ["e", review.id, "", "review"]];

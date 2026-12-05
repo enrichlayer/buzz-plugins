@@ -265,3 +265,9 @@ export type FeedbackSubmission = Readonly<{
 
 /** An unsigned event for Buzz's outbox. */
 export type EventInput = { kind: number; content: string; tags: string[][] };
+
+/** A frame's unsent Ask or Reject text, kept while the tab remounts. */
+export type FrameDraftMode = "ask" | "reject";
+export type FrameDraft = Readonly<{ mode: FrameDraftMode | null; ask?: string; reject?: string }>;
+/** The open review's unsent drafts: each frame's by its frame key, the feedback by `visual-feedback/<run id>`. */
+export type VisualDrafts = Map<string, FrameDraft | VisualFeedback>;

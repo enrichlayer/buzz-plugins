@@ -1,3 +1,9 @@
+// Requests for a review root: stock Buzz cannot sign the NIP-34 root, so the page queues a signed kind-9 request that
+// the canonical CLI or a review worker turns into the root.
+import { COMMIT, HEX64, REVIEW_PROTOCOL, isHex64 } from "./constants";
+import { SERVICE_KEYS } from "./service-keys";
+import type { EventInput, SignedEvent } from "./types";
+
 export const REVIEW_OPEN_LABEL = "review-open";
 
 const MAX_OPEN_BODY = 20_000;
@@ -5,7 +11,7 @@ const MAX_OPEN_SUBJECT = 500;
 const MAX_CLONES = 5;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-function repoAddressParts(value) {
+function repoAddressParts(value: string | null | undefined) {
   const parts = String(value ?? "").trim().split(":");
   if (parts.length < 2 || parts.length > 3 || parts[0] !== "30617") return null;
   const owner = parts[1].toLowerCase();
@@ -15,7 +21,21 @@ function repoAddressParts(value) {
   return { owner, repoId: repoId.trim() };
 }
 
-export function reviewOpenInput(options) {
+/** The review request form's fields, as typed: each is trimmed and checked by reviewOpenInput. */
+export type ReviewOpenOptions = Readonly<{
+  viewer?: string | null;
+  channelId?: string;
+  repoAddress?: string;
+  subject?: string;
+  body?: string;
+  commit?: string;
+  mergeBase?: string;
+  branchName?: string;
+  cloneUrls?: readonly string[];
+  reviewers?: readonly string[];
+}>;
+
+export function reviewOpenInput(options: ReviewOpenOptions | null | undefined): EventInput {
   const viewer = String(options?.viewer ?? "").toLowerCase();
   if (!HEX64.test(viewer)) throw new Error("Connect a Buzz identity before requesting a review root.");
   const channelId = String(options?.channelId ?? "");
@@ -23,7 +43,7 @@ export function reviewOpenInput(options) {
   const repo = repoAddressParts(options?.repoAddress);
   if (!repo) throw new Error("Enter a repository address like 30617:<owner key>[:<repo id>].");
   const subject = String(options?.subject ?? "").trim();
-  if (!subject || subject.length > MAX_OPEN_SUBJECT) throw new Error(`Enter a subject of 1\u2013${MAX_OPEN_SUBJECT} characters.`);
+  if (!subject || subject.length > MAX_OPEN_SUBJECT) throw new Error(`Enter a subject of 1–${MAX_OPEN_SUBJECT} characters.`);
   const body = String(options?.body ?? "");
   if (body.length > MAX_OPEN_BODY) throw new Error(`The description must stay under ${MAX_OPEN_BODY} characters.`);
   const commit = String(options?.commit ?? "").trim().toLowerCase();
@@ -32,7 +52,7 @@ export function reviewOpenInput(options) {
   if (mergeBase && !COMMIT.test(mergeBase)) throw new Error("Enter the merge base as a full commit.");
   const branchName = String(options?.branchName ?? "").trim().slice(0, 200);
   const clones = [...new Set((options?.cloneUrls ?? []).map((url) => String(url).trim()).filter(Boolean))];
-  if (!clones.length || clones.length > MAX_CLONES) throw new Error(`Enter 1\u2013${MAX_CLONES} clone URLs.`);
+  if (!clones.length || clones.length > MAX_CLONES) throw new Error(`Enter 1–${MAX_CLONES} clone URLs.`);
   for (const url of clones) {
     if (!/^(https|file):\/\/\S+$/.test(url) || url.length > 2_048) throw new Error(`Clone URL is not a supported address: ${url}`);
   }
@@ -61,7 +81,25 @@ export function reviewOpenInput(options) {
   };
 }
 
-export function parseReviewOpen(event, channelId) {
+/** A signed request for a review root (parseReviewOpen). */
+export type ReviewOpenRequest = Readonly<{
+  id: string;
+  pubkey: string;
+  channelId: string;
+  requestId: string;
+  repoAddress: string;
+  owner: string;
+  repoId: string;
+  commit: string;
+  mergeBase: string | null;
+  branchName: string;
+  cloneUrls: string[];
+  subject: string;
+  body: string;
+  reviewers: string[];
+}>;
+
+export function parseReviewOpen(event: SignedEvent | null | undefined, channelId: string): ReviewOpenRequest | null {
   if (!event || event.kind !== 9 || !HEX64.test(String(event.id ?? ""))) return null;
   const tags = Array.isArray(event.tags) ? event.tags : [];
   const roles = tags.filter((tag) => tag[0] === "t").map((tag) => tag[1]);
@@ -95,12 +133,12 @@ export function parseReviewOpen(event, channelId) {
 
 // Callers supply signature-verified events. Only a scoped root or an explicit
 // result from the requester, repository owner or configured worker completes it.
-export function reviewOpenSatisfied(requests, events, servicePubkeys = SERVICE_KEYS) {
+export function reviewOpenSatisfied(requests: readonly ReviewOpenRequest[] | null | undefined, events: readonly (SignedEvent | null | undefined)[] | null | undefined, servicePubkeys: Iterable<string> = SERVICE_KEYS) {
   return (requests ?? []).filter((request) => !(events ?? []).some((event) => {
     const trusted = new Set([request.pubkey, request.owner, ...servicePubkeys]);
-    if (!HEX64.test(event?.id ?? "") || !HEX64.test(event?.pubkey ?? "") || !trusted.has(event.pubkey)) return false;
+    if (!isHex64(event?.id) || !isHex64(event?.pubkey) || !trusted.has(event.pubkey)) return false;
     const tags = Array.isArray(event.tags) ? event.tags : [];
-    const exact = (name, value) => {
+    const exact = (name: string, value: string) => {
       const matches = tags.filter((tag) => tag[0] === name);
       return matches.length === 1 && matches[0][1] === value;
     };
@@ -116,7 +154,7 @@ export function reviewOpenSatisfied(requests, events, servicePubkeys = SERVICE_K
   }));
 }
 
-export function reviewOpenCommand(request) {
+export function reviewOpenCommand(request: ReviewOpenRequest | null | undefined) {
   if (!request || !HEX64.test(request.owner ?? "")) throw new Error("The review request has no repository owner.");
   if (!request.repoId) throw new Error("The repository address has no repo id, so the canonical CLI cannot open it. Use 30617:<owner>:<repo id>.");
   if (!COMMIT.test(request.commit ?? "")) throw new Error("The review request has no usable head commit.");
@@ -136,4 +174,3 @@ export function reviewOpenCommand(request) {
     "--label", REVIEW_OPEN_LABEL,
   ];
 }
-

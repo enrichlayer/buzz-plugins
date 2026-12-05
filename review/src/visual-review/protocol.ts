@@ -79,7 +79,7 @@ const fail: (message: string) => never = (message) => {
 export type JsonObject = Readonly<Record<string, unknown>>;
 export const isObject = (value: unknown): value is JsonObject => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 /** `value?.[key]` for a JSON value: a field of an object, undefined for anything else. */
-const field = (value: unknown, key: string): unknown => isObject(value) ? value[key] : undefined;
+export const field = (value: unknown, key: string): unknown => isObject(value) ? value[key] : undefined;
 /** Number.isSafeInteger and Number.isFinite, as type guards. */
 const safeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
 const finite = (value: unknown): value is number => Number.isFinite(value);
