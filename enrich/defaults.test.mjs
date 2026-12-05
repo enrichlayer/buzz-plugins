@@ -313,7 +313,7 @@ test("branding: Enrich Layer is the name people see, with the logo in the sideba
     const button = doc.querySelector("[data-el-enrich-message] button");
     assert.ok(button, "the message gets an Enrich Layer link");
     assert.equal(button.getAttribute("aria-label"), "Enrich jane@acme.com with Enrich Layer");
-    assert.equal(button.textContent, "[Enrich]");
+    assert.equal(button.textContent, "[Enrich jane@acme.com]", "named: the company acme.com follows it");
     await act(async () => box.unmount());
   } finally {
     restore();

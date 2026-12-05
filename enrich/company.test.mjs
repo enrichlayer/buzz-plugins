@@ -69,7 +69,8 @@ test("messageWebsites: company links in text order, deduped, at most 3; profile 
     + "https://youtube.com/watch?v=1 https://example.com/in/dana-whitfield-demo https://labs.example. https://one.example https://two.example";
   assert.deepEqual(messageWebsites(text).map((w) => w.key), ["company:northwind.example", "company:labs.example", "company:one.example"]);
   assert.deepEqual(messageWebsites("https://labs.example")[0], { key: "company:labs.example", domain: "labs.example", label: "labs.example" });
-  for (const nothing of ["", null, 42, "acme.com without a scheme", "mail me at a@b.co"]) assert.deepEqual(messageWebsites(nothing), []);
+  for (const nothing of ["", null, 42, "acme.com without a scheme", "mail me at a@gmail.com"]) assert.deepEqual(messageWebsites(nothing), []);
+  assert.deepEqual(messageWebsites("mail me at a@b.co").map((w) => w.key), ["company:b.co"], "an email's company");
 });
 
 test("companyKey: company panel targets and routes; person keys stay person keys", () => {
