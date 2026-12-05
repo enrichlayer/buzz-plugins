@@ -10,10 +10,10 @@ const CORE_TOKENS = new Set([...CORE.colour, ...CORE.type, ...CORE.space, ...COR
 const SOURCE = readFileSync(new URL("./plugin.js", import.meta.url), "utf8");
 const ROOT = ":root:root:root:root";
 /** The only rules that may name a colour: Enrich Layer's brand green on the pressed Don't share button, and the logotype's wordmark. */
-const COLOUR_ALLOWED = [`${ROOT} [data-el-enrich] button.el-enrich-incognito[aria-pressed=true]`, `${ROOT} [data-el-enrich] .el-enrich-wordmark`, `${ROOT}.dark [data-el-enrich] .el-enrich-wordmark`];
+const COLOUR_ALLOWED = [`${ROOT} [data-el-enrich] button.el-enrich-incognito[aria-pressed=true]`, `${ROOT} [data-el-enrich] .el-enrich-wordmark`, `${ROOT}[data-color-mode="dark"] [data-el-enrich] .el-enrich-wordmark, ${ROOT}.dark [data-el-enrich] .el-enrich-wordmark`];
 const COLOUR = /#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(/i;
 /** A selector inside the plugin: under its root attribute ([data-el-enrich], [data-el-enrich-message]) or one of its own classes. */
-const SCOPED = /^:root:root:root:root(?:\.dark)? (?:\[data-el-enrich(?:-message)?\]|\.el-enrich-[\w-]+)/;
+const SCOPED = /^:root:root:root:root(?:\.dark|\[data-color-mode="dark"\])? (?:\[data-el-enrich(?:-message)?\]|\.el-enrich-[\w-]+)/;
 
 /** Every rule in a stylesheet: { at, prelude, body }, at-rule blocks (@media, @container) opened up. */
 function rules(css, at = "") {

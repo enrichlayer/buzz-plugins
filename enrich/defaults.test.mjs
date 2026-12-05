@@ -319,3 +319,9 @@ test("branding: Enrich Layer is the name people see, with the logo in the sideba
     restore();
   }
 });
+
+test("the wordmark turns white under Buzz's real dark-mode marker, data-color-mode=dark on <html>", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("./plugin.js", import.meta.url), "utf8");
+  assert.match(source, /\$\{R\}\[data-color-mode="dark"\] \[data-el-enrich\] \.el-enrich-wordmark, .* \{ fill: #fff; \}/);
+});
