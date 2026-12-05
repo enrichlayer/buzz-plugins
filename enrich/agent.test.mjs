@@ -397,7 +397,7 @@ test("page: a company name or website searches companies (no credits), lists the
     const root = createRoot(dom.window.document.getElementById("root"));
     await act(async () => root.render(h(buzz.registered.pages[0].component, {})));
     const doc = dom.window.document;
-    assert.equal(doc.querySelector('input[type="search"]').getAttribute("placeholder"), "Look up a person by work email or profile URL, or a company by name or website");
+    assert.equal(doc.querySelector('input[type="search"]').getAttribute("placeholder"), "Email, profile URL, company or website");
     const input = doc.querySelector('input[type="search"]');
     const search = async (value) => {
       await act(async () => {

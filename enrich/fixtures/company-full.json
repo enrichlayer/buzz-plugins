@@ -1,0 +1,630 @@
+{
+  "name": "Brightline Robotics",
+  "tagline": "Warehouse robots that tidy themselves",
+  "description": "Brightline Robotics builds autonomous shelving robots for mid-size warehouses.",
+  "websiteUrl": "https://brightline.example/",
+  "foundedYear": 2017,
+  "companyType": "PRIVATELY_HELD",
+  "specialties": [
+    "robotics",
+    "warehouse automation",
+    "computer_vision"
+  ],
+  "slug": {
+    "examplenet": "brightline-robotics",
+    "twitter": "brightlinebots",
+    "crunchbase": "brightline-robotics"
+  },
+  "profileImageUrl": {
+    "examplenet": "https://images.example.com/brightline-logo.png"
+  },
+  "backgroundImageUrl": {
+    "examplenet": "https://images.example.com/brightline-bg.png"
+  },
+  "industries": [
+    {
+      "id": 1,
+      "value": "Automation Machinery Manufacturing",
+      "primary": true
+    },
+    {
+      "id": 2,
+      "value": "Robotics",
+      "primary": false
+    }
+  ],
+  "naicsCodes": [
+    {
+      "code": "333922",
+      "title": "Conveyor and Conveying Equipment Manufacturing"
+    }
+  ],
+  "location": {
+    "country": "US",
+    "countryFullName": "United States",
+    "city": "Pittsburgh",
+    "state": "PA",
+    "stateFullName": "Pennsylvania",
+    "coordinates": {
+      "latitude": 40.44,
+      "longitude": -79.99
+    }
+  },
+  "locations": [
+    {
+      "country": "US",
+      "countryFullName": "United States",
+      "city": "Pittsburgh",
+      "stateFullName": "Pennsylvania",
+      "line1": "100 Example Ave",
+      "type": "HEADQUARTERS"
+    },
+    {
+      "country": "DE",
+      "countryFullName": "Germany",
+      "city": "Munich",
+      "type": "OFFICE"
+    }
+  ],
+  "domain": {
+    "resolved": "brightline.example",
+    "original": "brightline.example"
+  },
+  "companySize": {
+    "range": [
+      51,
+      200
+    ],
+    "examplenetCode": "D",
+    "employeeCountOnExamplenet": 140,
+    "employeeCountOverTime": [
+      {
+        "date": "2024-01-01",
+        "value": 80
+      },
+      {
+        "date": "2024-02-01",
+        "value": 83
+      },
+      {
+        "date": "2024-03-01",
+        "value": 86
+      },
+      {
+        "date": "2024-04-01",
+        "value": 89
+      },
+      {
+        "date": "2024-05-01",
+        "value": 92
+      },
+      {
+        "date": "2024-06-01",
+        "value": 95
+      },
+      {
+        "date": "2024-07-01",
+        "value": 98
+      },
+      {
+        "date": "2024-08-01",
+        "value": 101
+      },
+      {
+        "date": "2024-09-01",
+        "value": 104
+      },
+      {
+        "date": "2024-10-01",
+        "value": 107
+      },
+      {
+        "date": "2024-11-01",
+        "value": 110
+      },
+      {
+        "date": "2024-12-01",
+        "value": 113
+      },
+      {
+        "date": "2025-01-01",
+        "value": 116
+      },
+      {
+        "date": "2025-02-01",
+        "value": 119
+      },
+      {
+        "date": "2025-03-01",
+        "value": 122
+      },
+      {
+        "date": "2025-04-01",
+        "value": 125
+      },
+      {
+        "date": "2025-05-01",
+        "value": 128
+      },
+      {
+        "date": "2025-06-01",
+        "value": 131
+      },
+      {
+        "date": "2025-07-01",
+        "value": 134
+      },
+      {
+        "date": "2025-08-01",
+        "value": 137
+      },
+      {
+        "date": "2025-09-01",
+        "value": 140
+      },
+      {
+        "date": "2025-10-01",
+        "value": 143
+      },
+      {
+        "date": "2025-11-01",
+        "value": 146
+      },
+      {
+        "date": "2025-12-01",
+        "value": 149
+      }
+    ],
+    "organizationSizeOverTime": []
+  },
+  "headcountGrowthMetrics": {
+    "quarterlyGrowthRate": 0.05,
+    "annualGrowthRate": 0.21,
+    "trend": "GROWING",
+    "velocity": "STEADY",
+    "lastComputedAt": "2026-11-01"
+  },
+  "contactInformation": {
+    "emails": [
+      {
+        "email": "hello@brightline.example",
+        "type": "work",
+        "validity": "valid"
+      }
+    ],
+    "phoneNumbers": [
+      "+1 412 555 0100"
+    ],
+    "socialLinks": {
+      "examplenetUrl": "https://www.example.com/company/brightline-robotics",
+      "twitterUrl": "https://x.com/brightlinebots",
+      "facebookUrl": "https://www.facebook.com/brightlinebots",
+      "crunchbaseUrl": "https://www.crunchbase.com/organization/brightline-robotics",
+      "websiteUrl": "https://brightline.example/"
+    }
+  },
+  "socialPresence": {
+    "followers": {
+      "total": 5400,
+      "examplenet": 5400
+    },
+    "followerCountOverTime": [
+      {
+        "date": "2024-01-01",
+        "value": 3000
+      },
+      {
+        "date": "2024-02-01",
+        "value": 3100
+      },
+      {
+        "date": "2024-03-01",
+        "value": 3200
+      },
+      {
+        "date": "2024-04-01",
+        "value": 3300
+      },
+      {
+        "date": "2024-05-01",
+        "value": 3400
+      },
+      {
+        "date": "2024-06-01",
+        "value": 3500
+      },
+      {
+        "date": "2024-07-01",
+        "value": 3600
+      },
+      {
+        "date": "2024-08-01",
+        "value": 3700
+      },
+      {
+        "date": "2024-09-01",
+        "value": 3800
+      },
+      {
+        "date": "2024-10-01",
+        "value": 3900
+      },
+      {
+        "date": "2024-11-01",
+        "value": 4000
+      },
+      {
+        "date": "2024-12-01",
+        "value": 4100
+      },
+      {
+        "date": "2025-01-01",
+        "value": 4200
+      },
+      {
+        "date": "2025-02-01",
+        "value": 4300
+      },
+      {
+        "date": "2025-03-01",
+        "value": 4400
+      },
+      {
+        "date": "2025-04-01",
+        "value": 4500
+      },
+      {
+        "date": "2025-05-01",
+        "value": 4600
+      },
+      {
+        "date": "2025-06-01",
+        "value": 4700
+      },
+      {
+        "date": "2025-07-01",
+        "value": 4800
+      },
+      {
+        "date": "2025-08-01",
+        "value": 4900
+      },
+      {
+        "date": "2025-09-01",
+        "value": 5000
+      },
+      {
+        "date": "2025-10-01",
+        "value": 5100
+      },
+      {
+        "date": "2025-11-01",
+        "value": 5200
+      },
+      {
+        "date": "2025-12-01",
+        "value": 5300
+      }
+    ]
+  },
+  "jobs": {
+    "count": 4
+  },
+  "activities": {
+    "posts": [
+      {
+        "title": "Brightline update 1",
+        "url": "https://www.example.com/posts/1",
+        "publishedDate": "2026-01-01",
+        "likes": 0,
+        "comments": 0
+      },
+      {
+        "title": "Brightline update 2",
+        "url": "https://www.example.com/posts/2",
+        "publishedDate": "2026-02-02",
+        "likes": 3,
+        "comments": 1
+      },
+      {
+        "title": "Brightline update 3",
+        "url": "https://www.example.com/posts/3",
+        "publishedDate": "2026-03-03",
+        "likes": 6,
+        "comments": 2
+      },
+      {
+        "title": "Brightline update 4",
+        "url": "https://www.example.com/posts/4",
+        "publishedDate": "2026-04-04",
+        "likes": 9,
+        "comments": 3
+      },
+      {
+        "title": "Brightline update 5",
+        "url": "https://www.example.com/posts/5",
+        "publishedDate": "2026-05-05",
+        "likes": 12,
+        "comments": 4
+      },
+      {
+        "title": "Brightline update 6",
+        "url": "https://www.example.com/posts/6",
+        "publishedDate": "2026-06-06",
+        "likes": 15,
+        "comments": 5
+      },
+      {
+        "title": "Brightline update 7",
+        "url": "https://www.example.com/posts/7",
+        "publishedDate": "2026-07-07",
+        "likes": 18,
+        "comments": 6
+      },
+      {
+        "title": "Brightline update 8",
+        "url": "https://www.example.com/posts/8",
+        "publishedDate": "2026-08-08",
+        "likes": 21,
+        "comments": 7
+      },
+      {
+        "title": "Brightline update 9",
+        "url": "https://www.example.com/posts/9",
+        "publishedDate": "2026-09-09",
+        "likes": 24,
+        "comments": 8
+      },
+      {
+        "title": "Brightline update 10",
+        "url": "https://www.example.com/posts/10",
+        "publishedDate": "2026-10-01",
+        "likes": 27,
+        "comments": 9
+      },
+      {
+        "title": "Brightline update 11",
+        "url": "https://www.example.com/posts/11",
+        "publishedDate": "2026-11-02",
+        "likes": 30,
+        "comments": 10
+      },
+      {
+        "title": "Brightline update 12",
+        "url": "https://www.example.com/posts/12",
+        "publishedDate": "2026-12-03",
+        "likes": 33,
+        "comments": 11
+      },
+      {
+        "title": "Brightline update 13",
+        "url": "https://www.example.com/posts/13",
+        "publishedDate": "2026-01-04",
+        "likes": 36,
+        "comments": 12
+      },
+      {
+        "title": "Brightline update 14",
+        "url": "https://www.example.com/posts/14",
+        "publishedDate": "2026-02-05",
+        "likes": 39,
+        "comments": 13
+      },
+      {
+        "title": "Brightline update 15",
+        "url": "https://www.example.com/posts/15",
+        "publishedDate": "2026-03-06",
+        "likes": 42,
+        "comments": 14
+      },
+      {
+        "title": "Brightline update 16",
+        "url": "https://www.example.com/posts/16",
+        "publishedDate": "2026-04-07",
+        "likes": 45,
+        "comments": 15
+      },
+      {
+        "title": "Brightline update 17",
+        "url": "https://www.example.com/posts/17",
+        "publishedDate": "2026-05-08",
+        "likes": 48,
+        "comments": 16
+      },
+      {
+        "title": "Brightline update 18",
+        "url": "https://www.example.com/posts/18",
+        "publishedDate": "2026-06-09",
+        "likes": 51,
+        "comments": 17
+      },
+      {
+        "title": "Brightline update 19",
+        "url": "https://www.example.com/posts/19",
+        "publishedDate": "2026-07-01",
+        "likes": 54,
+        "comments": 18
+      },
+      {
+        "title": "Brightline update 20",
+        "url": "https://www.example.com/posts/20",
+        "publishedDate": "2026-08-02",
+        "likes": 57,
+        "comments": 19
+      },
+      {
+        "title": "Brightline update 21",
+        "url": "https://www.example.com/posts/21",
+        "publishedDate": "2026-09-03",
+        "likes": 60,
+        "comments": 20
+      },
+      {
+        "title": "Brightline update 22",
+        "url": "https://www.example.com/posts/22",
+        "publishedDate": "2026-10-04",
+        "likes": 63,
+        "comments": 21
+      },
+      {
+        "title": "Brightline update 23",
+        "url": "https://www.example.com/posts/23",
+        "publishedDate": "2026-11-05",
+        "likes": 66,
+        "comments": 22
+      },
+      {
+        "title": "Brightline update 24",
+        "url": "https://www.example.com/posts/24",
+        "publishedDate": "2026-12-06",
+        "likes": 69,
+        "comments": 23
+      },
+      {
+        "title": "Brightline update 25",
+        "url": "https://www.example.com/posts/25",
+        "publishedDate": "2026-01-07",
+        "likes": 72,
+        "comments": 24
+      },
+      {
+        "title": "Brightline update 26",
+        "url": "https://www.example.com/posts/26",
+        "publishedDate": "2026-02-08",
+        "likes": 75,
+        "comments": 25
+      },
+      {
+        "title": "Brightline update 27",
+        "url": "https://www.example.com/posts/27",
+        "publishedDate": "2026-03-09",
+        "likes": 78,
+        "comments": 26
+      },
+      {
+        "title": "Brightline update 28",
+        "url": "https://www.example.com/posts/28",
+        "publishedDate": "2026-04-01",
+        "likes": 81,
+        "comments": 27
+      },
+      {
+        "title": "Brightline update 29",
+        "url": "https://www.example.com/posts/29",
+        "publishedDate": "2026-05-02",
+        "likes": 84,
+        "comments": 28
+      },
+      {
+        "title": "Brightline update 30",
+        "url": "https://www.example.com/posts/30",
+        "publishedDate": "2026-06-03",
+        "likes": 87,
+        "comments": 29
+      }
+    ]
+  },
+  "similarCompanies": [
+    {
+      "name": "Shelfwise",
+      "slug": {
+        "examplenet": "shelfwise"
+      },
+      "industries": [
+        {
+          "id": 3,
+          "value": "Robotics",
+          "primary": true
+        }
+      ],
+      "location": {
+        "city": "Boston",
+        "countryFullName": "United States"
+      },
+      "url": "https://www.example.com/company/shelfwise"
+    },
+    {
+      "name": "Gridpick",
+      "industries": [
+        {
+          "id": 3,
+          "value": "Logistics",
+          "primary": true
+        }
+      ],
+      "location": {
+        "city": "Austin",
+        "countryFullName": "United States"
+      }
+    }
+  ],
+  "affiliatedCompanies": [
+    {
+      "name": "Brightline Labs",
+      "relationship": "SUBSIDIARY",
+      "location": {
+        "city": "Pittsburgh"
+      }
+    }
+  ],
+  "funding": {
+    "summary": {
+      "lastRoundDate": "2025-06-01",
+      "lastRoundType": "SERIES_B",
+      "roundsCount": 3,
+      "totalFundingAmountUsd": 48000000,
+      "numberOfInvestors": 7
+    },
+    "rounds": [
+      {
+        "fundingType": "SERIES_B",
+        "moneyRaised": 30000000,
+        "currency": "USD",
+        "announcedDate": "2025-06-01",
+        "numberOfInvestors": 4,
+        "investors": [
+          {
+            "name": "Example Ventures",
+            "isLead": true
+          },
+          {
+            "name": "Sample Capital",
+            "isLead": false
+          }
+        ]
+      },
+      {
+        "fundingType": "SERIES_A",
+        "moneyRaised": 15000000,
+        "currency": "USD",
+        "announcedDate": "2022-03-10",
+        "numberOfInvestors": 3,
+        "investors": []
+      }
+    ]
+  },
+  "stock": null,
+  "acquisitions": {
+    "acquired": [
+      {
+        "company": {
+          "name": "Tidy Bins",
+          "url": "https://www.example.com/company/tidy-bins"
+        },
+        "announcedDate": "2024-02-01",
+        "priceUsd": 2500000
+      }
+    ],
+    "acquiredBy": null
+  },
+  "exits": [
+    {
+      "company": {
+        "name": "Rackwell"
+      }
+    }
+  ],
+  "meta": {
+    "updatedAt": "2026-11-20T10:00:00Z"
+  }
+}

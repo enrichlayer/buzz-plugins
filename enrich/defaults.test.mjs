@@ -301,7 +301,7 @@ test("branding: Enrich Layer is the name people see, with the logo in the sideba
     const logo = doc.querySelector(".el-enrich-head h1.el-enrich-brand svg[role=img]");
     assert.equal(logo.getAttribute("aria-label"), "Enrich Layer");
     assert.equal(logo.querySelectorAll(".el-enrich-wordmark").length, 1, "the wordmark's colour follows Buzz's theme");
-    assert.equal(doc.querySelector('input[type="search"]').getAttribute("placeholder"), "Look up a person by work email or profile URL, or a company by name or website");
+    assert.equal(doc.querySelector('input[type="search"]').getAttribute("placeholder"), "Email, profile URL, company or website");
     await act(async () => root.unmount());
 
     // The link under a message: [Enrich], named Enrich <identifier> with Enrich Layer.

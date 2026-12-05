@@ -100,7 +100,7 @@ test("request: GET /v3/company/search?q=<name> with the Bearer key", () => {
 test("pickCompany: only the shown fields, https logos only, domains lower case", () => {
   const picked = pickCompany({ ...RESULTS[1], extraUrl: "https://elsewhere.example/c/1" });
   assert.deepEqual(picked, { name: "Northwind Analytics", logoUrl: "", domain: { resolved: "northwind-analytics.example", original: "nwa.example", alternatives: ["northwind.example"] },
-    industry: "Data", employeeCount: 1, location: "" });
+    industry: "Data", employeeCount: 1, location: "", pageUrl: "" });
   assert.equal(companySize(picked), "1 employee");
   assert.equal(companySize(pickCompany(RESULTS[0])), "1,200 employees");
   assert.equal(companySize(pickCompany(RESULTS[2])), "");

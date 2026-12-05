@@ -60,15 +60,15 @@ async function renderPage(ui) {
   return { dom, doc: dom.window.document, calls, restore: () => { act(() => root.unmount()); restore(); } };
 }
 
-test("host ui: the search field, Look up and Settings are Buzz's Input, Button and Menu; the icon toggles stay ours", async () => {
+test("host ui: the search is Buzz's SearchField capsule drawn by the plugin (ui has none), Look up inside it; Settings is Buzz's Menu; the icon toggles stay ours", async () => {
   const { doc, restore } = await renderPage(fakeUi);
   try {
     const toolbar = doc.querySelector(".el-enrich-toolbar");
-    const search = toolbar.querySelector('form[role="search"] input[data-ui="Input"]');
+    const search = toolbar.querySelector('form[role="search"] label.el-enrich-search input[type="search"]');
     assert.equal(search.getAttribute("aria-label"), "Work email, profile URL, company name or website");
-    assert.equal(toolbar.querySelector("label.el-enrich-search"), null, "no field of our own");
-    const lookUp = toolbar.querySelector('form[role="search"] button[data-ui="Button"][type="submit"]');
-    assert.deepEqual([lookUp.textContent, lookUp.dataset.variant], ["Look up", "prominent"]);
+    assert.equal(toolbar.querySelector('form[role="search"] [data-ui="Input"]'), null, "not Buzz's flat Input");
+    const lookUp = toolbar.querySelector('form[role="search"] label.el-enrich-search button[type="submit"]');
+    assert.equal(lookUp.textContent, "Look up");
     const menu = toolbar.querySelector('.el-enrich-tools [data-ui="Menu"]');
     assert.equal(menu.getAttribute("aria-label"), "Settings");
     assert.ok(menu.querySelector("svg"), "a gear icon, no text label");
@@ -104,6 +104,37 @@ test("host ui: a host without Menu keeps the plugin's own Settings menu, with Bu
   const { doc, restore } = await renderPage((calls) => ({ ...fakeUi(calls), Menu: undefined }));
   try {
     assert.ok(doc.querySelector('.el-enrich-tools details.el-enrich-menu > summary[aria-label="Settings"]'));
-    assert.ok(doc.querySelector('form[role="search"] input[data-ui="Input"]'));
+    assert.ok(doc.querySelector('form[role="search"] label.el-enrich-search input[type="search"]'));
   } finally { restore(); }
+});
+
+test("search capsule: Look up is disabled until there is text; Clear appears with text, empties the field and keeps focus; Look up submits", async () => {
+  for (const ui of [fakeUi, null]) {
+    const { dom, doc, restore } = await renderPage(ui);
+    try {
+      const field = doc.querySelector('form[role="search"] label.el-enrich-search');
+      const input = field.querySelector('input[type="search"]');
+      const submit = () => field.querySelector('button[type="submit"][data-search-submit]');
+      assert.equal(input.placeholder, "Email, profile URL, company or website");
+      assert.equal(submit().disabled, true, "nothing typed: Look up is disabled");
+      assert.equal(field.querySelector("[data-search-clear]"), null, "no Clear without text");
+      const type = async (text) => {
+        const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value").set;
+        await act(async () => { setter.call(input, text); input.dispatchEvent(new dom.window.Event("input", { bubbles: true })); });
+      };
+      await type("Acme");
+      assert.equal(submit().disabled, false);
+      const clear = field.querySelector("[data-search-clear]");
+      assert.equal(clear.getAttribute("aria-label"), "Clear search");
+      await act(async () => clear.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+      assert.equal(input.value, "");
+      assert.equal(doc.activeElement, input, "focus stays in the field");
+      assert.equal(submit().disabled, true);
+      await type("Acme");
+      await act(async () => submit().click());
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      assert.equal(input.value, "", "submitted: the field empties");
+      assert.match(doc.querySelector("[data-company-results]").textContent, /Results for Acme/);
+    } finally { restore(); }
+  }
 });
