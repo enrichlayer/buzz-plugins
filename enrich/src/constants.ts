@@ -45,9 +45,9 @@ export const AGENT_MAX_SERIES = 12;
  */
 export const VIEW_STORAGE = "enrichlayer.enrich.view.v1";
 /** The kind filter: [kind, label], All first (the default). */
-export const HISTORY_KINDS = [["all", "All"], ["people", "People"], ["companies", "Companies"]];
+export const HISTORY_KINDS = [["all", "All"], ["people", "People"], ["companies", "Companies"]] as const;
 /** Whose lookups the page shows: [view, label, tooltip], All first (the default). */
-export const WHOSE_VIEWS = [["all", "All", "Your lookups and your team's"], ["mine", "Mine", "Your lookups"], ["team", "Team", "Team lookups"]];
+export const WHOSE_VIEWS = [["all", "All", "Your lookups and your team's"], ["mine", "Mine", "Your lookups"], ["team", "Team", "Team lookups"]] as const;
 export const REQUEST_TIMEOUT_MS = 30_000;
 /** How long the agent's lookup waits for the person to answer "Look up" before it counts as refused. */
 export const CONFIRM_TIMEOUT_MS = 120_000;

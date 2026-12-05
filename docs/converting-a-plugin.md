@@ -125,12 +125,9 @@ Checked against Buzz's plugin manager (`gh api 'repos/block/buzz-app/contents/cr
 
 ## Enrich Layer: follow-up
 
-`enrich/` is converted but not yet fully typed: on the `ts-groundwork` branch `npm run typecheck` reports 530 errors
-under full strict (`src/apply.ts` 348, `profile.ts` 45, `api.ts` 42, `company-history.ts` 26, `company-profile.ts`
-25, `team.ts` 23, `history.ts` 21; `constants`, `timing`, `icons`, `identifiers`, `settings`, `styles`, `types`,
-`api-types` are clean). `src/types.ts`'s `ApiRecord` (`Record<string, any>`) is temporary: replace it with the
-generated `src/api-types.ts` (`npm run gen:api-types -- <enrichlayer-v3.openapi.json>`, from Enrich Layer's website
-repository) and plugin-own types, then delete it.
+`enrich/` is converted and fully typed. `src/api-types.ts` is generated from the published v3 spec
+(`npm run gen:api-types -- <openapi.json>`, the file at https://enrichlayer.com/docs/api/v3/openapi.json); never
+edit it by hand. One optional follow-up remains.
 
 `src/apply.ts` is the old `apply(ctx)` closure, moved intact (about 1,880 lines). Splitting it into page, panels,
 message links and agent tools means turning its shared closure state into one runtime object created in `apply` and

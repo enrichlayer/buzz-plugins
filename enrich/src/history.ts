@@ -1,20 +1,25 @@
-import type { ApiRecord, Listener, LookupFacts, MaybeStorage, StoreEvents } from "./types";
+import type { FailedEntry, HistoryEntry, IdentifierFields, Listener, LookupFacts, MaybeStorage, PersonEntry, PersonProfile, StoreEvents } from "./types";
 import { ALL_SECTIONS, HISTORY_EVENT, HISTORY_MAX, HISTORY_MAX_CHARS, HISTORY_STORAGE, HISTORY_TRIMMED_ACTIVITIES } from "./constants";
 import { withHandleLabel } from "./identifiers";
+import { eventDetailSource, isPlainRecord, isRecord, list, storageEventKey } from "./json";
 import { arr, postsNewestFirst } from "./profile";
 
-function validEntry(entry) {
-  return entry && typeof entry === "object" && typeof entry.key === "string" && /^(profile|email):./.test(entry.key)
+/**
+ * Whether stored JSON is a history entry. A boundary: entries are this plugin's own writes (put, fail), so it checks
+ * what a lookup needs (key, kind, value, at, and a profile object or an error) and trusts the rest as written.
+ */
+function validEntry(entry: unknown): entry is HistoryEntry {
+  return isRecord(entry) && typeof entry.key === "string" && /^(profile|email):./.test(entry.key)
     && (entry.kind === "profile" || entry.kind === "email") && typeof entry.value === "string"
     && Number.isFinite(entry.at)
-    && (entry.profile && typeof entry.profile === "object" && !Array.isArray(entry.profile)
-      || entry.profile === undefined && entry.error && typeof entry.error === "object" && typeof entry.error.kind === "string" && typeof entry.error.message === "string");
+    && (isPlainRecord(entry.profile)
+      || entry.profile === undefined && isRecord(entry.error) && typeof entry.error.kind === "string" && typeof entry.error.message === "string");
 }
 
 /** The entry with its posts and articles cut to `keep` each (newest first), marked activitiesTrimmed. */
-function trimActivities(entry, keep) {
+function trimActivities(entry: PersonEntry, keep: number): PersonEntry {
   const activities = entry.profile.activities;
-  const profile = { ...entry.profile, activities: { ...activities, posts: postsNewestFirst(activities?.posts).slice(0, keep), articles: arr(activities?.articles).slice(0, keep) } };
+  const profile: PersonProfile = { ...entry.profile, activities: { ...activities, posts: postsNewestFirst(activities?.posts).slice(0, keep), articles: arr(activities?.articles).slice(0, keep) } };
   if (!keep) delete profile.activities;
   return { ...entry, profile, activitiesTrimmed: true };
 }
@@ -25,17 +30,19 @@ function trimActivities(entry, keep) {
  * first, each loses them altogether (both marked activitiesTrimmed); then the oldest lookups are dropped. The newest
  * lookup, the one just made, keeps its posts unless it alone is over the cap; is it still, nothing is kept.
  */
-export function fitHistory(entries, maxChars) {
+export function fitHistory(entries: readonly HistoryEntry[], maxChars: number): HistoryEntry[] {
   const next = entries.slice();
   const sizes = next.map((entry) => JSON.stringify(entry).length);
   const total = () => sizes.reduce((sum, size) => sum + size, 0) + Math.max(0, next.length - 1) + 2;
-  const trim = (from, to) => {
+  const trim = (from: number, to: number) => {
     for (const keep of [HISTORY_TRIMMED_ACTIVITIES, 0]) {
       for (let i = from; i >= to && total() > maxChars; i -= 1) {
-        const activities = next[i].profile?.activities;
+        const entry = next[i];
+        const activities = entry.profile?.activities;
         const over = keep ? arr(activities?.posts).length > keep || arr(activities?.articles).length > keep : activities !== undefined;
-        if (!over) continue;
-        next[i] = trimActivities(next[i], keep);
+        // A failed lookup (no profile) has no activities, so is never over.
+        if (!over || !entry.profile) continue;
+        next[i] = trimActivities(entry, keep);
         sizes[i] = JSON.stringify(next[i]).length;
       }
     }
@@ -61,12 +68,12 @@ export function fitHistory(entries, maxChars) {
  */
 export function createHistory(storage: MaybeStorage, { max = HISTORY_MAX, maxChars = HISTORY_MAX_CHARS, events }: { max?: number; maxChars?: number; events?: StoreEvents } = {}) {
   const listeners = new Set<Listener>();
-  let cache: ApiRecord[] | null = null;
+  let cache: HistoryEntry[] | null = null;
   const source = {};
   const notify = () => { for (const listener of [...listeners]) listener(); };
   const reread = () => { cache = null; notify(); };
-  const onHistoryEvent = (event) => { if (event?.detail?.source !== source) reread(); };
-  const onStorage = (event) => { if (event?.key === HISTORY_STORAGE || event?.key === null) reread(); };
+  const onHistoryEvent = (event: Event) => { if (eventDetailSource(event) !== source) reread(); };
+  const onStorage = (event: Event) => { const key = storageEventKey(event); if (key === HISTORY_STORAGE || key === null) reread(); };
   const listen = typeof events?.addEventListener === "function";
   if (listen) {
     events.addEventListener(HISTORY_EVENT, onHistoryEvent);
@@ -81,14 +88,14 @@ export function createHistory(storage: MaybeStorage, { max = HISTORY_MAX, maxCha
   }
   function read() {
     if (cache) return cache;
-    let parsed;
+    let parsed: unknown;
     try { parsed = JSON.parse(storage?.getItem(HISTORY_STORAGE) ?? "[]"); } catch { parsed = []; }
-    const seen = new Set();
-    cache = (Array.isArray(parsed) ? parsed : []).filter((entry) => validEntry(entry) && !seen.has(entry.key) && seen.add(entry.key))
+    const seen = new Set<string>();
+    cache = list(parsed).filter((entry): entry is HistoryEntry => validEntry(entry) && !seen.has(entry.key) && Boolean(seen.add(entry.key)))
       .map(withHandleLabel).sort((a, b) => b.at - a.at).slice(0, max);
     return cache;
   }
-  function write(entries) {
+  function write(entries: readonly HistoryEntry[]) {
     let next = fitHistory(entries.slice(0, max), maxChars);
     let text = JSON.stringify(next);
     for (;;) {
@@ -105,28 +112,28 @@ export function createHistory(storage: MaybeStorage, { max = HISTORY_MAX, maxCha
   }
   return {
     list: () => read(),
-    get: (key) => read().find((entry) => entry.key === key) ?? null,
+    get: (key: string) => read().find((entry) => entry.key === key) ?? null,
     /** Adds or refreshes one lookup and moves it to the top. */
-    put(identifier, profile, at = Date.now(), { creditCost, durationMs, private: isPrivate = false }: LookupFacts = {}) {
-      const entry = { key: identifier.key, kind: identifier.kind, value: identifier.value, label: identifier.label, at, profile, sections: ALL_SECTIONS,
+    put(identifier: IdentifierFields, profile: PersonProfile, at = Date.now(), { creditCost, durationMs, private: isPrivate = false }: LookupFacts = {}): PersonEntry {
+      const entry: PersonEntry = { key: identifier.key, kind: identifier.kind, value: identifier.value, label: identifier.label, at, profile, sections: ALL_SECTIONS,
         ...(Number.isFinite(creditCost) ? { creditCost } : {}), ...(Number.isFinite(durationMs) ? { durationMs } : {}), ...(isPrivate ? { private: true } : {}) };
       write([entry, ...read().filter((item) => item.key !== entry.key)]);
       return entry;
     },
     /** Records a failed lookup at the top, unless a profile for this person is already kept; returns the entry or null. */
-    fail(identifier, error, at = Date.now(), { private: isPrivate = false } = {}) {
+    fail(identifier: IdentifierFields, error: Readonly<{ kind?: unknown; message?: unknown }>, at = Date.now(), { private: isPrivate = false }: { private?: boolean } = {}): FailedEntry | null {
       if (read().some((item) => item.key === identifier.key && item.profile)) return null;
-      const entry = { key: identifier.key, kind: identifier.kind, value: identifier.value, label: identifier.label, at,
+      const entry: FailedEntry = { key: identifier.key, kind: identifier.kind, value: identifier.value, label: identifier.label, at,
         error: { kind: String(error.kind), message: String(error.message ?? "") }, ...(isPrivate ? { private: true } : {}) };
       write([entry, ...read().filter((item) => item.key !== entry.key)]);
       return entry;
     },
     /** Drops a recorded failure (a lookup since found elsewhere); a kept profile stays. */
-    forgetFailure(key) {
+    forgetFailure(key: string) {
       if (read().some((item) => item.key === key && !item.profile)) write(read().filter((item) => item.key !== key));
     },
     /** Marks one lookup shared (no longer private), in place; returns the entry or null. */
-    share(key) {
+    share(key: string): PersonEntry | null {
       const entries = read();
       const found = entries.find((item) => item.key === key);
       if (!found?.profile) return null;
@@ -140,7 +147,7 @@ export function createHistory(storage: MaybeStorage, { max = HISTORY_MAX, maxCha
       notify();
       announce();
     },
-    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    subscribe(listener: Listener) { listeners.add(listener); return () => listeners.delete(listener); },
     dispose() {
       if (!listen) return;
       events.removeEventListener(HISTORY_EVENT, onHistoryEvent);
