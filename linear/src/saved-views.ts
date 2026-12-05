@@ -3,8 +3,8 @@
 import type { KeyValueStorage } from "./agent-prefs";
 import { boardScopeKey } from "./board";
 import { BROWSE_ISSUE_LIMIT } from "./search";
-import { isObject } from "./types";
 import type { Issue, QueryData } from "./types";
+import { isObject } from "./types";
 
 /** One saved view: its issues and when it was last synced, read in full and used. */
 export interface SavedView {

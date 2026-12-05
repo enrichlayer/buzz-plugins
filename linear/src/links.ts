@@ -1,7 +1,7 @@
 // Linear issue links and references: the identifier in an issue URL, the issues a message mentions, and the
 // Linear page's route to one issue.
-import { LinearMarkdown } from "./markdown-parser.js";
 import type { MarkdownNode } from "./markdown-parser.js";
+import { LinearMarkdown } from "./markdown-parser.js";
 import { ISSUE_URL } from "./queries";
 import { isObject } from "./types";
 

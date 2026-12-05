@@ -3,41 +3,36 @@
 // previews and message accessory, the issue panel, the Linear page with its list, board and search, and the For you
 // sidebar card.
 import type { RelaySnapshot } from "@buzz/author";
-import type { CSSProperties, DetailsHTMLAttributes, TextareaHTMLAttributes, FormEvent, HTMLAttributes, MouseEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode, SelectHTMLAttributes, SVGProps } from "react";
+import type { CSSProperties, DetailsHTMLAttributes, FormEvent, HTMLAttributes, KeyboardEvent as ReactKeyboardEvent, MouseEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode, SelectHTMLAttributes, SVGProps, TextareaHTMLAttributes } from "react";
 import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
-import type { LocalAgent } from "./agent-prefs";
-import { AGENT_TAB, directMessageWith, localAgents, readAgentBeta, readAgentPrefs, viewLabel, writeAgentBeta, writeAgentPrefs } from "./agent-prefs";
+import type { AskedChannel, Question, ToolArguments } from "./agent-input";
 import { askedInText, commentInput, commentQuestion, CONFIRM_TIMEOUT_MS, createIssueInput, createIssueQuestion, moveQuestion, UUID } from "./agent-input";
+import type { AgentPrefs, AgentThread, LocalAgent, PageView } from "./agent-prefs";
+import { AGENT_TAB, directMessageWith, localAgents, readAgentBeta, readAgentPrefs, viewLabel, writeAgentBeta, writeAgentPrefs } from "./agent-prefs";
 import type { BoardPrefs, Placement } from "./board";
 import { boardColumns, boardPlacement, boardScopeKey, readBoardPrefs, teamChoices, teamLabel, withLaneHidden, writeBoardPrefs } from "./board";
+import type { LinearRequest } from "./client";
 import { createKeychainClient, linearQuery, readKey, writeKey } from "./client";
 import { PAGE_ICON } from "./constants";
-import { CAUGHT_UP_STATES_STORAGE, caughtUpStates, changedSince, FOR_YOU_LIMIT, FOR_YOU_REFRESH_MS, forYouAge, forYouChange, forYouChangeText, forYouSummary, isCaughtUpStates, LAST_SEEN_STORAGE, PAGE_ID, PLUGIN_ID } from "./for-you";
 import type { CaughtUpStates, ForYouChange } from "./for-you";
+import { CAUGHT_UP_STATES_STORAGE, caughtUpStates, changedSince, FOR_YOU_LIMIT, FOR_YOU_REFRESH_MS, forYouAge, forYouChange, forYouChangeText, forYouSummary, isCaughtUpStates, LAST_SEEN_STORAGE, PAGE_ID, PLUGIN_ID } from "./for-you";
+import type { AccessoryProps, HostContext, HostMessage, HostTarget, LinkPreviewProps, PluginTarget, SidebarCardBodyProps, SidebarSectionRow, ToolClient, ToolContext, ToolReply } from "./host-ui";
+import { hasRegister, hasRegisterCard, isNotices } from "./host-ui";
+import type { ChannelList, IssueMessage, IssueReview } from "./issue-work";
 import { readIssueWork, readyChannelList } from "./issue-work";
-import type { ChannelList } from "./issue-work";
-import { formatSpan, HISTORY_LIMIT, issueEvents, issueHandoffs, issueJourney } from "./journey";
 import type { JourneyStage } from "./journey";
+import { formatSpan, HISTORY_LIMIT, issueEvents, issueHandoffs, issueJourney } from "./journey";
 import { issueIdFromUrl, linearIssueReferenceFromUrl, linearIssueRoute, linearMessageReferences } from "./links";
+import type { Query } from "./queries";
 import { AGENT_QUERIES, KEYCHAIN_CREDENTIAL, MUTATIONS, QUERIES } from "./queries";
+import type { SavedViews } from "./saved-views";
 import { applyIssueChanges, ARRIVAL_HIGHLIGHT_MS, clearSavedViews, FULL_REFRESH_MS, readSavedViews, savedViewName, SYNC_CHANGES_MAX, SYNC_INTERVAL_MS, syncedLabel, VISIBLE_SYNC_MS, writeSavedViews } from "./saved-views";
 import { BROWSE_ISSUE_LIMIT, browseConnection, browseRequest, highlightParts, instantSearch, moreFromLinear, parseTeamToken, SEARCH_CACHE_MS, SEARCH_DEBOUNCE_MS } from "./search";
-import { AGENT_CSS, boardSelectStyle, LINEAR_CSS, LINEAR_NATIVE_CSS, pageStyle, relayMinWidth, styles } from "./styles";
-
-import type { AgentPrefs, AgentThread, PageView } from "./agent-prefs";
-import type { AskedChannel, Question, ToolArguments } from "./agent-input";
-import type { LinearRequest } from "./client";
-import type { AccessoryProps, HostMessage, LinkPreviewProps } from "./host-ui";
-import type { HostContext, HostTarget, PluginTarget, SidebarCardBodyProps, SidebarSectionRow, ToolClient, ToolContext, ToolReply } from "./host-ui";
-import { hasRegister, hasRegisterCard, isNotices } from "./host-ui";
-import type { Query } from "./queries";
-import { CLAIMS_KEY, PREVIEW_KEY } from "./shared-slots";
 import type { IssuePreviewProps } from "./shared-slots";
+import { CLAIMS_KEY, PREVIEW_KEY } from "./shared-slots";
+import { AGENT_CSS, boardSelectStyle, LINEAR_CSS, LINEAR_NATIVE_CSS, pageStyle, relayMinWidth, styles } from "./styles";
+import type { BrowseData, Connection, Issue, IssueComment, IssueDetailData, IssuePreviewData, JsonObject, LinearUser, PageInfo, PlacementRow, QueryData, Team, TeamSummary, WorkflowState } from "./types";
 import { fieldOf, isObject } from "./types";
-import type { TeamSummary } from "./types";
-import type { BrowseData, Connection, Issue, IssueComment, IssueDetailData, LinearUser, PageInfo, PlacementRow, Team, WorkflowState, IssuePreviewData, JsonObject, QueryData } from "./types";
-import type { IssueMessage, IssueReview } from "./issue-work";
-import type { SavedViews } from "./saved-views";
 
 /** Whether the native credential helper is there. */
 type HelperStatus = "unknown" | "available" | "unavailable";

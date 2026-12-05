@@ -1,8 +1,8 @@
 // The Linear credential on this device and the requests made with it: Linear's GraphQL API, through Buzz's host or
 // through the native helper that keeps the key in the system's credential store.
 import type { Host, HostResponse } from "@buzz/author";
-import { API, KEY_STORAGE } from "./queries";
 import type { Query } from "./queries";
+import { API, KEY_STORAGE } from "./queries";
 
 /** A process host.spawn started (Buzz names it HostProcess; the SDK does not export the name). */
 type HostProcess = Awaited<ReturnType<NonNullable<Host["spawn"]>>>;

@@ -1,8 +1,8 @@
 // The board: its lanes from the teams' workflow states, the team switch, hidden lanes kept on this device, and where
 // a dropped card goes.
 import type { KeyValueStorage } from "./agent-prefs";
-import { isObject } from "./types";
 import type { JsonObject, TeamSummary, WorkflowState } from "./types";
+import { isObject } from "./types";
 
 /** One lane: a workflow state name across teams, with the lowest position any team gives it. */
 export interface BoardColumn {
