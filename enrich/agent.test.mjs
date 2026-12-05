@@ -371,7 +371,7 @@ test("styles: the page is full width and the search field has one focus ring", (
   // The pill's border is the ring; the input inside it never draws its own outline, even when focus-visible.
   assert.match(rule(".el-enrich-search:focus-within"), /border-color: var\(--border-focus/);
   assert.match(rule(".el-enrich-search input:focus-visible"), /outline: none !important/);
-  assert.match(rule(":focus-visible { outline: 2px"), /:is\(button, a, summary, \[role=button\]\)/);
+  assert.match(rule(":focus-visible { outline: 2px"), /:is\(button:not\(\.el-enrich-host-button button, \.el-enrich-host-menu button\), a, summary, \[role=button\]\)/);
   assert.doesNotMatch(rule(":focus-visible { outline: 2px"), /input/);
 });
 
