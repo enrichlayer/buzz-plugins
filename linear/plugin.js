@@ -3947,8 +3947,9 @@ export function apply(ctx) {
     // The search runs over saved and loaded issues as the person types; Enter asks Linear at once.
     const term = draft.trim();
     const [searchNow, setSearchNow] = useState(0);
-    // A team filter tag in the search field (typed as "GRO:"): the search keeps to that team, whichever board is shown.
-    const [searchTeam, setSearchTeam] = useState(null);
+    // A team filter tag in the search field (typed as "GRO:") on My issues: the workspace search keeps to that team.
+    // A team board already searches only its team, so there "GRO:" stays text.
+    const [pickedSearchTeam, setSearchTeam] = useState(null);
     const searchInputId = React.useId();
     const [openId, setOpenId] = useState(routeIssue);
     const browsePage = useRef(null);
@@ -3966,6 +3967,8 @@ export function apply(ctx) {
       writeBoardPrefs(globalThis.localStorage, next);
     }
     const team = boardPrefs.team;
+    const searchTeam = team ? null : pickedSearchTeam;
+    useEffect(() => { if (team) setSearchTeam(null); }, [team?.id]);
     const hiddenLanes = boardPrefs.hidden[boardScopeKey(team)] ?? [];
     const hideLane = (name) => updateBoardPrefs(withLaneHidden(boardPrefs, team, name, true));
     const showLanes = (names) => updateBoardPrefs(names.reduce((prefs, name) => withLaneHidden(prefs, team, name, false), boardPrefs));
@@ -4227,7 +4230,7 @@ export function apply(ctx) {
       const timer = setInterval(() => setClock(Date.now()), 30_000);
       return () => clearInterval(timer);
     }, []);
-    const searchScope = searchTeam ?? team;
+    const searchScope = team ?? searchTeam;
     const server = useServerSearch(key, term, searchScope, searchNow);
     if (openId) return h(IssueDetail, { id: openId, onBack: () => { returning.current = true; setOpenId(null); }, onOpen: setOpenId,
     });
@@ -4360,7 +4363,7 @@ export function apply(ctx) {
                   enterKeyHint: "search",
                   value: draft,
                   onChange: (event) => {
-                    const token = searchTeam ? null : parseTeamToken(event.target.value, teams);
+                    const token = searchTeam || team ? null : parseTeamToken(event.target.value, teams);
                     if (token) {
                       setSearchTeam({ id: token.team.id, name: token.team.name, key: token.team.key });
                       setDraft(token.rest);

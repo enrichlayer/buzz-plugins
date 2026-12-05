@@ -320,7 +320,7 @@ test("parseTeamToken: a known team key and a colon at the start, any case; anyth
   assert.equal(parseTeamToken("GRO-12", teams), null);
 });
 
-test("Page: typing OPS: turns into a team tag; local and Linear search keep to that team; Backspace and × remove it", async (t) => {
+test("Page: on My issues, typing OPS: turns into a team tag; local and Linear search keep to that team; Backspace and × remove it; a team board keeps it text", async (t) => {
   const api = fakeLinear({ mine: [issue(1, "utm in growth"), issue(2, "utm in ops", { team: other })], search: () => [issue(30, "utm ops server", { team: other })] });
   const { open } = setup(t, api);
   await open();
@@ -358,4 +358,15 @@ test("Page: typing OPS: turns into a team tag; local and Linear search keep to t
   await React.act(async () => document.querySelector("[aria-label='Remove team filter Growth']").click());
   assert.equal(token(), null);
   assert.equal(input().value, "utm");
+  // A team board already searches only its team: a tag goes when the board changes, and "OPS:" stays text there.
+  await React.act(async () => type(""));
+  await React.act(async () => type("OPS:"));
+  assert.ok(token());
+  const growthBoard = [...document.querySelectorAll(".el-scope .el-menu-item")].find((button) => button.textContent.includes("Growth"));
+  await React.act(async () => growthBoard.click());
+  assert.equal(token(), null, "the tag goes on a team board");
+  await React.act(async () => type("OPS: utm"));
+  assert.equal(token(), null, "stays text on a team board");
+  assert.equal(input().value, "OPS: utm");
+  assert.match(document.querySelector("[data-el-section-title]").textContent, /Results for “OPS: utm” in Growth/);
 });
