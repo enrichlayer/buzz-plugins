@@ -939,6 +939,14 @@ Choose **Install** next to **Enrich** under **Optional** in EL Hub (or install t
    posts), writes a full summary by default (role, company, location, career history with dates,
    education, skills, contact details when present, notable activity) and answers follow-up
    questions from it without looking the person up again.
+5. In any conversation, a message that names someone by email address or LinkedIn profile link
+   (`linkedin.com/in/<name>`) gets a small **Enrich jane@acme.com** button under it, one per person,
+   up to 3 (shown only once you have saved a key; addresses in code, links to other LinkedIn pages
+   and your own email from your Buzz profile get none). Nothing happens until you click it: the person
+   opens in Enrich's panel beside the conversation (or on the Enrich page when no panel can open there),
+   at once from your history or the team's lookups, otherwise as a normal lookup saved to your history
+   and shared with the team. The button then reads **Looking up…**, **Open Jane Doe**, or **Retry**
+   when the lookup failed.
 
 Every lookup except **Refresh** accepts Enrich Layer's cached profile, however old (`maxAgeSeconds` of 10 years), so
 Enrich Layer answers from its cache instead of trying a live fetch; if it still has no profile to
