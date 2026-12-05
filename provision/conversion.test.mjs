@@ -1,6 +1,7 @@
 // Characterisation of Provision as shipped in plain JavaScript (e5699b6), kept unchanged when plugin.js became the
 // build of provision/src: what apply() registers and touches, every exported helper (table-driven), and the page's
-// markup in each state (signed out, no agent type, ready to check, checked, created, failed, repaired, errors).
+// markup in each state (signed out, no agent type, ready to check, checked, created, failed, repaired, errors), and its
+// actions (check, create, repair, Configure agents) against a fake native store and a fake Buzz navigation.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -891,5 +892,90 @@ test("live page: while a check or a create runs, the caption says so and the but
   }
   assert.deepEqual(calls, ["app_agent_list", "app_agent_list", "app_agent_create", "app_agent_create", "app_agent_create", "app_agent_create"]);
   assert.match(page.markup(), /<h2 role="status" style="min-height: 1.5em;">4 agents created<\/h2>/);
+  await page.unmount();
+});
+
+test("live page: without Buzz navigation there is no Configure agents button", async () => {
+  const store = fakeStore({ agents: TEAM_SPEC.map((role, i) => agent({ name: role.name, pubkey: key(i + 1) })) });
+  useStore(store);
+  const page = await mountPage({ community: signedIn(), open: null });
+  await page.click(page.byTestId("provision-check"));
+  assert.match(page.markup(), /All 4 agents already present/);
+  assert.equal(page.button("Configure agents"), undefined);
+  assert.ok(page.accessed.includes("navigation"), "read once agents are present, and found absent");
+  await page.unmount();
+});
+
+test("live page: Configure agents reports what Buzz's navigation rejects with", async () => {
+  const store = fakeStore({ agents: [agent({ name: "Tools Orchestrator" })] });
+  useStore(store);
+  const rejections = ["plain refusal", { message: "" }, { code: 7 }, null, Object.assign(() => {}, { message: "from a function" })];
+  const page = await mountPage({ community: signedIn(), open: () => { throw rejections.shift(); } });
+  await page.click(page.byTestId("provision-check"));
+  const alerts = [];
+  for (let i = 0; i < 5; i++) {
+    await page.click(page.button("Configure agents"));
+    alerts.push(page.container.querySelector("div.actions + p[role=alert]")?.textContent);
+  }
+  assert.deepEqual(alerts.slice(0, 4), ["plain refusal", "[object Object]", "[object Object]", "null"]);
+  assert.equal(alerts[4], "from a function");
+  await page.unmount();
+});
+
+test("live page: no agent type registered: a check reports roles, creating stays disabled, readiness is unavailable", async (t) => {
+  t.mock.method(Date, "now", () => 1_700_000_000_000);
+  window.sessionStorage.clear();
+  const store = fakeStore({ agents: [agent({ name: "Tools Orchestrator", type: "claude-code" })] });
+  useStore(store);
+  const page = await mountPage({ community: signedIn(), types: [] });
+  await page.click(page.byTestId("provision-check"));
+  assert.deepEqual(store.calls, [["app_agent_list"]]);
+  const run = page.byTestId("provision-run");
+  assert.equal(run.disabled, true);
+  assert.equal(run.textContent, "Create 3 missing agents");
+  assert.equal(page.byTestId("fix-type-orchestrator"), null, "no resolved type: never a mismatch");
+  assert.equal(page.byTestId("repair-pubkey-run").disabled, true);
+  assert.equal(page.byTestId("repair-pubkey-run").textContent, "Repair type to registered type");
+  assert.deepEqual(JSON.parse(window.sessionStorage.getItem(READINESS_KEY)), {
+    state: "unavailable", summary: "Role check unavailable", checkedAt: 1_700_000_000_000, checkId: "engineering",
+  });
+  await page.unmount();
+});
+
+test("live page: a row's Fix type is disabled while its repair runs, and a refusal shows in the row", async () => {
+  let release;
+  const calls = [];
+  window.__TAURI_INTERNALS__ = {
+    invoke: (command, args) => {
+      calls.push(command);
+      if (command === "app_agent_list") return Promise.resolve([agent({ name: "Tools Orchestrator", type: "claude-code" })]);
+      return new Promise((resolve, reject) => { release = () => reject(new Error("store busy")); });
+    },
+  };
+  const page = await mountPage({ community: signedIn() });
+  await page.click(page.byTestId("provision-check"));
+  await page.click(page.byTestId("fix-type-orchestrator"));
+  assert.equal(page.byTestId("fix-type-orchestrator").disabled, true);
+  assert.deepEqual(calls, ["app_agent_list", "app_agent_set_type"]);
+  await act(async () => release());
+  await page.flush();
+  const cell = page.byTestId("fix-type-orchestrator").parentElement;
+  assert.equal(page.byTestId("fix-type-orchestrator").disabled, false);
+  assert.equal(cell.querySelector('span[role="alert"]').textContent, "store busy");
+  await page.unmount();
+});
+
+test("live page: a repair typed as the key \"undefined\" shows its error on every row without a public key", async () => {
+  useStore(fakeStore({ agents: [agent({ name: "Tools Orchestrator" })] }));
+  const page = await mountPage({ community: signedIn() });
+  await page.click(page.byTestId("provision-check"));
+  await page.type(page.byTestId("repair-pubkey-input"), "undefined");
+  await page.click(page.byTestId("repair-pubkey-run"));
+  const rows = [...page.container.querySelectorAll("tbody tr")].map((tr) => [
+    tr.firstElementChild.textContent,
+    tr.lastElementChild.querySelector('span[role="alert"]')?.textContent ?? null,
+  ]);
+  const error = "Enter the agent's full public key: 64 hex characters.";
+  assert.deepEqual(rows, [["orchestrator", null], ["engineering", error], ["marketing", error], ["sales", error]]);
   await page.unmount();
 });
