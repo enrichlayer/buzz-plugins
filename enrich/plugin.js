@@ -139,8 +139,9 @@ export function createHistory(storage, { max = HISTORY_MAX, maxChars = HISTORY_M
     list: () => read(),
     get: (key) => read().find((entry) => entry.key === key) ?? null,
     /** Adds or refreshes one lookup and moves it to the top. */
-    put(identifier, profile, at = Date.now()) {
-      const entry = { key: identifier.key, kind: identifier.kind, value: identifier.value, label: identifier.label, at, profile };
+    put(identifier, profile, at = Date.now(), { creditCost } = {}) {
+      const entry = { key: identifier.key, kind: identifier.kind, value: identifier.value, label: identifier.label, at, profile,
+        ...(Number.isFinite(creditCost) ? { creditCost } : {}) };
       write([entry, ...read().filter((item) => item.key !== entry.key)]);
       return entry;
     },
@@ -166,7 +167,16 @@ export class EnrichError extends Error {
     // 409: age of the freshest cached profile; rate-limit: when the next lookup may go out (ms since epoch).
     if (Number.isFinite(details.cachedProfileAgeSeconds)) this.cachedProfileAgeSeconds = details.cachedProfileAgeSeconds;
     if (Number.isFinite(details.retryAt)) this.retryAt = details.retryAt;
+    if (Number.isFinite(details.creditCost)) this.creditCost = details.creditCost;
   }
+}
+
+/** Credits Enrich Layer charged for one response (its X-EnrichLayer-Credit-Cost header), or undefined when absent. */
+export function creditCostOf(headers) {
+  if (!headers || typeof headers !== "object") return undefined;
+  const name = Object.keys(headers).find((key) => key.toLowerCase() === "x-enrichlayer-credit-cost");
+  const value = name === undefined ? NaN : Number(String(headers[name]).trim());
+  return Number.isFinite(value) && value >= 0 && String(headers[name]).trim() !== "" ? value : undefined;
 }
 
 /** The page's title and advice for each failure kind (Enrich Layer v3's documented error responses). */
@@ -175,12 +185,19 @@ export const ERROR_STATES = {
   "bad-input": { title: "Enrich Layer could not read that identifier", advice: "Check the LinkedIn URL or email and try again." },
   "not-found": { title: "No profile found", advice: "Enrich Layer has no person for this identifier. Check the spelling or try their LinkedIn URL." },
   "invalid-key": { title: "Enrich Layer refused this API key", advice: "Check the key in your Enrich Layer dashboard and save it again." },
+  credits: { title: "Out of Enrich Layer credits", advice: "Top up the account in your Enrich Layer dashboard, then try again." },
+  "top-up-limit": { title: "Auto top-up limit reached", advice: "Raise the limit or top up in your Enrich Layer dashboard, then try again." },
+  suspended: { title: "Account suspended", advice: "Contact support@enrichlayer.com." },
+  deleted: { title: "Account deleted", advice: "Contact support@enrichlayer.com." },
   refused: { title: "Enrich Layer refused this key", advice: "Check the key's account in your Enrich Layer dashboard." },
   "rate-limit": { title: "Too many lookups", advice: "Enrich Layer is rate limiting this key (trial accounts: 2 lookups a minute). Wait and try again." },
   stale: { title: "No fresh profile available", advice: "Enrich Layer could not fetch a fresh copy. Try again later, or use the older cached profile." },
   service: { title: "Enrich Layer is unavailable", advice: "Enrich Layer could not answer just now. Try again in a few minutes." },
   network: { title: "Could not reach Enrich Layer", advice: "Check your connection and try again." },
 };
+
+/** 403 kinds: the key's account cannot make lookups; the page and the agent show Enrich Layer's own reason. */
+export const ACCOUNT_PROBLEMS = ["credits", "top-up-limit", "suspended", "deleted", "refused"];
 
 /** The EnrichError for a non-2xx response. */
 function errorFor(status, payload) {
@@ -189,7 +206,11 @@ function errorFor(status, payload) {
   const make = (kind, fallback, details) => new EnrichError(kind, said || fallback, status, details);
   if (status === 400) return make("bad-input", "Enrich Layer could not read that identifier.");
   if (status === 401) return make("invalid-key", "Invalid API key.");
-  // 403: the key's account cannot make lookups (suspended, deleted, or a billing limit); the reason is Enrich Layer's.
+  // 403: the key's account cannot make lookups; its documented reasons get their own titles, the text is Enrich Layer's.
+  if (status === 403 && /insufficient credits/i.test(said)) return make("credits", "Insufficient credits.");
+  if (status === 403 && /auto top.?up/i.test(said)) return make("top-up-limit", "Auto top-up limit reached.");
+  if (status === 403 && /suspended/i.test(said)) return make("suspended", "Account has been suspended.");
+  if (status === 403 && /deleted/i.test(said)) return make("deleted", "This account has been deleted.");
   if (status === 403) return make("refused", "No reason given.");
   if (status === 404) return make("not-found", "Person not found.");
   if (status === 409) {
@@ -234,8 +255,9 @@ function waitText(ms) {
 }
 
 /**
- * One Person API lookup through Buzz's host. Resolves to the profile, or throws an EnrichError. With a backoff,
- * a lookup during the wait after a 429 throws without sending anything.
+ * One Person API lookup through Buzz's host. Resolves to { profile, creditCost } (creditCost only when Enrich Layer
+ * reported one), or throws an EnrichError. With a backoff, a lookup during the wait after a 429 throws without
+ * sending anything.
  */
 export async function lookupPerson(host, apiKey, identifier, { maxAgeSeconds, backoff, now = () => Date.now() } = {}) {
   if (!apiKey) throw new EnrichError("no-key", "Add your Enrich Layer API key first.");
@@ -251,18 +273,25 @@ export async function lookupPerson(host, apiKey, identifier, { maxAgeSeconds, ba
   let payload = null;
   try { payload = JSON.parse(response?.body ?? ""); } catch {}
   const status = Number(response?.status);
+  const creditCost = creditCostOf(response?.headers);
   if (status >= 200 && status < 300) {
-    if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status);
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status, { creditCost });
     backoff?.succeeded();
-    return payload;
+    return creditCost === undefined ? { profile: payload } : { profile: payload, creditCost };
   }
   const error = errorFor(status, payload);
+  if (creditCost !== undefined) error.creditCost = creditCost;
   if (status === 429 && backoff) {
     const retryAt = backoff.limited(now());
     error.retryAt = retryAt;
     error.message = `${error.message} Try again in ${waitText(retryAt - now())}.`;
   }
   throw error;
+}
+
+/** "Used 1 credit", from what Enrich Layer reported for a lookup. */
+export function creditText(cost) {
+  return `Used ${cost} credit${cost === 1 ? "" : "s"}`;
 }
 
 /** "60 days" for the 409 offer to use the cached profile. */
@@ -584,14 +613,14 @@ export function apply(ctx) {
     pending.set(identifier.key, { identifier, state: "loading" });
     notifyPending();
     try {
-      const profile = await lookupPerson(ctx.host, readKey(storage), identifier, { maxAgeSeconds, backoff });
-      const entry = history.put(identifier, profile);
+      const { profile, creditCost } = await lookupPerson(ctx.host, readKey(storage), identifier, { maxAgeSeconds, backoff });
+      const entry = history.put(identifier, profile, Date.now(), { creditCost });
       pending.delete(identifier.key);
       notifyPending();
       return entry;
     } catch (error) {
       const failure = error instanceof EnrichError ? error : new EnrichError("service", String(error?.message ?? error));
-      pending.set(identifier.key, { identifier, state: "error", error: { kind: failure.kind, message: failure.message, status: failure.status, cachedProfileAgeSeconds: failure.cachedProfileAgeSeconds, retryAt: failure.retryAt } });
+      pending.set(identifier.key, { identifier, state: "error", error: { kind: failure.kind, message: failure.message, status: failure.status, cachedProfileAgeSeconds: failure.cachedProfileAgeSeconds, retryAt: failure.retryAt, creditCost: failure.creditCost } });
       notifyPending();
       throw failure;
     }
@@ -625,7 +654,8 @@ export function apply(ctx) {
         const state = ERROR_STATES[error?.kind];
         const cached = Number.isFinite(error?.cachedProfileAgeSeconds)
           ? ` A cached profile ${ageText(error.cachedProfileAgeSeconds)} old exists; the owner can open it with Use the cached profile on the Enrich page.` : "";
-        const reason = error?.kind === "refused" ? `${state.title}: ${error.message}` : `${state ? `${state.title}. ` : ""}${error?.message ?? error}`;
+        const accountProblem = ACCOUNT_PROBLEMS.includes(error?.kind);
+        const reason = accountProblem ? `${state.title}: ${error.message}` : `${state ? `${state.title}. ` : ""}${error?.message ?? error}`;
         throw new Error(`Enrich: ${reason}${cached}`, { cause: error });
       }
     },
@@ -677,12 +707,14 @@ export function apply(ctx) {
   }
 
   // Enrich Layer's own text where it says more than our title (which identifier part is wrong; why the key was
-  // refused, under the title "Enrich Layer refused this key"); elsewhere our advice alone. A rate limit says when the next lookup can go.
+  // refused); elsewhere our advice alone. A rate limit says when the next lookup can go.
   function errorDetail(error, state) {
     if (error.kind === "rate-limit" && Number.isFinite(error.retryAt)) {
       return `${state.advice.replace(/ Wait and try again\.$/, "")} Try again after ${new Date(error.retryAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
     }
-    const own = ["bad-input", "refused", "network"].includes(error.kind) && error.message && error.message !== state.title;
+    // Account problems: Enrich Layer's own reason says what to do (top up, contact support), so it stands alone.
+    if (ACCOUNT_PROBLEMS.includes(error.kind) && error.message) return error.message;
+    const own = ["bad-input", "network"].includes(error.kind) && error.message && error.message !== state.title;
     return own ? `${error.message} ${state.advice}` : state.advice;
   }
   function StateNotice({ error, identifier }) {
@@ -693,7 +725,8 @@ export function apply(ctx) {
       h("p", null, errorDetail(error, state)),
       cachedAge !== null ? h("div", { className: "el-enrich-row-actions" },
         h("button", { type: "button", className: "el-enrich-button", "data-variant": "prominent", onClick: () => enrich(identifier, { maxAgeSeconds: cachedMaxAge(cachedAge) }).catch(() => {}) }, "Use the cached profile"),
-        h("span", { className: "el-enrich-note" }, `${ageText(cachedAge)} old`)) : null);
+        h("span", { className: "el-enrich-note" }, `${ageText(cachedAge)} old`)) : null,
+      Number.isFinite(error.creditCost) && error.creditCost > 0 ? h("p", { className: "el-enrich-note" }, creditText(error.creditCost)) : null);
   }
 
   function Section({ section }) {
@@ -730,6 +763,7 @@ export function apply(ctx) {
         h("p", { className: "el-enrich-links" },
           summary.linkedinUrl ? h("a", { href: summary.linkedinUrl, target: "_blank", rel: "noopener noreferrer" }, "Open LinkedIn profile") : null,
           h("span", null, `Looked up ${timeAgo(entry.at)} · ${entry.label}`),
+          Number.isFinite(entry.creditCost) ? h("span", null, creditText(entry.creditCost)) : null,
           formatDay(summary.updatedAt) ? h("span", null, `Data from ${formatDay(summary.updatedAt)}`) : null,
           lookup?.state === "loading" ? h("span", { role: "status" }, "Refreshing…") : null),
         formatDay(summary.experienceRestrictedOn) ? h("p", { className: "el-enrich-note", style: { margin: "0 0 var(--space-3, .75rem)" } }, `This person has hidden their work history (recorded since ${formatDay(summary.experienceRestrictedOn)}).`) : null,

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   parseIdentifier, createHistory, lookupPerson, personRequest, profileSummary, profileSections, compactProfile,
-  formatDate, formatDay, dateRange, createBackoff, ageText, cachedMaxAge, readKey, saveKey, removeKey, EnrichError, ERROR_STATES,
+  creditCostOf, creditText, formatDate, formatDay, dateRange, createBackoff, ageText, cachedMaxAge, readKey, saveKey, removeKey, EnrichError, ERROR_STATES,
   HISTORY_STORAGE, KEY_STORAGE, HISTORY_MAX, MAX_AGE_SECONDS,
 } from "./plugin.js";
 
@@ -156,13 +156,33 @@ test("request: one identifier parameter, the documented freshness, no paid secti
   assert.equal(openapi.securitySchemes.BearerAuth.scheme, "bearer");
 });
 
-test("lookup: success returns the profile through host.request", async () => {
+test("lookup: success returns the profile through host.request; a reported credit cost comes with it", async () => {
   const seen = [];
-  const host = { request: async (req) => { seen.push(req); return { status: 200, headers: {}, body: JSON.stringify(fixture) }; } };
-  const profile = await lookupPerson(host, "sk_test", parseIdentifier("https://www.linkedin.com/in/dana-whitfield-demo/"));
-  assert.equal(profile.fullName, "Dana Whitfield");
+  let headers = {};
+  const host = { request: async (req) => { seen.push(req); return { status: 200, headers, body: JSON.stringify(fixture) }; } };
+  const id = parseIdentifier("https://www.linkedin.com/in/dana-whitfield-demo/");
+  const result = await lookupPerson(host, "sk_test", id);
+  assert.deepEqual(Object.keys(result), ["profile"], "no credit cost reported: nothing about credits");
+  assert.equal(result.profile.fullName, "Dana Whitfield");
   assert.equal(seen.length, 1);
   assert.match(seen[0].url, /profile=dana-whitfield-demo/);
+  headers = { "x-enrichlayer-credit-cost": "1", "x-request-id": "r1" };
+  assert.equal((await lookupPerson(host, "sk_test", id)).creditCost, 1);
+  // The header the v3 OpenAPI documents on every response.
+  assert.ok(operation.responses["200"].headers["X-EnrichLayer-Credit-Cost"]);
+  assert.equal(creditCostOf({ "X-EnrichLayer-Credit-Cost": "3" }), 3);
+  for (const bad of [undefined, null, {}, { "x-enrichlayer-credit-cost": "" }, { "x-enrichlayer-credit-cost": "lots" }, { "x-enrichlayer-credit-cost": "-1" }]) assert.equal(creditCostOf(bad), undefined);
+  assert.equal(creditText(1), "Used 1 credit");
+  assert.equal(creditText(0), "Used 0 credits");
+  // An error response's cost is kept too.
+  const failing = { request: async () => ({ status: 404, headers: { "x-enrichlayer-credit-cost": "0" }, body: JSON.stringify({ code: 404, description: "Person not found" }) }) };
+  await assert.rejects(lookupPerson(failing, "k", id), { kind: "not-found", creditCost: 0 });
+});
+
+test("history: a reported credit cost is stored with the lookup, and left out when there is none", () => {
+  const history = createHistory(memoryStorage());
+  assert.equal(history.put(parseIdentifier("a@b.co"), { fullName: "A" }, 1, { creditCost: 2 }).creditCost, 2);
+  assert.equal("creditCost" in history.put(parseIdentifier("c@d.co"), { fullName: "C" }, 2), false);
 });
 
 test("lookup: each documented error response becomes its own state", async () => {
@@ -179,11 +199,19 @@ test("lookup: each documented error response becomes its own state", async () =>
       await assert.rejects(lookupPerson(host, "k", id), (error) => error instanceof EnrichError && error.kind === kind && error.message === body.description && error.status === Number(code), `${code} ${body.description}`);
     }
   }
-  // 403, whatever the account's reason (suspended, deleted, a billing limit): one neutral state carrying Enrich Layer's reason.
-  for (const { value } of Object.values(operation.responses["403"].content["application/json"].examples)) {
+  // 403: each documented reason gets its own plain title; the text is Enrich Layer's own. An unknown reason is "refused".
+  const kinds = {};
+  for (const [name, { value }] of Object.entries(operation.responses["403"].content["application/json"].examples)) {
     const host = { request: async () => ({ status: 403, body: JSON.stringify(value) }) };
-    await assert.rejects(lookupPerson(host, "k", id), (error) => error.kind === "refused" && error.message === value.description, value.description);
+    await lookupPerson(host, "k", id).catch((error) => { assert.equal(error.message, value.description); kinds[name] = [error.kind, ERROR_STATES[error.kind].title]; });
   }
+  assert.deepEqual(kinds, {
+    "Account has been suspended": ["suspended", "Account suspended"],
+    "Account has been deleted": ["deleted", "Account deleted"],
+    "Insufficient credits": ["credits", "Out of Enrich Layer credits"],
+    "Auto top-up limit reached": ["top-up-limit", "Auto top-up limit reached"],
+  });
+  await assert.rejects(lookupPerson({ request: async () => ({ status: 403, body: JSON.stringify({ code: 403, description: "Something new" }) }) }, "k", id), { kind: "refused", message: "Something new" });
   assert.equal(ERROR_STATES.refused.title, "Enrich Layer refused this key");
   // 409 carries the cached profile's age, for "Use the cached profile".
   const conflict = examples("409")[0];
@@ -195,7 +223,7 @@ test("lookup: each documented error response becomes its own state", async () =>
   let called = false;
   await assert.rejects(lookupPerson({ request: async () => { called = true; } }, "", id), { kind: "no-key" });
   assert.equal(called, false, "no request without a key");
-  for (const kind of ["no-key", "bad-input", "not-found", "invalid-key", "refused", "rate-limit", "stale", "service", "network"]) {
+  for (const kind of ["no-key", "bad-input", "not-found", "invalid-key", "credits", "top-up-limit", "suspended", "deleted", "refused", "rate-limit", "stale", "service", "network"]) {
     assert.ok(ERROR_STATES[kind]?.title && ERROR_STATES[kind]?.advice, kind);
   }
 });

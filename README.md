@@ -913,6 +913,9 @@ If Enrich Layer cannot fetch a fresh profile but has an older cached one, the pa
 is and offers **Use the cached profile**. After a rate-limit answer (trial keys allow 2 lookups a
 minute) Enrich waits before sending again, 1 minute at first and twice as long after each further
 limit, up to 16 minutes; it never retries on its own.
+Other errors show Enrich Layer's own reason under a plain title (for example **Out of Enrich
+Layer credits**, **Auto top-up limit reached** or **Account suspended**). When Enrich Layer
+reports what a lookup cost, the panel shows it quietly (**Used 1 credit**).
 
 Privacy: lookups go from Buzz on your Mac straight to Enrich Layer with your own key.
 Optional sections (contact details, career

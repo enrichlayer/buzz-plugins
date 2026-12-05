@@ -70,6 +70,8 @@ test("agent tool: looks up directly (no confirmation), saves to the history and 
   assert.equal(buzz.requests.length, 1);
   assert.match(buzz.requests[0].url, /^https:\/\/api\.enrichlayer\.com\/v3\/person\?profile=dana-whitfield-demo&maxAgeSeconds=2592000$/);
   assert.equal(out.name, "Dana Whitfield");
+  assert.doesNotMatch(JSON.stringify(out), /credit/i);
+  assert.equal("creditCost" in JSON.parse(storage.getItem(HISTORY_STORAGE))[0], false);
   assert.equal(out.linkedin, "https://www.linkedin.com/in/dana-whitfield-demo/");
   const stored = JSON.parse(storage.getItem(HISTORY_STORAGE));
   assert.deepEqual(stored.map((e) => e.key), ["profile:dana-whitfield-demo"]);
@@ -88,7 +90,7 @@ test("agent tool: bad input and a missing key fail without a request", withStora
   assert.equal(buzz.requests.length, 0);
 }));
 
-test("agent tool: an API error is reported with its state and saves nothing; a refused key gives Enrich Layer's reason", withStorage(async (storage) => {
+test("agent tool: an API error is reported with its state and saves nothing; a refused key gives its plain title and Enrich Layer's reason", withStorage(async (storage) => {
   storage.setItem(KEY_STORAGE, "sk_test");
   const buzz = fakeBuzz({ respond: () => ({ status: 404, body: JSON.stringify({ code: 404, name: "Not Found", description: "Person not found" }) }) });
   apply(buzz.ctx);
@@ -98,7 +100,7 @@ test("agent tool: an API error is reported with its state and saves nothing; a r
   const refused = fakeBuzz({ respond: () => ({ status: 403, body: JSON.stringify({ code: 403, name: "Forbidden", description: "Account has been suspended. Please email support@enrichlayer.com for more information." }) }) });
   apply(refused.ctx);
   await assert.rejects(refused.registered.tools.enrich_contact.call({}, {}, { identifier: "a@b.co" }),
-    { message: "Enrich: Enrich Layer refused this key: Account has been suspended. Please email support@enrichlayer.com for more information." });
+    { message: "Enrich: Account suspended: Account has been suspended. Please email support@enrichlayer.com for more information." });
 }));
 
 // ---- The page, rendered with jsdom ----
@@ -124,7 +126,7 @@ test("page: search adds to the top of the history and opens the profile in the p
   const { dom, restore } = installDom();
   try {
     let status = 200;
-    const buzz = fakeBuzz({ panels: fakePanels, respond: () => (status === 200 ? { status, body: JSON.stringify(fixture) } : { status, body: JSON.stringify({ code: status, description: "Rate limit exceeded. See https://enrichlayer.com/docs/guides/rate-limits" }) }) });
+    const buzz = fakeBuzz({ panels: fakePanels, respond: () => (status === 200 ? { status, headers: { "x-enrichlayer-credit-cost": "1" }, body: JSON.stringify(fixture) } : { status, body: JSON.stringify({ code: status, description: "Rate limit exceeded. See https://enrichlayer.com/docs/guides/rate-limits" }) }) });
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
     globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ key: "email:old@example.com", kind: "email", value: "old@example.com", label: "old@example.com", at: Date.now() - 3_600_000, profile: { fullName: "Old Lookup", headline: "Earlier" } }]));
     apply(buzz.ctx);
@@ -151,6 +153,8 @@ test("page: search adds to the top of the history and opens the profile in the p
     assert.deepEqual([...panel.querySelectorAll("h2")].map((n) => n.textContent).slice(0, 3), ["About", "Experience", "Education"]);
     assert.equal(panel.querySelector('a[href="https://www.linkedin.com/in/dana-whitfield-demo/"]').textContent, "Open LinkedIn profile");
     assert.ok([...panel.querySelectorAll(".el-enrich-links span")].some((n) => n.textContent === "Data from Nov 28, 2026"));
+    assert.ok([...panel.querySelectorAll(".el-enrich-links span")].some((n) => n.textContent === "Used 1 credit"), "the reported cost shows quietly");
+    assert.equal(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE))[0].creditCost, 1);
     // A failed lookup shows its state in the panel and in its row, and is not stored.
     status = 429;
     await type("nobody@example.com");
