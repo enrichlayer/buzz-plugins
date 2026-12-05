@@ -914,6 +914,10 @@ Choose **Install** next to **Enrich** under **Optional** in EL Hub (or install t
    fetched copy (`maxAgeSeconds=0`), updates your history and shares it again; if Enrich Layer cannot
    fetch a fresh copy (409), the profile you have stays and the panel says no fresh copy is available.
    Nothing refreshes on its own.
+   **Private** beside **Look up** (a lock; off by default, on until Buzz quits) keeps new lookups
+   to yourself: they are saved to your history with a lock and nothing is shared. Searching still
+   checks your history and the team's lookups first. Refreshing a private person keeps them private;
+   **Share with team** in their panel shares them.
 3. **Personal | Team** beside the search switches between your own lookups (the default; your choice
    is remembered) and everyone's: one row per person looked up, newest first, with **Looked up by**
    (the latest person's Buzz name and picture, `+2` when others looked them up too; hover for who
@@ -921,7 +925,8 @@ Choose **Install** next to **Enrich** under **Optional** in EL Hub (or install t
 4. Ask your Buzz agent to "enrich this contact jane@example.com". It checks your history, then the
    team's lookups, and answers from those with no Enrich Layer request, saying where the result came
    from (for example "from Yury's lookup on Dec 4, 2026"); only someone nobody has looked up is
-   requested with your key, saved to your history and shared with the team. Ask it for fresh or
+   requested with your key, saved to your history and shared with the team (or kept private when you
+   ask it to look someone up privately, `private: true`). Ask it for fresh or
    updated data and it does what **Refresh** does (`refresh: true`); if no fresh copy is available it
    answers with the one already there and says so.
 
@@ -938,7 +943,8 @@ Privacy: lookups go from Buzz on your Mac straight to Enrich Layer with your own
 Optional sections (contact details, career
 insight, activities and the like) are never requested. The key, the history (the last
 200 people) and their stored profiles are kept in Buzz's local storage on this
-Mac: not in the Keychain, not synced. **Lookups you make are shared with your Buzz community**:
+Mac: not in the Keychain, not synced. **Lookups you make are shared with your Buzz community**
+unless you choose **Private** (private lookups are never published, nor listed in the Team view):
 each one is published through the community's relay as a replaceable event (kind 30315, one per
 person looked up, so looking someone up again replaces it) with who looked them up, when, the
 LinkedIn name or email and the profile without its long lists (posts, similar names, people also

@@ -201,7 +201,7 @@ test("page: Personal is the default, the Team view lists everyone's lookups with
     assert.deepEqual(pressed(), ["Personal:false", "Team:true"]);
     assert.equal(globalThis.localStorage.getItem(VIEW_STORAGE), "team");
     assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "Team · 1");
-    assert.equal(doc.querySelector(".el-enrich-hint").textContent, "Lookups you make are shared with your Buzz community.");
+    assert.equal(doc.querySelector(".el-enrich-hint").textContent, "Lookups you make are shared with your Buzz community, except Private ones.");
     assert.deepEqual([...doc.querySelectorAll(".el-enrich-list-head span")].map((n) => n.textContent), ["", "Name", "Title", "Company", "Looked up by", "Looked up"]);
     const by = doc.querySelector(".el-enrich-item .el-enrich-by");
     assert.equal(by.querySelector("span:not(.el-enrich-avatar):not(.el-enrich-more)").textContent, "Bob Ruiz", "the newest looker first");
@@ -366,3 +366,107 @@ test("panel: Refresh asks Enrich Layer for a fresh profile (maxAgeSeconds=0), up
     restore();
   }
 });
+
+test("page: Private (session only, off by default) saves a lookup to Personal only, marks it, keeps it private on Refresh, and Share with team publishes it once", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    const relay = fakeRelay();
+    const buzz = fakeBuzz({ relay, panels: fakePanels });
+    apply(buzz.ctx);
+    const component = buzz.registered.pages[0].component;
+    let root = createRoot(dom.window.document.getElementById("root"));
+    await act(async () => root.render(h(component, {})));
+    const doc = dom.window.document;
+    const toggle = () => doc.querySelector('form[role="search"] button[data-private-toggle]');
+    assert.equal(toggle().textContent, "Private");
+    assert.equal(toggle().getAttribute("aria-pressed"), "false", "off by default");
+    await act(async () => toggle().click());
+    assert.equal(toggle().getAttribute("aria-pressed"), "true");
+    const input = doc.querySelector('input[type="search"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value").set.call(input, "dana-whitfield-demo");
+      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => doc.querySelector('form[role="search"]').dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+    await flush();
+    assert.equal(buzz.requests.length, 1);
+    assert.equal(relay.sent.length, 0, "a private lookup publishes nothing");
+    assert.equal(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE))[0].private, true);
+    const marker = doc.querySelector(".el-enrich-item .el-enrich-name .el-enrich-private");
+    assert.ok(marker, "the row shows a private marker");
+    assert.equal(marker.getAttribute("aria-label"), "Private");
+    assert.equal(doc.querySelector("[data-workspace] [data-private] strong").textContent, "Private lookup");
+    // A normal Refresh stays private.
+    await act(async () => doc.querySelector("[data-workspace] button[data-refresh]").click());
+    await flush();
+    assert.equal(buzz.requests.length, 2);
+    assert.equal(new URL(buzz.requests[1].url).searchParams.get("maxAgeSeconds"), "0");
+    assert.equal(relay.sent.length, 0);
+    assert.equal(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE))[0].private, true);
+    // Share with team: published once, with this person in the list; the marker goes.
+    await act(async () => doc.querySelector("[data-workspace] button[data-share]").click());
+    await flush();
+    assert.deepEqual(relay.sent.map(dOf), [TEAM_LOOKUP_D + DANA.key, TEAM_INDEX_D]);
+    assert.deepEqual(JSON.parse(relay.sent[1].content).lookups.map((item) => item.key), [DANA.key]);
+    assert.equal(doc.querySelector(".el-enrich-item .el-enrich-private"), null);
+    assert.equal(doc.querySelector("[data-workspace] button[data-share]"), null);
+    assert.equal("private" in JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE))[0], false);
+    // The toggle is remembered while Buzz runs (a new page in the same session), never stored.
+    await act(async () => root.unmount());
+    root = createRoot(doc.getElementById("root"));
+    await act(async () => root.render(h(component, {})));
+    assert.equal(toggle().getAttribute("aria-pressed"), "true");
+    const stored = Array.from({ length: dom.window.localStorage.length }, (_, i) => dom.window.localStorage.key(i));
+    assert.deepEqual(stored.filter((k) => !/history|api-key|plugin-version/.test(k)), [], "the toggle is not stored");
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("team: a private lookup is left out of the shared list, and a private search still reuses the team's lookups", withStorage(async (storage) => {
+  storage.setItem(KEY_STORAGE, "sk_test");
+  const relay = fakeRelay([sharedLookup(ALICE, DANA, DEC_3, fixture), profileEvent(ALICE, "Alice Park", "")]);
+  const buzz = fakeBuzz({ relay });
+  apply(buzz.ctx);
+  const call = async (args) => JSON.parse(await buzz.registered.tools.enrich_contact.call({}, {}, args));
+  // Private still finds the team's copy first: no request, nothing published.
+  const reused = await call({ identifier: "dana-whitfield-demo", private: true });
+  assert.match(reused.source, /^From Alice Park's lookup/);
+  assert.equal(buzz.requests.length, 0);
+  // A private lookup from Enrich Layer: saved, marked, not published.
+  const secret = await call({ identifier: "secret@example.com", private: true });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(buzz.requests.length, 1);
+  assert.equal(secret.source, "Enrich Layer, a new lookup; saved to the owner's history only, private (not shared with their Buzz community)");
+  assert.equal(relay.sent.length, 0);
+  assert.equal(JSON.parse(storage.getItem(HISTORY_STORAGE))[0].private, true);
+  // A later normal lookup of someone else is shared, and the private one stays out of the shared list.
+  await call({ identifier: "open@example.com" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(relay.sent.map(dOf), [TEAM_LOOKUP_D + "email:open@example.com", TEAM_INDEX_D]);
+  assert.deepEqual(JSON.parse(relay.sent[1].content).lookups.map((item) => item.key), ["email:open@example.com"]);
+  // Asking again for the private person, without private, answers from the history and still shares nothing.
+  await call({ identifier: "secret@example.com" });
+  assert.equal(buzz.requests.length, 2);
+  assert.equal(relay.sent.length, 2);
+  // An agent refresh of a private person stays private.
+  await call({ identifier: "secret@example.com", refresh: true });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(buzz.requests.length, 3);
+  assert.equal(relay.sent.length, 2);
+}));
+
+test("agent: private is optional (default false) and the instructions keep it for requests to look someone up privately", withStorage(async () => {
+  const buzz = fakeBuzz({ relay: fakeRelay() });
+  const instructions = [];
+  buzz.ctx.agents.addInstructions = (item) => instructions.push(item);
+  apply(buzz.ctx);
+  const tool = buzz.registered.tools.enrich_contact;
+  assert.deepEqual(tool.inputSchema.required, ["identifier"]);
+  assert.equal(tool.inputSchema.properties.private.type, "boolean");
+  assert.equal(tool.inputSchema.properties.private.default, false);
+  assert.match(instructions[0].text, /private: true when the owner asks to look someone up privately or without sharing/);
+  assert.match(tool.description, /private: true a new lookup is saved to the owner's history only and not shared/);
+}));

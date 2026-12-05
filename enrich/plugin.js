@@ -111,7 +111,8 @@ function validEntry(entry) {
 
 /**
  * The lookup history: successful lookups, newest first, deduped by identifier key. An entry is
- * { key, kind, value, label, at, profile } where profile is Enrich Layer's response. Storage errors and corrupt
+ * { key, kind, value, label, at, profile, private? } where profile is Enrich Layer's response and private marks a
+ * lookup kept off the team. Storage errors and corrupt
  * data never throw: unreadable data reads as an empty history, invalid entries are dropped.
  */
 export function createHistory(storage, { max = HISTORY_MAX, maxChars = HISTORY_MAX_CHARS } = {}) {
@@ -149,10 +150,19 @@ export function createHistory(storage, { max = HISTORY_MAX, maxChars = HISTORY_M
     list: () => read(),
     get: (key) => read().find((entry) => entry.key === key) ?? null,
     /** Adds or refreshes one lookup and moves it to the top. */
-    put(identifier, profile, at = Date.now(), { creditCost } = {}) {
+    put(identifier, profile, at = Date.now(), { creditCost, private: isPrivate = false } = {}) {
       const entry = { key: identifier.key, kind: identifier.kind, value: identifier.value, label: identifier.label, at, profile,
-        ...(Number.isFinite(creditCost) ? { creditCost } : {}) };
+        ...(Number.isFinite(creditCost) ? { creditCost } : {}), ...(isPrivate ? { private: true } : {}) };
       write([entry, ...read().filter((item) => item.key !== entry.key)]);
+      return entry;
+    },
+    /** Marks one lookup shared (no longer private), in place; returns the entry or null. */
+    share(key) {
+      const entries = read();
+      const found = entries.find((item) => item.key === key);
+      if (!found) return null;
+      const { private: _private, ...entry } = found;
+      write(entries.map((item) => (item.key === key ? entry : item)));
       return entry;
     },
     clear() {
@@ -722,6 +732,10 @@ ${R} [data-el-enrich] .el-enrich-avatar img[data-loaded] { opacity: 1; }
 ${R} [data-el-enrich].el-enrich-detail { height: 100%; overflow: auto; padding: var(--space-panel-inset, 1rem); }
 ${R} [data-el-enrich] .el-enrich-detail-head { display: flex; gap: var(--space-3, .75rem); align-items: center; margin-bottom: var(--space-4, 1rem); }
 ${R} [data-el-enrich] .el-enrich-detail-head h1 { font-size: var(--text-body-lg, 1rem); }
+${R} [data-el-enrich] .el-enrich-private { display: inline-grid; place-items: center; vertical-align: -.125em; margin-inline-end: var(--space-1, .25rem); color: var(--text-subtle, #525252); }
+${R} [data-el-enrich] .el-enrich-private svg { width: .875rem; height: .875rem; }
+/* Private toggle: a subtle Buzz button; pressed it takes the selected-control look (as Buzz's segmented tabs) with a ring. */
+${R} [data-el-enrich] button.el-enrich-toggle[aria-pressed=true] { background: var(--surface-control-selected, #fff); color: var(--text-control-selected, var(--text-standard, #0f0f0f)); box-shadow: inset 0 0 0 1px var(--border-prominent, #c9c9c9), var(--shadow-xs, 0 1px 2px rgba(0,0,0,.06)); }
 ${R} [data-el-enrich] .el-enrich-detail-head > button { flex: none; margin-inline-start: auto; align-self: flex-start; }
 ${R} [data-el-enrich] .el-enrich-detail-head p { margin: var(--space-half, .125rem) 0 0; color: var(--text-subtle, #525252); }
 ${R} [data-el-enrich] .el-enrich-links { display: flex; flex-wrap: wrap; gap: var(--space-2, .5rem) var(--space-3, .75rem); margin: 0 0 var(--space-4, 1rem); font-size: var(--text-caption, .75rem); color: var(--text-subtle, #525252); }
@@ -747,6 +761,8 @@ ${R} [data-el-enrich] .el-enrich-fade { animation: el-enrich-fade var(--duration
   ${R} [data-el-enrich] *, ${R} [data-el-enrich].el-enrich-fade { animation: none !important; transition: none !important; }
 }
 `;
+
+const LOCK_PATHS = [["rect", { x: 3.5, y: 7, width: 9, height: 6.5, rx: 1.5 }], ["path", { d: "M5.5 7V5a2.5 2.5 0 0 1 5 0v2" }]];
 
 function initials(name) {
   return name.split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((word) => [...word][0]?.toUpperCase() ?? "").join("") || "?";
@@ -843,14 +859,14 @@ export function apply(ctx) {
     return { entry: { key: found.key, kind: found.kind, value: found.value, label: found.label, at: found.at, profile: found.profile }, pubkey: found.pubkey, at: found.at };
   }
 
-  /** Shares one of this person's lookups with the community, then their updated list. Resolves to whether both were sent; never throws. */
+  /** Shares one of this person's lookups with the community, then their updated list (private ones left out). Resolves to whether both were sent; never throws. */
   async function publishLookup(entry, via) {
     const session = relaySession();
     const outbox = session?.outbox;
     try {
-      if (typeof outbox?.send !== "function" || outbox.supports?.(TEAM_KIND) !== true) return false;
+      if (entry.private || typeof outbox?.send !== "function" || outbox.supports?.(TEAM_KIND) !== true) return false;
       await outbox.send(lookupEvent(entry, via));
-      const index = indexEvent(history.list());
+      const index = indexEvent(history.list().filter((item) => !item.private));
       await outbox.send(index);
       // The Team list shows this lookup at once, without waiting for a new read.
       if (team.state === "ready" && HEX64.test(session.viewer ?? "")) {
@@ -865,15 +881,17 @@ export function apply(ctx) {
 
   /**
    * The one Enrich Layer lookup the page, the agent and Refresh share: the result goes to the Personal history and
-   * to the team; failures stay in `pending` (a failed Refresh keeps the profile already there).
+   * to the team unless it is private; failures stay in `pending` (a failed Refresh keeps the profile already there).
+   * A private lookup, and any later lookup or Refresh of a person kept private, is saved but never shared.
    */
   const backoff = createBackoff();
-  async function enrich(identifier, { fresh = false, via = "page" } = {}) {
+  async function enrich(identifier, { fresh = false, via = "page", private: isPrivate = false } = {}) {
     pending.set(identifier.key, { identifier, state: "loading", refresh: fresh });
     notifyPending();
     try {
       const { profile, creditCost } = await lookupPerson(ctx.host, readKey(storage), identifier, { backoff, fresh });
-      const entry = history.put(identifier, profile, Date.now(), { creditCost });
+      const keepPrivate = isPrivate || history.get(identifier.key)?.private === true;
+      const entry = history.put(identifier, profile, Date.now(), { creditCost, private: keepPrivate });
       teamProfiles.delete(identifier.key);
       pending.delete(identifier.key);
       notifyPending();
@@ -888,10 +906,11 @@ export function apply(ctx) {
   }
 
   /**
-   * Find before asking: the Personal history, then the team's shared lookups, then Enrich Layer. Resolves to
+   * Find before asking: the Personal history, then the team's shared lookups, then Enrich Layer (kept private when
+   * `private`; reading what is already there shares nothing). Resolves to
    * { entry, source: "history" | "team" | "api", by? } where by is { pubkey, at } for a teammate's lookup.
    */
-  async function lookup(identifier, { via = "page" } = {}) {
+  async function lookup(identifier, { via = "page", private: isPrivate = false } = {}) {
     const own = history.get(identifier.key);
     if (own) return { entry: own, source: "history" };
     const held = teamProfiles.get(identifier.key);
@@ -904,8 +923,16 @@ export function apply(ctx) {
       notifyPending();
       return found;
     }
-    return { entry: await enrich(identifier, { via }), source: "api" };
+    return { entry: await enrich(identifier, { via, private: isPrivate }), source: "api" };
   }
+  /** Shares a private lookup with the team on request: marks it shared and publishes it once. */
+  async function shareLookup(key) {
+    const entry = history.share(key);
+    return entry ? publishLookup(entry, "page") : false;
+  }
+  // The page's Private toggle: for this session only, off by default.
+  let privateMode = false;
+
   /** A lookup already here or shared by the team, without asking Enrich Layer, or null. Never throws. */
   async function earlierLookup(identifier) {
     const own = history.get(identifier.key);
@@ -927,7 +954,10 @@ export function apply(ctx) {
       const name = personName(result.by.pubkey, relaySession()?.viewer);
       return `From ${name === "You" ? "the owner's own" : `${name}'s`} lookup on ${dayOf(result.by.at)}, shared in their Buzz community${none}`;
     }
-    return "Enrich Layer, a new lookup; saved to the owner's history and shared with their Buzz community";
+    return `Enrich Layer, a new lookup; ${savedText(result.entry)}`;
+  }
+  function savedText(entry) {
+    return entry.private ? "saved to the owner's history only, private (not shared with their Buzz community)" : "saved to the owner's history and shared with their Buzz community";
   }
   /** "From Dana's lookup · Dec 3, 2026" or "From your history". */
   function sourceNote(result) {
@@ -943,6 +973,7 @@ export function apply(ctx) {
       "(for example \"enrich this contact jane@acme.com\"), call enrich_contact with that identifier exactly as given. " +
       "It answers from the owner's history or a teammate's earlier lookup when there is one; tell the owner where the result came from (its `source`). " +
       "Pass refresh: true only when the owner explicitly asks for fresh or updated data about that person. " +
+      "Pass private: true when the owner asks to look someone up privately or without sharing it with the team. " +
       "Do not look up people the owner did not name.",
   });
   ctx.agents?.addTool?.({
@@ -953,12 +984,14 @@ export function apply(ctx) {
       "history first, then the lookups their Buzz community shared, and answers from those with no Enrich Layer request; only " +
       "someone nobody has looked up is requested from Enrich Layer, saved to the owner's history and shared with the community. " +
       "With refresh: true it always asks Enrich Layer for freshly fetched data (use only when the owner asks for fresh or updated data). " +
+      "With private: true a new lookup is saved to the owner's history only and not shared with the community (use when the owner asks for a private lookup). " +
       "The full profile appears on the owner's Enrich page.",
     inputSchema: {
       type: "object",
       properties: {
         identifier: { type: "string", description: "A LinkedIn profile URL (linkedin.com/in/<name>), a LinkedIn username, or an email address" },
         refresh: { type: "boolean", default: false, description: "Ask Enrich Layer for freshly fetched data instead of an earlier lookup. Only when the owner explicitly asks for fresh or updated data." },
+        private: { type: "boolean", default: false, description: "Keep a new lookup off the team: saved to the owner's history only, not shared with their Buzz community. When the owner asks to look someone up privately or without sharing." },
       },
       required: ["identifier"],
       additionalProperties: false,
@@ -967,12 +1000,14 @@ export function apply(ctx) {
       const identifier = parseIdentifier(args?.identifier);
       if (identifier.error) throw new Error(`Enrich: ${identifier.error}`);
       if (!readKey(storage)) throw new Error("Enrich: the owner has not added an Enrich Layer API key. They can add it on the Enrich page. Nothing was looked up.");
+      const isPrivate = args?.private === true;
       const answer = (result, source) => JSON.stringify({ ...compactProfile(result.entry.profile, identifier), source }, null, 2);
       try {
         if (args?.refresh === true) {
           // As the panel's Refresh: a freshly fetched profile, saved and shared; a 409 answers with the copy already there.
           try {
-            return answer({ entry: await enrich(identifier, { fresh: true, via: "agent" }) }, "Enrich Layer, freshly fetched just now; saved to the owner's history and shared with their Buzz community");
+            const entry = await enrich(identifier, { fresh: true, via: "agent", private: isPrivate });
+            return answer({ entry }, `Enrich Layer, freshly fetched just now; ${savedText(entry)}`);
           } catch (error) {
             if (error?.kind !== "stale") throw error;
             const kept = await earlierLookup(identifier);
@@ -980,7 +1015,7 @@ export function apply(ctx) {
             return answer(kept, `No fresh copy available from Enrich Layer just now; this is ${agentSource(kept).replace(/^From /, "from ").replace(/; no new Enrich Layer request$/, "")}`);
           }
         }
-        const result = await lookup(identifier, { via: "agent" });
+        const result = await lookup(identifier, { via: "agent", private: isPrivate });
         return answer(result, agentSource(result));
       } catch (error) {
         const state = ERROR_STATES[error?.kind];
@@ -1018,6 +1053,11 @@ export function apply(ctx) {
     try { const media = relaySession()?.media?.(picture, "small"); return typeof media === "string" && media ? media : picture; } catch { return picture; }
   }
 
+  function LockIcon() {
+    return h("svg", { viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
+      LOCK_PATHS.map(([tag, attrs], i) => h(tag, { key: i, ...attrs })));
+  }
+
   function Avatar({ name, src, size }) {
     const [state, setState] = useState("loading");
     return h("span", { className: "el-enrich-avatar", "data-size": size, "aria-hidden": "true" },
@@ -1048,7 +1088,7 @@ export function apply(ctx) {
       h("h3", { className: "el-enrich-card-title" }, "Enrich Layer API key"),
       h("p", null, "Add your key to look people up."),
       h(KeyForm, { onSaved }),
-      h("p", { className: "el-enrich-note" }, "Stored only in Buzz's local storage on this Mac, never shared or synced. Lookups you make, with their results, are shared with your Buzz community. Get a key at enrichlayer.com/dashboard."));
+      h("p", { className: "el-enrich-note" }, "Stored only in Buzz's local storage on this Mac, never shared or synced. Lookups you make, with their results, are shared with your Buzz community unless you turn on Private. Get a key at enrichlayer.com/dashboard."));
   }
 
   /**
@@ -1085,7 +1125,7 @@ export function apply(ctx) {
         h("button", { type: "button", className: "el-enrich-menu-item", "data-variant": "danger", onClick: () => { removeKey(storage); notifyKey(); } }, "Remove key"),
         h("div", { className: "el-enrich-menu-separator", role: "separator" }),
         h("div", { className: "el-enrich-menu-label" }, "History"),
-        h("p", { className: "el-enrich-menu-note" }, "Your history is kept on this Mac; each lookup is also shared with your Buzz community. Clearing it here does not remove what was shared."),
+        h("p", { className: "el-enrich-menu-note" }, "Your history is kept on this Mac; each lookup is also shared with your Buzz community unless it is Private. Clearing it here does not remove what was shared."),
         h("button", { type: "button", className: "el-enrich-menu-item", "data-variant": "danger", disabled: !hasHistory, onClick: () => { history.clear(); pending.clear(); notifyPending(); close(); } }, "Clear history")) : null);
   }
 
@@ -1156,6 +1196,10 @@ export function apply(ctx) {
           Number.isFinite(entry.creditCost) ? h("span", null, creditText(entry.creditCost)) : null,
           formatDay(summary.updatedAt) ? h("span", null, `Data from ${formatDay(summary.updatedAt)}`) : null,
           lookup?.state === "loading" ? h("span", { role: "status" }, "Refreshing…") : null),
+        entry.private && !shared ? h("div", { className: "el-enrich-state", "data-private": "" },
+          h("strong", null, h("span", { className: "el-enrich-private", "aria-hidden": "true" }, h(LockIcon)), "Private lookup"),
+          h("p", null, "Kept in your history only; your team cannot see it. Refreshing keeps it private."),
+          h("div", { className: "el-enrich-row-actions" }, h("button", { type: "button", className: "el-enrich-button", "data-share": "", onClick: () => { shareLookup(entry.key); } }, "Share with team"))) : null,
         formatDay(summary.experienceRestrictedOn) ? h("p", { className: "el-enrich-note", style: { margin: "0 0 var(--space-3, .75rem)" } }, `This person has hidden their work history (recorded since ${formatDay(summary.experienceRestrictedOn)}).`) : null,
         profileSections(entry.profile).map((section) => h(Section, { key: section.title, section }))) : null);
   }
@@ -1171,7 +1215,9 @@ export function apply(ctx) {
     const label = entry ? identifier.label : "";
     return h("li", null, h("button", { type: "button", className: "el-enrich-item", "aria-current": current ? "true" : undefined, "data-state": entry ? "done" : lookup?.state, onClick: () => open(identifier.key) },
       h(Avatar, { name: summary?.name ?? identifier.value, src: summary?.avatar, size: "sm" }),
-      h("span", { className: "el-enrich-name", title: name }, name),
+      h("span", { className: "el-enrich-name", title: name },
+        entry?.private ? h("span", { className: "el-enrich-private", role: "img", "aria-label": "Private", title: "Private: not shared with your team" }, h(LockIcon)) : null,
+        name),
       h("span", { className: "el-enrich-headline", title: headline || undefined }, headline),
       h("span", { className: "el-enrich-company el-enrich-col-wide", title: company || undefined }, company),
       h("span", { className: "el-enrich-id el-enrich-col-wide", title: label || undefined }, label),
@@ -1204,6 +1250,8 @@ export function apply(ctx) {
     const apiKey = useKey();
     const teamList = useTeam();
     const [view, setViewState] = useState(readView);
+    const [isPrivate, setPrivateState] = useState(privateMode);
+    const setPrivate = (next) => { privateMode = next; setPrivateState(next); };
     const [note, setNote] = useState("");
     const [query, setQuery] = useState("");
     const [problem, setProblem] = useState("");
@@ -1235,7 +1283,7 @@ export function apply(ctx) {
     function show(identifier) {
       setNote("");
       open(identifier.key);
-      lookup(identifier).then((result) => setNote(sourceNote(result)), () => {}); // the panel and the row show a failure
+      lookup(identifier, { private: isPrivate }).then((result) => setNote(sourceNote(result)), () => {}); // the panel and the row show a failure
     }
     function submit(event) {
       event?.preventDefault?.();
@@ -1264,7 +1312,7 @@ export function apply(ctx) {
     const teamSection = h("section", { "aria-label": "Team lookups" },
       h("div", { className: "el-enrich-caption" },
         h("h2", null, teamList.rows.length ? `Team · ${teamList.rows.length}` : "Team"),
-        h("p", { className: "el-enrich-hint", "data-invalid": invalid ? "" : undefined, "aria-live": "polite" }, status || "Lookups you make are shared with your Buzz community.")),
+        h("p", { className: "el-enrich-hint", "data-invalid": invalid ? "" : undefined, "aria-live": "polite" }, status || "Lookups you make are shared with your Buzz community, except Private ones.")),
       teamList.rows.length
         ? h("div", { className: "el-enrich-table", "data-view": "team" },
           h("div", { className: "el-enrich-list-head", "aria-hidden": "true" },
@@ -1294,7 +1342,11 @@ export function apply(ctx) {
             query ? h("button", { type: "button", className: "el-enrich-clear", "aria-label": "Clear", title: "Clear",
               onClick: () => { setQuery(""); setProblem(""); inputRef.current?.focus?.(); } },
               h("svg", { viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", "aria-hidden": "true" }, h("path", { d: "M4.5 4.5l7 7M11.5 4.5l-7 7" }))) : null),
-          h("button", { type: "submit", className: "el-enrich-button", "data-variant": "prominent", disabled: !apiKey || !parsed || Boolean(parsed.error) }, "Look up")),
+          h("button", { type: "submit", className: "el-enrich-button", "data-variant": "prominent", disabled: !apiKey || !parsed || Boolean(parsed.error) }, "Look up"),
+          // Private: new lookups stay in the Personal history and are not shared. This session only, off by default.
+          h("button", { type: "button", className: "el-enrich-button el-enrich-toggle", "data-private-toggle": "", "aria-pressed": isPrivate ? "true" : "false",
+            title: isPrivate ? "Private is on: new lookups are not shared with your team" : "Look people up without sharing them with your team", onClick: () => setPrivate(!isPrivate) },
+            h(LockIcon), "Private")),
         h("div", { className: "el-enrich-segmented", role: "group", "aria-label": "Whose lookups" },
           [["personal", "Personal"], ["team", "Team"]].map(([id, label]) => h("button", { key: id, type: "button", "data-view": id, "aria-pressed": view === id ? "true" : "false", onClick: () => setView(id) }, label))),
         apiKey ? h(SettingsMenu, { hasHistory: shown > 0 }) : null),
