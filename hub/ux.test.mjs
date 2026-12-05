@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CATALOG, PROFILE_KIND, ROSTER_KIND, STATUS_D, STATUS_KIND, lastCheckedAt, rowChip } from "./plugin.js";
+import { CATALOG, CHECK_RESULT_KEY, CHECK_RESULT_MS, PROFILE_KIND, ROSTER_KIND, STATUS_D, STATUS_KIND, VERSION, lastCheckedAt, rowChip } from "./plugin.js";
 import { fakeReact, find, mount, render, statefulReact, text } from "./test-helpers.mjs";
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -142,10 +142,36 @@ test("toolbar: one placement, stable Check for updates label, 'Checking…' show
     tree = renderOnce(main);
     assert.equal(check().props.disabled, false);
     assert.equal(last(), "Last check failed just now: could not reach GitHub", "a failed check says when and why, not 'Not checked yet'");
+    assert.equal(find(toolbar(), (n) => n.props?.["data-el-last-checked"] !== undefined)[0].props.role, "status", "screen readers hear the result");
+    const record = JSON.parse(globalThis.localStorage.getItem(CHECK_RESULT_KEY));
+    assert.equal(record.version, VERSION);
+    assert.equal(record.result.outcome, "failed");
+    assert.ok(record.endedAt >= record.at);
     assert.equal(refreshed, 0, "Buzz's checker is never asked");
   } finally {
     m.stop();
+    globalThis.localStorage.removeItem(CHECK_RESULT_KEY);
     if (nav) Object.defineProperty(globalThis, "navigator", nav); else delete globalThis.navigator;
+  }
+});
+
+test("toolbar: the last run's result from CHECK_RESULT_KEY, also from the EL Hub this one replaced, then 'Checked <age>'", () => {
+  const lastLine = (p) => text(find(p.view(), (n) => n.props?.["data-el-last-checked"] !== undefined)[0]);
+  const show = (record) => {
+    globalThis.localStorage.setItem(CHECK_RESULT_KEY, JSON.stringify(record));
+    const p = page({ statuses: allInstalled() });
+    try { return lastLine(p); } finally { p.stop(); }
+  };
+  const now = Date.now();
+  try {
+    assert.equal(show({ at: now - 5_000, version: VERSION, endedAt: now - 1_000, result: { outcome: "applied", output: "enrichlayer.linear installed, current\n" } }),
+      "Everything is up to date · checked just now");
+    assert.match(show({ at: now - 5_000, version: VERSION, endedAt: now - 1_000, result: { outcome: "applied", output: "Updated Linear (enrichlayer.linear) at abc\n" } }),
+      /^Updated Linear( to \d+\.\d+\.\d+)?$/);
+    assert.equal(show({ at: now - 5_000, version: "0.0.1" }), `EL Hub updated to ${VERSION}`, "Buzz loaded this EL Hub in place of the one that ran the check");
+    assert.equal(show({ at: now - CHECK_RESULT_MS - 5_000, version: VERSION, endedAt: now - CHECK_RESULT_MS - 1, result: { outcome: "unchanged" } }), "Not checked yet", "a minute later: back to the last check time");
+  } finally {
+    globalThis.localStorage.removeItem(CHECK_RESULT_KEY);
   }
 });
 

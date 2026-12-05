@@ -11,6 +11,7 @@ import {
   buildStatusPayload, buildTeamRows, isStableVersion, parseBuzzVersions, parseStatusEvent, personDetails, reportKey, OTHER_COPY_TEXT,
   runSilentUpdate, silentBuzz, statusCounts, statusLine, statusTitle, teamStatusLine, teamSummary, unsupportedBuzzText, updateNotifications, updateOffer, awaitsBuzzodz, unsupportedBuzzDetail,
   SILENT_PROBLEMS, ageText, nonMacText, otherSourceText, silentProblem, lastCheckText,
+  CHECK_RESULT_MS, SILENT_RUN_LIMIT_MS, VERSION, checkRecordResult, checkResultText,
 } from "./plugin.js";
 import { announced, fakeReact, find, mapStorage, mount, render, text } from "./test-helpers.mjs";
 
@@ -253,6 +254,58 @@ test("lastCheckText: when EL Hub last checked, or when its last attempt failed a
   assert.equal(lastCheckText({ outcome: "failed", at: now, unsupported: { version: "1.0.1", stable: "1.0.11" } }, 0, now), `Checked ${ageText(now, now)}: automatic updates can't run on Buzz 1.0.1`);
   assert.equal(lastCheckText({ outcome: "skipped", reason: "not macOS", at: now }, 0, now), "Automatic updates are macOS only");
   assert.equal(lastCheckText({ outcome: "skipped", reason: "another update run is in progress", at: now }, 0, now), "Not checked yet");
+});
+
+test("checkResultText: what Check for updates, Update and Update all found, for a minute after the run", () => {
+  const now = 10 * 3_600_000;
+  const names = { "enrichlayer.hub": "EL Hub", "enrichlayer.linear": "Linear", "enrichlayer.deck": "Deck", "enrichlayer.unfurl": "Unfurl" };
+  const versions = { "enrichlayer.linear": "1.6.2", "enrichlayer.deck": "1.0.1" };
+  const versionOf = (id) => versions[id];
+  const ran = (result, { endedAt = now - 2_000, version = VERSION } = {}) => ({ at: now - 10_000, version, endedAt, result: checkRecordResult(result) });
+  const say = (record, opts = {}) => checkResultText({ record, now, names, versionOf, ...opts });
+  const current = "enrichlayer.hub installed, current\nenrichlayer.linear installed, current\n";
+
+  // Nothing to do: the owner's case (every plugin "installed, current").
+  assert.equal(say(ran({ outcome: "applied", output: current, policyInstalled: true, log: ["x"] })), "Everything is up to date · checked just now");
+  assert.equal(say(ran({ outcome: "unchanged" })), "Everything is up to date · checked just now");
+  assert.equal(say(ran({ outcome: "applied", output: current }), { outdated: ["enrichlayer.linear"] }),
+    "Nothing new to install: the team's plugin list does not have the newer version yet · checked just now", "a row still behind: not 'up to date'");
+
+  // Applied: names and versions from the run's report.
+  assert.equal(say(ran({ outcome: "applied", output: "Updated Linear (enrichlayer.linear) at abc123\n" })), "Updated Linear to 1.6.2");
+  assert.equal(say(ran({ outcome: "applied", output: "Updated Unfurl (enrichlayer.unfurl) at abc123\n" })), "Updated Unfurl", "no version known: the name only");
+  assert.equal(say(ran({ outcome: "applied", output: "Updated Linear (enrichlayer.linear) at a1\nInstalled Deck (enrichlayer.deck) at b2\nUpdated Unfurl (enrichlayer.unfurl) at c3\n" })),
+    "Updated 3 plugins: Linear, Deck, Unfurl");
+
+  // EL Hub itself: the EL Hub that ran it (Buzz is about to reload it), and the one Buzz loaded in its place.
+  const hubOutput = { outcome: "applied", output: "Updated EL Hub (enrichlayer.hub) at abc123\n" };
+  assert.equal(say(ran(hubOutput)), "EL Hub updated; it reloads by itself");
+  versions["enrichlayer.hub"] = "99.0.0";
+  assert.equal(say(ran(hubOutput)), "EL Hub updated to 99.0.0; it reloads by itself", "a newer EL Hub seen in a report");
+  versions["enrichlayer.hub"] = VERSION;
+  assert.equal(say(ran(hubOutput)), "EL Hub updated; it reloads by itself", "never 'to' the version already running");
+  assert.equal(say(ran({ outcome: "applied", output: `${hubOutput.output}Updated Linear (enrichlayer.linear) at abc123\n` })),
+    "EL Hub updated; it reloads by itself; also updated Linear to 1.6.2");
+  const started = { at: now - 10_000, version: "0.0.1" }; // recorded by the replaced EL Hub before its run ended
+  assert.equal(say(started), `EL Hub updated to ${VERSION}`);
+  assert.equal(say(ran(hubOutput, { version: "0.0.1" })), `EL Hub updated to ${VERSION}`);
+  assert.equal(say(ran({ outcome: "applied", output: current }, { version: "0.0.1" })), `EL Hub updated to ${VERSION}`, "Buzz replaced it during the run");
+  assert.equal(say({ at: now - 10_000, version: VERSION }), null, "this EL Hub's own run, still going (or never ended): no result");
+  assert.equal(say({ ...started, at: now - SILENT_RUN_LIMIT_MS }), null, "a run that started too long ago");
+
+  // Waiting for Buzz's review, could not install, failed, unsupported: the existing texts.
+  assert.match(say(ran({ outcome: "applied", output: "enrichlayer.linear installed, update available\n", policyInstalled: true })), /^Linear asks for different access.* Choose Update: Buzz opens its review/);
+  assert.match(say(ran({ outcome: "applied", output: "Could not apply managed plugin enrichlayer.deck: fetch failed\n" })), /^EL Hub's updater could not install Deck/);
+  assert.equal(say(ran({ outcome: "failed", problem: "download", reason: "policy: HTTP 503" })), "Last check failed just now: could not reach GitHub");
+  assert.equal(say(ran({ outcome: "failed", reason: "no buzzodz", unsupported: { version: "1.0.1", stable: "1.0.11" } })), "Checked just now: automatic updates can't run on Buzz 1.0.1");
+  assert.equal(say(ran({ outcome: "skipped", reason: "not macOS" })), "Automatic updates are macOS only");
+  assert.equal(say(ran({ outcome: "skipped", reason: "another update run is in progress" })), "EL Hub is already updating team plugins; nothing to do.");
+
+  // A minute after the run ended the toolbar says "Checked <age>" again (lastCheckText).
+  assert.equal(say(ran({ outcome: "unchanged" }, { endedAt: now - CHECK_RESULT_MS })), null);
+  assert.notEqual(say(ran({ outcome: "unchanged" }, { endedAt: now - CHECK_RESULT_MS + 1 })), null);
+  assert.equal(say(null), null);
+  assert.deepEqual(Object.keys(checkRecordResult({ outcome: "applied", output: "x", log: ["y"], at: 1, policySha: "z" })), ["outcome", "output"], "only what the text needs is stored");
 });
 
 test("a failed silent run names its problem, so each failure gets its own sentence", async () => {

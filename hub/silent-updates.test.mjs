@@ -490,19 +490,22 @@ test("team policy: version 2, every catalog plugin updates automatically, instal
   assert.equal((await verifyDetached(SUMS, sig, POLICY_MARKER, signer)).ok, false);
 });
 
-test("a candidate that arrives mid-run gets one more run after it", async () => {
+test("a candidate (or Check for updates) that arrives mid-run gets one more run after it, and its result", async () => {
   let runs = 0;
   const releases = [];
-  const go = silentUpdater(() => { runs++; return new Promise((r) => releases.push(r)); });
+  const go = silentUpdater(() => { runs++; const n = runs; return new Promise((r) => releases.push(() => r(`run ${n}`))); });
   const a = go();
   await new Promise((r) => setImmediate(r));
-  assert.equal(go({ again: true }), a);
-  assert.equal(go({ again: true }), a, "several mid-run calls add a single follow-up");
+  const b = go({ again: true });
+  assert.notEqual(b, a, "the caller waits for the follow-up, which downloads the policy after the call");
+  assert.equal(go({ again: true }), b, "several mid-run calls add a single follow-up");
+  assert.equal(go(), a, "a poll joins the running one");
   releases.shift()();
-  await a;
+  assert.equal(await a, "run 1");
   await new Promise((r) => setImmediate(r));
   assert.equal(runs, 2);
   releases.shift()();
+  assert.equal(await b, "run 2");
   await new Promise((r) => setImmediate(r));
   assert.equal(runs, 2);
 });
