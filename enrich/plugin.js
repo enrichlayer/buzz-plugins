@@ -32,6 +32,8 @@ export const COMPANY_SEARCH_URL = "https://api.enrichlayer.com/v3/company/search
 /** Using a key calls the Enrich Layer API, which these cover; the key card and the Settings menu link to both. */
 export const TERMS_URL = "https://enrichlayer.com/terms-of-use";
 export const PRIVACY_URL = "https://enrichlayer.com/privacy-policy";
+const SEARCH_PLACEHOLDER = "Look up a person by work email or profile URL, or a company by name or website";
+const SEARCH_LABEL = "Work email, profile URL, company name or website";
 export const KEY_STORAGE = "enrichlayer.enrich.api-key.v1";
 export const HISTORY_STORAGE = "enrichlayer.enrich.history.v1";
 /** The window event every write to the history sends, so other copies of the plugin in this window re-read it. */
@@ -1812,9 +1814,27 @@ export function apply(ctx) {
   function retry(identifier) {
     enrich({ key: identifier.key, kind: identifier.kind, value: identifier.value, label: identifier.label }).catch(() => {});
   }
+  // Buzz's own controls (docs/plugin-authoring-guide.md "UI"; src/features/plugin-ui/contract.ts, the same at v1.0.11
+  // and v1.0.12-preview.5): an optional service, so a host without it gets the plugin's own markup below.
+  const hostUi = (() => {
+    try { const ui = ctx.reflect?.get?.("ui"); return ["Button", "Input", "Field", "Switch", "Dialog"].every((name) => typeof ui?.[name] === "function") ? ui : null; } catch { return null; }
+  })();
+  const HostMenu = typeof hostUi?.Menu === "function" ? hostUi.Menu : null;
+  /**
+   * A text button: Buzz's Button (variant prominent, subtle, ghost or destructive), wrapped in a span when it needs our
+   * class or a data-* hook, which the host's Button does not take; else our own capsule.
+   */
+  function Button({ variant = "subtle", size = "sm", type = "button", disabled = false, onClick, title, label, form, className, hook, children }) {
+    if (hostUi) {
+      const button = h(hostUi.Button, { variant, size, type, disabled, form, title, "aria-label": label, onClick: onClick && (() => onClick()) }, children);
+      return className || hook ? h("span", { className: `el-enrich-host-button${className ? ` ${className}` : ""}`, ...hook }, button) : button;
+    }
+    return h("button", { type, form, disabled, title, "aria-label": label, onClick, className: `el-enrich-button${className ? ` ${className}` : ""}`,
+      "data-variant": variant === "destructive" ? "danger" : variant === "subtle" ? undefined : variant, ...hook }, children);
+  }
   function RetryButton({ identifier, apiKey, className }) {
-    return h("button", { type: "button", className: `el-enrich-button${className ? ` ${className}` : ""}`, "data-retry": "", disabled: !apiKey,
-      "aria-label": `Retry ${identifier.label}`, title: apiKey ? "Ask Enrich Layer again" : "Add your Enrich Layer API key to retry", onClick: () => retry(identifier) }, "Retry");
+    return h(Button, { className, hook: { "data-retry": "" }, disabled: !apiKey, label: `Retry ${identifier.label}`,
+      title: apiKey ? "Ask Enrich Layer again" : "Add your Enrich Layer API key to retry", onClick: () => retry(identifier) }, "Retry");
   }
   function useKey() {
     useSyncExternalStore(subscribeKey, () => keyVersion);
@@ -1828,6 +1848,12 @@ export function apply(ctx) {
   }
   /** One on/off setting in the Settings menu: a switch with its label and a short note under it. */
   function SettingSwitch({ label, note, checked, onChange, organizationDefault = false }) {
+    if (hostUi) {
+      return h("div", { className: "el-enrich-setting", "data-host-switch": "" },
+        h(hostUi.Switch, { label, checked, onCheckedChange: onChange }),
+        h("p", { className: "el-enrich-note" }, note),
+        organizationDefault ? h("p", { className: "el-enrich-note", "data-organization-default": "" }, "Set by your organization") : null);
+    }
     return h("label", { className: "el-enrich-menu-switch" },
       h("input", { type: "checkbox", role: "switch", checked, onChange: (event) => onChange(event.target.checked) }),
       h("span", null, h("span", { className: "el-enrich-menu-switch-label" }, label), h("span", { className: "el-enrich-menu-note" }, note),
@@ -1857,6 +1883,22 @@ export function apply(ctx) {
       h("circle", { cx: 11.1, cy: 11.2, r: 2.1 }),
       h("path", { d: "M7 11c.6-.5 1.4-.5 2 0" }));
   }
+  const strokeIcon = (...paths) => h("svg", { viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, ...paths);
+  /** Your lookups: one person. */
+  function PersonIcon() {
+    return strokeIcon(h("circle", { cx: 8, cy: 5.25, r: 2.75 }), h("path", { d: "M2.75 14c.4-2.9 2.6-4.5 5.25-4.5s4.85 1.6 5.25 4.5" }));
+  }
+  /** Team lookups: two people. */
+  function PeopleIcon() {
+    return strokeIcon(h("circle", { cx: 6, cy: 5.5, r: 2.5 }), h("path", { d: "M1.5 14c.35-2.6 2.1-4 4.5-4s4.15 1.4 4.5 4" }),
+      h("path", { d: "M10.25 3.2a2.5 2.5 0 0 1 0 4.6M12 10.2c1.4.5 2.3 1.8 2.5 3.8" }));
+  }
+  /** Settings: a gear. */
+  function GearIcon() {
+    return strokeIcon(h("circle", { cx: 8, cy: 8, r: 2 }),
+      h("path", { d: "M8 1.75v1.5M8 12.75v1.5M14.25 8h-1.5M3.25 8h-1.5M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06M12.42 12.42l-1.06-1.06M4.64 4.64 3.58 3.58" }),
+      h("circle", { cx: 8, cy: 8, r: 4.5 }));
+  }
 
   function Avatar({ name, src, size }) {
     const [state, setState] = useState("loading");
@@ -1874,6 +1916,14 @@ export function apply(ctx) {
       event?.preventDefault?.();
       try { saveKey(storage, draft); setDraft(""); setProblem(""); notifyKey(); onSaved?.(); } catch (error) { setProblem(error.message); }
     };
+    if (hostUi) {
+      return h(React.Fragment, null,
+        h("form", { className: "el-enrich-row-actions", onSubmit: save },
+          h("span", { className: "el-enrich-host-field" }, h(hostUi.Input, { type: "password", placeholder: replace ? "Replace with a new key" : "Paste your API key",
+            "aria-label": "Enrich Layer API key", value: draft, onValueChange: (value) => { setDraft(value); setProblem(""); } })),
+          h(Button, { type: "submit", variant: "prominent", size: "md", disabled: !draft.trim() }, replace ? "Replace" : "Save key")),
+        problem ? h("p", { role: "alert", className: "el-enrich-note" }, problem) : null);
+    }
     return h(React.Fragment, null,
       h("form", { className: "el-enrich-row-actions", onSubmit: save },
         h("input", { className: "el-enrich-key", type: "password", autoComplete: "off", spellCheck: false, placeholder: replace ? "Replace with a new key" : "Paste your API key",
@@ -1903,6 +1953,77 @@ export function apply(ctx) {
    * Escape and a click outside close it; its content is drawn only while it is open.
    */
   function SettingsMenu({ hasHistory }) {
+    return HostMenu ? h(HostSettingsMenu, { hasHistory }) : h(OwnSettingsMenu, { hasHistory });
+  }
+
+  /** A Dialog body inside Buzz's portal: our root attribute, so the plugin's scoped notes and spacing apply there too. */
+  const dialogBody = (...children) => h("div", { "data-el-enrich": "", className: "el-enrich-dialog-body" }, ...children);
+
+  /** Asks before something that cannot be undone: Cancel, then the destructive action. */
+  function ConfirmDialog({ open, onOpenChange, title, description, confirm, onConfirm }) {
+    return h(hostUi.Dialog, { open, onOpenChange, title, description, size: "compact",
+      actions: h(React.Fragment, null,
+        h(hostUi.Button, { onClick: () => onOpenChange(false) }, "Cancel"),
+        h(hostUi.Button, { variant: "destructive", onClick: () => { onConfirm(); onOpenChange(false); } }, confirm)) });
+  }
+
+  /** Replaces the saved key: Buzz's Field and Input, Cancel then Replace key, and the terms the key is used under. */
+  function KeyDialog({ open, onOpenChange }) {
+    const [draft, setDraft] = useState("");
+    const [problem, setProblem] = useState("");
+    const formId = "el-enrich-key-dialog";
+    const change = (next) => { if (!next) { setDraft(""); setProblem(""); } onOpenChange(next); };
+    const save = (event) => {
+      event?.preventDefault?.();
+      try { saveKey(storage, draft); notifyKey(); change(false); } catch (error) { setProblem(error.message); }
+    };
+    return h(hostUi.Dialog, { open, onOpenChange: change, title: "Enrich Layer API key", size: "compact", dismissOnOutsideClick: !draft,
+      description: "Saved only in Buzz's local storage on this computer, never shared or synced.",
+      actions: h(React.Fragment, null,
+        h(hostUi.Button, { onClick: () => change(false) }, "Cancel"),
+        h(hostUi.Button, { variant: "prominent", type: "submit", form: formId, disabled: !draft.trim() }, "Replace key")) },
+      dialogBody(
+        h("form", { id: formId, onSubmit: save },
+          h(hostUi.Field, { label: "New key", error: problem || undefined },
+            h(hostUi.Input, { type: "password", placeholder: "Paste your API key", value: draft, onValueChange: (value) => { setDraft(value); setProblem(""); } }))),
+        h(TermsNote, { className: "el-enrich-note" }, "Using a key means you agree to the Enrich Layer ")));
+  }
+
+  /**
+   * Settings on Buzz's Menu (a gear icon button): the key, the agent and team switches (in a Dialog: a Menu holds only
+   * actions), Clear history and Remove key, each confirmed in a Dialog.
+   */
+  function HostSettingsMenu({ hasHistory }) {
+    const settings = useSettings();
+    const [dialog, setDialog] = useState(null);
+    const closeOn = (open) => { if (!open) setDialog(null); };
+    const items = [
+      { label: "Replace API key…", onSelect: () => setDialog("key") },
+      { label: "Agent and team…", onSelect: () => setDialog("settings") },
+      { label: "Clear history…", tone: "destructive", disabled: !hasHistory, onSelect: () => setDialog("clear") },
+      { label: "Remove API key…", tone: "destructive", onSelect: () => setDialog("remove") },
+    ];
+    return h(React.Fragment, null,
+      h("span", { className: "el-enrich-host-menu", "data-settings-menu": "" }, h(HostMenu, { items, "aria-label": "Settings", icon: h(GearIcon), align: "end" })),
+      h(KeyDialog, { open: dialog === "key", onOpenChange: closeOn }),
+      h(hostUi.Dialog, { open: dialog === "settings", onOpenChange: closeOn, title: "Agent and team",
+        actions: h(hostUi.Button, { variant: "prominent", onClick: () => setDialog(null) }, "Done") },
+        dialogBody(
+          h(SettingSwitch, { label: "Ask before my agent looks someone up", note: "Your agent asks you in Buzz before it uses credits. People already in your history are answered without asking.",
+            checked: settings.askAgent, organizationDefault: followsTeamDefault(storage, ASK_AGENT_STORAGE), onChange: (on) => saveSetting(ASK_AGENT_STORAGE, on ? "on" : "off") }),
+          h(SettingSwitch, { label: "Share lookups with my community", note: "Your lookups are published to your Buzz community, without emails, phone numbers or posts, and you see theirs.",
+            checked: settings.teamSharing, organizationDefault: followsTeamDefault(storage, TEAM_SHARING_STORAGE), onChange: (on) => { saveSetting(TEAM_SHARING_STORAGE, on ? "on" : "off"); readTeam(); } }))),
+      h(ConfirmDialog, { open: dialog === "clear", onOpenChange: closeOn, title: "Clear your history?", confirm: "Clear history",
+        description: settings.teamSharing
+          ? "Your history is kept on this computer; each lookup is also shared with your Buzz community unless it is Private. Clearing it here does not remove what was shared."
+          : "Your history is kept on this computer and is not shared.",
+        onConfirm: () => { history.clear(); pending.clear(); notifyPending(); } }),
+      h(ConfirmDialog, { open: dialog === "remove", onOpenChange: closeOn, title: "Remove your API key?", confirm: "Remove key",
+        description: "Lookups stop until you add a key again. Your history stays on this computer.",
+        onConfirm: () => { removeKey(storage); notifyKey(); } }));
+  }
+
+  function OwnSettingsMenu({ hasHistory }) {
     const menu = useRef(null);
     const settings = useSettings();
     const [open, setOpen] = useState(false);
@@ -1924,8 +2045,7 @@ export function apply(ctx) {
       close();
     };
     return h("details", { ref: menu, className: "el-enrich-menu", onToggle: (event) => setOpen(event.currentTarget.open), onKeyDown },
-      h("summary", { "aria-label": "Settings: API key, agent, team sharing and history" }, "Settings",
-        h("svg", { className: "el-enrich-menu-chevron", viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, h("path", { d: "M4 6l4 4 4-4" }))),
+      h("summary", { "aria-label": "Settings", title: "Settings" }, h(GearIcon)),
       open ? h("div", { className: "el-enrich-menu-popup" },
         h("div", { className: "el-enrich-menu-label" }, "Enrich Layer API key"),
         h("p", { className: "el-enrich-menu-note" }, "Saved only in Buzz's local storage on this computer, never shared or synced."),
@@ -1989,8 +2109,7 @@ export function apply(ctx) {
           item.body ? h("span", { className: "el-enrich-entry-body" }, item.body) : null);
       }),
       section.chips ? h("ul", { className: "el-enrich-chips" }, section.chips.map((chip, i) => h("li", { key: i }, chip))) : null,
-      shown.length < items.length ? h("button", { type: "button", className: "el-enrich-button el-enrich-show-all", "data-variant": "ghost", "data-show-all": "",
-        "aria-expanded": "false", onClick: () => setExpanded(true) }, `Show all ${items.length}`) : null,
+      shown.length < items.length ? h(Button, { variant: "ghost", className: "el-enrich-show-all", hook: { "data-show-all": "" }, onClick: () => setExpanded(true) }, `Show all ${items.length}`) : null,
       note ? h("p", { className: "el-enrich-note" }, note) : null);
   }
 
@@ -2037,7 +2156,7 @@ export function apply(ctx) {
           h("div", { style: { minWidth: 0 } }, h("h1", null, summary.name), summary.headline ? h("p", null, summary.headline) : null,
             summary.currentCompanies.length ? h("p", { "data-current-companies": "" }, summary.currentCompanies.join(" · ")) : null,
             summary.location ? h("p", null, summary.location) : null),
-          h("button", { type: "button", className: "el-enrich-button", "data-refresh": "", disabled: !apiKey || lookup?.state === "loading",
+          h(Button, { hook: { "data-refresh": "" }, disabled: !apiKey || lookup?.state === "loading",
             title: apiKey ? "Ask Enrich Layer for fresh data about this person" : "Add your Enrich Layer API key to refresh", onClick: refresh }, "Refresh")),
         h("p", { className: "el-enrich-links" },
           summary.links.map((link) => h("a", { key: link.label, href: link.url, target: "_blank", rel: "noopener noreferrer" }, link.label)),
@@ -2049,7 +2168,7 @@ export function apply(ctx) {
         entry.private && !shared ? h("div", { className: "el-enrich-state", "data-private": "" },
           h("strong", null, h("span", { className: "el-enrich-private", "aria-hidden": "true" }, h(LockIcon)), "Private lookup"),
           h("p", null, "Kept in your history only; your team cannot see it. Refreshing keeps it private."),
-          readTeamSharing(storage) ? h("div", { className: "el-enrich-row-actions" }, h("button", { type: "button", className: "el-enrich-button", "data-share": "", onClick: () => { shareLookup(entry.key); } }, "Share with team")) : null) : null,
+          readTeamSharing(storage) ? h("div", { className: "el-enrich-row-actions" }, h(Button, { hook: { "data-share": "" }, onClick: () => { shareLookup(entry.key); } }, "Share with team")) : null) : null,
         formatDay(summary.experienceRestrictedOn) ? h("p", { className: "el-enrich-note", style: { margin: "0 0 var(--space-3, .75rem)" } }, `This person has hidden their work history (recorded since ${formatDay(summary.experienceRestrictedOn)}).`) : null,
         sections.map((section) => h(Section, { key: section.title, section, note: section.title === "Recent activity" ? trimmedNote : "" })),
         trimmedNote && !sections.some((section) => section.title === "Recent activity")
@@ -2202,6 +2321,8 @@ export function apply(ctx) {
     const relayConnection = useSyncExternalStore(ctx.relay?.subscribe ?? (() => () => {}), ctx.relay?.snapshot ?? (() => null), ctx.relay?.snapshot ?? (() => null));
     const split = canPanel ? panelUi.useSplit(relayConnection?.scope, "enrichlayer.enrich.person", 440, 316) : null;
     const inputRef = useRef(null);
+    const formRef = useRef(null);
+    const focusSearch = () => (inputRef.current ?? formRef.current?.querySelector?.("input"))?.focus?.();
     function open(key) {
       if (!canPanel) { setInline(key); return; }
       setTabs((current) => (current.includes(key) ? current : [...current, key]));
@@ -2262,7 +2383,7 @@ export function apply(ctx) {
     const selected = canPanel ? tab : inline;
     if (!canPanel && inline) {
       return h("div", { "data-el-enrich": "", style: { height: "100%", display: "grid", gridTemplateRows: "auto minmax(0,1fr)" } },
-        h("div", { style: { padding: "var(--space-3, .75rem) var(--space-panel-inset, 1.5rem) 0" } }, h("button", { type: "button", className: "el-enrich-button", "data-variant": "ghost", onClick: () => setInline(null) }, "← Back to history")),
+        h("div", { style: { padding: "var(--space-3, .75rem) var(--space-panel-inset, 1.5rem) 0" } }, h(Button, { variant: "ghost", onClick: () => setInline(null) }, "← Back to history")),
         h(inline.startsWith("company:") ? CompanyDetail : Detail, { entryKey: inline }));
     }
     // What the field will look up, or why it cannot; a half-typed value stays quiet until it is a few characters long.
@@ -2326,26 +2447,30 @@ export function apply(ctx) {
     const browse = h("div", { "data-el-enrich": "" }, h("div", { className: "el-enrich-page" },
       h("header", { className: "el-enrich-head" }, h("h1", { className: "el-enrich-brand" },
         h("svg", { viewBox: "0 0 330 60", role: "img", "aria-label": "Enrich Layer" }, LOGOTYPE_PATHS.map(([tag, attrs], i) => h(tag, { key: i, ...attrs }))))),
-      apiKey ? null : h(KeyCard, { onSaved: () => inputRef.current?.focus?.() }),
-      // One toolbar row: the search field (icon inside, Enter looks up, × clears), Look up, then Settings.
+      apiKey ? null : h(KeyCard, { onSaved: focusSearch }),
+      // One toolbar row: the search field (Enter looks up), Look up, then one tight cluster of icon controls: Don't share,
+      // Your lookups | Team lookups, Settings.
       h("div", { className: "el-enrich-toolbar" },
-        h("form", { role: "search", onSubmit: submit },
-          h("label", { className: "el-enrich-search" },
+        h("form", { role: "search", onSubmit: submit, ref: formRef },
+          hostUi ? h("span", { className: "el-enrich-host-field" }, h(hostUi.Input, { value: query, disabled: !apiKey, placeholder: SEARCH_PLACEHOLDER, "aria-label": SEARCH_LABEL,
+            onValueChange: (value) => { setQuery(value); setProblem(""); } })) : h("label", { className: "el-enrich-search" },
             h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
               h("circle", { cx: 11, cy: 11, r: 7 }), h("path", { d: "m20 20-3.5-3.5" })),
-            h("input", { ref: inputRef, type: "search", value: query, disabled: !apiKey, enterKeyHint: "search", placeholder: "Look up a person by work email or profile URL, or a company by name or website", "aria-label": "Work email, profile URL, company name or website",
+            h("input", { ref: inputRef, type: "search", value: query, disabled: !apiKey, enterKeyHint: "search", placeholder: SEARCH_PLACEHOLDER, "aria-label": SEARCH_LABEL,
               "aria-invalid": invalid ? "true" : undefined, onChange: (event) => { setQuery(event.target.value); setProblem(""); } }),
             query ? h("button", { type: "button", className: "el-enrich-clear", "aria-label": "Clear", title: "Clear",
               onClick: () => { setQuery(""); setProblem(""); inputRef.current?.focus?.(); } },
               h("svg", { viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", "aria-hidden": "true" }, h("path", { d: "M4.5 4.5l7 7M11.5 4.5l-7 7" }))) : null),
-          h("button", { type: "submit", className: "el-enrich-button", "data-variant": "prominent", disabled: !apiKey || !parsed || Boolean(parsed.error) }, "Look up"),
+          h(Button, { type: "submit", variant: "prominent", size: hostUi ? "md" : "sm", disabled: !apiKey || !parsed || Boolean(parsed.error) }, "Look up")),
+        h("div", { className: "el-enrich-tools" },
           // Don't share this lookup: the next lookup stays in the Personal history and is not shared; it then goes back off.
           teamSharing && h("button", { type: "button", className: "el-enrich-incognito", "data-private-toggle": "", "aria-pressed": isPrivate ? "true" : "false",
             "aria-label": isPrivate ? "This lookup won't be shared" : "Don't share this lookup", title: isPrivate ? "This lookup won't be shared" : "Don't share this lookup",
-            onClick: () => setPrivate(!isPrivate) }, h(IncognitoIcon))),
-        h("div", { className: "el-enrich-segmented", role: "group", "aria-label": "Whose lookups" },
-          [["personal", "Personal"], ["team", "Team"]].map(([id, label]) => h("button", { key: id, type: "button", "data-view": id, "aria-pressed": view === id ? "true" : "false", onClick: () => setView(id) }, label))),
-        apiKey ? h(SettingsMenu, { hasHistory: shown > 0 }) : null),
+            onClick: () => setPrivate(!isPrivate) }, h(IncognitoIcon)),
+          h("div", { className: "el-enrich-segmented", "data-icons": "", role: "group", "aria-label": "Whose lookups" },
+            [["personal", "Your lookups", PersonIcon], ["team", "Team lookups", PeopleIcon]].map(([id, label, Icon]) => h("button", { key: id, type: "button", "data-view": id,
+              "aria-pressed": view === id ? "true" : "false", "aria-label": label, title: label, onClick: () => setView(id) }, h(Icon)))),
+          apiKey ? h(SettingsMenu, { hasHistory: shown > 0 }) : null)),
       view === "team" ? teamSection : kind === "companies" ? companySection : h("section", { "aria-label": "Lookup history" },
         h("div", { className: "el-enrich-caption" },
           h("h2", null, historyCount ? `History · ${historyCount}` : "History"), kindFilter,

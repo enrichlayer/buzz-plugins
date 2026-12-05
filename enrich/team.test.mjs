@@ -222,13 +222,13 @@ test("page: Personal is the default, the Team view lists everyone's lookups with
     ]);
     const buzz = fakeBuzz({ relay, panels: fakePanels });
     const { root, doc } = await renderPage(buzz, dom);
-    const pressed = () => [...doc.querySelectorAll(".el-enrich-segmented button")].map((b) => `${b.textContent}:${b.getAttribute("aria-pressed")}`);
-    assert.deepEqual(pressed(), ["Personal:true", "Team:false", "All:true", "People:false", "Companies:false"]);
+    const pressed = () => [...doc.querySelectorAll(".el-enrich-segmented button")].map((b) => `${b.textContent || b.getAttribute("aria-label")}:${b.getAttribute("aria-pressed")}`);
+    assert.deepEqual(pressed(), ["Your lookups:true", "Team lookups:false", "All:true", "People:false", "Companies:false"]);
     assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "History");
     assert.equal(relay.reads.length, 0, "Personal reads nothing from the relay");
     await act(async () => doc.querySelector('.el-enrich-segmented button[data-view="team"]').click());
     await flush();
-    assert.deepEqual(pressed(), ["Personal:false", "Team:true"]);
+    assert.deepEqual(pressed(), ["Your lookups:false", "Team lookups:true"]);
     assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(VIEW_STORAGE)), { view: "team", kind: "all" });
     assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "Team · 1");
     assert.equal(doc.querySelector(".el-enrich-hint").textContent, "Lookups you make are shared with your Buzz community, except Private ones.");
@@ -483,7 +483,7 @@ test("page: Don't share this lookup (not pressed by default, next lookup only) s
     let root = createRoot(dom.window.document.getElementById("root"));
     await act(async () => root.render(h(component, {})));
     const doc = dom.window.document;
-    const toggle = () => doc.querySelector('form[role="search"] button[data-private-toggle]');
+    const toggle = () => doc.querySelector('.el-enrich-toolbar .el-enrich-tools button[data-private-toggle]');
     assert.equal(toggle().textContent, "", "an icon, no text label");
     assert.equal(toggle().className, "el-enrich-incognito");
     assert.ok(toggle().querySelector('svg[aria-hidden="true"]'), "the incognito glyph");
@@ -553,7 +553,7 @@ test("page: Don't share this lookup goes back to not pressed once a lookup is su
     let status = 200;
     const buzz = fakeBuzz({ relay, panels: fakePanels, respond: () => (status === 200 ? { status, body: JSON.stringify(fixture) } : { status, body: "{}" }) });
     const { root, doc, search } = await renderPage(buzz, dom);
-    const toggle = () => doc.querySelector('form[role="search"] button[data-private-toggle]');
+    const toggle = () => doc.querySelector('.el-enrich-toolbar .el-enrich-tools button[data-private-toggle]');
     const privateSearch = async (value) => {
       await act(async () => toggle().click());
       assert.equal(toggle().getAttribute("aria-pressed"), "true");
