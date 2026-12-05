@@ -743,8 +743,8 @@ Search is instant: each keystroke filters the issues already on this device (the
 view and your other saved views) by ID (`GRO-1449` or `1449`), title, labels, project
 and assignee, ignoring case and accents, and marks the matching text. About 300 ms
 after you stop typing (at once on Enter) it also asks Linear, so a brand-new issue
-is found: Linear's results that are not already shown appear under **More from
-Linear**, with **Searching Linear…** while it runs and **Couldn't reach Linear;
+is found: Linear's results that are not already shown appear in place as a **More
+from Linear** group at the end of the list (a lane at the end of the board), with **Searching Linear…** while it runs and **Couldn't reach Linear;
 showing saved issues** if it fails.
 
 The page keeps a saved copy of up to five views (My issues and the team boards

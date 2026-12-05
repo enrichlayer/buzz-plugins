@@ -1699,8 +1699,7 @@ ${R} [data-el-linear] ::selection { background: var(--affordance-selected, #e8e8
 ${R} [data-el-linear] { scrollbar-color: var(--border-standard, #e8e8e8) transparent; }
 ${R} [data-el-linear] input::placeholder { color: var(--text-subtle, #525252); }
 ${R} [data-el-linear] mark.el-match { background: var(--affordance-selected, #e8e8e8); color: inherit; border-radius: var(--radius-xs, 2px); }
-${R} [data-el-linear] .el-more-from-linear { display: grid; gap: var(--space-2, .5rem); margin-top: var(--space-4, 1rem); }
-${R} [data-el-linear] .el-search-status { color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); margin: var(--space-2, .5rem) 0 0; }
+${R} [data-el-linear] .el-search-status { color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); margin: var(--space-2, .5rem) 0; }
 ${R} [data-el-linear] input { caret-color: var(--text-standard, #0f0f0f); }
 ${R} [data-el-linear] :is(button,input,select) { transition: background-color var(--duration-state, 150ms) var(--easing-state, ease), color var(--duration-state, 150ms) var(--easing-state, ease); }
 ${R} [data-el-linear] button:hover:not(:disabled) { background: var(--affordance-subtle-hover, #f1f1f2) !important; }
@@ -3134,7 +3133,10 @@ export function apply(ctx) {
     ? highlightParts(text, term).map((part, index) => (part.match ? h("mark", { key: index, className: "el-match" }, part.text) : part.text))
     : text);
 
-  function IssueList({ issues, onOpen, groupByState = false, hidden = [], highlight = "" }) {
+  /** A search's “More from Linear”: Linear's results not already shown, and a quiet line while it runs or when it failed. */
+  const moreStatusText = (more) => (more?.searching ? "Searching Linear…" : more?.failed ? "Couldn't reach Linear; showing saved issues" : "");
+
+  function IssueList({ issues, onOpen, groupByState = false, hidden = [], highlight = "", more = null }) {
     const groupId = React.useId();
     const extra = (issue) => [
       h("span", { key: "priority", className: "el-col-extra el-col-priority" }, issue.priorityLabel && issue.priorityLabel !== "No priority" ? issue.priorityLabel : "—"),
@@ -3151,12 +3153,21 @@ export function apply(ctx) {
           !groupByState && h(State, { state: issue.state }),
           ...extra(issue)))));
     }
+    const moreStatus = moreStatusText(more);
+    // A search's Linear-only results: one more group in this list, after the instant matches.
+    const moreGroup = more && (more.issues.length || moreStatus)
+      ? h("section", { className: "el-assignment-group el-more-from-linear", "aria-label": "More from Linear" },
+          h("h3", { className: "el-group-head" }, h("span", null, "More from Linear"),
+            more.issues.length ? h("span", { className: "el-group-count" }, more.issues.length) : null),
+          moreStatus ? h("p", { role: "status", className: "el-search-status" }, moreStatus) : null,
+          more.issues.length ? renderRows(more.issues) : null)
+      : null;
     if (!groupByState) return h("div", { className: "el-issue-list", "data-columns": "flat" },
       h("div", { className: "el-list-head", "aria-hidden": true },
         h("span", null, "Issue"), h("span", null, "Title"), h("span", null, "Status"),
         h("span", { className: "el-col-extra" }, "Priority"), h("span", { className: "el-col-extra" }, "Assignee"),
         h("span", { className: "el-col-extra" }, "Project"), h("span", { className: "el-col-extra" }, "Updated")),
-      renderRows(issues));
+      renderRows(issues), moreGroup);
     const groups = new Map();
     for (const issue of issues) {
       // The board's hidden lanes are hidden groups here too, so one choice holds in both views.
@@ -3183,7 +3194,7 @@ export function apply(ctx) {
    * moves past the drag threshold, so wheel and trackpad scrolling over a card always reach the lane.
    */
   function IssueBoard({ issues, teams, moving, moveErrors, onMove, onOpen, caption = null,
-    hidden = [], onHideLane = () => {}, highlight = "" }) {
+    hidden = [], onHideLane = () => {}, highlight = "", more = null }) {
     const board = useRef(null);
     const moveFocus = useRef(null);
     const preview = useRef(null);
@@ -3414,6 +3425,21 @@ export function apply(ctx) {
           }),
           h("div", { className: "el-board-end", "data-insert": isTarget && !target.before || undefined })));
       }),
+      // A search's Linear-only results: one more lane at the board's end (open only; move them once in their own view).
+      more && (more.issues.length || moreStatusText(more)) ? h("section", { key: "more-from-linear", className: "el-column el-more-from-linear",
+        style: styles.column, "aria-label": "More from Linear" },
+        h("div", { className: "el-lane-head" },
+          h("h3", { style: { ...styles.columnTitle, margin: 0 }, tabIndex: -1 }, "More from Linear",
+            more.issues.length ? h("span", { className: "el-count" }, more.issues.length) : null)),
+        h("div", { className: "el-lane-cards" },
+          moreStatusText(more) ? h("p", { role: "status", className: "el-search-status" }, moreStatusText(more)) : null,
+          more.issues.map((issue) => h("article", { key: issue.id, className: "el-board-card", style: styles.card, "data-linear-card": issue.id },
+            h("button", { type: "button", style: styles.cardButton, className: "el-card-title", "data-open-issue": issue.id,
+              onClick: (event) => onOpen(issue, event.currentTarget) },
+              h("span", { className: "el-issue-id" }, marked(issue.identifier, highlight)),
+              h("span", { style: styles.cardTitle }, marked(issue.title, highlight))),
+            h("div", { className: "el-card-meta" }, h(State, { state: issue.state }),
+              issue.project?.name && h("span", null, issue.project.name)))))) : null,
       dragging && h("div", { ref: preview, className: "el-drag-preview", "aria-hidden": true },
         `${dragging.identifier} · ${dragging.title}`)));
   }
@@ -4196,6 +4222,9 @@ export function apply(ctx) {
     })() : [];
     const issues = searching ? instantSearch(searchPool, term) : viewIssues;
     const moreIssues = searching ? moreFromLinear(issues, server.nodes).map((issue) => overrides.get(issue.id) ?? issue) : [];
+    // Linear's own results that the instant results do not already show: a group in the same list or board.
+    const searchMore = searching && (moreIssues.length || server.searching || server.failed)
+      ? { issues: moreIssues, searching: server.searching, failed: !server.searching && server.failed } : null;
     const pagesArriving = state.status === "ready" && viewPaging.status === "loading";
     const syncing = syncState.running || state.status === "loading" || (state.status === "ready" && state.refreshing) || pagesArriving;
     // The view's caption: "Growth · 213 issues · updated 2 min ago", and a quiet note when the view stops at BROWSE_ISSUE_LIMIT.
@@ -4364,8 +4393,8 @@ export function apply(ctx) {
                       : "",
                 })
               : null,
-            view === "list" && issues.length
-              ? h(IssueList, { issues, onOpen: openFromResults, groupByState: !searching, hidden: hiddenLanes, highlight: term })
+            view === "list" && (issues.length || searchMore)
+              ? h(IssueList, { issues, onOpen: openFromResults, groupByState: !searching, hidden: hiddenLanes, highlight: term, more: searchMore })
               : null,
             view === "board" && boardReady
               ? h(IssueBoard, {
@@ -4379,17 +4408,8 @@ export function apply(ctx) {
                   hidden: hiddenLanes,
                   onHideLane: hideLane,
                   highlight: term,
+                  more: searchMore,
                 })
-              : null,
-            // Linear's own results for the search that the instant results do not already show.
-            searching && server.searching ? h("p", { role: "status", className: "el-search-status" }, "Searching Linear…") : null,
-            searching && !server.searching && server.failed
-              ? h("p", { role: "status", className: "el-search-status" }, "Couldn't reach Linear; showing saved issues") : null,
-            searching && moreIssues.length
-              ? h("section", { className: "el-more-from-linear", "aria-label": "More from Linear" },
-                  h("h2", { "data-el-section-title": "", className: "el-section-title" }, "More from Linear",
-                    h("span", { className: "el-count" }, ` · ${moreIssues.length}`)),
-                  h(IssueList, { issues: moreIssues, onOpen: openFromResults, highlight: term }))
               : null,
           )
         : null,

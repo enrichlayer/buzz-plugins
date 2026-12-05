@@ -208,6 +208,14 @@ test("Page: typing filters saved issues at once with highlights; Linear is searc
   assert.deepEqual(rowIds(more()), ["id-77"], "only the issue not already shown, once");
   assert.deepEqual(rowIds().slice(0, 2), ["id-2", "id-1"], "the instant results stay");
   assert.ok(!/Searching Linear…/.test(document.querySelector("main").textContent));
+  assert.ok(more().closest(".el-issue-list"), "a group in the same list, not a popup");
+  assert.equal(document.querySelectorAll(".el-issue-list").length, 1);
+  // The board shows the same results in its lanes, with More from Linear as one more lane.
+  const board = [...document.querySelectorAll("button")].find((button) => button.textContent === "Board");
+  await React.act(async () => board.click());
+  await settle(() => document.querySelector("[aria-label='Linear kanban board'] [aria-label='More from Linear']"), "board lane");
+  assert.deepEqual([...more().querySelectorAll("[data-open-issue]")].map((button) => button.dataset.openIssue), ["id-77"]);
+  assert.deepEqual([...document.querySelectorAll("[data-linear-state] [data-open-issue]")].map((button) => button.dataset.openIssue).sort(), ["id-1", "id-2"]);
 });
 
 test("Page: Enter searches Linear at once; a failure keeps the instant results with a quiet line", async (t) => {
