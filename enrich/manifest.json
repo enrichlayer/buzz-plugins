@@ -2,7 +2,7 @@
   "id": "enrichlayer.enrich",
   "name": "Enrich Layer",
   "apiVersion": 1,
-  "description": "Look up a person by work email or LinkedIn profile with Enrich Layer, from its page, a button under messages, or your Buzz agent. Uses your own Enrich Layer API key, kept on this computer, and keeps a history of your lookups. Sharing lookups with your Buzz community is off until you turn it on.",
+  "description": "Look up a person by work email or profile URL, or a company by name or website, with Enrich Layer, from its page, a button under messages, or your Buzz agent. Uses your own Enrich Layer API key, kept on this computer, and keeps a history of your lookups. Sharing lookups with your Buzz community is off until you turn it on.",
   "discovery": {
     "category": "developer-tools-and-integrations",
     "tags": [

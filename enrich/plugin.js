@@ -1,8 +1,10 @@
-export const VERSION = "1.6.0";
+export const VERSION = "1.7.0";
 // Enrich Layer for Buzz (plugin API v1, no build step).
 //
-// Looks up a person with the Enrich Layer v3 Person API (GET https://api.enrichlayer.com/v3/person) using the
-// person's own API key, from the Enrich Layer page, the button under a message, or the enrich_contact agent tool.
+// Looks up a person with the Enrich Layer v3 Person API (GET https://api.enrichlayer.com/v3/person), and a company
+// with the v3 Company Search API (GET https://api.enrichlayer.com/v3/company/search, no credits), using the person's
+// own API key, from the Enrich Layer page, the button under a message, or the enrich_contact and enrich_company
+// agent tools.
 // Requests go through Buzz's host (ctx.host.request, the origin declared in manifest.json), so the WebView's CORS
 // rules do not apply. The key, the settings and the Personal history stay in this computer's Buzz WebView
 // localStorage. Every lookup asks for every optional section (contact details, career insight, developer profile,
@@ -22,6 +24,7 @@ export const VERSION = "1.6.0";
 export const inject = ["react", "pages", "panels", "host", "relay", "agents", "conversation", "navigation"];
 
 export const API_URL = "https://api.enrichlayer.com/v3/person";
+export const COMPANY_SEARCH_URL = "https://api.enrichlayer.com/v3/company/search";
 /** Using a key calls the Enrich Layer API, which these cover; the key card and the Settings menu link to both. */
 export const TERMS_URL = "https://enrichlayer.com/terms-of-use";
 export const PRIVACY_URL = "https://enrichlayer.com/privacy-policy";
@@ -87,44 +90,33 @@ export const PAGE_ICON = "data:image/svg+xml," + encodeURIComponent(
 // Identifiers
 
 const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]{2,}$/;
-/** A LinkedIn public profile name: letters (any script), digits, hyphens and underscores, 3-100 characters. */
+/** A public profile handle: letters (any script), digits, hyphens and underscores, 3-100 characters. */
 const PROFILE_NAME = /^[\p{L}\p{N}][\p{L}\p{N}_-]{2,99}$/u;
+/** A profile URL: any host, a path of /in/<handle> (optionally ending in /), any query or fragment. */
+const PROFILE_URL = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}\/in\/([^/?#\s]+)\/?(?:[?#]\S*)?$/i;
 
 /**
  * What a person typed, as one Enrich Layer identifier: { kind: "profile" | "email", value, key, label } or
- * { error }. value is what the API is sent (the profile name after /in/, or the email); key is the history's
- * dedupe key (lower case, so the same person typed two ways is one entry); label is what the page shows.
+ * { error }. value is what the API is sent (the profile URL as pasted, or the email); key is the history's dedupe
+ * key (profile:<handle> or email:<address>, lower case, so the same person typed two ways is one entry); label is
+ * what the page shows (the handle, or the email).
  */
 export function parseIdentifier(input) {
   const text = typeof input === "string" ? input.trim() : "";
-  if (!text) return { error: "Enter a LinkedIn profile URL, username or email address." };
-  if (text.length > 320) return { error: "That is too long for a LinkedIn profile or an email address." };
+  if (!text) return { error: "Enter a work email or a profile URL." };
+  if (text.length > 320) return { error: "That is too long for a profile URL or an email address." };
   const mail = text.replace(/^mailto:/i, "");
   if (mail.includes("@") && !/\/in\//i.test(mail)) {
     if (!EMAIL.test(mail)) return { error: "That does not look like an email address." };
     const email = mail.toLowerCase();
     return { kind: "email", value: email, key: `email:${email}`, label: email };
   }
-  let name = null;
-  const url = /^(?:https?:\/\/)?(?:[a-z]{2,3}\.|www\.)?linkedin\.com(\/[^?#]*)?(?:[?#].*)?$/i.exec(text);
-  if (url) {
-    const path = /^\/(?:mwlite\/)?in\/([^/]+)\/?$/i.exec(url[1] ?? "");
-    if (!path) return { error: "That LinkedIn link is not a person's profile (it should contain /in/<name>)." };
-    name = path[1];
-  } else if (/^\/?in\/[^/?#\s]+\/?$/i.test(text)) {
-    name = text.replace(/^\/?in\//i, "").replace(/\/$/, "");
-  } else if (!/[\s/:.]/.test(text)) {
-    name = text.replace(/^@/, "");
-  } else {
-    return { error: "Enter a LinkedIn profile URL (linkedin.com/in/<name>), a username or an email address." };
-  }
-  try { name = decodeURIComponent(name); } catch { return { error: "That LinkedIn profile name is not valid." }; }
-  if (!PROFILE_NAME.test(name)) return { error: "That LinkedIn profile name is not valid." };
-  return { kind: "profile", value: name, key: `profile:${name.toLowerCase()}`, label: `linkedin.com/in/${name}` };
-}
-
-export function profileUrl(name) {
-  return `https://www.linkedin.com/in/${encodeURIComponent(name)}/`;
+  const url = PROFILE_URL.exec(text);
+  if (!url) return { error: "Enter a work email or a profile URL (one whose path is /in/<name>)." };
+  let name;
+  try { name = decodeURIComponent(url[1]); } catch { return { error: "That profile name is not valid." }; }
+  if (!PROFILE_NAME.test(name)) return { error: "That profile name is not valid." };
+  return { kind: "profile", value: text, key: `profile:${name.toLowerCase()}`, label: name };
 }
 
 /** Most Enrich buttons under one message, one per distinct person. */
@@ -134,20 +126,20 @@ const MESSAGE_SCAN_CHARS = 20_000;
 /** Fenced code blocks (``` or ~~~, closed or running to the end) and inline code spans. */
 const MESSAGE_CODE = /(```|~~~)[\s\S]*?(?:\1|$)|`[^`\n]+`/g;
 /**
- * In text order: a LinkedIn /in/ link (any scheme, www or country subdomain, mwlite), any other link (skipped, so an
+ * In text order: a profile link (any host, path /in/<handle>), any other link (a company website, else skipped, so an
  * address inside it is not read as an email), or an email address.
  */
-const MESSAGE_TOKEN = /(?<![\w.@-])((?:https?:\/\/)?(?:[a-z]{2,3}\.|www\.)?linkedin\.com\/(?:mwlite\/)?in\/[^\s<>()[\]{}"'`|\\]+)|(https?:\/\/[^\s<>]+)|([a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})/gi;
+const MESSAGE_TOKEN = /(?<![\w.@-])((?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}\/in\/[^\s<>()[\]{}"'`|\\]+)|(https?:\/\/[^\s<>]+)|([a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})/gi;
 
 /**
- * The people a message names, for its Enrich buttons: parseIdentifier results for its email addresses and LinkedIn
- * profile links, in text order, deduped by key, at most MESSAGE_MAX_IDENTIFIERS. Code blocks and inline code, links
- * to other LinkedIn pages and the viewer's own addresses (ownEmails, lower case) are skipped.
+ * The people a message names, for its Enrich buttons: parseIdentifier results for its email addresses and profile
+ * links, in text order, deduped by key, at most MESSAGE_MAX_IDENTIFIERS. Code blocks and inline code, other links
+ * and the viewer's own addresses (ownEmails, lower case) are skipped.
  */
 export function messageIdentifiers(text, { ownEmails } = {}) {
   if (typeof text !== "string" || !text) return [];
   const prose = text.slice(0, MESSAGE_SCAN_CHARS).replace(MESSAGE_CODE, " ");
-  if (!/@|linkedin\.com/i.test(prose)) return [];
+  if (!/@|\/in\//i.test(prose)) return [];
   const found = [];
   for (const match of prose.matchAll(MESSAGE_TOKEN)) {
     const raw = match[1] ?? match[3];
@@ -156,6 +148,84 @@ export function messageIdentifiers(text, { ownEmails } = {}) {
     if (identifier.error || found.some((item) => item.key === identifier.key)) continue;
     if (identifier.kind === "email" && ownEmails?.has(identifier.value)) continue;
     found.push(identifier);
+    if (found.length === MESSAGE_MAX_IDENTIFIERS) break;
+  }
+  return found;
+}
+
+/**
+ * Hosts that are not a company's own website: social networks, video, blog and developer platforms, link shorteners,
+ * chat and meeting tools, and free email providers. A link to one of them (or a subdomain) gets no company button.
+ */
+export const NOT_COMPANY_SITES = [
+  // social networks
+  "facebook.com", "fb.com", "instagram.com", "twitter.com", "x.com", "threads.net", "tiktok.com", "snapchat.com", "pinterest.com",
+  "reddit.com", "tumblr.com", "mastodon.social", "bsky.app", "xing.com", "vk.com", "weibo.com",
+  // video and streaming
+  "youtube.com", "youtu.be", "vimeo.com", "twitch.tv", "loom.com",
+  // blogs and publishing
+  "medium.com", "substack.com", "wordpress.com", "blogspot.com", "ghost.io", "notion.site", "notion.so",
+  // developer platforms and code hosting
+  "github.com", "github.io", "gitlab.com", "bitbucket.org", "stackoverflow.com", "npmjs.com", "pypi.org", "vercel.app", "netlify.app", "pages.dev", "herokuapp.com",
+  // link shorteners
+  "bit.ly", "t.co", "tinyurl.com", "goo.gl", "ow.ly", "buff.ly", "lnkd.in", "rebrand.ly", "is.gd",
+  // chat and meetings
+  "slack.com", "discord.com", "discord.gg", "zoom.us", "meet.google.com", "teams.microsoft.com", "calendly.com", "wa.me", "whatsapp.com", "t.me", "telegram.org",
+  // free email providers and big consumer platforms
+  "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com", "aol.com", "proton.me", "protonmail.com", "gmx.com", "yandex.com", "mail.ru",
+  "docs.google.com", "drive.google.com",
+];
+
+/** "acme.com" for a website: a host, a URL or an address with a dot; lower case, without www.; null otherwise. */
+export function websiteDomain(input) {
+  const text = typeof input === "string" ? input.trim() : "";
+  if (!text || /[\s@]/.test(text) || !/\./.test(text)) return null;
+  let url;
+  try { url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`); } catch { return null; }
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.port && !/^https?:\/\//i.test(text)) return null;
+  const host = url.hostname.toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
+  return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host) ? host : null;
+}
+
+/** Whether a domain is a company website (not on NOT_COMPANY_SITES, itself or as a subdomain). */
+export function isCompanySite(domain) {
+  return typeof domain === "string" && !NOT_COMPANY_SITES.some((site) => domain === site || domain.endsWith(`.${site}`));
+}
+
+/**
+ * What a company search for one input asks for: { name, domain, key, label } or { error }. A website (acme.com,
+ * www.acme.com/about) searches by its main name (acme) and keeps the results with that domain; anything else is a
+ * company name. key is the history's key: company:<domain>, or company:<name> for a name.
+ */
+export function parseCompanyQuery(input) {
+  const text = typeof input === "string" ? input.trim() : "";
+  if (!text) return { error: "Enter a company name or website." };
+  if (text.length > 200) return { error: "That is too long for a company name or website." };
+  if (/@/.test(text) || /\/in\//i.test(text)) return { error: "That is a person, not a company." };
+  const domain = /\s/.test(text) || !/\.[a-z]{2,}(?:[/:?#]|$)/i.test(text) ? null : websiteDomain(text);
+  if (domain) {
+    const labels = domain.split(".");
+    // The main name: the label before the suffix (acme.co.uk → acme; app.acme.com → acme).
+    const suffix = labels.length > 2 && labels.at(-2).length <= 3 && labels.at(-1).length === 2 ? 2 : 1;
+    return { name: labels[labels.length - suffix - 1], domain, key: `company:${domain}`, label: domain };
+  }
+  const name = text.replace(/\s+/g, " ");
+  return { name, domain: null, key: `company:${name.toLowerCase()}`, label: name };
+}
+
+/**
+ * The company websites a message links to, for its Look up buttons: { key, domain, label } in text order, deduped,
+ * at most MESSAGE_MAX_IDENTIFIERS. Profile links, links in code and links to NOT_COMPANY_SITES are skipped.
+ */
+export function messageWebsites(text) {
+  if (typeof text !== "string" || !/https?:\/\//i.test(text)) return [];
+  const prose = text.slice(0, MESSAGE_SCAN_CHARS).replace(MESSAGE_CODE, " ");
+  const found = [];
+  for (const match of prose.matchAll(MESSAGE_TOKEN)) {
+    if (!match[2]) continue;
+    const domain = websiteDomain(match[2].replace(/[.,;:!?'"*_~)]+$/, ""));
+    if (!domain || !isCompanySite(domain) || found.some((item) => item.domain === domain)) continue;
+    found.push({ key: `company:${domain}`, domain, label: domain });
     if (found.length === MESSAGE_MAX_IDENTIFIERS) break;
   }
   return found;
@@ -184,7 +254,15 @@ export function personPanelTarget(key) {
 export function personKey(value) {
   const key = typeof value === "string" && value.startsWith(PERSON_PANEL_PREFIX) ? value.slice(PERSON_PANEL_PREFIX.length) : value;
   const match = typeof key === "string" ? /^(profile|email):(.+)$/.exec(key) : null;
-  const parsed = match ? parseIdentifier(match[1] === "profile" ? `linkedin.com/in/${match[2]}` : match[2]) : null;
+  if (match?.[1] === "profile") return PROFILE_NAME.test(match[2]) && match[2] === match[2].toLowerCase() ? key : null;
+  const parsed = match ? parseIdentifier(match[2]) : null;
+  return parsed && !parsed.error && parsed.key === key ? key : null;
+}
+/** The company key (company:<domain or name>) a panel target or page route names, or null. */
+export function companyKey(value) {
+  const key = typeof value === "string" && value.startsWith(PERSON_PANEL_PREFIX) ? value.slice(PERSON_PANEL_PREFIX.length) : value;
+  const match = typeof key === "string" ? /^company:(.+)$/.exec(key) : null;
+  const parsed = match ? parseCompanyQuery(match[1]) : null;
   return parsed && !parsed.error && parsed.key === key ? key : null;
 }
 
@@ -387,8 +465,8 @@ export function creditCostOf(headers) {
 /** The page's title and advice for each failure kind (Enrich Layer v3's documented error responses). */
 export const ERROR_STATES = {
   "no-key": { title: "Add your API key", advice: "Add your Enrich Layer API key on the Enrich Layer page first." },
-  "bad-input": { title: "Enrich Layer could not read that identifier", advice: "Check the LinkedIn URL or email and try again." },
-  "not-found": { title: "No profile found", advice: "Enrich Layer has no person for this identifier. Check the spelling or try their LinkedIn URL." },
+  "bad-input": { title: "Enrich Layer could not read that identifier", advice: "Check the profile URL or email and try again." },
+  "not-found": { title: "No profile found", advice: "Enrich Layer has no person for this identifier. Check the spelling or try their profile URL." },
   "invalid-key": { title: "Enrich Layer refused this API key", advice: "Check the key in your Enrich Layer dashboard and save it again." },
   credits: { title: "Out of Enrich Layer credits", advice: "Top up the account in your Enrich Layer dashboard, then try again." },
   "top-up-limit": { title: "Auto top-up limit reached", advice: "Raise the limit or top up in your Enrich Layer dashboard, then try again." },
@@ -497,6 +575,130 @@ export async function lookupPerson(host, apiKey, identifier, { backoff, fresh = 
   throw error;
 }
 
+/** The Company Search request for one name. */
+export function companySearchRequest(apiKey, name) {
+  const url = new URL(COMPANY_SEARCH_URL);
+  url.searchParams.set("q", name);
+  return { method: "GET", url: url.href, headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" }, timeoutMs: REQUEST_TIMEOUT_MS };
+}
+
+const lowerHost = (value) => (typeof value === "string" ? value.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/[/:?#].*$/, "") : "");
+
+/**
+ * One company result as the plugin keeps it: name, logo (https only), domain { resolved, original, alternatives },
+ * industry, employeeCount and location. Nothing else in the response is read.
+ */
+export function pickCompany(item) {
+  const text = (value) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 300) : "");
+  const domain = item?.domain && typeof item.domain === "object" ? item.domain : {};
+  const resolved = lowerHost(domain.resolved);
+  const original = lowerHost(domain.original);
+  return {
+    name: text(item?.companyName),
+    logoUrl: /^https:\/\//i.test(text(item?.logoUrl)) ? text(item.logoUrl) : "",
+    domain: { resolved, original, alternatives: (Array.isArray(domain.alternatives) ? domain.alternatives : []).map(lowerHost).filter(Boolean).slice(0, 20) },
+    industry: text(item?.industry),
+    employeeCount: Number.isFinite(item?.employeeCount) ? item.employeeCount : null,
+    location: text(item?.location),
+  };
+}
+/** A company's website domain: the resolved one, else the original. */
+export const companyDomain = (company) => company?.domain?.resolved || company?.domain?.original || "";
+/** Whether a company's resolved, original or alternative domains include `domain`. */
+export function companyHasDomain(company, domain) {
+  const d = company?.domain ?? {};
+  return [d.resolved, d.original, ...(d.alternatives ?? [])].some((item) => item === domain);
+}
+/** "1,200 employees" for a company's size; "" when unknown. */
+export function companySize(company) {
+  return Number.isFinite(company?.employeeCount) ? `${company.employeeCount.toLocaleString("en-US")} employee${company.employeeCount === 1 ? "" : "s"}` : "";
+}
+
+/**
+ * One Company Search through Buzz's host for a parseCompanyQuery result. Resolves to { companies, creditCost? }:
+ * for a name, every company found (picked); for a website, only those with that domain, the resolved match first.
+ * Throws an EnrichError as lookupPerson does.
+ */
+export async function searchCompanies(host, apiKey, query) {
+  if (!apiKey) throw new EnrichError("no-key", "Add your Enrich Layer API key first.");
+  if (typeof host?.request !== "function") throw new EnrichError("network", "This Buzz cannot make network requests for plugins.");
+  let response;
+  try {
+    response = await within(host.request(companySearchRequest(apiKey, query.name)), LOOKUP_TIMEOUT_MS, () => { throw new EnrichError("timeout", "Enrich Layer did not answer in time."); });
+  } catch (error) {
+    if (error?.kind === "timeout") throw error;
+    throw new EnrichError("network", "Could not reach Enrich Layer.");
+  }
+  let payload = null;
+  try { payload = JSON.parse(response?.body ?? ""); } catch {}
+  const status = Number(response?.status);
+  const creditCost = creditCostOf(response?.headers);
+  if (!(status >= 200 && status < 300)) {
+    const error = errorFor(status, payload);
+    if (status === 404) { error.kind = "not-found"; error.message = "No company found."; }
+    throw error;
+  }
+  if (!Array.isArray(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status);
+  let companies = payload.filter((item) => item && typeof item === "object").map(pickCompany).filter((company) => company.name);
+  if (query.domain) {
+    companies = companies.filter((company) => companyHasDomain(company, query.domain))
+      .sort((a, b) => Number(b.domain.resolved === query.domain) - Number(a.domain.resolved === query.domain));
+  }
+  return creditCost === undefined ? { companies } : { companies, creditCost };
+}
+
+/** The company history's localStorage key: companies opened from a search, newest first (they cost nothing). */
+export const COMPANY_HISTORY_STORAGE = "enrichlayer.enrich.company-history.v1";
+/** Most companies the company history keeps. */
+export const COMPANY_HISTORY_MAX = 200;
+/** The key a company is kept under: company:<its domain>, or company:<its name> without one. */
+export const companyEntryKey = (company) => `company:${companyDomain(company) || company.name.toLowerCase()}`;
+
+/**
+ * Companies opened on this computer, newest first, deduped by key: { key, at, company } (company is pickCompany's).
+ * Never shared with the team. Storage errors and corrupt data never throw.
+ */
+export function createCompanyHistory(storage, { max = COMPANY_HISTORY_MAX } = {}) {
+  const listeners = new Set();
+  let cache = null;
+  const valid = (entry) => entry && typeof entry === "object" && typeof entry.key === "string" && /^company:./.test(entry.key) && Number.isFinite(entry.at)
+    && entry.company && typeof entry.company === "object" && typeof entry.company.name === "string" && entry.company.name;
+  function read() {
+    if (cache) return cache;
+    let parsed;
+    try { parsed = JSON.parse(storage?.getItem(COMPANY_HISTORY_STORAGE) ?? "[]"); } catch { parsed = []; }
+    const seen = new Set();
+    cache = (Array.isArray(parsed) ? parsed : []).filter((entry) => valid(entry) && !seen.has(entry.key) && seen.add(entry.key))
+      .map((entry) => ({ key: entry.key, at: entry.at, company: pickCompany({ ...entry.company, companyName: entry.company.name }) }))
+      .sort((a, b) => b.at - a.at).slice(0, max);
+    return cache;
+  }
+  function write(entries) {
+    let next = entries.slice(0, max);
+    for (;;) {
+      try { storage?.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify(next)); break; } catch { if (!next.length) break; next = next.slice(0, -1); }
+    }
+    cache = next;
+    for (const listener of [...listeners]) listener();
+  }
+  return {
+    list: () => read(),
+    get: (key) => read().find((entry) => entry.key === key) ?? null,
+    /** Adds or refreshes one company and moves it to the top; returns the entry. */
+    put(company, at = Date.now()) {
+      const entry = { key: companyEntryKey(company), at, company };
+      write([entry, ...read().filter((item) => item.key !== entry.key)]);
+      return entry;
+    },
+    clear() {
+      try { storage?.removeItem(COMPANY_HISTORY_STORAGE); } catch {}
+      cache = [];
+      for (const listener of [...listeners]) listener();
+    },
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+  };
+}
+
 /** "Used 1 credit", from what Enrich Layer reported for a lookup. */
 export function creditText(cost) {
   return `Used ${cost} credit${cost === 1 ? "" : "s"}`;
@@ -534,7 +736,8 @@ export function locationText(location) {
   return str(location.rawLocationString) || [location.city, location.stateFullName ?? location.state, location.countryFullName ?? location.country].map(str).filter(Boolean).join(", ");
 }
 
-const withUrl = (url) => (/^https:\/\//i.test(str(url)) ? str(url) : "");
+/** An https URL to show as a link; "" for anything else, and for a profile-path URL (/in/<handle>, never linked). */
+const withUrl = (url) => (/^https:\/\//i.test(str(url)) && !/^https:\/\/[^/]+\/in\//i.test(str(url)) ? str(url) : "");
 const SLUG_URLS = { twitter: (s) => `https://x.com/${s}`, facebook: (s) => `https://www.facebook.com/${s}`, github: (s) => `https://github.com/${s}` };
 /** A profile URL for one network: contactInformation.socialLinks first, else built from the slug. */
 function socialUrl(p, network) {
@@ -550,7 +753,6 @@ export function profileSummary(profile, identifier) {
   const current = arr(p.experience).find((item) => !str(item?.endDate) && str(item?.company?.name));
   const currentCompanies = arr(p.currentCompanies).map(str).filter(Boolean);
   const company = currentCompanies[0] || str(current?.company?.name);
-  const slug = str(p.slug?.linkedin) || (identifier?.kind === "profile" ? identifier.value : "");
   const links = [["Twitter", socialUrl(p, "twitter")], ["Facebook", socialUrl(p, "facebook")], ["GitHub", socialUrl(p, "github")], ["Website", withUrl(p.websiteUrl)]]
     .filter(([, url]) => url).map(([label, url]) => ({ label, url }));
   return {
@@ -559,8 +761,7 @@ export function profileSummary(profile, identifier) {
     company,
     currentCompanies,
     location: locationText(p.location),
-    avatar: str(p.profileImageUrl?.linkedin) || str(p.profileImageUrl?.twitter) || str(p.profileImageUrl?.github),
-    linkedinUrl: slug ? profileUrl(slug) : withUrl(p.contactInformation?.socialLinks?.linkedinUrl),
+    avatar: withUrl(p.profileImageUrl?.twitter) || withUrl(p.profileImageUrl?.github),
     links,
     updatedAt: str(p.meta?.updatedAt),
     activityAt: str(p.meta?.activityAt),
@@ -603,7 +804,7 @@ export function profileSections(profile) {
       meta: join(capital(str(e.validity)), formatDay(e.validatedAt) ? `checked ${formatDay(e.validatedAt)}` : ""),
     })),
     ...arr(contact.phoneNumbers).map(str).filter(Boolean).map((phone) => ({ title: phone, subtitle: "Phone", url: /\d/.test(phone) ? `tel:${phone.replace(/[^\d+]/g, "")}` : "" })),
-    ...[["LinkedIn", withUrl(contact.socialLinks?.linkedinUrl)], ["Twitter", socialUrl(p, "twitter")], ["Facebook", socialUrl(p, "facebook")], ["GitHub", socialUrl(p, "github")], ["Website", withUrl(p.websiteUrl)]]
+    ...[["Twitter", socialUrl(p, "twitter")], ["Facebook", socialUrl(p, "facebook")], ["GitHub", socialUrl(p, "github")], ["Website", withUrl(p.websiteUrl)]]
       .filter(([, url]) => url).map(([network, url]) => ({ title: url.replace(/^https:\/\/(www\.)?/i, "").replace(/\/$/, ""), subtitle: network, url })),
   ]);
 
@@ -614,14 +815,13 @@ export function profileSections(profile) {
     extra: join(capital(words(e.employmentType).join(", ")), capital(words(e.seniority).join(", ")), capital(words(e.jobFunction).join(", ")),
       e.isDecisionMaker === true ? "Decision maker" : "", arr(e.company?.industries).map((i) => str(i?.value)).filter(Boolean).join(", ")),
     body: str(e.description),
-    url: withUrl(e.company?.url) || withUrl(e.company?.websiteUrl),
+    url: withUrl(e.company?.websiteUrl),
   })));
   add("Education", arr(p.education).filter(Boolean).map((e) => ({
     title: str(e.school?.name) || "School",
     subtitle: [str(e.degreeName), str(e.fieldOfStudy)].filter(Boolean).join(", "),
     meta: join(dateRange(e.startDate, e.endDate, { open: "" }).replace(/ – $/, ""), str(e.grade)),
     body: [str(e.activities), str(e.description)].filter(Boolean).join("\n"),
-    url: withUrl(e.school?.url),
   })));
 
   const insight = p.careerInsight ?? {};
@@ -660,12 +860,11 @@ export function profileSections(profile) {
     subtitle: str(v.title) ? str(v.organization?.name) : "",
     meta: join(dateRange(v.startDate, v.endDate), capital(str(v.cause).replace(/_/g, " "))),
     body: str(v.description),
-    url: withUrl(v.organization?.url),
   })));
   add("Languages", arr(p.languages).filter((l) => str(l?.name)).map((l) => ({ title: str(l.name), subtitle: str(l.proficiency) })));
   chips("Interests", p.interests);
   chips("Industries", arr(p.industries).map((i) => i?.value));
-  add("Groups", arr(p.groups).filter((g) => str(g?.name)).map((g) => ({ title: str(g.name), url: withUrl(g.url) })), { limit: 10 });
+  add("Groups", arr(p.groups).filter((g) => str(g?.name)).map((g) => ({ title: str(g.name) })), { limit: 10 });
   add("Recommendations", arr(p.recommendations).map(str).filter(Boolean).map((text) => ({ title: "Recommendation", body: text })), { limit: 3 });
 
   const github = p.developerProfile?.github;
@@ -678,24 +877,24 @@ export function profileSections(profile) {
   }
 
   add("Recent activity", postsNewestFirst(p.activities?.posts).map((x) => ({ title: str(x.title),
-    meta: join(formatDate(x.publishedDate), count(x.likes, "like"), count(x.comments, "comment")), url: withUrl(x.url) })), { limit: 5 });
-  add("Articles", arr(p.activities?.articles).filter((x) => str(x?.title)).map((x) => ({ title: str(x.title), subtitle: str(x.author), meta: formatDate(x.publishedDate), url: withUrl(x.url) })), { limit: 5 });
+    meta: join(formatDate(x.publishedDate), count(x.likes, "like"), count(x.comments, "comment")) })), { limit: 5 });
+  add("Articles", arr(p.activities?.articles).filter((x) => str(x?.title)).map((x) => ({ title: str(x.title), subtitle: str(x.author), meta: formatDate(x.publishedDate) })), { limit: 5 });
 
-  const reach = ["linkedin", "twitter", "facebook", "github"].map((network) => {
+  const reach = [["twitter", "Twitter"], ["facebook", "Facebook"], ["github", "GitHub"]].map(([network, title]) => {
     const followers = p.socialPresence?.followers?.[network];
     const connections = p.socialPresence?.connections?.[network];
-    const subtitle = join(count(followers, "follower"), Number.isFinite(connections) ? `${connections.toLocaleString("en-US")}${network === "linkedin" && connections >= 500 ? "+" : ""} connections` : "");
-    return subtitle ? { title: { linkedin: "LinkedIn", twitter: "Twitter", facebook: "Facebook", github: "GitHub" }[network], subtitle } : null;
+    const subtitle = join(count(followers, "follower"), Number.isFinite(connections) ? `${connections.toLocaleString("en-US")} connections` : "");
+    return subtitle ? { title, subtitle } : null;
   }).filter(Boolean);
   const overTime = (list) => arr(list).filter((x) => str(x?.date) && (Number.isFinite(x.value) || str(x.value)))
     .map((x) => `${formatDate(x.date)}: ${Number.isFinite(x.value) ? x.value.toLocaleString("en-US") : str(x.value)}`);
   const followerHistory = overTime(p.socialPresence?.followerCountOverTime);
-  add("Reach", [...reach, followerHistory.length ? { title: "LinkedIn followers over time", subtitle: followerHistory.join(" · ") } : null].filter(Boolean));
+  add("Reach", [...reach, followerHistory.length ? { title: "Followers over time", subtitle: followerHistory.join(" · ") } : null].filter(Boolean));
   add("Earlier headlines", arr(p.headlineOverTime).filter((x) => str(x?.date) && str(String(x.value ?? ""))).map((x) => ({ title: String(x.value).trim(), meta: formatDate(x.date) })), { limit: 5 });
   add("Details", [["Middle name", str(p.middleName)], ["Nickname", str(p.nickname)], ["Suffix", str(p.suffix)], ["Gender", capital(str(p.gender))]]
     .filter(([, value]) => value).map(([title, subtitle]) => ({ title, subtitle })));
 
-  const person = (r) => ({ title: str(r.name), subtitle: join(str(r.headline), str(r.location)), url: withUrl(r.url) });
+  const person = (r) => ({ title: str(r.name), subtitle: join(str(r.headline), str(r.location)) });
   add("Similar names", arr(p.similarNames).filter((r) => str(r?.name)).map(person), { limit: 5, compact: true });
   add("People also viewed", arr(p.relatedProfiles).filter((r) => str(r?.name)).map(person), { limit: 5, compact: true });
   return sections.map((section) => (section.items ? { ...section, items: section.items.filter((item) => item.title) } : section))
@@ -717,8 +916,25 @@ function prune(value, noise) {
   if (value === null || value === undefined || (typeof value === "string" && !value.trim())) return undefined;
   return value;
 }
-/** Image URLs and map coordinates: nothing an answer about a person uses. */
-const AGENT_NOISE = new Set(["profileImageUrl", "backgroundImageUrl", "logoUrl", "avatarUrl", "imageUrl", "coordinates"]);
+/** Image URLs, map coordinates and source ids: nothing an answer about a person uses. */
+const AGENT_NOISE = new Set(["profileImageUrl", "backgroundImageUrl", "logoUrl", "avatarUrl", "imageUrl", "coordinates", "schoolId", "organizationId"]);
+/** The response's per-network maps, and the networks the agent may see in them (others are left out). */
+const NETWORK_MAPS = new Set(["slug", "socialLinks", "followers", "connections", "companyInfo"]);
+const AGENT_NETWORKS = new Set(["twitter", "facebook", "github", "crunchbase", "total", "twitterUrl", "facebookUrl", "githubUrl", "websiteUrl"]);
+/** The profile without per-network entries outside AGENT_NETWORKS, links or url fields to profile-path URLs (recursively). */
+function agentSafe(value, parent) {
+  if (Array.isArray(value)) return value.map((item) => agentSafe(item));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [key, child] of Object.entries(value)) {
+      if (NETWORK_MAPS.has(parent) && !AGENT_NETWORKS.has(key)) continue;
+      if (typeof child === "string" && /^(?:https?:\/\/)?[^/\s]+\/in\//i.test(child.trim())) continue;
+      out[key] = agentSafe(child, key);
+    }
+    return out;
+  }
+  return value;
+}
 
 /**
  * What the agent gets back: the whole profile, compact (no empty fields, images or coordinates), with its posts cut
@@ -726,13 +942,12 @@ const AGENT_NOISE = new Set(["profileImageUrl", "backgroundImageUrl", "logoUrl",
  */
 export function agentProfile(profile, identifier) {
   const s = profileSummary(profile, identifier);
-  const p = { ...(profile ?? {}) };
+  const p = agentSafe(profile ?? {});
   const posts = postsNewestFirst(p.activities?.posts);
   if (p.activities) p.activities = { ...p.activities, posts: posts.slice(0, AGENT_MAX_POSTS) };
   const out = prune({
     identifier: identifier.label,
     name: s.name,
-    linkedin: s.linkedinUrl,
     location: s.location,
     profile: p,
     postsOmitted: posts.length > AGENT_MAX_POSTS ? posts.length - AGENT_MAX_POSTS : undefined,
@@ -1131,6 +1346,7 @@ export function apply(ctx) {
   const { useState, useSyncExternalStore, useRef, useEffect } = React;
   const storage = globalThis.localStorage;
   const history = createHistory(storage, { events: globalThis.window });
+  const companyHistory = createCompanyHistory(storage);
   ctx.effect?.(() => () => history.dispose());
   // Lookups in flight or failed this session, by identifier key: { identifier, state: "loading" | "error", error,
   // refresh?, upgrade? }; upgrade marks the background ask for every section of a profile already shown.
@@ -1404,7 +1620,7 @@ export function apply(ctx) {
 
   ctx.agents?.addInstructions?.({
     id: "enrich-tools",
-    text: "When the owner asks to enrich or look up a contact by LinkedIn profile URL, LinkedIn username or email address " +
+    text: "When the owner asks to enrich or look up a contact by profile URL or email address " +
       "(for example \"enrich this contact jane@acme.com\"), call enrich_contact with that identifier exactly as given. " +
       "It answers from the owner's history or a teammate's earlier lookup when there is one; tell the owner where the result came from (its `source`). " +
       "If it returns status \"needs-confirmation\", nothing was looked up: tell the owner its `message` and do not call it again for that person unless the owner asks. " +
@@ -1418,7 +1634,7 @@ export function apply(ctx) {
   });
   ctx.agents?.addTool?.({
     name: "enrich_contact",
-    description: "Enrich Layer: look up one person by LinkedIn profile URL, LinkedIn username or email address. " +
+    description: "Enrich Layer: look up one person by profile URL or email address. " +
       "Returns the full profile (experience, education, skills and career insight, contact details, certifications, " +
       "accomplishments, languages, developer profile, the newest 20 posts and the rest), and `source`: where the result came from. It checks the owner's " +
       "history first, then the lookups their Buzz community shared, and answers from those with no Enrich Layer request; only " +
@@ -1431,7 +1647,7 @@ export function apply(ctx) {
     inputSchema: {
       type: "object",
       properties: {
-        identifier: { type: "string", description: "A LinkedIn profile URL (linkedin.com/in/<name>), a LinkedIn username, or an email address" },
+        identifier: { type: "string", description: "A profile URL (one whose path is /in/<name>) or an email address" },
         refresh: { type: "boolean", default: false, description: "Ask Enrich Layer for freshly fetched data instead of an earlier lookup. Only when the owner explicitly asks for fresh or updated data." },
         private: { type: "boolean", default: false, description: "Keep a new lookup off the team: saved to the owner's history only, not shared with their Buzz community. When the owner asks to look someone up privately or without sharing." },
       },
@@ -1486,11 +1702,48 @@ export function apply(ctx) {
     },
   });
 
+  /** One company search, the exact website match first; saves the first result to the company history when `save`. */
+  async function findCompanies(query, { save = false } = {}) {
+    const result = await searchCompanies(ctx.host, readKey(storage), query);
+    if (save && result.companies[0]) companyHistory.put(result.companies[0]);
+    return result;
+  }
+  ctx.agents?.addTool?.({
+    name: "enrich_company",
+    description: "Enrich Layer: find a company by name or website domain (Company Search; uses no credits, so it never asks first). " +
+      "Returns up to 10 matches with name, website domain (and other domains), industry, employee count and location. " +
+      "For a domain, only companies with that domain are returned, the exact match first; an empty list means none matched.",
+    inputSchema: {
+      type: "object",
+      properties: { query: { type: "string", description: "A company name (\"Acme\") or its website domain (\"acme.com\")" } },
+      required: ["query"],
+      additionalProperties: false,
+    },
+    async call(_client, _context, args) {
+      const query = parseCompanyQuery(args?.query);
+      if (query.error) throw new Error(`Enrich Layer: ${query.error}`);
+      if (!readKey(storage)) throw new Error("Enrich Layer: the owner has not added an Enrich Layer API key. They can add it on the Enrich Layer page. Nothing was looked up.");
+      try {
+        const { companies } = await findCompanies(query, { save: Boolean(query.domain) });
+        const list = companies.slice(0, 10).map(({ logoUrl: _logo, ...company }) => company);
+        return JSON.stringify({ query: query.label, companies: list,
+          ...(list.length ? {} : { message: query.domain ? `No company with the website ${query.domain} was found.` : `No company named ${query.name} was found.` }) });
+      } catch (error) {
+        throw new Error(`Enrich Layer: ${error?.message ?? error}`);
+      }
+    },
+  });
+
   const panelUi = (() => { try { return ctx.panels?.ui; } catch { return undefined; } })();
   const canPanel = typeof panelUi?.Workspace === "function" && typeof panelUi?.useSplit === "function";
   const subscribeHistory = (listener) => history.subscribe(listener);
   const subscribePending = (listener) => { pendingListeners.add(listener); return () => pendingListeners.delete(listener); };
   const subscribeKey = (listener) => { keyListeners.add(listener); return () => keyListeners.delete(listener); };
+  const subscribeCompanies = (listener) => companyHistory.subscribe(listener);
+  function useCompanies() {
+    useSyncExternalStore(subscribeCompanies, () => companyHistory.list());
+    return companyHistory.list();
+  }
   function useHistory() {
     useSyncExternalStore(subscribeHistory, () => history.list());
     useSyncExternalStore(subscribePending, () => pendingVersion);
@@ -1721,7 +1974,6 @@ export function apply(ctx) {
           h("button", { type: "button", className: "el-enrich-button", "data-refresh": "", disabled: !apiKey || lookup?.state === "loading",
             title: apiKey ? "Ask Enrich Layer for fresh data about this person" : "Add your Enrich Layer API key to refresh", onClick: refresh }, "Refresh")),
         h("p", { className: "el-enrich-links" },
-          summary.linkedinUrl ? h("a", { href: summary.linkedinUrl, target: "_blank", rel: "noopener noreferrer" }, "Open LinkedIn profile") : null,
           summary.links.map((link) => h("a", { key: link.label, href: link.url, target: "_blank", rel: "noopener noreferrer" }, link.label)),
           h("span", { "data-source": shared ? "team" : "history" }, shared ? `${sourceNote({ source: "team", by: shared })} · ${entry.label}` : `Looked up ${timeAgo(entry.at)} · ${entry.label}`),
           Number.isFinite(entry.creditCost) ? h("span", null, creditText(entry.creditCost)) : null,
@@ -1738,6 +1990,61 @@ export function apply(ctx) {
           ? h(Section, { key: "Recent activity", section: { title: "Recent activity", items: [] }, note: trimmedNote }) : null,
         formatDay(summary.updatedAt) || formatDay(summary.activityAt) ? h("p", { className: "el-enrich-note el-enrich-footer", "data-updated": "" },
           [formatDay(summary.updatedAt) ? `Data from ${formatDay(summary.updatedAt)}` : "", formatDay(summary.activityAt) ? `last change noticed ${formatDay(summary.activityAt)}` : ""].filter(Boolean).join(" · ")) : null) : null);
+  }
+
+  /** One company: logo (initials when it does not load), name, website, industry, size and location. */
+  function CompanyCard({ company }) {
+    const domain = companyDomain(company);
+    const others = [company.domain.original, ...company.domain.alternatives].filter((item) => item && item !== domain);
+    return h("div", { className: "el-enrich-fade", "data-company": domain || company.name },
+      h("header", { className: "el-enrich-detail-head" },
+        h(Avatar, { name: company.name, src: company.logoUrl, size: "lg" }),
+        h("div", { style: { minWidth: 0 } }, h("h1", null, company.name),
+          company.industry ? h("p", null, company.industry) : null,
+          company.location ? h("p", null, company.location) : null)),
+      h("p", { className: "el-enrich-links" },
+        domain ? h("a", { href: `https://${domain}`, target: "_blank", rel: "noopener noreferrer" }, domain) : null,
+        companySize(company) ? h("span", null, companySize(company)) : null,
+        h("span", null, "Company search · no credits used")),
+      others.length ? h(Section, { section: { title: "Other domains", chips: [...new Set(others)] } }) : null);
+  }
+  /**
+   * A company in a panel: from the company history, else searched for (a website from a message: its exact match is
+   * kept). Company searches use no credits.
+   */
+  function CompanyDetail({ entryKey }) {
+    const companies = useCompanies();
+    const stored = companies.find((item) => item.key === entryKey);
+    const [state, setState] = useState(stored ? { state: "ready" } : { state: "loading" });
+    useEffect(() => {
+      if (stored) return;
+      const query = parseCompanyQuery(entryKey.replace(/^company:/, ""));
+      if (query.error) { setState({ state: "error", message: query.error }); return; }
+      let live = true;
+      findCompanies(query).then(({ companies: found }) => {
+        if (!live) return;
+        const match = query.domain ? found[0] : found.find((company) => company.name.toLowerCase() === query.name.toLowerCase()) ?? found[0];
+        if (match) { companyHistory.put(match); setState({ state: "ready" }); }
+        else setState({ state: "error", message: query.domain ? `No company with the website ${query.domain} was found.` : `No company named ${query.name} was found.` });
+      }, (error) => { if (live) setState({ state: "error", message: (ERROR_STATES[error?.kind] ?? ERROR_STATES.service).title }); });
+      return () => { live = false; };
+    }, [entryKey, Boolean(stored)]);
+    const entry = stored ?? companies.find((item) => item.key === entryKey);
+    return h("article", { "data-el-enrich": "", className: "el-enrich-detail", "aria-busy": !entry && state.state === "loading" ? "true" : undefined },
+      entry ? h(CompanyCard, { company: entry.company })
+        : state.state === "error" ? h("div", { className: "el-enrich-state", role: "status" }, h("strong", null, "No company found"), h("p", null, state.message))
+        : h("p", { className: "el-enrich-note", role: "status" }, `Looking up ${entryKey.replace(/^company:/, "")}…`));
+  }
+  /** One company row (results and the Companies history): logo, name, website, industry, size and location. */
+  function CompanyRow({ company, at, current, onOpen }) {
+    const domain = companyDomain(company);
+    return h("li", null, h("button", { type: "button", className: "el-enrich-item", "data-company-row": domain || company.name, "aria-current": current ? "true" : undefined, onClick: onOpen },
+      h(Avatar, { name: company.name, src: company.logoUrl, size: "sm" }),
+      h("span", { className: "el-enrich-name", title: company.name }, company.name),
+      h("span", { className: "el-enrich-headline", title: company.industry || undefined }, join(domain, company.industry)),
+      h("span", { className: "el-enrich-company el-enrich-col-wide" }, companySize(company)),
+      h("span", { className: "el-enrich-id el-enrich-col-wide", title: company.location || undefined }, company.location),
+      h("span", { className: "el-enrich-time" }, Number.isFinite(at) ? timeAgo(at) : "")));
   }
 
   /**
@@ -1794,8 +2101,11 @@ export function apply(ctx) {
 
   function EnrichPage({ navigation } = {}) {
     // A message's Enrich button opens its person here when no panel beside the conversation can (see openPerson).
-    const routeKey = personKey(navigation?.target?.route?.params?.person);
+    const routeKey = personKey(navigation?.target?.route?.params?.person) ?? companyKey(navigation?.target?.route?.params?.person);
     const entries = useHistory();
+    const companyEntries = useCompanies();
+    const [kind, setKind] = useState("people");
+    const [found, setFound] = useState(null);
     const apiKey = useKey();
     const teamList = useTeam();
     const { teamSharing } = useSettings();
@@ -1829,7 +2139,9 @@ export function apply(ctx) {
     }
     useEffect(() => { if (view === "team") readTeam(); }, [view, teamSharing]);
     useEffect(() => { if (routeKey) open(routeKey); }, [routeKey]);
-    const parsed = query.trim() ? parseIdentifier(query) : null;
+    const person = query.trim() ? parseIdentifier(query) : null;
+    const company = person?.error ? parseCompanyQuery(query) : null;
+    const parsed = person && !person.error ? person : company && !company.error ? { ...company, kind: "company" } : person;
     // Finds before asking (history, then the team, then Enrich Layer) and says quietly where the profile came from.
     // Private applies to this lookup only: the switch goes back off as soon as it is submitted, whatever the outcome.
     function show(identifier) {
@@ -1841,21 +2153,36 @@ export function apply(ctx) {
     function submit(event) {
       event?.preventDefault?.();
       const identifier = parseIdentifier(query);
-      if (identifier.error) { setProblem(identifier.error); return; }
+      const companyQuery = identifier.error ? parseCompanyQuery(query) : null;
+      if (identifier.error && companyQuery.error) { setProblem(identifier.error); return; }
       setProblem("");
       setQuery("");
-      show(identifier);
+      if (!identifier.error) { show(identifier); return; }
+      searchCompany(companyQuery);
+    }
+    // Company search: the results list over the history; a website with one exact match opens it at once.
+    function searchCompany(companyQuery) {
+      setNote("");
+      setKind("companies");
+      setFound({ query: companyQuery, state: "loading", companies: [] });
+      findCompanies(companyQuery).then(({ companies }) => {
+        setFound({ query: companyQuery, state: "ready", companies });
+        if (companyQuery.domain && companies[0]) openCompany(companies[0]);
+      }, (error) => setFound({ query: companyQuery, state: "error", companies: [], error: (ERROR_STATES[error?.kind] ?? ERROR_STATES.service).title }));
+    }
+    function openCompany(item) {
+      open(companyHistory.put(item).key);
     }
     const pendingRows = [...pending.values()].filter((lookup) => !entries.some((entry) => entry.key === lookup.identifier.key)).reverse();
     const selected = canPanel ? tab : inline;
     if (!canPanel && inline) {
       return h("div", { "data-el-enrich": "", style: { height: "100%", display: "grid", gridTemplateRows: "auto minmax(0,1fr)" } },
         h("div", { style: { padding: "var(--space-3, .75rem) var(--space-panel-inset, 1.5rem) 0" } }, h("button", { type: "button", className: "el-enrich-button", "data-variant": "ghost", onClick: () => setInline(null) }, "← Back to history")),
-        h(Detail, { entryKey: inline }));
+        h(inline.startsWith("company:") ? CompanyDetail : Detail, { entryKey: inline }));
     }
     // What the field will look up, or why it cannot; a half-typed value stays quiet until it is a few characters long.
     const invalid = problem || (parsed?.error && query.trim().length > 3 ? parsed.error : "");
-    const hint = invalid || (parsed && !parsed.error ? (parsed.kind === "email" ? `Email · ${parsed.label}` : `LinkedIn profile · ${parsed.label}`) : "");
+    const hint = invalid || (parsed && !parsed.error ? (parsed.kind === "email" ? `Email · ${parsed.label}` : parsed.kind === "company" ? `${parsed.domain ? "Website" : "Company"} · ${parsed.label} · no credits` : `Profile · ${parsed.label}`) : "");
     // The caption counts the rows shown (lookups in flight and failed ones included) and says how many failed.
     const shown = pendingRows.length + entries.length;
     // An ask for every section behind a profile already shown is neither looking up nor failed.
@@ -1886,6 +2213,27 @@ export function apply(ctx) {
           : h("p", { className: "el-enrich-empty" }, teamList.state === "unavailable"
             ? "Team lookups appear here when Buzz is connected to your community."
             : "Nobody on your team has looked anyone up yet. Lookups appear here, newest first, with who looked them up."));
+    const kindFilter = h("div", { className: "el-enrich-segmented", role: "group", "aria-label": "People or companies", "data-kind-filter": "" },
+      [["people", "People"], ["companies", "Companies"]].map(([id, label]) => h("button", { key: id, type: "button", "data-kind": id, "aria-pressed": kind === id ? "true" : "false", onClick: () => setKind(id) }, label)));
+    const companyHead = h("div", { className: "el-enrich-list-head", "aria-hidden": "true" },
+      h("span", null), h("span", null, "Name"), h("span", null, "Website · industry"),
+      h("span", { className: "el-enrich-col-wide" }, "Size"), h("span", { className: "el-enrich-col-wide" }, "Location"), h("span", { className: "el-enrich-time" }, ""));
+    const companySection = h("section", { "aria-label": "Companies" },
+      found ? h("div", { "data-company-results": "" },
+        h("div", { className: "el-enrich-caption" },
+          h("h2", null, `Results for ${found.query.label}`),
+          h("p", { className: "el-enrich-hint", "aria-live": "polite" }, found.state === "loading" ? "Searching…" : found.state === "error" ? found.error
+            : found.companies.length ? (found.query.domain ? "Exact website match first · no credits used" : "No credits used")
+            : found.query.domain ? `No company with the website ${found.query.domain} was found.` : `No company named ${found.query.name} was found.`)),
+        found.companies.length ? h("div", { className: "el-enrich-table" }, companyHead,
+          h("ul", { className: "el-enrich-list" }, found.companies.map((item, i) => h(CompanyRow, { key: `${companyEntryKey(item)}:${i}`, company: item, current: selected === companyEntryKey(item), onOpen: () => openCompany(item) })))) : null) : null,
+      h("div", { className: "el-enrich-caption" },
+        h("h2", null, companyEntries.length ? `History · ${companyEntries.length}` : "History"), kindFilter,
+        h("p", { className: "el-enrich-hint", "data-invalid": invalid ? "" : undefined, "aria-live": "polite" }, hint)),
+      companyEntries.length
+        ? h("div", { className: "el-enrich-table" }, companyHead,
+          h("ul", { className: "el-enrich-list" }, companyEntries.map((entry) => h(CompanyRow, { key: entry.key, company: entry.company, at: entry.at, current: selected === entry.key, onOpen: () => open(entry.key) }))))
+        : h("p", { className: "el-enrich-empty" }, "Companies you open appear here, newest first. Company searches use no credits and are not shared with your team."));
     const browse = h("div", { "data-el-enrich": "" }, h("div", { className: "el-enrich-page" },
       h("header", { className: "el-enrich-head" }, h("h1", { className: "el-enrich-brand" },
         h("svg", { viewBox: "0 0 330 60", role: "img", "aria-label": "Enrich Layer" }, LOGOTYPE_PATHS.map(([tag, attrs], i) => h(tag, { key: i, ...attrs }))))),
@@ -1896,7 +2244,7 @@ export function apply(ctx) {
           h("label", { className: "el-enrich-search" },
             h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
               h("circle", { cx: 11, cy: 11, r: 7 }), h("path", { d: "m20 20-3.5-3.5" })),
-            h("input", { ref: inputRef, type: "search", value: query, disabled: !apiKey, enterKeyHint: "search", placeholder: "Look up a person by work email or LinkedIn URL", "aria-label": "Work email or LinkedIn profile URL",
+            h("input", { ref: inputRef, type: "search", value: query, disabled: !apiKey, enterKeyHint: "search", placeholder: "Look up a person by work email or profile URL, or a company by name or website", "aria-label": "Work email, profile URL, company name or website",
               "aria-invalid": invalid ? "true" : undefined, onChange: (event) => { setQuery(event.target.value); setProblem(""); } }),
             query ? h("button", { type: "button", className: "el-enrich-clear", "aria-label": "Clear", title: "Clear",
               onClick: () => { setQuery(""); setProblem(""); inputRef.current?.focus?.(); } },
@@ -1916,15 +2264,15 @@ export function apply(ctx) {
         h("div", { className: "el-enrich-segmented", role: "group", "aria-label": "Whose lookups" },
           [["personal", "Personal"], ["team", "Team"]].map(([id, label]) => h("button", { key: id, type: "button", "data-view": id, "aria-pressed": view === id ? "true" : "false", onClick: () => setView(id) }, label))),
         apiKey ? h(SettingsMenu, { hasHistory: shown > 0 }) : null),
-      view === "team" ? teamSection : h("section", { "aria-label": "Lookup history" },
+      view === "team" ? teamSection : kind === "companies" ? companySection : h("section", { "aria-label": "Lookup history" },
         h("div", { className: "el-enrich-caption" },
-          h("h2", null, shown ? `History · ${shown}` : "History"),
+          h("h2", null, shown ? `History · ${shown}` : "History"), kindFilter,
           h("p", { className: "el-enrich-hint", "data-invalid": invalid ? "" : undefined, "aria-live": "polite" }, status)),
         shown
           ? h("div", { className: "el-enrich-table" },
             h("div", { className: "el-enrich-list-head", "aria-hidden": "true" },
               h("span", null), h("span", null, "Name"), h("span", null, "Title"),
-              h("span", { className: "el-enrich-col-wide" }, "Company"), h("span", { className: "el-enrich-col-wide" }, "LinkedIn or email"),
+              h("span", { className: "el-enrich-col-wide" }, "Company"), h("span", { className: "el-enrich-col-wide" }, "Profile or email"),
               h("span", { className: "el-enrich-time" }, "Looked up")),
             h("ul", { className: "el-enrich-list" },
               pendingRows.map((lookup) => h(HistoryRow, { key: lookup.identifier.key, entry: teamProfiles.get(lookup.identifier.key)?.entry ?? null, lookup, identifier: lookup.identifier, current: selected === lookup.identifier.key, open, apiKey })),
@@ -1933,7 +2281,7 @@ export function apply(ctx) {
     if (!canPanel || !tabs.length) return h("div", { style: { height: "100%", overflow: "auto" } }, browse);
     // Buzz's own panel workspace beside the history: its tabs, Close and resize handle (the width is remembered
     // per community by useSplit). Narrow panes show the panel over the list.
-    const labelFor = (key) => personLabel(key, entries);
+    const labelFor = (key) => (key.startsWith("company:") ? companyHistory.get(key)?.company.name ?? key.slice(8) : personLabel(key, entries));
     return h("div", { ref: split.ref, className: "el-enrich-split", "data-panel-open": "" },
       browse,
       h("aside", { className: "el-enrich-panel", "aria-label": "Enrich Layer profile" },
@@ -1942,7 +2290,7 @@ export function apply(ctx) {
           label: "Enrich Layer profiles",
           value: tab ?? tabs.at(-1),
           select: setTab,
-          items: tabs.map((key) => ({ id: key, label: labelFor(key), content: h(Detail, { key, entryKey: key }), close: () => close(key) })),
+          items: tabs.map((key) => ({ id: key, label: labelFor(key), content: h(key.startsWith("company:") ? CompanyDetail : Detail, { key, entryKey: key }), close: () => close(key) })),
         })));
   }
 
@@ -2013,19 +2361,31 @@ export function apply(ctx) {
       shown === "done" ? h("span", null, "Open enrichment") : null);
   }
 
+  /** One message's button for one company website: the Enrich glyph, "Look up <domain>"; opens the company (no credits). */
+  function CompanyButton({ website, place }) {
+    const companies = useCompanies();
+    const entry = companies.find((item) => item.key === website.key);
+    const label = entry ? `Open ${entry.company.name}` : `Look up ${website.label}`;
+    return h("button", { type: "button", "data-state": entry ? "done" : "idle", "data-company-button": website.domain, "aria-label": label, title: label,
+      onClick: (event) => { event.stopPropagation(); openPerson(website.key, place); } },
+      h("svg", { viewBox: "0 0 60 60", fill: "currentColor", "aria-hidden": "true" }, LOGOMARK_PATHS.map(([tag, attrs], i) => h(tag, { key: i, ...attrs }))));
+  }
+
   function MessageButtons({ message, channelId, threadRootId, open }) {
     const apiKey = useKey();
     useSyncExternalStore(subscribeOwn, () => ownVersion);
     const skipped = !message || message.diff || message.agentEnvelope || message.audience === "agents" || message.pluginRequest;
     const text = skipped ? "" : message.forward?.note ?? message.content;
     const identifiers = React.useMemo(() => (apiKey ? messageIdentifiers(text, { ownEmails }) : []), [apiKey, text, ownVersion]);
+    const websites = React.useMemo(() => (apiKey ? messageWebsites(text) : []), [apiKey, text]);
     const hasEmail = identifiers.some((identifier) => identifier.kind === "email");
     useEffect(() => { if (hasEmail) readOwnEmails(); }, [hasEmail]);
     // An email waits for the viewer's own addresses (once a session), so their own never flashes up.
-    if (!identifiers.length || (hasEmail && !ownEmails)) return null;
+    if ((!identifiers.length && !websites.length) || (hasEmail && !ownEmails)) return null;
     const place = { channelId, threadRootId, open };
     return h("div", { "data-el-enrich-message": "", role: "group", "aria-label": "Enrich Layer" },
-      identifiers.map((identifier) => h(MessageButton, { key: identifier.key, identifier, place })));
+      identifiers.map((identifier) => h(MessageButton, { key: identifier.key, identifier, place })),
+      websites.map((website) => h(CompanyButton, { key: website.key, website, place })));
   }
   /** A failure while drawing the buttons leaves the message as Buzz drew it. */
   class MessageButtonsBoundary extends React.Component {
@@ -2042,9 +2402,12 @@ export function apply(ctx) {
   const useTabTitle = (() => { try { return typeof ctx.panels?.useTabTitle === "function" ? ctx.panels.useTabTitle : null; } catch { return null; } })();
   function PersonPanel({ target }) {
     const key = personKey(target);
+    const company = key ? null : companyKey(target);
     const entries = useHistory();
+    const companies = useCompanies();
     useTeam();
-    useTabTitle?.(key ? personLabel(key, entries) : "Enrich Layer");
+    useTabTitle?.(key ? personLabel(key, entries) : company ? companies.find((item) => item.key === company)?.company.name ?? company.slice(8) : "Enrich Layer");
+    if (company) return h(CompanyDetail, { entryKey: company });
     return key ? h(Detail, { entryKey: key })
       : h("div", { "data-el-enrich": "", className: "el-enrich-detail" }, h("p", { className: "el-enrich-note" }, "This link does not name a person."));
   }
@@ -2053,7 +2416,7 @@ export function apply(ctx) {
     ctx.conversation?.registerAccessory?.({ id: "enrich-people", title: "Enrich Layer", placement: "message", component: EnrichMessageAccessory });
   } catch {}
   try {
-    ctx.panels?.register?.({ id: "person", title: "Enrich Layer", matches: (target) => personKey(target) !== null && String(target).startsWith(PERSON_PANEL_PREFIX), component: PersonPanel });
+    ctx.panels?.register?.({ id: "person", title: "Enrich Layer", matches: (target) => (personKey(target) !== null || companyKey(target) !== null) && String(target).startsWith(PERSON_PANEL_PREFIX), component: PersonPanel });
   } catch {}
 
   ctx.pages.register({
@@ -2062,7 +2425,7 @@ export function apply(ctx) {
     layout: "workspace",
     icon: PAGE_ICON,
     primary: true,
-    route: { version: 1, validate: (params) => personKey(params?.person) !== null },
+    route: { version: 1, validate: (params) => personKey(params?.person) !== null || companyKey(params?.person) !== null },
     component: EnrichPage,
   });
 }
