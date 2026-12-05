@@ -573,7 +573,7 @@
       "lastRoundType": "SERIES_B",
       "roundsCount": 3,
       "totalFundingAmountUsd": 48000000,
-      "numberOfInvestors": 7
+      "investorsCount": 7
     },
     "rounds": [
       {
@@ -581,7 +581,7 @@
         "moneyRaised": 30000000,
         "currency": "USD",
         "announcedDate": "2025-06-01",
-        "numberOfInvestors": 4,
+        "investorsCount": 4,
         "investors": [
           {
             "name": "Example Ventures",
@@ -598,7 +598,7 @@
         "moneyRaised": 15000000,
         "currency": "USD",
         "announcedDate": "2022-03-10",
-        "numberOfInvestors": 3,
+        "investorsCount": 3,
         "investors": []
       }
     ]
