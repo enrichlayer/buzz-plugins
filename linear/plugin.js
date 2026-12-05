@@ -6756,7 +6756,9 @@ function apply(ctx) {
 			additionalProperties: false
 		},
 		call: toolCall(async (_client, _context, args) => {
-			const query = typeof args?.query === "string" ? args.query.trim() : void 0;
+			const raw = args?.query;
+			if (raw !== void 0 && raw !== null && typeof raw !== "string") throw new TypeError("args?.query?.trim is not a function");
+			const query = raw?.trim();
 			if (!query || query.length > 200) throw new Error("query must contain 1-200 characters.");
 			const data = await toolRead(QUERIES.search, { term: query });
 			return JSON.stringify(data.searchIssues.nodes, null, 2);

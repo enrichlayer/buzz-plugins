@@ -261,7 +261,11 @@ export function apply(ctx: HostContext): void {
       required: ["query"], additionalProperties: false,
     },
     call: toolCall(async (_client, _context, args) => {
-      const query = typeof args?.query === "string" ? args.query.trim() : undefined;
+      const raw = args?.query;
+      // As args?.query?.trim() read it: text is trimmed and a missing query is none; any other value (arguments are JSON,
+      // so it has no trim) fails as calling its missing trim did, with the same error for the agent.
+      if (raw !== undefined && raw !== null && typeof raw !== "string") throw new TypeError("args?.query?.trim is not a function");
+      const query = raw?.trim();
       if (!query || query.length > 200) throw new Error("query must contain 1-200 characters.");
       const data = await toolRead(QUERIES.search, { term: query });
       return JSON.stringify(data.searchIssues.nodes, null, 2);
