@@ -1,3 +1,7 @@
+import type { Agents } from "@buzz/author";
+import type { LoadedTeam, OptionalLists, TeamCounts, TeamPlugin, TeamRow } from "./team-status";
+import type { RelayEvent, RelaySession } from "./types";
+import { isFields, isOneOf } from "./types";
 import { latestReports, parseArchived, parseRoster } from "./buzz-entry";
 import { CATALOG } from "./catalog";
 import { errText } from "./diagnostics";
@@ -8,9 +12,64 @@ import { ARCHIVED_KIND, REPORT_CONFIRM_MS, ROSTER_KIND, STATUS_D, STATUS_KIND, i
 import { NO_PROFILE_LABEL, OLD_HUB_HINT, buildTeamRows, personDetails, statusCounts } from "./team-status";
 import { validateCatalog } from "./validation";
 
+/** The relay outbox Buzz gives a session (its Outbox), and the event input it sends. */
+export type Outbox = NonNullable<RelaySession["outbox"]>;
+export type EventInput = Parameters<Outbox["send"]>[0];
+
+/**
+ * The parts of a relay session loadTeam reads: Buzz's own session, or the agent tool's stand-in over the agent's
+ * client (teamStatusTool). Every member is checked before it is used.
+ */
+export interface TeamReader {
+  relayAuthor?: unknown;
+  workflowAuthority?: unknown;
+  readRemote?: (filters: readonly ReadFilter[], options?: { fresh?: boolean }) => Promise<readonly RelayEvent[]>;
+  read?: (filters: readonly ReadFilter[], options?: { fresh?: boolean }) => Promise<readonly RelayEvent[]>;
+  profiles?: Partial<Pick<RelaySession["profiles"], "ensure" | "snapshot">>;
+}
+
+/** A filter for a finite relay read (Buzz's ReadFilter). */
+export type ReadFilter = Parameters<RelaySession["read"]>[0][number];
+
+/** One person in a groupTeam group. */
+export interface GroupPerson {
+  name: string;
+  pubkey: string;
+  shortPubkey: string;
+  role?: string;
+  noProfile?: true;
+  note?: string;
+  plugins: string[];
+  reportedAt: string | null;
+  reportAge: string | null;
+  stale?: true;
+  optional?: Record<string, string[]> | null;
+  status?: string;
+  pluginStatus?: Record<string, string>;
+  details: string[];
+  mobile: true | "unknown";
+  linear: string;
+  linearCheckedOn?: string;
+}
+
+/** The hidden-agent lists' read in loadTeam: the events, or why it failed. */
+type ListRead = { ok: true; v: readonly RelayEvent[] } | { ok: false; e: unknown };
+
+/** A loaded team, or why it could not be loaded (loadTeam). */
+export type TeamLoad = LoadedTeam | { error: "Not connected to a community yet. Open a channel, then Refresh." | `Could not read status reports: ${string}` };
+
+/** The agent client hub_get_team_status reads through (Buzz's BuzzClient, as far as EL Hub uses it; older hosts differ). */
+export interface TeamToolClient {
+  query(filters: readonly ReadFilter[], options?: { signal: AbortSignal }): Promise<readonly RelayEvent[]>;
+  relayAuthor?: unknown;
+  signingAuthority?: unknown;
+  relayAuthorLookup?: () => Promise<unknown>;
+  signal?: AbortSignal;
+}
+
 // ---- Grouped report: the CLI (hub/report.mjs), its --json and the hub_get_team_status agent tool ----
 
-export const REPORT_GROUPS = [
+export const REPORT_GROUPS: [string, string][] = [
   ["noReport", "No report (EL Hub not installed or never opened)"],
   ["oldHub", "Old EL Hub (add the current one from main)"],
   ["missing", "Missing"],
@@ -24,16 +83,16 @@ export const REPORT_GROUPS = [
  * loadTeam/buildTeamRows output as people grouped by what they need. One person can be in both
  * missing and outOfDate. filter "needs-action" leaves the allSet list empty (its count stays).
  */
-export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
-  const groups = Object.fromEntries(REPORT_GROUPS.map(([k]) => [k, []]));
+export function groupTeam(team: LoadedTeam | null | undefined, { now = Date.now(), filter = "all" } = {}) {
+  const groups = Object.fromEntries(REPORT_GROUPS.map(([k]): [string, GroupPerson[]] => [k, []]));
   // Optional plugins never put a person in a group; each entry carries its own optional states.
-  const optionalOf = (row) => {
+  const optionalOf = (row: TeamRow) => {
     const o = row.optional;
     if (!o) return null;
-    const out = Object.fromEntries([["installed", o.installed], ["missing", o.missing], ["outOfDate", o.outdated], ["couldNotCheck", o.unclear]].filter(([, v]) => v?.length));
+    const out = Object.fromEntries(([["installed", o.installed], ["missing", o.missing], ["outOfDate", o.outdated], ["couldNotCheck", o.unclear]] satisfies [string, string[]][]).filter(([, v]) => v?.length));
     return Object.keys(out).length ? out : null;
   };
-  const person = (row, plugins, extra = {}) => ({
+  const person = (row: TeamRow, plugins: string[], extra: { note?: string } = {}): GroupPerson => ({
     name: row.name, pubkey: row.pubkey, shortPubkey: `${row.pubkey.slice(0, 8)}…${row.pubkey.slice(-4)}`,
     ...(row.role && row.role !== "member" ? { role: row.role } : {}),
     ...(row.noProfile ? { noProfile: true, note: NO_PROFILE_LABEL } : {}),
@@ -43,7 +102,7 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
     ...(row.stale ? { stale: true } : {}),
     ...(optionalOf(row) ? { optional: optionalOf(row) } : {}),
     ...(row.status ? { status: row.status } : {}),
-    ...(row.marks ? { pluginStatus: Object.fromEntries((team?.columns ?? []).map((c) => [c.name, row.marks[c.id]])) } : {}),
+    ...(row.marks ? { pluginStatus: Object.fromEntries((team?.columns ?? []).map((c): [string, string] => [c.name, row.marks?.[c.id] ?? ""])) } : {}),
     details: personDetails(row, team?.columns ?? [], now).map((l) => l.text),
     mobile: row.mobileUsed ? true : "unknown",
     linear: row.linear?.state ?? "unknown",
@@ -61,7 +120,7 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
     }
     if (row.state === "all-set") groups.allSet.push(person(row, []));
   }
-  const c = team?.counts ?? {};
+  const c: Partial<TeamCounts> = team?.counts ?? {};
   const counts = {
     people: team?.rows?.length ?? 0,
     allSet: groups.allSet.length,
@@ -81,10 +140,10 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
   // Per optional plugin, over the people with a report: { name, installed, notInstalled, outOfDate, couldNotCheck }.
   const optional = (team?.optionalPlugins ?? []).map((name) => {
     const reported = (team?.rows ?? []).filter((r) => r.optional);
-    const has = (key) => reported.filter((r) => r.optional[key]?.includes(name)).length;
+    const has = (key: keyof OptionalLists) => reported.filter((r) => isOneOf(r.optional?.[key] ?? [], name)).length;
     return { name, installed: has("installed"), notInstalled: has("missing"), outOfDate: has("outdated"), couldNotCheck: has("unclear") };
   });
-  const notes = [];
+  const notes: string[] = [];
   if (!team?.rosterAvailable) notes.push(`The member list could not be read${team?.rosterNote ? ` (${team.rosterNote})` : ""}: only people whose EL Hub has reported are listed, so "No report" is incomplete.`);
   if (team?.botNote) notes.push(team.botNote);
   if (team?.notPeopleNote) notes.push(team.notPeopleNote);
@@ -93,10 +152,10 @@ export function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
 }
 
 /** Plain text for people: header counts, then one block per non-empty group. */
-export function formatTeamReport(report) {
+export function formatTeamReport(report: ReturnType<typeof groupTeam>) {
   const lines = ["EL Hub team status", report.summary];
   for (const note of report.notes ?? []) lines.push(`Note: ${note}`);
-  const counted = { noReport: "noReport", oldHub: "oldHub", missing: "missing", outOfDate: "outOfDate", remove: "remove", couldNotCheck: "couldNotCheck", allSet: "allSet" };
+  const counted: Readonly<Record<string, keyof ReturnType<typeof groupTeam>["counts"]>> = { noReport: "noReport", oldHub: "oldHub", missing: "missing", outOfDate: "outOfDate", remove: "remove", couldNotCheck: "couldNotCheck", allSet: "allSet" };
   for (const [key, title] of REPORT_GROUPS) {
     const people = report.groups[key] ?? [];
     if (!people.length) continue;
@@ -121,9 +180,9 @@ export function formatTeamReport(report) {
 }
 
 /** Fresh relay read, the same way coding/plugin.js does it: confirmed events only. */
-export async function readConfirmed(session, filters) {
+export async function readConfirmed(session: TeamReader, filters: readonly ReadFilter[]): Promise<readonly RelayEvent[]> {
   if (typeof session.readRemote === "function") return session.readRemote(filters, { fresh: true });
-  const events = await session.read(filters, { fresh: true });
+  const events = await session.read?.(filters, { fresh: true });
   return (events ?? []).filter((e) => e && (!e.delivery || e.delivery === "accepted" || e.delivery === "seen"));
 }
 
@@ -132,13 +191,13 @@ export async function readConfirmed(session, filters) {
  * (outbox delivery "accepted"/"seen" or a send receipt); rejects on failure or timeout.
  * Same pattern as waitForOutboxDelivery in coding/plugin.js.
  */
-export function confirmSend(outbox, input, timeoutMs = REPORT_CONFIRM_MS) {
-  return new Promise((resolve, reject) => {
+export function confirmSend(outbox: Outbox, input: EventInput, timeoutMs = REPORT_CONFIRM_MS) {
+  return new Promise<string | undefined>((resolve, reject) => {
     let done = false;
-    let id;
-    const receipts = new Set();
-    const cleanups = [];
-    const finish = (error) => {
+    let id: string | undefined;
+    const receipts = new Set<string>();
+    const cleanups: (() => void)[] = [];
+    const finish = (error?: unknown) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
@@ -150,7 +209,7 @@ export function confirmSend(outbox, input, timeoutMs = REPORT_CONFIRM_MS) {
     const check = () => {
       if (!id || done) return;
       if (receipts.has(id)) return finish();
-      let item;
+      let item: ReturnType<Outbox["snapshot"]>[number] | undefined;
       try { item = outbox.snapshot?.().find((entry) => entry?.event?.id === id); } catch {}
       // The outbox lists outstanding sends only; one it held that is gone without a failure was confirmed.
       if (!item) { if (pending) finish(); return; }
@@ -171,10 +230,10 @@ export function confirmSend(outbox, input, timeoutMs = REPORT_CONFIRM_MS) {
 }
 
 /** Publishes a hidden-agents list through the same kind 30315 + confirmSend path as the status report. Resolves "" or an error sentence. */
-export async function publishNotPeople(session, input) {
+export async function publishNotPeople(session: RelaySession | undefined, input: EventInput) {
   const outbox = session?.outbox;
   const viewer = session?.viewer;
-  if (typeof outbox?.send !== "function" || !isHex(viewer)) return "Not signed in to this community.";
+  if (!session || typeof outbox?.send !== "function" || !isHex(viewer)) return "Not signed in to this community.";
   let supported = false;
   try { supported = outbox.supports?.(STATUS_KIND) === true; } catch {}
   if (!supported) return `This Buzz does not let plugins publish kind ${STATUS_KIND}.`;
@@ -182,10 +241,12 @@ export async function publishNotPeople(session, input) {
     await confirmSend(outbox, input);
     return "";
   } catch (error) {
-    if (isHex(error?.eventId)) {
+    // confirmSend rejects with the sent event's id attached (eventId).
+    const eventId = isFields(error) ? error.eventId : undefined;
+    if (isHex(eventId)) {
       try {
-        const found = await readConfirmed(session, [{ ids: [error.eventId], kinds: [STATUS_KIND], authors: [viewer], limit: 1 }]);
-        if ((found ?? []).some((e) => e?.id === error.eventId && e.pubkey === viewer && e.content === input.content)) return "";
+        const found = await readConfirmed(session, [{ ids: [eventId], kinds: [STATUS_KIND], authors: [viewer], limit: 1 }]);
+        if ((found ?? []).some((e) => e?.id === eventId && e.pubkey === viewer && e.content === input.content)) return "";
       } catch {}
     }
     return `The relay did not take the change: ${errText(error)}`;
@@ -193,7 +254,7 @@ export async function publishNotPeople(session, input) {
 }
 
 /** Reads reports, the member list, bot signals and profiles; returns buildTeamRows output plus notes. Rejects only on a programming error. */
-export async function loadTeam(session, catalog, now = Date.now()) {
+export async function loadTeam(session: TeamReader | undefined, catalog: readonly TeamPlugin[], now = Date.now()): Promise<TeamLoad> {
   if (!session || (typeof session.readRemote !== "function" && typeof session.read !== "function")) {
     return { error: "Not connected to a community yet. Open a channel, then Refresh." };
   }
@@ -207,11 +268,11 @@ export async function loadTeam(session, catalog, now = Date.now()) {
   if (reportRead.status === "rejected") return { error: `Could not read status reports: ${errText(reportRead.reason)}` };
   const reports = latestReports(reportRead.value);
   const roster = rosterRead.status === "fulfilled" ? parseRoster(rosterRead.value, authorities) : null;
-  const archived = rosterRead.status === "fulfilled" ? parseArchived(rosterRead.value, authorities) : new Set();
+  const archived = rosterRead.status === "fulfilled" ? parseArchived(rosterRead.value, authorities) : new Set<string>();
   const rosterNote = roster ? "" : rosterRead.status === "rejected" ? errText(rosterRead.reason) : "The relay returned no member list";
   const pubkeys = [...new Set([...(roster ?? []).map((m) => m.pubkey), ...reports.keys()])];
   // Bot signals: profiles, agent profiles, managed-agent records and relay-signed channel member lists.
-  const signalReads = [];
+  const signalReads: Promise<readonly RelayEvent[]>[] = [];
   for (let i = 0; i < pubkeys.length; i += 100) {
     const batch = pubkeys.slice(i, i + 100);
     signalReads.push(readConfirmed(session, [
@@ -224,10 +285,10 @@ export async function loadTeam(session, catalog, now = Date.now()) {
   // Hidden-agent lists: only from current owners/admins and the relay key, and only with a member list.
   const listAuthors = roster ? [...new Set([...rosterAdmins(roster), ...authorities])] : [];
   const listRead = listAuthors.length
-    ? readConfirmed(session, [{ kinds: [STATUS_KIND], "#d": [NOT_PEOPLE_D], authors: listAuthors, limit: listAuthors.length * 2 }]).then((v) => ({ ok: true, v }), (e) => ({ ok: false, e }))
-    : Promise.resolve({ ok: true, v: [] });
+    ? readConfirmed(session, [{ kinds: [STATUS_KIND], "#d": [NOT_PEOPLE_D], authors: listAuthors, limit: listAuthors.length * 2 }]).then((v): ListRead => ({ ok: true, v }), (e: unknown): ListRead => ({ ok: false, e }))
+    : Promise.resolve<ListRead>({ ok: true, v: [] });
   const [signalResults, listResult] = await Promise.all([Promise.allSettled(signalReads), listRead]);
-  const signalEvents = signalResults.flatMap((r) => (r.status === "fulfilled" && Array.isArray(r.value) ? r.value : []));
+  const signalEvents = signalResults.flatMap((r): readonly RelayEvent[] => (r.status === "fulfilled" && Array.isArray(r.value) ? r.value : []));
   const failed = signalResults.find((r) => r.status === "rejected");
   const botNote = failed ? `Some bot checks could not be read (${errText(failed.reason)}); a bot may be listed as a person.` : "";
   const profiles = session.profiles;
@@ -236,11 +297,11 @@ export async function loadTeam(session, catalog, now = Date.now()) {
       try { await profiles.ensure(pubkeys.slice(i, i + 100), "background"); } catch {}
     }
   }
-  let snap;
+  let snap: ReturnType<RelaySession["profiles"]["snapshot"]> | undefined;
   try { snap = profiles?.snapshot?.(); } catch {}
   const parsed = parseProfiles(signalEvents);
-  const buzzProfile = (pk) => { try { return typeof snap?.get === "function" ? snap.get(pk) : undefined; } catch { return undefined; } };
-  const profile = (pk) => {
+  const buzzProfile = (pk: string) => { try { return typeof snap?.get === "function" ? snap.get(pk) : undefined; } catch { return undefined; } };
+  const profile = (pk: string) => {
     const own = parsed.get(pk);
     const buzz = buzzProfile(pk);
     if (!own && !buzz) return undefined;
@@ -253,7 +314,7 @@ export async function loadTeam(session, catalog, now = Date.now()) {
     : !listResult.ok ? `The hidden-agent lists could not be read (${errText(listResult.e)}); agents an admin hid may be listed as people.` : "";
   const team = buildTeamRows({ roster, reports, catalog, profile, archived, bots, hidden: notPeople.hidden, now });
   const hiddenPeople = [...notPeople.hidden].map((pubkey) => {
-    let p;
+    let p: ReturnType<typeof profile>;
     try { p = profile(pubkey); } catch {}
     const name = typeof p?.name === "string" && p.name.trim() && !p.nameIsFallback ? p.name.trim() : `${pubkey.slice(0, 8)}…`;
     const picture = typeof p?.picture === "string" && /^https:\/\//.test(p.picture) ? p.picture : undefined;
@@ -295,27 +356,28 @@ export const TEAM_TOOL = {
 };
 
 /** "EL Hub: <sentence>." for an error from the tool; a cancellation reason passes through unchanged. */
-export function hubToolError(error, client) {
+export function hubToolError(error: unknown, client: TeamToolClient | null | undefined) {
   if (client?.signal?.aborted && error === client.signal.reason) return error;
-  if (error?.name === "AbortError") return error;
-  let message = String(error?.message ?? error).trim().replace(/^EL Hub:\s*/, "");
+  const fields = isFields(error) ? error : undefined;
+  if (fields?.name === "AbortError") return error;
+  let message = String(fields?.message ?? error).trim().replace(/^EL Hub:\s*/, "");
   if (!/[.!?]$/.test(message)) message += ".";
   return new Error(`EL Hub: ${message}`, { cause: error });
 }
 
 /** The tool body: the same grouped JSON as `node hub/report.mjs --json`, read through the agent's client. */
-export async function teamStatusTool(client, args = {}, catalog = CATALOG, now = Date.now()) {
+export async function teamStatusTool(client: TeamToolClient | null | undefined, args: Readonly<Record<string, unknown>> | null = {}, catalog: unknown = CATALOG, now = Date.now()) {
   try {
     const filter = args?.filter ?? "needs-action";
     if (filter !== "needs-action" && filter !== "all") throw new Error('filter must be "needs-action" or "all"');
     if (typeof client?.query !== "function") throw new Error("This agent cannot read the community.");
-    let relayAuthor = [client.relayAuthor, client.signingAuthority].find(isHex);
+    let relayAuthor: unknown = [client.relayAuthor, client.signingAuthority].find(isHex);
     let lookupNote = "";
     if (!relayAuthor && typeof client.relayAuthorLookup === "function") {
       try { relayAuthor = await client.relayAuthorLookup(); } catch (e) { lookupNote = errText(e); }
     }
     const signal = client.signal;
-    const session = { relayAuthor, readRemote: (filters) => client.query(filters, signal ? { signal } : undefined) };
+    const session: TeamReader = { relayAuthor, readRemote: (filters) => client.query(filters, signal ? { signal } : undefined) };
     const team = await loadTeam(session, validateCatalog(catalog).filter((r) => r.ok), now);
     if (team.error) throw new Error(team.error);
     if (!team.rosterAvailable && lookupNote) team.rosterNote = `${team.rosterNote}; relay key: ${lookupNote}`;
@@ -326,7 +388,7 @@ export async function teamStatusTool(client, args = {}, catalog = CATALOG, now =
 }
 
 /** Adds hub_get_team_status when the host offers agent tools; quiet on hosts without them. */
-export function registerHubAgentTools(agents) {
+export function registerHubAgentTools(agents: Partial<Pick<Agents, "addTool">> | undefined) {
   if (!agents?.addTool) return false;
   agents.addTool({ ...TEAM_TOOL, call: (client, _context, args) => teamStatusTool(client, args) });
   return true;

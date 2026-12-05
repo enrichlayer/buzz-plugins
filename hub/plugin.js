@@ -1543,7 +1543,7 @@ var PLUGIN_MARKS = {
 * (an EL Hub before semantic versions) gives no version verdict: its own update state stands, so a mixed fleet
 * shows no false "Update available".
 */
-var versionBehind = (entry, latest) => Boolean(validSemver(entry?.semver) && validSemver(latest) && compareVersions(entry.semver, latest) < 0);
+var versionBehind = (entry, latest) => Boolean(validSemver(entry?.semver) && validSemver(latest) && compareVersions(entry?.semver, latest) < 0);
 /** " (v1.0.0, latest v1.1.0)" after a name when the report says which older version is installed. */
 var versionNote = (entry, latest) => versionBehind(entry, latest) ? ` (v${entry.semver}, latest v${latest})` : "";
 /** True for EL Hub's own entry when a report does not give its state (EL Hubs before it listed itself). */
@@ -1557,7 +1557,6 @@ function pluginMark(entry, reported = true, latest = void 0) {
 	if (entry.update === "pinned") return "pinned";
 	return entry.update === "current" ? "up-to-date" : "unknown";
 }
-/** Overall status per person, from required plugins only. rank orders the Team status table. */
 var PERSON_STATUS = {
 	"not-installed": {
 		label: "Not installed",
@@ -1659,7 +1658,8 @@ function statusCounts(rows = []) {
 		"old-hub": "oldHub"
 	};
 	for (const r of rows) {
-		if (key[r.status]) c[key[r.status]]++;
+		const counted = key[r.status ?? ""];
+		if (counted) c[counted]++;
 		if (r.issues?.unsupportedBuzz) c.unsupportedBuzz++;
 	}
 	return c;
@@ -1687,7 +1687,8 @@ var ALL_SET_DETAIL = "All plugins installed and up to date.";
 */
 function personDetails(row, columns = [], now = Date.now(), { mobile = true, linear = true } = {}) {
 	if (!row || row.status === "not-installed" || !row.marks) return [{ text: NO_REPORT_DETAIL }];
-	const names = (required, ...marks) => columns.filter((c) => c.required === required && marks.includes(row.marks[c.id])).map((c) => c.name);
+	const marked = row.marks;
+	const names = (required, ...marks) => columns.filter((c) => c.required === required && marks.includes(marked[c.id])).map((c) => c.name);
 	const lines = [];
 	if (row.issues?.unsupportedBuzz) lines.push({ text: unsupportedBuzzDetail(row.issues.unsupportedBuzz) });
 	const add = (label, list, extra = {}) => {
@@ -1701,10 +1702,10 @@ function personDetails(row, columns = [], now = Date.now(), { mobile = true, lin
 		add("Installed", names(true, "up-to-date", "update-available", "pinned", "unknown"));
 		add("Not installed", names(true, "not-installed"));
 	} else {
-		const outOfDate = columns.filter((c) => c.required && (row.marks[c.id] === "update-available" || row.marks[c.id] === "pinned")).map((c) => row.marks[c.id] === "pinned" ? `${c.name} (pinned to an old version)` : c.name);
+		const outOfDate = columns.filter((c) => c.required && (marked[c.id] === "update-available" || marked[c.id] === "pinned")).map((c) => marked[c.id] === "pinned" ? `${c.name} (pinned to an old version)` : c.name);
 		const missing = names(true, "not-installed");
 		const unknown = names(true, "unknown");
-		const unreported = columns.filter((c) => c.required && c.id !== "enrichlayer.hub" && row.marks[c.id] === "no-data").map((c) => c.name);
+		const unreported = columns.filter((c) => c.required && c.id !== "enrichlayer.hub" && marked[c.id] === "no-data").map((c) => c.name);
 		const current = names(true, "up-to-date");
 		if (!outOfDate.length && !missing.length && !unknown.length && !unreported.length) lines.push({ text: ALL_SET_DETAIL });
 		else {
@@ -1832,7 +1833,7 @@ function buildTeamRows({ roster, reports, catalog, profile = () => void 0, archi
 		}
 		rows.push(row);
 	}
-	rows.sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.name.localeCompare(b.name));
+	rows.sort((a, b) => (a.state ? STATE_ORDER[a.state] : NaN) - (b.state ? STATE_ORDER[b.state] : NaN) || a.name.localeCompare(b.name));
 	const columns = [...(catalog ?? []).filter((r) => r.required !== false), ...(catalog ?? []).filter((r) => r.required === false)].map((r) => ({
 		id: r.id,
 		name: r.name,
@@ -1970,11 +1971,11 @@ var decoratedRows = /* @__PURE__ */ new WeakMap();
 */
 function teamStatusModel(team, viewer, now = Date.now()) {
 	const canManage = !!team?.rosterAvailable && !team?.notPeopleNote && isHex(viewer) && (team?.admins ?? []).includes(viewer);
-	const rank = (r) => PERSON_STATUS[r.status]?.rank ?? 0;
+	const rank = (r) => (r.status ? PERSON_STATUS[r.status] : void 0)?.rank ?? 0;
 	const rows = (team?.rows ?? []).map((row) => {
 		const cached = decoratedRows.get(row);
 		if (cached) return cached;
-		const s = PERSON_STATUS[row.status] ?? PERSON_STATUS["not-installed"];
+		const s = (row.status ? PERSON_STATUS[row.status] : void 0) ?? PERSON_STATUS["not-installed"];
 		const decorated = {
 			...row,
 			chip: {
@@ -2148,7 +2149,7 @@ function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
 		...row.stale ? { stale: true } : {},
 		...optionalOf(row) ? { optional: optionalOf(row) } : {},
 		...row.status ? { status: row.status } : {},
-		...row.marks ? { pluginStatus: Object.fromEntries((team?.columns ?? []).map((c) => [c.name, row.marks[c.id]])) } : {},
+		...row.marks ? { pluginStatus: Object.fromEntries((team?.columns ?? []).map((c) => [c.name, row.marks?.[c.id] ?? ""])) } : {},
 		details: personDetails(row, team?.columns ?? [], now).map((l) => l.text),
 		mobile: row.mobileUsed ? true : "unknown",
 		linear: row.linear?.state ?? "unknown",
@@ -2186,7 +2187,7 @@ function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
 	if (filter === "needs-action") groups.allSet = [];
 	const optional = (team?.optionalPlugins ?? []).map((name) => {
 		const reported = (team?.rows ?? []).filter((r) => r.optional);
-		const has = (key) => reported.filter((r) => r.optional[key]?.includes(name)).length;
+		const has = (key) => reported.filter((r) => isOneOf(r.optional?.[key] ?? [], name)).length;
 		return {
 			name,
 			installed: has("installed"),
@@ -2246,7 +2247,7 @@ function formatTeamReport(report) {
 /** Fresh relay read, the same way coding/plugin.js does it: confirmed events only. */
 async function readConfirmed(session, filters) {
 	if (typeof session.readRemote === "function") return session.readRemote(filters, { fresh: true });
-	return (await session.read(filters, { fresh: true }) ?? []).filter((e) => e && (!e.delivery || e.delivery === "accepted" || e.delivery === "seen"));
+	return (await session.read?.(filters, { fresh: true }) ?? []).filter((e) => e && (!e.delivery || e.delivery === "accepted" || e.delivery === "seen"));
 }
 /**
 * Sends through the outbox and resolves with the event id once the relay accepted it
@@ -2303,7 +2304,7 @@ function confirmSend(outbox, input, timeoutMs = REPORT_CONFIRM_MS) {
 async function publishNotPeople(session, input) {
 	const outbox = session?.outbox;
 	const viewer = session?.viewer;
-	if (typeof outbox?.send !== "function" || !isHex(viewer)) return "Not signed in to this community.";
+	if (!session || typeof outbox?.send !== "function" || !isHex(viewer)) return "Not signed in to this community.";
 	let supported = false;
 	try {
 		supported = outbox.supports?.(STATUS_KIND) === true;
@@ -2313,13 +2314,14 @@ async function publishNotPeople(session, input) {
 		await confirmSend(outbox, input);
 		return "";
 	} catch (error) {
-		if (isHex(error?.eventId)) try {
+		const eventId = isFields(error) ? error.eventId : void 0;
+		if (isHex(eventId)) try {
 			if ((await readConfirmed(session, [{
-				ids: [error.eventId],
+				ids: [eventId],
 				kinds: [30315],
 				authors: [viewer],
 				limit: 1
-			}]) ?? []).some((e) => e?.id === error.eventId && e.pubkey === viewer && e.content === input.content)) return "";
+			}]) ?? []).some((e) => e?.id === eventId && e.pubkey === viewer && e.content === input.content)) return "";
 		} catch {}
 		return `The relay did not take the change: ${errText(error)}`;
 	}
@@ -2487,8 +2489,9 @@ var TEAM_TOOL = {
 /** "EL Hub: <sentence>." for an error from the tool; a cancellation reason passes through unchanged. */
 function hubToolError(error, client) {
 	if (client?.signal?.aborted && error === client.signal.reason) return error;
-	if (error?.name === "AbortError") return error;
-	let message = String(error?.message ?? error).trim().replace(/^EL Hub:\s*/, "");
+	const fields = isFields(error) ? error : void 0;
+	if (fields?.name === "AbortError") return error;
+	let message = String(fields?.message ?? error).trim().replace(/^EL Hub:\s*/, "");
 	if (!/[.!?]$/.test(message)) message += ".";
 	return new Error(`EL Hub: ${message}`, { cause: error });
 }

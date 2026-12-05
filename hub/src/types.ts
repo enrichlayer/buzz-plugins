@@ -194,8 +194,19 @@ export interface StatusPayload {
   updatedAt: string;
 }
 
-/** A relay event as Buzz's finite reads return it (VisibleEvent). */
-export type RelayEvent = Awaited<ReturnType<RelaySession["read"]>>[number];
+/**
+ * A relay event as EL Hub reads it: what Buzz's finite reads return (VisibleEvent, VerifiedEvent) and what an agent
+ * client's query returns (BuzzEvent) both fit. delivery: the outbox's, for an event this person sent.
+ */
+export type RelayEvent = Readonly<{
+  id: string;
+  pubkey: string;
+  created_at: number;
+  kind: number;
+  content: string;
+  tags: readonly (readonly string[])[];
+  delivery?: string;
+}>;
 
 /** A valid team status report (parseStatusEvent). createdAt is in ms; version is the report's `v`. */
 export interface StatusReport {

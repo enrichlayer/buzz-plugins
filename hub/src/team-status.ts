@@ -1,3 +1,6 @@
+import type { LinearSeen } from "./linear";
+import type { NotPeopleList } from "./people";
+import type { RelayEvent, ReportPluginEntry, StatusReport } from "./types";
 import { latestReports } from "./buzz-entry";
 import { RETIRED, SELF_ID } from "./catalog";
 import { ageText } from "./format";
@@ -8,7 +11,121 @@ import { BOT_ROLES, nextNotPeopleList, notPeopleEventInput } from "./people";
 import { REPORT_STALE_MS, isHex } from "./status-report";
 import { compareVersions, latestVersionOf, validSemver } from "./versions";
 
-const STATE_ORDER = { "old-hub": -1, missing: 0, outdated: 1, remove: 2, "no-report": 3, unclear: 4, unchecked: 5, "all-set": 6 };
+/** A team row's state (reportRowState, buildTeamRows), in STATE_ORDER. */
+export type RowState = "old-hub" | "missing" | "outdated" | "remove" | "no-report" | "unclear" | "unchecked" | "all-set";
+
+/** Optional plugins in a report, by name, per state (reportRowState). */
+export interface OptionalLists {
+  installed: string[];
+  missing: string[];
+  outdated: string[];
+  unclear: string[];
+}
+
+/** reportRowState's lists of required plugins by name, its optional plugins and the row state it sets last. */
+export interface ReportRowLists {
+  missing: string[];
+  outdated: string[];
+  pinned: string[];
+  unclear: string[];
+  unchecked: string[];
+  remove: string[];
+  optional: OptionalLists;
+  state?: RowState;
+}
+
+/** What keeps a person from "up to date" (personStatus), by plugin name; unsupportedBuzz: their Buzz version. */
+export interface PersonIssues {
+  missing: string[];
+  outOfDate: string[];
+  pinned: string[];
+  couldNotCheck: string[];
+  unsupportedBuzz?: string;
+}
+
+/** A catalog plugin as Team status reads it. */
+export interface TeamPlugin {
+  id: string;
+  name: string;
+  required?: boolean;
+}
+
+/** A Team status column: a catalog plugin, required or not. */
+export interface TeamColumn {
+  id: string;
+  name: string;
+  required: boolean;
+}
+
+/** What a profile says of a person, from a report reader (loadTeam) or a loaded row (applyStatusEvents). */
+export type TeamProfile = Readonly<{ name?: unknown; picture?: unknown; isAgent?: unknown; bot?: unknown; nameIsFallback?: unknown }> | undefined;
+
+/** One person in Team status (buildTeamRows); the report's lists and personStatus are assigned onto it. */
+export interface TeamRow extends Omit<ReportRowLists, "optional"> {
+  pubkey: string;
+  name: string;
+  picture: string | undefined;
+  role: string | undefined;
+  reportedAt: number | null;
+  stale: boolean;
+  version: number | undefined;
+  optional?: OptionalLists;
+  mobileUsed?: true;
+  linear?: LinearSeen;
+  noProfile?: true;
+  status?: PersonStatusKey;
+  marks?: Record<string, PluginMarkKey>;
+  issues?: PersonIssues;
+}
+
+/** Team status counts (buildTeamRows). */
+export interface TeamCounts {
+  upToDate: number;
+  oldHub: number;
+  missing: number;
+  outdated: number;
+  remove: number;
+  noReport: number;
+  unclear: number;
+  unchecked: number;
+  bots: number;
+  hidden: number;
+  archived: number;
+  noProfile: number;
+  unsupportedBuzz: number;
+}
+
+/** buildTeamRows' result. */
+export interface TeamRows {
+  rows: TeamRow[];
+  counts: TeamCounts;
+  rosterAvailable: boolean;
+  optionalPlugins: (string | undefined)[];
+  columns: TeamColumn[];
+}
+
+/** A person an admin hid as an agent, as Team status lists them. */
+export interface HiddenPerson {
+  pubkey: string;
+  name: string;
+  picture?: string;
+}
+
+/** A loaded team (loadTeam), or the parts of one Team status reads. */
+export interface LoadedTeam extends TeamRows {
+  error?: undefined;
+  memberKeys?: string[];
+  rosterNote?: string;
+  botNote?: string;
+  notPeopleNote?: string;
+  botSignals?: Record<string, string[]>;
+  admins?: string[];
+  hiddenPeople?: HiddenPerson[];
+  notPeopleLists?: Record<string, NotPeopleList>;
+  loadedAt?: number;
+}
+
+const STATE_ORDER: Readonly<Record<RowState, number>> = { "old-hub": -1, missing: 0, outdated: 1, remove: 2, "no-report": 3, unclear: 4, unchecked: 5, "all-set": 6 };
 const RETIRED_NAMES = new Map(RETIRED.map((r) => [r.id, r.name]));
 
 /**
@@ -21,8 +138,9 @@ const RETIRED_NAMES = new Map(RETIRED.map((r) => [r.id, r.name]));
  * "unchecked" | "all-set". ids are the required plugins and set the state; optionalIds never do, and
  * land in out.optional: { installed, missing, outdated, unclear } by name.
  */
-export function reportRowState(report, ids, names = new Map(), retiredNames = RETIRED_NAMES, optionalIds = []) {
-  const out = { missing: [], outdated: [], pinned: [], unclear: [], unchecked: [], remove: [], optional: { installed: [], missing: [], outdated: [], unclear: [] } };
+export function reportRowState(report: StatusReport | undefined, ids: readonly string[], names: ReadonlyMap<string, string> = new Map(), retiredNames: ReadonlyMap<string, string> = RETIRED_NAMES,
+  optionalIds: readonly string[] = []) {
+  const out: ReportRowLists = { missing: [], outdated: [], pinned: [], unclear: [], unchecked: [], remove: [], optional: { installed: [], missing: [], outdated: [], unclear: [] } };
   for (const id of optionalIds) {
     const p = report?.plugins?.[id];
     const name = names.get(id) ?? id;
@@ -51,8 +169,11 @@ export function reportRowState(report, ids, names = new Map(), retiredNames = RE
 
 // ---- Per-person status over the catalog: one helper for Team status, hub_get_team_status and the CLI ----
 
+/** A plugin's state in a person's latest report (pluginMark). */
+export type PluginMarkKey = "up-to-date" | "update-available" | "pinned" | "unknown" | "not-installed" | "no-data";
+
 /** Per-plugin state from a person's latest report; one vocabulary for the matrix cells and the JSON. */
-export const PLUGIN_MARKS = {
+export const PLUGIN_MARKS: Readonly<Record<PluginMarkKey, string>> = {
   "up-to-date": "Up to date",
   "update-available": "Update available",
   pinned: "Pinned to an old version",
@@ -66,15 +187,15 @@ export const PLUGIN_MARKS = {
  * (an EL Hub before semantic versions) gives no version verdict: its own update state stands, so a mixed fleet
  * shows no false "Update available".
  */
-const versionBehind = (entry, latest) => Boolean(validSemver(entry?.semver) && validSemver(latest) && compareVersions(entry.semver, latest) < 0);
+const versionBehind = (entry: ReportPluginEntry | undefined, latest: string | undefined): entry is ReportPluginEntry & { semver: string } => Boolean(validSemver(entry?.semver) && validSemver(latest) && compareVersions(entry?.semver, latest) < 0);
 /** " (v1.0.0, latest v1.1.0)" after a name when the report says which older version is installed. */
-export const versionNote = (entry, latest) => (versionBehind(entry, latest) ? ` (v${entry.semver}, latest v${latest})` : "");
+export const versionNote = (entry: ReportPluginEntry | undefined, latest: string | undefined) => (versionBehind(entry, latest) ? ` (v${entry.semver}, latest v${latest})` : "");
 
 /** True for EL Hub's own entry when a report does not give its state (EL Hubs before it listed itself). */
-const selfUnreported = (id, entry) => id === SELF_ID && entry?.state !== "installed" && entry?.state !== "not-installed";
+const selfUnreported = (id: string, entry: ReportPluginEntry | undefined) => id === SELF_ID && entry?.state !== "installed" && entry?.state !== "not-installed";
 
 /** entry: a parsed report plugin entry ({ state, update? }); reported: the person has a report at all. */
-export function pluginMark(entry, reported = true, latest = undefined) {
+export function pluginMark(entry: ReportPluginEntry | undefined, reported = true, latest: string | undefined = undefined): PluginMarkKey {
   if (!reported) return "no-data";
   if (entry?.state === "not-installed") return "not-installed";
   if (entry?.state !== "installed") return "no-data"; // not in the report, or its state was unknown
@@ -84,7 +205,10 @@ export function pluginMark(entry, reported = true, latest = undefined) {
 }
 
 /** Overall status per person, from required plugins only. rank orders the Team status table. */
-export const PERSON_STATUS = {
+/** A person's overall status (personStatus). */
+export type PersonStatusKey = "not-installed" | "old-hub" | "not-up-to-date" | "partial" | "up-to-date";
+
+export const PERSON_STATUS: Readonly<Record<PersonStatusKey, { label: string; tone: "danger" | "warning" | "success"; rank: number }>> = {
   "not-installed": { label: "Not installed", tone: "danger", rank: 0 },
   "old-hub": { label: "Old EL Hub", tone: "danger", rank: 1 },
   "not-up-to-date": { label: "Not up to date", tone: "danger", rank: 2 },
@@ -99,9 +223,9 @@ export const PERSON_STATUS = {
  * "partial": at least one such and at least one missing, out of date, pinned or not reported;
  * "not-up-to-date": none; "not-installed": no report; "old-hub": a report older than REPORT_VERSION.
  */
-export function personStatus(report, catalog = []) {
+export function personStatus(report: StatusReport | undefined, catalog: readonly TeamPlugin[] = []): { status: PersonStatusKey; marks: Record<string, PluginMarkKey>; issues: PersonIssues } {
   const marks = Object.fromEntries(catalog.map((c) => [c.id, pluginMark(report?.plugins?.[c.id], !!report, latestVersionOf(c.id))]));
-  const issues = { missing: [], outOfDate: [], pinned: [], couldNotCheck: [] };
+  const issues: PersonIssues = { missing: [], outOfDate: [], pinned: [], couldNotCheck: [] };
   if (!report) return { status: "not-installed", marks, issues };
   if (report.buzz?.silent === "unsupported") issues.unsupportedBuzz = report.buzz.version;
   // EL Hub's own entry, when a report does not give it, is left out rather than counted as not reported.
@@ -120,10 +244,10 @@ export function personStatus(report, catalog = []) {
 }
 
 /** The status chip's tooltip: why a person is not up to date. */
-export function statusTitle(status, issues = {}) {
+export function statusTitle(status: string | undefined, issues: Partial<PersonIssues> = {}) {
   if (status === "not-installed") return "No report: EL Hub not installed or never opened";
   if (status === "old-hub") return OLD_HUB_HINT;
-  const parts = [];
+  const parts: string[] = [];
   if (issues.missing?.length) parts.push(`Missing: ${issues.missing.join(", ")}`);
   if (issues.outOfDate?.length) parts.push(`Update available: ${issues.outOfDate.join(", ")}`);
   if (issues.pinned?.length) parts.push(`Pinned to an old version: ${issues.pinned.join(", ")}`);
@@ -133,21 +257,22 @@ export function statusTitle(status, issues = {}) {
 }
 
 /** Team status line for a person whose Buzz has no buzzodz release, so their team plugins never update silently. */
-export const unsupportedBuzzDetail = (version) => (/^\d+\.\d+\.\d+-/.test(String(version))
+export const unsupportedBuzzDetail = (version: string) => (/^\d+\.\d+\.\d+-/.test(String(version))
   ? `Silent updates off: on Buzz ${version}, a preview EL Hub has no updater for yet. On a new preview they resume by themselves once its updater is published; an older preview needs the current stable Buzz.`
   : `Automatic updates off on this Buzz (${version}); they update with Update in EL Hub.`);
 
 /** Status counts and the Team status header line ("2 up to date · 1 partially · 0 not up to date · 1 not installed"). */
-export function statusCounts(rows = []) {
+export function statusCounts(rows: readonly Pick<TeamRow, "status" | "issues">[] = []) {
   const c = { upToDate: 0, partial: 0, notUpToDate: 0, notInstalled: 0, oldHub: 0, unsupportedBuzz: 0 };
-  const key = { "up-to-date": "upToDate", partial: "partial", "not-up-to-date": "notUpToDate", "not-installed": "notInstalled", "old-hub": "oldHub" };
+  const key: Readonly<Partial<Record<string, "upToDate" | "partial" | "notUpToDate" | "notInstalled" | "oldHub">>> = { "up-to-date": "upToDate", partial: "partial", "not-up-to-date": "notUpToDate", "not-installed": "notInstalled", "old-hub": "oldHub" };
   for (const r of rows) {
-    if (key[r.status]) c[key[r.status]]++;
+    const counted = key[r.status ?? ""];
+    if (counted) c[counted]++;
     if (r.issues?.unsupportedBuzz) c.unsupportedBuzz++;
   }
   return c;
 }
-export function statusLine(c) {
+export function statusLine(c: ReturnType<typeof statusCounts>) {
   return `${c.upToDate} up to date · ${c.partial} partially · ${c.notUpToDate} not up to date · ${c.notInstalled} not installed${c.oldHub ? ` · ${c.oldHub} old EL Hub` : ""}${c.unsupportedBuzz ? ` · ${c.unsupportedBuzz} on an unsupported Buzz` : ""}`;
 }
 
@@ -170,22 +295,23 @@ export const ALL_SET_DETAIL = "All plugins installed and up to date.";
  * mobile false leaves the Mobile line out (the in-app table shows it in its own column, mobileCell). A quiet
  * Linear line (linearDetail) when the report says how their Linear check went; linear false leaves it out (linearCell).
  */
-export function personDetails(row, columns = [], now = Date.now(), { mobile = true, linear = true } = {}) {
+export function personDetails(row: TeamRow | null | undefined, columns: readonly TeamColumn[] = [], now = Date.now(), { mobile = true, linear = true } = {}): DetailLine[] {
   if (!row || row.status === "not-installed" || !row.marks) return [{ text: NO_REPORT_DETAIL }];
-  const names = (required, ...marks) => columns.filter((c) => c.required === required && marks.includes(row.marks[c.id])).map((c) => c.name);
-  const lines = [];
+  const marked = row.marks;
+  const names = (required: boolean, ...marks: PluginMarkKey[]) => columns.filter((c) => c.required === required && marks.includes(marked[c.id])).map((c) => c.name);
+  const lines: DetailLine[] = [];
   if (row.issues?.unsupportedBuzz) lines.push({ text: unsupportedBuzzDetail(row.issues.unsupportedBuzz) });
-  const add = (label, list, extra = {}) => { if (list.length) lines.push({ text: `${label}: ${list.join(", ")}`, ...extra }); };
+  const add = (label: string, list: readonly string[], extra: { quiet?: true } = {}) => { if (list.length) lines.push({ text: `${label}: ${list.join(", ")}`, ...extra }); };
   if (row.status === "old-hub") {
     lines.push({ text: OLD_HUB_DETAIL });
     add("Installed", names(true, "up-to-date", "update-available", "pinned", "unknown"));
     add("Not installed", names(true, "not-installed"));
   } else {
-    const outOfDate = columns.filter((c) => c.required && (row.marks[c.id] === "update-available" || row.marks[c.id] === "pinned"))
-      .map((c) => (row.marks[c.id] === "pinned" ? `${c.name} (pinned to an old version)` : c.name));
+    const outOfDate = columns.filter((c) => c.required && (marked[c.id] === "update-available" || marked[c.id] === "pinned"))
+      .map((c) => (marked[c.id] === "pinned" ? `${c.name} (pinned to an old version)` : c.name));
     const missing = names(true, "not-installed");
     const unknown = names(true, "unknown");
-    const unreported = columns.filter((c) => c.required && c.id !== SELF_ID && row.marks[c.id] === "no-data").map((c) => c.name);
+    const unreported = columns.filter((c) => c.required && c.id !== SELF_ID && marked[c.id] === "no-data").map((c) => c.name);
     const current = names(true, "up-to-date");
     if (!outOfDate.length && !missing.length && !unknown.length && !unreported.length) lines.push({ text: ALL_SET_DETAIL });
     else {
@@ -217,20 +343,23 @@ export function personDetails(row, columns = [], now = Date.now(), { mobile = tr
  * counts.missing, counts.outdated and counts.remove count people with any; one person can be in several.
  * profile(pk) -> { name?, picture?, isAgent?, nameIsFallback? } | undefined; no profile at all sets row.noProfile.
  */
-export function buildTeamRows({ roster, reports, catalog, profile = () => undefined, archived = new Set(), bots = new Map(), hidden = new Set(), now }) {
+export function buildTeamRows({ roster, reports, catalog, profile = () => undefined, archived = new Set(), bots = new Map(), hidden = new Set(), now }: {
+  roster: readonly Readonly<{ pubkey: string; role: string | undefined }>[] | null; reports: ReadonlyMap<string, StatusReport> | undefined; catalog: readonly TeamPlugin[] | undefined;
+  profile?: (pubkey: string) => TeamProfile; archived?: ReadonlySet<string>; bots?: ReadonlyMap<string, readonly string[]>; hidden?: ReadonlySet<string>; now: number;
+}): TeamRows {
   const names = new Map((catalog ?? []).map((r) => [r.id, r.name]));
   const ids = (catalog ?? []).filter((r) => r.required !== false).map((r) => r.id);
   const optionalIds = (catalog ?? []).filter((r) => r.required === false).map((r) => r.id);
   const reportsMap = reports instanceof Map ? reports : new Map();
   const members = roster ? roster : [...reportsMap.keys()].map((pubkey) => ({ pubkey, role: undefined }));
-  const counts = { upToDate: 0, oldHub: 0, missing: 0, outdated: 0, remove: 0, noReport: 0, unclear: 0, unchecked: 0, bots: 0, hidden: 0, archived: 0, noProfile: 0, unsupportedBuzz: 0 };
-  const rows = [];
-  const seen = new Set();
+  const counts: TeamCounts = { upToDate: 0, oldHub: 0, missing: 0, outdated: 0, remove: 0, noReport: 0, unclear: 0, unchecked: 0, bots: 0, hidden: 0, archived: 0, noProfile: 0, unsupportedBuzz: 0 };
+  const rows: TeamRow[] = [];
+  const seen = new Set<string>();
   for (const { pubkey, role } of members) {
     if (!isHex(pubkey) || seen.has(pubkey)) continue;
     seen.add(pubkey);
     if (archived.has(pubkey)) { counts.archived++; continue; }
-    let p;
+    let p: TeamProfile;
     try { p = profile(pubkey); } catch {}
     if (p?.isAgent || p?.bot === true || (typeof role === "string" && BOT_ROLES.has(role.toLowerCase())) || bots.get(pubkey)?.length) { counts.bots++; continue; }
     if (hidden.has(pubkey)) { counts.hidden++; continue; }
@@ -238,7 +367,7 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
     const name = named ?? `${pubkey.slice(0, 8)}…`;
     const picture = typeof p?.picture === "string" && /^https:\/\//.test(p.picture) ? p.picture : undefined;
     const report = reportsMap.get(pubkey);
-    const row = { pubkey, name, picture, role, reportedAt: report ? report.createdAt : null, stale: !!report && now - report.createdAt > REPORT_STALE_MS, version: report?.version, missing: [], outdated: [], pinned: [], unclear: [], unchecked: [], remove: [] };
+    const row: TeamRow = { pubkey, name, picture, role, reportedAt: report ? report.createdAt : null, stale: !!report && now - report.createdAt > REPORT_STALE_MS, version: report?.version, missing: [], outdated: [], pinned: [], unclear: [], unchecked: [], remove: [] };
     if (report?.mobile) row.mobileUsed = true;
     if (report?.linear) row.linear = report.linear;
     if (!p) { row.noProfile = true; counts.noProfile++; }
@@ -262,7 +391,8 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
     }
     rows.push(row);
   }
-  rows.sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.name.localeCompare(b.name));
+  // Every row has a state by now (no-report, old-hub or reportRowState's); one without would sort as NaN, as before.
+  rows.sort((a, b) => (a.state ? STATE_ORDER[a.state] : NaN) - (b.state ? STATE_ORDER[b.state] : NaN) || a.name.localeCompare(b.name));
   const columns = [...(catalog ?? []).filter((r) => r.required !== false), ...(catalog ?? []).filter((r) => r.required === false)]
     .map((r) => ({ id: r.id, name: r.name, required: r.required !== false }));
   return { rows, counts, rosterAvailable: !!roster, optionalPlugins: optionalIds.map((id) => names.get(id)), columns };
@@ -271,12 +401,12 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
 export const NO_PROFILE_LABEL = "no profile: check this is a person";
 
 /** True for a report from an EL Hub older than REPORT_VERSION. */
-export const isOldHub = (report) => !!report && Number(report.version) < REPORT_VERSION;
+export const isOldHub = (report: Pick<StatusReport, "version"> | null | undefined) => !!report && Number(report.version) < REPORT_VERSION;
 export const OLD_HUB_LABEL = "Old EL Hub";
 export const OLD_HUB_HINT = "On an old EL Hub. Add the current one from https://github.com/enrichlayer/buzz-plugins.git (main, folder hub); delete the old one first only if Buzz says EL Hub is already installed.";
 
 /** One line per member; missing and out of date are combined when both apply. */
-export function teamStatusLine(row) {
+export function teamStatusLine(row: TeamRow) {
   if (row.state === "no-report") return "No report (Hub not installed or never opened)";
   if (row.state === "old-hub") return `${OLD_HUB_LABEL}: ${OLD_HUB_HINT}`;
   const buzz = row.issues?.unsupportedBuzz ? ` · ${unsupportedBuzzDetail(row.issues.unsupportedBuzz)}` : "";
@@ -285,8 +415,8 @@ export function teamStatusLine(row) {
   return line ? line + buzz : buzz.slice(3);
 }
 
-function teamStatusParts(row) {
-  const parts = [];
+function teamStatusParts(row: TeamRow) {
+  const parts: string[] = [];
   if (row.missing?.length) parts.push(`Missing: ${row.missing.join(", ")}`);
   if (row.outdated?.length) parts.push(`Out of date: ${row.outdated.join(", ")}`);
   if (row.pinned?.length) parts.push(`Pinned to an old version: ${row.pinned.join(", ")}`);
@@ -300,7 +430,7 @@ function teamStatusParts(row) {
   return "";
 }
 
-export function teamSummary(counts) {
+export function teamSummary(counts: TeamCounts) {
   const parts = [`${counts.upToDate} up to date`, ...(counts.oldHub ? [`${counts.oldHub} old EL Hub`] : []), `${counts.missing} missing`, `${counts.outdated ?? 0} out of date`, `${counts.noReport} no report`];
   if (counts.remove > 0) parts.push(`${counts.remove} to remove old plugins`);
   if (counts.unchecked > 0) parts.push(`${counts.unchecked} update status unknown`);
@@ -311,10 +441,10 @@ export function teamSummary(counts) {
   return parts.join(" / ");
 }
 
-const agentsText = (n) => `${n} agent${n === 1 ? "" : "s"} hidden`;
+const agentsText = (n: number) => `${n} agent${n === 1 ? "" : "s"} hidden`;
 
 /** Reuses the previous row object for every person whose row is unchanged, so React keeps those rows as they are. */
-export function mergeTeamRows(prevRows = [], nextRows = []) {
+export function mergeTeamRows(prevRows: readonly TeamRow[] = [], nextRows: readonly TeamRow[] = []) {
   const prev = new Map((prevRows ?? []).map((r) => [r.pubkey, r]));
   return (nextRows ?? []).map((r) => {
     const p = prev.get(r.pubkey);
@@ -328,10 +458,10 @@ export function mergeTeamRows(prevRows = [], nextRows = []) {
  * are not listed (bots, hidden agents, non-members, members who joined since the load) are ignored
  * until the next full load. Returns { team, changed } with the pubkeys whose rows changed.
  */
-export function applyStatusEvents(team, events, catalog, now = Date.now()) {
+export function applyStatusEvents<T extends TeamRows>(team: T | null | undefined, events: readonly RelayEvent[] | null | undefined, catalog: readonly TeamPlugin[], now = Date.now()) {
   if (!team?.rows) return { team, changed: [] };
   let rows = team.rows;
-  const changed = [];
+  const changed: string[] = [];
   for (const [pubkey, report] of latestReports(events ?? [])) {
     const index = rows.findIndex((r) => r.pubkey === pubkey);
     if (index < 0) continue;
@@ -348,16 +478,30 @@ export function applyStatusEvents(team, events, catalog, now = Date.now()) {
 }
 
 /** The newest report time held in a loaded team, in ms (0 when none). */
-export const newestReportAt = (team) => Math.max(0, ...(team?.rows ?? []).map((r) => r.reportedAt ?? 0));
+export const newestReportAt = (team: Pick<TeamRows, "rows"> | null | undefined) => Math.max(0, ...(team?.rows ?? []).map((r) => r.reportedAt ?? 0));
 
 /** "Last update" cell: relative time, the exact time as a title, quiet when older than REPORT_STALE_MS. */
-export function lastUpdateCell(row, now = Date.now()) {
+export function lastUpdateCell(row: Pick<TeamRow, "reportedAt"> | null | undefined, now = Date.now()) {
   if (!row?.reportedAt) return { text: "Never", title: "This person's EL Hub has never reported", old: false };
   return { text: ageText(row.reportedAt, now), title: new Date(row.reportedAt).toLocaleString(), old: now - row.reportedAt > REPORT_STALE_MS };
 }
 
+/** One Details line for a person (personDetails). */
+export interface DetailLine {
+  text: string;
+  quiet?: true;
+}
+
+/** A Team status row as teamStatusModel shows it. */
+export interface DecoratedRow extends Omit<TeamRow, "linear"> {
+  chip: { label: string; tone: string; title: string };
+  mobile: ReturnType<typeof mobileCell>;
+  linear: ReturnType<typeof linearCell>;
+  details: DetailLine[];
+}
+
 // teamStatusModel decorates each row once, so an unchanged row keeps one object across renders.
-const decoratedRows = new WeakMap();
+const decoratedRows = new WeakMap<TeamRow, DecoratedRow>();
 
 /**
  * What the in-app Team status shows for a loadTeam result and the signed-in viewer: summary (the
@@ -367,14 +511,14 @@ const decoratedRows = new WeakMap();
  * as agents; never the viewer). Only a roster owner/admin manages the list, and only when the lists
  * were read (otherwise a publish could drop entries).
  */
-export function teamStatusModel(team, viewer, now = Date.now()) {
+export function teamStatusModel(team: LoadedTeam | null | undefined, viewer: string | undefined, now = Date.now()) {
   const canManage = !!team?.rosterAvailable && !team?.notPeopleNote && isHex(viewer) && (team?.admins ?? []).includes(viewer);
-  const rank = (r) => PERSON_STATUS[r.status]?.rank ?? 0;
+  const rank = (r: Pick<TeamRow, "status">) => (r.status ? PERSON_STATUS[r.status] : undefined)?.rank ?? 0;
   const rows = (team?.rows ?? []).map((row) => {
     const cached = decoratedRows.get(row);
     if (cached) return cached;
-    const s = PERSON_STATUS[row.status] ?? PERSON_STATUS["not-installed"];
-    const decorated = { ...row, chip: { label: s.label, tone: s.tone, title: statusTitle(row.status, row.issues) }, mobile: mobileCell(row.mobileUsed),
+    const s = (row.status ? PERSON_STATUS[row.status] : undefined) ?? PERSON_STATUS["not-installed"];
+    const decorated: DecoratedRow = { ...row, chip: { label: s.label, tone: s.tone, title: statusTitle(row.status, row.issues) }, mobile: mobileCell(row.mobileUsed),
       linear: linearCell(row.linear), details: personDetails(row, team?.columns ?? [], now, { mobile: false, linear: false }) };
     decoratedRows.set(row, decorated);
     return decorated;
@@ -394,14 +538,14 @@ export function teamStatusModel(team, viewer, now = Date.now()) {
 }
 
 /** The hide/show change an admin's "Which of these are agents?" selection makes against the hidden list. */
-export function hideAgentsChange(hiddenPubkeys, selected) {
+export function hideAgentsChange(hiddenPubkeys: readonly string[], selected: Iterable<string>) {
   const was = new Set(hiddenPubkeys);
   const now = new Set(selected);
   return { hide: [...now].filter((pk) => !was.has(pk)), show: [...was].filter((pk) => !now.has(pk)) };
 }
 
 /** The viewer's next hidden-agents list event input after hiding `hide` / restoring `show` (team: loadTeam output). */
-export function notPeopleChange(team, viewer, { hide = [], show = [] } = {}) {
+export function notPeopleChange(team: LoadedTeam | null | undefined, viewer: string, { hide = [], show = [] }: { hide?: readonly string[]; show?: readonly string[] } = {}) {
   const own = team?.notPeopleLists?.[viewer];
   const hidden = new Set((team?.hiddenPeople ?? []).map((p) => p.pubkey));
   return notPeopleEventInput(nextNotPeopleList({ own, hidden, hide, show }));
