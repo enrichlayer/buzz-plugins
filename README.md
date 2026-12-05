@@ -739,6 +739,16 @@ time, while the caption says **Loading…**; the caption counts every issue load
 and then says **First 1,000 issues; search to find others.** If a later page
 fails, the issues already loaded stay and the connection notice offers **Try again**.
 
+**Ask agent**, after **View**, opens a chat with your own agent running in this Buzz
+as a tab beside issue tabs: a **Linear** thread in your DM with it (the DM is created
+only when you send the first message; **Open in DM** leads there). The chip
+**Viewing Growth board** or **Viewing GRO-1449** shares what you are looking at
+through the read-only `linear_current_view` tool; **×** stops sharing. The agent
+can list teams, create issues, comment and move issues, and every change asks you
+first in a Buzz notice (**Allow** / **Cancel**; no answer in two minutes counts as
+Cancel); the board then refreshes. On a Buzz without the embedded thread,
+**Ask agent** opens the DM instead.
+
 Each lane's **⋯** button has **Hide lane**. Hidden lanes leave the board and
 **Jump to lane**, and the same states are hidden as groups in the List view
 (search results still list every match). **View** shows how many lanes are
