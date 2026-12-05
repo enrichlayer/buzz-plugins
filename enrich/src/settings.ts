@@ -1,4 +1,5 @@
 import { KEY_STORAGE } from "./constants";
+import { isRecord } from "./json";
 import type { KeyValueStorage, MaybeStorage } from "./types";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -23,8 +24,9 @@ export interface TeamDefaults { share?: boolean; askAgent?: boolean }
 /** { share?, askAgent? }: only the organization defaults that are booleans; {} when unset, unreadable or malformed. */
 export function readTeamDefaults(storage: MaybeStorage): TeamDefaults {
   try {
-    const enrich = JSON.parse(storage?.getItem(TEAM_DEFAULTS_STORAGE) ?? "null")?.enrich;
-    if (!enrich || typeof enrich !== "object") return {};
+    const stored: unknown = JSON.parse(storage?.getItem(TEAM_DEFAULTS_STORAGE) ?? "null");
+    const enrich = isRecord(stored) ? stored.enrich : undefined;
+    if (!isRecord(enrich)) return {};
     const defaults: TeamDefaults = {};
     if (typeof enrich.share === "boolean") defaults.share = enrich.share;
     if (typeof enrich.askAgent === "boolean") defaults.askAgent = enrich.askAgent;
