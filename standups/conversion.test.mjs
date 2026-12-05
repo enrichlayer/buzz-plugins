@@ -52,6 +52,8 @@ function snapshot(name, value, { clock = false } = {}) {
   assert.equal(value, stored.entries[name], `snapshot ${name}`);
 }
 after(() => {
+  // A failed test leaves its views mounted: unmount them so their timers do not keep the run alive.
+  for (const root of mounted) root.unmount();
   if (UPDATE) {
     writeFileSync(SNAPSHOTS, JSON.stringify({ locale: LOCALE, entries: recorded }, null, 2) + "\n");
     return;
@@ -105,18 +107,21 @@ function activate(services = {}) {
   };
 }
 
+const mounted = new Set();
 async function render(element) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
+  mounted.add(root);
   await act(async () => root.render(element));
   return {
     container,
     html: () => container.innerHTML,
     rerender: (next) => act(async () => root.render(next)),
-    unmount: async () => { await act(async () => root.unmount()); container.remove(); },
+    unmount: async () => { mounted.delete(root); await act(async () => root.unmount()); container.remove(); },
   };
 }
+
 const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
 
 function setValue(element, value) {
@@ -522,10 +527,14 @@ const TEAM_EVENTS = [
   ev("e1", "pk-ana", "**Today**\nShip the roster\n\n**Blockers**\nNone", at(180)),
   ev("e2", "pk-ben", "**Today**\nReview MRs\n\n**Blockers**\nWaiting on staging access", at(120)),
   ev("e3", "pk-ben", "**Checked out**", at(10)),
+  // Read after the later check-out: the roster keeps the latest check-out.
+  ev("e15", "pk-ben", "**Checked out**", at(90)),
   ev("e4", "pk-cleo", "Today\nDraft\n\nBlockers\nStuck", at(60)),
   ev("e5", "pk-cleo", "", at(55), { kind: 5, tags: [["e", "e4"]] }),
   ev("e6", "pk-dev", "**Today**\nOld plan", at(30)),
   ev("e7", "pk-dev", "**Today**\nNew plan\n\n**Blockers**\nNeed design sign-off", at(20), { kind: 40003, tags: [["e", "e6"]] }),
+  // Read after the edited standup: an older post is the earliest check-in but does not replace the newer blocker.
+  ev("e17", "pk-dev", "**Today**\nEarly plan\n\n**Blockers**\nNone", at(90)),
   ev("e8", "pk-ana", "Today\nA reply", at(15), { tags: [["e", "e1", "", "root"]] }),
   ev("e9", "pk-ana", "Today\nElsewhere", at(15), { channel: "other" }),
   ev("e10", "pk-cleo", "Today\nFrom the future", NOW + 600),
@@ -642,6 +651,11 @@ test("page: team status loading, with posts, filtered and unavailable", async ()
   const reads = host.session.reads.length;
   await act(async () => host.session.listeners[0]({ channelId: "other" }));
   await act(async () => host.session.listeners[0]({ channelId: DAILY }));
+  await flush();
+  assert.equal(host.session.reads.length, reads + 1);
+  // Quirk kept as is: Buzz calls the listener with an array of messages, which has no channelId, so only the
+  // minute timer refreshes the roster.
+  await act(async () => host.session.listeners[0]([{ channelId: DAILY }]));
   await flush();
   assert.equal(host.session.reads.length, reads + 1);
   await view.unmount();

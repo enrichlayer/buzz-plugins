@@ -5392,7 +5392,7 @@ function apply(ctx) {
 			let last = person.last && /* @__PURE__ */ new Date(person.last * 1e3);
 			let blocker = person.blocker || "", blockerTs = person.blockerTs || 0;
 			for (const event of roots.values()) {
-				if (!listIncludes(person.keys, event.pubkey)) continue;
+				if (!person.keys.includes(event.pubkey)) continue;
 				const time = /* @__PURE__ */ new Date(event.created_at * 1e3);
 				if ((managed ? time.toISOString().slice(0, 10) : day(time, tz)) !== today) continue;
 				if (event.content.trim() === "**Checked out**") {

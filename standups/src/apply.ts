@@ -265,7 +265,7 @@ export function apply(ctx: HostContext) {
       let last: Date | 0 | null | undefined = person.last && new Date(person.last*1000);
       let blocker = person.blocker || "", blockerTs = person.blockerTs || 0;
       for (const event of roots.values()) {
-        if (!listIncludes(person.keys, event.pubkey)) continue;
+        if (!person.keys.includes(event.pubkey)) continue;
         const time = new Date(event.created_at*1000);
         if ((managed ? time.toISOString().slice(0,10) : day(time,tz)) !== today) continue;
         if (event.content.trim() === "**Checked out**") {
