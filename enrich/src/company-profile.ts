@@ -1,3 +1,4 @@
+import type { ApiRecord } from "./types";
 import { companyDomain, companySize } from "./api";
 import { AGENT_MAX_POSTS, AGENT_MAX_SERIES } from "./constants";
 import { parseCompanyQuery } from "./identifiers";
@@ -35,8 +36,8 @@ const roundName = (type) => capital(str(type).replace(/_/g, " ").toLowerCase().r
 const primaryIndustry = (industries) => { const list = arr(industries).filter((i) => str(i?.value)); return str((list.find((i) => i.primary === true) ?? list[0])?.value); };
 
 /** What the company panel's header shows for a full profile, the free summary filling any gap. */
-export function companyProfileSummary(profile, company = {}) {
-  const p = profile ?? {};
+export function companyProfileSummary(profile, company: ApiRecord = {}) {
+  const p: ApiRecord = profile ?? {};
   const images = p.profileImageUrl && typeof p.profileImageUrl === "object" ? Object.values(p.profileImageUrl) : [p.profileImageUrl];
   const employees = companyEmployeeCount(p.companySize);
   const website = companyLinkUrl(p.websiteUrl) || companyLinkUrl(p.contactInformation?.socialLinks?.websiteUrl);
@@ -61,8 +62,8 @@ export function companyProfileSummary(profile, company = {}) {
  * item, `open` (a company key to look up). Empty sections are left out.
  */
 export function companyProfileSections(profile) {
-  const p = profile ?? {};
-  const sections = [];
+  const p: ApiRecord = profile ?? {};
+  const sections: ApiRecord[] = [];
   const add = (title, items, options = {}) => { const kept = items.filter((item) => item?.title); if (kept.length) sections.push({ title, items: kept, ...options }); };
   if (str(p.description)) sections.push({ title: "About", text: str(p.description) });
 

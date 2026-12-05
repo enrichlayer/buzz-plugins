@@ -1,4 +1,5 @@
 import { KEY_STORAGE } from "./constants";
+import type { KeyValueStorage, MaybeStorage } from "./types";
 
 // ---------------------------------------------------------------------------------------------------------------
 // API key, settings and history (this computer only)
@@ -17,43 +18,45 @@ export const TEAM_SHARING_STORAGE = "enrichlayer.enrich.team-sharing.v1";
 export const TEAM_DEFAULTS_STORAGE = "enrichlayer.team-defaults.v1";
 /** The same-document event that says TEAM_DEFAULTS_STORAGE changed (the window `storage` event covers other documents). */
 export const TEAM_DEFAULTS_EVENT = "enrichlayer.team-defaults";
+/** The organization defaults Enrich reads (TEAM_DEFAULTS_STORAGE .enrich). */
+export interface TeamDefaults { share?: boolean; askAgent?: boolean }
 /** { share?, askAgent? }: only the organization defaults that are booleans; {} when unset, unreadable or malformed. */
-export function readTeamDefaults(storage) {
+export function readTeamDefaults(storage: MaybeStorage): TeamDefaults {
   try {
     const enrich = JSON.parse(storage?.getItem(TEAM_DEFAULTS_STORAGE) ?? "null")?.enrich;
     if (!enrich || typeof enrich !== "object") return {};
-    const defaults = {};
+    const defaults: TeamDefaults = {};
     if (typeof enrich.share === "boolean") defaults.share = enrich.share;
     if (typeof enrich.askAgent === "boolean") defaults.askAgent = enrich.askAgent;
     return defaults;
   } catch { return {}; }
 }
 /** "on" or "off" once the person chose, else null (the setting follows the organization default, if any). */
-function readExplicitSetting(storage, key) {
+function readExplicitSetting(storage: MaybeStorage, key: string) {
   try { const value = storage?.getItem(key); return value === null || value === undefined ? null : value; } catch { return null; }
 }
-export function readAskAgent(storage) {
+export function readAskAgent(storage: MaybeStorage) {
   const explicit = readExplicitSetting(storage, ASK_AGENT_STORAGE);
   return explicit !== null ? explicit !== "off" : readTeamDefaults(storage).askAgent ?? true;
 }
-export function readTeamSharing(storage) {
+export function readTeamSharing(storage: MaybeStorage) {
   const explicit = readExplicitSetting(storage, TEAM_SHARING_STORAGE);
   return explicit !== null ? explicit === "on" : readTeamDefaults(storage).share ?? true;
 }
 /** Whether a setting currently follows an organization default: the person never changed it and a default is set. */
-export function followsTeamDefault(storage, key) {
+export function followsTeamDefault(storage: MaybeStorage, key: string) {
   const field = key === ASK_AGENT_STORAGE ? "askAgent" : key === TEAM_SHARING_STORAGE ? "share" : null;
   return field !== null && readExplicitSetting(storage, key) === null && typeof readTeamDefaults(storage)[field] === "boolean";
 }
 
-export function readKey(storage) {
+export function readKey(storage: MaybeStorage) {
   try { return storage?.getItem(KEY_STORAGE)?.trim() || ""; } catch { return ""; }
 }
-export function saveKey(storage, key) {
+export function saveKey(storage: KeyValueStorage, key: unknown) {
   const value = String(key ?? "").trim();
   if (!value) throw new Error("Paste your Enrich Layer API key first.");
   storage.setItem(KEY_STORAGE, value);
 }
-export function removeKey(storage) {
+export function removeKey(storage: MaybeStorage) {
   try { storage?.removeItem(KEY_STORAGE); } catch {}
 }

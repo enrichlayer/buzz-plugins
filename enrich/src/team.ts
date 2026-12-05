@@ -1,3 +1,4 @@
+import type { ApiRecord } from "./types";
 import { companyDomain, pickCompany } from "./api";
 import { COMPANY_SOCIAL_LINKS, companyEmployeeCount } from "./company-profile";
 import { ALL_SECTIONS } from "./constants";
@@ -148,8 +149,8 @@ export function teamCompanyProfile(profile) {
 const COMPANY_SUMMARY_FIELDS = ["name", "tagline", "description", "websiteUrl", "foundedYear", "companyType", "specialties", "industries", "naicsCodes",
   "location", "domain", "headcountGrowthMetrics", "stock", "meta"];
 export function companySummaryProfile(profile) {
-  const p = profile ?? {};
-  const out = {};
+  const p: ApiRecord = profile ?? {};
+  const out: ApiRecord = {};
   for (const field of COMPANY_SUMMARY_FIELDS) if (p[field] !== undefined) out[field] = p[field];
   if (p.companySize && typeof p.companySize === "object") out.companySize = { range: p.companySize.range, employeeCount: companyEmployeeCount(p.companySize) ?? undefined };
   if (p.funding?.summary) out.funding = { summary: p.funding.summary };

@@ -339,7 +339,7 @@ function messageIdentifiers(text, { ownEmails } = {}) {
 		const raw = match[1] ?? match[3];
 		if (!raw) continue;
 		const identifier = parseIdentifier(raw.replace(/[.,;:!?'"*_~]+$/, ""));
-		if (identifier.error || found.some((item) => item.key === identifier.key)) continue;
+		if (identifier.error !== void 0 || found.some((item) => item.key === identifier.key)) continue;
 		if (identifier.kind === "email" && ownEmails?.has(identifier.value)) continue;
 		found.push(identifier);
 		if (found.length === 3) break;
@@ -467,11 +467,10 @@ function websiteDomain(input) {
 }
 /** Second-level labels under a two-letter country code that are part of the suffix (acme.co.uk, acme.com.au). */
 var SECOND_LEVEL = /^(?:co|com|net|org|gov|edu|ac|ltd|plc|or|ne|go|gob|mil|nic|sch|nom|biz|info|gen|firm|in)$/;
-/** The registrable domain of a host, its company's own name under the suffix: app.acme.com → acme.com, shop.acme.co.uk → acme.co.uk. */
 function registrableDomain(domain) {
 	const labels = typeof domain === "string" ? domain.split(".") : [];
-	if (labels.length < 2) return domain ?? null;
-	const suffix = labels.length > 2 && /^[a-z]{2}$/.test(labels.at(-1)) && SECOND_LEVEL.test(labels.at(-2)) ? 2 : 1;
+	if (labels.length < 2) return typeof domain === "string" ? domain : null;
+	const suffix = labels.length > 2 && /^[a-z]{2}$/.test(labels.at(-1) ?? "") && SECOND_LEVEL.test(labels.at(-2) ?? "") ? 2 : 1;
 	return labels.slice(-(suffix + 1)).join(".");
 }
 /** Whether a domain is a company website (not on NOT_COMPANY_SITES, itself or as a subdomain). */
@@ -1329,8 +1328,9 @@ var EnrichError = class extends Error {
 function creditCostOf(headers) {
 	if (!headers || typeof headers !== "object") return void 0;
 	const name = Object.keys(headers).find((key) => key.toLowerCase() === "x-enrichlayer-credit-cost");
-	const value = name === void 0 ? NaN : Number(String(headers[name]).trim());
-	return Number.isFinite(value) && value >= 0 && String(headers[name]).trim() !== "" ? value : void 0;
+	const fields = headers;
+	const value = name === void 0 ? NaN : Number(String(fields[name]).trim());
+	return Number.isFinite(value) && value >= 0 && String(fields[name]).trim() !== "" ? value : void 0;
 }
 /** The page's title and advice for each failure kind (Enrich Layer v3's documented error responses). */
 var ERROR_STATES = {
@@ -1478,11 +1478,6 @@ function waitText(ms) {
 	const seconds = Math.ceil(ms / 1e3);
 	return seconds < 90 ? `${seconds} s` : `${Math.ceil(seconds / 60)} min`;
 }
-/**
-* One Person API lookup through Buzz's host. Resolves to { profile, creditCost, durationMs } (creditCost only when
-* Enrich Layer reported one; durationMs is how long the request took), or throws an EnrichError. With a backoff, a
-* lookup during the wait after a 429 throws without sending anything.
-*/
 async function lookupPerson(host, apiKey, identifier, { backoff, fresh = false, now = () => Date.now() } = {}) {
 	return requestProfile(host, apiKey, () => personRequest(apiKey, identifier, { fresh }), {
 		backoff,
@@ -1892,7 +1887,7 @@ function createCompanyHistory(storage, { max = 200, maxChars = COMPANY_HISTORY_M
 				key,
 				at,
 				company,
-				...Number.isFinite(kept?.durationMs) ? { durationMs: kept.durationMs } : {},
+				...Number.isFinite(kept?.durationMs) ? { durationMs: kept?.durationMs } : {},
 				profile,
 				sections: "all",
 				profileAt: at,

@@ -1,0 +1,6 @@
+{
+  "//": "EXCEPTION, to be removed: noImplicitAny is off while enrich/src is typed (docs/converting-a-plugin.md, Follow-up). Every other strict flag is on; tsconfig.strict.json checks the modules already typed with all of them.",
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": { "noImplicitAny": false },
+  "include": ["src"]
+}

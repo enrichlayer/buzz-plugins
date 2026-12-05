@@ -1,3 +1,4 @@
+import type { ApiRecord, Listener, LookupFacts, MaybeStorage, StoreEvents } from "./types";
 import { COMPANY_PAGE, companyDomain, pickCompany } from "./api";
 import { ALL_SECTIONS } from "./constants";
 
@@ -59,9 +60,9 @@ export function fitCompanyHistory(entries, maxChars) {
  * creditCost and profileDurationMs as reported), private keeps it off the team. Storage errors and corrupt data never
  * throw; over COMPANY_HISTORY_MAX_CHARS older profiles give way (fitCompanyHistory).
  */
-export function createCompanyHistory(storage, { max = COMPANY_HISTORY_MAX, maxChars = COMPANY_HISTORY_MAX_CHARS, events } = {}) {
-  const listeners = new Set();
-  let cache = null;
+export function createCompanyHistory(storage: MaybeStorage, { max = COMPANY_HISTORY_MAX, maxChars = COMPANY_HISTORY_MAX_CHARS, events }: { max?: number; maxChars?: number; events?: StoreEvents } = {}) {
+  const listeners = new Set<Listener>();
+  let cache: ApiRecord[] | null = null;
   const source = {};
   const notify = () => { for (const listener of [...listeners]) listener(); };
   const reread = () => { cache = null; notify(); };
@@ -108,7 +109,7 @@ export function createCompanyHistory(storage, { max = COMPANY_HISTORY_MAX, maxCh
     announce();
   }
   const profileOf = (entry) => {
-    const out = {};
+    const out: ApiRecord = {};
     for (const field of PROFILE_FIELDS) if (entry?.[field] !== undefined) out[field] = entry[field];
     return out;
   };
@@ -116,7 +117,7 @@ export function createCompanyHistory(storage, { max = COMPANY_HISTORY_MAX, maxCh
     list: () => read(),
     get: (key) => read().find((entry) => entry.key === key) ?? null,
     /** Adds or refreshes one company and moves it to the top, keeping a full profile already kept for it; returns the entry. */
-    put(company, at = Date.now(), { durationMs } = {}) {
+    put(company, at = Date.now(), { durationMs }: LookupFacts = {}) {
       const key = companyEntryKey(company);
       const kept = read().find((item) => item.key === key);
       const entry = { key, at, company: { ...company, pageUrl: company.pageUrl || kept?.company.pageUrl || "" }, ...(Number.isFinite(durationMs) ? { durationMs } : {}), ...profileOf(kept) };
@@ -124,10 +125,10 @@ export function createCompanyHistory(storage, { max = COMPANY_HISTORY_MAX, maxCh
       return read().find((item) => item.key === key) ?? entry;
     },
     /** Saves a company's full profile (the Company API's response) and moves it to the top; returns the entry. */
-    putProfile(company, profile, at = Date.now(), { creditCost, durationMs, private: isPrivate = false } = {}) {
+    putProfile(company, profile, at = Date.now(), { creditCost, durationMs, private: isPrivate = false }: LookupFacts = {}) {
       const key = companyEntryKey(company);
       const kept = read().find((item) => item.key === key);
-      const entry = { key, at, company, ...(Number.isFinite(kept?.durationMs) ? { durationMs: kept.durationMs } : {}), profile, sections: ALL_SECTIONS, profileAt: at,
+      const entry = { key, at, company, ...(Number.isFinite(kept?.durationMs) ? { durationMs: kept?.durationMs } : {}), profile, sections: ALL_SECTIONS, profileAt: at,
         ...(Number.isFinite(creditCost) ? { creditCost } : {}), ...(Number.isFinite(durationMs) ? { profileDurationMs: durationMs } : {}), ...(isPrivate ? { private: true } : {}) };
       write([entry, ...read().filter((item) => item.key !== key)]);
       return read().find((item) => item.key === key) ?? entry;

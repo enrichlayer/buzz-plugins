@@ -1,3 +1,4 @@
+import type { ApiRecord } from "./types";
 import { API_URL, COMPANY_LOGO_URL, COMPANY_OPTIONAL_SECTIONS, COMPANY_SEARCH_URL, COMPANY_URL, FRESH_MAX_AGE_SECONDS, LOOKUP_TIMEOUT_MS, MAX_AGE_SECONDS, OPTIONAL_SECTIONS, REQUEST_TIMEOUT_MS } from "./constants";
 import { within } from "./timing";
 
@@ -6,7 +7,12 @@ import { within } from "./timing";
 
 /** Why a lookup failed: kind picks the page's state, message is the person-readable reason. */
 export class EnrichError extends Error {
-  constructor(kind, message, status, details = {}) {
+  // declare: assigned in the constructor only when known, so an error without retryAt or creditCost has no such field.
+  declare kind: string;
+  declare status: number | undefined;
+  declare retryAt?: number;
+  declare creditCost?: number;
+  constructor(kind: string, message: string, status?: number, details: { retryAt?: number; creditCost?: number } = {}) {
     super(message);
     this.name = "EnrichError";
     this.kind = kind;
@@ -18,11 +24,12 @@ export class EnrichError extends Error {
 }
 
 /** Credits Enrich Layer charged for one response (its X-EnrichLayer-Credit-Cost header), or undefined when absent. */
-export function creditCostOf(headers) {
+export function creditCostOf(headers: unknown): number | undefined {
   if (!headers || typeof headers !== "object") return undefined;
   const name = Object.keys(headers).find((key) => key.toLowerCase() === "x-enrichlayer-credit-cost");
-  const value = name === undefined ? NaN : Number(String(headers[name]).trim());
-  return Number.isFinite(value) && value >= 0 && String(headers[name]).trim() !== "" ? value : undefined;
+  const fields = headers as Record<string, unknown>;
+  const value = name === undefined ? NaN : Number(String(fields[name]).trim());
+  return Number.isFinite(value) && value >= 0 && String(fields[name!]).trim() !== "" ? value : undefined;
 }
 
 /** The page's title and advice for each failure kind (Enrich Layer v3's documented error responses). */
@@ -59,7 +66,7 @@ export const companyErrorState = (kind) => COMPANY_ERROR_STATES[kind] ?? ERROR_S
 function errorFor(status, payload, subject = "Person") {
   const description = payload?.description;
   const said = typeof description === "string" && description.trim() ? description.trim().slice(0, 300) : "";
-  const make = (kind, fallback, details) => new EnrichError(kind, said || fallback, status, details);
+  const make = (kind: string, fallback: string, details?: { retryAt?: number; creditCost?: number }) => new EnrichError(kind, said || fallback, status, details);
   if (status === 400) return make("bad-input", "Enrich Layer could not read that identifier.");
   if (status === 401) return make("invalid-key", "Invalid API key.");
   // 403: the key's account cannot make lookups; its documented reasons get their own titles, the text is Enrich Layer's.
@@ -92,7 +99,7 @@ export function personRequest(apiKey, identifier, { fresh = false } = {}) {
  * Exponential backoff after HTTP 429: no lookup goes out until the wait is over, which doubles with each
  * consecutive 429 (1, 2, 4 ... up to 16 minutes; trial keys allow 2 lookups a minute) and resets on success.
  */
-export function createBackoff({ baseMs = 60_000, maxMs = 960_000 } = {}) {
+export function createBackoff({ baseMs = 60_000, maxMs = 960_000 }: { baseMs?: number; maxMs?: number } = {}) {
   let strikes = 0;
   let until = 0;
   return {
@@ -116,7 +123,11 @@ function waitText(ms) {
  * Enrich Layer reported one; durationMs is how long the request took), or throws an EnrichError. With a backoff, a
  * lookup during the wait after a 429 throws without sending anything.
  */
-export async function lookupPerson(host, apiKey, identifier, { backoff, fresh = false, now = () => Date.now() } = {}) {
+export type Backoff = ReturnType<typeof createBackoff>;
+/** How a lookup goes out: the key's rate-limit backoff, fresh (max age 0) or any cached age, and the clock. */
+export interface LookupOptions { backoff?: Backoff; fresh?: boolean; now?: () => number }
+
+export async function lookupPerson(host, apiKey, identifier, { backoff, fresh = false, now = () => Date.now() }: LookupOptions = {}) {
   return requestProfile(host, apiKey, () => personRequest(apiKey, identifier, { fresh }), { backoff, now, subject: "Person" });
 }
 
@@ -133,11 +144,11 @@ export function companyProfileRequest(apiKey, pageUrl, { fresh = false } = {}) {
 }
 
 /** One Company API lookup through Buzz's host, as lookupPerson: { profile, creditCost?, durationMs } or an EnrichError. */
-export async function lookupCompanyProfile(host, apiKey, pageUrl, { backoff, fresh = false, now = () => Date.now() } = {}) {
+export async function lookupCompanyProfile(host, apiKey, pageUrl, { backoff, fresh = false, now = () => Date.now() }: LookupOptions = {}) {
   return requestProfile(host, apiKey, () => companyProfileRequest(apiKey, pageUrl, { fresh }), { backoff, now, subject: "Company" });
 }
 
-async function requestProfile(host, apiKey, makeRequest, { backoff, now, subject }) {
+async function requestProfile(host, apiKey, makeRequest, { backoff, now, subject }: { backoff?: Backoff; now: () => number; subject: string }) {
   if (!apiKey) throw new EnrichError("no-key", "Add your Enrich Layer API key first.");
   if (typeof host?.request !== "function") throw new EnrichError("network", "This Buzz cannot make network requests for plugins.");
   const wait = backoff?.waitMs(now()) ?? 0;
@@ -147,10 +158,10 @@ async function requestProfile(host, apiKey, makeRequest, { backoff, now, subject
   try {
     response = await within(host.request(makeRequest()), LOOKUP_TIMEOUT_MS, () => { throw new EnrichError("timeout", "Enrich Layer did not answer in time."); });
   } catch (error) {
-    if (error?.kind === "timeout") throw error;
+    if ((error as EnrichError | undefined)?.kind === "timeout") throw error;
     throw new EnrichError("network", "Could not reach Enrich Layer.");
   }
-  let payload = null;
+  let payload: ApiRecord | null = null;
   try { payload = JSON.parse(response?.body ?? ""); } catch {}
   const status = Number(response?.status);
   const creditCost = creditCostOf(response?.headers);
@@ -229,7 +240,7 @@ export function companyLocation(location) {
 /** A company name compared across sources: lower case, letters and digits only, legal suffixes (Inc, LLC, Ltd…) dropped. */
 export function companyNameKey(name) {
   const words = String(name ?? "").toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
-  while (words.length > 1 && /^(inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|ag|sa|plc|bv|pty|srl|sas)$/.test(words.at(-1))) words.pop();
+  while (words.length > 1 && /^(inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|ag|sa|plc|bv|pty|srl|sas)$/.test(words.at(-1)!)) words.pop();
   return words.join("");
 }
 /** A company's website domain: the resolved one, else the original. */
@@ -256,16 +267,16 @@ export async function searchCompanies(host, apiKey, query, { now = () => Date.no
   if (!apiKey) throw new EnrichError("no-key", "Add your Enrich Layer API key first.");
   if (typeof host?.request !== "function") throw new EnrichError("network", "This Buzz cannot make network requests for plugins.");
   const started = now();
-  const costs = [];
+  const costs: number[] = [];
   async function ask(request) {
     let response;
     try {
       response = await within(host.request(request), LOOKUP_TIMEOUT_MS, () => { throw new EnrichError("timeout", "Enrich Layer did not answer in time."); });
     } catch (error) {
-      if (error?.kind === "timeout") throw error;
+      if ((error as EnrichError | undefined)?.kind === "timeout") throw error;
       throw new EnrichError("network", "Could not reach Enrich Layer.");
     }
-    let payload = null;
+    let payload: ApiRecord | null = null;
     try { payload = JSON.parse(response?.body ?? ""); } catch {}
     const status = Number(response?.status);
     const cost = creditCostOf(response?.headers);

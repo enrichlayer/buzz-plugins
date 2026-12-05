@@ -1,6 +1,8 @@
 // ---------------------------------------------------------------------------------------------------------------
 // Identifiers
 
+import type { ApiRecord, Identifier, MessageWebsite, ParsedCompanyQuery, ParsedIdentifier } from "./types";
+
 const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]{2,}$/;
 /** A public profile handle: letters (any script), digits, hyphens and underscores, 3-100 characters. */
 const PROFILE_NAME = /^[\p{L}\p{N}][\p{L}\p{N}_-]{2,99}$/u;
@@ -11,15 +13,15 @@ const PROFILE_URL = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+(?:[a-z]{2,}|xn--[a-z0-9-
  * What someone typed or pasted, without what surrounds it: spaces, one pair of <>, (), [], {} or quotes around it,
  * and sentence punctuation or dots after it ("<https://acme.com>", "(acme.com).", "acme.com." → "acme.com").
  */
-export function unwrapInput(input) {
+export function unwrapInput(input: unknown): string {
   let text = typeof input === "string" ? input.trim() : "";
-  const pairs = { "<": ">", "(": ")", "[": "]", "{": "}", "\"": "\"", "'": "'", "\u201c": "\u201d", "\u2018": "\u2019" };
+  const pairs: Record<string, string> = { "<": ">", "(": ")", "[": "]", "{": "}", "\"": "\"", "'": "'", "\u201c": "\u201d", "\u2018": "\u2019" };
   for (let round = 0; round < 3; round++) {
     const before = text;
     text = text.replace(/[.,;:!?\u2026]+$/u, "").trim();
     if (text.length > 1 && pairs[text[0]] === text.at(-1)) text = text.slice(1, -1).trim();
-    else if (text.length > 1 && Object.values(pairs).includes(text.at(-1))
-      && !text.slice(0, -1).includes(Object.keys(pairs).find((open) => pairs[open] === text.at(-1)))) text = text.slice(0, -1).trim(); // "acme.com)"
+    else if (text.length > 1 && Object.values(pairs).includes(text.at(-1)!)
+      && !text.slice(0, -1).includes(Object.keys(pairs).find((open) => pairs[open] === text.at(-1))!)) text = text.slice(0, -1).trim(); // "acme.com)"
     else if (text.length > 1 && pairs[text[0]] && !text.slice(1).includes(pairs[text[0]])) text = text.slice(1).trim(); // "(acme.com"
     if (text === before) break;
   }
@@ -32,7 +34,7 @@ export function unwrapInput(input) {
  * key (profile:<handle> or email:<address>, lower case, so the same person typed two ways is one entry); label is
  * what the page shows (the handle, or the email).
  */
-export function parseIdentifier(input) {
+export function parseIdentifier(input: unknown): ParsedIdentifier {
   const text = unwrapInput(input);
   if (!text) return { error: "Enter a work email or a profile URL." };
   if (text.length > 320) return { error: "That is too long for a profile URL or an email address." };
@@ -44,7 +46,7 @@ export function parseIdentifier(input) {
   }
   const url = PROFILE_URL.exec(text);
   if (!url) return { error: "Enter a work email or a profile URL (one whose path is /in/<name>)." };
-  let name;
+  let name: string;
   try { name = decodeURIComponent(url[1]); } catch { return { error: "That profile name is not valid." }; }
   if (!PROFILE_NAME.test(name)) return { error: "That profile name is not valid." };
   return { kind: "profile", value: text, key: `profile:${name.toLowerCase()}`, label: name };
@@ -67,16 +69,16 @@ const MESSAGE_TOKEN = /(?<![\w.@-])((?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}\/
  * links, in text order, deduped by key, at most MESSAGE_MAX_IDENTIFIERS. Code blocks and inline code, other links
  * and the viewer's own addresses (ownEmails, lower case) are skipped.
  */
-export function messageIdentifiers(text, { ownEmails } = {}) {
+export function messageIdentifiers(text: unknown, { ownEmails }: { ownEmails?: ReadonlySet<string> | null } = {}): Identifier[] {
   if (typeof text !== "string" || !text) return [];
   const prose = text.slice(0, MESSAGE_SCAN_CHARS).replace(MESSAGE_CODE, " ");
   if (!/@|\/in\//i.test(prose)) return [];
-  const found = [];
+  const found: Identifier[] = [];
   for (const match of prose.matchAll(MESSAGE_TOKEN)) {
     const raw = match[1] ?? match[3];
     if (!raw) continue;
     const identifier = parseIdentifier(raw.replace(/[.,;:!?'"*_~]+$/, ""));
-    if (identifier.error || found.some((item) => item.key === identifier.key)) continue;
+    if (identifier.error !== undefined || found.some((item) => item.key === identifier.key)) continue;
     if (identifier.kind === "email" && ownEmails?.has(identifier.value)) continue;
     found.push(identifier);
     if (found.length === MESSAGE_MAX_IDENTIFIERS) break;
@@ -110,10 +112,10 @@ export const NOT_COMPANY_SITES = [
 ];
 
 /** "acme.com" for a website: a host, a URL or an address with a dot; lower case, without www.; null otherwise. */
-export function websiteDomain(input) {
+export function websiteDomain(input: unknown): string | null {
   const text = typeof input === "string" ? input.trim() : "";
   if (!text || /[\s@]/.test(text) || !/\./.test(text)) return null;
-  let url;
+  let url: URL;
   try { url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`); } catch { return null; }
   if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.port && !/^https?:\/\//i.test(text)) return null;
   const host = url.hostname.toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
@@ -123,15 +125,17 @@ export function websiteDomain(input) {
 /** Second-level labels under a two-letter country code that are part of the suffix (acme.co.uk, acme.com.au). */
 const SECOND_LEVEL = /^(?:co|com|net|org|gov|edu|ac|ltd|plc|or|ne|go|gob|mil|nic|sch|nom|biz|info|gen|firm|in)$/;
 /** The registrable domain of a host, its company's own name under the suffix: app.acme.com → acme.com, shop.acme.co.uk → acme.co.uk. */
-export function registrableDomain(domain) {
+export function registrableDomain(domain: string): string;
+export function registrableDomain(domain: unknown): string | null;
+export function registrableDomain(domain: unknown): string | null {
   const labels = typeof domain === "string" ? domain.split(".") : [];
-  if (labels.length < 2) return domain ?? null;
-  const suffix = labels.length > 2 && /^[a-z]{2}$/.test(labels.at(-1)) && SECOND_LEVEL.test(labels.at(-2)) ? 2 : 1;
+  if (labels.length < 2) return typeof domain === "string" ? domain : null;
+  const suffix = labels.length > 2 && /^[a-z]{2}$/.test(labels.at(-1) ?? "") && SECOND_LEVEL.test(labels.at(-2) ?? "") ? 2 : 1;
   return labels.slice(-(suffix + 1)).join(".");
 }
 
 /** Whether a domain is a company website (not on NOT_COMPANY_SITES, itself or as a subdomain). */
-export function isCompanySite(domain) {
+export function isCompanySite(domain: unknown): domain is string {
   return typeof domain === "string" && !NOT_COMPANY_SITES.some((site) => domain === site || domain.endsWith(`.${site}`));
 }
 
@@ -140,7 +144,7 @@ export function isCompanySite(domain) {
  * www.acme.com/about) searches by its main name (acme) and keeps the results with that domain; anything else is a
  * company name. key is the history's key: company:<domain>, or company:<name> for a name.
  */
-export function parseCompanyQuery(input) {
+export function parseCompanyQuery(input: unknown): ParsedCompanyQuery {
   const text = unwrapInput(input);
   if (!text) return { error: "Enter a company name or website." };
   if (text.length > 200) return { error: "That is too long for a company name or website." };
@@ -165,12 +169,12 @@ export function parseCompanyQuery(input) {
  * (ownEmails, lower case). Profile links, code and NOT_COMPANY_SITES (social and platform sites, free email providers) are skipped.
  * emails: false keeps only linked websites (the message accessory offers an email's company in the person's panel).
  */
-export function messageWebsites(text, { ownEmails, emails = true } = {}) {
+export function messageWebsites(text: unknown, { ownEmails, emails = true }: { ownEmails?: ReadonlySet<string> | null; emails?: boolean } = {}): MessageWebsite[] {
   if (typeof text !== "string" || !/https?:\/\/|www\.|@/i.test(text)) return [];
   const prose = text.slice(0, MESSAGE_SCAN_CHARS).replace(MESSAGE_CODE, " ");
-  const found = [];
+  const found: MessageWebsite[] = [];
   for (const match of prose.matchAll(MESSAGE_TOKEN)) {
-    let domain = null;
+    let domain: string | null = null;
     if (match[2]) domain = websiteDomain(unwrapInput(match[2].replace(/[.,;:!?'"*_~)\]}]+$/, "")));
     else if (match[3] && emails) {
       const email = parseIdentifier(match[3]);
@@ -187,12 +191,12 @@ export function messageWebsites(text, { ownEmails, emails = true } = {}) {
 }
 
 /** The viewer's own email addresses (lower case) from their newest Buzz profile (kind 0 `email`, or `nip05` shaped as one). */
-export function ownEmailsFrom(events, viewer) {
+export function ownEmailsFrom(events: readonly ApiRecord[] | null | undefined, viewer: string | null | undefined): Set<string> {
   const latest = (events ?? []).filter((event) => event?.kind === 0 && event.pubkey === viewer)
     .sort((a, b) => (b.created_at ?? 0) - (a.created_at ?? 0))[0];
-  let body = null;
+  let body: ApiRecord | null = null;
   try { body = JSON.parse(latest?.content ?? "null"); } catch {}
-  const emails = new Set();
+  const emails = new Set<string>();
   for (const value of [body?.email, body?.nip05]) {
     const parsed = typeof value === "string" && !value.startsWith("_@") ? parseIdentifier(value) : null;
     if (parsed?.kind === "email") emails.add(parsed.value);
@@ -205,28 +209,28 @@ export function ownEmailsFrom(events, viewer) {
  * A profile lookup is shown by its handle only (profile:<handle>), never the URL it was looked up with: entries saved
  * before 1.7.0 kept the whole URL as their label. Other kinds are unchanged.
  */
-export function withHandleLabel(entry) {
+export function withHandleLabel<T extends ApiRecord | null | undefined>(entry: T): T {
   if (entry?.kind !== "profile" || typeof entry.key !== "string" || !entry.key.startsWith("profile:")) return entry;
   const handle = entry.key.slice("profile:".length);
   return entry.label === handle ? entry : { ...entry, label: handle };
 }
 export const PERSON_PANEL_PREFIX = "enrichlayer.enrich:person:";
-export function personPanelTarget(key) {
+export function personPanelTarget(key: string): string {
   return PERSON_PANEL_PREFIX + key;
 }
 /** The identifier key a person's panel target or page route names, or null. */
-export function personKey(value) {
+export function personKey(value: unknown): string | null {
   const key = typeof value === "string" && value.startsWith(PERSON_PANEL_PREFIX) ? value.slice(PERSON_PANEL_PREFIX.length) : value;
   const match = typeof key === "string" ? /^(profile|email):(.+)$/.exec(key) : null;
-  if (match?.[1] === "profile") return PROFILE_NAME.test(match[2]) && match[2] === match[2].toLowerCase() ? key : null;
+  if (match?.[1] === "profile") return PROFILE_NAME.test(match[2]) && match[2] === match[2].toLowerCase() ? key as string : null;
   const parsed = match ? parseIdentifier(match[2]) : null;
-  return parsed && !parsed.error && parsed.key === key ? key : null;
+  return parsed && !parsed.error && parsed.key === key ? key as string : null;
 }
 /**
  * What a web link in a message can be looked up as, for its link menu: a profile-path URL's person key, else a company
  * website's company:<domain> (not social and platform sites, as the message buttons), else null.
  */
-export function webLinkKey(url) {
+export function webLinkKey(url: unknown): string | null {
   if (typeof url !== "string" || !/^https?:\/\//i.test(url.trim())) return null;
   const person = parseIdentifier(url);
   if (!person.error && person.kind === "profile") return person.key;
@@ -234,9 +238,9 @@ export function webLinkKey(url) {
   return domain && isCompanySite(domain) ? `company:${domain}` : null;
 }
 /** The company key (company:<domain or name>) a panel target or page route names, or null. */
-export function companyKey(value) {
+export function companyKey(value: unknown): string | null {
   const key = typeof value === "string" && value.startsWith(PERSON_PANEL_PREFIX) ? value.slice(PERSON_PANEL_PREFIX.length) : value;
   const match = typeof key === "string" ? /^company:(.+)$/.exec(key) : null;
   const parsed = match ? parseCompanyQuery(match[1]) : null;
-  return parsed && !parsed.error && parsed.key === key ? key : null;
+  return parsed && !parsed.error && parsed.key === key ? key as string : null;
 }

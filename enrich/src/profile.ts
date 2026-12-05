@@ -1,3 +1,4 @@
+import type { ApiRecord } from "./types";
 import { AGENT_MAX_POSTS } from "./constants";
 
 /** "Used 1 credit", from what Enrich Layer reported for a lookup. */
@@ -64,7 +65,7 @@ export function profileImage(p) {
 
 /** What the history row and the panel header show for one profile. */
 export function profileSummary(profile, identifier) {
-  const p = profile ?? {};
+  const p: ApiRecord = profile ?? {};
   const name = str(p.fullName) || [p.firstName, p.lastName].map(str).filter(Boolean).join(" ") || identifier?.label || "Unknown person";
   const current = arr(p.experience).find((item) => !str(item?.endDate) && str(item?.company?.name));
   const currentCompanies = arr(p.currentCompanies).map(str).filter(Boolean);
@@ -105,8 +106,8 @@ const DOMAIN_EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\
  * many items show before "Show all". Empty sections, items without a title and empty fields are left out.
  */
 export function profileSections(profile) {
-  const p = profile ?? {};
-  const sections = [];
+  const p: ApiRecord = profile ?? {};
+  const sections: ApiRecord[] = [];
   const add = (title, items, options = {}) => { if (items.length) sections.push({ title, items, ...options }); };
   const chips = (title, list) => { const chipList = words(list); if (chipList.length) sections.push({ title, chips: chipList }); };
   if (str(p.about)) sections.push({ title: "About", text: str(p.about) });
@@ -218,10 +219,10 @@ export function profileSections(profile) {
 }
 
 /** Drops nulls, empty strings, empty lists and objects, and the keys in `noise`, recursively. */
-export function prune(value, noise) {
+export function prune(value: unknown, noise: ReadonlySet<string>): unknown {
   if (Array.isArray(value)) { const list = value.map((item) => prune(item, noise)).filter((item) => item !== undefined); return list.length ? list : undefined; }
   if (value && typeof value === "object") {
-    const out = {};
+    const out: ApiRecord = {};
     for (const [key, child] of Object.entries(value)) {
       if (noise.has(key)) continue;
       const kept = prune(child, noise);
@@ -235,13 +236,13 @@ export function prune(value, noise) {
 /** Image URLs, map coordinates and source ids: nothing an answer about a person uses. */
 export const AGENT_NOISE = new Set(["profileImageUrl", "backgroundImageUrl", "logoUrl", "avatarUrl", "imageUrl", "coordinates", "schoolId", "organizationId"]);
 /** The response's per-network maps, and the networks the agent may see in them (others are left out). */
-const NETWORK_MAPS = new Set(["slug", "socialLinks", "followers", "connections", "companyInfo"]);
+const NETWORK_MAPS = new Set<string | undefined>(["slug", "socialLinks", "followers", "connections", "companyInfo"]);
 const AGENT_NETWORKS = new Set(["twitter", "facebook", "github", "crunchbase", "total", "twitterUrl", "facebookUrl", "githubUrl", "websiteUrl"]);
 /** The profile without per-network entries outside AGENT_NETWORKS, links or url fields to profile-path URLs (recursively). */
-export function agentSafe(value, parent) {
+export function agentSafe(value, parent?: string) {
   if (Array.isArray(value)) return value.map((item) => agentSafe(item));
   if (value && typeof value === "object") {
-    const out = {};
+    const out: ApiRecord = {};
     for (const [key, child] of Object.entries(value)) {
       if (NETWORK_MAPS.has(parent) && !AGENT_NETWORKS.has(key)) continue;
       if (typeof child === "string" && /^(?:https?:\/\/)?[^/\s]+\/in\//i.test(child.trim())) continue;

@@ -1,3 +1,4 @@
+import type { ApiRecord, Listener, LookupFacts, MaybeStorage, StoreEvents } from "./types";
 import { ALL_SECTIONS, HISTORY_EVENT, HISTORY_MAX, HISTORY_MAX_CHARS, HISTORY_STORAGE, HISTORY_TRIMMED_ACTIVITIES } from "./constants";
 import { withHandleLabel } from "./identifiers";
 import { arr, postsNewestFirst } from "./profile";
@@ -58,9 +59,9 @@ export function fitHistory(entries, maxChars) {
  * plugin in one window (an update replaces it while the old copy's buttons and panels still draw), and each must see
  * what the others saved. `dispose` stops listening.
  */
-export function createHistory(storage, { max = HISTORY_MAX, maxChars = HISTORY_MAX_CHARS, events } = {}) {
-  const listeners = new Set();
-  let cache = null;
+export function createHistory(storage: MaybeStorage, { max = HISTORY_MAX, maxChars = HISTORY_MAX_CHARS, events }: { max?: number; maxChars?: number; events?: StoreEvents } = {}) {
+  const listeners = new Set<Listener>();
+  let cache: ApiRecord[] | null = null;
   const source = {};
   const notify = () => { for (const listener of [...listeners]) listener(); };
   const reread = () => { cache = null; notify(); };
@@ -106,7 +107,7 @@ export function createHistory(storage, { max = HISTORY_MAX, maxChars = HISTORY_M
     list: () => read(),
     get: (key) => read().find((entry) => entry.key === key) ?? null,
     /** Adds or refreshes one lookup and moves it to the top. */
-    put(identifier, profile, at = Date.now(), { creditCost, durationMs, private: isPrivate = false } = {}) {
+    put(identifier, profile, at = Date.now(), { creditCost, durationMs, private: isPrivate = false }: LookupFacts = {}) {
       const entry = { key: identifier.key, kind: identifier.kind, value: identifier.value, label: identifier.label, at, profile, sections: ALL_SECTIONS,
         ...(Number.isFinite(creditCost) ? { creditCost } : {}), ...(Number.isFinite(durationMs) ? { durationMs } : {}), ...(isPrivate ? { private: true } : {}) };
       write([entry, ...read().filter((item) => item.key !== entry.key)]);
