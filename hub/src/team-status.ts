@@ -350,7 +350,7 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
   const names = new Map((catalog ?? []).map((r) => [r.id, r.name]));
   const ids = (catalog ?? []).filter((r) => r.required !== false).map((r) => r.id);
   const optionalIds = (catalog ?? []).filter((r) => r.required === false).map((r) => r.id);
-  const reportsMap = reports instanceof Map ? reports : new Map();
+  const reportsMap: ReadonlyMap<string, StatusReport> = reports instanceof Map ? reports : new Map();
   const members = roster ? roster : [...reportsMap.keys()].map((pubkey) => ({ pubkey, role: undefined }));
   const counts: TeamCounts = { upToDate: 0, oldHub: 0, missing: 0, outdated: 0, remove: 0, noReport: 0, unclear: 0, unchecked: 0, bots: 0, hidden: 0, archived: 0, noProfile: 0, unsupportedBuzz: 0 };
   const rows: TeamRow[] = [];

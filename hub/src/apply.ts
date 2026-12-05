@@ -1,5 +1,5 @@
 import type { Context, OpenTarget, Page } from "@buzz/author";
-import type { ChangeEvent, ComponentType, FunctionComponent } from "react";
+import type { ChangeEvent, ComponentType, FunctionComponent, ReactNode } from "react";
 import type { ReadinessTarget } from "./readiness";
 import type { ReadFilter, RelayFilter } from "./report";
 import type { DirectoryChannel, DirectoryRow } from "./channels";
@@ -354,7 +354,7 @@ export function apply(ctx: Context) {
     if (sending || typeof submit !== "function") return;
     const { missing } = counts();
     const now = Date.now();
-    let last = null;
+    let last: string | null = null;
     try { last = globalThis.localStorage?.getItem(REMINDER_KEY) ?? null; } catch {}
     if (!reminderDue(missing, last, now)) return;
     sending = true;
@@ -663,7 +663,7 @@ export function apply(ctx: Context) {
     const payload = buildStatusPayload(state.statuses, validRows.map((r) => r.id), now, state.details, state.retired, reportBuzz, mobileSeen ? { seenAt: mobileSeen } : null,
       linearSeen ? { state: linearSeen.state, checkedAt: Math.floor(linearSeen.checkedAt / 1000) } : null);
     const key = reportKey(payload);
-    let raw = null;
+    let raw: string | null = null;
     try { raw = storage()?.getItem(REPORT_KEY) ?? null; } catch {}
     const last = readLastReport(raw, scope);
     if (!publishDue(last, key, now)) return setReport("up to date", last?.at);
@@ -695,7 +695,7 @@ export function apply(ctx: Context) {
   function readLinear(now: number) {
     const scope = relayScope()?.scope;
     if (!scope) return null;
-    let raw = null;
+    let raw: string | null = null;
     try { raw = storage()?.getItem(LINEAR_KEY) ?? null; } catch {}
     const kept = readLinearSeen(raw, scope, now);
     const seen = nextLinearSeen(kept, readObservations(scope, now).linear);
@@ -710,7 +710,7 @@ export function apply(ctx: Context) {
       return null;
     }
     const scope = `${session.relayAuthor}:${viewer}`;
-    let raw = null;
+    let raw: string | null = null;
     try { raw = storage()?.getItem(MOBILE_KEY) ?? null; } catch {}
     const kept = readMobileSeen(raw, scope, started);
     if (mobileRead?.scope === scope && started - mobileRead.at < MOBILE_READ_GAP_MS) return kept;
@@ -1250,7 +1250,7 @@ export function apply(ctx: Context) {
       loadTeam(session, validRows).then(
         (result) => { if (live) setView((v) => (result.error && v.rows ? { ...v, loading: false, refreshError: result.error }
           : { loading: false, ...result, ...(result.rows && v.rows ? { rows: mergeTeamRows(v.rows, result.rows) } : {}) })); },
-        (e) => { if (live) setView((v) => (v.rows ? { ...v, loading: false, refreshError: errText(e) } : { loading: false, error: errText(e) })); });
+        (e: unknown) => { if (live) setView((v) => (v.rows ? { ...v, loading: false, refreshError: errText(e) } : { loading: false, error: errText(e) })); });
       return () => { live = false; };
     }, [nonce, session]);
     // Relative times tick once a minute, without refetching.
@@ -1339,7 +1339,7 @@ export function apply(ctx: Context) {
         h("small", { "data-el-last-checked": "", ...(view.refreshError ? { title: view.refreshError } : {}) },
           !view.rows ? "" : view.loading ? "Updating…" : view.refreshError ? "Could not refresh"
             : mode === "live" ? "Live" : view.loadedAt ? `Loaded ${ageText(view.loadedAt, now)}` : "")));
-    let body = null;
+    let body: ReactNode = null;
     if (view.error) body = h("p", { role: "alert" }, view.error);
     else if (!model) body = h("p", { "data-el-muted": "" }, "Loading team status…");
     else {
@@ -1888,7 +1888,7 @@ export function apply(ctx: Context) {
         setBusy("");
       }
     }
-    let body;
+    let body: ReactNode;
     if (!session) body = h("p", { role: "status" }, "Connecting to the community…");
     else if (!supported) body = h("p", { role: "status" }, "This version of Buzz does not let plugins list channels. Use Search and type part of a channel's name.");
     else if (!listReady && (list.status === "error" || list.status === "unavailable")) {

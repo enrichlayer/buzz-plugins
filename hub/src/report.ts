@@ -1,5 +1,5 @@
 import type { Agents } from "@buzz/author";
-import type { LoadedTeam, OptionalLists, TeamCounts, TeamPlugin, TeamRow } from "./team-status";
+import type { LoadedTeam, OptionalLists, PluginMarkKey, TeamCounts, TeamPlugin, TeamRow } from "./team-status";
 import type { RelayEvent, RelaySession } from "./types";
 import { isFields, isOneOf } from "./types";
 import { latestReports, parseArchived, parseRoster } from "./buzz-entry";
@@ -48,7 +48,7 @@ export interface GroupPerson {
   stale?: true;
   optional?: Record<string, string[]> | null;
   status?: string;
-  pluginStatus?: Record<string, string>;
+  pluginStatus?: Record<string, PluginMarkKey | undefined>;
   details: string[];
   mobile: true | "unknown";
   linear: string;
@@ -105,7 +105,7 @@ export function groupTeam(team: LoadedTeam | null | undefined, { now = Date.now(
     ...(row.stale ? { stale: true } : {}),
     ...(optionalOf(row) ? { optional: optionalOf(row) } : {}),
     ...(row.status ? { status: row.status } : {}),
-    ...(row.marks ? { pluginStatus: Object.fromEntries((team?.columns ?? []).map((c): [string, string] => [c.name, row.marks?.[c.id] ?? ""])) } : {}),
+    ...(row.marks ? { pluginStatus: Object.fromEntries((team?.columns ?? []).map((c): [string, PluginMarkKey | undefined] => [c.name, row.marks?.[c.id]])) } : {}),
     details: personDetails(row, team?.columns ?? [], now).map((l) => l.text),
     mobile: row.mobileUsed ? true : "unknown",
     linear: row.linear?.state ?? "unknown",

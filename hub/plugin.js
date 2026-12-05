@@ -2149,7 +2149,7 @@ function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
 		...row.stale ? { stale: true } : {},
 		...optionalOf(row) ? { optional: optionalOf(row) } : {},
 		...row.status ? { status: row.status } : {},
-		...row.marks ? { pluginStatus: Object.fromEntries((team?.columns ?? []).map((c) => [c.name, row.marks?.[c.id] ?? ""])) } : {},
+		...row.marks ? { pluginStatus: Object.fromEntries((team?.columns ?? []).map((c) => [c.name, row.marks?.[c.id]])) } : {},
 		details: personDetails(row, team?.columns ?? [], now).map((l) => l.text),
 		mobile: row.mobileUsed ? true : "unknown",
 		linear: row.linear?.state ?? "unknown",
