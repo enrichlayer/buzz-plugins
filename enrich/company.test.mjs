@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import {
-  apply, COMPANY_HISTORY_STORAGE, COMPANY_SEARCH_URL, companyKey, companySearchRequest, companySize, createCompanyHistory, isCompanySite, KEY_STORAGE,
+  apply, COMPANY_HISTORY_STORAGE, COMPANY_LOGO_URL, COMPANY_SEARCH_URL, companyKey, companyLogoRequest, companySearchRequest, companySize, createCompanyHistory, isCompanySite, KEY_STORAGE,
   messageWebsites, NOT_COMPANY_SITES, parseCompanyQuery, parseIdentifier, personKey, personPanelTarget, pickCompany, searchCompanies, websiteDomain,
 } from "./plugin.js";
 
@@ -30,6 +30,18 @@ const fakeHost = (respond) => {
   return { requests, request: async (req) => { requests.push(req); return respond(req); } };
 };
 const ok = (body) => () => ({ status: 200, headers: { "X-EnrichLayer-Credit-Cost": "0" }, body: JSON.stringify(body) });
+/** The company logo endpoint resolving a domain (a fixture of its verified answer for one domain), Company Search by name. */
+const LOGO = { "paradigm.xyz": [{ companyName: "Paradigm", logoUrl: "https://logos.example.com/paradigm.png", domain: { resolved: "paradigm.xyz", original: "paradigm.xyz", alternatives: [] },
+  industry: "Venture Capital", employeeCount: 80, location: "San Francisco" }] };
+const PARADIGMS = [
+  { companyName: "Paradigm", domain: { resolved: "paradigm.com", original: "paradigm.com", alternatives: [] }, industry: "Software" },
+  { companyName: "Paradigm Health", domain: { resolved: "paradigmhealth.example", original: null, alternatives: [] }, industry: "Health" },
+];
+const byEndpoint = (search) => (req) => {
+  const url = new URL(req.url);
+  const body = url.pathname.endsWith("/company/logo") ? LOGO[url.searchParams.get("q")] ?? [] : search;
+  return { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "0" }, body: JSON.stringify(body) };
+};
 
 test("parseCompanyQuery: a website searches by its main name and keeps its domain; anything else is a name", () => {
   assert.deepEqual(parseCompanyQuery("stripe.com"), { name: "stripe", domain: "stripe.com", key: "company:stripe.com", label: "stripe.com" });
@@ -69,6 +81,14 @@ test("companyKey: company panel targets and routes; person keys stay person keys
   assert.equal(personKey("profile:dana-whitfield-demo"), "profile:dana-whitfield-demo");
 });
 
+test("request: GET /v3/company/logo?q=<domain> with the Bearer key", () => {
+  const req = companyLogoRequest("sk_test", "paradigm.xyz");
+  assert.equal(req.method, "GET");
+  assert.equal(req.url, `${COMPANY_LOGO_URL}?q=paradigm.xyz`);
+  assert.equal(new URL(req.url).origin, "https://api.enrichlayer.com", "the host the manifest already allows");
+  assert.equal(req.headers.Authorization, "Bearer sk_test");
+});
+
 test("request: GET /v3/company/search?q=<name> with the Bearer key", () => {
   const req = companySearchRequest("sk_test", "stripe");
   assert.equal(req.method, "GET");
@@ -92,13 +112,41 @@ test("searchCompanies: a name returns every result; a website keeps only its dom
   assert.equal(byName.creditCost, 0);
   assert.equal(new URL(host.requests[0].url).searchParams.get("q"), "Northwind");
   const byDomain = await searchCompanies(host, "sk_test", parseCompanyQuery("https://www.northwind.example"));
-  assert.equal(new URL(host.requests[1].url).searchParams.get("q"), "northwind", "a website is searched by its main name");
+  assert.equal(host.requests[1].url, `${COMPANY_LOGO_URL}?q=northwind.example`, "a website asks the logo endpoint, which resolves domains, first");
+  assert.equal(host.requests.length, 2, "a match there needs nothing else");
   assert.deepEqual(byDomain.companies.map((c) => c.name), ["Northwind", "Northwind Analytics"], "the resolved match first, then an alternative match");
-  const none = await searchCompanies(host, "sk_test", parseCompanyQuery("nowhere.example"));
+  assert.equal(byDomain.closestByName, undefined);
+  const none = await searchCompanies(fakeHost(ok([])), "sk_test", parseCompanyQuery("nowhere.example"));
   assert.deepEqual(none.companies, []);
+  assert.equal(none.closestByName, undefined, "nothing by name either: nothing to offer");
+  const missing = await searchCompanies(fakeHost(() => ({ status: 404, body: "{}" })), "sk_test", parseCompanyQuery("Nowhere Inc"));
+  assert.deepEqual(missing.companies, [], "a 404 is no company found");
   await assert.rejects(searchCompanies(fakeHost(() => ({ status: 401, body: "{}" })), "sk_test", parseCompanyQuery("Northwind")), { kind: "invalid-key" });
   await assert.rejects(searchCompanies(fakeHost(ok({ not: "a list" })), "sk_test", parseCompanyQuery("Northwind")), { kind: "service" });
   await assert.rejects(searchCompanies(host, "", parseCompanyQuery("Northwind")), { kind: "no-key" });
+});
+
+test("searchCompanies: a website only the logo endpoint resolves is found there; without it, the name search's domain matches, else its companies as closestByName", async () => {
+  // paradigm.xyz: Company Search for "paradigm" only returns other Paradigms; the logo endpoint resolves the domain.
+  const host = fakeHost(byEndpoint(PARADIGMS));
+  let clock = 0;
+  host.request = ((request) => async (req) => { clock += 400; return request(req); })(host.request);
+  const found = await searchCompanies(host, "sk_test", parseCompanyQuery("paradigm.xyz"), { now: () => clock });
+  assert.deepEqual(found.companies.map((c) => [c.name, c.domain.resolved]), [["Paradigm", "paradigm.xyz"]]);
+  assert.deepEqual(host.requests.map((r) => new URL(r.url).pathname), ["/v3/company/logo"]);
+  assert.equal(found.creditCost, 0);
+  assert.equal(found.durationMs, 400, "how long the requests took");
+  // Not resolved by the logo endpoint, but a name match has the domain: that one.
+  const fallback = fakeHost(byEndpoint([...PARADIGMS, { companyName: "Paradigm Ops", domain: { resolved: "paradigm-ops.example", alternatives: ["paradigmops.example"] } }]));
+  const viaName = await searchCompanies(fallback, "sk_test", parseCompanyQuery("paradigmops.example"));
+  assert.deepEqual(fallback.requests.map((r) => [new URL(r.url).pathname, new URL(r.url).searchParams.get("q")]),
+    [["/v3/company/logo", "paradigmops.example"], ["/v3/company/search", "paradigmops"]]);
+  assert.deepEqual(viaName.companies.map((c) => c.name), ["Paradigm Ops"]);
+  assert.equal(viaName.closestByName, undefined);
+  // Neither: the name search's companies, marked closestByName, instead of a dead end.
+  const closest = await searchCompanies(fakeHost(byEndpoint(PARADIGMS)), "sk_test", parseCompanyQuery("paradigm.io"));
+  assert.deepEqual(closest.companies.map((c) => c.name), ["Paradigm", "Paradigm Health"]);
+  assert.equal(closest.closestByName, true);
 });
 
 test("company history: newest first, deduped by domain, corrupt data dropped, stored in its own key", () => {
@@ -109,6 +157,9 @@ test("company history: newest first, deduped by domain, corrupt data dropped, st
   companies.put(pickCompany(RESULTS[0]), 3);
   assert.deepEqual(companies.list().map((e) => [e.key, e.at]), [["company:northwind.example", 3], ["company:labs.example", 2]]);
   assert.ok(storage.getItem(COMPANY_HISTORY_STORAGE));
+  companies.put(pickCompany(RESULTS[2]), 4, { durationMs: 1_234 });
+  assert.equal(createCompanyHistory(storage).get("company:labs.example").durationMs, 1_234, "how long its search took is kept");
+  assert.equal("durationMs" in createCompanyHistory(storage).get("company:northwind.example"), false);
   storage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([{ key: "nope" }, { key: "company:a.example", at: 1, company: { name: "A" } }]));
   assert.deepEqual(createCompanyHistory(storage).list().map((e) => e.key), ["company:a.example"]);
   storage.setItem(COMPANY_HISTORY_STORAGE, "{broken");
@@ -138,6 +189,8 @@ test("agent tool enrich_company: searches without asking (no credits), filters a
     const none = JSON.parse(await tool.call({}, {}, { query: "nowhere.example" }));
     assert.deepEqual(none.companies, []);
     assert.match(none.message, /No company with the website nowhere\.example/);
+    assert.deepEqual(none.closestByName.map((c) => c.name), ["Northwind", "Northwind Analytics", "Northwind Labs"], "the closest matches by name, not a dead end");
+    assert.equal(JSON.parse(storage.getItem(COMPANY_HISTORY_STORAGE)).length, 1, "a closest match is not saved as the website's company");
     await assert.rejects(tool.call({}, {}, { query: "a@b.co" }), /That is a person/);
   } finally {
     if (previous) Object.defineProperty(globalThis, "localStorage", previous);

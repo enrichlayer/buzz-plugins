@@ -10,7 +10,7 @@ import { act } from "react";
 import {
   apply, messageIdentifiers, ownEmailsFrom, personKey, personPanelTarget, MESSAGE_MAX_IDENTIFIERS,
   HISTORY_STORAGE, HISTORY_EVENT, KEY_STORAGE, TEAM_KIND, TEAM_LOOKUP_D, TEAM_INDEX_D, LOOKUP_TIMEOUT_MS, createHistory, lookupEvent,
-  ASK_AGENT_STORAGE, TEAM_SHARING_STORAGE,
+  ASK_AGENT_STORAGE, TEAM_SHARING_STORAGE, webLinkKey,
 } from "./plugin.js";
 // This suite covers team sharing on and the agent without confirmation; defaults.test.mjs covers the defaults.
 
@@ -288,6 +288,56 @@ test("click: someone nobody looked up is requested once, looking up then Open en
     await click(buttons()[0]);
     assert.equal(buzz.requests.length, 1, "opening it again asks nothing");
     await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("link menu: profile and company website links offer Look up in Enrich Layer; social, platform and non-web links do not", () => {
+  assert.equal(webLinkKey("https://www.example.com/in/dana-whitfield-demo/"), "profile:dana-whitfield-demo");
+  assert.equal(webLinkKey("https://www.acme.com/about"), "company:acme.com");
+  for (const none of ["https://github.com/acme", "https://x.com/acme", "https://docs.google.com/x", "mailto:jane@acme.com", "acme.com", "", null]) {
+    assert.equal(webLinkKey(none), null, String(none));
+  }
+  const buzz = fakeBuzz();
+  apply(buzz.ctx);
+  const panel = buzz.registered.panels.find((item) => item.id === "person");
+  assert.equal(panel.linkMenu.label, "Look up in Enrich Layer");
+  assert.equal(typeof panel.linkMenu.icon, "function");
+  assert.ok(panel.matches("https://www.example.com/in/dana-whitfield-demo/"));
+  assert.ok(panel.matches("https://acme.com/pricing"));
+  assert.ok(panel.matches(personPanelTarget("email:jane@acme.com")), "its own targets still");
+  assert.equal(panel.matches("https://github.com/acme"), false);
+  assert.equal(panel.matches(personPanelTarget("nonsense")), false);
+  // A Buzz that refuses linkMenu still gets the panel.
+  const older = fakeBuzz();
+  const register = older.ctx.panels.register;
+  older.ctx.panels.register = (item) => { if ("linkMenu" in item) throw new Error("unknown field"); register(item); };
+  apply(older.ctx);
+  assert.ok(older.registered.panels.find((item) => item.id === "person").matches("https://acme.com"));
+});
+
+test("link menu: a profile link opens the panel and runs the message button's lookup (once), looking from the first frame", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    let answer;
+    const buzz = fakeBuzz({ respond: () => new Promise((resolve) => { answer = () => resolve({ status: 200, body: JSON.stringify(fixture) }); }) });
+    apply(buzz.ctx);
+    const url = "https://www.example.com/in/dana-whitfield-demo/";
+    const { root, panel } = await renderPanel(buzz, dom, url);
+    assert.ok(panel.querySelector('[aria-label="Looking up dana-whitfield-demo"]'), "shown looking");
+    assert.equal(buzz.requests.length, 1);
+    assert.match(new URL(buzz.requests[0].url).searchParams.get("profile"), /dana-whitfield-demo/);
+    await act(async () => answer());
+    await flush();
+    assert.equal(panel.querySelector(".el-enrich-detail-head h1").textContent, "Dana Whitfield");
+    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE)).map((entry) => entry.key), ["profile:dana-whitfield-demo"]);
+    await act(async () => root.unmount());
+    // Opened again: from the history, nothing asked.
+    const again = await renderPanel(buzz, dom, url);
+    assert.equal(buzz.requests.length, 1);
+    await act(async () => again.root.unmount());
   } finally {
     restore();
   }

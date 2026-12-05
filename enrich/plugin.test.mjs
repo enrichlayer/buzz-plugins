@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   parseIdentifier, createHistory, lookupPerson, personRequest, profileSummary, profileSections, agentProfile, postsNewestFirst, fitHistory,
-  creditCostOf, creditText, formatDate, formatDay, dateRange, createBackoff, readKey, saveKey, removeKey, EnrichError, ERROR_STATES,
+  creditCostOf, creditText, durationText, profileImage, formatDate, formatDay, dateRange, createBackoff, readKey, saveKey, removeKey, EnrichError, ERROR_STATES,
   HISTORY_STORAGE, KEY_STORAGE, HISTORY_MAX, HISTORY_MAX_CHARS, HISTORY_TRIMMED_ACTIVITIES, MAX_AGE_SECONDS, OPTIONAL_SECTIONS, AGENT_MAX_POSTS,
 } from "./plugin.js";
 
@@ -198,7 +198,7 @@ test("lookup: success returns the profile through host.request; a reported credi
   const host = { request: async (req) => { seen.push(req); return { status: 200, headers, body: JSON.stringify(fixture) }; } };
   const id = parseIdentifier("https://www.example.com/in/dana-whitfield-demo/");
   const result = await lookupPerson(host, "sk_test", id);
-  assert.deepEqual(Object.keys(result), ["profile"], "no credit cost reported: nothing about credits");
+  assert.deepEqual(Object.keys(result), ["profile", "durationMs"], "no credit cost reported: nothing about credits");
   assert.equal(result.profile.fullName, "Dana Whitfield");
   assert.equal(seen.length, 1);
   assert.match(seen[0].url, /profile=https%3A%2F%2Fwww\.example\.com%2Fin%2Fdana-whitfield-demo%2F&/);
@@ -283,7 +283,42 @@ test("fixture: every field is one the v3 OpenAPI declares for GET /v3/person", (
   for (const key of ["slug", "experience", "education", "location", "meta"]) assert.ok(key in schema.properties, key);
 });
 
-test("view: the history row and panel header from the fixture (no avatar from a per-network field outside Twitter and GitHub)", () => {
+test("view: the avatar is profileImageUrl's twitter, then github, then any other https photo; stored lookups get it on read", () => {
+  const photo = "https://media.example.com/dana.jpg";
+  assert.equal(profileImage({ profileImageUrl: { network: photo } }), photo, "the main photo under a network key of its own");
+  assert.equal(profileSummary({ ...fixture, profileImageUrl: { network: photo } }).avatar, photo);
+  assert.equal(profileImage({ profileImageUrl: { network: photo, twitter: "https://pbs.example.com/t.jpg" } }), "https://pbs.example.com/t.jpg", "twitter first");
+  assert.equal(profileImage({ profileImageUrl: { network: photo, github: "https://avatars.example.com/g.png" } }), "https://avatars.example.com/g.png", "then github");
+  assert.equal(profileImage({ profileImageUrl: { twitter: "http://insecure.example.com/t.jpg", network: photo } }), photo, "only https");
+  assert.equal(profileImage({ profileImageUrl: { network: 42 } }), "");
+  assert.equal(profileImage({}), "");
+  assert.equal(profileImage(null), "");
+  // A lookup saved before this rule keeps Enrich Layer's whole response, so its row shows the photo now.
+  const id = parseIdentifier("https://www.example.com/in/dana-whitfield-demo/");
+  const storage = memoryStorage({ [HISTORY_STORAGE]: JSON.stringify([{ ...id, at: 1, sections: "all", profile: { ...fixture, profileImageUrl: { network: photo } } }]) });
+  const entry = createHistory(storage).get(id.key);
+  assert.equal(profileSummary(entry.profile, entry).avatar, photo);
+});
+
+test("lookup: how long the request took comes back as durationMs, is kept with the lookup, and reads Took 0.9 s or Took 12 s", async () => {
+  let clock = 1_000;
+  const now = () => clock;
+  const host = { request: async () => { clock += 8_800; return { status: 200, headers: { "x-enrichlayer-credit-cost": "2" }, body: JSON.stringify(fixture) }; } };
+  const id = parseIdentifier("https://www.example.com/in/dana-whitfield-demo/");
+  const result = await lookupPerson(host, "k", id, { now });
+  assert.equal(result.durationMs, 8_800);
+  const history = createHistory(memoryStorage());
+  history.put(id, result.profile, 5, { creditCost: result.creditCost, durationMs: result.durationMs });
+  assert.equal(history.get(id.key).durationMs, 8_800);
+  history.put(id, result.profile, 6, { creditCost: 1 });
+  assert.equal("durationMs" in history.get(id.key), false, "no duration, nothing kept");
+  assert.equal(durationText(8_800), "Took 8.8 s");
+  assert.equal(durationText(940), "Took 0.9 s");
+  assert.equal(durationText(9_960), "Took 10 s");
+  assert.equal(durationText(12_345), "Took 12 s");
+});
+
+test("view: the history row and panel header from the fixture", () => {
   const id = parseIdentifier("https://www.example.com/in/dana-whitfield-demo/");
   assert.deepEqual(profileSummary(fixture, id), {
     name: "Dana Whitfield",

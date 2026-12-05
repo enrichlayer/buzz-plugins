@@ -186,6 +186,10 @@ test("team: the shared profile is everything except contact details (emails, pho
   assert.equal(body.sections, "all");
   assert.equal(parseLookupEvent({ ...event, pubkey: ALICE, created_at: 1 }).sections, "all");
   assert.equal(JSON.parse(lookupEvent({ ...DANA, at: DEC_1, profile: fixture }).content).sections, undefined, "a lookup from before every section was asked for");
+  // How long Enrich Layer took travels with the shared lookup; one without it carries nothing.
+  const timed = lookupEvent({ ...DANA, at: DEC_1, sections: "all", profile: fixture, durationMs: 8_800 });
+  assert.equal(parseLookupEvent({ ...timed, pubkey: ALICE, created_at: 1 }).durationMs, 8_800);
+  assert.equal("durationMs" in parseLookupEvent({ ...event, pubkey: ALICE, created_at: 1 }), false);
   // Over the limit: the long lists go before the whole profile does.
   const long = { ...fullFixture, recommendations: Array.from({ length: 40 }, (_, i) => `${i} ${"great colleague ".repeat(60)}`) };
   const trimmed = JSON.parse(lookupEvent({ ...DANA, at: DEC_1, sections: "all", profile: long }).content);
@@ -229,6 +233,7 @@ test("page: All | Mine | Team, All the default: All merges yours and the team's 
       sharedIndex(BOB, [{ ...DANA, at: DEC_3, profile: fixture }, { ...SAM, at: DEC_3 - 3_600_000, profile: { fullName: "Sam Lee", headline: "Buyer" } }], DEC_3),
       profileEvent(ALICE, "Alice Park", "https://example.com/alice.png"),
       profileEvent(BOB, "Bob Ruiz", ""),
+      profileEvent(ME, "Mo Reyes", "https://example.com/mo.png"),
     ]);
     const buzz = fakeBuzz({ relay, panels: fakePanels });
     const { root, doc } = await renderPage(buzz, dom);
@@ -251,6 +256,16 @@ test("page: All | Mine | Team, All the default: All merges yours and the team's 
     assert.deepEqual(caption(), ["el-enrich-segmented", "el-enrich-hint"]);
     await kind("people");
     assert.deepEqual(rows(), ["- Mo Reyes", "- Dana Whitfield"]);
+    // Mine: Team's table without the Looked up by column (every row is yours).
+    const head = () => [...doc.querySelectorAll(".el-enrich-list-head span")].map((n) => n.textContent);
+    const wideOnly = () => [...doc.querySelectorAll(".el-enrich-list-head .el-enrich-col-wide")].map((n) => n.textContent);
+    assert.equal(doc.querySelector(".el-enrich-table").getAttribute("data-view"), "mine");
+    assert.deepEqual(head(), ["", "Name", "Title", "Company", "Looked up"]);
+    assert.deepEqual(wideOnly(), ["Company"], "narrow lists hide the company, as in Team");
+    assert.equal(doc.querySelector(".el-enrich-list .el-enrich-by"), null);
+    assert.equal(doc.querySelector(".el-enrich-list .el-enrich-id"), null, "no identifier column");
+    assert.deepEqual([...doc.querySelector(".el-enrich-list .el-enrich-item").children].map((n) => n.className.split(" ")[0]),
+      ["el-enrich-avatar", "el-enrich-name", "el-enrich-headline", "el-enrich-company", "el-enrich-time"]);
 
     // All: yours and the team's in one list, newest first; your Dana wins over Bob's newer copy.
     await view("all");
@@ -259,19 +274,35 @@ test("page: All | Mine | Team, All the default: All merges yours and the team's 
     assert.deepEqual(caption(), ["el-enrich-segmented", "el-enrich-hint"], "the same caption row in every view");
     assert.deepEqual(rows(), ["- Mo Reyes", "- Sam Lee", "- Dana Whitfield"]);
     const item = (name) => [...doc.querySelectorAll(".el-enrich-list .el-enrich-item")].find((n) => n.querySelector(".el-enrich-name").textContent === name);
-    assert.equal(item("Dana Whitfield").querySelector(".el-enrich-by"), null, "your own copy, not the teammate's");
-    assert.equal(item("Dana Whitfield").querySelector(".el-enrich-id").textContent, DANA.label);
-    assert.equal(item("Mo Reyes").querySelector(".el-enrich-by"), null);
+    // All: Team's table, Looked up by included: You on your rows (with your Buzz picture), the teammate's name on theirs.
+    assert.equal(doc.querySelector(".el-enrich-table").getAttribute("data-view"), "all");
+    assert.deepEqual(head(), ["", "Name", "Title", "Company", "Looked up by", "Looked up"]);
+    assert.deepEqual(wideOnly(), ["Company"], "narrow lists hide the company, as in Team");
+    for (const name of ["Dana Whitfield", "Mo Reyes"]) {
+      const you = item(name).querySelector(".el-enrich-by");
+      assert.ok(you.hasAttribute("data-you"), `${name}: your own copy, not the teammate's`);
+      assert.equal(you.lastChild.textContent, "You");
+      assert.equal(you.querySelector(".el-enrich-avatar img").getAttribute("src"), "https://example.com/mo.png", "your Buzz picture");
+      assert.equal(item(name).querySelector(".el-enrich-id"), null, "no identifier column");
+    }
     const by = item("Sam Lee").querySelector(".el-enrich-by");
-    assert.equal(by.className, "el-enrich-by el-enrich-col-wide", "who looked it up, in the identifier column");
+    assert.equal(by.className, "el-enrich-by", "who looked it up, shown at every width as in Team");
+    assert.equal(by.hasAttribute("data-you"), false);
     assert.equal(by.querySelector("span:not(.el-enrich-avatar):not(.el-enrich-more)").textContent, "Bob Ruiz");
     assert.equal(by.title, `Looked up by\nBob Ruiz · ${dayOf(DEC_3 - 3_600_000)}`);
-    assert.equal(item("Sam Lee").querySelector(".el-enrich-time").title, by.title, "narrow lists keep who in the time's tooltip");
-    assert.deepEqual([...item("Sam Lee").children].map((n) => n.className.split(" ")[0]),
-      ["el-enrich-avatar", "el-enrich-name", "el-enrich-headline", "el-enrich-company", "el-enrich-by", "el-enrich-time"], "the same columns as your own rows");
-    assert.match(ENRICH_CSS, /\.el-enrich-item > \.el-enrich-by\.el-enrich-col-wide \{ display: none; \}/);
+    for (const name of ["Sam Lee", "Dana Whitfield"]) {
+      assert.deepEqual([...item(name).children].map((n) => n.className.split(" ")[0]),
+        ["el-enrich-avatar", "el-enrich-name", "el-enrich-headline", "el-enrich-company", "el-enrich-by", "el-enrich-time"], `${name}: Team's columns`);
+    }
+    // The same grid as Team at every width; Mine's only differs by the missing column.
+    assert.match(ENRICH_CSS, /\.el-enrich-table:is\(\[data-view=all\], \[data-view=team\]\) :is\(\.el-enrich-list-head, \.el-enrich-item\) \{ grid-template-columns: 1\.5rem minmax\(0, 1\.2fr\) minmax\(0, 1\.4fr\) minmax\(0, 1\.1fr\) 5\.5rem; \}/);
+    assert.match(ENRICH_CSS, /\.el-enrich-table\[data-view=mine\] :is\(\.el-enrich-list-head, \.el-enrich-item\) \{ grid-template-columns: 1\.5rem minmax\(0, 1\.1fr\) minmax\(0, 1\.8fr\) minmax\(0, 1fr\) 6\.5rem; \}/);
+    assert.doesNotMatch(ENRICH_CSS, /el-enrich-by\.el-enrich-col-wide/);
     await kind("all");
     assert.deepEqual(rows(), ["Person Mo Reyes", "Person Sam Lee", "Person Dana Whitfield", "Company Northwind"]);
+    assert.deepEqual(head(), ["", "Name", "Title or website", "Company or size", "Looked up by", "Looked up"]);
+    assert.ok(item("Northwind").querySelector(".el-enrich-by[data-you]"), "your company: You");
+    assert.equal(item("Northwind").querySelector(".el-enrich-id"), null);
     await kind("companies");
     assert.deepEqual(rows(), ["- Northwind"]);
 
@@ -285,7 +316,9 @@ test("page: All | Mine | Team, All the default: All merges yours and the team's 
     await kind("people");
     assert.equal(doc.querySelector("h2"), null, "no Team heading");
     assert.equal(doc.querySelector(".el-enrich-hint").textContent, "Lookups you make are shared with your Buzz community, except Private ones.");
-    assert.deepEqual([...doc.querySelectorAll(".el-enrich-list-head span")].map((n) => n.textContent), ["", "Name", "Title", "Company", "Looked up by", "Looked up"]);
+    assert.deepEqual(head(), ["", "Name", "Title", "Company", "Looked up by", "Looked up"]);
+    assert.deepEqual(wideOnly(), ["Company"]);
+    assert.equal(doc.querySelector(".el-enrich-table").getAttribute("data-view"), "team");
     assert.deepEqual(rows(), ["- Dana Whitfield", "- Sam Lee"]);
     const teamBy = doc.querySelector(".el-enrich-item .el-enrich-by");
     assert.equal(teamBy.className, "el-enrich-by");
@@ -300,6 +333,26 @@ test("page: All | Mine | Team, All the default: All merges yours and the team's 
     const second = await renderPage(fakeBuzz({ relay, panels: fakePanels }), dom);
     assert.deepEqual([...second.doc.querySelectorAll(".el-enrich-segmented button[data-view]")].map((b) => b.getAttribute("aria-pressed")), ["false", "false", "true"]);
     await act(async () => second.root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("page: All's You on your own rows is a plain chip when Buzz has no picture for you", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ ...DANA, at: DEC_1, sections: "all", profile: fixture }]));
+    const relay = fakeRelay([sharedIndex(BOB, [{ ...DANA, at: DEC_3, profile: fixture }], DEC_3), profileEvent(BOB, "Bob Ruiz", "")]);
+    const { root, doc } = await renderPage(fakeBuzz({ relay, panels: fakePanels }), dom);
+    await flush();
+    await flush();
+    const you = doc.querySelector(".el-enrich-list .el-enrich-by");
+    assert.ok(you.hasAttribute("data-you"));
+    assert.equal(you.querySelector(".el-enrich-avatar"), null, "no picture: no avatar");
+    assert.equal(you.querySelector(".el-enrich-you").textContent, "You");
+    assert.match(ENRICH_CSS, /\.el-enrich-by > \.el-enrich-you \{[^}]*background: var\(--affordance-subtle\)/);
+    await act(async () => root.unmount());
   } finally {
     restore();
   }
@@ -389,6 +442,7 @@ test("page: a search found in the Personal history or the team's lookups opens w
     const panel = doc.querySelector("[data-workspace]");
     assert.equal(panel.querySelector(".el-enrich-detail-head h1").textContent, "Dana Whitfield");
     assert.equal(panel.querySelector('[data-source="team"]').textContent, `From Alice Park's lookup · ${dayOf(DEC_3)} · dana-whitfield-demo`);
+    assert.equal(panel.querySelector("[data-duration]"), null, "a reused lookup took no request");
     assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE)).map((e) => e.key), ["email:old@example.com"], "a teammate's lookup is not added to Personal");
     assert.equal(relay.sent.length, 0, "nothing is republished");
     // Someone nobody has looked up goes to Enrich Layer, once.

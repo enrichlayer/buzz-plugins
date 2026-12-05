@@ -182,9 +182,10 @@ test("page: search adds to the top of the history and opens the profile in the p
       [[null, "Your lookups and your team's", "All"], [null, "Your lookups", "Mine"], [null, "Team lookups", "Team"]], "All | Mine | Team are spelled out, with tooltips");
     assert.equal(doc.querySelector(".el-enrich-caption h2"), null, "no History heading");
     assert.deepEqual([...doc.querySelector("section > .el-enrich-caption").children].map((n) => n.className || n.tagName), ["el-enrich-segmented", "el-enrich-hint"], "the kind filter, then the status");
-    assert.deepEqual([...doc.querySelectorAll(".el-enrich-list-head span")].map((n) => n.textContent), ["", "Name", "Title or website", "Company or size", "Profile, email or location", "Looked up"]);
+    assert.deepEqual([...doc.querySelectorAll(".el-enrich-list-head span")].map((n) => n.textContent), ["", "Name", "Title or website", "Company or size", "Looked up by", "Looked up"]);
     assert.deepEqual([...doc.querySelector(".el-enrich-item").children].map((n) => n.className.split(" ")[0]),
-      ["el-enrich-avatar", "el-enrich-name", "el-enrich-headline", "el-enrich-company", "el-enrich-id", "el-enrich-time"]);
+      ["el-enrich-avatar", "el-enrich-name", "el-enrich-headline", "el-enrich-company", "el-enrich-by", "el-enrich-time"]);
+    assert.equal(doc.querySelector(".el-enrich-item .el-enrich-by").textContent, "You", "your own lookup, in All");
     const input = doc.querySelector('input[type="search"]');
     const type = async (value) => act(async () => {
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value").set.call(input, value);
@@ -207,6 +208,8 @@ test("page: search adds to the top of the history and opens the profile in the p
     assert.equal(panel.querySelector("[data-updated]").textContent, "Data from Nov 28, 2026 · last change noticed Nov 20, 2026");
     assert.ok([...panel.querySelectorAll(".el-enrich-links span")].some((n) => n.textContent === "Used 1 credit"), "the reported cost shows quietly");
     assert.equal(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE))[0].creditCost, 1);
+    assert.match(panel.querySelector(".el-enrich-links [data-duration]").textContent, /^Took \d+(\.\d)? s$/, "how long Enrich Layer took");
+    assert.ok(Number.isFinite(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE))[0].durationMs), "kept with the lookup");
     // A failed lookup shows its state in the panel and in its row, and is kept in the history without a profile.
     status = 429;
     await type("nobody@example.com");
@@ -411,17 +414,23 @@ test("page: a company name or website searches companies (no credits), lists the
     const results = () => [...doc.querySelectorAll("[data-company-results] [data-company-row]")].map((n) => n.getAttribute("data-company-row"));
     assert.deepEqual(results(), ["northwind.example", "labs.example", "other.example"]);
     assert.deepEqual([...doc.querySelectorAll("[data-kind-filter] button")].map((b) => `${b.textContent}:${b.getAttribute("aria-pressed")}`), ["All:false", "People:false", "Companies:true"]);
-    // A website: searched by its main name, only its domain kept, the exact match first and opened at once.
+    // A website: the logo endpoint resolves it, only its domain kept, the exact match first and opened at once.
     assert.equal(await search("https://www.northwind.example/about"), "Website · northwind.example · no credits");
-    assert.equal(new URL(buzz.requests.at(-1).url).searchParams.get("q"), "northwind");
+    assert.equal(buzz.requests.at(-1).url, "https://api.enrichlayer.com/v3/company/logo?q=northwind.example");
     assert.deepEqual(results(), ["northwind.example", "labs.example"]);
     const panel = doc.querySelector("[data-workspace]");
     assert.equal(panel.querySelector("[data-company] h1").textContent, "Northwind");
     assert.equal(panel.querySelector('[data-company] a[href="https://northwind.example"]').textContent, "northwind.example");
     assert.match(panel.textContent, /1,200 employees/);
+    assert.match(panel.querySelector("[data-company] [data-duration]").textContent, /^Took \d+(\.\d)? s$/, "how long the search took");
     assert.deepEqual([...doc.querySelectorAll('section[aria-label="Companies"] > .el-enrich-table [data-company-row]')].map((n) => n.getAttribute("data-company-row")), ["northwind.example"]);
+    const tabs = () => doc.querySelectorAll('[data-workspace] [role="tab"]').length;
+    const tabsBefore = tabs();
     await search("nowhere.example");
     assert.match(doc.querySelector("[data-company-results]").textContent, /No company with the website nowhere\.example was found/);
+    assert.equal(doc.querySelector("[data-company-results] h2").textContent, "Closest matches by name", "the name search's companies, not a dead end");
+    assert.deepEqual(results(), ["northwind.example", "labs.example", "other.example"]);
+    assert.equal(tabs(), tabsBefore, "a closest match is not opened as the website's company");
     assert.equal(globalThis.localStorage.getItem("enrichlayer.enrich.history.v1"), null, "companies stay out of the people history (and the team)");
     await act(async () => root.unmount());
   } finally {
