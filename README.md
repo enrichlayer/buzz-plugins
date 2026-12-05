@@ -745,7 +745,11 @@ and assignee, ignoring case and accents, and marks the matching text. About 300 
 after you stop typing (at once on Enter) it also asks Linear, so a brand-new issue
 is found: Linear's results that are not already shown appear in place as a **More
 from Linear** group at the end of the list (a lane at the end of the board), with **Searching Linear…** while it runs and **Couldn't reach Linear;
-showing saved issues** if it fails.
+showing saved issues** if it fails. Start the search with a team's key and a colon
+(`GRO: utm`, any case) to keep it to that team, all assignees, whichever board is
+shown: the key becomes a tag in the field (**Growth · GRO**) and the caption reads
+**Results for “utm” in Growth**. Backspace at the start of the text, or the tag's
+**×**, removes it; an unknown key stays plain text.
 
 The page keeps a saved copy of up to five views (My issues and the team boards
 you open, 1,000 issues each, least recently used dropped first) on this device and

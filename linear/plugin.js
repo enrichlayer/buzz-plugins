@@ -570,6 +570,17 @@ export function highlightParts(text, term) {
   return parts;
 }
 
+/**
+ * A team filter typed at the start of a search: a team's key and a colon ("GRO: utm", any case) among
+ * `teams`. Returns { team, rest } with the text after the colon, or null (an unknown key stays text).
+ */
+export function parseTeamToken(text, teams) {
+  const match = /^\s*([A-Za-z][A-Za-z0-9]*):\s*([\s\S]*)$/.exec(String(text ?? ""));
+  if (!match) return null;
+  const team = (teams ?? []).find((item) => item.key && item.key.toLowerCase() === match[1].toLowerCase());
+  return team ? { team, rest: match[2] } : null;
+}
+
 /** Linear's server results that the instant results do not already show, deduplicated by id, in server order. */
 export function moreFromLinear(instant, server) {
   const seen = new Set(instant.map((issue) => issue.id));
@@ -1699,6 +1710,11 @@ ${R} [data-el-linear] ::selection { background: var(--affordance-selected, #e8e8
 ${R} [data-el-linear] { scrollbar-color: var(--border-standard, #e8e8e8) transparent; }
 ${R} [data-el-linear] input::placeholder { color: var(--text-subtle, #525252); }
 ${R} [data-el-linear] mark.el-match { background: var(--affordance-selected, #e8e8e8); color: inherit; border-radius: var(--radius-xs, 2px); }
+${R} [data-el-linear] .el-search-token { display: inline-flex; align-items: center; gap: var(--space-1, .25rem); flex: none; max-width: 50%; padding: 0 var(--space-1, .25rem) 0 var(--space-2, .5rem); border-radius: var(--radius-full, 999px); background: var(--affordance-subtle, #f2f2f2); color: var(--text-standard, #0f0f0f); font-size: var(--text-caption, .75rem); font-weight: var(--type-weight-semibold, 500); line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+${R} [data-el-linear] .el-search-token-remove { display: inline-grid; place-items: center; width: 1rem; height: 1rem; padding: 0; border: 0; border-radius: var(--radius-full, 999px); background: transparent; color: var(--text-subtle, #525252); cursor: pointer; }
+${R} [data-el-linear] .el-search-token-remove:hover { background: var(--affordance-selected, #e8e8e8); color: var(--text-standard, #0f0f0f); }
+${R} [data-el-linear] .el-search-token-remove:focus-visible { outline: 2px solid var(--border-focus, #0f0f0f); outline-offset: 1px; }
+${R} [data-el-linear] .el-search-token-remove svg { width: .75rem; height: .75rem; }
 ${R} [data-el-linear] .el-search-status { color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); margin: var(--space-2, .5rem) 0; }
 ${R} [data-el-linear] input { caret-color: var(--text-standard, #0f0f0f); }
 ${R} [data-el-linear] :is(button,input,select) { transition: background-color var(--duration-state, 150ms) var(--easing-state, ease), color var(--duration-state, 150ms) var(--easing-state, ease); }
@@ -3931,6 +3947,9 @@ export function apply(ctx) {
     // The search runs over saved and loaded issues as the person types; Enter asks Linear at once.
     const term = draft.trim();
     const [searchNow, setSearchNow] = useState(0);
+    // A team filter tag in the search field (typed as "GRO:"): the search keeps to that team, whichever board is shown.
+    const [searchTeam, setSearchTeam] = useState(null);
+    const searchInputId = React.useId();
     const [openId, setOpenId] = useState(routeIssue);
     const browsePage = useRef(null);
     const origin = useRef(null);
@@ -4208,7 +4227,8 @@ export function apply(ctx) {
       const timer = setInterval(() => setClock(Date.now()), 30_000);
       return () => clearInterval(timer);
     }, []);
-    const server = useServerSearch(key, term, team, searchNow);
+    const searchScope = searchTeam ?? team;
+    const server = useServerSearch(key, term, searchScope, searchNow);
     if (openId) return h(IssueDetail, { id: openId, onBack: () => { returning.current = true; setOpenId(null); }, onOpen: setOpenId,
     });
     const viewReady = state.status === "ready" || Boolean(savedView);
@@ -4218,7 +4238,7 @@ export function apply(ctx) {
     const searchPool = searching ? (() => {
       const pooled = new Set();
       return [...viewIssues, ...Object.entries(savedViews.views).filter(([name]) => name !== viewName).flatMap(([, view]) => view.issues)]
-        .filter((issue) => (!team || issue.team?.id === team.id) && !pooled.has(issue.id) && pooled.add(issue.id));
+        .filter((issue) => (!searchScope || issue.team?.id === searchScope.id) && !pooled.has(issue.id) && pooled.add(issue.id));
     })() : [];
     const issues = searching ? instantSearch(searchPool, term) : viewIssues;
     const moreIssues = searching ? moreFromLinear(issues, server.nodes).map((issue) => overrides.get(issue.id) ?? issue) : [];
@@ -4240,8 +4260,8 @@ export function apply(ctx) {
     const savedTeams = workflowState.status !== "ready" && savedViews.teams ? savedViews.teams.teams.nodes : null;
     const teams = workflowState.status === "ready" ? workflowState.data.teams?.nodes ?? [] : savedTeams ?? [];
     const boardReady = workflowState.status === "ready" || Boolean(savedTeams);
-    const scopeTitle = searching ? `Results for “${term}”${team ? ` in ${team.name}` : ""}` : team ? team.name : "Assigned to me";
-    const scopeMeta = (closedText, openText) => searching ? team ? `Search · ${team.name} only` : "Workspace search · all assignees"
+    const scopeTitle = searching ? `Results for “${term}”${searchScope ? ` in ${searchScope.name}` : ""}` : team ? team.name : "Assigned to me";
+    const scopeMeta = (closedText, openText) => searching ? searchScope ? `Search · ${searchScope.name} only` : "Workspace search · all assignees"
       : team ? includeClosed ? "All assignees · including completed and canceled." : "All assignees · open issues only."
       : includeClosed ? closedText : openText;
     // Lane types for the hidden-lanes menu's state glyphs.
@@ -4324,17 +4344,37 @@ export function apply(ctx) {
                   if (term) setSearchNow((n) => n + 1);
                 },
               },
-              h("label", { className: "el-search-field" },
+              // htmlFor: the tag's × comes before the input, and a click on the field must still reach the input.
+              h("label", { className: "el-search-field", htmlFor: searchInputId },
                 icon("M11 11l3 3M12 7a5 5 0 11-10 0 5 5 0 0110 0", { className: "el-search-icon" }),
+                searchTeam ? h("span", { className: "el-search-token", role: "group", "aria-label": `Team filter: ${searchTeam.name}` },
+                  h("span", { "aria-hidden": true }, teamLabel(searchTeam)),
+                  h("button", { type: "button", className: "el-search-token-remove", "aria-label": `Remove team filter ${searchTeam.name}`,
+                    title: "Remove team filter", onClick: () => { setSearchTeam(null); document.getElementById(searchInputId)?.focus(); } },
+                  icon("M4.5 4.5l7 7M11.5 4.5l-7 7"))) : null,
                 h("input", {
+                  id: searchInputId,
                   type: "search",
-                  "aria-label": "Search Linear issues",
-                  placeholder: "Search issues",
+                  "aria-label": searchTeam ? `Search Linear issues in ${searchTeam.name}` : "Search Linear issues",
+                  placeholder: searchTeam ? `Search ${searchTeam.name}` : "Search issues",
                   enterKeyHint: "search",
                   value: draft,
-                  onChange: (event) => setDraft(event.target.value),
+                  onChange: (event) => {
+                    const token = searchTeam ? null : parseTeamToken(event.target.value, teams);
+                    if (token) {
+                      setSearchTeam({ id: token.team.id, name: token.team.name, key: token.team.key });
+                      setDraft(token.rest);
+                    } else setDraft(event.target.value);
+                  },
+                  onKeyDown: (event) => {
+                    // Backspace at the start of the text removes the team tag.
+                    if (event.key === "Backspace" && searchTeam && event.currentTarget.selectionStart === 0 && event.currentTarget.selectionEnd === 0) {
+                      event.preventDefault();
+                      setSearchTeam(null);
+                    }
+                  },
                 }),
-                draft || searching
+                draft || searching || searchTeam
                   ? h("button", {
                       type: "button",
                       className: "el-search-clear",
@@ -4342,6 +4382,7 @@ export function apply(ctx) {
                       title: "Clear search",
                       onClick: (event) => {
                         setDraft("");
+                        setSearchTeam(null);
                         event.currentTarget.closest("label").querySelector("input").focus();
                       },
                     }, icon("M4.5 4.5l7 7M11.5 4.5l-7 7"))

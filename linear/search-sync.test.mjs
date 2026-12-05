@@ -4,7 +4,7 @@ import { JSDOM } from "jsdom";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import {
-  apply, applyIssueChanges, BROWSE_ISSUE_LIMIT, highlightParts, instantSearch, moreFromLinear, readSavedViews,
+  apply, applyIssueChanges, BROWSE_ISSUE_LIMIT, highlightParts, instantSearch, moreFromLinear, parseTeamToken, readSavedViews,
   SAVED_VIEWS_MAX, SAVED_VIEWS_MAX_CHARS, SAVED_VIEWS_STORAGE, SEARCH_DEBOUNCE_MS, SYNC_INTERVAL_MS, FULL_REFRESH_MS,
   syncedLabel, writeSavedViews,
 } from "./plugin.js";
@@ -118,7 +118,8 @@ function fakeLinear({ mine = [], search = () => [], changes = () => [], hold = f
     requests.push({ name, variables });
     if (hold) return new Promise(() => {});
     switch (name) {
-      case "WorkflowStates": return reply({ viewer: { teams: { nodes: [{ id: "team-g" }] } }, teams: { nodes: [{ ...growth, states: { nodes: [todo, done] } }] } });
+      case "WorkflowStates": return reply({ viewer: { teams: { nodes: [{ id: "team-g" }] } },
+        teams: { nodes: [{ ...growth, states: { nodes: [todo, done] } }, { ...other, states: { nodes: [todo, done] } }] } });
       case "Assigned": return reply({ organization: { name: "EL" }, viewer: { id: "me", displayName: "Me", assignedIssues: page(mine) } });
       case "TeamIssues": return reply({ organization: { name: "EL" }, viewer: { displayName: "Me" }, issues: page(mine) });
       case "Search": {
@@ -138,6 +139,8 @@ function fakeLinear({ mine = [], search = () => [], changes = () => [], hold = f
 function setup(t, api, { saved } = {}) {
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
+  // React's old-browser input polyfill (React loaded before this window) listens with attachEvent.
+  Object.assign(window.HTMLElement.prototype, { attachEvent() {}, detachEvent() {} });
   localStorage.setItem("enrichlayer.linear.api-key.v1", KEY);
   if (saved) writeSavedViews(localStorage, KEY, saved);
   const disposers = [];
@@ -170,8 +173,6 @@ function type(value) {
   const input = document.querySelector("input[type=search]");
   // React was loaded before this jsdom window existed, so it notices typed text through its keyup polyfill.
   const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-  input.attachEvent ??= () => {}; // React's old-browser input polyfill listens this way.
-  input.detachEvent ??= () => {};
   input.focus();
   setter.call(input, value);
   input.dispatchEvent(new window.Event("input", { bubbles: true }));
@@ -308,4 +309,53 @@ test("Removing the Linear key clears the saved issues", async (t) => {
   await settle(() => !localStorage.getItem(SAVED_VIEWS_STORAGE), "saved issues cleared");
   assert.equal(readSavedViews(localStorage, KEY).views.mine, undefined);
   await flush(50); // The key field takes focus after removal.
+});
+
+test("parseTeamToken: a known team key and a colon at the start, any case; anything else stays text", () => {
+  const teams = [growth, other];
+  assert.deepEqual(parseTeamToken("GRO:", teams), { team: growth, rest: "" });
+  assert.deepEqual(parseTeamToken("ops: utm link", teams), { team: other, rest: "utm link" });
+  assert.equal(parseTeamToken("XYZ: utm", teams), null, "unknown key");
+  assert.equal(parseTeamToken("fix GRO: utm", teams), null, "not at the start");
+  assert.equal(parseTeamToken("GRO-12", teams), null);
+});
+
+test("Page: typing OPS: turns into a team tag; local and Linear search keep to that team; Backspace and × remove it", async (t) => {
+  const api = fakeLinear({ mine: [issue(1, "utm in growth"), issue(2, "utm in ops", { team: other })], search: () => [issue(30, "utm ops server", { team: other })] });
+  const { open } = setup(t, api);
+  await open();
+  await settle(() => rowIds().length === 2 && document.querySelectorAll(".el-scope .el-menu-item").length === 3, "issues and teams loaded");
+  const token = () => document.querySelector(".el-search-token");
+  const input = () => document.querySelector("input[type=search]");
+  await React.act(async () => type("XYZ: utm"));
+  assert.equal(token(), null, "an unknown key stays text");
+  assert.equal(input().value, "XYZ: utm");
+  await React.act(async () => type(""));
+  await React.act(async () => type("ops:"));
+  assert.equal(token()?.getAttribute("aria-label"), "Team filter: Ops");
+  assert.equal(token().textContent, "Ops · OPS");
+  assert.equal(input().value, "");
+  assert.equal(document.querySelector(".el-search-field").htmlFor, input().id, "the field still labels the input");
+  await React.act(async () => type("utm"));
+  assert.deepEqual(rowIds(), ["id-2"], "only Ops issues, though My issues is the board");
+  assert.match(document.querySelector("[data-el-section-title]").textContent, /Results for “utm” in Ops/);
+  await flush(SEARCH_DEBOUNCE_MS + 50);
+  await settle(() => more(), "Linear's answer");
+  assert.deepEqual(api.named("Search").at(-1).variables, { term: "utm", filter: { team: { id: { eq: "team-o" } } } });
+  // Backspace at the start of the text removes the tag; elsewhere it edits the text.
+  input().setSelectionRange(1, 1);
+  await React.act(async () => input().dispatchEvent(new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true })));
+  assert.ok(token(), "not at the start");
+  input().setSelectionRange(0, 0);
+  await React.act(async () => input().dispatchEvent(new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true })));
+  assert.equal(token(), null);
+  assert.deepEqual(rowIds().slice(0, 2).sort(), ["id-1", "id-2"], "the whole workspace again");
+  // The tag's × removes it too.
+  await React.act(async () => type(""));
+  await React.act(async () => type("GRO: utm"));
+  assert.equal(token()?.getAttribute("aria-label"), "Team filter: Growth");
+  assert.deepEqual(rowIds().filter((id) => id !== "id-30"), ["id-1"]);
+  await React.act(async () => document.querySelector("[aria-label='Remove team filter Growth']").click());
+  assert.equal(token(), null);
+  assert.equal(input().value, "utm");
 });
