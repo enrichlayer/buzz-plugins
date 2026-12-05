@@ -2,7 +2,7 @@
 // a dropped card goes.
 import type { KeyValueStorage } from "./agent-prefs";
 import { isObject } from "./types";
-import type { TeamSummary, WorkflowState } from "./types";
+import type { JsonObject, TeamSummary, WorkflowState } from "./types";
 
 /** One lane: a workflow state name across teams, with the lowest position any team gives it. */
 export interface BoardColumn {
@@ -31,7 +31,7 @@ export interface Placement {
 }
 
 /** Combine matching workflow names while retaining each team's own state IDs. */
-export function boardColumns(teams: readonly { states?: { nodes?: readonly WorkflowState[] } | null }[]): BoardColumn[] {
+export function boardColumns(teams: readonly { states?: { nodes?: readonly WorkflowState[] } }[]): BoardColumn[] {
   const typeOrder: Record<string, number> = { triage: 0, backlog: 1, unstarted: 2, started: 3, completed: 4, canceled: 5 };
   const columns = new Map<string, BoardColumn>();
   for (const team of teams) {
@@ -67,15 +67,13 @@ export const boardScopeKey = (team: { id: string } | null | undefined): string =
 export function readBoardPrefs(storage: KeyValueStorage | null | undefined): BoardPrefs {
   let value: unknown = null;
   try { value = JSON.parse(storage?.getItem(BOARD_PREFS_STORAGE) ?? "null"); } catch { /* Defaults below. */ }
-  // A stored value that is not an object has no team and no hidden lanes.
-  const stored = isObject(value) ? value : null;
-  const storedTeam = stored?.team;
-  const team = isObject(storedTeam) && typeof storedTeam.id === "string"
-    ? { id: storedTeam.id, name: String(storedTeam.name ?? ""), key: String(storedTeam.key ?? "") } : null;
+  // Stored JSON that is not an object has no team and no hidden lanes, as before (its fields read as undefined).
+  const stored: JsonObject = isObject(value) ? value : {};
+  const team = isObject(stored.team) && typeof stored.team.id === "string"
+    ? { id: stored.team.id, name: String(stored.team.name ?? ""), key: String(stored.team.key ?? "") } : null;
   const hidden: Record<string, string[]> = {};
-  const storedHidden = stored?.hidden;
-  for (const [scope, names] of Object.entries(isObject(storedHidden) ? storedHidden : {})) {
-    if (Array.isArray(names)) hidden[scope] = names.filter((name: unknown): name is string => typeof name === "string");
+  for (const [scope, names] of Object.entries(stored.hidden ?? {})) {
+    if (Array.isArray(names)) hidden[scope] = names.filter((name): name is string => typeof name === "string");
   }
   return { team, hidden };
 }

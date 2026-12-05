@@ -11,18 +11,18 @@ export const AGENT_BETA_STORAGE = "enrichlayer.linear.agent-beta.v1";
 export function readAgentBeta(storage: KeyValueStorage | null | undefined, person: string | undefined): boolean {
   if (!person) return false;
   try {
-    const people: unknown = JSON.parse(storage?.getItem(AGENT_BETA_STORAGE) ?? "null");
+    const people = JSON.parse(storage?.getItem(AGENT_BETA_STORAGE) ?? "null");
     return isObject(people) && people[person] === true;
   } catch { return false; }
 }
 export function writeAgentBeta(storage: KeyValueStorage | null | undefined, person: string | undefined, on: boolean): void {
   if (!person) return;
   try {
-    const people: unknown = JSON.parse(storage?.getItem(AGENT_BETA_STORAGE) ?? "null") ?? {};
+    const people = JSON.parse(storage?.getItem(AGENT_BETA_STORAGE) ?? "null") ?? {};
     if (isObject(people)) {
       if (on) people[person] = true; else delete people[person];
     } else if (on) {
-      // A stored value that is not an object takes no property (setting one throws in a module): nothing is written.
+      // Stored JSON that is not an object takes no property (setting one throws in a module): nothing is written.
       return;
     }
     storage?.setItem(AGENT_BETA_STORAGE, JSON.stringify(people));
@@ -49,25 +49,23 @@ export function localAgents(snapshot: Partial<Pick<AgentsSnapshot, "agents" | "r
     .sort((a, b) => Number(b.owner === viewer) - Number(a.owner === viewer));
 }
 
-/** A channel of Buzz's channel list, as far as the Ask agent code reads it. */
+/** A channel of Buzz's channel list, as far as directMessageWith reads it. */
 export interface ListedChannel {
-  id: string;
-  name?: string;
   channelType?: string;
   archived?: boolean;
   participants?: readonly string[];
 }
 
 /** Your open DM with just `pubkey`, as Buzz's directMessageWith (direct-messages/message-person.ts) finds it. */
-export function directMessageWith<T extends ListedChannel>(channels: readonly (T | null | undefined)[] | null | undefined, pubkey: string): T | undefined {
-  return (channels ?? []).find((channel): channel is T => channel?.channelType === "dm" && !channel.archived &&
+export function directMessageWith<T extends ListedChannel>(channels: readonly T[] | null | undefined, pubkey: string): T | undefined {
+  return (channels ?? []).find((channel) => channel?.channelType === "dm" && !channel.archived &&
     channel.participants?.length === 1 && channel.participants[0] === pubkey);
 }
 
-/** An agent's Linear thread: the DM and, once it has one, the thread's root message. */
+/** An agent's Linear thread: the DM and the thread's root message, the first message sent. */
 export interface AgentThread {
   channelId: string;
-  rootId?: string;
+  rootId: string;
 }
 
 /** The chosen agent per community ("<scope>") and each agent's Linear thread ("<scope> <pubkey>"). */
@@ -79,9 +77,9 @@ export interface AgentPrefs {
 /** The chosen agent per community and each agent's Linear thread ({ channelId, rootId }), on this device. */
 export function readAgentPrefs(storage: KeyValueStorage | null | undefined): AgentPrefs {
   try {
-    const value: unknown = JSON.parse(storage?.getItem(AGENT_STORAGE) ?? "null");
+    const value = JSON.parse(storage?.getItem(AGENT_STORAGE) ?? "null");
     if (value && typeof value === "object") {
-      // Storage boundary: this plugin's own JSON, written by writeAgentPrefs; its fields are copied as they are.
+      // Storage boundary: writeAgentPrefs's JSON, whose two fields are copied as they are, unchecked as before.
       const stored = value as Partial<AgentPrefs>;
       return { choice: { ...stored.choice }, threads: { ...stored.threads } };
     }

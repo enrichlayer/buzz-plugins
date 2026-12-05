@@ -1,24 +1,67 @@
-const eventTags = (event, name) => event.tags.filter((tag) => tag[0] === name);
-const eventTag = (event, name) => eventTags(event, name)[0]?.[1] ?? null;
+// The Buzz work on a Linear issue: reviews that link it and messages that mention it, read from the relay with
+// exact matches only.
+import type { RelaySnapshot } from "@buzz/author";
+import { issueIdFromUrl } from "./links";
 
-function contentReferencesIssue(content, issue) {
+/** Buzz's relay session (ctx.relay.snapshot().session) and the parts readIssueWork reads. */
+export type RelaySession = RelaySnapshot["session"];
+type Channels = RelaySession["channels"];
+/** Buzz's channel list (session.channels.list()). */
+export type ChannelList = ReturnType<Channels["list"]>;
+/** A relay event as session.read returns it. */
+type RelayEvent = Awaited<ReturnType<RelaySession["read"]>>[number];
+
+/** The issue readIssueWork looks for: its exact identifier and canonical URL. */
+export interface WorkIssue {
+  identifier: string;
+  url: string;
+}
+/** A review that links the issue. */
+export interface IssueReview {
+  id: string;
+  channelId: string;
+  title: string;
+  conversationId: string | null;
+}
+/** A message that mentions the issue. */
+export interface IssueMessage {
+  id: string;
+  channelId: string;
+  threadRootId: string | null;
+  directLink: boolean;
+  content: string;
+  createdAt: number;
+}
+/** What readIssueWork found, and how far it searched. */
+export interface FoundWork {
+  reviews: IssueReview[];
+  messages: IssueMessage[];
+  channelsSearched: number;
+  truncated: boolean;
+}
+
+const eventTags = (event: RelayEvent, name: string) => event.tags.filter((tag) => tag[0] === name);
+const eventTag = (event: RelayEvent, name: string) => eventTags(event, name)[0]?.[1] ?? null;
+
+function contentReferencesIssue(content: string, issue: WorkIssue) {
   if (content.includes(issue.url)) return true;
   const identifier = issue.identifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(?<![A-Za-z0-9])${identifier}(?![A-Za-z0-9])`, "i").test(content);
 }
 
-async function readyChannelList(channels) {
+export async function readyChannelList(channels: Channels): Promise<ChannelList> {
   channels.ensureList();
   const current = channels.list();
   if (current.status === "ready") return current;
   if (current.status === "error" || current.status === "unavailable") {
     throw new Error("Buzz channels are unavailable. Reopen this issue after the channel list recovers.");
   }
-  return new Promise((resolve, reject) => {
+  return new Promise<ChannelList>((resolve, reject) => {
     let release = () => {};
     let finished = false;
     const timer = setTimeout(() => finish(new Error("Buzz channels are still loading. Reopen this issue to retry.")), 10_000);
-    function finish(error, result) {
+    // Either an error, or none and the ready list.
+    function finish(...[error, result]: [error: Error] | [error: null, result: ChannelList]) {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
@@ -39,7 +82,7 @@ async function readyChannelList(channels) {
 }
 
 /** Exact signed Linear associations only; never infer work from similar titles. */
-export async function readIssueWork(session, issue) {
+export async function readIssueWork(session: RelaySession, issue: WorkIssue): Promise<FoundWork> {
   if (!/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(issue.identifier ?? "") ||
     issueIdFromUrl(issue.url) !== issue.identifier.toUpperCase()) {
     throw new Error("The Linear issue has no valid canonical URL and identifier.");
@@ -68,14 +111,15 @@ export async function readIssueWork(session, issue) {
   for (let offset = 0; offset < recentFilters.length; offset += 4) {
     events.push(...await session.read(recentFilters.slice(offset, offset + 4), { fresh: true }));
   }
+  // A channel id is never null, so testing for null first (for TypeScript) skips the same events.
   const channelIds = new Set(channels.map((channel) => channel.id));
-  const reviews = [];
-  const messages = [];
+  const reviews: IssueReview[] = [];
+  const messages: IssueMessage[] = [];
   for (const event of events) {
     if (event.kind === 1618) {
       if (!eventTags(event, "r").some((tag) => tag[1] === issue.url)) continue;
       const channelId = eventTag(event, "h");
-      if (!channelIds.has(channelId)) continue;
+      if (channelId === null || !channelIds.has(channelId)) continue;
       reviews.push({
         id: event.id,
         channelId,
@@ -84,7 +128,7 @@ export async function readIssueWork(session, issue) {
       });
     } else if ([9, 40002].includes(event.kind)) {
       const channelId = eventTag(event, "h");
-      if (!channelIds.has(channelId) ||
+      if (channelId === null || !channelIds.has(channelId) ||
         !contentReferencesIssue(event.content, issue)) continue;
       messages.push({
         id: event.id,
@@ -96,7 +140,7 @@ export async function readIssueWork(session, issue) {
       });
     }
   }
-  const unique = (items) => [...new Map(items.map((item) => [item.id, item])).values()];
+  const unique = <T extends { id: string }>(items: readonly T[]) => [...new Map(items.map((item) => [item.id, item])).values()];
   return {
     reviews: unique(reviews),
     messages: unique(messages).sort((a, b) => Number(b.directLink) - Number(a.directLink) || b.createdAt - a.createdAt),

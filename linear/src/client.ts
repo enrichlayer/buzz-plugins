@@ -1,4 +1,39 @@
-function readKey() {
+// The Linear credential on this device and the requests made with it: Linear's GraphQL API, through Buzz's host or
+// through the native helper that keeps the key in the system's credential store.
+import type { Host, HostResponse } from "@buzz/author";
+import { API, KEY_STORAGE } from "./queries";
+import type { Query } from "./queries";
+
+/** A process host.spawn started (Buzz names it HostProcess; the SDK does not export the name). */
+type HostProcess = Awaited<ReturnType<NonNullable<Host["spawn"]>>>;
+/** One reply line of the native helper's protocol: the request's id, and its result or error. */
+interface NativeReply {
+  id: string;
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+}
+/** A request waiting for its reply. */
+interface PendingRequest {
+  resolve(value: unknown): void;
+  reject(error: unknown): void;
+  timer: ReturnType<typeof setTimeout>;
+}
+/** The keychain helper's answer to "status": whether a key is saved in it. */
+interface KeychainStatus {
+  configured?: boolean;
+}
+/** The request linearQuery makes: always a POST with its key and a JSON body. */
+export type LinearRequest = Readonly<{ url: string; method: "POST"; headers: Readonly<{ Authorization: string; "Content-Type": string }>; body: string }>;
+/** Where linearQuery sends it: Buzz's host, or apply's host that hands keychain requests to the native helper. */
+export type LinearHost = Readonly<{ request(input: LinearRequest): Promise<HostResponse> }>;
+/** Linear's GraphQL answer: `data`, or `errors` (a RATELIMITED code when it rate limits). */
+interface GraphQLPayload<T> {
+  data?: T | null;
+  errors?: { message: string; extensions?: { code?: string } | null }[];
+}
+
+export function readKey(): string {
   try {
     return localStorage.getItem(KEY_STORAGE) ?? "";
   } catch {
@@ -6,21 +41,21 @@ function readKey() {
   }
 }
 
-function writeKey(value) {
+export function writeKey(value: string): void {
   if (value) localStorage.setItem(KEY_STORAGE, value);
   else localStorage.removeItem(KEY_STORAGE);
 }
 
 /** Serialize native requests so each response is bound to its originating call. */
-function createNativeClient(host, processId, label) {
-  let process = null;
+function createNativeClient(host: Pick<Host, "spawn">, processId: string, label: string) {
+  let process: HostProcess | null = null;
   let closed = false;
   let buffered = "";
   let sequence = 0;
-  let queue = Promise.resolve();
-  const pending = new Map();
+  let queue: Promise<unknown> = Promise.resolve();
+  const pending = new Map<string, PendingRequest>();
 
-  function fail(error, kill = false) {
+  function fail(error: Error, kill = false) {
     for (const request of pending.values()) {
       clearTimeout(request.timer);
       request.reject(error);
@@ -33,7 +68,7 @@ function createNativeClient(host, processId, label) {
     }
   }
 
-  async function start() {
+  async function start(): Promise<HostProcess> {
     if (closed) throw new Error(`${label} closed.`);
     if (process) return process;
     if (typeof host.spawn !== "function") throw new Error(`${label} is unavailable.`);
@@ -51,9 +86,10 @@ function createNativeClient(host, processId, label) {
           buffered = buffered.slice(newline + 1);
           newline = buffered.indexOf("\n");
           if (!line) continue;
-          let message;
+          let message: NativeReply;
           try {
-            message = JSON.parse(line);
+            // The helper's boundary: a reply line of its protocol, read without checks as it always was.
+            message = JSON.parse(line) as NativeReply;
           } catch {
             fail(new Error(`${label} returned an invalid response.`), true);
             return;
@@ -91,11 +127,11 @@ function createNativeClient(host, processId, label) {
     return started;
   }
 
-  function call(operation, value = {}) {
+  function call(operation: string, value: object = {}): Promise<unknown> {
     const run = async () => {
       const active = await start();
       const id = `linear-${++sequence}`;
-      const result = new Promise((resolve, reject) => {
+      const result = new Promise<unknown>((resolve, reject) => {
         const timer = setTimeout(() => {
           fail(new Error(`${label} timed out.`), true);
         }, 35_000);
@@ -126,21 +162,23 @@ function createNativeClient(host, processId, label) {
   };
 }
 
-export function createKeychainClient(host) {
+export function createKeychainClient(host: Pick<Host, "spawn">) {
   const client = createNativeClient(host, "linear-credentials", "Keychain helper");
+  // The helper's boundary: "status" answers { configured }, and "graphql" answers as Buzz's host.request would
+  // (status and body), per its protocol; unchecked as before.
   return {
-    status: () => client.call("status"),
-    save: (token) => client.call("set", { token }),
+    status: () => client.call("status") as Promise<KeychainStatus>,
+    save: (token: string) => client.call("set", { token }),
     remove: () => client.call("delete"),
-    graphql: (body) => client.call("graphql", body),
+    graphql: (body: object) => client.call("graphql", body) as Promise<HostResponse>,
     close: client.close,
   };
 }
 
 /** One GraphQL read. Resolves to `data`, or throws an Error a person can read. */
-export async function linearQuery(host, key, query, variables) {
+export async function linearQuery<T>(host: LinearHost, key: string, query: Query<T>, variables?: unknown): Promise<T> {
   if (!key) throw new Error("Add your Linear API key first.");
-  let response;
+  let response: HostResponse;
   try {
     response = await host.request({
       url: API,
@@ -154,9 +192,11 @@ export async function linearQuery(host, key, query, variables) {
   if (response.status === 401 || response.status === 403) {
     throw new Error("Linear refused this API key. Check it and save it again.");
   }
-  let payload;
+  let payload: GraphQLPayload<T> | null;
   try {
-    payload = JSON.parse(response.body);
+    // Linear's boundary: the answer to `query`, whose data has the query's type (QueryData); read without checks as
+    // it always was (a malformed answer fails below, or where its data is used).
+    payload = JSON.parse(response.body) as GraphQLPayload<T>;
   } catch {
     payload = null;
   }

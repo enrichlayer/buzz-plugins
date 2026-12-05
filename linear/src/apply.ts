@@ -1,4 +1,129 @@
-export function apply(ctx) {
+// apply(ctx): everything the plugin adds to Buzz, in one closure over the activation's state (the credential, the
+// read caches, the saved views, the For you store): the Ask agent tools and their confirmation notices, the link
+// previews and message accessory, the issue panel, the Linear page with its list, board and search, and the For you
+// sidebar card.
+import type { RelaySnapshot } from "@buzz/author";
+import type { CSSProperties, DetailsHTMLAttributes, TextareaHTMLAttributes, FormEvent, HTMLAttributes, MouseEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode, SelectHTMLAttributes, SVGProps } from "react";
+import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
+import type { LocalAgent } from "./agent-prefs";
+import { AGENT_TAB, directMessageWith, localAgents, readAgentBeta, readAgentPrefs, viewLabel, writeAgentBeta, writeAgentPrefs } from "./agent-prefs";
+import { askedInText, commentInput, commentQuestion, CONFIRM_TIMEOUT_MS, createIssueInput, createIssueQuestion, moveQuestion, UUID } from "./agent-input";
+import type { BoardPrefs, Placement } from "./board";
+import { boardColumns, boardPlacement, boardScopeKey, readBoardPrefs, teamChoices, teamLabel, withLaneHidden, writeBoardPrefs } from "./board";
+import { createKeychainClient, linearQuery, readKey, writeKey } from "./client";
+import { PAGE_ICON } from "./constants";
+import { CAUGHT_UP_STATES_STORAGE, caughtUpStates, changedSince, FOR_YOU_LIMIT, FOR_YOU_REFRESH_MS, forYouAge, forYouChange, forYouChangeText, forYouSummary, isCaughtUpStates, LAST_SEEN_STORAGE, PAGE_ID, PLUGIN_ID } from "./for-you";
+import type { CaughtUpStates, ForYouChange } from "./for-you";
+import { readIssueWork, readyChannelList } from "./issue-work";
+import type { ChannelList } from "./issue-work";
+import { formatSpan, HISTORY_LIMIT, issueEvents, issueHandoffs, issueJourney } from "./journey";
+import type { JourneyStage } from "./journey";
+import { issueIdFromUrl, linearIssueReferenceFromUrl, linearIssueRoute, linearMessageReferences } from "./links";
+import { AGENT_QUERIES, KEYCHAIN_CREDENTIAL, MUTATIONS, QUERIES } from "./queries";
+import { applyIssueChanges, ARRIVAL_HIGHLIGHT_MS, clearSavedViews, FULL_REFRESH_MS, readSavedViews, savedViewName, SYNC_CHANGES_MAX, SYNC_INTERVAL_MS, syncedLabel, VISIBLE_SYNC_MS, writeSavedViews } from "./saved-views";
+import { BROWSE_ISSUE_LIMIT, browseConnection, browseRequest, highlightParts, instantSearch, moreFromLinear, parseTeamToken, SEARCH_CACHE_MS, SEARCH_DEBOUNCE_MS } from "./search";
+import { AGENT_CSS, boardSelectStyle, LINEAR_CSS, LINEAR_NATIVE_CSS, pageStyle, relayMinWidth, styles } from "./styles";
+
+import type { AgentPrefs, AgentThread, PageView } from "./agent-prefs";
+import type { AskedChannel, Question, ToolArguments } from "./agent-input";
+import type { LinearRequest } from "./client";
+import type { AccessoryProps, HostMessage, LinkPreviewProps } from "./host-ui";
+import type { HostContext, HostTarget, PluginTarget, SidebarCardBodyProps, SidebarSectionRow, ToolClient, ToolContext, ToolReply } from "./host-ui";
+import { hasRegister, hasRegisterCard, isNotices } from "./host-ui";
+import type { Query } from "./queries";
+import { CLAIMS_KEY, PREVIEW_KEY } from "./shared-slots";
+import type { IssuePreviewProps } from "./shared-slots";
+import { fieldOf, isObject } from "./types";
+import type { TeamSummary } from "./types";
+import type { BrowseData, Connection, Issue, IssueComment, IssueDetailData, LinearUser, PageInfo, PlacementRow, Team, WorkflowState, IssuePreviewData, JsonObject, QueryData } from "./types";
+import type { IssueMessage, IssueReview } from "./issue-work";
+import type { SavedViews } from "./saved-views";
+
+/** Whether the native credential helper is there. */
+type HelperStatus = "unknown" | "available" | "unavailable";
+/** An agent tool's body, which toolCall wraps. */
+type ToolHandler = (client: ToolClient, context: ToolContext, args: ToolArguments) => Promise<ToolReply>;
+/** How a write's question ended: our timer, the call's cancellation or this activation ending; the action picked; or the notice failing. */
+type WriteOutcome = { ended?: "timeout" | "cancelled" | "stopped"; choice?: string; error?: unknown };
+/** A link preview's read of one issue, shared by every preview of it: how many show it, until when it is fresh. */
+type PreviewEntry = { users: number; until: number; result?: Promise<IssuePreviewData | null> };
+/** A cached read: its data once read, when, and the read in flight. */
+type ReadEntry<T> = { data?: T; at: number; inflight?: Promise<T> };
+/** A useLinear read for a view: idle (no key or not asked), loading, ready (refreshing in the background or failing to), or failed. */
+type LinearState<T> =
+  | { status: "idle" | "loading"; request?: string; data?: undefined; refreshing?: undefined; refreshError?: undefined; message?: undefined }
+  | { status: "ready"; data: T; request: string; refreshing?: boolean; refreshError?: string; message?: undefined }
+  | { status: "error"; message: string; request: string; data?: undefined; refreshing?: undefined; refreshError?: undefined };
+/** Linear's own search for what the person types: its results, whether it runs, whether it failed. */
+type ServerSearch = { request: string; nodes: Issue[]; searching: boolean; failed: boolean };
+/** What the Buzz work section found: the reviews and messages, and how far it searched. */
+type WorkState = { status: "idle" | "loading" | "ready" | "error"; reviews: IssueReview[]; messages: IssueMessage[]; message?: string; channelsSearched?: number; truncated?: boolean };
+/** The issue panel's comments after its first page. */
+type CommentPages = { nodes: IssueComment[]; pageInfo: PageInfo | null; loading: boolean; error: string };
+/** A search's "More from Linear": Linear's results the instant ones do not show, and whether that search runs or failed. */
+type SearchMore = { issues: Issue[]; searching: boolean; failed: boolean };
+/** The issue list's props: grouped by state (with the board's hidden lanes) or flat, highlighting a search. */
+type IssueListProps = { issues: Issue[]; onOpen: (issue: Issue, element: HTMLElement) => void; groupByState?: boolean; hidden?: string[]; highlight?: string; more?: SearchMore | null };
+/** A pointer press on a board card, a drag once it moves past the threshold. */
+type Gesture = { issue: Issue; pointerId: number; x: number; y: number; element: Element; clientX: number; clientY: number; active?: boolean; frame?: number };
+/** Where a dragged card would land: a lane, before a card or at its end. */
+type DropTarget = { name: string; before: string | null };
+/** The board's props: the issues and teams, moves in flight and their errors, and the same search extras as the list. */
+type IssueBoardProps = {
+  issues: Issue[];
+  teams: readonly Team[];
+  moving: Readonly<Record<string, boolean>>;
+  moveErrors: Readonly<Record<string, string>>;
+  onMove: (issue: Issue, state: WorkflowState | undefined, name: string, cards: Issue[], index: number) => void;
+  onOpen: (issue: Issue, element: HTMLElement) => void;
+  caption?: ReactNode;
+  hidden?: string[];
+  onHideLane?: (name: string) => void;
+  highlight?: string;
+  more?: SearchMore | null;
+};
+/** The For you store, shared by the sidebar card and the page: the assigned issues (null until read), when the person
+ * last caught up and the states then, the last read's error, and a version for useSyncExternalStore. */
+type ForYouStore = { issues: Issue[] | null; lastSeen: string; baseline: CaughtUpStates | null; error: string; version: number };
+/** A row of the For you section on hosts without sidebar cards: an issue's, or the "N more in Linear" row. */
+type ForYouRow = SidebarSectionRow & { issue?: Issue };
+/** The Ask agent tab's props: the agents, the chosen one, the relay, what the page shows and whether it is shared, and the
+ * agent's Linear thread. */
+type AgentPanelProps = {
+  agents: LocalAgent[];
+  agent: LocalAgent | null;
+  choose: (pubkey: string) => void;
+  connection: RelaySnapshot | null;
+  view: PageView | null;
+  shared: boolean;
+  setShared: (shared: boolean) => void;
+  thread: AgentThread | null | undefined;
+  saveThread: (pubkey: string, thread: AgentThread) => void;
+};
+/** What the Linear page reads of its props: the route of the visit that opened it (PageProps.navigation). */
+type LinearPageProps = { navigation?: { target?: { kind?: string; route?: { params?: unknown } } } };
+/** A message accessory's props, its message with the fields Buzz sends that the SDK does not list. */
+type MessagePreviewProps = Omit<AccessoryProps, "message"> & { message?: HostMessage };
+/** A board move in flight or done, per issue; a neighbour's is read again before trusting its readback. */
+type MoveOperation = { pending: boolean };
+/** The later pages of a browse view: for which view, the issues, and whether they are loading, refreshing, done (capped at
+ * BROWSE_ISSUE_LIMIT or not) or failed. */
+type PagingState = { scope: string; nodes: Issue[]; status: "loading" | "refreshing" | "done" | "error"; capped: boolean; error: string };
+/** Where an issue was opened from, so Back restores the scroll and focus. */
+type ReturnOrigin = { scope: symbol; id: string; lane: string | undefined; top: number; boardTop: number | undefined; boardLeft: number | undefined };
+/** A written issue's new fields, merged into every cached copy of it: the whole issue, or a board readback's row. */
+type IssuePatch = Pick<Issue, "id"> & Partial<Issue>;
+/** A team the board switch offers: a Linear team, or the saved scope (its key may be empty). */
+type ScopeTeam = { id: string; name: string; key?: string };
+/** A timer handle: a number in a browser, an object with unref in Node (the tests). */
+type Interval = ReturnType<typeof setInterval> & { unref?(): void };
+/** What the open Linear page shares with linear_current_view. */
+type LiveView = PageView & { shared: boolean; agentOpen: boolean; thread: AgentThread | null };
+
+/** The generated version block (VERSIONING.md) defines it; apply calls it first. */
+declare function announceVersion(): void;
+
+export function apply(ctx: HostContext): void {
   announceVersion(); // first, so EL Hub sees this version even if activation fails later
   const sheet = document.createElement("style");
   sheet.textContent = LINEAR_CSS + BUZZ_COMPONENT_CSS + LINEAR_NATIVE_CSS + AGENT_CSS;
@@ -10,9 +135,10 @@ export function apply(ctx) {
   const host = ctx.host;
   const keychain = createKeychainClient(host);
   const queryHost = {
-    request(input) {
+    request(input: LinearRequest) {
       if (input.headers?.Authorization === KEYCHAIN_CREDENTIAL) {
-        return keychain.graphql(JSON.parse(input.body));
+        // linearQuery's own body ({ query, variables }), parsed back for the helper.
+        return keychain.graphql(JSON.parse(input.body) as object);
       }
       return host.request(input);
     },
@@ -20,22 +146,22 @@ export function apply(ctx) {
   ctx.effect?.(() => () => { keychain.close(); });
 
   // Credentials and helper discovery are shared by the page and every panel.
-  const keyListeners = new Set();
-  const helperListeners = new Set();
+  const keyListeners = new Set<(key: string) => void>();
+  const helperListeners = new Set<(status: HelperStatus) => void>();
   let currentKey = readKey();
   let credentialRevision = 0;
-  let helperStatus = "unknown";
+  let helperStatus: HelperStatus = "unknown";
 
-  const toolRead = (query, variables) => linearQuery(queryHost, currentKey, query, variables);
+  const toolRead = <T>(query: Query<T>, variables: object) => linearQuery(queryHost, currentKey, query, variables);
   // Agent tools across the plugins: names are <plugin>_<verb_object>; a description says when to use the
   // tool, then its inputs, then "Read-only." or "Writes: …"; errors read "<Plugin name>: <sentence>.".
   // A cancellation (the client's abort reason or an AbortError) passes through unchanged.
-  const toolCall = (call) => async (client, context, args) => {
+  const toolCall = (call: ToolHandler) => async (client: ToolClient, context: ToolContext, args: ToolArguments) => {
     try {
       return await call(client, context, args);
     } catch (error) {
-      if ((client?.signal?.aborted && error === client.signal.reason) || error?.name === "AbortError") throw error;
-      let message = String(error?.message ?? error).trim().replace(/^Linear:\s*/, "").replace(/^Linear request failed/, "Request failed");
+      if ((client?.signal?.aborted && error === client.signal.reason) || fieldOf(error, "name") === "AbortError") throw error;
+      let message = String(fieldOf(error, "message") ?? error).trim().replace(/^Linear:\s*/, "").replace(/^Linear request failed/, "Request failed");
       if (!/[.!?]$/.test(message)) message += ".";
       throw new Error(`Linear: ${message}`, { cause: error });
     }
@@ -53,7 +179,7 @@ export function apply(ctx) {
   const activation = new AbortController();
   ctx.effect?.(() => () => activation.abort());
   // Ask agent on or off for this person, read at call time so the button's first click and View's Turn off take effect at once.
-  const agentBetaPerson = (connection) => {
+  const agentBetaPerson = (connection: RelaySnapshot | null) => {
     if (connection?.status !== "ready") return undefined;
     const scope = typeof connection.scope === "string" ? connection.scope : "";
     return connection.session?.viewer ?? (scope.includes(":") ? scope.slice(scope.lastIndexOf(":") + 1) : undefined);
@@ -62,37 +188,37 @@ export function apply(ctx) {
   const agentBetaOn = () => readAgentBeta(globalThis.localStorage, agentBetaPerson(relaySnapshot()));
   const AGENT_BETA_OFF = "Ask agent is off for this person";
   const AGENT_BETA_HINT = "They can turn it on with the Ask agent button on the Linear page.";
-  function requireAgentBeta(outcome) {
+  function requireAgentBeta(outcome: string) {
     if (!agentBetaOn()) throw new Error(`${AGENT_BETA_OFF}; ${outcome}. ${AGENT_BETA_HINT}`);
   }
   /** "Asked in …" for a write's notice, from the conversation Buzz passes in the tool context. */
-  function askedIn(context) {
+  function askedIn(context: ToolContext) {
     if (!context?.channel) return "Asked outside a Buzz conversation";
-    let channel;
+    let channel: AskedChannel | undefined;
     try { channel = relaySnapshot()?.session?.channels?.list?.()?.channels?.find((item) => item?.id === context.channel); } catch { channel = undefined; }
     return askedInText(channel, agentsSnapshot()?.agents);
   }
   // Every write asks the person first with Buzz's notice. Allow is the only yes; Cancel, dismissing it, our own
   // two-minute timer, the call being cancelled or this activation ending refuses it, whichever comes first, even if
   // Buzz ignores the signal: a late Allow does nothing.
-  async function confirmWrite(client, context, question) {
-    let notices;
+  async function confirmWrite(client: ToolClient, context: ToolContext, question: Question) {
+    let notices: unknown;
     try { notices = ctx.reflect?.get?.("notices"); } catch { notices = undefined; }
-    if (typeof notices?.show !== "function") throw new Error("This Buzz cannot ask the owner to allow changes, so nothing was changed.");
+    if (!isNotices(notices)) throw new Error("This Buzz cannot ask the owner to allow changes, so nothing was changed.");
     client?.signal?.throwIfAborted();
     if (activation.signal.aborted) throw new Error("Linear was turned off or updated. Nothing was changed.");
     const content = { title: question.title, description: [askedIn(context), question.description].join(" · "),
       actions: [{ id: "cancel", label: "Cancel" }, { id: "allow", label: "Allow", prominent: true }] };
     const dismiss = new AbortController();
-    let decide;
-    const decided = new Promise((resolve) => { decide = resolve; });
+    let decide: (outcome: WriteOutcome) => void;
+    const decided = new Promise<WriteOutcome>((resolve) => { decide = resolve; });
     const timer = setTimeout(() => decide({ ended: "timeout" }), CONFIRM_TIMEOUT_MS);
     const cancelled = () => decide({ ended: "cancelled" });
     const stopped = () => decide({ ended: "stopped" });
     client?.signal?.addEventListener?.("abort", cancelled, { once: true });
     activation.signal.addEventListener("abort", stopped, { once: true });
-    Promise.resolve().then(() => notices.show(content, { signal: dismiss.signal })).then((choice) => decide({ choice }), (error) => decide({ error }));
-    let outcome;
+    Promise.resolve().then(() => notices.show(content, { signal: dismiss.signal })).then((choice) => decide({ choice }), (error: unknown) => decide({ error }));
+    let outcome: WriteOutcome;
     try {
       outcome = await decided;
     } finally {
@@ -108,9 +234,9 @@ export function apply(ctx) {
     if (outcome.choice !== "allow") throw new Error("The owner did not allow this change (Cancel or dismissed). Nothing was changed.");
   }
   // The Linear page listens for writes so the board shows them; the agent panel publishes what the page shows.
-  const writeListeners = new Set();
+  const writeListeners = new Set<() => void>();
   const announceWrite = () => { for (const listener of [...writeListeners]) listener(); };
-  let liveView = null;
+  let liveView: LiveView | null = null;
   ctx.agents?.addTool({
     name: "linear_get_issue",
     description: "Use to read one Linear issue in full, with its description and latest bounded comments. " +
@@ -140,7 +266,7 @@ export function apply(ctx) {
       required: ["query"], additionalProperties: false,
     },
     call: toolCall(async (_client, _context, args) => {
-      const query = args?.query?.trim();
+      const query = typeof args?.query === "string" ? args.query.trim() : undefined;
       if (!query || query.length > 200) throw new Error("query must contain 1-200 characters.");
       const data = await toolRead(QUERIES.search, { term: query });
       return JSON.stringify(data.searchIssues.nodes, null, 2);
@@ -170,8 +296,9 @@ export function apply(ctx) {
       required: ["id", "stateId"], additionalProperties: false,
     },
     call: toolCall(async (client, context, args) => {
-      const { id, stateId } = args ?? {};
-      if (!UUID.test(id ?? "") || !UUID.test(stateId ?? "")) throw new Error("id and stateId must be Linear UUIDs.");
+      const { id, stateId }: ToolArguments = args ?? {};
+      // As text the way RegExp's test reads it (see createIssueInput).
+      if (!UUID.test(`${id ?? ""}`) || !UUID.test(`${stateId ?? ""}`)) throw new Error("id and stateId must be Linear UUIDs.");
       const credential = currentKey;
       const { issue: target } = await toolRead(AGENT_QUERIES.issueTarget, { id });
       if (!target) throw new Error(`Issue ${id} was not found or is not readable.`);
@@ -198,7 +325,7 @@ export function apply(ctx) {
       "tab is open; otherwise returns shared: false with the reason. Read-only." + " Works only when the owner turned on Ask agent in Linear (their first click on its Ask agent button).",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     call: toolCall(async (_client, context) => {
-      const notShared = (reason) => JSON.stringify({ shared: false, reason }, null, 2);
+      const notShared = (reason: string) => JSON.stringify({ shared: false, reason }, null, 2);
       if (!agentBetaOn()) return notShared(`${AGENT_BETA_OFF}; nothing was shared. ${AGENT_BETA_HINT}`);
       if (!liveView) return notShared("The Linear page is not open.");
       if (!liveView.agentOpen || !liveView.thread) return notShared("The owner's Ask agent tab in Linear is not open.");
@@ -252,7 +379,7 @@ export function apply(ctx) {
       if (!team) throw new Error("teamId is not a team this Linear key can read.");
       const state = input.stateId ? team.states.nodes.find((item) => item.id === input.stateId) : null;
       if (input.stateId && !state) throw new Error(`stateId is not a workflow state of ${team.name}.`);
-      let assignee = null;
+      let assignee: LinearUser | null = null;
       if (input.assigneeId) {
         assignee = (await toolRead(AGENT_QUERIES.user, { id: input.assigneeId })).user;
         if (!assignee) throw new Error("assigneeId is not a Linear user this key can read.");
@@ -299,21 +426,23 @@ export function apply(ctx) {
 
   // Visible messages often repeat one issue. Keep these reads local to this plugin
   // activation and credential, and avoid flooding Linear when a channel opens.
-  const previewCache = new Map();
-  const previewSlots = [];
+  const previewCache = new Map<string, PreviewEntry>();
+  const previewSlots: (() => void)[] = [];
   let activePreviews = 0;
-  function acquirePreview(id, revision) {
+  function acquirePreview(id: string, revision: number) {
     let entry = previewCache.get(id);
     if (!entry || entry.until <= Date.now()) {
-      entry = { users: 0, until: Infinity };
-      previewCache.set(id, entry);
-      entry.result = (async () => {
-        if (activePreviews >= 4) await new Promise(resolve => previewSlots.push(resolve));
+      // A const for the closures below, which TypeScript cannot narrow `entry` in; entry is never reassigned after.
+      const created: PreviewEntry = { users: 0, until: Infinity };
+      entry = created;
+      previewCache.set(id, created);
+      created.result = (async () => {
+        if (activePreviews >= 4) await new Promise<void>(resolve => previewSlots.push(resolve));
         else activePreviews++;
         try {
           // Let React attach consumers before checking a queued read.
           await Promise.resolve();
-          if (!entry.users || revision !== credentialRevision) return null;
+          if (!created.users || revision !== credentialRevision) return null;
           const { issue } = await toolRead(QUERIES.preview, { id });
           return issue ?? null;
         } catch {
@@ -324,8 +453,8 @@ export function apply(ctx) {
           else activePreviews--;
         }
       })().then(issue => {
-        entry.until = Date.now() + (issue ? 300_000 : 30_000);
-        if (!entry.users && !issue && previewCache.get(id) === entry) previewCache.delete(id);
+        created.until = Date.now() + (issue ? 300_000 : 30_000);
+        if (!created.users && !issue && previewCache.get(id) === created) previewCache.delete(id);
         for (const [key, cached] of previewCache) {
           if (previewCache.size <= 128) break;
           if (cached.until !== Infinity) previewCache.delete(key);
@@ -343,13 +472,15 @@ export function apply(ctx) {
   // refreshed in the background unless it is under READ_FRESH_MS old; identical reads share one fetch.
   const READ_CACHE_MAX = 64;
   const READ_FRESH_MS = 30_000;
-  const readCache = new Map(); // request -> { data?, at, inflight? }
-  const readListeners = new Set(); // (request) => void, told when an entry changes outside a fetch
+  const readCache = new Map<string, ReadEntry<unknown>>(); // request -> { data?, at, inflight? }
+  const readListeners = new Set<(request: string) => void>(); // (request) => void, told when an entry changes outside a fetch
   let readGeneration = 0;
+  /** Whether a cached read has its data, which it then keeps (a later read or patch replaces it, never with undefined). */
+  const hasData = <T>(entry: ReadEntry<T> | undefined): entry is ReadEntry<T> & { data: T } => entry?.data !== undefined;
   // A browse view's issues after its first page (key + view -> nodes), so a return shows them at once.
   const MORE_PAGES_CACHE_MAX = 16;
-  const morePagesCache = new Map();
-  function rememberMorePages(name, nodes) {
+  const morePagesCache = new Map<string, Issue[]>();
+  function rememberMorePages(name: string, nodes: Issue[]) {
     morePagesCache.delete(name);
     morePagesCache.set(name, nodes);
     for (const old of morePagesCache.keys()) {
@@ -357,12 +488,13 @@ export function apply(ctx) {
       morePagesCache.delete(old);
     }
   }
-  function cachedRead(request, key, query, variables) {
-    let entry = readCache.get(request);
+  function cachedRead<T>(request: string, key: string, query: Query<T>, variables: unknown): Promise<T> {
+    // The entry for a request (which holds the query's text) holds that query's data: readCache's one type.
+    let entry = readCache.get(request) as ReadEntry<T> | undefined;
     if (entry?.inflight) return entry.inflight;
     if (!entry) { entry = { at: 0 }; readCache.set(request, entry); }
     const generation = readGeneration;
-    const inflight = linearQuery(queryHost, key, query, variables).then((data) => {
+    const inflight: Promise<T> = linearQuery(queryHost, key, query, variables).then((data) => {
       if (generation !== readGeneration || readCache.get(request) !== entry) return data;
       // Keep the old object when nothing changed, so consumers can skip a re-render.
       if (entry.data === undefined || JSON.stringify(entry.data) !== JSON.stringify(data)) entry.data = data;
@@ -383,15 +515,15 @@ export function apply(ctx) {
    * After a confirmed write: merge the issue's new fields into every cached read that holds it and
    * mark those reads stale, so no view shows the pre-write state and the next view revalidates.
    */
-  function patchCachedIssue(issue) {
+  function patchCachedIssue(issue: IssuePatch | null | undefined) {
     if (!issue?.id) return;
-    const patch = (value) => {
+    const patch = (value: unknown): unknown => {
       if (Array.isArray(value)) { let changed = false; const out = value.map((v) => { const n = patch(v); changed ||= n !== v; return n; }); return changed ? out : value; }
-      if (!value || typeof value !== "object") return value;
+      if (!isObject(value)) return value;
       let changed = false;
-      const out = {};
+      const out: JsonObject = {};
       for (const [name, v] of Object.entries(value)) { const n = patch(v); changed ||= n !== v; out[name] = n; }
-      if (value.id === issue.id) return { ...out, ...issue, ...(issue.state && out.state ? { state: { ...out.state, ...issue.state } } : {}) };
+      if (value.id === issue.id) return { ...out, ...issue, ...(issue.state && isObject(out.state) ? { state: { ...out.state, ...issue.state } } : {}) };
       return changed ? out : value;
     };
     for (const [request, entry] of readCache) {
@@ -402,10 +534,11 @@ export function apply(ctx) {
       entry.at = 0;
       for (const listener of readListeners) listener(request);
     }
-    for (const [name, nodes] of morePagesCache) morePagesCache.set(name, patch(nodes));
+    // patch keeps a value's shape (it only merges the issue's fields into the objects with its id): issues stay issues.
+    for (const [name, nodes] of morePagesCache) morePagesCache.set(name, patch(nodes) as Issue[]);
     const saved = loadSaved();
     if (Object.values(saved.views).some((view) => view.issues.some((item) => item.id === issue.id))) {
-      storeSaved({ ...saved, views: Object.fromEntries(Object.entries(saved.views).map(([name, view]) => [name, { ...view, issues: patch(view.issues) }])) });
+      storeSaved({ ...saved, views: Object.fromEntries(Object.entries(saved.views).map(([name, view]) => [name, { ...view, issues: patch(view.issues) as Issue[] }])) });
     }
   }
 
@@ -416,21 +549,21 @@ export function apply(ctx) {
   // while Buzz runs. A view is read in full once its last full read is FULL_REFRESH_MS old (deleted issues
   // only drop out then). One request at a time; none while offline, without a key or backing off from
   // Linear's rate limit.
-  let savedMemo = null;
+  let savedMemo: { key: string; value: SavedViews } | null = null;
   // Issues the recent syncs brought in (id -> time), marked for ARRIVAL_HIGHLIGHT_MS; and the latest
   // changed issues workspace-wide, so a search finds an issue created seconds ago before Linear's search does.
-  const recentArrivals = new Map();
-  let recentChanges = [];
+  const recentArrivals = new Map<string, number>();
+  let recentChanges: Issue[] = [];
   const RECENT_CHANGES_MAX = 200;
-  const arrivedRecently = (id) => Date.now() - (recentArrivals.get(id) ?? -Infinity) < ARRIVAL_HIGHLIGHT_MS;
-  const savedListeners = new Set();
+  const arrivedRecently = (id: string) => Date.now() - (recentArrivals.get(id) ?? -Infinity) < ARRIVAL_HIGHLIGHT_MS;
+  const savedListeners = new Set<() => void>();
   const syncState = { running: false, backoffMs: 0, until: 0, stopped: false };
   function loadSaved() {
     if (savedMemo?.key !== currentKey) savedMemo = { key: currentKey, value: readSavedViews(globalThis.localStorage, currentKey) };
     return savedMemo.value;
   }
   function notifySaved() { for (const listener of savedListeners) listener(); }
-  function storeSaved(saved) {
+  function storeSaved(saved: SavedViews) {
     savedMemo = { key: currentKey, value: writeSavedViews(globalThis.localStorage, currentKey, saved) };
     notifySaved();
     return savedMemo.value;
@@ -445,15 +578,15 @@ export function apply(ctx) {
     return loadSaved();
   }
   /** A saved view's issues read in full, the way the page reads them (up to BROWSE_ISSUE_LIMIT). */
-  async function readViewInFull(key, name) {
+  async function readViewInFull(key: string, name: string) {
     const [scope, id, closed] = name.split(":");
     const read = browseRequest({ includeClosed: (scope === "team" ? closed : id) === "closed", team: scope === "team" ? { id } : null });
-    const nodes = [];
-    let cursor = null;
+    const nodes: Issue[] = [];
+    let cursor: string | null = null;
     let viewerId = "";
     do {
-      const data = await linearQuery(queryHost, key, QUERIES[read.query], cursor ? { ...read.variables, after: cursor } : read.variables);
-      const page = browseConnection(read.query, data);
+      const data: BrowseData = await linearQuery<BrowseData>(queryHost, key, QUERIES[read.query], cursor ? { ...read.variables, after: cursor } : read.variables);
+      const page: Connection<Issue> = browseConnection(read.query, data);
       viewerId ||= data.viewer?.id ?? "";
       nodes.push(...page.nodes);
       cursor = page.pageInfo?.hasNextPage ? page.pageInfo.endCursor ?? null : null;
@@ -477,11 +610,11 @@ export function apply(ctx) {
       if (changes.length) {
         // A minute of overlap: re-applying a change is harmless, missing one is not.
         const since = new Date(Math.min(...changes.map((name) => saved.views[name].syncedAt)) - 60_000).toISOString();
-        const changed = [];
+        const changed: Issue[] = [];
         let viewerId = saved.viewerId;
-        let cursor = null;
+        let cursor: string | null = null;
         do {
-          const data = await linearQuery(queryHost, key, QUERIES.syncChanges, cursor ? { since, after: cursor } : { since });
+          const data: QueryData["syncChanges"] = await linearQuery(queryHost, key, QUERIES.syncChanges, cursor ? { since, after: cursor } : { since });
           if (!current()) return;
           viewerId = data.viewer?.id || viewerId;
           changed.push(...(data.issues?.nodes ?? []));
@@ -515,7 +648,7 @@ export function apply(ctx) {
       syncState.backoffMs = 0;
     } catch (error) {
       // Rate limited: wait one interval, then twice as long each time, up to FULL_REFRESH_MS.
-      if (error?.rateLimited) {
+      if (fieldOf(error, "rateLimited")) {
         syncState.backoffMs = Math.min(Math.max(syncState.backoffMs * 2, SYNC_INTERVAL_MS), FULL_REFRESH_MS);
         syncState.until = Date.now() + syncState.backoffMs;
       }
@@ -526,12 +659,12 @@ export function apply(ctx) {
   }
   ctx.effect?.(() => {
     syncState.stopped = false;
-    const timer = setInterval(() => void syncSavedViews(), SYNC_INTERVAL_MS);
+    const timer: Interval = setInterval(() => void syncSavedViews(), SYNC_INTERVAL_MS);
     timer?.unref?.(); // Outside a browser (tests), the sync never keeps the process alive.
     return () => { syncState.stopped = true; clearInterval(timer); };
   });
 
-  function setKey(value) {
+  function setKey(value: string) {
     // A removed or replaced key takes this device's saved issues with it.
     if (!value || currentKey) {
       clearSavedViews(globalThis.localStorage);
@@ -550,7 +683,7 @@ export function apply(ctx) {
     credentialRevision++;
     for (const listener of keyListeners) listener(value);
   }
-  function setHelperStatus(value) {
+  function setHelperStatus(value: HelperStatus) {
     helperStatus = value;
     for (const listener of helperListeners) listener(value);
   }
@@ -559,7 +692,7 @@ export function apply(ctx) {
     useEffect(() => {
       keyListeners.add(setLocal);
       setLocal(currentKey);
-      return () => keyListeners.delete(setLocal);
+      return () => { keyListeners.delete(setLocal); };
     }, []);
     return key;
   }
@@ -568,7 +701,7 @@ export function apply(ctx) {
     useEffect(() => {
       helperListeners.add(setLocal);
       setLocal(helperStatus);
-      return () => helperListeners.delete(setLocal);
+      return () => { helperListeners.delete(setLocal); };
     }, []);
     return status;
   }
@@ -586,28 +719,29 @@ export function apply(ctx) {
    * the read refreshes in the background (skipped while under READ_FRESH_MS old, unless retried);
    * a failed background refresh keeps the data and sets refreshError. "loading" only without a cache.
    */
-  function useLinear(key, query, variables, enabled, revision = "") {
+  function useLinear<T>(key: string, query: Query<T>, variables: object, enabled: boolean, revision = ""): [LinearState<T>, () => void] {
     const serialized = JSON.stringify(variables ?? {});
     // A result belongs to the request that produced it. Until the effect for a
     // changed request settles, the previous result must not be read as this one.
     const request = `${key}\n${query}\n${serialized}\n${revision}`;
-    const cachedState = () => {
-      const entry = enabled && key ? readCache.get(request) : undefined;
+    const cachedState = (): LinearState<T> | null => {
+      // The entry for this request holds this query's data (see cachedRead).
+      const entry = enabled && key ? readCache.get(request) as ReadEntry<T> | undefined : undefined;
       return entry?.data !== undefined ? { status: "ready", data: entry.data, request, refreshing: Date.now() - entry.at >= READ_FRESH_MS } : null;
     };
-    const [state, setState] = useState(() => cachedState() ?? { status: "idle" });
+    const [state, setState] = useState<LinearState<T>>(() => cachedState() ?? { status: "idle" });
     const [attempt, setAttempt] = useState(0);
     const [changed, setChanged] = useState(0);
     const force = useRef(false);
     useEffect(() => {
-      const listener = (name) => { if (name === request) setChanged((n) => n + 1); };
+      const listener = (name: string) => { if (name === request) setChanged((n) => n + 1); };
       readListeners.add(listener);
-      return () => readListeners.delete(listener);
+      return () => { readListeners.delete(listener); };
     }, [request]);
     useEffect(() => {
       let current = true;
       const startedWithCredential = credentialRevision;
-      function reportConnection(state, summary) {
+      function reportConnection(state: string, summary: string) {
         // Only the issue list supplies the active Buzz relay scope. A late response
         // from another viewer or credential must never become this window's health.
         const connection = ctx.relay?.snapshot?.();
@@ -625,8 +759,8 @@ export function apply(ctx) {
       }
       const forced = force.current;
       force.current = false;
-      const entry = readCache.get(request);
-      const cached = entry?.data !== undefined;
+      const entry = readCache.get(request) as ReadEntry<T> | undefined; // this query's data (see cachedRead)
+      const cached = hasData(entry);
       if (cached && !forced && !entry.inflight && Date.now() - entry.at < READ_FRESH_MS) {
         setState((prev) => (prev.request === request && prev.status === "ready" && prev.data === entry.data && !prev.refreshing && !prev.refreshError
           ? prev : { status: "ready", data: entry.data, request }));
@@ -642,7 +776,7 @@ export function apply(ctx) {
           setState((prev) => (prev.request === request && prev.status === "ready" && prev.data === data && !prev.refreshing && !prev.refreshError
             ? prev : { status: "ready", data, request }));
         },
-        (error) => {
+        (error: Error) => {
           if (!current) return;
           reportConnection("attention", "Live Linear issue query failed. Open Linear for details.");
           setState((prev) => (prev.request === request && prev.status === "ready"
@@ -660,21 +794,21 @@ export function apply(ctx) {
 
   // Linear's server results per (credential, scope, term) for SEARCH_CACHE_MS, so a repeated search shows at once.
   const SEARCH_CACHE_MAX = 32;
-  const searchCache = new Map(); // request -> { nodes, at }
+  const searchCache = new Map<string, { nodes: Issue[]; at: number }>(); // request -> { nodes, at }
   /**
    * Linear's own search for what the person types: SEARCH_DEBOUNCE_MS after typing stops (at once when
    * `now` changes, on Enter), scoped like browseRequest. Each keystroke drops the request before it, whose
    * late answer is ignored. A cached answer shows while the search runs again.
    * Returns { nodes, searching, failed }.
    */
-  function useServerSearch(key, term, team, now) {
+  function useServerSearch(key: string, term: string, team: { id: string } | null, now: number): ServerSearch {
     const variables = term ? browseRequest({ term, team }).variables : null;
     const request = key && variables ? `${key}\n${JSON.stringify(variables)}` : "";
     const cachedNodes = () => {
       const entry = searchCache.get(request);
       return entry && Date.now() - entry.at < SEARCH_CACHE_MS ? entry.nodes : [];
     };
-    const [result, setResult] = useState({ request: "", nodes: [], searching: false, failed: false });
+    const [result, setResult] = useState<ServerSearch>({ request: "", nodes: [], searching: false, failed: false });
     const nowSeen = useRef(now);
     useEffect(() => {
       if (!request) return undefined;
@@ -706,7 +840,7 @@ export function apply(ctx) {
    * The one place a view says it is refreshing cached data, or that a background refresh failed.
    * A fixed-width slot, so the text never moves the layout. `loading`: a view's later pages are still arriving.
    */
-  function RefreshNote({ states, retry, loading = false }) {
+  function RefreshNote({ states, retry, loading = false }: { states: readonly (LinearState<unknown> | null)[]; retry: () => void; loading?: boolean }) {
     const failed = states.find((s) => s?.status === "ready" && s.refreshError);
     const busy = states.some((s) => s?.status === "ready" && s.refreshing);
     return h("span", { className: "el-refresh", role: "status", "aria-live": "polite" },
@@ -716,7 +850,7 @@ export function apply(ctx) {
         : busy ? "Updating…" : loading ? "Loading…" : null);
   }
 
-  function Status({ state, retry, empty, loading = "Loading from Linear…" }) {
+  function Status({ state, retry, empty, loading = "Loading from Linear…" }: { state: LinearState<unknown>; retry: () => void; empty?: string; loading?: string }) {
     if (state.status === "loading") {
       return h("p", { role: "status", className: "el-notice", style: styles.subtle }, loading);
     }
@@ -732,13 +866,13 @@ export function apply(ctx) {
     return null;
   }
 
-  const icon = (path, props = {}) => h("svg", { width:16, height:16, viewBox:"0 0 16 16", fill:"none", "aria-hidden":true, ...props }, h("path", {d:path,stroke:"currentColor",strokeWidth:1.5,strokeLinecap:"round",strokeLinejoin:"round"}));
+  const icon = (path: string, props: SVGProps<SVGSVGElement> = {}) => h("svg", { width:16, height:16, viewBox:"0 0 16 16", fill:"none", "aria-hidden":true, ...props }, h("path", {d:path,stroke:"currentColor",strokeWidth:1.5,strokeLinecap:"round",strokeLinejoin:"round"}));
   /** Linear's workflow-state glyph: dashed for triage and backlog, half-filled when started, and so on. */
-  const stateGlyph = (type, props) =>
+  const stateGlyph = (type: string | undefined, props: SVGProps<SVGSVGElement>) =>
     h("svg", {viewBox:"0 0 16 16",fill:"none","aria-hidden":true,...props},
       h("circle",{cx:8,cy:8,r:6,stroke:"currentColor",strokeWidth:1.5,strokeDasharray:type === "backlog" || type === "triage" ? "2 2" : undefined}),
       type === "completed" ? h("path",{d:"M4.5 8l2.5 2.5 4.5-5",stroke:"currentColor",strokeWidth:1.5}) : type === "started" ? h("path",{d:"M8 2a6 6 0 010 12z",fill:"currentColor"}) : type === "canceled" ? h("path",{d:"M4 4l8 8",stroke:"currentColor",strokeWidth:1.5}) : null);
-  function State({ state, id }) {
+  function State({ state, id }: { state: { name: string; type?: string } | null | undefined; id?: string }) {
     const type=state?.type;
     return h("span", {id, className:"el-state", "data-state-type":type},
       stateGlyph(type, {className:"el-state-icon"}),
@@ -792,7 +926,7 @@ export function apply(ctx) {
    * The View menu's "Linear key" group, last in the menu: where the key is stored, Move to Keychain when
    * the native helper is there and the key is not in it, and Remove key.
    */
-  function KeyMenuSection({ organization, account }) {
+  function KeyMenuSection({ organization, account }: { organization?: string; account?: string }) {
     const { key, helper, error, busy, forget, migrate } = useKeyActions();
     if (!key) return null;
     const label = ["Linear key", organization, account].filter(Boolean).join(" · ");
@@ -819,7 +953,7 @@ export function apply(ctx) {
    * The page's one connection notice: shown only when the issue list's live check (the read that reports
    * Linear's readiness to EL Hub) fails, saying what is wrong and offering the fix.
    */
-  function ConnectionNotice({ message, retry }) {
+  function ConnectionNotice({ message, retry }: { message: string; retry: () => void }) {
     const { busy, error, forget } = useKeyActions();
     const refused = /refused this API key|authenticat/i.test(message);
     const unreachable = /Could not reach Linear/i.test(message);
@@ -846,7 +980,7 @@ export function apply(ctx) {
     const [draft, setDraft] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
-    async function save(event) {
+    async function save(event: FormEvent<HTMLFormElement>) {
       event.preventDefault();
       const value = draft.trim();
       if (!value || busy || helper === "unknown") return;
@@ -914,8 +1048,8 @@ export function apply(ctx) {
   }
 
   // Render common Linear Markdown as React nodes: never inject HTML or load remote images.
-  function RichText({ text }) {
-    function inline(value) {
+  function RichText({ text }: { text: string }) {
+    function inline(value: string) {
       return value.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^\s)]+\))/g).map((part, key) => {
         if (part.startsWith("`") && part.endsWith("`")) return h("code", { key }, part.slice(1, -1));
         if (part.startsWith("**") && part.endsWith("**")) return h("strong", { key }, part.slice(2, -2));
@@ -925,12 +1059,12 @@ export function apply(ctx) {
       });
     }
     const lines = String(text).replace(/\r\n?/g, "\n").split("\n");
-    const blocks = [];
+    const blocks: ReactElement[] = [];
     for (let i = 0; i < lines.length;) {
       const line = lines[i];
       if (!line.trim()) { i++; continue; }
       if (/^```/.test(line)) {
-        const code = []; i++;
+        const code: string[] = []; i++;
         while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]);
         if (i < lines.length) i++;
         blocks.push(h("pre", { key: blocks.length }, h("code", null, code.join("\n")))); continue;
@@ -939,7 +1073,7 @@ export function apply(ctx) {
       if (heading) { blocks.push(h(`h${Math.min(heading[1].length + 1, 6)}`, { key: blocks.length }, inline(heading[2]))); i++; continue; }
       const item = /^(?:[-*+] |\d+\. )/.exec(line);
       if (item) {
-        const ordered = /^\d/.test(line), items = [];
+        const ordered = /^\d/.test(line), items: ReactElement[] = [];
         const pattern = ordered ? /^\d+\. (.*)$/ : /^[-*+] (.*)$/;
         while (i < lines.length && pattern.test(lines[i])) items.push(h("li", { key: items.length }, inline(lines[i++].replace(pattern, "$1"))));
         blocks.push(h(ordered ? "ol" : "ul", { key: blocks.length }, items)); continue;
@@ -951,9 +1085,9 @@ export function apply(ctx) {
     return h("div", { className: "el-rich-text" }, blocks);
   }
 
-  function IssueWork({ issue, connection, sectionId }) {
+  function IssueWork({ issue, connection, sectionId }: { issue: IssueDetailData; connection: RelaySnapshot | null; sectionId: string }) {
     const session = connection?.status === "ready" ? connection.session : null;
-    const [state, setState] = useState({ status: "idle", reviews: [], messages: [] });
+    const [state, setState] = useState<WorkState>({ status: "idle", reviews: [], messages: [] });
     const [navigationError, setNavigationError] = useState("");
     useEffect(() => {
       if (!session) {
@@ -964,16 +1098,18 @@ export function apply(ctx) {
       setState({ status: "loading", reviews: [], messages: [] });
       readIssueWork(session, issue).then(
         (result) => live && setState({ status: "ready", ...result }),
-        (error) => live && setState({ status: "error", message: error.message, reviews: [], messages: [] }),
+        (error: Error) => live && setState({ status: "error", message: error.message, reviews: [], messages: [] }),
       );
       return () => { live = false; };
     }, [session, issue.id, issue.identifier, issue.url, connection?.scope, connection?.generation]);
 
-    async function open(item, kind) {
+    async function open(item: { id: string; channelId: string; threadRootId?: string | null }, kind: "review" | "conversation") {
       setNavigationError("");
+      // Offered only while the relay is ready, which has a scope; without one nothing opens.
+      if (!connection?.scope) return;
       const at = connection.scope.lastIndexOf(":");
       const scope = { communityOrigin: connection.scope.slice(0, at), viewer: connection.scope.slice(at + 1) };
-      const target = kind === "review"
+      const target: HostTarget = kind === "review"
         ? { version: 1, kind: "plugin", pluginId: "enrichlayer.review", pageId: "reviews",
             params: { channel: item.channelId, review: item.id }, scope }
         : { version: 1, kind: "conversation", scope, channelId: item.channelId,
@@ -1009,7 +1145,7 @@ export function apply(ctx) {
   }
 
   // Adapter for shared UI HandoffRelay; same states and list semantics.
-  function Relay({ stages, label }) {
+  function Relay({ stages, label }: { stages: JourneyStage[]; label: string }) {
     return h("ol", { className: "el-relay", "aria-label": label, "data-relay-min": relayMinWidth(stages) },
       stages.map((stage) => h("li", { key: stage.id, "data-status": stage.status, "aria-current": stage.current ? "step" : undefined },
         h("span", { className: "el-relay-node", "aria-hidden": true }),
@@ -1018,7 +1154,7 @@ export function apply(ctx) {
         stage.spent != null ? h("span", { className: "el-relay-note" }, stage.current && stage.status === "current" ? `${formatSpan(stage.spent)} so far` : formatSpan(stage.spent)) : null)));
   }
 
-  function IssueJourney({ issue, sectionId }) {
+  function IssueJourney({ issue, sectionId }: { issue: IssueDetailData; sectionId: string }) {
     const stages = issueJourney(issue);
     const handoffs = issueHandoffs(issue);
     const events = issueEvents(issue);
@@ -1042,7 +1178,7 @@ export function apply(ctx) {
           recorded >= HISTORY_LIMIT ? h("p", { style: styles.meta }, "Only 50 recorded changes are shown, so some may be missing.") : null)));
   }
 
-  function IssueDetail({ id, onBack, onOpen, panel = false }) {
+  function IssueDetail({ id, onBack, onOpen, panel = false }: { id: string; onBack?: () => void; onOpen?: (id: string) => void; panel?: boolean }) {
     const key = useKey();
     const sectionPrefix = React.useId();
     const relayConnection = React.useSyncExternalStore(
@@ -1052,16 +1188,18 @@ export function apply(ctx) {
     );
     const [state, retry] = useLinear(key, QUERIES.issue, { id }, true);
     const [copied, setCopied] = useState(false);
-    const [commentPages, setCommentPages] = useState({ nodes: [], pageInfo: null, loading: false, error: "" });
+    const [commentPages, setCommentPages] = useState<CommentPages>({ nodes: [], pageInfo: null, loading: false, error: "" });
     const commentGeneration = useRef(0);
     const issue = state.status === "ready" ? state.data.issue : null;
     const issueId = issue?.id;
+    // The parent as a const, so its button's click handler keeps it narrowed (the issue object never changes).
+    const parent = issue?.parent;
     const comments = [...(issue?.comments?.nodes ?? []), ...commentPages.nodes]
       .filter((comment, index, all) => all.findIndex((other) => other.id === comment.id) === index);
     const commentPageInfo = commentPages.pageInfo ?? issue?.comments?.pageInfo;
     const commentLabel = `Comments (${comments.length}${commentPageInfo?.hasNextPage ? "+" : ""})`;
     const hasWorkSection = relayConnection?.status === "ready" && relayConnection.session;
-    function jumpLink(section, label) {
+    function jumpLink(section: string, label: string) {
       const identity = sectionPrefix + section;
       return h("a", { href: "#" + identity, onClick(event) {
         const target = document.getElementById(identity);
@@ -1086,9 +1224,11 @@ export function apply(ctx) {
       try {
         const data = await linearQuery(queryHost, key, QUERIES.issueComments, { id: issue.id, after: pageInfo.endCursor });
         if (generation !== commentGeneration.current || data.issue?.id !== expectedIssue) return;
+        // The page read, which the updater below takes (TypeScript narrows data.issue here, not inside it).
+        const page = data.issue.comments;
         setCommentPages((previous) => ({
-          nodes: [...previous.nodes, ...(data.issue.comments.nodes ?? [])],
-          pageInfo: data.issue.comments.pageInfo,
+          nodes: [...previous.nodes, ...(page.nodes ?? [])],
+          pageInfo: page.pageInfo,
           loading: false,
           error: "",
         }));
@@ -1100,6 +1240,8 @@ export function apply(ctx) {
     }
     async function copyLink() {
       try {
+        // Offered only with an issue shown; without one the copy fails, as it did.
+        if (!issue) throw new Error("No Linear issue to copy.");
         await navigator.clipboard.writeText(issue.url);
         setCopied(true);
       } catch {
@@ -1152,7 +1294,7 @@ export function apply(ctx) {
                 issue.comments.pageInfo ? h("p", { style: styles.meta }, `${comments.length} comments loaded`) : null)),
               h("aside", { className: "el-detail-side", "aria-label": "Issue properties" },
             h("dl", {className:"el-properties"},
-              [["Status",h(State,{state:issue.state})],["Priority",issue.priorityLabel ?? "No priority"],["Assignee",issue.assignee?.displayName ?? "Unassigned"],["Project",issue.project?.name ?? "No project"]].map(([label,value])=>h("div",{key:label},h("dt",null,label),h("dd",null,value)))),
+              ([["Status",h(State,{state:issue.state})],["Priority",issue.priorityLabel ?? "No priority"],["Assignee",issue.assignee?.displayName ?? "Unassigned"],["Project",issue.project?.name ?? "No project"]] satisfies [string, ReactNode][]).map(([label,value])=>h("div",{key:label},h("dt",null,label),h("dd",null,value)))),
             h(
               "div",
               { style: styles.row, className: "el-detail-links" },
@@ -1164,7 +1306,7 @@ export function apply(ctx) {
             h(IssueJourney, { issue, sectionId: sectionPrefix + "journey" }),
             (issue.parent || issue.projectMilestone || issue.cycle || issue.relations?.nodes?.length || issue.inverseRelations?.nodes?.length) ? h("section", { className: "el-planning", "aria-label": "Planning and relationships" },
               h("h2", null, "Planning and relationships"),
-              issue.parent ? h("p", null, "Parent: ", onOpen ? h("button", { type: "button", style: styles.button, onClick: () => onOpen(issue.parent.identifier) }, `${issue.parent.identifier} · ${issue.parent.title}`) : h("a", { href: issue.parent.url }, `${issue.parent.identifier} · ${issue.parent.title}`)) : null,
+              parent ? h("p", null, "Parent: ", onOpen ? h("button", { type: "button", style: styles.button, onClick: () => onOpen(parent.identifier) }, `${parent.identifier} · ${parent.title}`) : h("a", { href: parent.url }, `${parent.identifier} · ${parent.title}`)) : null,
               issue.projectMilestone ? h("p", null, `Milestone: ${issue.projectMilestone.name}${issue.projectMilestone.targetDate ? ` · due ${issue.projectMilestone.targetDate}` : ""}`) : null,
               issue.cycle ? h("p", null, `Cycle: ${issue.cycle.name ?? `#${issue.cycle.number}`}${issue.cycle.startsAt ? ` · ${issue.cycle.startsAt}–${issue.cycle.endsAt ?? "open"}` : ""}`) : null,
               [...(issue.relations?.nodes ?? []).map((relation) => ({ type: relation.type, issue: relation.relatedIssue })),
@@ -1179,7 +1321,7 @@ export function apply(ctx) {
   }
 
   /** Short relative time for list rows: "5 min", "3 h", "2 d". */
-  function updatedLabel(value) {
+  function updatedLabel(value: string | null | undefined) {
     const at = Date.parse(value ?? "");
     return Number.isFinite(at) ? `${formatSpan(Date.now() - at)} ago` : "";
   }
@@ -1188,12 +1330,12 @@ export function apply(ctx) {
    * (priority, assignee in search results, project, updated) have fixed widths so rows never shift.
    */
   /** Closes a `details` menu on Escape and returns focus to its summary, as the card's Move menu does. */
-  function closeMenuOnEscape(event) {
+  function closeMenuOnEscape(event: ReactKeyboardEvent<HTMLDetailsElement>) {
     if (event.key !== "Escape" || !event.currentTarget.open) return;
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.open = false;
-    event.currentTarget.querySelector("summary").focus();
+    event.currentTarget.querySelector("summary")?.focus();
   }
   const moreGlyph = () => h("svg", { width: 16, height: 16, viewBox: "0 0 16 16", fill: "currentColor", "aria-hidden": true },
     [3, 8, 13].map((x) => h("circle", { key: x, cx: x, cy: 8, r: 1.1 })));
@@ -1208,10 +1350,11 @@ export function apply(ctx) {
    * A Buzz menu button and its popup (.buzz-menu-popup), drawn with details/summary like the card's Move
    * menu: Escape returns focus to the button, and a click outside closes it.
    */
-  function MenuButton({ className, label, button, children }) {
-    const menu = useRef(null);
+  function MenuButton({ className, label, button, children }: { className: string; label: string; button: ReactNode; children?: ReactNode }) {
+    const menu = useRef<HTMLDetailsElement>(null);
     useEffect(() => {
-      const closeOutside = (event) => { if (menu.current?.open && !menu.current.contains(event.target)) menu.current.open = false; };
+      // A pointer event's target is a node (the DOM types any event's target as EventTarget).
+      const closeOutside = (event: PointerEvent) => { if (menu.current?.open && !menu.current.contains(event.target as Node | null)) menu.current.open = false; };
       document.addEventListener("pointerdown", closeOutside);
       return () => document.removeEventListener("pointerdown", closeOutside);
     }, []);
@@ -1220,14 +1363,14 @@ export function apply(ctx) {
       h("div", { className: "el-move-menu el-menu-popup" }, children));
   }
   /** Closes the menu an item sits in and returns focus to its button, as picking from a Buzz menu does. */
-  function closeMenuOf(element) {
+  function closeMenuOf(element: Element) {
     const menu = element.closest("details");
     if (!menu) return;
     menu.open = false;
-    menu.querySelector("summary").focus();
+    menu.querySelector("summary")?.focus();
   }
   /** A checkbox row in a menu (.buzz-menu-item with a check indicator); it stays open to set several. */
-  function MenuCheck({ label, description = label, checked, onChange }) {
+  function MenuCheck({ label, description = label, checked, onChange }: { label: string; description?: string; checked: boolean; onChange: (checked: boolean) => void }) {
     return h("label", { className: "el-menu-item el-menu-check", title: description !== label ? description : undefined },
       h("input", { type: "checkbox", "aria-label": description, checked, onChange: (event) => onChange(event.target.checked) }),
       h("span", null, label));
@@ -1239,7 +1382,7 @@ export function apply(ctx) {
    * so the rest of the menu stays in sight.
    */
   const HIDDEN_LANES_SHOWN = 4;
-  function HiddenLanesMenu({ hidden, types, onShow }) {
+  function HiddenLanesMenu({ hidden, types, onShow }: { hidden: string[]; types: Map<string, string>; onShow: (names: string[]) => void }) {
     const [expanded, setExpanded] = useState(false);
     if (!hidden.length) return null;
     const collapsed = !expanded && hidden.length > HIDDEN_LANES_SHOWN;
@@ -1258,22 +1401,22 @@ export function apply(ctx) {
   }
 
   /** Text with the search's matches marked (text nodes only; the matched text in a <mark>). */
-  const marked = (text, term) => (term
+  const marked = (text: string, term: string) => (term
     ? highlightParts(text, term).map((part, index) => (part.match ? h("mark", { key: index, className: "el-match" }, part.text) : part.text))
     : text);
 
   /** A search's “More from Linear”: Linear's results not already shown, and a quiet line while it runs or when it failed. */
-  const moreStatusText = (more) => (more?.searching ? "Searching Linear…" : more?.failed ? "Couldn't reach Linear; showing saved issues" : "");
+  const moreStatusText = (more: SearchMore | null) => (more?.searching ? "Searching Linear…" : more?.failed ? "Couldn't reach Linear; showing saved issues" : "");
 
-  function IssueList({ issues, onOpen, groupByState = false, hidden = [], highlight = "", more = null }) {
+  function IssueList({ issues, onOpen, groupByState = false, hidden = [], highlight = "", more = null }: IssueListProps) {
     const groupId = React.useId();
-    const extra = (issue) => [
+    const extra = (issue: Issue) => [
       h("span", { key: "priority", className: "el-col-extra el-col-priority" }, issue.priorityLabel && issue.priorityLabel !== "No priority" ? issue.priorityLabel : "—"),
       !groupByState && h("span", { key: "assignee", className: "el-col-extra el-col-assignee" }, issue.assignee?.displayName ?? "Unassigned"),
       h("span", { key: "project", className: "el-col-extra el-col-project" }, issue.project?.name ?? "—"),
       h("span", { key: "updated", className: "el-col-extra el-col-updated" }, updatedLabel(issue.updatedAt)),
     ];
-    function renderRows(items, statusLabel) {
+    function renderRows(items: Issue[], statusLabel?: string) {
       return h("ul", { style: styles.list }, items.map((issue) => h("li", { key: issue.id },
         h("button", { type: "button", className: "el-issue-row", "data-open-issue": issue.id, "aria-describedby": statusLabel,
           "data-arrived": arrivedRecently(issue.id) || undefined,
@@ -1298,13 +1441,13 @@ export function apply(ctx) {
         h("span", { className: "el-col-extra" }, "Priority"), h("span", { className: "el-col-extra" }, "Assignee"),
         h("span", { className: "el-col-extra" }, "Project"), h("span", { className: "el-col-extra" }, "Updated")),
       renderRows(issues), moreGroup);
-    const groups = new Map();
+    const groups = new Map<string, Issue[]>();
     for (const issue of issues) {
       // The board's hidden lanes are hidden groups here too, so one choice holds in both views.
       if (hidden.includes(issue.state?.name)) continue;
       const key = JSON.stringify([issue.state?.name, issue.state?.type]);
       if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(issue);
+      groups.get(key)?.push(issue); // set just above: ?. only tells TypeScript so
     }
     return h("div", { className: "el-assignment-groups el-issue-list", "data-columns": "grouped" }, [...groups].map(([key, items], index) => {
       const statusLabel = `${groupId}-${index}`;
@@ -1324,24 +1467,24 @@ export function apply(ctx) {
    * moves past the drag threshold, so wheel and trackpad scrolling over a card always reach the lane.
    */
   function IssueBoard({ issues, teams, moving, moveErrors, onMove, onOpen, caption = null,
-    hidden = [], onHideLane = () => {}, highlight = "", more = null }) {
-    const board = useRef(null);
-    const moveFocus = useRef(null);
-    const preview = useRef(null);
-    const gesture = useRef(null);
+    hidden = [], onHideLane = () => {}, highlight = "", more = null }: IssueBoardProps) {
+    const board = useRef<HTMLDivElement>(null);
+    const moveFocus = useRef<{ id: string; selector: string } | null>(null);
+    const preview = useRef<HTMLDivElement>(null);
+    const gesture = useRef<Gesture | null>(null);
     const suppressClick = useRef(false);
-    const [dragging, setDragging] = useState(null);
-    const [target, setTarget] = useState(null);
+    const [dragging, setDragging] = useState<Issue | null>(null);
+    const [target, setTarget] = useState<DropTarget | null>(null);
     const teamStates = new Map(teams.map((team) => [team.id, team.states?.nodes ?? []]));
     const columns = boardColumns(teams.filter((team) => issues.some((issue) => issue.team?.id === team.id)));
-    const groups = new Map(columns.map((column) => [column.name, []]));
+    const groups = new Map(columns.map((column): [string, Issue[]] => [column.name, []]));
     for (const issue of issues) {
       if (!issue.state?.name) continue;
       if (!groups.has(issue.state.name)) {
         columns.push(issue.state);
         groups.set(issue.state.name, []);
       }
-      groups.get(issue.state.name).push(issue);
+      groups.get(issue.state.name)?.push(issue); // set just above: ?. only tells TypeScript so
     }
     for (const cards of groups.values()) {
       cards.sort((a, b) => a.sortOrder - b.sortOrder || a.identifier.localeCompare(b.identifier));
@@ -1352,16 +1495,16 @@ export function apply(ctx) {
     React.useLayoutEffect(() => {
       if (!hideFocus.current) return;
       hideFocus.current = false;
-      board.current?.parentElement?.querySelector(".el-view-menu > summary")?.focus();
+      board.current?.parentElement?.querySelector<HTMLElement>(".el-view-menu > summary")?.focus();
     }, [hidden]);
-    function hideLane(name) {
+    function hideLane(name: string) {
       hideFocus.current = true;
       onHideLane(name);
     }
 
-    function move(issue, name, index) {
+    function move(issue: Issue, name: string, index: number) {
       const focused = document.activeElement;
-      if (focused?.closest("[data-linear-card]")?.dataset.linearCard === issue.id) {
+      if (focused?.closest<HTMLElement>("[data-linear-card]")?.dataset.linearCard === issue.id) {
         moveFocus.current = { id: issue.id, selector: focused.closest("details") ? "summary" : ".el-card-title" };
       }
       const state = teamStates.get(issue.team?.id)?.find((item) => item.name === name);
@@ -1374,30 +1517,33 @@ export function apply(ctx) {
       // Crossing lanes remounts the card. Restore keyboard focus after both the move and a rollback.
       const focused = document.activeElement;
       if (focused === document.body) {
-        const card = [...board.current.querySelectorAll("[data-linear-card]")].find((node) => node.dataset.linearCard === pending.id);
-        card?.querySelector(pending.selector)?.focus();
-      } else if (focused?.closest("[data-linear-card]")?.dataset.linearCard !== pending.id) {
+        // The board is mounted while its layout effect runs: ?. only tells TypeScript so.
+        const card = [...board.current?.querySelectorAll<HTMLElement>("[data-linear-card]") ?? []].find((node) => node.dataset.linearCard === pending.id);
+        card?.querySelector<HTMLElement>(pending.selector)?.focus();
+      } else if (focused?.closest<HTMLElement>("[data-linear-card]")?.dataset.linearCard !== pending.id) {
         moveFocus.current = null;
       }
       if (!moving[pending.id]) moveFocus.current = null;
     }, [issues, moving]);
 
-    function jumpToLane(name) {
-      const lane = [...board.current.children].find((node) => node.dataset.linearState === name);
+    function jumpToLane(name: string) {
+      // A lane's data-linear-state, read as an attribute (as dataset reads it) since children are typed as any Element.
+      const lane = [...board.current?.children ?? []].find((node) => node.getAttribute("data-linear-state") === name);
       if (!lane) return;
-      lane.querySelector("h3").focus({ preventScroll: true });
+      lane.querySelector("h3")?.focus({ preventScroll: true });
       lane.scrollIntoView?.({ block: "nearest", inline: "start" });
     }
 
-    function hitTarget(event, id) {
-      const column = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-linear-state]");
+    function hitTarget(event: { clientX: number; clientY: number }, id: string): DropTarget | null {
+      const column = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-linear-state]");
       if (!column || !board.current?.contains(column)) return null;
-      const cards = [...column.querySelectorAll("[data-linear-card]")].filter((node) => node.dataset.linearCard !== id);
+      const cards = [...column.querySelectorAll<HTMLElement>("[data-linear-card]")].filter((node) => node.dataset.linearCard !== id);
       const before = cards.find((node) => {
         const box = node.getBoundingClientRect();
         return event.clientY < box.top + box.height / 2;
       });
-      return { name: column.dataset.linearState, before: before?.dataset.linearCard ?? null };
+      // The column matched [data-linear-state], so it has the attribute: ?? "" only tells TypeScript so.
+      return { name: column.dataset.linearState ?? "", before: before?.dataset.linearCard ?? null };
     }
 
     function clearDrag() {
@@ -1408,7 +1554,7 @@ export function apply(ctx) {
       setTarget(null);
     }
     useEffect(() => {
-      const escape = (event) => {
+      const escape = (event: KeyboardEvent) => {
         if (event.key === "Escape" && gesture.current) clearDrag();
       };
       window.addEventListener("keydown", escape);
@@ -1427,7 +1573,7 @@ export function apply(ctx) {
         preview.current.style.top = `${clientY + 12}px`;
       }
       const rect = board.current.getBoundingClientRect();
-      const speed = (point, start, end) => point < start + 36 ? -14 : point > end - 36 ? 14 : 0;
+      const speed = (point: number, start: number, end: number) => point < start + 36 ? -14 : point > end - 36 ? 14 : 0;
       if (clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom) {
         board.current.scrollLeft += speed(clientX, rect.left, rect.right);
         // Vertical scrolling belongs to the lane under the pointer.
@@ -1442,13 +1588,16 @@ export function apply(ctx) {
       drag.frame = window.requestAnimationFrame?.(drawDrag);
     }
 
-    function startPointer(event, issue) {
-      if (event.button !== 0 || gesture.current || moving[issue.id] || event.target.closest(".el-card-actions")) return;
+    function startPointer(event: ReactPointerEvent<HTMLElement>, issue: Issue) {
+      // A pointer event on a card targets an element in it (the DOM types any event's target as EventTarget).
+      const element = event.target as Element;
+      if (event.button !== 0 || gesture.current || moving[issue.id] || element.closest(".el-card-actions")) return;
       suppressClick.current = false;
-      // No capture yet: a press that does not move stays a click, and wheel scrolling is untouched.
-      gesture.current = { issue, pointerId: event.pointerId, x: event.clientX, y: event.clientY, element: event.target };
+      // No capture yet: a press that does not move stays a click, and wheel scrolling is untouched. clientX and
+      // clientY start at the press (movePointer sets them before anything reads them).
+      gesture.current = { issue, pointerId: event.pointerId, x: event.clientX, y: event.clientY, element, clientX: event.clientX, clientY: event.clientY };
     }
-    function movePointer(event) {
+    function movePointer(event: ReactPointerEvent<HTMLDivElement>) {
       const drag = gesture.current;
       if (!drag || event.pointerId !== drag.pointerId) return;
       drag.clientX = event.clientX;
@@ -1461,13 +1610,13 @@ export function apply(ctx) {
       setDragging(drag.issue);
       drawDrag();
     }
-    function endPointer(event) {
+    function endPointer(event: ReactPointerEvent<HTMLDivElement>) {
       const drag = gesture.current;
       if (!drag || drag.pointerId !== event.pointerId) return;
       const destination = drag.active && hitTarget(event, drag.issue.id);
       clearDrag();
       if (!destination) return;
-      const rest = groups.get(destination.name).filter((card) => card.id !== drag.issue.id);
+      const rest = (groups.get(destination.name) ?? []).filter((card) => card.id !== drag.issue.id);
       const index = destination.before ? rest.findIndex((card) => card.id === destination.before) : rest.length;
       if (index >= 0) move(drag.issue, destination.name, index);
     }
@@ -1478,9 +1627,9 @@ export function apply(ctx) {
         caption,
         h(MenuButton, { className: "el-jump", label: "Jump to lane", button: "Jump to lane" },
           lanes.map((column) => h("button", { key: column.name, type: "button", className: "el-menu-item", value: column.name,
-            "aria-label": `${column.name}, ${groups.get(column.name).length}`,
-            onClick: (event) => { event.currentTarget.closest("details").open = false; jumpToLane(column.name); } },
-          h(State, { state: column }), h("span", { className: "el-menu-hint" }, groups.get(column.name).length))))),
+            "aria-label": `${column.name}, ${groups.get(column.name)?.length}`,
+            onClick: (event) => { const menu = event.currentTarget.closest("details"); if (menu) menu.open = false; jumpToLane(column.name); } },
+          h(State, { state: column }), h("span", { className: "el-menu-hint" }, groups.get(column.name)?.length))))),
       h("div", {
       ref: board, style: styles.board, "aria-label": "Linear kanban board",
       onPointerMove: movePointer, onPointerUp: endPointer,
@@ -1495,7 +1644,7 @@ export function apply(ctx) {
       },
     },
       lanes.map((column) => {
-        const cards = groups.get(column.name);
+        const cards = groups.get(column.name) ?? []; // every lane has its group: ?? [] only tells TypeScript so
         const isTarget = target?.name === column.name;
         return h("section", {
           key: column.name, "data-linear-state": column.name, className: "el-column", style: styles.column,
@@ -1531,12 +1680,12 @@ export function apply(ctx) {
               h("div", { className: "el-card-meta" },
                 issue.priorityLabel && h("span", null, issue.priorityLabel),
                 issue.project?.name && h("span", null, issue.project.name)),
-              h("details", { className: "el-card-actions", onKeyDown(event) {
+              h<DetailsHTMLAttributes<HTMLDetailsElement>, HTMLDetailsElement>("details", { className: "el-card-actions", onKeyDown(event) {
                 if (event.key !== "Escape" || !event.currentTarget.open) return;
                 event.preventDefault();
                 event.stopPropagation();
                 event.currentTarget.open = false;
-                event.currentTarget.querySelector("summary").focus();
+                event.currentTarget.querySelector("summary")?.focus();
               } },
                 h("summary", { "aria-label": `Move ${issue.identifier}`, title: "Move issue" },
                   h("svg", { width: 16, height: 16, viewBox: "0 0 16 16", fill: "currentColor", "aria-hidden": true },
@@ -1544,7 +1693,7 @@ export function apply(ctx) {
                 h("div", { className: "el-move-menu" },
                   h("button", { type: "button", disabled: busy || index === 0, onClick: () => move(issue, column.name, index - 1) }, "Move up"),
                   h("button", { type: "button", disabled: busy || index === cards.length - 1, onClick: () => move(issue, column.name, index + 1) }, "Move down"),
-                  h("label", { style: styles.meta }, "Workflow state", h("select", { "aria-label": `Move ${issue.identifier} to workflow state`, value: issue.state.id,
+                  h("label", { style: styles.meta }, "Workflow state", h<SelectHTMLAttributes<HTMLSelectElement>, HTMLSelectElement>("select", { "aria-label": `Move ${issue.identifier} to workflow state`, value: issue.state.id,
                     disabled: busy || !states.length, style: boardSelectStyle,
                     onChange: (event) => {
                       const state = states.find((item) => item.id === event.target.value);
@@ -1574,19 +1723,20 @@ export function apply(ctx) {
         `${dragging.identifier} · ${dragging.title}`)));
   }
 
-  function readLastSeen() {
-    try { return localStorage.getItem(LAST_SEEN_STORAGE); } catch { return null; }
+  // "" when none is stored: its one caller replaces any empty value at once, as it replaced null.
+  function readLastSeen(): string {
+    try { return localStorage.getItem(LAST_SEEN_STORAGE) ?? ""; } catch { return ""; }
   }
-  function writeLastSeen(value) {
+  function writeLastSeen(value: string) {
     try { localStorage.setItem(LAST_SEEN_STORAGE, value); } catch { /* The summary works for this visit without storage. */ }
   }
   function readCaughtUpStates() {
     try {
       const value = JSON.parse(localStorage.getItem(CAUGHT_UP_STATES_STORAGE) ?? "null");
-      return typeof value?.at === "string" && value.states && typeof value.states === "object" ? value : null;
+      return isCaughtUpStates(value) ? value : null;
     } catch { return null; }
   }
-  function writeCaughtUpStates(value) {
+  function writeCaughtUpStates(value: CaughtUpStates) {
     try { localStorage.setItem(CAUGHT_UP_STATES_STORAGE, JSON.stringify(value)); } catch { /* Changes then read "updated". */ }
   }
 
@@ -1595,15 +1745,15 @@ export function apply(ctx) {
   // issues it loads; the card loads them itself when the page is not open (every 5 minutes while shown).
   // `baseline` is every assigned issue's status when the person caught up (caughtUpStates), so a row
   // can say whether its issue is new, moved or otherwise updated.
-  const forYou = { issues: null, lastSeen: readLastSeen(), baseline: readCaughtUpStates(), error: "", version: 0 };
+  const forYou: ForYouStore = { issues: null, lastSeen: readLastSeen(), baseline: readCaughtUpStates(), error: "", version: 0 };
   // The first visit records a baseline; changes show from the next visit on. Its statuses are the
   // first issues loaded.
   let forYouFirstVisit = false;
   if (!forYou.lastSeen) { forYou.lastSeen = new Date().toISOString(); writeLastSeen(forYou.lastSeen); forYouFirstVisit = true; }
-  const forYouListeners = new Set();
-  const subscribeForYou = (listener) => { forYouListeners.add(listener); return () => forYouListeners.delete(listener); };
+  const forYouListeners = new Set<() => void>();
+  const subscribeForYou = (listener: () => void) => { forYouListeners.add(listener); return () => forYouListeners.delete(listener); };
   const forYouVersion = () => forYou.version;
-  const setForYou = (patch) => {
+  const setForYou = (patch: Partial<ForYouStore>) => {
     Object.assign(forYou, patch);
     if (forYouFirstVisit && patch.issues) {
       forYouFirstVisit = false;
@@ -1614,12 +1764,12 @@ export function apply(ctx) {
     for (const listener of [...forYouListeners]) { try { listener(); } catch { /* one listener must not stop the rest */ } }
   };
   const forYouChanged = () => changedSince(forYou.issues ?? [], forYou.lastSeen);
-  let forYouLoading = null;
+  let forYouLoading: Promise<void> | null = null;
   function loadForYou() {
     if (!currentKey || forYouLoading) return forYouLoading;
     forYouLoading = linearQuery(queryHost, currentKey, QUERIES.assigned, { filter: { state: { type: { nin: ["completed", "canceled"] } } }, after: null })
       .then((data) => setForYou({ issues: data.viewer.assignedIssues.nodes ?? [], error: "" }))
-      .catch((error) => setForYou({ error: error instanceof Error ? error.message : String(error) }))
+      .catch((error: unknown) => setForYou({ error: error instanceof Error ? error.message : String(error) }))
       .finally(() => { forYouLoading = null; });
     return forYouLoading;
   }
@@ -1634,13 +1784,13 @@ export function apply(ctx) {
   }
   /** The changed issues, newest first, each with what changed (forYouChange). */
   const forYouChanges = () => forYouChanged().map((issue) => ({ issue, change: forYouChange(issue, forYou.baseline, forYou.lastSeen) }));
-  const forYouAgo = (issue) => { const age = forYouAge(issue.updatedAt); return age === "now" ? "just now" : `${age} ago`; };
+  const forYouAgo = (issue: { updatedAt: string }) => { const age = forYouAge(issue.updatedAt); return age === "now" ? "just now" : `${age} ago`; };
   /** The full story of a row, for its tooltip: "GRO-1449 Confirm … / Moved Backlog → In Progress · 58m ago". */
-  const forYouTooltip = (issue, change) => `${issue.identifier} ${issue.title}\n${forYouChangeText(issue, change)} · ${forYouAgo(issue)}`;
+  const forYouTooltip = (issue: Issue, change: ForYouChange) => `${issue.identifier} ${issue.title}\n${forYouChangeText(issue, change)} · ${forYouAgo(issue)}`;
   /** Opens the issue in the side panel beside the Linear page (see LinearPage). */
-  const forYouDestination = (issue) => ({ version: 1, kind: "plugin", pluginId: PLUGIN_ID, pageId: PAGE_ID, params: { issue: issue.identifier, in: "panel" } });
+  const forYouDestination = (issue: Issue): PluginTarget => ({ version: 1, kind: "plugin", pluginId: PLUGIN_ID, pageId: PAGE_ID, params: { issue: issue.identifier, in: "panel" } });
   /** The Linear page itself: the key form, and every assigned issue. */
-  const linearPageDestination = { version: 1, kind: "plugin", pluginId: PLUGIN_ID, pageId: PAGE_ID };
+  const linearPageDestination: PluginTarget = { version: 1, kind: "plugin", pluginId: PLUGIN_ID, pageId: PAGE_ID };
 
   // Buzz's own panel workspace and split for a plugin page (ctx.panels.ui, upstream
   // src/features/panels/service.ts and usePanelSplit.tsx). ctx.panels.requestOpen opens a panel only
@@ -1657,19 +1807,19 @@ export function apply(ctx) {
   // changed are in its tooltip and the summary line.
 
   /** Text colour of a workflow state's glyph, by Linear state type, from Buzz's own tokens. */
-  const STATE_TONE = {
+  const STATE_TONE: Record<string, string> = {
     triage: "var(--orange-11, var(--text-metadata))",
     started: "var(--amber-11, #efc078)",
     completed: "var(--accent-11, var(--text-metadata))",
     canceled: "var(--neutral-10, var(--text-metadata))",
   };
   /** A Row's leading icon slot, the size of Buzz's own sidebar icons (.sidebarIcon, 1.125rem). */
-  const rowIconSlot = (children, props = {}) => h("span", {
+  const rowIconSlot = (children: ReactNode, props: HTMLAttributes<HTMLSpanElement> = {}) => h("span", {
     ...props,
     style: { display: "inline-grid", placeItems: "center", width: "1.125rem", height: "1.125rem", flex: "0 0 1.125rem", ...props.style },
   }, children);
   /** The issue's status as Linear draws it, named for assistive technology. */
-  const forYouStateIcon = (issue) => rowIconSlot(
+  const forYouStateIcon = (issue: Issue) => rowIconSlot(
     stateGlyph(issue.state?.type, { width: "0.875rem", height: "0.875rem" }),
     { role: "img", "aria-label": issue.state?.name || "No status", style: { color: STATE_TONE[issue.state?.type] ?? "var(--icon-subtle, var(--text-metadata))" } },
   );
@@ -1677,7 +1827,7 @@ export function apply(ctx) {
    * Quiet card text, set like Buzz's own card notices (.contributionFeedback: body-sm) in the metadata
    * colour, and inset to start where a Row's icon starts (SidebarFrame.module.css row padding).
    */
-  const quietStyle = {
+  const quietStyle: CSSProperties = {
     margin: 0,
     padding: "var(--space-1, 4px) var(--sidebar-row-inset, var(--space-3, 12px)) var(--space-1, 4px) calc(var(--space-2, 8px) + var(--space-half, 2px) - var(--channel-row-fill-start, 0px))",
     marginInlineStart: "var(--channel-row-fill-start, 0px)",
@@ -1687,7 +1837,7 @@ export function apply(ctx) {
     letterSpacing: "var(--text-body-sm--letter-spacing, normal)",
   };
   /** The summary above the rows is metadata, set in Buzz's caption size so it stays one quiet line. */
-  const summaryStyle = {
+  const summaryStyle: CSSProperties = {
     ...quietStyle,
     fontSize: "var(--text-caption, 0.75rem)",
     lineHeight: "var(--text-caption--line-height, 1rem)",
@@ -1698,7 +1848,7 @@ export function apply(ctx) {
     h("circle", { cx: 12, cy: 12, r: 9 }), h("path", { d: "m6 15 9-9M8 18 10-10M5 11l6-6" }));
 
   /** The body of the "Linear · For you" card in Buzz's sidebar; Buzz draws the title, collapse and Mark all as seen. */
-  function ForYouCard({ Row }) {
+  function ForYouCard({ Row }: SidebarCardBodyProps) {
     React.useSyncExternalStore(subscribeForYou, forYouVersion, forYouVersion);
     const key = useKey();
     useEffect(() => {
@@ -1707,10 +1857,10 @@ export function apply(ctx) {
       const timer = setInterval(() => void loadForYou(), FOR_YOU_REFRESH_MS);
       return () => clearInterval(timer);
     }, [key]);
-    const quiet = (text, role) => h("p", { role, style: quietStyle }, text);
+    const quiet = (text: string, role?: string) => h("p", { role, style: quietStyle }, text);
     // A row that opens the Linear page: its mark when it is the card's action, an empty icon slot when
     // it continues the issue rows, so its label lines up with their titles.
-    const openLinear = (label, icon = linearMark()) =>
+    const openLinear = (label: string, icon: ReactNode = linearMark()) =>
       h(Row, { key: "open-linear", label, icon: rowIconSlot(icon, { "aria-hidden": "true" }), destination: linearPageDestination });
     if (!key) {
       return h(React.Fragment, null,
@@ -1750,17 +1900,17 @@ export function apply(ctx) {
     style: { position: "relative", display: "inline-grid", height: "1rem", flex: "0 0 auto", placeItems: "center", lineHeight: 1 },
   }, linearMark());
   function registerForYouCard() {
-    let sections;
+    let sections: unknown;
     try { sections = ctx.reflect?.get?.("sidebarSections"); } catch { sections = undefined; }
     const title = "Linear · For you";
     const icon = forYouHeaderIcon();
     const actions = [{ id: "got-it", label: "Mark all as seen", icon: checkIcon(), onSelect: caughtUp }];
     try {
-      if (typeof sections?.registerCard === "function") {
+      if (hasRegisterCard(sections)) {
         sections.registerCard({ id: "linear-for-you", title, icon, actions, component: ForYouCard });
         sidebarCards = true;
-      } else if (typeof sections?.register === "function") {
-        let rows = [];
+      } else if (hasRegister<ForYouRow>(sections)) {
+        let rows: ForYouRow[] = [];
         let rowsVersion = -1;
         sections.register({
           version: 1, id: "linear-for-you", title, icon, actions,
@@ -1776,14 +1926,14 @@ export function apply(ctx) {
               }
               return rows;
             },
-            subscribe(listener) {
+            subscribe(listener: () => void) {
               if (forYou.issues === null) void loadForYou();
               const timer = setInterval(() => void loadForYou(), FOR_YOU_REFRESH_MS);
               const off = subscribeForYou(listener);
               return () => { clearInterval(timer); off(); };
             },
           },
-          select: (row) => (row.issue ? forYouDestination(row.issue) : linearPageDestination),
+          select: (row: ForYouRow) => (row.issue ? forYouDestination(row.issue) : linearPageDestination),
         });
         sidebarCards = true;
       }
@@ -1796,7 +1946,7 @@ export function apply(ctx) {
    * Fallback for hosts without sidebar cards: one simple section on top of the list, with every changed
    * issue and Mark all as seen, or one quiet line when nothing changed.
    */
-  function SinceLastLooked({ onOpen }) {
+  function SinceLastLooked({ onOpen }: { onOpen: (issue: Issue, element: HTMLElement) => void }) {
     React.useSyncExternalStore(subscribeForYou, forYouVersion, forYouVersion);
     const changes = forYouChanges();
     if (!changes.length) return h("p", { className: "el-since el-since-quiet", style: styles.meta }, "You’re all caught up.");
@@ -1817,18 +1967,18 @@ export function apply(ctx) {
   const agentThreadUi = (() => { try { return conversationUi?.Thread; } catch { return undefined; } })();
   const canAgentChat = typeof ctx.agents?.snapshot === "function";
   const canAgentPanel = canPanel && typeof agentThreadUi === "function" && typeof ctx.conversation?.publish === "function";
-  const subscribeAgents = (listener) => {
+  const subscribeAgents = (listener: () => void) => {
     try { return ctx.agents?.subscribe?.(listener) ?? (() => {}); } catch { return () => {}; }
   };
   const agentsSnapshot = () => { try { return ctx.agents?.snapshot?.() ?? null; } catch { return null; } };
-  const navigationScope = (scope) => {
+  const navigationScope = (scope: string) => {
     const at = scope.lastIndexOf(":");
     return { communityOrigin: scope.slice(0, at), viewer: scope.slice(at + 1) };
   };
   const subscribeNothing = () => () => {};
   const noAgents = () => null;
 
-  function AgentAvatar({ agent }) {
+  function AgentAvatar({ agent }: { agent: LocalAgent | null }) {
     const [failed, setFailed] = useState(false);
     const picture = typeof agent?.picture === "string" && /^(?:https:|data:image\/)/.test(agent.picture) && !failed ? agent.picture : "";
     return h("span", { className: "el-agent-avatar", "aria-hidden": true },
@@ -1836,8 +1986,8 @@ export function apply(ctx) {
   }
 
   /** Catches a failing embedded Buzz thread so the Linear page keeps working; offers the DM instead. */
-  class AgentThreadBoundary extends React.Component {
-    constructor(props) { super(props); this.state = { failed: false }; }
+  class AgentThreadBoundary extends React.Component<{ openDm: () => void; children?: ReactNode }, { failed: boolean }> {
+    constructor(props: { openDm: () => void; children?: ReactNode }) { super(props); this.state = { failed: false }; }
     static getDerivedStateFromError() { return { failed: true }; }
     componentDidCatch() {}
     render() {
@@ -1847,15 +1997,16 @@ export function apply(ctx) {
     }
   }
 
-  function AgentPanel({ agents, agent, choose, connection, view, shared, setShared, thread, saveThread }) {
+  function AgentPanel({ agents, agent, choose, connection, view, shared, setShared, thread, saveThread }: AgentPanelProps) {
     const session = connection?.status === "ready" ? connection.session : null;
-    const scope = connection?.status === "ready" ? connection.scope : "";
+    // A ready relay has its scope: ?? "" only tells TypeScript so.
+    const scope = connection?.status === "ready" ? connection.scope ?? "" : "";
     const [draft, setDraft] = useState("");
     const [sending, setSending] = useState(false);
     const [error, setError] = useState("");
     const [navigationError, setNavigationError] = useState("");
-    const pending = useRef(null);
-    const field = useRef(null);
+    const pending = useRef<AbortController | null>(null);
+    const field = useRef<HTMLTextAreaElement>(null);
     useEffect(() => () => pending.current?.abort(), []);
     useEffect(() => { setError(""); setDraft(""); }, [agent?.pubkey]);
     async function openDm() {
@@ -1865,7 +2016,7 @@ export function apply(ctx) {
         messageId: thread.rootId, threadRootId: thread.rootId });
       if (!result || result.status !== "opened") setNavigationError(result?.reason ?? "Buzz could not open the DM.");
     }
-    async function send(event) {
+    async function send(event: { preventDefault(): void }) {
       event.preventDefault();
       const text = draft.trim();
       if (!text || sending || !agent || !session) return;
@@ -1887,7 +2038,7 @@ export function apply(ctx) {
         saveThread(agent.pubkey, { channelId, rootId });
         setDraft("");
       } catch (failure) {
-        if (!controller.signal.aborted) setError(`Could not send: ${String(failure?.message ?? failure).replace(/\.?$/, ".")}`);
+        if (!controller.signal.aborted) setError(`Could not send: ${String(fieldOf(failure, "message") ?? failure).replace(/\.?$/, ".")}`);
       } finally {
         if (pending.current === controller) { pending.current = null; setSending(false); }
       }
@@ -1896,7 +2047,7 @@ export function apply(ctx) {
       h("span", { className: "el-agent-where" }, "Linear · thread in your DM"),
       thread ? h("button", { type: "button", className: "el-agent-link", onClick: openDm }, "Open in DM") : null,
       agents.length > 1 ? h("label", { className: "el-agent-picker" }, h("span", { className: "el-visually-hidden" }, "Agent"),
-        h("select", { value: agent?.pubkey ?? "", onChange: (event) => choose(event.target.value) },
+        h<SelectHTMLAttributes<HTMLSelectElement>, HTMLSelectElement>("select", { value: agent?.pubkey ?? "", onChange: (event) => choose(event.target.value) },
           agents.map((item) => h("option", { key: item.pubkey, value: item.pubkey }, item.name || "Agent")))) : null);
     const label = viewLabel(view);
     const contextChip = label
@@ -1905,21 +2056,22 @@ export function apply(ctx) {
             h("button", { type: "button", "aria-label": "Stop sharing what you are viewing", title: "Stop sharing", onClick: () => setShared(false) }, "×"))
         : h("button", { type: "button", className: "el-agent-chip", "data-context-off": "", onClick: () => setShared(true) }, "Share what you are viewing")
       : null;
-    let body;
-    if (!agents.length) {
+    let body: ReactElement;
+    // agent is the chosen agent or the first, so it is there whenever agents are: the second test only tells TypeScript so.
+    if (!agents.length || !agent) {
       body = h("div", { className: "el-agent-empty", role: "status" },
         h("strong", null, "No agent is running in this Buzz"),
         h("p", null, "Linear’s tools reach only agents that run here. Start one of your agents in Buzz, then ask it about Linear from this tab."));
     } else if (!session) {
       body = h("p", { className: "el-agent-empty", role: "status" }, "Connecting to Buzz…");
-    } else if (thread) {
+    } else if (thread && agentThreadUi) { // this tab exists only where Buzz has its Thread (canAgentPanel)
       body = h(React.Fragment, null,
         h("div", { className: "el-agent-context" }, contextChip),
         h("div", { className: "el-agent-thread" },
           h(AgentThreadBoundary, { key: `${thread.channelId} ${thread.rootId}`, openDm },
             h(agentThreadUi, { session, scope, channelId: thread.channelId, channelName: agent.name, messageId: thread.rootId }))));
     } else {
-      const suggestions = [["Create an issue", "Create an issue: "], ["Move an issue", "Move an issue to "], ["What’s blocked?", "What’s blocked?"]];
+      const suggestions: [string, string][] = [["Create an issue", "Create an issue: "], ["Move an issue", "Move an issue to "], ["What’s blocked?", "What’s blocked?"]];
       body = h(React.Fragment, null,
         h("div", { className: "el-agent-empty el-agent-start" },
           h(AgentAvatar, { agent }),
@@ -1929,10 +2081,11 @@ export function apply(ctx) {
           h("div", { className: "el-agent-context" }, contextChip,
             suggestions.map(([name, text]) => h("button", { key: name, type: "button", className: "el-agent-chip", "data-suggestion": "",
               onClick: () => { setDraft(text); field.current?.focus(); } }, name))),
-          h("textarea", { ref: field, rows: 2, value: draft, "aria-label": `Message ${agent.name || "agent"}`,
+          h<TextareaHTMLAttributes<HTMLTextAreaElement>, HTMLTextAreaElement>("textarea", { ref: field, rows: 2, value: draft, "aria-label": `Message ${agent.name || "agent"}`,
             placeholder: `Ask ${agent.name || "your agent"} about Linear…`, disabled: sending,
             onChange: (event) => setDraft(event.target.value),
-            onKeyDown: (event) => { if (event.key === "Enter" && !event.shiftKey && !event.isComposing) send(event); } }),
+            // React's keyboard event has no isComposing (the native event has), so this reads undefined, as it always has.
+            onKeyDown: (event) => { if (event.key === "Enter" && !event.shiftKey && !fieldOf(event, "isComposing")) send(event); } }),
           h("div", { className: "el-agent-actions" },
             error ? h("span", { role: "alert" }, error) : null,
             h("button", { type: "submit", disabled: sending || !draft.trim() }, sending ? "Sending…" : "Send"))));
@@ -1941,7 +2094,7 @@ export function apply(ctx) {
       header, navigationError ? h("p", { role: "alert", className: "el-agent-error" }, navigationError) : null, body);
   }
 
-  function LinearPage({ navigation } = {}) {
+  function LinearPage({ navigation }: LinearPageProps = {}) {
     const relayConnection = React.useSyncExternalStore(
       ctx.relay?.subscribe ?? (() => () => {}), ctx.relay?.snapshot ?? (() => null), ctx.relay?.snapshot ?? (() => null),
     );
@@ -1951,14 +2104,15 @@ export function apply(ctx) {
     const routeIssue = route && !routePanel ? route.issue : null;
     const key = useKey();
     // Issues opened from the list or board: tabs in Buzz's own panel workspace beside them (see canPanel).
-    const [tabs, setTabs] = useState(() => (routePanel ? [route.issue] : []));
-    const [tab, setTab] = useState(() => (routePanel ? route.issue : null));
-    const split = canPanel ? panelUi.useSplit(relayConnection?.scope, "enrichlayer.linear.issue", 440, 316) : null;
-    function openInPanel(identifier) {
+    // routePanel implies route, and canPanel implies panelUi: the extra tests only tell TypeScript so.
+    const [tabs, setTabs] = useState<string[]>(() => (route && routePanel ? [route.issue] : []));
+    const [tab, setTab] = useState<string | null>(() => (route && routePanel ? route.issue : null));
+    const split = canPanel && panelUi ? panelUi.useSplit(relayConnection?.scope, "enrichlayer.linear.issue", 440, 316) : null;
+    function openInPanel(identifier: string) {
       setTabs((current) => (current.includes(identifier) ? current : [...current, identifier]));
       setTab(identifier);
     }
-    function closeTab(identifier) {
+    function closeTab(identifier: string) {
       setTabs((current) => {
         const next = current.filter((id) => id !== identifier);
         setTab((selected) => (selected === identifier ? next.at(-1) ?? (agentOpenRef.current ? AGENT_TAB : null) : selected));
@@ -1974,10 +2128,10 @@ export function apply(ctx) {
     const agentsState = React.useSyncExternalStore(canAgentChat ? subscribeAgents : subscribeNothing, canAgentChat ? agentsSnapshot : noAgents,
       canAgentChat ? agentsSnapshot : noAgents);
     const viewer = relayConnection?.status === "ready" ? relayConnection.session?.viewer : undefined;
-    const agentScope = relayConnection?.status === "ready" ? relayConnection.scope : "";
+    const agentScope = relayConnection?.status === "ready" ? relayConnection.scope ?? "" : ""; // see AgentPanel's scope
     const agents = React.useMemo(() => localAgents(agentsState, viewer), [agentsState, viewer]);
     const [agentPrefs, setAgentPrefs] = useState(() => readAgentPrefs(globalThis.localStorage));
-    const updateAgentPrefs = (change) => setAgentPrefs((current) => {
+    const updateAgentPrefs = (change: (prefs: AgentPrefs) => AgentPrefs) => setAgentPrefs((current) => {
       const next = change(current);
       writeAgentPrefs(globalThis.localStorage, next);
       return next;
@@ -1992,12 +2146,12 @@ export function apply(ctx) {
     // the channels object (never detached) and the snapshot is a plain string, so it is stable between renders.
     const watchedChannels = showAgent && relayConnection?.status === "ready" ? relayConnection.session?.channels ?? null : null;
     const storedChannelId = storedThread?.channelId ?? "";
-    const subscribeThreadChannel = React.useCallback((listener) => {
+    const subscribeThreadChannel = React.useCallback((listener: () => void) => {
       try { return watchedChannels?.subscribeList?.(listener) ?? (() => {}); } catch { return () => {}; }
     }, [watchedChannels]);
     const threadChannelSnapshot = React.useCallback(() => {
       if (!watchedChannels || !storedChannelId) return "unknown";
-      let list;
+      let list: ChannelList | undefined;
       try { list = watchedChannels.list?.(); } catch { return "unknown"; }
       if (!Array.isArray(list?.channels) || (list.status && list.status !== "ready")) return "unknown";
       return list.channels.some((channel) => channel.id === storedChannelId && !channel.archived) ? "open" : "gone";
@@ -2007,7 +2161,7 @@ export function apply(ctx) {
     const agentThread = storedThread && threadChannel !== "gone" ? storedThread : null;
     const [shareView, setShareView] = useState(true);
     const [agentNote, setAgentNote] = useState("");
-    function setAgentBeta(on) {
+    function setAgentBeta(on: boolean) {
       writeAgentBeta(globalThis.localStorage, betaPerson, on);
       setAgentBetaRevision((revision) => revision + 1);
       if (!on) {
@@ -2032,14 +2186,14 @@ export function apply(ctx) {
       // Older Buzz without the embedded thread: open the DM itself, never a broken panel.
       if (!agent) return setAgentNote("No agent is running in this Buzz.");
       const session = relayConnection?.status === "ready" ? relayConnection.session : null;
-      let channels;
+      let channels: ChannelList["channels"] | null;
       try {
         channels = session?.channels ? (await readyChannelList(session.channels)).channels : null;
       } catch (failure) {
-        return setAgentNote(String(failure?.message ?? failure));
+        return setAgentNote(String(fieldOf(failure, "message") ?? failure));
       }
       const storedOpen = storedThread && channels?.some((channel) => channel.id === storedThread.channelId && !channel.archived);
-      const dm = storedOpen ? storedThread : (() => {
+      const dm: { channelId: string; rootId?: string } | null = storedOpen ? storedThread : (() => {
         const found = directMessageWith(channels, agent.pubkey);
         return found ? { channelId: found.id } : null;
       })();
@@ -2055,19 +2209,19 @@ export function apply(ctx) {
           h(AgentAvatar, { agent }), h("span", { className: "el-agent-label" }, "Ask agent")),
           agentNote ? h("span", { role: "status", className: "el-agent-note" }, agentNote) : null)
       : null;
-    useEffect(() => { if (routePanel) openInPanel(route.issue); }, [routePanel, route?.issue, navigation?.target]);
-    const operations = useRef(new Map());
+    useEffect(() => { if (route && routePanel) openInPanel(route.issue); }, [routePanel, route?.issue, navigation?.target]); // see tabs
+    const operations = useRef(new Map<string | undefined, MoveOperation>());
     const [draft, setDraft] = useState("");
     // The search runs over saved and loaded issues as the person types; Enter asks Linear at once.
     const term = draft.trim();
     const [searchNow, setSearchNow] = useState(0);
     // A team filter tag in the search field (typed as "GRO:") on My issues: the workspace search keeps to that team.
     // A team board already searches only its team, so there "GRO:" stays text.
-    const [pickedSearchTeam, setSearchTeam] = useState(null);
+    const [pickedSearchTeam, setSearchTeam] = useState<TeamSummary | null>(null);
     const searchInputId = React.useId();
-    const [openId, setOpenId] = useState(routeIssue);
-    const browsePage = useRef(null);
-    const origin = useRef(null);
+    const [openId, setOpenId] = useState<string | null>(routeIssue);
+    const browsePage = useRef<HTMLElement>(null);
+    const origin = useRef<ReturnOrigin | null>(null);
     const returning = useRef(false);
     useEffect(() => {
       origin.current = null;
@@ -2076,7 +2230,7 @@ export function apply(ctx) {
     }, [routeIssue]);
     // Which board (My issues or one team) and each board's hidden lanes, remembered on this device.
     const [boardPrefs, setBoardPrefs] = useState(() => readBoardPrefs(globalThis.localStorage));
-    function updateBoardPrefs(next) {
+    function updateBoardPrefs(next: BoardPrefs) {
       setBoardPrefs(next);
       writeBoardPrefs(globalThis.localStorage, next);
     }
@@ -2084,14 +2238,14 @@ export function apply(ctx) {
     const searchTeam = team ? null : pickedSearchTeam;
     useEffect(() => { if (team) setSearchTeam(null); }, [team?.id]);
     const hiddenLanes = boardPrefs.hidden[boardScopeKey(team)] ?? [];
-    const hideLane = (name) => updateBoardPrefs(withLaneHidden(boardPrefs, team, name, true));
-    const showLanes = (names) => updateBoardPrefs(names.reduce((prefs, name) => withLaneHidden(prefs, team, name, false), boardPrefs));
+    const hideLane = (name: string) => updateBoardPrefs(withLaneHidden(boardPrefs, team, name, true));
+    const showLanes = (names: string[]) => updateBoardPrefs(names.reduce((prefs, name) => withLaneHidden(prefs, team, name, false), boardPrefs));
     const [view, setView] = useState("list");
     const [includeClosed, setIncludeClosed] = useState(false);
-    const resultHeading = useRef(null);
-    const [overrides, setOverrides] = useState(new Map());
-    const [moving, setMoving] = useState({});
-    const [moveErrors, setMoveErrors] = useState({});
+    const resultHeading = useRef<HTMLHeadingElement>(null);
+    const [overrides, setOverrides] = useState(new Map<string, Issue>());
+    const [moving, setMoving] = useState<Record<string, boolean>>({});
+    const [moveErrors, setMoveErrors] = useState<Record<string, string>>({});
     const searching = term.length > 0;
     const browseRead = browseRequest({ includeClosed, team });
     const baseVariables = browseRead.variables;
@@ -2100,7 +2254,7 @@ export function apply(ctx) {
     const operationScope = React.useMemo(() => Symbol("Linear board view"), [key, scope]);
     const scopeRef = useRef(operationScope);
     scopeRef.current = operationScope;
-    const [state, retry] = useLinear(
+    const [state, retry] = useLinear<BrowseData>(
       key,
       QUERIES[browseRead.query],
       baseVariables,
@@ -2121,7 +2275,7 @@ export function apply(ctx) {
     const currentIssues = connection?.nodes ?? [];
     const firstCursor = connection?.pageInfo?.hasNextPage ? connection.pageInfo.endCursor ?? null : null;
     // status: "loading" (rows still arriving), "refreshing" (re-reading pages already shown), "done" or "error".
-    const [paging, setPaging] = useState({ scope: "", nodes: [], status: "done", capped: false, error: "" });
+    const [paging, setPaging] = useState<PagingState>({ scope: "", nodes: [], status: "done", capped: false, error: "" });
     const [pagingAttempt, setPagingAttempt] = useState(0);
     const pagingRef = useRef(paging);
     pagingRef.current = paging;
@@ -2137,19 +2291,19 @@ export function apply(ctx) {
       const shown = pagingRef.current.scope === pagingScope ? pagingRef.current.nodes : morePagesCache.get(pagingScope) ?? [];
       const status = shown.length ? "refreshing" : "loading";
       // Rows only ever appear: what is on screen stays until the new pages hold at least as many.
-      const publish = (nodes, next) => setPaging((prev) => {
+      const publish = (nodes: Issue[], next: Pick<PagingState, "status"> & Partial<PagingState>) => setPaging((prev) => {
         const kept = prev.scope === pagingScope && prev.nodes.length > nodes.length ? prev.nodes : nodes;
         return { scope: pagingScope, capped: false, error: "", ...next, nodes: kept };
       });
       setPaging({ scope: pagingScope, nodes: shown, status, capped: false, error: "" });
       (async () => {
-        const nodes = [];
-        let cursor = firstCursor;
+        const nodes: Issue[] = [];
+        let cursor: string | null = firstCursor;
         try {
           while (cursor && nodes.length < room) {
-            const data = await linearQuery(queryHost, key, QUERIES[browseRead.query], { ...baseVariables, after: cursor });
+            const data: BrowseData = await linearQuery<BrowseData>(queryHost, key, QUERIES[browseRead.query], { ...baseVariables, after: cursor });
             if (cancelled) return;
-            const page = browseConnection(browseRead.query, data);
+            const page: Connection<Issue> = browseConnection(browseRead.query, data);
             nodes.push(...page.nodes);
             cursor = page.pageInfo?.hasNextPage ? page.pageInfo.endCursor ?? null : null;
             if (cursor && nodes.length < room) publish(nodes.slice(0, room), { status });
@@ -2158,13 +2312,14 @@ export function apply(ctx) {
           rememberMorePages(pagingScope, loaded);
           setPaging({ scope: pagingScope, nodes: loaded, status: "done", capped: Boolean(cursor) || nodes.length > room, error: "" });
         } catch (error) {
-          if (!cancelled) publish(nodes.slice(0, room), { status: "error", error: error.message });
+          // Every error here is an Error (linearQuery's or the code's), so this is its message, as before.
+          if (!cancelled) publish(nodes.slice(0, room), { status: "error", error: error instanceof Error ? error.message : String(error) });
         }
       })();
       return () => { cancelled = true; };
     }, [pagingScope, state.status === "ready", firstCursor, currentIssues.length, pagingAttempt]);
     useEffect(() => {
-      setOverrides(new Map());
+      setOverrides(new Map<string, Issue>());
       setMoving({});
       setMoveErrors({});
     }, [key, scope]);
@@ -2172,17 +2327,17 @@ export function apply(ctx) {
 
     // The assigned list (not a search) also feeds "For you", so the sidebar card stays in step with the page.
     useEffect(() => {
-      if (!team && !includeClosed && state.status === "ready") setForYou({ issues: state.data.viewer.assignedIssues.nodes ?? [], error: "" });
+      if (!team && !includeClosed && state.status === "ready") setForYou({ issues: browseConnection(browseRead.query, state.data).nodes ?? [], error: "" }); // the assigned read here (no team)
     }, [state.status, state.data, includeClosed, team]);
 
     function retryIssues() {
       setPagingAttempt((n) => n + 1);
-      setOverrides(new Map());
+      setOverrides(new Map<string, Issue>());
       setMoveErrors({});
       retry();
     }
 
-    async function moveIssue(issue, targetState, targetName, cards, index) {
+    async function moveIssue(issue: Issue, targetState: WorkflowState | undefined, targetName: string, cards: Issue[], index: number) {
       if (!targetState) {
         setMoveErrors((current) => ({
           ...current,
@@ -2191,18 +2346,20 @@ export function apply(ctx) {
         return;
       }
       if (operations.current.get(issue.id)?.pending) return;
-      let placement;
+      let placement: Placement | null;
       try {
         placement = boardPlacement(cards, issue, index, issue.state?.id === targetState.id);
       } catch (error) {
-        setMoveErrors((current) => ({ ...current, [issue.id]: error.message }));
+        // boardPlacement throws Errors only, so this is its message, as before.
+        const message = error instanceof Error ? error.message : String(error);
+        setMoveErrors((current) => ({ ...current, [issue.id]: message }));
         return;
       }
       if (!placement) return;
       // Keep completed generations so a delayed read cannot restore a neighbor moved since it started.
       const neighbors = new Map([placement.previous, placement.next].filter(Boolean)
-        .map((id) => [id, operations.current.get(id)]));
-      function unchangedNeighbor(id) {
+        .map((id): [string | undefined, MoveOperation | undefined] => [id, operations.current.get(id)]));
+      function unchangedNeighbor(id: string | undefined) {
         const generation = neighbors.get(id);
         return neighbors.has(id) && !generation?.pending && operations.current.get(id) === generation;
       }
@@ -2211,10 +2368,10 @@ export function apply(ctx) {
       setMoving((current) => ({ ...current, [issue.id]: true }));
       setMoveErrors((current) => ({ ...current, [issue.id]: "" }));
       const active = () => scopeRef.current === operationScope;
-      const input = { sortOrder: placement.sortOrder };
+      const input: { sortOrder: number; stateId?: string } = { sortOrder: placement.sortOrder };
       if (targetState.id !== issue.state.id) input.stateId = targetState.id;
       setOverrides((current) => new Map(current).set(issue.id, { ...issue, state: targetState, sortOrder: input.sortOrder }));
-      let confirmed;
+      let confirmed: Issue | undefined;
       try {
         const data = await linearQuery(queryHost, key, MUTATIONS.moveCard, { id: issue.id, input });
         if (!data.issueUpdate?.success || data.issueUpdate.issue?.id !== issue.id) {
@@ -2225,10 +2382,11 @@ export function apply(ctx) {
         const ids = [issue.id, placement.previous, placement.next].filter(Boolean);
         const readback = await linearQuery(queryHost, key, QUERIES.boardPlacement, { ids });
         if (!active()) return;
-        const rows = new Map(readback.issues.nodes.map((row) => [row.id, row]));
+        const rows = new Map(readback.issues.nodes.map((row): [string | undefined, PlacementRow] => [row.id, row]));
         const actual = rows.get(issue.id);
         if (!actual) throw new Error("The moved issue was unavailable on readback.");
         confirmed = { ...confirmed, ...actual };
+        const placed = confirmed; // for the updater below, which TypeScript cannot narrow confirmed in; it is not reassigned
         const previous = rows.get(placement.previous);
         const next = rows.get(placement.next);
         setOverrides((current) => {
@@ -2239,7 +2397,7 @@ export function apply(ctx) {
               updated.set(card.id, { ...card, ...updated.get(card.id), ...row });
             }
           }
-          return updated.set(issue.id, confirmed);
+          return updated.set(issue.id, placed);
         });
         // Cached reads (this list, other scopes, the issue panel) must not show the pre-move state.
         patchCachedIssue(confirmed);
@@ -2253,7 +2411,9 @@ export function apply(ctx) {
         if (active()) {
           setOverrides((current) => new Map(current).set(issue.id, confirmed ?? issue));
           const correction = confirmed ? "Showing the position returned by Linear." : `The card was restored to ${issue.state.name} at its previous position.`;
-          setMoveErrors((current) => ({ ...current, [issue.id]: `${error.message} ${correction}` }));
+          // Every error here is an Error (linearQuery's or this function's), so this is its message, as before.
+          const message = error instanceof Error ? error.message : String(error);
+          setMoveErrors((current) => ({ ...current, [issue.id]: `${message} ${correction}` }));
         }
       } finally {
         if (operations.current.get(issue.id) === token) {
@@ -2265,11 +2425,12 @@ export function apply(ctx) {
       }
     }
 
-    function openFromResults(issue, button) {
+    function openFromResults(issue: Issue, button: HTMLElement) {
       if (canPanel) return openInPanel(issue.identifier);
       const board = button.closest("[aria-label='Linear kanban board']");
-      origin.current = { scope: operationScope, id: issue.id, lane: button.closest("[data-linear-state]")?.dataset.linearState,
-        top: browsePage.current.scrollTop, boardTop: board?.scrollTop, boardLeft: board?.scrollLeft };
+      // The page is mounted while its rows are clicked: ?.  ?? 0 only tell TypeScript so.
+      origin.current = { scope: operationScope, id: issue.id, lane: button.closest<HTMLElement>("[data-linear-state]")?.dataset.linearState,
+        top: browsePage.current?.scrollTop ?? 0, boardTop: board?.scrollTop, boardLeft: board?.scrollLeft };
       setOpenId(issue.identifier);
     }
     React.useLayoutEffect(() => {
@@ -2284,8 +2445,8 @@ export function apply(ctx) {
         (resultHeading.current ?? page).focus({ preventScroll: true });
         return;
       }
-      const button = [...page.querySelectorAll("[data-open-issue]")].find((node) => node.dataset.openIssue === saved.id);
-      const lane = [...page.querySelectorAll("[data-linear-state]")].find((node) => node.dataset.linearState === saved.lane);
+      const button = [...page.querySelectorAll<HTMLElement>("[data-open-issue]")].find((node) => node.dataset.openIssue === saved.id);
+      const lane = [...page.querySelectorAll<HTMLElement>("[data-linear-state]")].find((node) => node.dataset.linearState === saved.lane);
       const board = page.querySelector("[aria-label='Linear kanban board']");
       if (board) {
         board.scrollLeft = saved.boardLeft ?? 0;
@@ -2294,7 +2455,7 @@ export function apply(ctx) {
       page.scrollTop = saved.top;
       const target = button ?? lane?.querySelector("h3") ?? resultHeading.current ?? page;
       target.focus({ preventScroll: true });
-      if (!button || button.closest("[data-linear-state]")?.dataset.linearState !== saved.lane) {
+      if (!button || button.closest<HTMLElement>("[data-linear-state]")?.dataset.linearState !== saved.lane) {
         target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
       }
     }, [openId, operationScope, view, state.status, workflowState.status]);
@@ -2311,7 +2472,7 @@ export function apply(ctx) {
     }, [liveViewState, shareView, showAgent, agentThread?.channelId, agentThread?.rootId]);
     useEffect(() => () => { liveView = null; }, []);
     // After an agent's write, re-read the list or board so the change shows.
-    const retryIssuesRef = useRef(null);
+    const retryIssuesRef = useRef<(() => void) | null>(null);
     retryIssuesRef.current = retryIssues;
     useEffect(() => {
       const listener = () => retryIssuesRef.current?.();
@@ -2393,7 +2554,7 @@ export function apply(ctx) {
     const teams = workflowState.status === "ready" ? workflowState.data.teams?.nodes ?? [] : savedTeams ?? [];
     const boardReady = workflowState.status === "ready" || Boolean(savedTeams);
     const scopeTitle = searching ? `Results for “${term}”${searchScope ? ` in ${searchScope.name}` : ""}` : team ? team.name : "Assigned to me";
-    const scopeMeta = (closedText, openText) => searching ? searchScope ? `Search · ${searchScope.name} only` : "Workspace search · all assignees"
+    const scopeMeta = (closedText: string, openText: string) => searching ? searchScope ? `Search · ${searchScope.name} only` : "Workspace search · all assignees"
       : team ? includeClosed ? "All assignees · including completed and canceled." : "All assignees · open issues only."
       : includeClosed ? closedText : openText;
     // Lane types for the hidden-lanes menu's state glyphs.
@@ -2407,14 +2568,14 @@ export function apply(ctx) {
     const memberIds = workflowState.status === "ready" ? workflowState.data.viewer?.teams?.nodes?.map((item) => item.id) : null;
     const { yours, others } = teamChoices(teamOptions, memberIds);
     // The board's scope, a menu button beside the page title: My issues, then teams (yours first).
-    const pickScope = (event, picked) => {
+    const pickScope = (event: MouseEvent<HTMLElement>, picked: ScopeTeam | null) => {
       closeMenuOf(event.currentTarget);
       updateBoardPrefs({ ...boardPrefs, team: picked ? { id: picked.id, name: picked.name, key: picked.key ?? "" } : null });
     };
-    const scopeItem = (item) => h("button", { key: item?.id ?? "mine", type: "button", className: "el-menu-item",
+    const scopeItem = (item: ScopeTeam | null) => h("button", { key: item?.id ?? "mine", type: "button", className: "el-menu-item",
       "aria-current": (team?.id ?? "mine") === (item?.id ?? "mine") || undefined, onClick: (event) => pickScope(event, item) },
     h("span", { className: "el-menu-item-indicator" }, checkGlyph()), item ? teamLabel(item) : "My issues");
-    const teamGroup = (label, items) => items.length
+    const teamGroup = (label: string, items: ScopeTeam[]) => items.length
       ? [h("div", { key: `${label}-rule`, className: "el-menu-separator", role: "separator" }),
         h("div", { key: label, className: "el-menu-group-label" }, label), ...items.map(scopeItem)] : null;
     const scopeSwitch = h(MenuButton, { className: "el-scope", label: `Board: ${team ? teamLabel(team) : "My issues"}. Choose my issues or a team's issues`,
@@ -2515,7 +2676,7 @@ export function apply(ctx) {
                       onClick: (event) => {
                         setDraft("");
                         setSearchTeam(null);
-                        event.currentTarget.closest("label").querySelector("input").focus();
+                        event.currentTarget.closest("label")?.querySelector("input")?.focus();
                       },
                     }, icon("M4.5 4.5l7 7M11.5 4.5l-7 7"))
                   : null)),
@@ -2533,8 +2694,9 @@ export function apply(ctx) {
               h("div", { className: "el-result-summary el-result-inline" }, h("h2", { "data-el-section-title": "", className: "el-section-title", tabIndex: -1, ref: resultHeading },
                 scopeTitle, issueCount),
                 h("span", { style: styles.meta }, scopeMeta("Assignments include completed and canceled issues.", "Open assignments only."),
-                  h(RefreshNote, { states: [state, view === "board" ? workflowState : null], loading: pagesArriving,
-                    retry: () => { retry(); if (view === "board") retryWorkflow(); } })),
+                  // The list's caption: view is "list" here, so the board's workflow read is never part of it.
+                  h(RefreshNote, { states: [state, null], loading: pagesArriving,
+                    retry: () => { retry(); } })),
                 limitNote)) : null,
 
             h(Status, {
@@ -2587,7 +2749,8 @@ export function apply(ctx) {
           )
         : null,
     );
-    if (!split || (!tabs.length && !showAgent)) return h("div", { ref: split?.ref, className: "el-linear-split" }, browse);
+    // split is there only where panelUi is (see split): the extra test only tells TypeScript so.
+    if (!split || !panelUi || (!tabs.length && !showAgent)) return h("div", { ref: split?.ref, className: "el-linear-split" }, browse);
     const agentItem = showAgent ? [{
       id: AGENT_TAB,
       label: agent?.name || "Ask agent",
@@ -2617,29 +2780,30 @@ export function apply(ctx) {
         })));
   }
 
-  function LinearPanel({ target }) {
+  function LinearPanel({ target }: { target: string }) {
     const id = issueIdFromUrl(target);
     if (!id) return h("p", { role: "alert", style: styles.page }, "This is not a Linear issue link.");
     return h(IssueDetail, { id });
   }
 
-  const subscribePreviewKey = listener => {
+  const subscribePreviewKey = (listener: () => void) => {
     keyListeners.add(listener);
     return () => keyListeners.delete(listener);
   };
-  function IssuePreview({ id, workspaces, open }) {
+  function IssuePreview({ id, workspaces, open }: IssuePreviewProps) {
     const revision = React.useSyncExternalStore(subscribePreviewKey, () => credentialRevision);
-    const [result, setResult] = useState(null);
+    const [result, setResult] = useState<{ id: string; revision: number; issue: IssuePreviewData | null } | null>(null);
     useEffect(() => {
       if (!currentKey) return;
       let mounted = true;
       const entry = acquirePreview(id, revision);
-      entry.result.then(issue => { if (mounted) setResult({ id, revision, issue }); });
+      entry.result?.then(issue => { if (mounted) setResult({ id, revision, issue }); }); // acquirePreview sets result: ?. only tells TypeScript so
       return () => { mounted = false; entry.users--; };
     }, [id, revision]);
     const issue = result?.id === id && result.revision === revision ? result.issue : null;
     const target = linearIssueReferenceFromUrl(issue?.url);
-    if (!target || target.id !== id || issue.identifier?.toUpperCase() !== id || !issue.title ||
+    // No issue has no target (its url is undefined): !issue only tells TypeScript so.
+    if (!target || !issue || target.id !== id || issue.identifier?.toUpperCase() !== id || !issue.title ||
         !(workspaces.includes(null) || workspaces.includes(target.workspace))) return null;
     return h("a", {
       href: issue.url, target: "_blank", rel: "noopener noreferrer", "data-el-linear-preview": "",
@@ -2656,41 +2820,39 @@ export function apply(ctx) {
 
   const conversation = ctx.conversation;
 
-  // Share only the React renderer and ownership predicate, never a credential.
-  const previewKey = Symbol.for("enrichlayer.linear.preview.v1");
-  const claimsKey = Symbol.for("enrichlayer.standups.claims.v1");
+  // Share only the React renderer and ownership predicate, never a credential (shared-slots.ts: PREVIEW_KEY, CLAIMS_KEY).
   const changed = "enrichlayer.standups.integration.v1";
   const notify = () => window.dispatchEvent(new window.Event(changed));
-  const subscribe = listener => {
+  const subscribe = (listener: () => void) => {
     window.addEventListener(changed, listener);
     return () => window.removeEventListener(changed, listener);
   };
 
   ctx.effect?.(() => {
-    window[previewKey] = IssuePreview;
+    window[PREVIEW_KEY] = IssuePreview;
     notify();
     return () => {
-      if (window[previewKey] === IssuePreview) delete window[previewKey];
+      if (window[PREVIEW_KEY] === IssuePreview) delete window[PREVIEW_KEY];
       notify();
     };
   });
-  function LinearLinkPreview({ url, open }) {
+  function LinearLinkPreview({ url, open }: LinkPreviewProps) {
     const reference = linearIssueReferenceFromUrl(url);
     return reference && h(IssuePreview, { id: reference.id, workspaces: [reference.workspace], open: () => open?.() });
   }
-  function LinearMessagePreview({ message, open }) {
-    const [expandedMessage, setExpandedMessage] = useState(null);
+  function LinearMessagePreview({ message, open }: MessagePreviewProps) {
+    const [expandedMessage, setExpandedMessage] = useState<string | null>(null);
     React.useSyncExternalStore(subscribePreviewKey, () => credentialRevision);
-    const owned = React.useSyncExternalStore(subscribe, () => !!(message && window[claimsKey]?.(message)));
+    const owned = React.useSyncExternalStore(subscribe, () => !!(message && window[CLAIMS_KEY]?.(message)));
     if (owned || !currentKey || !message || message.diff || message.agentEnvelope || message.audience === "agents" || message.pluginRequest ||
         message.tags?.some(tag => tag.length === 2 && tag[0] === "link-preview" && tag[1] === "none")) return null;
     const refs = linearMessageReferences(message.forward?.note ?? message.content);
-    const groups = new Map();
+    const groups = new Map<string, (string | null)[]>();
     for (const { id, workspace } of refs) {
       if (!groups.has(id)) groups.set(id, []);
-      groups.get(id).push(workspace);
+      groups.get(id)?.push(workspace); // set just above: ?. only tells TypeScript so
     }
-    const previews = [];
+    const previews: ReactElement[] = [];
     for (const [id, workspaces] of groups) {
       // An explicit link disambiguates the workspace, even if its key is repeated
       // in prose. Current Buzz owns the URL card, including its fold and opt-outs.

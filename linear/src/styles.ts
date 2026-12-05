@@ -1,8 +1,12 @@
+// The page's inline styles and its stylesheets (LINEAR_CSS, LINEAR_NATIVE_CSS, AGENT_CSS), which apply() puts in one <style>
+// around Buzz's shared component styles.
+import type { CSSProperties } from "react";
+
 // Inline styles carry Buzz's tokens (block/buzz-app src/shared/design-system/styles/tokens.css) with
 // Buzz's light values as fallbacks; LINEAR_NATIVE_CSS draws the rest. Inputs follow Buzz's search field
 // (search-field.css), buttons Buzz's Button (components.css .buzz-button, capsule), board cards and
 // lanes the conversation cards el-unfurl draws (LinkPreviews.module.css .setup).
-const pageStyle = {
+export const pageStyle: CSSProperties = {
   fontSize: "var(--text-body-sm, .875rem)",
   lineHeight: "var(--text-body-sm--line-height, 1.4286)",
   boxSizing: "border-box",
@@ -12,7 +16,9 @@ const pageStyle = {
   overflow: "auto",
 };
 
-const styles = {
+/** The names of the page's inline styles. */
+type StyleName = "page" | "row" | "input" | "button" | "list" | "subtle" | "meta" | "body" | "comment" | "board" | "column" | "columnTitle" | "card" | "cardButton" | "cardTitle";
+export const styles: Record<StyleName, CSSProperties> = {
   page: {
     ...pageStyle,
     display: "flex",
@@ -97,7 +103,7 @@ const styles = {
   cardTitle: { display: "block", marginTop: "var(--space-1, .25rem)", paddingRight: "var(--space-4, 1rem)", lineHeight: 1.45 },
 };
 
-const boardSelectStyle = { ...styles.input, width: "100%", fontSize: "12px", cursor: "pointer" };
+export const boardSelectStyle: CSSProperties = { ...styles.input, width: "100%", fontSize: "12px", cursor: "pointer" };
 
 /**
  * Container widths (rem) at which Journey may lay its stages side by side. relayMinWidth picks the
@@ -105,13 +111,13 @@ const boardSelectStyle = { ...styles.input, width: "100%", fontSize: "12px", cur
  * "none" keeps it vertical, as with ten states such as "Image Production".
  */
 const RELAY_WIDTHS = [24, 32, 40, 48, 56, 64, 72, 80];
-export function relayMinWidth(stages) {
+export function relayMinWidth(stages: readonly { label?: unknown }[]): number | "none" {
   const longest = Math.max(0, ...stages.map((stage) => String(stage.label ?? "").length));
   const needed = stages.length * Math.max(4.5, longest * 0.5 + 1.25);
   return RELAY_WIDTHS.find((width) => width >= needed) ?? "none";
 }
 
-const LINEAR_CSS = `
+export const LINEAR_CSS = `
 a[data-el-linear-preview] {
   display:grid; gap:.25rem; box-sizing:border-box; width:fit-content; max-width:min(100%,36rem);
   padding:.625rem .875rem; margin-block:.125rem; border:1px solid var(--border);
@@ -426,7 +432,7 @@ ${RELAY_WIDTHS.map((width) => `@container el-journey (min-width:${width}rem) {
 //   the move menu: .buzz-menu-popup; badges: .buzz-badge; the issue panel: Panels.module.css, its
 //   properties as .buzz-preference-row rows (label left, value right).
 const R = ":root:root:root:root";
-const LINEAR_NATIVE_CSS = `
+export const LINEAR_NATIVE_CSS = `
 ${R} [data-el-linear] { --el-control-min-height: var(--size-control-sm, 2rem); color: var(--text-standard, #0f0f0f); }
 ${R} [data-el-linear] ::selection { background: var(--affordance-selected, #e8e8e8); }
 ${R} [data-el-linear] { scrollbar-color: var(--border-standard, #e8e8e8) transparent; }
@@ -593,7 +599,7 @@ ${R} a[data-el-linear-preview] [data-el-badge] { min-height: 0; padding: 0 var(-
 
 // Ask agent: the toolbar pill (modelled on the View menu's pill) and the agent tab (Buzz's PanelWorkspace content,
 // Messages.module.css composer and chips). Buzz's variables throughout, light values as fallbacks.
-const AGENT_CSS = `
+export const AGENT_CSS = `
 ${R} [data-el-linear] .el-agent-toggle { display:inline-flex; align-items:center; gap:var(--space-2, .5rem); min-width:0; }
 ${R} [data-el-linear] .el-agent-button { display:inline-flex; align-items:center; gap:var(--space-1h, .375rem); min-height:2rem; padding:0 var(--space-3, .75rem) 0 var(--space-1, .25rem); border:1px solid var(--border-standard, #e4e4e7); border-radius:var(--radius-pill, 9999px); background:transparent; color:var(--text-standard, #18181b); font:inherit; font-size:var(--text-body-sm, .8125rem); font-weight:var(--type-weight-semibold, 500); cursor:pointer; transition:background-color var(--duration-state, 150ms) var(--easing-state, ease); }
 ${R} [data-el-linear] .el-agent-button:hover { background:var(--affordance-subtle-hover, #f1f1f2); }

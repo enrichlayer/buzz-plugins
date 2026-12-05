@@ -1,4 +1,4 @@
-/* Bundled Markdown parser licenses
+/*! Bundled Markdown parser licenses
 (The MIT License)
 
 Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com>

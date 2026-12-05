@@ -1,17 +1,16 @@
 // "For you": what changed on the person's assigned issues since they last caught up.
 import { formatSpan } from "./journey";
+import { isObject } from "./types";
 import type { Issue } from "./types";
 
-/** Each assigned issue's state name when the person caught up `at` (CAUGHT_UP_STATES_STORAGE). */
+/** Each assigned issue's state name when the person caught up `at` (CAUGHT_UP_STATES_STORAGE); stored, so unchecked. */
 export interface CaughtUpStates {
-  at: string | null;
-  states: Record<string, string>;
+  at: string;
+  states: Readonly<Record<string, unknown>>;
 }
 
-/** What changed on an issue since the person caught up. */
-export type ForYouChange = { kind: "new" } | { kind: "updated" } | { kind: "moved"; from: string; to: string };
-/** forYouSummary's counts, in its order. */
-const FOR_YOU_KINDS: readonly ForYouChange["kind"][] = ["new", "moved", "updated"];
+/** What changed on an issue since the person caught up; `from` is the stored state name. */
+export type ForYouChange = { kind: "new" } | { kind: "updated" } | { kind: "moved"; from: unknown; to: string };
 
 export const LAST_SEEN_STORAGE = "enrichlayer.linear.last-seen.v1";
 /** Each assigned issue's status when the person last caught up, to tell what changed since. */
@@ -23,8 +22,13 @@ export const PAGE_ID = "issues";
 /** How often Buzz's "Linear · For you" sidebar card reloads the assigned issues while it is shown. */
 export const FOR_YOU_REFRESH_MS = 5 * 60 * 1000;
 
+/** Whether stored JSON is caught-up states: a time and an object of state names. */
+export function isCaughtUpStates(value: unknown): value is CaughtUpStates {
+  return isObject(value) && typeof value.at === "string" && isObject(value.states);
+}
+
 /** Issues updated after the last visit, newest first. */
-export function changedSince<T extends Pick<Issue, "updatedAt">>(issues: readonly T[], lastSeen: string | null | undefined): T[] {
+export function changedSince<T extends Pick<Issue, "updatedAt">>(issues: readonly T[], lastSeen: string): T[] {
   const since = Date.parse(lastSeen ?? "");
   if (!Number.isFinite(since)) return [];
   return issues
@@ -41,7 +45,7 @@ export function caughtUpStates(issues: readonly Pick<Issue, "id" | "state">[], a
  * What changed on an issue since the person caught up: "new" (assigned since), "moved" (another
  * status) or "updated" (a comment or an edit). Without the states recorded at that moment, "updated".
  */
-export function forYouChange(issue: Pick<Issue, "id" | "state">, baseline: CaughtUpStates | null | undefined, lastSeen: string): ForYouChange {
+export function forYouChange(issue: Pick<Issue, "id" | "state">, baseline: CaughtUpStates | null, lastSeen: string): ForYouChange {
   const states = baseline?.at === lastSeen ? baseline.states : null;
   if (!states || typeof states !== "object") return { kind: "updated" };
   if (!Object.hasOwn(states, issue.id)) return { kind: "new" };
@@ -51,9 +55,9 @@ export function forYouChange(issue: Pick<Issue, "id" | "state">, baseline: Caugh
 
 /** "1 new · 2 moved · 1 updated": the For you card's summary of a list of forYouChange results. */
 export function forYouSummary(changes: readonly Pick<ForYouChange, "kind">[]): string {
-  const counts: Record<ForYouChange["kind"], number> = { new: 0, moved: 0, updated: 0 };
+  const counts: Record<string, number> = { new: 0, moved: 0, updated: 0 };
   for (const change of changes) counts[change.kind] += 1;
-  return FOR_YOU_KINDS.filter((kind) => counts[kind]).map((kind) => `${counts[kind]} ${kind}`).join(" · ");
+  return Object.keys(counts).filter((kind) => counts[kind]).map((kind) => `${counts[kind]} ${kind}`).join(" · ");
 }
 
 /** One line on what changed, for a tooltip: "Moved Backlog → In Progress", "Newly assigned · Todo". */
@@ -68,4 +72,3 @@ export function forYouAge(updatedAt: string, now = Date.now()): string {
   const span = now - Date.parse(updatedAt);
   return span < 60_000 ? "now" : formatSpan(span);
 }
-

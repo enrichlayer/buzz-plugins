@@ -1,13 +1,10 @@
-// The agent tools' inputs, checked before anything is read or written, and the question each write asks the
-// person with Buzz's notice before it runs.
-import { isObject } from "./types";
+// The agent tools' inputs, checked before anything is read or written, and the question each write asks the person
+// with Buzz's notice before it runs.
 
-/** An agent's tool arguments: whatever the model sent, read field by field (destructuring `args ?? {}`). */
-function toolArguments(args: unknown): Partial<Record<string, unknown>> {
-  return isObject(args) ? args : {};
-}
+/** A tool's arguments as the agent sent them (AddedTool.call's args): any field may hold anything. */
+export type ToolArguments = Readonly<Record<string, unknown>>;
 
-/** linear_create_issue's checked input, as IssueCreateInput takes it. */
+/** linear_create_issue's checked input, as IssueCreateInput takes it. teamId and stateId passed the UUID test. */
 export interface CreateIssueInput {
   teamId: unknown;
   title: string;
@@ -30,6 +27,7 @@ export interface AskedChannel {
   participants?: readonly string[];
 }
 
+/** An agent of Buzz's agents snapshot, as far as askedInText reads it. */
 export interface AskedAgent {
   pubkey?: string;
   name?: string;
@@ -45,7 +43,7 @@ export const MAX_POSTED_TEXT = 2_000;
 /** How much of a description or comment the notice quotes. */
 export const NOTICE_EXCERPT = 300;
 /** Control, zero-width and text-direction characters: refused in titles, removed from notice text. */
-export const INVISIBLE_CHARACTERS = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\u2028\u2029]/u;
+const INVISIBLE_CHARACTERS = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\u2028\u2029]/u;
 
 /** Text as a notice shows it: line breaks and runs of spaces become one space, invisible characters go, at most `max` characters. */
 export function noticeText(value: unknown, max = Infinity): string {
@@ -61,10 +59,13 @@ export function noticeExcerpt(label: string, text: unknown): string {
   return `${label}: “${clean.slice(0, NOTICE_EXCERPT).join("").trimEnd()}”${more > 0 ? ` … ${more.toLocaleString("en-US")} more characters not shown` : ""}`;
 }
 
+// The UUID tests read an argument as text with a template literal: RegExp's test converts its argument the same way
+// (ToString, which throws for a symbol), so any value the agent sends is tested as before.
+
 /** linear_create_issue's arguments, checked and trimmed; throws a sentence the agent can act on. */
-export function createIssueInput(args: unknown): CreateIssueInput {
-  const { teamId, title, description, stateId, priority, assigneeId } = toolArguments(args);
-  if (!UUID.test(String(teamId ?? ""))) throw new Error("teamId must be a team UUID from linear_list_teams.");
+export function createIssueInput(args: ToolArguments | null | undefined): CreateIssueInput {
+  const { teamId, title, description, stateId, priority, assigneeId }: ToolArguments = args ?? {};
+  if (!UUID.test(`${teamId ?? ""}`)) throw new Error("teamId must be a team UUID from linear_list_teams.");
   const name = typeof title === "string" ? title.trim() : "";
   if (!name || name.length > 255) throw new Error("title must contain 1-255 characters.");
   if (INVISIBLE_CHARACTERS.test(name)) throw new Error("title must not contain line breaks, control, invisible or text-direction characters.");
@@ -72,9 +73,10 @@ export function createIssueInput(args: unknown): CreateIssueInput {
   if (description !== undefined && description.trim().length > MAX_POSTED_TEXT) {
     throw new Error("description must be at most 2,000 characters so the owner can review it before allowing; shorten it.");
   }
-  if (stateId !== undefined && !UUID.test(String(stateId ?? ""))) throw new Error("stateId must be a workflow-state UUID from linear_list_teams.");
-  if (priority !== undefined && !(typeof priority === "number" && Number.isInteger(priority) && priority >= 0 && priority <= 4)) throw new Error("priority must be 0 (none), 1 (urgent), 2 (high), 3 (medium) or 4 (low).");
-  if (assigneeId !== undefined && !UUID.test(String(assigneeId ?? ""))) throw new Error("assigneeId must be a Linear user UUID.");
+  if (stateId !== undefined && !UUID.test(`${stateId ?? ""}`)) throw new Error("stateId must be a workflow-state UUID from linear_list_teams.");
+  // Number.isInteger is false for anything but a number, so the typeof test only tells TypeScript so.
+  if (priority !== undefined && !(Number.isInteger(priority) && typeof priority === "number" && priority >= 0 && priority <= 4)) throw new Error("priority must be 0 (none), 1 (urgent), 2 (high), 3 (medium) or 4 (low).");
+  if (assigneeId !== undefined && !UUID.test(`${assigneeId ?? ""}`)) throw new Error("assigneeId must be a Linear user UUID.");
   const input: CreateIssueInput = { teamId, title: name };
   if (description?.trim()) input.description = description.trim();
   if (stateId) input.stateId = stateId;
@@ -84,8 +86,8 @@ export function createIssueInput(args: unknown): CreateIssueInput {
 }
 
 /** linear_add_comment's arguments: an issue UUID or identifier, and a body of 1-2,000 characters. */
-export function commentInput(args: unknown): { issueId: string; body: string } {
-  const { issueId, body } = toolArguments(args);
+export function commentInput(args: ToolArguments | null | undefined): { issueId: string; body: string } {
+  const { issueId, body }: ToolArguments = args ?? {};
   const id = typeof issueId === "string" ? issueId.trim() : "";
   if (!UUID.test(id) && !/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(id)) throw new Error("issueId must be an issue UUID or an identifier such as TEAM-123.");
   const text = typeof body === "string" ? body.trim() : "";
@@ -99,7 +101,7 @@ export function commentInput(args: unknown): { issueId: string; body: string } {
  * identifier comes from Linear and goes first; every other string is cleaned and shortened. confirmWrite puts
  * "Asked in …" in front of the description.
  */
-export function createIssueQuestion(team: { key: string; name: string }, input: CreateIssueInput, stateName: string | null | undefined, assigneeName: string | null | undefined): Question {
+export function createIssueQuestion(team: { key: string; name: string }, input: CreateIssueInput, stateName: string | undefined, assigneeName: string | undefined): Question {
   return {
     title: `${noticeText(team.key, 12)} · Create issue “${noticeText(input.title, 80)}”?`,
     description: [noticeText(team.name, 40), noticeText(stateName ?? "Team’s default state", 40), PRIORITY_NAMES[input.priority ?? 0],
