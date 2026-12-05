@@ -2,7 +2,7 @@ import type { Company, CompanyProfile, JsonRecord, ProfileSection, SectionItem, 
 import { companyDomain, companySize } from "./api";
 import { AGENT_MAX_POSTS, AGENT_MAX_SERIES } from "./constants";
 import { parseCompanyQuery } from "./identifiers";
-import { finite, isRecord, list, fieldOf } from "./json";
+import { finite, isRecord, list } from "./json";
 import { AGENT_NOISE, agentSafeRecord, arr, capital, count, formatDate, join, locationText, postsNewestFirst, prune, str, truthy, withText, withUrl, words } from "./profile";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -105,11 +105,10 @@ export function companyProfileSections(profile: CompanyProfile | null | undefine
   add("Offices", arr(p.locations).map((l) => ({ title: locationText(l) || str(l?.line1), subtitle: join(str(l?.line1) && locationText(l) ? str(l?.line1) : "", capital(str(l?.type).replace(/_/g, " ").toLowerCase())) })), { limit: 5 });
 
   const summary: NonNullable<NonNullable<CompanyProfile["funding"]>["summary"]> = p.funding?.summary ?? {};
-  // numberOfInvestors, as the plugin has always read it, is not in the v3 spec (which lists investorsCount).
-  const fundingLine = join(usd(summary.totalFundingAmountUsd) ? `${usd(summary.totalFundingAmountUsd)} raised` : "", count(summary.roundsCount, "round"), count(fieldOf(summary, "numberOfInvestors"), "investor"),
+  const fundingLine = join(usd(summary.totalFundingAmountUsd) ? `${usd(summary.totalFundingAmountUsd)} raised` : "", count(summary.roundsCount, "round"), count(summary.investorsCount, "investor"),
     str(summary.lastRoundType) ? `last round ${roundName(summary.lastRoundType)}${formatDate(summary.lastRoundDate) ? ` in ${formatDate(summary.lastRoundDate)}` : ""}` : "");
   const rounds = arr(p.funding?.rounds).filter(truthy).map((r) => ({ title: roundName(r.fundingType) || "Round",
-    subtitle: join(money(r.moneyRaised, r.currency), count(fieldOf(r, "numberOfInvestors"), "investor")), meta: formatDate(r.announcedDate),
+    subtitle: join(money(r.moneyRaised, r.currency), count(r.investorsCount, "investor")), meta: formatDate(r.announcedDate),
     extra: arr(r.investors).map((i) => str(i?.name) && `${str(i?.name)}${i?.isLead === true ? " (lead)" : ""}`).filter(Boolean).join(", ") }));
   if (fundingLine || rounds.length) sections.push({ title: "Funding", ...(fundingLine ? { text: fundingLine } : {}), ...(rounds.length ? { items: rounds, limit: 5 } : {}) });
 

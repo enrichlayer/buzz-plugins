@@ -494,3 +494,12 @@ test("panel: People at the company sit after the companies around it, before pos
     restore();
   }
 });
+
+test("funding: investor counts come from investorsCount, the field the v3 Company API returns (summary and each round)", () => {
+  const funding = companyProfileSections(PROFILE).find((section) => section.title === "Funding");
+  assert.match(funding.text, /\b7 investors\b/);
+  assert.deepEqual(funding.items.map((item) => /\b(\d+) investors?\b/.exec(item.subtitle)?.[1]), ["4", "3"]);
+  // The older name the plugin used to read is not in the API: a profile carrying only it shows no investor count.
+  const old = JSON.parse(JSON.stringify(PROFILE).replaceAll('"investorsCount"', '"numberOfInvestors"'));
+  assert.doesNotMatch(companyProfileSections(old).find((section) => section.title === "Funding").text, /investor/);
+});
