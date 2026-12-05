@@ -119,8 +119,8 @@ export function parseVisualFeedbackEvent(event: SignedEvent | null | undefined, 
   try {
     const parsed: unknown = JSON.parse(event.content);
     const input = visualFeedbackInput(context, event.pubkey, action, parsed);
-    // Boundary: JSON.parse is untyped; input.content is JSON.stringify of the VisualFeedback validateFeedback returned.
-    const feedback: VisualFeedback = JSON.parse(input.content);
+    // Untyped boundary: input.content is the JSON text of the VisualFeedback validateFeedback returned.
+    const feedback = JSON.parse(input.content) as VisualFeedback;
     return { id: event.id, signer: event.pubkey, createdAt: event.created_at, action, feedback };
   } catch {
     return null;

@@ -132,6 +132,9 @@ function frameFile(value: unknown, name: string): FrameFile {
   const size = (n: unknown) => safeInteger(n) && n > 0 && n <= 1e5 ? n : null;
   return { file, sha256: sha256.toLowerCase(), width: size(value.width), height: size(value.height) };
 }
+/** The named fields that are short non-blank strings: of an object, and null for anything else. */
+function shortStrings<K extends string>(value: JsonObject, keys: readonly K[]): Partial<Record<K, string>>;
+function shortStrings<K extends string>(value: unknown, keys: readonly K[]): Partial<Record<K, string>> | null;
 function shortStrings<K extends string>(value: unknown, keys: readonly K[]): Partial<Record<K, string>> | null {
   if (!isObject(value)) return null;
   const out: Partial<Record<K, string>> = {};

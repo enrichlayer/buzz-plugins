@@ -71,19 +71,8 @@ export type ConversationWorkspaceProps = Readonly<{
   detail?: Readonly<{ target: string; rootId?: string }>;
 }>;
 
-/** Buzz's EmbeddedThreadProps, as Reviews passes them. */
-export type EmbeddedThreadProps = Readonly<{
-  session: RelaySnapshot["session"];
-  scope: string;
-  channelId: string;
-  messageId: string;
-}>;
-
 /** ctx.conversation's ui with Channels' Workspace (absent until Channels provides it). */
-export type ConversationUi = Readonly<{
-  Thread?: ComponentType<EmbeddedThreadProps>;
-  Workspace?: ComponentType<ConversationWorkspaceProps>;
-}>;
+export type ConversationUi = Conversation["ui"] & Readonly<{ Workspace?: ComponentType<ConversationWorkspaceProps> }>;
 
 /** ctx.conversation with its ui as Reviews reads it. */
 export type ReviewConversation = Omit<Conversation, "ui"> & { ui?: ConversationUi };

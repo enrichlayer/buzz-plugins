@@ -240,8 +240,9 @@ function parseDiff(text) {
 			const raw = line.slice(4);
 			file.newPath = raw === "/dev/null" ? null : cleanPath(raw.replace(/^b\//, ""));
 			if (raw !== "/dev/null" && !file.newPath) throw new Error("The diff contains an unsafe file path.");
-			file.path = file.newPath ?? file.oldPath;
-			if (!file.path) throw new Error("The diff contains an unsafe file path.");
+			const path = file.newPath ?? file.oldPath;
+			if (!path) throw new Error("The diff contains an unsafe file path.");
+			file.path = path;
 			continue;
 		}
 		const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);

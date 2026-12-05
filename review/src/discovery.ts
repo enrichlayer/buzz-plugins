@@ -264,7 +264,7 @@ export async function readConfirmedReviews(session: ReviewReader, filters: reado
   const scoped = filters.filter(isScoped);
   if (scoped.length) {
     const rest = filters.filter(f => !isScoped(f));
-    const batches = await Promise.all(scoped.map(async f => {
+    const batches: (readonly SignedEvent[])[] = await Promise.all(scoped.map(async f => {
       const { "#h": channels, ...reference } = f;
       const rows = await readConfirmedReviews(session, [reference]);
       if (f.limit !== undefined && rows.length >= f.limit) throw new Error("Review history may be truncated.");

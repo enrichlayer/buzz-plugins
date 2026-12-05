@@ -66,7 +66,7 @@ export function serviceKeyConfig(event: SignedEvent | null | undefined, rootPubk
 function directServiceKeys(value: unknown) {
   if (!Array.isArray(value) || value.length > 64) return [];
   const keys = value
-    .filter((key) => typeof key === "string" && HEX64.test(key))
+    .filter((key): key is string => typeof key === "string" && HEX64.test(key))
     .map((key) => key.toLowerCase());
   return [...new Set(keys)];
 }
