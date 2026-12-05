@@ -5,7 +5,7 @@ import { ALL_SECTIONS, CONFIRM_TIMEOUT_MS, HISTORY_KINDS, PRIVACY_URL, SEARCH_LA
 import { createHistory } from "./history";
 import { GLOBE_PATHS, LOCK_PATHS, LOGOMARK_COLOUR_PATHS, LOGOMARK_PATHS, LOGOTYPE_PATHS, PAGE_ICON } from "./icons";
 import { PERSON_PANEL_PREFIX, companyKey, isCompanySite, messageIdentifiers, messageWebsites, ownEmailsFrom, parseCompanyQuery, parseIdentifier, personKey, personPanelTarget, registrableDomain, webLinkKey, websiteDomain } from "./identifiers";
-import { count, creditText, dayOf, durationText, formatDate, formatDay, initials, join, profileSections, profileSummary, timeAgo, words } from "./profile";
+import { agentProfile, count, creditText, dayOf, durationText, formatDate, formatDay, initials, join, profileSections, profileSummary, timeAgo, words } from "./profile";
 import { ASK_AGENT_STORAGE, TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_STORAGE, TEAM_SHARING_STORAGE, followsTeamDefault, readAskAgent, readKey, readTeamSharing, removeKey, saveKey } from "./settings";
 import { ENRICH_CSS } from "./styles";
 import { HEX64, TEAM_INDEX_D, TEAM_KIND, TEAM_LOOKUP_D, TEAM_READ_TIMEOUT_MS, companyLookupEvent, indexEvent, lookupEvent, parseCompanyLookupEvent, parseLookupEvent, peopleFrom, teamRows } from "./team";
