@@ -169,7 +169,7 @@ test("accessory without registerLink: up to 3 people (no email's company), each 
     const { root, buttons } = await renderMessage(buzz, dom, "a@x.io b@x.io example.com/in/dana-whitfield-demo d@x.io `code@x.io`");
     assert.deepEqual(buttons().map((b) => b.getAttribute("aria-label")), ["Enrich a@x.io with Enrich Layer", "Enrich b@x.io with Enrich Layer", "Enrich dana-whitfield-demo with Enrich Layer"], "an email's company is not under the message");
     assert.deepEqual(buttons().map((b) => b.dataset.state), ["idle", "idle", "idle"]);
-    assert.deepEqual(buttons().map((b) => [b.textContent, b.querySelectorAll("svg").length]), [["[Enrich a@x.io]", 0], ["[Enrich b@x.io]", 0], ["[Enrich dana-whitfield-demo]", 0]], "bracketed text naming each, no icon");
+    assert.deepEqual(buttons().map((b) => [b.textContent, b.querySelectorAll("svg").length]), [["[Enrich a@x.io]", 1], ["[Enrich b@x.io]", 1], ["[Enrich dana-whitfield-demo]", 1]], "bracketed text naming each, the logomark before the word");
     assert.equal(buttons()[2].title, "Enrich dana-whitfield-demo with Enrich Layer");
     await flush();
     assert.equal(buzz.requests.length, 0, "no Enrich Layer request");
@@ -189,10 +189,10 @@ test("accessory: company website links get a Look up <domain> button (platforms 
     const buzz = fakeBuzz();
     const { root, buttons } = await renderMessage(buzz, dom, "Pricing at https://northwind.example/pricing, demo on https://youtube.com/watch?v=1, https://bit.ly/x");
     assert.deepEqual(buttons().map((b) => b.getAttribute("aria-label")), ["Enrich northwind.example with Enrich Layer"]);
-    assert.deepEqual(buttons().map((b) => [b.textContent, b.querySelectorAll("svg").length]), [["[Enrich]", 0]], "one link alone: just [Enrich]");
+    assert.deepEqual(buttons().map((b) => [b.textContent, b.querySelectorAll("svg").length]), [["[Enrich]", 1]], "one link alone: just [Enrich]");
     await act(async () => buttons()[0].dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
     await flush();
-    assert.equal(buzz.requests.length, 0, "the click only opens the company; its panel searches");
+    assert.deepEqual(buzz.requests.map((r) => r.url), ["https://api.enrichlayer.com/v3/company/logo?q=northwind.example"], "the click searches the company (no credits), shown by the link and its panel");
     assert.equal(buzz.opened.length + buzz.navigated.length, 1, "the company opens beside the conversation or on the page");
     assert.match(JSON.stringify([...buzz.opened, ...buzz.navigated]), /company:northwind\.example/);
     await act(async () => root.unmount());
@@ -209,7 +209,7 @@ test("accessory: a company already looked up gets [Open enrichment], tooltip Ope
     const buzz = fakeBuzz();
     const { root, buttons, click } = await renderMessage(buzz, dom, "Pricing at https://northwind.example/pricing");
     assert.deepEqual(buttons().map((b) => [b.dataset.state, b.textContent, b.title, b.getAttribute("aria-label"), b.querySelectorAll("svg").length]),
-      [["done", "[Open enrichment]", "Open Northwind Traders in Enrich Layer", "Open Northwind Traders in Enrich Layer", 0]]);
+      [["done", "[Open enrichment]", "Open Northwind Traders in Enrich Layer", "Open Northwind Traders in Enrich Layer", 1]]);
     await click(buttons()[0]);
     assert.equal(buzz.requests.length, 0);
     assert.match(JSON.stringify([...buzz.opened, ...buzz.navigated]), /company:northwind\.example/);
@@ -338,14 +338,14 @@ test("company: a company in the history is [Open enrichment] from a link to any 
   }
 });
 
-test("accessory style: one line of bracketed caption text in Buzz's subtle colour, no chip, border or icon; danger tone on failure", () => {
+test("accessory style: one line of bracketed caption text in Buzz's subtle colour, no chip or border; danger tone on failure", () => {
   const rule = (selector) => ENRICH_CSS.split("\n").find((line) => line.includes(`[data-el-enrich-message]${selector ? ` ${selector}` : ""} {`)) ?? "";
   assert.match(rule(""), /font-size: var\(--text-caption, \.75rem\); line-height: 1\.25;/);
   assert.match(rule(""), /margin: var\(--space-half, \.125rem\) 0 0;/, "as little height as it can");
   assert.match(rule("button"), /padding: 0; border: 0;[^}]*background: none; color: var\(--text-subtle\)/);
   assert.match(rule("button:hover"), /text-decoration: underline/);
   assert.match(rule("button[data-state=failed]"), /color: var\(--text-danger\)/);
-  assert.doesNotMatch(ENRICH_CSS, /\[data-el-enrich-message\][^{]*svg/, "no icon");
+  assert.doesNotMatch(ENRICH_CSS, /\[data-el-enrich-message\][^{]*svg/, "no icon but the bracket's logomark");
 });
 
 test("accessory: the viewer's own email (from their Buzz profile) gets no button; messages Buzz does not show as prose get none", async () => {

@@ -163,7 +163,7 @@ test("inline link: a company website gets [Enrich] after a non-breaking space; a
     assert.equal(event.defaultPrevented, true, "the browser does not follow the link");
     assert.deepEqual(hostClicks, [], "Buzz's anchor never sees the click");
     assert.deepEqual(buzz.opened, [{ target: personPanelTarget("company:paradigm.xyz"), channelId: "chan-9" }], "beside the conversation Buzz shows now");
-    assert.equal(buzz.requests.length, 0, "opening a company costs nothing; its panel searches");
+    assert.deepEqual(buzz.requests.map((r) => r.url), ["https://api.enrichlayer.com/v3/company/logo?q=paradigm.xyz"], "the click searches the company (no credits), shown by the link and its panel");
     // The URL part is still Buzz's link.
     await click(doc.querySelector("#root .el-enrich-link-url"));
     assert.deepEqual(hostClicks, ["click"]);

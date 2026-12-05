@@ -9,8 +9,11 @@ const CORE = JSON.parse(readFileSync(new URL("./fixtures/buzz-core-tokens.json",
 const CORE_TOKENS = new Set([...CORE.colour, ...CORE.type, ...CORE.space, ...CORE.radius, ...CORE.motion, ...CORE.elevation]);
 const SOURCE = readFileSync(new URL("./plugin.js", import.meta.url), "utf8");
 const ROOT = ":root:root:root:root";
-/** The only rules that may name a colour: Enrich Layer's brand green on the pressed Don't share button, and the logotype's wordmark. */
-const COLOUR_ALLOWED = [`${ROOT} [data-el-enrich] button.el-enrich-incognito[aria-pressed=true]`, `${ROOT} [data-el-enrich] .el-enrich-wordmark`, `${ROOT}[data-color-mode="dark"] [data-el-enrich] .el-enrich-wordmark, ${ROOT}.dark [data-el-enrich] .el-enrich-wordmark`];
+/**
+ * The only rules that may name a colour: Enrich Layer's brand green on the pressed Don't share button, the logotype's
+ * wordmark, and the logomark's cream faces (dark green on light backgrounds, cream in dark mode).
+ */
+const COLOUR_ALLOWED = [`${ROOT} .el-enrich-mark-face`, `${ROOT}[data-color-mode="dark"] .el-enrich-mark-face, ${ROOT}.dark .el-enrich-mark-face`, `${ROOT} [data-el-enrich] button.el-enrich-incognito[aria-pressed=true]`, `${ROOT} [data-el-enrich] .el-enrich-wordmark`, `${ROOT}[data-color-mode="dark"] [data-el-enrich] .el-enrich-wordmark, ${ROOT}.dark [data-el-enrich] .el-enrich-wordmark`];
 const COLOUR = /#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(/i;
 /** A selector inside the plugin: under its root attribute ([data-el-enrich], [data-el-enrich-message]) or one of its own classes. */
 const SCOPED = /^:root:root:root:root(?:\.dark|\[data-color-mode="dark"\])? (?:\[data-el-enrich(?:-message)?\]|\.el-enrich-[\w-]+)/;
