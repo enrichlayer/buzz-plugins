@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  BEGIN, END, PLUGINS, VERSION_BEGIN, VERSION_END, block, bumpPlan, bumpVersion, latestTable, plan, pluginHash, versionProblems, versionsAt, syncSource, verifyStyles, versionBlock, versionsText,
+  BEGIN, END, MIRRORED, PLUGINS, VERSION_BEGIN, VERSION_END, block, bumpPlan, bumpVersion, latestTable, plan, pluginHash, mirroredVersion, versionProblems, versionsAt, syncSource, verifyStyles, versionBlock, versionsText,
 } from "../scripts/sync-buzz-components.mjs";
 
 test("sync refuses local design changes and missing source revisions", () => {
@@ -119,4 +119,23 @@ test("one plugin's change changes only its own hash: EL Hub's files and every ot
 
 test("this tree against origin/main: every changed plugin bumped, no bump without a change (npm run bump)", () => {
   assert.deepEqual(versionProblems(versionsAt("origin/main"), recorded), []);
+});
+
+test("enrich/ is mirrored: copied as is, versioned by its own VERSION, never held to this repository's bump rule", () => {
+  assert.deepEqual(MIRRORED, ["enrich"]);
+  assert.ok(!PLUGINS.includes("enrich"), "sync never rewrites a mirrored plugin.js");
+  const manifest = readFileSync(new URL("../enrich/manifest.json", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../enrich/plugin.js", import.meta.url), "utf8");
+  assert.equal(mirroredVersion('export const VERSION = "1.6.0";\nrest'), "1.6.0");
+  assert.equal(mirroredVersion('export const VERSION = "v2";'), undefined);
+  const read = (folder, file) => readFileSync(new URL(`../${folder}/${file}`, import.meta.url), "utf8");
+  const next = plan(read, recorded);
+  assert.equal(next.files.enrich, undefined);
+  assert.deepEqual(next.versions.plugins["enrichlayer.enrich"], { version: mirroredVersion(source), hash: pluginHash(manifest, source) });
+  assert.deepEqual(recorded.plugins["enrichlayer.enrich"], next.versions.plugins["enrichlayer.enrich"], "shared/versions.json records the copy (run node scripts/mirror-enrich.mjs)");
+  // A new copy with the same VERSION, or a lower one, is not a problem here: Enrich Layer's repository owns its version.
+  const base = { plugins: { "enrichlayer.enrich": { version: "1.6.0", hash: "a" }, "enrichlayer.linear": { version: "1.0.0", hash: "a" } } };
+  const current = { plugins: { "enrichlayer.enrich": { version: "1.6.0", hash: "b" }, "enrichlayer.linear": { version: "1.0.0", hash: "b" } } };
+  const folderOf = (id) => ({ "enrichlayer.enrich": "enrich", "enrichlayer.linear": "linear" })[id];
+  assert.deepEqual(versionProblems(base, current, folderOf).map((p) => p.split(":")[0]), ["enrichlayer.linear"]);
 });

@@ -6,8 +6,12 @@
 # lives on the rolling release "managed-policy", not in the repository, because only CI holds the key.
 # Every push to main is a release: anyone who can push to main ships same-access plugin code to every Mac running EL Hub.
 #
-# Hardening: push to main and manual runs only (never pull_request_target or workflow_run); actions pinned to
-# commit SHAs; read-only token except the sign job; the signing key is an environment secret of
+# enrich/ is a copy of enrichlayer/Enrich-Layer-Buzz-Plugin: its pushes to main send an enrich-layer-updated
+# repository_dispatch, and on that (or a manual run) the mirror job copies its files (scripts/mirror-enrich.mjs) and
+# commits them to main with GITHUB_TOKEN. That push starts no workflow, so this run checks and signs the new commit.
+#
+# Hardening: push to main, the enrich-layer-updated dispatch and manual runs only (never pull_request_target or
+# workflow_run); actions pinned to commit SHAs; read-only token except the mirror and sign jobs; the signing key is an environment secret of
 # plugin-signing (main only, no reviewers) and reaches only the signing step, through env.
 name: managed-policy
 
@@ -15,6 +19,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  repository_dispatch:
+    types: [enrich-layer-updated]
 
 permissions:
   contents: read
@@ -28,13 +34,47 @@ env:
   TOOL_VERSION: 1.0.12-preview.3
 
 jobs:
+  mirror:
+    if: ${{ github.event_name != 'push' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - id: commit
+        name: Copy Enrich Layer into enrich/ on main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for _ in 1 2 3; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            out=$(node scripts/mirror-enrich.mjs)
+            read -r version commit <<< "$out"
+            if [ -z "$(git status --porcelain)" ]; then echo "enrich/ already matches Enrich-Layer-Buzz-Plugin@$commit"; echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"; exit 0; fi
+            git add enrich shared/versions.json
+            git commit -q -m "Enrich Layer $version from Enrich-Layer-Buzz-Plugin@${commit:0:12}" -m "Copied by managed-policy run $GITHUB_RUN_ID (scripts/mirror-enrich.mjs)."
+            if git push -q origin HEAD:main; then echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"; exit 0; fi
+            sleep 5
+          done
+          exit 1
+
   check:
+    needs: mirror
+    if: ${{ !cancelled() && (needs.mirror.result == 'success' || needs.mirror.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ needs.mirror.outputs.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -42,7 +82,7 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts
       - run: npm run sync:check
-      - run: node --test plugins.test.mjs alerts/*.test.mjs enrich/*.test.mjs hub/*.test.mjs linear/*.test.mjs shared/*.test.mjs scripts/*.test.mjs
+      - run: node --test plugins.test.mjs alerts/*.test.mjs hub/*.test.mjs linear/*.test.mjs shared/*.test.mjs scripts/*.test.mjs
       - run: |
           node scripts/managed-policy.mjs pin team/managed-plugins.json "$RUNNER_TEMP/managed-plugins.json"
           node scripts/managed-policy.mjs check "$RUNNER_TEMP/managed-plugins.json"
@@ -52,7 +92,8 @@ jobs:
         run: node scripts/managed-policy.mjs host-check
 
   sign:
-    needs: check
+    needs: [mirror, check]
+    if: ${{ !cancelled() && needs.check.result == 'success' }}
     runs-on: macos-15
     environment: plugin-signing
     permissions:
@@ -60,6 +101,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ needs.mirror.outputs.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -101,7 +143,7 @@ jobs:
         run: |
           # A newer push publishes its own policy; never replace it with this older one.
           head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
-          if [ "$head" != "$GITHUB_SHA" ]; then echo "main moved on to $head; its run publishes"; exit 0; fi
+          if [ "$head" != "$(git rev-parse HEAD)" ]; then echo "main moved on to $head; its run publishes"; exit 0; fi
           if ! gh release view managed-policy >/dev/null 2>&1; then
             # --target main: GITHUB_TOKEN cannot tag a commit whose workflows differ from main's (buzzodz.yml header).
             gh release create managed-policy --target main --latest=false --title "Team plugin policy (rolling)" \

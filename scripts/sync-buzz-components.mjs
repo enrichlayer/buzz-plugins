@@ -11,7 +11,13 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
-export const PLUGINS = ["alerts", "annotations", "coding", "deck", "el-buzz-theme", "enrich", "hub", "linear", "provision", "review", "standups", "unfurl"];
+export const PLUGINS = ["alerts", "annotations", "coding", "deck", "el-buzz-theme", "hub", "linear", "provision", "review", "standups", "unfurl"];
+/**
+ * Folders that are copies of another repository's manifest.json and plugin.js (scripts/mirror-enrich.mjs), edited
+ * only there: sync never rewrites them and `bump` never versions them. Their version is the `VERSION` their
+ * plugin.js declares, and shared/versions.json records it with their hash.
+ */
+export const MIRRORED = ["enrich"];
 export const HUB = "hub";
 export const BEGIN = "// BEGIN shared/buzz-components.css: generated, edit the source and run `npm run sync`";
 export const END = "// END shared/buzz-components.css";
@@ -68,6 +74,8 @@ export function compareSemver(a, b) {
   return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
 }
 export const BUMP_LEVELS = ["patch", "minor", "major"];
+/** The `export const VERSION = "x.y.z";` a mirrored plugin.js declares, or undefined. */
+export const mirroredVersion = (source) => validSemver(/^export const VERSION = "([^"]*)";$/m.exec(source)?.[1]);
 /** version raised by one level: patch for fixes, minor for features or visible changes, major for host access. */
 export function bumpVersion(version, level) {
   const [major, minor, patch] = validSemver(version).split(".").map(Number);
@@ -140,6 +148,13 @@ export function plan(read, recorded = { plugins: {} }, css = block(), latest = u
     plugins[id] = { version, ...(Number.isInteger(legacy) ? { legacy } : {}), hash: pluginHash(manifest, text) };
     files[folder] = text;
   }
+  for (const folder of MIRRORED) {
+    const manifest = read(folder, "manifest.json");
+    const text = read(folder, "plugin.js");
+    const version = mirroredVersion(text);
+    if (!version) throw new Error(`${folder}/plugin.js declares no export const VERSION = "x.y.z"; it is mirrored, so fix it at its source`);
+    plugins[JSON.parse(manifest).id] = { version, hash: pluginHash(manifest, text) };
+  }
   const sortedPlugins = Object.fromEntries(Object.entries(plugins).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   return { files, versions: { plugins: sortedPlugins } };
 }
@@ -147,13 +162,13 @@ export function plan(read, recorded = { plugins: {} }, css = block(), latest = u
 /**
  * Problems with versions against base (versions.json at the last release, origin/main): a plugin whose hash
  * changed needs a higher version, and one whose hash did not must keep its version. A plugin new since base, or
- * a base from before semantic versions (integer versions), sets no rule.
+ * a base from before semantic versions (integer versions), sets no rule. A mirrored plugin's version is its source's.
  */
 export function versionProblems(base, current, folderOf = (id) => id) {
   const problems = [];
   for (const [id, now] of Object.entries(current?.plugins ?? {})) {
     const then = base?.plugins?.[id];
-    if (!validSemver(then?.version)) continue;
+    if (!validSemver(then?.version) || MIRRORED.includes(folderOf(id))) continue;
     const order = compareSemver(now.version, then.version);
     if (then.hash !== now.hash && order <= 0) problems.push(`${id}: its shipped files changed since the last release (v${then.version}) without a version bump. Run npm run bump -- ${folderOf(id)} patch|minor|major (VERSIONING.md).`);
     if (then.hash === now.hash && order !== 0) problems.push(`${id}: its version changed (v${then.version} → v${now.version}) but its shipped files did not. Put it back to ${then.version}.`);
@@ -170,7 +185,7 @@ export function bumpPlan(recorded, base, id, level) {
 export const versionsText = (versions) => `${JSON.stringify(versions, null, 2)}\n`;
 
 const read = (folder, file) => readFileSync(new URL(`${folder}/${file}`, root), "utf8");
-const folderIds = () => Object.fromEntries(PLUGINS.map((folder) => [JSON.parse(read(folder, "manifest.json")).id, folder]));
+const folderIds = () => Object.fromEntries([...PLUGINS, ...MIRRORED].map((folder) => [JSON.parse(read(folder, "manifest.json")).id, folder]));
 
 /** versions.json as recorded at git ref, or null when the ref or file is missing. */
 export function versionsAt(ref) {

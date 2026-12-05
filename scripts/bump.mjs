@@ -5,9 +5,13 @@
 // again, or with another level, on the same branch never bumps twice. Bumping EL Hub (folder hub) also refreshes
 // its LATEST_VERSIONS table from shared/versions.json; no other plugin's bump touches EL Hub.
 import { readFileSync } from "node:fs";
-import { BUMP_LEVELS, HUB, PLUGINS, apply, bumpPlan, latestTable, versionsAt } from "./sync-buzz-components.mjs";
+import { BUMP_LEVELS, HUB, MIRRORED, PLUGINS, apply, bumpPlan, latestTable, versionsAt } from "./sync-buzz-components.mjs";
 
 const [folder, level] = process.argv.slice(2);
+if (MIRRORED.includes(folder)) {
+  console.error(`${folder} is a copy of its own repository (scripts/mirror-enrich.mjs): bump its VERSION there.`);
+  process.exit(1);
+}
 if (!PLUGINS.includes(folder) || !BUMP_LEVELS.includes(level)) {
   console.error(`Usage: npm run bump -- <${PLUGINS.join("|")}> <${BUMP_LEVELS.join("|")}>`);
   process.exit(1);

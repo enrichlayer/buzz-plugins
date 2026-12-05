@@ -4,6 +4,8 @@
 
 # Buzz plugins
 
+> `enrich/` is a generated copy of [enrichlayer/Enrich-Layer-Buzz-Plugin](https://github.com/enrichlayer/Enrich-Layer-Buzz-Plugin). Do not edit it here; edit Enrich Layer there ([Enrich Layer](#enrich-layer)).
+
 **Install EL Hub first.** It checks which of the other eight plugins are
 installed on this computer and guides you through adding the ones you want.
 It also checks readiness (credentials and local services) and shows who on the
@@ -697,7 +699,7 @@ Use **Update and reload** for a folder install.
 | **Annotations** | [`annotations`](annotations) | Select text or lines of code in a message, add a comment and reply with a link back to the selection. | No additional host grants. The quote and comment are visible to people in the thread. |
 | **Enrich Layer theme** | [`el-buzz-theme`](el-buzz-theme) | Open Enrich Layer theme to try the dark palette, customize focus and status colors or change sidebar icons. | No additional host grants. Preferences stay on the device. |
 | **Grafana Alerts** | [`alerts`](alerts) | Optional incident queue and acknowledgement cards. | Requires private channel membership. Reads incidents in Buzz and sends a thread reply as you when clicked. |
-| **Enrich** | [`enrich`](enrich) | Optional. Look up a person by LinkedIn URL, username or email with your own Enrich Layer API key; keeps a history of lookups, shows what the team looked up and reuses it, and lets your Buzz agent enrich contacts. | Network access to `https://api.enrichlayer.com` only. The key and your history stay on this Mac; each lookup is shared with your Buzz community. |
+| **Enrich Layer** | [`enrich`](enrich) | Optional. Look up a person by LinkedIn profile or email with your own Enrich Layer API key; keeps a history of lookups and lets your Buzz agent enrich contacts. Maintained in [its own repository](https://github.com/enrichlayer/Enrich-Layer-Buzz-Plugin). | Network access to `https://api.enrichlayer.com` only. The key and your history stay on this Mac; each lookup is shared with your Buzz community. |
 | **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | Runs the read-only enrichlayer-standups helper for Vertical Int. |
 | **el-unfurl** | [`unfurl`](unfurl) | Preview links in conversations: X posts, and the title, description and image of any public web page. | Opening a conversation with a link makes Buzz fetch that page's title and image from the site, without cookies; the site (or X) sees your IP address. Review the [three HTTPS origins and the public page and image reads](unfurl/manifest.json). |
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up: each with its status, title and age, a summary of what is new, moved or updated (hover a row for the issue ID and the change), the five newest and a row to the rest, and **Mark all as seen** in its header. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
@@ -831,7 +833,7 @@ lanes** option was removed in v1.1.0; hide a lane you do not need instead.
 
 ## Checks and licenses
 
-Run `npm install`, then `node --test daily.test.mjs plugins.test.mjs alerts/*.test.mjs enrich/*.test.mjs hub/*.test.mjs linear/*.test.mjs shared/*.test.mjs unfurl/*.test.mjs` with
+Run `npm install`, then `node --test daily.test.mjs plugins.test.mjs alerts/*.test.mjs hub/*.test.mjs linear/*.test.mjs shared/*.test.mjs unfurl/*.test.mjs` with
 Node.js 22 or later to check the entry points, public access defaults, the
 team report and the shared styles. Every plugin embeds the same component
 stylesheet from the el-lander design system. Run `npm run sync` after changing any plugin. It
@@ -876,7 +878,7 @@ full source revision and file SHA-256 in `shared/components-source.json`, then
 run `npm run sync` and `npm run sync:check`. Both commands check the pinned
 digest offline before checking or writing embedded copies.
 
-Enrich Layer's code is [MIT licensed](LICENSE). Third-party notices are
+Enrich Layer's code is [MIT licensed](LICENSE), except `enrich/`, which carries its own licence. Third-party notices are
 included in the plugins. Inter is distributed under the
 [SIL Open Font License](el-buzz-theme/Inter-OFL.txt). The theme can use a
 locally installed Retron 2000 font. No Retron font file is distributed.
@@ -893,87 +895,15 @@ The plugin verifies the community, channel and publisher together on this
 device. It declares no additional host, network or credential access.
 The queue covers recent Buzz history. Slack continues in parallel.
 
-### Enrich
+### Enrich Layer
 
-Choose **Install** next to **Enrich** under **Optional** in EL Hub (or install the
-[`enrich`](enrich) folder directly), review its access in Buzz (one network origin,
-`https://api.enrichlayer.com`) and enable it. Open **Enrich** in the sidebar.
-
-1. Paste your Enrich Layer API key (from your Enrich Layer dashboard) and choose
-   **Save key**. The **Settings** menu beside the search field replaces it (**Replace**),
-   deletes it (**Remove key**) and clears the history (**Clear history**).
-2. Type a LinkedIn profile URL (`linkedin.com/in/<name>`, with or without `www`,
-   a trailing slash or a query string), a bare LinkedIn username or an email address,
-   and press Enter or **Look up**. The person goes to the top of the history (a full-width list:
-   name, title, company, LinkedIn or email, when); the full profile opens in the panel beside it:
-   photo, name, headline, current companies, location and links, then About, Contact (emails with
-   their type, phone numbers, social links, website), every role with dates, location and
-   description, Education, Skills and career (seniority, skills, estimated salary), Certifications,
-   accomplishments, Volunteering, Languages, Interests, Groups, Recommendations, Developer profile
-   (GitHub), Recent activity (posts newest first, the first 5 with **Show all**), similar names and
-   people also viewed, and **Data from** the date Enrich Layer recorded it. Empty sections are left
-   out; long lists show their first few with **Show all**.
-   A lookup saved before Enrich asked for every section is asked again once (any cached age) the
-   next time it is opened or searched for, yours or a teammate's.
-   Searching for someone already in your history, or someone a teammate already looked up, opens
-   what is there with no new Enrich Layer request and says so quietly (**From your history** or
-   **From Alice's lookup · Dec 3, 2026**). **Refresh** in the panel asks Enrich Layer for a freshly
-   fetched copy (`maxAgeSeconds=0`), updates your history and shares it again; if Enrich Layer cannot
-   fetch a fresh copy (409), the profile you have stays and the panel says no fresh copy is available.
-   Nothing refreshes on its own.
-   **Private** beside **Look up** (a lock; off by default, on until Buzz quits) keeps new lookups
-   to yourself: they are saved to your history with a lock and nothing is shared. Searching still
-   checks your history and the team's lookups first. Refreshing a private person keeps them private;
-   **Share with team** in their panel shares them.
-3. **Personal | Team** beside the search switches between your own lookups (the default; your choice
-   is remembered) and everyone's: one row per person looked up, newest first, with **Looked up by**
-   (the latest person's Buzz name and picture, `+2` when others looked them up too; hover for who
-   and when).
-4. Ask your Buzz agent to "enrich this contact jane@example.com". It checks your history, then the
-   team's lookups, and answers from those with no Enrich Layer request, saying where the result came
-   from (for example "from Yury's lookup on Dec 4, 2026"); only someone nobody has looked up is
-   requested with your key, saved to your history and shared with the team (or kept private when you
-   ask it to look someone up privately, `private: true`). Ask it for fresh or
-   updated data and it does what **Refresh** does (`refresh: true`); if no fresh copy is available it
-   answers with the one already there and says so. The agent gets the whole profile (the newest 20
-   posts), writes a full summary by default (role, company, location, career history with dates,
-   education, skills, contact details when present, notable activity) and answers follow-up
-   questions from it without looking the person up again.
-5. In any conversation, a message that names someone by email address or LinkedIn profile link
-   (`linkedin.com/in/<name>`) gets a small **Enrich jane@acme.com** button under it, one per person,
-   up to 3 (shown only once you have saved a key; addresses in code, links to other LinkedIn pages
-   and your own email from your Buzz profile get none). Nothing happens until you click it: the person
-   opens in Enrich's panel beside the conversation (or on the Enrich page when no panel can open there),
-   at once from your history or the team's lookups, otherwise as a normal lookup saved to your history
-   and shared with the team. The button then reads **Looking up…**, **Open Jane Doe**, or **Retry**
-   when the lookup failed.
-
-Every lookup except **Refresh** accepts Enrich Layer's cached profile, however old (`maxAgeSeconds` of 10 years), so
-Enrich Layer answers from its cache instead of trying a live fetch; if it still has no profile to
-return, the panel says so plainly. After a rate-limit answer (trial keys allow 2 lookups a
-minute) Enrich waits before sending again, 1 minute at first and twice as long after each further
-limit, up to 16 minutes; it never retries on its own.
-Other errors show Enrich Layer's own reason under a plain title (for example **Out of Enrich
-Layer credits**, **Auto top-up limit reached** or **Account suspended**). When Enrich Layer
-reports what a lookup cost, the panel shows it quietly (**Used 1 credit**).
-
-Privacy: lookups go from Buzz on your Mac straight to Enrich Layer with your own key.
-Every lookup asks for every optional section (emails, phone numbers, social links, career insight,
-developer profile, recent posts). The key, the history (the last
-200 people, at most 1.5 million characters: over that, older lookups keep only their newest 5 posts,
-then none, then the oldest lookups go; the panel says when posts were not kept) and their stored
-profiles are kept in Buzz's local storage on this
-Mac: not in the Keychain, not synced. **Lookups you make are shared with your Buzz community**
-unless you choose **Private** (private lookups are never published, nor listed in the Team view):
-each one is published through the community's relay as a replaceable event (kind 30315, one per
-person looked up, so looking someone up again replaces it) with who looked them up, when, the
-LinkedIn name or email and the profile **without its contact details (emails and phone numbers) and
-recent posts**, which stay only in your own history (a teammate who opens it sees a note and can
-**Refresh** to fetch them into their own history); a profile over Buzz's 32 KiB event limit is
-shared without its long lists (similar names, people also viewed, recommendations, groups, headline
-history), and if still too big as a summary. Plus a short list of your recent lookups for the Team view. Anyone who can read the
-community, its agents included, can read them. The API key is never shared.
-**Clear history** deletes the history on this Mac (what was shared stays); **Remove key** deletes the key.
+Edited only in [enrichlayer/Enrich-Layer-Buzz-Plugin](https://github.com/enrichlayer/Enrich-Layer-Buzz-Plugin),
+which documents it. [`enrich`](enrich) here is a copy of that repository's `manifest.json`, `plugin.js` and
+`LICENSE` (PolyForm Shield 1.0.0, not this repository's MIT licence): do not edit it. Each push to that
+repository's `main` sends an `enrich-layer-updated` dispatch, and the managed-policy workflow copies the files
+(`node scripts/mirror-enrich.mjs`), commits them to `main` and signs the policy. The team policy keeps installing
+Enrich Layer from this folder because Buzz moves an installed plugin to a new pin only within the repository it
+came from. Choose **Install** next to **Enrich Layer** under **Optional** in EL Hub.
 
 ### Daily standups
 

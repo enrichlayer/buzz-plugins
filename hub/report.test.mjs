@@ -97,7 +97,7 @@ test("default output: grouped text, bots excluded", async () => {
   assert.equal(code, 0, err);
   assert.match(out, /^EL Hub team status\n1 of 2 people need action: 1 no report, 0 missing, 0 out of date, 0 could not check; 1 all set\. 1 bot excluded\./);
   assert.match(out, /No report \(EL Hub not installed or never opened\) \(1\)\n  - Ben \(00000000…0002\) · EL Hub is not installed or has never been opened\. · never reported/);
-  assert.match(out, /All set \(1\)\n  - Ana \(00000000…0001\) · owner · All plugins installed and up to date\. · Optional: Grafana Alerts, Enrich installed · reported 1 h ago/);
+  assert.match(out, /All set \(1\)\n  - Ana \(00000000…0001\) · owner · All plugins installed and up to date\. · Optional: Grafana Alerts, Enrich Layer installed · reported 1 h ago/);
   assert.ok(!out.includes("Helper"), "the agent is not listed");
   assert.equal(seen[0].init.headers.Accept, "application/nostr+json");
   assert.ok(seen.slice(1).every((s) => s.init.method === "POST" && !("x-auth-tag" in s.init.headers)));

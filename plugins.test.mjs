@@ -92,7 +92,7 @@ const NAMES = {
   review: "Reviews",
   coding: "Coding controls",
   alerts: "Grafana Alerts",
-  enrich: "Enrich",
+  enrich: "Enrich Layer",
   standups: "Standups",
   annotations: "Annotations",
   linear: "Linear",

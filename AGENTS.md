@@ -1,5 +1,7 @@
 # buzz-plugins: instructions for agents
 
+`enrich/` is a generated copy of [enrichlayer/Enrich-Layer-Buzz-Plugin](https://github.com/enrichlayer/Enrich-Layer-Buzz-Plugin): do not edit it here. Edit Enrich Layer in that repository; `node scripts/mirror-enrich.mjs` (run by the managed-policy workflow) copies it.
+
 ## Versions
 
 Follow [VERSIONING.md](VERSIONING.md): bump a plugin with `npm run bump -- <folder> patch|minor|major` only when its own files change, once per push to `main`; never bump other plugins or EL Hub for it.
