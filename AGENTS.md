@@ -10,7 +10,7 @@ Follow [VERSIONING.md](VERSIONING.md): bump a plugin with `npm run bump -- <fold
 [enrichlayer/EnrichLayer-Buzz-Plugin](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin) right after the team
 release, without asking the owner (standing instruction): on a clean `main` matching `origin/main`, run `npm run publish:enrich -- <path to its clone>` (`--dry-run`
 first to see what would change). It checks the files (no forbidden terms from its hashed list, no full owner email, Buzz's manifest
-limits), copies `manifest.json`, `plugin.js`, `LICENSE`, the tests and fixtures, sets the package version, runs that
+limits), copies `manifest.json`, `plugin.js`, `LICENSE`, the tests and fixtures, and `src/` with its build setup (tsconfig, Vite config, `@buzz/author` types), sets the package version, checks that `npm run build` there rebuilds `plugin.js` byte for byte, runs that
 repository's `npm test` and Block's checker, commits `Enrich Layer <version>` and prints the push command. Its README,
 listing, assets, fonts and workflows are edited there by hand.
 
@@ -26,6 +26,16 @@ Each: cause → rule → guard.
 - **The forbidden network name.** Never spell it anywhere (code, docs, commits, reports) → `npm run publish:enrich` refuses files containing any term from its hashed list → `scripts/publish-enrich.test.mjs`.
 - **Labeled links show their URL.** Buzz's `registerLink` gives a renderer `{ url, written, messageId, interactive, dismiss }`, never the author's label, and reading Buzz's DOM (`data-link-label`) is off limits for Block's directory → Enrich Layer's inline `[Enrich]` link draws `[text](url)` as its URL, like a bare link → `enrich/inline-link.test.mjs`.
 - **Enrich Layer release order.** Release here first (push to `main`, managed-policy run green), then `npm run publish:enrich` to the public repository, without asking (see above) → none automated.
+
+## Plugin source layout
+
+A plugin with `<folder>/src/index.ts(x)` is written in TypeScript: `src/` is the source and `<folder>/plugin.js` is
+built from it (`npm run build`, also run by `npm run sync`) and committed, since Buzz loads only `manifest.json` and
+`plugin.js`. Never edit a built `plugin.js` by hand. Check with `npm run typecheck` (full strict: no `any`, no
+`@ts-nocheck`, no per-plugin relaxations), `npm run build:check` and `npm run sync:check`. Enrich Layer is built this
+way; every other plugin moves the same way, one plugin per change, following
+[docs/converting-a-plugin.md](docs/converting-a-plugin.md), which needs no edit to root files. New plugins start
+from `npm run new-plugin` (same document, New plugins), and follow the Design rules below and the Pitfalls above.
 
 ## Design: look native to Buzz
 

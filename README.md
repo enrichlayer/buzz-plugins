@@ -849,8 +849,24 @@ Node.js 22 or later to check the entry points, public access defaults, the
 team report and the shared styles. Every plugin embeds the same component
 stylesheet from the el-lander design system. Run `npm run sync` after changing any plugin. It
 raises that plugin's version (and EL Hub's list of latest versions) in `shared/versions.json` and
-the `VERSION` stamps. `npm run sync:check` fails if a copy or a stamp is stale. The plugin folders themselves need no package installation or
-build; only the command-line report uses `nostr-tools`.
+the `VERSION` stamps. `npm run sync:check` fails if a copy or a stamp is stale. Only the command-line report uses `nostr-tools`.
+
+### Plugins written in TypeScript
+
+A plugin with `src/index.ts` (or `.tsx`) beside its `manifest.json` is built: `npm run build` (also part of
+`npm run sync`) writes its `plugin.js` from `src/` with Vite, after Block's plugin template; `plugin.js` stays
+committed, because Buzz loads only that file. `npm run typecheck` checks every such plugin with full strict
+TypeScript against Block's plugin SDK (`vendor/`), and `npm run build:check` fails if a committed `plugin.js` is not
+what its `src/` builds to. Enrich Layer is built this way; the other plugins move the same way, one at a time
+([docs/converting-a-plugin.md](docs/converting-a-plugin.md)). Plugins still in plain JavaScript need no build.
+
+### Creating a new plugin
+
+`npm run new-plugin -- <folder> <id> "<Name>"` starts one from `template/`: TypeScript source with one page drawn
+like Buzz (its core CSS variables, its ui controls, dark mode via `data-color-mode`), a test, and a manifest with no
+host access and updates off by default. It is not released until it is added on purpose (versions, EL Hub's
+catalog, the managed policy): [docs/converting-a-plugin.md](docs/converting-a-plugin.md#new-plugins). Read the
+Design rules and Pitfalls in [AGENTS.md](AGENTS.md) first.
 
 ### Labeled actions
 
