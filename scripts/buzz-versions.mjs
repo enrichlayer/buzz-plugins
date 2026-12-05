@@ -7,8 +7,9 @@
 //        Drafts and anything that is not a vX.Y.Z or vX.Y.Z-<pre> tag are ignored.
 //   node scripts/buzz-versions.mjs add FILE VERSION...
 //        put each VERSION first in FILE (no-op when listed), then trim FILE to the kept set (keep, below)
-//   node scripts/buzz-versions.mjs catalog VERSION...
-//        print buzz-versions.json for the policy release: { supported: [VERSION...], stable: newest stable }
+//   node scripts/buzz-versions.mjs catalog VERSION... [--no-fallback VERSION...]
+//        print buzz-versions.json for the policy release: { supported: [VERSION...], stable: newest stable,
+//        noFallback: [the VERSIONs after --no-fallback], fallbackFloor: FALLBACK_FLOOR } (catalog, below)
 //   node scripts/buzz-versions.mjs incomplete DIR RECIPE VERSION...
 //        print a JSON array of the VERSIONs whose release buzzodz-v<VERSION> is not complete (releaseProblems,
 //        below), with the reasons on stderr. DIR/<VERSION>/ holds what the workflow fetched: release.json
@@ -32,13 +33,14 @@
 // Everything wanted is kept, so a trimmed version is never wanted again (no rebuild loop). Trimming a version
 // only stops the workflow checking it and rebuilding it when incomplete; its buzzodz release stays published, so
 // anyone still on it keeps silent updates.
-// The buzzodz workflow runs these hourly and on every build; EL Hub shows `stable` to people on a Buzz
-// without a buzzodz release.
+// The buzzodz workflow runs these hourly and on every build. EL Hub runs the newest supported buzzodz older
+// than a Buzz version that has none yet (from fallbackFloor up, unless noFallback lists it), and shows `stable`
+// to people on a Buzz with no usable buzzodz.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { SILENT_SIGNER, SUMS_MARKER, parseSums, verifyDetached } from "../hub/plugin.js";
+import { SILENT_SIGNER, SUMS_MARKER, compareBuzzVersions, parseSums, verifyDetached } from "../hub/plugin.js";
 
 export const MAX_PREVIEWS = 3;
 export const KEEP_STABLE = 2;
@@ -54,31 +56,12 @@ export function compareStable(a, b) {
   return 0;
 }
 
-/** Semver order for X.Y.Z[-pre]: a pre-release sorts before its X.Y.Z; numeric identifiers compare as numbers. */
-export function compareVersions(a, b) {
-  const [ca, pa] = [a.split("-")[0], a.slice(a.split("-")[0].length + 1)];
-  const [cb, pb] = [b.split("-")[0], b.slice(b.split("-")[0].length + 1)];
-  const core = compareStable(ca, cb);
-  if (core !== 0) return core;
-  if (!pa || !pb) return (pa ? -1 : 0) - (pb ? -1 : 0);
-  const ia = pa.split("."), ib = pb.split(".");
-  for (let i = 0; i < Math.max(ia.length, ib.length); i++) {
-    if (ia[i] === undefined) return -1;
-    if (ib[i] === undefined) return 1;
-    const na = /^\d+$/.test(ia[i]), nb = /^\d+$/.test(ib[i]);
-    if (na && nb && Number(ia[i]) !== Number(ib[i])) return Number(ia[i]) - Number(ib[i]);
-    if (na !== nb) return na ? -1 : 1;
-    if (!na && ia[i] !== ib[i]) return ia[i] < ib[i] ? -1 : 1;
-  }
-  return 0;
-}
-
-const newestFirst = (list) => [...new Set(list)].sort((a, b) => compareVersions(b, a));
+const newestFirst = (list) => [...new Set(list)].sort((a, b) => compareBuzzVersions(b, a));
 
 /** The newest stable version and up to MAX_PREVIEWS newest previews newer than it (newest first). */
 function bounded(versions, stableCount) {
   const stable = newestFirst(versions.filter(isStable)).slice(0, stableCount);
-  const previews = newestFirst(versions.filter(isPreview)).filter((v) => !stable[0] || compareVersions(v, stable[0]) > 0).slice(0, MAX_PREVIEWS);
+  const previews = newestFirst(versions.filter(isPreview)).filter((v) => !stable[0] || compareBuzzVersions(v, stable[0]) > 0).slice(0, MAX_PREVIEWS);
   return newestFirst([...stable, ...previews]);
 }
 
@@ -101,7 +84,7 @@ export const wantedVersions = (releases) => bounded(upstreamVersions(releases), 
  */
 export function newReleases(releases, listed) {
   const newest = newestFirst(listed.filter((v) => ANY.test(v)))[0];
-  const found = wantedVersions(releases).filter((v) => !newest || compareVersions(v, newest) > 0);
+  const found = wantedVersions(releases).filter((v) => !newest || compareBuzzVersions(v, newest) > 0);
   const kept = addVersions(listed, found);
   return found.filter((v) => kept.includes(v));
 }
@@ -118,10 +101,25 @@ export function addVersion(list, version) {
 /** The list with each version added, trimmed to keepVersions, newest first. */
 export const addVersions = (list, versions) => keepVersions(versions.reduce(addVersion, list));
 
-/** buzz-versions.json: the versions given (those with a published buzzodz) and the newest stable one. */
-export function catalog(versions) {
+/**
+ * The oldest Buzz version EL Hub may run an older buzzodz on, and the oldest buzzodz it may run there, when the
+ * Buzz version has no buzzodz release yet (README "Silent updates"). Published in buzz-versions.json, so moving it
+ * needs no EL Hub release.
+ */
+export const FALLBACK_FLOOR = "1.0.12-preview.0";
+
+/**
+ * buzz-versions.json: the versions given (those with a published buzzodz), the newest stable one, noFallback
+ * (versions whose grants hash is not reviewed: EL Hub never runs an older buzzodz on them) and FALLBACK_FLOOR.
+ */
+export function catalog(versions, noFallback = []) {
   const supported = [...new Set(versions)].filter((v) => ANY.test(v));
-  return { supported, stable: supported.filter(isStable).sort(compareStable).at(-1) ?? null };
+  return {
+    supported,
+    stable: supported.filter(isStable).sort(compareStable).at(-1) ?? null,
+    noFallback: [...new Set(noFallback)].filter((v) => ANY.test(v)),
+    fallbackFloor: FALLBACK_FLOOR,
+  };
 }
 
 /** The Mac architectures each buzzodz release has a binary for: buzzodz-<version>-<target>. */
@@ -210,7 +208,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     } else if (command === "add" && rest.length >= 2) {
       writeFileSync(rest[0], `${JSON.stringify(addVersions(readList(rest[0]), rest.slice(1)), null, 2)}\n`);
     } else if (command === "catalog") {
-      console.log(JSON.stringify(catalog(rest)));
+      const at = rest.indexOf("--no-fallback");
+      const [versions, noFallback] = at < 0 ? [rest, []] : [rest.slice(0, at), rest.slice(at + 1)];
+      for (const version of noFallback) if (!ANY.test(version)) throw new Error(`not a Buzz version: ${version}`);
+      console.log(JSON.stringify(catalog(versions, noFallback)));
     } else if (command === "incomplete" && rest.length >= 2) {
       const [dir, recipe, ...versions] = rest;
       if (!/^[0-9a-f]{64}$/.test(recipe)) throw new Error(`not a recipe hash: ${recipe}`);
@@ -235,7 +236,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       for (const version of versions) if (!ANY.test(version)) throw new Error(`not a Buzz version: ${version}`);
       console.log(JSON.stringify(retryable(versions, failedRuns)));
     } else {
-      throw new Error("Usage: buzz-versions.mjs new FILE < releases.json | add FILE VERSION... | catalog VERSION... | incomplete DIR RECIPE VERSION... | recipe < build-job.json | retry FAILED.json VERSION...");
+      throw new Error("Usage: buzz-versions.mjs new FILE < releases.json | add FILE VERSION... | catalog VERSION... [--no-fallback VERSION...] | incomplete DIR RECIPE VERSION... | recipe < build-job.json | retry FAILED.json VERSION...");
     }
   } catch (error) {
     console.error(String(error?.message ?? error));

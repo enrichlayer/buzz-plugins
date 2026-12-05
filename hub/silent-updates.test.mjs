@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 
 import {
-  POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_SIGNER, SUMS_MARKER, apply, buzzodzAsset, parseSums, runningBuzzVersion, runSilentUpdate, schnorrVerify,
+  BUZZ_VERSIONS_ASSET, POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_SIGNER, SUMS_MARKER, apply, buzzodzAsset, fallbackBuzzodzVersion, parseBuzzVersions, unsupportedBuzzText, parseSums, runningBuzzVersion, runSilentUpdate, schnorrVerify,
   silentUpdateLines, silentUpdater, silentUnchanged, parseApplyOutput, updateNotifications, NEEDS_OK_GAP_MS, SILENT_PROBLEMS, verifyDetached,
   SILENT_POLL_MS, SILENT_RUN_LIMIT_MS,
 } from "./plugin.js";
@@ -185,6 +185,160 @@ test("fails closed on the updater's exit codes", async () => {
   const unsigned = await run(fakeHost({ stdout: "Not signed by the build's policy signer: entries are recommendations\n" }));
   assert.equal(unsigned.outcome, "failed");
   assert.equal((await run(fakeHost({ exit: 66 }))).outcome, "applied");
+});
+
+// A Buzz version without its own buzzodz release runs the newest supported older one (fallbackBuzzodzVersion).
+const CATALOG_URL = `${RELEASES}${POLICY_TAG}/${BUZZ_VERSIONS_ASSET}`;
+const FLOOR = "1.0.12-preview.0";
+const sumsFor = (v) => `${sha(BINARY)}  buzzodz-${v}-aarch64-apple-darwin\n${sha("x")}  buzzodz-${v}-x86_64-apple-darwin\n`;
+const published = (v, sums = sumsFor(v)) => ({ [`${RELEASES}buzzodz-v${v}/SHA256SUMS`]: sums, [`${RELEASES}buzzodz-v${v}/SHA256SUMS.sig`]: sign(sums, SUMS_MARKER) });
+/** The policy, a buzzodz release for each of supported, and the catalog listing them (catalog: its other fields). */
+function fallbackFiles(supported, catalog = {}) {
+  const files = release({ [`${RELEASES}buzzodz-v${VERSION}/SHA256SUMS`]: undefined, [`${RELEASES}buzzodz-v${VERSION}/SHA256SUMS.sig`]: undefined });
+  for (const v of supported) Object.assign(files, published(v));
+  files[CATALOG_URL] = JSON.stringify({ supported, stable: supported.find((v) => !v.includes("-")) ?? null, noFallback: [], fallbackFloor: FLOOR, ...catalog });
+  return files;
+}
+/** A fake host that records the URLs it was asked for. */
+function watchedHost(options) {
+  const host = fakeHost(options);
+  const request = host.request;
+  host.urls = [];
+  host.request = (req) => { host.urls.push(req.url); return request(req); };
+  return host;
+}
+const ranBuzzodzOf = (host, v) => {
+  assert.equal(host.spawned.length, 1);
+  assert.deepEqual(host.spawned[0].args.slice(2).filter((_, i) => i !== 1), [`buzzodz-${v}-aarch64-apple-darwin`, `buzzodz-v${v}`]);
+  assert.equal(host.spawned[0].args[3], sha(BINARY));
+};
+
+test("fallbackBuzzodzVersion: newest supported older version, from the catalog's floor up, never newer, never denied", () => {
+  const known = (supported, extra = {}) => ({ supported, stable: null, noFallback: [], fallbackFloor: FLOOR, ...extra });
+  const p = (n) => `1.0.12-preview.${n}`;
+  assert.equal(fallbackBuzzodzVersion(p(5), known([p(4), p(3), "1.0.11"])), p(4));
+  assert.equal(fallbackBuzzodzVersion(p(6), known([p(3), p(5), p(4), "1.0.11"])), p(5), "order in the catalog does not matter");
+  assert.equal(fallbackBuzzodzVersion("1.0.12", known([p(5), p(4), "1.0.11"])), p(5), "a stable release falls back to its newest preview");
+  assert.equal(fallbackBuzzodzVersion("1.0.13", known(["1.0.14", "1.0.12", p(5)])), "1.0.12", "never newer");
+  assert.equal(fallbackBuzzodzVersion(p(2), known([p(3), p(4)])), null, "every build is newer");
+  assert.equal(fallbackBuzzodzVersion(p(9), known(["1.0.11", "1.0.10"])), null, "only builds below the floor");
+  assert.equal(fallbackBuzzodzVersion("1.0.11", known(["1.0.10", p(5)])), null, "a Buzz below the floor");
+  assert.equal(fallbackBuzzodzVersion("1.0.11", known(["1.0.10"], { fallbackFloor: "1.0.0" })), "1.0.10", "the floor comes from the catalog");
+  assert.equal(fallbackBuzzodzVersion(p(6), known([p(5)], { fallbackFloor: "1.0.12" })), null, "a raised floor: the Buzz is below it");
+  assert.equal(fallbackBuzzodzVersion("1.0.13", known([p(5)], { fallbackFloor: "1.0.12" })), null, "a raised floor: every build is below it");
+  assert.equal(fallbackBuzzodzVersion("1.0.13", known(["1.0.12", p(5)], { fallbackFloor: "1.0.12" })), "1.0.12");
+  assert.equal(fallbackBuzzodzVersion(p(6), known([p(5)], { fallbackFloor: null })), null, "no floor: no fallback");
+  assert.equal(fallbackBuzzodzVersion(p(6), known([p(5)], { noFallback: [p(6)] })), null, "denied");
+  assert.equal(fallbackBuzzodzVersion(p(6), known([p(5)], { noFallback: [p(7)] })), p(5), "another version denied");
+  assert.equal(fallbackBuzzodzVersion(p(6), null), null, "no catalog");
+  // Read from the published file: a missing or invalid floor is no floor.
+  assert.equal(parseBuzzVersions(JSON.stringify({ supported: [p(5)], fallbackFloor: FLOOR, noFallback: [p(6), "<b>"] })).fallbackFloor, FLOOR);
+  assert.deepEqual(parseBuzzVersions(JSON.stringify({ supported: [p(5)], noFallback: [p(6), "<b>"] })).noFallback, [p(6)]);
+  for (const floor of [undefined, "", "1.0", 12, "1.0.12;x"]) assert.equal(parseBuzzVersions(JSON.stringify({ supported: [p(5)], fallbackFloor: floor })).fallbackFloor, null);
+});
+
+test("fallback: the exact release is used when it exists, without reading the catalog", async () => {
+  const host = watchedHost({ files: { ...fallbackFiles(["1.0.12-preview.2"]), ...release() } });
+  const result = await run(host);
+  assert.equal(result.outcome, "applied");
+  assert.equal(result.via, undefined);
+  ranBuzzodzOf(host, VERSION);
+  assert.equal(host.urls.includes(CATALOG_URL), false);
+});
+
+test("fallback: a Buzz without its release runs the newest older buzzodz, checked against its signed SHA256SUMS", async () => {
+  for (const [version, supported, via] of [
+    ["1.0.12-preview.5", ["1.0.12-preview.4", "1.0.12-preview.3", "1.0.11"], "1.0.12-preview.4"],
+    ["1.0.12-preview.6", ["1.0.12-preview.5", "1.0.12-preview.4", "1.0.11"], "1.0.12-preview.5"],
+    ["1.0.12", ["1.0.12-preview.5", "1.0.12-preview.4", "1.0.11"], "1.0.12-preview.5"],
+    ["1.0.13", ["1.0.12", "1.0.12-preview.5", "1.0.11"], "1.0.12"],
+  ]) {
+    const log = [];
+    const host = fakeHost({ files: fallbackFiles(supported), version });
+    const result = await run(host, { log: (l) => log.push(l) });
+    assert.equal(result.outcome, "applied", `${version}: ${log.join("\n")}`);
+    assert.equal(result.buzzVersion, version);
+    assert.equal(result.via, via);
+    ranBuzzodzOf(host, via);
+    assert.ok(log.includes(`Buzz ${version}: no buzzodz yet, using buzzodz-v${via}`), log.join("\n"));
+  }
+});
+
+test("fallback: the choice is not cached; the next run uses the exact release once it is published", async () => {
+  const cache = {};
+  const files = fallbackFiles(["1.0.12-preview.5"]);
+  const first = fakeHost({ files, version: "1.0.12-preview.6" });
+  assert.equal((await run(first, { cache })).via, "1.0.12-preview.5");
+  const again = fakeHost({ files, version: "1.0.12-preview.6" });
+  assert.equal((await run(again, { cache })).via, "1.0.12-preview.5");
+  ranBuzzodzOf(again, "1.0.12-preview.5");
+  const later = fakeHost({ files: { ...files, ...published("1.0.12-preview.6") }, version: "1.0.12-preview.6" });
+  const result = await run(later, { cache });
+  assert.equal(result.via, undefined);
+  ranBuzzodzOf(later, "1.0.12-preview.6");
+});
+
+test("fallback: no usable buzzodz is the unsupported notice, never a newer buzzodz", async () => {
+  const unreadable = fallbackFiles(["1.0.12-preview.5"]);
+  unreadable[CATALOG_URL] = "not json";
+  for (const [name, version, files] of [
+    ["every build is newer", "1.0.12-preview.2", fallbackFiles(["1.0.12-preview.3", "1.0.12-preview.4"])],
+    ["catalog unreadable", "1.0.12-preview.6", unreadable],
+    ["no catalog", "1.0.12-preview.6", (({ [CATALOG_URL]: _, ...rest }) => rest)(fallbackFiles(["1.0.12-preview.5"]))],
+    ["denied by noFallback", "1.0.12-preview.6", fallbackFiles(["1.0.12-preview.5"], { noFallback: ["1.0.12-preview.6"] })],
+    ["no fallbackFloor", "1.0.12-preview.6", fallbackFiles(["1.0.12-preview.5"], { fallbackFloor: undefined })],
+    ["a raised floor", "1.0.12-preview.6", fallbackFiles(["1.0.12-preview.5"], { fallbackFloor: "1.0.12" })],
+    ["a Buzz below the floor", "1.0.11", fallbackFiles(["1.0.10", "1.0.12-preview.5"])],
+    ["only a build below the floor", "1.0.12-preview.9", fallbackFiles(["1.0.11"])],
+    ["build metadata", "1.0.12-preview.6+abc", fallbackFiles(["1.0.12-preview.5"])],
+  ]) {
+    const host = fakeHost({ files, version });
+    const result = await run(host);
+    assert.equal(result.outcome, "failed", name);
+    assert.equal(result.unsupported?.version, version, name);
+    assert.equal(result.via, undefined, name);
+    assert.equal(host.spawned.length, 0, name);
+  }
+});
+
+test("fallback: the older release's SHA256SUMS fails closed like the exact one", async () => {
+  const B = "1.0.12-preview.5";
+  const badSig = { ...fallbackFiles([B]), [`${RELEASES}buzzodz-v${B}/SHA256SUMS.sig`]: sign(sumsFor(B), SUMS_MARKER, generateSecretKey()) };
+  const noEntry = { ...fallbackFiles([B]), ...published(B, `${sha(BINARY)}  buzzodz-${B}-x86_64-apple-darwin\n`) };
+  for (const files of [badSig, noEntry]) {
+    const host = fakeHost({ files, version: "1.0.12-preview.6" });
+    const result = await run(host);
+    assert.equal(result.problem, "signature");
+    assert.equal(result.unsupported, undefined);
+    assert.equal(host.spawned.length, 0);
+  }
+  const gone = { ...fallbackFiles([B]), [`${RELEASES}buzzodz-v${B}/SHA256SUMS`]: undefined };
+  const host = fakeHost({ files: gone, version: "1.0.12-preview.6" });
+  assert.equal((await run(host)).problem, "download");
+  assert.equal(host.spawned.length, 0);
+});
+
+test("fallback: an older buzzodz that refuses the newer Buzz's data (exit 70) is the unsupported notice", async () => {
+  const host = fakeHost({ files: fallbackFiles(["1.0.12-preview.5", "1.0.11"]), version: "1.0.12-preview.6", exit: 70 });
+  const result = await run(host);
+  assert.equal(result.outcome, "failed");
+  assert.match(result.reason, /no buzzodz for Buzz 1\.0\.12-preview\.6 .*buzzodz-v1\.0\.12-preview\.5 failed on it/);
+  assert.deepEqual(result.unsupported, { version: "1.0.12-preview.6", stable: "1.0.11", newest: "1.0.12-preview.5" });
+  assert.match(unsupportedBuzzText(result.unsupported.version, result.unsupported.stable, result.unsupported.newest), /They start by themselves once EL Hub's updater for this version is published\.$/);
+  // Other exit codes keep their own problem; the exact release's exit 70 stays "updater".
+  assert.equal((await run(fakeHost({ files: fallbackFiles(["1.0.12-preview.5"]), version: "1.0.12-preview.6", exit: 69 }))).problem, "download");
+  assert.equal((await run(fakeHost({ exit: 70 }))).problem, "updater");
+});
+
+test("fallback: a transient error on the exact release is a download problem, not a fallback", async () => {
+  const host = watchedHost({ files: fallbackFiles(["1.0.12-preview.5"]), version: "1.0.12-preview.6" });
+  const request = host.request;
+  host.request = async (req) => (req.url.endsWith("buzzodz-v1.0.12-preview.6/SHA256SUMS") ? { status: 503, headers: {}, body: "" } : request(req));
+  const result = await run(host);
+  assert.equal(result.problem, "download");
+  assert.equal(result.unsupported, undefined);
+  assert.equal(host.spawned.length, 0);
+  assert.equal(host.urls.includes(CATALOG_URL), false);
 });
 
 test("skips off macOS or without a process host", async () => {

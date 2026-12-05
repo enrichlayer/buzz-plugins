@@ -1,7 +1,7 @@
 // Release checks: the host-access gate (a changed host block needs every teammate's one-time review) and the
 // Buzz version detection and the release completeness check behind the buzzodz workflow.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,10 +10,10 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 
-import { MAX_FAILED_RUNS, MAX_PREVIEWS, addVersion, addVersions, catalog, compareStable, compareVersions, keepVersions, newReleases, recipeHash, releaseProblems, retryable, wantedVersions } from "./buzz-versions.mjs";
+import { MAX_FAILED_RUNS, MAX_PREVIEWS, addVersion, addVersions, FALLBACK_FLOOR, catalog, compareStable, keepVersions, newReleases, recipeHash, releaseProblems, retryable, wantedVersions } from "./buzz-versions.mjs";
 import { grantsSource, reviewedHashes } from "./buzzodz-grants.mjs";
 import { effectiveHost, hostChanges, signDetached } from "./managed-policy.mjs";
-import { POLICY_MARKER, SUMS_MARKER, verifyDetached } from "../hub/plugin.js";
+import { POLICY_MARKER, SUMS_MARKER, compareBuzzVersions, verifyDetached } from "../hub/plugin.js";
 
 test("effectiveHost compares grants the way Buzz does", () => {
   const same = (a, b) => JSON.stringify(effectiveHost(a)) === JSON.stringify(effectiveHost(b));
@@ -63,12 +63,12 @@ test("sign-policy signs exactly as Buzz's sign-policy (kind 1064, x = SHA-256, t
 
 const rel = (tag, prerelease = false, draft = false) => ({ tag_name: tag, prerelease, draft });
 
-test("semver order: previews before their release, numeric identifiers", () => {
+test("compareBuzzVersions (hub/plugin.js): previews before their release, numeric identifiers", () => {
   const sorted = ["1.0.12", "1.0.12-preview.10", "1.0.11", "1.0.12-preview.2", "1.0.12-preview.9", "1.0.10", "1.0.12-beta.1", "1.0.100-preview.1"]
-    .sort(compareVersions);
+    .sort(compareBuzzVersions);
   assert.deepEqual(sorted, ["1.0.10", "1.0.11", "1.0.12-beta.1", "1.0.12-preview.2", "1.0.12-preview.9", "1.0.12-preview.10", "1.0.12", "1.0.100-preview.1"]);
-  assert.equal(compareVersions("1.0.12-preview.4", "1.0.12-preview.4"), 0);
-  assert.ok(compareVersions("1.0.12-preview", "1.0.12-preview.1") < 0);
+  assert.equal(compareBuzzVersions("1.0.12-preview.4", "1.0.12-preview.4"), 0);
+  assert.ok(compareBuzzVersions("1.0.12-preview", "1.0.12-preview.1") < 0);
   assert.ok(compareStable("1.0.9", "1.0.10") < 0);
 });
 
@@ -236,8 +236,18 @@ test("adding a version and the catalog EL Hub reads", () => {
   assert.deepEqual(addVersion(["1.0.11"], "1.0.12"), ["1.0.12", "1.0.11"]);
   assert.deepEqual(addVersion(["1.0.11"], "1.0.11"), ["1.0.11"]);
   assert.throws(() => addVersion([], "1.0.12\n"));
-  assert.deepEqual(catalog(["1.0.12-preview.3", "1.0.11", "1.0.9"]), { supported: ["1.0.12-preview.3", "1.0.11", "1.0.9"], stable: "1.0.11" });
-  assert.deepEqual(catalog(["1.0.12-preview.3"]), { supported: ["1.0.12-preview.3"], stable: null });
+  assert.deepEqual(catalog(["1.0.12-preview.3", "1.0.11", "1.0.9"]), { supported: ["1.0.12-preview.3", "1.0.11", "1.0.9"], stable: "1.0.11", noFallback: [], fallbackFloor: "1.0.12-preview.0" });
+  assert.deepEqual(catalog(["1.0.12-preview.3"]), { supported: ["1.0.12-preview.3"], stable: null, noFallback: [], fallbackFloor: FALLBACK_FLOOR });
+});
+
+test("catalog emits noFallback and fallbackFloor, from the CLI too", () => {
+  assert.equal(FALLBACK_FLOOR, "1.0.12-preview.0");
+  assert.deepEqual(catalog(["1.0.12-preview.5"], ["1.0.12-preview.6", "1.0.12-preview.6", "nope"]).noFallback, ["1.0.12-preview.6"]);
+  const cli = (...args) => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("./buzz-versions.mjs", import.meta.url)), "catalog", ...args], { encoding: "utf8" }));
+  assert.deepEqual(cli("1.0.12-preview.5", "1.0.11", "--no-fallback", "1.0.13"), { supported: ["1.0.12-preview.5", "1.0.11"], stable: "1.0.11", noFallback: ["1.0.13"], fallbackFloor: FALLBACK_FLOOR });
+  assert.deepEqual(cli("1.0.12-preview.5", "--no-fallback").noFallback, []);
+  assert.deepEqual(cli("1.0.11").noFallback, []);
+  assert.throws(() => execFileSync(process.execPath, [fileURLToPath(new URL("./buzz-versions.mjs", import.meta.url)), "catalog", "1.0.11", "--no-fallback", "x;y"], { stdio: "pipe" }));
 });
 
 test("workflows create releases at main: GITHUB_TOKEN cannot tag a commit whose workflows differ from main's", () => {

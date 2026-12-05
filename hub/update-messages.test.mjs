@@ -9,7 +9,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 import {
   BUZZ_VERSIONS_ASSET, CATALOG, POLICY_MARKER, POLICY_TAG, RELEASES, STATUS_D, STATUS_KIND, SUMS_MARKER, VERSION_KEY_PREFIX,
   buildStatusPayload, buildTeamRows, isStableVersion, parseBuzzVersions, parseStatusEvent, personDetails, reportKey, OTHER_COPY_TEXT,
-  runSilentUpdate, silentBuzz, statusCounts, statusLine, statusTitle, teamStatusLine, teamSummary, unsupportedBuzzText, updateNotifications, updateOffer, newBuzzPreview, unsupportedBuzzDetail,
+  runSilentUpdate, silentBuzz, statusCounts, statusLine, statusTitle, teamStatusLine, teamSummary, unsupportedBuzzText, updateNotifications, updateOffer, awaitsBuzzodz, unsupportedBuzzDetail,
   SILENT_PROBLEMS, ageText, nonMacText, otherSourceText, silentProblem, lastCheckText,
 } from "./plugin.js";
 import { announced, fakeReact, find, mapStorage, mount, render, text } from "./test-helpers.mjs";
@@ -41,8 +41,8 @@ const policyFiles = (extra = {}) => ({
 test("stable versions and buzz-versions.json", () => {
   assert.equal(isStableVersion("1.0.11"), true);
   for (const v of ["1.0.12-preview.4", "1.0", "", null, "1.0.11 "]) assert.equal(isStableVersion(v), false, String(v));
-  assert.deepEqual(parseBuzzVersions(VERSIONS), { supported: ["1.0.12-preview.3", "1.0.11"], stable: "1.0.11" });
-  assert.deepEqual(parseBuzzVersions(JSON.stringify({ supported: ["1.0.11", "<b>"], stable: "1.0.12-preview.3" })), { supported: ["1.0.11"], stable: null }, "a preview is never shown as the stable one");
+  assert.deepEqual(parseBuzzVersions(VERSIONS), { supported: ["1.0.12-preview.3", "1.0.11"], stable: "1.0.11", noFallback: [], fallbackFloor: null });
+  assert.deepEqual(parseBuzzVersions(JSON.stringify({ supported: ["1.0.11", "<b>"], stable: "1.0.12-preview.3" })), { supported: ["1.0.11"], stable: null, noFallback: [], fallbackFloor: null }, "a preview is never shown as the stable one");
   assert.deepEqual(parseBuzzVersions(JSON.stringify({ supported: ["1.0.11"], stable: "1.0.13" })).stable, null, "stable must be supported");
   assert.equal(parseBuzzVersions("nope"), null);
 });
@@ -53,12 +53,12 @@ test("an unsupported Buzz (no buzzodz release, e.g. a build from source at 1.0.1
   const r = await runSilentUpdate({ host, runtime: host.runtime, nav: MAC, signer, log: (l) => log.push(l) });
   assert.equal(r.outcome, "failed");
   assert.match(r.reason, /no buzzodz for Buzz 1\.0\.1 \(HTTP 404/);
-  assert.deepEqual(r.unsupported, { version: "1.0.1", stable: "1.0.11" });
+  assert.deepEqual(r.unsupported, { version: "1.0.1", stable: "1.0.11", newest: "1.0.12-preview.3" });
   assert.deepEqual(host.spawned, []);
   assert.match(log.join("\n"), /supported Buzz versions: 1\.0\.12-preview\.3, 1\.0\.11/);
   // Without the versions file the stable version is unknown, not guessed.
   const bare = fakeHost(policyFiles());
-  assert.deepEqual((await runSilentUpdate({ host: bare, runtime: bare.runtime, nav: MAC, signer })).unsupported, { version: "1.0.1", stable: null });
+  assert.deepEqual((await runSilentUpdate({ host: bare, runtime: bare.runtime, nav: MAC, signer })).unsupported, { version: "1.0.1", stable: null, newest: null });
   // A network error is not "unsupported".
   const down = fakeHost(policyFiles());
   const request = down.request;
@@ -154,14 +154,16 @@ test("updateOffer: Buzz's review at the team's pin when only an approval is miss
   assert.equal(silentProblem({ outcome: "failed", unsupported: { version: "1.0.1" } }), null, "unsupported has its own text");
 });
 
-test("a new preview without a buzzodz yet is told to wait; an old one to install the stable Buzz", () => {
-  assert.equal(newBuzzPreview("1.0.12-preview.4", "1.0.11"), true);
-  assert.equal(newBuzzPreview("1.1.0-preview.1", "1.0.11"), true);
-  assert.equal(newBuzzPreview("1.0.12-preview.4", null), true, "stable unknown: a preview is most likely new");
-  assert.equal(newBuzzPreview("1.0.12-preview.4", "1.0.12"), false, "older than its own release");
-  assert.equal(newBuzzPreview("1.0.7-preview.12", "1.0.11"), false);
-  assert.equal(newBuzzPreview("1.0.13", "1.0.11"), false, "stable versions are never waited for here");
-  assert.equal(newBuzzPreview(undefined, "1.0.11"), false);
+test("a Buzz newer than every supported one, with no usable buzzodz, is told to wait; an old one to install a supported Buzz", () => {
+  assert.equal(awaitsBuzzodz("1.0.12-preview.4", "1.0.12-preview.3"), true);
+  assert.equal(awaitsBuzzodz("1.1.0-preview.1", "1.0.11"), true);
+  assert.equal(awaitsBuzzodz("1.0.13", "1.0.12"), true, "the workflow builds new stable releases too");
+  assert.equal(awaitsBuzzodz("1.0.12-preview.4", null), true, "no catalog: a preview is most likely new");
+  assert.equal(awaitsBuzzodz("1.0.13", null), false, "no catalog: a stable version is not waited for");
+  assert.equal(awaitsBuzzodz("1.0.12-preview.4", "1.0.12"), false, "older than its own release");
+  assert.equal(awaitsBuzzodz("1.0.12-preview.4", "1.0.12-preview.4"), false);
+  assert.equal(awaitsBuzzodz("1.0.7-preview.12", "1.0.11"), false);
+  assert.equal(awaitsBuzzodz(undefined, "1.0.11"), false);
 
   // On a new preview as on an old Buzz, Update offers Buzz's review rather than waiting.
   const wait = updateOffer({ silent: { outcome: "failed", unsupported: { version: "1.0.12-preview.4", stable: "1.0.11" } }, ids: ["enrichlayer.linear"], names: ["Linear"] });
@@ -169,7 +171,8 @@ test("a new preview without a buzzodz yet is told to wait; an old one to install
   assert.equal(wait.waits, false);
   assert.equal(wait.text, "Automatic updates can't run on this Buzz version (1.0.12-preview.4). Choose Update: Buzz opens its review, and you approve Linear once.");
   // The page notice: what works now first; a supported Buzz only as the optional way back to automatic updates.
-  assert.equal(unsupportedBuzzText("1.0.12-preview.4", "1.0.11"), "Automatic updates can't run on this Buzz version (1.0.12-preview.4). Everything else works: choose Update on a plugin that is out of date and approve it in Buzz. They come back by themselves once EL Hub's updater for this preview is published.");
+  assert.equal(unsupportedBuzzText("1.0.12-preview.4", "1.0.11", "1.0.12-preview.3"), "Automatic updates can't run on this Buzz version (1.0.12-preview.4). Everything else works: choose Update on a plugin that is out of date and approve it in Buzz. They start by themselves once EL Hub's updater for this version is published.");
+  assert.match(unsupportedBuzzText("1.0.12-preview.4", "1.0.12", "1.0.12"), /install a supported Buzz such as 1\.0\.12 /, "an older preview never gets its own build (no backfill)");
   assert.equal(unsupportedBuzzText("1.0.1", "1.0.11"), "Automatic updates can't run on this Buzz version (1.0.1). Everything else works: choose Update on a plugin that is out of date and approve it in Buzz. To get them back (optional), install a supported Buzz such as 1.0.11 from github.com/block/buzz-app/releases/latest, or the latest preview from github.com/block/buzz-app/releases.");
   assert.match(unsupportedBuzzText("1.0.1", null), /install a supported Buzz from github\.com\/block\/buzz-app\/releases\/latest, or the latest preview from github\.com\/block\/buzz-app\/releases\.$/);
 
@@ -273,7 +276,7 @@ test("a failed silent run names its problem, so each failure gets its own senten
   assert.equal((await run(good, { exit: 69 })).problem, "download");
   // A version with build metadata has no updater: the unsupported notice, not a generic failure.
   const build = await run(policyFiles(), { version: "1.0.11+abc" });
-  assert.deepEqual(build.unsupported, { version: "1.0.11+abc", stable: null });
+  assert.deepEqual(build.unsupported, { version: "1.0.11+abc", stable: null, newest: null });
   assert.equal(silentProblem(build), null);
   // An unreadable version: the person is told what to do.
   const unreadable = await run(good, {}, (h) => ({ ...h, runtime: {} }));

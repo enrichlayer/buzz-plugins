@@ -34,8 +34,16 @@
 # trims it to the current and previous stable plus the newest previews after the stable one (a GITHUB_TOKEN
 # push, which starts no workflow).
 # Trimming only stops the workflow looking after a version; its release stays for anyone still on it.
-# The catalog job uploads buzz-versions.json ({ supported, stable }, the listed versions with a published
-# release) next to the team policy, for EL Hub's "unsupported Buzz" notice.
+# The catalog job uploads buzz-versions.json next to the team policy whenever it changed (scripts/buzz-versions.mjs
+# catalog): { supported, stable, noFallback, fallbackFloor }. supported: the listed versions with a published
+# release. On a Buzz version with no release yet, EL Hub runs the newest supported buzzodz older than it, with
+# both at or above fallbackFloor (buzz-versions.mjs FALLBACK_FLOOR, the one place to change it; no EL Hub
+# release needed), unless noFallback lists the version, and otherwise shows its "unsupported Buzz" notice.
+# noFallback: every run (not only hourly ones) lists block/buzz-app's released versions newer than the list
+# (buzz-versions.mjs new) and runs scripts/buzzodz-grants.mjs check on a sparse Linux clone of each tag (no
+# compile, not part of RECIPE); a version whose grants hash is not in buzzodz/reviewed-grants.txt, or whose
+# check could not run, is listed, so an older buzzodz's narrowing rule never runs on grant semantics nobody has
+# reviewed. The list is unsigned and can only turn the fallback off.
 #
 # Only incomplete releases are built. Each run considers the listed versions (and, hourly, the new ones; or a
 # manual run's versions) and builds a version only when its release is not complete
@@ -127,6 +135,7 @@ jobs:
       new: ${{ steps.list.outputs.new }}
       build: ${{ steps.list.outputs.build }}
       recipe: ${{ steps.list.outputs.recipe }}
+      no_fallback: ${{ steps.grants.outputs.no_fallback }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -142,11 +151,14 @@ jobs:
         run: |
           valid='type == "array" and all(.[]; test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$"))'
           new='[]'
+          # Released but not listed yet: built only by hourly and detect runs, grants-checked by every run (header).
+          gh api "repos/block/buzz-app/releases?per_page=50" > "$RUNNER_TEMP/releases.json"
+          pending=$(node scripts/buzz-versions.mjs new team/buzz-versions.json < "$RUNNER_TEMP/releases.json")
+          # The newest stable and at most 3 previews (buzz-versions.mjs MAX_PREVIEWS).
+          echo "$pending" | jq -e "$valid and length <= 4" >/dev/null
+          echo "$pending" > "$RUNNER_TEMP/pending.json"
           if [ "$DETECT" = true ]; then
-            gh api "repos/block/buzz-app/releases?per_page=50" > "$RUNNER_TEMP/releases.json"
-            new=$(node scripts/buzz-versions.mjs new team/buzz-versions.json < "$RUNNER_TEMP/releases.json")
-            # The newest stable and at most 3 previews (buzz-versions.mjs MAX_PREVIEWS).
-            echo "$new" | jq -e "$valid and length <= 4" >/dev/null
+            new=$pending
             echo "New Buzz releases: $new"
             list=$(jq -c --argjson new "$new" '$new + . | unique' team/buzz-versions.json)
           else
@@ -219,6 +231,27 @@ jobs:
             echo "build=$build"
             echo "recipe=$recipe"
           } >> "$GITHUB_OUTPUT"
+      # noFallback (header): the released, unlisted versions whose grants hash is not in reviewed-grants.txt.
+      # Linux, the two source folders only, nothing compiled or run.
+      - id: grants
+        run: |
+          unreviewed=()
+          mapfile -t pending < <(jq -r '.[]' "$RUNNER_TEMP/pending.json")
+          for v in "${pending[@]}"; do
+            dir="$RUNNER_TEMP/buzz-$v"
+            # Anything that stops the check (a failed clone too) counts as unreviewed: noFallback only denies.
+            if git -c advice.detachedHead=false clone -q --depth 1 --filter=blob:none --sparse --branch "v$v" https://github.com/block/buzz-app.git "$dir" &&
+              git -C "$dir" sparse-checkout set crates/plugin-manager/src src-tauri/src &&
+              node scripts/buzzodz-grants.mjs check "$dir" buzzodz/reviewed-grants.txt "$v" > "$RUNNER_TEMP/grants"; then
+              echo "Buzz $v: $(cat "$RUNNER_TEMP/grants")"
+            else
+              unreviewed+=("$v")
+              echo "::warning title=Buzz $v grants not reviewed::EL Hub will not run an older buzzodz on Buzz $v (noFallback), and its own build stops at the grants check until the hash is reviewed (header)."
+            fi
+          done
+          no_fallback=$(printf '%s\n' "${unreviewed[@]}" | jq -Rnc '[inputs | select(. != "")]')
+          echo "No fallback: $no_fallback" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "no_fallback=$no_fallback" >> "$GITHUB_OUTPUT"
 
   build:
     needs: versions
@@ -459,10 +492,10 @@ jobs:
           done
           exit 1
 
-  # Runs when a release was published or a version was added: otherwise nothing it lists changed.
+  # Runs every time, as noFallback can change without a build; uploads only when buzz-versions.json changed.
   catalog:
     needs: [versions, publish, record]
-    if: ${{ !cancelled() && needs.versions.result == 'success' && (needs.publish.result != 'skipped' || needs.record.result == 'success') }}
+    if: ${{ !cancelled() && needs.versions.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -477,12 +510,20 @@ jobs:
           GH_REPO: ${{ github.repository }}
           NEW: ${{ needs.versions.outputs.new }}
           BUILT: ${{ needs.versions.outputs.build }}
+          NO_FALLBACK: ${{ needs.versions.outputs.no_fallback }}
         run: |
           published=()
           for v in $(jq -r --argjson new "$NEW" --argjson built "$BUILT" '(. + $new + $built) | unique | .[]' team/buzz-versions.json); do
             if gh release view "buzzodz-v$v" --json assets --jq '.assets[].name' | grep -qx SHA256SUMS.sig; then published+=("$v"); fi
           done
-          node scripts/buzz-versions.mjs catalog "${published[@]}" > "$RUNNER_TEMP/buzz-versions.json"
+          mapfile -t denied < <(echo "${NO_FALLBACK:-[]}" | jq -r '.[]')
+          node scripts/buzz-versions.mjs catalog "${published[@]}" --no-fallback "${denied[@]}" > "$RUNNER_TEMP/buzz-versions.json"
           cat "$RUNNER_TEMP/buzz-versions.json"
           gh release view managed-policy >/dev/null 2>&1 || { echo "no managed-policy release yet"; exit 0; }
+          mkdir -p "$RUNNER_TEMP/current"
+          if gh release download managed-policy -D "$RUNNER_TEMP/current" -p buzz-versions.json 2>/dev/null &&
+            cmp -s "$RUNNER_TEMP/current/buzz-versions.json" "$RUNNER_TEMP/buzz-versions.json"; then
+            echo "buzz-versions.json unchanged"
+            exit 0
+          fi
           gh release upload managed-policy "$RUNNER_TEMP/buzz-versions.json" --clobber
