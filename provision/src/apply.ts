@@ -60,6 +60,7 @@ export function apply(ctx: Context) {
       // Buzz's service registry is untyped (reflect.get returns any): each service has the SDK's type.
       const agents = ctx.agents ?? (ctx.reflect.get?.("agents") as Context["agents"] | undefined);
       const agentType = resolveAgentType(agents?.types?.());
+      // The same registry, read after the agents as before: the community reader has the SDK's type.
       const community = ctx.reflect.get("communityReader") as Context["communityReader"] | undefined;
       const getTarget = () => targetFromSnapshot(community?.snapshot?.(), relay);
       const target = getTarget();
