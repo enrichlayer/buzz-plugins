@@ -4245,12 +4245,12 @@ function apply(ctx) {
 		const started = Date.now();
 		const before = teamRevisions();
 		const pending = silentApplied?.copyCheck;
-		if (pending && started - pending.at >= 15e3) {
+		if (pending && silentApplied && started - pending.at >= 15e3) {
 			const notReached = Object.keys(pending.printed).filter((id) => !sameRevision(before[id], pending.printed[id]));
 			silentApplied = {
 				...silentApplied,
 				copyCheck: null,
-				result: notReached.length ? {
+				result: notReached.length && silentApplied.result ? {
 					...silentApplied.result,
 					notReached
 				} : silentApplied.result
@@ -4338,7 +4338,8 @@ function apply(ctx) {
 		const store = storage();
 		let lastNeedsOk = {};
 		try {
-			lastNeedsOk = JSON.parse(store?.getItem("enrichlayer.hub:needsOk") ?? "{}") ?? {};
+			const kept = JSON.parse(store?.getItem("enrichlayer.hub:needsOk") ?? "{}");
+			lastNeedsOk = isFields(kept) ? kept : {};
 		} catch {}
 		const now = Date.now();
 		const quiet = settledIds(teamIds, result?.policySha, readApproveSettled(store));
@@ -4484,7 +4485,7 @@ function apply(ctx) {
 		let timer;
 		updateCheck = Promise.race([Promise.resolve().then(() => {
 			noteRefreshCall(Date.now());
-			return installer.updates.refresh();
+			return installer.updates?.refresh?.();
 		}), new Promise((resolve) => {
 			timer = setTimeout(resolve, 6e4);
 		})]).catch(() => {}).finally(() => {
@@ -4562,7 +4563,7 @@ function apply(ctx) {
 	}
 	/** Calls queueUpdates once with every token found; { queue?, text } for Diagnostics. Never throws. */
 	function tryQueue(updates, found) {
-		const tokens = found.filter((f) => f.token).map((f) => f.token);
+		const tokens = found.filter((f) => !!f.token).map((f) => f.token);
 		if (typeof updates?.queueUpdates !== "function") return { text: "not called (this Buzz has no queueUpdates)" };
 		if (!tokens.length) return { text: "not called (no candidate tokens in the snapshot)" };
 		try {
@@ -4585,7 +4586,7 @@ function apply(ctx) {
 				if (finished) return;
 				let q;
 				try {
-					q = updates.getQueue(queue.id);
+					q = updates.getQueue?.(queue.id);
 				} catch {}
 				const outcome = q ? queueOutcome(q) : "gone";
 				if (outcome) {
@@ -4776,7 +4777,7 @@ function apply(ctx) {
 		const log = [];
 		const policy = await fetchTeamPolicy({ host: service(ctx, "host") });
 		const run = silentLast?.outcome === "applied" && silentLast.policyInstalled !== false ? parseApplyOutput(silentLast.output, toReview) : null;
-		const held = run && policy.ok && silentLast.policySha === policy.sha ? run.needsOk : [];
+		const held = run && policy.ok && silentLast?.policySha === policy.sha ? run.needsOk : [];
 		const approved = await approveInBuzz({
 			installer,
 			policy,
@@ -4821,7 +4822,7 @@ function apply(ctx) {
 			raw = storage()?.getItem("enrichlayer.hub:lastReport") ?? null;
 		} catch {}
 		const last = readLastReport(raw, scope);
-		if (!publishDue(last, key, now)) return setReport("up to date", last.at);
+		if (!publishDue(last, key, now)) return setReport("up to date", last?.at);
 		const input = {
 			kind: STATUS_KIND,
 			content: JSON.stringify(payload),
@@ -4831,13 +4832,14 @@ function apply(ctx) {
 			await confirmSend(outbox, input);
 		} catch (error) {
 			let landed = false;
-			if (isHex(error?.eventId)) try {
+			const eventId = isFields(error) ? error.eventId : void 0;
+			if (isHex(eventId)) try {
 				landed = (await readConfirmed(session, [{
-					ids: [error.eventId],
+					ids: [eventId],
 					kinds: [30315],
 					authors: [viewer],
 					limit: 1
-				}]) ?? []).some((e) => e?.id === error.eventId && e.pubkey === viewer && e.content === input.content);
+				}]) ?? []).some((e) => e?.id === eventId && e.pubkey === viewer && e.content === input.content);
 			} catch {}
 			if (!landed) return setReport("failed", now, errText(error));
 		}
@@ -4991,9 +4993,9 @@ function apply(ctx) {
 			let outcome = "unavailable";
 			try {
 				const installer = getInstaller();
-				if (typeof installer?.requestInstall === "function") outcome = await installer.requestInstall(row.source);
+				if (typeof installer?.requestInstall === "function" && row.source) outcome = await installer.requestInstall(row.source);
 			} catch {}
-			if (outcome === "unavailable") setHint(INSTALL_HINT + row.source.path + ".");
+			if (outcome === "unavailable") setHint(INSTALL_HINT + row.source?.path + ".");
 			else if (outcome === "installed" || outcome === "updated") refresh();
 			setBusy(false);
 		};
@@ -5580,7 +5582,7 @@ function apply(ctx) {
 			const authorities = [...new Set([session.workflowAuthority, session.relayAuthor].filter(isHex))];
 			const listAuthors = [.../* @__PURE__ */ new Set([...viewRef.current.admins ?? [], ...authorities])];
 			const members = view.memberKeys ?? [];
-			const since = Math.floor(viewRef.current.loadedAt / 1e3) - 60;
+			const since = Math.floor(Number(viewRef.current.loadedAt) / 1e3) - 60;
 			const filters = [{
 				kinds: [STATUS_KIND],
 				"#d": [STATUS_D],
@@ -5644,8 +5646,9 @@ function apply(ctx) {
 			if (feed && typeof feed.subscribe === "function" && typeof feed.snapshot === "function") {
 				setMode("live");
 				let off;
+				const live = feed;
 				try {
-					off = feed.subscribe(() => applyEvents(feed.snapshot()?.events ?? []));
+					off = live.subscribe(() => applyEvents(live.snapshot()?.events ?? []));
 				} catch {}
 				try {
 					feed.refresh?.();
@@ -5656,7 +5659,7 @@ function apply(ctx) {
 						off?.();
 					} catch {}
 					try {
-						feed.dispose?.();
+						live.dispose?.();
 					} catch {}
 				};
 			}
@@ -5692,10 +5695,10 @@ function apply(ctx) {
 				busy: false,
 				error: ""
 			});
-			setPicking(model.hidden.map((p) => p.pubkey));
+			setPicking(model?.hidden.map((p) => p.pubkey) ?? null);
 		};
 		async function saveAgents() {
-			const change = hideAgentsChange(model.hidden.map((p) => p.pubkey), picking);
+			const change = hideAgentsChange(model?.hidden.map((p) => p.pubkey) ?? [], picking ?? []);
 			if (!change.hide.length && !change.show.length) {
 				setPicking(null);
 				return;
@@ -5704,7 +5707,7 @@ function apply(ctx) {
 				busy: true,
 				error: ""
 			});
-			const error = await publishNotPeople(session, notPeopleChange(view, viewer, change));
+			const error = await publishNotPeople(session, notPeopleChange(view, viewer ?? "", change));
 			setAction({
 				busy: false,
 				error
@@ -5738,7 +5741,7 @@ function apply(ctx) {
 				disabled: action.busy
 			};
 			const picked = new Set(picking ?? []);
-			const toggle = (pk) => setPicking((cur) => cur.includes(pk) ? cur.filter((x) => x !== pk) : [...cur, pk]);
+			const toggle = (pk) => setPicking((cur) => cur?.includes(pk) ? cur.filter((x) => x !== pk) : [...cur ?? [], pk]);
 			const choices = [...model.hidden, ...model.candidates];
 			const panel = picking ? h("fieldset", { "data-el-section": "hide-agents" }, h("legend", null, "Which of these are agents?"), h("p", { "data-el-muted": "" }, `Checked identities are hidden from Team status for everyone. Uncheck one to show it again.${view.counts?.bots ? " Agents Buzz already marks are hidden automatically and are not listed." : ""}`), choices.length ? h("ul", { "aria-label": "Team members" }, choices.map((p) => h("li", { key: p.pubkey }, h("label", null, h("input", {
 				type: "checkbox",
@@ -5841,7 +5844,7 @@ function apply(ctx) {
 		}
 	};
 	const checkDestination = (t) => {
-		if (t.settings) return {
+		if ("settings" in t) return {
 			kind: "settings",
 			section: t.settings
 		};
@@ -5992,7 +5995,7 @@ function apply(ctx) {
 			});
 			setBusy(true);
 			try {
-				await session.messages.send(channel, text);
+				await session?.messages.send(channel, text);
 				setNotice({
 					kind: "status",
 					text: "Setup report sent to the channel."
@@ -6064,6 +6067,7 @@ function apply(ctx) {
 			"data-el-section": "retired"
 		}, retired.map((id) => {
 			const r = RETIRED.find((x) => x.id === id);
+			if (!r) throw new TypeError(`${id} is not a retired plugin`);
 			const note = opened[id];
 			return h("li", {
 				key: id,
@@ -6206,25 +6210,26 @@ function apply(ctx) {
 			} catch (e) {
 				result = { failed: errText(e) };
 			}
+			const r = typeof result === "string" ? void 0 : result;
 			refresh();
-			if (result === "cancelled" || result?.cancelled || stopRequested) return setRun({
+			if (result === "cancelled" || r?.cancelled || stopRequested) return setRun({
 				status: "stopped",
 				index: i,
-				message: `Stopped at ${progressText(i, steps.length)}: ${stepLabel(steps[i])} was not finished.${result?.cancelled ? ` ${result.cancelled}` : ""} Choose Set me up to continue.`
+				message: `Stopped at ${progressText(i, steps.length)}: ${stepLabel(steps[i])} was not finished.${r?.cancelled ? ` ${r.cancelled}` : ""} Choose Set me up to continue.`
 			});
-			if (result?.waiting) {
-				waiting.push(`${steps[i].name}: ${result.waiting}`);
+			if (r?.waiting) {
+				waiting.push(`${steps[i].name}: ${r.waiting}`);
 				continue;
 			}
-			if (result?.stopped) return setRun({
+			if (r?.stopped) return setRun({
 				status: "stopped",
 				index: i,
-				message: `${stepLabel(steps[i])}: ${result.stopped} Then choose Set me up to continue.`
+				message: `${stepLabel(steps[i])}: ${r.stopped} Then choose Set me up to continue.`
 			});
-			if (result?.failed) return setRun({
+			if (r?.failed) return setRun({
 				status: "failed",
 				index: i,
-				message: `${stepLabel(steps[i])}: ${result.failed}`
+				message: `${stepLabel(steps[i])}: ${r.failed}`
 			});
 		}
 		const finished = steps.length - waiting.length;
@@ -6237,7 +6242,7 @@ function apply(ctx) {
 	function stopSetup() {
 		stopRequested = true;
 		if (activeQueue) try {
-			activeQueue.updates.cancelQueue?.(activeQueue.id);
+			activeQueue.updates?.cancelQueue?.(activeQueue.id);
 		} catch {}
 		if (removeChoice) removeChoice("stop");
 	}
@@ -6381,13 +6386,13 @@ function apply(ctx) {
 	function HubPage(props) {
 		const { statuses, details } = useStore();
 		const { installed, missing, unknown, outdated, pinned, remove } = counts();
-		const first = currentSteps().length ? void 0 : teamRows.find((row) => row.source && statuses[row.id] === "absent");
+		const first = currentSteps().length ? void 0 : teamRows.find((row) => row.ok && row.source && statuses[row.id] === "absent");
 		const required = teamRows.filter((r) => r.ok).length;
 		const pluginList = (list, label) => h("ul", { "aria-label": label }, list.map((row, i) => h(PluginRow, {
-			key: row.id ?? i,
+			key: (row.ok ? row.id : void 0) ?? i,
 			row,
-			status: statuses[row.id],
-			detail: details[row.id],
+			status: row.ok ? statuses[row.id] : void 0,
+			detail: row.ok ? details[row.id] : void 0,
 			first: row === first
 		})));
 		React.useSyncExternalStore(subscribeSilent, () => silentLast, () => silentLast);
@@ -6505,7 +6510,7 @@ function apply(ctx) {
 		React.useEffect(() => {
 			if (stale) setAttempt((v) => v + 1);
 		}, [stale]);
-		const directoryIds = React.useMemo(() => (directory ?? []).filter((c) => c?.id && !c.archived).map((c) => c.id), [directory]);
+		const directoryIds = React.useMemo(() => (directory ?? []).filter((c) => !!c?.id && !c.archived).map((c) => c.id), [directory]);
 		const directoryKey = directoryIds.join(",");
 		React.useEffect(() => {
 			if (!queries?.readMemberCounts || read.loading || directoryIds.length === 0) return void 0;
@@ -6570,7 +6575,7 @@ function apply(ctx) {
 					text: `Joined ${row.name}.`
 				});
 			} catch (error) {
-				setNotice(error?.name === "ChannelLifecycleUnconfirmed" ? {
+				setNotice(isFields(error) && error.name === "ChannelLifecycleUnconfirmed" ? {
 					kind: "status",
 					text: `Buzz sent the request to join ${row.name} but has not confirmed it yet. Check the sidebar in a moment before trying again.`
 				} : {

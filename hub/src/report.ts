@@ -23,13 +23,16 @@ export type EventInput = Parameters<Outbox["send"]>[0];
 export interface TeamReader {
   relayAuthor?: unknown;
   workflowAuthority?: unknown;
-  readRemote?: (filters: readonly ReadFilter[], options?: { fresh?: boolean }) => Promise<readonly RelayEvent[]>;
-  read?: (filters: readonly ReadFilter[], options?: { fresh?: boolean }) => Promise<readonly RelayEvent[]>;
+  // Methods: Buzz's own reads type their filters with a limit, which they do not need (RelayFilter).
+  readRemote?(filters: readonly RelayFilter[], options?: { fresh?: boolean }): Promise<readonly RelayEvent[]>;
+  read?(filters: readonly RelayFilter[], options?: { fresh?: boolean }): Promise<readonly RelayEvent[]>;
   profiles?: Partial<Pick<RelaySession["profiles"], "ensure" | "snapshot">>;
 }
 
 /** A filter for a finite relay read (Buzz's ReadFilter). */
 export type ReadFilter = Parameters<RelaySession["read"]>[0][number];
+/** A relay read filter as EL Hub sends it: Buzz's ReadFilter, where Team status's live reads leave the limit out. */
+export type RelayFilter = Omit<ReadFilter, "limit"> & { limit?: number };
 
 /** One person in a groupTeam group. */
 export interface GroupPerson {
@@ -56,11 +59,11 @@ export interface GroupPerson {
 type ListRead = { ok: true; v: readonly RelayEvent[] } | { ok: false; e: unknown };
 
 /** A loaded team, or why it could not be loaded (loadTeam). */
-export type TeamLoad = LoadedTeam | { error: "Not connected to a community yet. Open a channel, then Refresh." | `Could not read status reports: ${string}` };
+export type TeamLoad = LoadedTeam | { rows?: undefined; error: "Not connected to a community yet. Open a channel, then Refresh." | `Could not read status reports: ${string}` };
 
 /** The agent client hub_get_team_status reads through (Buzz's BuzzClient, as far as EL Hub uses it; older hosts differ). */
 export interface TeamToolClient {
-  query(filters: readonly ReadFilter[], options?: { signal: AbortSignal }): Promise<readonly RelayEvent[]>;
+  query(filters: readonly RelayFilter[], options?: { signal: AbortSignal }): Promise<readonly RelayEvent[]>;
   relayAuthor?: unknown;
   signingAuthority?: unknown;
   relayAuthorLookup?: () => Promise<unknown>;
@@ -180,7 +183,7 @@ export function formatTeamReport(report: ReturnType<typeof groupTeam>) {
 }
 
 /** Fresh relay read, the same way coding/plugin.js does it: confirmed events only. */
-export async function readConfirmed(session: TeamReader, filters: readonly ReadFilter[]): Promise<readonly RelayEvent[]> {
+export async function readConfirmed(session: TeamReader, filters: readonly RelayFilter[]): Promise<readonly RelayEvent[]> {
   if (typeof session.readRemote === "function") return session.readRemote(filters, { fresh: true });
   const events = await session.read?.(filters, { fresh: true });
   return (events ?? []).filter((e) => e && (!e.delivery || e.delivery === "accepted" || e.delivery === "seen"));

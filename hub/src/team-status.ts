@@ -458,7 +458,7 @@ export function mergeTeamRows(prevRows: readonly TeamRow[] = [], nextRows: reado
  * are not listed (bots, hidden agents, non-members, members who joined since the load) are ignored
  * until the next full load. Returns { team, changed } with the pubkeys whose rows changed.
  */
-export function applyStatusEvents<T extends TeamRows>(team: T | null | undefined, events: readonly RelayEvent[] | null | undefined, catalog: readonly TeamPlugin[], now = Date.now()) {
+export function applyStatusEvents<T extends Readonly<{ rows?: TeamRow[] }>>(team: T | null | undefined, events: readonly RelayEvent[] | null | undefined, catalog: readonly TeamPlugin[], now = Date.now()) {
   if (!team?.rows) return { team, changed: [] };
   let rows = team.rows;
   const changed: string[] = [];
@@ -511,7 +511,7 @@ const decoratedRows = new WeakMap<TeamRow, DecoratedRow>();
  * as agents; never the viewer). Only a roster owner/admin manages the list, and only when the lists
  * were read (otherwise a publish could drop entries).
  */
-export function teamStatusModel(team: LoadedTeam | null | undefined, viewer: string | undefined, now = Date.now()) {
+export function teamStatusModel(team: Partial<Omit<LoadedTeam, "error">> | null | undefined, viewer: string | undefined, now = Date.now()) {
   const canManage = !!team?.rosterAvailable && !team?.notPeopleNote && isHex(viewer) && (team?.admins ?? []).includes(viewer);
   const rank = (r: Pick<TeamRow, "status">) => (r.status ? PERSON_STATUS[r.status] : undefined)?.rank ?? 0;
   const rows = (team?.rows ?? []).map((row) => {
@@ -545,7 +545,7 @@ export function hideAgentsChange(hiddenPubkeys: readonly string[], selected: Ite
 }
 
 /** The viewer's next hidden-agents list event input after hiding `hide` / restoring `show` (team: loadTeam output). */
-export function notPeopleChange(team: LoadedTeam | null | undefined, viewer: string, { hide = [], show = [] }: { hide?: readonly string[]; show?: readonly string[] } = {}) {
+export function notPeopleChange(team: Partial<Omit<LoadedTeam, "error">> | null | undefined, viewer: string, { hide = [], show = [] }: { hide?: readonly string[]; show?: readonly string[] } = {}) {
   const own = team?.notPeopleLists?.[viewer];
   const hidden = new Set((team?.hiddenPeople ?? []).map((p) => p.pubkey));
   return notPeopleEventInput(nextNotPeopleList({ own, hidden, hide, show }));

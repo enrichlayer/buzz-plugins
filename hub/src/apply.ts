@@ -1,3 +1,16 @@
+import type { Context, OpenTarget, Page } from "@buzz/author";
+import type { ChangeEvent, ComponentType, FunctionComponent } from "react";
+import type { ReadinessTarget } from "./readiness";
+import type { ReadFilter, RelayFilter } from "./report";
+import type { DirectoryChannel, DirectoryRow } from "./channels";
+import type { DecoratedRow, LoadedTeam } from "./team-status";
+import type { ReportOutcome } from "./diagnostics";
+import type { HubNotification, PluginTarget, UpdateChecker, UpdateQueue, UpdateSnapshot } from "./host-types";
+import type { CandidateToken } from "./status";
+import type { MobileRead, MobileReadRecord } from "./mobile";
+import type { RelaySnapshot } from "@buzz/author";
+import type { BuzzEntry, CatalogRow, RelayEvent, SetupStep, ValidRow, CheckerSummary, Details, Fields, InstallStatus, PluginDetail, RelaySession, KeptVerdict, SilentResult, SilentRun, SnapshotSummary, Statuses, UpdateAttempt } from "./types";
+import type { CheckRecord, PinRevisions, SilentCache, SilentRetry, UpdaterVerdicts } from "./silent-updates";
 import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
 import { APPROVE_SELF, UPDATER_APPLIED_KEY, approveInBuzz, fetchTeamPolicy, isMac, parseApplyOutput, readApproveSettled, settledIds, settledText, updateOffer } from "./approve";
 import { publishDue, readLastReport, reportKey, silentBuzz, writeLastReport } from "./buzz-entry";
@@ -6,7 +19,7 @@ import { CATALOG, CHANNELS_PAGE_ID, DOCK_ICON, INSTALL_HINT, PAGE_ID, PLUGIN_ID,
 import { directoryRows, joinedChannelIds } from "./channels";
 import { collectDiagnostics, errText } from "./diagnostics";
 import { ageText } from "./format";
-import { LINEAR_COLUMN_NOTE, LINEAR_KEY, nextLinearSeen, readLinearSeen, writeLinearSeen } from "./linear";
+import { LINEAR_COLUMN_NOTE, LINEAR_KEY, linearCell, nextLinearSeen, readLinearSeen, writeLinearSeen } from "./linear";
 import { MOBILE_COLUMN_NOTE, MOBILE_KEY, MOBILE_LEASE_KIND, MOBILE_READ_GAP_MS, MOBILE_READ_LIMIT, MOBILE_READ_TIMEOUT_MS, mobileLeaseSummary, nextMobileSeen, readMobileSeen, writeMobileSeen } from "./mobile";
 import { buildStatusPayload } from "./payload";
 import { AGENT_PROFILE_KIND, CHANNEL_MEMBERS_KIND, MANAGED_AGENT_KIND, NOT_PEOPLE_D, PROFILE_KIND, hasOwnerAttestation } from "./people";
@@ -20,14 +33,99 @@ import { publishTeamDefaults } from "./team-defaults";
 import { applyStatusEvents, hideAgentsChange, lastUpdateCell, mergeTeamRows, notPeopleChange, teamStatusModel } from "./team-status";
 import { REVISION_CHARS, classifyInstallSource, readRevision, readSource, readSourceInfo, readUpdateSnapshot, sameRevision } from "./update-state";
 import { validateCatalog } from "./validation";
+import { isFields } from "./types";
 import { ANNOUNCEMENT_POLL_MS, VERSION_KEY_PREFIX, bakedVersionOf, hubVersionListeners, pluginUpdateState, readAnnouncedVersion, trackVersionSince, versionLabel } from "./versions";
 
 // ---- Plugin ----
 
+/** Writes this plugin's version announcement; defined by the version block the build puts first (scripts/plugin-build-config.mjs). */
+declare function announceVersion(): void;
+
+/** The services EL Hub reads through service(). */
+type ServiceName = "pluginInstaller" | "ui" | "relay" | "host" | "navigation" | "notifications" | "agents";
+
+/** What the page shows for every catalog plugin, read from Buzz (readAll). */
+interface PageState {
+  statuses: Statuses;
+  details: Details;
+  sourceDetails: boolean;
+  retiredStatuses: Statuses;
+  retired: string[];
+  checker: CheckerSummary | null;
+}
+
+/** Update and Update all (requestUpdates): the plugins being updated, the scope ("all" or a plugin id) and the notes. */
+interface UpdateState {
+  busyIds: string[];
+  scope: string | null;
+  notes: Record<string, string>;
+}
+
+/** One Team status row's props (TeamRow). */
+interface TeamRowProps {
+  row: DecoratedRow;
+  session: RelaySession | undefined;
+  minute: number;
+  expanded: boolean;
+  onToggle: (pubkey: string) => void;
+}
+
+/** Team status's view: the loaded team (or why it failed), and whether a load is running. */
+type TeamView = Partial<Omit<LoadedTeam, "error">> & { loading: boolean; error?: string; refreshError?: string };
+
+/** A Buzz destination EL Hub opens (openTarget adds version: 1): Buzz's targets and its plugin target. */
+type HubOpenTarget = WithoutVersion<OpenTarget | PluginTarget> | (WithoutVersion<Extract<OpenTarget, { kind: "settings" }>> & { pluginId?: string });
+/** Each member of a union of targets without its version. */
+type WithoutVersion<T> = T extends unknown ? Omit<T, "version"> : never;
+
+/** The channel reads Browse channels uses: Buzz's session.channels, with the directory reads of newer hosts. */
+interface ChannelQueries {
+  list?(): ChannelList;
+  subscribeList?(listener: () => void): () => void;
+  browseDirectory?(): readonly DirectoryChannel[];
+  openDirectory?(): readonly DirectoryChannel[];
+  subscribeDirectory?(listener: () => void): () => void;
+  readDirectory?(options: { signal: AbortSignal }): Promise<Readonly<{ partial?: boolean }> | undefined>;
+  directoryComplete?(): boolean;
+  readMemberCounts?(ids: readonly string[], options: { signal: AbortSignal }): Promise<Readonly<{ counts?: Iterable<readonly [string, unknown]> }> | undefined>;
+  ensureList?(): void;
+  refreshList?(): void;
+}
+
+/** The viewer's own channel list, as Browse channels reads it. */
+type ChannelList = Readonly<{ status?: string; channels: readonly (DirectoryChannel | null | undefined)[] }>;
+
+/** A short line under a form: a status or an alert. */
+interface Notice {
+  kind: "status" | "alert";
+  text: string;
+}
+
+/** Set me up's run: its status, steps, the current step and its message. */
+interface SetupRun {
+  status: "idle" | "running" | "remove" | "done" | "stopped" | "failed";
+  steps: SetupStep[];
+  index: number;
+  message: string;
+}
+
+/** How one Set me up step ended (runStep, updateStepOutcome). */
+type StepOutcome = "done" | "cancelled" | Readonly<{ cancelled?: string; waiting?: string; stopped?: string; failed?: string }>;
+
+/** After an applied silent run: what it left, for the next 5-minute check (silentUnchanged) and the copy check. */
+interface SilentApplied {
+  policySha: string | undefined;
+  revisions: PinRevisions;
+  result: SilentRun | null;
+  retry: SilentRetry;
+  copyCheck: { at: number; printed: Record<string, string>; result: SilentRun | null } | null;
+}
+
 /** Optional or core service without listing it in inject, so a host lacking it cannot block activation. */
-function service(ctx, name) {
+function service<K extends ServiceName>(ctx: Context, name: K): Context[K] | undefined {
   try {
-    const s = ctx.reflect?.get?.(name);
+    // Buzz's service registry is untyped (reflect.get returns any): each service has the SDK's type, or host-types.ts's.
+    const s = ctx.reflect?.get?.(name) as Context[K] | undefined;
     if (s) return s;
   } catch {}
   try { return ctx[name] ?? undefined; } catch { return undefined; }
@@ -35,7 +133,7 @@ function service(ctx, name) {
 
 export const inject = ["react", "pages", "host"];
 
-export function apply(ctx) {
+export function apply(ctx: Context) {
   announceVersion(); // first, so EL Hub sees this version even if activation fails later
   publishTeamDefaults();
   const React = ctx.react;
@@ -45,26 +143,26 @@ export function apply(ctx) {
   const teamRows = requiredRows(rows);
   const extraRows = optionalRows(rows);
   const getInstaller = () => service(ctx, "pluginInstaller");
-  const target = { version: 1, kind: "plugin", pluginId: PLUGIN_ID, pageId: PAGE_ID };
+  const target: PluginTarget = { version: 1, kind: "plugin", pluginId: PLUGIN_ID, pageId: PAGE_ID };
 
   // Store: installation status and update verdict per catalog id; listeners notified on change.
   // verdicts keeps each plugin's last "current" verdict ({ revision, update, at }) for this run only.
-  const verdicts = new Map();
+  const verdicts = new Map<string, KeptVerdict>();
   // updaterVerdicts of the last applied updater run of this EL Hub (set in runSilent below), null before one; until
   // then a saved verdict (readSavedVerdict) stands, for the policy the last run read (updaterPolicySha) if any.
-  let updaterRun = null;
-  let updaterPolicySha = null;
+  let updaterRun: UpdaterVerdicts | null = null;
+  let updaterPolicySha: string | null = null;
   // This Buzz cannot run the updater (off macOS until a run says so; unsupported per the last run): pluginUpdateState.
   let updaterless = !isMac();
-  const updaterVerdictFor = (id, revision) => (updaterRun
+  const updaterVerdictFor = (id: string, revision: string | undefined) => (updaterRun
     ? updaterVerdictOf(updaterRun, id, revision)
     : readSavedVerdict(id, { version: readAnnouncedVersion(id), policySha: updaterPolicySha }));
-  const readAll = () => {
+  const readAll = (): PageState => {
     const installer = getInstaller();
     const snapshot = readUpdateSnapshot(installer);
     const now = Date.now();
-    const statuses = {};
-    const details = {};
+    const statuses: Statuses = {};
+    const details: Details = {};
     let sourceDetails = false;
     for (const r of validRows) {
       // EL Hub is running, so it is installed whatever the installer says; its update state is still Buzz's.
@@ -83,14 +181,14 @@ export function apply(ctx) {
       if (d.update === "current" && d.revision) verdicts.set(r.id, { revision: d.revision, update: "current", at: d.checkedAt });
       else if (d.update === "available" || d.update === "pinned" || status !== "installed") verdicts.delete(r.id);
     }
-    const retiredStatuses = {};
+    const retiredStatuses: Statuses = {};
     for (const r of RETIRED) retiredStatuses[r.id] = readStatus(installer, r.id);
     return { statuses, details, sourceDetails, retiredStatuses, retired: installedRetired(retiredStatuses), checker: snapshot ? { status: snapshot.status, checkedAt: snapshot.checkedAt ?? null } : null };
   };
-  const stateKey = (s) => JSON.stringify([validRows.map((r) => [s.statuses[r.id], s.details[r.id]]), s.retiredStatuses, s.checker]);
+  const stateKey = (s: PageState) => JSON.stringify([validRows.map((r) => [s.statuses[r.id], s.details[r.id]]), s.retiredStatuses, s.checker]);
   let state = readAll();
-  const listeners = new Set();
-  const subscribe = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+  const listeners = new Set<() => void>();
+  const subscribe = (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); };
   const getState = () => state;
   // The installed count, header, badge and reminders cover required plugins only.
   const counts = () => countStatuses(teamRows, state.statuses, state.details, state.retired);
@@ -111,7 +209,7 @@ export function apply(ctx) {
   // Live status: subscribe first, then read (the documented order).
   ctx.effect(() => {
     const installer = getInstaller();
-    const stops = [];
+    const stops: (() => void)[] = [];
     if (typeof installer?.subscribeInstallationStatus === "function") {
       for (const r of [...validRows, ...RETIRED]) {
         try { stops.push(installer.subscribeInstallationStatus(r.id, () => refresh())); } catch {}
@@ -126,7 +224,7 @@ export function apply(ctx) {
     for (const delay of [2000, 10000]) { const t = setTimeout(refresh, delay); stops.push(() => clearTimeout(t)); }
     // A plugin updated after EL Hub rendered announces its new version: another window's write fires `storage`;
     // one in this window (plugins share it) does not, so re-read every ANNOUNCEMENT_POLL_MS while the page is visible.
-    const announced = (e) => { if (e?.key == null || String(e.key).startsWith(VERSION_KEY_PREFIX)) refresh(); };
+    const announced = (e: StorageEvent) => { if (e?.key == null || String(e.key).startsWith(VERSION_KEY_PREFIX)) refresh(); };
     try { globalThis.addEventListener?.("storage", announced); stops.push(() => globalThis.removeEventListener?.("storage", announced)); } catch {}
     const poll = setInterval(() => { if (globalThis.document?.visibilityState !== "hidden") refresh(); }, ANNOUNCEMENT_POLL_MS);
     stops.push(() => clearInterval(poll));
@@ -138,29 +236,29 @@ export function apply(ctx) {
   // plugins (manifest updates.defaultEnabled false; a person can turn it back on per plugin), so Buzz rarely offers these updates; EL Hub does, through its
   // own notifications. A full run 15 s after EL Hub starts and on Check for updates, Update and Update all;
   // every 5 minutes a policy check that runs buzzodz only when the policy or an installed revision changed.
-  let silentLast = null;
-  let reportBuzz = null; // { version, silent } for Team status, from the last run that read the Buzz version
-  let silentTrigger = null; // what asked for the next run, for Diagnostics
+  let silentLast: SilentRun | null = null;
+  let reportBuzz: BuzzEntry | null = null; // { version, silent } for Team status, from the last run that read the Buzz version
+  let silentTrigger: string | null = null; // what asked for the next run, for Diagnostics
   let silentForce = false; // the next run applies even when nothing changed
-  let silentApplied = null; // { policySha, revisions, result, retry } after the last applied run (result: its silentLast; retry: silentRetry's)
+  let silentApplied: SilentApplied | null = null; // { policySha, revisions, result, retry } after the last applied run (result: its silentLast; retry: silentRetry's)
   let silentCheckedAt = 0; // when a run last read the policy (applied or unchanged)
-  const silentCache = {}; // see runSilentUpdate: verified hashes, kept while EL Hub runs
-  const silentListeners = new Set();
-  const subscribeSilent = (fn) => { silentListeners.add(fn); return () => silentListeners.delete(fn); };
+  const silentCache: SilentCache = {}; // see runSilentUpdate: verified hashes, kept while EL Hub runs
+  const silentListeners = new Set<() => void>();
+  const subscribeSilent = (fn: () => void) => { silentListeners.add(fn); return () => silentListeners.delete(fn); };
   const teamIds = validRows.map((r) => r.id);
-  const teamNames = Object.fromEntries(validRows.map((r) => [r.id, r.name]));
-  const folderInstalls = (ids) => ids.filter((id) => readSource(getInstaller(), id) === "folder");
-  const teamRevisions = () => Object.fromEntries(teamIds.map((id) => [id, readRevision(getInstaller(), id) ?? null]));
+  const teamNames = Object.fromEntries(validRows.map((r): [string, string] => [r.id, r.name]));
+  const folderInstalls = (ids: readonly string[]) => ids.filter((id) => readSource(getInstaller(), id) === "folder");
+  const teamRevisions = () => Object.fromEntries(teamIds.map((id): [string, string | null] => [id, readRevision(getInstaller(), id) ?? null]));
   /** updateOffer for ids from the last silent run and what this page knows (one place for rows, header, Update all and Set me up). */
-  const settledNow = (ids) => {
-    let settled = {};
+  const settledNow = (ids: readonly string[]) => {
+    let settled: Record<string, unknown> = {};
     try { settled = readApproveSettled(globalThis.localStorage); } catch {}
     return settledIds(ids, silentLast?.policySha, settled);
   };
-  const offerFor = (ids, { candidate = false } = {}) => updateOffer({ silent: silentLast, ids, names: ids.map((id) => teamNames[id] ?? id), candidate,
+  const offerFor = (ids: readonly string[], { candidate = false } = {}) => updateOffer({ silent: silentLast, ids, names: ids.map((id) => teamNames[id] ?? id), candidate,
     pinned: ids.every((id) => state.details[id]?.update === "pinned"), folders: folderInstalls(ids), settled: settledNow(ids) });
   /** Rows with an Update button: behind (unless Buzz's review already left it as it was under this policy), or an old copy Update can move. */
-  const updatable = (id) => {
+  const updatable = (id: string) => {
     const u = state.statuses[id] === "installed" ? state.details[id]?.update : undefined;
     if (u === "available") return !settledNow([id]).length;
     return u === "pinned" && offerFor([id], { candidate: !!state.details[id]?.latest }).approve;
@@ -172,15 +270,16 @@ export function apply(ctx) {
     const force = silentForce;
     silentTrigger = null;
     silentForce = false;
-    const log = [];
+    const log: string[] = [];
     const started = Date.now();
     const before = teamRevisions();
     // The previous applied run printed a new revision this Buzz had not loaded; still not loaded at this next poll
     // (at least OTHER_COPY_MIN_MS later): the updater wrote to the main Buzz app's folder, not this copy's.
     const pending = silentApplied?.copyCheck;
-    if (pending && started - pending.at >= OTHER_COPY_MIN_MS) {
+    if (pending && silentApplied && started - pending.at >= OTHER_COPY_MIN_MS) {
       const notReached = Object.keys(pending.printed).filter((id) => !sameRevision(before[id], pending.printed[id]));
-      silentApplied = { ...silentApplied, copyCheck: null, result: notReached.length ? { ...silentApplied.result, notReached } : silentApplied.result };
+      // result is that applied run's silentLast, never null.
+      silentApplied = { ...silentApplied, copyCheck: null, result: notReached.length && silentApplied.result ? { ...silentApplied.result, notReached } : silentApplied.result };
       if (silentLast === pending.result) silentLast = silentApplied.result;
     }
     const result = await runSilentUpdate({
@@ -218,16 +317,17 @@ export function apply(ctx) {
     return result;
   });
   /** Starts (or joins) a silent run; resolves with its result. poll: only the 5-minute policy check. */
-  const silentUpdate = (trigger, { poll = false } = {}) => {
+  const silentUpdate = (trigger: string, { poll = false } = {}) => {
     silentTrigger ??= trigger;
     if (!poll) silentForce = true;
     return runSilent({ again: !poll });
   };
-  async function notifyUpdates(result) {
+  async function notifyUpdates(result: SilentResult) {
     if (typeof submit !== "function") return;
     const store = storage();
-    let lastNeedsOk = {};
-    try { lastNeedsOk = JSON.parse(store?.getItem(NEEDS_OK_KEY) ?? "{}") ?? {}; } catch {}
+    let lastNeedsOk: Readonly<Record<string, unknown>> = {};
+    // EL Hub's own record (id → time); anything but an object reads as none.
+    try { const kept = JSON.parse(store?.getItem(NEEDS_OK_KEY) ?? "{}"); lastNeedsOk = isFields(kept) ? kept : {}; } catch {}
     const now = Date.now();
     const quiet = settledIds(teamIds, result?.policySha, readApproveSettled(store));
     const { notes, lastNeedsOk: next } = updateNotifications({ result, names: teamNames, outdated: result?.outcome === "failed" || result?.outcome === "applied" ? silentOutdated() : [], lastNeedsOk, now, quiet });
@@ -243,10 +343,11 @@ export function apply(ctx) {
   });
 
   // Reminders: one OS notification at most every 20h while something is missing.
-  let submit;
+  let submit: ((input: HubNotification) => Promise<boolean>) | undefined;
   try {
     const n = service(ctx, "notifications");
-    if (typeof n?.register === "function") submit = n.register({ id: "reminders", label: "Plugin reminders" })?.submit;
+    // Buzz takes EL Hub's plugin target (PluginTarget), which the vendored SDK's NotificationInput predates.
+    if (typeof n?.register === "function") submit = n.register({ id: "reminders", label: "Plugin reminders" })?.submit as ((input: HubNotification) => Promise<boolean>) | undefined;
   } catch {}
   let sending = false;
   async function maybeRemind() {
@@ -287,23 +388,26 @@ export function apply(ctx) {
       return undefined;
     }
   };
-  let report = { status: "waiting" };
-  const setReport = (status, at, detail) => { report = { status, ...(at ? { at } : {}), ...(detail ? { detail } : {}) }; };
+  let report: ReportOutcome = { status: "waiting" };
+  const setReport = (status: string, at?: number, detail?: string) => { report = { status, ...(at ? { at } : {}), ...(detail ? { detail } : {}) }; };
   const storage = () => { try { return globalThis.localStorage ?? undefined; } catch { return undefined; } };
-  const readCheckRecord = () => { try { return JSON.parse(storage()?.getItem(CHECK_RESULT_KEY) ?? "null"); } catch { return null; } };
-  const writeCheckRecord = (record) => {
+  const readCheckRecord = (): CheckRecord | null => {
+    // localStorage: EL Hub's own record (writeCheckRecord, this or another version); checkResultText checks at and version.
+    try { return JSON.parse(storage()?.getItem(CHECK_RESULT_KEY) ?? "null") as CheckRecord | null; } catch { return null; }
+  };
+  const writeCheckRecord = (record: Readonly<{ at: number; version: string; endedAt?: number; result?: object | null }>) => {
     try { storage()?.setItem(CHECK_RESULT_KEY, JSON.stringify(record)); } catch {}
     for (const fn of [...silentListeners]) { try { fn(); } catch {} }
   };
   // Ask Buzz's own checker to look again when its result is stale and nobody checked for 12h, so the
   // report can say "current". Buzz fetches; Hub itself makes no request. Waits at most 60s.
   let lastUpdateAttempt = 0;
-  let updateCheck = null;
+  let updateCheck: Promise<unknown> | null = null;
   // "Checking…" for the Check for updates button; same store pattern as the install states.
   let checking = false;
-  const checkingListeners = new Set();
-  const subscribeChecking = (fn) => { checkingListeners.add(fn); return () => checkingListeners.delete(fn); };
-  const setChecking = (value) => { checking = value; for (const fn of [...checkingListeners]) { try { fn(); } catch {} } };
+  const checkingListeners = new Set<() => void>();
+  const subscribeChecking = (fn: () => void) => { checkingListeners.add(fn); return () => checkingListeners.delete(fn); };
+  const setChecking = (value: boolean) => { checking = value; for (const fn of [...checkingListeners]) { try { fn(); } catch {} } };
   /** Asks Buzz's checker to look now; re-reads the snapshot after (which re-sends the report if it changed). */
   function runUpdateCheck() {
     if (updateCheck) return updateCheck;
@@ -311,9 +415,9 @@ export function apply(ctx) {
     if (typeof installer?.updates?.refresh !== "function") return null;
     lastUpdateAttempt = Date.now();
     setChecking(true);
-    let timer;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     updateCheck = Promise.race([
-      Promise.resolve().then(() => { noteRefreshCall(Date.now()); return installer.updates.refresh(); }),
+      Promise.resolve().then(() => { noteRefreshCall(Date.now()); return installer.updates?.refresh?.(); }),
       new Promise((resolve) => { timer = setTimeout(resolve, 60000); }),
     ]).catch(() => {}).finally(() => { clearTimeout(timer); updateCheck = null; setChecking(false); refresh(); });
     return updateCheck;
@@ -321,27 +425,27 @@ export function apply(ctx) {
   // Buzz runs at most one real check per 60s for plugin callers (any plugin's call starts the 60s) and
   // otherwise returns the old snapshot. refreshAnchor mirrors that for Hub's own calls only.
   let refreshAnchor = 0;
-  function noteRefreshCall(now) { if (now - refreshAnchor >= UPDATE_THROTTLE_MS) refreshAnchor = now; }
+  function noteRefreshCall(now: number) { if (now - refreshAnchor >= UPDATE_THROTTLE_MS) refreshAnchor = now; }
 
   // ---- Updates: one routine behind Update, Update all ----
   // updateState: { busyIds, scope ("all" or a plugin id) while running, notes: { [scope]: text } }.
-  let updateState = { busyIds: [], scope: null, notes: {} };
-  let lastUpdateRequest = null; // Diagnostics: the last attempt (updateRequestLines); never holds tokens
-  const updateListeners = new Set();
-  const subscribeUpdates = (fn) => { updateListeners.add(fn); return () => updateListeners.delete(fn); };
-  const setUpdateState = (patch) => {
+  let updateState: UpdateState = { busyIds: [], scope: null, notes: {} };
+  let lastUpdateRequest: UpdateAttempt | null = null; // Diagnostics: the last attempt (updateRequestLines); never holds tokens
+  const updateListeners = new Set<() => void>();
+  const subscribeUpdates = (fn: () => void) => { updateListeners.add(fn); return () => updateListeners.delete(fn); };
+  const setUpdateState = (patch: Partial<UpdateState>) => {
     updateState = { ...updateState, ...patch };
     for (const fn of [...updateListeners]) { try { fn(); } catch {} }
   };
-  const setUpdateNote = (scope, text) => setUpdateState({ notes: { ...updateState.notes, [scope]: text } });
+  const setUpdateNote = (scope: string, text: string) => setUpdateState({ notes: { ...updateState.notes, [scope]: text } });
   const useUpdates = () => React.useSyncExternalStore(subscribeUpdates, () => updateState, () => updateState);
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const snapshotSummary = (s) => (s ? { status: s.status, checkedAt: s.checkedAt ?? null } : null);
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const snapshotSummary = (s: UpdateSnapshot | null | undefined): SnapshotSummary | null => (s ? { status: s.status, checkedAt: s.checkedAt ?? null } : null);
 
   /** Waits (max UPDATE_SETTLE_MS) while the snapshot says "checking"; resolves with the ms waited. */
-  function settleCheck(updates) {
+  function settleCheck(updates: UpdateChecker | null | undefined) {
     const started = Date.now();
-    return new Promise((resolve) => {
+    return new Promise<number>((resolve) => {
       let off = () => {};
       let finished = false;
       // The timers start first: a subscription that calls check at once must still find them to clear.
@@ -360,8 +464,8 @@ export function apply(ctx) {
   }
 
   /** Calls queueUpdates once with every token found; { queue?, text } for Diagnostics. Never throws. */
-  function tryQueue(updates, found) {
-    const tokens = found.filter((f) => f.token).map((f) => f.token);
+  function tryQueue(updates: UpdateChecker | null | undefined, found: readonly CandidateToken[]): { queue?: UpdateQueue; text: string } {
+    const tokens = found.filter((f): f is Required<CandidateToken> => !!f.token).map((f) => f.token);
     if (typeof updates?.queueUpdates !== "function") return { text: "not called (this Buzz has no queueUpdates)" };
     if (!tokens.length) return { text: "not called (no candidate tokens in the snapshot)" };
     try {
@@ -374,15 +478,15 @@ export function apply(ctx) {
   }
 
   /** Follows Buzz's update review to its end; resolves with queueOutcome, "gone" or "not followed". */
-  function waitForQueue(updates, queue) {
+  function waitForQueue(updates: UpdateChecker | null | undefined, queue: UpdateQueue) {
     if (typeof updates?.getQueue !== "function") return Promise.resolve("not followed");
-    return new Promise((resolve) => {
+    return new Promise<string>((resolve) => {
       let stop = () => {};
       let finished = false;
       const check = () => {
         if (finished) return;
-        let q;
-        try { q = updates.getQueue(queue.id); } catch {}
+        let q: UpdateQueue | null | undefined;
+        try { q = updates.getQueue?.(queue.id); } catch {}
         const outcome = q ? queueOutcome(q) : "gone";
         if (outcome) { finished = true; try { stop(); } catch {} resolve(outcome); }
       };
@@ -396,8 +500,8 @@ export function apply(ctx) {
   }
 
   /** Note under the row (or the toolbar) once Buzz's review is over. */
-  let activeQueue = null; // { updates, id } while Buzz's review is open, so Set me up's Stop can cancel it
-  async function followQueue(updates, queue, scope, attempt) {
+  let activeQueue: { updates: UpdateChecker | null | undefined; id: string } | null = null; // { updates, id } while Buzz's review is open, so Set me up's Stop can cancel it
+  async function followQueue(updates: UpdateChecker | null | undefined, queue: UpdateQueue, scope: string, attempt: UpdateAttempt) {
     setUpdateNote(scope, UPDATE_OPENED);
     activeQueue = { updates, id: queue.id };
     const outcome = await waitForQueue(updates, queue).finally(() => { activeQueue = null; });
@@ -415,9 +519,9 @@ export function apply(ctx) {
    * queueUpdates once more. 4. Still behind: Buzz's review at the freshly verified pin (approveInBuzz)
    * where updateOffer allows it, else say why. Records each step for Diagnostics. Never throws.
    */
-  async function requestUpdates(ids, scope) {
+  async function requestUpdates(ids: readonly string[], scope: string) {
     if (updateState.busyIds.length || !ids.length) return null;
-    const attempt = { at: Date.now(), ids: [...ids] };
+    const attempt: UpdateAttempt = { at: Date.now(), ids: [...ids] };
     lastUpdateRequest = attempt;
     setUpdateState({ busyIds: [...ids], scope, notes: { ...updateState.notes, [scope]: "" } });
     let note = "";
@@ -433,7 +537,7 @@ export function apply(ctx) {
   }
 
   /** The silent path first (see silentThenSettled); true when Buzz's review is not needed. */
-  async function updatedSilently(ids, trigger, attempt) {
+  async function updatedSilently(ids: readonly string[], trigger: string, attempt: UpdateAttempt) {
     const r = await silentThenSettled({
       run: () => recordedRun(trigger),
       outdated: () => { refresh(); return ids.filter((id) => getState().details[id]?.update === "available" || getState().details[id]?.update === "pinned"); },
@@ -456,7 +560,7 @@ export function apply(ctx) {
    * toolbar (checkResultText). Recorded at the start too, so the EL Hub Buzz loads in place of this one when the
    * run replaces it knows the run did.
    */
-  async function recordedRun(trigger) {
+  async function recordedRun(trigger: string) {
     const record = { at: Date.now(), version: VERSION };
     writeCheckRecord(record);
     const result = await silentUpdate(trigger);
@@ -464,7 +568,7 @@ export function apply(ctx) {
     return result;
   }
 
-  async function runUpdateRequest(ids, scope, attempt) {
+  async function runUpdateRequest(ids: readonly string[], scope: string, attempt: UpdateAttempt) {
     const installer = getInstaller();
     const updates = installer?.updates;
     let snap = readUpdateSnapshot(installer);
@@ -515,7 +619,7 @@ export function apply(ctx) {
     // Decided per plugin (Update all may mix states): every plugin that can go through Buzz's review goes;
     // each other one is reported by name with its own sentence.
     const one = scope !== "all" && ids.length === 1;
-    const nameOf = (id) => teamNames[id] ?? validRows.find((r) => r.id === id)?.name ?? id;
+    const nameOf = (id: string) => teamNames[id] ?? validRows.find((r) => r.id === id)?.name ?? id;
     const offers = ids.map((id) => ({ id, offer: offerFor([id], { candidate: found.some((f) => f.id === id && f.token) }) }));
     const toReview = offers.filter((o) => o.offer.approve).map((o) => o.id);
     const rest = offers.filter((o) => !o.offer.approve);
@@ -526,13 +630,13 @@ export function apply(ctx) {
       return restText;
     }
     // Buzz's own review at the team's current pin, fetched and verified now (never the local copy).
-    const log = [];
+    const log: string[] = [];
     const policy = await fetchTeamPolicy({ host: service(ctx, "host") });
     // Held by the updater under the policy Buzz has now: Settings' Review update also works for them.
     const run = silentLast?.outcome === "applied" && silentLast.policyInstalled !== false ? parseApplyOutput(silentLast.output, toReview) : null;
-    const held = run && policy.ok && silentLast.policySha === policy.sha ? run.needsOk : [];
+    const held = run && policy.ok && silentLast?.policySha === policy.sha ? run.needsOk : [];
     const approved = await approveInBuzz({
-      installer, policy, ids: toReview, names: Object.fromEntries(toReview.map((id) => [id, nameOf(id)])),
+      installer, policy, ids: toReview, names: Object.fromEntries(toReview.map((id): [string, string] => [id, nameOf(id)])),
       opened: (id, name) => setUpdateNote(scope, id === SELF_ID ? APPROVE_SELF : `Buzz opened its review for ${name}. Approve it there.`),
       revision: (id) => readRevision(getInstaller(), id), version: (id) => readAnnouncedVersion(id),
       sleep, log: (l) => log.push(l), updaterApplied: !!silentApplied, held, storage: storage(),
@@ -562,17 +666,19 @@ export function apply(ctx) {
     let raw = null;
     try { raw = storage()?.getItem(REPORT_KEY) ?? null; } catch {}
     const last = readLastReport(raw, scope);
-    if (!publishDue(last, key, now)) return setReport("up to date", last.at);
+    if (!publishDue(last, key, now)) return setReport("up to date", last?.at);
     const input = { kind: STATUS_KIND, content: JSON.stringify(payload), tags: [["d", STATUS_D]] };
     try {
       await confirmSend(outbox, input);
     } catch (error) {
       // As coding/plugin.js does: a send whose confirmation was lost may still have landed. Look it up once.
       let landed = false;
-      if (isHex(error?.eventId)) {
+      // confirmSend rejects with the sent event's id attached (eventId).
+      const eventId = isFields(error) ? error.eventId : undefined;
+      if (isHex(eventId)) {
         try {
-          const found = await readConfirmed(session, [{ ids: [error.eventId], kinds: [STATUS_KIND], authors: [viewer], limit: 1 }]);
-          landed = (found ?? []).some((e) => e?.id === error.eventId && e.pubkey === viewer && e.content === input.content);
+          const found = await readConfirmed(session, [{ ids: [eventId], kinds: [STATUS_KIND], authors: [viewer], limit: 1 }]);
+          landed = (found ?? []).some((e) => e?.id === eventId && e.pubkey === viewer && e.content === input.content);
         } catch {}
       }
       if (!landed) return setReport("failed", now, errText(error));
@@ -586,7 +692,7 @@ export function apply(ctx) {
   // communities can never share a value.
   // Linear (see "Linear"): the later of the kept result and this window's readiness observation, kept per relay
   // scope (`origin:viewer`, the one the Linear plugin records under). Never throws.
-  function readLinear(now) {
+  function readLinear(now: number) {
     const scope = relayScope()?.scope;
     if (!scope) return null;
     let raw = null;
@@ -596,8 +702,8 @@ export function apply(ctx) {
     if (seen && seen !== kept) { try { storage()?.setItem(LINEAR_KEY, writeLinearSeen(raw, scope, seen)); } catch {} }
     return seen;
   }
-  let mobileRead = null;
-  async function readMobile(session, viewer) {
+  let mobileRead: MobileReadRecord | null = null;
+  async function readMobile(session: RelaySession, viewer: string) {
     const started = Date.now();
     if (!isHex(session.relayAuthor)) {
       mobileRead = { skipped: "no community key", at: started, seenAt: null };
@@ -608,8 +714,8 @@ export function apply(ctx) {
     try { raw = storage()?.getItem(MOBILE_KEY) ?? null; } catch {}
     const kept = readMobileSeen(raw, scope, started);
     if (mobileRead?.scope === scope && started - mobileRead.at < MOBILE_READ_GAP_MS) return kept;
-    let read;
-    let timer;
+    let read: MobileRead;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const events = await Promise.race([
         readConfirmed(session, [{ kinds: [MOBILE_LEASE_KIND], authors: [viewer], limit: MOBILE_READ_LIMIT }]),
@@ -627,7 +733,7 @@ export function apply(ctx) {
     mobileRead = { ...read, scope, at: started, seenAt };
     return seenAt;
   }
-  let reportTimer;
+  let reportTimer: ReturnType<typeof setTimeout> | undefined;
   let reporting = false;
   let reportAgain = false;
   let reportStopped = true;
@@ -651,7 +757,7 @@ export function apply(ctx) {
     scheduleReport();
     // A new community or sign-in changes the session; report there too.
     let lastSession = getSession();
-    let stopRelay;
+    let stopRelay: (() => void) | undefined;
     try {
       stopRelay = service(ctx, "relay")?.subscribe?.(() => {
         const s = getSession();
@@ -674,9 +780,9 @@ export function apply(ctx) {
 
   const muted = { opacity: 0.65 };
   // Before this EL Hub's first updater run has a verdict (and it did not fail or skip): "Checking…", not "Not checked".
-  const updaterChecking = (last) => isMac() && !updaterRun && last?.outcome !== "failed" && last?.outcome !== "skipped";
+  const updaterChecking = (last: SilentRun | null) => isMac() && !updaterRun && last?.outcome !== "failed" && last?.outcome !== "skipped";
 
-  function PluginRow({ row, status, detail, first }) {
+  function PluginRow({ row, status, detail, first }: { row: CatalogRow; status: InstallStatus | undefined; detail: PluginDetail | undefined; first: boolean }) {
     const [busy, setBusy] = React.useState(false);
     const [hint, setHint] = React.useState("");
     const u = useUpdates();
@@ -693,12 +799,13 @@ export function apply(ctx) {
     const install = async () => {
       setBusy(true);
       setHint("");
-      let outcome = "unavailable";
+      let outcome: unknown = "unavailable";
       try {
         const installer = getInstaller();
-        if (typeof installer?.requestInstall === "function") outcome = await installer.requestInstall(row.source);
+        // Only the Install button calls this, and it shows only for a row with a source.
+        if (typeof installer?.requestInstall === "function" && row.source) outcome = await installer.requestInstall(row.source);
       } catch {}
-      if (outcome === "unavailable") setHint(INSTALL_HINT + row.source.path + ".");
+      if (outcome === "unavailable") setHint(INSTALL_HINT + row.source?.path + ".");
       else if (outcome === "installed" || outcome === "updated") refresh();
       setBusy(false);
     };
@@ -744,7 +851,7 @@ export function apply(ctx) {
         h("span", { "data-el-slot": "more" }, more)));
   }
 
-  const actionIcon = (path) => h("svg", {
+  const actionIcon = (path: string) => h("svg", {
     "aria-hidden": "true", focusable: "false", width: 16, height: 16, viewBox: "0 0 16 16",
     fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round",
   }, h("path", { d: path }));
@@ -773,7 +880,7 @@ export function apply(ctx) {
   }
 
 
-  function Diagnostics({ pageProps }) {
+  function Diagnostics({ pageProps }: { pageProps: Fields }) {
     const [version, setVersion] = React.useState("checking…");
     const [revision, retry] = React.useState(0);
     React.useEffect(() => {
@@ -1057,9 +1164,9 @@ export function apply(ctx) {
 
   const smallAvatarStyle = { ...avatarStyle, width: 24, height: 24, flex: "0 0 24px", fontSize: "var(--text-caption, .75rem)" };
 
-  function Avatar({ row, session, small = false }) {
+  function Avatar({ row, session, small = false }: { row: Readonly<{ name: string; picture?: string }>; session: RelaySession | undefined; small?: boolean }) {
     const style = small ? smallAvatarStyle : avatarStyle;
-    let src;
+    let src: string | undefined;
     if (row.picture) {
       try { const m = session?.media?.(row.picture, "small"); src = typeof m === "string" && m ? m : row.picture; } catch { src = row.picture; }
     }
@@ -1072,11 +1179,11 @@ export function apply(ctx) {
    * A quiet glyph for the narrow layout's collapsed row: { kind: "mobile" | "linear", tone: "on" | "warning" | "unknown" }.
    * Its text alternative and tooltip say what the expanded cell says ("Mobile: Yes", "Linear: Check failing").
    */
-  function TeamIndicator({ kind, cell, tone }) {
+  function TeamIndicator({ kind, cell, tone }: { kind: "mobile" | "linear"; cell: Readonly<{ known: boolean; text: string; title: string }>; tone: string }) {
     const label = `${kind === "mobile" ? "Mobile" : "Linear"}: ${cell.known ? cell.text : "unknown"}`;
     return h("span", { role: "img", "aria-label": label, title: `${label}. ${cell.title}`, "data-el-indicator": kind, "data-el-indicator-tone": tone });
   }
-  const linearTone = (cell) => (cell.state === "connected" ? "on" : cell.known ? "warning" : "unknown");
+  const linearTone = (cell: ReturnType<typeof linearCell>) => (cell.state === "connected" ? "on" : cell.known ? "warning" : "unknown");
 
   /**
    * One Team status row. Memoized on the row object, the minute and whether it is expanded, so unchanged rows
@@ -1084,8 +1191,9 @@ export function apply(ctx) {
    * shows Details whole; in the narrow list it is the row itself (avatar, name, status chip, Mobile and Linear
    * glyphs, last update) and shows Mobile, Linear and Details under it.
    */
-  const memo = typeof React.memo === "function" ? React.memo : (component) => component;
-  const TeamRow = memo(function TeamRow({ row, session, minute, expanded, onToggle }) {
+  const memo: <P extends object>(component: FunctionComponent<P>, same: (a: Readonly<P>, b: Readonly<P>) => boolean) => ComponentType<P> =
+    typeof React.memo === "function" ? React.memo : (component) => component;
+  const TeamRow = memo(function TeamRow({ row, session, minute, expanded, onToggle }: TeamRowProps) {
     const updated = lastUpdateCell(row, minute * 60000);
     return h("tr", { "data-status": row.status, ...(expanded ? { "data-el-expanded": "" } : {}) },
       h("th", { scope: "row", "data-label": "Name" },
@@ -1114,22 +1222,23 @@ export function apply(ctx) {
    * "Which of these are agents?" panel.
    */
   // Pubkeys of the people expanded in the narrow layout, kept for this app session only.
-  let teamExpandedPeople = new Set();
-  function TeamStatus({ pageProps }) {
+  let teamExpandedPeople = new Set<string>();
+  function TeamStatus({ pageProps }: { pageProps: Fields }) {
     const [expanded, setExpanded] = React.useState(() => teamExpandedPeople);
-    const setExpandedPeople = (update) => setExpanded((cur) => (teamExpandedPeople = update(cur)));
-    const toggleRow = React.useCallback((pubkey) => setExpandedPeople((cur) => {
+    const setExpandedPeople = (update: (cur: Set<string>) => Set<string>) => setExpanded((cur) => (teamExpandedPeople = update(cur)));
+    const toggleRow = React.useCallback((pubkey: string) => setExpandedPeople((cur) => {
       const next = new Set(cur);
       if (!next.delete(pubkey)) next.add(pubkey);
       return next;
     }), []);
-    const [view, setView] = React.useState({ loading: true });
+    const [view, setView] = React.useState<TeamView>({ loading: true });
     const [nonce, setNonce] = React.useState(0);
-    const [picking, setPicking] = React.useState(null);
+    const [picking, setPicking] = React.useState<string[] | null>(null);
     const [action, setAction] = React.useState({ busy: false, error: "" });
     const [mode, setMode] = React.useState(""); // "live" (relay subscription) | "polling" | ""
     const [now, setNow] = React.useState(() => Date.now());
-    const session = (pageProps?.session && typeof pageProps.session === "object" ? pageProps.session : undefined) ?? getSession();
+    // Older Buzz passed the relay session as a page prop (untyped); every member used is checked first.
+    const session = (pageProps?.session && typeof pageProps.session === "object" ? pageProps.session as RelaySession : undefined) ?? getSession();
     const viewer = session?.viewer;
     const viewRef = React.useRef(view);
     viewRef.current = view;
@@ -1159,8 +1268,9 @@ export function apply(ctx) {
       const authorities = [...new Set([session.workflowAuthority, session.relayAuthor].filter(isHex))];
       const listAuthors = [...new Set([...(viewRef.current.admins ?? []), ...authorities])];
       const members = view.memberKeys ?? [];
-      const since = Math.floor(viewRef.current.loadedAt / 1000) - 60;
-      const filters = [{ kinds: [STATUS_KIND], "#d": [STATUS_D], limit: 500 }];
+      // Set by the first load (loaded), which this effect waits for.
+      const since = Math.floor(Number(viewRef.current.loadedAt) / 1000) - 60;
+      const filters: RelayFilter[] = [{ kinds: [STATUS_KIND], "#d": [STATUS_D], limit: 500 }];
       if (listAuthors.length) filters.push({ kinds: [STATUS_KIND], "#d": [NOT_PEOPLE_D], authors: listAuthors, since });
       if (authorities.length) filters.push({ kinds: [ROSTER_KIND, ARCHIVED_KIND, CHANNEL_MEMBERS_KIND], authors: authorities, since });
       for (let i = 0; i < members.length; i += 100) {
@@ -1170,8 +1280,8 @@ export function apply(ctx) {
       }
       // Feed snapshots replay events. Overlap the initial read so a profile published in the
       // same second as enrollment is picked up, but reload only once per signed change.
-      const seen = new Set();
-      const applyEvents = (events) => {
+      const seen = new Set<string>();
+      const applyEvents = (events: readonly RelayEvent[]) => {
         if (stopped) return;
         let reload = false;
         for (const e of events) {
@@ -1187,14 +1297,16 @@ export function apply(ctx) {
           return changed.length ? { ...v, ...team } : v;
         });
       };
-      let feed;
-      try { feed = typeof session.observe === "function" ? session.observe(filters) : undefined; } catch { feed = undefined; }
+      let feed: ReturnType<RelaySession["observe"]> | undefined;
+      // Buzz reads these filters without a limit (RelayFilter), which the SDK's ReadFilter requires.
+      try { feed = typeof session.observe === "function" ? session.observe(filters as ReadFilter[]) : undefined; } catch { feed = undefined; }
       if (feed && typeof feed.subscribe === "function" && typeof feed.snapshot === "function") {
         setMode("live");
-        let off;
-        try { off = feed.subscribe(() => applyEvents(feed.snapshot()?.events ?? [])); } catch {}
+        let off: (() => void) | undefined;
+        const live = feed;
+        try { off = live.subscribe(() => applyEvents(live.snapshot()?.events ?? [])); } catch {}
         try { void feed.refresh?.(); } catch {}
-        return () => { stopped = true; try { off?.(); } catch {} try { feed.dispose?.(); } catch {} };
+        return () => { stopped = true; try { off?.(); } catch {} try { live.dispose?.(); } catch {} };
       }
       setMode("polling");
       let pollSince = since;
@@ -1210,12 +1322,12 @@ export function apply(ctx) {
       return () => { stopped = true; clearInterval(t); };
     }, [session, loaded, view.memberKeys?.join(","), view.admins?.join(",")]);
     const model = view.rows && !view.error ? teamStatusModel(view, viewer) : null;
-    const openPanel = () => { setAction({ busy: false, error: "" }); setPicking(model.hidden.map((p) => p.pubkey)); };
+    const openPanel = () => { setAction({ busy: false, error: "" }); setPicking(model?.hidden.map((p) => p.pubkey) ?? null); };
     async function saveAgents() {
-      const change = hideAgentsChange(model.hidden.map((p) => p.pubkey), picking);
+      const change = hideAgentsChange(model?.hidden.map((p) => p.pubkey) ?? [], picking ?? []);
       if (!change.hide.length && !change.show.length) { setPicking(null); return; }
       setAction({ busy: true, error: "" });
-      const error = await publishNotPeople(session, notPeopleChange(view, viewer, change));
+      const error = await publishNotPeople(session, notPeopleChange(view, viewer ?? "", change));
       setAction({ busy: false, error });
       if (!error) { setPicking(null); setNonce((n) => n + 1); }
     }
@@ -1233,7 +1345,7 @@ export function apply(ctx) {
     else {
       const small = { ...button(), "data-el-size": "sm", disabled: action.busy };
       const picked = new Set(picking ?? []);
-      const toggle = (pk) => setPicking((cur) => (cur.includes(pk) ? cur.filter((x) => x !== pk) : [...cur, pk]));
+      const toggle = (pk: string) => setPicking((cur) => (cur?.includes(pk) ? cur.filter((x) => x !== pk) : [...(cur ?? []), pk]));
       const choices = [...model.hidden, ...model.candidates];
       const panel = picking ? h("fieldset", { "data-el-section": "hide-agents" },
         h("legend", null, "Which of these are agents?"),
@@ -1287,11 +1399,12 @@ export function apply(ctx) {
   const getNavigation = () => service(ctx, "navigation");
   const getRelay = () => service(ctx, "relay");
   /** Opens a Buzz destination; resolves to "" when it opened, else a sentence for the person. */
-  async function openTarget(target, label) {
+  async function openTarget(target: HubOpenTarget, label: string) {
     const nav = getNavigation();
     if (typeof nav?.open !== "function") return `Buzz could not open ${label} from here.`;
     try {
-      const result = await nav.open({ version: 1, ...target });
+      // The vendored SDK's OpenTarget predates Buzz's "plugin" target (PluginTarget), which checkDestination may build.
+      const result: Readonly<{ status: string; reason?: string }> = await nav.open({ version: 1, ...target } as OpenTarget);
       return result?.status === "opened" ? "" : result?.reason ? `Buzz could not open ${label}: ${result.reason}.` : `Buzz could not open ${label}.`;
     } catch (e) {
       return `Buzz could not open ${label}: ${errText(e)}`;
@@ -1307,21 +1420,21 @@ export function apply(ctx) {
       return null;
     }
   };
-  const checkDestination = (t) => {
-    if (t.settings) return { kind: "settings", section: t.settings };
+  const checkDestination = (t: ReadinessTarget): HubOpenTarget => {
+    if ("settings" in t) return { kind: "settings", section: t.settings };
     const s = relayScope();
     return t.params && s
       ? { kind: "plugin", pluginId: t.pluginId, pageId: t.pageId, params: t.params, scope: { communityOrigin: s.scope.slice(0, -(s.viewer.length + 1)), viewer: s.viewer } }
       : { kind: "page", pluginId: t.pluginId, pageId: t.pageId };
   };
-  const readObservations = (scope, now) => {
-    const read = (id) => {
+  const readObservations = (scope: string | undefined, now: number) => {
+    const read = (id: string) => {
       if (!scope) return null;
       try { return parseObservation(globalThis.sessionStorage?.getItem(`${READINESS_KEY}:${id}:${scope}`), now); } catch { return null; }
     };
     return { machine: read("machine"), roles: read("roles"), linear: read("linear") };
   };
-  const CHECK_CHIP = { ready: ["success", "Ready"], attention: ["warning", "Needs attention"], unavailable: ["warning", "Unavailable"], stale: ["warning", "Check again"], unknown: ["outline", "Not checked"] };
+  const CHECK_CHIP: Readonly<Partial<Record<string, readonly [string, string]>> & Record<"unknown", readonly [string, string]>> = { ready: ["success", "Ready"], attention: ["warning", "Needs attention"], unavailable: ["warning", "Unavailable"], stale: ["warning", "Check again"], unknown: ["outline", "Not checked"] };
 
   /** Credentials and local services, read from what Operator, Provision, Linear and the theme record. */
   function Readiness() {
@@ -1330,7 +1443,7 @@ export function apply(ctx) {
     const [notice, setNotice] = React.useState("");
     React.useEffect(() => {
       const changed = () => tick((n) => n + 1);
-      const stops = [];
+      const stops: (() => void)[] = [];
       try {
         globalThis.addEventListener?.("el-readiness-changed", changed);
         globalThis.document?.addEventListener?.("visibilitychange", changed);
@@ -1347,7 +1460,7 @@ export function apply(ctx) {
       return () => { for (const stop of stops) { try { stop(); } catch {} } };
     }, []);
     const now = Date.now();
-    let themeStatus = null;
+    let themeStatus: string | null = null;
     try { themeStatus = globalThis.document?.documentElement?.getAttribute?.("data-el-buzz-theme-status") ?? null; } catch {}
     const checks = readinessChecks({ statuses, observations: readObservations(relayScope()?.scope, now), themeStatus });
     const nextChange = Math.min(...checks.map((c) => c.age?.changesAt ?? Infinity));
@@ -1373,10 +1486,10 @@ export function apply(ctx) {
       notice && h("p", { role: "alert" }, notice));
   }
 
-  function SetupReport({ extraLines = () => [] }) {
+  function SetupReport({ extraLines = () => [] }: { extraLines?: () => string[] }) {
     const { statuses, details, checker } = useStore();
     const [channel, setChannel] = React.useState("");
-    const [notice, setNotice] = React.useState(null);
+    const [notice, setNotice] = React.useState<Notice | null>(null);
     const [busy, setBusy] = React.useState(false);
     const session = getSession();
     const list = (() => { try { return session?.channels?.list?.()?.channels ?? []; } catch { return []; } })();
@@ -1387,7 +1500,8 @@ export function apply(ctx) {
     const send = async () => {
       if (!channel) return setNotice({ kind: "alert", text: "Choose a channel first." });
       setBusy(true);
-      try { await session.messages.send(channel, text); setNotice({ kind: "status", text: "Setup report sent to the channel." }); } catch (e) { setNotice({ kind: "alert", text: `Could not send: ${errText(e)}` }); } finally { setBusy(false); }
+      // Send shows only when session.messages.send is a function.
+      try { await session?.messages.send(channel, text); setNotice({ kind: "status", text: "Setup report sent to the channel." }); } catch (e) { setNotice({ kind: "alert", text: `Could not send: ${errText(e)}` }); } finally { setBusy(false); }
     };
     return h("details", { "data-el-section": "report" },
       h("summary", null, "Share a setup report"),
@@ -1396,7 +1510,7 @@ export function apply(ctx) {
       h("div", { style: { display: "flex", flexWrap: "wrap", gap: ".5rem", alignItems: "center" } },
         h("button", { ...button(), onClick: copy }, "Copy report"),
         typeof session?.messages?.send === "function" && h(React.Fragment, null,
-          h("select", { "aria-label": "Channel for the report", value: channel, onChange: (e) => setChannel(e.target.value) },
+          h("select", { "aria-label": "Channel for the report", value: channel, onChange: (e: ChangeEvent<HTMLSelectElement>) => setChannel(e.target.value) },
             h("option", { value: "" }, "Choose a channel…"),
             list.filter((c) => c?.id && c.channelType !== "dm").map((c) => h("option", { key: c.id, value: c.id }, c.name || c.id))),
           h("button", { ...button(), disabled: busy, onClick: send }, busy ? "Sending…" : "Send report"))),
@@ -1407,13 +1521,13 @@ export function apply(ctx) {
    * Opens Buzz's Manage plugins at one plugin so the person can delete it. Buzz gives plugins no remove
    * call (upstream PluginInstaller has none); "" when it opened, else the failure sentence.
    */
-  const openRemove = (id, name) => openTarget({ kind: "settings", section: "plugins", pluginId: id }, `${name} in Manage plugins`);
+  const openRemove = (id: string, name: string) => openTarget({ kind: "settings", section: "plugins", pluginId: id }, `${name} in Manage plugins`);
   /**
    * The one uninstall path (retired Remove, a row's Uninstall, Set me up's remove step): opens the plugin
    * in Settings → Plugins and returns the line to show. The row flips to Not installed by itself through
    * subscribeInstallationStatus once the person deletes it there.
    */
-  async function openUninstall(id, name) {
+  async function openUninstall(id: string, name: string) {
     const failed = await openRemove(id, name);
     return failed ? `${failed} ${removeSteps(name)}` : `Opened ${name} in Settings. Choose ⋯ → Delete, then Delete plugin.`;
   }
@@ -1423,10 +1537,12 @@ export function apply(ctx) {
   /** "No longer used: remove it" for every retired plugin still installed here. */
   function RetiredRows() {
     const { retired } = useStore();
-    const [opened, setOpened] = React.useState({});
+    const [opened, setOpened] = React.useState<Record<string, string>>({});
     if (!retired.length) return null;
     return h("ul", { "aria-label": "Plugins no longer used", "data-el-section": "retired" }, retired.map((id) => {
       const r = RETIRED.find((x) => x.id === id);
+      // Never: retired lists installed ids of RETIRED (installedRetired). Reading r.name would throw here too.
+      if (!r) throw new TypeError(`${id} is not a retired plugin`);
       const note = opened[id];
       return h("li", { key: id, "data-plugin": id },
         h("div", null,
@@ -1441,23 +1557,23 @@ export function apply(ctx) {
 
   // ---- Set me up runner: one step at a time, each through Buzz's own review; stops on cancel ----
   // run: { status: "idle" | "running" | "remove" | "done" | "stopped" | "failed", steps, index, message }
-  let run = { status: "idle", steps: [], index: 0, message: "" };
-  const runListeners = new Set();
-  const subscribeRun = (fn) => { runListeners.add(fn); return () => runListeners.delete(fn); };
-  const setRun = (patch) => { run = { ...run, ...patch }; for (const fn of [...runListeners]) { try { fn(); } catch {} } };
+  let run: SetupRun = { status: "idle", steps: [], index: 0, message: "" };
+  const runListeners = new Set<() => void>();
+  const subscribeRun = (fn: () => void) => { runListeners.add(fn); return () => runListeners.delete(fn); };
+  const setRun = (patch: Partial<SetupRun>) => { run = { ...run, ...patch }; for (const fn of [...runListeners]) { try { fn(); } catch {} } };
   let stopRequested = false;
-  let removeChoice = null; // resolves the wait on a remove step: "next" | "stop"
+  let removeChoice: ((value: "removed" | "next" | "stop") => void) | null = null; // resolves the wait on a remove step: "next" | "stop"
   // An update that installs by itself (updateOffer waits: a new preview's updater not published yet, a
   // version not in the team policy yet, a failure EL Hub retries) is no step: there is nothing to review.
-  const updatesByItself = (id) => offerFor([id], { candidate: !!state.details[id]?.latest }).waits;
+  const updatesByItself = (id: string) => offerFor([id], { candidate: !!state.details[id]?.latest }).waits;
   const allSteps = () => setupQueue({ rows, statuses: state.statuses, details: state.details, retired: state.retired });
   const currentSteps = () => allSteps().filter((step) => step.kind !== "update" || !updatesByItself(step.id));
 
   /** Waits until a retired plugin is gone, or the person chooses Continue or Stop. */
-  function waitForRemoval(id) {
-    return new Promise((resolve) => {
-      const stops = [];
-      const done = (value) => { for (const s of stops.splice(0)) { try { s(); } catch {} } removeChoice = null; resolve(value); };
+  function waitForRemoval(id: string) {
+    return new Promise<"removed" | "next" | "stop">((resolve) => {
+      const stops: (() => void)[] = [];
+      const done = (value: "removed" | "next" | "stop") => { for (const s of stops.splice(0)) { try { s(); } catch {} } removeChoice = null; resolve(value); };
       removeChoice = done;
       const check = () => { if (readStatus(getInstaller(), id) === "absent") done("removed"); };
       try { const off = getInstaller()?.subscribeInstallationStatus?.(id, check); if (typeof off === "function") stops.push(off); } catch {}
@@ -1465,11 +1581,11 @@ export function apply(ctx) {
     });
   }
 
-  async function runStep(step) {
+  async function runStep(step: SetupStep): Promise<StepOutcome> {
     const installer = getInstaller();
     if (step.kind === "install") {
       if (readStatus(installer, step.id) === "installed") return "done";
-      let outcome = "unavailable";
+      let outcome: unknown = "unavailable";
       try { if (typeof installer?.requestInstall === "function") outcome = await installer.requestInstall(step.source); } catch {}
       if (outcome === "installed" || outcome === "updated") return "done";
       if (outcome === "cancelled") return "cancelled";
@@ -1505,17 +1621,18 @@ export function apply(ctx) {
         : `Nothing to review now${byItself ? `: ${byItself === 1 ? "one update installs by itself" : `${byItself} updates install by themselves`}` : ""}. ${settledText(settled)}` });
     }
     setRun({ status: "running", steps, index: 0, message: "" });
-    const waiting = [];
+    const waiting: string[] = [];
     for (let i = 0; i < steps.length; i++) {
       if (stopRequested) return setRun({ status: "stopped", index: i, message: `Stopped before step ${progressText(i, steps.length)}.` });
       setRun({ status: "running", index: i, message: "" });
-      let result;
+      let result: StepOutcome;
       try { result = await runStep(steps[i]); } catch (e) { result = { failed: errText(e) }; }
+      const r = typeof result === "string" ? undefined : result;
       refresh();
-      if (result === "cancelled" || result?.cancelled || stopRequested) return setRun({ status: "stopped", index: i, message: `Stopped at ${progressText(i, steps.length)}: ${stepLabel(steps[i])} was not finished.${result?.cancelled ? ` ${result.cancelled}` : ""} Choose Set me up to continue.` });
-      if (result?.waiting) { waiting.push(`${steps[i].name}: ${result.waiting}`); continue; }
-      if (result?.stopped) return setRun({ status: "stopped", index: i, message: `${stepLabel(steps[i])}: ${result.stopped} Then choose Set me up to continue.` });
-      if (result?.failed) return setRun({ status: "failed", index: i, message: `${stepLabel(steps[i])}: ${result.failed}` });
+      if (result === "cancelled" || r?.cancelled || stopRequested) return setRun({ status: "stopped", index: i, message: `Stopped at ${progressText(i, steps.length)}: ${stepLabel(steps[i])} was not finished.${r?.cancelled ? ` ${r.cancelled}` : ""} Choose Set me up to continue.` });
+      if (r?.waiting) { waiting.push(`${steps[i].name}: ${r.waiting}`); continue; }
+      if (r?.stopped) return setRun({ status: "stopped", index: i, message: `${stepLabel(steps[i])}: ${r.stopped} Then choose Set me up to continue.` });
+      if (r?.failed) return setRun({ status: "failed", index: i, message: `${stepLabel(steps[i])}: ${r.failed}` });
     }
     const finished = steps.length - waiting.length;
     setRun({ status: "done", index: steps.length, message: waiting.length
@@ -1525,7 +1642,7 @@ export function apply(ctx) {
 
   function stopSetup() {
     stopRequested = true;
-    if (activeQueue) { try { activeQueue.updates.cancelQueue?.(activeQueue.id); } catch {} }
+    if (activeQueue) { try { activeQueue.updates?.cancelQueue?.(activeQueue.id); } catch {} }
     if (removeChoice) removeChoice("stop");
   }
 
@@ -1580,7 +1697,7 @@ export function apply(ctx) {
   }
 
   /** Catalog ids (team and optional) that Buzz lists with an update. */
-  const outdatedIds = (statuses, details) =>
+  const outdatedIds = (statuses: Statuses, details: Details) =>
     validRows.filter((r) => statuses[r.id] === "installed" && (details[r.id]?.update === "available" || details[r.id]?.update === "pinned") && updatable(r.id)).map((r) => r.id);
 
   /** Update all (N): one requestUpdates for every out-of-date plugin. Hidden below two. */
@@ -1615,19 +1732,19 @@ export function apply(ctx) {
         h("button", { ...button(), "data-el-action": "dismiss-updates", onClick: () => setUpdateNote("all", "") }, "Dismiss")));
   }
 
-  function HubPage(props) {
+  function HubPage(props: Fields) {
     const { statuses, details } = useStore();
     const { installed, missing, unknown, outdated, pinned, remove } = counts();
     // Set me up is the prominent action; a row's own button is prominent only when Set me up has no step for it.
-    const first = currentSteps().length ? undefined : teamRows.find(row => row.source && statuses[row.id] === "absent");
+    const first = currentSteps().length ? undefined : teamRows.find(row => row.ok && row.source && statuses[row.id] === "absent");
     const required = teamRows.filter((r) => r.ok).length;
-    const pluginList = (list, label) => h("ul", { "aria-label": label },
-      list.map((row, i) => h(PluginRow, { key: row.id ?? i, row, status: statuses[row.id], detail: details[row.id], first: row === first })));
+    const pluginList = (list: readonly CatalogRow[], label: string) => h("ul", { "aria-label": label },
+      list.map((row, i) => h(PluginRow, { key: (row.ok ? row.id : undefined) ?? i, row, status: row.ok ? statuses[row.id] : undefined, detail: row.ok ? details[row.id] : undefined, first: row === first })));
     const silent = React.useSyncExternalStore(subscribeSilent, () => silentLast, () => silentLast);
     // One sentence for every row that is behind: what is really happening and the one action that works, or
     // that there is nothing to do (updateOffer, from the last silent run).
     // A plugin Buzz lists an update for itself: Update opens Buzz's own review for it.
-    const behindRows = teamRows.filter((r) => r.ok && statuses[r.id] === "installed" && (details[r.id]?.update === "available" || details[r.id]?.update === "pinned"));
+    const behindRows = teamRows.filter((r): r is ValidRow => r.ok && statuses[r.id] === "installed" && (details[r.id]?.update === "available" || details[r.id]?.update === "pinned"));
     const buzzOffers = behindRows.some((r) => !!details[r.id]?.latest);
     const behind = behindRows.filter((r) => !details[r.id]?.latest);
     const behindOffer = behind.length ? offerFor(behind.map((r) => r.id)) : null;
@@ -1685,22 +1802,22 @@ export function apply(ctx) {
   // Browse channels (moved from Setup): reads the relay's open-channel directory, the same read Search
   // uses, so a new member can see and join channels without guessing names.
   const noSubscribe = () => () => {};
-  const EMPTY_CONNECTION = Object.freeze({ status: "unavailable" });
-  const EMPTY_CHANNELS = Object.freeze({ channels: Object.freeze([]) });
-  const EMPTY_DIRECTORY = Object.freeze([]);
+  const EMPTY_CONNECTION: Readonly<{ status: "unavailable"; scope?: undefined }> = Object.freeze({ status: "unavailable" });
+  const EMPTY_CHANNELS: ChannelList = Object.freeze({ channels: Object.freeze([]) });
+  const EMPTY_DIRECTORY: readonly DirectoryChannel[] = Object.freeze([]);
   const emptyConnection = () => EMPTY_CONNECTION;
   const emptyChannels = () => EMPTY_CHANNELS;
   const emptyDirectory = () => EMPTY_DIRECTORY;
   function ChannelsPage() {
     const relay = getRelay();
-    const connection = React.useSyncExternalStore(relay?.subscribe ?? noSubscribe, relay?.snapshot ?? emptyConnection, relay?.snapshot ?? emptyConnection);
+    const connection = React.useSyncExternalStore<RelaySnapshot | typeof EMPTY_CONNECTION>(relay?.subscribe ?? noSubscribe, relay?.snapshot ?? emptyConnection, relay?.snapshot ?? emptyConnection);
     const session = connection?.status === "ready" ? connection.session : null;
-    const queries = session?.channels ?? null;
-    const list = React.useSyncExternalStore(queries?.subscribeList ?? noSubscribe, queries?.list ?? emptyChannels, queries?.list ?? emptyChannels);
+    const queries: ChannelQueries | null = session?.channels ?? null;
+    const list = React.useSyncExternalStore<ChannelList>(queries?.subscribeList ?? noSubscribe, queries?.list ?? emptyChannels, queries?.list ?? emptyChannels);
     const browse = queries?.browseDirectory ?? queries?.openDirectory ?? emptyDirectory;
     const subscribeDirectory = React.useMemo(() => {
       if (!queries) return noSubscribe;
-      return (listener) => {
+      return (listener: () => void) => {
         const offList = queries.subscribeList?.(listener);
         const offDirectory = queries.subscribeDirectory?.(listener);
         return () => { offList?.(); offDirectory?.(); };
@@ -1709,10 +1826,10 @@ export function apply(ctx) {
     const directory = React.useSyncExternalStore(subscribeDirectory, browse, browse);
     const [read, setRead] = React.useState({ loading: false, done: false, partial: false, error: "" });
     const [attempt, setAttempt] = React.useState(0);
-    const [counts, setCounts] = React.useState(null);
+    const [counts, setCounts] = React.useState<Map<string, unknown> | null>(null);
     const [query, setQuery] = React.useState("");
     const [busy, setBusy] = React.useState("");
-    const [notice, setNotice] = React.useState(null);
+    const [notice, setNotice] = React.useState<Notice | null>(null);
     const listReady = !list?.status || list.status === "ready";
     const supported = Boolean(queries?.readDirectory);
     React.useEffect(() => { queries?.ensureList?.(); }, [queries]);
@@ -1722,13 +1839,13 @@ export function apply(ctx) {
       setRead({ loading: true, done: false, partial: false, error: "" });
       queries.readDirectory({ signal: controller.signal }).then(
         (result) => { if (!controller.signal.aborted) setRead({ loading: false, done: true, partial: Boolean(result?.partial), error: "" }); },
-        (error) => { if (!controller.signal.aborted) setRead({ loading: false, done: false, partial: false, error: errText(error) }); });
+        (error: unknown) => { if (!controller.signal.aborted) setRead({ loading: false, done: false, partial: false, error: errText(error) }); });
       return () => controller.abort();
     }, [queries, listReady, attempt]);
     // An access change empties a finished read's directory without ending the session: read it again.
     const stale = read.done && !read.loading && queries?.directoryComplete?.() === false;
     React.useEffect(() => { if (stale) setAttempt((v) => v + 1); }, [stale]);
-    const directoryIds = React.useMemo(() => (directory ?? []).filter((c) => c?.id && !c.archived).map((c) => c.id), [directory]);
+    const directoryIds = React.useMemo(() => (directory ?? []).filter((c): c is DirectoryChannel & { id: string } => !!c?.id && !c.archived).map((c) => c.id), [directory]);
     const directoryKey = directoryIds.join(",");
     React.useEffect(() => {
       if (!queries?.readMemberCounts || read.loading || directoryIds.length === 0) return undefined;
@@ -1746,14 +1863,14 @@ export function apply(ctx) {
       const at = s.lastIndexOf(":");
       return at > 0 ? { communityOrigin: s.slice(0, at), viewer: s.slice(at + 1) } : null;
     };
-    async function open(row) {
+    async function open(row: DirectoryRow) {
       setNotice(null);
       const sc = scope();
       if (!sc) return setNotice({ kind: "alert", text: `Buzz could not open ${row.name} from here. Search for it by name instead.` });
       const failed = await openTarget({ kind: "conversation", scope: sc, channelId: row.id }, row.name);
       if (failed) setNotice({ kind: "alert", text: failed });
     }
-    async function join(row) {
+    async function join(row: DirectoryRow) {
       setNotice(null);
       const lifecycle = session?.channelLifecycle;
       if (!lifecycle?.available || typeof lifecycle.run !== "function") return setNotice({ kind: "alert", text: `This Buzz can't join from here. Open ${row.name} and use its Join button.` });
@@ -1764,7 +1881,7 @@ export function apply(ctx) {
         queries?.ensureList?.();
         setNotice({ kind: "status", text: `Joined ${row.name}.` });
       } catch (error) {
-        setNotice(error?.name === "ChannelLifecycleUnconfirmed"
+        setNotice(isFields(error) && error.name === "ChannelLifecycleUnconfirmed"
           ? { kind: "status", text: `Buzz sent the request to join ${row.name} but has not confirmed it yet. Check the sidebar in a moment before trying again.` }
           : { kind: "alert", text: `Could not join ${row.name}: ${errText(error)}` });
       } finally {
@@ -1799,7 +1916,7 @@ export function apply(ctx) {
         h("h1", { "data-el-page-title": "" }, "Browse channels"),
         h("p", { "data-el-page-description": "" }, "Preview an open channel or join it to add it to your sidebar."))),
       h("div", { style: { display: "flex", flexWrap: "wrap", gap: ".5rem", alignItems: "center" } },
-        h("input", { type: "search", placeholder: "Filter by name or description", "aria-label": "Filter channels", value: query, style: { flex: "1 1 16rem", minWidth: 0 }, onChange: (e) => setQuery(e.target.value) }),
+        h("input", { type: "search", placeholder: "Filter by name or description", "aria-label": "Filter channels", value: query, style: { flex: "1 1 16rem", minWidth: 0 }, onChange: (e: ChangeEvent<HTMLInputElement>) => setQuery(e.target.value) }),
         h("small", { style: muted, "aria-live": "polite" }, supported && session && read.done && listReady && !stale ? `${allRows.length} channels · ${unjoined} not joined${read.partial ? " · list may be incomplete" : ""}` : ""),
         supported && session ? h("button", { ...button(), disabled: read.loading, onClick: () => setAttempt((v) => v + 1) }, read.loading ? "Reading…" : "Refresh") : null),
       body,
@@ -1817,7 +1934,8 @@ export function apply(ctx) {
     page,
   ];
   for (let i = 0; i < attempts.length; i++) {
-    try { ctx.pages.register(attempts[i]); break; } catch (e) { if (i === attempts.length - 1) throw e; }
+    // placement "dock" is newer than the vendored SDK's Page; a host that rejects a field throws and the next attempt runs.
+    try { ctx.pages.register(attempts[i] as Page); break; } catch (e) { if (i === attempts.length - 1) throw e; }
   }
   // A second page; a host that rejects it still has the main page.
   try { ctx.pages.register({ id: CHANNELS_PAGE_ID, title: "Browse channels", component: ChannelsPage }); } catch {}

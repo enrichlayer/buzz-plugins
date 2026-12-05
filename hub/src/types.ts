@@ -256,7 +256,7 @@ export interface SilentResult {
 export interface SilentRun extends SilentResult {
   at: number;
   ms: number;
-  trigger: string;
+  trigger: string | null;
   log: string[];
 }
 
