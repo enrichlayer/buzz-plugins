@@ -535,3 +535,73 @@ test("Toolbar: the View menu holds Include closed and the drag help, and × clea
   assert.equal(input.value, "");
   assert.equal(document.activeElement, input, "focus stays in the search field");
 });
+
+/** The Linear page with a saved key (or none) and a stand-in for Linear's API. */
+async function openPage(t, { key = "lin_api_test", request }) {
+  const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
+  Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
+  if (key) localStorage.setItem("enrichlayer.linear.api-key.v1", key);
+  const root = createRoot(document.querySelector("main"));
+  t.after(async () => {
+    await React.act(() => root.unmount());
+    window.close();
+    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[name];
+  });
+  let page;
+  apply({ react: React, pages: { register: (value) => { page = value; } }, panels: { register() {} }, host: { request } });
+  await React.act(async () => root.render(React.createElement(page.component, {})));
+}
+const header = () => document.querySelector("[data-el-page-header]");
+const notice = () => document.querySelector(".el-connection-notice");
+
+test("Connection: once connected the header shows no connection line and the key controls sit last in the View menu", async (t) => {
+  await openPage(t, { request: linearApi().request });
+  await settle(() => /2 loaded/.test(document.querySelector("[data-el-section-title]")?.textContent ?? ""), "issues");
+  assert.equal(header().querySelector("details:not(.el-scope)"), null, "no connection details under the title");
+  assert.doesNotMatch(header().textContent, /Connected|Linear key|Remove key/);
+  assert.equal(notice(), null);
+  const section = document.querySelector(".el-view-menu .el-menu-popup > :last-child");
+  assert.ok(section.matches(".el-key-menu"), "the key group is the View menu's last section");
+  assert.equal(section.getAttribute("role"), "group");
+  assert.equal(section.getAttribute("aria-label"), "Linear key · EL · Me");
+  assert.equal(section.querySelector(".el-menu-group-label").textContent, "Linear key · EL · Me");
+  assert.equal(section.querySelector(".el-menu-note").textContent, "Saved in WebView storage on this device.");
+  // Without the native helper there is nothing to move the key to.
+  assert.deepEqual([...section.querySelectorAll("button")].map((button) => button.textContent), ["Remove key"]);
+  await React.act(async () => buttonNamed("Remove key", section).click());
+  await settle(() => document.getElementById("enrichlayer-linear-key"), "key form after removing the key");
+  assert.equal(localStorage.getItem("enrichlayer.linear.api-key.v1"), null);
+  assert.equal(document.querySelector(".el-view-menu"), null);
+  await settle(() => document.activeElement === document.getElementById("enrichlayer-linear-key"), "focus on the key field");
+});
+
+test("Connection: a refused key shows a notice offering a new key, and the key form replaces it", async (t) => {
+  await openPage(t, { request: async () => ({ status: 401, body: "" }) });
+  await settle(() => notice(), "connection notice");
+  assert.equal(notice().getAttribute("role"), "alert");
+  assert.match(notice().textContent, /Linear did not accept your saved API key\. It may have been revoked or mistyped\./);
+  assert.deepEqual([...notice().querySelectorAll("button")].map((button) => button.textContent), ["Enter a new key", "Try again"]);
+  assert.equal(document.querySelectorAll("[role=alert]").length, 1, "one notice, not a second error line");
+  await React.act(async () => buttonNamed("Enter a new key", notice()).click());
+  await settle(() => document.getElementById("enrichlayer-linear-key"), "key form");
+  assert.equal(notice(), null);
+});
+
+test("Connection: when Linear cannot be reached the notice says so and Try again reconnects", async (t) => {
+  let online = false;
+  const api = linearApi();
+  await openPage(t, { request: async (input) => { if (!online) throw new Error("offline"); return api.request(input); } });
+  await settle(() => notice(), "connection notice");
+  assert.match(notice().textContent, /Linear cannot be reached\. Check your internet connection\./);
+  assert.deepEqual([...notice().querySelectorAll("button")].map((button) => button.textContent), ["Try again"]);
+  online = true;
+  await React.act(async () => buttonNamed("Try again", notice()).click());
+  await settle(() => !notice() && /2 loaded/.test(document.querySelector("[data-el-section-title]")?.textContent ?? ""), "reconnected");
+});
+
+test("Connection: without a key the page shows the key form and no notice", async (t) => {
+  await openPage(t, { key: "", request: linearApi().request });
+  assert.ok(document.querySelector("form.el-connect #enrichlayer-linear-key"));
+  assert.equal(notice(), null);
+  assert.equal(document.querySelector(".el-view-menu"), null);
+});

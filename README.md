@@ -703,6 +703,13 @@ default. Make sure Buzz can find the executable and review its process grant.
 Confirm that the connection form names your native credential store before
 saving the key. Never put a key in a checkout, conversation or bug report.
 
+Once connected, the page shows nothing about the connection. The key's
+controls sit at the bottom of **View**: where the key is stored, **Move to
+Keychain** (or Secret Service) when the helper is installed and the key is not
+in it yet, and **Remove key**. A notice appears only when something is wrong:
+Linear refused the key (**Enter a new key** removes it and shows the form) or
+cannot be reached (**Try again**).
+
 ### Team boards and hidden lanes
 
 The page has one toolbar row: a search field (press Enter to search; **×** clears
