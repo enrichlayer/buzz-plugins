@@ -289,7 +289,7 @@ test("Team status: an always-visible Name / Status / Details table in plain text
     ["Out of date: Linear, Operator (pinned to an old version)", false], ["Not installed: Annotations, Provision", false], ["Installed: Enrich Layer theme, Coding controls", false],
     ["Not checked for updates: Reviews", false], ["Not reported: Standups, el-unfurl", false], ["Remove: Vertical Int Setup", false],
   ]);
-  assert.deepEqual(details(rows[2]), [["All plugins installed and up to date.", false], ["Optional: Grafana Alerts installed", true]]);
+  assert.deepEqual(details(rows[2]), [["All plugins installed and up to date.", false], ["Optional: Grafana Alerts, Enrich installed", true]]);
   // No dots, marks, legend or sideways scroll.
   for (const attr of ["data-el-mark", "data-el-dot", "data-el-legend", "data-el-matrix-scroll"]) assert.equal(find(section(), (n) => n.props?.[attr] !== undefined).length, 0, attr);
   const teamBar = find(tree, (n) => n.props?.["data-el-toolbar"] === "team")[0];

@@ -63,7 +63,8 @@ test("announcement: semver for new EL Hubs, the plugin's frozen integer for EL H
 
 test("frozen integers: the live values at the reset (origin/main 4497871), the same in versions.json and EL Hub", async () => {
   const { LEGACY_VERSIONS } = await import("../hub/plugin.js");
-  const legacy = Object.fromEntries(Object.entries(recorded.plugins).map(([id, v]) => [id, v.legacy]));
+  // Plugins first released after the reset (Enrich) have no frozen integer: old EL Hubs never knew them.
+  const legacy = Object.fromEntries(Object.entries(recorded.plugins).filter(([, v]) => v.legacy !== undefined).map(([id, v]) => [id, v.legacy]));
   assert.deepEqual(legacy, { "enrichlayer.alerts": 1, "enrichlayer.annotations": 3, "enrichlayer.coding": 3, "enrichlayer.deck": 3, "enrichlayer.el-buzz-theme": 3,
     "enrichlayer.hub": 51, "enrichlayer.linear": 11, "enrichlayer.provision": 3, "enrichlayer.review": 7, "enrichlayer.standups": 6, "enrichlayer.unfurl": 13 });
   assert.deepEqual(LEGACY_VERSIONS, legacy);

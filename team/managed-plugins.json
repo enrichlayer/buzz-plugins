@@ -43,6 +43,14 @@
       "update": "automatic"
     },
     {
+      "id": "enrichlayer.enrich",
+      "path": "enrich",
+      "commit": "3a049ecdd6c1af9437a380d8724d396116956538",
+      "reference": "main",
+      "repository": "https://github.com/enrichlayer/buzz-plugins.git",
+      "update": "automatic"
+    },
+    {
       "id": "enrichlayer.linear",
       "path": "linear",
       "commit": "114dec78158868a66729de81a6138cdbb5d2f558",

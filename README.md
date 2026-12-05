@@ -697,6 +697,7 @@ Use **Update and reload** for a folder install.
 | **Annotations** | [`annotations`](annotations) | Select text or lines of code in a message, add a comment and reply with a link back to the selection. | No additional host grants. The quote and comment are visible to people in the thread. |
 | **Enrich Layer theme** | [`el-buzz-theme`](el-buzz-theme) | Open Enrich Layer theme to try the dark palette, customize focus and status colors or change sidebar icons. | No additional host grants. Preferences stay on the device. |
 | **Grafana Alerts** | [`alerts`](alerts) | Optional incident queue and acknowledgement cards. | Requires private channel membership. Reads incidents in Buzz and sends a thread reply as you when clicked. |
+| **Enrich** | [`enrich`](enrich) | Optional. Look up a person by LinkedIn URL, username or email with your own Enrich Layer API key; keeps a history of lookups and lets your Buzz agent enrich contacts after you Allow each one. | Network access to `https://api.enrichlayer.com` only. Each lookup uses 1 credit from your Enrich Layer account. The key, history and results stay on this Mac. |
 | **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | Runs the read-only enrichlayer-standups helper for Vertical Int. |
 | **el-unfurl** | [`unfurl`](unfurl) | Preview links in conversations: X posts, and the title, description and image of any public web page. | Opening a conversation with a link makes Buzz fetch that page's title and image from the site, without cookies; the site (or X) sees your IP address. Review the [three HTTPS origins and the public page and image reads](unfurl/manifest.json). |
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up: each with its status, title and age, a summary of what is new, moved or updated (hover a row for the issue ID and the change), the five newest and a row to the rest, and **Mark all as seen** in its header. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
@@ -830,7 +831,7 @@ lanes** option was removed in v1.1.0; hide a lane you do not need instead.
 
 ## Checks and licenses
 
-Run `npm install`, then `node --test daily.test.mjs plugins.test.mjs alerts/*.test.mjs hub/*.test.mjs linear/*.test.mjs shared/*.test.mjs unfurl/*.test.mjs` with
+Run `npm install`, then `node --test daily.test.mjs plugins.test.mjs alerts/*.test.mjs enrich/*.test.mjs hub/*.test.mjs linear/*.test.mjs shared/*.test.mjs unfurl/*.test.mjs` with
 Node.js 22 or later to check the entry points, public access defaults, the
 team report and the shared styles. Every plugin embeds the same component
 stylesheet from the el-lander design system. Run `npm run sync` after changing any plugin. It
@@ -891,6 +892,30 @@ Access depends on existing membership in the configured private channel.
 The plugin verifies the community, channel and publisher together on this
 device. It declares no additional host, network or credential access.
 The queue covers recent Buzz history. Slack continues in parallel.
+
+### Enrich
+
+Choose **Install** next to **Enrich** under **Optional** in EL Hub (or install the
+[`enrich`](enrich) folder directly), review its access in Buzz (one network origin,
+`https://api.enrichlayer.com`) and enable it. Open **Enrich** in the sidebar.
+
+1. Paste your Enrich Layer API key (from your Enrich Layer dashboard) and choose
+   **Save key**. **API key and history** replaces it, **Remove key** deletes it.
+2. Type a LinkedIn profile URL (`linkedin.com/in/<name>`, with or without `www`,
+   a trailing slash or a query string), a bare LinkedIn username or an email address,
+   and press **Look up**. The person goes to the top of the history; the full profile
+   (experience, education, location and the rest) opens in the panel beside it.
+   Looking someone up again refreshes them and moves them to the top.
+3. Ask your Buzz agent to "enrich this contact jane@example.com". Before each lookup
+   Buzz asks **Look up jane@example.com with Enrich Layer? Uses 1 credit**; only
+   **Allow** spends a credit. The result appears in the same history.
+
+Privacy: lookups go from Buzz on your Mac straight to Enrich Layer with your own key
+and spend your account's credits. Optional paid sections (contact details, career
+insight, activities and the like) are never requested. The key, the history (the last
+200 people) and their stored profiles are kept only in Buzz's local storage on this
+Mac: not in the Keychain, not synced, not shared with the team or the relay.
+**Clear history** deletes the history; **Remove key** deletes the key.
 
 ### Daily standups
 
