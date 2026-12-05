@@ -466,13 +466,34 @@ test("daily-form: Check in, Check out and Team status buttons; the check-in form
   await click(byText(view.container, "footer button", "Cancel"));
   assert.equal(dialog.hasAttribute("open"), false);
 
-  // Check out.
+  // Check out. While it posts, the dialog shows Posting…, refuses Escape, and keeps its keys from the page.
   await click(buttons[1]);
   snapshot("form: check-out dialog", view.html());
   assert.equal(view.container.querySelector("textarea"), null);
+  const send = session.messages.send;
+  let delivered;
+  session.messages.send = (...args) => new Promise((resolve) => { delivered = () => resolve(send(...args)); });
   await click(byText(view.container, "footer button", "Post to"));
+  snapshot("form: posting", view.html());
+  assert.equal(byText(view.container, "footer button", "Posting…").disabled, true);
+  assert.deepEqual(buttons.map((b) => b.disabled), [true, true, true]);
+  const cancel = new window.Event("cancel", { cancelable: true });
+  await act(async () => dialog.dispatchEvent(cancel));
+  assert.equal(cancel.defaultPrevented, true);
+  let keys = 0;
+  const countKey = () => keys++;
+  document.addEventListener("keydown", countKey);
+  await act(async () => dialog.dispatchEvent(new window.KeyboardEvent("keydown", { key: "x", bubbles: true })));
+  document.removeEventListener("keydown", countKey);
+  assert.equal(keys, 0);
+  delivered();
   await flush();
   assert.deepEqual(session.sent.at(-1), [DAILY, "**Checked out**"]);
+  assert.equal(dialog.hasAttribute("open"), false);
+  const idle = new window.Event("cancel", { cancelable: true });
+  await act(async () => dialog.dispatchEvent(idle));
+  assert.equal(idle.defaultPrevented, false);
+  assert.ok(run.keys.has("navigation"));
   await view.unmount();
   run.dispose();
 });
@@ -664,14 +685,19 @@ test("page: Control Panel roster for the managed community", async () => {
     ev("m3", "pk-zed", "**Checked out**", at(2)),
   ];
   let answer = JSON.stringify(PANEL);
-  const host = pageHost({ connection: { scope: MANAGED_SCOPE }, read: async () => events, runCommand: () => answer });
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const host = pageHost({ connection: { scope: MANAGED_SCOPE }, read: async () => events, runCommand: async () => { await gate; return answer; } });
   const view = await render(h(host.Page));
   snapshot("managed: loading", view.html());
-  console.log("DEBUG", view.html().slice(0,600));
+  assert.equal(view.container.querySelector("[role=status]").textContent, "Loading Control Panel…");
+  assert.equal(host.host.ran, "standup-roster");
+  assert.ok(host.run.keys.has("host"));
+  release();
   await flush();
-  assert.equal(host.ran, "standup-roster");
   snapshot("managed: roster", view.html(), { clock: true });
-  assert.equal(view.container.querySelector(".el-summary strong").textContent, "3 / 3 checked in");
+  // The Control Panel's rows decide check-in and check-out; Buzz posts only add a newer blocker.
+  assert.equal(view.container.querySelector(".el-summary strong").textContent, "2 / 3 checked in");
   assert.deepEqual([...view.container.querySelectorAll(".el-summary span")].map((s) => s.textContent), ["1 checked out", "2 reported blockers"]);
   assert.equal(view.container.querySelector(".el-roster > small").textContent, "Control Panel · Required team · 2026-12-05 UTC · Buzz + Slack · Partial coverage");
   await click(byText(view.container, ".el-summary button", "View team"));
