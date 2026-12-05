@@ -506,7 +506,7 @@ var MAX_LIST = 50;
 var MAX_FINDINGS = 100;
 var HEX64 = /^[0-9a-f]{64}$/i;
 var COMMIT = /^[0-9a-f]{40,64}$/i;
-var VERDICTS$1 = /* @__PURE__ */ new Set([
+var VERDICTS = /* @__PURE__ */ new Set([
 	"APPROVE",
 	"NEEDS_WORK",
 	"BLOCKER"
@@ -524,27 +524,23 @@ var SEVERITIES = /* @__PURE__ */ new Set([
 ]);
 var VIEWPORT = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
 var CONTROL = /[\u0000-\u001f\u007f]/;
-/** The members of the record's closed vocabularies (sets of strings, so anything else is not a member). */
-var isVerdict = (value) => typeof value === "string" && VERDICTS$1.has(value);
-var isDeltaClass = (value) => typeof value === "string" && DELTA_CLASSES.has(value);
-var isSeverity = (value) => typeof value === "string" && SEVERITIES.has(value);
-var isFrameDecision = (value) => FRAME_DECISIONS.some((decision) => decision === value);
-/** Array.isArray as a type guard to a list of unknown values (Array.isArray itself narrows to any[]). */
-var isList = (value) => Array.isArray(value);
-var tagsNamed = (event, name) => (isList(event?.tags) ? event.tags : []).filter((tag) => isList(tag) && tag[0] === name);
+var isVerdict = (value) => VERDICTS.has(value);
+var isDeltaClass = (value) => DELTA_CLASSES.has(value);
+var isSeverity = (value) => SEVERITIES.has(value);
+/** Number.isFinite, as a type guard. */
+var finite = (value) => Number.isFinite(value);
+var tagsNamed = (event, name) => (Array.isArray(event?.tags) ? event.tags : []).filter((tag) => Array.isArray(tag) && tag[0] === name);
 var firstTag = (event, name) => tagsNamed(event, name)[0]?.[1] ?? null;
 var labels = (event) => tagsNamed(event, "t").map((tag) => tag[1]);
+/** Whether `a` is newer than `b`: later, or at the same second with the larger id. */
 var later = (a, b) => a.createdAt > b.createdAt || a.createdAt === b.createdAt && a.id > b.id;
 var Unreadable = class extends Error {};
 var fail = (message) => {
 	throw new Unreadable(message);
 };
 var isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-/** `value?.[key]` for a JSON value: a field of an object, undefined for anything else. */
+/** `value?.[key]` for a JSON value: an object's field, and undefined for anything else (no JSON array, string, number or boolean has a field of that name). */
 var field = (value, key) => isObject(value) ? value[key] : void 0;
-/** Number.isSafeInteger and Number.isFinite, as type guards. */
-var safeInteger = (value) => Number.isSafeInteger(value);
-var finite = (value) => Number.isFinite(value);
 function text(value, maximum, name, { optional = false, empty = false } = {}) {
 	if (value == null && optional) return null;
 	if (typeof value !== "string" || value.length > maximum || !empty && !value.trim()) fail(`${name} is missing or too long`);
@@ -552,7 +548,7 @@ function text(value, maximum, name, { optional = false, empty = false } = {}) {
 }
 function textList(value, maximum, name) {
 	if (value == null) return [];
-	if (!isList(value) || value.length > maximum) fail(`${name} is not a bounded list`);
+	if (!Array.isArray(value) || value.length > maximum) fail(`${name} is not a bounded list`);
 	return value.map((entry) => text(entry, MAX_TEXT, name));
 }
 function cleanFrame(frame) {
@@ -603,12 +599,11 @@ function frameFile(value, name) {
 	if (!isObject(value)) fail(`${name} frame is missing`);
 	const file = value.file;
 	if (typeof file !== "string" || !file || file.length > 255 || /[/\\]/.test(file) || CONTROL.test(file)) fail(`${name} frame names no attachment`);
-	const sha256 = value.sha256 ?? "";
-	if (typeof sha256 !== "string" || !HEX64.test(sha256)) fail(`${name} frame has no SHA-256`);
-	const size = (n) => safeInteger(n) && n > 0 && n <= 1e5 ? n : null;
+	if (typeof value.sha256 !== "string" || !HEX64.test(value.sha256)) fail(`${name} frame has no SHA-256`);
+	const size = (n) => typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n <= 1e5 ? n : null;
 	return {
 		file,
-		sha256: sha256.toLowerCase(),
+		sha256: value.sha256.toLowerCase(),
 		width: size(value.width),
 		height: size(value.height)
 	};
@@ -623,9 +618,7 @@ function shortStrings(value, keys) {
 	return out;
 }
 function validFindingRegion(region, frame) {
-	if (!isObject(region)) return false;
-	const { x, y, width, height } = region;
-	return Boolean(frame.width && frame.height && finite(x) && finite(y) && finite(width) && finite(height) && x >= 0 && y >= 0 && width > 0 && height > 0 && x + width <= frame.width && y + height <= frame.height);
+	return Boolean(isObject(region) && frame.width && frame.height && finite(region.x) && finite(region.y) && finite(region.width) && finite(region.height) && region.x >= 0 && region.y >= 0 && region.width > 0 && region.height > 0 && region.x + region.width <= frame.width && region.y + region.height <= frame.height);
 }
 function parseShot(value) {
 	if (!isObject(value)) fail("a shot is not an object");
@@ -658,15 +651,14 @@ function parseShot(value) {
 	}
 	const before = baselineReplanned || value.before == null ? null : frameFile(value.before, "before");
 	const findings = value.findings == null ? [] : value.findings;
-	if (!isList(findings) || findings.length > MAX_FINDINGS) fail("findings is not a bounded list");
+	if (!Array.isArray(findings) || findings.length > MAX_FINDINGS) fail("findings is not a bounded list");
 	const ratio = value.deltaRatio;
-	const shotId = value.shotId;
 	return {
 		route,
 		viewport,
 		before,
 		after,
-		...typeof shotId === "string" && shotId.trim() && shotId.length <= 300 ? { shotId } : {},
+		...typeof value.shotId === "string" && value.shotId.trim() && value.shotId.length <= 300 ? { shotId: value.shotId } : {},
 		frame: {
 			route,
 			viewport,
@@ -678,16 +670,15 @@ function parseShot(value) {
 		reasons: textList(value.reasons, MAX_LIST, "reasons"),
 		findings: findings.map((finding) => {
 			if (!isObject(finding) || !isSeverity(finding.severity)) fail("a finding has no known severity");
-			const region = finding.region;
 			return {
 				description: text(finding.description, MAX_TEXT, "finding description"),
 				dimension: text(finding.dimension, 200, "finding dimension", { optional: true }),
 				severity: finding.severity,
-				...validFindingRegion(region, after) ? { region: {
-					x: region.x,
-					y: region.y,
-					width: region.width,
-					height: region.height
+				...validFindingRegion(finding.region, after) ? { region: {
+					x: finding.region.x,
+					y: finding.region.y,
+					width: finding.region.width,
+					height: finding.region.height
 				} } : {}
 			};
 		}),
@@ -699,9 +690,19 @@ function parseShot(value) {
 		])
 	};
 }
+/** A pin's position when both its coordinates are finite numbers. */
+var pinRegion = (region) => {
+	const x = field(region, "x"), y = field(region, "y");
+	return finite(x) && finite(y) ? { region: {
+		x,
+		y
+	} } : {};
+};
+/** The improvement run's scope notes: at most 200 strings of at most 4,000 characters. */
+var scopeNotes = (notes) => Array.isArray(notes) ? notes.filter((s) => typeof s === "string" && s.length <= 4e3).slice(0, 200) : [];
 function parseSupporting(value) {
 	if (!value || !isObject(value)) return null;
-	const list = (array, parse) => isList(array) ? array.slice(0, 200).flatMap((entry) => {
+	const list = (array, parse) => Array.isArray(array) ? array.slice(0, 200).flatMap((entry) => {
 		try {
 			return isObject(entry) ? [parse(entry)] : [];
 		} catch (error) {
@@ -713,13 +714,10 @@ function parseSupporting(value) {
 		const out = {};
 		for (const k of keys) {
 			const n = entry[k];
-			if (safeInteger(n) && n >= 0) out[k] = n;
+			if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) out[k] = n;
 		}
 		return out;
 	};
-	const improveRun = value.improveRun;
-	const diffScopeNotes = field(improveRun, "diffScopeNotes");
-	const existingFeedback = value.existingFeedback;
 	return {
 		composites: list(value.composites, (entry) => ({
 			title: text(entry.title, 500, "composite"),
@@ -744,7 +742,7 @@ function parseSupporting(value) {
 			]))
 		},
 		improveRun: {
-			rounds: list(field(improveRun, "rounds"), (entry) => ({
+			rounds: list(field(value.improveRun, "rounds"), (entry) => ({
 				...shortStrings(entry, ["agent", "overallVerdict"]),
 				...counts(entry, [
 					"round",
@@ -754,27 +752,21 @@ function parseSupporting(value) {
 					"qaActionCount"
 				])
 			})),
-			diffScopeNotes: isList(diffScopeNotes) ? diffScopeNotes.filter((s) => typeof s === "string" && s.length <= 4e3).slice(0, 200) : []
+			diffScopeNotes: scopeNotes(field(value.improveRun, "diffScopeNotes"))
 		},
-		existingFeedback: isObject(existingFeedback) ? {
-			...shortStrings(existingFeedback, ["verdict", "summary"]),
-			...counts(existingFeedback, ["pinCount", "findingResponseCount"]),
-			pins: list(existingFeedback.pins, (p) => {
-				const x = field(p.region, "x"), y = field(p.region, "y");
-				return {
-					...shortStrings(p, [
-						"shotId",
-						"route",
-						"kind"
-					]),
-					comment: text(p.comment, MAX_TEXT, "pin comment"),
-					...finite(x) && finite(y) ? { region: {
-						x,
-						y
-					} } : {}
-				};
-			}),
-			findingResponses: list(existingFeedback.findingResponses, (f) => ({
+		existingFeedback: isObject(value.existingFeedback) ? {
+			...shortStrings(value.existingFeedback, ["verdict", "summary"]),
+			...counts(value.existingFeedback, ["pinCount", "findingResponseCount"]),
+			pins: list(value.existingFeedback.pins, (p) => ({
+				...shortStrings(p, [
+					"shotId",
+					"route",
+					"kind"
+				]),
+				comment: text(p.comment, MAX_TEXT, "pin comment"),
+				...pinRegion(p.region)
+			})),
+			findingResponses: list(value.existingFeedback.findingResponses, (f) => ({
 				...shortStrings(f, ["shotId", "disposition"]),
 				...counts(f, ["findingIndex"]),
 				note: text(f.note, MAX_TEXT, "note", { optional: true }),
@@ -783,6 +775,7 @@ function parseSupporting(value) {
 		} : null
 	};
 }
+var isRejectionCause = (value) => value === "source" || value === "tooling";
 function parseVisualReviewDocument(value) {
 	try {
 		if (typeof value === "string") {
@@ -795,42 +788,35 @@ function parseVisualReviewDocument(value) {
 		}
 		if (!isObject(value) || value.version !== 1 || value.kind !== "enrichlayer.visual-review") fail("the record is not a version 1 visual review");
 		const change = value.change;
-		const captured = field(change, "commit") ?? "";
-		if (!isObject(change) || typeof captured !== "string" || !COMMIT.test(captured)) fail("the record names no captured commit");
-		const shotList = value.shots;
-		if (!isList(shotList) || shotList.length > 200) fail("the record has no bounded shot list");
+		if (!isObject(change) || typeof change.commit !== "string" || !COMMIT.test(change.commit)) fail("the record names no captured commit");
+		if (!Array.isArray(value.shots) || value.shots.length > 200) fail("the record has no bounded shot list");
 		const mechanics = value.mechanics == null ? [] : value.mechanics;
-		if (!isList(mechanics) || mechanics.length > 500) fail("mechanics is not a bounded list");
+		if (!Array.isArray(mechanics) || mechanics.length > 500) fail("mechanics is not a bounded list");
 		let rejection = null;
 		if (value.rejection != null) {
-			const cause = field(value.rejection, "cause");
-			if (!isObject(value.rejection) || cause !== "source" && cause !== "tooling") fail("the rejection has no known cause");
+			if (!isObject(value.rejection) || !isRejectionCause(value.rejection.cause)) fail("the rejection has no known cause");
 			rejection = {
-				cause,
+				cause: value.rejection.cause,
 				line: text(value.rejection.line, MAX_TEXT, "rejection line")
 			};
 		}
 		const shots = [];
 		let skippedShots = 0;
-		for (const shot of shotList) try {
+		for (const shot of value.shots) try {
 			shots.push(parseShot(shot));
 		} catch (error) {
 			if (!(error instanceof Unreadable)) throw error;
 			skippedShots += 1;
 		}
-		const diffIdentity = change.diffIdentity ?? "";
-		const issue = change.issue;
-		const mr = change.mr;
-		const jjChange = change.jjChange;
 		return {
 			ok: true,
 			document: {
 				change: {
-					commit: captured.toLowerCase(),
-					diffIdentity: typeof diffIdentity === "string" && /^(?:[0-9a-f]{64}|empty)$/.test(diffIdentity) ? diffIdentity : null,
-					issue: typeof issue === "string" && /^[A-Z][A-Z0-9]{0,15}-\d{1,9}$/.test(issue) ? issue : null,
-					mr: safeInteger(mr) && mr > 0 ? mr : null,
-					jjChange: typeof jjChange === "string" && /^[a-z0-9]{1,128}$/i.test(jjChange) ? jjChange : null
+					commit: change.commit.toLowerCase(),
+					diffIdentity: typeof change.diffIdentity === "string" && /^(?:[0-9a-f]{64}|empty)$/.test(change.diffIdentity) ? change.diffIdentity : null,
+					issue: typeof change.issue === "string" && /^[A-Z][A-Z0-9]{0,15}-\d{1,9}$/.test(change.issue) ? change.issue : null,
+					mr: typeof change.mr === "number" && Number.isSafeInteger(change.mr) && change.mr > 0 ? change.mr : null,
+					jjChange: typeof change.jjChange === "string" && /^[a-z0-9]{1,128}$/i.test(change.jjChange) ? change.jjChange : null
 				},
 				verdict: isVerdict(value.verdict) ? value.verdict : null,
 				summary: value.summary == null ? "" : text(value.summary, MAX_SUMMARY, "summary", { empty: true }),
@@ -840,12 +826,11 @@ function parseVisualReviewDocument(value) {
 				skippedShots,
 				...value.supporting ? { supporting: parseSupporting(value.supporting) } : {},
 				mechanics: mechanics.map((entry) => {
-					const count = field(entry, "count");
-					if (!isObject(entry) || !safeInteger(count) || count < 0) fail("a mechanics row is malformed");
+					if (!isObject(entry) || typeof entry.count !== "number" || !Number.isSafeInteger(entry.count) || entry.count < 0) fail("a mechanics row is malformed");
 					return {
 						frame: text(entry.frame, 300, "mechanics frame"),
 						code: text(entry.code, 200, "mechanics code"),
-						count
+						count: entry.count
 					};
 				})
 			}
@@ -865,6 +850,7 @@ function basename(url) {
 		return "";
 	}
 }
+var hex64 = (value) => HEX64.test(value ?? "");
 function imetaAttachments(event) {
 	return tagsNamed(event, "imeta").slice(0, MAX_ATTACHMENTS).map((tag) => {
 		const fields = {};
@@ -878,7 +864,7 @@ function imetaAttachments(event) {
 		url: fields.url,
 		name: fields.filename || basename(fields.url),
 		mime: fields.m ?? null,
-		sha256: fields.x !== void 0 && HEX64.test(fields.x) ? fields.x.toLowerCase() : null,
+		sha256: hex64(fields.x) ? fields.x.toLowerCase() : null,
 		declaredSha256: fields.x ?? null
 	}));
 }
@@ -903,12 +889,13 @@ function resolveFrame(attachments, frame) {
 		url: named[0].url
 	};
 }
+var isCommitText = (value) => COMMIT.test(value ?? "");
 function visualReviewMessage(event, review) {
 	if (event?.kind !== 9 || !HEX64.test(event.id ?? "") || !HEX64.test(event.pubkey ?? "") || !Number.isSafeInteger(event.created_at)) return null;
 	const tags2 = labels(event);
 	const channels = tagsNamed(event, "h");
 	const commit = firstTag(event, "c");
-	if (!tags2.includes("enrichlayer.review.v2") || !tags2.includes("visual-review") || channels.length !== 1 || channels[0][1] !== review.channelId || !tagsNamed(event, "e").some((tag) => tag[1] === review.id && tag[3] === "review") || commit === null || !COMMIT.test(commit)) return null;
+	if (!tags2.includes("enrichlayer.review.v2") || !tags2.includes("visual-review") || channels.length !== 1 || channels[0][1] !== review.channelId || !tagsNamed(event, "e").some((tag) => tag[1] === review.id && tag[3] === "review") || !isCommitText(commit)) return null;
 	if (review.repoAddress && firstTag(event, "a") !== review.repoAddress) return null;
 	const attachments = imetaAttachments(event);
 	const documents = attachments.filter((file) => file.name === VISUAL_REVIEW_FILE);
@@ -1005,7 +992,7 @@ function frameDecisions(comments, { actors, commit, initialCommit = null, diffId
 	const byFrame = /* @__PURE__ */ new Map();
 	for (const comment of comments ?? []) {
 		const frame = comment.anchor?.frame;
-		if (!frame || !isFrameDecision(comment.frameDecision) || comment.replyTo || comment.action) continue;
+		if (!frame || !FRAME_DECISIONS.includes(comment.frameDecision) || comment.replyTo || comment.action) continue;
 		const author = String(comment.author ?? "").toLowerCase();
 		if (!actors.has(author)) continue;
 		const at = comment.commit ?? initialCommit;
@@ -1237,7 +1224,7 @@ function statusForReview(events, review, trustedPubkeys) {
 // review/src/visual-review/feedback.ts
 var VISUAL_FEEDBACK = "visual-feedback";
 var FEEDBACK_KIND = "enrichlayer.visual-feedback";
-var VERDICTS = [
+var VERDICTS2 = [
 	"comment",
 	"approve",
 	"request-changes"
@@ -1255,7 +1242,7 @@ var PIN_KINDS = Object.freeze([
 ]);
 var ID = /^[a-f0-9]{64}$/;
 var actions = ["draft", "submit"];
-var tags = (event, key, marker) => event.tags.filter((t) => isList(t) && t[0] === key && (!marker || t[3] === marker));
+var tags = (event, key, marker) => event.tags.filter((t) => Array.isArray(t) && t[0] === key && (!marker || t[3] === marker));
 var exact = (event, key, expected, marker) => {
 	const matches = tags(event, key, marker);
 	return matches.length === 1 && matches[0][1] === expected;
@@ -1265,8 +1252,9 @@ var check = (ok, message) => {
 };
 var shortText = (value, max) => typeof value === "string" && value.length <= max;
 var unit = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1;
-/** Membership in a closed list of strings, as a type guard. */
+/** Whether `value` is one of `list` (Array#includes, as a type guard). */
 var oneOf = (list, value) => list.some((entry) => entry === value);
+/** A disposition's name (a key of DISPOSITIONS). */
 var isDisposition = (value) => typeof value === "string" && Object.hasOwn(DISPOSITIONS, value);
 var isPinKind = (value) => oneOf(PIN_KINDS, value);
 var emptyVisualFeedback = () => ({
@@ -1281,14 +1269,9 @@ var findingKey = (frame, index) => JSON.stringify([frameKey(frame), index]);
 function validDeferral(note) {
 	return shortText(note, 4e3) && /\b[A-Z][A-Z0-9]+-\d+\b/.test(note) && note.replace(/\b[A-Z][A-Z0-9]+-\d+\b/g, "").replace(/^[-—:\s]+/, "").trim().length >= 5;
 }
-/** A JSON field of an entry the feedback names (`entry?.[key]`). */
 function validateFeedback(value, document) {
-	check(isObject(value) && value.version === 1 && value.kind === FEEDBACK_KIND && oneOf(VERDICTS, value.verdict) && shortText(value.summary, 4e3), "Invalid feedback summary or verdict.");
-	const verdict = value.verdict;
-	const summary = value.summary;
-	const pinList = value.pins;
-	const responseList = value.findingResponses;
-	check(isList(pinList) && pinList.length <= 200 && isList(responseList) && responseList.length <= 500, "Too many feedback entries.");
+	check(isObject(value) && value.version === 1 && value.kind === FEEDBACK_KIND && oneOf(VERDICTS2, value.verdict) && shortText(value.summary, 4e3), "Invalid feedback summary or verdict.");
+	check(Array.isArray(value.pins) && value.pins.length <= 200 && Array.isArray(value.findingResponses) && value.findingResponses.length <= 500, "Too many feedback entries.");
 	const shots = /* @__PURE__ */ new Map();
 	const shotIds = /* @__PURE__ */ new Set(), repeatedIds = /* @__PURE__ */ new Set();
 	for (const shot of document.shots) {
@@ -1300,7 +1283,8 @@ function validateFeedback(value, document) {
 	function anchor(entry) {
 		const frame = cleanFrame(field(entry, "frame"));
 		const shot = frame && shots.get(frameKey(frame));
-		check(frame && shot && !repeatedIds.has(shot.shotId) && (field(entry, "shotId") === void 0 || field(entry, "shotId") === shot.shotId), "Feedback does not match a unique captured frame.");
+		const shotId = field(entry, "shotId");
+		check(shot && !repeatedIds.has(shot.shotId) && (shotId === void 0 || shotId === shot.shotId), "Feedback does not match a unique captured frame.");
 		return {
 			shot,
 			fields: {
@@ -1310,17 +1294,16 @@ function validateFeedback(value, document) {
 		};
 	}
 	const pinIds = /* @__PURE__ */ new Set();
-	const pins = pinList.map((pin) => {
+	const pins = value.pins.map((pin) => {
 		const { fields } = anchor(pin);
-		const id = field(pin, "id"), kind = field(pin, "kind"), comment = field(pin, "comment"), region = field(pin, "region");
-		const x = field(region, "x"), y = field(region, "y");
-		check(typeof id === "string" && /^[\w.-]{1,128}$/.test(id) && !pinIds.has(id) && oneOf(PIN_KINDS, kind) && shortText(comment, 4e3) && comment.trim() && unit(x) && unit(y), "A pin needs a unique ID, a position on the image, and a comment.");
-		pinIds.add(id);
+		const x = field(field(pin, "region"), "x"), y = field(field(pin, "region"), "y");
+		check(isObject(pin) && typeof pin.id === "string" && /^[\w.-]{1,128}$/.test(pin.id) && !pinIds.has(pin.id) && isPinKind(pin.kind) && shortText(pin.comment, 4e3) && pin.comment.trim() && unit(x) && unit(y), "A pin needs a unique ID, a position on the image, and a comment.");
+		pinIds.add(pin.id);
 		return {
 			...fields,
-			id,
-			kind,
-			comment: comment.trim(),
+			id: pin.id,
+			kind: pin.kind,
+			comment: pin.comment.trim(),
 			region: {
 				x,
 				y
@@ -1328,25 +1311,25 @@ function validateFeedback(value, document) {
 		};
 	});
 	const answerIds = /* @__PURE__ */ new Set();
-	const findingResponses = responseList.map((entry) => {
+	const findingResponses = value.findingResponses.map((entry) => {
 		const { shot, fields } = anchor(entry);
-		const findingIndex = field(entry, "findingIndex"), disposition = field(entry, "disposition"), note = field(entry, "note");
+		const findingIndex = field(entry, "findingIndex");
 		const key = findingKey(shot.frame, findingIndex);
-		check(typeof findingIndex === "number" && Number.isInteger(findingIndex) && findingIndex >= 0 && findingIndex < shot.findings.length && !answerIds.has(key) && isDisposition(disposition) && (note === void 0 || shortText(note, 4e3)), "Invalid or duplicate finding response.");
-		check(disposition !== "override" || validDeferral(note), "Deferral needs a Linear issue and rationale.");
+		check(isObject(entry) && typeof findingIndex === "number" && Number.isInteger(findingIndex) && findingIndex >= 0 && findingIndex < shot.findings.length && !answerIds.has(key) && isDisposition(entry.disposition) && (entry.note === void 0 || shortText(entry.note, 4e3)), "Invalid or duplicate finding response.");
+		check(entry.disposition !== "override" || validDeferral(entry.note), "Deferral needs a Linear issue and rationale.");
 		answerIds.add(key);
 		return {
 			...fields,
 			findingIndex,
-			disposition,
-			...note?.trim() ? { note: note.trim() } : {}
+			disposition: entry.disposition,
+			...entry.note?.trim() ? { note: entry.note.trim() } : {}
 		};
 	});
 	return {
 		version: 1,
 		kind: FEEDBACK_KIND,
-		verdict,
-		summary: summary.trim(),
+		verdict: value.verdict,
+		summary: value.summary.trim(),
 		pins,
 		findingResponses
 	};
@@ -1387,20 +1370,18 @@ function feedbackInThread(event, threadId) {
 }
 function parseVisualFeedbackEvent(event, context) {
 	const { review, run, threadId } = context;
-	if (event?.kind !== 9 || !ID.test(event.id) || !ID.test(event.pubkey) || !Number.isSafeInteger(event.created_at) || !isList(event.tags) || !shortText(event.content, 6e4) || event.pending || event.delivery && !["seen", "accepted"].includes(event.delivery) || event.audience === "agents" || tags(event, "audience").some((t) => t[1] === "agents") || !exact(event, "h", review.channelId) || !exact(event, "a", review.repoAddress) || !exact(event, "c", review.commit) || !exact(event, "e", review.id, "review") || !exact(event, "e", run.id, "visual-run") || threadId && !feedbackInThread(event, threadId)) return null;
+	if (event?.kind !== 9 || !ID.test(event.id) || !ID.test(event.pubkey) || !Number.isSafeInteger(event.created_at) || !Array.isArray(event.tags) || !shortText(event.content, 6e4) || event.pending || event.delivery && !["seen", "accepted"].includes(event.delivery) || event.audience === "agents" || tags(event, "audience").some((t) => t[1] === "agents") || !exact(event, "h", review.channelId) || !exact(event, "a", review.repoAddress) || !exact(event, "c", review.commit) || !exact(event, "e", review.id, "review") || !exact(event, "e", run.id, "visual-run") || threadId && !feedbackInThread(event, threadId)) return null;
 	const roles = tags(event, "t").map((t) => t[1]);
 	const action = tags(event, "feedback-action")[0]?.[1];
 	if (roles.length !== 2 || !roles.includes("enrichlayer.review.v2") || !roles.includes("visual-feedback") || !exact(event, "feedback-action", action) || !oneOf(actions, action)) return null;
 	try {
-		const parsed = JSON.parse(event.content);
-		const input = visualFeedbackInput(context, event.pubkey, action, parsed);
-		const feedback = JSON.parse(input.content);
+		const input = visualFeedbackInput(context, event.pubkey, action, JSON.parse(event.content));
 		return {
 			id: event.id,
 			signer: event.pubkey,
 			createdAt: event.created_at,
 			action,
-			feedback
+			feedback: JSON.parse(input.content)
 		};
 	} catch {
 		return null;
