@@ -703,7 +703,8 @@ saving the key. Never put a key in a checkout, conversation or bug report.
 ### Team boards and hidden lanes
 
 The menu beside **List / Board** picks the board: **My issues** (your assigned
-issues, the default) or any team your key can see, such as **Growth**. A team
+issues, the default) or any team your key can see, named with the prefix of its
+issue IDs, such as **Growth · GRO**. Your own teams come first. A team
 board shows all of that team's issues with its own lanes, pages like My issues,
 and keeps **Include closed**, search (within the team) and the card Move menu.
 

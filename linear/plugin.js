@@ -63,11 +63,14 @@ const QUERIES = {
       }
     }
   }`,
+  // The viewer's own teams come first in the board switch (User.teams: the teams the user is a member of).
   workflowStates: `query WorkflowStates {
+    viewer { teams(first: 100) { nodes { id } } }
     teams(first: 50) {
       nodes {
         id
         name
+        key
         states(first: 50) { nodes { id name type position } }
       }
     }
@@ -326,6 +329,16 @@ export function browseRequest({ term = "", includeClosed = false, team = null })
   return { query: team ? "teamIssues" : "assigned", variables: { filter } };
 }
 
+/** A team as the board switch names it: "Growth · GRO", the key being its issue IDs' prefix. */
+export const teamLabel = (team) => (team.key ? `${team.name} · ${team.key}` : team.name);
+
+/** The board switch's teams: the viewer's own teams first, then the rest, each by name. */
+export function teamChoices(teams, memberIds) {
+  const byName = [...teams].sort((a, b) => a.name.localeCompare(b.name));
+  const members = new Set(memberIds ?? []);
+  return { yours: byName.filter((team) => members.has(team.id)), others: byName.filter((team) => !members.has(team.id)) };
+}
+
 /** Hidden lanes and the chosen scope, kept on this device for the person using it. */
 export const BOARD_PREFS_STORAGE = "enrichlayer.linear.board-prefs.v1";
 /** The key a scope's hidden lanes are stored under: "mine" or "team:<id>". */
@@ -334,7 +347,8 @@ export const boardScopeKey = (team) => (team ? `team:${team.id}` : "mine");
 export function readBoardPrefs(storage) {
   let value = null;
   try { value = JSON.parse(storage?.getItem(BOARD_PREFS_STORAGE) ?? "null"); } catch { /* Defaults below. */ }
-  const team = value?.team && typeof value.team.id === "string" ? { id: value.team.id, name: String(value.team.name ?? "") } : null;
+  const team = value?.team && typeof value.team.id === "string"
+    ? { id: value.team.id, name: String(value.team.name ?? ""), key: String(value.team.key ?? "") } : null;
   const hidden = {};
   for (const [scope, names] of Object.entries(value?.hidden ?? {})) {
     if (Array.isArray(names)) hidden[scope] = names.filter((name) => typeof name === "string");
@@ -3021,14 +3035,19 @@ export function apply(ctx) {
     const hiddenMenu = hidesLanes ? h(HiddenLanesMenu, { hidden: hiddenLanes, types: laneTypes, onShow: showLanes }) : null;
     const allHidden = hidesLanes && issues.length > 0 && issues.every((issue) => hiddenLanes.includes(issue.state?.name));
     const teamOptions = team && !teams.some((item) => item.id === team.id) ? [team, ...teams] : teams;
+    const memberIds = workflowState.status === "ready" ? workflowState.data.viewer?.teams?.nodes?.map((item) => item.id) : null;
+    const { yours, others } = teamChoices(teamOptions, memberIds);
+    const teamGroup = (label, items) => items.length
+      ? h("optgroup", { label }, items.map((item) => h("option", { key: item.id, value: item.id }, teamLabel(item)))) : null;
     const scopeSwitch = h("select", {
       className: "el-scope", "aria-label": "Board: my issues or a team's issues", value: team?.id ?? "mine", style: { ...styles.input, flex: "none" },
       onChange: (event) => {
         const picked = teamOptions.find((item) => item.id === event.target.value);
-        updateBoardPrefs({ ...boardPrefs, team: picked ? { id: picked.id, name: picked.name } : null });
+        updateBoardPrefs({ ...boardPrefs, team: picked ? { id: picked.id, name: picked.name, key: picked.key ?? "" } : null });
       },
     }, h("option", { value: "mine" }, "My issues"),
-    teamOptions.length ? h("optgroup", { label: "Teams" }, teamOptions.map((item) => h("option", { key: item.id, value: item.id }, item.name))) : null);
+    teamGroup(yours.length ? "Your teams" : "Teams", yours.length ? yours : others),
+    yours.length ? teamGroup("Other teams", others) : null);
     // The board's one-line caption: what is loaded, which scope, and the refresh slot.
     const resultCaption = h("div", { className: "el-result-summary el-result-inline" },
       h("h2", { "data-el-section-title": "", className: "el-section-title", tabIndex: -1, ref: view === "board" ? resultHeading : undefined },

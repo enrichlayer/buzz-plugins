@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { apply, boardScopeKey, browseRequest, caughtUpStates, forYouAge, forYouChange, forYouChangeText, forYouSummary, FOR_YOU_LIMIT, readBoardPrefs, withLaneHidden } from "./plugin.js";
+import { apply, boardScopeKey, browseRequest, caughtUpStates, forYouAge, forYouChange, forYouChangeText, forYouSummary, FOR_YOU_LIMIT, readBoardPrefs, teamChoices, teamLabel, withLaneHidden } from "./plugin.js";
 
 const minute = 60_000;
 const at = (ago) => new Date(Date.now() - ago).toISOString();
@@ -304,6 +304,16 @@ test("Board scope: My issues and a team build the right read and filter", () => 
   assert.deepEqual(browseRequest({ term: "pricing", team: growth }), { query: "search", variables: { term: "pricing", filter: { team: { id: { eq: "team-g" } } } } });
 });
 
+test("Board switch: teams read as name and key, the viewer's own teams first", () => {
+  const teams = [{ id: "f", name: "Frontend", key: "FE" }, { id: "a", name: "All", key: "ALL" }, { id: "g", name: "Growth", key: "GRO" }];
+  assert.equal(teamLabel(teams[2]), "Growth · GRO");
+  assert.equal(teamLabel({ id: "x", name: "Remembered" }), "Remembered");
+  const { yours, others } = teamChoices(teams, ["g", "f"]);
+  assert.deepEqual(yours.map(teamLabel), ["Frontend · FE", "Growth · GRO"]);
+  assert.deepEqual(others.map(teamLabel), ["All · ALL"]);
+  assert.deepEqual(teamChoices(teams, null).yours, []);
+});
+
 test("Hidden lanes: kept per scope, in hiding order, and unreadable storage falls back to none", () => {
   const growth = { id: "team-g", name: "Growth" };
   let prefs = { team: null, hidden: {} };
@@ -317,16 +327,16 @@ test("Hidden lanes: kept per scope, in hiding order, and unreadable storage fall
   const storage = (value) => ({ getItem: () => value });
   assert.deepEqual(readBoardPrefs(storage("not json")), { team: null, hidden: {} });
   assert.deepEqual(readBoardPrefs(storage(JSON.stringify({ team: { id: "team-g", name: "Growth" }, hidden: { mine: ["Draft", 3], bad: "x" } }))),
-    { team: { id: "team-g", name: "Growth" }, hidden: { mine: ["Draft"] } });
+    { team: { id: "team-g", name: "Growth", key: "" }, hidden: { mine: ["Draft"] } });
 });
 
 /** A Linear API stand-in: answers by operation name and records every request. */
 function linearApi() {
   const teams = [
-    { id: "team-g", name: "Growth", states: { nodes: [
+    { id: "team-g", name: "Growth", key: "GRO", states: { nodes: [
       { id: "g-triage", name: "Triage", type: "triage", position: 0 }, { id: "g-draft", name: "Draft", type: "backlog", position: 1 },
       { id: "g-todo", name: "Todo", type: "unstarted", position: 2 }, { id: "g-doing", name: "In Progress", type: "started", position: 3 }] } },
-    { id: "team-e", name: "Engineering", states: { nodes: [
+    { id: "team-e", name: "Engineering", key: "ENG", states: { nodes: [
       { id: "e-draft", name: "Draft", type: "backlog", position: 1 }, { id: "e-todo", name: "Todo", type: "unstarted", position: 2 }] } },
   ];
   const card = (n, team, stateId, sortOrder) => {
@@ -344,7 +354,7 @@ function linearApi() {
     requests.push({ name, variables });
     const page = (nodes) => ({ nodes, pageInfo: { hasNextPage: false, endCursor: null } });
     switch (name) {
-      case "WorkflowStates": return reply({ teams: { nodes: teams } });
+      case "WorkflowStates": return reply({ viewer: { teams: { nodes: [{ id: "team-e" }] } }, teams: { nodes: teams } });
       case "Assigned": return reply({ organization: { name: "EL" }, viewer: { displayName: "Me", assignedIssues: page(mine) } });
       case "TeamIssues": return reply({ organization: { name: "EL" }, viewer: { displayName: "Me" }, issues: page(growth) });
       case "MoveBoardCard": {
@@ -446,7 +456,9 @@ test("Team board: the switch reads one team's issues, keeps its own hidden lanes
   await React.act(async () => buttonNamed("Board").click());
   await settle(() => lanes().length > 0, "my board");
   const scope = document.querySelector("select.el-scope");
-  assert.deepEqual([...scope.options].map((option) => option.textContent), ["My issues", "Growth", "Engineering"]);
+  // Teams by name and issue-ID prefix; the viewer's own teams first.
+  assert.deepEqual([...scope.options].map((option) => option.textContent), ["My issues", "Engineering · ENG", "Growth · GRO"]);
+  assert.deepEqual([...scope.querySelectorAll("optgroup")].map((group) => group.label), ["Your teams", "Other teams"]);
   assert.equal(scope.value, "mine");
 
   await React.act(async () => choose(scope, "team-g"));
@@ -456,7 +468,7 @@ test("Team board: the switch reads one team's issues, keeps its own hidden lanes
   // Growth's own lanes; My issues' hidden Draft lane is not hidden here.
   assert.deepEqual(lanes(), ["Triage", "Draft", "Todo", "In Progress"]);
   assert.equal(document.querySelector(".el-hidden-lanes"), null);
-  assert.deepEqual(savedPrefs().team, { id: "team-g", name: "Growth" });
+  assert.deepEqual(savedPrefs().team, { id: "team-g", name: "Growth", key: "GRO" });
 
   const triage = document.querySelector('[data-linear-state="Triage"]');
   await React.act(async () => triage.querySelector(".el-lane-actions summary").click());
