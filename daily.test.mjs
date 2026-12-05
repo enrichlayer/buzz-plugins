@@ -117,13 +117,74 @@ test("daily roster uses signed roots, local days and edits, never replies or imp
   } finally { await view.unmount(); }
 });
 
-test("standalone link extraction matches the shared Linear Markdown rules", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const parser = async folder => {
-    const source = await readFile(new URL("./"+folder+"/plugin.js",import.meta.url),"utf8");
-    return source.slice(source.indexOf("/** The identifier in a linear.app"),source.indexOf("return [...references.values()];"));
+test("standalone link extraction matches the shared Linear Markdown rules", () => {
+  // Standups carries its own copy of Linear's link rules (issueIdFromUrl, linearIssueReferenceFromUrl and
+  // linearMessageReferences with the bundled Markdown parser), so it can preview Linear issues without Linear.
+  // This compares what the two copies DO, not their text: linear/plugin.js is built output (linear/src through
+  // Vite, which reprints the code), so the same rules no longer read the same. Every input below goes through both
+  // plugins' three functions; their results, or the errors they throw, must be equal. The table covers each branch
+  // of the rules, and the checks after it make sure the corpus really reaches them.
+  const big = `GRO-1 ${"x".repeat(100_000)}`;
+  const nested = `${"> ".repeat(102)}GRO-77 deep`;
+  const untextable = { toString() { throw new TypeError("no text"); } }; // String(untextable) throws: the error must match too
+  const urls = [
+    undefined, null, 42, {}, untextable, ["https://linear.app/el/issue/GRO-1"], new URL("https://linear.app/el/issue/GRO-1"),
+    "", "https://linear.app/el/issue/GRO-1", "https://linear.app/el/issue/gro-12/slug-of-title", "https://linear.app/el/issue/GRO-1/",
+    "https://linear.app/el/issue/GRO-1?focus=1", "https://linear.app/el/issue/GRO-1#comment", "https://linear.app/el/issue/GRO-1x",
+    "https://linear.app/el/issue/GRO", "https://linear.app/el/issue/1-2", "https://linear.app/el/issue/A1-2", "https://linear.app/el/issue/ENG2-7/x",
+    "https://linear.app/El-Team_2/issue/GRO-3", "https://linear.app/e.l/issue/GRO-1", "https://linear.app/el/project/x-1",
+    "https://linear.app//issue/GRO-1", "https://LINEAR.APP/el/issue/GRO-1", "http://linear.app/el/issue/GRO-1",
+    "https://linear.app.evil.test/el/issue/GRO-1", "https://example.com/el/issue/GRO-1", "https://linear.app/el/issue/GRO-1 x",
+    "https://linear.app/el/issue/GRO-1\\x", "https://linear.app/el/issue/GRO-1\nx", " https://linear.app/el/issue/GRO-1",
+    "https://linear.app/%zz/issue/GRO-1", "https://linear.app/el%2Fx/issue/GRO-1", "https://linear.app/el/issue/GRO-1%20",
+  ];
+  const messages = [
+    // Not text, too long, or without a key-shaped "-digit": nothing is parsed.
+    undefined, null, 7, {}, untextable, "", "no keys here", "GRO-", "a-b c-d", big, `${"x".repeat(99_990)} GRO-9`,
+    // Bare keys: case, digits in the team key, duplicates and order, word edges.
+    "GRO-1", "gro-2 and Gro-3", "A1-2 ENG2-7 x9-1", "1A-2 _GRO-3 GRO-4_ GRO-5x", "GRO-2 then GRO-1 then GRO-2 again", "GRO-01 GRO-1",
+    // Compound words: a lower-case suffix of a hyphenated word is not a key; an upper-case one is.
+    "add-oauth-2", "fix-gro-12", "fix-GRO-12", "x-y-3", "re-run v2-3", "-gro-4", "a gro-5",
+    // linear.app links in prose: with and without slugs, workspaces, punctuation after them, duplicates of bare keys.
+    "See https://linear.app/el/issue/GRO-6/split-the-sitemap-gro-99.", "(https://linear.app/el/issue/GRO-7), https://linear.app/other/issue/GRO-7!",
+    "GRO-8 https://linear.app/el/issue/GRO-8", "https://linear.app/el/issue/gro-9?x=1#y;", "https://linear.app/e.l/issue/GRO-10",
+    // URL tokens that are not linear.app swallow the keys inside them.
+    "https://github.com/acme/repo/pull/GRO-11", "http://linear.app/el/issue/GRO-12", "//linear.app/el/issue/GRO-13", "linear.app/el/issue/GRO-14",
+    "ftp+x.y-z://host/GRO-15 GRO-16", "mailto:GRO-17@example.com", "example.com/GRO-18 and example.com GRO-19",
+    // Markdown links: labelled, reference-style (full, collapsed, shortcut, undefined), images, autolinks.
+    "[the sitemap](https://linear.app/el/issue/GRO-20) GRO-21", "[GRO-22](https://example.com/x)", "[label][ref]\n\n[ref]: https://linear.app/el/issue/GRO-23",
+    "[ref][]\n\n[Ref]: https://linear.app/el/issue/GRO-24\n[ref]: https://linear.app/el/issue/GRO-25", "[ref]\n\n[ref]: <https://linear.app/el/issue/GRO-26>",
+    "[missing][nowhere] GRO-27", "![shot](https://linear.app/el/issue/GRO-28) GRO-29", "<https://linear.app/el/issue/GRO-30> GRO-31",
+    "<GRO-32> <b>GRO-33</b>", "[a](<https://linear.app/el/issue/GRO-34>)",
+    // Code is not prose.
+    "`GRO-35` and ``GRO-36 `x` `` GRO-37", "```\nGRO-38\n```\nGRO-39", "    GRO-40 indented code\n\nGRO-41", "~~~js\nhttps://linear.app/el/issue/GRO-42\n~~~",
+    // Spoilers: paired delimiters hide what is between them, an unpaired one hides nothing, an escaped one is text.
+    "||GRO-43|| GRO-44", "GRO-45 ||GRO-46", "||a GRO-47 [x](https://linear.app/el/issue/GRO-48) **GRO-49** b|| GRO-50",
+    "\\||GRO-51|| GRO-52", "||GRO-53|| ||GRO-54|| GRO-55 ||GRO-56", "*||GRO-57||* GRO-58", "|| GRO-59 \\\\|| GRO-60",
+    // Structure: headings, emphasis, lists, quotes, tables as text, HTML, and nesting past the depth limit.
+    "# GRO-61\n\n- GRO-62\n- *GRO-63* **GRO-64**\n\n> GRO-65", "| GRO-66 | GRO-67 |\n|---|---|", "<div>GRO-68</div>\n\nGRO-69", nested,
+    "line one GRO-70\r\nline two gro-71", "GRO-72\u00a0GRO-73 ＧＲＯ-74",
+  ];
+  const outcome = (fn, input) => {
+    try { return { value: fn(input) }; } catch (error) { return { threw: error?.constructor?.name, message: error?.message }; }
   };
-  assert.equal(await parser("standups"),await parser("linear"));
+  const names = ["issueIdFromUrl", "linearIssueReferenceFromUrl", "linearMessageReferences"];
+  const results = Object.fromEntries(names.map((name) => [name, []]));
+  for (const name of names) {
+    for (const input of name === "linearMessageReferences" ? messages : urls) {
+      const standalone = outcome(plugin[name], input);
+      assert.deepEqual(standalone, outcome(linear[name], input), `${name}(${JSON.stringify(input)?.slice(0, 80)})`);
+      results[name].push(standalone);
+    }
+  }
+  // The corpus reaches the rules: found keys and links, workspaces, and empty answers for each function.
+  const refs = results.linearMessageReferences.flatMap((result) => result.value ?? []);
+  assert.ok(refs.some((ref) => ref.workspace === null) && refs.some((ref) => ref.workspace === "el"), "bare keys and links found");
+  assert.ok(results.linearMessageReferences.some((result) => Array.isArray(result.value) && !result.value.length), "messages without references");
+  assert.ok(results.linearIssueReferenceFromUrl.some((result) => result.value === null) && results.linearIssueReferenceFromUrl.some((result) => result.value?.workspace === "el-team_2"));
+  assert.ok(results.issueIdFromUrl.some((result) => result.value === "GRO-12") && results.issueIdFromUrl.some((result) => result.value === null));
+  assert.ok(results.issueIdFromUrl.some((result) => result.threw === "TypeError"), "an input both throw on");
+  assert.deepEqual(outcome(linear.linearMessageReferences, "GRO-2 then GRO-1 then GRO-2 again").value, [{ id: "GRO-2", workspace: null }, { id: "GRO-1", workspace: null }]);
 });
 
 test("a viewer can select a joined channel without Linear, scoped to their community", async () => {
