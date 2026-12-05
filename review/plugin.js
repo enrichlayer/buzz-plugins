@@ -416,7 +416,7 @@ function forgeLink(url) {
 async function providerCall(host, input, signal) {
 	let data = "";
 	signal?.throwIfAborted();
-	if (!spawns(host)) throw new TypeError("host.spawn is not a function");
+	if (!spawns(host)) throw new Error("The review helper requires the desktop host.");
 	const child = await host.spawn("review-provider", {
 		args: [],
 		onStdout(chunk) {
@@ -3147,7 +3147,6 @@ function threadAuthors(model) {
 }
 function reviewThreadInput(model, viewer) {
 	if (!threadAuthors(model).has(viewer?.toLowerCase())) throw new Error("Only a change author, repository owner or reviewer can start this review thread.");
-	if (!model.channelId) throw new Error("This review has no unique channel.");
 	return {
 		kind: 9,
 		content: `Review: ${model.title}\n\n[Open review](buzz://plugin?id=enrichlayer.review&page=reviews&route.channel=${encodeURIComponent(model.channelId)}&route.review=${model.id})`,

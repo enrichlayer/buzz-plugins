@@ -30,8 +30,8 @@ export type ProviderRequest<A extends keyof ProviderAnswers = keyof ProviderAnsw
 export async function providerCall<A extends keyof ProviderAnswers>(host: ReviewHost, input: ProviderRequest<A>, signal?: AbortSignal): Promise<ProviderAnswers[A]> {
   let data = "";
   signal?.throwIfAborted();
-  // A host without processes (spawn is desktop only) fails as calling its missing spawn did.
-  if (!spawns(host)) throw new TypeError("host.spawn is not a function");
+  // Processes are desktop only.
+  if (!spawns(host)) throw new Error("The review helper requires the desktop host.");
   const child = await host.spawn("review-provider", { args: [], onStdout(chunk) {
     if (data.length <= MAX_DIFF * 4) data += chunk;
   } });

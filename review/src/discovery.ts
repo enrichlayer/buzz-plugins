@@ -244,10 +244,8 @@ type ThreadStarters = Parameters<typeof reviewActors>[0] & Readonly<{ changeAuth
 export function threadAuthors(model: ThreadStarters) {
   return new Set([model.author, model.changeAuthor, model.owner, ...reviewActors(model)].filter(Boolean));
 }
-export function reviewThreadInput(model: Review, viewer: string | null | undefined): EventInput {
+export function reviewThreadInput(model: ChannelReview, viewer: string | null | undefined): EventInput {
   if (!threadAuthors(model).has(viewer?.toLowerCase())) throw new Error("Only a change author, repository owner or reviewer can start this review thread.");
-  // Callers pass a model resolveReviewThread read, which has a channel.
-  if (!model.channelId) throw new Error("This review has no unique channel.");
   return { kind: 9, content: `Review: ${model.title}\n\n[Open review](buzz://plugin?id=enrichlayer.review&page=reviews&route.channel=${encodeURIComponent(model.channelId)}&route.review=${model.id})`,
     tags: [["h", model.channelId], ["e", model.id, "", "review"], ["a", model.repoAddress], ["c", model.initialCommit],
       ["t", REVIEW_PROTOCOL], ["t", REVIEW_THREAD]] };
