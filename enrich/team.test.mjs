@@ -380,9 +380,30 @@ test("page: Private (session only, off by default) saves a lookup to Personal on
     const doc = dom.window.document;
     const toggle = () => doc.querySelector('form[role="search"] button[data-private-toggle]');
     assert.equal(toggle().textContent, "Private");
-    assert.equal(toggle().getAttribute("aria-pressed"), "false", "off by default");
+    assert.equal(toggle().getAttribute("role"), "switch");
+    assert.equal(toggle().getAttribute("type"), "button", "toggling never submits the search");
+    assert.equal(toggle().getAttribute("title"), "Private: save to your history only; not shared with your team");
+    assert.equal(toggle().getAttribute("aria-checked"), "false", "off by default");
+    assert.equal(toggle().hasAttribute("aria-pressed"), false);
+    assert.ok(toggle().querySelector('.el-enrich-switch-track[aria-hidden="true"] .el-enrich-switch-thumb'), "a track and thumb");
+    // Space and Enter toggle it (held keys repeat nothing; other keys do nothing); a click toggles it.
+    const key = (type, init) => {
+      const event = new dom.window.KeyboardEvent(type, { bubbles: true, cancelable: true, ...init });
+      toggle().dispatchEvent(event);
+      return event;
+    };
+    let space;
+    await act(async () => { space = key("keydown", { key: " " }); });
+    assert.equal(space.defaultPrevented, true, "the button's own Space click is prevented");
+    assert.equal(toggle().getAttribute("aria-checked"), "true");
+    await act(async () => { key("keydown", { key: " ", repeat: true }); key("keyup", { key: " " }); });
+    assert.equal(toggle().getAttribute("aria-checked"), "true");
+    await act(async () => { key("keydown", { key: "Enter" }); });
+    assert.equal(toggle().getAttribute("aria-checked"), "false");
+    await act(async () => { key("keydown", { key: "a" }); });
+    assert.equal(toggle().getAttribute("aria-checked"), "false");
     await act(async () => toggle().click());
-    assert.equal(toggle().getAttribute("aria-pressed"), "true");
+    assert.equal(toggle().getAttribute("aria-checked"), "true");
     const input = doc.querySelector('input[type="search"]');
     await act(async () => {
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value").set.call(input, "dana-whitfield-demo");
@@ -416,7 +437,7 @@ test("page: Private (session only, off by default) saves a lookup to Personal on
     await act(async () => root.unmount());
     root = createRoot(doc.getElementById("root"));
     await act(async () => root.render(h(component, {})));
-    assert.equal(toggle().getAttribute("aria-pressed"), "true");
+    assert.equal(toggle().getAttribute("aria-checked"), "true");
     const stored = Array.from({ length: dom.window.localStorage.length }, (_, i) => dom.window.localStorage.key(i));
     assert.deepEqual(stored.filter((k) => !/history|api-key|plugin-version/.test(k)), [], "the toggle is not stored");
     await act(async () => root.unmount());
@@ -424,6 +445,98 @@ test("page: Private (session only, off by default) saves a lookup to Personal on
     restore();
   }
 });
+
+test("page: a failed lookup is kept in the Personal history across a reload, with Retry in its row and panel; it is never published, and a Retry that succeeds replaces it", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    let status = 503;
+    const respond = () => (status === 200 ? { status, body: JSON.stringify(fixture) } : { status, body: JSON.stringify({ code: status, description: "Service unavailable" }) });
+    const relay = fakeRelay();
+    const first = fakeBuzz({ relay, panels: fakePanels, respond });
+    apply(first.ctx);
+    let root = createRoot(dom.window.document.getElementById("root"));
+    await act(async () => root.render(h(first.registered.pages[0].component, {})));
+    const doc = dom.window.document;
+    const input = doc.querySelector('input[type="search"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value").set.call(input, "dana-whitfield-demo");
+      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => doc.querySelector('form[role="search"]').dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+    await flush();
+    assert.equal(first.requests.length, 1);
+    assert.equal(relay.sent.length, 0, "a failure is never published");
+    const [stored] = JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE));
+    assert.equal(stored.key, DANA.key);
+    assert.equal(stored.label, DANA.label);
+    assert.ok(Number.isFinite(stored.at));
+    assert.equal(stored.error.kind, "service");
+    assert.equal(typeof stored.error.message, "string");
+    assert.equal("profile" in stored, false);
+    await act(async () => root.unmount());
+
+    // A reload (a new plugin instance, nothing in memory): the failed row is still there, with its error and Retry.
+    const second = fakeBuzz({ relay, panels: fakePanels, respond });
+    apply(second.ctx);
+    root = createRoot(doc.getElementById("root"));
+    await act(async () => root.render(h(second.registered.pages[0].component, {})));
+    const row = () => doc.querySelector(".el-enrich-list > li");
+    assert.equal(doc.querySelectorAll(".el-enrich-list > li").length, 1);
+    assert.equal(row().querySelector(".el-enrich-item").getAttribute("data-state"), "error");
+    assert.equal(row().querySelector(".el-enrich-name").textContent, DANA.label);
+    assert.equal(row().querySelector(".el-enrich-headline").textContent, "Enrich Layer is unavailable");
+    assert.equal(row().querySelector(".el-enrich-item button"), null, "Retry sits beside the row's button, not inside it");
+    assert.equal(row().querySelector("button[data-retry]").textContent, "Retry");
+    assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "History · 1");
+    assert.equal(doc.querySelector(".el-enrich-hint").textContent, "1 failed");
+    // Opening it shows the error and Retry in the panel.
+    await act(async () => row().querySelector(".el-enrich-item").click());
+    await flush();
+    assert.equal(second.requests.length, 0, "opening a failed lookup asks nothing");
+    assert.equal(doc.querySelector("[data-workspace] [data-error]").getAttribute("data-error"), "service");
+    assert.ok(doc.querySelector("[data-workspace] button[data-retry]"));
+    // A Retry that fails again keeps one failed row, still unpublished.
+    await act(async () => doc.querySelector("[data-workspace] button[data-retry]").click());
+    await flush();
+    assert.equal(second.requests.length, 1);
+    assert.equal(doc.querySelectorAll(".el-enrich-list > li").length, 1);
+    assert.equal(relay.sent.length, 0);
+    // A Retry that succeeds replaces the failed row with the profile, and shares it as any lookup.
+    status = 200;
+    await act(async () => row().querySelector("button[data-retry]").click());
+    await flush();
+    assert.equal(second.requests.length, 2);
+    assert.equal(doc.querySelectorAll(".el-enrich-list > li").length, 1);
+    assert.equal(row().querySelector(".el-enrich-name").textContent, "Dana Whitfield");
+    assert.equal(row().querySelector("button[data-retry]"), null);
+    assert.equal(doc.querySelector(".el-enrich-hint").textContent, "");
+    assert.equal(doc.querySelector("[data-workspace] button[data-retry]"), null);
+    const [entry] = JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE));
+    assert.equal(entry.key, DANA.key);
+    assert.ok(entry.profile);
+    assert.equal("error" in entry, false);
+    assert.deepEqual(relay.sent.map(dOf), [TEAM_LOOKUP_D + DANA.key, TEAM_INDEX_D]);
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("team: a failed lookup is left out of the shared list", withStorage(async (storage) => {
+  storage.setItem(KEY_STORAGE, "sk_test");
+  let status = 503;
+  const relay = fakeRelay();
+  const buzz = fakeBuzz({ relay, respond: () => (status === 200 ? { status, body: JSON.stringify(fixture) } : { status, body: "{}" }) });
+  apply(buzz.ctx);
+  const call = (identifier) => buzz.registered.tools.enrich_contact.call({}, {}, { identifier });
+  await assert.rejects(call("secret@example.com"));
+  status = 200;
+  await call("dana-whitfield-demo");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(JSON.parse(storage.getItem(HISTORY_STORAGE)).map((e) => e.key), [DANA.key, "email:secret@example.com"]);
+  assert.deepEqual(JSON.parse(relay.sent.at(-1).content).lookups.map((item) => item.key), [DANA.key]);
+}));
 
 test("team: a private lookup is left out of the shared list, and a private search still reuses the team's lookups", withStorage(async (storage) => {
   storage.setItem(KEY_STORAGE, "sk_test");

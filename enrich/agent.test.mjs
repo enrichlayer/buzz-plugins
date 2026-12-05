@@ -90,13 +90,14 @@ test("agent tool: bad input and a missing key fail without a request", withStora
   assert.equal(buzz.requests.length, 0);
 }));
 
-test("agent tool: an API error is reported with its state and saves nothing; a refused key gives its plain title and Enrich Layer's reason", withStorage(async (storage) => {
+test("agent tool: an API error is reported with its state and recorded as a failed lookup (no profile); a refused key gives its plain title and Enrich Layer's reason", withStorage(async (storage) => {
   storage.setItem(KEY_STORAGE, "sk_test");
   const buzz = fakeBuzz({ respond: () => ({ status: 404, body: JSON.stringify({ code: 404, name: "Not Found", description: "Person not found" }) }) });
   apply(buzz.ctx);
   await assert.rejects(buzz.registered.tools.enrich_contact.call({}, {}, { identifier: "nobody@example.com" }), /Enrich: No profile found\. Person not found/);
   assert.equal(buzz.requests.length, 1);
-  assert.equal(storage.getItem(HISTORY_STORAGE), null);
+  const [failed] = JSON.parse(storage.getItem(HISTORY_STORAGE));
+  assert.deepEqual({ key: failed.key, error: failed.error, profile: failed.profile }, { key: "email:nobody@example.com", error: { kind: "not-found", message: "Person not found" }, profile: undefined });
   const refused = fakeBuzz({ respond: () => ({ status: 403, body: JSON.stringify({ code: 403, name: "Forbidden", description: "Account has been suspended. Please email support@enrichlayer.com for more information." }) }) });
   apply(refused.ctx);
   await assert.rejects(refused.registered.tools.enrich_contact.call({}, {}, { identifier: "a@b.co" }),
@@ -170,7 +171,7 @@ test("page: search adds to the top of the history and opens the profile in the p
     assert.ok([...panel.querySelectorAll(".el-enrich-links span")].some((n) => n.textContent === "Data from Nov 28, 2026"));
     assert.ok([...panel.querySelectorAll(".el-enrich-links span")].some((n) => n.textContent === "Used 1 credit"), "the reported cost shows quietly");
     assert.equal(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE))[0].creditCost, 1);
-    // A failed lookup shows its state in the panel and in its row, and is not stored.
+    // A failed lookup shows its state in the panel and in its row, and is kept in the history without a profile.
     status = 429;
     await type("nobody@example.com");
     await act(async () => doc.querySelector('form[role="search"]').dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
@@ -182,7 +183,8 @@ test("page: search adds to the top of the history and opens the profile in the p
     assert.equal(doc.querySelectorAll(".el-enrich-item").length, 3);
     assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "History · 3");
     assert.equal(doc.querySelector(".el-enrich-hint").textContent, "1 failed");
-    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE)).map((e) => e.key), ["profile:dana-whitfield-demo", "email:old@example.com"]);
+    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE)).map((e) => [e.key, Boolean(e.profile), e.error?.kind]),
+      [["email:nobody@example.com", false, "rate-limit"], ["profile:dana-whitfield-demo", true, undefined], ["email:old@example.com", true, undefined]]);
     // Clicking an older row opens it beside the others.
     await act(async () => [...doc.querySelectorAll(".el-enrich-item")].find((b) => b.textContent.includes("Old Lookup")).click());
     assert.deepEqual([...doc.querySelectorAll('[role="tab"]')].map((t) => t.textContent), ["Dana Whitfield", "nobody@example.com", "Old Lookup"]);

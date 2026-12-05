@@ -90,6 +90,30 @@ test("history: bounded by count and size, least recently used dropped first", ()
   assert.equal(HISTORY_MAX, 200);
 });
 
+test("history: fail records a failed lookup (no profile) within the same caps, never over a kept profile; put replaces it", () => {
+  const storage = memoryStorage();
+  const history = createHistory(storage, { max: 3 });
+  const dana = parseIdentifier("dana-whitfield-demo");
+  const sam = parseIdentifier("sam@example.com");
+  history.put(dana, fixture, 1000);
+  assert.equal(history.fail(dana, { kind: "service", message: "down" }, 2000), null, "a failed Refresh keeps the profile");
+  assert.ok(history.get(dana.key).profile);
+  const failed = history.fail(sam, { kind: "not-found", message: "Person not found" }, 3000, { private: true });
+  assert.deepEqual(failed, { key: sam.key, kind: sam.kind, value: sam.value, label: sam.label, at: 3000, error: { kind: "not-found", message: "Person not found" }, private: true });
+  assert.deepEqual(createHistory(storage).list().map((e) => e.key), [sam.key, dana.key], "kept across a restart");
+  assert.equal(history.share(sam.key), null, "a failure cannot be shared");
+  history.put(sam, { fullName: "Sam" }, 4000);
+  assert.deepEqual(history.get(sam.key).profile, { fullName: "Sam" });
+  assert.equal("error" in history.get(sam.key), false);
+  for (let i = 0; i < 3; i += 1) history.fail(parseIdentifier(`person-${i}`), { kind: "service", message: "" }, 5000 + i);
+  assert.deepEqual(history.list().map((e) => e.value), ["person-2", "person-1", "person-0"], "failures count toward the cap");
+  history.forgetFailure(parseIdentifier("person-1").key);
+  assert.deepEqual(history.list().map((e) => e.value), ["person-2", "person-0"]);
+  // A stored failure with a malformed error is dropped; an entry with a profile reads as a lookup with a profile.
+  const bad = [{ ...failed, error: { kind: 1 } }, { ...failed, key: "email:c@d.co", profile: { fullName: "C" }, error: failed.error }];
+  assert.deepEqual(createHistory(memoryStorage({ [HISTORY_STORAGE]: JSON.stringify(bad) })).list().map((e) => e.key), ["email:c@d.co"]);
+});
+
 test("history: a full storage drops the oldest until it fits", () => {
   const storage = memoryStorage();
   const set = storage.setItem;
