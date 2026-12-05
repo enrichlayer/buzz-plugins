@@ -163,6 +163,26 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 export const PRIORITY_NAMES = ["No priority", "Urgent", "High priority", "Medium priority", "Low priority"];
 /** How long a write waits for Allow before it counts as refused. */
 export const CONFIRM_TIMEOUT_MS = 120_000;
+/** The longest description or comment an agent may post: the owner must be able to review it before allowing. */
+export const MAX_POSTED_TEXT = 2_000;
+/** How much of a description or comment the notice quotes. */
+export const NOTICE_EXCERPT = 300;
+/** Control, zero-width and text-direction characters: refused in titles, removed from notice text. */
+const INVISIBLE_CHARACTERS = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\u2028\u2029]/u;
+
+/** Text as a notice shows it: line breaks and runs of spaces become one space, invisible characters go, at most `max` characters. */
+export function noticeText(value, max = Infinity) {
+  const clean = Array.from(String(value ?? "").replace(/[\t\n\r\f\v\u2028\u2029]/g, " ").replace(new RegExp(INVISIBLE_CHARACTERS.source, "gu"), "")
+    .replace(/\s+/gu, " ").trim());
+  return clean.length > max ? `${clean.slice(0, max - 1).join("").trimEnd()}…` : clean.join("");
+}
+/** A description or comment as the notice quotes it: its first NOTICE_EXCERPT characters and how many more there are. */
+export function noticeExcerpt(label, text) {
+  const clean = Array.from(noticeText(text));
+  if (!clean.length) return "";
+  const more = clean.length - NOTICE_EXCERPT;
+  return `${label}: “${clean.slice(0, NOTICE_EXCERPT).join("").trimEnd()}”${more > 0 ? ` … ${more.toLocaleString("en-US")} more characters not shown` : ""}`;
+}
 
 /** linear_create_issue's arguments, checked and trimmed; throws a sentence the agent can act on. */
 export function createIssueInput(args) {
@@ -170,7 +190,11 @@ export function createIssueInput(args) {
   if (!UUID.test(teamId ?? "")) throw new Error("teamId must be a team UUID from linear_list_teams.");
   const name = typeof title === "string" ? title.trim() : "";
   if (!name || name.length > 255) throw new Error("title must contain 1-255 characters.");
-  if (description !== undefined && (typeof description !== "string" || description.length > 10_000)) throw new Error("description must be text of at most 10,000 characters.");
+  if (INVISIBLE_CHARACTERS.test(name)) throw new Error("title must not contain line breaks, control, invisible or text-direction characters.");
+  if (description !== undefined && typeof description !== "string") throw new Error("description must be text.");
+  if (description !== undefined && description.trim().length > MAX_POSTED_TEXT) {
+    throw new Error("description must be at most 2,000 characters so the owner can review it before allowing; shorten it.");
+  }
   if (stateId !== undefined && !UUID.test(stateId ?? "")) throw new Error("stateId must be a workflow-state UUID from linear_list_teams.");
   if (priority !== undefined && !(Number.isInteger(priority) && priority >= 0 && priority <= 4)) throw new Error("priority must be 0 (none), 1 (urgent), 2 (high), 3 (medium) or 4 (low).");
   if (assigneeId !== undefined && !UUID.test(assigneeId ?? "")) throw new Error("assigneeId must be a Linear user UUID.");
@@ -182,29 +206,61 @@ export function createIssueInput(args) {
   return input;
 }
 
-/** linear_add_comment's arguments: an issue UUID or identifier, and a body of 1-10,000 characters. */
+/** linear_add_comment's arguments: an issue UUID or identifier, and a body of 1-2,000 characters. */
 export function commentInput(args) {
   const { issueId, body } = args ?? {};
   const id = typeof issueId === "string" ? issueId.trim() : "";
   if (!UUID.test(id) && !/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(id)) throw new Error("issueId must be an issue UUID or an identifier such as TEAM-123.");
   const text = typeof body === "string" ? body.trim() : "";
-  if (!text || text.length > 10_000) throw new Error("body must contain 1-10,000 characters.");
+  if (!text) throw new Error("body must contain 1-2,000 characters.");
+  if (text.length > MAX_POSTED_TEXT) throw new Error("body must be at most 2,000 characters so the owner can review it before allowing; shorten it.");
   return { issueId: id, body: text };
 }
 
-/** The question a write asks before it runs (Buzz's notice: title, one line of detail). */
+/**
+ * The question a write asks before it runs (Buzz's notice: a title and one line of detail). The team key or issue
+ * identifier comes from Linear and goes first; every other string is cleaned and shortened. confirmWrite puts
+ * "Asked in …" in front of the description.
+ */
 export function createIssueQuestion(team, input, stateName, assigneeName) {
   return {
-    title: `Create ${team.key} issue “${input.title}” in ${team.name}?`,
-    description: [stateName ?? "Team’s default state", PRIORITY_NAMES[input.priority ?? 0], assigneeName ?? "no assignee"].join(" · "),
+    title: `${noticeText(team.key, 12)} · Create issue “${noticeText(input.title, 80)}”?`,
+    description: [noticeText(team.name, 40), noticeText(stateName ?? "Team’s default state", 40), PRIORITY_NAMES[input.priority ?? 0],
+      noticeText(assigneeName ?? "no assignee", 40), noticeExcerpt("Description", input.description) || "No description"].join(" · "),
   };
 }
 export function commentQuestion(issue, body) {
-  const line = body.replace(/\s+/g, " ");
-  return { title: `Comment on ${issue.identifier}?`, description: `“${line.length > 140 ? `${line.slice(0, 139)}…` : line}”` };
+  return { title: `${noticeText(issue.identifier, 20)} · Comment on “${noticeText(issue.title, 80)}”?`, description: noticeExcerpt("Comment", body) };
 }
 export function moveQuestion(issue, stateName) {
-  return { title: `Move ${issue.identifier} to ${stateName}?`, description: `${issue.title} · now ${issue.state?.name ?? "unknown"}` };
+  return {
+    title: `${noticeText(issue.identifier, 20)} · Move to ${noticeText(stateName, 40)}?`,
+    description: `“${noticeText(issue.title, 80)}” · now ${noticeText(issue.state?.name ?? "unknown", 40)}`,
+  };
+}
+/** Where a write was asked for, from the conversation Buzz names in the tool context. */
+export function askedInText(channel, agents) {
+  if (!channel) return "Asked in a conversation this Buzz cannot name";
+  if (channel.channelType === "dm") {
+    const names = (channel.participants ?? []).map((pubkey) => agents?.find((agent) => agent?.pubkey === pubkey)?.name).filter(Boolean);
+    return `Asked in DM with ${noticeText(names.join(", ") || channel.name || "someone", 40)}`;
+  }
+  return `Asked in #${noticeText(channel.name || "unnamed channel", 40)}`;
+}
+
+/** Try Ask agent (beta), per person on this device: off unless they turned it on in the View menu. */
+export const AGENT_BETA_STORAGE = "enrichlayer.linear.agent-beta.v1";
+export function readAgentBeta(storage, person) {
+  if (!person) return false;
+  try { return JSON.parse(storage?.getItem(AGENT_BETA_STORAGE) ?? "null")?.[person] === true; } catch { return false; }
+}
+export function writeAgentBeta(storage, person, on) {
+  if (!person) return;
+  try {
+    const people = JSON.parse(storage?.getItem(AGENT_BETA_STORAGE) ?? "null") ?? {};
+    if (on) people[person] = true; else delete people[person];
+    storage?.setItem(AGENT_BETA_STORAGE, JSON.stringify(people));
+  } catch {}
 }
 
 /** The Workspace tab id of the agent chat beside issue tabs. */
@@ -1693,27 +1749,66 @@ export function apply(ctx) {
       "Change Linear (move, create, comment) only when the owner explicitly asked for that exact change, and only through linear_set_issue_state, " +
       "linear_create_issue and linear_add_comment. Each of these asks the owner to Allow it first; if a tool reports the owner did not allow it, " +
       "say nothing was changed and do not retry unless asked. Check cancellation before writing and report the independent readback. " +
-      "When the owner says \"this\" or \"here\" about Linear, read linear_current_view for the board, team or issue they are looking at.",
+      "When the owner says \"this\" or \"here\" about Linear, read linear_current_view for the board, team or issue they are looking at. " +
+      "linear_create_issue, linear_add_comment, linear_current_view and linear_list_teams work only when the owner turned on Ask agent (beta) in Linear.",
   });
-  // Every write asks the person first with Buzz's notice; Cancel, dismissing it or no answer refuses it.
-  async function confirmWrite(client, question) {
+  // Aborted when this activation ends (the plugin is turned off or updated): open notices close and count as refused.
+  const activation = new AbortController();
+  ctx.effect?.(() => () => activation.abort());
+  // Try Ask agent (beta), read at call time so the View menu toggle takes effect at once.
+  const agentBetaPerson = (connection) => {
+    if (connection?.status !== "ready") return undefined;
+    const scope = typeof connection.scope === "string" ? connection.scope : "";
+    return connection.session?.viewer ?? (scope.includes(":") ? scope.slice(scope.lastIndexOf(":") + 1) : undefined);
+  };
+  const relaySnapshot = () => { try { return ctx.relay?.snapshot?.() ?? null; } catch { return null; } };
+  const agentBetaOn = () => readAgentBeta(globalThis.localStorage, agentBetaPerson(relaySnapshot()));
+  const AGENT_BETA_OFF = "Ask agent (beta) is off for this person";
+  const AGENT_BETA_HINT = "Ask them to turn it on in Linear → View if they want this.";
+  function requireAgentBeta(outcome) {
+    if (!agentBetaOn()) throw new Error(`${AGENT_BETA_OFF}; ${outcome}. ${AGENT_BETA_HINT}`);
+  }
+  /** "Asked in …" for a write's notice, from the conversation Buzz passes in the tool context. */
+  function askedIn(context) {
+    if (!context?.channel) return "Asked outside a Buzz conversation";
+    let channel;
+    try { channel = relaySnapshot()?.session?.channels?.list?.()?.channels?.find((item) => item?.id === context.channel); } catch { channel = undefined; }
+    return askedInText(channel, agentsSnapshot()?.agents);
+  }
+  // Every write asks the person first with Buzz's notice. Allow is the only yes; Cancel, dismissing it, our own
+  // two-minute timer, the call being cancelled or this activation ending refuses it, whichever comes first, even if
+  // Buzz ignores the signal: a late Allow does nothing.
+  async function confirmWrite(client, context, question) {
     let notices;
     try { notices = ctx.reflect?.get?.("notices"); } catch { notices = undefined; }
     if (typeof notices?.show !== "function") throw new Error("This Buzz cannot ask the owner to allow changes, so nothing was changed.");
     client?.signal?.throwIfAborted();
-    const timeout = new AbortController();
-    const timer = setTimeout(() => timeout.abort(), CONFIRM_TIMEOUT_MS);
-    const stop = () => timeout.abort();
-    client?.signal?.addEventListener?.("abort", stop, { once: true });
-    let choice;
+    if (activation.signal.aborted) throw new Error("Linear was turned off or updated. Nothing was changed.");
+    const content = { title: question.title, description: [askedIn(context), question.description].join(" · "),
+      actions: [{ id: "cancel", label: "Cancel" }, { id: "allow", label: "Allow", prominent: true }] };
+    const dismiss = new AbortController();
+    let decide;
+    const decided = new Promise((resolve) => { decide = resolve; });
+    const timer = setTimeout(() => decide({ ended: "timeout" }), CONFIRM_TIMEOUT_MS);
+    const cancelled = () => decide({ ended: "cancelled" });
+    const stopped = () => decide({ ended: "stopped" });
+    client?.signal?.addEventListener?.("abort", cancelled, { once: true });
+    activation.signal.addEventListener("abort", stopped, { once: true });
+    Promise.resolve().then(() => notices.show(content, { signal: dismiss.signal })).then((choice) => decide({ choice }), (error) => decide({ error }));
+    let outcome;
     try {
-      choice = await notices.show({ ...question, actions: [{ id: "cancel", label: "Cancel" }, { id: "allow", label: "Allow", prominent: true }] }, { signal: timeout.signal });
+      outcome = await decided;
     } finally {
       clearTimeout(timer);
-      client?.signal?.removeEventListener?.("abort", stop);
+      client?.signal?.removeEventListener?.("abort", cancelled);
+      activation.signal.removeEventListener("abort", stopped);
+      dismiss.abort(); // closes the notice if it is still open
     }
     client?.signal?.throwIfAborted();
-    if (choice !== "allow") throw new Error("The owner did not allow this change (Cancel, dismissed, or no answer within two minutes). Nothing was changed.");
+    if (outcome.ended === "stopped") throw new Error("Linear was turned off or updated before the owner answered. Nothing was changed.");
+    if (outcome.ended === "timeout") throw new Error("The owner did not answer within two minutes, so this change was not allowed. Nothing was changed.");
+    if (outcome.error) throw outcome.error;
+    if (outcome.choice !== "allow") throw new Error("The owner did not allow this change (Cancel or dismissed). Nothing was changed.");
   }
   // The Linear page listens for writes so the board shows them; the agent panel publishes what the page shows.
   const writeListeners = new Set();
@@ -1777,7 +1872,7 @@ export function apply(ctx) {
       },
       required: ["id", "stateId"], additionalProperties: false,
     },
-    call: toolCall(async (client, _context, args) => {
+    call: toolCall(async (client, context, args) => {
       const { id, stateId } = args ?? {};
       if (!UUID.test(id ?? "") || !UUID.test(stateId ?? "")) throw new Error("id and stateId must be Linear UUIDs.");
       const credential = currentKey;
@@ -1785,7 +1880,7 @@ export function apply(ctx) {
       if (!target) throw new Error(`Issue ${id} was not found or is not readable.`);
       const state = target.team?.states?.nodes?.find((item) => item.id === stateId);
       if (!state) throw new Error(`stateId is not a workflow state of ${target.team?.name ?? "this issue's team"}.`);
-      await confirmWrite(client, moveQuestion(target, state.name));
+      await confirmWrite(client, context, moveQuestion(target, state.name));
       if (credential !== currentKey) throw new Error("The credentials changed before the write.");
       client?.signal?.throwIfAborted();
       const result = await linearQuery(queryHost, credential, MUTATIONS.updateState, { id, stateId });
@@ -1802,11 +1897,17 @@ export function apply(ctx) {
   ctx.agents?.addTool({
     name: "linear_current_view",
     description: "Use to learn what the owner is looking at on Buzz's Linear page: the scope (one team or My issues), list or board, " +
-      "search text and the selected issue. No inputs. Returns shared: false when the page is closed or the owner stopped sharing. Read-only.",
+      "search text and the selected issue. No inputs. Shared only with the owner's Linear thread in their DM with this agent while their Ask agent " +
+      "tab is open; otherwise returns shared: false with the reason. Read-only." + " Works only when the owner turned on Ask agent (beta) in Linear.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
-    call: toolCall(async () => {
-      if (!liveView) return JSON.stringify({ shared: false, reason: "The Linear page is not open." }, null, 2);
-      if (!liveView.shared) return JSON.stringify({ shared: false, reason: "The owner stopped sharing their Linear view." }, null, 2);
+    call: toolCall(async (_client, context) => {
+      const notShared = (reason) => JSON.stringify({ shared: false, reason }, null, 2);
+      if (!agentBetaOn()) return notShared(`${AGENT_BETA_OFF}; nothing was shared. ${AGENT_BETA_HINT}`);
+      if (!liveView) return notShared("The Linear page is not open.");
+      if (!liveView.agentOpen || !liveView.thread) return notShared("The owner's Ask agent tab in Linear is not open.");
+      const fromThread = context?.channel === liveView.thread.channelId && [context.root, context.sourceRoot].includes(liveView.thread.rootId);
+      if (!fromThread) return notShared("The view is shared only with the owner's Linear thread in their DM with this agent, and this request came from elsewhere.");
+      if (!liveView.shared) return notShared("The owner stopped sharing their Linear view.");
       const { team, view, search, selectedIssue } = liveView;
       return JSON.stringify({
         shared: true,
@@ -1818,9 +1919,10 @@ export function apply(ctx) {
   ctx.agents?.addTool({
     name: "linear_list_teams",
     description: "Use before linear_create_issue to get exact team and workflow-state UUIDs. No inputs. " +
-      "Returns each team's id, key, name, whether the owner is a member, and its workflow states. Read-only.",
+      "Returns each team's id, key, name, whether the owner is a member, and its workflow states. Read-only." + " Works only when the owner turned on Ask agent (beta) in Linear.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     call: toolCall(async () => {
+      requireAgentBeta("nothing was shared");
       const data = await toolRead(QUERIES.workflowStates, {});
       const mine = new Set((data.viewer?.teams?.nodes ?? []).map((team) => team.id));
       return JSON.stringify(data.teams.nodes.map((team) => ({ id: team.id, key: team.key, name: team.name, member: mine.has(team.id),
@@ -1830,21 +1932,22 @@ export function apply(ctx) {
   ctx.agents?.addTool({
     name: "linear_create_issue",
     description: "Use only when the owner explicitly asked to create a Linear issue. Inputs: teamId (UUID from linear_list_teams), title (1-255 characters), " +
-      "optional description (Markdown), stateId (that team's workflow-state UUID), priority (0 none, 1 urgent, 2 high, 3 medium, 4 low) " +
-      "and assigneeId (user UUID). The owner is asked to Allow it first; the new issue is read back. Writes: a new issue in Linear.",
+      "optional description (Markdown, at most 2,000 characters), stateId (that team's workflow-state UUID), priority (0 none, 1 urgent, 2 high, 3 medium, 4 low) " +
+      "and assigneeId (user UUID). The owner is asked to Allow it first; the new issue is read back. Writes: a new issue in Linear." + " Works only when the owner turned on Ask agent (beta) in Linear.",
     inputSchema: {
       type: "object",
       properties: {
         teamId: { type: "string", description: "Team UUID from linear_list_teams" },
         title: { type: "string", description: "Issue title, 1-255 characters" },
-        description: { type: "string", description: "Optional Markdown description" },
+        description: { type: "string", description: "Optional Markdown description, at most 2,000 characters" },
         stateId: { type: "string", description: "Optional workflow-state UUID of that team" },
         priority: { type: "integer", minimum: 0, maximum: 4, description: "Optional: 0 none, 1 urgent, 2 high, 3 medium, 4 low" },
         assigneeId: { type: "string", description: "Optional Linear user UUID" },
       },
       required: ["teamId", "title"], additionalProperties: false,
     },
-    call: toolCall(async (client, _context, args) => {
+    call: toolCall(async (client, context, args) => {
+      requireAgentBeta("nothing was changed");
       const input = createIssueInput(args);
       const credential = currentKey;
       const teams = await toolRead(QUERIES.workflowStates, {});
@@ -1857,7 +1960,7 @@ export function apply(ctx) {
         assignee = (await toolRead(AGENT_QUERIES.user, { id: input.assigneeId })).user;
         if (!assignee) throw new Error("assigneeId is not a Linear user this key can read.");
       }
-      await confirmWrite(client, createIssueQuestion(team, input, state?.name, assignee?.displayName));
+      await confirmWrite(client, context, createIssueQuestion(team, input, state?.name, assignee?.displayName));
       if (credential !== currentKey) throw new Error("The credentials changed before the write.");
       client?.signal?.throwIfAborted();
       const result = await linearQuery(queryHost, credential, MUTATIONS.createIssue, { input });
@@ -1872,21 +1975,22 @@ export function apply(ctx) {
   ctx.agents?.addTool({
     name: "linear_add_comment",
     description: "Use only when the owner explicitly asked to comment on a Linear issue. Inputs: issueId (UUID or identifier such as TEAM-123) " +
-      "and body (Markdown, 1-10,000 characters). The owner is asked to Allow it first. Writes: a comment on the issue in Linear.",
+      "and body (Markdown, 1-2,000 characters). The owner is asked to Allow it first. Writes: a comment on the issue in Linear." + " Works only when the owner turned on Ask agent (beta) in Linear.",
     inputSchema: {
       type: "object",
       properties: {
         issueId: { type: "string", description: "Issue UUID or identifier such as TEAM-123" },
-        body: { type: "string", description: "Comment Markdown, 1-10,000 characters" },
+        body: { type: "string", description: "Comment Markdown, 1-2,000 characters" },
       },
       required: ["issueId", "body"], additionalProperties: false,
     },
-    call: toolCall(async (client, _context, args) => {
+    call: toolCall(async (client, context, args) => {
+      requireAgentBeta("nothing was changed");
       const input = commentInput(args);
       const credential = currentKey;
       const { issue } = await toolRead(AGENT_QUERIES.issueTarget, { id: input.issueId });
       if (!issue) throw new Error(`Issue ${input.issueId} was not found or is not readable.`);
-      await confirmWrite(client, commentQuestion(issue, input.body));
+      await confirmWrite(client, context, commentQuestion(issue, input.body));
       if (credential !== currentKey) throw new Error("The credentials changed before the write.");
       client?.signal?.throwIfAborted();
       const result = await linearQuery(queryHost, credential, MUTATIONS.addComment, { issueId: issue.id, body: input.body });
@@ -3207,7 +3311,7 @@ export function apply(ctx) {
     return { communityOrigin: scope.slice(0, at), viewer: scope.slice(at + 1) };
   };
   const subscribeNothing = () => () => {};
-  const noChannels = () => null;
+  const noAgents = () => null;
 
   function AgentAvatar({ agent }) {
     const [failed, setFailed] = useState(false);
@@ -3256,7 +3360,10 @@ export function apply(ctx) {
       setError("");
       try {
         // Only a send creates a DM (Buzz's rule): the first message opens it, then starts the Linear thread.
-        const existing = directMessageWith(session.channels?.list?.()?.channels, agent.pubkey);
+        // Wait for Buzz's channel list, so an existing DM is found and never opened twice.
+        const channelList = await readyChannelList(session.channels);
+        if (controller.signal.aborted) return;
+        const existing = directMessageWith(channelList.channels, agent.pubkey);
         if (!existing && typeof session.directMessages?.open !== "function") throw new Error(`this Buzz cannot start a DM from here; message ${agent.name} once in Buzz first`);
         const channelId = existing ? existing.id : await session.directMessages.open([agent.pubkey], controller.signal);
         if (controller.signal.aborted) return;
@@ -3344,7 +3451,12 @@ export function apply(ctx) {
       });
     }
     // Ask agent: the chosen local agent, its Linear thread, and whether the page shares what it shows.
-    const agentsState = React.useSyncExternalStore(subscribeAgents, agentsSnapshot, agentsSnapshot);
+    // Try Ask agent (beta), off by default: without it there is no button, no panel and no agent or channel subscription.
+    const betaPerson = agentBetaPerson(relayConnection);
+    const [agentBetaRevision, setAgentBetaRevision] = useState(0);
+    const agentBeta = React.useMemo(() => canAgentChat && readAgentBeta(globalThis.localStorage, betaPerson), [betaPerson, agentBetaRevision]);
+    const agentsState = React.useSyncExternalStore(agentBeta ? subscribeAgents : subscribeNothing, agentBeta ? agentsSnapshot : noAgents,
+      agentBeta ? agentsSnapshot : noAgents);
     const viewer = relayConnection?.status === "ready" ? relayConnection.session?.viewer : undefined;
     const agentScope = relayConnection?.status === "ready" ? relayConnection.scope : "";
     const agents = React.useMemo(() => localAgents(agentsState, viewer), [agentsState, viewer]);
@@ -3356,17 +3468,38 @@ export function apply(ctx) {
     });
     const agent = agents.find((item) => item.pubkey === agentPrefs.choice[agentScope]) ?? agents[0] ?? null;
     const storedThread = agent ? agentPrefs.threads[`${agentScope} ${agent.pubkey}`] ?? null : null;
-    const channelList = React.useSyncExternalStore(
-      relayConnection?.session?.channels?.subscribeList ?? subscribeNothing,
-      relayConnection?.session?.channels?.list ?? noChannels, relayConnection?.session?.channels?.list ?? noChannels);
-    // A thread whose DM is gone (archived or left) starts over; while the list is unknown the stored thread stands.
-    const agentThread = storedThread && (!channelList?.channels || channelList.channels.some((channel) => channel.id === storedThread.channelId && !channel.archived))
-      ? storedThread : null;
     const [agentOpen, setAgentOpen] = useState(false);
     const agentOpenRef = useRef(agentOpen);
     agentOpenRef.current = agentOpen;
+    const showAgent = canAgentPanel && agentBeta && agentOpen;
+    // Only while the agent tab is open: watch whether the stored thread's DM still exists. The methods are called on
+    // the channels object (never detached) and the snapshot is a plain string, so it is stable between renders.
+    const watchedChannels = showAgent && relayConnection?.status === "ready" ? relayConnection.session?.channels ?? null : null;
+    const storedChannelId = storedThread?.channelId ?? "";
+    const subscribeThreadChannel = React.useCallback((listener) => {
+      try { return watchedChannels?.subscribeList?.(listener) ?? (() => {}); } catch { return () => {}; }
+    }, [watchedChannels]);
+    const threadChannelSnapshot = React.useCallback(() => {
+      if (!watchedChannels || !storedChannelId) return "unknown";
+      let list;
+      try { list = watchedChannels.list?.(); } catch { return "unknown"; }
+      if (!Array.isArray(list?.channels) || (list.status && list.status !== "ready")) return "unknown";
+      return list.channels.some((channel) => channel.id === storedChannelId && !channel.archived) ? "open" : "gone";
+    }, [watchedChannels, storedChannelId]);
+    const threadChannel = React.useSyncExternalStore(subscribeThreadChannel, threadChannelSnapshot, threadChannelSnapshot);
+    // A thread whose DM is gone (archived or left) starts over; while the list is unknown the stored thread stands.
+    const agentThread = storedThread && threadChannel !== "gone" ? storedThread : null;
     const [shareView, setShareView] = useState(true);
     const [agentNote, setAgentNote] = useState("");
+    function setAgentBeta(on) {
+      writeAgentBeta(globalThis.localStorage, betaPerson, on);
+      setAgentBetaRevision((revision) => revision + 1);
+      if (!on) {
+        setAgentOpen(false);
+        setAgentNote("");
+        setTab((selected) => (selected === AGENT_TAB ? tabs.at(-1) ?? null : selected));
+      }
+    }
     async function toggleAgent() {
       setAgentNote("");
       if (canAgentPanel) {
@@ -3381,8 +3514,16 @@ export function apply(ctx) {
       }
       // Older Buzz without the embedded thread: open the DM itself, never a broken panel.
       if (!agent) return setAgentNote("No agent is running in this Buzz.");
-      const dm = agentThread ?? (() => {
-        const found = directMessageWith(channelList?.channels, agent.pubkey);
+      const session = relayConnection?.status === "ready" ? relayConnection.session : null;
+      let channels;
+      try {
+        channels = session?.channels ? (await readyChannelList(session.channels)).channels : null;
+      } catch (failure) {
+        return setAgentNote(String(failure?.message ?? failure));
+      }
+      const storedOpen = storedThread && channels?.some((channel) => channel.id === storedThread.channelId && !channel.archived);
+      const dm = storedOpen ? storedThread : (() => {
+        const found = directMessageWith(channels, agent.pubkey);
         return found ? { channelId: found.id } : null;
       })();
       if (!dm || !agentScope) return setAgentNote(`Message ${agent.name} once in Buzz, then Ask agent opens that DM.`);
@@ -3390,7 +3531,7 @@ export function apply(ctx) {
         ...(dm.rootId ? { messageId: dm.rootId, threadRootId: dm.rootId } : {}) });
       if (!result || result.status !== "opened") setAgentNote(result?.reason ?? "Buzz could not open the DM.");
     }
-    const agentButton = canAgentChat
+    const agentButton = agentBeta
       ? h("span", { className: "el-agent-toggle" },
           h("button", { type: "button", className: "el-agent-button", "aria-pressed": canAgentPanel ? agentOpen : undefined,
             "aria-label": agent ? `Ask ${agent.name}` : "Ask agent", title: agent ? `Ask ${agent.name} about Linear` : "Ask agent", onClick: toggleAgent },
@@ -3641,8 +3782,8 @@ export function apply(ctx) {
       selectedIssue: selectedIdentifier ? { identifier: selectedIdentifier, id: selectedNode?.id ?? null } : null,
     }), [team?.id, team?.key, team?.name, view, term, selectedIdentifier, selectedNode?.id]);
     useEffect(() => {
-      liveView = { ...liveViewState, shared: shareView };
-    }, [liveViewState, shareView]);
+      liveView = { ...liveViewState, shared: shareView, agentOpen: showAgent, thread: showAgent ? agentThread : null };
+    }, [liveViewState, shareView, showAgent, agentThread?.channelId, agentThread?.rootId]);
     useEffect(() => () => { liveView = null; }, []);
     // After an agent's write, re-read the list or board so the change shows.
     const retryIssuesRef = useRef(null);
@@ -3707,6 +3848,8 @@ export function apply(ctx) {
         checked: includeClosed, onChange: setIncludeClosed }),
       h(React.Fragment, { key: "hidden" }, hiddenMenu),
       view === "board" && h("p", { key: "help", className: "el-menu-note" }, boardHelp),
+      canAgentChat && h(MenuCheck, { key: "agent-beta", label: "Try Ask agent (beta)",
+        description: "Try Ask agent (beta): ask your agent about Linear beside the list or board", checked: agentBeta, onChange: setAgentBeta }),
       key && h(KeyMenuSection, { key: "linear-key", organization: state.data?.organization?.name, account: state.data?.viewer?.displayName }),
     ];
     // The live connection check's failure: a failed issue read, or a refresh of cached issues that Linear refused.
@@ -3839,7 +3982,6 @@ export function apply(ctx) {
           )
         : null,
     );
-    const showAgent = canAgentPanel && agentOpen;
     if (!split || (!tabs.length && !showAgent)) return h("div", { ref: split?.ref, className: "el-linear-split" }, browse);
     const agentItem = showAgent ? [{
       id: AGENT_TAB,

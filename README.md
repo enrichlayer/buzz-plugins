@@ -739,15 +739,26 @@ time, while the caption says **Loading…**; the caption counts every issue load
 and then says **First 1,000 issues; search to find others.** If a later page
 fails, the issues already loaded stay and the connection notice offers **Try again**.
 
-**Ask agent**, after **View**, opens a chat with your own agent running in this Buzz
-as a tab beside issue tabs: a **Linear** thread in your DM with it (the DM is created
-only when you send the first message; **Open in DM** leads there). The chip
-**Viewing Growth board** or **Viewing GRO-1449** shares what you are looking at
-through the read-only `linear_current_view` tool; **×** stops sharing. The agent
-can list teams, create issues, comment and move issues, and every change asks you
-first in a Buzz notice (**Allow** / **Cancel**; no answer in two minutes counts as
-Cancel); the board then refreshes. On a Buzz without the embedded thread,
-**Ask agent** opens the DM instead.
+**Ask agent** is a beta and is off by default. Turn on **View → Try Ask agent (beta)**
+(remembered for you on this device) to get it; turn it off and the button, the panel
+and the agent tools `linear_create_issue`, `linear_add_comment`, `linear_current_view`
+and `linear_list_teams` stop working at once (those tools then refuse and change or
+share nothing).
+
+With the beta on, **Ask agent**, after **View**, opens a chat with your own agent
+running in this Buzz as a tab beside issue tabs: a **Linear** thread in your DM with it
+(the DM is created only when you send the first message; **Open in DM** leads there).
+The chip **Viewing Growth board** or **Viewing GRO-1449** shares what you are looking
+at through the read-only `linear_current_view` tool, but only with that thread and only
+while the tab is open; **×** stops sharing. The agent can list teams, create issues,
+comment and move issues. Every change, including **Move** (also with the beta off),
+asks you first in a Buzz notice that starts with the team key or issue ID, says where
+it was asked (**Asked in DM with …** or **Asked in #channel**) and quotes the first
+300 characters of the description or comment (**… N more characters not shown**).
+Descriptions and comments over 2,000 characters are refused. **Allow** is the only
+yes; **Cancel**, dismissing it, no answer in two minutes, or Linear being turned off
+or updated counts as Cancel. The board then refreshes. On a Buzz without the embedded
+thread, **Ask agent** opens the DM instead.
 
 Each lane's **⋯** button has **Hide lane**. Hidden lanes leave the board and
 **Jump to lane**, and the same states are hidden as groups in the List view

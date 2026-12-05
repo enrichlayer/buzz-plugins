@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { apply, commentInput, createIssueInput, localAgents, viewLabel, AGENT_STORAGE } from "./plugin.js";
+import { apply, commentInput, createIssueInput, localAgents, noticeText, viewLabel, AGENT_BETA_STORAGE, AGENT_STORAGE, CONFIRM_TIMEOUT_MS } from "./plugin.js";
 
 const h = React.createElement;
 const GROWTH = "11111111-1111-4111-8111-111111111111";
@@ -38,20 +38,34 @@ function linearApi() {
   return { request, requests, names: () => requests.map((item) => item.name) };
 }
 
-/** Buzz's relay session as Linear sees it: channels, and directMessages.open that creates the DM. */
-function fakeSession({ dm = false } = {}) {
+/**
+ * Buzz's relay session as Linear sees it: channels, and directMessages.open that creates the DM. The channel methods
+ * use `this`, so a detached call fails as it could in Buzz; `calls` counts what Linear asked of the channel list.
+ */
+function fakeSession({ dm = false, loading = false } = {}) {
   const listeners = new Set();
-  let value = { channels: dm ? [{ id: "dm-1", channelType: "dm", participants: ["agent-1"] }] : [] };
+  const calls = { list: 0, subscribeList: 0, ensureList: 0 };
   const opened = [];
+  const channels = {
+    value: { status: loading ? "loading" : "ready", channels: dm ? [{ id: "dm-1", channelType: "dm", participants: ["agent-1"] }] : [] },
+    listeners,
+    list() { calls.list += 1; return this.value; },
+    ensureList() { calls.ensureList += 1; },
+    subscribeList(listener) { calls.subscribeList += 1; this.listeners.add(listener); return () => this.listeners.delete(listener); },
+    finishLoading(extra) {
+      this.value = { status: "ready", channels: [...this.value.channels, ...extra] };
+      for (const listener of [...this.listeners]) listener();
+    },
+  };
   return {
-    opened,
+    opened, calls, channels,
     session: {
       viewer: "me",
-      channels: { list: () => value, subscribeList: (listener) => { listeners.add(listener); return () => listeners.delete(listener); } },
+      channels,
       directMessages: {
         async open([pubkey]) {
           opened.push(pubkey);
-          value = { channels: [...value.channels, { id: "dm-1", channelType: "dm", participants: [pubkey] }] };
+          channels.value = { status: "ready", channels: [...channels.value.channels, { id: "dm-1", channelType: "dm", participants: [pubkey] }] };
           for (const listener of listeners) listener();
           return "dm-1";
         },
@@ -62,12 +76,14 @@ function fakeSession({ dm = false } = {}) {
 
 const coop = { pubkey: "agent-1", name: "Coop's Local Agent", owner: "me" };
 function page(t, { agents = [coop, { pubkey: "agent-2", name: "Second", owner: "me" }, { pubkey: "hosted", name: "Hosted", owner: "me" }],
-  running = ["agent-1", "agent-2"], thread = true, notice = "allow", dm = false, notices = true } = {}) {
+  running = ["agent-1", "agent-2"], thread = true, notice = "allow", dm = false, loading = false, notices = true, beta = true } = {}) {
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   localStorage.setItem("enrichlayer.linear.api-key.v1", "lin_api_test");
+  if (beta) localStorage.setItem(AGENT_BETA_STORAGE, JSON.stringify({ me: true }));
   const api = linearApi();
-  const fake = fakeSession({ dm });
+  const fake = fakeSession({ dm, loading });
+  const disposers = [];
   const connection = { status: "ready", scope: "https://relay.test:me", session: fake.session };
   const tools = {};
   const shown = [];
@@ -95,7 +111,12 @@ function page(t, { agents = [coop, { pubkey: "agent-2", name: "Second", owner: "
       snapshot: (() => { const value = { agents, running: running.map((pubkey) => ({ pubkey })) }; return () => value; })(),
       subscribe: () => () => {},
     },
-    reflect: { get: (name) => (name === "notices" && notices ? { show: async (content, options) => { shown.push({ content, options }); return notice ?? undefined; } } : undefined) },
+    effect: (setup) => { const dispose = setup(); if (typeof dispose === "function") disposers.push(dispose); },
+    // `notice` is the answer, or a function (content, options) => Promise for notices that take their time.
+    reflect: { get: (name) => (name === "notices" && notices ? { show: async (content, options) => {
+      shown.push({ content, options });
+      return typeof notice === "function" ? notice(content, options) : notice ?? undefined;
+    } } : undefined) },
     conversation: { ui: thread ? { Thread } : {}, publish: async (session, message) => { published.push(message); return "root-1"; } },
     navigation: { open: async (target) => { navigated.push(target); return { status: "opened" }; } },
   };
@@ -108,6 +129,7 @@ function page(t, { agents = [coop, { pubkey: "agent-2", name: "Second", owner: "
   });
   return {
     api, fake, tools, shown, published, navigated, threads,
+    deactivate() { for (const dispose of disposers.splice(0).reverse()) dispose(); },
     async open() { await React.act(async () => root.render(h(ctx.page.component, {}))); await settle(() => document.querySelector(".el-agent-button"), "page"); },
     async close() { await React.act(() => root.unmount()); root = createRoot(document.querySelector("main")); },
   };
@@ -128,7 +150,12 @@ async function type(element, value) {
     element.dispatchEvent(new window.Event("keyup", { bubbles: true }));
   });
 }
-const run = (tool, args) => tool.call({ signal: new AbortController().signal }, {}, args);
+const run = (tool, args, context = {}) => tool.call({ signal: new AbortController().signal }, context, args);
+const thenSettled = () => new Promise((resolve) => setImmediate(resolve));
+async function until(condition, label) {
+  for (let i = 0; i < 50 && !condition(); i += 1) await thenSettled();
+  assert.ok(condition(), label);
+}
 
 test("Ask agent: the pill sits after View, opens the agent as a tab and closes it again", async (t) => {
   const p = page(t);
@@ -208,22 +235,79 @@ test("Ask agent on older Buzz without a DM yet: a note instead of creating one",
   assert.match(document.querySelector(".el-agent-note").textContent, /Message Coop's Local Agent once in Buzz/);
 });
 
-test("linear_current_view: scope, view and selection while the page is open; × stops sharing", async (t) => {
+test("linear_current_view: shares only with the owner's Linear thread while the Ask agent tab is open; × stops sharing", async (t) => {
   const p = page(t);
-  const view = async () => JSON.parse(await run(p.tools.linear_current_view, {}));
+  const fromThread = { channel: "dm-1", root: "root-1" };
+  const view = async (context = fromThread) => JSON.parse(await run(p.tools.linear_current_view, {}, context));
   assert.deepEqual(await view(), { shared: false, reason: "The Linear page is not open." });
   await p.open();
-  assert.deepEqual(await view(), { shared: true, scope: { type: "my_issues" }, view: "list", search: null, selectedIssue: null });
+  assert.deepEqual(await view(), { shared: false, reason: "The owner's Ask agent tab in Linear is not open." }, "nothing is shared by default");
   await click(button("Board"));
-  assert.equal((await view()).view, "board");
   await click(document.querySelector(".el-agent-button"));
+  assert.equal((await view()).shared, false, "no Linear thread yet");
+  await click(button("What’s blocked?"));
+  await click(button("Send"));
+  await settle(() => document.querySelector("[data-thread]"), "thread");
+  assert.deepEqual(await view(), { shared: true, scope: { type: "my_issues" }, view: "board", search: null, selectedIssue: null });
+  assert.equal((await view({ channel: "dm-1", root: "elsewhere" })).shared, false);
+  assert.deepEqual(await view({ channel: "general", root: "root-1" }), { shared: false,
+    reason: "The view is shared only with the owner's Linear thread in their DM with this agent, and this request came from elsewhere." });
   assert.equal(document.querySelector("[data-context]").textContent, "Viewing My issues board×");
   await click(button("Stop sharing what you are viewing"));
   assert.deepEqual(await view(), { shared: false, reason: "The owner stopped sharing their Linear view." });
   await click(button("Share what you are viewing"));
   assert.equal((await view()).shared, true);
+  await click(document.querySelector(".el-agent-button"));
+  assert.deepEqual(await view(), { shared: false, reason: "The owner's Ask agent tab in Linear is not open." });
   await p.close();
   assert.equal((await view()).shared, false);
+});
+
+test("Ask agent (beta) is off by default: no button, no panel, no channel list, and the new tools refuse", async (t) => {
+  const p = page(t, { beta: false, dm: true });
+  await React.act(async () => {});
+  await p.open().catch(() => {});
+  await settle(() => document.querySelector(".el-view-menu"), "view menu");
+  assert.equal(document.querySelector(".el-agent-button"), null);
+  assert.equal(document.querySelector("[data-workspace]"), null);
+  assert.deepEqual(p.fake.calls, { list: 0, subscribeList: 0, ensureList: 0 }, "nothing in the agent path runs");
+  const off = { message: "Linear: Ask agent (beta) is off for this person; nothing was changed. Ask them to turn it on in Linear → View if they want this." };
+  await assert.rejects(run(p.tools.linear_create_issue, { teamId: GROWTH, title: "New" }), off);
+  await assert.rejects(run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Hi" }), off);
+  await assert.rejects(run(p.tools.linear_list_teams, {}), /Ask agent \(beta\) is off for this person; nothing was shared\./);
+  assert.deepEqual(JSON.parse(await run(p.tools.linear_current_view, {}, { channel: "dm-1", root: "root-1" })), { shared: false,
+    reason: "Ask agent (beta) is off for this person; nothing was shared. Ask them to turn it on in Linear → View if they want this." });
+  assert.equal(p.shown.length, 0);
+  assert.deepEqual(p.api.names().filter((name) => name !== "Assigned" && name !== "WorkflowStates"), []);
+  // The existing move tool still works, and asks first.
+  await run(p.tools.linear_set_issue_state, { id: ISSUE, stateId: REVIEW });
+  assert.equal(p.shown.length, 1);
+  // Turning it on in View shows the button at once and is remembered for this person.
+  const toggle = document.querySelector("input[aria-label^='Try Ask agent (beta)']");
+  assert.equal(toggle.checked, false);
+  await click(toggle);
+  await settle(() => document.querySelector(".el-agent-button"), "button after turning the beta on");
+  assert.deepEqual(JSON.parse(localStorage.getItem(AGENT_BETA_STORAGE)), { me: true });
+  assert.ok(JSON.parse(await run(p.tools.linear_list_teams, {})).length);
+  await click(document.querySelector(".el-agent-button"));
+  assert.ok(document.querySelector("[data-workspace]"));
+  await click(document.querySelector("input[aria-label^='Try Ask agent (beta)']"));
+  assert.equal(document.querySelector(".el-agent-button"), null);
+  assert.equal(document.querySelector("[data-workspace]"), null);
+  assert.deepEqual(JSON.parse(localStorage.getItem(AGENT_BETA_STORAGE)), {});
+});
+
+test("Ask agent: the first send waits for Buzz's channel list, so an existing DM is reused, not opened again", async (t) => {
+  const p = page(t, { loading: true });
+  await p.open();
+  await click(document.querySelector(".el-agent-button"));
+  await click(button("What’s blocked?"));
+  await click(button("Send"));
+  assert.equal(p.published.length, 0, "nothing is sent while the list loads");
+  await React.act(async () => p.fake.channels.finishLoading([{ id: "dm-old", channelType: "dm", participants: ["agent-1"] }]));
+  await settle(() => document.querySelector("[data-thread]"), "thread");
+  assert.deepEqual(p.fake.opened, []);
+  assert.equal(p.published[0].channelId, "dm-old");
 });
 
 test("viewLabel: an open issue first, then a search, then the board or list", () => {
@@ -239,21 +323,37 @@ test("localAgents: only running agents, the viewer's own first; hosts without ru
   assert.deepEqual(localAgents(null, "me"), []);
 });
 
-test("linear_create_issue: asks first with the issue's team, state and priority, then creates and refreshes the board", async (t) => {
-  const p = page(t);
+const ACTIONS = [{ id: "cancel", label: "Cancel" }, { id: "allow", label: "Allow", prominent: true }];
+
+test("linear_create_issue: asks first with the team key first, where it was asked, and the description; then creates and refreshes", async (t) => {
+  const p = page(t, { dm: true });
   await p.open();
   const before = p.api.names().filter((name) => name === "Assigned").length;
-  const result = JSON.parse(await run(p.tools.linear_create_issue, { teamId: GROWTH, title: " Add UTM tracking to the pricing page ", stateId: BACKLOG, priority: 2 }));
+  const result = JSON.parse(await run(p.tools.linear_create_issue, { teamId: GROWTH, title: " Add UTM tracking to the pricing page ", stateId: BACKLOG, priority: 2,
+    description: "Tag every pricing link\n\nwith utm_source." }, { channel: "dm-1", root: "root-1" }));
   assert.deepEqual(p.shown[0].content, {
-    title: "Create GRO issue “Add UTM tracking to the pricing page” in Growth?",
-    description: "Backlog · High priority · no assignee",
-    actions: [{ id: "cancel", label: "Cancel" }, { id: "allow", label: "Allow", prominent: true }],
+    title: "GRO · Create issue “Add UTM tracking to the pricing page”?",
+    description: "Asked in DM with Coop's Local Agent · Growth · Backlog · High priority · no assignee · Description: “Tag every pricing link with utm_source.”",
+    actions: ACTIONS,
   });
   assert.ok(p.shown[0].options.signal instanceof AbortSignal);
   assert.deepEqual(p.api.requests.find((item) => item.name === "CreateIssue").variables.input,
-    { teamId: GROWTH, title: "Add UTM tracking to the pricing page", stateId: BACKLOG, priority: 2 });
+    { teamId: GROWTH, title: "Add UTM tracking to the pricing page", description: "Tag every pricing link\n\nwith utm_source.", stateId: BACKLOG, priority: 2 });
   assert.equal(result.id, "new-id");
   await settle(() => p.api.names().filter((name) => name === "Assigned").length > before, "the list reads again after the write");
+});
+
+test("Notices quote the first 300 characters of a description or comment and say how many more there are", async (t) => {
+  const p = page(t, { notice: "cancel" });
+  const long = `${"a".repeat(299)} ${"b".repeat(400)}`;
+  await assert.rejects(run(p.tools.linear_create_issue, { teamId: GROWTH, title: "New", description: long }, { channel: "general" }), /did not allow/);
+  assert.equal(p.shown[0].content.description,
+    `Asked in a conversation this Buzz cannot name · Growth · Team’s default state · No priority · no assignee · Description: “${"a".repeat(299)}” … 400 more characters not shown`);
+  await assert.rejects(run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "c".repeat(1_500) }), /did not allow/);
+  assert.equal(p.shown[1].content.description, `Asked outside a Buzz conversation · Comment: “${"c".repeat(300)}” … 1,200 more characters not shown`);
+  await assert.rejects(run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "c".repeat(2_001) }), /at most 2,000 characters .*shorten it/);
+  await assert.rejects(run(p.tools.linear_create_issue, { teamId: GROWTH, title: "New", description: "d".repeat(2_001) }), /at most 2,000 characters .*shorten it/);
+  assert.equal(p.shown.length, 2, "a refused body never reaches a notice");
 });
 
 for (const [name, answer] of [["Cancel", "cancel"], ["dismissing the notice", null]]) {
@@ -261,14 +361,76 @@ for (const [name, answer] of [["Cancel", "cancel"], ["dismissing the notice", nu
     const p = page(t, { notice: answer });
     const refused = /did not allow this change/;
     await assert.rejects(run(p.tools.linear_create_issue, { teamId: GROWTH, title: "New", assigneeId: PERSON }), refused);
-    assert.equal(p.shown[0].content.description, "Team’s default state · No priority · Sam");
+    assert.equal(p.shown[0].content.description, "Asked outside a Buzz conversation · Growth · Team’s default state · No priority · Sam · No description");
     await assert.rejects(run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Looks good" }), refused);
-    assert.deepEqual(p.shown[1].content, { title: "Comment on GRO-1449?", description: "“Looks good”", actions: p.shown[1].content.actions });
+    assert.deepEqual(p.shown[1].content, { title: "GRO-1449 · Comment on “Fix pricing page”?",
+      description: "Asked outside a Buzz conversation · Comment: “Looks good”", actions: ACTIONS });
     await assert.rejects(run(p.tools.linear_set_issue_state, { id: ISSUE, stateId: REVIEW }), refused);
-    assert.deepEqual(p.shown[2].content.title, "Move GRO-1449 to In Review?");
+    assert.deepEqual(p.shown[2].content, { title: "GRO-1449 · Move to In Review?",
+      description: "Asked outside a Buzz conversation · “Fix pricing page” · now Backlog", actions: ACTIONS });
     assert.equal(p.api.names().some((item) => ["CreateIssue", "AddComment", "UpdateIssueState"].includes(item)), false);
   });
 }
+
+test("A notice that is never answered is refused after two minutes even if Buzz ignores the signal; a late Allow does nothing", async (t) => {
+  let answer;
+  const p = page(t, { notice: () => new Promise((resolve) => { answer = resolve; }) });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const call = run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Late" });
+  await until(() => p.shown.length === 1, "notice shown");
+  t.mock.timers.tick(CONFIRM_TIMEOUT_MS);
+  await assert.rejects(call, /did not answer within two minutes.*Nothing was changed/);
+  assert.equal(p.shown[0].options.signal.aborted, true, "Buzz is told to close the notice");
+  answer("allow");
+  await thenSettled();
+  assert.equal(p.api.names().includes("AddComment"), false);
+});
+
+test("Turning Linear off or updating it while a notice is open refuses the write and closes the notice", async (t) => {
+  let answer;
+  const p = page(t, { notice: () => new Promise((resolve) => { answer = resolve; }) });
+  const call = run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Bye" });
+  await until(() => p.shown.length === 1, "notice shown");
+  p.deactivate();
+  await assert.rejects(call, /turned off or updated before the owner answered.*Nothing was changed/);
+  assert.equal(p.shown[0].options.signal.aborted, true);
+  answer("allow");
+  await thenSettled();
+  assert.equal(p.api.names().includes("AddComment"), false);
+  await assert.rejects(run(p.tools.linear_set_issue_state, { id: ISSUE, stateId: REVIEW }), /turned off or updated/);
+  assert.equal(p.shown.length, 1);
+});
+
+test("Cancelling the agent's call while the notice is open refuses it", async (t) => {
+  const p = page(t, { notice: () => new Promise(() => {}) });
+  const controller = new AbortController();
+  const call = p.tools.linear_add_comment.call({ signal: controller.signal }, {}, { issueId: "GRO-1449", body: "Stop" });
+  await until(() => p.shown.length === 1, "notice shown");
+  controller.abort(new Error("stopped by the agent"));
+  await assert.rejects(call, /stopped by the agent/);
+  assert.equal(p.shown[0].options.signal.aborted, true);
+  assert.equal(p.api.names().includes("AddComment"), false);
+});
+
+test("Two writes waiting at once: each Allow approves only its own write", async (t) => {
+  const answers = [];
+  const p = page(t, { notice: () => new Promise((resolve) => { answers.push(resolve); }) });
+  const first = run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "First" });
+  const second = run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Second" });
+  await until(() => answers.length === 2, "two notices");
+  assert.deepEqual(p.shown.map((item) => item.content.description), ["Asked outside a Buzz conversation · Comment: “First”", "Asked outside a Buzz conversation · Comment: “Second”"]);
+  answers[1]("cancel");
+  await assert.rejects(second, /did not allow/);
+  answers[0]("allow");
+  await first;
+  assert.deepEqual(p.api.requests.filter((item) => item.name === "AddComment").map((item) => item.variables.body), ["First"]);
+});
+
+test("Notice text is cleaned: control, zero-width and bidi characters go, whitespace collapses, untrusted text is shortened", () => {
+  assert.equal(noticeText("Fix\u202e gnp.exe\u200b\n\n  now\u00a0\u00a0ok\u0007"), "Fix gnp.exe now ok");
+  assert.equal(noticeText("x".repeat(200), 80), `${"x".repeat(79)}…`);
+  assert.equal(noticeText("😀".repeat(100), 80).length, 79 * 2 + 1, "never splits a character");
+});
 
 test("Writes refuse when Buzz cannot ask the owner (no notices)", async (t) => {
   const p = page(t, { notices: false });
@@ -300,6 +462,11 @@ test("Create and comment inputs are validated before anything is read or asked",
   assert.throws(() => createIssueInput({ teamId: GROWTH, title: "x", stateId: "Backlog" }), /stateId must be/);
   assert.throws(() => createIssueInput({ teamId: GROWTH, title: "x", assigneeId: "sam" }), /assigneeId must be/);
   assert.throws(() => createIssueInput({ teamId: GROWTH, title: "x", description: 3 }), /description must be text/);
+  for (const title of ["Fix\u202etxt.exe", "Fix\u200btypo", "Two\nlines", "Bell\u0007", "Isolate\u2066x\u2069"]) {
+    assert.throws(() => createIssueInput({ teamId: GROWTH, title }), /title must not contain line breaks, control, invisible or text-direction characters/, JSON.stringify(title));
+  }
+  assert.throws(() => commentInput({ issueId: "GRO-1", body: "x".repeat(2_001) }), /at most 2,000 characters/);
+  assert.equal(commentInput({ issueId: "GRO-1", body: "x".repeat(2_000) }).body.length, 2_000);
   assert.deepEqual(createIssueInput({ teamId: GROWTH, title: " x ", description: "  " }), { teamId: GROWTH, title: "x" });
   assert.throws(() => commentInput({ issueId: "not an id", body: "x" }), /issueId must be/);
   assert.throws(() => commentInput({ issueId: "GRO-1", body: " " }), /body must contain/);
