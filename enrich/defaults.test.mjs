@@ -325,3 +325,11 @@ test("the wordmark turns white under Buzz's real dark-mode marker, data-color-mo
   const source = readFileSync(new URL("./plugin.js", import.meta.url), "utf8");
   assert.match(source, /\$\{R\}\[data-color-mode="dark"\] \[data-el-enrich\] \.el-enrich-wordmark, .* \{ fill: #fff; \}/);
 });
+
+test("a profile lookup saved with its whole URL as the label is shown by its handle", async () => {
+  const { withHandleLabel } = await import("./plugin.js");
+  const old = { key: "profile:satyanadella", kind: "profile", value: "https://www.example.com/in/satyanadella/", label: "example.com/in/satyanadella", at: 1 };
+  assert.equal(withHandleLabel(old).label, "satyanadella");
+  const email = { key: "email:a@b.co", kind: "email", value: "a@b.co", label: "a@b.co", at: 1 };
+  assert.equal(withHandleLabel(email), email);
+});
