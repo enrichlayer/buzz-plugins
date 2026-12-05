@@ -84,12 +84,19 @@ test("fixture: the published policy checks out with EL Hub's own signer", async 
 test("Buzz 1.0.1 (no updater): Update opens Buzz's review at the published pin; an informational notice leads with what works", async () => {
   const t = setup();
   try {
+    // Before EL Hub's first run says this Buzz has no updater, nothing claims Linear is behind.
+    assert.match(text(t.row("enrichlayer.linear")), /Checking…/);
+    assert.equal(find(t.row("enrichlayer.linear"), (n) => n.props?.["data-el-action"] === "update").length, 0);
+    firstRun(t);
+    await settleUntil(() => find(t.row("enrichlayer.linear"), (n) => n.props?.["data-el-action"] === "update").length > 0);
     find(t.row("enrichlayer.linear"), (n) => n.props?.["data-el-action"] === "update")[0].props.onClick();
     await settleUntil(() => t.requests.length > 0 && !/Updating/.test(text(t.row("enrichlayer.linear"))));
     const pin = PINS.get("enrichlayer.linear");
     assert.deepEqual(t.requests, [{ repository: pin.repository, reference: "main", path: "linear", commit: pin.commit }]);
-    await settleUntil(() => /Up to date/.test(text(t.row("enrichlayer.linear"))));
-    assert.match(text(t.row("enrichlayer.linear")), /Up to date/);
+    // Moved to the pin and announcing EL Hub's baked version: no longer behind, but versions never say "Up to date".
+    await settleUntil(() => !/Update available/.test(text(t.row("enrichlayer.linear"))));
+    assert.match(text(t.row("enrichlayer.linear")), /Not checked/);
+    assert.doesNotMatch(text(t.row("enrichlayer.linear")), /Update available|Up to date/);
     assert.doesNotMatch(text(t.view()), /Install the current stable Buzz|reopen Buzz/, "never told to reinstall Buzz");
 
     const notice = find(t.view(), (n) => n.props?.["data-el-section"] === "silent-updates")[0];

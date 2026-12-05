@@ -238,7 +238,7 @@ test("versions decide: a plugin that announces no version is an old copy that EL
       // The team policy ignores the installed reference (managed.rs state), so the silent run moves it; no reinstall.
       assert.match(text(row("enrichlayer.linear")), /EL Hub moves old copies to the current version by itself shortly after it starts; nothing to do\./);
       assert.doesNotMatch(text(tree), /reinstall|install it again|Delete/i);
-      assert.match(text(row("enrichlayer.annotations")), /Up to date/);
+      assert.match(text(row("enrichlayer.annotations")), /Not checked/, "announcing the baked version is not behind; only the updater says Up to date");
       assert.doesNotMatch(text(tree), /Installed from the old repo or the v1\.0\.0 tag/, "the old caveat is gone");
     } finally { m.stop(); }
   } finally {

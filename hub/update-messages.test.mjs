@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 
 import {
-  BUZZ_VERSIONS_ASSET, CATALOG, POLICY_MARKER, POLICY_TAG, RELEASES, STATUS_D, STATUS_KIND, SUMS_MARKER, VERSION_KEY_PREFIX,
+  BUZZ_VERSIONS_ASSET, CATALOG, POLICY_MARKER, POLICY_TAG, RELEASES, STATUS_D, STATUS_KIND, SUMS_MARKER, UPDATER_VERDICT_KEY_PREFIX, VERSION_KEY_PREFIX,
   buildStatusPayload, buildTeamRows, isStableVersion, parseBuzzVersions, parseStatusEvent, personDetails, reportKey, OTHER_COPY_TEXT,
   runSilentUpdate, silentBuzz, statusCounts, statusLine, statusTitle, teamStatusLine, teamSummary, unsupportedBuzzText, updateNotifications, updateOffer, awaitsBuzzodz, unsupportedBuzzDetail,
   SILENT_PROBLEMS, ageText, nonMacText, otherSourceText, silentProblem, lastCheckText,
@@ -219,7 +219,9 @@ test("Update on a Mac whose policy check fails: no Settings with nothing to offe
   const nav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   Object.defineProperty(globalThis, "navigator", { value: MAC, configurable: true, writable: true });
   const saved = globalThis.localStorage;
-  globalThis.localStorage = mapStorage(announced(new Map([[`${VERSION_KEY_PREFIX}enrichlayer.linear`, JSON.stringify({ v: 1, at: 1 })]])));
+  // An earlier session's updater run left Linear held for review (a saved verdict for what it still announces).
+  globalThis.localStorage = mapStorage(announced(new Map([[`${VERSION_KEY_PREFIX}enrichlayer.linear`, JSON.stringify({ v: 1, at: 1 })],
+    [`${UPDATER_VERDICT_KEY_PREFIX}enrichlayer.linear`, JSON.stringify({ update: "available", policySha: null, version: 1 })]])));
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   const opened = [];
   // The policy is signed by a test key, not EL Hub's signer: the run fails closed.

@@ -516,12 +516,13 @@ test("versions: semantic versions compare by number; any old integer is older th
   assert.equal(compareVersions("1.0.0", "1.0.0"), 0);
   for (const old of [1, 13, 50, 51, 999]) assert.ok(compareVersions(old, "1.0.0") < 0 && compareVersions("1.0.0", old) > 0, `v${old} older than 1.0.0`);
   assert.ok(compareVersions(13, 50) < 0);
-  // Locally: a plugin still announcing only an integer runs pre-reset code, so it is behind the 1.0.0 catalog.
-  const state = (version) => pluginUpdateState({ id: "enrichlayer.linear", status: "installed", source: "git", origin: "main", snapshot: null, now: 1, version, latestVersion: "1.0.0" }).update;
+  // Locally, where the updater cannot run: a plugin still announcing only an integer runs pre-reset code, so it is
+  // behind the 1.0.0 catalog; the same or a newer version is not behind, but versions never say "current".
+  const state = (version) => pluginUpdateState({ id: "enrichlayer.linear", status: "installed", source: "git", origin: "main", snapshot: null, now: 1, version, latestVersion: "1.0.0", updaterless: true }).update;
   assert.equal(state(13), "available");
   assert.equal(state(51), "available");
-  assert.equal(state("1.0.0"), "current");
-  assert.equal(state("1.0.1"), "current");
+  assert.equal(state("1.0.0"), "unknown");
+  assert.equal(state("1.0.1"), "unknown");
   assert.equal(state(undefined), "pinned");
 });
 

@@ -113,13 +113,17 @@ test("update verdict comes from Buzz's own checker and never infers current from
   assert.equal(updateRefreshDue({ status: "stale", checkedAt: NOW - H }, 0, NOW), false);
   assert.equal(updateRefreshDue({ status: "stale", checkedAt: NOW - UPDATE_REFRESH_MS }, NOW - H, NOW), false, "Hub tried an hour ago");
   assert.equal(updateRefreshDue({ status: "stale", checkedAt: NOW - UPDATE_REFRESH_MS }, NOW - UPDATE_REFRESH_MS, NOW), true);
-  // With a latest version known, the versions decide; Buzz's candidate still wins for its token.
+  // A team plugin (in the baked list): only the updater's verdict decides; where the updater cannot run, a lower
+  // announced version is behind and versions never say current. Buzz's candidate still wins for its token.
   const v = { ...base, snapshot: { ...fresh, status: "stale" }, latestVersion: 5 };
-  assert.equal(pluginUpdateState({ ...v, version: 3 }).update, "available", "a lower announced version is out of date");
-  assert.deepEqual(pluginUpdateState({ ...v, version: 3 }), { revision: rev, version: 3, latestVersion: 5, update: "available" });
-  assert.equal(pluginUpdateState({ ...v, version: 5 }).update, "current", "the latest version is current even with a stale check");
-  assert.equal(pluginUpdateState({ ...v, version: 6 }).update, "current", "newer than this EL Hub's catalog");
-  assert.equal(pluginUpdateState({ ...v, version: undefined }).update, "pinned", "nothing announced: code from before the version stamps");
+  assert.deepEqual(pluginUpdateState({ ...v, version: 3 }), { revision: rev, version: 3, latestVersion: 5, update: "unknown" }, "no updater verdict: no badge");
+  assert.equal(pluginUpdateState({ ...v, snapshot: fresh, version: 5 }).update, "unknown", "Buzz's checker is off for team plugins: its silence is no verdict");
+  assert.deepEqual(pluginUpdateState({ ...v, version: 3, updater: "current" }), { revision: rev, version: 3, latestVersion: 5, update: "current" });
+  const off = { ...v, updaterless: true };
+  assert.equal(pluginUpdateState({ ...off, version: 3 }).update, "available", "no updater: a lower announced version is out of date");
+  assert.equal(pluginUpdateState({ ...off, version: 5 }).update, "unknown", "no updater: the baked version is not behind, but not Up to date either");
+  assert.equal(pluginUpdateState({ ...off, version: 6 }).update, "unknown", "newer than this EL Hub's catalog");
+  assert.equal(pluginUpdateState({ ...off, version: undefined }).update, "pinned", "nothing announced: code from before the version stamps");
   assert.equal(pluginUpdateState({ ...v, version: 5, snapshot: { ...fresh, candidates: [cand] } }).update, "available");
   assert.equal(pluginUpdateState({ ...v, version: 5, origin: "pinned" }).update, "pinned", "a tag install stays pinned");
 });
@@ -425,8 +429,8 @@ test("reporter publishes one 30315 report, skips unchanged, re-sends on change",
   assert.deepEqual(Object.keys(body).sort(), ["catalog", "plugins", "updatedAt", "v"]);
   assert.equal(body.v, 2);
   assert.deepEqual(body.plugins["enrichlayer.deck"], { state: "not-installed" });
-  assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", update: "current", version: 11, semver: LATEST_VERSIONS["enrichlayer.linear"] },
-    "host without update API: the announced version decides");
+  assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", update: "unknown", version: 11, semver: LATEST_VERSIONS["enrichlayer.linear"] },
+    "host without update API or updater: the announced version is published, and no version says current");
   assert.deepEqual(body.catalog, CATALOG.map((c) => c.id));
   a.stop();
 
@@ -449,7 +453,7 @@ test("reporter publishes one 30315 report, skips unchanged, re-sends on change",
   b.stop();
 });
 
-test("reporter never asks Buzz's checker, publishes update flags, keeps current while a check ages", async (t) => {
+test("reporter never asks Buzz's checker, publishes update flags, nothing changes while a check ages", async (t) => {
   t.after(() => { mock.timers.reset(); delete globalThis.localStorage; });
   mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
@@ -490,13 +494,14 @@ test("reporter never asks Buzz's checker, publishes update flags, keeps current 
   const v = (id) => LATEST_VERSIONS[id];
   assert.deepEqual(body.plugins["enrichlayer.deck"], { state: "installed", revision: "dddddddddddd", update: "available", latest: "999999999999", version: 3, semver: v("enrichlayer.deck") },
     "Buzz's candidate still wins");
-  assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", revision: "eeeeeeeeeeee", update: "current", version: 11, semver: v("enrichlayer.linear") });
-  assert.equal(body.plugins["enrichlayer.coding"].update, "current", "a folder install at the latest version is current: the versions decide");
+  assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", revision: "eeeeeeeeeeee", update: "unknown", version: 11, semver: v("enrichlayer.linear") },
+    "no updater verdict: the versions never say current");
+  assert.equal(body.plugins["enrichlayer.coding"].update, "unknown", "a folder install at the latest version: no updater verdict");
   assert.equal(body.plugins["enrichlayer.el-buzz-theme"].update, "pinned", "installed from the v1.0.0 tag");
-  assert.equal(body.plugins["enrichlayer.annotations"].update, "current", "kind only: a clean fresh git check counts as current");
+  assert.equal(body.plugins["enrichlayer.annotations"].update, "unknown", "kind only: Buzz's checker is off for team plugins, so a clean fresh check is no verdict");
   assert.ok(!outbox.sent[0].content.includes("tok-deck"));
 
-  // The check ages past Buzz's 1h freshness: the current verdicts hold, so nothing is re-sent.
+  // The check ages past Buzz's 1h freshness: nothing changes, so nothing is re-sent.
   snapshot = { ...snapshot, status: "stale" };
   for (const fn of listeners) fn();
   mock.timers.tick(3000);

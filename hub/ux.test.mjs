@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CATALOG, CHECK_RESULT_KEY, CHECK_RESULT_MS, PROFILE_KIND, ROSTER_KIND, STATUS_D, STATUS_KIND, VERSION, lastCheckedAt, rowChip } from "./plugin.js";
+import { CATALOG, CHECK_RESULT_KEY, CHECK_RESULT_MS, LATEST_VERSIONS, PROFILE_KIND, ROSTER_KIND, STATUS_D, STATUS_KIND, UPDATER_VERDICT_KEY_PREFIX, VERSION, lastCheckedAt, rowChip } from "./plugin.js";
 import { fakeReact, find, mount, render, statefulReact, text } from "./test-helpers.mjs";
 
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -59,6 +59,9 @@ test("pure: rowChip short labels, distinct unknown, lastCheckedAt prefers the ne
   assert.equal(rowChip("installed", "unknown").tone, "unknown");
   assert.equal(rowChip("installed", "unknown").label, "Not checked");
   assert.match(rowChip("installed", undefined).title, /hasn't checked this one/);
+  assert.equal(rowChip("installed", "unknown", true).label, "Checking…", "the first updater run is still to finish");
+  assert.equal(rowChip("installed", "unknown", true).tone, "unknown", "quiet, like Not checked");
+  assert.equal(rowChip("installed", "current", true).label, "Up to date", "a verdict wins over checking");
   assert.equal(rowChip("installed", "pinned").label, "Old version");
   assert.equal(rowChip("absent").label, "Not installed");
   assert.equal(lastCheckedAt({ checkedAt: null }, { a: { checkedAt: 5 }, b: { checkedAt: 9 }, c: {} }), 9, "snapshot reset after an install: the verdict time still stands");
@@ -68,29 +71,35 @@ test("pure: rowChip short labels, distinct unknown, lastCheckedAt prefers the ne
 
 test("plugin row: the action column keeps the same three slots (chip, primary, more) in every state", () => {
   const shapes = [];
+  // Off macOS without an updater verdict, nothing says "Up to date"; a saved updater verdict does.
+  const saved = (update) => globalThis.localStorage.setItem(UPDATER_VERDICT_KEY_PREFIX + A.id, JSON.stringify({ update, policySha: null, version: LATEST_VERSIONS[A.id] }));
   const states = [
     ["not installed", { [A.id]: "absent" }, {}],
-    ["up to date", {}, {}],
+    ["no updater verdict", {}, {}],
+    ["up to date", {}, { saved: "current" }],
     ["folder install, latest version", {}, { source: "folder" }],
     ["update available", {}, { snapshot: { status: "fresh", checkedAt: NOW, errors: [], candidates: [{ token: "t", id: A.id, installedRevision: "1".repeat(64), candidateRevision: "2".repeat(64) }] } }],
   ];
-  for (const [name, override, opts] of states) {
+  for (const [name, override, { saved: verdict, ...opts }] of states) {
+    if (verdict) saved(verdict);
     const p = page({ statuses: { ...allInstalled(), ...override }, ...opts });
     const shape = actionShape(rowOf(p.view(), A.id));
     shapes.push([name, shape.chip, shape.kind, shape.label, shape.more]);
     p.stop();
+    globalThis.localStorage.removeItem(UPDATER_VERDICT_KEY_PREFIX + A.id);
   }
   // EL Hub lists itself first and, being open, is never "Not installed" whatever the installer says.
   const self = page({ statuses: { ...allInstalled(), "enrichlayer.hub": "absent" } });
   const tree = self.view();
   assert.equal(find(tree, (n) => n.type === "li" && n.props?.["data-plugin"])[0].props["data-plugin"], "enrichlayer.hub");
-  assert.deepEqual([actionShape(rowOf(tree, "enrichlayer.hub")).kind, actionShape(rowOf(tree, "enrichlayer.hub")).label], ["chip", "Up to date"]);
+  assert.deepEqual([actionShape(rowOf(tree, "enrichlayer.hub")).kind, actionShape(rowOf(tree, "enrichlayer.hub")).label], ["chip", "Not checked"]);
   assert.match(text(tree), new RegExp(`${CATALOG.filter((c) => c.required).length} of ${CATALOG.filter((c) => c.required).length} installed`));
   self.stop();
   assert.deepEqual(shapes, [
     ["not installed", "Not installed", "button", "Install", ""],
+    ["no updater verdict", "Not checked", "chip", "Not checked", "Uninstall"],
     ["up to date", "Up to date", "chip", "Up to date", "Uninstall"],
-    ["folder install, latest version", "Up to date", "chip", "Up to date", "Uninstall"],
+    ["folder install, latest version", "Not checked", "chip", "Not checked", "Uninstall"],
     ["update available", "Update available", "button", "Update", "Uninstall"],
   ]);
 });
@@ -107,7 +116,7 @@ test("plugin row: Install stays the same button in the same column while busy", 
   finish("installed");
   await settle();
   shape = actionShape(rowOf(p.view(), A.id));
-  assert.deepEqual([shape.kind, shape.label], ["chip", "Up to date"]);
+  assert.deepEqual([shape.kind, shape.label], ["chip", "Not checked"], "installed; only the updater says Up to date");
   p.stop();
 });
 
@@ -135,7 +144,8 @@ test("toolbar: one placement, stable Check for updates label, 'Checking…' show
     tree = renderOnce(main);
     assert.equal(text(check()), "Check for updates", "the button label does not change");
     assert.equal(check().props.disabled, true);
-    assert.equal(text(tree).split("Checking…").length - 1, 1, "Checking… appears once");
+    assert.equal(text(toolbar()).split("Checking…").length - 1, 1, "Checking… appears once in the toolbar");
+    assert.match(text(rowOf(tree, A.id)), /Checking…/, "a row without a verdict is checking too, not Not checked");
     assert.equal(last(), "Checking…");
     release();
     await settle();

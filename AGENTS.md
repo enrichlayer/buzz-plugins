@@ -14,6 +14,18 @@ limits), copies `manifest.json`, `plugin.js`, `LICENSE`, the tests and fixtures,
 repository's `npm test` and Block's checker, commits `Enrich Layer <version>` and prints the push command. Its README,
 listing, assets, fonts and workflows are edited there by hand.
 
+## Pitfalls we have hit (read before releasing)
+
+Each: cause → rule → guard.
+
+- **Manifest too long.** A `description` over Buzz's 280-byte limit made Enrich Layer uninstallable ("no plugin at enrich") → keep manifests within Buzz's limits → `shared/manifest-limits.test.mjs`.
+- **Wrong dark-mode marker.** Buzz's dark mode is `html[data-color-mode="dark"]`; `.dark` is only its design viewer → style and test harnesses set `data-color-mode` → `enrich/defaults.test.mjs` ("the wordmark turns white under Buzz's real dark-mode marker").
+- **EL Hub showed a version nobody runs.** Its baked `LATEST_VERSIONS` goes stale whenever another plugin releases without an EL Hub release, and it once preferred that list and teammates' reports over the plugin's own announcement ("v1.10.2 · Up to date" with 1.11.0 running) → a row's version is the plugin's announcement (baked list only when none); "Up to date" / "Update available" come only from the updater under the signed policy, except that where the updater cannot run an announcement lower than the baked version is "Update available" → `hub/version-truth.test.mjs`, `hub/policy-pin.test.mjs`.
+- **"Not updated yet" right after a release.** The published policy reaches people within about 5 minutes (EL Hub's policy check, `SILENT_POLL_MS`) → check the release time (`gh api "repos/enrichlayer/buzz-plugins/actions/runs?per_page=3"`) before calling it a bug → none (expected behaviour).
+- **Moving a plugin's repository strands everyone.** Buzz never migrates a plugin installed from another repository (`ManagedState::Other`: "installed from another source") → never change a plugin's repository → `policyProblems` (`scripts/managed-policy.mjs`) checks the policy against EL Hub's catalog, not against history: review any `source.repository` change by hand.
+- **The forbidden network name.** Never spell it anywhere (code, docs, commits, reports) → `npm run publish:enrich` refuses files containing any term from its hashed list → `scripts/publish-enrich.test.mjs`.
+- **Enrich Layer release order.** Release here first (push to `main`, managed-policy run green), then `npm run publish:enrich` to the public repository, without asking (see above) → none automated.
+
 ## Design: look native to Buzz
 
 Anything we draw inside Buzz must look like Buzz drew it. A person should not be able to tell where Buzz ends and our plugin begins.

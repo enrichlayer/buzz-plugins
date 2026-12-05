@@ -45,7 +45,10 @@ teammates run and not newer than the current one. Such a release is a MAJOR bump
 - Each plugin announces `{ v: <frozen integer>, semver: "1.0.0", at }` under `enrichlayer.plugin-version:<id>` when it starts.
 - EL Hub's `LATEST_VERSIONS` table (every other plugin's version) is written only when EL Hub itself is bumped
   (`npm run bump -- hub ...`), so other plugins' releases never change EL Hub's files. Between EL Hub releases EL
-  Hub also takes the highest semantic version it sees in teammates' status reports, for every plugin.
+  Hub also takes the highest semantic version it sees in teammates' status reports, for every plugin, in Team status.
+- EL Hub's own rows show the version a plugin announces (the table's only when it announces none), never a
+  teammate's; their "Up to date" / "Update available" come from the updater's verdict under the signed policy, not
+  from versions (where the updater cannot run, an announcement lower than the table's is "Update available").
 - Status reports carry `version` (the plugin's frozen integer) and `semver` per plugin.
 
 ## Transition from the old single numbers
