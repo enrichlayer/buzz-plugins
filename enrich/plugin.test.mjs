@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   parseIdentifier, createHistory, lookupPerson, personRequest, profileSummary, profileSections, compactProfile,
-  creditCostOf, creditText, formatDate, formatDay, dateRange, createBackoff, ageText, cachedMaxAge, readKey, saveKey, removeKey, EnrichError, ERROR_STATES,
+  creditCostOf, creditText, formatDate, formatDay, dateRange, createBackoff, readKey, saveKey, removeKey, EnrichError, ERROR_STATES,
   HISTORY_STORAGE, KEY_STORAGE, HISTORY_MAX, MAX_AGE_SECONDS,
 } from "./plugin.js";
 
@@ -137,7 +137,7 @@ test("API key: saved trimmed, read back, removed; never empty", () => {
   assert.equal(readKey(storage), "");
 });
 
-test("request: one identifier parameter, the documented freshness, no paid sections, Bearer key", () => {
+test("request: one identifier parameter, any cached age (MAX_AGE_SECONDS), no paid sections, Bearer key", () => {
   const params = operation.parameters.map((p) => p.name);
   for (const [input, name] of [["dana-whitfield-demo", "profile"], ["a@b.co", "email"]]) {
     const req = personRequest("sk_test", parseIdentifier(input));
@@ -148,7 +148,12 @@ test("request: one identifier parameter, the documented freshness, no paid secti
     assert.deepEqual([...url.searchParams.keys()], [name, "maxAgeSeconds"]);
     for (const key of url.searchParams.keys()) assert.ok(params.includes(key), key);
   }
-  assert.equal(MAX_AGE_SECONDS, operation.parameters.find((p) => p.name === "maxAgeSeconds").schema.default);
+  // The OpenAPI sets no maximum and no "any age" value, so the cache is always accepted with 10 years (365-day years).
+  const maxAge = operation.parameters.find((p) => p.name === "maxAgeSeconds").schema;
+  assert.deepEqual([maxAge.type, maxAge.minimum, "maximum" in maxAge], ["integer", 0, false]);
+  assert.equal(MAX_AGE_SECONDS, 10 * 365 * 86_400);
+  assert.ok(MAX_AGE_SECONDS <= 2 ** 31 - 1, "fits a 32-bit integer");
+  assert.equal(new URL(personRequest("sk_test", parseIdentifier("a@b.co")).url).searchParams.get("maxAgeSeconds"), "315360000");
   // Every optional paid section defaults to excluded, so leaving them out keeps them excluded.
   for (const name of ["socialLink", "phoneNumber", "personalEmail", "workEmail", "careerInsight", "developerProfile", "activities"]) {
     assert.equal(operation.parameters.find((p) => p.name === name).schema.default, "exclude", name);
@@ -213,9 +218,12 @@ test("lookup: each documented error response becomes its own state", async () =>
   });
   await assert.rejects(lookupPerson({ request: async () => ({ status: 403, body: JSON.stringify({ code: 403, description: "Something new" }) }) }, "k", id), { kind: "refused", message: "Something new" });
   assert.equal(ERROR_STATES.refused.title, "Enrich Layer refused this key");
-  // 409 carries the cached profile's age, for "Use the cached profile".
+  // 409 (should not happen with any cached age accepted) is a plain state: no cached-profile offer.
   const conflict = examples("409")[0];
-  await assert.rejects(lookupPerson({ request: async () => ({ status: 409, body: JSON.stringify(conflict) }) }, "k", id), { kind: "stale", cachedProfileAgeSeconds: 5_184_000 });
+  const stale = await lookupPerson({ request: async () => ({ status: 409, body: JSON.stringify(conflict) }) }, "k", id).catch((error) => error);
+  assert.equal(stale.kind, "stale");
+  assert.equal("cachedProfileAgeSeconds" in stale, false);
+  assert.doesNotMatch(ERROR_STATES.stale.title + ERROR_STATES.stale.advice, /cached/i);
   // Undocumented statuses, an unreadable body, a failed connection, no key.
   await assert.rejects(lookupPerson({ request: async () => ({ status: 402, body: "" }) }, "k", id), { kind: "service" });
   await assert.rejects(lookupPerson({ request: async () => ({ status: 200, body: "<html>" }) }, "k", id), { kind: "service" });
@@ -333,15 +341,6 @@ test("429: exponential backoff, and no request goes out while waiting", async ()
   const capped = createBackoff();
   for (let i = 0; i < 20; i += 1) capped.limited(0);
   assert.equal(capped.waitMs(0), 960_000);
-});
-
-test("409: the cached profile is offered with its age and fetched with a larger maxAgeSeconds", () => {
-  assert.equal(ageText(5_184_000), "60 days");
-  assert.equal(ageText(86_400), "1 day");
-  assert.equal(ageText(7200), "2 hours");
-  assert.equal(cachedMaxAge(5_184_000), 5_187_600);
-  const url = new URL(personRequest("k", parseIdentifier("a@b.co"), { maxAgeSeconds: cachedMaxAge(5_184_000) }).url);
-  assert.equal(url.searchParams.get("maxAgeSeconds"), "5187600");
 });
 
 test("view: meta dates and the rest of the response", () => {

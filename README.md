@@ -900,17 +900,21 @@ Choose **Install** next to **Enrich** under **Optional** in EL Hub (or install t
 `https://api.enrichlayer.com`) and enable it. Open **Enrich** in the sidebar.
 
 1. Paste your Enrich Layer API key (from your Enrich Layer dashboard) and choose
-   **Save key**. **API key and history** replaces it, **Remove key** deletes it.
+   **Save key**. The **Settings** menu beside the search field replaces it (**Replace**),
+   deletes it (**Remove key**) and clears the history (**Clear history**).
 2. Type a LinkedIn profile URL (`linkedin.com/in/<name>`, with or without `www`,
    a trailing slash or a query string), a bare LinkedIn username or an email address,
-   and press **Look up**. The person goes to the top of the history; the full profile
-   (experience, education, location and the rest) opens in the panel beside it.
+   and press Enter or **Look up**. The person goes to the top of the history (a full-width list:
+   name, title, company, LinkedIn or email, when); the full profile (experience, education,
+   location and the rest, and **Data from** the date Enrich Layer recorded it) opens in the panel
+   beside it.
    Looking someone up again refreshes them and moves them to the top.
 3. Ask your Buzz agent to "enrich this contact jane@example.com". It looks the person up
    with your key, tells you who they are and adds them to the same history.
 
-If Enrich Layer cannot fetch a fresh profile but has an older cached one, the panel says how old it
-is and offers **Use the cached profile**. After a rate-limit answer (trial keys allow 2 lookups a
+Every lookup accepts Enrich Layer's cached profile, however old (`maxAgeSeconds` of 10 years), so
+Enrich Layer answers from its cache instead of trying a live fetch; if it still has no profile to
+return, the panel says so plainly. After a rate-limit answer (trial keys allow 2 lookups a
 minute) Enrich waits before sending again, 1 minute at first and twice as long after each further
 limit, up to 16 minutes; it never retries on its own.
 Other errors show Enrich Layer's own reason under a plain title (for example **Out of Enrich

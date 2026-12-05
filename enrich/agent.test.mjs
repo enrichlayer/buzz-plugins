@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { act } from "react";
-import { apply, HISTORY_STORAGE, KEY_STORAGE } from "./plugin.js";
+import { apply, ENRICH_CSS, HISTORY_STORAGE, KEY_STORAGE } from "./plugin.js";
 
 // react-dom decides at load time whether a DOM exists (and how to listen for input), so it loads with one present.
 {
@@ -68,7 +68,7 @@ test("agent tool: looks up directly (no confirmation), saves to the history and 
   assert.equal(buzz.shown.length, 0, "lookups are free for the team: nothing to confirm");
   assert.doesNotMatch(buzz.registered.instructions[0].text + tool.description, /credit|Allow/i);
   assert.equal(buzz.requests.length, 1);
-  assert.match(buzz.requests[0].url, /^https:\/\/api\.enrichlayer\.com\/v3\/person\?profile=dana-whitfield-demo&maxAgeSeconds=2592000$/);
+  assert.match(buzz.requests[0].url, /^https:\/\/api\.enrichlayer\.com\/v3\/person\?profile=dana-whitfield-demo&maxAgeSeconds=315360000$/, "the agent accepts any cached age");
   assert.equal(out.name, "Dana Whitfield");
   assert.doesNotMatch(JSON.stringify(out), /credit/i);
   assert.equal("creditCost" in JSON.parse(storage.getItem(HISTORY_STORAGE))[0], false);
@@ -136,6 +136,18 @@ test("page: search adds to the top of the history and opens the profile in the p
     await act(async () => root.render(h(page.component, {})));
     const doc = dom.window.document;
     assert.deepEqual([...doc.querySelectorAll(".el-enrich-name")].map((n) => n.textContent), ["Old Lookup"]);
+    // Linear's page layout: header, one toolbar row (search field with its icon inside, Look up, Settings), caption, list.
+    const page$ = doc.querySelector("[data-el-enrich] > .el-enrich-page");
+    assert.deepEqual([...page$.children].map((n) => n.className || n.tagName), ["el-enrich-head", "el-enrich-toolbar", "SECTION"]);
+    assert.equal(page$.querySelector(".el-enrich-head h1").textContent, "Enrich");
+    const toolbar = page$.querySelector(".el-enrich-toolbar");
+    assert.ok(toolbar.querySelector('form[role="search"] label.el-enrich-search > svg + input[type="search"]'), "the icon sits inside the field");
+    assert.equal(toolbar.querySelector('form[role="search"] button[type="submit"]').textContent, "Look up");
+    assert.equal(toolbar.querySelector("details.el-enrich-menu > summary").textContent, "Settings");
+    assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "History · 1");
+    assert.deepEqual([...doc.querySelectorAll(".el-enrich-list-head span")].map((n) => n.textContent), ["", "Name", "Title", "Company", "LinkedIn or email", "Looked up"]);
+    assert.deepEqual([...doc.querySelector(".el-enrich-item").children].map((n) => n.className.split(" ")[0]),
+      ["el-enrich-avatar", "el-enrich-name", "el-enrich-headline", "el-enrich-company", "el-enrich-id", "el-enrich-time"]);
     const input = doc.querySelector('input[type="search"]');
     const type = async (value) => act(async () => {
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value").set.call(input, value);
@@ -143,10 +155,13 @@ test("page: search adds to the top of the history and opens the profile in the p
     });
     await type("linkedin.com/in/dana-whitfield-demo/");
     assert.equal(doc.querySelector(".el-enrich-hint").textContent, "LinkedIn profile · linkedin.com/in/dana-whitfield-demo");
+    assert.ok(doc.querySelector(".el-enrich-search button.el-enrich-clear"), "× clears a typed value");
     await act(async () => doc.querySelector('form[role="search"]').dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
     await flush();
     assert.equal(buzz.shown.length, 0, "no confirmation");
+    assert.equal(new URL(buzz.requests[0].url).searchParams.get("maxAgeSeconds"), "315360000", "the page accepts any cached age");
     assert.deepEqual([...doc.querySelectorAll(".el-enrich-name")].map((n) => n.textContent), ["Dana Whitfield", "Old Lookup"]);
+    assert.equal(doc.querySelector(".el-enrich-search button.el-enrich-clear"), null, "the field empties after a lookup");
     const panel = doc.querySelector("[data-workspace]");
     assert.ok(panel, "the panel opened");
     assert.equal(panel.querySelector('[role="tab"]').textContent, "Dana Whitfield");
@@ -162,7 +177,11 @@ test("page: search adds to the top of the history and opens the profile in the p
     await flush();
     assert.equal(doc.querySelector("[data-workspace] [data-error]").getAttribute("data-error"), "rate-limit");
     assert.match(doc.querySelector("[data-workspace] [role=alert] strong").textContent, /Too many lookups/);
-    assert.equal(doc.querySelector('.el-enrich-item[data-state="error"] .el-enrich-meta').textContent, "Too many lookups");
+    assert.equal(doc.querySelector('.el-enrich-item[data-state="error"] .el-enrich-headline').textContent, "Too many lookups");
+    // The caption counts every row shown, the failed one included, and says how many failed.
+    assert.equal(doc.querySelectorAll(".el-enrich-item").length, 3);
+    assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "History · 3");
+    assert.equal(doc.querySelector(".el-enrich-hint").textContent, "1 failed");
     assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE)).map((e) => e.key), ["profile:dana-whitfield-demo", "email:old@example.com"]);
     // Clicking an older row opens it beside the others.
     await act(async () => [...doc.querySelectorAll(".el-enrich-item")].find((b) => b.textContent.includes("Old Lookup")).click());
@@ -191,17 +210,29 @@ test("page: without a key the settings card asks for one; saving it enables sear
     assert.equal(globalThis.localStorage.getItem(KEY_STORAGE), "sk_live_1");
     assert.equal(doc.querySelector('input[type="search"]').disabled, false);
     assert.equal(doc.querySelector('input[type="password"]'), null, "the card closes once the key is saved");
+    // The key and Clear history live in the Settings menu beside the search, drawn while it is open.
+    const menu = doc.querySelector(".el-enrich-toolbar details.el-enrich-menu");
+    await act(async () => { menu.open = true; menu.dispatchEvent(new dom.window.Event("toggle")); });
+    assert.deepEqual([...menu.querySelectorAll(".el-enrich-menu-popup button.el-enrich-menu-item")].map((b) => b.textContent), ["Remove key", "Clear history"]);
+    assert.ok(menu.querySelector('.el-enrich-menu-popup input[type="password"]'));
+    await act(async () => menu.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    assert.equal(menu.open, false, "Escape closes the menu");
+    assert.equal(menu.querySelector(".el-enrich-menu-popup"), null);
+    await act(async () => { menu.open = true; menu.dispatchEvent(new dom.window.Event("toggle")); });
+    await act(async () => [...menu.querySelectorAll("button")].find((b) => b.textContent === "Remove key").click());
+    assert.equal(globalThis.localStorage.getItem(KEY_STORAGE), null);
+    assert.ok(doc.querySelector(".el-enrich-card input[type=password]"), "without a key the page asks for one again");
     await act(async () => root.unmount());
   } finally {
     restore();
   }
 });
 
-test("page: a 409 offers Use the cached profile, which retries once with a larger maxAgeSeconds", async () => {
+test("page and agent: a 409 shows a plain message, no cached-profile button and no retry", async () => {
   const { dom, restore } = installDom();
   try {
     const conflict = { code: 409, name: "Conflict", description: "A fresh profile could not be fetched; a cached profile exists but is older than the requested maxAgeSeconds. Retry the request, or raise maxAgeSeconds to accept the cached profile.", cachedProfileAgeSeconds: 5184000 };
-    const buzz = fakeBuzz({ panels: fakePanels, respond: (req) => (new URL(req.url).searchParams.get("maxAgeSeconds") === "2592000" ? { status: 409, body: JSON.stringify(conflict) } : { status: 200, body: JSON.stringify(fixture) }) });
+    const buzz = fakeBuzz({ panels: fakePanels, respond: () => ({ status: 409, body: JSON.stringify(conflict) }) });
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
     apply(buzz.ctx);
     const root = createRoot(dom.window.document.getElementById("root"));
@@ -214,19 +245,30 @@ test("page: a 409 offers Use the cached profile, which retries once with a large
     });
     await act(async () => doc.querySelector('form[role="search"]').dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
     await flush();
-    assert.equal(doc.querySelector("[data-workspace] [data-error]").getAttribute("data-error"), "stale");
-    const use = [...doc.querySelectorAll("[data-workspace] button")].find((b) => b.textContent === "Use the cached profile");
-    assert.ok(use, "the cached profile is offered");
-    assert.match(doc.querySelector("[data-workspace] [data-error]").textContent, /60 days old/);
-    assert.equal(buzz.requests.length, 1, "no automatic retry");
-    await act(async () => use.click());
-    await flush();
-    assert.equal(buzz.requests.length, 2);
-    assert.equal(new URL(buzz.requests[1].url).searchParams.get("maxAgeSeconds"), "5187600");
-    assert.equal(doc.querySelector("[data-workspace] [data-error]"), null);
-    assert.equal(doc.querySelector("[data-workspace] h1").textContent, "Dana Whitfield");
+    const notice = doc.querySelector("[data-workspace] [data-error]");
+    assert.equal(notice.getAttribute("data-error"), "stale");
+    assert.equal(notice.querySelector("strong").textContent, "No profile available");
+    assert.equal(notice.querySelectorAll("button").length, 0, "no Use the cached profile button");
+    assert.doesNotMatch(notice.textContent, /cached|maxAgeSeconds/i);
+    assert.equal(buzz.requests.length, 1, "no retry");
+    assert.equal(new URL(buzz.requests[0].url).searchParams.get("maxAgeSeconds"), "315360000");
+    await assert.rejects(buzz.registered.tools.enrich_contact.call({}, {}, { identifier: "dana-whitfield-demo" }),
+      { message: "Enrich: No profile available. Enrich Layer could not return a profile for this person just now. Try again later." });
+    assert.equal(new URL(buzz.requests[1].url).searchParams.get("maxAgeSeconds"), "315360000");
     await act(async () => root.unmount());
   } finally {
     restore();
   }
+});
+
+test("styles: the page is full width and the search field has one focus ring", () => {
+  const rule = (selector) => ENRICH_CSS.split("\n").find((line) => line.includes(selector)) ?? "";
+  assert.match(rule(".el-enrich-page {"), /width: 100%/);
+  assert.doesNotMatch(rule(".el-enrich-page {"), /max-width/);
+  assert.doesNotMatch(ENRICH_CSS, /el-enrich-page[^\n]*max-width/);
+  // The pill's border is the ring; the input inside it never draws its own outline, even when focus-visible.
+  assert.match(rule(".el-enrich-search:focus-within"), /border-color: var\(--border-focus/);
+  assert.match(rule(".el-enrich-search input:focus-visible"), /outline: none !important/);
+  assert.match(rule(":focus-visible { outline: 2px"), /:is\(button, a, summary, \[role=button\]\)/);
+  assert.doesNotMatch(rule(":focus-visible { outline: 2px"), /input/);
 });
