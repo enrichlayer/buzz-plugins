@@ -279,7 +279,7 @@ test("organization defaults: Settings follows a change at once (storage event or
   }
 });
 
-test("branding: Enrich Layer is the name people see, with the logo in the sidebar, the page header and the message button", async () => {
+test("branding: Enrich Layer is the name people see, with the logo in the sidebar, the page header, and Enrich under messages", async () => {
   assert.equal(manifest.name, "Enrich Layer");
   assert.equal(manifest.id, "enrichlayer.enrich");
   assert.deepEqual(manifest.host, { networkOrigins: ["https://api.enrichlayer.com"] });
@@ -304,16 +304,16 @@ test("branding: Enrich Layer is the name people see, with the logo in the sideba
     assert.equal(doc.querySelector('input[type="search"]').getAttribute("placeholder"), "Look up a person by work email or profile URL, or a company by name or website");
     await act(async () => root.unmount());
 
-    // The button under a message: the logomark glyph, labelled with a short verb.
+    // The link under a message: [Enrich], named Enrich <identifier> with Enrich Layer.
     const accessory = buzz.registered.accessories[0];
     const message = { id: "m1", content: "Ask jane@acme.com about it", pubkey: "b".repeat(64) };
     const box = createRoot(doc.getElementById("root"));
     await act(async () => box.render(h(accessory.component, { channelId: "chan-1", message, canOpen: () => true, open: () => false })));
     await flush();
     const button = doc.querySelector("[data-el-enrich-message] button");
-    assert.ok(button, "the message gets an Enrich Layer button");
-    assert.equal(button.getAttribute("aria-label"), "Enrich jane@acme.com");
-    assert.equal(button.querySelector("svg").getAttribute("viewBox"), "0 0 60 60");
+    assert.ok(button, "the message gets an Enrich Layer link");
+    assert.equal(button.getAttribute("aria-label"), "Enrich jane@acme.com with Enrich Layer");
+    assert.equal(button.textContent, "[Enrich]");
     await act(async () => box.unmount());
   } finally {
     restore();

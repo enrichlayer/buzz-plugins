@@ -10,7 +10,7 @@ import { act } from "react";
 import {
   apply, messageIdentifiers, ownEmailsFrom, personKey, personPanelTarget, MESSAGE_MAX_IDENTIFIERS,
   HISTORY_STORAGE, HISTORY_EVENT, KEY_STORAGE, TEAM_KIND, TEAM_LOOKUP_D, TEAM_INDEX_D, LOOKUP_TIMEOUT_MS, createHistory, lookupEvent,
-  ASK_AGENT_STORAGE, TEAM_SHARING_STORAGE, webLinkKey,
+  ASK_AGENT_STORAGE, TEAM_SHARING_STORAGE, webLinkKey, COMPANY_HISTORY_STORAGE, ENRICH_CSS,
 } from "./plugin.js";
 // This suite covers team sharing on and the agent without confirmation; defaults.test.mjs covers the defaults.
 
@@ -167,10 +167,10 @@ test("accessory: up to 3 compact icon buttons, labelled Enrich <identifier>, and
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
     const buzz = fakeBuzz();
     const { root, buttons } = await renderMessage(buzz, dom, "a@x.io b@x.io example.com/in/dana-whitfield-demo d@x.io `code@x.io`");
-    assert.deepEqual(buttons().map((b) => b.getAttribute("aria-label")), ["Enrich a@x.io", "Enrich b@x.io", "Enrich dana-whitfield-demo"]);
+    assert.deepEqual(buttons().map((b) => b.getAttribute("aria-label")), ["Enrich a@x.io with Enrich Layer", "Enrich b@x.io with Enrich Layer", "Enrich dana-whitfield-demo with Enrich Layer"]);
     assert.deepEqual(buttons().map((b) => b.dataset.state), ["idle", "idle", "idle"]);
-    assert.deepEqual(buttons().map((b) => [b.textContent, b.querySelectorAll("svg").length]), [["", 1], ["", 1], ["", 1]], "the Enrich glyph alone");
-    assert.equal(buttons()[2].title, "Enrich dana-whitfield-demo");
+    assert.deepEqual(buttons().map((b) => [b.textContent, b.querySelectorAll("svg").length]), [["[Enrich a@x.io]", 0], ["[Enrich b@x.io]", 0], ["[Enrich dana-whitfield-demo]", 0]], "bracketed text naming each, no icon");
+    assert.equal(buttons()[2].title, "Enrich dana-whitfield-demo with Enrich Layer");
     await flush();
     assert.equal(buzz.requests.length, 0, "no Enrich Layer request");
     assert.deepEqual(buzz.relay.reads, [[{ kinds: [0], authors: [ME], limit: 1 }]], "only the viewer's own Buzz profile, for their own email");
@@ -188,8 +188,8 @@ test("accessory: company website links get a Look up <domain> button (platforms 
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
     const buzz = fakeBuzz();
     const { root, buttons } = await renderMessage(buzz, dom, "Pricing at https://northwind.example/pricing, demo on https://youtube.com/watch?v=1, https://bit.ly/x");
-    assert.deepEqual(buttons().map((b) => b.getAttribute("aria-label")), ["Look up northwind.example"]);
-    assert.deepEqual(buttons().map((b) => [b.textContent, b.querySelectorAll("svg").length]), [["", 1]], "the same small glyph");
+    assert.deepEqual(buttons().map((b) => b.getAttribute("aria-label")), ["Enrich northwind.example with Enrich Layer"]);
+    assert.deepEqual(buttons().map((b) => [b.textContent, b.querySelectorAll("svg").length]), [["[Enrich]", 0]], "one link alone: just [Enrich]");
     await act(async () => buttons()[0].dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
     await flush();
     assert.equal(buzz.requests.length, 0, "the click only opens the company; its panel searches");
@@ -201,6 +201,134 @@ test("accessory: company website links get a Look up <domain> button (platforms 
   }
 });
 
+test("accessory: a company already looked up gets [Open enrichment], tooltip Open <company> in Enrich Layer", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    globalThis.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([{ key: "company:northwind.example", at: DEC_3, company: { name: "Northwind Traders" } }]));
+    const buzz = fakeBuzz();
+    const { root, buttons, click } = await renderMessage(buzz, dom, "Pricing at https://northwind.example/pricing");
+    assert.deepEqual(buttons().map((b) => [b.dataset.state, b.textContent, b.title, b.getAttribute("aria-label"), b.querySelectorAll("svg").length]),
+      [["done", "[Open enrichment]", "Open Northwind Traders in Enrich Layer", "Open Northwind Traders in Enrich Layer", 0]]);
+    await click(buttons()[0]);
+    assert.equal(buzz.requests.length, 0);
+    assert.match(JSON.stringify([...buzz.opened, ...buzz.navigated]), /company:northwind\.example/);
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("accessory: with several people or companies each link names its identifier, [Open enrichment <identifier>] once looked up", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ key: "email:old@example.com", kind: "email", value: "old@example.com", label: "old@example.com", at: DEC_3, sections: "all", profile: { fullName: "Old Lookup" } }]));
+    const buzz = fakeBuzz();
+    const { root, buttons } = await renderMessage(buzz, dom, "Ask old@example.com or new@example.com, both at https://northwind.example");
+    assert.deepEqual(buttons().map((b) => [b.textContent, b.title]), [
+      ["[Open enrichment old@example.com]", "Open Old Lookup in Enrich Layer"],
+      ["[Enrich new@example.com]", "Enrich new@example.com with Enrich Layer"],
+      ["[Enrich northwind.example]", "Enrich northwind.example with Enrich Layer"],
+    ]);
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+/** Enrich Layer answering company searches: the logo endpoint resolves paradigm.xyz (its verified answer), Company Search finds other Paradigms. */
+const PARADIGM = { companyName: "Paradigm", logoUrl: "https://logos.example.com/paradigm.png", domain: { resolved: "paradigm.xyz", original: "paradigm.xyz", alternatives: [] },
+  industry: "Venture Capital", employeeCount: 128, location: "San Francisco" };
+const companyApi = (req) => {
+  const url = new URL(req.url);
+  const body = url.pathname.endsWith("/company/logo") ? (url.searchParams.get("q") === "paradigm.xyz" ? [PARADIGM] : [])
+    : [{ companyName: "Paradigm", domain: { resolved: "paradigm.com", original: "paradigm.com", alternatives: [] }, industry: "Software" }];
+  return { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "0" }, body: JSON.stringify(body) };
+};
+
+test("company: [Enrich] under a message opens the company's panel, which finds it through the logo endpoint, shows it and saves it", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    const buzz = fakeBuzz({ respond: companyApi });
+    const { root, buttons, click } = await renderMessage(buzz, dom, "Meet the team at https://paradigm.xyz");
+    assert.deepEqual(buttons().map((b) => [b.textContent, b.title]), [["[Enrich]", "Enrich paradigm.xyz with Enrich Layer"]]);
+    await click(buttons()[0]);
+    assert.equal(buzz.opened.length, 1);
+    const { root: panelRoot, panel } = await renderPanel(buzz, dom, buzz.opened[0].target);
+    await flush();
+    assert.deepEqual(buzz.requests.map((r) => new URL(r.url).pathname), ["/v3/company/logo"]);
+    assert.match(panel.textContent, /Paradigm/);
+    assert.doesNotMatch(panel.textContent, /No company found/);
+    const saved = JSON.parse(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE) ?? "[]");
+    assert.deepEqual(saved.map((entry) => entry.key), ["company:paradigm.xyz"]);
+    assert.deepEqual([buttons()[0].textContent, buttons()[0].title], ["[Open enrichment]", "Open Paradigm in Enrich Layer"]);
+    await act(async () => { panelRoot.unmount(); root.unmount(); });
+  } finally {
+    restore();
+  }
+});
+
+test("company: a failed search says why and offers Retry (never No company found); Retry finds it and saves it", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    let down = true;
+    const buzz = fakeBuzz({ respond: (req) => { if (down) throw new Error("offline"); return companyApi(req); } });
+    apply(buzz.ctx);
+    const { root, panel } = await renderPanel(buzz, dom, personPanelTarget("company:paradigm.xyz"));
+    await flush();
+    assert.equal(panel.querySelector("[data-company-error] strong")?.textContent, "Could not reach Enrich Layer");
+    assert.doesNotMatch(panel.textContent, /No company found/);
+    assert.equal(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE), null);
+    down = false;
+    const retry = panel.querySelector("[data-retry] button, button[data-retry]");
+    assert.ok(retry, "Retry");
+    await act(async () => retry.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+    await flush();
+    assert.match(panel.textContent, /Paradigm/);
+    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE)).map((entry) => entry.key), ["company:paradigm.xyz"]);
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("company: a not found from an earlier session does not stick; opening the panel again searches again", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    const empty = () => ({ status: 200, headers: {}, body: "[]" });
+    const earlier = fakeBuzz({ respond: empty });
+    apply(earlier.ctx);
+    const first = await renderPanel(earlier, dom, personPanelTarget("company:paradigm.xyz"));
+    await flush();
+    assert.match(first.panel.textContent, /No company found/);
+    await act(async () => first.root.unmount());
+    const later = fakeBuzz({ respond: companyApi });
+    apply(later.ctx);
+    const again = await renderPanel(later, dom, personPanelTarget("company:paradigm.xyz"));
+    await flush();
+    assert.match(again.panel.textContent, /Paradigm/);
+    assert.doesNotMatch(again.panel.textContent, /No company found/);
+    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE)).map((entry) => entry.key), ["company:paradigm.xyz"]);
+    await act(async () => again.root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("accessory style: one line of bracketed caption text in Buzz's subtle colour, no chip, border or icon; danger tone on failure", () => {
+  const rule = (selector) => ENRICH_CSS.split("\n").find((line) => line.includes(`[data-el-enrich-message]${selector ? ` ${selector}` : ""} {`)) ?? "";
+  assert.match(rule(""), /font-size: var\(--text-caption, \.75rem\); line-height: 1\.25;/);
+  assert.match(rule(""), /margin: var\(--space-half, \.125rem\) 0 0;/, "as little height as it can");
+  assert.match(rule("button"), /padding: 0; border: 0;[^}]*background: none; color: var\(--text-subtle\)/);
+  assert.match(rule("button:hover"), /text-decoration: underline/);
+  assert.match(rule("button[data-state=failed]"), /color: var\(--text-danger\)/);
+  assert.doesNotMatch(ENRICH_CSS, /\[data-el-enrich-message\][^{]*svg/, "no icon");
+});
+
 test("accessory: the viewer's own email (from their Buzz profile) gets no button; messages Buzz does not show as prose get none", async () => {
   const { dom, restore } = installDom();
   try {
@@ -208,7 +336,7 @@ test("accessory: the viewer's own email (from their Buzz profile) gets no button
     const relay = fakeRelay([{ kind: 0, pubkey: ME, created_at: 1, tags: [], content: JSON.stringify({ display_name: "Me", email: "me@acme.com" }) }]);
     const buzz = fakeBuzz({ relay });
     const first = await renderMessage(buzz, dom, "Mail me@acme.com or jane@acme.com");
-    assert.deepEqual(first.buttons().map((b) => b.getAttribute("aria-label")), ["Enrich jane@acme.com"]);
+    assert.deepEqual(first.buttons().map((b) => b.getAttribute("aria-label")), ["Enrich jane@acme.com with Enrich Layer"]);
     await act(async () => first.root.unmount());
     const accessory = buzz.registered.accessories[0].component;
     const root = createRoot(dom.window.document.getElementById("root"));
@@ -228,11 +356,11 @@ test("click: a person in the Personal history opens beside the conversation at o
     const buzz = fakeBuzz();
     const { root, buttons, click } = await renderMessage(buzz, dom, "Ask old@example.com", { threadRootId: "root-1" });
     assert.deepEqual([buttons()[0].textContent, buttons()[0].dataset.state, buttons()[0].title, buttons()[0].getAttribute("aria-label")],
-      ["Open enrichment", "done", "Old Lookup", "Open enrichment for Old Lookup"], "already Open enrichment before a click");
+      ["[Open enrichment]", "done", "Open Old Lookup in Enrich Layer", "Open Old Lookup in Enrich Layer"], "already [Open enrichment] before a click");
     await click(buttons()[0]);
     assert.equal(buzz.requests.length, 0);
     assert.deepEqual(buzz.opened, [{ target: "enrichlayer.enrich:person:email:old@example.com", channelId: "chan-1", rootId: "root-1" }]);
-    assert.equal(buttons()[0].textContent, "Open enrichment");
+    assert.equal(buttons()[0].textContent, "[Open enrichment]");
     assert.equal(buttons()[0].dataset.state, "done");
     const { root: panelRoot, panel } = await renderPanel(buzz, dom, buzz.opened[0].target);
     assert.equal(panel.querySelector(".el-enrich-detail-head h1").textContent, "Old Lookup");
@@ -252,7 +380,7 @@ test("click: a person the team looked up opens from their shared lookup, with no
     await click(buttons()[0]);
     await flush();
     assert.equal(buzz.requests.length, 0);
-    assert.deepEqual([buttons()[0].textContent, buttons()[0].title], ["Open enrichment", "Dana Whitfield"]);
+    assert.deepEqual([buttons()[0].textContent, buttons()[0].title], ["[Open enrichment]", "Open Dana Whitfield in Enrich Layer"]);
     assert.equal(buzz.opened[0].target, personPanelTarget(DANA.key));
     assert.equal(buzz.relay.sent.length, 0, "nothing republished");
     assert.equal(globalThis.localStorage.getItem(HISTORY_STORAGE), null);
@@ -265,7 +393,7 @@ test("click: a person the team looked up opens from their shared lookup, with no
   }
 });
 
-test("click: someone nobody looked up is requested once, looking up then Open enrichment, saved to Personal and shared", async () => {
+test("click: someone nobody looked up is requested once, enriching then [Open enrichment], saved to Personal and shared", async () => {
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
@@ -273,7 +401,7 @@ test("click: someone nobody looked up is requested once, looking up then Open en
     const buzz = fakeBuzz({ respond: () => new Promise((resolve) => { answer = () => resolve({ status: 200, body: JSON.stringify(fixture) }); }) });
     const { root, buttons, click } = await renderMessage(buzz, dom, "Try jane@acme.com");
     await click(buttons()[0]);
-    assert.deepEqual([buttons()[0].textContent, buttons()[0].dataset.state, buttons()[0].getAttribute("aria-label")], ["", "looking", "Looking up jane@acme.com"]);
+    assert.deepEqual([buttons()[0].textContent, buttons()[0].dataset.state, buttons()[0].getAttribute("aria-label")], ["[Enriching…]", "looking", "Enriching jane@acme.com"]);
     assert.equal(buttons()[0].getAttribute("aria-busy"), "true");
     assert.equal(buzz.opened.length, 1, "the panel opens at once and shows the lookup in progress");
     await click(buttons()[0]); // a second click while it runs only opens the panel again
@@ -281,7 +409,7 @@ test("click: someone nobody looked up is requested once, looking up then Open en
     assert.equal(new URL(buzz.requests[0].url).searchParams.get("email"), "jane@acme.com");
     await act(async () => answer());
     await flush();
-    assert.deepEqual([buttons()[0].textContent, buttons()[0].title], ["Open enrichment", "Dana Whitfield"]);
+    assert.deepEqual([buttons()[0].textContent, buttons()[0].title], ["[Open enrichment]", "Open Dana Whitfield in Enrich Layer"]);
     const stored = JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE));
     assert.deepEqual(stored.map((entry) => [entry.key, entry.private ?? false]), [["email:jane@acme.com", false]]);
     assert.deepEqual(buzz.relay.sent.map(dOf), [TEAM_LOOKUP_D + "email:jane@acme.com", TEAM_INDEX_D], "shared with the team");
@@ -293,7 +421,7 @@ test("click: someone nobody looked up is requested once, looking up then Open en
   }
 });
 
-test("link menu: profile and company website links offer Look up in Enrich Layer; social, platform and non-web links do not", () => {
+test("link menu: profile and company website links offer Enrich profile; social, platform and non-web links do not", () => {
   assert.equal(webLinkKey("https://www.example.com/in/dana-whitfield-demo/"), "profile:dana-whitfield-demo");
   assert.equal(webLinkKey("https://www.acme.com/about"), "company:acme.com");
   for (const none of ["https://github.com/acme", "https://x.com/acme", "https://docs.google.com/x", "mailto:jane@acme.com", "acme.com", "", null]) {
@@ -302,7 +430,7 @@ test("link menu: profile and company website links offer Look up in Enrich Layer
   const buzz = fakeBuzz();
   apply(buzz.ctx);
   const panel = buzz.registered.panels.find((item) => item.id === "person");
-  assert.equal(panel.linkMenu.label, "Look up in Enrich Layer");
+  assert.equal(panel.linkMenu.label, "Enrich profile");
   assert.equal(typeof panel.linkMenu.icon, "function");
   assert.ok(panel.matches("https://www.example.com/in/dana-whitfield-demo/"));
   assert.ok(panel.matches("https://acme.com/pricing"));
@@ -343,7 +471,7 @@ test("link menu: a profile link opens the panel and runs the message button's lo
   }
 });
 
-test("click: a failed lookup shows the glyph in the danger tone, labelled Retry; Retry asks again", async () => {
+test("click: a failed lookup shows [Retry] in the danger tone; Retry asks again", async () => {
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
@@ -352,15 +480,15 @@ test("click: a failed lookup shows the glyph in the danger tone, labelled Retry;
     const { root, buttons, click } = await renderMessage(buzz, dom, "Try jane@acme.com");
     await click(buttons()[0]);
     await flush();
-    assert.equal(buttons()[0].textContent, "");
+    assert.equal(buttons()[0].textContent, "[Retry]");
     assert.equal(buttons()[0].dataset.state, "failed");
     assert.equal(buttons()[0].getAttribute("aria-label"), "Retry jane@acme.com");
-    assert.equal(buttons()[0].title, "Retry jane@acme.com: Enrich Layer is unavailable");
+    assert.equal(buttons()[0].title, "Retry jane@acme.com");
     status = 200;
     await click(buttons()[0]);
     await flush();
     assert.equal(buzz.requests.length, 2);
-    assert.equal(buttons()[0].textContent, "Open enrichment");
+    assert.equal(buttons()[0].textContent, "[Open enrichment]");
     await act(async () => root.unmount());
   } finally {
     restore();
@@ -436,7 +564,7 @@ test("two copies of the plugin in one window: a lookup from one's button shows i
     await act(async () => answer());
     await flush();
     assert.equal(panel.querySelector(".el-enrich-detail-head h1")?.textContent, "Dana Whitfield", "the other copy re-read the history");
-    assert.equal(buttons()[0].textContent, "Open enrichment");
+    assert.equal(buttons()[0].textContent, "[Open enrichment]");
     assert.equal(older.requests.length + newer.requests.length, 1);
     await act(async () => { panelRoot.unmount(); root.unmount(); });
   } finally {
@@ -460,7 +588,7 @@ test("timeouts: a teammate's lookup whose people read never answers opens after 
       assert.equal(buttons()[0].dataset.state, "looking");
       mock.timers.tick(8_000);
       await settle();
-      assert.deepEqual([buttons()[0].dataset.state, buttons()[0].textContent, buttons()[0].title], ["done", "Open enrichment", "Dana Whitfield"]);
+      assert.deepEqual([buttons()[0].dataset.state, buttons()[0].textContent, buttons()[0].title], ["done", "[Open enrichment]", "Open Dana Whitfield in Enrich Layer"]);
       assert.equal(buzz.requests.length, 0);
     } finally {
       mock.timers.reset();
@@ -495,7 +623,7 @@ test("timeouts: an Enrich Layer request that never answers fails after LOOKUP_TI
       assert.equal(buttons()[0].dataset.state, "looking");
       mock.timers.tick(1);
       await settle();
-      assert.deepEqual([buttons()[0].dataset.state, buttons()[0].title], ["failed", "Retry dana-whitfield-demo: Enrich Layer took too long"]);
+      assert.deepEqual([buttons()[0].dataset.state, buttons()[0].title], ["failed", "Retry dana-whitfield-demo"]);
       assert.equal(panel.querySelector('[role=alert][data-error="timeout"] strong')?.textContent, "Enrich Layer took too long");
       assert.equal(panel.querySelector(".el-enrich-skeleton"), null, "no loading left");
       await act(async () => panelRoot.unmount());
@@ -508,7 +636,7 @@ test("timeouts: an Enrich Layer request that never answers fails after LOOKUP_TI
   }
 });
 
-test("click: someone already in Personal from before every section was asked for opens at once (Open enrichment) and is asked again behind it", async () => {
+test("click: someone already in Personal from before every section was asked for opens at once ([Open enrichment]) and is asked again behind it", async () => {
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
@@ -516,7 +644,7 @@ test("click: someone already in Personal from before every section was asked for
     let answer;
     const buzz = fakeBuzz({ respond: () => new Promise((resolve) => { answer = () => resolve({ status: 200, body: JSON.stringify(fixture) }); }) });
     const { root, buttons, click } = await renderMessage(buzz, dom, "Her profile: example.com/in/dana-whitfield-demo");
-    assert.deepEqual([buttons()[0].dataset.state, buttons()[0].textContent, buttons()[0].title], ["done", "Open enrichment", "Dana Old"], "before any click");
+    assert.deepEqual([buttons()[0].dataset.state, buttons()[0].textContent, buttons()[0].title], ["done", "[Open enrichment]", "Open Dana Old in Enrich Layer"], "before any click");
     await click(buttons()[0]);
     assert.equal(buzz.opened.length, 1, "opened at once");
     assert.equal(buzz.requests.length, 1, "every section asked for once, in the background");
@@ -531,7 +659,7 @@ test("click: someone already in Personal from before every section was asked for
     assert.equal(panel.querySelector(".el-enrich-detail-head h1").textContent, "Dana Whitfield", "swapped in");
     assert.equal(panel.querySelector(".el-enrich-links [role=status]"), null);
     assert.equal(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE))[0].sections, "all");
-    assert.equal(buttons()[0].title, "Dana Whitfield");
+    assert.equal(buttons()[0].title, "Open Dana Whitfield in Enrich Layer");
     await act(async () => { panelRoot.unmount(); root.unmount(); });
   } finally {
     restore();
