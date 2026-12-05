@@ -1,0 +1,134 @@
+// Reading the reader's text selection in a rendered message: which message, which text, and its anchor.
+import { CONTEXT, HEX_64, MAX_CODE, MAX_CODE_LINES, MAX_LANGUAGE, MAX_SELECTION } from "./constants";
+import { newlines } from "./source";
+import type { CapturedSelection } from "./types";
+
+/** Whether a node is an element (nodeType 1), as the selection's containers are checked. */
+function isElement(node: Node | null | undefined): node is Element {
+  return node?.nodeType === 1;
+}
+
+function editable(node: Node): boolean {
+  const element = isElement(node) ? node : node?.parentElement;
+  return Boolean(
+    element?.closest("input, textarea, [contenteditable='true'], [role='textbox']"),
+  );
+}
+
+// Buzz renders each highlighted (and loading-state) line as a data-line
+// span. CSS supplies the line breaks; textContent and Range.toString() do not.
+// Rebuild the text and map DOM endpoints into that same representation.
+function renderedCodeSelection(
+  code: Element,
+  range: Range,
+): { source: string; start: number; text: string } | null {
+  if (!code.contains(range.startContainer) || !code.contains(range.endContainer)) return null;
+  const lines = [...code.querySelectorAll(":scope > [data-line]")];
+  if (!lines.length) {
+    const before = range.cloneRange();
+    before.selectNodeContents(code);
+    before.setEnd(range.startContainer, range.startOffset);
+    return { source: code.textContent ?? "", start: before.toString().length, text: range.toString() };
+  }
+  const source = lines.map((line) => line.textContent ?? "").join("\n");
+  const offset = (node: Node, position: number) => {
+    let count = 0;
+    for (const line of lines) {
+      const within = range.cloneRange();
+      within.selectNodeContents(line);
+      const relation = within.comparePoint(node, position);
+      if (relation < 0) return count;
+      if (relation === 0) {
+        within.setEnd(node, position);
+        return count + within.toString().length;
+      }
+      count += (line.textContent ?? "").length + 1;
+    }
+    return source.length;
+  };
+  const start = offset(range.startContainer, range.startOffset);
+  const end = offset(range.endContainer, range.endOffset);
+  return { source, start, text: source.slice(start, end) };
+}
+
+export function captureSelection(): CapturedSelection | null {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
+  const range = selection.getRangeAt(0);
+  if (editable(range.startContainer) || editable(range.endContainer)) return null;
+  const selected = range.toString().trim();
+  if (!selected || selected.length > MAX_SELECTION) return null;
+  const element = isElement(range.commonAncestorContainer)
+    ? range.commonAncestorContainer
+    : range.commonAncestorContainer.parentElement;
+  // Buzz's message rows are HTML elements: focus returns to one when the editor closes.
+  const row = element?.closest<HTMLElement>("[data-message-id]");
+  const timeline = row?.closest("[data-channel-timeline]");
+  const messageId = row?.getAttribute("data-message-id") ?? "";
+  const channelId = timeline?.getAttribute("data-channel-timeline") ?? "";
+  if (!element || !row || !timeline || !HEX_64.test(messageId) || !channelId) return null;
+  if (!row.contains(range.startContainer) || !row.contains(range.endContainer)) return null;
+
+  // Stock Buzz's row also contains author, timestamp and action text. Those
+  // are not part of the signed message and must never become quote context.
+  const body = element.closest("[data-message-action-anchor]") ?? row;
+  if (!body.contains(range.startContainer) || !body.contains(range.endContainer)) return null;
+
+  // Code blocks carry their own canonical text: anchor to the fence body and
+  // line numbers instead of prose context, which cannot distinguish repeated
+  // snippets and is sensitive to renderer whitespace.
+  const startElement = isElement(range.startContainer) ? range.startContainer : range.startContainer.parentElement;
+  // Theme code-block contributions replace the host's pre with their own
+  // code element. Recognize that explicit boundary without treating inline
+  // code as a fenced block.
+  const block = startElement?.closest("pre, code[data-el-buzz-syntax]");
+  if (block && row.contains(block) && block.contains(range.startContainer) && block.contains(range.endContainer)) {
+    const codeElement = block.matches("code") ? block : block.querySelector("code") ?? block;
+    const captured = renderedCodeSelection(codeElement, range);
+    const source = captured?.source ?? "";
+    const selectionText = captured?.text.replace(/\n+$/, "") ?? "";
+    if (captured && source && selectionText && selectionText.trim().length <= MAX_SELECTION) {
+      const startLine = 1 + newlines(source.slice(0, captured.start));
+      const endLine = startLine + newlines(selectionText);
+      if (startLine >= 1 && endLine - startLine + 1 <= MAX_CODE_LINES) {
+        const language = (
+          codeElement.className.match(/language-(\S+)/)?.[1] ??
+          codeElement.getAttribute("data-el-buzz-syntax") ??
+          block.getAttribute("data-language") ??
+          ""
+        ).slice(0, MAX_LANGUAGE);
+        return {
+          messageId,
+          channelId,
+          row,
+          kind: "code",
+          language,
+          code: source.length <= MAX_CODE ? source : "",
+          codeLength: source.length,
+          startLine,
+          endLine,
+          selected: selectionText.trim(),
+          before: "",
+          after: "",
+          rect: range.getBoundingClientRect(),
+        };
+      }
+    }
+  }
+
+  const preceding = range.cloneRange();
+  preceding.selectNodeContents(body);
+  preceding.setEnd(range.startContainer, range.startOffset);
+  const following = range.cloneRange();
+  following.selectNodeContents(body);
+  following.setStart(range.endContainer, range.endOffset);
+  return {
+    messageId,
+    channelId,
+    row,
+    selected,
+    before: preceding.toString().slice(-CONTEXT),
+    after: following.toString().slice(0, CONTEXT),
+    rect: range.getBoundingClientRect(),
+  };
+}
