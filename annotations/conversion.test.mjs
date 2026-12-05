@@ -228,6 +228,10 @@ test("message card markup: prose, prose without context, code over lines, one co
       marker({ ...codeAnnotation, language: undefined, startLine: 1, endLine: 9 }),
       '<article data-el-annotation="card" aria-label="Selection annotation"><small>Code · lines 1–9</small><blockquote><code>b = 2;\nreturn</code></blockquote><p>Inline this?</p><button type="button">Open source message</button></article>',
     ],
+    [
+      marker({ ...codeAnnotation, language: null, startLine: 3, endLine: 3 }),
+      '<article data-el-annotation="card" aria-label="Selection annotation"><small>Code · line 3</small><blockquote><code>b = 2;\nreturn</code></blockquote><p>Inline this?</p><button type="button">Open source message</button></article>',
+    ],
     ["Not an annotation", ""],
     [marker({ ...proseAnnotation, comment: "  " }), ""],
   ];
@@ -261,26 +265,29 @@ function withDom(html, run) {
 
 test("the card's button opens the source message through the host opener", async () => {
   const { component } = renderer();
-  await withDom("<div id=root></div>", async (window) => {
-    const opened = [];
-    const root = createRoot(window.document.getElementById("root"));
-    await act(async () => {
-      root.render(
-        React.createElement(component, {
-          message: { id: OTHER_ID, channelId: "chan 1/é", content: marker(proseAnnotation) },
-          open: (target) => {
-            opened.push(target);
-            return true;
-          },
-          canOpen: () => true,
-        }),
-      );
+  // An id written as ["<id>"] passes parseAnnotation and reads back as its string form in the link.
+  for (const messageId of [PROSE_ID, [PROSE_ID]]) {
+    await withDom("<div id=root></div>", async (window) => {
+      const opened = [];
+      const root = createRoot(window.document.getElementById("root"));
+      await act(async () => {
+        root.render(
+          React.createElement(component, {
+            message: { id: OTHER_ID, channelId: "chan 1/é", content: marker({ ...proseAnnotation, messageId }) },
+            open: (target) => {
+              opened.push(target);
+              return true;
+            },
+            canOpen: () => true,
+          }),
+        );
+      });
+      const button = window.document.querySelector("button");
+      await act(async () => button.click());
+      assert.deepEqual(opened, [`buzz://message?channel=chan%201%2F%C3%A9&id=${PROSE_ID}`]);
+      await act(async () => root.unmount());
     });
-    const button = window.document.querySelector("button");
-    await act(async () => button.click());
-    assert.deepEqual(opened, [`buzz://message?channel=chan%201%2F%C3%A9&id=${PROSE_ID}`]);
-    await act(async () => root.unmount());
-  });
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -919,6 +926,16 @@ test("parseAnnotation: accepts what annotationContent writes and refuses everyth
     [raw({ ...codeAnnotation, selected: "s".repeat(2_000), comment: "c".repeat(4_000) }), { ...codeAnnotation, selected: "s".repeat(2_000), comment: "c".repeat(4_000), body: "body" }],
     [raw({ ...proseAnnotation, before: "b".repeat(120), after: "" }), { ...proseAnnotation, before: "b".repeat(120), after: "", body: "body" }],
     [raw({ ...codeAnnotation, code: "", codeLength: 80_000_000, endLine: 200_000 }), { ...codeAnnotation, code: "", codeLength: 80_000_000, endLine: 200_000, body: "body" }],
+    // Odd values the checks have always let through, kept as written: an id (or revision) whose string form is hex,
+    // a null kind (read as prose), null code, codeLength and language (read as absent), and a written body.
+    [raw({ ...proseAnnotation, messageId: [PROSE_ID] }), { ...proseAnnotation, messageId: [PROSE_ID], body: "body" }],
+    [raw({ ...proseAnnotation, messageId: [[PROSE_ID]] }), { ...proseAnnotation, messageId: [[PROSE_ID]], body: "body" }],
+    [raw({ ...proseAnnotation, kind: null }), { ...proseAnnotation, kind: "prose", body: "body" }],
+    [raw({ ...proseAnnotation, body: "written" }), { ...proseAnnotation, body: "body" }],
+    [raw({ ...codeAnnotation, code: null, codeLength: 12 }), { ...codeAnnotation, code: null, codeLength: 12, body: "body" }],
+    [raw({ ...codeAnnotation, codeLength: null }), { ...codeAnnotation, codeLength: null, body: "body" }],
+    [raw({ ...codeAnnotation, language: null }), { ...codeAnnotation, language: null, body: "body" }],
+    [raw({ ...codeAnnotation, revision: [REVISION] }), { ...codeAnnotation, revision: [REVISION], body: "body" }],
   ];
   // Expected values go through JSON, as the marker does: a key set to undefined is absent.
   for (const [content, expected] of accepted) {
@@ -967,6 +984,199 @@ test("parseAnnotation: accepts what annotationContent writes and refuses everyth
     raw({ ...codeAnnotation, endLine: 200_001 }),
     raw({ ...codeAnnotation, revision: "nope" }),
     raw({ ...codeAnnotation, revision: null }),
+    raw([PROSE_ID]),
+    raw({ ...proseAnnotation, kind: "" }),
+    raw({ ...proseAnnotation, messageId: [PROSE_ID, PROSE_ID] }),
+    raw({ ...proseAnnotation, messageId: 1 }),
+    raw({ ...proseAnnotation, messageId: { id: PROSE_ID } }),
+    raw({ ...proseAnnotation, comment: ["c"] }),
+    raw({ ...codeAnnotation, code: ["const a = 1;"] }),
+    raw({ ...codeAnnotation, code: true }),
+    raw({ ...codeAnnotation, code: null, codeLength: null }),
+    raw({ ...codeAnnotation, codeLength: "39" }),
+    raw({ ...codeAnnotation, language: ["js"] }),
+    raw({ ...codeAnnotation, startLine: null }),
+    raw({ ...codeAnnotation, revision: 5 }),
+    raw({ ...codeAnnotation, revision: [REVISION, REVISION] }),
   ];
   for (const content of refused) assert.equal(parseAnnotation(content), null, String(content));
+});
+
+test("parseAnnotation keeps the marker's keys in their written order, then kind and body", () => {
+  const cases = [
+    [
+      { comment: "c", z: 1, selected: "s", messageId: PROSE_ID, after: "", before: "" },
+      ["comment", "z", "selected", "messageId", "after", "before", "kind", "body"],
+    ],
+    [
+      { body: "x", kind: "prose", comment: "c", selected: "s", messageId: PROSE_ID, after: "", before: "" },
+      ["body", "kind", "comment", "selected", "messageId", "after", "before"],
+    ],
+    [
+      { endLine: 2, revision: REVISION, startLine: 1, kind: "code", comment: "c", codeLength: 5, selected: "s", messageId: CODE_ID },
+      ["endLine", "revision", "startLine", "kind", "comment", "codeLength", "selected", "messageId", "body"],
+    ],
+    [
+      { language: null, code: null, codeLength: 3, startLine: 1, endLine: 1, kind: "code", comment: "c", selected: "s", messageId: CODE_ID },
+      ["language", "code", "codeLength", "startLine", "endLine", "kind", "comment", "selected", "messageId", "body"],
+    ],
+  ];
+  for (const [value, keys] of cases) assert.deepEqual(Object.keys(parseAnnotation(`b\n${marker(value)}`)), keys);
+});
+
+/** Selects in a one-message timeline whose body is `html`, opens the editor, sends `comment`; returns the view. */
+async function sendIn(window, content, range, options = {}) {
+  const view = await observe(window, { events: [{ id: CODE_ID, kind: 9, content, tags: [] }], ...options });
+  const [start, startOffset, end, endOffset] = range(window.document);
+  select(window, start, startOffset, end, endOffset);
+  await pointerUp(window);
+  const shown = !view.launcher.hidden;
+  if (shown) {
+    view.launcher.click();
+    type(window, view.input, "Note");
+    view.submit.click();
+    await settle();
+  }
+  return { ...view, shown };
+}
+
+const oneMessage = (html) =>
+  `<div data-channel-timeline="${CHANNEL}"><div data-message-id="${CODE_ID}"><div data-message-action-anchor>${html}</div></div></div>`;
+
+test("code selections at element boundaries, over the size and line limits, and in inline code", async () => {
+  const lines401 = Array.from({ length: 401 }, (_, i) => `l${i}`).join("\n");
+  const cases = [
+    {
+      name: "element containers on the line spans",
+      html: '<pre><code id="c"><span data-line>const a = 1;</span><span data-line>const b = 2;</span><span data-line>return a + b;</span></code></pre>',
+      content: CODE_MESSAGE,
+      range: (d) => [d.getElementById("c"), 1, d.getElementById("c"), 3],
+      reply: "Selection · code lines 2–3\n\n```\nconst b = 2;\nreturn a + b;\n```\n\nNote\n\n",
+      anchor: { kind: "code", language: "", code: "const a = 1;\nconst b = 2;\nreturn a + b;", codeLength: 39, startLine: 2, endLine: 3, selected: "const b = 2;\nreturn a + b;" },
+    },
+    {
+      name: "a trailing newline in the selection is not a line",
+      html: '<pre><code id="c">one\ntwo\nthree</code></pre>',
+      content: "```\none\ntwo\nthree\n```",
+      range: (d) => [d.getElementById("c").firstChild, 0, d.getElementById("c").firstChild, 4],
+      reply: "Selection · code lines 1–1\n\n```\none\n```\n\nNote\n\n",
+      anchor: { kind: "code", language: "", code: "one\ntwo\nthree", codeLength: 13, startLine: 1, endLine: 1, selected: "one" },
+    },
+    {
+      name: "a block over 8,000 characters keeps only its length, which the source check then refuses",
+      html: `<pre><code id="c">${"x".repeat(8_001)}</code></pre>`,
+      content: `\`\`\`\n${"x".repeat(8_001)}\n\`\`\``,
+      range: (d) => [d.getElementById("c").firstChild, 0, d.getElementById("c").firstChild, 5],
+      error: "The source message changed or no longer contains this exact selection. Reselect the text before sending.",
+    },
+    {
+      name: "over 400 lines falls back to a prose anchor",
+      html: `<pre><code id="c">${lines401}</code></pre>`,
+      content: `\`\`\`\n${lines401}\n\`\`\``,
+      range: (d) => [d.getElementById("c").firstChild, 0, d.getElementById("c").firstChild, lines401.length],
+      anchor: { kind: "prose", selected: lines401, before: "", after: "" },
+    },
+    {
+      name: "inline code is prose",
+      html: '<p id="p">Run <code id="c">npm ci</code> first.</p>',
+      content: "Run npm ci first.",
+      range: (d) => [d.getElementById("c").firstChild, 0, d.getElementById("c").firstChild, 6],
+      reply: "Selection · “npm ci”\n\nNote\n\n",
+      anchor: { kind: "prose", selected: "npm ci", before: "Run ", after: " first." },
+    },
+    {
+      // Prose context is the rendered text, checked against the Markdown: the backticks around it fail the check.
+      name: "inline code whose Markdown has backticks is refused at send",
+      html: '<p id="p">Run <code id="c">npm ci</code> first.</p>',
+      content: "Run `npm ci` first.",
+      range: (d) => [d.getElementById("c").firstChild, 0, d.getElementById("c").firstChild, 6],
+      error: "The source message changed or no longer contains this exact selection. Reselect the text before sending.",
+    },
+  ];
+  for (const { name, html, content, range, reply, anchor, error } of cases) {
+    await withDom(oneMessage(html), async (window) => {
+      const view = await sendIn(window, content, range);
+      assert.equal(view.shown, true, name);
+      if (error) {
+        assert.equal(view.status.textContent, error, name);
+        assert.equal(view.replies.length, 0, name);
+      } else {
+        assert.equal(view.replies.length, 1, name);
+        const sent = view.replies[0][2];
+        if (reply) assert.ok(sent.startsWith(reply), `${name}: ${sent.slice(0, 120)}`);
+        const parsed = parseAnnotation(sent);
+        const { body, messageId, comment, revision, ...rest } = parsed;
+        assert.equal(messageId, CODE_ID, name);
+        assert.equal(comment, "Note", name);
+        assert.equal(revision, anchor.kind === "code" ? sha256(content) : undefined, name);
+        assert.deepEqual(rest, anchor, name);
+      }
+      view.dispose();
+    });
+  }
+});
+
+test("without Web Crypto a code annotation is sent without a revision", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "crypto", { configurable: true, value: {} });
+  try {
+    await withDom(TIMELINE, async (window) => {
+      const events = [{ id: CODE_ID, kind: 9, content: CODE_MESSAGE, tags: [] }];
+      const view = await observe(window, { events });
+      const lines = window.document.querySelectorAll("#code > [data-line]");
+      select(window, lines[0].firstChild, 0, lines[0].firstChild, 5);
+      await pointerUp(window);
+      view.launcher.click();
+      type(window, view.input, "No digest");
+      view.submit.click();
+      await settle();
+      assert.equal(view.replies.length, 1);
+      const parsed = parseAnnotation(view.replies[0][2]);
+      assert.equal(parsed.kind, "code");
+      assert.equal("revision" in parsed, false);
+      view.dispose();
+    });
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "crypto", previous);
+    else delete globalThis.crypto;
+  }
+});
+
+test("focus returns to the message row when the element focused before is hidden or gone", async () => {
+  for (const loseFocus of [(button) => { button.hidden = true; }, (button) => button.remove()]) {
+    await withDom(TIMELINE, async (window) => {
+      const document = window.document;
+      const view = await observe(window);
+      const row = document.getElementById("prose-row");
+      const before = document.getElementById("elsewhere");
+      before.focus();
+      select(window, text(window, "prose"), 17, text(window, "prose"), 32);
+      assert.equal(key(window, { key: "m", ctrlKey: true, shiftKey: true }).defaultPrevented, true);
+      loseFocus(before);
+      view.cancel.click();
+      assert.equal(document.activeElement, row);
+      view.dispose();
+    });
+  }
+});
+
+test("an editor closed by a sent annotation leaves focus where it was when the row was removed meanwhile", async () => {
+  await withDom(TIMELINE, async (window) => {
+    const document = window.document;
+    const events = [{ id: PROSE_ID, kind: 9, content: PROSE, tags: [] }];
+    const view = await observe(window, { events });
+    document.body.focus();
+    select(window, text(window, "prose"), 17, text(window, "prose"), 32);
+    await pointerUp(window);
+    view.launcher.click();
+    type(window, view.input, "Gone?");
+    document.getElementById("prose-row").remove();
+    view.submit.click();
+    await settle();
+    assert.equal(view.replies.length, 1);
+    assert.equal(view.editor.hidden, true);
+    // Neither the body (focused before) nor the removed row can take focus back: it stays on the hidden comment field.
+    assert.equal(document.activeElement, view.input);
+    view.dispose();
+  });
 });
