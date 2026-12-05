@@ -1,0 +1,59 @@
+<header class="el-deck-view-head" data-el-page-header="">
+<div>
+<h1 data-el-page-title="" id="_r_3o_" tabindex="-1">Utilities</h1>
+</div>
+</header>
+<div class="el-operator-utilities">
+<section class="el-deck-section el-deck-utility">
+<h2 data-el-section-title="">Activity and research</h2>
+<p class="el-deck-meta">Harness usage measures recorded local agent activity. Research health checks the research tools separately.</p>
+<div class="el-deck-row-actions">
+<button type="button">Compute harness usage</button>
+<button type="button">Check research health</button>
+</div>
+<details open="">
+<summary>Harness analytics</summary>
+<pre>
+<code>{
+  "sessions": 3
+}</code>
+</pre>
+</details>
+<section class="el-deck-operation" aria-label="Operator action">
+<strong>Check research health</strong>
+<p role="alert">research tools missing</p>
+<div class="el-deck-row-actions">
+<button type="button">Dismiss</button>
+</div>
+</section>
+</section>
+<section class="el-deck-section el-deck-utility">
+<h2 data-el-section-title="">Automation setup</h2>
+<p class="el-deck-meta">The production bot check uses this runtime’s configured Tools root, bot role and expected contract digest. An authorized deployment supplies these settings.</p>
+<div class="el-deck-row-actions">
+<button type="button">Check bot runtime</button>
+<button type="button">View bot contract digest</button>
+</div>
+<details>
+<summary>Bot repair options</summary>
+<label>
+<input type="checkbox"> Allow repair of the local bot Tools projection</label>
+<div class="el-deck-row-actions">
+<button type="button" disabled="">Repair bot projection</button>
+</div>
+</details>
+</section>
+<section class="el-deck-section el-deck-utility">
+<h2 data-el-section-title="">Claude statusline</h2>
+<button type="button">Check local statusline</button>
+<p class="el-deck-meta">The local statusline has not been checked in this view.</p>
+<details>
+<summary>Statusline installation options</summary>
+<label>
+<input type="checkbox"> Allow the reviewed statusline installer to update ~/.claude</label>
+<div class="el-deck-row-actions">
+<button type="button" disabled="">Install statusline</button>
+</div>
+</details>
+</section>
+</div>
