@@ -453,6 +453,30 @@ test("Board: hide a lane from its ⋯ menu, the View menu restores it, and the c
   assert.deepEqual(savedPrefs().hidden, {});
 });
 
+test("View menu: Include closed, then hidden lanes past four behind Show N more and Show all, then board help, then the Linear key", async (t) => {
+  const api = linearApi();
+  const { open } = pageHarness(t, api);
+  const nine = ["Draft", "Todo", "One", "Two", "Three", "Four", "Five", "Six", "Seven"];
+  localStorage.setItem("enrichlayer.linear.board-prefs.v1", JSON.stringify({ team: null, hidden: { mine: nine } }));
+  await open();
+  await React.act(async () => buttonNamed("Board").click());
+  await settle(() => document.querySelector(".el-hidden-lanes"), "hidden lanes");
+  assert.equal(document.querySelector(".el-agent-button"), null, "no Ask agent button where Buzz has no agents");
+  const popup = document.querySelector(".el-view-menu .el-menu-popup");
+  const parts = [...popup.querySelectorAll(".el-menu-check, .el-hidden-lanes, :scope > .el-menu-note, .el-key-menu")].map((node) =>
+    node.classList.contains("el-menu-check") ? node.textContent : node.classList.contains("el-hidden-lanes") ? "hidden" : node.classList.contains("el-key-menu") ? "key" : "help");
+  assert.deepEqual(parts, ["Include closed", "hidden", "help", "key"]);
+  assert.doesNotMatch(popup.textContent, /Ask agent/);
+  const menu = () => document.querySelector(".el-hidden-lanes");
+  const items = () => [...menu().querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent);
+  assert.deepEqual(items(), ["Show Draft", "Show Todo", "Show One", "Show Two", "Show 5 more", "Show all"]);
+  await React.act(async () => buttonNamed("Show 5 more", menu()).click());
+  assert.deepEqual(items(), [...nine.map((name) => `Show ${name}`), "Show all"]);
+  assert.deepEqual(savedPrefs().hidden, { mine: nine }, "expanding the list shows no lane");
+  await React.act(async () => buttonNamed("Show all", menu()).click());
+  assert.equal(document.querySelector(".el-hidden-lanes"), null);
+});
+
 test("Team board: the switch reads one team's issues, keeps its own hidden lanes and moves cards with the same mutation", async (t) => {
   const api = linearApi();
   const { open, reopen } = pageHarness(t, api);

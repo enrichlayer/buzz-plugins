@@ -208,12 +208,11 @@ test("Ask agent: an existing DM is reused for the first message, without opening
   assert.equal(p.published[0].channelId, "dm-1");
 });
 
-test("Ask agent: with no agent running in this Buzz the tab says so", async (t) => {
-  const p = page(t, { running: [] });
-  await p.open();
-  await click(document.querySelector(".el-agent-button"));
-  assert.match(document.querySelector(".el-agent-panel").textContent, /No agent is running in this Buzz/);
-  assert.equal(document.querySelector(".el-agent-composer"), null);
+test("Ask agent: no button when no agent of yours runs in this Buzz", async (t) => {
+  const p = page(t, { running: [], beta: false });
+  await p.open().catch(() => {});
+  await settle(() => document.querySelector(".el-view-menu"), "view menu");
+  assert.equal(document.querySelector(".el-agent-button"), null);
 });
 
 test("Ask agent on older Buzz: without the embedded thread the pill opens the DM, never a panel", async (t) => {
@@ -263,38 +262,47 @@ test("linear_current_view: shares only with the owner's Linear thread while the 
   assert.equal((await view()).shared, false);
 });
 
-test("Ask agent (beta) is off by default: no button, no panel, no channel list, and the new tools refuse", async (t) => {
+test("Ask agent is off until the person's first click on its button; View → Turn off Ask agent turns it off again", async (t) => {
   const p = page(t, { beta: false, dm: true });
-  await React.act(async () => {});
-  await p.open().catch(() => {});
-  await settle(() => document.querySelector(".el-view-menu"), "view menu");
-  assert.equal(document.querySelector(".el-agent-button"), null);
+  await p.open();
+  // The button shows without any opt-in, after View, and no View item mentions a beta.
+  const pill = document.querySelector(".el-agent-button");
+  assert.equal(pill.closest(".el-agent-toggle").previousElementSibling.classList.contains("el-view-menu"), true);
+  assert.equal(pill.getAttribute("aria-pressed"), "false");
+  assert.doesNotMatch(document.querySelector(".el-view-menu").textContent, /Try Ask agent|beta|Turn off Ask agent/);
   assert.equal(document.querySelector("[data-workspace]"), null);
-  assert.deepEqual(p.fake.calls, { list: 0, subscribeList: 0, ensureList: 0 }, "nothing in the agent path runs");
-  const off = { message: "Linear: Ask agent (beta) is off for this person; nothing was changed. Ask them to turn it on in Linear → View if they want this." };
-  await assert.rejects(run(p.tools.linear_create_issue, { teamId: GROWTH, title: "New" }), off);
-  await assert.rejects(run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Hi" }), off);
-  await assert.rejects(run(p.tools.linear_list_teams, {}), /Ask agent \(beta\) is off for this person; nothing was shared\./);
-  assert.deepEqual(JSON.parse(await run(p.tools.linear_current_view, {}, { channel: "dm-1", root: "root-1" })), { shared: false,
-    reason: "Ask agent (beta) is off for this person; nothing was shared. Ask them to turn it on in Linear → View if they want this." });
+  assert.deepEqual(p.fake.calls, { list: 0, subscribeList: 0, ensureList: 0 }, "no channel subscription before the first click");
+  const off = { message: "Linear: Ask agent is off for this person; nothing was changed. They can turn it on with the Ask agent button on the Linear page." };
+  const offShared = "Ask agent is off for this person; nothing was shared. They can turn it on with the Ask agent button on the Linear page.";
+  const refusesAll = async () => {
+    await assert.rejects(run(p.tools.linear_create_issue, { teamId: GROWTH, title: "New" }), off);
+    await assert.rejects(run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Hi" }), off);
+    await assert.rejects(run(p.tools.linear_list_teams, {}), { message: `Linear: ${offShared}` });
+    assert.deepEqual(JSON.parse(await run(p.tools.linear_current_view, {}, { channel: "dm-1", root: "root-1" })), { shared: false, reason: offShared });
+  };
+  await refusesAll();
   assert.equal(p.shown.length, 0);
   assert.deepEqual(p.api.names().filter((name) => name !== "Assigned" && name !== "WorkflowStates"), []);
   // The existing move tool still works, and asks first.
   await run(p.tools.linear_set_issue_state, { id: ISSUE, stateId: REVIEW });
   assert.equal(p.shown.length, 1);
-  // Turning it on in View shows the button at once and is remembered for this person.
-  const toggle = document.querySelector("input[aria-label^='Try Ask agent (beta)']");
-  assert.equal(toggle.checked, false);
-  await click(toggle);
-  await settle(() => document.querySelector(".el-agent-button"), "button after turning the beta on");
+
+  // The first click turns Ask agent on for this person, remembered, and opens the panel; the tools work.
+  await click(pill);
   assert.deepEqual(JSON.parse(localStorage.getItem(AGENT_BETA_STORAGE)), { me: true });
-  assert.ok(JSON.parse(await run(p.tools.linear_list_teams, {})).length);
-  await click(document.querySelector(".el-agent-button"));
   assert.ok(document.querySelector("[data-workspace]"));
-  await click(document.querySelector("input[aria-label^='Try Ask agent (beta)']"));
-  assert.equal(document.querySelector(".el-agent-button"), null);
+  assert.equal(document.querySelector(".el-agent-button").getAttribute("aria-pressed"), "true");
+  assert.ok(JSON.parse(await run(p.tools.linear_list_teams, {})).length);
+
+  // Turn off is View's first item while on: it closes the panel, forgets the choice and the tools refuse again.
+  const turnOff = document.querySelector(".el-view-menu .el-menu-item");
+  assert.equal(turnOff.textContent, "Turn off Ask agent");
+  await click(turnOff);
   assert.equal(document.querySelector("[data-workspace]"), null);
   assert.deepEqual(JSON.parse(localStorage.getItem(AGENT_BETA_STORAGE)), {});
+  assert.equal(button("Turn off Ask agent"), undefined);
+  assert.equal(document.querySelector(".el-agent-button").getAttribute("aria-pressed"), "false", "the button stays, ready to turn it on again");
+  await refusesAll();
 });
 
 test("Ask agent: the first send waits for Buzz's channel list, so an existing DM is reused, not opened again", async (t) => {
