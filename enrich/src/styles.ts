@@ -222,6 +222,45 @@ ${R}[data-color-mode="dark"] .el-enrich-mark-face, ${R}.dark .el-enrich-mark-fac
 @media (prefers-reduced-motion: reduce) {
   ${R} .el-enrich-link-action[aria-busy=true] > .el-enrich-mark, ${R} [data-el-enrich-message] button[aria-busy=true] > .el-enrich-mark { animation: none; }
 }
+/* Enriching's dots in a bracket: three periods appearing one by one (. .. ...), each always taking its place so the
+   slot keeps one width and the message line never moves; with reduced motion, a static ellipsis instead. */
+${R} .el-enrich-dots { display: inline-block; white-space: nowrap; text-align: start; }
+${R} .el-enrich-dots .el-enrich-dots-static { display: none; }
+${R} .el-enrich-dots .el-enrich-dot::before { content: "."; }
+${R} .el-enrich-dots .el-enrich-dot:nth-child(3) { animation: el-enrich-dot-2 1.2s steps(1, end) infinite; }
+${R} .el-enrich-dots .el-enrich-dot:nth-child(4) { animation: el-enrich-dot-3 1.2s steps(1, end) infinite; }
+@keyframes el-enrich-dot-2 { 0% { opacity: 0; } 33.333% { opacity: 1; } }
+@keyframes el-enrich-dot-3 { 0% { opacity: 0; } 66.667% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  ${R} .el-enrich-dots .el-enrich-dots-static { display: inline; }
+  ${R} .el-enrich-dots .el-enrich-dot { display: none; }
+}
+/* A panel with nothing to show yet: the full-colour logomark in the middle, its three layers lifting in turn from the
+   bottom (the stack at work), and Enriching with moving dots under it (the Enrich Layer site's profile loader: the
+   first dot grows in, the middle two slide right, the last shrinks away), in Buzz's subtle text. With reduced motion,
+   the logomark stands still and the dots are a static ellipsis. Under a company's free summary it sits in the flow. */
+${R} [data-el-enrich] .el-enrich-loader { display: grid; place-content: center; justify-items: center; gap: var(--space-3, .75rem); min-height: 100%; padding: var(--space-8, 2rem) var(--space-4, 1rem); text-align: center; color: var(--text-subtle); font-size: var(--text-body-sm, .875rem); animation: el-enrich-fade var(--duration-settle, 220ms) var(--easing-enter, ease-out); }
+${R} [data-el-enrich] .el-enrich-loader[data-inline] { min-height: 0; padding: var(--space-4, 1rem) 0 var(--space-2, .5rem); }
+${R} [data-el-enrich] .el-enrich-loader p { display: flex; align-items: baseline; margin: 0; }
+${R} [data-el-enrich] .el-enrich-loader-mark { width: 3rem; height: 3rem; overflow: visible; }
+${R} [data-el-enrich] .el-enrich-loader-layer { animation: el-enrich-layer 1.5s var(--easing-settle, ease-in-out) infinite; }
+${R} [data-el-enrich] .el-enrich-loader-layer:nth-child(2) { animation-delay: .2s; }
+${R} [data-el-enrich] .el-enrich-loader-layer:nth-child(1) { animation-delay: .4s; }
+@keyframes el-enrich-layer { 0%, 40%, 100% { transform: none; opacity: 1; } 20% { transform: translateY(-3px); opacity: .7; } }
+${R} [data-el-enrich] .el-enrich-loader-dots { position: relative; display: inline-block; width: 26px; height: 1em; margin-inline-start: var(--space-half, .125rem); }
+${R} [data-el-enrich] .el-enrich-loader-dots span { position: absolute; bottom: 0; width: 5px; height: 5px; border-radius: var(--radius-pill, 9999px); background: var(--text-subtle); animation-duration: .6s; animation-iteration-count: infinite; animation-timing-function: cubic-bezier(0, 1, 1, 0); }
+${R} [data-el-enrich] .el-enrich-loader-dots span:nth-child(1) { left: 2px; animation-name: el-enrich-dots-in; }
+${R} [data-el-enrich] .el-enrich-loader-dots span:nth-child(2) { left: 2px; animation-name: el-enrich-dots-move; }
+${R} [data-el-enrich] .el-enrich-loader-dots span:nth-child(3) { left: 9.5px; animation-name: el-enrich-dots-move; }
+${R} [data-el-enrich] .el-enrich-loader-dots span:nth-child(4) { left: 17px; animation-name: el-enrich-dots-out; }
+@keyframes el-enrich-dots-in { from { transform: scale(0); } to { transform: scale(1); } }
+@keyframes el-enrich-dots-move { from { transform: translate(0, 0); } to { transform: translate(7.5px, 0); } }
+@keyframes el-enrich-dots-out { from { transform: scale(1); } to { transform: scale(0); } }
+${R} [data-el-enrich] .el-enrich-loader-static { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  ${R} [data-el-enrich] .el-enrich-loader-dots { display: none; }
+  ${R} [data-el-enrich] .el-enrich-loader-static { display: inline; }
+}
 /* A profile or company website link in a message, drawn as Buzz draws a bare link (InlineReference.module.css .link,
    .icon, .lead; links/InlineLink.tsx LinkLabel): globe, the URL shortened past 45 characters, underlined, with the
    hover fill on the URL alone. Then [Enrich] / [View] in caption size and subtle text, underlined on hover. */
