@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 import React from "react";
 import { act } from "react";
 import {
-  apply, HISTORY_STORAGE, KEY_STORAGE, VIEW_STORAGE, TEAM_KIND, TEAM_LOOKUP_D, TEAM_INDEX_D, TEAM_EVENT_MAX_BYTES,
+  apply, COMPANY_HISTORY_STORAGE, ENRICH_CSS, HISTORY_STORAGE, KEY_STORAGE, VIEW_STORAGE, TEAM_KIND, TEAM_LOOKUP_D, TEAM_INDEX_D, TEAM_EVENT_MAX_BYTES,
   lookupEvent, indexEvent, teamRows, parseLookupEvent, teamProfile, dayOf,
   ASK_AGENT_STORAGE, TEAM_SHARING_STORAGE,
 } from "./plugin.js";
@@ -210,39 +210,162 @@ test("team rows: one row per identifier, newest first, with everyone who looked 
   assert.equal(rows[0].at, DEC_3);
 });
 
-test("page: Personal is the default, the Team view lists everyone's lookups with Looked up by, and the choice is remembered", async () => {
+test("page: All | Mine | Team, All the default: All merges yours and the team's (yours wins), the kind filter applies on top, and the choice is remembered", async () => {
   const { dom, restore } = installDom();
   try {
+    const SAM = { key: "email:sam@example.com", kind: "email", value: "sam@example.com", label: "sam@example.com" };
+    const MY = { key: "email:mo@example.com", kind: "email", value: "mo@example.com", label: "mo@example.com" };
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    // Your own Dana (older than Bob's copy), a newer person of your own, and a company.
+    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([
+      { ...MY, at: DEC_3 + 3_600_000, sections: "all", profile: { fullName: "Mo Reyes", headline: "Mine only" } },
+      { ...DANA, at: DEC_1 + 60_000, sections: "all", profile: fixture },
+    ]));
+    globalThis.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([{ key: "company:northwind.example", at: DEC_1 - 3_600_000, company: { name: "Northwind", domain: "northwind.example" } }]));
+    // Saved by 1.10: "personal" opens Mine.
+    globalThis.localStorage.setItem(VIEW_STORAGE, JSON.stringify({ view: "personal", kind: "all" }));
     const relay = fakeRelay([
       sharedIndex(ALICE, [{ ...DANA, at: DEC_1, profile: fixture }], DEC_1),
-      sharedIndex(BOB, [{ ...DANA, at: DEC_3, profile: fixture }], DEC_3),
+      sharedIndex(BOB, [{ ...DANA, at: DEC_3, profile: fixture }, { ...SAM, at: DEC_3 - 3_600_000, profile: { fullName: "Sam Lee", headline: "Buyer" } }], DEC_3),
       profileEvent(ALICE, "Alice Park", "https://example.com/alice.png"),
       profileEvent(BOB, "Bob Ruiz", ""),
     ]);
     const buzz = fakeBuzz({ relay, panels: fakePanels });
     const { root, doc } = await renderPage(buzz, dom);
-    const pressed = () => [...doc.querySelectorAll(".el-enrich-segmented button")].map((b) => `${b.textContent || b.getAttribute("aria-label")}:${b.getAttribute("aria-pressed")}`);
-    assert.deepEqual(pressed(), ["Mine:true", "Team:false", "All:true", "People:false", "Companies:false"]);
-    assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "History");
-    assert.equal(relay.reads.length, 0, "Personal reads nothing from the relay");
-    await act(async () => doc.querySelector('.el-enrich-segmented button[data-view="team"]').click());
-    await flush();
-    assert.deepEqual(pressed(), ["Mine:false", "Team:true"]);
-    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(VIEW_STORAGE)), { view: "team", kind: "all" });
-    assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "Team · 1");
+    const whose = () => [...doc.querySelectorAll(".el-enrich-segmented button[data-view]")].map((b) => `${b.textContent}:${b.getAttribute("aria-pressed")}`);
+    const rows = () => [...doc.querySelectorAll(".el-enrich-list .el-enrich-name")].map((n) => `${n.getAttribute("data-kind-marker") ?? "-"} ${n.textContent}`);
+    const view = async (id) => {
+      await act(async () => doc.querySelector(`.el-enrich-segmented button[data-view="${id}"]`).click());
+      await flush(); // the team's lookups,
+      await flush(); // then who looked them up
+    };
+    const kind = (id) => act(async () => doc.querySelector(`[data-kind-filter] button[data-kind="${id}"]`).click());
+    const caption = () => [...doc.querySelector("section > .el-enrich-caption").children].map((n) => n.className || n.tagName);
+    const empty = () => doc.querySelector(".el-enrich-empty")?.textContent ?? null;
+
+    // Mine: your own lookups only, read from nothing.
+    assert.deepEqual(whose(), ["All:false", "Mine:true", "Team:false"]);
+    assert.equal(relay.reads.length, 0, "Mine reads nothing from the relay");
+    assert.deepEqual(rows(), ["Person Mo Reyes", "Person Dana Whitfield", "Company Northwind"]);
+    assert.equal(doc.querySelector("h2"), null, "no History heading");
+    assert.deepEqual(caption(), ["el-enrich-segmented", "el-enrich-hint"]);
+    await kind("people");
+    assert.deepEqual(rows(), ["- Mo Reyes", "- Dana Whitfield"]);
+
+    // All: yours and the team's in one list, newest first; your Dana wins over Bob's newer copy.
+    await view("all");
+    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(VIEW_STORAGE)), { view: "all", kind: "people" });
+    assert.ok(relay.reads.length > 0, "All reads the team's lookups");
+    assert.deepEqual(caption(), ["el-enrich-segmented", "el-enrich-hint"], "the same caption row in every view");
+    assert.deepEqual(rows(), ["- Mo Reyes", "- Sam Lee", "- Dana Whitfield"]);
+    const item = (name) => [...doc.querySelectorAll(".el-enrich-list .el-enrich-item")].find((n) => n.querySelector(".el-enrich-name").textContent === name);
+    assert.equal(item("Dana Whitfield").querySelector(".el-enrich-by"), null, "your own copy, not the teammate's");
+    assert.equal(item("Dana Whitfield").querySelector(".el-enrich-id").textContent, DANA.label);
+    assert.equal(item("Mo Reyes").querySelector(".el-enrich-by"), null);
+    const by = item("Sam Lee").querySelector(".el-enrich-by");
+    assert.equal(by.className, "el-enrich-by el-enrich-col-wide", "who looked it up, in the identifier column");
+    assert.equal(by.querySelector("span:not(.el-enrich-avatar):not(.el-enrich-more)").textContent, "Bob Ruiz");
+    assert.equal(by.title, `Looked up by\nBob Ruiz · ${dayOf(DEC_3 - 3_600_000)}`);
+    assert.equal(item("Sam Lee").querySelector(".el-enrich-time").title, by.title, "narrow lists keep who in the time's tooltip");
+    assert.deepEqual([...item("Sam Lee").children].map((n) => n.className.split(" ")[0]),
+      ["el-enrich-avatar", "el-enrich-name", "el-enrich-headline", "el-enrich-company", "el-enrich-by", "el-enrich-time"], "the same columns as your own rows");
+    assert.match(ENRICH_CSS, /\.el-enrich-item > \.el-enrich-by\.el-enrich-col-wide \{ display: none; \}/);
+    await kind("all");
+    assert.deepEqual(rows(), ["Person Mo Reyes", "Person Sam Lee", "Person Dana Whitfield", "Company Northwind"]);
+    await kind("companies");
+    assert.deepEqual(rows(), ["- Northwind"]);
+
+    // Team: the team's list with Looked up by; companies are yours alone.
+    await view("team");
+    assert.deepEqual(whose(), ["All:false", "Mine:false", "Team:true"]);
+    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(VIEW_STORAGE)), { view: "team", kind: "companies" });
+    assert.deepEqual(caption(), ["el-enrich-segmented", "el-enrich-hint"]);
+    assert.equal(doc.querySelector(".el-enrich-list"), null);
+    assert.equal(doc.querySelector("[data-team-companies]").textContent, "Companies aren't shared with your team. Yours are under Mine.");
+    await kind("people");
+    assert.equal(doc.querySelector("h2"), null, "no Team heading");
     assert.equal(doc.querySelector(".el-enrich-hint").textContent, "Lookups you make are shared with your Buzz community, except Private ones.");
     assert.deepEqual([...doc.querySelectorAll(".el-enrich-list-head span")].map((n) => n.textContent), ["", "Name", "Title", "Company", "Looked up by", "Looked up"]);
-    const by = doc.querySelector(".el-enrich-item .el-enrich-by");
-    assert.equal(by.querySelector("span:not(.el-enrich-avatar):not(.el-enrich-more)").textContent, "Bob Ruiz", "the newest looker first");
-    assert.equal(by.querySelector(".el-enrich-more").textContent, "+1");
-    assert.equal(by.title, `Looked up by\nBob Ruiz · ${dayOf(DEC_3)}\nAlice Park · ${dayOf(DEC_1)}`);
+    assert.deepEqual(rows(), ["- Dana Whitfield", "- Sam Lee"]);
+    const teamBy = doc.querySelector(".el-enrich-item .el-enrich-by");
+    assert.equal(teamBy.className, "el-enrich-by");
+    assert.equal(teamBy.querySelector("span:not(.el-enrich-avatar):not(.el-enrich-more)").textContent, "Bob Ruiz", "the newest looker first");
+    assert.equal(teamBy.querySelector(".el-enrich-more").textContent, "+1");
+    assert.equal(teamBy.title, `Looked up by\nBob Ruiz · ${dayOf(DEC_3)}\nAlice Park · ${dayOf(DEC_1)}`);
+    await kind("all");
+    assert.deepEqual(rows(), ["- Dana Whitfield", "- Sam Lee"], "All kinds in Team is its people");
+    assert.equal(empty(), null);
     await act(async () => root.unmount());
     // A new page remembers Team.
-    const again = fakeBuzz({ relay, panels: fakePanels });
-    const second = await renderPage(again, dom);
-    assert.deepEqual([...second.doc.querySelectorAll(".el-enrich-segmented button")].map((b) => b.getAttribute("aria-pressed")), ["false", "true"]);
+    const second = await renderPage(fakeBuzz({ relay, panels: fakePanels }), dom);
+    assert.deepEqual([...second.doc.querySelectorAll(".el-enrich-segmented button[data-view]")].map((b) => b.getAttribute("aria-pressed")), ["false", "false", "true"]);
     await act(async () => second.root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("page: All is the default and reads naturally when empty; with sharing off, All and Team keep what was read and Team explains when empty", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    const relay = fakeRelay();
+    const { root, doc } = await renderPage(fakeBuzz({ relay, panels: fakePanels }), dom);
+    const empty = () => doc.querySelector(".el-enrich-empty")?.textContent ?? null;
+    const view = async (id) => {
+      await act(async () => doc.querySelector(`.el-enrich-segmented button[data-view="${id}"]`).click());
+      await flush(); // the team's lookups,
+      await flush(); // then who looked them up
+    };
+    const kind = (id) => act(async () => doc.querySelector(`[data-kind-filter] button[data-kind="${id}"]`).click());
+    assert.equal(doc.querySelector('.el-enrich-segmented button[data-view="all"]').getAttribute("aria-pressed"), "true", "All is the default");
+    const messages = [];
+    for (const whose of ["all", "mine", "team"]) {
+      await view(whose);
+      for (const which of ["all", "people", "companies"]) {
+        await kind(which);
+        messages.push(`${whose}/${which}: ${empty()}`);
+      }
+    }
+    assert.deepEqual(messages, [
+      "all/all: Lookups you and your team make, people and companies, appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too.",
+      "all/people: People you and your team look up appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too.",
+      "all/companies: Companies you open appear here, newest first. Company searches use no credits and are not shared with your team.",
+      "mine/all: People and companies you look up appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too.",
+      "mine/people: People you look up appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too.",
+      "mine/companies: Companies you open appear here, newest first. Company searches use no credits and are not shared with your team.",
+      "team/all: Nobody on your team has looked anyone up yet. Lookups appear here, newest first, with who looked them up.",
+      "team/people: Nobody on your team has looked anyone up yet. Lookups appear here, newest first, with who looked them up.",
+      "team/companies: Companies aren't shared with your team. Yours are under Mine.",
+    ]);
+    await act(async () => root.unmount());
+
+    // Sharing off with nothing read: All lists your own, Team explains how to turn sharing on.
+    globalThis.localStorage.setItem(TEAM_SHARING_STORAGE, "off");
+    globalThis.localStorage.setItem(VIEW_STORAGE, JSON.stringify({ view: "all", kind: "all" }));
+    const off = await renderPage(fakeBuzz({ relay, panels: fakePanels }), dom);
+    assert.match(off.doc.querySelector(".el-enrich-empty").textContent, /^People and companies you look up appear here/);
+    await act(async () => off.doc.querySelector('.el-enrich-segmented button[data-view="team"]').click());
+    assert.match(off.doc.querySelector("[data-team-off]").textContent, /^Team sharing is off\./);
+    await act(async () => off.root.unmount());
+
+    // Sharing turned off after the team's lookups were read: All and Team keep showing them.
+    globalThis.localStorage.setItem(TEAM_SHARING_STORAGE, "on");
+    const shared = fakeRelay([sharedIndex(BOB, [{ ...DANA, at: DEC_3, profile: fixture }], DEC_3), profileEvent(BOB, "Bob Ruiz", "")]);
+    const page = await renderPage(fakeBuzz({ relay: shared, panels: fakePanels }), dom);
+    const names = () => [...page.doc.querySelectorAll(".el-enrich-list .el-enrich-name")].map((n) => n.textContent);
+    assert.deepEqual(names(), ["Dana Whitfield"]);
+    const menu = page.doc.querySelector("details.el-enrich-menu");
+    await act(async () => { menu.open = true; menu.dispatchEvent(new dom.window.Event("toggle")); });
+    await act(async () => page.doc.querySelectorAll(".el-enrich-menu-switch input")[1].click());
+    await flush();
+    assert.equal(globalThis.localStorage.getItem(TEAM_SHARING_STORAGE), "off");
+    assert.deepEqual(names(), ["Dana Whitfield"], "All keeps what was read");
+    await act(async () => page.doc.querySelector('.el-enrich-segmented button[data-view="team"]').click());
+    await flush();
+    assert.deepEqual(names(), ["Dana Whitfield"], "so does Team");
+    assert.equal(page.doc.querySelector("[data-team-off]"), null);
+    await act(async () => page.root.unmount());
   } finally {
     restore();
   }
@@ -628,7 +751,6 @@ test("page: a failed lookup is kept in the Personal history across a reload, wit
     assert.equal(row().querySelector(".el-enrich-headline").textContent, "Enrich Layer is unavailable");
     assert.equal(row().querySelector(".el-enrich-item button"), null, "Retry sits beside the row's button, not inside it");
     assert.equal(row().querySelector("button[data-retry]").textContent, "Retry");
-    assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "History · 1");
     assert.equal(doc.querySelector(".el-enrich-hint").textContent, "1 failed");
     // Opening it shows the error and Retry in the panel.
     await act(async () => row().querySelector(".el-enrich-item").click());

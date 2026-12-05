@@ -75,7 +75,7 @@ test("host ui: the search field, Look up and Settings are Buzz's Input, Button a
     assert.equal(toolbar.querySelector("details.el-enrich-menu"), null, "no menu of our own");
     assert.deepEqual([...menu.querySelectorAll("button")].map((b) => [b.textContent, b.dataset.tone ?? ""]),
       [["Replace API key…", ""], ["Agent and team…", ""], ["Clear history…", "destructive"], ["Remove API key…", "destructive"]]);
-    assert.deepEqual([...toolbar.querySelectorAll(".el-enrich-tools .el-enrich-segmented button")].map((b) => b.title), ["Your lookups", "Team lookups"]);
+    assert.deepEqual([...toolbar.querySelectorAll(".el-enrich-tools .el-enrich-segmented button")].map((b) => b.title), ["Your lookups and your team's", "Your lookups", "Team lookups"]);
   } finally { restore(); }
 });
 

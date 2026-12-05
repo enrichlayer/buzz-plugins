@@ -179,8 +179,9 @@ test("page: search adds to the top of the history and opens the profile in the p
     const summary = toolbar.querySelector(".el-enrich-tools details.el-enrich-menu > summary");
     assert.deepEqual([summary.getAttribute("aria-label"), summary.getAttribute("title"), summary.textContent], ["Settings", "Settings", ""], "Settings is a gear icon button");
     assert.deepEqual([...toolbar.querySelectorAll(".el-enrich-tools .el-enrich-segmented button")].map((b) => [b.getAttribute("aria-label"), b.title, b.textContent]),
-      [[null, "Your lookups", "Mine"], [null, "Team lookups", "Team"]], "Mine | Team are spelled out, with tooltips");
-    assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "History · 1");
+      [[null, "Your lookups and your team's", "All"], [null, "Your lookups", "Mine"], [null, "Team lookups", "Team"]], "All | Mine | Team are spelled out, with tooltips");
+    assert.equal(doc.querySelector(".el-enrich-caption h2"), null, "no History heading");
+    assert.deepEqual([...doc.querySelector("section > .el-enrich-caption").children].map((n) => n.className || n.tagName), ["el-enrich-segmented", "el-enrich-hint"], "the kind filter, then the status");
     assert.deepEqual([...doc.querySelectorAll(".el-enrich-list-head span")].map((n) => n.textContent), ["", "Name", "Title or website", "Company or size", "Profile, email or location", "Looked up"]);
     assert.deepEqual([...doc.querySelector(".el-enrich-item").children].map((n) => n.className.split(" ")[0]),
       ["el-enrich-avatar", "el-enrich-name", "el-enrich-headline", "el-enrich-company", "el-enrich-id", "el-enrich-time"]);
@@ -216,7 +217,6 @@ test("page: search adds to the top of the history and opens the profile in the p
     assert.equal(doc.querySelector('.el-enrich-item[data-state="error"] .el-enrich-headline').textContent, "Too many lookups");
     // The caption counts every row shown, the failed one included, and says how many failed.
     assert.equal(doc.querySelectorAll(".el-enrich-item").length, 3);
-    assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "History · 3");
     assert.equal(doc.querySelector(".el-enrich-hint").textContent, "1 failed");
     assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE)).map((e) => [e.key, Boolean(e.profile), e.error?.kind]),
       [["email:nobody@example.com", false, "rate-limit"], ["profile:dana-whitfield-demo", true, undefined], ["email:old@example.com", true, undefined]]);
@@ -309,7 +309,7 @@ test("page and agent: a 409 shows a plain message, no cached-profile button and 
   }
 });
 
-test("page: the Personal history filter is All (people and companies by time, each marked), People or Companies, and is remembered", async () => {
+test("page: the kind filter is All (people and companies by time, each marked), People or Companies, and is remembered with whose lookups", async () => {
   const { dom, restore } = installDom();
   try {
     const now = Date.now();
@@ -330,32 +330,37 @@ test("page: the Personal history filter is All (people and companies by time, ea
     const choose = (kind) => act(async () => doc.querySelector(`[data-kind-filter] button[data-kind="${kind}"]`).click());
     let root = await render();
     assert.deepEqual(filter(), ["All:true", "People:false", "Companies:false"]);
-    assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "History · 3");
+    assert.equal(doc.querySelector(".el-enrich-caption h2"), null, "no History heading");
     assert.deepEqual(rows(), ["Person Newest Person", "Company Northwind", "Person Oldest Person"], "one list, newest first, each row marked");
     assert.match(ENRICH_CSS, /\.el-enrich-name\[data-kind-marker\]::before \{ content: attr\(data-kind-marker\)/);
     await choose("people");
     assert.deepEqual(filter(), ["All:false", "People:true", "Companies:false"]);
     assert.deepEqual(rows(), ["- Newest Person", "- Oldest Person"]);
-    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(VIEW_STORAGE)), { view: "personal", kind: "people" });
+    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(VIEW_STORAGE)), { view: "all", kind: "people" });
     await choose("companies");
     assert.deepEqual(rows(), ["- Northwind"]);
-    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(VIEW_STORAGE)), { view: "personal", kind: "companies" });
+    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(VIEW_STORAGE)), { view: "all", kind: "companies" });
     await act(async () => doc.querySelector('.el-enrich-segmented button[data-view="team"]').click());
     assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(VIEW_STORAGE)), { view: "team", kind: "companies" });
-    await act(async () => doc.querySelector('.el-enrich-segmented button[data-view="personal"]').click());
+    assert.deepEqual(filter(), ["All:false", "People:false", "Companies:true"], "the kind filter stays on top of Team");
+    assert.equal(doc.querySelector("[data-team-companies]").textContent, "Companies aren't shared with your team. Yours are under Mine.");
+    await act(async () => doc.querySelector('.el-enrich-segmented button[data-view="mine"]').click());
     await act(async () => root.unmount());
     // A new page opens on the filter last chosen.
     root = await render();
     assert.deepEqual(filter(), ["All:false", "People:false", "Companies:true"]);
     await choose("all");
-    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(VIEW_STORAGE)), { view: "personal", kind: "all" });
+    assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(VIEW_STORAGE)), { view: "mine", kind: "all" });
     await act(async () => root.unmount());
-    // The plain "personal" or "team" earlier versions stored still opens that view, on All; anything unreadable is Personal, All.
-    for (const [stored, view] of [["team", "team"], ["personal", "personal"], ["{not json", "personal"], [JSON.stringify({ view: "nowhere", kind: "everything" }), "personal"]]) {
+    // What earlier versions stored opens the same list: "personal" is Mine, "team" is Team, alone or as the view;
+    // anything unreadable is All, All.
+    const migrations = [["team", "team", "all"], ["personal", "mine", "all"], [JSON.stringify({ view: "personal", kind: "people" }), "mine", "people"],
+      [JSON.stringify({ view: "team", kind: "companies" }), "team", "companies"], ["{not json", "all", "all"], [JSON.stringify({ view: "nowhere", kind: "everything" }), "all", "all"]];
+    for (const [stored, view, kind] of migrations) {
       globalThis.localStorage.setItem(VIEW_STORAGE, stored);
       root = await render();
-      assert.equal(doc.querySelector(`.el-enrich-segmented button[data-view="${view}"]`).getAttribute("aria-pressed"), "true", stored);
-      if (view === "personal") assert.deepEqual(filter(), ["All:true", "People:false", "Companies:false"], stored);
+      assert.deepEqual([...doc.querySelectorAll(".el-enrich-segmented button[data-view]")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.view), [view], stored);
+      assert.equal(doc.querySelector("[data-kind-filter] button[aria-pressed=true]").dataset.kind, kind, stored);
       await act(async () => root.unmount());
     }
   } finally {
