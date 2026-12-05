@@ -28,10 +28,10 @@ SOFTWARE.
 // neutrals, status colors, a pink focus ring and the sage accent. "Buzz default"
 // overrides nothing, so Buzz's own scheme shows in Light and Dark.
 //
-// Modules: palette (tokens and saved theme colors), coverage (the host's tokens), preferences (saved choices),
-// sidebar (entry colors on Buzz's sidebar markup), syntax (code-block highlighting), styles (the stylesheet),
-// components (what the theme draws), apply (registration and lifecycle). font holds the embedded Inter font and its
-// license.
+// Modules: constants (attribute names, storage keys, the page's identity), palette (tokens and saved theme colors),
+// coverage (the host's tokens), preferences (saved choices), sidebar (entry colors on Buzz's sidebar markup), syntax
+// (code-block highlighting), styles (fixed rules), font (the embedded Inter font and its license), apply (registration,
+// the stylesheet's lifecycle, and the Settings card and Appearance page it draws).
 
 export const inject = ["react", "settingsCards", "pages", "conversation", "relay", "navigation"];
 

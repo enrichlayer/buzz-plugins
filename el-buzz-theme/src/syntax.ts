@@ -5,7 +5,7 @@ import type { SyntaxToken } from "./types";
 
 type Grammar = "script" | "rust" | "shell" | "json" | "diff";
 
-const LANGUAGES: Readonly<Record<string, Grammar>> = {
+export const LANGUAGES: Readonly<Record<string, Grammar>> = {
   typescript: "script", ts: "script", tsx: "script",
   javascript: "script", js: "script", jsx: "script",
   rust: "rust", rs: "rust", bash: "shell", sh: "shell", zsh: "shell",
@@ -16,11 +16,6 @@ const KEYWORDS = new Set((
   "fn impl match mod move mut pub ref self Self struct trait use where loop crate dyn unsafe extern macro_rules println print " +
   "then fi elif done esac echo printf local readonly declare export source"
 ).split(" "));
-
-/** Whether a fence's info-string language is one this renderer highlights (the code block's matcher). */
-export function highlights(language: string): boolean {
-  return Object.hasOwn(LANGUAGES, language.toLowerCase());
-}
 
 export function syntaxTokens(code: string, language: string): SyntaxToken[] {
   const normalized = String(language).toLowerCase();

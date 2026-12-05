@@ -1,12 +1,7 @@
-// The theme's stylesheet: the palette's tokens and sidebar entry colors, then fixed rules (syntax colors, the
-// Settings controls, Enrich Layer geometry), the brand font and the shared component styles, in that order.
-import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
-import { THEME_FONT_CSS } from "./font";
-import { themeCss } from "./palette";
-import { sidebarEntryCss } from "./sidebar";
-import type { Appearance } from "./types";
+// The theme's fixed rules: syntax colors, the Settings controls and Enrich Layer geometry. apply() concatenates them
+// after the palette's tokens and sidebar entry colors, then the brand font and the shared component styles.
 
-const SYNTAX_CSS = `
+export const SYNTAX_CSS = `
 [data-el-buzz-syntax] { --el-code-keyword: #9c2560; --el-code-string: #35602e; --el-code-value: #6c419c; --el-code-comment: #666; --el-code-added: #286728; --el-code-removed: #a32d49; }
 :root[data-color-mode="dark"] [data-el-buzz-syntax] { --el-code-keyword: #f59ac3; --el-code-string: #b8d5a8; --el-code-value: #c4b0ee; --el-code-comment: #a1a1aa; --el-code-added: #b8d5a8; --el-code-removed: #f59ac3; }
 [data-el-buzz-syntax] [data-token="keyword"] { color: var(--el-code-keyword); font-weight: 600; }
@@ -39,7 +34,7 @@ export const GEOMETRY_CSS = `
 `;
 
 
-const SETTINGS_CSS = `
+export const SETTINGS_CSS = `
 .el-theme-swatch { display:inline-block; inline-size:1em; block-size:1em; border:1px solid var(--border); border-radius:50%; margin-inline-end:.4em; vertical-align:-.12em; }
 [data-el-theme-settings] .el-theme-segments { display: inline-flex; flex-wrap:wrap; width: fit-content; max-width: 100%; padding: 2px; gap: 0; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-inset, var(--neutral-2)); }
 [data-el-theme-settings] button { min-height: 36px; padding: 0 12px; border: 0; border-radius: 5px; font: inherit; font-size: .875rem; font-weight: 500; color: var(--neutral-11); background: transparent; cursor: pointer; }
@@ -64,10 +59,3 @@ const SETTINGS_CSS = `
 [data-el-theme-settings] summary:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
 @media (pointer:coarse) { [data-el-theme-settings] :is(button,summary) { min-height:44px; } }
 `;
-
-
-/** The whole stylesheet for a palette choice and saved appearance. */
-export function themeStylesheet(accent: string, appearance: Appearance): string {
-  return themeCss(accent, appearance.colors) + sidebarEntryCss(appearance.entries) +
-    SYNTAX_CSS + SETTINGS_CSS + GEOMETRY_CSS + THEME_FONT_CSS + BUZZ_COMPONENT_CSS;
-}
