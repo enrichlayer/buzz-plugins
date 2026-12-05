@@ -223,12 +223,12 @@ test("page: Personal is the default, the Team view lists everyone's lookups with
     const buzz = fakeBuzz({ relay, panels: fakePanels });
     const { root, doc } = await renderPage(buzz, dom);
     const pressed = () => [...doc.querySelectorAll(".el-enrich-segmented button")].map((b) => `${b.textContent || b.getAttribute("aria-label")}:${b.getAttribute("aria-pressed")}`);
-    assert.deepEqual(pressed(), ["Your lookups:true", "Team lookups:false", "All:true", "People:false", "Companies:false"]);
+    assert.deepEqual(pressed(), ["Mine:true", "Team:false", "All:true", "People:false", "Companies:false"]);
     assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "History");
     assert.equal(relay.reads.length, 0, "Personal reads nothing from the relay");
     await act(async () => doc.querySelector('.el-enrich-segmented button[data-view="team"]').click());
     await flush();
-    assert.deepEqual(pressed(), ["Your lookups:false", "Team lookups:true"]);
+    assert.deepEqual(pressed(), ["Mine:false", "Team:true"]);
     assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(VIEW_STORAGE)), { view: "team", kind: "all" });
     assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "Team · 1");
     assert.equal(doc.querySelector(".el-enrich-hint").textContent, "Lookups you make are shared with your Buzz community, except Private ones.");

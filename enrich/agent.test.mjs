@@ -179,7 +179,7 @@ test("page: search adds to the top of the history and opens the profile in the p
     const summary = toolbar.querySelector(".el-enrich-tools details.el-enrich-menu > summary");
     assert.deepEqual([summary.getAttribute("aria-label"), summary.getAttribute("title"), summary.textContent], ["Settings", "Settings", ""], "Settings is a gear icon button");
     assert.deepEqual([...toolbar.querySelectorAll(".el-enrich-tools .el-enrich-segmented button")].map((b) => [b.getAttribute("aria-label"), b.title, b.textContent]),
-      [["Your lookups", "Your lookups", ""], ["Team lookups", "Team lookups", ""]], "Your lookups | Team lookups are icons with tooltips");
+      [[null, "Your lookups", "Mine"], [null, "Team lookups", "Team"]], "Mine | Team are spelled out, with tooltips");
     assert.equal(doc.querySelector(".el-enrich-caption h2").textContent, "History · 1");
     assert.deepEqual([...doc.querySelectorAll(".el-enrich-list-head span")].map((n) => n.textContent), ["", "Name", "Title or website", "Company or size", "Profile, email or location", "Looked up"]);
     assert.deepEqual([...doc.querySelector(".el-enrich-item").children].map((n) => n.className.split(" ")[0]),
