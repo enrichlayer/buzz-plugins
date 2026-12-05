@@ -149,7 +149,7 @@ test("inline link: the stylesheet copies Buzz's link (text-link, underline, hove
   assert.match(ENRICH_CSS, /\.el-enrich-link-action:hover \{ color: var\(--text-standard\); text-decoration: underline;/);
 });
 
-test("inline link: a company website gets [Enrich] after a non-breaking space; a click opens the company beside the shown conversation and never the website", async () => {
+test("inline link: a company website gets [Enrich] after a non-breaking space; a click enriches it where it is, never opening the website or a panel", async () => {
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
@@ -162,8 +162,8 @@ test("inline link: a company website gets [Enrich] after a non-breaking space; a
     const event = await click();
     assert.equal(event.defaultPrevented, true, "the browser does not follow the link");
     assert.deepEqual(hostClicks, [], "Buzz's anchor never sees the click");
-    assert.deepEqual(buzz.opened, [{ target: personPanelTarget("company:paradigm.xyz"), channelId: "chan-9" }], "beside the conversation Buzz shows now");
-    assert.deepEqual(buzz.requests.map((r) => r.url), ["https://api.enrichlayer.com/v3/company/logo?q=paradigm.xyz"], "the click searches the company (no credits), shown by the link and its panel");
+    assert.deepEqual(buzz.opened, [], "no panel opens: the bracket shows the lookup");
+    assert.equal(buzz.requests[0].url, "https://api.enrichlayer.com/v3/company/logo?q=paradigm.xyz", "the click searches the company first (no credits)");
     // The URL part is still Buzz's link.
     await click(doc.querySelector("#root .el-enrich-link-url"));
     assert.deepEqual(hostClicks, ["click"]);
@@ -191,7 +191,7 @@ test("inline link: a company with its full profile kept reads [View], tooltip Vi
   }
 });
 
-test("inline link: a profile link's bracket goes [Enrich] → [Enriching…] → [View]; Enter and Space work, and with no conversation shown the Enrich Layer page opens", async () => {
+test("inline link: a profile link's bracket goes [Enrich] → [Enriching…] → [View]; Enter and Space work, and [View] with no conversation shown opens the Enrich Layer page", async () => {
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
@@ -203,15 +203,15 @@ test("inline link: a profile link's bracket goes [Enrich] → [Enriching…] →
     assert.equal(enter.defaultPrevented, true);
     assert.deepEqual([bracket().textContent, bracket().dataset.state, bracket().getAttribute("aria-busy")], ["[Enriching…]", "looking", "true"]);
     assert.equal(buzz.requests.length, 1, "one lookup");
-    assert.deepEqual(buzz.opened, [], "no conversation shown: nothing to open beside");
-    assert.deepEqual(buzz.navigated, [{ version: 1, kind: "plugin", pluginId: "enrichlayer.enrich", pageId: "enrich", params: { person: "profile:dana-whitfield-demo" } }]);
+    assert.deepEqual([buzz.opened, buzz.navigated], [[], []], "[Enrich] opens nothing");
     await act(async () => answer());
     await flush();
     assert.deepEqual([bracket().textContent, bracket().title], ["[View]", "View Dana Whitfield in Enrich Layer"]);
     const space = await key(" ");
     assert.equal(space.defaultPrevented, true, "Space does not scroll");
     assert.equal(buzz.requests.length, 1, "already looked up: only opens");
-    assert.equal(buzz.navigated.length, 2);
+    assert.deepEqual(buzz.opened, [], "no conversation shown: nothing to open beside");
+    assert.deepEqual(buzz.navigated, [{ version: 1, kind: "plugin", pluginId: "enrichlayer.enrich", pageId: "enrich", params: { person: "profile:dana-whitfield-demo" } }]);
     assert.deepEqual(hostClicks, []);
     await act(async () => root.unmount());
   } finally {

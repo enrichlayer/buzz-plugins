@@ -1,0 +1,327 @@
+// The incident card under each verified message, and the Grafana Alerts page with the incident queue.
+import type { Context, Conversation, RelaySnapshot } from "@buzz/author";
+import type { ComponentType, CSSProperties } from "react";
+import { allowedIn, connected, isConnected, privateChannels, verified } from "./access";
+import { incident, limit, priority, queue, statuses } from "./incident";
+import { STYLES } from "./styles";
+import type {
+  Binding,
+  ChannelMessage,
+  Connection,
+  ConversationTarget,
+  Incident,
+  QueueView,
+  RelaySession,
+  WorkspaceProps,
+} from "./types";
+
+/** Defined by plugin.js's generated version block (VERSIONING.md), which the build puts above this code. */
+declare function announceVersion(): void;
+
+/** Buzz's conversation ui with the Workspace the Channels plugin supplies, which the vendored SDK does not type. */
+type HostConversationUi = Conversation["ui"] & Readonly<{ Workspace: ComponentType<WorkspaceProps> }>;
+
+export function apply(ctx: Context) {
+  announceVersion();
+  const R = ctx.react,
+    h = R.createElement;
+  const sheet = document.createElement("style");
+  sheet.textContent = STYLES;
+  document.head.append(sheet);
+  ctx.effect?.(() => () => sheet.remove());
+  const useConnection = () => R.useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot);
+  // Only retain a verified identity for this session. A root can supply a
+  // candidate when Buzz has not loaded the channel's complete member list.
+  const observed = new WeakMap<RelaySession, Binding>();
+
+  const allowed = (binding: Binding) => allowedIn(ctx.relay.snapshot(), binding);
+
+  type BoundProps = { connection: Connection } & (
+    | { message?: undefined; item?: undefined }
+    | { message: ChannelMessage; item: Incident }
+  );
+
+  function Bound(props: BoundProps) {
+    const { connection, message } = props;
+    const { session, scope, generation } = connection;
+    const channels = R.useSyncExternalStore(session.channels.subscribeList, session.channels.list);
+    const [binding, setBinding] = R.useState<Binding | null>();
+    const author = message?.authorId,
+      target = message?.channelId;
+    R.useEffect(() => {
+      session.channels.ensureList?.();
+    }, [session]);
+    R.useEffect(() => {
+      let canceled = false;
+      async function resolve() {
+        const prior = observed.get(session);
+        for (const ch of privateChannels(session)) {
+          if (target && ch.id !== target) continue;
+          const candidates = author ? [author] : (ch.members ?? (prior ? [prior.publisher] : []));
+          for (const publisher of candidates) {
+            if (canceled) return;
+            const candidate = await verified({
+              session,
+              scope,
+              generation,
+              origin: connected(connection),
+              channel: ch.id,
+              publisher,
+            });
+            if (candidate && !canceled && allowed(candidate)) {
+              observed.set(session, candidate);
+              setBinding(candidate);
+              return;
+            }
+          }
+        }
+        if (!canceled) setBinding(null);
+      }
+      resolve().catch(() => {
+        if (!canceled) setBinding(null);
+      });
+      return () => {
+        canceled = true;
+      };
+    }, [session, scope, generation, channels, target, author]);
+
+    if (
+      !binding ||
+      !allowed(binding) ||
+      (message && (target !== binding.channel || author !== binding.publisher))
+    ) {
+      if (message) return h("div", { style: { whiteSpace: "pre-wrap" } }, message.content);
+      return h(
+        "p",
+        null,
+        binding === undefined
+          ? "Checking channel access…"
+          : "No verified private incident channel. Check your membership or open a published alert first.",
+      );
+    }
+    return props.message
+      ? h(Claim, { key: props.message.id, item: props.item, root: props.message.id, binding })
+      : h(Queue, { binding });
+  }
+
+  function Card({ message }: { message: ChannelMessage }) {
+    const connection = useConnection();
+    if (!isConnected(connection)) return h("div", null, message.content);
+    const item = incident(message);
+    if (!item) return h("div", null, message.content);
+    return h(Bound, { key: connection.scope + ":" + connection.generation, connection, message, item });
+  }
+
+  function Detail({ session, channel, detail }: { session: RelaySession; channel: string; detail: string }) {
+    const profiles = R.useSyncExternalStore(session.profiles.subscribe, session.profiles.snapshot);
+    const match = / · Owner ([a-f0-9]{12})$/.exec(detail);
+    const members = session.channels.list().channels?.find((c) => c.id === channel)?.members ?? [];
+    const keys = match ? members.filter((k) => k.startsWith(match[1])) : [];
+    const owner = keys.length === 1 ? keys[0] : null;
+    R.useEffect(() => {
+      if (owner) session.profiles.ensure([owner])?.catch?.(() => {});
+    }, [session, owner]);
+    const name = owner === session.viewer ? "You" : owner === null ? undefined : profiles.get(owner)?.name;
+    return owner && name && match ? detail.slice(0, match.index) + " · Owner " + name : detail;
+  }
+  function Claim({ item, root, binding }: { item: Incident; root: string; binding: Binding }) {
+    const { session, channel, publisher } = binding;
+    const [pending, set] = R.useState(false),
+      [error, fail] = R.useState("");
+    const lock = R.useRef(false);
+    const open = item.status === statuses[0];
+    R.useEffect(() => {
+      if (!pending || !open) return;
+      const timer = setTimeout(() => {
+        lock.current = false;
+        set(false);
+        fail("No publisher confirmation yet. Check the thread before retrying.");
+      }, 90000);
+      return () => clearTimeout(timer);
+    }, [pending, open]);
+    function ack() {
+      if (lock.current || !open) return;
+      if (!allowed(binding)) {
+        fail("Reconnect to private #alerts before claiming.");
+        return;
+      }
+      lock.current = true;
+      fail("");
+      try {
+        session.messages.reply(channel, root, "ack", [publisher]);
+        set(true);
+      } catch {
+        lock.current = false;
+        fail("Could not send. Try replying ack in the thread.");
+      }
+    }
+    const color =
+      item.status === "Recovered"
+        ? "var(--text-success)"
+        : item.severity === "critical"
+          ? "var(--text-danger)"
+          : "var(--text-warning)";
+    const style: CSSProperties & Readonly<{ "--signal": string }> = { "--signal": color };
+    return h(
+      "div",
+      { className: "el-grafana", "data-el-plugin": "", "data-el-thread-block": "", style },
+      h(
+        "article",
+        { "aria-label": "Grafana incident" },
+        h(
+          "div",
+          { className: "meta" },
+          h("span", { "data-el-badge": "" }, priority(item.severity)),
+          h("strong", null, item.status),
+        ),
+        h("strong", null, item.title),
+        h("div", { role: "status" }, item.count, " · ", h(Detail, { session, channel, detail: item.detail })),
+        open &&
+          h(
+            "button",
+            {
+              type: "button",
+              "data-el-button": "",
+              "data-el-action": "acknowledge",
+              "data-el-emphasis": "primary",
+              "aria-busy": pending,
+              disabled: pending,
+              onClick: ack,
+            },
+            pending ? "Awaiting confirmation" : "Acknowledge & take ownership",
+          ),
+        open && h("small", null, "On mobile, reply ack in this thread."),
+        open && error && h("span", { role: "alert" }, error),
+      ),
+    );
+  }
+  function Queue({ binding }: { binding: Binding }) {
+    const { session, scope, channel, publisher, origin } = binding;
+    const [view, set] = R.useState<QueueView | null>(null),
+      [error, fail] = R.useState("");
+    R.useEffect(() => {
+      let stopped = false,
+        busy = false;
+      async function refresh() {
+        if (busy || stopped || !allowed(binding)) return;
+        busy = true;
+        try {
+          const events = await session.read(
+            [{ authors: [publisher], kinds: [9, 40003, 5], "#h": [channel], limit }],
+            { fresh: true },
+          );
+          if (!stopped && allowed(binding))
+            set({ items: queue(events, binding), partial: events.length >= limit });
+        } catch {
+          if (!stopped) set({ failed: true });
+        } finally {
+          busy = false;
+        }
+      }
+      refresh();
+      const timer = setInterval(refresh, 30000);
+      // Buzz's IncomingListener receives a batch (an array), which has no channelId: kept as the plugin shipped it.
+      const stop = session.subscribeIncoming?.((m: unknown) => {
+        if (typeof m === "object" && m !== null && "channelId" in m && m.channelId === channel) refresh();
+      });
+      return () => {
+        stopped = true;
+        clearInterval(timer);
+        stop?.();
+      };
+    }, [session, channel, publisher, scope]);
+    async function thread(root: string) {
+      if (!allowed(binding)) return;
+      fail("");
+      try {
+        const target: ConversationTarget = {
+          version: 1,
+          kind: "conversation",
+          scope: { communityOrigin: origin, viewer: session.viewer },
+          channelId: channel,
+          messageId: root,
+          threadRootId: root,
+          context: "channel",
+        };
+        const r = await ctx.navigation.open(target);
+        if (r?.status === "failed") throw Error();
+      } catch {
+        fail("Open the incident from #alerts below.");
+      }
+    }
+    return h(
+      "div",
+      {
+        className: "el-grafana",
+        "data-el-plugin": "",
+        style: { height: "100%", display: "grid", gridTemplateRows: "auto minmax(0,1fr)" },
+      },
+      h(
+        "section",
+        { className: "queue", "aria-label": "Incident queue" },
+        !view
+          ? "Loading incidents…"
+          : view.failed
+            ? "Queue unavailable. Check #alerts and Slack."
+            : statuses.map((status, i) => {
+                const rows = view.items.filter((x) => x.status === status);
+                if (i !== 2) rows.sort((a, b) => priority(a.severity).localeCompare(priority(b.severity)));
+                const title = (i === 2 ? "Recently recovered" : status) + " · " + rows.length;
+                return h(
+                  i === 2 ? "details" : "div",
+                  { key: status },
+                  h(i === 2 ? "summary" : "strong", null, title),
+                  (i === 2 ? rows.reverse() : rows).map((x) =>
+                    h(
+                      "button",
+                      {
+                        key: x.root,
+                        "data-el-button": "",
+                        "data-el-action": "thread",
+                        onClick: () => thread(x.root),
+                      },
+                      priority(x.severity) + " · " + x.title + " · " + x.count,
+                    ),
+                  ),
+                );
+              }),
+        h(
+          "small",
+          null,
+          view?.partial
+            ? "Partial history. Older incidents may be missing."
+            : "Recent Buzz history · Slack continues in parallel.",
+        ),
+        error && h("div", { role: "alert" }, error),
+      ),
+      // Untyped boundary: the vendored @buzz/author predates conversation.ui.Workspace, which this page has always used.
+      h((ctx.conversation.ui as HostConversationUi).Workspace, {
+        id: "el-alerts",
+        scope,
+        session,
+        label: "alerts",
+        target: { channelId: channel },
+      }),
+    );
+  }
+  function Page() {
+    const connection: RelaySnapshot = useConnection();
+    return isConnected(connection)
+      ? h(Bound, { key: connection.scope + ":" + connection.generation, connection })
+      : h("p", null, "Connect to Buzz to view alerts.");
+  }
+
+  ctx.conversation.registerMessage({
+    id: "grafana",
+    title: "Grafana incident",
+    component: Card,
+    // Buzz calls matches synchronously. Bound keeps the ordinary text until
+    // Web Crypto verifies the exact publisher, channel and community.
+    matches(message) {
+      const c = ctx.relay.snapshot();
+      if (!connected(c) || !incident(message)) return false;
+      return privateChannels(c.session).some((ch) => ch.id === message.channelId);
+    },
+  });
+  ctx.pages.register({ id: "alerts", title: "Grafana Alerts", layout: "workspace", component: Page });
+}
