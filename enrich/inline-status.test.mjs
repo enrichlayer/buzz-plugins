@@ -170,25 +170,38 @@ async function clearHistoryOnPage(buzz, dom) {
   return root;
 }
 
-test("inline status: a company link reads [Enrich] → [Enriching…] → [View]; a click again opens without a new search; a reload keeps it", async () => {
+test("inline status: a company link reads [Enriching…] from the click through the free search and the full profile, opening nothing; then [View] opens it; a reload keeps it", async () => {
   const { dom, restore } = installDom();
   try {
-    const slow = deferred();
-    const buzz = fakeBuzz({ respond: async (request) => { await slow.promise; return companyApi()(request); } });
+    const search = deferred();
+    const profile = deferred();
+    const buzz = fakeBuzz({ respond: async (request) => { await (request.url.includes("/company/logo") ? search.promise : profile.promise); return companyApi()(request); } });
     const link = await drawLink(buzz, dom, PARADIGM);
     assert.equal(link.text(), "[Enrich]");
     await link.click();
     assert.deepEqual([link.text(), link.state()], ["[Enriching…]", "looking"]);
-    assert.equal(buzz.requests.length, 1, "one search, shared by the link and the panel it opened");
-    assert.deepEqual(buzz.opened, [{ target: personPanelTarget("company:paradigm.xyz"), channelId: "chan-9" }]);
-    assert.match(dom.window.document.querySelector("#panel").textContent, /Looking up paradigm\.xyz/);
-    slow.resolve();
+    assert.equal(buzz.requests.length, 1, "the free search first");
+    assert.deepEqual(buzz.opened, [], "no panel opens");
+    await link.click();
+    assert.deepEqual([buzz.requests.length, buzz.opened.length], [1, 0], "a click while enriching does nothing");
+    search.resolve();
+    await flush();
+    await flush();
+    assert.deepEqual(buzz.requests.map((request) => new URL(request.url).pathname), ["/v3/company/logo", "/v3/company"], "then the full profile");
+    assert.deepEqual([link.text(), link.state()], ["[Enriching…]", "looking"], "the company found (its summary saved) is still enriching, not [Enrich] or [View]");
+    assert.ok(JSON.parse(dom.window.localStorage.getItem(COMPANY_HISTORY_STORAGE)).some((entry) => entry.key === "company:paradigm.xyz" && !entry.profile));
+    profile.resolve();
+    await flush();
     await flush();
     assert.deepEqual([link.text(), link.state()], ["[View]", "done"]);
-    assert.equal(buzz.requests.length, 2, "the search, then the full profile its panel asked for");
+    assert.ok(JSON.parse(dom.window.localStorage.getItem(COMPANY_HISTORY_STORAGE)).some((entry) => entry.key === "company:paradigm.xyz" && entry.profile), "the full profile saved");
+    assert.deepEqual(buzz.opened, []);
     await link.click();
     assert.equal(buzz.requests.length, 2, "opened, not searched or enriched again");
-    assert.equal(buzz.opened.length, 2);
+    assert.deepEqual(buzz.opened, [{ target: personPanelTarget("company:paradigm.xyz"), channelId: "chan-9" }], "[View] opens the company beside the conversation");
+    await flush();
+    assert.match(dom.window.document.querySelector("#panel h1")?.textContent ?? "", /Paradigm/, "the panel shows the full profile");
+    assert.equal(dom.window.document.querySelector("#panel .el-enrich-loader"), null);
     const reloaded = fakeBuzz({ respond: companyApi() });
     const again = await drawLink(reloaded, dom, PARADIGM, "b");
     assert.equal(again.text(), "[View]");
@@ -206,10 +219,11 @@ test("inline status: a company search that fails reads [Retry] in every message,
     const second = await drawLink(buzz, dom, PARADIGM, "b");
     await first.click();
     assert.deepEqual([first.text(), second.text(), first.state()], ["[Retry]", "[Retry]", "failed"]);
-    assert.ok(dom.window.document.querySelector("#panel [data-company-error]"), "the panel says why");
+    assert.deepEqual(buzz.opened, [], "no panel opens");
     answer = companyApi();
     await second.click();
     assert.equal(buzz.requests.length, 3, "the failed search, the search again, then the full profile");
+    assert.deepEqual(buzz.opened, [], "Retry opens nothing either");
     assert.deepEqual([first.text(), second.text()], ["[View]", "[View]"]);
   } finally {
     restore();
@@ -262,6 +276,7 @@ test("inline status: Clear history clears companies too, links read [Enrich], an
     const link = await drawLink(buzz, dom, PARADIGM);
     await link.click();
     assert.equal(link.text(), "[View]");
+    await link.click(); // opens its panel
     await clearHistoryOnPage(buzz, dom);
     assert.equal(dom.window.localStorage.getItem(COMPANY_HISTORY_STORAGE), null);
     assert.equal(link.text(), "[Enrich]");
@@ -339,4 +354,84 @@ test("inline status: the mark's stylesheet: 1em of the bracket's text, centred o
   assert.match(ENRICH_CSS, /\S+ \.el-enrich-mark-face \{ fill: #597358; \}/);
   assert.match(ENRICH_CSS, /\[data-color-mode="dark"\] \.el-enrich-mark-face, \S+\.dark \.el-enrich-mark-face \{ fill: #f3eee8; \}/);
   assert.match(ENRICH_CSS, /\.el-enrich-link \.el-enrich-link-action \{ margin-inline-start: var\(--space-half, \.125rem\); \}/, "a little more room after the link");
+});
+
+test("inline status: [Enriching…] keeps one width: three dots in a fixed slot, each always in place and appearing in turn (. .. ...); a static ellipsis with reduced motion", async () => {
+  const { dom, restore } = installDom();
+  try {
+    const slow = deferred();
+    const buzz = fakeBuzz({ respond: async () => { await slow.promise; return ok(fixture); } });
+    const link = await drawLink(buzz, dom, PROFILE);
+    const bracket = () => dom.window.document.querySelector("#a .el-enrich-link-action");
+    assert.equal(bracket().querySelector(".el-enrich-dots"), null, "no dots before a lookup");
+    await link.click();
+    const dots = bracket().querySelector(".el-enrich-dots");
+    assert.equal(dots.getAttribute("aria-hidden"), "true");
+    assert.deepEqual([...dots.children].map((child) => [child.className, child.textContent]),
+      [["el-enrich-dots-static", "…"], ["el-enrich-dot", ""], ["el-enrich-dot", ""], ["el-enrich-dot", ""]]);
+    assert.equal(bracket().lastChild.textContent, "]", "the bracket closes after the slot");
+    slow.resolve();
+    await flush();
+    assert.equal(bracket().querySelector(".el-enrich-dots"), null, "gone once done");
+  } finally {
+    restore();
+  }
+  const { ENRICH_CSS } = await import("./plugin.js");
+  assert.match(ENRICH_CSS, /\.el-enrich-dots \{ display: inline-block; white-space: nowrap; text-align: start; \}/);
+  assert.match(ENRICH_CSS, /\.el-enrich-dots \.el-enrich-dot::before \{ content: "\."; \}/);
+  // Only opacity moves: every dot keeps its place, so the slot, and the message line, never change width.
+  assert.match(ENRICH_CSS, /\.el-enrich-dot:nth-child\(3\) \{ animation: el-enrich-dot-2 1\.2s steps\(1, end\) infinite; \}/);
+  assert.match(ENRICH_CSS, /\.el-enrich-dot:nth-child\(4\) \{ animation: el-enrich-dot-3 1\.2s steps\(1, end\) infinite; \}/);
+  for (const name of ["el-enrich-dot-2", "el-enrich-dot-3"]) {
+    const frames = ENRICH_CSS.match(new RegExp(`@keyframes ${name} \\{(.*)\\}`))[1];
+    assert.deepEqual([...frames.matchAll(/(\w[\w-]*):/g)].map((m) => m[1]).filter((property) => property !== "opacity"), [], `${name} animates opacity only`);
+  }
+  assert.match(ENRICH_CSS, /@media \(prefers-reduced-motion: reduce\) \{\s*\S+ \.el-enrich-dots \.el-enrich-dots-static \{ display: inline; \}\s*\S+ \.el-enrich-dots \.el-enrich-dot \{ display: none; \}/);
+});
+
+test("panel loader: a panel with nothing to show yet has the full-colour logomark (three layers in turn) and Enriching with moving dots, role status, named Enriching <identifier>; static with reduced motion", async () => {
+  const { dom, restore } = installDom();
+  try {
+    const slow = deferred();
+    const buzz = fakeBuzz({ respond: async (request) => { await slow.promise; return request.url.includes("/company") ? companyApi()(request) : ok(fixture); } });
+    const panel = buzz.registered.panels.find((item) => item.id === "person");
+    const root = createRoot(dom.window.document.getElementById("panel"));
+    const shown = async (target) => { await act(async () => root.render(h(panel.component, { key: target, target, close: () => {} }))); await flush(); return dom.window.document.querySelector("#panel"); };
+    // Opened from a profile link's menu: the lookup runs, the loader shows.
+    let el = await shown(PROFILE);
+    let loader = el.querySelector(".el-enrich-loader");
+    assert.deepEqual([loader.getAttribute("role"), loader.getAttribute("aria-label"), loader.hasAttribute("data-inline")], ["status", "Enriching dana-whitfield-demo", false]);
+    const mark = loader.querySelector("svg.el-enrich-loader-mark");
+    assert.equal(mark.getAttribute("aria-hidden"), "true");
+    assert.deepEqual([...mark.querySelectorAll("g.el-enrich-loader-layer")].map((layer) => [layer.querySelectorAll("polygon").length, layer.querySelectorAll(".el-enrich-mark-face").length]),
+      [[4, 1], [4, 1], [4, 1]], "three layers, each its slabs and its face");
+    assert.ok(mark.querySelector("polygon[fill='#8eaa8c']"), "full colour");
+    const words = loader.querySelector("p");
+    assert.deepEqual([words.getAttribute("aria-hidden"), words.textContent, words.querySelectorAll(".el-enrich-loader-dots > span").length], ["true", "Enriching…", 4]);
+    assert.doesNotMatch(el.textContent, /Looking up|Loading full profile/);
+    assert.equal(el.querySelector(".el-enrich-skeleton"), null, "no skeleton");
+    // A company website (its link menu): the loader until the free search answers.
+    el = await shown(PARADIGM);
+    assert.equal(el.querySelector(".el-enrich-loader")?.getAttribute("aria-label"), "Enriching paradigm.xyz");
+    slow.resolve();
+    await flush();
+    await flush();
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+  const { ENRICH_CSS } = await import("./plugin.js");
+  assert.match(ENRICH_CSS, /\.el-enrich-loader-mark \{ width: 3rem; height: 3rem;/);
+  assert.match(ENRICH_CSS, /\.el-enrich-loader-layer \{ animation: el-enrich-layer 1\.5s/);
+  assert.match(ENRICH_CSS, /\.el-enrich-loader-dots span \{ [^}]*background: var\(--text-subtle\); animation-duration: \.6s; animation-iteration-count: infinite; animation-timing-function: cubic-bezier\(0, 1, 1, 0\); \}/);
+  assert.match(ENRICH_CSS, /span:nth-child\(1\) \{ left: 2px; animation-name: el-enrich-dots-in; \}/);
+  assert.match(ENRICH_CSS, /span:nth-child\(2\) \{ left: 2px; animation-name: el-enrich-dots-move; \}/);
+  assert.match(ENRICH_CSS, /span:nth-child\(3\) \{ left: 9\.5px; animation-name: el-enrich-dots-move; \}/);
+  assert.match(ENRICH_CSS, /span:nth-child\(4\) \{ left: 17px; animation-name: el-enrich-dots-out; \}/);
+  assert.match(ENRICH_CSS, /@keyframes el-enrich-dots-in \{ from \{ transform: scale\(0\); \} to \{ transform: scale\(1\); \} \}/);
+  assert.match(ENRICH_CSS, /@keyframes el-enrich-dots-move \{ from \{ transform: translate\(0, 0\); \} to \{ transform: translate\(7\.5px, 0\); \} \}/);
+  assert.match(ENRICH_CSS, /@keyframes el-enrich-dots-out \{ from \{ transform: scale\(1\); \} to \{ transform: scale\(0\); \} \}/);
+  // Reduced motion: every animation in a panel stops, the dots give way to a static ellipsis.
+  assert.match(ENRICH_CSS, /@media \(prefers-reduced-motion: reduce\) \{\s*\S+ \[data-el-enrich\] \.el-enrich-loader-dots \{ display: none; \}\s*\S+ \[data-el-enrich\] \.el-enrich-loader-static \{ display: inline; \}/);
+  assert.match(ENRICH_CSS, /@media \(prefers-reduced-motion: reduce\) \{\s*\S+ \[data-el-enrich\] \*, \S+ \[data-el-enrich\]\.el-enrich-fade \{ animation: none !important;/);
 });

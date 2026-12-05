@@ -182,7 +182,7 @@ test("accessory without registerLink: up to 3 people (no email's company), each 
   }
 });
 
-test("accessory: company website links get a Look up <domain> button (platforms and profile links do not); a click opens the company, no credits", async () => {
+test("accessory: company website links get an [Enrich] button (platforms and profile links do not); a click searches the company where it is and opens nothing", async () => {
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
@@ -192,9 +192,8 @@ test("accessory: company website links get a Look up <domain> button (platforms 
     assert.deepEqual(buttons().map((b) => [b.textContent, b.querySelectorAll("svg").length]), [["[Enrich]", 1]], "one link alone: just [Enrich]");
     await act(async () => buttons()[0].dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
     await flush();
-    assert.deepEqual(buzz.requests.map((r) => r.url), ["https://api.enrichlayer.com/v3/company/logo?q=northwind.example"], "the click searches the company (no credits), shown by the link and its panel");
-    assert.equal(buzz.opened.length + buzz.navigated.length, 1, "the company opens beside the conversation or on the page");
-    assert.match(JSON.stringify([...buzz.opened, ...buzz.navigated]), /company:northwind\.example/);
+    assert.equal(buzz.requests[0].url, "https://api.enrichlayer.com/v3/company/logo?q=northwind.example", "the click searches the company first (no credits)");
+    assert.equal(buzz.opened.length + buzz.navigated.length, 0, "nothing opens: the bracket shows the lookup");
     await act(async () => root.unmount());
   } finally {
     restore();
@@ -248,7 +247,7 @@ const companyApi = (req) => {
   return { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "0" }, body: JSON.stringify(body) };
 };
 
-test("company: [Enrich] under a message opens the company's panel, which finds it through the logo endpoint, shows it and saves it", async () => {
+test("company: [Enrich] under a message finds the company through the logo endpoint and gets its full profile where it is; [View] then opens its panel", async () => {
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
@@ -256,15 +255,18 @@ test("company: [Enrich] under a message opens the company's panel, which finds i
     const { root, buttons, click } = await renderMessage(buzz, dom, "Meet the team at https://paradigm.xyz");
     assert.deepEqual(buttons().map((b) => [b.textContent, b.title]), [["[Enrich]", "Enrich paradigm.xyz with Enrich Layer"]]);
     await click(buttons()[0]);
-    assert.equal(buzz.opened.length, 1);
-    const { root: panelRoot, panel } = await renderPanel(buzz, dom, buzz.opened[0].target);
     await flush();
+    assert.equal(buzz.opened.length, 0, "the click opens nothing");
     assert.deepEqual(buzz.requests.map((r) => new URL(r.url).pathname), ["/v3/company/logo", "/v3/company"], "the free search, then the full profile");
-    assert.match(panel.textContent, /Paradigm/);
-    assert.doesNotMatch(panel.textContent, /No company found/);
     const saved = JSON.parse(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE) ?? "[]");
     assert.deepEqual(saved.map((entry) => entry.key), ["company:paradigm.xyz"]);
     assert.deepEqual([buttons()[0].textContent, buttons()[0].title], ["[View]", "View Paradigm in Enrich Layer"]);
+    await click(buttons()[0]);
+    assert.equal(buzz.opened.length, 1, "[View] opens the company beside the conversation");
+    const { root: panelRoot, panel } = await renderPanel(buzz, dom, buzz.opened[0].target);
+    assert.match(panel.textContent, /Paradigm/);
+    assert.doesNotMatch(panel.textContent, /No company found/);
+    assert.equal(buzz.requests.length, 2, "the panel asks nothing more");
     await act(async () => { panelRoot.unmount(); root.unmount(); });
   } finally {
     restore();
@@ -401,6 +403,8 @@ test("click: a person the team looked up opens from their shared lookup, with no
     await flush();
     assert.equal(buzz.requests.length, 0);
     assert.deepEqual([buttons()[0].textContent, buttons()[0].title], ["[View]", "View Dana Whitfield in Enrich Layer"]);
+    assert.equal(buzz.opened.length, 0, "[Enrich] opens nothing");
+    await click(buttons()[0]);
     assert.equal(buzz.opened[0].target, personPanelTarget(DANA.key));
     assert.equal(buzz.relay.sent.length, 0, "nothing republished");
     assert.equal(globalThis.localStorage.getItem(HISTORY_STORAGE), null);
@@ -423,8 +427,9 @@ test("click: someone nobody looked up is requested once, enriching then [View], 
     await click(buttons()[0]);
     assert.deepEqual([buttons()[0].textContent, buttons()[0].dataset.state, buttons()[0].getAttribute("aria-label")], ["[Enriching…]", "looking", "Enriching jane@acme.com"]);
     assert.equal(buttons()[0].getAttribute("aria-busy"), "true");
-    assert.equal(buzz.opened.length, 1, "the panel opens at once and shows the lookup in progress");
-    await click(buttons()[0]); // a second click while it runs only opens the panel again
+    assert.equal(buzz.opened.length, 0, "the panel does not open: the bracket shows the lookup");
+    await click(buttons()[0]); // a second click while it runs does nothing
+    assert.equal(buzz.opened.length, 0);
     assert.equal(buzz.requests.length, 1);
     assert.equal(new URL(buzz.requests[0].url).searchParams.get("email"), "jane@acme.com");
     await act(async () => answer());
@@ -434,7 +439,8 @@ test("click: someone nobody looked up is requested once, enriching then [View], 
     assert.deepEqual(stored.map((entry) => [entry.key, entry.private ?? false]), [["email:jane@acme.com", false]]);
     assert.deepEqual(buzz.relay.sent.map(dOf), [TEAM_LOOKUP_D + "email:jane@acme.com", TEAM_INDEX_D], "shared with the team");
     await click(buttons()[0]);
-    assert.equal(buzz.requests.length, 1, "opening it again asks nothing");
+    assert.deepEqual(buzz.opened.map((item) => item.target), [personPanelTarget("email:jane@acme.com")], "[View] opens the person beside the conversation");
+    assert.equal(buzz.requests.length, 1, "opening it asks nothing");
     await act(async () => root.unmount());
   } finally {
     restore();
@@ -474,7 +480,7 @@ test("link menu: a profile link opens the panel and runs the message button's lo
     apply(buzz.ctx);
     const url = "https://www.example.com/in/dana-whitfield-demo/";
     const { root, panel } = await renderPanel(buzz, dom, url);
-    assert.ok(panel.querySelector('[aria-label="Looking up dana-whitfield-demo"]'), "shown looking");
+    assert.ok(panel.querySelector('.el-enrich-loader[role=status][aria-label="Enriching dana-whitfield-demo"]'), "shown enriching");
     assert.equal(buzz.requests.length, 1);
     assert.match(new URL(buzz.requests[0].url).searchParams.get("profile"), /dana-whitfield-demo/);
     await act(async () => answer());
@@ -491,7 +497,7 @@ test("link menu: a profile link opens the panel and runs the message button's lo
   }
 });
 
-test("click: a failed lookup shows [Retry] in the danger tone; Retry asks again", async () => {
+test("click: a failed lookup shows [Retry] in the danger tone; Retry asks again where it is", async () => {
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
@@ -509,6 +515,7 @@ test("click: a failed lookup shows [Retry] in the danger tone; Retry asks again"
     await flush();
     assert.equal(buzz.requests.length, 2);
     assert.equal(buttons()[0].textContent, "[View]");
+    assert.equal(buzz.opened.length + buzz.navigated.length, 0, "neither [Enrich] nor [Retry] opens anything");
     await act(async () => root.unmount());
   } finally {
     restore();
@@ -579,7 +586,7 @@ test("two copies of the plugin in one window: a lookup from one's button shows i
     const newer = fakeBuzz();
     apply(newer.ctx); // Buzz applied an update while the older copy's buttons were still drawn
     await click(buttons()[0]);
-    const { root: panelRoot, panel } = await renderPanel(newer, dom, older.opened[0].target);
+    const { root: panelRoot, panel } = await renderPanel(newer, dom, personPanelTarget("profile:dana-whitfield-demo"));
     assert.equal(panel.querySelector(".el-enrich-detail-head h1"), null);
     await act(async () => answer());
     await flush();
@@ -631,13 +638,14 @@ test("timeouts: an Enrich Layer request that never answers fails after LOOKUP_TI
       await press(dom, buttons()[0]);
       assert.equal(buzz.requests.length, 1);
       const { root: panelRoot, panel } = await (async () => {
-        const item = buzz.registered.panels.find((candidate) => candidate.matches(buzz.opened[0].target));
+        const target = personPanelTarget("profile:dana-whitfield-demo");
+        const item = buzz.registered.panels.find((candidate) => candidate.matches(target));
         const panelRoot = createRoot(dom.window.document.getElementById("panel"));
-        await act(async () => panelRoot.render(h(item.component, { target: buzz.opened[0].target, close: () => {} })));
+        await act(async () => panelRoot.render(h(item.component, { target, close: () => {} })));
         await settle();
         return { root: panelRoot, panel: dom.window.document.getElementById("panel") };
       })();
-      assert.ok(panel.querySelector('[role=status][aria-label="Looking up dana-whitfield-demo"]'));
+      assert.ok(panel.querySelector('[role=status][aria-label="Enriching dana-whitfield-demo"]'));
       mock.timers.tick(LOOKUP_TIMEOUT_MS - 1);
       await settle();
       assert.equal(buttons()[0].dataset.state, "looking");
@@ -645,7 +653,7 @@ test("timeouts: an Enrich Layer request that never answers fails after LOOKUP_TI
       await settle();
       assert.deepEqual([buttons()[0].dataset.state, buttons()[0].title], ["failed", "Retry dana-whitfield-demo"]);
       assert.equal(panel.querySelector('[role=alert][data-error="timeout"] strong')?.textContent, "Enrich Layer took too long");
-      assert.equal(panel.querySelector(".el-enrich-skeleton"), null, "no loading left");
+      assert.equal(panel.querySelector(".el-enrich-loader"), null, "no loading left");
       await act(async () => panelRoot.unmount());
     } finally {
       mock.timers.reset();
