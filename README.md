@@ -89,11 +89,12 @@ as a kind 30315 event with `d` = `enrichlayer.hub/status`. The report holds
 plugin IDs, installed or not, the first 12 characters of the installed
 revision digest, whether your Buzz found an update and which plugins we no
 longer use are still installed (`retired`, only when there are any) and when
-the UTC day your mobile app last registered for notifications (`mobile`, see below),
+the UTC day your mobile app last registered for notifications (`mobile`, see below)
+and whether your Linear key worked at your last Linear check (`linear`, see below),
 nothing else. EL Hub reports itself too, so its update state shows like any team
 plugin; a report from an older EL Hub that did not list itself counts EL Hub
 as not reported and lowers nobody's status. The **Team status** table on the EL Hub page loads by itself and lists
-each person with a **Status**, **Mobile** and plain-text **Details**. Status counts team
+each person with a **Status**, **Mobile**, **Linear** and plain-text **Details**. Status counts team
 plugins only: **Up to date**, **Partially up to date**, **Not up to date**,
 **Not installed** (no report) or **Old EL Hub**. Details name the plugins:
 **Out of date**, **Not installed**, **Installed**, **Not checked for updates**,
@@ -123,6 +124,24 @@ whose EL Hub could not read their registrations. It does not change the Status
 or the counts. On your own EL Hub, **Diagnostics** shows what the last read
 returned (**mobile push leases**: how many, the exact newest time, whether one
 is unexpired, or the error) and the exact time it keeps.
+
+**Linear** says whether that person's Linear API key worked at their last
+Linear check: **Connected** (a key is saved and Linear's live check
+succeeded), **Check failing** (a key is saved, but Linear refused it or could
+not be reached), **No key** (Linear is installed, but no key is saved), or a
+quiet **—** when nothing is known, which is not a no: they have not opened
+Linear's issue list since updating EL Hub, or their EL Hub is not installed or
+is older than 1.1.0. Hover text gives the UTC day of that check. The Linear
+plugin records each live check in the window (the same record Readiness reads);
+their own EL Hub keeps the latest result on that device and adds it to their
+report as `linear: { state, checkedAt }` (`connected`, `failing` or `no-key`,
+and the start of the check's UTC day), never the key, the workspace or the
+error. It is left out while Linear is not installed (Status already says so),
+and only a change of state publishes a new report. `hub_get_team_status` gives
+`linear` (the state or `"unknown"`) and `linearCheckedOn`; `hub/report.mjs` and
+the agent's Details lines say, for example, **Linear: connected, last checked
+2026-12-03**. In a narrow window the cell is labelled **Linear:**. It does not
+change the Status or the counts.
 **Old EL Hub** means only that their status report uses an old format: an old
 EL Hub, most likely the retired `el.hub`, which is a different plugin ID. The
 current EL Hub then installs beside it with one Buzz review and nothing to
@@ -671,7 +690,7 @@ Use **Update and reload** for a folder install.
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up: each with its status, title and age, a summary of what is new, moved or updated (hover a row for the issue ID and the change), the five newest and a row to the rest, and **Mark all as seen** in its header. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
 | **Coding controls** | [`coding`](coding) | Answer questions, approve or deny permission requests and track a coding agent's plan inside a thread. | A compatible agent that publishes Buzz question or permission artifacts. The plugin doesn't start an agent. Decisions are sent to the thread. |
 | **Reviews** | [`review`](review) | Open a compatible review thread, inspect a diff, comment on lines and send a signed verdict. | Local diffs require a checkout, file access and Git or Jujutsu (`jj`). No review service is trusted by default. Native comments and verdicts go to the relay. The optional [review provider helper](docs/review-providers.md) reads hosted code and posts to explicitly enabled MRs and PRs. |
-| **EL Hub** | [`hub`](hub) | Install and update the team plugins, check readiness, see team status and browse channels. | Each installation requires your review. Publishes your plugin install states, and when your mobile app last registered for notifications, to the community (see Team status). On macOS, reads the Buzz version, fetches from GitHub releases and runs its updater, which applies signed team updates without review (see [Silent updates](#silent-updates-macos)). |
+| **EL Hub** | [`hub`](hub) | Install and update the team plugins, check readiness, see team status and browse channels. | Each installation requires your review. Publishes your plugin install states, when your mobile app last registered for notifications and whether your Linear key worked at your last check, to the community (see Team status). On macOS, reads the Buzz version, fetches from GitHub releases and runs its updater, which applies signed team updates without review (see [Silent updates](#silent-updates-macos)). |
 | **Operator** | [`deck`](deck) | Open Operator to monitor agents and dispatch work. | Runs [local programs](deck/manifest.json) with your access. Requires team services and Tools. Factory message actions require the managed edition. |
 | **Provision** | [`provision`](provision) | Create team agent identities for the signed-in owner. | **Buzz’s access dialog omits native access.** This plugin can list agents, create identities and change agent types through native Buzz commands. Enable only if you trust it and need these actions. |
 

@@ -26,9 +26,9 @@
       "hash": "858aa3f91d92422d"
     },
     "enrichlayer.hub": {
-      "version": "1.0.1",
+      "version": "1.1.0",
       "legacy": 51,
-      "hash": "ad906971f832c9e8"
+      "hash": "cf693e9854aa1846"
     },
     "enrichlayer.linear": {
       "version": "1.6.0",
