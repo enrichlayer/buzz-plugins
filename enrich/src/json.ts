@@ -1,8 +1,7 @@
 // ---------------------------------------------------------------------------------------------------------------
 // JSON as it enters: from Enrich Layer's API, localStorage and relay events, read as `unknown` and narrowed here.
 
-import type { CompanyResponse, PersonResponse } from "./api-types";
-import type { JsonRecord, LooseObject } from "./types";
+import type { CompanyProfile, JsonRecord, PersonProfile } from "./types";
 
 /** Whether a value is an object whose fields can be read (an array counts, as `typeof` says). */
 export const isRecord = (value: unknown): value is JsonRecord => Boolean(value) && typeof value === "object";
@@ -37,6 +36,6 @@ export function parseJson(text: unknown): unknown {
  * Enrich Layer's Person API response, once known to be a non-array object. A boundary: the API's fields are not
  * checked one by one here; every reader treats each as possibly missing or of another type (str, arr, finite).
  */
-export const personProfileOf = (record: JsonRecord): LooseObject<PersonResponse> => record as LooseObject<PersonResponse>;
+export const personProfileOf = (record: JsonRecord): PersonProfile => record as PersonProfile;
 /** The Company API's response, once known to be a non-array object; the same boundary as personProfileOf. */
-export const companyProfileOf = (record: JsonRecord): LooseObject<CompanyResponse> => record as LooseObject<CompanyResponse>;
+export const companyProfileOf = (record: JsonRecord): CompanyProfile => record as CompanyProfile;
