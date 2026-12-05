@@ -1,0 +1,16 @@
+{
+  "//": "Typechecks every plugin's TypeScript source (<folder>/src), after Block's plugin template. docs/converting-a-plugin.md.",
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "types": []
+  },
+  "include": ["*/src"]
+}
