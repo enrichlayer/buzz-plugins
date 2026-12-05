@@ -32,7 +32,7 @@ export type HostByteRequest = Readonly<{
 
 /**
  * Buzz's HostByteResponse. A header the site did not send is absent (Buzz types the record without saying so), and
- * the body is a fresh copy of the bytes the host read, on its own ArrayBuffer.
+ * the body is a view on an ArrayBuffer (decodeByteFrame checks the frame is one), never a SharedArrayBuffer.
  */
 export type HostByteResponse = Readonly<{
   status: number;

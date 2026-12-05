@@ -12,7 +12,7 @@ import type {
 } from "./types";
 
 /** The images a stored record keeps in the Cache API: a post's media, a page's image and icon. */
-export function recordImages(record: StoreRecord | undefined): ImageItem[] {
+function recordImages(record: StoreRecord | undefined): ImageItem[] {
   return [...record?.media ?? [], ...record?.icon ? [record.icon] : []];
 }
 

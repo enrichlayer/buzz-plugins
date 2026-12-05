@@ -4,7 +4,7 @@ import { dimension } from "./images";
 import { isObject, jsonObject } from "./json";
 import type { ImageBox, MediaItem } from "./types";
 
-export const MEDIA_PATH = /^\/(?:media|amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\/[\w/-]+\.(?:jpe?g|png|webp)$/i;
+const MEDIA_PATH = /^\/(?:media|amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\/[\w/-]+\.(?:jpe?g|png|webp)$/i;
 
 /** A post's text as X's oEmbed answer gives it. */
 export type FetchedPost = { author: string; handle: string; text: string };
