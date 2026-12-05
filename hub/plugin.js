@@ -109,6 +109,13 @@ var DIAGNOSTIC_KINDS = [
 		label: "user status (team status reports use this)"
 	}
 ];
+// src/types.ts
+/** True for any object (arrays too): its fields can be read, each unknown. The same test as `v && typeof v === "object"`. */
+var isFields = (value) => typeof value === "object" && value !== null;
+/** Whether value is one of list's items (Array#includes, kept as a type guard). */
+function isOneOf(list, value) {
+	return list.includes(value);
+}
 // src/validation.ts
 var pluginIdRe = /^[a-z][a-z0-9.-]{0,127}$/;
 var referenceRe = /^[A-Za-z0-9._/-]{1,200}$/;
@@ -148,7 +155,7 @@ function relativePath(value) {
 }
 /** The normalized git install source, or null when any field is outside the grammar Buzz accepts. */
 function parseInstallSource(input) {
-	if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+	if (!isFields(input) || Array.isArray(input)) return null;
 	const { repository, reference, path, commit, ...rest } = input;
 	if (Object.keys(rest).length) return null;
 	const repo = gitRepository(repository);
@@ -181,7 +188,7 @@ function validateCatalog(catalog) {
 	}];
 	const seen = /* @__PURE__ */ new Set();
 	return catalog.map((entry, i) => {
-		const e = entry && typeof entry === "object" ? entry : {};
+		const e = isFields(entry) ? entry : {};
 		const name = typeof e.name === "string" ? e.name.trim() : "";
 		const label = name || typeof e.id === "string" && e.id || `Entry ${i + 1}`;
 		const bad = (error) => ({
@@ -579,13 +586,6 @@ function publishTeamDefaults(storage = globalThis.localStorage, target = globalT
 		if (typeof CustomEvent === "function") target?.dispatchEvent?.(new CustomEvent(TEAM_DEFAULTS_EVENT, { detail: JSON.parse(value) }));
 	} catch {}
 	return wrote;
-}
-// src/types.ts
-/** True for any object (arrays too): its fields can be read, each unknown. The same test as `v && typeof v === "object"`. */
-var isFields = (value) => typeof value === "object" && value !== null;
-/** Whether value is one of list's items (Array#includes, kept as a type guard). */
-function isOneOf(list, value) {
-	return list.includes(value);
 }
 // src/versions.ts
 var VERSION_KEY_PREFIX = "enrichlayer.plugin-version:";
