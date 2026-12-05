@@ -1,7 +1,7 @@
 // The Reviews page, its panels and the conversation accessories, on the host's React. One closure, as it was: the
 // components share the plugin's context, its React hooks and the review state they read.
 import type { Context } from "@buzz/author";
-import type { ChangeEvent, FormEvent, MouseEvent, ReactNode } from "react";
+import type { ChangeEvent, FocusEvent, FormEvent, MouseEvent, ReactNode } from "react";
 import { bundleVerdict, bundleVerdictInput, parseBundle, type BundleVerdict } from "./bundles";
 import { HEX64, REVIEW_PANEL_ROUTE, REVIEW_PROTOCOL, REVIEW_THREAD, THREAD_PANEL, isHex64 } from "./constants";
 import { computeDiffIdentity, parseDiff, searchDiff, sha256, splitDiffRows } from "./diff";
@@ -16,7 +16,7 @@ import {
 } from "./model";
 import {
   displayBody, loadReviewDiff, providerCall, providerLinks, providerTarget, reviewFindings,
-  type ForgeLink, type ProviderInbox, type ProviderInboxItem,
+  type ForgeLink, type ProviderInbox, type ProviderInboxItem, type ProviderReview as ProviderReviewData,
 } from "./provider";
 import { parseReviewOpen, reviewOpenInput } from "./review-open";
 import {
@@ -27,12 +27,12 @@ import { markFileViewed, readCheckouts, viewedFiles, writeCheckout } from "./sto
 import { BUZZ_COMPONENT_CSS, REVIEW_CSS, styles } from "./styles";
 import type {
   BundleDecisionKind, DiffFile, DiffIdentities, DiffIdentity, DiffLine, EventInput, LineAnchor, Review, ReviewBundle,
-  ReadFilter, RelaySession, ReviewDecisionKind, ReviewThread, SignedEvent, ViewedReview,
+  ReadFilter, RelaySession, ReviewDecisionKind, ReviewThread, SignedEvent, ThreadReview, ViewedReview,
 } from "./types";
 import type { FeedbackAction, FeedbackSubmission, VisualDrafts, VisualFeedback } from "./visual-review/types";
 import * as VisualReview from "./visual-review";
 import { field, isObject } from "./visual-review/protocol";
-import { conversation, navigation, type ConversationTarget, type ReviewChannel } from "./host";
+import { conversation, navigation, panels, type AccessoryProps, type DecisionFeedProps, type ConversationTarget, type PanelProps, type ReviewChannel } from "./host";
 
 declare function announceVersion(): void;
 
@@ -1454,8 +1454,8 @@ export function apply(ctx: Context) {
     thread: string;
     reviewId?: string;
     view?: ReviewView;
-    /** Opens a panel target in place; false when it could not. */
-    open?: ((target: string) => boolean) | undefined;
+    /** Opens a panel target in place; false (or nothing) when it could not. */
+    open?: ((target: string) => boolean | undefined) | undefined;
     children?: ReactNode;
   }>;
   function OpenThreadButton({ session, scope, channel, thread, reviewId, view, open, children }: OpenThreadProps) {
@@ -1578,53 +1578,56 @@ export function apply(ctx: Context) {
       NativeThread ? h(NativeThread, { session, scope, channelId: model.channelId, messageId: anchor.id }) : null);
   }
 
-  function ThreadPanel(props) {
+  function ThreadPanel(props: PanelProps) {
     return h("div", { "data-el-review-dock": "", style: { display: "contents" } }, h(ThreadPanelContents, props));
   }
-  function ThreadPanelContents({ target, context, close }) {
+  function ThreadPanelContents({ target, context, close }: PanelProps) {
     const parsed = REVIEW_PANEL_ROUTE.exec(target ?? "");
     const connection = connectionSnapshot();
     const session = connection.status === "ready" ? connection.session : null;
     const channel = context?.channelId, thread = context?.rootId;
-    const [state, setState] = useState(null);
+    const [state, setState] = useState<Readonly<{ intent: object; root?: SignedEvent; error?: string }> | null>(null);
     const [error, setError] = useState("");
     const trust = useServiceKeys(session);
     const statuses = useArtifactEvents(session, channel, CHANGE_STATUS_TYPE);
     useReviewStyles();
     const intent = React.useMemo(() => ({}), [session, connection.scope, channel, thread, target, trust.servicePubkeys]);
     useEffect(() => {
-      if (!session || !parsed || !channel || !HEX64.test(thread ?? "")) return;
+      if (!session || !parsed || !channel || !isHex64(thread)) return;
       let live = true;
       (async () => {
         const root = await readReviewById(session, channel, parsed[1]);
         const result = await resolveReviewThread(session, root, trust.servicePubkeys);
         if (result.anchor?.id !== thread) throw new Error("This review belongs to another discussion thread.");
         if (live) setState({ intent, root });
-      })().catch((cause) => { if (live) setState({ intent, error: cause.message }); });
+      })().catch((cause) => { if (live) setState({ intent, error: errorMessage(cause) }); });
       return () => { live = false; };
     }, [intent]);
-    if (!session || !parsed || !channel || !HEX64.test(thread ?? "")) return h("p", { role: "status" }, "Open the review from its discussion thread.");
+    if (!session || !parsed || !channel || !isHex64(thread)) return h("p", { role: "status" }, "Open the review from its discussion thread.");
     if (state?.intent !== intent || !state.root) return h("p", { role: state?.intent === intent && state.error ? "alert" : "status" },
       state?.intent === intent && state.error ? state.error : "Loading the linked review…");
     return h(React.Fragment, null, error && h("p", { role: "alert" }, error),
       h(Workspace, { key: target + thread, session, scope: connection.scope, root: state.root, threadId: thread, initialView: parsed[2] ? "visual" : "changes",
         servicePubkeys: trust.servicePubkeys, developmentKeys: trust.development, statusEvents: statuses, onBack: close, backLabel: "Back to thread",
-        onOpenMember: async (member) => {
+        onOpenMember: async (member: SignedEvent) => {
           try {
             const memberChannel = tag(member, "h");
             if (!memberChannel || !channelTag(member, memberChannel)) throw new Error("The bundle member has no unique review channel.");
             const targetScope = threadTarget(session, connection.scope, channel, thread).scope;
-            const result = await ctx.navigation.open({ version: 1, kind: "plugin", pluginId: "enrichlayer.review", pageId: "reviews", scope: targetScope,
+            const result = await navigation(ctx)?.open?.({ version: 1, kind: "plugin", pluginId: "enrichlayer.review", pageId: "reviews", scope: targetScope,
               params: { channel: memberChannel, review: member.id } });
             if (result?.status !== "opened") throw new Error("Buzz could not open the bundle member.");
-          } catch (cause) { setError(cause.message); }
+          } catch (cause) { setError(errorMessage(cause)); }
         } }));
   }
   // The host still owns message text, replying and composer state. Only the active
   // review thread reads protocol activity; ordinary messages don't start per-row reads.
-  const visibleActivity = new WeakMap();
-  const activityListeners = new Set();
-  function publishActivity(session, key, value) {
+  /** A message's review activity in a thread: the review it belongs to and how it is labelled. */
+  type ActivityRow = Readonly<{ reviewId: string; label: string; visual?: boolean }>;
+  /** Each session's open review threads (by `<channel>/<thread>`), and each one's activity by message id. */
+  const visibleActivity = new WeakMap<RelaySession, Map<string, ReadonlyMap<string, ActivityRow>>>();
+  const activityListeners = new Set<() => void>();
+  function publishActivity(session: RelaySession, key: string, value: ReadonlyMap<string, ActivityRow>) {
     let channels = visibleActivity.get(session);
     if (!channels) { channels = new Map(); visibleActivity.set(session, channels); }
     channels.set(key, value);
@@ -1635,25 +1638,26 @@ export function apply(ctx: Context) {
       for (const notify of activityListeners) notify();
     };
   }
-  const subscribeActivity = (notify) => { activityListeners.add(notify); return () => activityListeners.delete(notify); };
-  function ReviewMessageActivity({ session, scope, channelId, threadRootId, message, open }) {
+  const subscribeActivity = (notify: () => void) => { activityListeners.add(notify); return () => activityListeners.delete(notify); };
+  function ReviewMessageActivity({ session, scope, channelId, threadRootId, message, open }: AccessoryProps) {
     const thread = threadRootId || message?.threadRootId || message?.id;
     const read = () => visibleActivity.get(session)?.get(channelId + "/" + thread)?.get(message?.id) ?? null;
     const row = useSyncExternalStore(subscribeActivity, read, read);
     if (!row || message?.channelId !== channelId) return null;
     return h("span", { "data-el-review": "", className: "el-review-thread-activity" },
-      h(OpenThreadButton, { session, scope, channel: channelId, thread, open, reviewId: row.reviewId, view: row.visual ? "visual" : "changes" }, row.label));
+      // The message is here (its channel matched), so the thread is its root or the message itself.
+      h(OpenThreadButton, { session, scope, channel: channelId, thread: thread ?? message.id, open, reviewId: row.reviewId, view: row.visual ? "visual" : "changes" }, row.label));
   }
-  function ProviderPanel({ target, context, close }) {
+  function ProviderPanel({ target, context, close }: PanelProps) {
     const connection = connectionSnapshot();
     const session = connection.status === "ready" ? connection.session : null;
     const channel = context?.channelId, thread = context?.rootId;
     const intent = React.useMemo(() => ({}), [session, connection.scope, channel, thread, target]);
-    const [verified, setVerified] = useState(null);
+    const [verified, setVerified] = useState<Readonly<{ intent: object; link?: ForgeLink | undefined }> | null>(null);
     useReviewStyles();
     useEffect(() => {
       let live = true;
-      if (session && channel && HEX64.test(thread || "")) {
+      if (session && channel && isHex64(thread)) {
         readConfirmedReviews(session, [{ kinds: [9], ids: [thread], "#h": [channel], limit: 1 }]).then(events => {
           const root = events.find(event => event.id === thread && topLevelMessage(event, channel));
           const link = providerLinks(root).find(l => providerTarget(l) === target);
@@ -1667,38 +1671,43 @@ export function apply(ctx: Context) {
       h("p", { role: "alert" }, "This review link could not be verified in this thread.");
   }
 
-  function ProviderReview({ link, viewer, close }) {
+  /** A review pass remembered on this device: the head it was at and each file patch's fingerprint, as stored. */
+  type ReviewPass = Readonly<{ head?: unknown; hashes: readonly unknown[] }>;
+  const isReviewPass = (value: unknown): value is ReviewPass => isObject(value) && Array.isArray(value.hashes);
+  /** A provider anchor's line field: `oldLine` or `newLine`, as `side + "Line"`. */
+  const lineKey = (side: "old" | "new") => side === "old" ? "oldLine" : "newLine";
+  function ProviderReview({ link, viewer, close }: Readonly<{ link: ForgeLink; viewer: string | undefined; close(): void }>) {
     const { name, url } = link;
-    const [data, setData] = useState(null);
+    const [data, setData] = useState<ProviderReviewData | null>(null);
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState("");
-    const [reply, setReply] = useState(null);
+    const [reply, setReply] = useState<string | null>(null);
     const [path, setPath] = useState("");
-    const [anchor, setAnchor] = useState(null);
-    const diffRef = React.useRef(null);
-    const [baseline, setBaseline] = useState(null);
-    const [fingerprints, setFingerprints] = useState(null);
+    const [anchor, setAnchor] = useState<Readonly<{ path: string; side: "old" | "new"; line: number; head: string }> | null>(null);
+    const diffRef = React.useRef<HTMLDivElement>(null);
+    const [baseline, setBaseline] = useState<ReviewPass | null>(null);
+    const [fingerprints, setFingerprints] = useState<Readonly<{ key: string; version: string; hashes: string[] }> | null>(null);
     useEffect(() => {
       if (!data) return;
       let live = true;
-      async function compare() {
+      const compare = async () => {
         const key = "review-pass:" + await sha256(viewer + "/" + url);
         const hashes = await Promise.all(data.files.map(f => sha256(JSON.stringify(f))));
         const saved = JSON.parse(localStorage.getItem(key) || "null");
         if (!live) return;
-        setBaseline(Array.isArray(saved?.hashes) ? saved : null);
+        setBaseline(isReviewPass(saved) ? saved : null);
         setFingerprints({ key, version:data.version, hashes });
-      }
+      };
       compare().catch(() => { if (live) setFingerprints(null); });
       return () => { live = false; };
     }, [data?.version, viewer, url]);
     useEffect(() => {
       if (!anchor) return;
-      const row = diffRef.current?.querySelector('[data-review-search-active="true"]');
+      const row = diffRef.current?.querySelector<HTMLElement>('[data-review-search-active="true"]');
       if (row) { row.tabIndex = -1; row.focus(); row.scrollIntoView({block:"center"}); }
     }, [anchor]);
     const running = React.useRef(false);
-    async function submit(input = { action: "read" }) {
+    async function submit(input: ProviderAction = { action: "read" }) {
       if (running.current) return false;
       running.current = true;
       setBusy(true);
@@ -1711,7 +1720,7 @@ export function apply(ctx: Context) {
         return true;
       } catch (e) {
         if (input.action === "read") setData(null);
-        setNotice(e.message + " Check the desktop review helper and refresh.");
+        setNotice(errorMessage(e) + " Check the desktop review helper and refresh.");
         return false;
       } finally {
         running.current = false;
@@ -1737,16 +1746,19 @@ export function apply(ctx: Context) {
       return () => { live = false; clearInterval(timer); };
     }, [data]);
     const file = data?.files.find(f => f.path === path) ?? data?.files[0];
-    const button = (text, action) => h("button", { type: "button", "data-el-button": "outline", disabled: busy, onClick: action }, text);
+    const button = (text: string, action: () => void) => h("button", { type: "button", "data-el-button": "outline", disabled: busy, onClick: action }, text);
     const compare = data && fingerprints?.version === data.version;
     const changed = compare && baseline ? new Set(data.files.filter((f,i) =>
       f.partial || !baseline.hashes.includes(fingerprints.hashes[i])).map(f => f.path)) : null;
     function rememberPass() {
+      // The button that calls this is drawn only for a review with its fingerprints.
+      if (!data || !fingerprints) return;
       const pass = {head:data.head,hashes:fingerprints.hashes};
       try { localStorage.setItem(fingerprints.key, JSON.stringify(pass)); setBaseline(pass); }
       catch { setNotice("Cannot save your place on this device."); }
     }
-    const comment = (id, label) => data.writable && (reply === id
+    // Comment controls are drawn inside the review, so its data is there.
+    const comment = (id: string, label: string) => data?.writable && (reply === id
       ? h(CommentForm, { key: id, finding: !id, fixHead: id ? data.head : null, visible: true, destination: name, label, onCancel: () => setReply(null),
         onSend: content => submit({ action: "comment", content, thread: id || undefined }) })
       : button(label, () => setReply(id)));
@@ -1763,16 +1775,17 @@ export function apply(ctx: Context) {
         h("p", { className: "el-review-notice" }, (data.writable ? "Posts to " : "Read-only view of ") + name +
           " as @" + data.actor + ". Buzz replies stay in this channel. Check approvals and merge on " + name + "."),
         compare && h("div", {style:styles.row},
-          changed && h("span", null, changed.size + " current file patches new or changed since " + String(baseline.head).slice(0,12)),
+          // Changes are counted only against a remembered pass.
+          changed && baseline && h("span", null, changed.size + " current file patches new or changed since " + String(baseline.head).slice(0,12)),
           button("Remember this review pass", rememberPass)),
         h("details", null, h("summary",null,"Coding session handoff"),
           h("p",null,"Send this read request to enrichlayer-review-provider on your computer. The session must verify the branch before editing. This grants no write access."),
           h("textarea",{readOnly:true,rows:4,style:styles.input,"aria-label":"Coding session request",
-            onFocus:e=>e.target.select(),value:JSON.stringify({action:"read",viewer,url,head:data.head})})),
+            onFocus:(e: FocusEvent<HTMLTextAreaElement>)=>e.target.select(),value:JSON.stringify({action:"read",viewer,url,head:data.head})})),
         data.partial && h("p", { role: "alert" }, "Some changes have no complete text diff. Inspect them on " + name + "."),
         h("details", { open: true }, h("summary", null, "Discussions · " + data.discussions.length),
           comment("", "Comment on " + name),
-          data.discussions.map(d => h("details", { key: d.id, className: "el-review-discussion" },
+          data.discussions.map(d => { const line = d.root.anchor; return h("details", { key: d.id, className: "el-review-discussion" },
             h("summary", null, "@" + d.root.author + " · " +
               (reviewFindings([d], data.head)[0]?.verificationRequested ? "Ready for verification · " : d.resolved === true ? "Resolved · " : d.resolved === false ? "Open · " : "") +
               (d.root.anchor ? d.root.anchor.path + " · " + d.root.anchor.side + " " + d.root.anchor.line +
@@ -1780,29 +1793,29 @@ export function apply(ctx: Context) {
                 (d.root.anchorRevision ? " · line at " + d.root.anchorRevision.slice(0,12) : "") : "Discussion") +
               " · " + displayBody(d.root.content).slice(0,96)),
             [d.root,...d.replies].map(n => h("p", { key: n.id, className: "el-review-prose" }, "@" + n.author + "\n" + displayBody(n.content))),
-            (d.root.anchorRevision ?? d.root.commit) === data.head && d.root.anchor && data.files.some(f =>
-              f.path === d.root.anchor.path && !f.partial && f.rows.some(r => r[d.root.anchor.side + "Line"] === d.root.anchor.line)) &&
-              button("Show line in diff", () => { setPath(d.root.anchor.path); setAnchor({...d.root.anchor,head:data.head}); }),
+            (d.root.anchorRevision ?? d.root.commit) === data.head && line && data.files.some(f =>
+              f.path === line.path && !f.partial && f.rows.some(r => r[lineKey(line.side)] === line.line)) &&
+              button("Show line in diff", () => { setPath(line.path); setAnchor({...line,head:data.head}); }),
             d.reply && comment(d.id, "Reply on " + name),
             data.writable && d.resolvable && button((d.resolved ? "Reopen" : "Resolve") + " on " + name,
-              () => submit({ action: d.resolved ? "reopen" : "resolve", thread: d.id, discussionVersion: d.version }))))),
+              () => submit({ action: d.resolved ? "reopen" : "resolve", thread: d.id, discussionVersion: d.version }))); })),
         file && h("label", { className: "el-review-field" }, "Changed files · " + data.files.length,
           h("select", { style: { ...styles.input, maxWidth: "100%" }, value: file.path, onChange: (e: ChangeEvent<HTMLSelectElement>) => setPath(e.target.value) },
             data.files.map(f => h("option", { key: f.path, value: f.path }, (changed?.has(f.path) ? "Changed · " : "") + f.path)))),
         file && (file.partial ? h("p", null, "Open this file on " + name + ".") :
           h("div",{ref:diffRef},h(FileDiff, { key: file.path, file, model: { threads: [], provider: name, readOnly: !data.writable },
             highlightSourceIndex: anchor?.path === file.path && anchor.head === data.head ?
-              file.rows.findIndex(r => r[anchor.side + "Line"] === anchor.line) : null,
+              file.rows.findIndex(r => r[lineKey(anchor.side)] === anchor.line) : null,
             publish: submit, split: false })))));
 
   }
 
-  function ReviewComposerCard(props) {
+  function ReviewComposerCard(props: AccessoryProps) {
     const { session, scope, channelId, threadRootId } = props;
-    const [seen, setSeen] = useState(null);
+    const [seen, setSeen] = useState<Readonly<{ intent: object; anchor?: SignedEvent; links?: ForgeLink[] }> | null>(null);
     const intent = React.useMemo(() => ({}), [session, scope, channelId, threadRootId]);
     useEffect(() => {
-      if (!session || !HEX64.test(threadRootId ?? "")) return;
+      if (!session || !isHex64(threadRootId)) return;
       let live = true;
       readConfirmedReviews(session, [{ kinds: [9], ids: [threadRootId], "#h": [channelId], limit: 1 }]).then((events) => {
         const anchor = events.find((event) => event.id === threadRootId && topLevelMessage(event, channelId));
@@ -1815,10 +1828,12 @@ export function apply(ctx: Context) {
       h("button", { key: link.url, type: "button", "data-el-button": "outline", onClick: () =>
         ctx.panels?.requestOpen ? ctx.panels.requestOpen({ target: providerTarget(link), channelId, rootId: threadRootId }) :
         props.open?.(providerTarget(link)) }, "Inspect " + link.name + " · " + link.repo + " · " + link.number));
-    return seen?.intent === intent ? h(BoundReviewCard, { ...props, anchor: seen.anchor }) : null;
+    // A thread is seen only for a thread root with an event id, and without links it is seen with its anchor.
+    return seen?.intent === intent && isHex64(threadRootId) && seen.anchor ? h(BoundReviewCard, { ...props, threadRootId, anchor: seen.anchor }) : null;
   }
-  function BoundReviewCard({ session, scope, channelId, threadRootId, anchor, open }) {
-    const [state, setState] = useState(null);
+  type BoundReviewCardProps = AccessoryProps & Readonly<{ threadRootId: string; anchor: SignedEvent }>;
+  function BoundReviewCard({ session, scope, channelId, threadRootId, anchor, open }: BoundReviewCardProps) {
+    const [state, setState] = useState<Readonly<{ intent: object; models: ThreadReview[]; error?: true }> | null>(null);
     const [refresh, setRefresh] = useState(0);
     const keys = useServiceKeys(session);
     const workspaceRefresh = React.useContext(WorkspaceRefresh);
@@ -1827,10 +1842,10 @@ export function apply(ctx: Context) {
     useReviewStyles();
     useEffect(() => {
       let live = true;
-      let release;
+      let release: (() => void) | undefined;
       (async () => {
         const models = await reviewsInThread(session, channelId, threadRootId, keys.servicePubkeys, anchor);
-        const rows = new Map();
+        const rows = new Map<string, ActivityRow>();
         if (models.length === 1) rows.set(anchor.id, { reviewId: models[0].id, label: request ? "Review request" : "Review thread" });
         if (models.length) {
           const events = await readConfirmedReviews(session, [
@@ -1860,8 +1875,8 @@ export function apply(ctx: Context) {
     }, [intent]);
     const reviewIds = (state?.models ?? []).map((model) => model.id).sort().join(",");
     useEffect(() => {
-      let feed;
-      const filters = [{ kinds: [9], "#h": [channelId], "#e": [threadRootId], "#t": [REVIEW_PROTOCOL], limit: 200 }];
+      let feed: ReturnType<RelaySession["observe"]> | undefined;
+      const filters: ReadFilter[] = [{ kinds: [9], "#h": [channelId], "#e": [threadRootId], "#t": [REVIEW_PROTOCOL], limit: 200 }];
       if (reviewIds) {
         const ids = reviewIds.split(",");
         filters.push({ kinds: [9], "#h": [channelId], "#e": ids, "#t": [VisualReview.VISUAL_REVIEW_LABEL, "review-request"], limit: 100 },
@@ -1871,7 +1886,7 @@ export function apply(ctx: Context) {
       try { feed = session.observe?.(filters); }
       catch { return; } // The manual refresh also works when the host is at its subscription limit.
       if (!feed) return;
-      const version = () => (feed.snapshot()?.events ?? []).map((event) => [event.id, event.delivery, event.pending].join(":")).sort().join(",");
+      const version = () => (feed.snapshot()?.events ?? []).map((event: SignedEvent) => [event.id, event.delivery, event.pending].join(":")).sort().join(",");
       let observed = version();
       const stop = feed.subscribe(() => {
         const current = version();
@@ -1883,9 +1898,9 @@ export function apply(ctx: Context) {
     if (!request && !models.length) return null;
     // Composer callbacks can open a panel without its root. Carry the verified
     // thread through the host's panel request or its conversation target.
-    const openDetails = ctx.panels?.requestOpen
-      ? target => ctx.panels.requestOpen({ target, channelId, rootId: threadRootId })
-      : ctx.navigation?.open ? undefined : open;
+    const openDetails = panels(ctx)?.requestOpen
+      ? (target: string) => panels(ctx)?.requestOpen?.({ target, channelId, rootId: threadRootId })
+      : navigation(ctx)?.open ? undefined : open;
     return h("section", { "data-el-review": "", className: "el-review-thread-strip", "aria-label": "Reviews in this thread" },
       !models.length && request && h("div", null, h("strong", null, request.subject),
         h("p", { role: "status", style: styles.meta }, state?.error ? "Review details are unavailable." :
@@ -1899,14 +1914,18 @@ export function apply(ctx: Context) {
         decisionIcon("M13 6a5 5 0 1 0 0 5M13 2v4H9")));
   }
 
-  function ReviewDecisionFeed({ scope, onSnapshot, refresh, audience = "mine" }) {
+  /** A session's channel list (without a status on Buzz versions before it), or the empty stand-in without a session. */
+  type ChannelList = ReturnType<RelaySession["channels"]["list"]>;
+  type FeedChannels = (Omit<ChannelList, "status"> & Readonly<{ status?: ChannelList["status"] }>) | typeof EMPTY_ARTIFACT_SNAPSHOT;
+  function ReviewDecisionFeed({ scope, onSnapshot, refresh, audience = "mine" }: DecisionFeedProps) {
     const connection = connectionSnapshot();
     const session = connection.status === "ready" && connection.scope === scope ? connection.session : null;
     const trust = useServiceKeys(session);
-    const list = useSyncExternalStore(session?.channels?.subscribeList ?? noopArtifactSubscribe,
+    const list = useSyncExternalStore<FeedChannels>(session?.channels?.subscribeList ?? noopArtifactSubscribe,
       session?.channels?.list ?? emptyArtifactSnapshot, session?.channels?.list ?? emptyArtifactSnapshot);
     const ids = JSON.stringify((list.channels ?? []).filter((channel) => !channel.cached).map((channel) => channel.id).sort());
-    const ready = list.status === "ready" || (list.status == null && list.channels?.length > 0);
+    // A list without channels has none (undefined > 0 is false).
+    const ready = list.status === "ready" || (list.status == null && (list.channels?.length ?? 0) > 0);
     useEffect(() => { session?.channels?.ensureList?.(); }, [session]);
     useEffect(() => {
       let live = true;
@@ -1917,25 +1936,31 @@ export function apply(ctx: Context) {
         return undefined;
       }
       onSnapshot({ status: "loading", items: [] });
-      readReviewDecisionFeed(session, JSON.parse(ids), trust.servicePubkeys, audience).then(
+      // Untyped boundary: ids is the JSON text of a list of channel ids (above).
+      readReviewDecisionFeed(session, JSON.parse(ids) as string[], trust.servicePubkeys, audience).then(
         (snapshot) => { if (live) onSnapshot(snapshot); },
         () => { if (live) onSnapshot({ status: "error", items: [] }); });
       return () => { live = false; };
     }, [session, ready, scope, ids, refresh, audience, trust.servicePubkeys, connection.status, list.status, onSnapshot]);
     return null;
   }
-  ctx.panels?.register({ id: "provider-review", title: "Provider review", matches: target =>
+  panels(ctx)?.register({ id: "provider-review", title: "Provider review", matches: target =>
     typeof target === "string" && target.startsWith("enrichlayer.review:provider:"), component: ProviderPanel });
-  ctx.panels?.register({ id: "thread-review", title: "Review details", matches: (target) => typeof target === "string" && REVIEW_PANEL_ROUTE.test(target),
+  panels(ctx)?.register({ id: "thread-review", title: "Review details", matches: (target) => typeof target === "string" && REVIEW_PANEL_ROUTE.test(target),
     addressable: true, keepOpen: true, component: ThreadPanel });
   // The message body is a signed interchange record. Give the conversation a
   // readable rendition; authority and action controls live in the review panel.
-  function messageFeedback(message) {
+  /** A visual feedback record as the conversation shows it: its summary and how many pins and responses it has. */
+  type FeedbackRecord = Readonly<{ summary: string; pins: readonly unknown[]; findingResponses: readonly unknown[] }>;
+  // Anything else is not a record (before, reading a field of null threw, and the catch answered null for it too).
+  const isFeedbackRecord = (value: unknown): value is FeedbackRecord => isObject(value) &&
+    typeof value.summary === "string" && Array.isArray(value.pins) && Array.isArray(value.findingResponses);
+  function messageFeedback(message: Readonly<{ sourceContent?: string; content?: string }> | null | undefined) {
     const body = message?.sourceContent ?? message?.content;
     if (typeof body !== "string" || body.length > 60000 || !body.startsWith('{"version":1,"kind":"enrichlayer.visual-feedback"')) return null;
     try {
       const value = JSON.parse(body);
-      if (typeof value.summary !== "string" || !Array.isArray(value.pins) || !Array.isArray(value.findingResponses)) return null;
+      if (!isFeedbackRecord(value)) return null;
       return value;
     } catch { return null; }
   }
@@ -1950,7 +1975,7 @@ export function apply(ctx: Context) {
   });
   ctx.conversation?.registerAccessory?.({ id: "thread-activity", title: "Review activity", placement: "message", component: ReviewMessageActivity });
   ctx.conversation?.registerAccessory?.({ id: "thread-review", title: "Review in this thread", placement: "composer", component: ReviewComposerCard });
-  ctx.panels?.register({ id: "decision-feed", title: "Requested reviews", matches: (target) => target === "enrichlayer.review:decision-feed",
+  panels(ctx)?.register({ id: "decision-feed", title: "Requested reviews", matches: (target) => target === "enrichlayer.review:decision-feed",
     component: ReviewDecisionFeed });
   ctx.pages.register({
     id: "reviews",

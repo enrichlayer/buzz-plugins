@@ -41,6 +41,10 @@ function navigation(ctx) {
 function conversation(ctx) {
 	return ctx.conversation;
 }
+/** ctx.panels, read when called, as `ctx.panels` was. */
+function panels(ctx) {
+	return ctx.panels;
+}
 // src/diff.ts
 async function sha256(text) {
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -5912,7 +5916,7 @@ function apply(ctx) {
 			trust.servicePubkeys
 		]);
 		useEffect(() => {
-			if (!session || !parsed || !channel || !HEX64$1.test(thread ?? "")) return;
+			if (!session || !parsed || !channel || !isHex64(thread)) return;
 			let live = true;
 			(async () => {
 				const root = await readReviewById(session, channel, parsed[1]);
@@ -5924,14 +5928,14 @@ function apply(ctx) {
 			})().catch((cause) => {
 				if (live) setState({
 					intent,
-					error: cause.message
+					error: errorMessage(cause)
 				});
 			});
 			return () => {
 				live = false;
 			};
 		}, [intent]);
-		if (!session || !parsed || !channel || !HEX64$1.test(thread ?? "")) return h("p", { role: "status" }, "Open the review from its discussion thread.");
+		if (!session || !parsed || !channel || !isHex64(thread)) return h("p", { role: "status" }, "Open the review from its discussion thread.");
 		if (state?.intent !== intent || !state.root) return h("p", { role: state?.intent === intent && state.error ? "alert" : "status" }, state?.intent === intent && state.error ? state.error : "Loading the linked review…");
 		return h(React.Fragment, null, error && h("p", { role: "alert" }, error), h(Workspace, {
 			key: target + thread,
@@ -5950,7 +5954,7 @@ function apply(ctx) {
 					const memberChannel = tag(member, "h");
 					if (!memberChannel || !channelTag(member, memberChannel)) throw new Error("The bundle member has no unique review channel.");
 					const targetScope = threadTarget(session, connection.scope, channel, thread).scope;
-					if ((await ctx.navigation.open({
+					if ((await navigation(ctx)?.open?.({
 						version: 1,
 						kind: "plugin",
 						pluginId: "enrichlayer.review",
@@ -5962,11 +5966,12 @@ function apply(ctx) {
 						}
 					}))?.status !== "opened") throw new Error("Buzz could not open the bundle member.");
 				} catch (cause) {
-					setError(cause.message);
+					setError(errorMessage(cause));
 				}
 			}
 		}));
 	}
+	/** Each session's open review threads (by `<channel>/<thread>`), and each one's activity by message id. */
 	const visibleActivity = /* @__PURE__ */ new WeakMap();
 	const activityListeners = /* @__PURE__ */ new Set();
 	function publishActivity(session, key, value) {
@@ -5999,7 +6004,7 @@ function apply(ctx) {
 			session,
 			scope,
 			channel: channelId,
-			thread,
+			thread: thread ?? message.id,
 			open,
 			reviewId: row.reviewId,
 			view: row.visual ? "visual" : "changes"
@@ -6020,7 +6025,7 @@ function apply(ctx) {
 		useReviewStyles();
 		useEffect(() => {
 			let live = true;
-			if (session && channel && HEX64$1.test(thread || "")) readConfirmedReviews(session, [{
+			if (session && channel && isHex64(thread)) readConfirmedReviews(session, [{
 				kinds: [9],
 				ids: [thread],
 				"#h": [channel],
@@ -6045,6 +6050,9 @@ function apply(ctx) {
 			close
 		}) : h("p", { role: "alert" }, "This review link could not be verified in this thread.");
 	}
+	const isReviewPass = (value) => isObject(value) && Array.isArray(value.hashes);
+	/** A provider anchor's line field: `oldLine` or `newLine`, as `side + "Line"`. */
+	const lineKey = (side) => side === "old" ? "oldLine" : "newLine";
 	function ProviderReview({ link, viewer, close }) {
 		const { name, url } = link;
 		const [data, setData] = useState(null);
@@ -6059,18 +6067,18 @@ function apply(ctx) {
 		useEffect(() => {
 			if (!data) return;
 			let live = true;
-			async function compare() {
+			const compare = async () => {
 				const key = "review-pass:" + await sha256(viewer + "/" + url);
 				const hashes = await Promise.all(data.files.map((f) => sha256(JSON.stringify(f))));
 				const saved = JSON.parse(localStorage.getItem(key) || "null");
 				if (!live) return;
-				setBaseline(Array.isArray(saved?.hashes) ? saved : null);
+				setBaseline(isReviewPass(saved) ? saved : null);
 				setFingerprints({
 					key,
 					version: data.version,
 					hashes
 				});
-			}
+			};
 			compare().catch(() => {
 				if (live) setFingerprints(null);
 			});
@@ -6110,7 +6118,7 @@ function apply(ctx) {
 				return true;
 			} catch (e) {
 				if (input.action === "read") setData(null);
-				setNotice(e.message + " Check the desktop review helper and refresh.");
+				setNotice(errorMessage(e) + " Check the desktop review helper and refresh.");
 				return false;
 			} finally {
 				running.current = false;
@@ -6159,6 +6167,7 @@ function apply(ctx) {
 		const compare = data && fingerprints?.version === data.version;
 		const changed = compare && baseline ? new Set(data.files.filter((f, i) => f.partial || !baseline.hashes.includes(fingerprints.hashes[i])).map((f) => f.path)) : null;
 		function rememberPass() {
+			if (!data || !fingerprints) return;
 			const pass = {
 				head: data.head,
 				hashes: fingerprints.hashes
@@ -6170,7 +6179,7 @@ function apply(ctx) {
 				setNotice("Cannot save your place on this device.");
 			}
 		}
-		const comment = (id, label) => data.writable && (reply === id ? h(CommentForm, {
+		const comment = (id, label) => data?.writable && (reply === id ? h(CommentForm, {
 			key: id,
 			finding: !id,
 			fixHead: id ? data.head : null,
@@ -6195,7 +6204,7 @@ function apply(ctx) {
 		}, h("div", { style: styles.row }, button("Back to thread", close), button("Refresh", () => submit()), h("a", {
 			href: url,
 			"data-el-button": "link"
-		}, "Open in " + name)), h("p", { role: "status" }, notice), data && h("div", { key: data.version }, h("header", { "data-el-page-header": "" }, h("div", null, h("p", { style: styles.meta }, link.repo + " · " + link.number + " · " + data.state), h("h1", { "data-el-page-title": "" }, data.title), h("p", null, data.branch + " · " + data.head.slice(0, 12)))), h("p", null, data.reviewers.length ? "Reviewers · " + data.reviewers.join(", ") : "No reviewers assigned"), h("p", { className: "el-review-notice" }, (data.writable ? "Posts to " : "Read-only view of ") + name + " as @" + data.actor + ". Buzz replies stay in this channel. Check approvals and merge on " + name + "."), compare && h("div", { style: styles.row }, changed && h("span", null, changed.size + " current file patches new or changed since " + String(baseline.head).slice(0, 12)), button("Remember this review pass", rememberPass)), h("details", null, h("summary", null, "Coding session handoff"), h("p", null, "Send this read request to enrichlayer-review-provider on your computer. The session must verify the branch before editing. This grants no write access."), h("textarea", {
+		}, "Open in " + name)), h("p", { role: "status" }, notice), data && h("div", { key: data.version }, h("header", { "data-el-page-header": "" }, h("div", null, h("p", { style: styles.meta }, link.repo + " · " + link.number + " · " + data.state), h("h1", { "data-el-page-title": "" }, data.title), h("p", null, data.branch + " · " + data.head.slice(0, 12)))), h("p", null, data.reviewers.length ? "Reviewers · " + data.reviewers.join(", ") : "No reviewers assigned"), h("p", { className: "el-review-notice" }, (data.writable ? "Posts to " : "Read-only view of ") + name + " as @" + data.actor + ". Buzz replies stay in this channel. Check approvals and merge on " + name + "."), compare && h("div", { style: styles.row }, changed && baseline && h("span", null, changed.size + " current file patches new or changed since " + String(baseline.head).slice(0, 12)), button("Remember this review pass", rememberPass)), h("details", null, h("summary", null, "Coding session handoff"), h("p", null, "Send this read request to enrichlayer-review-provider on your computer. The session must verify the branch before editing. This grants no write access."), h("textarea", {
 			readOnly: true,
 			rows: 4,
 			style: styles.input,
@@ -6207,23 +6216,26 @@ function apply(ctx) {
 				url,
 				head: data.head
 			})
-		})), data.partial && h("p", { role: "alert" }, "Some changes have no complete text diff. Inspect them on " + name + "."), h("details", { open: true }, h("summary", null, "Discussions · " + data.discussions.length), comment("", "Comment on " + name), data.discussions.map((d) => h("details", {
-			key: d.id,
-			className: "el-review-discussion"
-		}, h("summary", null, "@" + d.root.author + " · " + (reviewFindings([d], data.head)[0]?.verificationRequested ? "Ready for verification · " : d.resolved === true ? "Resolved · " : d.resolved === false ? "Open · " : "") + (d.root.anchor ? d.root.anchor.path + " · " + d.root.anchor.side + " " + d.root.anchor.line + (!d.root.commit ? " · original revision unknown" : " · reviewed " + d.root.commit.slice(0, 12)) + (d.root.anchorRevision ? " · line at " + d.root.anchorRevision.slice(0, 12) : "") : "Discussion") + " · " + displayBody(d.root.content).slice(0, 96)), [d.root, ...d.replies].map((n) => h("p", {
-			key: n.id,
-			className: "el-review-prose"
-		}, "@" + n.author + "\n" + displayBody(n.content))), (d.root.anchorRevision ?? d.root.commit) === data.head && d.root.anchor && data.files.some((f) => f.path === d.root.anchor.path && !f.partial && f.rows.some((r) => r[d.root.anchor.side + "Line"] === d.root.anchor.line)) && button("Show line in diff", () => {
-			setPath(d.root.anchor.path);
-			setAnchor({
-				...d.root.anchor,
-				head: data.head
-			});
-		}), d.reply && comment(d.id, "Reply on " + name), data.writable && d.resolvable && button((d.resolved ? "Reopen" : "Resolve") + " on " + name, () => submit({
-			action: d.resolved ? "reopen" : "resolve",
-			thread: d.id,
-			discussionVersion: d.version
-		}))))), file && h("label", { className: "el-review-field" }, "Changed files · " + data.files.length, h("select", {
+		})), data.partial && h("p", { role: "alert" }, "Some changes have no complete text diff. Inspect them on " + name + "."), h("details", { open: true }, h("summary", null, "Discussions · " + data.discussions.length), comment("", "Comment on " + name), data.discussions.map((d) => {
+			const line = d.root.anchor;
+			return h("details", {
+				key: d.id,
+				className: "el-review-discussion"
+			}, h("summary", null, "@" + d.root.author + " · " + (reviewFindings([d], data.head)[0]?.verificationRequested ? "Ready for verification · " : d.resolved === true ? "Resolved · " : d.resolved === false ? "Open · " : "") + (d.root.anchor ? d.root.anchor.path + " · " + d.root.anchor.side + " " + d.root.anchor.line + (!d.root.commit ? " · original revision unknown" : " · reviewed " + d.root.commit.slice(0, 12)) + (d.root.anchorRevision ? " · line at " + d.root.anchorRevision.slice(0, 12) : "") : "Discussion") + " · " + displayBody(d.root.content).slice(0, 96)), [d.root, ...d.replies].map((n) => h("p", {
+				key: n.id,
+				className: "el-review-prose"
+			}, "@" + n.author + "\n" + displayBody(n.content))), (d.root.anchorRevision ?? d.root.commit) === data.head && line && data.files.some((f) => f.path === line.path && !f.partial && f.rows.some((r) => r[lineKey(line.side)] === line.line)) && button("Show line in diff", () => {
+				setPath(line.path);
+				setAnchor({
+					...line,
+					head: data.head
+				});
+			}), d.reply && comment(d.id, "Reply on " + name), data.writable && d.resolvable && button((d.resolved ? "Reopen" : "Resolve") + " on " + name, () => submit({
+				action: d.resolved ? "reopen" : "resolve",
+				thread: d.id,
+				discussionVersion: d.version
+			})));
+		})), file && h("label", { className: "el-review-field" }, "Changed files · " + data.files.length, h("select", {
 			style: {
 				...styles.input,
 				maxWidth: "100%"
@@ -6241,7 +6253,7 @@ function apply(ctx) {
 				provider: name,
 				readOnly: !data.writable
 			},
-			highlightSourceIndex: anchor?.path === file.path && anchor.head === data.head ? file.rows.findIndex((r) => r[anchor.side + "Line"] === anchor.line) : null,
+			highlightSourceIndex: anchor?.path === file.path && anchor.head === data.head ? file.rows.findIndex((r) => r[lineKey(anchor.side)] === anchor.line) : null,
 			publish: submit,
 			split: false
 		})))));
@@ -6256,7 +6268,7 @@ function apply(ctx) {
 			threadRootId
 		]);
 		useEffect(() => {
-			if (!session || !HEX64$1.test(threadRootId ?? "")) return;
+			if (!session || !isHex64(threadRootId)) return;
 			let live = true;
 			readConfirmedReviews(session, [{
 				kinds: [9],
@@ -6288,8 +6300,9 @@ function apply(ctx) {
 				rootId: threadRootId
 			}) : props.open?.(providerTarget(link))
 		}, "Inspect " + link.name + " · " + link.repo + " · " + link.number));
-		return seen?.intent === intent ? h(BoundReviewCard, {
+		return seen?.intent === intent && isHex64(threadRootId) && seen.anchor ? h(BoundReviewCard, {
 			...props,
+			threadRootId,
 			anchor: seen.anchor
 		}) : null;
 	}
@@ -6444,11 +6457,11 @@ function apply(ctx) {
 		]);
 		const models = state?.intent === intent ? state.models : [];
 		if (!request && !models.length) return null;
-		const openDetails = ctx.panels?.requestOpen ? (target) => ctx.panels.requestOpen({
+		const openDetails = panels(ctx)?.requestOpen ? (target) => panels(ctx)?.requestOpen?.({
 			target,
 			channelId,
 			rootId: threadRootId
-		}) : ctx.navigation?.open ? void 0 : open;
+		}) : navigation(ctx)?.open ? void 0 : open;
 		return h("section", {
 			"data-el-review": "",
 			className: "el-review-thread-strip",
@@ -6490,7 +6503,7 @@ function apply(ctx) {
 		const trust = useServiceKeys(session);
 		const list = useSyncExternalStore(session?.channels?.subscribeList ?? noopArtifactSubscribe, session?.channels?.list ?? emptyArtifactSnapshot, session?.channels?.list ?? emptyArtifactSnapshot);
 		const ids = JSON.stringify((list.channels ?? []).filter((channel) => !channel.cached).map((channel) => channel.id).sort());
-		const ready = list.status === "ready" || list.status == null && list.channels?.length > 0;
+		const ready = list.status === "ready" || list.status == null && (list.channels?.length ?? 0) > 0;
 		useEffect(() => {
 			session?.channels?.ensureList?.();
 		}, [session]);
@@ -6533,13 +6546,13 @@ function apply(ctx) {
 		]);
 		return null;
 	}
-	ctx.panels?.register({
+	panels(ctx)?.register({
 		id: "provider-review",
 		title: "Provider review",
 		matches: (target) => typeof target === "string" && target.startsWith("enrichlayer.review:provider:"),
 		component: ProviderPanel
 	});
-	ctx.panels?.register({
+	panels(ctx)?.register({
 		id: "thread-review",
 		title: "Review details",
 		matches: (target) => typeof target === "string" && REVIEW_PANEL_ROUTE.test(target),
@@ -6547,12 +6560,13 @@ function apply(ctx) {
 		keepOpen: true,
 		component: ThreadPanel
 	});
+	const isFeedbackRecord = (value) => isObject(value) && typeof value.summary === "string" && Array.isArray(value.pins) && Array.isArray(value.findingResponses);
 	function messageFeedback(message) {
 		const body = message?.sourceContent ?? message?.content;
 		if (typeof body !== "string" || body.length > 6e4 || !body.startsWith("{\"version\":1,\"kind\":\"enrichlayer.visual-feedback\"")) return null;
 		try {
 			const value = JSON.parse(body);
-			if (typeof value.summary !== "string" || !Array.isArray(value.pins) || !Array.isArray(value.findingResponses)) return null;
+			if (!isFeedbackRecord(value)) return null;
 			return value;
 		} catch {
 			return null;
@@ -6580,7 +6594,7 @@ function apply(ctx) {
 		placement: "composer",
 		component: ReviewComposerCard
 	});
-	ctx.panels?.register({
+	panels(ctx)?.register({
 		id: "decision-feed",
 		title: "Requested reviews",
 		matches: (target) => target === "enrichlayer.review:decision-feed",

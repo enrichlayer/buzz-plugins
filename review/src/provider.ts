@@ -121,7 +121,7 @@ export type ProviderNote = Readonly<{
   content: string;
   commit?: string | null;
   anchorRevision: string | null;
-  anchor: Readonly<{ path?: string; side: "old" | "new"; line: number }> | null;
+  anchor: Readonly<{ path: string; side: "old" | "new"; line: number }> | null;
 }>;
 /** A provider discussion, with the version a resolve or reopen names; GitHub's general comments lack the flags. */
 export type ProviderDiscussion = Readonly<{

@@ -21,6 +21,12 @@ interface ReadonlyArray<T> {
   filter(predicate: BooleanConstructor): NonNullable<T>[];
   includes(searchElement: T | null | undefined, fromIndex?: number): boolean;
 }
+interface Map<K, V> {
+  get(key: K | null | undefined): V | undefined;
+}
+interface ReadonlyMap<K, V> {
+  get(key: K | null | undefined): V | undefined;
+}
 interface Set<T> {
   has(value: T | null | undefined): boolean;
 }

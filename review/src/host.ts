@@ -3,7 +3,7 @@
 // src/features/panels/service.ts and src/features/conversation/service.tsx and contracts.ts), narrowed to the fields
 // Reviews reads or passes.
 import type { Context, Conversation, Host, Panels, RelaySnapshot } from "@buzz/author";
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentProps, ComponentType, ReactNode } from "react";
 import type { DecisionFeedSnapshot } from "./discovery";
 
 /** A running host process (host.spawn). */
@@ -109,12 +109,19 @@ export type DecisionFeedProps = Readonly<{
   audience?: string;
 }>;
 
+/** What Buzz renders a composer or message accessory with. */
+export type AccessoryProps = ComponentProps<Parameters<Conversation["registerAccessory"]>[0]["component"]>;
+
+/** What Buzz renders a panel with. */
+export type PanelProps = ComponentProps<Parameters<Panels["register"]>[0]["component"]>;
+
 /** A panel Reviews registers: Buzz's Panel with `addressable`, or Deck's requested-reviews feed. */
 export type ReviewPanel = Parameters<Panels["register"]>[0] & Readonly<{ addressable?: true }>;
 export type FeedPanel = Omit<ReviewPanel, "component"> & Readonly<{ component: ComponentType<DecisionFeedProps> }>;
 
-/** ctx.panels as Reviews registers and opens with it. */
-export type ReviewPanels = Omit<Panels, "register"> & { register(panel: ReviewPanel | FeedPanel): void };
+/** ctx.panels as Reviews registers and opens with it; requestOpen is checked before use, for Buzz versions without it. */
+export type ReviewPanels = Omit<Panels, "register" | "requestOpen"> & Partial<Pick<Panels, "requestOpen">> &
+  { register(panel: ReviewPanel | FeedPanel): void };
 
 /** ctx.panels, read when called, as `ctx.panels` was. */
 export function panels(ctx: Context): ReviewPanels | undefined {
