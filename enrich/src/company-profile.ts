@@ -59,7 +59,8 @@ export function companyProfileSummary(profile, company: ApiRecord = {}) {
 /**
  * The company panel's sections for a full profile, in reading order, as profileSections' (title, text, items, chips,
  * limit), plus `series` ({ date, value } oldest first, drawn as a line), `collapsed` (items behind Show) and, on an
- * item, `open` (a company key to look up). Empty sections are left out.
+ * item, `open` (a company key to look up) or `lines` (a repeated Details label's values, in place of subtitle). Empty
+ * sections are left out.
  */
 export function companyProfileSections(profile) {
   const p: ApiRecord = profile ?? {};
@@ -72,7 +73,14 @@ export function companyProfileSections(profile) {
     str(p.companyType) ? { title: "Type", subtitle: capital(words([p.companyType]).join("").toLowerCase()) } : null,
     str(p.stock?.tickerSymbol) ? { title: "Stock", subtitle: join(str(p.stock.exchange) ? `${str(p.stock.exchange)}: ${str(p.stock.tickerSymbol)}` : str(p.stock.tickerSymbol), formatDate(p.stock.ipoDate) ? `IPO ${formatDate(p.stock.ipoDate)}` : "") } : null,
     ...arr(p.naicsCodes).filter((x) => str(x?.code) || str(x?.title)).map((x) => ({ title: "NAICS", subtitle: join(str(x.code), str(x.title)) })),
-  ].filter(Boolean);
+  ].filter(Boolean).reduce((grouped, item) => {
+    // One label for a field with several values (NAICS codes): its values listed under it, as `lines`.
+    const same = grouped.find((other) => other.title === item.title);
+    if (!same) return [...grouped, item];
+    same.lines = [...(same.lines ?? [same.subtitle]), item.subtitle];
+    delete same.subtitle;
+    return grouped;
+  }, []);
   const specialties = words(p.specialties);
   if (details.length || specialties.length) sections.push({ title: "Details", ...(details.length ? { items: details } : {}), ...(specialties.length ? { chips: specialties } : {}) });
 

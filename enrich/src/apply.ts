@@ -4,7 +4,7 @@ import { companyEnriched, companyEntryKey, createCompanyHistory } from "./compan
 import { agentCompany, companyProfileSections, companyProfileSummary } from "./company-profile";
 import { ALL_SECTIONS, CONFIRM_TIMEOUT_MS, HISTORY_KINDS, PRIVACY_URL, SEARCH_LABEL, SEARCH_PLACEHOLDER, TERMS_URL, VIEW_STORAGE, WHOSE_VIEWS } from "./constants";
 import { createHistory } from "./history";
-import { GLOBE_PATHS, LOCK_PATHS, LOGOMARK_COLOUR_PATHS, LOGOMARK_PATHS, LOGOTYPE_PATHS, PAGE_ICON } from "./icons";
+import { GLOBE_PATHS, LOCK_PATHS, LOGOMARK_COLOUR_LAYERS, LOGOMARK_COLOUR_PATHS, LOGOMARK_PATHS, LOGOTYPE_PATHS, PAGE_ICON } from "./icons";
 import { PERSON_PANEL_PREFIX, companyKey, isCompanySite, messageIdentifiers, messageWebsites, ownEmailsFrom, parseCompanyQuery, parseIdentifier, personKey, personPanelTarget, registrableDomain, webLinkKey, websiteDomain } from "./identifiers";
 import { agentProfile, count, creditText, dayOf, durationText, formatDate, formatDay, initials, join, profileSections, profileSummary, timeAgo, words } from "./profile";
 import { ASK_AGENT_STORAGE, TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_STORAGE, TEAM_SHARING_STORAGE, followsTeamDefault, readAskAgent, readKey, readTeamSharing, removeKey, saveKey } from "./settings";
@@ -436,15 +436,19 @@ export function apply(ctx) {
       throw error;
     }
   }
+  // Each company key's latest search from searchCompanyKey, so a second caller waits for the one running.
+  const companySearchRuns = new Map();
   /**
    * A link's or a panel's search for one company key (a website: the logo endpoint, then Company Search), unless one
-   * is running: its match is kept in the company history; nothing found is told apart from a failed search.
+   * is running: its match is kept in the company history; nothing found is told apart from a failed search. Resolves,
+   * never rejects, to the search's outcome (companySearches') once it ends.
    */
   function searchCompanyKey(key) {
-    if (companySearches.get(key)?.state === "loading") return;
+    const running = companySearchRuns.get(key);
+    if (running && companySearches.get(key)?.state === "loading") return running;
     const query = parseCompanyQuery(key.replace(/^company:/, ""));
-    if (query.error) { setCompanySearch(key, { state: "missing", message: query.error }); return; }
-    findCompanies(query, { settle: ({ companies: found, durationMs, closestByName }) => {
+    if (query.error) { setCompanySearch(key, { state: "missing", message: query.error }); return Promise.resolve(companySearches.get(key)); }
+    const run = findCompanies(query, { settle: ({ companies: found, durationMs, closestByName }) => {
       const match = closestByName ? null : query.domain ? found[0] : found.find((company) => company.name.toLowerCase() === query.name.toLowerCase()) ?? found[0];
       if (match) {
         companyHistory.put(match, Date.now(), { durationMs });
@@ -452,7 +456,9 @@ export function apply(ctx) {
       }
       return { state: "missing", message: query.domain ? `No company with the website ${query.domain} was found.` : `No company named ${query.name} was found.`,
         closest: closestByName ? found.slice(0, 5).map((company) => join(company.name, companyDomain(company))) : [] };
-    } }).catch(() => {}); // the failure is kept in companySearches
+    } }).catch(() => {}).then(() => companySearches.get(key)); // a failure is kept in companySearches
+    companySearchRuns.set(key, run);
+    return run;
   }
 
   // ---- Company profiles (the Company API, 1 credit each) ----
@@ -561,6 +567,42 @@ export function apply(ctx) {
     }
     companyHistory.setPageUrl(key, match.pageUrl);
     return { ...company, pageUrl: match.pageUrl };
+  }
+  // Lookups started from a bracket ([Enrich] after a link or on the line under a message), by key, which reads
+  // [Enriching…] from the click until the whole lookup has ended (a company: its free search and its full profile).
+  // Kept after it: "failed" (Retry), or "answered" (View: no company found, or no company page, told in its panel).
+  const bracketRuns = new Map();
+  /** Runs one bracket's lookup (`work` resolves to "answered" or nothing, or throws), unless one is running. */
+  function runFromBracket(key, work) {
+    if (bracketRuns.get(key) === "running") return;
+    bracketRuns.set(key, "running");
+    notifyPending();
+    const settle = (outcome) => { if (outcome) bracketRuns.set(key, outcome); else bracketRuns.delete(key); notifyPending(); };
+    Promise.resolve().then(work).then((outcome) => settle(outcome === "answered" ? "answered" : null), () => settle("failed"));
+  }
+  /**
+   * A company link's lookup, start to finish: the free search unless the company history has it, then the full
+   * profile (lookupCompany: the history, the team's, else the Company API), never shared as private. Resolves to
+   * "answered" when there is no full profile to get (nothing found, no company page); a failure throws.
+   */
+  async function enrichCompanyKey(key) {
+    let entry = companyEntryFor(companyHistory.list(), key);
+    if (!entry) {
+      const found = await searchCompanyKey(key);
+      if (found?.state === "failed") throw new EnrichError("service", found.message ?? "The company search failed.");
+      if (found?.state !== "ready") return "answered";
+      entry = companyEntryFor(companyHistory.list(), key) ?? { key: companyEntryKey(found.company), company: found.company };
+    }
+    if (companyEnriched(entry) || teamCompanies.has(entry.key)) return undefined;
+    // A panel opened meanwhile (the link menu) does not ask again.
+    companyUpgradeTried.add(entry.key);
+    try {
+      await lookupCompany(entry.company, { via: "page" });
+    } catch (error) {
+      if (error?.kind === "not-found") return "answered";
+      throw error;
+    }
+    return undefined;
   }
   /** Shares a private company profile with the team on request. */
   async function shareCompany(key) {
@@ -678,6 +720,7 @@ export function apply(ctx) {
     companyHistory.clear();
     pending.clear();
     companySearches.clear();
+    bracketRuns.clear();
     notifyPending();
     notifyCompanySearches();
   }
@@ -711,6 +754,18 @@ export function apply(ctx) {
     }
     return h("button", { type, form, disabled, title, "aria-label": label, onClick, className: `el-enrich-button${className ? ` ${className}` : ""}`,
       "data-variant": variant === "destructive" ? "danger" : variant === "subtle" ? undefined : variant, ...hook }, children);
+  }
+  /**
+   * What a panel shows while it has nothing to show yet: the full-colour logomark, its layers working, and Enriching
+   * with moving dots; `inline` under a company's free summary while its full profile is fetched. Its accessible name
+   * is Enriching <identifier>.
+   */
+  function EnrichingLoader({ label, inline = false, hook }) {
+    return h("div", { className: "el-enrich-loader", role: "status", "aria-label": `Enriching ${label}`, "data-inline": inline ? "" : undefined, ...hook },
+      h("svg", { className: "el-enrich-loader-mark", viewBox: "0 0 60 60", "aria-hidden": "true", focusable: "false" },
+        LOGOMARK_COLOUR_LAYERS.map((layer, i) => h("g", { key: i, className: "el-enrich-loader-layer" }, layer.map(([tag, attrs], j) => h(tag, { key: j, ...attrs }))))),
+      h("p", { "aria-hidden": "true" }, "Enriching", h("span", { className: "el-enrich-loader-static" }, "…"),
+        h("span", { className: "el-enrich-loader-dots" }, h("span"), h("span"), h("span"), h("span"))));
   }
   function RetryButton({ identifier, apiKey, className }) {
     return h(Button, { className, hook: { "data-retry": "" }, disabled: !apiKey, label: `Retry ${identifier.label}`,
@@ -997,6 +1052,7 @@ export function apply(ctx) {
         return h("div", { key: i, className: "el-enrich-entry" },
           h("span", { className: "el-enrich-entry-title" }, title),
           item.subtitle ? h("span", { className: "el-enrich-entry-subtitle" }, item.subtitle) : null,
+          item.lines ? item.lines.map((line, j) => h("span", { key: `line-${j}`, className: "el-enrich-entry-subtitle" }, line)) : null,
           item.meta ? h("span", { className: "el-enrich-meta" }, item.meta) : null,
           item.extra ? h("span", { className: "el-enrich-meta" }, item.extra) : null,
           item.body ? h("span", { className: "el-enrich-entry-body" }, item.body) : null);
@@ -1038,11 +1094,7 @@ export function apply(ctx) {
         h("strong", null, "No fresh copy available"),
         h("p", null, "Enrich Layer could not fetch a newer profile just now. The profile below is kept."))
         : lookup?.state === "error" && !quietFailure ? h(StateNotice, { error: lookup.error }) : null,
-      lookup?.state === "loading" && !entry ? h("div", { role: "status", "aria-label": `Looking up ${identifier.label}` },
-        h("div", { className: "el-enrich-detail-head" }, h("span", { className: "el-enrich-avatar", "data-size": "lg" }),
-          h("div", { style: { flex: 1, display: "grid", gap: ".5rem" } }, h("span", { className: "el-enrich-skeleton", style: { width: "55%", height: "1rem" } }), h("span", { className: "el-enrich-skeleton", style: { width: "80%" } }))),
-        [0, 1, 2].map((i) => h("div", { key: i, className: "el-enrich-section" }, h("span", { className: "el-enrich-skeleton", style: { width: "30%", marginBottom: ".75rem" } }),
-          h("span", { className: "el-enrich-skeleton", style: { width: "90%", marginBottom: ".5rem" } }), h("span", { className: "el-enrich-skeleton", style: { width: "70%" } })))) : null,
+      lookup?.state === "loading" && !entry ? h(EnrichingLoader, { label: identifier.label }) : null,
       !entry && lookup?.state === "error" ? h("p", { className: "el-enrich-note" }, identifier.label) : null,
       !entry && lookup?.state === "error" ? h("div", { className: "el-enrich-row-actions" }, h(RetryButton, { identifier, apiKey })) : null,
       entry ? null : companyOffer,
@@ -1219,7 +1271,7 @@ export function apply(ctx) {
    * are told apart: a failure says why and offers Retry, never "No company found". Company searches use no credits.
    * A summary without the full profile (companyEnriched) then gets it, once a session unless opened to be enriched
    * (companyWanted) (lookupCompany: the history, the team's, else the Company API; a summary saved without its company
-   * page URL searches for it again first), the summary shown meanwhile with Loading full profile…; then the profile,
+   * page URL searches for it again first), the summary shown meanwhile with Enriching under it; then the profile,
    * with Refresh. A failure says why with Retry and keeps the free summary, as does a company without a company page.
    */
   function CompanyDetail({ entryKey, onOpenPerson, onOpenCompany }) {
@@ -1278,11 +1330,11 @@ export function apply(ctx) {
         Number.isFinite(failure.creditCost) && failure.creditCost > 0 ? h("p", { className: "el-enrich-note" }, creditText(failure.creditCost)) : null,
         profileEntry ? null : h("div", { className: "el-enrich-row-actions" }, h(Button, { hook: { "data-retry": "" }, disabled: !apiKey, label: `Retry ${entry?.company.name ?? domain}`,
           title: apiKey ? "Ask Enrich Layer again" : "Add your Enrich Layer API key to retry", onClick: () => enrichNow() }, "Retry"))) : null;
-    // Before a full profile: Loading full profile… while it is (or is about to be) asked for, else Enrich (1 credit),
-    // or why there is none.
+    // Before a full profile: Enriching under the summary while it is (or is about to be) asked for, else Enrich
+    // (1 credit), or why there is none.
     const fetching = lookup?.state === "loading" || (apiKey && (wanted || (!failure && !noPage && !companyUpgradeTried.has(profileKey))));
     const offer = entry && !profileEntry ? fetching
-      ? h("p", { className: "el-enrich-note", role: "status", "data-company-enriching": "" }, "Loading full profile…")
+      ? h(EnrichingLoader, { label: entry.company.name, inline: true, hook: { "data-company-enriching": "" } })
       : noPage ? h("p", { className: "el-enrich-note", "data-no-company-page": "" }, "Enrich Layer has no company page for this company, so only this free summary is available.")
         : failure ? null
           : h("div", { className: "el-enrich-row-actions" }, h(Button, { hook: { "data-enrich-company": "" }, disabled: !apiKey, label: `Enrich ${entry.company.name}`,
@@ -1296,7 +1348,7 @@ export function apply(ctx) {
         : state.state === "failed" ? h("div", { className: "el-enrich-state", role: "alert", "data-company-error": "" }, h("strong", null, state.title), h("p", null, state.message),
           h("div", null, h(Button, { hook: { "data-retry": "" }, disabled: !apiKey, label: `Retry ${domain}`, title: apiKey ? "Search Enrich Layer again" : "Add your Enrich Layer API key to retry",
             onClick: () => setAttempt((count) => count + 1) }, "Retry")))
-        : h("p", { className: "el-enrich-note", role: "status" }, `Looking up ${domain}…`));
+        : h(EnrichingLoader, { label: domain }));
   }
   /**
    * One company row: logo, name, website and industry, size, then the location in the company lists (results and the
@@ -1321,7 +1373,7 @@ export function apply(ctx) {
     const failed = lookup?.state === "error" && !entry;
     const summary = entry ? profileSummary(entry.profile, entry) : null;
     const name = summary?.name ?? identifier.label;
-    const headline = lookup?.state === "loading" && !entry ? "Looking up…"
+    const headline = lookup?.state === "loading" && !entry ? "Enriching…"
       : lookup?.state === "error" && !entry ? (ERROR_STATES[lookup.error.kind] ?? ERROR_STATES.service).title
       : summary.headline;
     const company = summary?.company ?? "";
@@ -1492,7 +1544,7 @@ export function apply(ctx) {
     const states = [...pendingRows, ...entries.map((entry) => lookupState(entry.key, entry))].map((lookup) => (lookup?.upgrade ? undefined : lookup?.state));
     const failed = states.filter((state) => state === "error").length;
     const looking = states.filter((state) => state === "loading").length;
-    const status = hint || [looking ? "Looking up…" : "", failed ? `${failed} failed` : "", looking ? "" : note].filter(Boolean).join(" · ");
+    const status = hint || [looking ? "Enriching…" : "", failed ? `${failed} failed` : "", looking ? "" : note].filter(Boolean).join(" · ");
     const viewer = relaySession()?.viewer;
     const kindFilter = h("div", { className: "el-enrich-segmented", role: "group", "aria-label": "All, people or companies", "data-kind-filter": "" },
       HISTORY_KINDS.map(([id, label]) => h("button", { key: id, type: "button", "data-kind": id, "aria-pressed": kind === id ? "true" : "false", onClick: () => setKind(id) }, label)));
@@ -1677,9 +1729,10 @@ export function apply(ctx) {
   /**
    * One message's text link for one person: [Enrich] before a lookup, [Enriching…] while it runs, [Retry] after a
    * failure, and [View] once someone has looked them up (Personal history, or the team's copy opened this
-   * session), from the first frame; an older copy is asked again behind it, never shown as enriching. With several
-   * people or companies in the message, each text names its identifier. Tooltip and accessible name: Enrich
-   * <identifier> with Enrich Layer, or View <name> in Enrich Layer.
+   * session), from the first frame; an older copy is asked again behind it, never shown as enriching. [Enrich] and
+   * [Retry] look the person up where they are (runFromBracket), without opening anything; [View] opens them beside the
+   * conversation. With several people or companies in the message, each text names its identifier. Tooltip and
+   * accessible name: Enrich <identifier> with Enrich Layer, or View <name> in Enrich Layer.
    */
   function MessageButton({ identifier, place, named, inline = false }) {
     const entries = useHistory();
@@ -1690,13 +1743,18 @@ export function apply(ctx) {
     const shared = !entry && teamNow.state === "ready" ? teamNow.rows.find((row) => row.key === identifier.key) : null;
     // Wherever the lookup started (this link, another message, a panel, the page, the agent), from the shared state.
     const state = lookupState(identifier.key, stored)?.state;
-    const shown = entry || shared ? "done" : state === "loading" ? "looking" : state === "error" ? "failed" : "idle";
+    const run = bracketRuns.get(identifier.key);
+    const shown = run === "running" ? "looking" : entry || shared ? "done" : state === "loading" ? "looking"
+      : state === "error" || run === "failed" ? "failed" : "idle";
     const name = entry ? profileSummary(entry.profile, entry).name : shared ? shared.name || shared.label : "";
     const label = shown === "done" ? `View ${name} in Enrich Layer` : shown === "looking" ? `Enriching ${identifier.label}`
       : shown === "failed" ? `Retry ${identifier.label}` : `Enrich ${identifier.label} with Enrich Layer`;
     function activate() {
+      if (shown === "looking") return;
       // A normal lookup: the Personal history, then the team's shared lookups, then Enrich Layer (saved and shared).
-      if (state !== "loading") lookup(identifier, { via: "page", background: true }).catch(() => {}); // the link and the panel show a failure
+      if (shown !== "done") { runFromBracket(identifier.key, () => lookup(identifier, { via: "page", background: true })); return; }
+      // An older copy is asked again behind the one opened.
+      lookup(identifier, { via: "page", background: true }).catch(() => {});
       openPerson(identifier.key, place);
     }
     return h(BracketControl, { inline, state: shown, label, onActivate: activate }, messageLinkText(shown, named ? identifier.label : ""));
@@ -1721,7 +1779,15 @@ export function apply(ctx) {
    */
   function messageLinkText(shown, identifier) {
     const words = { idle: "Enrich", looking: "Enriching", failed: "Retry", done: "View" }[shown];
-    return h(React.Fragment, null, "[", h(BracketMark), `${words}${identifier ? ` ${identifier}` : ""}${shown === "looking" ? "…" : ""}]`);
+    return h(React.Fragment, null, "[", h(BracketMark), `${words}${identifier ? ` ${identifier}` : ""}`, shown === "looking" ? h(EnrichingDots) : null, "]");
+  }
+  /**
+   * The ellipsis after Enriching: three dots appearing one by one (. .. ...) in a slot of fixed width, so the line never
+   * moves; the text is a static … (shown instead with reduced motion), the moving dots are drawn by the stylesheet.
+   */
+  function EnrichingDots() {
+    return h("span", { className: "el-enrich-dots", "aria-hidden": "true" },
+      h("span", { className: "el-enrich-dots-static" }, "…"), h("span", { className: "el-enrich-dot" }), h("span", { className: "el-enrich-dot" }), h("span", { className: "el-enrich-dot" }));
   }
   function BracketMark() {
     return h("svg", { className: "el-enrich-mark", viewBox: "0 0 60 60", "aria-hidden": "true", focusable: "false" },
@@ -1736,7 +1802,8 @@ export function apply(ctx) {
   /**
    * One message's text link for one company website, as a person's: [Enrich] (tooltip Enrich <domain> with Enrich
    * Layer), or [View] once its full profile has been looked up (View <company> in Enrich Layer); a free summary alone
-   * reads [Enrich]. Opens the company; its panel searches (no credits) and gets the full profile.
+   * reads [Enrich]. [Enrich] searches (no credits) and gets the full profile where it is (enrichCompanyKey), reading
+   * [Enriching…] until both are done; [View] opens the company, as it does when there was no full profile to get.
    */
   function CompanyButton({ website, place, named, inline = false }) {
     const companies = useCompanies();
@@ -1747,15 +1814,16 @@ export function apply(ctx) {
     // The free summary alone is not enriched: [Enrich] until the full profile is kept (or a teammate's opened).
     const done = companyEnriched(entry) || teamCompanies.has(profileKey);
     const profile = companyPending.get(profileKey);
-    const shown = done ? "done" : search?.state === "loading" || profile?.state === "loading" ? "looking"
-      : search?.state === "failed" || profile?.state === "error" ? "failed" : "idle";
+    const run = bracketRuns.get(website.key);
+    const shown = run === "running" ? "looking" : done ? "done" : search?.state === "loading" || profile?.state === "loading" ? "looking"
+      : search?.state === "failed" || profile?.state === "error" || run === "failed" ? "failed" : run === "answered" ? "done" : "idle";
     const name = entry?.company.name ?? teamCompanies.get(profileKey)?.company.name ?? website.label;
     const label = shown === "done" ? `View ${name} in Enrich Layer` : shown === "looking" ? `Enriching ${website.label}`
       : shown === "failed" ? `Retry ${website.label}` : `Enrich ${website.label} with Enrich Layer`;
     function activate() {
-      if (!entry) searchCompanyKey(website.key); // no credits; the panel shows the same search
-      if (!done) companyWanted.set(website.key, { private: false }); // its panel then gets the full profile
-      openPerson(website.key, place);
+      if (shown === "looking") return;
+      if (shown === "done") openPerson(website.key, place);
+      else runFromBracket(website.key, () => enrichCompanyKey(website.key));
     }
     return h(BracketControl, { inline, state: shown, label, hook: { "data-company-button": website.domain }, onActivate: activate },
       messageLinkText(shown, named ? website.label : ""));

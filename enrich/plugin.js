@@ -3,1682 +3,2519 @@ export const VERSION = "1.18.0";
 /** Tells EL Hub which version is running: one key in the app's shared storage. v is frozen for older EL Hubs (VERSIONING.md). Never throws. */
 function announceVersion() { try { globalThis.localStorage?.setItem("enrichlayer.plugin-version:enrichlayer.enrich", JSON.stringify({ semver: VERSION, at: Date.now() })); } catch {} }
 // END version
-// Enrich Layer for Buzz (plugin API v1, no build step).
-//
-// Looks up a person with the Enrich Layer v3 Person API (GET https://api.enrichlayer.com/v3/person), and a company
-// with the v3 Company Search API (GET https://api.enrichlayer.com/v3/company/search, no credits), using the person's
-// own API key, from the Enrich Layer page, the button under a message, or the enrich_contact and enrich_company
-// agent tools.
-// Requests go through Buzz's host (ctx.host.request, the origin declared in manifest.json), so the WebView's CORS
-// rules do not apply. The key, the settings and the Personal history stay in this computer's Buzz WebView
-// localStorage. Every lookup asks for every optional section (contact details, career insight, developer profile,
-// recent posts).
-//
-// Two settings, both off for a new install's riskier side:
-// - "Ask before my agent looks someone up" (on by default): the agent tool asks the person with a Buzz notice before
-//   it spends credits; a profile already in the history is returned without asking.
-// - "Share lookups with my community" (on by default): when on, each lookup is also published to the Buzz
-//   community's relay (see "Team lookups"), so a teammate's search reuses it instead of asking Enrich Layer again.
-//   Contact details and posts are never published. When off, nothing is published and the Team view says so.
-//
-// Page and panel follow Buzz's own look (block/buzz-app v1.0.12-preview.4): full width, one toolbar row (Buzz's
-// search-field.css pill, Look up, a Settings menu), a quiet caption, then full-width history rows with columns; the
-// detail opens in Buzz's panel workspace (ctx.panels.ui.Workspace with useSplit). Buttons, fields, switches, dialogs
-// and the Settings menu are Buzz's own ui controls when the host has them (ctx.reflect.get("ui")). The stylesheet uses
-// only Buzz's core tokens (design-rules.test.mjs), every rule under the plugin's root.
-
-export const inject = ["react", "pages", "panels", "host", "relay", "agents", "conversation", "navigation"];
-
-export const API_URL = "https://api.enrichlayer.com/v3/person";
-export const COMPANY_SEARCH_URL = "https://api.enrichlayer.com/v3/company/search";
-export const COMPANY_LOGO_URL = "https://api.enrichlayer.com/v3/company/logo";
+// src/constants.ts
+var API_URL = "https://api.enrichlayer.com/v3/person";
+var COMPANY_SEARCH_URL = "https://api.enrichlayer.com/v3/company/search";
+var COMPANY_LOGO_URL = "https://api.enrichlayer.com/v3/company/logo";
 /** The v3 Company API: a company's full profile from its company page URL (1 credit). */
-export const COMPANY_URL = "https://api.enrichlayer.com/v3/company";
+var COMPANY_URL = "https://api.enrichlayer.com/v3/company";
 /** The v3 Company API's optional sections (all default "exclude"); every company profile asks for each with "include". */
-export const COMPANY_OPTIONAL_SECTIONS = ["fundingData", "exitData", "acquisitions", "extra", "activities"];
+var COMPANY_OPTIONAL_SECTIONS = [
+	"fundingData",
+	"exitData",
+	"acquisitions",
+	"extra",
+	"activities"
+];
 /** Using a key calls the Enrich Layer API, which these cover; the key card and the Settings menu link to both. */
-export const TERMS_URL = "https://enrichlayer.com/terms-of-use";
-export const PRIVACY_URL = "https://enrichlayer.com/privacy-policy";
-const SEARCH_PLACEHOLDER = "Email, profile URL, company or website";
-const SEARCH_LABEL = "Work email, profile URL, company name or website";
-export const KEY_STORAGE = "enrichlayer.enrich.api-key.v1";
-export const HISTORY_STORAGE = "enrichlayer.enrich.history.v1";
+var TERMS_URL = "https://enrichlayer.com/terms-of-use";
+var PRIVACY_URL = "https://enrichlayer.com/privacy-policy";
+var SEARCH_PLACEHOLDER = "Email, profile URL, company or website";
+var SEARCH_LABEL = "Work email, profile URL, company name or website";
+var KEY_STORAGE = "enrichlayer.enrich.api-key.v1";
+var HISTORY_STORAGE = "enrichlayer.enrich.history.v1";
 /** The window event every write to the history sends, so other copies of the plugin in this window re-read it. */
-export const HISTORY_EVENT = "enrichlayer.enrich.history";
+var HISTORY_EVENT = "enrichlayer.enrich.history";
 /** Most lookups the history keeps; the least recently used go first. */
-export const HISTORY_MAX = 200;
+var HISTORY_MAX = 200;
 /** Most characters the stored history may take (localStorage holds about 5 MB per origin, shared with every plugin). */
-export const HISTORY_MAX_CHARS = 600_000;
+var HISTORY_MAX_CHARS = 6e5;
 /**
- * Freshness asked of Enrich Layer: any age, so it answers from its cache instead of trying a live fetch (a live
- * fetch that fails answers 409). The v3 OpenAPI sets no maximum and no "any age" value (integer, minimum 0,
- * default 30 days), so this is 10 years of 365 days, well inside a 32-bit integer.
- */
-export const MAX_AGE_SECONDS = 315_360_000;
+* Freshness asked of Enrich Layer: any age, so it answers from its cache instead of trying a live fetch (a live
+* fetch that fails answers 409). The v3 OpenAPI sets no maximum and no "any age" value (integer, minimum 0,
+* default 30 days), so this is 10 years of 365 days, well inside a 32-bit integer.
+*/
+var MAX_AGE_SECONDS = 31536e4;
 /** Freshness asked by the panel's Refresh: 0, the OpenAPI's minimum, so Enrich Layer fetches a fresh profile or answers 409. */
-export const FRESH_MAX_AGE_SECONDS = 0;
+var FRESH_MAX_AGE_SECONDS = 0;
 /** The v3 Person API's optional sections (all default "exclude"); every lookup asks for each with "include". */
-export const OPTIONAL_SECTIONS = ["socialLink", "phoneNumber", "personalEmail", "workEmail", "careerInsight", "developerProfile", "activities"];
-/**
- * Marks a lookup made with every optional section (an entry's and a shared lookup's `sections`). A profile without it
- * was looked up before Enrich asked for them, so reusing it asks Enrich Layer once more (any cached age).
- */
-export const ALL_SECTIONS = "all";
-/** Posts and articles an older lookup keeps when the history is over HISTORY_MAX_CHARS (see fitHistory). */
-export const HISTORY_TRIMMED_ACTIVITIES = 5;
-/** Posts the agent tool returns, newest first. */
-export const AGENT_MAX_POSTS = 20;
-/** Points of a company's headcount or follower series the agent gets (the newest). */
-export const AGENT_MAX_SERIES = 12;
-/**
- * Whose lookups the page shows, "all" (the default: yours and your team's), "mine" or "team", and the kind filter on
- * top of it (All, the default, People or Companies), remembered on this computer as JSON { view, kind }.
- */
-export const VIEW_STORAGE = "enrichlayer.enrich.view.v1";
-/** The kind filter: [kind, label], All first (the default). */
-const HISTORY_KINDS = [["all", "All"], ["people", "People"], ["companies", "Companies"]];
-/** Whose lookups the page shows: [view, label, tooltip], All first (the default). */
-const WHOSE_VIEWS = [["all", "All", "Your lookups and your team's"], ["mine", "Mine", "Your lookups"], ["team", "Team", "Team lookups"]];
-const REQUEST_TIMEOUT_MS = 30_000;
-/** How long the agent's lookup waits for the person to answer "Look up" before it counts as refused. */
-export const CONFIRM_TIMEOUT_MS = 120_000;
-/** Longest a lookup waits for Buzz's host to answer before it fails ("timeout"), whatever the host does with timeoutMs. */
-export const LOOKUP_TIMEOUT_MS = 60_000;
-
-/** Settles as `promise`, or with `onTimeout()` (its value, or its throw) after `ms`. */
-function within(promise, ms, onTimeout) {
-  let timer;
-  return Promise.race([
-    Promise.resolve(promise),
-    new Promise((resolve, reject) => { timer = setTimeout(() => { try { resolve(onTimeout()); } catch (error) { reject(error); } }, ms); }),
-  ]).finally(() => clearTimeout(timer));
-}
-
-/**
- * The Enrich Layer logomark in one colour (currentColor; the three left faces at half opacity). Buzz draws a page icon
- * that paints with currentColor as a mask in the text colour, so it follows light, dark, hover and selected states.
- */
-/** Tabler's world icon (outline, 24px grid, stroke 2), which Buzz draws before a web link (GlobeIcon). */
-const GLOBE_PATHS = ["M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0", "M3.6 9h16.8", "M3.6 15h16.8", "M11.5 3a17 17 0 0 0 0 18", "M12.5 3a17 17 0 0 1 0 18"];
-const LOGOMARK_PATHS = [
-  ["path", { d: "M55.2903,12.8387v9.0323l-16.2581-5.4194,5.4194-14.4516,10.8387,10.8387ZM30,39.4839l25.2903.9032v-9.9355l-19.871-7.2258-5.4194,16.2581ZM39.0323,58h16.2581v-9.0323l-10.8387-4.4729-5.4194,13.5052Z" }],
-  ["path", { opacity: 0.5, d: "M44.4516,2L4.7097,12.8387v9.0322l34.3225-5.4193ZM35.4193,23.2258L4.7097,30.4516v9.9355L30,39.4839ZM4.7097,58h34.3226l5.4194-13.5051-39.7419,4.4729Z" }],
+var OPTIONAL_SECTIONS = [
+	"socialLink",
+	"phoneNumber",
+	"personalEmail",
+	"workEmail",
+	"careerInsight",
+	"developerProfile",
+	"activities"
 ];
 /**
- * The full-colour Enrich Layer logomark (brand file enrich-layer-logomark.svg, 60×60): green slabs and cream faces.
- * The faces carry el-enrich-mark-face, which turns them the brand's dark green on a light background, where the cream
- * would vanish.
- */
-const LOGOMARK_COLOUR_PATHS = [
-  ["polygon", { points: "4.7097 21.871 4.7097 21.871 39.0322 16.4516 39.0322 16.4516 15.442 13.5335 4.7097 21.871", fill: "#688466" }],
-  ["polygon", { points: "4.7098 12.8387 4.7097 12.8387 4.7097 21.871 15.442 13.5335 4.7098 12.8387", fill: "#597358" }],
-  ["polygon", { points: "15.442 13.5335 39.0322 16.4516 44.4516 2 44.4514 2.0001 15.442 13.5335", fill: "#8eaa8c" }],
-  ["polygon", { points: "4.7097 40.3871 4.7097 40.3871 30 39.4839 30 39.4839 12.55 33.053 4.7097 40.3871", fill: "#688466" }],
-  ["polygon", { points: "4.7098 30.4516 4.7097 30.4516 4.7097 40.3871 12.55 33.053 4.7098 30.4516", fill: "#597358" }],
-  ["polygon", { points: "12.55 33.053 30 39.4839 35.4193 23.2258 35.4191 23.226 12.55 33.053", fill: "#8eaa8c" }],
-  ["polygon", { points: "35.4191 23.226 4.7098 30.4516 12.55 33.053 35.4191 23.226", fill: "#769174" }],
-  ["polygon", { points: "4.7098 12.8387 15.442 13.5336 44.4514 2.0001 4.7098 12.8387", fill: "#769174" }],
-  ["polygon", { points: "4.7097 58 4.7097 58 39.0322 58 39.0322 58 15.442 52.033 4.7097 58", fill: "#688466" }],
-  ["polygon", { points: "4.7099 48.9677 4.7097 48.9677 4.7097 58 15.442 52.033 4.7099 48.9677", fill: "#597358" }],
-  ["polygon", { points: "15.442 52.033 39.0322 58 44.4516 44.4948 15.442 52.033", fill: "#8eaa8c" }],
-  ["polygon", { points: "4.7099 48.9677 15.442 52.0329 44.4516 44.4948 4.7099 48.9677", fill: "#769174" }],
-  ["path", { d: LOGOMARK_PATHS[0][1].d, fill: "#f3eee8", className: "el-enrich-mark-face" }],
+* Marks a lookup made with every optional section (an entry's and a shared lookup's `sections`). A profile without it
+* was looked up before Enrich asked for them, so reusing it asks Enrich Layer once more (any cached age).
+*/
+var ALL_SECTIONS = "all";
+/** Posts and articles an older lookup keeps when the history is over HISTORY_MAX_CHARS (see fitHistory). */
+var HISTORY_TRIMMED_ACTIVITIES = 5;
+/** Posts the agent tool returns, newest first. */
+var AGENT_MAX_POSTS = 20;
+/** Points of a company's headcount or follower series the agent gets (the newest). */
+var AGENT_MAX_SERIES = 12;
+/**
+* Whose lookups the page shows, "all" (the default: yours and your team's), "mine" or "team", and the kind filter on
+* top of it (All, the default, People or Companies), remembered on this computer as JSON { view, kind }.
+*/
+var VIEW_STORAGE = "enrichlayer.enrich.view.v1";
+/** The kind filter: [kind, label], All first (the default). */
+var HISTORY_KINDS = [
+	["all", "All"],
+	["people", "People"],
+	["companies", "Companies"]
+];
+/** Whose lookups the page shows: [view, label, tooltip], All first (the default). */
+var WHOSE_VIEWS = [
+	[
+		"all",
+		"All",
+		"Your lookups and your team's"
+	],
+	[
+		"mine",
+		"Mine",
+		"Your lookups"
+	],
+	[
+		"team",
+		"Team",
+		"Team lookups"
+	]
+];
+var REQUEST_TIMEOUT_MS = 3e4;
+/** How long the agent's lookup waits for the person to answer "Look up" before it counts as refused. */
+var CONFIRM_TIMEOUT_MS = 12e4;
+/** Longest a lookup waits for Buzz's host to answer before it fails ("timeout"), whatever the host does with timeoutMs. */
+var LOOKUP_TIMEOUT_MS = 6e4;
+// src/icons.ts
+/**
+* The Enrich Layer logomark in one colour (currentColor; the three left faces at half opacity). Buzz draws a page icon
+* that paints with currentColor as a mask in the text colour, so it follows light, dark, hover and selected states.
+*/
+/** Tabler's world icon (outline, 24px grid, stroke 2), which Buzz draws before a web link (GlobeIcon). */
+var GLOBE_PATHS = [
+	"M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0",
+	"M3.6 9h16.8",
+	"M3.6 15h16.8",
+	"M11.5 3a17 17 0 0 0 0 18",
+	"M12.5 3a17 17 0 0 1 0 18"
+];
+var LOGOMARK_PATHS = [["path", { d: "M55.2903,12.8387v9.0323l-16.2581-5.4194,5.4194-14.4516,10.8387,10.8387ZM30,39.4839l25.2903.9032v-9.9355l-19.871-7.2258-5.4194,16.2581ZM39.0323,58h16.2581v-9.0323l-10.8387-4.4729-5.4194,13.5052Z" }], ["path", {
+	opacity: .5,
+	d: "M44.4516,2L4.7097,12.8387v9.0322l34.3225-5.4193ZM35.4193,23.2258L4.7097,30.4516v9.9355L30,39.4839ZM4.7097,58h34.3226l5.4194-13.5051-39.7419,4.4729Z"
+}]];
+/**
+* The full-colour Enrich Layer logomark (brand file enrich-layer-logomark.svg, 60×60): green slabs and cream faces.
+* The faces carry el-enrich-mark-face, which turns them the brand's dark green on a light background, where the cream
+* would vanish.
+*/
+var LOGOMARK_COLOUR_PATHS = [
+	["polygon", {
+		points: "4.7097 21.871 4.7097 21.871 39.0322 16.4516 39.0322 16.4516 15.442 13.5335 4.7097 21.871",
+		fill: "#688466"
+	}],
+	["polygon", {
+		points: "4.7098 12.8387 4.7097 12.8387 4.7097 21.871 15.442 13.5335 4.7098 12.8387",
+		fill: "#597358"
+	}],
+	["polygon", {
+		points: "15.442 13.5335 39.0322 16.4516 44.4516 2 44.4514 2.0001 15.442 13.5335",
+		fill: "#8eaa8c"
+	}],
+	["polygon", {
+		points: "4.7097 40.3871 4.7097 40.3871 30 39.4839 30 39.4839 12.55 33.053 4.7097 40.3871",
+		fill: "#688466"
+	}],
+	["polygon", {
+		points: "4.7098 30.4516 4.7097 30.4516 4.7097 40.3871 12.55 33.053 4.7098 30.4516",
+		fill: "#597358"
+	}],
+	["polygon", {
+		points: "12.55 33.053 30 39.4839 35.4193 23.2258 35.4191 23.226 12.55 33.053",
+		fill: "#8eaa8c"
+	}],
+	["polygon", {
+		points: "35.4191 23.226 4.7098 30.4516 12.55 33.053 35.4191 23.226",
+		fill: "#769174"
+	}],
+	["polygon", {
+		points: "4.7098 12.8387 15.442 13.5336 44.4514 2.0001 4.7098 12.8387",
+		fill: "#769174"
+	}],
+	["polygon", {
+		points: "4.7097 58 4.7097 58 39.0322 58 39.0322 58 15.442 52.033 4.7097 58",
+		fill: "#688466"
+	}],
+	["polygon", {
+		points: "4.7099 48.9677 4.7097 48.9677 4.7097 58 15.442 52.033 4.7099 48.9677",
+		fill: "#597358"
+	}],
+	["polygon", {
+		points: "15.442 52.033 39.0322 58 44.4516 44.4948 15.442 52.033",
+		fill: "#8eaa8c"
+	}],
+	["polygon", {
+		points: "4.7099 48.9677 15.442 52.0329 44.4516 44.4948 4.7099 48.9677",
+		fill: "#769174"
+	}],
+	["path", {
+		d: LOGOMARK_PATHS[0][1].d,
+		fill: "#f3eee8",
+		className: "el-enrich-mark-face"
+	}]
 ];
 /** The full-colour logomark's three layers, top to bottom, each its slabs and its face, for the panel's loader. */
-const LOGOMARK_COLOUR_LAYERS = [[0, 1, 2, 7], [3, 4, 5, 6], [8, 9, 10, 11]].map((slabs, layer) => [
-  ...slabs.map((index) => LOGOMARK_COLOUR_PATHS[index]),
-  ["path", { d: LOGOMARK_PATHS[0][1].d.split(/(?=M)/)[layer], fill: "#f3eee8", className: "el-enrich-mark-face" }],
-]);
+var LOGOMARK_COLOUR_LAYERS = [
+	[
+		0,
+		1,
+		2,
+		7
+	],
+	[
+		3,
+		4,
+		5,
+		6
+	],
+	[
+		8,
+		9,
+		10,
+		11
+	]
+].map((slabs, layer) => [...slabs.map((index) => LOGOMARK_COLOUR_PATHS[index]), ["path", {
+	d: LOGOMARK_PATHS[0][1].d.split(/(?=M)/)[layer],
+	fill: "#f3eee8",
+	className: "el-enrich-mark-face"
+}]]);
 /** The Enrich Layer logotype (logomark and wordmark in the brand typeface, as paths); the wordmark's colour follows Buzz's theme. */
-const LOGOTYPE_PATHS = [["path",{"d":"M66.0779,40.5908h16.5234v5.2734h-22.7812V10.9424h22.6875v5.2734h-16.4297v9.4219h15.2109v5.2031h-15.2109v9.75ZM105.3376,20.4814c-1.3438-.7656-2.9141-1.1484-4.7109-1.1484-2.1406,0-3.9219.5664-5.3438,1.6992-1.1477.9146-2.0603,2.2168-2.76,3.8694l-.0759-5.2405h-5.7656v26.2031h6.0938v-15.3516c0-1.2656.2422-2.3477.7266-3.2461s1.1484-1.582,1.9922-2.0508,1.8047-.7031,2.8828-.7031c1.5938,0,2.8438.5,3.75,1.5s1.3594,2.375,1.3594,4.125v15.7266h6.0938v-16.6641c0-2.1094-.3711-3.8984-1.1133-5.3672s-1.7852-2.5859-3.1289-3.3516ZM126.7849,19.3096c-1.5,0-2.8359.4102-4.0078,1.2305s-1.9922,1.9883-2.4609,3.5039h-.2812v-4.3828h-5.9062v26.2031h6.0938v-15.4219c0-1.1094.2539-2.0898.7617-2.9414s1.2109-1.5195,2.1094-2.0039,1.9102-.7266,3.0352-.7266c.5469,0,1.1016.0312,1.6641.0938s.9688.1328,1.2188.2109v-5.6016c-.2969-.0469-.6562-.0859-1.0781-.1172s-.8047-.0469-1.1484-.0469ZM134.615,9.2783c-.9688,0-1.8008.3242-2.4961.9727s-1.043,1.4414-1.043,2.3789c0,.9062.3477,1.6875,1.043,2.3438s1.5273.9844,2.4961.9844c.9844,0,1.8242-.3281,2.5195-.9844s1.043-1.4453,1.043-2.3672-.3477-1.707-1.043-2.3555-1.5352-.9727-2.5195-.9727ZM131.5681,45.8643h6.0938v-26.2031h-6.0938v26.2031ZM158.5232,38.7158c-.3281.5781-.7305,1.0703-1.207,1.4766s-1.0234.7188-1.6406.9375-1.3008.3281-2.0508.3281c-1.4219,0-2.6016-.3789-3.5391-1.1367s-1.6406-1.7852-2.1094-3.082-.7031-2.75-.7031-4.3594c0-1.6406.2344-3.1055.7031-4.3945s1.1719-2.3125,2.1094-3.0703,2.1172-1.1367,3.5391-1.1367c.7344,0,1.4062.1055,2.0156.3164s1.1484.5117,1.6172.9023.8633.8633,1.1836,1.418.5664,1.168.7383,1.8398l5.6953-1.1953c-.2812-1.2812-.7539-2.4297-1.418-3.4453s-1.4883-1.8789-2.4727-2.5898-2.1016-1.2539-3.3516-1.6289-2.6016-.5625-4.0547-.5625c-2.5469,0-4.7578.5625-6.6328,1.6875s-3.3242,2.707-4.3477,4.7461-1.5352,4.418-1.5352,7.1367c0,2.6875.5117,5.043,1.5352,7.0664s2.4727,3.6016,4.3477,4.7344,4.0859,1.6992,6.6328,1.6992c1.4688,0,2.832-.1953,4.0898-.5859s2.3828-.9492,3.375-1.6758,1.8203-1.6055,2.4844-2.6367,1.1367-2.2031,1.418-3.5156l-5.6953-1.1953c-.1562.7031-.3984,1.3438-.7266,1.9219ZM186.9197,20.4814c-1.3516-.7656-2.9258-1.1484-4.7227-1.1484-2.1406,0-3.9219.5664-5.3438,1.6992-1.0581.8428-1.9243,2.002-2.6016,3.4722v-13.562h-6v34.9219h6.0938v-15.3516c0-1.2656.2422-2.3477.7266-3.2461s1.1484-1.582,1.9922-2.0508,1.8047-.7031,2.8828-.7031c1.5938,0,2.8438.5,3.75,1.5s1.3594,2.375,1.3594,4.125v15.7266h6.1172v-16.6641c0-2.1094-.3711-3.8984-1.1133-5.3672s-1.7891-2.5859-3.1406-3.3516ZM212.4343,10.9424h-6.2578v34.9219h21.6797v-5.2734h-15.4219V10.9424ZM251.2488,23.9971c.6406,1.1562.9609,2.6094.9609,4.3594v17.5078h-5.8359v-3.6094h-.2344c-.3906.7344-.9258,1.418-1.6055,2.0508s-1.5234,1.1406-2.5312,1.5234-2.1992.5742-3.5742.5742c-1.6562,0-3.1484-.3008-4.4766-.9023s-2.375-1.4883-3.1406-2.6602-1.1484-2.6172-1.1484-4.3359c0-1.4844.2773-2.7109.832-3.6797s1.3047-1.7422,2.25-2.3203,2.0117-1.0156,3.1992-1.3125,2.4219-.5078,3.7031-.6328c1.5156-.1719,2.75-.3203,3.7031-.4453s1.6523-.3281,2.0977-.6094.668-.7188.668-1.3125v-.1172c0-.8594-.1719-1.5898-.5156-2.1914s-.8555-1.0625-1.5352-1.3828-1.5195-.4805-2.5195-.4805c-1.0156,0-1.8945.1562-2.6367.4688s-1.3477.7188-1.8164,1.2188-.8125,1.0391-1.0312,1.6172l-5.6484-1.1484c.5156-1.5469,1.3125-2.8242,2.3906-3.832s2.3633-1.7617,3.8555-2.2617,3.1133-.75,4.8633-.75c1.2344,0,2.4805.1445,3.7383.4336s2.4102.7773,3.457,1.4648,1.8906,1.6094,2.5312,2.7656ZM246.1628,33.3721c-.2031.1562-.543.3047-1.0195.4453s-1.0078.2656-1.5938.375-1.1641.2031-1.7344.2812-1.0508.1406-1.4414.1875c-.9062.125-1.7266.3281-2.4609.6094s-1.3086.6758-1.7227,1.1836-.6211,1.168-.6211,1.9805c0,.75.1914,1.3789.5742,1.8867s.9062.8945,1.5703,1.1602,1.4258.3984,2.2852.3984c1.2656,0,2.3555-.25,3.2695-.75s1.625-1.1602,2.1328-1.9805.7617-1.7148.7617-2.6836v-3.0938ZM268.6648,33.9111c-.5625,1.6719-1.0547,3.3477-1.4766,5.0273-.1519.6042-.3035,1.2373-.4553,1.8506-.1404-.6162-.2815-1.2329-.4119-1.8389-.3594-1.6719-.8203-3.3516-1.3828-5.0391l-4.7812-14.25h-6.5156l9.8906,26.2969-.375,1.6641c-.2031,1-.5469,1.7617-1.0312,2.2852s-1.0859.8359-1.8047.9375-1.5391.0352-2.4609-.1992l-.7266-.1875-1.4297,4.7578c.4062.1719.9727.3203,1.6992.4453s1.5195.1875,2.3789.1875c1.5781,0,2.9453-.2578,4.1016-.7734s2.1328-1.2695,2.9297-2.2617,1.4609-2.1836,1.9922-3.5742l11.25-29.5781h-6.4453l-4.9453,14.25ZM303.6003,26.6104c.6328,1.6641.9492,3.6445.9492,5.9414v1.9219h-18.2361c.052,1.438.3176,2.6802.822,3.7031.5625,1.1406,1.3516,2,2.3672,2.5781s2.1953.8672,3.5391.8672c.8906,0,1.6992-.1289,2.4258-.3867s1.3555-.6406,1.8867-1.1484.9297-1.1289,1.1953-1.8633l5.6016,1.1484c-.4219,1.4062-1.1406,2.6367-2.1562,3.6914s-2.2852,1.875-3.8086,2.4609-3.2617.8789-5.2148.8789c-2.6406,0-4.9102-.5547-6.8086-1.6641s-3.3594-2.6719-4.3828-4.6875-1.5352-4.3906-1.5352-7.125c0-2.7031.5039-5.0703,1.5117-7.1016s2.4375-3.6211,4.2891-4.7695,4.0273-1.7227,6.5273-1.7227c1.5938,0,3.1133.2578,4.5586.7734s2.7266,1.3125,3.8438,2.3906,1.9922,2.4492,2.625,4.1133ZM298.6052,30.3252c-.0928-.9746-.2954-1.864-.6182-2.6602-.4531-1.1172-1.1289-1.9883-2.0273-2.6133s-2.0195-.9375-3.3633-.9375-2.4844.3164-3.4219.9492-1.6523,1.4766-2.1445,2.5312c-.3889.8335-.6179,1.7456-.6997,2.7305h12.2749ZM321.6609,19.3564c-.4219-.0312-.8047-.0469-1.1484-.0469-1.5,0-2.8359.4102-4.0078,1.2305s-1.9922,1.9883-2.4609,3.5039h-.2812v-4.3828h-5.9062v26.2031h6.0938v-15.4219c0-1.1094.2539-2.0898.7617-2.9414s1.2109-1.5195,2.1094-2.0039,1.9102-.7266,3.0352-.7266c.5469,0,1.1016.0312,1.6641.0938s.9688.1328,1.2188.2109v-5.6016c-.2969-.0469-.6562-.0859-1.0781-.1172Z","className":"el-enrich-wordmark"}],["polygon",{"points":"7.261 18.9527 7.261 18.9527 32.827 14.916 32.827 14.916 15.2552 12.7424 7.261 18.9527","fill":"#688466"}],["polygon",{"points":"7.2611 12.2248 7.261 12.2248 7.261 18.9527 15.2552 12.7424 7.2611 12.2248","fill":"#597358"}],["polygon",{"points":"15.2552 12.7424 32.827 14.916 36.8637 4.1514 36.8635 4.1514 15.2552 12.7424","fill":"#8eaa8c"}],["polygon",{"points":"7.261 32.7449 7.261 32.7449 26.0991 32.0721 26.0991 32.0721 13.1011 27.2819 7.261 32.7449","fill":"#688466"}],["polygon",{"points":"7.2611 25.3442 7.261 25.3442 7.261 32.7449 13.1011 27.2819 7.2611 25.3442","fill":"#597358"}],["polygon",{"points":"13.1011 27.2819 26.0991 32.0721 30.1358 19.9619 30.1357 19.9621 13.1011 27.2819","fill":"#8eaa8c"}],["polygon",{"points":"30.1357 19.9621 7.2611 25.3442 13.1011 27.2819 30.1357 19.9621","fill":"#769174"}],["polygon",{"points":"7.2611 12.2248 15.2552 12.7424 36.8635 4.1514 7.2611 12.2248","fill":"#769174"}],["polygon",{"points":"7.261 45.8643 7.261 45.8643 32.827 45.8643 32.827 45.8643 15.2552 41.4196 7.261 45.8643","fill":"#688466"}],["polygon",{"points":"7.2612 39.1364 7.261 39.1364 7.261 45.8643 15.2552 41.4196 7.2612 39.1364","fill":"#597358"}],["polygon",{"points":"15.2552 41.4196 32.827 45.8643 36.8637 35.8046 15.2552 41.4196","fill":"#8eaa8c"}],["polygon",{"points":"7.2612 39.1364 15.2552 41.4195 36.8637 35.8046 7.2612 39.1364","fill":"#769174"}],["path",{"d":"M44.9372,12.2248v6.7279l-12.1102-4.0367,4.0367-10.7646,8.0735,8.0735ZM26.0991,32.0721l18.8381.6728v-7.4007l-14.8014-5.3823-4.0367,12.1102ZM32.827,45.8643h12.1102v-6.7279l-8.0735-3.3317-4.0367,10.0596Z","fill":"#f3eee8"}]];
-const attrText = (attrs) => Object.entries(attrs).map(([name, value]) => `${name}="${value}"`).join(" ");
-export const PAGE_ICON = "data:image/svg+xml," + encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60" fill="currentColor">${LOGOMARK_PATHS.map(([tag, attrs]) => `<${tag} ${attrText(attrs)}/>`).join("")}</svg>`);
-
-// ---------------------------------------------------------------------------------------------------------------
-// Identifiers
-
-const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]{2,}$/;
-/** A public profile handle: letters (any script), digits, hyphens and underscores, 3-100 characters. */
-const PROFILE_NAME = /^[\p{L}\p{N}][\p{L}\p{N}_-]{2,99}$/u;
-/** A profile URL: any host, a path of /in/<handle> (optionally ending in /), any query or fragment. */
-const PROFILE_URL = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)\/in\/([^/?#\s]+)\/?(?:[?#]\S*)?$/i;
-
-/**
- * What someone typed or pasted, without what surrounds it: spaces, one pair of <>, (), [], {} or quotes around it,
- * and sentence punctuation or dots after it ("<https://acme.com>", "(acme.com).", "acme.com." → "acme.com").
- */
-export function unwrapInput(input) {
-  let text = typeof input === "string" ? input.trim() : "";
-  const pairs = { "<": ">", "(": ")", "[": "]", "{": "}", "\"": "\"", "'": "'", "\u201c": "\u201d", "\u2018": "\u2019" };
-  for (let round = 0; round < 3; round++) {
-    const before = text;
-    text = text.replace(/[.,;:!?\u2026]+$/u, "").trim();
-    if (text.length > 1 && pairs[text[0]] === text.at(-1)) text = text.slice(1, -1).trim();
-    else if (text.length > 1 && Object.values(pairs).includes(text.at(-1))
-      && !text.slice(0, -1).includes(Object.keys(pairs).find((open) => pairs[open] === text.at(-1)))) text = text.slice(0, -1).trim(); // "acme.com)"
-    else if (text.length > 1 && pairs[text[0]] && !text.slice(1).includes(pairs[text[0]])) text = text.slice(1).trim(); // "(acme.com"
-    if (text === before) break;
-  }
-  return text;
-}
-
-/**
- * What a person typed, as one Enrich Layer identifier: { kind: "profile" | "email", value, key, label } or
- * { error }. value is what the API is sent (the profile URL as pasted, or the email); key is the history's dedupe
- * key (profile:<handle> or email:<address>, lower case, so the same person typed two ways is one entry); label is
- * what the page shows (the handle, or the email).
- */
-export function parseIdentifier(input) {
-  const text = unwrapInput(input);
-  if (!text) return { error: "Enter a work email or a profile URL." };
-  if (text.length > 320) return { error: "That is too long for a profile URL or an email address." };
-  const mail = /^mailto:/i.test(text) ? text.replace(/^mailto:/i, "").replace(/[?#].*$/, "") : text;
-  if (mail.includes("@") && !/\/in\//i.test(mail)) {
-    if (!EMAIL.test(mail)) return { error: "That does not look like an email address." };
-    const email = mail.toLowerCase();
-    return { kind: "email", value: email, key: `email:${email}`, label: email };
-  }
-  const url = PROFILE_URL.exec(text);
-  if (!url) return { error: "Enter a work email or a profile URL (one whose path is /in/<name>)." };
-  let name;
-  try { name = decodeURIComponent(url[1]); } catch { return { error: "That profile name is not valid." }; }
-  if (!PROFILE_NAME.test(name)) return { error: "That profile name is not valid." };
-  return { kind: "profile", value: text, key: `profile:${name.toLowerCase()}`, label: name };
-}
-
-/** Most Enrich buttons under one message, one per distinct person. */
-export const MESSAGE_MAX_IDENTIFIERS = 3;
-/** Message text scanned for identifiers; a longer message is scanned up to here. */
-const MESSAGE_SCAN_CHARS = 20_000;
-/** Fenced code blocks (``` or ~~~, closed or running to the end) and inline code spans. */
-const MESSAGE_CODE = /(```|~~~)[\s\S]*?(?:\1|$)|`[^`\n]+`/g;
-/**
- * In text order: a profile link (any host, path /in/<handle>), any other link (a company website, else skipped, so an
- * address inside it is not read as an email), or an email address.
- */
-const MESSAGE_TOKEN = /(?<![\w.@-])((?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}\/in\/[^\s<>()[\]{}"'`|\\]+)|((?:https?:\/\/|www\.)[^\s<>]+)|([a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})/gi;
-
-/**
- * The people a message names, for its Enrich buttons: parseIdentifier results for its email addresses and profile
- * links, in text order, deduped by key, at most MESSAGE_MAX_IDENTIFIERS. Code blocks and inline code, other links
- * and the viewer's own addresses (ownEmails, lower case) are skipped.
- */
-export function messageIdentifiers(text, { ownEmails } = {}) {
-  if (typeof text !== "string" || !text) return [];
-  const prose = text.slice(0, MESSAGE_SCAN_CHARS).replace(MESSAGE_CODE, " ");
-  if (!/@|\/in\//i.test(prose)) return [];
-  const found = [];
-  for (const match of prose.matchAll(MESSAGE_TOKEN)) {
-    const raw = match[1] ?? match[3];
-    if (!raw) continue;
-    const identifier = parseIdentifier(raw.replace(/[.,;:!?'"*_~]+$/, ""));
-    if (identifier.error || found.some((item) => item.key === identifier.key)) continue;
-    if (identifier.kind === "email" && ownEmails?.has(identifier.value)) continue;
-    found.push(identifier);
-    if (found.length === MESSAGE_MAX_IDENTIFIERS) break;
-  }
-  return found;
-}
-
-/**
- * Hosts that are not a company's own website: social networks, video, blog and developer platforms, link shorteners,
- * chat and meeting tools, and free email providers. A link to one of them (or a subdomain) gets no company button.
- */
-export const NOT_COMPANY_SITES = [
-  // social networks
-  "facebook.com", "fb.com", "instagram.com", "twitter.com", "x.com", "threads.net", "tiktok.com", "snapchat.com", "pinterest.com",
-  "reddit.com", "tumblr.com", "mastodon.social", "bsky.app", "xing.com", "vk.com", "weibo.com",
-  // video and streaming
-  "youtube.com", "youtu.be", "vimeo.com", "twitch.tv", "loom.com",
-  // blogs and publishing
-  "medium.com", "substack.com", "wordpress.com", "blogspot.com", "ghost.io", "notion.site", "notion.so",
-  // developer platforms and code hosting
-  "github.com", "github.io", "gitlab.com", "bitbucket.org", "stackoverflow.com", "npmjs.com", "pypi.org", "vercel.app", "netlify.app", "pages.dev", "herokuapp.com",
-  // link shorteners
-  "bit.ly", "t.co", "tinyurl.com", "goo.gl", "ow.ly", "buff.ly", "lnkd.in", "rebrand.ly", "is.gd",
-  // chat and meetings
-  "slack.com", "discord.com", "discord.gg", "zoom.us", "meet.google.com", "teams.microsoft.com", "calendly.com", "wa.me", "whatsapp.com", "t.me", "telegram.org",
-  // free email providers and big consumer platforms
-  "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "hotmail.co.uk", "live.com", "msn.com", "yahoo.com", "yahoo.co.uk", "yahoo.co.jp", "ymail.com", "icloud.com",
-  "me.com", "mac.com", "aol.com", "proton.me", "pm.me", "protonmail.com", "tutanota.com", "fastmail.com", "hey.com", "zoho.com", "mail.com", "gmx.com", "gmx.net", "gmx.de",
-  "web.de", "yandex.com", "yandex.ru", "mail.ru", "qq.com", "163.com", "126.com", "naver.com", "comcast.net", "verizon.net", "att.net", "sbcglobal.net",
-  "docs.google.com", "drive.google.com",
+var LOGOTYPE_PATHS = [
+	["path", {
+		"d": "M66.0779,40.5908h16.5234v5.2734h-22.7812V10.9424h22.6875v5.2734h-16.4297v9.4219h15.2109v5.2031h-15.2109v9.75ZM105.3376,20.4814c-1.3438-.7656-2.9141-1.1484-4.7109-1.1484-2.1406,0-3.9219.5664-5.3438,1.6992-1.1477.9146-2.0603,2.2168-2.76,3.8694l-.0759-5.2405h-5.7656v26.2031h6.0938v-15.3516c0-1.2656.2422-2.3477.7266-3.2461s1.1484-1.582,1.9922-2.0508,1.8047-.7031,2.8828-.7031c1.5938,0,2.8438.5,3.75,1.5s1.3594,2.375,1.3594,4.125v15.7266h6.0938v-16.6641c0-2.1094-.3711-3.8984-1.1133-5.3672s-1.7852-2.5859-3.1289-3.3516ZM126.7849,19.3096c-1.5,0-2.8359.4102-4.0078,1.2305s-1.9922,1.9883-2.4609,3.5039h-.2812v-4.3828h-5.9062v26.2031h6.0938v-15.4219c0-1.1094.2539-2.0898.7617-2.9414s1.2109-1.5195,2.1094-2.0039,1.9102-.7266,3.0352-.7266c.5469,0,1.1016.0312,1.6641.0938s.9688.1328,1.2188.2109v-5.6016c-.2969-.0469-.6562-.0859-1.0781-.1172s-.8047-.0469-1.1484-.0469ZM134.615,9.2783c-.9688,0-1.8008.3242-2.4961.9727s-1.043,1.4414-1.043,2.3789c0,.9062.3477,1.6875,1.043,2.3438s1.5273.9844,2.4961.9844c.9844,0,1.8242-.3281,2.5195-.9844s1.043-1.4453,1.043-2.3672-.3477-1.707-1.043-2.3555-1.5352-.9727-2.5195-.9727ZM131.5681,45.8643h6.0938v-26.2031h-6.0938v26.2031ZM158.5232,38.7158c-.3281.5781-.7305,1.0703-1.207,1.4766s-1.0234.7188-1.6406.9375-1.3008.3281-2.0508.3281c-1.4219,0-2.6016-.3789-3.5391-1.1367s-1.6406-1.7852-2.1094-3.082-.7031-2.75-.7031-4.3594c0-1.6406.2344-3.1055.7031-4.3945s1.1719-2.3125,2.1094-3.0703,2.1172-1.1367,3.5391-1.1367c.7344,0,1.4062.1055,2.0156.3164s1.1484.5117,1.6172.9023.8633.8633,1.1836,1.418.5664,1.168.7383,1.8398l5.6953-1.1953c-.2812-1.2812-.7539-2.4297-1.418-3.4453s-1.4883-1.8789-2.4727-2.5898-2.1016-1.2539-3.3516-1.6289-2.6016-.5625-4.0547-.5625c-2.5469,0-4.7578.5625-6.6328,1.6875s-3.3242,2.707-4.3477,4.7461-1.5352,4.418-1.5352,7.1367c0,2.6875.5117,5.043,1.5352,7.0664s2.4727,3.6016,4.3477,4.7344,4.0859,1.6992,6.6328,1.6992c1.4688,0,2.832-.1953,4.0898-.5859s2.3828-.9492,3.375-1.6758,1.8203-1.6055,2.4844-2.6367,1.1367-2.2031,1.418-3.5156l-5.6953-1.1953c-.1562.7031-.3984,1.3438-.7266,1.9219ZM186.9197,20.4814c-1.3516-.7656-2.9258-1.1484-4.7227-1.1484-2.1406,0-3.9219.5664-5.3438,1.6992-1.0581.8428-1.9243,2.002-2.6016,3.4722v-13.562h-6v34.9219h6.0938v-15.3516c0-1.2656.2422-2.3477.7266-3.2461s1.1484-1.582,1.9922-2.0508,1.8047-.7031,2.8828-.7031c1.5938,0,2.8438.5,3.75,1.5s1.3594,2.375,1.3594,4.125v15.7266h6.1172v-16.6641c0-2.1094-.3711-3.8984-1.1133-5.3672s-1.7891-2.5859-3.1406-3.3516ZM212.4343,10.9424h-6.2578v34.9219h21.6797v-5.2734h-15.4219V10.9424ZM251.2488,23.9971c.6406,1.1562.9609,2.6094.9609,4.3594v17.5078h-5.8359v-3.6094h-.2344c-.3906.7344-.9258,1.418-1.6055,2.0508s-1.5234,1.1406-2.5312,1.5234-2.1992.5742-3.5742.5742c-1.6562,0-3.1484-.3008-4.4766-.9023s-2.375-1.4883-3.1406-2.6602-1.1484-2.6172-1.1484-4.3359c0-1.4844.2773-2.7109.832-3.6797s1.3047-1.7422,2.25-2.3203,2.0117-1.0156,3.1992-1.3125,2.4219-.5078,3.7031-.6328c1.5156-.1719,2.75-.3203,3.7031-.4453s1.6523-.3281,2.0977-.6094.668-.7188.668-1.3125v-.1172c0-.8594-.1719-1.5898-.5156-2.1914s-.8555-1.0625-1.5352-1.3828-1.5195-.4805-2.5195-.4805c-1.0156,0-1.8945.1562-2.6367.4688s-1.3477.7188-1.8164,1.2188-.8125,1.0391-1.0312,1.6172l-5.6484-1.1484c.5156-1.5469,1.3125-2.8242,2.3906-3.832s2.3633-1.7617,3.8555-2.2617,3.1133-.75,4.8633-.75c1.2344,0,2.4805.1445,3.7383.4336s2.4102.7773,3.457,1.4648,1.8906,1.6094,2.5312,2.7656ZM246.1628,33.3721c-.2031.1562-.543.3047-1.0195.4453s-1.0078.2656-1.5938.375-1.1641.2031-1.7344.2812-1.0508.1406-1.4414.1875c-.9062.125-1.7266.3281-2.4609.6094s-1.3086.6758-1.7227,1.1836-.6211,1.168-.6211,1.9805c0,.75.1914,1.3789.5742,1.8867s.9062.8945,1.5703,1.1602,1.4258.3984,2.2852.3984c1.2656,0,2.3555-.25,3.2695-.75s1.625-1.1602,2.1328-1.9805.7617-1.7148.7617-2.6836v-3.0938ZM268.6648,33.9111c-.5625,1.6719-1.0547,3.3477-1.4766,5.0273-.1519.6042-.3035,1.2373-.4553,1.8506-.1404-.6162-.2815-1.2329-.4119-1.8389-.3594-1.6719-.8203-3.3516-1.3828-5.0391l-4.7812-14.25h-6.5156l9.8906,26.2969-.375,1.6641c-.2031,1-.5469,1.7617-1.0312,2.2852s-1.0859.8359-1.8047.9375-1.5391.0352-2.4609-.1992l-.7266-.1875-1.4297,4.7578c.4062.1719.9727.3203,1.6992.4453s1.5195.1875,2.3789.1875c1.5781,0,2.9453-.2578,4.1016-.7734s2.1328-1.2695,2.9297-2.2617,1.4609-2.1836,1.9922-3.5742l11.25-29.5781h-6.4453l-4.9453,14.25ZM303.6003,26.6104c.6328,1.6641.9492,3.6445.9492,5.9414v1.9219h-18.2361c.052,1.438.3176,2.6802.822,3.7031.5625,1.1406,1.3516,2,2.3672,2.5781s2.1953.8672,3.5391.8672c.8906,0,1.6992-.1289,2.4258-.3867s1.3555-.6406,1.8867-1.1484.9297-1.1289,1.1953-1.8633l5.6016,1.1484c-.4219,1.4062-1.1406,2.6367-2.1562,3.6914s-2.2852,1.875-3.8086,2.4609-3.2617.8789-5.2148.8789c-2.6406,0-4.9102-.5547-6.8086-1.6641s-3.3594-2.6719-4.3828-4.6875-1.5352-4.3906-1.5352-7.125c0-2.7031.5039-5.0703,1.5117-7.1016s2.4375-3.6211,4.2891-4.7695,4.0273-1.7227,6.5273-1.7227c1.5938,0,3.1133.2578,4.5586.7734s2.7266,1.3125,3.8438,2.3906,1.9922,2.4492,2.625,4.1133ZM298.6052,30.3252c-.0928-.9746-.2954-1.864-.6182-2.6602-.4531-1.1172-1.1289-1.9883-2.0273-2.6133s-2.0195-.9375-3.3633-.9375-2.4844.3164-3.4219.9492-1.6523,1.4766-2.1445,2.5312c-.3889.8335-.6179,1.7456-.6997,2.7305h12.2749ZM321.6609,19.3564c-.4219-.0312-.8047-.0469-1.1484-.0469-1.5,0-2.8359.4102-4.0078,1.2305s-1.9922,1.9883-2.4609,3.5039h-.2812v-4.3828h-5.9062v26.2031h6.0938v-15.4219c0-1.1094.2539-2.0898.7617-2.9414s1.2109-1.5195,2.1094-2.0039,1.9102-.7266,3.0352-.7266c.5469,0,1.1016.0312,1.6641.0938s.9688.1328,1.2188.2109v-5.6016c-.2969-.0469-.6562-.0859-1.0781-.1172Z",
+		"className": "el-enrich-wordmark"
+	}],
+	["polygon", {
+		"points": "7.261 18.9527 7.261 18.9527 32.827 14.916 32.827 14.916 15.2552 12.7424 7.261 18.9527",
+		"fill": "#688466"
+	}],
+	["polygon", {
+		"points": "7.2611 12.2248 7.261 12.2248 7.261 18.9527 15.2552 12.7424 7.2611 12.2248",
+		"fill": "#597358"
+	}],
+	["polygon", {
+		"points": "15.2552 12.7424 32.827 14.916 36.8637 4.1514 36.8635 4.1514 15.2552 12.7424",
+		"fill": "#8eaa8c"
+	}],
+	["polygon", {
+		"points": "7.261 32.7449 7.261 32.7449 26.0991 32.0721 26.0991 32.0721 13.1011 27.2819 7.261 32.7449",
+		"fill": "#688466"
+	}],
+	["polygon", {
+		"points": "7.2611 25.3442 7.261 25.3442 7.261 32.7449 13.1011 27.2819 7.2611 25.3442",
+		"fill": "#597358"
+	}],
+	["polygon", {
+		"points": "13.1011 27.2819 26.0991 32.0721 30.1358 19.9619 30.1357 19.9621 13.1011 27.2819",
+		"fill": "#8eaa8c"
+	}],
+	["polygon", {
+		"points": "30.1357 19.9621 7.2611 25.3442 13.1011 27.2819 30.1357 19.9621",
+		"fill": "#769174"
+	}],
+	["polygon", {
+		"points": "7.2611 12.2248 15.2552 12.7424 36.8635 4.1514 7.2611 12.2248",
+		"fill": "#769174"
+	}],
+	["polygon", {
+		"points": "7.261 45.8643 7.261 45.8643 32.827 45.8643 32.827 45.8643 15.2552 41.4196 7.261 45.8643",
+		"fill": "#688466"
+	}],
+	["polygon", {
+		"points": "7.2612 39.1364 7.261 39.1364 7.261 45.8643 15.2552 41.4196 7.2612 39.1364",
+		"fill": "#597358"
+	}],
+	["polygon", {
+		"points": "15.2552 41.4196 32.827 45.8643 36.8637 35.8046 15.2552 41.4196",
+		"fill": "#8eaa8c"
+	}],
+	["polygon", {
+		"points": "7.2612 39.1364 15.2552 41.4195 36.8637 35.8046 7.2612 39.1364",
+		"fill": "#769174"
+	}],
+	["path", {
+		"d": "M44.9372,12.2248v6.7279l-12.1102-4.0367,4.0367-10.7646,8.0735,8.0735ZM26.0991,32.0721l18.8381.6728v-7.4007l-14.8014-5.3823-4.0367,12.1102ZM32.827,45.8643h12.1102v-6.7279l-8.0735-3.3317-4.0367,10.0596Z",
+		"fill": "#f3eee8"
+	}]
 ];
-
+var attrText = (attrs) => Object.entries(attrs).map(([name, value]) => `${name}="${value}"`).join(" ");
+var PAGE_ICON = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60" fill="currentColor">${LOGOMARK_PATHS.map(([tag, attrs]) => `<${tag} ${attrText(attrs)}/>`).join("")}</svg>`);
+var LOCK_PATHS = [["rect", {
+	x: 3.5,
+	y: 7,
+	width: 9,
+	height: 6.5,
+	rx: 1.5
+}], ["path", { d: "M5.5 7V5a2.5 2.5 0 0 1 5 0v2" }]];
+// src/json.ts
+/** Whether a value is an object whose fields can be read (an array counts, as `typeof` says). */
+var isRecord = (value) => Boolean(value) && typeof value === "object";
+/**
+* Number.isFinite as a type guard: true only for a finite number. Its false branch also excludes NaN and the
+* infinities, which are numbers: use it where the false branch does not read the value as a number.
+*/
+var finite = (value) => Number.isFinite(value);
+/** A list's items, or none for anything that is not an array (Array.isArray's `any[]` kept as `unknown[]`). */
+function list(value) {
+	return Array.isArray(value) ? value : [];
+}
+// src/identifiers.ts
+var EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]{2,}$/;
+/** A public profile handle: letters (any script), digits, hyphens and underscores, 3-100 characters. */
+var PROFILE_NAME = /^[\p{L}\p{N}][\p{L}\p{N}_-]{2,99}$/u;
+/** A profile URL: any host, a path of /in/<handle> (optionally ending in /), any query or fragment. */
+var PROFILE_URL = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)\/in\/([^/?#\s]+)\/?(?:[?#]\S*)?$/i;
+/**
+* What someone typed or pasted, without what surrounds it: spaces, one pair of <>, (), [], {} or quotes around it,
+* and sentence punctuation or dots after it ("<https://acme.com>", "(acme.com).", "acme.com." → "acme.com").
+*/
+function unwrapInput(input) {
+	let text = typeof input === "string" ? input.trim() : "";
+	const pairs = {
+		"<": ">",
+		"(": ")",
+		"[": "]",
+		"{": "}",
+		"\"": "\"",
+		"'": "'",
+		"“": "”",
+		"‘": "’"
+	};
+	for (let round = 0; round < 3; round++) {
+		const before = text;
+		text = text.replace(/[.,;:!?\u2026]+$/u, "").trim();
+		if (text.length > 1 && pairs[text[0]] === text.at(-1)) text = text.slice(1, -1).trim();
+		else if (text.length > 1 && Object.values(pairs).includes(text.at(-1)) && !text.slice(0, -1).includes(Object.keys(pairs).find((open) => pairs[open] === text.at(-1)))) text = text.slice(0, -1).trim();
+		else if (text.length > 1 && pairs[text[0]] && !text.slice(1).includes(pairs[text[0]])) text = text.slice(1).trim();
+		if (text === before) break;
+	}
+	return text;
+}
+/**
+* What a person typed, as one Enrich Layer identifier: { kind: "profile" | "email", value, key, label } or
+* { error }. value is what the API is sent (the profile URL as pasted, or the email); key is the history's dedupe
+* key (profile:<handle> or email:<address>, lower case, so the same person typed two ways is one entry); label is
+* what the page shows (the handle, or the email).
+*/
+function parseIdentifier(input) {
+	const text = unwrapInput(input);
+	if (!text) return { error: "Enter a work email or a profile URL." };
+	if (text.length > 320) return { error: "That is too long for a profile URL or an email address." };
+	const mail = /^mailto:/i.test(text) ? text.replace(/^mailto:/i, "").replace(/[?#].*$/, "") : text;
+	if (mail.includes("@") && !/\/in\//i.test(mail)) {
+		if (!EMAIL.test(mail)) return { error: "That does not look like an email address." };
+		const email = mail.toLowerCase();
+		return {
+			kind: "email",
+			value: email,
+			key: `email:${email}`,
+			label: email
+		};
+	}
+	const url = PROFILE_URL.exec(text);
+	if (!url) return { error: "Enter a work email or a profile URL (one whose path is /in/<name>)." };
+	let name;
+	try {
+		name = decodeURIComponent(url[1]);
+	} catch {
+		return { error: "That profile name is not valid." };
+	}
+	if (!PROFILE_NAME.test(name)) return { error: "That profile name is not valid." };
+	return {
+		kind: "profile",
+		value: text,
+		key: `profile:${name.toLowerCase()}`,
+		label: name
+	};
+}
+/** Most Enrich buttons under one message, one per distinct person. */
+var MESSAGE_MAX_IDENTIFIERS = 3;
+/** Message text scanned for identifiers; a longer message is scanned up to here. */
+var MESSAGE_SCAN_CHARS = 2e4;
+/** Fenced code blocks (``` or ~~~, closed or running to the end) and inline code spans. */
+var MESSAGE_CODE = /(```|~~~)[\s\S]*?(?:\1|$)|`[^`\n]+`/g;
+/**
+* In text order: a profile link (any host, path /in/<handle>), any other link (a company website, else skipped, so an
+* address inside it is not read as an email), or an email address.
+*/
+var MESSAGE_TOKEN = /(?<![\w.@-])((?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}\/in\/[^\s<>()[\]{}"'`|\\]+)|((?:https?:\/\/|www\.)[^\s<>]+)|([a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})/gi;
+/**
+* The people a message names, for its Enrich buttons: parseIdentifier results for its email addresses and profile
+* links, in text order, deduped by key, at most MESSAGE_MAX_IDENTIFIERS. Code blocks and inline code, other links
+* and the viewer's own addresses (ownEmails, lower case) are skipped.
+*/
+function messageIdentifiers(text, { ownEmails } = {}) {
+	if (typeof text !== "string" || !text) return [];
+	const prose = text.slice(0, MESSAGE_SCAN_CHARS).replace(MESSAGE_CODE, " ");
+	if (!/@|\/in\//i.test(prose)) return [];
+	const found = [];
+	for (const match of prose.matchAll(MESSAGE_TOKEN)) {
+		const raw = match[1] ?? match[3];
+		if (!raw) continue;
+		const identifier = parseIdentifier(raw.replace(/[.,;:!?'"*_~]+$/, ""));
+		if (identifier.error !== void 0 || found.some((item) => item.key === identifier.key)) continue;
+		if (identifier.kind === "email" && ownEmails?.has(identifier.value)) continue;
+		found.push(identifier);
+		if (found.length === 3) break;
+	}
+	return found;
+}
+/**
+* Hosts that are not a company's own website: social networks, video, blog and developer platforms, link shorteners,
+* chat and meeting tools, and free email providers. A link to one of them (or a subdomain) gets no company button.
+*/
+var NOT_COMPANY_SITES = [
+	"facebook.com",
+	"fb.com",
+	"instagram.com",
+	"twitter.com",
+	"x.com",
+	"threads.net",
+	"tiktok.com",
+	"snapchat.com",
+	"pinterest.com",
+	"reddit.com",
+	"tumblr.com",
+	"mastodon.social",
+	"bsky.app",
+	"xing.com",
+	"vk.com",
+	"weibo.com",
+	"youtube.com",
+	"youtu.be",
+	"vimeo.com",
+	"twitch.tv",
+	"loom.com",
+	"medium.com",
+	"substack.com",
+	"wordpress.com",
+	"blogspot.com",
+	"ghost.io",
+	"notion.site",
+	"notion.so",
+	"github.com",
+	"github.io",
+	"gitlab.com",
+	"bitbucket.org",
+	"stackoverflow.com",
+	"npmjs.com",
+	"pypi.org",
+	"vercel.app",
+	"netlify.app",
+	"pages.dev",
+	"herokuapp.com",
+	"bit.ly",
+	"t.co",
+	"tinyurl.com",
+	"goo.gl",
+	"ow.ly",
+	"buff.ly",
+	"lnkd.in",
+	"rebrand.ly",
+	"is.gd",
+	"slack.com",
+	"discord.com",
+	"discord.gg",
+	"zoom.us",
+	"meet.google.com",
+	"teams.microsoft.com",
+	"calendly.com",
+	"wa.me",
+	"whatsapp.com",
+	"t.me",
+	"telegram.org",
+	"gmail.com",
+	"googlemail.com",
+	"outlook.com",
+	"hotmail.com",
+	"hotmail.co.uk",
+	"live.com",
+	"msn.com",
+	"yahoo.com",
+	"yahoo.co.uk",
+	"yahoo.co.jp",
+	"ymail.com",
+	"icloud.com",
+	"me.com",
+	"mac.com",
+	"aol.com",
+	"proton.me",
+	"pm.me",
+	"protonmail.com",
+	"tutanota.com",
+	"fastmail.com",
+	"hey.com",
+	"zoho.com",
+	"mail.com",
+	"gmx.com",
+	"gmx.net",
+	"gmx.de",
+	"web.de",
+	"yandex.com",
+	"yandex.ru",
+	"mail.ru",
+	"qq.com",
+	"163.com",
+	"126.com",
+	"naver.com",
+	"comcast.net",
+	"verizon.net",
+	"att.net",
+	"sbcglobal.net",
+	"docs.google.com",
+	"drive.google.com"
+];
 /** "acme.com" for a website: a host, a URL or an address with a dot; lower case, without www.; null otherwise. */
-export function websiteDomain(input) {
-  const text = typeof input === "string" ? input.trim() : "";
-  if (!text || /[\s@]/.test(text) || !/\./.test(text)) return null;
-  let url;
-  try { url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`); } catch { return null; }
-  if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.port && !/^https?:\/\//i.test(text)) return null;
-  const host = url.hostname.toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
-  return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/.test(host) ? host : null;
+function websiteDomain(input) {
+	const text = typeof input === "string" ? input.trim() : "";
+	if (!text || /[\s@]/.test(text) || !/\./.test(text)) return null;
+	let url;
+	try {
+		url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`);
+	} catch {
+		return null;
+	}
+	if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.port && !/^https?:\/\//i.test(text)) return null;
+	const host = url.hostname.toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
+	return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/.test(host) ? host : null;
 }
-
 /** Second-level labels under a two-letter country code that are part of the suffix (acme.co.uk, acme.com.au). */
-const SECOND_LEVEL = /^(?:co|com|net|org|gov|edu|ac|ltd|plc|or|ne|go|gob|mil|nic|sch|nom|biz|info|gen|firm|in)$/;
-/** The registrable domain of a host, its company's own name under the suffix: app.acme.com → acme.com, shop.acme.co.uk → acme.co.uk. */
-export function registrableDomain(domain) {
-  const labels = typeof domain === "string" ? domain.split(".") : [];
-  if (labels.length < 2) return domain ?? null;
-  const suffix = labels.length > 2 && /^[a-z]{2}$/.test(labels.at(-1)) && SECOND_LEVEL.test(labels.at(-2)) ? 2 : 1;
-  return labels.slice(-(suffix + 1)).join(".");
+var SECOND_LEVEL = /^(?:co|com|net|org|gov|edu|ac|ltd|plc|or|ne|go|gob|mil|nic|sch|nom|biz|info|gen|firm|in)$/;
+function registrableDomain(domain) {
+	const labels = typeof domain === "string" ? domain.split(".") : [];
+	if (labels.length < 2) return typeof domain === "string" ? domain : null;
+	const suffix = labels.length > 2 && /^[a-z]{2}$/.test(labels.at(-1) ?? "") && SECOND_LEVEL.test(labels.at(-2) ?? "") ? 2 : 1;
+	return labels.slice(-(suffix + 1)).join(".");
 }
-
 /** Whether a domain is a company website (not on NOT_COMPANY_SITES, itself or as a subdomain). */
-export function isCompanySite(domain) {
-  return typeof domain === "string" && !NOT_COMPANY_SITES.some((site) => domain === site || domain.endsWith(`.${site}`));
+function isCompanySite(domain) {
+	return typeof domain === "string" && !NOT_COMPANY_SITES.some((site) => domain === site || domain.endsWith(`.${site}`));
 }
-
 /**
- * What a company search for one input asks for: { name, domain, key, label } or { error }. A website (acme.com,
- * www.acme.com/about) searches by its main name (acme) and keeps the results with that domain; anything else is a
- * company name. key is the history's key: company:<domain>, or company:<name> for a name.
- */
-export function parseCompanyQuery(input) {
-  const text = unwrapInput(input);
-  if (!text) return { error: "Enter a company name or website." };
-  if (text.length > 200) return { error: "That is too long for a company name or website." };
-  if (/@/.test(text) || /\/in\//i.test(text)) return { error: "That is a person, not a company." };
-  if (!/[\p{L}\p{N}]/u.test(text)) return { error: "Enter a company name or website." };
-  const linked = /^(?:https?:\/\/|www\.)/i.test(text);
-  const domain = /\s/.test(text) || !/\.[\p{L}\p{N}-]{2,}(?:[/:?#]|$)/iu.test(text) ? null : websiteDomain(text);
-  if (linked && !domain) return { error: "That link has no website address in it. Enter a website such as acme.com, or a company name." };
-  if (domain) {
-    // The main name: the label before the suffix of the registrable domain (acme.co.uk → acme; app.acme.com → acme).
-    const registrable = registrableDomain(domain);
-    return { name: registrable.split(".")[0], domain, ...(registrable !== domain ? { registrable } : {}), key: `company:${domain}`, label: domain };
-  }
-  const name = text.replace(/\s+/g, " ");
-  return { name, domain: null, key: `company:${name.toLowerCase()}`, label: name };
+* What a company search for one input asks for: { name, domain, key, label } or { error }. A website (acme.com,
+* www.acme.com/about) searches by its main name (acme) and keeps the results with that domain; anything else is a
+* company name. key is the history's key: company:<domain>, or company:<name> for a name.
+*/
+function parseCompanyQuery(input) {
+	const text = unwrapInput(input);
+	if (!text) return { error: "Enter a company name or website." };
+	if (text.length > 200) return { error: "That is too long for a company name or website." };
+	if (/@/.test(text) || /\/in\//i.test(text)) return { error: "That is a person, not a company." };
+	if (!/[\p{L}\p{N}]/u.test(text)) return { error: "Enter a company name or website." };
+	const linked = /^(?:https?:\/\/|www\.)/i.test(text);
+	const domain = /\s/.test(text) || !/\.[\p{L}\p{N}-]{2,}(?:[/:?#]|$)/iu.test(text) ? null : websiteDomain(text);
+	if (linked && !domain) return { error: "That link has no website address in it. Enter a website such as acme.com, or a company name." };
+	if (domain) {
+		const registrable = registrableDomain(domain);
+		return {
+			name: registrable.split(".")[0],
+			domain,
+			...registrable !== domain ? { registrable } : {},
+			key: `company:${domain}`,
+			label: domain
+		};
+	}
+	const name = text.replace(/\s+/g, " ");
+	return {
+		name,
+		domain: null,
+		key: `company:${name.toLowerCase()}`,
+		label: name
+	};
 }
-
 /**
- * The companies a message names, for its Enrich links: { key, domain, label } in text order, deduped, at most
- * MESSAGE_MAX_IDENTIFIERS. A company is a website it links to (https://, http:// or www., as Buzz links them), or the
- * domain of an email address in it (jane@acme.com → acme.com), except the viewer's own addresses and their domains
- * (ownEmails, lower case). Profile links, code and NOT_COMPANY_SITES (social and platform sites, free email providers) are skipped.
- * emails: false keeps only linked websites (the message accessory offers an email's company in the person's panel).
- */
-export function messageWebsites(text, { ownEmails, emails = true } = {}) {
-  if (typeof text !== "string" || !/https?:\/\/|www\.|@/i.test(text)) return [];
-  const prose = text.slice(0, MESSAGE_SCAN_CHARS).replace(MESSAGE_CODE, " ");
-  const found = [];
-  for (const match of prose.matchAll(MESSAGE_TOKEN)) {
-    let domain = null;
-    if (match[2]) domain = websiteDomain(unwrapInput(match[2].replace(/[.,;:!?'"*_~)\]}]+$/, "")));
-    else if (match[3] && emails) {
-      const email = parseIdentifier(match[3]);
-      if (email.kind !== "email" || ownEmails?.has(email.value)) continue;
-      domain = websiteDomain(email.value.split("@")[1]);
-      // The viewer's own company (the domain of their own address) is not offered for a colleague's address.
-      if ([...(ownEmails ?? [])].some((own) => own.split("@")[1] === domain)) continue;
-    }
-    if (!domain || !isCompanySite(domain) || found.some((item) => item.domain === domain)) continue;
-    found.push({ key: `company:${domain}`, domain, label: domain });
-    if (found.length === MESSAGE_MAX_IDENTIFIERS) break;
-  }
-  return found;
+* The companies a message names, for its Enrich links: { key, domain, label } in text order, deduped, at most
+* MESSAGE_MAX_IDENTIFIERS. A company is a website it links to (https://, http:// or www., as Buzz links them), or the
+* domain of an email address in it (jane@acme.com → acme.com), except the viewer's own addresses and their domains
+* (ownEmails, lower case). Profile links, code and NOT_COMPANY_SITES (social and platform sites, free email providers) are skipped.
+* emails: false keeps only linked websites (the message accessory offers an email's company in the person's panel).
+*/
+function messageWebsites(text, { ownEmails, emails = true } = {}) {
+	if (typeof text !== "string" || !/https?:\/\/|www\.|@/i.test(text)) return [];
+	const prose = text.slice(0, MESSAGE_SCAN_CHARS).replace(MESSAGE_CODE, " ");
+	const found = [];
+	for (const match of prose.matchAll(MESSAGE_TOKEN)) {
+		let domain = null;
+		if (match[2]) domain = websiteDomain(unwrapInput(match[2].replace(/[.,;:!?'"*_~)\]}]+$/, "")));
+		else if (match[3] && emails) {
+			const email = parseIdentifier(match[3]);
+			if (email.kind !== "email" || ownEmails?.has(email.value)) continue;
+			domain = websiteDomain(email.value.split("@")[1]);
+			if ([...ownEmails ?? []].some((own) => own.split("@")[1] === domain)) continue;
+		}
+		if (!domain || !isCompanySite(domain) || found.some((item) => item.domain === domain)) continue;
+		found.push({
+			key: `company:${domain}`,
+			domain,
+			label: domain
+		});
+		if (found.length === 3) break;
+	}
+	return found;
 }
-
 /** The viewer's own email addresses (lower case) from their newest Buzz profile (kind 0 `email`, or `nip05` shaped as one). */
-export function ownEmailsFrom(events, viewer) {
-  const latest = (events ?? []).filter((event) => event?.kind === 0 && event.pubkey === viewer)
-    .sort((a, b) => (b.created_at ?? 0) - (a.created_at ?? 0))[0];
-  let body = null;
-  try { body = JSON.parse(latest?.content ?? "null"); } catch {}
-  const emails = new Set();
-  for (const value of [body?.email, body?.nip05]) {
-    const parsed = typeof value === "string" && !value.startsWith("_@") ? parseIdentifier(value) : null;
-    if (parsed?.kind === "email") emails.add(parsed.value);
-  }
-  return emails;
+function ownEmailsFrom(events, viewer) {
+	const latest = (events ?? []).filter((event) => event?.kind === 0 && event.pubkey === viewer).sort((a, b) => (b.created_at ?? 0) - (a.created_at ?? 0))[0];
+	let body = null;
+	try {
+		body = JSON.parse(latest?.content ?? "null");
+	} catch {}
+	const emails = /* @__PURE__ */ new Set();
+	for (const value of isRecord(body) ? [body.email, body.nip05] : []) {
+		const parsed = typeof value === "string" && !value.startsWith("_@") ? parseIdentifier(value) : null;
+		if (parsed?.kind === "email") emails.add(parsed.value);
+	}
+	return emails;
 }
-
 /** A Buzz panel target for one person (an identifier key), opened beside the conversation. */
 /**
- * A profile lookup is shown by its handle only (profile:<handle>), never the URL it was looked up with: entries saved
- * before 1.7.0 kept the whole URL as their label. Other kinds are unchanged.
- */
-export function withHandleLabel(entry) {
-  if (entry?.kind !== "profile" || typeof entry.key !== "string" || !entry.key.startsWith("profile:")) return entry;
-  const handle = entry.key.slice("profile:".length);
-  return entry.label === handle ? entry : { ...entry, label: handle };
+* A profile lookup is shown by its handle only (profile:<handle>), never the URL it was looked up with: entries saved
+* before 1.7.0 kept the whole URL as their label. Other kinds are unchanged.
+*/
+function withHandleLabel(entry) {
+	if (entry?.kind !== "profile" || typeof entry.key !== "string" || !entry.key.startsWith("profile:")) return entry;
+	const handle = entry.key.slice(8);
+	return entry.label === handle ? entry : {
+		...entry,
+		label: handle
+	};
 }
-export const PERSON_PANEL_PREFIX = "enrichlayer.enrich:person:";
-export function personPanelTarget(key) {
-  return PERSON_PANEL_PREFIX + key;
+var PERSON_PANEL_PREFIX = "enrichlayer.enrich:person:";
+function personPanelTarget(key) {
+	return PERSON_PANEL_PREFIX + key;
 }
 /** The identifier key a person's panel target or page route names, or null. */
-export function personKey(value) {
-  const key = typeof value === "string" && value.startsWith(PERSON_PANEL_PREFIX) ? value.slice(PERSON_PANEL_PREFIX.length) : value;
-  const match = typeof key === "string" ? /^(profile|email):(.+)$/.exec(key) : null;
-  if (match?.[1] === "profile") return PROFILE_NAME.test(match[2]) && match[2] === match[2].toLowerCase() ? key : null;
-  const parsed = match ? parseIdentifier(match[2]) : null;
-  return parsed && !parsed.error && parsed.key === key ? key : null;
+function personKey(value) {
+	const key = typeof value === "string" && value.startsWith("enrichlayer.enrich:person:") ? value.slice(26) : value;
+	if (typeof key !== "string") return null;
+	const match = /^(profile|email):(.+)$/.exec(key);
+	if (match?.[1] === "profile") return PROFILE_NAME.test(match[2]) && match[2] === match[2].toLowerCase() ? key : null;
+	const parsed = match ? parseIdentifier(match[2]) : null;
+	return parsed && !parsed.error && parsed.key === key ? key : null;
 }
 /**
- * What a web link in a message can be looked up as, for its link menu: a profile-path URL's person key, else a company
- * website's company:<domain> (not social and platform sites, as the message buttons), else null.
- */
-export function webLinkKey(url) {
-  if (typeof url !== "string" || !/^https?:\/\//i.test(url.trim())) return null;
-  const person = parseIdentifier(url);
-  if (!person.error && person.kind === "profile") return person.key;
-  const domain = websiteDomain(url);
-  return domain && isCompanySite(domain) ? `company:${domain}` : null;
+* What a web link in a message can be looked up as, for its link menu: a profile-path URL's person key, else a company
+* website's company:<domain> (not social and platform sites, as the message buttons), else null.
+*/
+function webLinkKey(url) {
+	if (typeof url !== "string" || !/^https?:\/\//i.test(url.trim())) return null;
+	const person = parseIdentifier(url);
+	if (!person.error && person.kind === "profile") return person.key;
+	const domain = websiteDomain(url);
+	return domain && isCompanySite(domain) ? `company:${domain}` : null;
 }
 /** The company key (company:<domain or name>) a panel target or page route names, or null. */
-export function companyKey(value) {
-  const key = typeof value === "string" && value.startsWith(PERSON_PANEL_PREFIX) ? value.slice(PERSON_PANEL_PREFIX.length) : value;
-  const match = typeof key === "string" ? /^company:(.+)$/.exec(key) : null;
-  const parsed = match ? parseCompanyQuery(match[1]) : null;
-  return parsed && !parsed.error && parsed.key === key ? key : null;
+function companyKey(value) {
+	const key = typeof value === "string" && value.startsWith("enrichlayer.enrich:person:") ? value.slice(26) : value;
+	if (typeof key !== "string") return null;
+	const match = /^company:(.+)$/.exec(key);
+	const parsed = match ? parseCompanyQuery(match[1]) : null;
+	return parsed && !parsed.error && parsed.key === key ? key : null;
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// API key, settings and history (this computer only)
-
+// src/settings.ts
 /** "off" once the person turns off "Ask before my agent looks someone up"; any other stored value means on. Unset
- * follows the organization default (TEAM_DEFAULTS_STORAGE), else on. */
-export const ASK_AGENT_STORAGE = "enrichlayer.enrich.ask-agent.v1";
+* follows the organization default (TEAM_DEFAULTS_STORAGE), else on. */
+var ASK_AGENT_STORAGE = "enrichlayer.enrich.ask-agent.v1";
 /** "off" once the person turns off "Share lookups with my community", "on" once they turn it back on; any other stored
- * value means off. Unset follows the organization default (TEAM_DEFAULTS_STORAGE), else on. */
-export const TEAM_SHARING_STORAGE = "enrichlayer.enrich.team-sharing.v1";
+* value means off. Unset follows the organization default (TEAM_DEFAULTS_STORAGE), else on. */
+var TEAM_SHARING_STORAGE = "enrichlayer.enrich.team-sharing.v1";
 /**
- * Organization defaults another plugin or the host app in the same Buzz may set, as JSON:
- * { "enrich": { "share": boolean, "askAgent": boolean } }. A setting follows its default only while the person has
- * never changed it (its own key is unset); values that are not booleans are ignored.
- */
-export const TEAM_DEFAULTS_STORAGE = "enrichlayer.team-defaults.v1";
+* Organization defaults another plugin or the host app in the same Buzz may set, as JSON:
+* { "enrich": { "share": boolean, "askAgent": boolean } }. A setting follows its default only while the person has
+* never changed it (its own key is unset); values that are not booleans are ignored.
+*/
+var TEAM_DEFAULTS_STORAGE = "enrichlayer.team-defaults.v1";
 /** The same-document event that says TEAM_DEFAULTS_STORAGE changed (the window `storage` event covers other documents). */
-export const TEAM_DEFAULTS_EVENT = "enrichlayer.team-defaults";
+var TEAM_DEFAULTS_EVENT = "enrichlayer.team-defaults";
 /** { share?, askAgent? }: only the organization defaults that are booleans; {} when unset, unreadable or malformed. */
-export function readTeamDefaults(storage) {
-  try {
-    const enrich = JSON.parse(storage?.getItem(TEAM_DEFAULTS_STORAGE) ?? "null")?.enrich;
-    if (!enrich || typeof enrich !== "object") return {};
-    const defaults = {};
-    if (typeof enrich.share === "boolean") defaults.share = enrich.share;
-    if (typeof enrich.askAgent === "boolean") defaults.askAgent = enrich.askAgent;
-    return defaults;
-  } catch { return {}; }
+function readTeamDefaults(storage) {
+	try {
+		const stored = JSON.parse(storage?.getItem("enrichlayer.team-defaults.v1") ?? "null");
+		const enrich = isRecord(stored) ? stored.enrich : void 0;
+		if (!isRecord(enrich)) return {};
+		const defaults = {};
+		if (typeof enrich.share === "boolean") defaults.share = enrich.share;
+		if (typeof enrich.askAgent === "boolean") defaults.askAgent = enrich.askAgent;
+		return defaults;
+	} catch {
+		return {};
+	}
 }
 /** "on" or "off" once the person chose, else null (the setting follows the organization default, if any). */
 function readExplicitSetting(storage, key) {
-  try { const value = storage?.getItem(key); return value === null || value === undefined ? null : value; } catch { return null; }
+	try {
+		const value = storage?.getItem(key);
+		return value === null || value === void 0 ? null : value;
+	} catch {
+		return null;
+	}
 }
-export function readAskAgent(storage) {
-  const explicit = readExplicitSetting(storage, ASK_AGENT_STORAGE);
-  return explicit !== null ? explicit !== "off" : readTeamDefaults(storage).askAgent ?? true;
+function readAskAgent(storage) {
+	const explicit = readExplicitSetting(storage, ASK_AGENT_STORAGE);
+	return explicit !== null ? explicit !== "off" : readTeamDefaults(storage).askAgent ?? true;
 }
-export function readTeamSharing(storage) {
-  const explicit = readExplicitSetting(storage, TEAM_SHARING_STORAGE);
-  return explicit !== null ? explicit === "on" : readTeamDefaults(storage).share ?? true;
+function readTeamSharing(storage) {
+	const explicit = readExplicitSetting(storage, TEAM_SHARING_STORAGE);
+	return explicit !== null ? explicit === "on" : readTeamDefaults(storage).share ?? true;
 }
 /** Whether a setting currently follows an organization default: the person never changed it and a default is set. */
-export function followsTeamDefault(storage, key) {
-  const field = key === ASK_AGENT_STORAGE ? "askAgent" : key === TEAM_SHARING_STORAGE ? "share" : null;
-  return field !== null && readExplicitSetting(storage, key) === null && typeof readTeamDefaults(storage)[field] === "boolean";
+function followsTeamDefault(storage, key) {
+	const field = key === "enrichlayer.enrich.ask-agent.v1" ? "askAgent" : key === "enrichlayer.enrich.team-sharing.v1" ? "share" : null;
+	return field !== null && readExplicitSetting(storage, key) === null && typeof readTeamDefaults(storage)[field] === "boolean";
 }
-
-export function readKey(storage) {
-  try { return storage?.getItem(KEY_STORAGE)?.trim() || ""; } catch { return ""; }
+function readKey(storage) {
+	try {
+		return storage?.getItem("enrichlayer.enrich.api-key.v1")?.trim() || "";
+	} catch {
+		return "";
+	}
 }
-export function saveKey(storage, key) {
-  const value = String(key ?? "").trim();
-  if (!value) throw new Error("Paste your Enrich Layer API key first.");
-  storage.setItem(KEY_STORAGE, value);
+function saveKey(storage, key) {
+	const value = String(key ?? "").trim();
+	if (!value) throw new Error("Paste your Enrich Layer API key first.");
+	storage.setItem(KEY_STORAGE, value);
 }
-export function removeKey(storage) {
-  try { storage?.removeItem(KEY_STORAGE); } catch {}
+function removeKey(storage) {
+	try {
+		storage?.removeItem(KEY_STORAGE);
+	} catch {}
 }
-
-function validEntry(entry) {
-  return entry && typeof entry === "object" && typeof entry.key === "string" && /^(profile|email):./.test(entry.key)
-    && (entry.kind === "profile" || entry.kind === "email") && typeof entry.value === "string"
-    && Number.isFinite(entry.at)
-    && (entry.profile && typeof entry.profile === "object" && !Array.isArray(entry.profile)
-      || entry.profile === undefined && entry.error && typeof entry.error === "object" && typeof entry.error.kind === "string" && typeof entry.error.message === "string");
-}
-
-/** The entry with its posts and articles cut to `keep` each (newest first), marked activitiesTrimmed. */
-function trimActivities(entry, keep) {
-  const activities = entry.profile.activities;
-  const profile = { ...entry.profile, activities: { ...activities, posts: postsNewestFirst(activities?.posts).slice(0, keep), articles: arr(activities?.articles).slice(0, keep) } };
-  if (!keep) delete profile.activities;
-  return { ...entry, profile, activitiesTrimmed: true };
-}
-
-/**
- * The entries that fit in maxChars of JSON. Over the cap, older lookups give up their posts and articles first:
- * oldest first, each is cut to the newest HISTORY_TRIMMED_ACTIVITIES posts and articles, then, if still over, oldest
- * first, each loses them altogether (both marked activitiesTrimmed); then the oldest lookups are dropped. The newest
- * lookup, the one just made, keeps its posts unless it alone is over the cap; is it still, nothing is kept.
- */
-export function fitHistory(entries, maxChars) {
-  const next = entries.slice();
-  const sizes = next.map((entry) => JSON.stringify(entry).length);
-  const total = () => sizes.reduce((sum, size) => sum + size, 0) + Math.max(0, next.length - 1) + 2;
-  const trim = (from, to) => {
-    for (const keep of [HISTORY_TRIMMED_ACTIVITIES, 0]) {
-      for (let i = from; i >= to && total() > maxChars; i -= 1) {
-        const activities = next[i].profile?.activities;
-        const over = keep ? arr(activities?.posts).length > keep || arr(activities?.articles).length > keep : activities !== undefined;
-        if (!over) continue;
-        next[i] = trimActivities(next[i], keep);
-        sizes[i] = JSON.stringify(next[i]).length;
-      }
-    }
-  };
-  trim(next.length - 1, 1);
-  while (next.length > 1 && total() > maxChars) { next.pop(); sizes.pop(); }
-  if (next.length) trim(0, 0);
-  return total() > maxChars ? [] : next;
-}
-
-/**
- * The lookup history: lookups, newest first, deduped by identifier key. An entry is
- * { key, kind, value, label, at, profile, sections?, creditCost?, durationMs?, private?, activitiesTrimmed? } where profile
- * is Enrich Layer's response, durationMs how long its request took, sections is ALL_SECTIONS for a lookup made with every optional section, private marks a lookup kept off
- * the team and activitiesTrimmed one whose posts were cut to fit (fitHistory), or, for a lookup that failed and has no
- * profile yet, { key, kind, value, label, at, error: { kind, message }, private? } (never shared). Storage errors and
- * corrupt data never throw: unreadable data reads as an empty history, invalid entries are dropped.
- *
- * With `events` (the window), every write is announced with a HISTORY_EVENT, and a HISTORY_EVENT from another store
- * or a `storage` event for the history re-reads it and notifies subscribers: Buzz can run more than one copy of the
- * plugin in one window (an update replaces it while the old copy's buttons and panels still draw), and each must see
- * what the others saved. `dispose` stops listening.
- */
-export function createHistory(storage, { max = HISTORY_MAX, maxChars = HISTORY_MAX_CHARS, events } = {}) {
-  const listeners = new Set();
-  let cache = null;
-  const source = {};
-  const notify = () => { for (const listener of [...listeners]) listener(); };
-  const reread = () => { cache = null; notify(); };
-  const onHistoryEvent = (event) => { if (event?.detail?.source !== source) reread(); };
-  const onStorage = (event) => { if (event?.key === HISTORY_STORAGE || event?.key === null) reread(); };
-  const listen = typeof events?.addEventListener === "function";
-  if (listen) {
-    events.addEventListener(HISTORY_EVENT, onHistoryEvent);
-    events.addEventListener("storage", onStorage);
-  }
-  function announce() {
-    if (!listen) return;
-    try {
-      const Custom = events.CustomEvent ?? globalThis.CustomEvent;
-      events.dispatchEvent(new Custom(HISTORY_EVENT, { detail: { source } }));
-    } catch {}
-  }
-  function read() {
-    if (cache) return cache;
-    let parsed;
-    try { parsed = JSON.parse(storage?.getItem(HISTORY_STORAGE) ?? "[]"); } catch { parsed = []; }
-    const seen = new Set();
-    cache = (Array.isArray(parsed) ? parsed : []).filter((entry) => validEntry(entry) && !seen.has(entry.key) && seen.add(entry.key))
-      .map(withHandleLabel).sort((a, b) => b.at - a.at).slice(0, max);
-    return cache;
-  }
-  function write(entries) {
-    let next = fitHistory(entries.slice(0, max), maxChars);
-    let text = JSON.stringify(next);
-    for (;;) {
-      try { storage?.setItem(HISTORY_STORAGE, text); break; } catch {
-        // Quota: drop the oldest until it fits; an empty history is always storable.
-        if (!next.length) break;
-        next = next.slice(0, -1);
-        text = JSON.stringify(next);
-      }
-    }
-    cache = next;
-    notify();
-    announce();
-  }
-  return {
-    list: () => read(),
-    get: (key) => read().find((entry) => entry.key === key) ?? null,
-    /** Adds or refreshes one lookup and moves it to the top. */
-    put(identifier, profile, at = Date.now(), { creditCost, durationMs, private: isPrivate = false } = {}) {
-      const entry = { key: identifier.key, kind: identifier.kind, value: identifier.value, label: identifier.label, at, profile, sections: ALL_SECTIONS,
-        ...(Number.isFinite(creditCost) ? { creditCost } : {}), ...(Number.isFinite(durationMs) ? { durationMs } : {}), ...(isPrivate ? { private: true } : {}) };
-      write([entry, ...read().filter((item) => item.key !== entry.key)]);
-      return entry;
-    },
-    /** Records a failed lookup at the top, unless a profile for this person is already kept; returns the entry or null. */
-    fail(identifier, error, at = Date.now(), { private: isPrivate = false } = {}) {
-      if (read().some((item) => item.key === identifier.key && item.profile)) return null;
-      const entry = { key: identifier.key, kind: identifier.kind, value: identifier.value, label: identifier.label, at,
-        error: { kind: String(error.kind), message: String(error.message ?? "") }, ...(isPrivate ? { private: true } : {}) };
-      write([entry, ...read().filter((item) => item.key !== entry.key)]);
-      return entry;
-    },
-    /** Drops a recorded failure (a lookup since found elsewhere); a kept profile stays. */
-    forgetFailure(key) {
-      if (read().some((item) => item.key === key && !item.profile)) write(read().filter((item) => item.key !== key));
-    },
-    /** Marks one lookup shared (no longer private), in place; returns the entry or null. */
-    share(key) {
-      const entries = read();
-      const found = entries.find((item) => item.key === key);
-      if (!found?.profile) return null;
-      const { private: _private, ...entry } = found;
-      write(entries.map((item) => (item.key === key ? entry : item)));
-      return entry;
-    },
-    clear() {
-      try { storage?.removeItem(HISTORY_STORAGE); } catch {}
-      cache = [];
-      notify();
-      announce();
-    },
-    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-    dispose() {
-      if (!listen) return;
-      events.removeEventListener(HISTORY_EVENT, onHistoryEvent);
-      events.removeEventListener("storage", onStorage);
-    },
-  };
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// The API
-
-/** Why a lookup failed: kind picks the page's state, message is the person-readable reason. */
-export class EnrichError extends Error {
-  constructor(kind, message, status, details = {}) {
-    super(message);
-    this.name = "EnrichError";
-    this.kind = kind;
-    this.status = status;
-    // Rate limit: when the next lookup may go out (ms since epoch).
-    if (Number.isFinite(details.retryAt)) this.retryAt = details.retryAt;
-    if (Number.isFinite(details.creditCost)) this.creditCost = details.creditCost;
-  }
-}
-
-/** Credits Enrich Layer charged for one response (its X-EnrichLayer-Credit-Cost header), or undefined when absent. */
-export function creditCostOf(headers) {
-  if (!headers || typeof headers !== "object") return undefined;
-  const name = Object.keys(headers).find((key) => key.toLowerCase() === "x-enrichlayer-credit-cost");
-  const value = name === undefined ? NaN : Number(String(headers[name]).trim());
-  return Number.isFinite(value) && value >= 0 && String(headers[name]).trim() !== "" ? value : undefined;
-}
-
-/** The page's title and advice for each failure kind (Enrich Layer v3's documented error responses). */
-export const ERROR_STATES = {
-  "no-key": { title: "Add your API key", advice: "Add your Enrich Layer API key on the Enrich Layer page first." },
-  "bad-input": { title: "Enrich Layer could not read that identifier", advice: "Check the profile URL or email and try again." },
-  "not-found": { title: "No profile found", advice: "Enrich Layer has no person for this identifier. Check the spelling or try their profile URL." },
-  "invalid-key": { title: "Enrich Layer refused this API key", advice: "Check the key in your Enrich Layer dashboard and save it again." },
-  credits: { title: "Out of Enrich Layer credits", advice: "Top up the account in your Enrich Layer dashboard, then try again." },
-  "top-up-limit": { title: "Auto top-up limit reached", advice: "Raise the limit or top up in your Enrich Layer dashboard, then try again." },
-  suspended: { title: "Account suspended", advice: "Contact support@enrichlayer.com." },
-  deleted: { title: "Account deleted", advice: "Contact support@enrichlayer.com." },
-  refused: { title: "Enrich Layer refused this key", advice: "Check the key's account in your Enrich Layer dashboard." },
-  "rate-limit": { title: "Too many lookups", advice: "Enrich Layer is rate limiting this key (trial accounts: 2 lookups a minute). Wait and try again." },
-  stale: { title: "No profile available", advice: "Enrich Layer could not return a profile for this person just now. Try again later." },
-  service: { title: "Enrich Layer is unavailable", advice: "Enrich Layer could not answer just now. Try again in a few minutes." },
-  network: { title: "Could not reach Enrich Layer", advice: "Check your connection and try again." },
-  timeout: { title: "Enrich Layer took too long", advice: "It did not answer within a minute. Try again." },
-};
-
-/** 403 kinds: the key's account cannot make lookups; the page and the agent show Enrich Layer's own reason. */
-export const ACCOUNT_PROBLEMS = ["credits", "top-up-limit", "suspended", "deleted", "refused"];
-
-/** A company profile's titles where they differ from a person's (companyErrorState). */
-export const COMPANY_ERROR_STATES = {
-  "bad-input": { title: "Enrich Layer could not read that company", advice: "Its company page could not be used for a profile. The free summary below is kept." },
-  "not-found": { title: "No company profile found", advice: "Enrich Layer has no profile for this company. The free summary below is kept." },
-  stale: { title: "No company profile available", advice: "Enrich Layer could not return a profile for this company just now. Try again later." },
-};
-/** The title and advice for a failed company profile. */
-export const companyErrorState = (kind) => COMPANY_ERROR_STATES[kind] ?? ERROR_STATES[kind] ?? ERROR_STATES.service;
-
-/** The EnrichError for a non-2xx response; `subject` names what a 404 did not find. */
-function errorFor(status, payload, subject = "Person") {
-  const description = payload?.description;
-  const said = typeof description === "string" && description.trim() ? description.trim().slice(0, 300) : "";
-  const make = (kind, fallback, details) => new EnrichError(kind, said || fallback, status, details);
-  if (status === 400) return make("bad-input", "Enrich Layer could not read that identifier.");
-  if (status === 401) return make("invalid-key", "Invalid API key.");
-  // 403: the key's account cannot make lookups; its documented reasons get their own titles, the text is Enrich Layer's.
-  if (status === 403 && /insufficient credits/i.test(said)) return make("credits", "Insufficient credits.");
-  if (status === 403 && /auto top.?up/i.test(said)) return make("top-up-limit", "Auto top-up limit reached.");
-  if (status === 403 && /suspended/i.test(said)) return make("suspended", "Account has been suspended.");
-  if (status === 403 && /deleted/i.test(said)) return make("deleted", "This account has been deleted.");
-  if (status === 403) return make("refused", "No reason given.");
-  if (status === 404) return make("not-found", `${subject} not found.`);
-  if (status === 409) return make("stale", "A fresh profile could not be fetched.");
-  if (status === 429) return make("rate-limit", "Rate limit exceeded.");
-  if (status === 500) return make("service", "Failed to fetch data.");
-  if (status === 503) return make("service", "Billing service unavailable.");
-  return make("service", `Enrich Layer returned HTTP ${status}.`);
-}
-
-/**
- * The request for one identifier: one identifier parameter, every optional section, and MAX_AGE_SECONDS (any cached
- * age) or, for a Refresh, FRESH_MAX_AGE_SECONDS.
- */
-export function personRequest(apiKey, identifier, { fresh = false } = {}) {
-  const url = new URL(API_URL);
-  url.searchParams.set(identifier.kind, identifier.value);
-  for (const section of OPTIONAL_SECTIONS) url.searchParams.set(section, "include");
-  url.searchParams.set("maxAgeSeconds", String(fresh ? FRESH_MAX_AGE_SECONDS : MAX_AGE_SECONDS));
-  return { method: "GET", url: url.href, headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" }, timeoutMs: REQUEST_TIMEOUT_MS };
-}
-
-/**
- * Exponential backoff after HTTP 429: no lookup goes out until the wait is over, which doubles with each
- * consecutive 429 (1, 2, 4 ... up to 16 minutes; trial keys allow 2 lookups a minute) and resets on success.
- */
-export function createBackoff({ baseMs = 60_000, maxMs = 960_000 } = {}) {
-  let strikes = 0;
-  let until = 0;
-  return {
-    waitMs: (now = Date.now()) => Math.max(0, until - now),
-    limited(now = Date.now()) {
-      strikes += 1;
-      until = now + Math.min(maxMs, baseMs * 2 ** (strikes - 1));
-      return until;
-    },
-    succeeded() { strikes = 0; until = 0; },
-  };
-}
-
-function waitText(ms) {
-  const seconds = Math.ceil(ms / 1000);
-  return seconds < 90 ? `${seconds} s` : `${Math.ceil(seconds / 60)} min`;
-}
-
-/**
- * One Person API lookup through Buzz's host. Resolves to { profile, creditCost, durationMs } (creditCost only when
- * Enrich Layer reported one; durationMs is how long the request took), or throws an EnrichError. With a backoff, a
- * lookup during the wait after a 429 throws without sending anything.
- */
-export async function lookupPerson(host, apiKey, identifier, { backoff, fresh = false, now = () => Date.now() } = {}) {
-  return requestProfile(host, apiKey, () => personRequest(apiKey, identifier, { fresh }), { backoff, now, subject: "Person" });
-}
-
-/**
- * The Company API request for one company page URL: every optional section, and MAX_AGE_SECONDS (any cached age) or,
- * for a Refresh, FRESH_MAX_AGE_SECONDS.
- */
-export function companyProfileRequest(apiKey, pageUrl, { fresh = false } = {}) {
-  const url = new URL(COMPANY_URL);
-  url.searchParams.set("url", pageUrl);
-  for (const section of COMPANY_OPTIONAL_SECTIONS) url.searchParams.set(section, "include");
-  url.searchParams.set("maxAgeSeconds", String(fresh ? FRESH_MAX_AGE_SECONDS : MAX_AGE_SECONDS));
-  return { method: "GET", url: url.href, headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" }, timeoutMs: REQUEST_TIMEOUT_MS };
-}
-
-/** One Company API lookup through Buzz's host, as lookupPerson: { profile, creditCost?, durationMs } or an EnrichError. */
-export async function lookupCompanyProfile(host, apiKey, pageUrl, { backoff, fresh = false, now = () => Date.now() } = {}) {
-  return requestProfile(host, apiKey, () => companyProfileRequest(apiKey, pageUrl, { fresh }), { backoff, now, subject: "Company" });
-}
-
-async function requestProfile(host, apiKey, makeRequest, { backoff, now, subject }) {
-  if (!apiKey) throw new EnrichError("no-key", "Add your Enrich Layer API key first.");
-  if (typeof host?.request !== "function") throw new EnrichError("network", "This Buzz cannot make network requests for plugins.");
-  const wait = backoff?.waitMs(now()) ?? 0;
-  if (wait > 0) throw new EnrichError("rate-limit", `Enrich Layer is rate limiting this key. Try again in ${waitText(wait)}.`, 429, { retryAt: now() + wait });
-  const started = now();
-  let response;
-  try {
-    response = await within(host.request(makeRequest()), LOOKUP_TIMEOUT_MS, () => { throw new EnrichError("timeout", "Enrich Layer did not answer in time."); });
-  } catch (error) {
-    if (error?.kind === "timeout") throw error;
-    throw new EnrichError("network", "Could not reach Enrich Layer.");
-  }
-  let payload = null;
-  try { payload = JSON.parse(response?.body ?? ""); } catch {}
-  const status = Number(response?.status);
-  const creditCost = creditCostOf(response?.headers);
-  if (status >= 200 && status < 300) {
-    if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status, { creditCost });
-    backoff?.succeeded();
-    const durationMs = Math.max(0, now() - started);
-    return creditCost === undefined ? { profile: payload, durationMs } : { profile: payload, creditCost, durationMs };
-  }
-  const error = errorFor(status, payload, subject);
-  if (creditCost !== undefined) error.creditCost = creditCost;
-  if (status === 429 && backoff) {
-    const retryAt = backoff.limited(now());
-    error.retryAt = retryAt;
-    error.message = `${error.message} Try again in ${waitText(retryAt - now())}.`;
-  }
-  throw error;
-}
-
-/** The company logo request for one website domain: the same company records, matched by domain. */
-export function companyLogoRequest(apiKey, domain) {
-  const url = new URL(COMPANY_LOGO_URL);
-  url.searchParams.set("q", domain);
-  return { method: "GET", url: url.href, headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" }, timeoutMs: REQUEST_TIMEOUT_MS };
-}
-
-/** The Company Search request for one name. */
-export function companySearchRequest(apiKey, name) {
-  const url = new URL(COMPANY_SEARCH_URL);
-  url.searchParams.set("q", name);
-  return { method: "GET", url: url.href, headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" }, timeoutMs: REQUEST_TIMEOUT_MS };
-}
-
-const lowerHost = (value) => (typeof value === "string" ? value.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/[/:?#].*$/, "") : "");
-
-/** A company page URL (https://<host>/company/<slug>), or "". */
-const COMPANY_PAGE = /^https:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,}\/company\/[^/?#\s]+\/?$/i;
-/**
- * The company page URL among a search result's top-level values, found by its shape (the response keeps it under a
- * network key of its own), or "". The Company API takes it to return the full profile.
- */
-export function companyPageUrl(item) {
-  if (!item || typeof item !== "object") return "";
-  return Object.values(item).map((value) => (typeof value === "string" ? value.trim() : "")).find((value) => COMPANY_PAGE.test(value)) ?? "";
-}
-
-/**
- * One company result as the plugin keeps it: name, logo (https only), domain { resolved, original, alternatives },
- * industry, employeeCount, location and pageUrl (companyPageUrl; for the Company API, never shown). Nothing else in
- * the response is read.
- */
-export function pickCompany(item) {
-  const text = (value) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 300) : "");
-  const domain = item?.domain && typeof item.domain === "object" ? item.domain : {};
-  const resolved = lowerHost(domain.resolved);
-  const original = lowerHost(domain.original);
-  return {
-    name: text(item?.companyName),
-    logoUrl: /^https:\/\//i.test(text(item?.logoUrl)) ? text(item.logoUrl) : "",
-    domain: { resolved, original, alternatives: (Array.isArray(domain.alternatives) ? domain.alternatives : []).map(lowerHost).filter(Boolean).slice(0, 20) },
-    industry: text(item?.industry),
-    employeeCount: Number.isFinite(item?.employeeCount) ? item.employeeCount : null,
-    location: companyLocation(item?.location),
-    pageUrl: companyPageUrl(item),
-  };
-}
-/**
- * A company's location as text: Enrich Layer sends { city, state, country } ("San Francisco, California, US", missing
- * parts skipped); a location kept as text by an earlier version stays as it is.
- */
-export function companyLocation(location) {
-  if (typeof location === "string") return location.trim().slice(0, 300);
-  if (!location || typeof location !== "object") return "";
-  return [location.city, location.state, location.country].filter((part) => typeof part === "string" && part.trim()).map((part) => part.trim()).join(", ").slice(0, 300);
-}
-/** A company name compared across sources: lower case, letters and digits only, legal suffixes (Inc, LLC, Ltd…) dropped. */
-export function companyNameKey(name) {
-  const words = String(name ?? "").toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
-  while (words.length > 1 && /^(inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|ag|sa|plc|bv|pty|srl|sas)$/.test(words.at(-1))) words.pop();
-  return words.join("");
-}
-/** A company's website domain: the resolved one, else the original. */
-export const companyDomain = (company) => company?.domain?.resolved || company?.domain?.original || "";
-/** Whether a company's resolved, original or alternative domains include `domain`. */
-export function companyHasDomain(company, domain) {
-  const d = company?.domain ?? {};
-  return [d.resolved, d.original, ...(d.alternatives ?? [])].some((item) => item === domain);
-}
-/** "1,200 employees" for a company's size; "" when unknown. */
-export function companySize(company) {
-  return Number.isFinite(company?.employeeCount) ? `${company.employeeCount.toLocaleString("en-US")} employee${company.employeeCount === 1 ? "" : "s"}` : "";
-}
-
-/**
- * One company search through Buzz's host for a parseCompanyQuery result. Resolves to
- * { companies, creditCost?, durationMs, closestByName? }. A name asks Company Search and keeps every company found
- * (picked). A website first asks the company logo endpoint, which resolves domains, and keeps the companies with that
- * domain (the resolved match first); with none, it asks Company Search for the site's main name and keeps those with the
- * domain; with still none, it returns Company Search's companies as closestByName. creditCost adds up what Enrich Layer
- * reported; durationMs is how long the requests took. Throws an EnrichError as lookupPerson does.
- */
-export async function searchCompanies(host, apiKey, query, { now = () => Date.now() } = {}) {
-  if (!apiKey) throw new EnrichError("no-key", "Add your Enrich Layer API key first.");
-  if (typeof host?.request !== "function") throw new EnrichError("network", "This Buzz cannot make network requests for plugins.");
-  const started = now();
-  const costs = [];
-  async function ask(request) {
-    let response;
-    try {
-      response = await within(host.request(request), LOOKUP_TIMEOUT_MS, () => { throw new EnrichError("timeout", "Enrich Layer did not answer in time."); });
-    } catch (error) {
-      if (error?.kind === "timeout") throw error;
-      throw new EnrichError("network", "Could not reach Enrich Layer.");
-    }
-    let payload = null;
-    try { payload = JSON.parse(response?.body ?? ""); } catch {}
-    const status = Number(response?.status);
-    const cost = creditCostOf(response?.headers);
-    if (cost !== undefined) costs.push(cost);
-    if (status === 404) return [];
-    if (!(status >= 200 && status < 300)) throw errorFor(status, payload);
-    if (!Array.isArray(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status);
-    return payload.filter((item) => item && typeof item === "object").map(pickCompany).filter((company) => company.name);
-  }
-  // A subdomain (app.acme.com) is also tried as its registrable domain (acme.com).
-  const domains = [query.domain, ...(query.registrable ? [query.registrable] : [])];
-  const withDomain = (companies) => companies.filter((company) => domains.some((domain) => companyHasDomain(company, domain)))
-    .sort((a, b) => Number(domains.includes(b.domain.resolved)) - Number(domains.includes(a.domain.resolved)));
-  const done = (companies, extra = {}) => ({ companies, ...(costs.length ? { creditCost: costs.reduce((sum, cost) => sum + cost, 0) } : {}),
-    durationMs: Math.max(0, now() - started), ...extra });
-  if (!query.domain) return done(await ask(companySearchRequest(apiKey, query.name)));
-  const resolved = withDomain(await ask(companyLogoRequest(apiKey, query.domain)));
-  if (resolved.length) return done(resolved);
-  if (query.registrable) {
-    const parent = withDomain(await ask(companyLogoRequest(apiKey, query.registrable)));
-    if (parent.length) return done(parent);
-  }
-  const byName = await ask(companySearchRequest(apiKey, query.name));
-  const matched = withDomain(byName);
-  return matched.length ? done(matched) : done(byName, byName.length ? { closestByName: true } : {});
-}
-
-/** The company history's localStorage key: companies opened, newest first, with their full profiles once enriched. */
-export const COMPANY_HISTORY_STORAGE = "enrichlayer.enrich.company-history.v1";
-/** Most companies the company history keeps. */
-export const COMPANY_HISTORY_MAX = 200;
-/** Announced on window when the company history changes, so every Enrich Layer instance in this document re-reads it. */
-export const COMPANY_HISTORY_EVENT = "enrichlayer.enrich.company-history";
-/** Most characters the stored company history may take (beside the person history's HISTORY_MAX_CHARS). */
-export const COMPANY_HISTORY_MAX_CHARS = 600_000;
-/** The key a company is kept under: company:<its domain>, or company:<its name> without one. */
-export const companyEntryKey = (company) => `company:${companyDomain(company) || company.name.toLowerCase()}`;
-
-const PROFILE_FIELDS = ["profile", "sections", "profileAt", "creditCost", "profileDurationMs", "private", "activitiesTrimmed"];
-/**
- * Whether a company entry holds the full Company API profile (marked sections: ALL_SECTIONS, as a person's lookup).
- * An entry with only the free search summary (any saved before 1.17.0, or from a search alone) is not enriched.
- */
-export const companyEnriched = (entry) => Boolean(entry?.profile) && entry.sections === ALL_SECTIONS;
-/** An entry without its full profile (the free summary stays), marked profileTrimmed. */
-function withoutProfile(entry) {
-  const out = { ...entry, profileTrimmed: true };
-  for (const field of PROFILE_FIELDS) delete out[field];
-  return out;
-}
-
-/**
- * The company entries that fit in maxChars of JSON. Over the cap, oldest first, older entries give up their posts
- * (activitiesTrimmed), then their full profiles (the free summary stays; profileTrimmed); then the oldest entries are
- * dropped. The newest keeps its profile unless it alone is over the cap.
- */
-export function fitCompanyHistory(entries, maxChars) {
-  const next = entries.slice();
-  const sizes = next.map((entry) => JSON.stringify(entry).length);
-  const total = () => sizes.reduce((sum, size) => sum + size, 0) + Math.max(0, next.length - 1) + 2;
-  const shrink = (from, to) => {
-    for (const step of [(entry) => (entry.profile?.activities ? { ...entry, profile: { ...entry.profile, activities: undefined }, activitiesTrimmed: true } : null),
-      (entry) => (entry.profile ? withoutProfile(entry) : null)]) {
-      for (let i = from; i >= to && total() > maxChars; i -= 1) {
-        const smaller = step(next[i]);
-        if (!smaller) continue;
-        next[i] = smaller;
-        sizes[i] = JSON.stringify(smaller).length;
-      }
-    }
-  };
-  shrink(next.length - 1, 1);
-  while (next.length > 1 && total() > maxChars) { next.pop(); sizes.pop(); }
-  if (next.length) shrink(0, 0);
-  return total() > maxChars ? [] : next;
-}
-
-/**
- * Companies opened on this computer, newest first, deduped by key: { key, at, company, durationMs?, profile?, sections?,
- * profileAt?, creditCost?, profileDurationMs?, private?, activitiesTrimmed?, profileTrimmed? }. company is pickCompany's
- * and durationMs how long the search that found it took; profile is the Company API's full response, marked sections:
- * ALL_SECTIONS (companyEnriched; enriched at profileAt,
- * creditCost and profileDurationMs as reported), private keeps it off the team. Storage errors and corrupt data never
- * throw; over COMPANY_HISTORY_MAX_CHARS older profiles give way (fitCompanyHistory).
- */
-export function createCompanyHistory(storage, { max = COMPANY_HISTORY_MAX, maxChars = COMPANY_HISTORY_MAX_CHARS, events } = {}) {
-  const listeners = new Set();
-  let cache = null;
-  const source = {};
-  const notify = () => { for (const listener of [...listeners]) listener(); };
-  const reread = () => { cache = null; notify(); };
-  const onHistoryEvent = (event) => { if (event?.detail?.source !== source) reread(); };
-  const onStorage = (event) => { if (event?.key === COMPANY_HISTORY_STORAGE || event?.key === null) reread(); };
-  const listen = typeof events?.addEventListener === "function";
-  if (listen) {
-    events.addEventListener(COMPANY_HISTORY_EVENT, onHistoryEvent);
-    events.addEventListener("storage", onStorage);
-  }
-  function announce() {
-    if (!listen) return;
-    try {
-      const Custom = events.CustomEvent ?? globalThis.CustomEvent;
-      events.dispatchEvent(new Custom(COMPANY_HISTORY_EVENT, { detail: { source } }));
-    } catch {}
-  }
-  const valid = (entry) => entry && typeof entry === "object" && typeof entry.key === "string" && /^company:./.test(entry.key) && Number.isFinite(entry.at)
-    && entry.company && typeof entry.company === "object" && typeof entry.company.name === "string" && entry.company.name;
-  const isProfile = (value) => value && typeof value === "object" && !Array.isArray(value);
-  function read() {
-    if (cache) return cache;
-    let parsed;
-    try { parsed = JSON.parse(storage?.getItem(COMPANY_HISTORY_STORAGE) ?? "[]"); } catch { parsed = []; }
-    const seen = new Set();
-    cache = (Array.isArray(parsed) ? parsed : []).filter((entry) => valid(entry) && !seen.has(entry.key) && seen.add(entry.key))
-      .map((entry) => ({ key: entry.key, at: entry.at, company: pickCompany({ ...entry.company, companyName: entry.company.name }),
-        ...(Number.isFinite(entry.durationMs) ? { durationMs: entry.durationMs } : {}),
-        // Only the full Company API lookup has ever saved a profile here, so one saved before the marker is full too.
-        ...(isProfile(entry.profile) ? { profile: entry.profile, sections: ALL_SECTIONS, profileAt: Number.isFinite(entry.profileAt) ? entry.profileAt : entry.at,
-          ...(Number.isFinite(entry.creditCost) ? { creditCost: entry.creditCost } : {}), ...(Number.isFinite(entry.profileDurationMs) ? { profileDurationMs: entry.profileDurationMs } : {}),
-          ...(entry.private === true ? { private: true } : {}), ...(entry.activitiesTrimmed === true ? { activitiesTrimmed: true } : {}) } : {}),
-        ...(entry.profileTrimmed === true && !isProfile(entry.profile) ? { profileTrimmed: true } : {}) }))
-      .sort((a, b) => b.at - a.at).slice(0, max);
-    return cache;
-  }
-  function write(entries) {
-    let next = fitCompanyHistory(entries.slice(0, max), maxChars);
-    for (;;) {
-      try { storage?.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify(next)); break; } catch { if (!next.length) break; next = next.slice(0, -1); }
-    }
-    cache = next;
-    notify();
-    announce();
-  }
-  const profileOf = (entry) => {
-    const out = {};
-    for (const field of PROFILE_FIELDS) if (entry?.[field] !== undefined) out[field] = entry[field];
-    return out;
-  };
-  return {
-    list: () => read(),
-    get: (key) => read().find((entry) => entry.key === key) ?? null,
-    /** Adds or refreshes one company and moves it to the top, keeping a full profile already kept for it; returns the entry. */
-    put(company, at = Date.now(), { durationMs } = {}) {
-      const key = companyEntryKey(company);
-      const kept = read().find((item) => item.key === key);
-      const entry = { key, at, company: { ...company, pageUrl: company.pageUrl || kept?.company.pageUrl || "" }, ...(Number.isFinite(durationMs) ? { durationMs } : {}), ...profileOf(kept) };
-      write([entry, ...read().filter((item) => item.key !== entry.key)]);
-      return read().find((item) => item.key === key) ?? entry;
-    },
-    /** Saves a company's full profile (the Company API's response) and moves it to the top; returns the entry. */
-    putProfile(company, profile, at = Date.now(), { creditCost, durationMs, private: isPrivate = false } = {}) {
-      const key = companyEntryKey(company);
-      const kept = read().find((item) => item.key === key);
-      const entry = { key, at, company, ...(Number.isFinite(kept?.durationMs) ? { durationMs: kept.durationMs } : {}), profile, sections: ALL_SECTIONS, profileAt: at,
-        ...(Number.isFinite(creditCost) ? { creditCost } : {}), ...(Number.isFinite(durationMs) ? { profileDurationMs: durationMs } : {}), ...(isPrivate ? { private: true } : {}) };
-      write([entry, ...read().filter((item) => item.key !== key)]);
-      return read().find((item) => item.key === key) ?? entry;
-    },
-    /** Keeps the company page URL found for a summary saved without one, in place; returns the entry or null. */
-    setPageUrl(key, pageUrl) {
-      const entries = read();
-      const found = entries.find((item) => item.key === key);
-      if (!found || !COMPANY_PAGE.test(pageUrl ?? "")) return null;
-      const entry = { ...found, company: { ...found.company, pageUrl } };
-      write(entries.map((item) => (item.key === key ? entry : item)));
-      return entry;
-    },
-    /** Marks one company profile shared (no longer private), in place; returns the entry or null. */
-    share(key) {
-      const entries = read();
-      const found = entries.find((item) => item.key === key);
-      if (!found?.profile) return null;
-      const { private: _private, ...entry } = found;
-      write(entries.map((item) => (item.key === key ? entry : item)));
-      return entry;
-    },
-    clear() {
-      try { storage?.removeItem(COMPANY_HISTORY_STORAGE); } catch {}
-      cache = [];
-      notify();
-      announce();
-    },
-    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-    dispose() {
-      if (!listen) return;
-      events.removeEventListener(COMPANY_HISTORY_EVENT, onHistoryEvent);
-      events.removeEventListener("storage", onStorage);
-    },
-  };
-}
-
+// src/profile.ts
 /** "Used 1 credit", from what Enrich Layer reported for a lookup. */
-export function creditText(cost) {
-  return `Used ${cost} credit${cost === 1 ? "" : "s"}`;
+function creditText(cost) {
+	return `Used ${cost} credit${cost === 1 ? "" : "s"}`;
 }
-
 /** "Took 0.9 s", "Took 12 s": how long an Enrich Layer request took (one decimal under 10 s). */
-export function durationText(ms) {
-  const tenths = Math.round(ms / 100) / 10;
-  return `Took ${tenths < 10 ? tenths.toFixed(1) : Math.round(ms / 1000)} s`;
+function durationText(ms) {
+	const tenths = Math.round(ms / 100) / 10;
+	return `Took ${tenths < 10 ? tenths.toFixed(1) : Math.round(ms / 1e3)} s`;
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// Response to view
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const str = (value) => (typeof value === "string" && value.trim() ? value.trim() : "");
-const arr = (value) => (Array.isArray(value) ? value : []);
-
+var MONTHS = [
+	"Jan",
+	"Feb",
+	"Mar",
+	"Apr",
+	"May",
+	"Jun",
+	"Jul",
+	"Aug",
+	"Sep",
+	"Oct",
+	"Nov",
+	"Dec"
+];
+var str = (value) => typeof value === "string" && value.trim() ? value.trim() : "";
+function arr(value) {
+	return list(value);
+}
+/** A filter keeping truthy items (as `filter(Boolean)`), typed as present. */
+var truthy = (value) => Boolean(value);
+/** A filter keeping the items whose `field` is non-blank text (str), typed as present. */
+var withText = (field) => (item) => Boolean(str(item?.[field]));
 /** "2022-03" → "Mar 2022"; "2019" → "2019"; Enrich Layer dates are YYYY, YYYY-MM or YYYY-MM-DD. */
-export function formatDate(value) {
-  const match = /^(\d{4})(?:-(\d{2}))?/.exec(str(value));
-  if (!match) return "";
-  const month = match[2] ? MONTHS[Number(match[2]) - 1] : "";
-  return month ? `${month} ${match[1]}` : match[1];
+function formatDate(value) {
+	const match = /^(\d{4})(?:-(\d{2}))?/.exec(str(value));
+	if (!match) return "";
+	const month = match[2] ? MONTHS[Number(match[2]) - 1] : "";
+	return month ? `${month} ${match[1]}` : match[1];
 }
 /** An ISO date and time as "Nov 28, 2026" (UTC, as Enrich Layer records it); "" when unreadable. */
-export function formatDay(value) {
-  const time = Date.parse(str(value));
-  return Number.isFinite(time) ? new Date(time).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "";
+function formatDay(value) {
+	const time = Date.parse(str(value));
+	return Number.isFinite(time) ? new Date(time).toLocaleDateString("en-US", {
+		month: "short",
+		day: "numeric",
+		year: "numeric",
+		timeZone: "UTC"
+	}) : "";
 }
-export function dateRange(start, end, { open = "Present" } = {}) {
-  const from = formatDate(start);
-  const to = formatDate(end);
-  if (!from && !to) return "";
-  if (!to) return from ? `${from} – ${open}` : "";
-  return from ? `${from} – ${to}` : to;
+function dateRange(start, end, { open = "Present" } = {}) {
+	const from = formatDate(start);
+	const to = formatDate(end);
+	if (!from && !to) return "";
+	if (!to) return from ? `${from} – ${open}` : "";
+	return from ? `${from} – ${to}` : to;
 }
-
-export function locationText(location) {
-  if (!location || typeof location !== "object") return "";
-  return str(location.rawLocationString) || [location.city, location.stateFullName ?? location.state, location.countryFullName ?? location.country].map(str).filter(Boolean).join(", ");
+function locationText(location) {
+	if (!isRecord(location)) return "";
+	return str(location.rawLocationString) || [
+		location.city,
+		location.stateFullName ?? location.state,
+		location.countryFullName ?? location.country
+	].map(str).filter(Boolean).join(", ");
 }
-
 /** An https URL to show as a link; "" for anything else, and for a profile-path URL (/in/<handle>, never linked). */
-const withUrl = (url) => (/^https:\/\//i.test(str(url)) && !/^https:\/\/[^/]+\/in\//i.test(str(url)) ? str(url) : "");
-const SLUG_URLS = { twitter: (s) => `https://x.com/${s}`, facebook: (s) => `https://www.facebook.com/${s}`, github: (s) => `https://github.com/${s}` };
+var withUrl = (url) => /^https:\/\//i.test(str(url)) && !/^https:\/\/[^/]+\/in\//i.test(str(url)) ? str(url) : "";
+var SLUG_URLS = {
+	twitter: (s) => `https://x.com/${s}`,
+	facebook: (s) => `https://www.facebook.com/${s}`,
+	github: (s) => `https://github.com/${s}`
+};
 /** A profile URL for one network: contactInformation.socialLinks first, else built from the slug. */
 function socialUrl(p, network) {
-  const link = withUrl(p.contactInformation?.socialLinks?.[`${network}Url`]);
-  const slug = str(p.slug?.[network]);
-  return link || (slug && SLUG_URLS[network] ? SLUG_URLS[network](encodeURIComponent(slug)) : "");
+	const link = withUrl(p.contactInformation?.socialLinks?.[`${network}Url`]);
+	const slug = str(p.slug?.[network]);
+	return link || (slug && SLUG_URLS[network] ? SLUG_URLS[network](encodeURIComponent(slug)) : "");
 }
-
 /**
- * The profile's photo: profileImageUrl's twitter, then github, then its first other https URL (Enrich Layer keeps the
- * main photo there under a network key of its own).
- */
-export function profileImage(p) {
-  const images = p?.profileImageUrl && typeof p.profileImageUrl === "object" ? p.profileImageUrl : {};
-  return [images.twitter, images.github, ...Object.values(images)].map(withUrl).find(Boolean) ?? "";
+* The profile's photo: profileImageUrl's twitter, then github, then its first other https URL (Enrich Layer keeps the
+* main photo there under a network key of its own).
+*/
+function profileImage(p) {
+	const images = p?.profileImageUrl && typeof p.profileImageUrl === "object" ? p.profileImageUrl : {};
+	return [
+		images.twitter,
+		images.github,
+		...Object.values(images)
+	].map(withUrl).find(Boolean) ?? "";
 }
-
 /** What the history row and the panel header show for one profile. */
-export function profileSummary(profile, identifier) {
-  const p = profile ?? {};
-  const name = str(p.fullName) || [p.firstName, p.lastName].map(str).filter(Boolean).join(" ") || identifier?.label || "Unknown person";
-  const current = arr(p.experience).find((item) => !str(item?.endDate) && str(item?.company?.name));
-  const currentCompanies = arr(p.currentCompanies).map(str).filter(Boolean);
-  const company = currentCompanies[0] || str(current?.company?.name);
-  const links = [["Twitter", socialUrl(p, "twitter")], ["Facebook", socialUrl(p, "facebook")], ["GitHub", socialUrl(p, "github")], ["Website", withUrl(p.websiteUrl)]]
-    .filter(([, url]) => url).map(([label, url]) => ({ label, url }));
-  return {
-    name,
-    headline: str(p.headline) || [str(p.jobTitle), company].filter(Boolean).join(" at "),
-    company,
-    currentCompanies,
-    location: locationText(p.location),
-    avatar: profileImage(p),
-    links,
-    updatedAt: str(p.meta?.updatedAt),
-    activityAt: str(p.meta?.activityAt),
-    experienceRestrictedOn: str(p.meta?.experienceRestrictedOn),
-  };
+function profileSummary(profile, identifier) {
+	const p = profile ?? {};
+	const name = str(p.fullName) || [p.firstName, p.lastName].map(str).filter(Boolean).join(" ") || identifier?.label || "Unknown person";
+	const current = arr(p.experience).find((item) => !str(item?.endDate) && str(item?.company?.name));
+	const currentCompanies = arr(p.currentCompanies).map(str).filter(Boolean);
+	const company = currentCompanies[0] || str(current?.company?.name);
+	const links = [
+		["Twitter", socialUrl(p, "twitter")],
+		["Facebook", socialUrl(p, "facebook")],
+		["GitHub", socialUrl(p, "github")],
+		["Website", withUrl(p.websiteUrl)]
+	].filter(([, url]) => url).map(([label, url]) => ({
+		label,
+		url
+	}));
+	return {
+		name,
+		headline: str(p.headline) || [str(p.jobTitle), company].filter(Boolean).join(" at "),
+		company,
+		currentCompanies,
+		location: locationText(p.location),
+		avatar: profileImage(p),
+		links,
+		updatedAt: str(p.meta?.updatedAt),
+		activityAt: str(p.meta?.activityAt),
+		experienceRestrictedOn: str(p.meta?.experienceRestrictedOn)
+	};
 }
-
-/** Posts newest first (by publishedDate, YYYY[-MM[-DD]]), undated posts last, as Enrich Layer documents them. */
-export function postsNewestFirst(posts) {
-  return arr(posts).filter((post) => str(post?.title))
-    .map((post, i) => ({ post, i, date: str(post.publishedDate) }))
-    .sort((a, b) => (a.date && b.date ? b.date.localeCompare(a.date) : a.date ? -1 : b.date ? 1 : 0) || a.i - b.i)
-    .map(({ post }) => post);
+function postsNewestFirst(posts) {
+	return list(posts).filter((post) => isRecord(post) && Boolean(str(post.title))).map((post, i) => ({
+		post,
+		i,
+		date: str(post.publishedDate)
+	})).sort((a, b) => (a.date && b.date ? b.date.localeCompare(a.date) : a.date ? -1 : b.date ? 1 : 0) || a.i - b.i).map(({ post }) => post);
 }
-
-const words = (list) => arr(list).map((word) => str(word).replace(/_/g, " ")).filter(Boolean);
-const capital = (text) => (text ? text[0].toUpperCase() + text.slice(1) : "");
-const count = (n, one, many = `${one}s`) => (Number.isFinite(n) ? `${n.toLocaleString("en-US")} ${n === 1 ? one : many}` : "");
-const join = (...parts) => parts.flat().filter(Boolean).join(" · ");
-const DOMAIN_EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]{2,}$/;
-
+var words = (items) => arr(items).map((word) => str(word).replace(/_/g, " ")).filter(Boolean);
+var capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : "";
+var count = (n, one, many = `${one}s`) => finite(n) ? `${n.toLocaleString("en-US")} ${n === 1 ? one : many}` : "";
+var join = (...parts) => parts.flat().filter(Boolean).join(" · ");
+var DOMAIN_EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]{2,}$/;
 /**
- * The panel's sections, in reading order, each { title, text?, items?, chips?, limit? } where an item is
- * { title, subtitle, meta, extra, body, url } (url is https, mailto: or tel:), chips a list of words, and limit how
- * many items show before "Show all". Empty sections, items without a title and empty fields are left out.
- */
-export function profileSections(profile) {
-  const p = profile ?? {};
-  const sections = [];
-  const add = (title, items, options = {}) => { if (items.length) sections.push({ title, items, ...options }); };
-  const chips = (title, list) => { const chipList = words(list); if (chipList.length) sections.push({ title, chips: chipList }); };
-  if (str(p.about)) sections.push({ title: "About", text: str(p.about) });
-
-  const contact = p.contactInformation ?? {};
-  add("Contact", [
-    ...arr(contact.emails).filter((e) => str(e?.email)).map((e) => ({
-      title: str(e.email),
-      url: DOMAIN_EMAIL.test(str(e.email)) ? `mailto:${str(e.email)}` : "",
-      subtitle: str(e.type) ? `${capital(str(e.type))} email` : "Email",
-      meta: join(capital(str(e.validity)), formatDay(e.validatedAt) ? `checked ${formatDay(e.validatedAt)}` : ""),
-    })),
-    ...arr(contact.phoneNumbers).map(str).filter(Boolean).map((phone) => ({ title: phone, subtitle: "Phone", url: /\d/.test(phone) ? `tel:${phone.replace(/[^\d+]/g, "")}` : "" })),
-    ...[["Twitter", socialUrl(p, "twitter")], ["Facebook", socialUrl(p, "facebook")], ["GitHub", socialUrl(p, "github")], ["Website", withUrl(p.websiteUrl)]]
-      .filter(([, url]) => url).map(([network, url]) => ({ title: url.replace(/^https:\/\/(www\.)?/i, "").replace(/\/$/, ""), subtitle: network, url })),
-  ]);
-
-  add("Experience", arr(p.experience).filter(Boolean).map((e) => ({
-    title: str(e.title) || str(e.company?.name) || "Role",
-    subtitle: str(e.title) ? str(e.company?.name) : "",
-    meta: join(dateRange(e.startDate, e.endDate), str(e.location)),
-    extra: join(capital(words(e.employmentType).join(", ")), capital(words(e.seniority).join(", ")), capital(words(e.jobFunction).join(", ")),
-      e.isDecisionMaker === true ? "Decision maker" : "", arr(e.company?.industries).map((i) => str(i?.value)).filter(Boolean).join(", ")),
-    body: str(e.description),
-    url: withUrl(e.company?.websiteUrl),
-  })));
-  add("Education", arr(p.education).filter(Boolean).map((e) => ({
-    title: str(e.school?.name) || "School",
-    subtitle: [str(e.degreeName), str(e.fieldOfStudy)].filter(Boolean).join(", "),
-    meta: join(dateRange(e.startDate, e.endDate, { open: "" }).replace(/ – $/, ""), str(e.grade)),
-    body: [str(e.activities), str(e.description)].filter(Boolean).join("\n"),
-  })));
-
-  const insight = p.careerInsight ?? {};
-  const salary = insight.estimatedSalary;
-  const seniority = insight.seniority ?? {};
-  const money = (n) => `$${Math.round(n).toLocaleString("en-US")}`;
-  const years = (n) => (Number.isFinite(n) ? `${n} year${n === 1 ? "" : "s"}` : "");
-  const careerItems = [
-    Number.isFinite(seniority.totalExperienceYears) || Number.isFinite(seniority.currentTenureYears) || Number.isFinite(seniority.averageTenureYears) || seniority.isInfluencer === true
-      ? { title: "Seniority", subtitle: join(years(seniority.totalExperienceYears) && `${years(seniority.totalExperienceYears)} in total`,
-        years(seniority.currentTenureYears) && `${years(seniority.currentTenureYears)} in the current role`,
-        years(seniority.averageTenureYears) && `${years(seniority.averageTenureYears)} per role on average`, seniority.isInfluencer === true ? "Influencer" : "") } : null,
-    Number.isFinite(salary?.min) || Number.isFinite(salary?.max) ? { title: "Estimated salary", subtitle: [salary.min, salary.max].filter(Number.isFinite).map(money).join(" – ") } : null,
-  ].filter(Boolean);
-  const skills = words(insight.skills);
-  if (careerItems.length || skills.length) sections.push({ title: "Skills and career", ...(careerItems.length ? { items: careerItems } : {}), ...(skills.length ? { chips: skills } : {}) });
-
-  add("Certifications", arr(p.certifications).filter(Boolean).map((c) => ({
-    title: str(c.name) || "Certification",
-    subtitle: str(c.organization?.name) || str(c.displaySource),
-    meta: dateRange(c.startDate, c.endDate, { open: "" }).replace(/ – $/, ""),
-    extra: str(c.licenseNumber) ? `License ${str(c.licenseNumber)}` : "",
-    url: withUrl(c.url),
-  })));
-  const a = p.accomplishments ?? {};
-  add("Projects", arr(a.projects).filter(Boolean).map((x) => ({ title: str(x.title), meta: dateRange(x.startDate, x.endDate), body: str(x.description), url: withUrl(x.url) })));
-  add("Honors and awards", arr(a.honorsAwards).filter(Boolean).map((x) => ({ title: str(x.title), subtitle: str(x.issuer), meta: formatDate(x.issuedDate), body: str(x.description) })));
-  add("Publications", arr(a.publications).filter(Boolean).map((x) => ({ title: str(x.title), subtitle: str(x.publisher), meta: formatDate(x.publishedDate), body: str(x.description), url: withUrl(x.url) })));
-  add("Patents", arr(a.patents).filter(Boolean).map((x) => ({ title: str(x.title), subtitle: str(x.issuer), meta: formatDate(x.issuedDate),
-    extra: join(str(x.patentNumber) ? `Patent ${str(x.patentNumber)}` : "", str(x.applicationNumber) ? `Application ${str(x.applicationNumber)}` : ""), body: str(x.description), url: withUrl(x.url) })));
-  add("Organizations", arr(a.organizations).filter(Boolean).map((x) => ({ title: str(x.name), subtitle: str(x.position), meta: dateRange(x.startDate, x.endDate), body: str(x.description) })));
-  add("Courses", arr(a.courses).filter(Boolean).map((x) => ({ title: str(x.name), subtitle: str(x.number) })));
-  add("Test scores", arr(a.testScores).filter(Boolean).map((x) => ({ title: str(x.name), subtitle: str(x.score), meta: formatDate(x.date), body: str(x.description) })));
-  add("Volunteering", arr(p.volunteering).filter(Boolean).map((v) => ({
-    title: str(v.title) || str(v.organization?.name) || "Volunteering",
-    subtitle: str(v.title) ? str(v.organization?.name) : "",
-    meta: join(dateRange(v.startDate, v.endDate), capital(str(v.cause).replace(/_/g, " "))),
-    body: str(v.description),
-  })));
-  add("Languages", arr(p.languages).filter((l) => str(l?.name)).map((l) => ({ title: str(l.name), subtitle: str(l.proficiency) })));
-  chips("Interests", p.interests);
-  chips("Industries", arr(p.industries).map((i) => i?.value));
-  add("Groups", arr(p.groups).filter((g) => str(g?.name)).map((g) => ({ title: str(g.name) })), { limit: 10 });
-  add("Recommendations", arr(p.recommendations).map(str).filter(Boolean).map((text) => ({ title: "Recommendation", body: text })), { limit: 3 });
-
-  const github = p.developerProfile?.github;
-  if (github && str(github.username)) {
-    add("Developer profile", [{ title: `GitHub · ${str(github.username)}`, url: `https://github.com/${encodeURIComponent(str(github.username))}`,
-      subtitle: join(count(github.publicReposCount, "public repository", "public repositories"), count(github.publicGistsCount, "gist"),
-        count(github.followersCount, "follower"), Number.isFinite(github.followingCount) ? `${github.followingCount.toLocaleString("en-US")} following` : "",
-        count(github.contributionsCount, "contribution")),
-      meta: words(github.languages).join(", ") }]);
-  }
-
-  add("Recent activity", postsNewestFirst(p.activities?.posts).map((x) => ({ title: str(x.title),
-    meta: join(formatDate(x.publishedDate), count(x.likes, "like"), count(x.comments, "comment")) })), { limit: 5 });
-  add("Articles", arr(p.activities?.articles).filter((x) => str(x?.title)).map((x) => ({ title: str(x.title), subtitle: str(x.author), meta: formatDate(x.publishedDate) })), { limit: 5 });
-
-  const reach = [["twitter", "Twitter"], ["facebook", "Facebook"], ["github", "GitHub"]].map(([network, title]) => {
-    const followers = p.socialPresence?.followers?.[network];
-    const connections = p.socialPresence?.connections?.[network];
-    const subtitle = join(count(followers, "follower"), Number.isFinite(connections) ? `${connections.toLocaleString("en-US")} connections` : "");
-    return subtitle ? { title, subtitle } : null;
-  }).filter(Boolean);
-  const overTime = (list) => arr(list).filter((x) => str(x?.date) && (Number.isFinite(x.value) || str(x.value)))
-    .map((x) => `${formatDate(x.date)}: ${Number.isFinite(x.value) ? x.value.toLocaleString("en-US") : str(x.value)}`);
-  const followerHistory = overTime(p.socialPresence?.followerCountOverTime);
-  add("Reach", [...reach, followerHistory.length ? { title: "Followers over time", subtitle: followerHistory.join(" · ") } : null].filter(Boolean));
-  add("Earlier headlines", arr(p.headlineOverTime).filter((x) => str(x?.date) && str(String(x.value ?? ""))).map((x) => ({ title: String(x.value).trim(), meta: formatDate(x.date) })), { limit: 5 });
-  add("Details", [["Middle name", str(p.middleName)], ["Nickname", str(p.nickname)], ["Suffix", str(p.suffix)], ["Gender", capital(str(p.gender))]]
-    .filter(([, value]) => value).map(([title, subtitle]) => ({ title, subtitle })));
-
-  const person = (r) => ({ title: str(r.name), subtitle: join(str(r.headline), str(r.location)) });
-  add("Similar names", arr(p.similarNames).filter((r) => str(r?.name)).map(person), { limit: 5, compact: true });
-  add("People also viewed", arr(p.relatedProfiles).filter((r) => str(r?.name)).map(person), { limit: 5, compact: true });
-  return sections.map((section) => (section.items ? { ...section, items: section.items.filter((item) => item.title) } : section))
-    .filter((section) => !section.items || section.items.length || section.chips);
+* The panel's sections, in reading order, each { title, text?, items?, chips?, limit? } where an item is
+* { title, subtitle, meta, extra, body, url } (url is https, mailto: or tel:), chips a list of words, and limit how
+* many items show before "Show all". Empty sections, items without a title and empty fields are left out.
+*/
+function profileSections(profile) {
+	const p = profile ?? {};
+	const sections = [];
+	const add = (title, items, options = {}) => {
+		if (items.length) sections.push({
+			title,
+			items,
+			...options
+		});
+	};
+	const chips = (title, items) => {
+		const chipList = words(items);
+		if (chipList.length) sections.push({
+			title,
+			chips: chipList
+		});
+	};
+	if (str(p.about)) sections.push({
+		title: "About",
+		text: str(p.about)
+	});
+	const contact = p.contactInformation ?? {};
+	add("Contact", [
+		...arr(contact.emails).filter(withText("email")).map((e) => ({
+			title: str(e.email),
+			url: DOMAIN_EMAIL.test(str(e.email)) ? `mailto:${str(e.email)}` : "",
+			subtitle: str(e.type) ? `${capital(str(e.type))} email` : "Email",
+			meta: join(capital(str(e.validity)), formatDay(e.validatedAt) ? `checked ${formatDay(e.validatedAt)}` : "")
+		})),
+		...arr(contact.phoneNumbers).map(str).filter(Boolean).map((phone) => ({
+			title: phone,
+			subtitle: "Phone",
+			url: /\d/.test(phone) ? `tel:${phone.replace(/[^\d+]/g, "")}` : ""
+		})),
+		...[
+			["Twitter", socialUrl(p, "twitter")],
+			["Facebook", socialUrl(p, "facebook")],
+			["GitHub", socialUrl(p, "github")],
+			["Website", withUrl(p.websiteUrl)]
+		].filter(([, url]) => url).map(([network, url]) => ({
+			title: url.replace(/^https:\/\/(www\.)?/i, "").replace(/\/$/, ""),
+			subtitle: network,
+			url
+		}))
+	]);
+	add("Experience", arr(p.experience).filter(truthy).map((e) => ({
+		title: str(e.title) || str(e.company?.name) || "Role",
+		subtitle: str(e.title) ? str(e.company?.name) : "",
+		meta: join(dateRange(e.startDate, e.endDate), str(e.location)),
+		extra: join(capital(words(e.employmentType).join(", ")), capital(words(e.seniority).join(", ")), capital(words(e.jobFunction).join(", ")), e.isDecisionMaker === true ? "Decision maker" : "", arr(e.company?.industries).map((i) => str(i?.value)).filter(Boolean).join(", ")),
+		body: str(e.description),
+		url: withUrl(e.company?.websiteUrl)
+	})));
+	add("Education", arr(p.education).filter(truthy).map((e) => ({
+		title: str(e.school?.name) || "School",
+		subtitle: [str(e.degreeName), str(e.fieldOfStudy)].filter(Boolean).join(", "),
+		meta: join(dateRange(e.startDate, e.endDate, { open: "" }).replace(/ – $/, ""), str(e.grade)),
+		body: [str(e.activities), str(e.description)].filter(Boolean).join("\n")
+	})));
+	const insight = p.careerInsight ?? {};
+	const salary = insight.estimatedSalary;
+	const seniority = insight.seniority ?? {};
+	const money = (n) => `$${Math.round(n).toLocaleString("en-US")}`;
+	const years = (n) => finite(n) ? `${n} year${n === 1 ? "" : "s"}` : "";
+	const careerItems = [Number.isFinite(seniority.totalExperienceYears) || Number.isFinite(seniority.currentTenureYears) || Number.isFinite(seniority.averageTenureYears) || seniority.isInfluencer === true ? {
+		title: "Seniority",
+		subtitle: join(years(seniority.totalExperienceYears) && `${years(seniority.totalExperienceYears)} in total`, years(seniority.currentTenureYears) && `${years(seniority.currentTenureYears)} in the current role`, years(seniority.averageTenureYears) && `${years(seniority.averageTenureYears)} per role on average`, seniority.isInfluencer === true ? "Influencer" : "")
+	} : null, finite(salary?.min) || finite(salary?.max) ? {
+		title: "Estimated salary",
+		subtitle: [salary.min, salary.max].filter(finite).map(money).join(" – ")
+	} : null].filter(truthy);
+	const skills = words(insight.skills);
+	if (careerItems.length || skills.length) sections.push({
+		title: "Skills and career",
+		...careerItems.length ? { items: careerItems } : {},
+		...skills.length ? { chips: skills } : {}
+	});
+	add("Certifications", arr(p.certifications).filter(truthy).map((c) => ({
+		title: str(c.name) || "Certification",
+		subtitle: str(c.organization?.name) || str(c.displaySource),
+		meta: dateRange(c.startDate, c.endDate, { open: "" }).replace(/ – $/, ""),
+		extra: str(c.licenseNumber) ? `License ${str(c.licenseNumber)}` : "",
+		url: withUrl(c.url)
+	})));
+	const a = p.accomplishments ?? {};
+	add("Projects", arr(a.projects).filter(truthy).map((x) => ({
+		title: str(x.title),
+		meta: dateRange(x.startDate, x.endDate),
+		body: str(x.description),
+		url: withUrl(x.url)
+	})));
+	add("Honors and awards", arr(a.honorsAwards).filter(truthy).map((x) => ({
+		title: str(x.title),
+		subtitle: str(x.issuer),
+		meta: formatDate(x.issuedDate),
+		body: str(x.description)
+	})));
+	add("Publications", arr(a.publications).filter(truthy).map((x) => ({
+		title: str(x.title),
+		subtitle: str(x.publisher),
+		meta: formatDate(x.publishedDate),
+		body: str(x.description),
+		url: withUrl(x.url)
+	})));
+	add("Patents", arr(a.patents).filter(truthy).map((x) => ({
+		title: str(x.title),
+		subtitle: str(x.issuer),
+		meta: formatDate(x.issuedDate),
+		extra: join(str(x.patentNumber) ? `Patent ${str(x.patentNumber)}` : "", str(x.applicationNumber) ? `Application ${str(x.applicationNumber)}` : ""),
+		body: str(x.description),
+		url: withUrl(x.url)
+	})));
+	add("Organizations", arr(a.organizations).filter(truthy).map((x) => ({
+		title: str(x.name),
+		subtitle: str(x.position),
+		meta: dateRange(x.startDate, x.endDate),
+		body: str(x.description)
+	})));
+	add("Courses", arr(a.courses).filter(truthy).map((x) => ({
+		title: str(x.name),
+		subtitle: str(x.number)
+	})));
+	add("Test scores", arr(a.testScores).filter(truthy).map((x) => ({
+		title: str(x.name),
+		subtitle: str(x.score),
+		meta: formatDate(x.date),
+		body: str(x.description)
+	})));
+	add("Volunteering", arr(p.volunteering).filter(truthy).map((v) => ({
+		title: str(v.title) || str(v.organization?.name) || "Volunteering",
+		subtitle: str(v.title) ? str(v.organization?.name) : "",
+		meta: join(dateRange(v.startDate, v.endDate), capital(str(v.cause).replace(/_/g, " "))),
+		body: str(v.description)
+	})));
+	add("Languages", arr(p.languages).filter(withText("name")).map((l) => ({
+		title: str(l.name),
+		subtitle: str(l.proficiency)
+	})));
+	chips("Interests", p.interests);
+	chips("Industries", arr(p.industries).map((i) => i?.value));
+	add("Groups", arr(p.groups).filter(withText("name")).map((g) => ({ title: str(g.name) })), { limit: 10 });
+	add("Recommendations", arr(p.recommendations).map(str).filter(Boolean).map((text) => ({
+		title: "Recommendation",
+		body: text
+	})), { limit: 3 });
+	const github = p.developerProfile?.github;
+	if (github && str(github.username)) add("Developer profile", [{
+		title: `GitHub · ${str(github.username)}`,
+		url: `https://github.com/${encodeURIComponent(str(github.username))}`,
+		subtitle: join(count(github.publicReposCount, "public repository", "public repositories"), count(github.publicGistsCount, "gist"), count(github.followersCount, "follower"), finite(github.followingCount) ? `${github.followingCount.toLocaleString("en-US")} following` : "", count(github.contributionsCount, "contribution")),
+		meta: words(github.languages).join(", ")
+	}]);
+	add("Recent activity", postsNewestFirst(p.activities?.posts).map((x) => ({
+		title: str(x.title),
+		meta: join(formatDate(x.publishedDate), count(x.likes, "like"), count(x.comments, "comment"))
+	})), { limit: 5 });
+	add("Articles", arr(p.activities?.articles).filter(withText("title")).map((x) => ({
+		title: str(x.title),
+		subtitle: str(x.author),
+		meta: formatDate(x.publishedDate)
+	})), { limit: 5 });
+	const reach = [
+		["twitter", "Twitter"],
+		["facebook", "Facebook"],
+		["github", "GitHub"]
+	].map(([network, title]) => {
+		const followers = p.socialPresence?.followers?.[network];
+		const connections = p.socialPresence?.connections?.[network];
+		const subtitle = join(count(followers, "follower"), finite(connections) ? `${connections.toLocaleString("en-US")} connections` : "");
+		return subtitle ? {
+			title,
+			subtitle
+		} : null;
+	}).filter(truthy);
+	const overTime = (items) => arr(items).filter((x) => Boolean(str(x?.date) && (finite(x?.value) || str(x?.value)))).map((x) => `${formatDate(x.date)}: ${finite(x.value) ? x.value.toLocaleString("en-US") : str(x.value)}`);
+	const followerHistory = overTime(p.socialPresence?.followerCountOverTime);
+	add("Reach", [...reach, followerHistory.length ? {
+		title: "Followers over time",
+		subtitle: followerHistory.join(" · ")
+	} : null].filter(truthy));
+	add("Earlier headlines", arr(p.headlineOverTime).filter((x) => Boolean(str(x?.date) && str(String(x?.value ?? "")))).map((x) => ({
+		title: String(x.value).trim(),
+		meta: formatDate(x.date)
+	})), { limit: 5 });
+	add("Details", [
+		["Middle name", str(p.middleName)],
+		["Nickname", str(p.nickname)],
+		["Suffix", str(p.suffix)],
+		["Gender", capital(str(p.gender))]
+	].filter(([, value]) => value).map(([title, subtitle]) => ({
+		title,
+		subtitle
+	})));
+	const person = (r) => ({
+		title: str(r.name),
+		subtitle: join(str(r.headline), str(r.location))
+	});
+	add("Similar names", arr(p.similarNames).filter(withText("name")).map(person), {
+		limit: 5,
+		compact: true
+	});
+	add("People also viewed", arr(p.relatedProfiles).filter(withText("name")).map(person), {
+		limit: 5,
+		compact: true
+	});
+	return sections.map((section) => section.items ? {
+		...section,
+		items: section.items.filter((item) => item.title)
+	} : section).filter((section) => !section.items || section.items.length || section.chips);
 }
-
 /** Drops nulls, empty strings, empty lists and objects, and the keys in `noise`, recursively. */
 function prune(value, noise) {
-  if (Array.isArray(value)) { const list = value.map((item) => prune(item, noise)).filter((item) => item !== undefined); return list.length ? list : undefined; }
-  if (value && typeof value === "object") {
-    const out = {};
-    for (const [key, child] of Object.entries(value)) {
-      if (noise.has(key)) continue;
-      const kept = prune(child, noise);
-      if (kept !== undefined) out[key] = kept;
-    }
-    return Object.keys(out).length ? out : undefined;
-  }
-  if (value === null || value === undefined || (typeof value === "string" && !value.trim())) return undefined;
-  return value;
+	if (Array.isArray(value)) {
+		const kept = value.map((item) => prune(item, noise)).filter((item) => item !== void 0);
+		return kept.length ? kept : void 0;
+	}
+	if (isRecord(value)) {
+		const out = {};
+		for (const [key, child] of Object.entries(value)) {
+			if (noise.has(key)) continue;
+			const kept = prune(child, noise);
+			if (kept !== void 0) out[key] = kept;
+		}
+		return Object.keys(out).length ? out : void 0;
+	}
+	if (value === null || value === void 0 || typeof value === "string" && !value.trim()) return void 0;
+	return value;
 }
 /** Image URLs, map coordinates and source ids: nothing an answer about a person uses. */
-const AGENT_NOISE = new Set(["profileImageUrl", "backgroundImageUrl", "logoUrl", "avatarUrl", "imageUrl", "coordinates", "schoolId", "organizationId"]);
+var AGENT_NOISE = /* @__PURE__ */ new Set([
+	"profileImageUrl",
+	"backgroundImageUrl",
+	"logoUrl",
+	"avatarUrl",
+	"imageUrl",
+	"coordinates",
+	"schoolId",
+	"organizationId"
+]);
 /** The response's per-network maps, and the networks the agent may see in them (others are left out). */
-const NETWORK_MAPS = new Set(["slug", "socialLinks", "followers", "connections", "companyInfo"]);
-const AGENT_NETWORKS = new Set(["twitter", "facebook", "github", "crunchbase", "total", "twitterUrl", "facebookUrl", "githubUrl", "websiteUrl"]);
-/** The profile without per-network entries outside AGENT_NETWORKS, links or url fields to profile-path URLs (recursively). */
+var NETWORK_MAPS = /* @__PURE__ */ new Set([
+	"slug",
+	"socialLinks",
+	"followers",
+	"connections",
+	"companyInfo"
+]);
+var AGENT_NETWORKS = /* @__PURE__ */ new Set([
+	"twitter",
+	"facebook",
+	"github",
+	"crunchbase",
+	"total",
+	"twitterUrl",
+	"facebookUrl",
+	"githubUrl",
+	"websiteUrl"
+]);
 function agentSafe(value, parent) {
-  if (Array.isArray(value)) return value.map((item) => agentSafe(item));
-  if (value && typeof value === "object") {
-    const out = {};
-    for (const [key, child] of Object.entries(value)) {
-      if (NETWORK_MAPS.has(parent) && !AGENT_NETWORKS.has(key)) continue;
-      if (typeof child === "string" && /^(?:https?:\/\/)?[^/\s]+\/in\//i.test(child.trim())) continue;
-      out[key] = agentSafe(child, key);
-    }
-    return out;
-  }
-  return value;
+	if (Array.isArray(value)) return value.map((item) => agentSafe(item));
+	if (isRecord(value)) {
+		const out = {};
+		for (const [key, child] of Object.entries(value)) {
+			if (NETWORK_MAPS.has(parent) && !AGENT_NETWORKS.has(key)) continue;
+			if (typeof child === "string" && /^(?:https?:\/\/)?[^/\s]+\/in\//i.test(child.trim())) continue;
+			out[key] = agentSafe(child, key);
+		}
+		return out;
+	}
+	return value;
 }
-
 /**
- * What the agent gets back: the whole profile, compact (no empty fields, images or coordinates), with its posts cut
- * to the newest AGENT_MAX_POSTS (postsOmitted says how many more there are), led by who the person is.
- */
-export function agentProfile(profile, identifier) {
-  const s = profileSummary(profile, identifier);
-  const p = agentSafe(profile ?? {});
-  const posts = postsNewestFirst(p.activities?.posts);
-  if (p.activities) p.activities = { ...p.activities, posts: posts.slice(0, AGENT_MAX_POSTS) };
-  const out = prune({
-    identifier: identifier.label,
-    name: s.name,
-    location: s.location,
-    profile: p,
-    postsOmitted: posts.length > AGENT_MAX_POSTS ? posts.length - AGENT_MAX_POSTS : undefined,
-  }, AGENT_NOISE);
-  return out;
+* What the agent gets back: the whole profile, compact (no empty fields, images or coordinates), with its posts cut
+* to the newest AGENT_MAX_POSTS (postsOmitted says how many more there are), led by who the person is.
+*/
+function agentProfile(profile, identifier) {
+	const s = profileSummary(profile, identifier);
+	const p = agentSafe(profile ?? {});
+	const activities = p.activities;
+	const posts = postsNewestFirst(isRecord(activities) ? activities.posts : void 0);
+	if (activities) p.activities = {
+		...activities,
+		posts: posts.slice(0, 20)
+	};
+	return prune({
+		identifier: identifier.label,
+		name: s.name,
+		location: s.location,
+		profile: p,
+		postsOmitted: posts.length > 20 ? posts.length - 20 : void 0
+	}, AGENT_NOISE);
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// Company profiles (the Company API's response) to view
-
+function timeAgo(at, now = Date.now()) {
+	const seconds = Math.max(0, Math.round((now - at) / 1e3));
+	if (seconds < 60) return "just now";
+	const minutes = Math.round(seconds / 60);
+	if (minutes < 60) return `${minutes} min ago`;
+	const hours = Math.round(minutes / 60);
+	if (hours < 24) return `${hours} h ago`;
+	const days = Math.round(hours / 24);
+	if (days < 30) return `${days} d ago`;
+	return new Date(at).toLocaleDateString("en-US", {
+		month: "short",
+		day: "numeric",
+		year: "numeric"
+	});
+}
+/** "Dec 3, 2026" for a time in ms. */
+function dayOf(at) {
+	return new Date(at).toLocaleDateString("en-US", {
+		month: "short",
+		day: "numeric",
+		year: "numeric"
+	});
+}
+function initials(name) {
+	return name.split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((word) => [...word][0]?.toUpperCase() ?? "").join("") || "?";
+}
+// src/history.ts
+function validEntry(entry) {
+	return entry && typeof entry === "object" && typeof entry.key === "string" && /^(profile|email):./.test(entry.key) && (entry.kind === "profile" || entry.kind === "email") && typeof entry.value === "string" && Number.isFinite(entry.at) && (entry.profile && typeof entry.profile === "object" && !Array.isArray(entry.profile) || entry.profile === void 0 && entry.error && typeof entry.error === "object" && typeof entry.error.kind === "string" && typeof entry.error.message === "string");
+}
+/** The entry with its posts and articles cut to `keep` each (newest first), marked activitiesTrimmed. */
+function trimActivities(entry, keep) {
+	const activities = entry.profile.activities;
+	const profile = {
+		...entry.profile,
+		activities: {
+			...activities,
+			posts: postsNewestFirst(activities?.posts).slice(0, keep),
+			articles: arr(activities?.articles).slice(0, keep)
+		}
+	};
+	if (!keep) delete profile.activities;
+	return {
+		...entry,
+		profile,
+		activitiesTrimmed: true
+	};
+}
+/**
+* The entries that fit in maxChars of JSON. Over the cap, older lookups give up their posts and articles first:
+* oldest first, each is cut to the newest HISTORY_TRIMMED_ACTIVITIES posts and articles, then, if still over, oldest
+* first, each loses them altogether (both marked activitiesTrimmed); then the oldest lookups are dropped. The newest
+* lookup, the one just made, keeps its posts unless it alone is over the cap; is it still, nothing is kept.
+*/
+function fitHistory(entries, maxChars) {
+	const next = entries.slice();
+	const sizes = next.map((entry) => JSON.stringify(entry).length);
+	const total = () => sizes.reduce((sum, size) => sum + size, 0) + Math.max(0, next.length - 1) + 2;
+	const trim = (from, to) => {
+		for (const keep of [5, 0]) for (let i = from; i >= to && total() > maxChars; i -= 1) {
+			const activities = next[i].profile?.activities;
+			if (!(keep ? arr(activities?.posts).length > keep || arr(activities?.articles).length > keep : activities !== void 0)) continue;
+			next[i] = trimActivities(next[i], keep);
+			sizes[i] = JSON.stringify(next[i]).length;
+		}
+	};
+	trim(next.length - 1, 1);
+	while (next.length > 1 && total() > maxChars) {
+		next.pop();
+		sizes.pop();
+	}
+	if (next.length) trim(0, 0);
+	return total() > maxChars ? [] : next;
+}
+/**
+* The lookup history: lookups, newest first, deduped by identifier key. An entry is
+* { key, kind, value, label, at, profile, sections?, creditCost?, durationMs?, private?, activitiesTrimmed? } where profile
+* is Enrich Layer's response, durationMs how long its request took, sections is ALL_SECTIONS for a lookup made with every optional section, private marks a lookup kept off
+* the team and activitiesTrimmed one whose posts were cut to fit (fitHistory), or, for a lookup that failed and has no
+* profile yet, { key, kind, value, label, at, error: { kind, message }, private? } (never shared). Storage errors and
+* corrupt data never throw: unreadable data reads as an empty history, invalid entries are dropped.
+*
+* With `events` (the window), every write is announced with a HISTORY_EVENT, and a HISTORY_EVENT from another store
+* or a `storage` event for the history re-reads it and notifies subscribers: Buzz can run more than one copy of the
+* plugin in one window (an update replaces it while the old copy's buttons and panels still draw), and each must see
+* what the others saved. `dispose` stops listening.
+*/
+function createHistory(storage, { max = 200, maxChars = HISTORY_MAX_CHARS, events } = {}) {
+	const listeners = /* @__PURE__ */ new Set();
+	let cache = null;
+	const source = {};
+	const notify = () => {
+		for (const listener of [...listeners]) listener();
+	};
+	const reread = () => {
+		cache = null;
+		notify();
+	};
+	const onHistoryEvent = (event) => {
+		if (event?.detail?.source !== source) reread();
+	};
+	const onStorage = (event) => {
+		if (event?.key === "enrichlayer.enrich.history.v1" || event?.key === null) reread();
+	};
+	const listen = typeof events?.addEventListener === "function";
+	if (listen) {
+		events.addEventListener(HISTORY_EVENT, onHistoryEvent);
+		events.addEventListener("storage", onStorage);
+	}
+	function announce() {
+		if (!listen) return;
+		try {
+			const Custom = events.CustomEvent ?? globalThis.CustomEvent;
+			events.dispatchEvent(new Custom(HISTORY_EVENT, { detail: { source } }));
+		} catch {}
+	}
+	function read() {
+		if (cache) return cache;
+		let parsed;
+		try {
+			parsed = JSON.parse(storage?.getItem("enrichlayer.enrich.history.v1") ?? "[]");
+		} catch {
+			parsed = [];
+		}
+		const seen = /* @__PURE__ */ new Set();
+		cache = (Array.isArray(parsed) ? parsed : []).filter((entry) => validEntry(entry) && !seen.has(entry.key) && seen.add(entry.key)).map(withHandleLabel).sort((a, b) => b.at - a.at).slice(0, max);
+		return cache;
+	}
+	function write(entries) {
+		let next = fitHistory(entries.slice(0, max), maxChars);
+		let text = JSON.stringify(next);
+		for (;;) try {
+			storage?.setItem(HISTORY_STORAGE, text);
+			break;
+		} catch {
+			if (!next.length) break;
+			next = next.slice(0, -1);
+			text = JSON.stringify(next);
+		}
+		cache = next;
+		notify();
+		announce();
+	}
+	return {
+		list: () => read(),
+		get: (key) => read().find((entry) => entry.key === key) ?? null,
+		/** Adds or refreshes one lookup and moves it to the top. */
+		put(identifier, profile, at = Date.now(), { creditCost, durationMs, private: isPrivate = false } = {}) {
+			const entry = {
+				key: identifier.key,
+				kind: identifier.kind,
+				value: identifier.value,
+				label: identifier.label,
+				at,
+				profile,
+				sections: "all",
+				...Number.isFinite(creditCost) ? { creditCost } : {},
+				...Number.isFinite(durationMs) ? { durationMs } : {},
+				...isPrivate ? { private: true } : {}
+			};
+			write([entry, ...read().filter((item) => item.key !== entry.key)]);
+			return entry;
+		},
+		/** Records a failed lookup at the top, unless a profile for this person is already kept; returns the entry or null. */
+		fail(identifier, error, at = Date.now(), { private: isPrivate = false } = {}) {
+			if (read().some((item) => item.key === identifier.key && item.profile)) return null;
+			const entry = {
+				key: identifier.key,
+				kind: identifier.kind,
+				value: identifier.value,
+				label: identifier.label,
+				at,
+				error: {
+					kind: String(error.kind),
+					message: String(error.message ?? "")
+				},
+				...isPrivate ? { private: true } : {}
+			};
+			write([entry, ...read().filter((item) => item.key !== entry.key)]);
+			return entry;
+		},
+		/** Drops a recorded failure (a lookup since found elsewhere); a kept profile stays. */
+		forgetFailure(key) {
+			if (read().some((item) => item.key === key && !item.profile)) write(read().filter((item) => item.key !== key));
+		},
+		/** Marks one lookup shared (no longer private), in place; returns the entry or null. */
+		share(key) {
+			const entries = read();
+			const found = entries.find((item) => item.key === key);
+			if (!found?.profile) return null;
+			const { private: _private, ...entry } = found;
+			write(entries.map((item) => item.key === key ? entry : item));
+			return entry;
+		},
+		clear() {
+			try {
+				storage?.removeItem(HISTORY_STORAGE);
+			} catch {}
+			cache = [];
+			notify();
+			announce();
+		},
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+		dispose() {
+			if (!listen) return;
+			events.removeEventListener(HISTORY_EVENT, onHistoryEvent);
+			events.removeEventListener("storage", onStorage);
+		}
+	};
+}
+// src/timing.ts
+/** Settles as `promise`, or with `onTimeout()` (its value, or its throw) after `ms`. */
+function within(promise, ms, onTimeout) {
+	let timer;
+	return Promise.race([Promise.resolve(promise), new Promise((resolve, reject) => {
+		timer = setTimeout(() => {
+			try {
+				resolve(onTimeout());
+			} catch (error) {
+				reject(error);
+			}
+		}, ms);
+	})]).finally(() => clearTimeout(timer));
+}
+// src/api.ts
+/** Why a lookup failed: kind picks the page's state, message is the person-readable reason. */
+var EnrichError = class extends Error {
+	constructor(kind, message, status, details = {}) {
+		super(message);
+		this.name = "EnrichError";
+		this.kind = kind;
+		this.status = status;
+		if (Number.isFinite(details.retryAt)) this.retryAt = details.retryAt;
+		if (Number.isFinite(details.creditCost)) this.creditCost = details.creditCost;
+	}
+};
+/** Credits Enrich Layer charged for one response (its X-EnrichLayer-Credit-Cost header), or undefined when absent. */
+function creditCostOf(headers) {
+	if (!headers || typeof headers !== "object") return void 0;
+	const name = Object.keys(headers).find((key) => key.toLowerCase() === "x-enrichlayer-credit-cost");
+	const fields = headers;
+	const value = name === void 0 ? NaN : Number(String(fields[name]).trim());
+	return Number.isFinite(value) && value >= 0 && String(fields[name]).trim() !== "" ? value : void 0;
+}
+/** The page's title and advice for each failure kind (Enrich Layer v3's documented error responses). */
+var ERROR_STATES = {
+	"no-key": {
+		title: "Add your API key",
+		advice: "Add your Enrich Layer API key on the Enrich Layer page first."
+	},
+	"bad-input": {
+		title: "Enrich Layer could not read that identifier",
+		advice: "Check the profile URL or email and try again."
+	},
+	"not-found": {
+		title: "No profile found",
+		advice: "Enrich Layer has no person for this identifier. Check the spelling or try their profile URL."
+	},
+	"invalid-key": {
+		title: "Enrich Layer refused this API key",
+		advice: "Check the key in your Enrich Layer dashboard and save it again."
+	},
+	credits: {
+		title: "Out of Enrich Layer credits",
+		advice: "Top up the account in your Enrich Layer dashboard, then try again."
+	},
+	"top-up-limit": {
+		title: "Auto top-up limit reached",
+		advice: "Raise the limit or top up in your Enrich Layer dashboard, then try again."
+	},
+	suspended: {
+		title: "Account suspended",
+		advice: "Contact support@enrichlayer.com."
+	},
+	deleted: {
+		title: "Account deleted",
+		advice: "Contact support@enrichlayer.com."
+	},
+	refused: {
+		title: "Enrich Layer refused this key",
+		advice: "Check the key's account in your Enrich Layer dashboard."
+	},
+	"rate-limit": {
+		title: "Too many lookups",
+		advice: "Enrich Layer is rate limiting this key (trial accounts: 2 lookups a minute). Wait and try again."
+	},
+	stale: {
+		title: "No profile available",
+		advice: "Enrich Layer could not return a profile for this person just now. Try again later."
+	},
+	service: {
+		title: "Enrich Layer is unavailable",
+		advice: "Enrich Layer could not answer just now. Try again in a few minutes."
+	},
+	network: {
+		title: "Could not reach Enrich Layer",
+		advice: "Check your connection and try again."
+	},
+	timeout: {
+		title: "Enrich Layer took too long",
+		advice: "It did not answer within a minute. Try again."
+	}
+};
+/** 403 kinds: the key's account cannot make lookups; the page and the agent show Enrich Layer's own reason. */
+var ACCOUNT_PROBLEMS = [
+	"credits",
+	"top-up-limit",
+	"suspended",
+	"deleted",
+	"refused"
+];
+/** A company profile's titles where they differ from a person's (companyErrorState). */
+var COMPANY_ERROR_STATES = {
+	"bad-input": {
+		title: "Enrich Layer could not read that company",
+		advice: "Its company page could not be used for a profile. The free summary below is kept."
+	},
+	"not-found": {
+		title: "No company profile found",
+		advice: "Enrich Layer has no profile for this company. The free summary below is kept."
+	},
+	stale: {
+		title: "No company profile available",
+		advice: "Enrich Layer could not return a profile for this company just now. Try again later."
+	}
+};
+/** The title and advice for a failed company profile. */
+var companyErrorState = (kind) => COMPANY_ERROR_STATES[kind] ?? ERROR_STATES[kind] ?? ERROR_STATES.service;
+/** The EnrichError for a non-2xx response; `subject` names what a 404 did not find. */
+function errorFor(status, payload, subject = "Person") {
+	const description = payload?.description;
+	const said = typeof description === "string" && description.trim() ? description.trim().slice(0, 300) : "";
+	const make = (kind, fallback, details) => new EnrichError(kind, said || fallback, status, details);
+	if (status === 400) return make("bad-input", "Enrich Layer could not read that identifier.");
+	if (status === 401) return make("invalid-key", "Invalid API key.");
+	if (status === 403 && /insufficient credits/i.test(said)) return make("credits", "Insufficient credits.");
+	if (status === 403 && /auto top.?up/i.test(said)) return make("top-up-limit", "Auto top-up limit reached.");
+	if (status === 403 && /suspended/i.test(said)) return make("suspended", "Account has been suspended.");
+	if (status === 403 && /deleted/i.test(said)) return make("deleted", "This account has been deleted.");
+	if (status === 403) return make("refused", "No reason given.");
+	if (status === 404) return make("not-found", `${subject} not found.`);
+	if (status === 409) return make("stale", "A fresh profile could not be fetched.");
+	if (status === 429) return make("rate-limit", "Rate limit exceeded.");
+	if (status === 500) return make("service", "Failed to fetch data.");
+	if (status === 503) return make("service", "Billing service unavailable.");
+	return make("service", `Enrich Layer returned HTTP ${status}.`);
+}
+/**
+* The request for one identifier: one identifier parameter, every optional section, and MAX_AGE_SECONDS (any cached
+* age) or, for a Refresh, FRESH_MAX_AGE_SECONDS.
+*/
+function personRequest(apiKey, identifier, { fresh = false } = {}) {
+	const url = new URL(API_URL);
+	url.searchParams.set(identifier.kind, identifier.value);
+	for (const section of OPTIONAL_SECTIONS) url.searchParams.set(section, "include");
+	url.searchParams.set("maxAgeSeconds", String(fresh ? 0 : MAX_AGE_SECONDS));
+	return {
+		method: "GET",
+		url: url.href,
+		headers: {
+			Authorization: `Bearer ${apiKey}`,
+			Accept: "application/json"
+		},
+		timeoutMs: REQUEST_TIMEOUT_MS
+	};
+}
+/**
+* Exponential backoff after HTTP 429: no lookup goes out until the wait is over, which doubles with each
+* consecutive 429 (1, 2, 4 ... up to 16 minutes; trial keys allow 2 lookups a minute) and resets on success.
+*/
+function createBackoff({ baseMs = 6e4, maxMs = 96e4 } = {}) {
+	let strikes = 0;
+	let until = 0;
+	return {
+		waitMs: (now = Date.now()) => Math.max(0, until - now),
+		limited(now = Date.now()) {
+			strikes += 1;
+			until = now + Math.min(maxMs, baseMs * 2 ** (strikes - 1));
+			return until;
+		},
+		succeeded() {
+			strikes = 0;
+			until = 0;
+		}
+	};
+}
+function waitText(ms) {
+	const seconds = Math.ceil(ms / 1e3);
+	return seconds < 90 ? `${seconds} s` : `${Math.ceil(seconds / 60)} min`;
+}
+async function lookupPerson(host, apiKey, identifier, { backoff, fresh = false, now = () => Date.now() } = {}) {
+	return requestProfile(host, apiKey, () => personRequest(apiKey, identifier, { fresh }), {
+		backoff,
+		now,
+		subject: "Person"
+	});
+}
+/**
+* The Company API request for one company page URL: every optional section, and MAX_AGE_SECONDS (any cached age) or,
+* for a Refresh, FRESH_MAX_AGE_SECONDS.
+*/
+function companyProfileRequest(apiKey, pageUrl, { fresh = false } = {}) {
+	const url = new URL(COMPANY_URL);
+	url.searchParams.set("url", pageUrl);
+	for (const section of COMPANY_OPTIONAL_SECTIONS) url.searchParams.set(section, "include");
+	url.searchParams.set("maxAgeSeconds", String(fresh ? 0 : MAX_AGE_SECONDS));
+	return {
+		method: "GET",
+		url: url.href,
+		headers: {
+			Authorization: `Bearer ${apiKey}`,
+			Accept: "application/json"
+		},
+		timeoutMs: REQUEST_TIMEOUT_MS
+	};
+}
+/** One Company API lookup through Buzz's host, as lookupPerson: { profile, creditCost?, durationMs } or an EnrichError. */
+async function lookupCompanyProfile(host, apiKey, pageUrl, { backoff, fresh = false, now = () => Date.now() } = {}) {
+	return requestProfile(host, apiKey, () => companyProfileRequest(apiKey, pageUrl, { fresh }), {
+		backoff,
+		now,
+		subject: "Company"
+	});
+}
+async function requestProfile(host, apiKey, makeRequest, { backoff, now, subject }) {
+	if (!apiKey) throw new EnrichError("no-key", "Add your Enrich Layer API key first.");
+	if (typeof host?.request !== "function") throw new EnrichError("network", "This Buzz cannot make network requests for plugins.");
+	const wait = backoff?.waitMs(now()) ?? 0;
+	if (wait > 0) throw new EnrichError("rate-limit", `Enrich Layer is rate limiting this key. Try again in ${waitText(wait)}.`, 429, { retryAt: now() + wait });
+	const started = now();
+	let response;
+	try {
+		response = await within(host.request(makeRequest()), LOOKUP_TIMEOUT_MS, () => {
+			throw new EnrichError("timeout", "Enrich Layer did not answer in time.");
+		});
+	} catch (error) {
+		if (error?.kind === "timeout") throw error;
+		throw new EnrichError("network", "Could not reach Enrich Layer.");
+	}
+	let payload = null;
+	try {
+		payload = JSON.parse(response?.body ?? "");
+	} catch {}
+	const status = Number(response?.status);
+	const creditCost = creditCostOf(response?.headers);
+	if (status >= 200 && status < 300) {
+		if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status, { creditCost });
+		backoff?.succeeded();
+		const durationMs = Math.max(0, now() - started);
+		return creditCost === void 0 ? {
+			profile: payload,
+			durationMs
+		} : {
+			profile: payload,
+			creditCost,
+			durationMs
+		};
+	}
+	const error = errorFor(status, payload, subject);
+	if (creditCost !== void 0) error.creditCost = creditCost;
+	if (status === 429 && backoff) {
+		const retryAt = backoff.limited(now());
+		error.retryAt = retryAt;
+		error.message = `${error.message} Try again in ${waitText(retryAt - now())}.`;
+	}
+	throw error;
+}
+/** The company logo request for one website domain: the same company records, matched by domain. */
+function companyLogoRequest(apiKey, domain) {
+	const url = new URL(COMPANY_LOGO_URL);
+	url.searchParams.set("q", domain);
+	return {
+		method: "GET",
+		url: url.href,
+		headers: {
+			Authorization: `Bearer ${apiKey}`,
+			Accept: "application/json"
+		},
+		timeoutMs: REQUEST_TIMEOUT_MS
+	};
+}
+/** The Company Search request for one name. */
+function companySearchRequest(apiKey, name) {
+	const url = new URL(COMPANY_SEARCH_URL);
+	url.searchParams.set("q", name);
+	return {
+		method: "GET",
+		url: url.href,
+		headers: {
+			Authorization: `Bearer ${apiKey}`,
+			Accept: "application/json"
+		},
+		timeoutMs: REQUEST_TIMEOUT_MS
+	};
+}
+var lowerHost = (value) => typeof value === "string" ? value.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/[/:?#].*$/, "") : "";
+/** A company page URL (https://<host>/company/<slug>), or "". */
+var COMPANY_PAGE = /^https:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,}\/company\/[^/?#\s]+\/?$/i;
+/**
+* The company page URL among a search result's top-level values, found by its shape (the response keeps it under a
+* network key of its own), or "". The Company API takes it to return the full profile.
+*/
+function companyPageUrl(item) {
+	if (!item || typeof item !== "object") return "";
+	return Object.values(item).map((value) => typeof value === "string" ? value.trim() : "").find((value) => COMPANY_PAGE.test(value)) ?? "";
+}
+/**
+* One company result as the plugin keeps it: name, logo (https only), domain { resolved, original, alternatives },
+* industry, employeeCount, location and pageUrl (companyPageUrl; for the Company API, never shown). Nothing else in
+* the response is read.
+*/
+function pickCompany(item) {
+	const text = (value) => typeof value === "string" && value.trim() ? value.trim().slice(0, 300) : "";
+	const domain = item?.domain && typeof item.domain === "object" ? item.domain : {};
+	const resolved = lowerHost(domain.resolved);
+	const original = lowerHost(domain.original);
+	return {
+		name: text(item?.companyName),
+		logoUrl: /^https:\/\//i.test(text(item?.logoUrl)) ? text(item.logoUrl) : "",
+		domain: {
+			resolved,
+			original,
+			alternatives: (Array.isArray(domain.alternatives) ? domain.alternatives : []).map(lowerHost).filter(Boolean).slice(0, 20)
+		},
+		industry: text(item?.industry),
+		employeeCount: Number.isFinite(item?.employeeCount) ? item.employeeCount : null,
+		location: companyLocation(item?.location),
+		pageUrl: companyPageUrl(item)
+	};
+}
+/**
+* A company's location as text: Enrich Layer sends { city, state, country } ("San Francisco, California, US", missing
+* parts skipped); a location kept as text by an earlier version stays as it is.
+*/
+function companyLocation(location) {
+	if (typeof location === "string") return location.trim().slice(0, 300);
+	if (!location || typeof location !== "object") return "";
+	return [
+		location.city,
+		location.state,
+		location.country
+	].filter((part) => typeof part === "string" && part.trim()).map((part) => part.trim()).join(", ").slice(0, 300);
+}
+/** A company name compared across sources: lower case, letters and digits only, legal suffixes (Inc, LLC, Ltd…) dropped. */
+function companyNameKey(name) {
+	const words = String(name ?? "").toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
+	while (words.length > 1 && /^(inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|ag|sa|plc|bv|pty|srl|sas)$/.test(words.at(-1))) words.pop();
+	return words.join("");
+}
+/** A company's website domain: the resolved one, else the original. */
+var companyDomain = (company) => company?.domain?.resolved || company?.domain?.original || "";
+/** Whether a company's resolved, original or alternative domains include `domain`. */
+function companyHasDomain(company, domain) {
+	const d = company?.domain ?? {};
+	return [
+		d.resolved,
+		d.original,
+		...d.alternatives ?? []
+	].some((item) => item === domain);
+}
+/** "1,200 employees" for a company's size; "" when unknown. */
+function companySize(company) {
+	return Number.isFinite(company?.employeeCount) ? `${company.employeeCount.toLocaleString("en-US")} employee${company.employeeCount === 1 ? "" : "s"}` : "";
+}
+/**
+* One company search through Buzz's host for a parseCompanyQuery result. Resolves to
+* { companies, creditCost?, durationMs, closestByName? }. A name asks Company Search and keeps every company found
+* (picked). A website first asks the company logo endpoint, which resolves domains, and keeps the companies with that
+* domain (the resolved match first); with none, it asks Company Search for the site's main name and keeps those with the
+* domain; with still none, it returns Company Search's companies as closestByName. creditCost adds up what Enrich Layer
+* reported; durationMs is how long the requests took. Throws an EnrichError as lookupPerson does.
+*/
+async function searchCompanies(host, apiKey, query, { now = () => Date.now() } = {}) {
+	if (!apiKey) throw new EnrichError("no-key", "Add your Enrich Layer API key first.");
+	if (typeof host?.request !== "function") throw new EnrichError("network", "This Buzz cannot make network requests for plugins.");
+	const started = now();
+	const costs = [];
+	async function ask(request) {
+		let response;
+		try {
+			response = await within(host.request(request), LOOKUP_TIMEOUT_MS, () => {
+				throw new EnrichError("timeout", "Enrich Layer did not answer in time.");
+			});
+		} catch (error) {
+			if (error?.kind === "timeout") throw error;
+			throw new EnrichError("network", "Could not reach Enrich Layer.");
+		}
+		let payload = null;
+		try {
+			payload = JSON.parse(response?.body ?? "");
+		} catch {}
+		const status = Number(response?.status);
+		const cost = creditCostOf(response?.headers);
+		if (cost !== void 0) costs.push(cost);
+		if (status === 404) return [];
+		if (!(status >= 200 && status < 300)) throw errorFor(status, payload);
+		if (!Array.isArray(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status);
+		return payload.filter((item) => item && typeof item === "object").map(pickCompany).filter((company) => company.name);
+	}
+	const domains = [query.domain, ...query.registrable ? [query.registrable] : []];
+	const withDomain = (companies) => companies.filter((company) => domains.some((domain) => companyHasDomain(company, domain))).sort((a, b) => Number(domains.includes(b.domain.resolved)) - Number(domains.includes(a.domain.resolved)));
+	const done = (companies, extra = {}) => ({
+		companies,
+		...costs.length ? { creditCost: costs.reduce((sum, cost) => sum + cost, 0) } : {},
+		durationMs: Math.max(0, now() - started),
+		...extra
+	});
+	if (!query.domain) return done(await ask(companySearchRequest(apiKey, query.name)));
+	const resolved = withDomain(await ask(companyLogoRequest(apiKey, query.domain)));
+	if (resolved.length) return done(resolved);
+	if (query.registrable) {
+		const parent = withDomain(await ask(companyLogoRequest(apiKey, query.registrable)));
+		if (parent.length) return done(parent);
+	}
+	const byName = await ask(companySearchRequest(apiKey, query.name));
+	const matched = withDomain(byName);
+	return matched.length ? done(matched) : done(byName, byName.length ? { closestByName: true } : {});
+}
+// src/company-history.ts
+/** The company history's localStorage key: companies opened, newest first, with their full profiles once enriched. */
+var COMPANY_HISTORY_STORAGE = "enrichlayer.enrich.company-history.v1";
+/** Most companies the company history keeps. */
+var COMPANY_HISTORY_MAX = 200;
+/** Announced on window when the company history changes, so every Enrich Layer instance in this document re-reads it. */
+var COMPANY_HISTORY_EVENT = "enrichlayer.enrich.company-history";
+/** Most characters the stored company history may take (beside the person history's HISTORY_MAX_CHARS). */
+var COMPANY_HISTORY_MAX_CHARS = 6e5;
+/** The key a company is kept under: company:<its domain>, or company:<its name> without one. */
+var companyEntryKey = (company) => `company:${companyDomain(company) || company.name.toLowerCase()}`;
+var PROFILE_FIELDS = [
+	"profile",
+	"sections",
+	"profileAt",
+	"creditCost",
+	"profileDurationMs",
+	"private",
+	"activitiesTrimmed"
+];
+/**
+* Whether a company entry holds the full Company API profile (marked sections: ALL_SECTIONS, as a person's lookup).
+* An entry with only the free search summary (any saved before 1.17.0, or from a search alone) is not enriched.
+*/
+var companyEnriched = (entry) => Boolean(entry?.profile) && entry.sections === "all";
+/** An entry without its full profile (the free summary stays), marked profileTrimmed. */
+function withoutProfile(entry) {
+	const out = {
+		...entry,
+		profileTrimmed: true
+	};
+	for (const field of PROFILE_FIELDS) delete out[field];
+	return out;
+}
+/**
+* The company entries that fit in maxChars of JSON. Over the cap, oldest first, older entries give up their posts
+* (activitiesTrimmed), then their full profiles (the free summary stays; profileTrimmed); then the oldest entries are
+* dropped. The newest keeps its profile unless it alone is over the cap.
+*/
+function fitCompanyHistory(entries, maxChars) {
+	const next = entries.slice();
+	const sizes = next.map((entry) => JSON.stringify(entry).length);
+	const total = () => sizes.reduce((sum, size) => sum + size, 0) + Math.max(0, next.length - 1) + 2;
+	const shrink = (from, to) => {
+		for (const step of [(entry) => entry.profile?.activities ? {
+			...entry,
+			profile: {
+				...entry.profile,
+				activities: void 0
+			},
+			activitiesTrimmed: true
+		} : null, (entry) => entry.profile ? withoutProfile(entry) : null]) for (let i = from; i >= to && total() > maxChars; i -= 1) {
+			const smaller = step(next[i]);
+			if (!smaller) continue;
+			next[i] = smaller;
+			sizes[i] = JSON.stringify(smaller).length;
+		}
+	};
+	shrink(next.length - 1, 1);
+	while (next.length > 1 && total() > maxChars) {
+		next.pop();
+		sizes.pop();
+	}
+	if (next.length) shrink(0, 0);
+	return total() > maxChars ? [] : next;
+}
+/**
+* Companies opened on this computer, newest first, deduped by key: { key, at, company, durationMs?, profile?, sections?,
+* profileAt?, creditCost?, profileDurationMs?, private?, activitiesTrimmed?, profileTrimmed? }. company is pickCompany's
+* and durationMs how long the search that found it took; profile is the Company API's full response, marked sections:
+* ALL_SECTIONS (companyEnriched; enriched at profileAt,
+* creditCost and profileDurationMs as reported), private keeps it off the team. Storage errors and corrupt data never
+* throw; over COMPANY_HISTORY_MAX_CHARS older profiles give way (fitCompanyHistory).
+*/
+function createCompanyHistory(storage, { max = 200, maxChars = COMPANY_HISTORY_MAX_CHARS, events } = {}) {
+	const listeners = /* @__PURE__ */ new Set();
+	let cache = null;
+	const source = {};
+	const notify = () => {
+		for (const listener of [...listeners]) listener();
+	};
+	const reread = () => {
+		cache = null;
+		notify();
+	};
+	const onHistoryEvent = (event) => {
+		if (event?.detail?.source !== source) reread();
+	};
+	const onStorage = (event) => {
+		if (event?.key === "enrichlayer.enrich.company-history.v1" || event?.key === null) reread();
+	};
+	const listen = typeof events?.addEventListener === "function";
+	if (listen) {
+		events.addEventListener(COMPANY_HISTORY_EVENT, onHistoryEvent);
+		events.addEventListener("storage", onStorage);
+	}
+	function announce() {
+		if (!listen) return;
+		try {
+			const Custom = events.CustomEvent ?? globalThis.CustomEvent;
+			events.dispatchEvent(new Custom(COMPANY_HISTORY_EVENT, { detail: { source } }));
+		} catch {}
+	}
+	const valid = (entry) => entry && typeof entry === "object" && typeof entry.key === "string" && /^company:./.test(entry.key) && Number.isFinite(entry.at) && entry.company && typeof entry.company === "object" && typeof entry.company.name === "string" && entry.company.name;
+	const isProfile = (value) => value && typeof value === "object" && !Array.isArray(value);
+	function read() {
+		if (cache) return cache;
+		let parsed;
+		try {
+			parsed = JSON.parse(storage?.getItem("enrichlayer.enrich.company-history.v1") ?? "[]");
+		} catch {
+			parsed = [];
+		}
+		const seen = /* @__PURE__ */ new Set();
+		cache = (Array.isArray(parsed) ? parsed : []).filter((entry) => valid(entry) && !seen.has(entry.key) && seen.add(entry.key)).map((entry) => ({
+			key: entry.key,
+			at: entry.at,
+			company: pickCompany({
+				...entry.company,
+				companyName: entry.company.name
+			}),
+			...Number.isFinite(entry.durationMs) ? { durationMs: entry.durationMs } : {},
+			...isProfile(entry.profile) ? {
+				profile: entry.profile,
+				sections: "all",
+				profileAt: Number.isFinite(entry.profileAt) ? entry.profileAt : entry.at,
+				...Number.isFinite(entry.creditCost) ? { creditCost: entry.creditCost } : {},
+				...Number.isFinite(entry.profileDurationMs) ? { profileDurationMs: entry.profileDurationMs } : {},
+				...entry.private === true ? { private: true } : {},
+				...entry.activitiesTrimmed === true ? { activitiesTrimmed: true } : {}
+			} : {},
+			...entry.profileTrimmed === true && !isProfile(entry.profile) ? { profileTrimmed: true } : {}
+		})).sort((a, b) => b.at - a.at).slice(0, max);
+		return cache;
+	}
+	function write(entries) {
+		let next = fitCompanyHistory(entries.slice(0, max), maxChars);
+		for (;;) try {
+			storage?.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify(next));
+			break;
+		} catch {
+			if (!next.length) break;
+			next = next.slice(0, -1);
+		}
+		cache = next;
+		notify();
+		announce();
+	}
+	const profileOf = (entry) => {
+		const out = {};
+		for (const field of PROFILE_FIELDS) if (entry?.[field] !== void 0) out[field] = entry[field];
+		return out;
+	};
+	return {
+		list: () => read(),
+		get: (key) => read().find((entry) => entry.key === key) ?? null,
+		/** Adds or refreshes one company and moves it to the top, keeping a full profile already kept for it; returns the entry. */
+		put(company, at = Date.now(), { durationMs } = {}) {
+			const key = companyEntryKey(company);
+			const kept = read().find((item) => item.key === key);
+			const entry = {
+				key,
+				at,
+				company: {
+					...company,
+					pageUrl: company.pageUrl || kept?.company.pageUrl || ""
+				},
+				...Number.isFinite(durationMs) ? { durationMs } : {},
+				...profileOf(kept)
+			};
+			write([entry, ...read().filter((item) => item.key !== entry.key)]);
+			return read().find((item) => item.key === key) ?? entry;
+		},
+		/** Saves a company's full profile (the Company API's response) and moves it to the top; returns the entry. */
+		putProfile(company, profile, at = Date.now(), { creditCost, durationMs, private: isPrivate = false } = {}) {
+			const key = companyEntryKey(company);
+			const kept = read().find((item) => item.key === key);
+			const entry = {
+				key,
+				at,
+				company,
+				...Number.isFinite(kept?.durationMs) ? { durationMs: kept?.durationMs } : {},
+				profile,
+				sections: "all",
+				profileAt: at,
+				...Number.isFinite(creditCost) ? { creditCost } : {},
+				...Number.isFinite(durationMs) ? { profileDurationMs: durationMs } : {},
+				...isPrivate ? { private: true } : {}
+			};
+			write([entry, ...read().filter((item) => item.key !== key)]);
+			return read().find((item) => item.key === key) ?? entry;
+		},
+		/** Keeps the company page URL found for a summary saved without one, in place; returns the entry or null. */
+		setPageUrl(key, pageUrl) {
+			const entries = read();
+			const found = entries.find((item) => item.key === key);
+			if (!found || !COMPANY_PAGE.test(pageUrl ?? "")) return null;
+			const entry = {
+				...found,
+				company: {
+					...found.company,
+					pageUrl
+				}
+			};
+			write(entries.map((item) => item.key === key ? entry : item));
+			return entry;
+		},
+		/** Marks one company profile shared (no longer private), in place; returns the entry or null. */
+		share(key) {
+			const entries = read();
+			const found = entries.find((item) => item.key === key);
+			if (!found?.profile) return null;
+			const { private: _private, ...entry } = found;
+			write(entries.map((item) => item.key === key ? entry : item));
+			return entry;
+		},
+		clear() {
+			try {
+				storage?.removeItem(COMPANY_HISTORY_STORAGE);
+			} catch {}
+			cache = [];
+			notify();
+			announce();
+		},
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+		dispose() {
+			if (!listen) return;
+			events.removeEventListener(COMPANY_HISTORY_EVENT, onHistoryEvent);
+			events.removeEventListener("storage", onStorage);
+		}
+	};
+}
+// src/company-profile.ts
 /** An https link a company panel may show: never a profile or company page (/in/, /company/, /school/, /showcase/). */
-const companyLinkUrl = (url) => (withUrl(url) && !/^https:\/\/[^/]+\/(?:company|school|showcase)\//i.test(str(url)) ? withUrl(url) : "");
+var companyLinkUrl = (url) => withUrl(url) && !/^https:\/\/[^/]+\/(?:company|school|showcase)\//i.test(str(url)) ? withUrl(url) : "";
 /** The social links a company panel shows, from contactInformation.socialLinks (only these; others are left out). */
-const COMPANY_SOCIAL_LINKS = [["X", "twitterUrl"], ["Facebook", "facebookUrl"], ["Crunchbase", "crunchbaseUrl"]];
+var COMPANY_SOCIAL_LINKS = [
+	["X", "twitterUrl"],
+	["Facebook", "facebookUrl"],
+	["Crunchbase", "crunchbaseUrl"]
+];
 /** The employee count in companySize, read by its key's shape (employeeCount…, not a series), or null. */
-export function companyEmployeeCount(size) {
-  if (!size || typeof size !== "object") return null;
-  const found = Object.entries(size).find(([key, value]) => /^employeeCount/i.test(key) && !/OverTime$/i.test(key) && Number.isFinite(value));
-  return found ? found[1] : null;
+function companyEmployeeCount(size) {
+	if (!size || typeof size !== "object") return null;
+	const found = Object.entries(size).find(([key, value]) => /^employeeCount/i.test(key) && !/OverTime$/i.test(key) && Number.isFinite(value));
+	return found ? found[1] : null;
 }
 /** "11–50 employees", "10,001+ employees" from companySize.range; "" when absent. */
 function sizeRangeText(size) {
-  const [low, high] = arr(size?.range);
-  if (!Number.isFinite(low)) return "";
-  return Number.isFinite(high) ? `${low.toLocaleString("en-US")}–${high.toLocaleString("en-US")} employees` : `${low.toLocaleString("en-US")}+ employees`;
+	const [low, high] = arr(size?.range);
+	if (!Number.isFinite(low)) return "";
+	return Number.isFinite(high) ? `${low.toLocaleString("en-US")}–${high.toLocaleString("en-US")} employees` : `${low.toLocaleString("en-US")}+ employees`;
 }
 /** A dated series ({ date, value }), oldest first, numbers only. */
-export function seriesPoints(list) {
-  return arr(list).map((x) => ({ date: str(x?.date), value: typeof x?.value === "string" ? Number(x.value) : x?.value }))
-    .filter((x) => x.date && Number.isFinite(x.value)).sort((a, b) => a.date.localeCompare(b.date));
+function seriesPoints(list) {
+	return arr(list).map((x) => ({
+		date: str(x?.date),
+		value: typeof x?.value === "string" ? Number(x.value) : x?.value
+	})).filter((x) => x.date && Number.isFinite(x.value)).sort((a, b) => a.date.localeCompare(b.date));
 }
-const percent = (rate) => (Number.isFinite(rate) ? `${rate > 0 ? "+" : ""}${(Math.abs(rate) <= 1 ? rate * 100 : rate).toFixed(1).replace(/\.0$/, "")}%` : "");
-const usd = (n) => (Number.isFinite(n) ? `$${n >= 1e9 ? `${(n / 1e9).toFixed(1).replace(/\.0$/, "")}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M` : Math.round(n).toLocaleString("en-US")}` : "");
-const money = (n, currency) => (!Number.isFinite(n) ? "" : !str(currency) || /^usd$/i.test(str(currency)) ? usd(n) : `${Math.round(n).toLocaleString("en-US")} ${str(currency)}`);
+var percent = (rate) => Number.isFinite(rate) ? `${rate > 0 ? "+" : ""}${(Math.abs(rate) <= 1 ? rate * 100 : rate).toFixed(1).replace(/\.0$/, "")}%` : "";
+var usd = (n) => Number.isFinite(n) ? `$${n >= 1e9 ? `${(n / 1e9).toFixed(1).replace(/\.0$/, "")}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M` : Math.round(n).toLocaleString("en-US")}` : "";
+var money = (n, currency) => !Number.isFinite(n) ? "" : !str(currency) || /^usd$/i.test(str(currency)) ? usd(n) : `${Math.round(n).toLocaleString("en-US")} ${str(currency)}`;
 /** "SERIES_B" → "Series B", "SEED" → "Seed". */
-const roundName = (type) => capital(str(type).replace(/_/g, " ").toLowerCase().replace(/\b([a-z])\b/g, (letter) => letter.toUpperCase()));
-const primaryIndustry = (industries) => { const list = arr(industries).filter((i) => str(i?.value)); return str((list.find((i) => i.primary === true) ?? list[0])?.value); };
-
+var roundName = (type) => capital(str(type).replace(/_/g, " ").toLowerCase().replace(/\b([a-z])\b/g, (letter) => letter.toUpperCase()));
+var primaryIndustry = (industries) => {
+	const list = arr(industries).filter((i) => str(i?.value));
+	return str((list.find((i) => i.primary === true) ?? list[0])?.value);
+};
 /** What the company panel's header shows for a full profile, the free summary filling any gap. */
-export function companyProfileSummary(profile, company = {}) {
-  const p = profile ?? {};
-  const images = p.profileImageUrl && typeof p.profileImageUrl === "object" ? Object.values(p.profileImageUrl) : [p.profileImageUrl];
-  const employees = companyEmployeeCount(p.companySize);
-  const website = companyLinkUrl(p.websiteUrl) || companyLinkUrl(p.contactInformation?.socialLinks?.websiteUrl);
-  const domain = str(p.domain?.resolved) || str(p.domain?.original) || companyDomain(company);
-  return {
-    name: str(p.name) || company.name || "Unknown company",
-    tagline: str(p.tagline),
-    industry: primaryIndustry(p.industries) || company.industry || "",
-    location: locationText(p.location) || company.location || "",
-    website: website || (domain ? `https://${domain}` : ""),
-    domain,
-    size: Number.isFinite(employees) ? count(employees, "employee") : sizeRangeText(p.companySize) || companySize(company),
-    logo: [...images, company.logoUrl].map(withUrl).find(Boolean) ?? "",
-    links: COMPANY_SOCIAL_LINKS.map(([label, key]) => ({ label, url: companyLinkUrl(p.contactInformation?.socialLinks?.[key]) })).filter((link) => link.url),
-    updatedAt: str(p.meta?.updatedAt),
-  };
+function companyProfileSummary(profile, company = {}) {
+	const p = profile ?? {};
+	const images = p.profileImageUrl && typeof p.profileImageUrl === "object" ? Object.values(p.profileImageUrl) : [p.profileImageUrl];
+	const employees = companyEmployeeCount(p.companySize);
+	const website = companyLinkUrl(p.websiteUrl) || companyLinkUrl(p.contactInformation?.socialLinks?.websiteUrl);
+	const domain = str(p.domain?.resolved) || str(p.domain?.original) || companyDomain(company);
+	return {
+		name: str(p.name) || company.name || "Unknown company",
+		tagline: str(p.tagline),
+		industry: primaryIndustry(p.industries) || company.industry || "",
+		location: locationText(p.location) || company.location || "",
+		website: website || (domain ? `https://${domain}` : ""),
+		domain,
+		size: Number.isFinite(employees) ? count(employees, "employee") : sizeRangeText(p.companySize) || companySize(company),
+		logo: [...images, company.logoUrl].map(withUrl).find(Boolean) ?? "",
+		links: COMPANY_SOCIAL_LINKS.map(([label, key]) => ({
+			label,
+			url: companyLinkUrl(p.contactInformation?.socialLinks?.[key])
+		})).filter((link) => link.url),
+		updatedAt: str(p.meta?.updatedAt)
+	};
 }
-
 /**
- * The company panel's sections for a full profile, in reading order, as profileSections' (title, text, items, chips,
- * limit), plus `series` ({ date, value } oldest first, drawn as a line), `collapsed` (items behind Show) and, on an
- * item, `open` (a company key to look up) or `lines` (a repeated Details label's values, in place of subtitle). Empty
- * sections are left out.
- */
-export function companyProfileSections(profile) {
-  const p = profile ?? {};
-  const sections = [];
-  const add = (title, items, options = {}) => { const kept = items.filter((item) => item?.title); if (kept.length) sections.push({ title, items: kept, ...options }); };
-  if (str(p.description)) sections.push({ title: "About", text: str(p.description) });
-
-  const details = [
-    Number.isFinite(p.foundedYear) || str(p.foundedYear) ? { title: "Founded", subtitle: String(p.foundedYear).trim() } : null,
-    str(p.companyType) ? { title: "Type", subtitle: capital(words([p.companyType]).join("").toLowerCase()) } : null,
-    str(p.stock?.tickerSymbol) ? { title: "Stock", subtitle: join(str(p.stock.exchange) ? `${str(p.stock.exchange)}: ${str(p.stock.tickerSymbol)}` : str(p.stock.tickerSymbol), formatDate(p.stock.ipoDate) ? `IPO ${formatDate(p.stock.ipoDate)}` : "") } : null,
-    ...arr(p.naicsCodes).filter((x) => str(x?.code) || str(x?.title)).map((x) => ({ title: "NAICS", subtitle: join(str(x.code), str(x.title)) })),
-  ].filter(Boolean).reduce((grouped, item) => {
-    // One label for a field with several values (NAICS codes): its values listed under it, as `lines`.
-    const same = grouped.find((other) => other.title === item.title);
-    if (!same) return [...grouped, item];
-    same.lines = [...(same.lines ?? [same.subtitle]), item.subtitle];
-    delete same.subtitle;
-    return grouped;
-  }, []);
-  const specialties = words(p.specialties);
-  if (details.length || specialties.length) sections.push({ title: "Details", ...(details.length ? { items: details } : {}), ...(specialties.length ? { chips: specialties } : {}) });
-
-  const employees = companyEmployeeCount(p.companySize);
-  const headcount = seriesPoints(p.companySize?.employeeCountOverTime);
-  const growth = p.headcountGrowthMetrics ?? {};
-  const headline = join(Number.isFinite(employees) ? count(employees, "employee") : sizeRangeText(p.companySize),
-    percent(growth.annualGrowthRate) ? `${percent(growth.annualGrowthRate)} in a year` : "", percent(growth.quarterlyGrowthRate) ? `${percent(growth.quarterlyGrowthRate)} in a quarter` : "",
-    capital(str(growth.trend).replace(/_/g, " ").toLowerCase()));
-  if (headline || headcount.length > 1) sections.push({ title: "Headcount", ...(headline ? { text: headline } : {}), ...(headcount.length > 1 ? { series: headcount } : {}) });
-
-  add("Offices", arr(p.locations).map((l) => ({ title: locationText(l) || str(l?.line1), subtitle: join(str(l?.line1) && locationText(l) ? str(l.line1) : "", capital(str(l?.type).replace(/_/g, " ").toLowerCase())) })), { limit: 5 });
-
-  const summary = p.funding?.summary ?? {};
-  const fundingLine = join(usd(summary.totalFundingAmountUsd) ? `${usd(summary.totalFundingAmountUsd)} raised` : "", count(summary.roundsCount, "round"), count(summary.numberOfInvestors, "investor"),
-    str(summary.lastRoundType) ? `last round ${roundName(summary.lastRoundType)}${formatDate(summary.lastRoundDate) ? ` in ${formatDate(summary.lastRoundDate)}` : ""}` : "");
-  const rounds = arr(p.funding?.rounds).filter(Boolean).map((r) => ({ title: roundName(r.fundingType) || "Round",
-    subtitle: join(money(r.moneyRaised, r.currency), count(r.numberOfInvestors, "investor")), meta: formatDate(r.announcedDate),
-    extra: arr(r.investors).map((i) => str(i?.name) && `${str(i.name)}${i.isLead === true ? " (lead)" : ""}`).filter(Boolean).join(", ") }));
-  if (fundingLine || rounds.length) sections.push({ title: "Funding", ...(fundingLine ? { text: fundingLine } : {}), ...(rounds.length ? { items: rounds, limit: 5 } : {}) });
-
-  const deal = (d, verb) => (str(d?.company?.name) ? { title: str(d.company.name), subtitle: verb, meta: join(formatDate(d.announcedDate), money(d.priceUsd ?? d.price, Number.isFinite(d.priceUsd) ? "USD" : d.currency)) } : null);
-  add("Acquisitions", [deal(p.acquisitions?.acquiredBy, "Acquired this company"), ...arr(p.acquisitions?.acquired).map((d) => deal(d, "Acquired"))], { limit: 5 });
-  add("Exits", arr(p.exits).map((x) => ({ title: str(x?.company?.name) })), { limit: 5 });
-
-  const company = (c, extra = "") => {
-    const query = parseCompanyQuery(str(c?.name));
-    return { title: str(c?.name), subtitle: join(primaryIndustry(c?.industries) || str(c?.industry), locationText(c?.location)), meta: extra, ...(query.error ? {} : { open: query.key }) };
-  };
-  add("Similar companies", arr(p.similarCompanies).map((c) => company(c)), { limit: 5, compact: true });
-  add("Affiliated companies", arr(p.affiliatedCompanies).map((c) => company(c, capital(str(c?.relationship).replace(/_/g, " ").toLowerCase()))), { limit: 5, compact: true });
-
-  add("Posts", postsNewestFirst(p.activities?.posts).map((x) => ({ title: str(x.title), meta: join(formatDate(x.publishedDate), count(x.likes, "like"), count(x.comments, "comment")) })), { collapsed: true });
-
-  const followers = p.socialPresence?.followers ?? {};
-  const followerTotal = Number.isFinite(followers.total) ? followers.total : Object.values(followers).find(Number.isFinite);
-  const followerSeries = seriesPoints(p.socialPresence?.followerCountOverTime);
-  if (Number.isFinite(followerTotal) || followerSeries.length > 1) {
-    sections.push({ title: "Followers", ...(Number.isFinite(followerTotal) ? { text: count(followerTotal, "follower") } : {}), ...(followerSeries.length > 1 ? { series: followerSeries } : {}) });
-  }
-  return sections;
+* The company panel's sections for a full profile, in reading order, as profileSections' (title, text, items, chips,
+* limit), plus `series` ({ date, value } oldest first, drawn as a line), `collapsed` (items behind Show) and, on an
+* item, `open` (a company key to look up) or `lines` (a repeated Details label's values, in place of subtitle). Empty
+* sections are left out.
+*/
+function companyProfileSections(profile) {
+	const p = profile ?? {};
+	const sections = [];
+	const add = (title, items, options = {}) => {
+		const kept = items.filter((item) => item?.title);
+		if (kept.length) sections.push({
+			title,
+			items: kept,
+			...options
+		});
+	};
+	if (str(p.description)) sections.push({
+		title: "About",
+		text: str(p.description)
+	});
+	const details = [
+		Number.isFinite(p.foundedYear) || str(p.foundedYear) ? {
+			title: "Founded",
+			subtitle: String(p.foundedYear).trim()
+		} : null,
+		str(p.companyType) ? {
+			title: "Type",
+			subtitle: capital(words([p.companyType]).join("").toLowerCase())
+		} : null,
+		str(p.stock?.tickerSymbol) ? {
+			title: "Stock",
+			subtitle: join(str(p.stock.exchange) ? `${str(p.stock.exchange)}: ${str(p.stock.tickerSymbol)}` : str(p.stock.tickerSymbol), formatDate(p.stock.ipoDate) ? `IPO ${formatDate(p.stock.ipoDate)}` : "")
+		} : null,
+		...arr(p.naicsCodes).filter((x) => str(x?.code) || str(x?.title)).map((x) => ({
+			title: "NAICS",
+			subtitle: join(str(x.code), str(x.title))
+		}))
+	].filter(Boolean).reduce((grouped, item) => {
+		const same = grouped.find((other) => other.title === item.title);
+		if (!same) return [...grouped, item];
+		same.lines = [...same.lines ?? [same.subtitle], item.subtitle];
+		delete same.subtitle;
+		return grouped;
+	}, []);
+	const specialties = words(p.specialties);
+	if (details.length || specialties.length) sections.push({
+		title: "Details",
+		...details.length ? { items: details } : {},
+		...specialties.length ? { chips: specialties } : {}
+	});
+	const employees = companyEmployeeCount(p.companySize);
+	const headcount = seriesPoints(p.companySize?.employeeCountOverTime);
+	const growth = p.headcountGrowthMetrics ?? {};
+	const headline = join(Number.isFinite(employees) ? count(employees, "employee") : sizeRangeText(p.companySize), percent(growth.annualGrowthRate) ? `${percent(growth.annualGrowthRate)} in a year` : "", percent(growth.quarterlyGrowthRate) ? `${percent(growth.quarterlyGrowthRate)} in a quarter` : "", capital(str(growth.trend).replace(/_/g, " ").toLowerCase()));
+	if (headline || headcount.length > 1) sections.push({
+		title: "Headcount",
+		...headline ? { text: headline } : {},
+		...headcount.length > 1 ? { series: headcount } : {}
+	});
+	add("Offices", arr(p.locations).map((l) => ({
+		title: locationText(l) || str(l?.line1),
+		subtitle: join(str(l?.line1) && locationText(l) ? str(l.line1) : "", capital(str(l?.type).replace(/_/g, " ").toLowerCase()))
+	})), { limit: 5 });
+	const summary = p.funding?.summary ?? {};
+	const fundingLine = join(usd(summary.totalFundingAmountUsd) ? `${usd(summary.totalFundingAmountUsd)} raised` : "", count(summary.roundsCount, "round"), count(summary.numberOfInvestors, "investor"), str(summary.lastRoundType) ? `last round ${roundName(summary.lastRoundType)}${formatDate(summary.lastRoundDate) ? ` in ${formatDate(summary.lastRoundDate)}` : ""}` : "");
+	const rounds = arr(p.funding?.rounds).filter(Boolean).map((r) => ({
+		title: roundName(r.fundingType) || "Round",
+		subtitle: join(money(r.moneyRaised, r.currency), count(r.numberOfInvestors, "investor")),
+		meta: formatDate(r.announcedDate),
+		extra: arr(r.investors).map((i) => str(i?.name) && `${str(i.name)}${i.isLead === true ? " (lead)" : ""}`).filter(Boolean).join(", ")
+	}));
+	if (fundingLine || rounds.length) sections.push({
+		title: "Funding",
+		...fundingLine ? { text: fundingLine } : {},
+		...rounds.length ? {
+			items: rounds,
+			limit: 5
+		} : {}
+	});
+	const deal = (d, verb) => str(d?.company?.name) ? {
+		title: str(d.company.name),
+		subtitle: verb,
+		meta: join(formatDate(d.announcedDate), money(d.priceUsd ?? d.price, Number.isFinite(d.priceUsd) ? "USD" : d.currency))
+	} : null;
+	add("Acquisitions", [deal(p.acquisitions?.acquiredBy, "Acquired this company"), ...arr(p.acquisitions?.acquired).map((d) => deal(d, "Acquired"))], { limit: 5 });
+	add("Exits", arr(p.exits).map((x) => ({ title: str(x?.company?.name) })), { limit: 5 });
+	const company = (c, extra = "") => {
+		const query = parseCompanyQuery(str(c?.name));
+		return {
+			title: str(c?.name),
+			subtitle: join(primaryIndustry(c?.industries) || str(c?.industry), locationText(c?.location)),
+			meta: extra,
+			...query.error ? {} : { open: query.key }
+		};
+	};
+	add("Similar companies", arr(p.similarCompanies).map((c) => company(c)), {
+		limit: 5,
+		compact: true
+	});
+	add("Affiliated companies", arr(p.affiliatedCompanies).map((c) => company(c, capital(str(c?.relationship).replace(/_/g, " ").toLowerCase()))), {
+		limit: 5,
+		compact: true
+	});
+	add("Posts", postsNewestFirst(p.activities?.posts).map((x) => ({
+		title: str(x.title),
+		meta: join(formatDate(x.publishedDate), count(x.likes, "like"), count(x.comments, "comment"))
+	})), { collapsed: true });
+	const followers = p.socialPresence?.followers ?? {};
+	const followerTotal = Number.isFinite(followers.total) ? followers.total : Object.values(followers).find(Number.isFinite);
+	const followerSeries = seriesPoints(p.socialPresence?.followerCountOverTime);
+	if (Number.isFinite(followerTotal) || followerSeries.length > 1) sections.push({
+		title: "Followers",
+		...Number.isFinite(followerTotal) ? { text: count(followerTotal, "follower") } : {},
+		...followerSeries.length > 1 ? { series: followerSeries } : {}
+	});
+	return sections;
 }
-
 /** A dated series cut to its newest `keep` points. */
-const newestPoints = (list, keep) => seriesPoints(list).slice(-keep);
+var newestPoints = (list, keep) => seriesPoints(list).slice(-keep);
 /** The profile's network-named fields (keys such as employeeCountOn…, …Code in companySize) are renamed or dropped. */
 function agentCompanySize(size) {
-  if (!size || typeof size !== "object") return undefined;
-  return { range: size.range, employeeCount: companyEmployeeCount(size) ?? undefined, employeeCountOverTime: newestPoints(size.employeeCountOverTime, AGENT_MAX_SERIES) };
+	if (!size || typeof size !== "object") return void 0;
+	return {
+		range: size.range,
+		employeeCount: companyEmployeeCount(size) ?? void 0,
+		employeeCountOverTime: newestPoints(size.employeeCountOverTime, 12)
+	};
 }
 /**
- * What the agent gets back for a company profile: compact (no empty fields, images or coordinates, no profile or
- * company page links, only the allowlisted networks), posts cut to the newest AGENT_MAX_POSTS and series to the newest
- * AGENT_MAX_SERIES points, led by the header's name, website, industry, location and size.
- */
-export function agentCompany(profile, company = {}) {
-  const s = companyProfileSummary(profile, company);
-  const dropPages = (value) => {
-    if (Array.isArray(value)) return value.map(dropPages);
-    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, dropPages(child)]));
-    return typeof value === "string" && /^(?:https?:\/\/)?[^/\s]+\/(?:in|company|school|showcase)\//i.test(value.trim()) ? undefined : value;
-  };
-  const p = dropPages(agentSafe(profile ?? {}));
-  const posts = postsNewestFirst(p.activities?.posts);
-  if (p.activities) p.activities = { ...p.activities, posts: posts.slice(0, AGENT_MAX_POSTS) };
-  if (p.companySize) p.companySize = agentCompanySize(profile.companySize);
-  if (p.socialPresence) p.socialPresence = { followers: p.socialPresence.followers, followerCountOverTime: newestPoints(p.socialPresence.followerCountOverTime, AGENT_MAX_SERIES) };
-  return prune({ name: s.name, website: s.website, industry: s.industry, location: s.location, size: s.size, profile: p,
-    postsOmitted: posts.length > AGENT_MAX_POSTS ? posts.length - AGENT_MAX_POSTS : undefined }, AGENT_NOISE);
+* What the agent gets back for a company profile: compact (no empty fields, images or coordinates, no profile or
+* company page links, only the allowlisted networks), posts cut to the newest AGENT_MAX_POSTS and series to the newest
+* AGENT_MAX_SERIES points, led by the header's name, website, industry, location and size.
+*/
+function agentCompany(profile, company = {}) {
+	const s = companyProfileSummary(profile, company);
+	const dropPages = (value) => {
+		if (Array.isArray(value)) return value.map(dropPages);
+		if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, dropPages(child)]));
+		return typeof value === "string" && /^(?:https?:\/\/)?[^/\s]+\/(?:in|company|school|showcase)\//i.test(value.trim()) ? void 0 : value;
+	};
+	const p = dropPages(agentSafe(profile ?? {}));
+	const posts = postsNewestFirst(p.activities?.posts);
+	if (p.activities) p.activities = {
+		...p.activities,
+		posts: posts.slice(0, 20)
+	};
+	if (p.companySize) p.companySize = agentCompanySize(profile.companySize);
+	if (p.socialPresence) p.socialPresence = {
+		followers: p.socialPresence.followers,
+		followerCountOverTime: newestPoints(p.socialPresence.followerCountOverTime, 12)
+	};
+	return prune({
+		name: s.name,
+		website: s.website,
+		industry: s.industry,
+		location: s.location,
+		size: s.size,
+		profile: p,
+		postsOmitted: posts.length > 20 ? posts.length - 20 : void 0
+	}, AGENT_NOISE);
 }
-
-
-export function timeAgo(at, now = Date.now()) {
-  const seconds = Math.max(0, Math.round((now - at) / 1000));
-  if (seconds < 60) return "just now";
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  const days = Math.round(hours / 24);
-  if (days < 30) return `${days} d ago`;
-  return new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-}
-
-/** "Dec 3, 2026" for a time in ms. */
-export function dayOf(at) {
-  return new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Team lookups
-//
-// Shared through the community relay as kind 30315 (user status, NIP-33 addressable: the newest event per
-// author and d tag replaces the older one), as other Buzz plugins use for small shared records. Buzz's relay keeps it
-// community-wide (global-only, no channel), and Buzz's own status display reads only d "general", so these never
-// show as a status. Two events per person:
-// - one lookup event per identifier (d TEAM_LOOKUP_D + identifier key): who, when and the profile, so a
-//   teammate's search for the same person opens it without an Enrich Layer request;
-// - one index event (d TEAM_INDEX_D): a one-line summary of that person's recent lookups, for the Team list.
-// The shared profile is everything Enrich Layer returned except contact details (emails and phone numbers) and
-// recent posts (teamProfile): those stay in the Personal history of whoever looked the person up.
-// Buzz's outbox refuses a plugin event over 32 KiB of JSON (OUTBOX_INPUT_MAX_BYTES, block/buzz-app
-// src/features/relay/budget.ts), so a profile still too big is shared without its long lists (similar names, people
-// also viewed, recommendations, groups, headline and follower history) and, if still too big, as a summary only;
-// opening that one asks Enrich Layer for its cached copy.
-
-export const TEAM_KIND = 30315;
-export const TEAM_LOOKUP_D = "enrichlayer.enrich/lookup:";
-export const TEAM_INDEX_D = "enrichlayer.enrich/lookups";
+// src/team.ts
+var TEAM_KIND = 30315;
+var TEAM_LOOKUP_D = "enrichlayer.enrich/lookup:";
+var TEAM_INDEX_D = "enrichlayer.enrich/lookups";
 /** Largest event Enrich sends: under Buzz's 32 KiB outbox limit, with room for the event's other fields. */
-export const TEAM_EVENT_MAX_BYTES = 30_000;
+var TEAM_EVENT_MAX_BYTES = 3e4;
 /** Longest a search waits for the team's shared copy before asking Enrich Layer. */
-const TEAM_READ_TIMEOUT_MS = 8_000;
+var TEAM_READ_TIMEOUT_MS = 8e3;
 /** Left out of a shared profile only when it is over TEAM_EVENT_MAX_BYTES with them. */
-const TEAM_LONG_LISTS = ["similarNames", "relatedProfiles", "recommendations", "groups", "headlineOverTime"];
-const HEX64 = /^[0-9a-f]{64}$/;
-
-const byteSize = (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
-
+var TEAM_LONG_LISTS = [
+	"similarNames",
+	"relatedProfiles",
+	"recommendations",
+	"groups",
+	"headlineOverTime"
+];
+var HEX64 = /^[0-9a-f]{64}$/;
+var byteSize = (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 /**
- * The profile as shared with the team: Enrich Layer's whole response except what stays personal, the contact
- * details (contactInformation.emails and .phoneNumbers; the social links are shared) and recent posts (activities).
- */
-export function teamProfile(profile) {
-  const { activities: _activities, contactInformation, ...out } = profile ?? {};
-  if (contactInformation && typeof contactInformation === "object") {
-    const { emails: _emails, phoneNumbers: _phoneNumbers, ...rest } = contactInformation;
-    if (Object.keys(rest).length) out.contactInformation = rest;
-  }
-  return out;
+* The profile as shared with the team: Enrich Layer's whole response except what stays personal, the contact
+* details (contactInformation.emails and .phoneNumbers; the social links are shared) and recent posts (activities).
+*/
+function teamProfile(profile) {
+	const { activities: _activities, contactInformation, ...out } = profile ?? {};
+	if (contactInformation && typeof contactInformation === "object") {
+		const { emails: _emails, phoneNumbers: _phoneNumbers, ...rest } = contactInformation;
+		if (Object.keys(rest).length) out.contactInformation = rest;
+	}
+	return out;
 }
 /** A shared profile without its long lists, for one over TEAM_EVENT_MAX_BYTES. */
 function shortTeamProfile(profile) {
-  const out = { ...profile };
-  for (const field of TEAM_LONG_LISTS) delete out[field];
-  if (out.socialPresence) out.socialPresence = { ...out.socialPresence, followerCountOverTime: [] };
-  return out;
+	const out = { ...profile };
+	for (const field of TEAM_LONG_LISTS) delete out[field];
+	if (out.socialPresence) out.socialPresence = {
+		...out.socialPresence,
+		followerCountOverTime: []
+	};
+	return out;
 }
-
 function summaryFields(profile, identifier) {
-  const s = profileSummary(profile, identifier);
-  return { name: s.name, headline: s.headline, company: s.company, avatar: s.avatar };
+	const s = profileSummary(profile, identifier);
+	return {
+		name: s.name,
+		headline: s.headline,
+		company: s.company,
+		avatar: s.avatar
+	};
 }
-
 /**
- * The outbox input sharing one lookup: teamProfile, or without its long lists when that is too big, or only a summary.
- * sections says it was looked up with every optional section (ALL_SECTIONS), so teammates reuse it as it is.
- */
-export function lookupEvent(entry, via = "page") {
-  const base = { v: 1, key: entry.key, kind: entry.kind, value: entry.value, label: entry.label, at: entry.at, via,
-    ...(entry.sections === ALL_SECTIONS ? { sections: ALL_SECTIONS } : {}), ...(Number.isFinite(entry.durationMs) ? { durationMs: entry.durationMs } : {}) };
-  const tags = [["d", TEAM_LOOKUP_D + entry.key]];
-  const shared = teamProfile(entry.profile);
-  for (const profile of [shared, shortTeamProfile(shared)]) {
-    const input = { kind: TEAM_KIND, tags, content: JSON.stringify({ ...base, profile }) };
-    if (byteSize(input) <= TEAM_EVENT_MAX_BYTES) return input;
-  }
-  return { kind: TEAM_KIND, tags, content: JSON.stringify({ ...base, summary: summaryFields(entry.profile, entry) }) };
+* The outbox input sharing one lookup: teamProfile, or without its long lists when that is too big, or only a summary.
+* sections says it was looked up with every optional section (ALL_SECTIONS), so teammates reuse it as it is.
+*/
+function lookupEvent(entry, via = "page") {
+	const base = {
+		v: 1,
+		key: entry.key,
+		kind: entry.kind,
+		value: entry.value,
+		label: entry.label,
+		at: entry.at,
+		via,
+		...entry.sections === "all" ? { sections: "all" } : {},
+		...Number.isFinite(entry.durationMs) ? { durationMs: entry.durationMs } : {}
+	};
+	const tags = [["d", TEAM_LOOKUP_D + entry.key]];
+	const shared = teamProfile(entry.profile);
+	for (const profile of [shared, shortTeamProfile(shared)]) {
+		const input = {
+			kind: TEAM_KIND,
+			tags,
+			content: JSON.stringify({
+				...base,
+				profile
+			})
+		};
+		if (byteSize(input) <= 3e4) return input;
+	}
+	return {
+		kind: TEAM_KIND,
+		tags,
+		content: JSON.stringify({
+			...base,
+			summary: summaryFields(entry.profile, entry)
+		})
+	};
 }
-
 /** The outbox input listing this person's own lookups, newest first, as many as fit. */
-export function indexEvent(entries) {
-  let items = entries.map((entry) => ({ key: entry.key, kind: entry.kind, value: entry.value, label: entry.label, at: entry.at, ...summaryFields(entry.profile, entry) }));
-  const make = () => ({ kind: TEAM_KIND, tags: [["d", TEAM_INDEX_D]], content: JSON.stringify({ v: 1, lookups: items }) });
-  let input = make();
-  while (items.length && byteSize(input) > TEAM_EVENT_MAX_BYTES) {
-    items = items.slice(0, Math.max(0, Math.floor(items.length * 0.9)));
-    input = make();
-  }
-  return input;
+function indexEvent(entries) {
+	let items = entries.map((entry) => ({
+		key: entry.key,
+		kind: entry.kind,
+		value: entry.value,
+		label: entry.label,
+		at: entry.at,
+		...summaryFields(entry.profile, entry)
+	}));
+	const make = () => ({
+		kind: TEAM_KIND,
+		tags: [["d", TEAM_INDEX_D]],
+		content: JSON.stringify({
+			v: 1,
+			lookups: items
+		})
+	});
+	let input = make();
+	while (items.length && byteSize(input) > 3e4) {
+		items = items.slice(0, Math.max(0, Math.floor(items.length * .9)));
+		input = make();
+	}
+	return input;
 }
-
-const dTag = (event) => (Array.isArray(event?.tags) ? event.tags.find((tag) => Array.isArray(tag) && tag[0] === "d")?.[1] : undefined);
-const validItem = (item) => item && typeof item === "object" && typeof item.key === "string" && /^(profile|email):./.test(item.key)
-  && (item.kind === "profile" || item.kind === "email") && typeof item.value === "string" && typeof item.label === "string" && Number.isFinite(item.at);
-
+var dTag = (event) => Array.isArray(event?.tags) ? event.tags.find((tag) => Array.isArray(tag) && tag[0] === "d")?.[1] : void 0;
+var validItem = (item) => item && typeof item === "object" && typeof item.key === "string" && /^(profile|email):./.test(item.key) && (item.kind === "profile" || item.kind === "email") && typeof item.value === "string" && typeof item.label === "string" && Number.isFinite(item.at);
 /** One shared lookup from a relay event, or null: { key, kind, value, label, at, via, profile | null, summary, pubkey }. */
-export function parseLookupEvent(event) {
-  if (event?.kind !== TEAM_KIND || !HEX64.test(event.pubkey ?? "")) return null;
-  let body;
-  try { body = JSON.parse(event.content); } catch { return null; }
-  if (!validItem(body) || dTag(event) !== TEAM_LOOKUP_D + body.key) return null;
-  const profile = body.profile && typeof body.profile === "object" && !Array.isArray(body.profile) ? body.profile : null;
-  return { key: body.key, kind: body.kind, value: body.value, label: withHandleLabel(body).label, at: body.at, via: body.via === "agent" ? "agent" : "page",
-    ...(body.sections === ALL_SECTIONS ? { sections: ALL_SECTIONS } : {}), ...(Number.isFinite(body.durationMs) && body.durationMs >= 0 ? { durationMs: body.durationMs } : {}),
-    profile, summary: profile ? summaryFields(profile, body) : { ...summaryFields(null, body), ...(body.summary && typeof body.summary === "object" ? body.summary : {}) },
-    pubkey: event.pubkey };
+function parseLookupEvent(event) {
+	if (event?.kind !== 30315 || !HEX64.test(event.pubkey ?? "")) return null;
+	let body;
+	try {
+		body = JSON.parse(event.content);
+	} catch {
+		return null;
+	}
+	if (!validItem(body) || dTag(event) !== "enrichlayer.enrich/lookup:" + body.key) return null;
+	const profile = body.profile && typeof body.profile === "object" && !Array.isArray(body.profile) ? body.profile : null;
+	return {
+		key: body.key,
+		kind: body.kind,
+		value: body.value,
+		label: withHandleLabel(body).label,
+		at: body.at,
+		via: body.via === "agent" ? "agent" : "page",
+		...body.sections === "all" ? { sections: "all" } : {},
+		...Number.isFinite(body.durationMs) && body.durationMs >= 0 ? { durationMs: body.durationMs } : {},
+		profile,
+		summary: profile ? summaryFields(profile, body) : {
+			...summaryFields(null, body),
+			...body.summary && typeof body.summary === "object" ? body.summary : {}
+		},
+		pubkey: event.pubkey
+	};
 }
-
 /**
- * The Team list from everyone's index events: one row per identifier, newest lookup first, each with its
- * `lookers` ({ pubkey, at }, newest first). Only each author's newest index counts.
- */
-export function teamRows(events) {
-  const newest = new Map();
-  for (const event of events ?? []) {
-    if (event?.kind !== TEAM_KIND || dTag(event) !== TEAM_INDEX_D || !HEX64.test(event.pubkey ?? "") || !Number.isFinite(event.created_at)) continue;
-    if ((newest.get(event.pubkey)?.created_at ?? -1) < event.created_at) newest.set(event.pubkey, event);
-  }
-  const rows = new Map();
-  for (const event of newest.values()) {
-    let body;
-    try { body = JSON.parse(event.content); } catch { continue; }
-    for (const item of Array.isArray(body?.lookups) ? body.lookups : []) {
-      if (!validItem(item)) continue;
-      const row = rows.get(item.key);
-      const looker = { pubkey: event.pubkey, at: item.at };
-      if (!row) { rows.set(item.key, { ...pick(item), lookers: [looker] }); continue; }
-      if (row.lookers.some((l) => l.pubkey === event.pubkey)) continue;
-      row.lookers.push(looker);
-      if (item.at > row.at) Object.assign(row, pick(item));
-    }
-  }
-  return [...rows.values()].map((row) => ({ ...row, lookers: row.lookers.sort((a, b) => b.at - a.at) })).sort((a, b) => b.at - a.at);
+* The Team list from everyone's index events: one row per identifier, newest lookup first, each with its
+* `lookers` ({ pubkey, at }, newest first). Only each author's newest index counts.
+*/
+function teamRows(events) {
+	const newest = /* @__PURE__ */ new Map();
+	for (const event of events ?? []) {
+		if (event?.kind !== 30315 || dTag(event) !== "enrichlayer.enrich/lookups" || !HEX64.test(event.pubkey ?? "") || !Number.isFinite(event.created_at)) continue;
+		if ((newest.get(event.pubkey)?.created_at ?? -1) < event.created_at) newest.set(event.pubkey, event);
+	}
+	const rows = /* @__PURE__ */ new Map();
+	for (const event of newest.values()) {
+		let body;
+		try {
+			body = JSON.parse(event.content);
+		} catch {
+			continue;
+		}
+		for (const item of Array.isArray(body?.lookups) ? body.lookups : []) {
+			if (!validItem(item)) continue;
+			const row = rows.get(item.key);
+			const looker = {
+				pubkey: event.pubkey,
+				at: item.at
+			};
+			if (!row) {
+				rows.set(item.key, {
+					...pick(item),
+					lookers: [looker]
+				});
+				continue;
+			}
+			if (row.lookers.some((l) => l.pubkey === event.pubkey)) continue;
+			row.lookers.push(looker);
+			if (item.at > row.at) Object.assign(row, pick(item));
+		}
+	}
+	return [...rows.values()].map((row) => ({
+		...row,
+		lookers: row.lookers.sort((a, b) => b.at - a.at)
+	})).sort((a, b) => b.at - a.at);
 }
 function pick(item) {
-  const text = (value) => (typeof value === "string" ? value.slice(0, 300) : "");
-  return { key: item.key, kind: item.kind, value: item.value, label: withHandleLabel(item).label, at: item.at,
-    name: text(item.name) || item.label, headline: text(item.headline), company: text(item.company), avatar: /^https:\/\//.test(text(item.avatar)) ? text(item.avatar) : "" };
+	const text = (value) => typeof value === "string" ? value.slice(0, 300) : "";
+	return {
+		key: item.key,
+		kind: item.kind,
+		value: item.value,
+		label: withHandleLabel(item).label,
+		at: item.at,
+		name: text(item.name) || item.label,
+		headline: text(item.headline),
+		company: text(item.company),
+		avatar: /^https:\/\//.test(text(item.avatar)) ? text(item.avatar) : ""
+	};
 }
-
-// A company profile is shared as a lookup event of its own (d TEAM_LOOKUP_D + its company: key), so a teammate's
-// Enrich of the same company opens it without an Enrich Layer request. It leaves out what a person's leaves out (the
-// company's emails, phone numbers and posts) and, over TEAM_EVENT_MAX_BYTES, keeps only its summary fields.
-
 /** The company profile as shared with the team: the Company API's response without emails, phone numbers and posts. */
-export function teamCompanyProfile(profile) {
-  return teamProfile(profile);
+function teamCompanyProfile(profile) {
+	return teamProfile(profile);
 }
 /** The fields a company profile too big to share keeps: the panel's header, About, Details, Headcount and Funding's summary. */
-const COMPANY_SUMMARY_FIELDS = ["name", "tagline", "description", "websiteUrl", "foundedYear", "companyType", "specialties", "industries", "naicsCodes",
-  "location", "domain", "headcountGrowthMetrics", "stock", "meta"];
-export function companySummaryProfile(profile) {
-  const p = profile ?? {};
-  const out = {};
-  for (const field of COMPANY_SUMMARY_FIELDS) if (p[field] !== undefined) out[field] = p[field];
-  if (p.companySize && typeof p.companySize === "object") out.companySize = { range: p.companySize.range, employeeCount: companyEmployeeCount(p.companySize) ?? undefined };
-  if (p.funding?.summary) out.funding = { summary: p.funding.summary };
-  const links = p.contactInformation?.socialLinks;
-  if (links && typeof links === "object") out.contactInformation = { socialLinks: Object.fromEntries(COMPANY_SOCIAL_LINKS.map(([, key]) => [key, links[key]]).filter(([, url]) => url)) };
-  return out;
+var COMPANY_SUMMARY_FIELDS = [
+	"name",
+	"tagline",
+	"description",
+	"websiteUrl",
+	"foundedYear",
+	"companyType",
+	"specialties",
+	"industries",
+	"naicsCodes",
+	"location",
+	"domain",
+	"headcountGrowthMetrics",
+	"stock",
+	"meta"
+];
+function companySummaryProfile(profile) {
+	const p = profile ?? {};
+	const out = {};
+	for (const field of COMPANY_SUMMARY_FIELDS) if (p[field] !== void 0) out[field] = p[field];
+	if (p.companySize && typeof p.companySize === "object") out.companySize = {
+		range: p.companySize.range,
+		employeeCount: companyEmployeeCount(p.companySize) ?? void 0
+	};
+	if (p.funding?.summary) out.funding = { summary: p.funding.summary };
+	const links = p.contactInformation?.socialLinks;
+	if (links && typeof links === "object") out.contactInformation = { socialLinks: Object.fromEntries(COMPANY_SOCIAL_LINKS.map(([, key]) => [key, links[key]]).filter(([, url]) => url)) };
+	return out;
 }
 /** The outbox input sharing one company profile: teamCompanyProfile, or companySummaryProfile (summarized: true) when that is too big. */
-export function companyLookupEvent(entry, via = "page") {
-  const base = { v: 1, key: entry.key, kind: "company", value: companyDomain(entry.company) || entry.company.name, label: entry.company.name, at: entry.profileAt ?? entry.at, via,
-    company: entry.company, ...(Number.isFinite(entry.profileDurationMs) ? { durationMs: entry.profileDurationMs } : {}) };
-  const tags = [["d", TEAM_LOOKUP_D + entry.key]];
-  const shared = teamCompanyProfile(entry.profile);
-  for (const [profile, extra] of [[shared, {}], [companySummaryProfile(shared), { summarized: true }]]) {
-    const input = { kind: TEAM_KIND, tags, content: JSON.stringify({ ...base, profile, ...extra }) };
-    if (byteSize(input) <= TEAM_EVENT_MAX_BYTES) return input;
-  }
-  return null;
+function companyLookupEvent(entry, via = "page") {
+	const base = {
+		v: 1,
+		key: entry.key,
+		kind: "company",
+		value: companyDomain(entry.company) || entry.company.name,
+		label: entry.company.name,
+		at: entry.profileAt ?? entry.at,
+		via,
+		company: entry.company,
+		...Number.isFinite(entry.profileDurationMs) ? { durationMs: entry.profileDurationMs } : {}
+	};
+	const tags = [["d", TEAM_LOOKUP_D + entry.key]];
+	const shared = teamCompanyProfile(entry.profile);
+	for (const [profile, extra] of [[shared, {}], [companySummaryProfile(shared), { summarized: true }]]) {
+		const input = {
+			kind: TEAM_KIND,
+			tags,
+			content: JSON.stringify({
+				...base,
+				profile,
+				...extra
+			})
+		};
+		if (byteSize(input) <= 3e4) return input;
+	}
+	return null;
 }
 /** One shared company profile from a relay event, or null: { key, at, via, company, profile, summarized, durationMs?, pubkey }. */
-export function parseCompanyLookupEvent(event) {
-  if (event?.kind !== TEAM_KIND || !HEX64.test(event.pubkey ?? "")) return null;
-  let body;
-  try { body = JSON.parse(event.content); } catch { return null; }
-  if (!body || body.kind !== "company" || typeof body.key !== "string" || !/^company:./.test(body.key) || dTag(event) !== TEAM_LOOKUP_D + body.key || !Number.isFinite(body.at)) return null;
-  if (!body.company || typeof body.company !== "object" || !str(body.company.name)) return null;
-  if (!body.profile || typeof body.profile !== "object" || Array.isArray(body.profile)) return null;
-  return { key: body.key, at: body.at, via: body.via === "agent" ? "agent" : "page", company: pickCompany({ ...body.company, companyName: body.company.name }),
-    profile: body.profile, summarized: body.summarized === true, ...(Number.isFinite(body.durationMs) && body.durationMs >= 0 ? { durationMs: body.durationMs } : {}), pubkey: event.pubkey };
+function parseCompanyLookupEvent(event) {
+	if (event?.kind !== 30315 || !HEX64.test(event.pubkey ?? "")) return null;
+	let body;
+	try {
+		body = JSON.parse(event.content);
+	} catch {
+		return null;
+	}
+	if (!body || body.kind !== "company" || typeof body.key !== "string" || !/^company:./.test(body.key) || dTag(event) !== "enrichlayer.enrich/lookup:" + body.key || !Number.isFinite(body.at)) return null;
+	if (!body.company || typeof body.company !== "object" || !str(body.company.name)) return null;
+	if (!body.profile || typeof body.profile !== "object" || Array.isArray(body.profile)) return null;
+	return {
+		key: body.key,
+		at: body.at,
+		via: body.via === "agent" ? "agent" : "page",
+		company: pickCompany({
+			...body.company,
+			companyName: body.company.name
+		}),
+		profile: body.profile,
+		summarized: body.summarized === true,
+		...Number.isFinite(body.durationMs) && body.durationMs >= 0 ? { durationMs: body.durationMs } : {},
+		pubkey: event.pubkey
+	};
 }
-
-
 /** Buzz names and pictures from kind 0 events, display_name first as Buzz shows them: Map pubkey -> { name, picture }. */
-export function peopleFrom(events) {
-  const latest = new Map();
-  for (const event of events ?? []) {
-    if (event?.kind !== 0 || !HEX64.test(event.pubkey ?? "")) continue;
-    if ((latest.get(event.pubkey)?.created_at ?? -1) >= (event.created_at ?? 0)) continue;
-    latest.set(event.pubkey, event);
-  }
-  const people = new Map();
-  for (const [pubkey, event] of latest) {
-    let body;
-    try { body = JSON.parse(event.content); } catch { continue; }
-    const name = [body?.display_name, body?.name].find((value) => typeof value === "string" && value.trim())?.trim().slice(0, 80);
-    const picture = typeof body?.picture === "string" && /^https:\/\//.test(body.picture) ? body.picture : "";
-    people.set(pubkey, { name: name ?? "", picture });
-  }
-  return people;
+function peopleFrom(events) {
+	const latest = /* @__PURE__ */ new Map();
+	for (const event of events ?? []) {
+		if (event?.kind !== 0 || !HEX64.test(event.pubkey ?? "")) continue;
+		if ((latest.get(event.pubkey)?.created_at ?? -1) >= (event.created_at ?? 0)) continue;
+		latest.set(event.pubkey, event);
+	}
+	const people = /* @__PURE__ */ new Map();
+	for (const [pubkey, event] of latest) {
+		let body;
+		try {
+			body = JSON.parse(event.content);
+		} catch {
+			continue;
+		}
+		const name = [body?.display_name, body?.name].find((value) => typeof value === "string" && value.trim())?.trim().slice(0, 80);
+		const picture = typeof body?.picture === "string" && /^https:\/\//.test(body.picture) ? body.picture : "";
+		people.set(pubkey, {
+			name: name ?? "",
+			picture
+		});
+	}
+	return people;
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// Styles: Buzz's tokens (block/buzz-app src/shared/design-system/styles/tokens.css), Buzz's light values as fallbacks.
-
-const R = ":root:root:root:root";
-/** Work Sans 600, latin subset (SIL Open Font License 1.1; see fonts/OFL.txt). */
-const WORK_SANS_600 = "data:font/woff2;base64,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";
-export const ENRICH_CSS = `
+// src/styles.ts
+var R = ":root:root:root:root";
+var ENRICH_CSS = `
 ${R} [data-el-enrich] { box-sizing: border-box; min-width: 0; color: var(--text-standard); font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4286); }
 ${R} [data-el-enrich] * { box-sizing: border-box; }
 ${R} .el-enrich-split { position: relative; display: grid; grid-template-columns: minmax(0,1fr) auto; height: 100%; min-height: 0; min-width: 0; container: el-enrich-split / inline-size; }
@@ -1958,7 +2795,7 @@ ${R} .el-enrich-link .el-enrich-link-action { margin-inline-start: var(--space-h
    and the person's name, and small uppercase labels for section titles. Body text stays in Buzz's font. The face is
    registered under its own family name so it never changes anything outside the plugin; the @font-face is the one rule
    not under the plugin's root (an @font-face cannot be scoped). */
-@font-face { font-family: "Enrich Layer Work Sans"; font-style: normal; font-weight: 600; font-display: swap; src: url(${WORK_SANS_600}) format("woff2"); }
+@font-face { font-family: "Enrich Layer Work Sans"; font-style: normal; font-weight: 600; font-display: swap; src: url(data:font/woff2;base64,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) format("woff2"); }
 ${R} [data-el-enrich] :is(.el-enrich-caption h2, .el-enrich-detail-head h1, .el-enrich-card-title) { font-family: "Enrich Layer Work Sans", ui-sans-serif, system-ui, sans-serif; font-weight: 600; letter-spacing: -.01em; }
 ${R} [data-el-enrich] .el-enrich-section > h2 { font-family: "Enrich Layer Work Sans", ui-sans-serif, system-ui, sans-serif; font-weight: 600; font-size: .6875rem; text-transform: uppercase; letter-spacing: .08em; color: var(--text-subtle); }
 /* Page header: the Enrich Layer logotype at about the height of Buzz's page title; the wordmark follows the theme. */
@@ -1977,1963 +2814,3047 @@ ${R} [data-el-enrich].el-enrich-dialog-body { display: grid; gap: var(--space-4,
 ${R} [data-el-enrich].el-enrich-dialog-body :is(form, p) { margin: 0; }
 ${R} [data-el-enrich] .el-enrich-menu-switch-label { display: block; font-weight: 500; }
 `;
-
-const LOCK_PATHS = [["rect", { x: 3.5, y: 7, width: 9, height: 6.5, rx: 1.5 }], ["path", { d: "M5.5 7V5a2.5 2.5 0 0 1 5 0v2" }]];
-
-function initials(name) {
-  return name.split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((word) => [...word][0]?.toUpperCase() ?? "").join("") || "?";
+// src/apply.ts
+function apply(ctx) {
+	announceVersion();
+	const doc = globalThis.document;
+	if (doc?.head) {
+		const sheet = doc.createElement("style");
+		sheet.textContent = ENRICH_CSS;
+		doc.head.appendChild(sheet);
+		ctx.effect?.(() => () => sheet.remove());
+	}
+	const React = ctx.react;
+	const h = React.createElement;
+	const { useState, useSyncExternalStore, useRef, useEffect } = React;
+	const storage = globalThis.localStorage;
+	const history = createHistory(storage, { events: globalThis.window });
+	const companyHistory = createCompanyHistory(storage, { events: globalThis.window });
+	ctx.effect?.(() => () => {
+		history.dispose();
+		companyHistory.dispose();
+	});
+	const pending = /* @__PURE__ */ new Map();
+	const pendingListeners = /* @__PURE__ */ new Set();
+	let pendingVersion = 0;
+	const notifyPending = () => {
+		pendingVersion += 1;
+		for (const listener of [...pendingListeners]) listener();
+	};
+	const keyListeners = /* @__PURE__ */ new Set();
+	let keyVersion = 0;
+	const notifyKey = () => {
+		keyVersion += 1;
+		for (const listener of [...keyListeners]) listener();
+	};
+	const settingsListeners = /* @__PURE__ */ new Set();
+	let settingsVersion = 0;
+	const notifySettings = () => {
+		settingsVersion += 1;
+		for (const listener of [...settingsListeners]) listener();
+	};
+	function saveSetting(key, value) {
+		try {
+			storage?.setItem(key, value);
+		} catch {}
+		notifySettings();
+	}
+	const activation = new AbortController();
+	ctx.effect?.(() => () => activation.abort());
+	const settingsEvents = globalThis.window;
+	if (typeof settingsEvents?.addEventListener === "function") {
+		const onTeamDefaults = () => notifySettings();
+		const onStorage = (event) => {
+			if (event?.key === "enrichlayer.team-defaults.v1" || event?.key === null) notifySettings();
+		};
+		settingsEvents.addEventListener(TEAM_DEFAULTS_EVENT, onTeamDefaults);
+		settingsEvents.addEventListener("storage", onStorage);
+		ctx.effect?.(() => () => {
+			settingsEvents.removeEventListener(TEAM_DEFAULTS_EVENT, onTeamDefaults);
+			settingsEvents.removeEventListener("storage", onStorage);
+		});
+	}
+	const relaySession = () => {
+		try {
+			const connection = ctx.relay?.snapshot?.();
+			return connection?.status === "ready" && connection.session && typeof connection.session === "object" ? connection.session : null;
+		} catch {
+			return null;
+		}
+	};
+	const readRelay = (session, filters) => typeof session.readRemote === "function" ? session.readRemote(filters, { fresh: true }) : session.read(filters, { fresh: true });
+	const teamProfiles = /* @__PURE__ */ new Map();
+	let team = {
+		state: "idle",
+		rows: [],
+		indexes: [],
+		people: /* @__PURE__ */ new Map()
+	};
+	const teamListeners = /* @__PURE__ */ new Set();
+	const setTeam = (next) => {
+		team = {
+			...team,
+			...next
+		};
+		for (const listener of [...teamListeners]) listener();
+	};
+	/** Buzz names and pictures for these authors, cached for the session. Never throws. */
+	async function readPeople(session, pubkeys) {
+		const missing = [...new Set(pubkeys)].filter((pubkey) => !team.people.has(pubkey));
+		if (!missing.length) return team.people;
+		try {
+			const found = peopleFrom(await within(readRelay(session, [{
+				kinds: [0],
+				authors: missing,
+				limit: missing.length * 2
+			}]), TEAM_READ_TIMEOUT_MS, () => {
+				throw new Error("timeout");
+			}));
+			const people = new Map(team.people);
+			for (const pubkey of missing) people.set(pubkey, found.get(pubkey) ?? {
+				name: "",
+				picture: ""
+			});
+			setTeam({ people });
+		} catch {}
+		return team.people;
+	}
+	function personName(pubkey, viewer) {
+		if (pubkey === viewer) return "You";
+		return team.people.get(pubkey)?.name || "A teammate";
+	}
+	/** Reads everyone's lookup lists into the Team list. Never throws. */
+	async function readTeam() {
+		if (!readTeamSharing(storage)) {
+			setTeam({ state: "off" });
+			return;
+		}
+		const session = relaySession();
+		if (!session || typeof session.readRemote !== "function" && typeof session.read !== "function") {
+			setTeam({ state: "unavailable" });
+			return;
+		}
+		setTeam({ state: team.rows.length ? "ready" : "loading" });
+		try {
+			const indexes = await within(readRelay(session, [{
+				kinds: [30315],
+				"#d": ["enrichlayer.enrich/lookups"],
+				limit: 500
+			}]), 8e3, () => {
+				throw new Error("timeout");
+			}) ?? [];
+			const rows = teamRows(indexes);
+			await readPeople(session, [...rows.flatMap((row) => row.lookers.map((l) => l.pubkey)), ...HEX64.test(session.viewer ?? "") ? [session.viewer] : []]);
+			setTeam({
+				state: "ready",
+				rows,
+				indexes
+			});
+		} catch {
+			setTeam({ state: team.rows.length ? "ready" : "unavailable" });
+		}
+	}
+	/** A teammate's (or this person's own, from another computer) shared lookup with its full profile, newest first, or null. */
+	async function findTeamLookup(identifier) {
+		if (!readTeamSharing(storage)) return null;
+		const session = relaySession();
+		if (!session || typeof session.readRemote !== "function" && typeof session.read !== "function") return null;
+		const found = (await within(readRelay(session, [{
+			kinds: [30315],
+			"#d": ["enrichlayer.enrich/lookup:" + identifier.key],
+			limit: 50
+		}]), 8e3, () => []) ?? []).map(parseLookupEvent).filter((item) => item?.profile && item.key === identifier.key).sort((a, b) => b.at - a.at)[0];
+		if (!found) return null;
+		await readPeople(session, [found.pubkey]);
+		return {
+			entry: {
+				key: found.key,
+				kind: found.kind,
+				value: found.value,
+				label: found.label,
+				at: found.at,
+				profile: found.profile,
+				...found.sections ? { sections: found.sections } : {},
+				...found.durationMs !== void 0 ? { durationMs: found.durationMs } : {}
+			},
+			pubkey: found.pubkey,
+			at: found.at
+		};
+	}
+	/** Shares one of this person's lookups with the community, then their updated list (private ones left out). Resolves to whether both were sent; never throws. */
+	async function publishLookup(entry, via) {
+		const session = relaySession();
+		const outbox = session?.outbox;
+		try {
+			if (!readTeamSharing(storage) || entry.private || typeof outbox?.send !== "function" || outbox.supports?.(30315) !== true) return false;
+			await outbox.send(lookupEvent(entry, via));
+			const index = indexEvent(history.list().filter((item) => item.profile && !item.private));
+			await outbox.send(index);
+			if (team.state === "ready" && HEX64.test(session.viewer ?? "")) {
+				const indexes = [...(team.indexes ?? []).filter((event) => event.pubkey !== session.viewer), {
+					...index,
+					pubkey: session.viewer,
+					created_at: Math.floor(Date.now() / 1e3)
+				}];
+				setTeam({
+					rows: teamRows(indexes),
+					indexes
+				});
+			}
+			return true;
+		} catch {
+			return false;
+		}
+	}
+	/**
+	* The one Enrich Layer lookup the page, the agent and Refresh share: the result goes to the Personal history and
+	* to the team unless it is private. A failure is shown from `pending` and, when no profile is kept for the person, also
+	* recorded in the history (never shared) so it outlives a reload; a failed Refresh keeps the profile already there.
+	* A private lookup, and any later lookup or Refresh of a person kept private, is saved but never shared.
+	*/
+	const backoff = createBackoff();
+	async function enrich(identifier, { fresh = false, via = "page", private: isPrivate = false, upgrade = false } = {}) {
+		pending.set(identifier.key, {
+			identifier,
+			state: "loading",
+			refresh: fresh,
+			...upgrade ? { upgrade: true } : {}
+		});
+		notifyPending();
+		try {
+			const { profile, creditCost, durationMs } = await lookupPerson(ctx.host, readKey(storage), identifier, {
+				backoff,
+				fresh
+			});
+			const keepPrivate = isPrivate || history.get(identifier.key)?.private === true;
+			const entry = history.put(identifier, profile, Date.now(), {
+				creditCost,
+				durationMs,
+				private: keepPrivate
+			});
+			teamProfiles.delete(identifier.key);
+			pending.delete(identifier.key);
+			notifyPending();
+			publishLookup(entry, via);
+			return entry;
+		} catch (error) {
+			const failure = error instanceof EnrichError ? error : new EnrichError("service", String(error?.message ?? error));
+			pending.set(identifier.key, {
+				identifier,
+				state: "error",
+				refresh: fresh,
+				...upgrade ? { upgrade: true } : {},
+				error: {
+					kind: failure.kind,
+					message: failure.message,
+					status: failure.status,
+					retryAt: failure.retryAt,
+					creditCost: failure.creditCost
+				}
+			});
+			if (failure.kind !== "stale") history.fail(identifier, failure, Date.now(), { private: isPrivate || history.get(identifier.key)?.private === true });
+			notifyPending();
+			throw failure;
+		}
+	}
+	/**
+	* Find before asking: the Personal history, then the team's shared lookups, then Enrich Layer (kept private when
+	* `private`; reading what is already there shares nothing). A copy looked up before Enrich asked for every optional
+	* section (no ALL_SECTIONS) is asked again (any cached age) and stands in only if that fails. Resolves to
+	* { entry, source: "history" | "team" | "api", by? } where by is { pubkey, at } for a teammate's lookup.
+	*
+	* With `background` (a click), an older copy answers at once and is asked again behind it (upgradeInBackground);
+	* the agent waits for the full profile instead. A failed ask again is never shown over the copy that stands in.
+	*/
+	async function lookup(identifier, { via = "page", private: isPrivate = false, background = false } = {}) {
+		const own = history.get(identifier.key);
+		const held = own?.profile ? null : teamProfiles.get(identifier.key);
+		let older = own?.profile ? {
+			entry: own,
+			source: "history"
+		} : held ? {
+			entry: held.entry,
+			source: "team",
+			by: held
+		} : null;
+		if (!older) {
+			const searching = {
+				identifier,
+				state: "loading"
+			};
+			pending.set(identifier.key, searching);
+			notifyPending();
+			try {
+				older = await earlierLookup(identifier);
+			} catch {
+				older = null;
+			}
+			if (older && pending.get(identifier.key) === searching) {
+				pending.delete(identifier.key);
+				notifyPending();
+			}
+		}
+		if (older?.entry.sections === "all") return older;
+		if (older && background) {
+			upgradeInBackground(identifier, older, {
+				via,
+				private: isPrivate
+			});
+			return older;
+		}
+		upgraded.add(identifier.key);
+		try {
+			return {
+				entry: await enrich(identifier, {
+					via,
+					private: isPrivate,
+					upgrade: Boolean(older)
+				}),
+				source: "api"
+			};
+		} catch (error) {
+			if (!older) throw error;
+			if (older.source === "team") history.forgetFailure(identifier.key);
+			return older;
+		}
+	}
+	/** Asks Enrich Layer once for every section of an older copy already shown, which is swapped in when it comes. */
+	function upgradeInBackground(identifier, older, { via = "page", private: isPrivate = false } = {}) {
+		if (upgraded.has(identifier.key) || pending.get(identifier.key)?.state === "loading" || !readKey(storage)) return;
+		upgraded.add(identifier.key);
+		enrich({
+			key: identifier.key,
+			kind: identifier.kind,
+			value: identifier.value,
+			label: identifier.label
+		}, {
+			via,
+			private: isPrivate,
+			upgrade: true
+		}).catch(() => {
+			if (older.source === "team") history.forgetFailure(identifier.key);
+		});
+	}
+	const upgraded = /* @__PURE__ */ new Set();
+	/** Shares a private lookup with the team on request: marks it shared and publishes it once. */
+	async function shareLookup(key) {
+		const entry = history.share(key);
+		return entry ? publishLookup(entry, "page") : false;
+	}
+	let privateMode = false;
+	/** A lookup already here or shared by the team, without asking Enrich Layer, or null. Never throws. */
+	async function earlierLookup(identifier) {
+		const own = history.get(identifier.key);
+		if (own?.profile) return {
+			entry: own,
+			source: "history"
+		};
+		const held = teamProfiles.get(identifier.key);
+		if (held) return {
+			entry: held.entry,
+			source: "team",
+			by: held
+		};
+		let found = null;
+		try {
+			found = await findTeamLookup(identifier);
+		} catch {}
+		if (!found) return null;
+		teamProfiles.set(identifier.key, found);
+		history.forgetFailure(identifier.key);
+		notifyPending();
+		return {
+			entry: found.entry,
+			source: "team",
+			by: found
+		};
+	}
+	/** What the agent says about where a result came from: "From Dana's lookup on Dec 4, 2026; no new Enrich Layer request". */
+	function agentSource(result) {
+		const none = "; no new Enrich Layer request";
+		if (result.source === "history") return `From the owner's Enrich Layer history (looked up ${dayOf(result.entry.at)})${none}`;
+		if (result.source === "team") {
+			const name = personName(result.by.pubkey, relaySession()?.viewer);
+			return `From ${name === "You" ? "the owner's own" : `${name}'s`} lookup on ${dayOf(result.by.at)}, shared in their Buzz community${none}`;
+		}
+		return `Enrich Layer, a new lookup; ${savedText(result.entry)}`;
+	}
+	function savedText(entry) {
+		if (!readTeamSharing(storage)) return "saved to the owner's history only (team sharing is off)";
+		return entry.private ? "saved to the owner's history only, private (not shared with their Buzz community)" : "saved to the owner's history and shared with their Buzz community";
+	}
+	/** "From Dana's lookup · Dec 3, 2026" or "From your history". */
+	function sourceNote(result) {
+		if (result.source === "history") return "From your history";
+		if (result.source !== "team") return "";
+		const name = personName(result.by.pubkey, relaySession()?.viewer);
+		return name === "You" ? `From your lookup · ${dayOf(result.by.at)}` : `From ${name}'s lookup · ${dayOf(result.by.at)}`;
+	}
+	/**
+	* Asks the person with Buzz's notice before the agent spends credits. Resolves to true for "Look up"; otherwise to
+	* the reason nothing was looked up, for the agent to pass on. "Look up" is the only yes: Cancel, dismissing it, a
+	* two-minute wait, the call being cancelled or the plugin being turned off all refuse, and a late "Look up" does
+	* nothing.
+	*/
+	async function confirmAgentLookup(client, identifier, refresh) {
+		const howToSkip = "The owner can look this person up on the Enrich Layer page, or turn off \"Ask before my agent looks someone up\" in Enrich Layer's Settings.";
+		let notices;
+		try {
+			notices = ctx.reflect?.get?.("notices");
+		} catch {
+			notices = void 0;
+		}
+		if (typeof notices?.show !== "function") return `This Buzz cannot ask the owner to confirm a lookup, so nothing was looked up. ${howToSkip}`;
+		client?.signal?.throwIfAborted?.();
+		if (activation.signal.aborted) return "Enrich Layer was turned off or updated. Nothing was looked up.";
+		const content = {
+			title: `Look up ${identifier.label} with Enrich Layer?`,
+			description: `Your agent asked${refresh ? " for fresh data" : ""}. This uses credits from your Enrich Layer account.`,
+			actions: [{
+				id: "cancel",
+				label: "Cancel"
+			}, {
+				id: "lookup",
+				label: "Look up",
+				prominent: true
+			}]
+		};
+		const dismiss = new AbortController();
+		let decide;
+		const decided = new Promise((resolve) => {
+			decide = resolve;
+		});
+		const timer = setTimeout(() => decide({ ended: "timeout" }), CONFIRM_TIMEOUT_MS);
+		const cancelled = () => decide({ ended: "cancelled" });
+		const stopped = () => decide({ ended: "stopped" });
+		client?.signal?.addEventListener?.("abort", cancelled, { once: true });
+		activation.signal.addEventListener("abort", stopped, { once: true });
+		Promise.resolve().then(() => notices.show(content, { signal: dismiss.signal })).then((choice) => decide({ choice }), (error) => decide({ error }));
+		let outcome;
+		try {
+			outcome = await decided;
+		} finally {
+			clearTimeout(timer);
+			client?.signal?.removeEventListener?.("abort", cancelled);
+			activation.signal.removeEventListener("abort", stopped);
+			dismiss.abort();
+		}
+		client?.signal?.throwIfAborted?.();
+		if (outcome.ended === "stopped") return "Enrich Layer was turned off or updated before the owner answered. Nothing was looked up.";
+		if (outcome.ended === "timeout") return `The owner did not answer within two minutes, so nothing was looked up. ${howToSkip}`;
+		if (outcome.error || outcome.choice !== "lookup") return "The owner did not allow this lookup (Cancel or dismissed). Nothing was looked up. Do not ask again unless the owner asks.";
+		return true;
+	}
+	ctx.agents?.addInstructions?.({
+		id: "enrich-tools",
+		text: "When the owner asks to enrich or look up a contact by profile URL or email address (for example \"enrich this contact jane@acme.com\"), call enrich_contact with that identifier exactly as given. It answers from the owner's history or a teammate's earlier lookup when there is one; tell the owner where the result came from (its `source`). If it returns status \"needs-confirmation\", nothing was looked up: tell the owner its `message` and do not call it again for that person unless the owner asks. Pass refresh: true only when the owner explicitly asks for fresh or updated data about that person. Pass private: true when the owner asks to look someone up privately or without sharing it with the team. Do not look up people the owner did not name. enrich_contact returns the person's full profile. Unless the owner asks for something narrower, answer with a full summary: current role, company and location; career history with companies, titles and dates; education; skills and career insight; contact details (emails with their type, phone numbers, social links) when present; and notable recent activity. Answer follow-up questions about the same person from the profile already returned in this conversation, without calling enrich_contact again. When the owner asks to enrich or look up a company by name or website, call enrich_company; pass full: true when they want its full profile (a website with one matching company gets it by default) and summarize what it does, its size and growth, offices, funding and notable companies around it."
+	});
+	ctx.agents?.addTool?.({
+		name: "enrich_contact",
+		description: "Enrich Layer: look up one person by profile URL or email address. Returns the full profile (experience, education, skills and career insight, contact details, certifications, accomplishments, languages, developer profile, the newest 20 posts and the rest), and `source`: where the result came from. It checks the owner's history first, then the lookups their Buzz community shared, and answers from those with no Enrich Layer request; only someone nobody has looked up is requested from Enrich Layer, saved to the owner's history and, unless the owner turned off team sharing, shared with the community. Unless the owner turned off \"Ask before my agent looks someone up\", a new Enrich Layer request first asks the owner in Buzz; if they do not allow it the tool returns { status: \"needs-confirmation\", message } and nothing was looked up. With refresh: true it always asks Enrich Layer for freshly fetched data (use only when the owner asks for fresh or updated data). With private: true a new lookup is saved to the owner's history only and not shared with the community (use when the owner asks for a private lookup). Contact details and posts are never shared with the community: a teammate's lookup comes without them (see `note`).",
+		inputSchema: {
+			type: "object",
+			properties: {
+				identifier: {
+					type: "string",
+					description: "A profile URL (one whose path is /in/<name>) or an email address"
+				},
+				refresh: {
+					type: "boolean",
+					default: false,
+					description: "Ask Enrich Layer for freshly fetched data instead of an earlier lookup. Only when the owner explicitly asks for fresh or updated data."
+				},
+				private: {
+					type: "boolean",
+					default: false,
+					description: "Keep a new lookup off the team: saved to the owner's history only, not shared with their Buzz community. When the owner asks to look someone up privately or without sharing."
+				}
+			},
+			required: ["identifier"],
+			additionalProperties: false
+		},
+		async call(client, _context, args) {
+			const identifier = parseIdentifier(args?.identifier);
+			if (identifier.error) throw new Error(`Enrich Layer: ${identifier.error}`);
+			if (!readKey(storage)) throw new Error("Enrich Layer: the owner has not added an Enrich Layer API key. They can add it on the Enrich Layer page. Nothing was looked up.");
+			const isPrivate = args?.private === true;
+			const answer = (result, source) => {
+				const note = result.source === "team" ? "Contact details and recent posts are only in the copy of whoever looked this person up. If the owner wants them, call enrich_contact with refresh: true." : result.entry.activitiesTrimmed ? "Older posts were not kept in the owner's history. If the owner wants them, call enrich_contact with refresh: true." : void 0;
+				return JSON.stringify({
+					...agentProfile(result.entry.profile, identifier),
+					source,
+					...note ? { note } : {}
+				});
+			};
+			try {
+				if (readAskAgent(storage)) {
+					if (args?.refresh !== true) {
+						const ready = await earlierLookup(identifier).catch(() => null);
+						if (ready && (ready.source === "history" || ready.entry.sections === "all")) return answer(ready, agentSource(ready));
+					}
+					const allowed = await confirmAgentLookup(client, identifier, args?.refresh === true);
+					if (allowed !== true) return JSON.stringify({
+						status: "needs-confirmation",
+						identifier: identifier.label,
+						message: allowed
+					});
+				}
+				if (args?.refresh === true) try {
+					const entry = await enrich(identifier, {
+						fresh: true,
+						via: "agent",
+						private: isPrivate
+					});
+					return answer({ entry }, `Enrich Layer, freshly fetched just now; ${savedText(entry)}`);
+				} catch (error) {
+					if (error?.kind !== "stale") throw error;
+					const kept = await earlierLookup(identifier);
+					if (!kept) throw error;
+					return answer(kept, `No fresh copy available from Enrich Layer just now; this is ${agentSource(kept).replace(/^From /, "from ").replace(/; no new Enrich Layer request$/, "")}`);
+				}
+				const result = await lookup(identifier, {
+					via: "agent",
+					private: isPrivate
+				});
+				return answer(result, agentSource(result));
+			} catch (error) {
+				const state = ERROR_STATES[error?.kind];
+				const reason = ACCOUNT_PROBLEMS.includes(error?.kind) ? `${state.title}: ${error.message}` : error?.kind === "stale" ? `${state.title}. ${state.advice}` : `${state ? `${state.title}. ` : ""}${error?.message ?? error}`;
+				throw new Error(`Enrich Layer: ${reason}`, { cause: error });
+			}
+		}
+	});
+	const companySearches = /* @__PURE__ */ new Map();
+	const companySearchListeners = /* @__PURE__ */ new Set();
+	let companySearchVersion = 0;
+	const notifyCompanySearches = () => {
+		companySearchVersion += 1;
+		for (const listener of [...companySearchListeners]) listener();
+	};
+	function setCompanySearch(key, value) {
+		if (value) companySearches.set(key, value);
+		else companySearches.delete(key);
+		notifyCompanySearches();
+	}
+	/**
+	* One company search, the exact website match first; saves the first result to the company history when `save`.
+	* Shown as searching wherever its company is shown; `settle` gives the state kept once it is done (none by default).
+	*/
+	async function findCompanies(query, { save = false, settle } = {}) {
+		const searching = { state: "loading" };
+		const current = () => companySearches.get(query.key) === searching;
+		setCompanySearch(query.key, searching);
+		try {
+			const result = await searchCompanies(ctx.host, readKey(storage), query);
+			for (const company of result.companies) if (!company.pageUrl) companyWithoutPage.add(companyEntryKey(company));
+			if (save && result.companies[0] && !result.closestByName) companyHistory.put(result.companies[0], Date.now(), { durationMs: result.durationMs });
+			if (current()) setCompanySearch(query.key, settle ? settle(result) : null);
+			return result;
+		} catch (error) {
+			const known = ERROR_STATES[error?.kind] ?? ERROR_STATES.service;
+			if (current()) setCompanySearch(query.key, {
+				state: "failed",
+				title: known.title,
+				message: known.advice
+			});
+			throw error;
+		}
+	}
+	const companySearchRuns = /* @__PURE__ */ new Map();
+	/**
+	* A link's or a panel's search for one company key (a website: the logo endpoint, then Company Search), unless one
+	* is running: its match is kept in the company history; nothing found is told apart from a failed search. Resolves,
+	* never rejects, to the search's outcome (companySearches') once it ends.
+	*/
+	function searchCompanyKey(key) {
+		const running = companySearchRuns.get(key);
+		if (running && companySearches.get(key)?.state === "loading") return running;
+		const query = parseCompanyQuery(key.replace(/^company:/, ""));
+		if (query.error) {
+			setCompanySearch(key, {
+				state: "missing",
+				message: query.error
+			});
+			return Promise.resolve(companySearches.get(key));
+		}
+		const run = findCompanies(query, { settle: ({ companies: found, durationMs, closestByName }) => {
+			const match = closestByName ? null : query.domain ? found[0] : found.find((company) => company.name.toLowerCase() === query.name.toLowerCase()) ?? found[0];
+			if (match) {
+				companyHistory.put(match, Date.now(), { durationMs });
+				return {
+					state: "ready",
+					company: match,
+					durationMs
+				};
+			}
+			return {
+				state: "missing",
+				message: query.domain ? `No company with the website ${query.domain} was found.` : `No company named ${query.name} was found.`,
+				closest: closestByName ? found.slice(0, 5).map((company) => join(company.name, companyDomain(company))) : []
+			};
+		} }).catch(() => {}).then(() => companySearches.get(key));
+		companySearchRuns.set(key, run);
+		return run;
+	}
+	const companyPending = /* @__PURE__ */ new Map();
+	const teamCompanies = /* @__PURE__ */ new Map();
+	const companyWanted = /* @__PURE__ */ new Map();
+	const companyUpgradeTried = /* @__PURE__ */ new Set();
+	const companyWithoutPage = /* @__PURE__ */ new Set();
+	const setCompanyPending = (key, value) => {
+		if (value) companyPending.set(key, value);
+		else companyPending.delete(key);
+		notifyPending();
+	};
+	/** A teammate's shared profile of this company, newest first, or null. Never throws. */
+	async function findTeamCompany(key) {
+		if (!readTeamSharing(storage)) return null;
+		const session = relaySession();
+		if (!session || typeof session.readRemote !== "function" && typeof session.read !== "function") return null;
+		try {
+			const found = (await within(readRelay(session, [{
+				kinds: [30315],
+				"#d": ["enrichlayer.enrich/lookup:" + key],
+				limit: 50
+			}]), 8e3, () => []) ?? []).map(parseCompanyLookupEvent).filter((item) => item?.key === key && !item.summarized).sort((a, b) => b.at - a.at)[0];
+			if (!found) return null;
+			await readPeople(session, [found.pubkey]);
+			return found;
+		} catch {
+			return null;
+		}
+	}
+	/** Shares one company profile with the community unless it is private or sharing is off. Never throws. */
+	async function publishCompany(entry, via) {
+		const outbox = relaySession()?.outbox;
+		try {
+			if (!readTeamSharing(storage) || entry.private || !entry.profile || typeof outbox?.send !== "function" || outbox.supports?.(30315) !== true) return false;
+			const input = companyLookupEvent(entry, via);
+			if (!input) return false;
+			await outbox.send(input);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+	/**
+	* Asks the Company API for one company's full profile (its page URL from the free search): saved in the company
+	* history and shared unless private. A failure is shown from companyPending; a failed Refresh keeps the profile.
+	*/
+	async function enrichCompany(company, { fresh = false, via = "page", private: isPrivate = false } = {}) {
+		const key = companyEntryKey(company);
+		if (!company.pageUrl) throw new EnrichError("not-found", "Enrich Layer has no company page for this company, so only the free summary is available.");
+		setCompanyPending(key, {
+			state: "loading",
+			refresh: fresh
+		});
+		try {
+			const { profile, creditCost, durationMs } = await lookupCompanyProfile(ctx.host, readKey(storage), company.pageUrl, {
+				backoff,
+				fresh
+			});
+			const keepPrivate = isPrivate || companyHistory.get(key)?.private === true;
+			const entry = companyHistory.putProfile(company, profile, Date.now(), {
+				creditCost,
+				durationMs,
+				private: keepPrivate
+			});
+			teamCompanies.delete(key);
+			setCompanyPending(key, null);
+			publishCompany(entry, via);
+			return entry;
+		} catch (error) {
+			const failure = error instanceof EnrichError ? error : new EnrichError("service", String(error?.message ?? error));
+			setCompanyPending(key, {
+				state: "error",
+				refresh: fresh,
+				error: {
+					kind: failure.kind,
+					message: failure.message,
+					status: failure.status,
+					retryAt: failure.retryAt,
+					creditCost: failure.creditCost
+				}
+			});
+			throw failure;
+		}
+	}
+	/**
+	* Find before asking, as for a person: this computer's company history, then the team's shared profile, then the
+	* Company API. Resolves to { entry, source: "history" | "team" | "api", by? } (by: the teammate's { pubkey, at }).
+	*/
+	async function lookupCompany(company, { via = "page", private: isPrivate = false } = {}) {
+		const key = companyEntryKey(company);
+		const own = companyHistory.get(key);
+		if (companyEnriched(own)) return {
+			entry: own,
+			source: "history"
+		};
+		const held = teamCompanies.get(key) ?? await findTeamCompany(key);
+		if (held) {
+			teamCompanies.set(key, held);
+			notifyPending();
+			return {
+				entry: {
+					key,
+					at: held.at,
+					company: {
+						...held.company,
+						pageUrl: company.pageUrl || held.company.pageUrl
+					},
+					profile: held.profile,
+					profileAt: held.at,
+					...held.durationMs !== void 0 ? { profileDurationMs: held.durationMs } : {}
+				},
+				source: "team",
+				by: held
+			};
+		}
+		return {
+			entry: await enrichCompany(company.pageUrl ? company : await findCompanyPage(company), {
+				via,
+				private: isPrivate
+			}),
+			source: "api"
+		};
+	}
+	/**
+	* The company page URL of a summary saved without one (before 1.17.0): the free search again, for its website (else
+	* its name), kept in the company history; shown as loading its full profile. With none found, the company joins
+	* companyWithoutPage and this throws not-found; a failed search is shown from companyPending, with Retry.
+	*/
+	async function findCompanyPage(company) {
+		const key = companyEntryKey(company);
+		const none = () => new EnrichError("not-found", "Enrich Layer has no company page for this company, so only the free summary is available.");
+		if (companyWithoutPage.has(key)) throw none();
+		setCompanyPending(key, { state: "loading" });
+		let match = null;
+		try {
+			const query = parseCompanyQuery(companyDomain(company) || company.name);
+			const { companies, closestByName } = query.error ? { companies: [] } : await searchCompanies(ctx.host, readKey(storage), query);
+			match = closestByName ? null : companies.find((item) => companyEntryKey(item) === key) ?? (query.domain ? companies[0] : companies.find((item) => companyNameKey(item.name) === companyNameKey(company.name)));
+		} catch (error) {
+			const failure = error instanceof EnrichError ? error : new EnrichError("service", String(error?.message ?? error));
+			setCompanyPending(key, {
+				state: "error",
+				error: {
+					kind: failure.kind,
+					message: failure.message,
+					status: failure.status,
+					retryAt: failure.retryAt,
+					creditCost: failure.creditCost
+				}
+			});
+			throw failure;
+		}
+		if (!match?.pageUrl) {
+			companyWithoutPage.add(key);
+			setCompanyPending(key, null);
+			throw none();
+		}
+		companyHistory.setPageUrl(key, match.pageUrl);
+		return {
+			...company,
+			pageUrl: match.pageUrl
+		};
+	}
+	const bracketRuns = /* @__PURE__ */ new Map();
+	/** Runs one bracket's lookup (`work` resolves to "answered" or nothing, or throws), unless one is running. */
+	function runFromBracket(key, work) {
+		if (bracketRuns.get(key) === "running") return;
+		bracketRuns.set(key, "running");
+		notifyPending();
+		const settle = (outcome) => {
+			if (outcome) bracketRuns.set(key, outcome);
+			else bracketRuns.delete(key);
+			notifyPending();
+		};
+		Promise.resolve().then(work).then((outcome) => settle(outcome === "answered" ? "answered" : null), () => settle("failed"));
+	}
+	/**
+	* A company link's lookup, start to finish: the free search unless the company history has it, then the full
+	* profile (lookupCompany: the history, the team's, else the Company API), never shared as private. Resolves to
+	* "answered" when there is no full profile to get (nothing found, no company page); a failure throws.
+	*/
+	async function enrichCompanyKey(key) {
+		let entry = companyEntryFor(companyHistory.list(), key);
+		if (!entry) {
+			const found = await searchCompanyKey(key);
+			if (found?.state === "failed") throw new EnrichError("service", found.message ?? "The company search failed.");
+			if (found?.state !== "ready") return "answered";
+			entry = companyEntryFor(companyHistory.list(), key) ?? {
+				key: companyEntryKey(found.company),
+				company: found.company
+			};
+		}
+		if (companyEnriched(entry) || teamCompanies.has(entry.key)) return void 0;
+		companyUpgradeTried.add(entry.key);
+		try {
+			await lookupCompany(entry.company, { via: "page" });
+		} catch (error) {
+			if (error?.kind === "not-found") return "answered";
+			throw error;
+		}
+	}
+	/** Shares a private company profile with the team on request. */
+	async function shareCompany(key) {
+		const entry = companyHistory.share(key);
+		return entry ? publishCompany(entry, "page") : false;
+	}
+	ctx.agents?.addTool?.({
+		name: "enrich_company",
+		description: "Enrich Layer: find a company by name or website domain and, with full: true, get its full profile. The search is free (Company Search) and returns up to 10 matches with name, website domain (and other domains), industry, employee count and location. For a domain, only companies with that domain are returned, the exact match first; when none has it, companies is empty and closestByName lists the companies with the site's name instead. full (default: true when a website has exactly one matching company, else false) also returns `profile`, the first match's full company profile (description, details, headcount and growth, offices, funding, acquisitions and exits, similar companies, the newest 20 posts and the rest) and `source`. A profile already in the owner's history or shared by their Buzz community answers with no new Enrich Layer request. With refresh: true the profile is freshly fetched (only when the owner asks for fresh or updated data); with private: true a new profile is not shared with the community.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				query: {
+					type: "string",
+					description: "A company name (\"Acme\") or its website domain (\"acme.com\")"
+				},
+				full: {
+					type: "boolean",
+					description: "Also get the first match's full company profile. Default: true for a website with exactly one matching company."
+				},
+				refresh: {
+					type: "boolean",
+					default: false,
+					description: "Ask Enrich Layer for a freshly fetched company profile. Only when the owner explicitly asks for fresh or updated data."
+				},
+				private: {
+					type: "boolean",
+					default: false,
+					description: "Keep a new company profile off the team: saved to the owner's history only. When the owner asks for a private lookup."
+				}
+			},
+			required: ["query"],
+			additionalProperties: false
+		},
+		async call(_client, _context, args) {
+			const query = parseCompanyQuery(args?.query);
+			if (query.error) throw new Error(`Enrich Layer: ${query.error}`);
+			if (!readKey(storage)) throw new Error("Enrich Layer: the owner has not added an Enrich Layer API key. They can add it on the Enrich Layer page. Nothing was looked up.");
+			let found;
+			try {
+				found = await findCompanies(query, { save: Boolean(query.domain) });
+			} catch (error) {
+				throw new Error(`Enrich Layer: ${error?.message ?? error}`);
+			}
+			const { companies, closestByName } = found;
+			const list = companies.slice(0, 10).map(({ logoUrl: _logo, pageUrl: _page, ...company }) => company);
+			if (closestByName) return JSON.stringify({
+				query: query.label,
+				companies: [],
+				closestByName: list,
+				message: `No company with the website ${query.domain} was found. closestByName lists companies named ${query.name}; none has that website.`
+			});
+			const result = {
+				query: query.label,
+				companies: list,
+				...list.length ? {} : { message: query.domain ? `No company with the website ${query.domain} was found.` : `No company named ${query.name} was found.` }
+			};
+			if (!(typeof args?.full === "boolean" ? args.full : Boolean(query.domain) && companies.length === 1) || !companies[0]) return JSON.stringify(result);
+			const company = companies[0];
+			if (!company.pageUrl) return JSON.stringify({
+				...result,
+				profileMessage: `Enrich Layer has no company page for ${company.name}, so no full profile is available; companies has its free summary.`
+			});
+			const answer = (looked, source) => JSON.stringify({
+				...result,
+				profile: agentCompany(looked.entry.profile, looked.entry.company),
+				source,
+				...looked.source === "team" ? { note: "The company's emails, phone numbers and posts are only in the copy of whoever looked it up. Call enrich_company with refresh: true if the owner wants them." } : {}
+			});
+			try {
+				const key = companyEntryKey(company);
+				const isPrivate = args?.private === true;
+				if (args?.refresh === true) try {
+					const entry = await enrichCompany(company, {
+						fresh: true,
+						via: "agent",
+						private: isPrivate
+					});
+					return answer({
+						entry,
+						source: "api"
+					}, `Enrich Layer, freshly fetched just now; ${savedText(entry)}`);
+				} catch (error) {
+					const kept = error?.kind === "stale" ? companyHistory.get(key) : null;
+					if (!kept?.profile) throw error;
+					return answer({
+						entry: kept,
+						source: "history"
+					}, `No fresh copy available from Enrich Layer just now; this is the owner's earlier lookup (${dayOf(kept.profileAt)})`);
+				}
+				const looked = await lookupCompany(company, {
+					via: "agent",
+					private: isPrivate
+				});
+				return answer(looked, companySource(looked));
+			} catch (error) {
+				const state = companyErrorState(error?.kind);
+				const reason = ACCOUNT_PROBLEMS.includes(error?.kind) ? `${state.title}: ${error.message}` : `${state.title}. ${error?.kind === "stale" ? state.advice : error?.message ?? error}`;
+				throw new Error(`Enrich Layer: ${reason}`, { cause: error });
+			}
+		}
+	});
+	/** Where a company profile came from, for the agent. */
+	function companySource(result) {
+		if (result.source === "history") return `From the owner's Enrich Layer history (looked up ${dayOf(result.entry.profileAt ?? result.entry.at)}); no new Enrich Layer request`;
+		if (result.source === "team") {
+			const name = personName(result.by.pubkey, relaySession()?.viewer);
+			return `From ${name === "You" ? "the owner's own" : `${name}'s`} lookup on ${dayOf(result.by.at)}, shared in their Buzz community; no new Enrich Layer request`;
+		}
+		return `Enrich Layer, a new lookup; ${savedText(result.entry)}`;
+	}
+	const panelUi = (() => {
+		try {
+			return ctx.panels?.ui;
+		} catch {
+			return;
+		}
+	})();
+	const canPanel = typeof panelUi?.Workspace === "function" && typeof panelUi?.useSplit === "function";
+	const subscribeHistory = (listener) => history.subscribe(listener);
+	const subscribePending = (listener) => {
+		pendingListeners.add(listener);
+		return () => pendingListeners.delete(listener);
+	};
+	const subscribeKey = (listener) => {
+		keyListeners.add(listener);
+		return () => keyListeners.delete(listener);
+	};
+	const subscribeCompanies = (listener) => companyHistory.subscribe(listener);
+	/**
+	* A company key's entry in the company history: by its key, else a company with that domain among its domains (the
+	* history keeps a company under its resolved domain), else one with its registrable domain (app.acme.com → acme.com).
+	*/
+	function companyEntryFor(companies, key) {
+		const exact = companies.find((item) => item.key === key);
+		const domain = exact || typeof key !== "string" || !key.startsWith("company:") ? null : websiteDomain(key.slice(8));
+		if (!domain) return exact;
+		const registrable = registrableDomain(domain);
+		return companies.find((item) => companyHasDomain(item.company, domain)) ?? (registrable !== domain ? companies.find((item) => companyHasDomain(item.company, registrable)) : void 0);
+	}
+	function useCompanies() {
+		useSyncExternalStore(subscribeCompanies, () => companyHistory.list());
+		return companyHistory.list();
+	}
+	const subscribeCompanySearches = (listener) => {
+		companySearchListeners.add(listener);
+		return () => companySearchListeners.delete(listener);
+	};
+	/** This session's search for one company key (see companySearches), or undefined. */
+	function useCompanySearch(key) {
+		useSyncExternalStore(subscribeCompanySearches, () => companySearchVersion);
+		return companySearches.get(key);
+	}
+	/** Clear history: people and companies, with this session's lookups and searches. */
+	function clearHistory() {
+		history.clear();
+		companyHistory.clear();
+		pending.clear();
+		companySearches.clear();
+		bracketRuns.clear();
+		notifyPending();
+		notifyCompanySearches();
+	}
+	function useHistory() {
+		useSyncExternalStore(subscribeHistory, () => history.list());
+		useSyncExternalStore(subscribePending, () => pendingVersion);
+		return history.list();
+	}
+	/** A lookup's state: in flight or failed this session, else a failure recorded in the history (kept across reloads). */
+	function lookupState(key, stored) {
+		return pending.get(key) ?? (stored && !stored.profile ? {
+			identifier: stored,
+			state: "error",
+			error: stored.error
+		} : void 0);
+	}
+	/** Asks Enrich Layer again for a failed lookup; success replaces the failure, a failure is shown where it was. */
+	function retry(identifier) {
+		enrich({
+			key: identifier.key,
+			kind: identifier.kind,
+			value: identifier.value,
+			label: identifier.label
+		}).catch(() => {});
+	}
+	const hostUi = (() => {
+		try {
+			const ui = ctx.reflect?.get?.("ui");
+			return [
+				"Button",
+				"Input",
+				"Field",
+				"Switch",
+				"Dialog"
+			].every((name) => typeof ui?.[name] === "function") ? ui : null;
+		} catch {
+			return null;
+		}
+	})();
+	const HostMenu = typeof hostUi?.Menu === "function" ? hostUi.Menu : null;
+	/**
+	* A text button: Buzz's Button (variant prominent, subtle, ghost or destructive), wrapped in a span when it needs our
+	* class or a data-* hook, which the host's Button does not take; else our own capsule.
+	*/
+	function Button({ variant = "subtle", size = "sm", type = "button", disabled = false, onClick, title, label, form, className, hook, children }) {
+		if (hostUi) {
+			const button = h(hostUi.Button, {
+				variant,
+				size,
+				type,
+				disabled,
+				form,
+				title,
+				"aria-label": label,
+				onClick: onClick && (() => onClick())
+			}, children);
+			return className || hook ? h("span", {
+				className: `el-enrich-host-button${className ? ` ${className}` : ""}`,
+				...hook
+			}, button) : button;
+		}
+		return h("button", {
+			type,
+			form,
+			disabled,
+			title,
+			"aria-label": label,
+			onClick,
+			className: `el-enrich-button${className ? ` ${className}` : ""}`,
+			"data-variant": variant === "destructive" ? "danger" : variant === "subtle" ? void 0 : variant,
+			...hook
+		}, children);
+	}
+	/**
+	* What a panel shows while it has nothing to show yet: the full-colour logomark, its layers working, and Enriching
+	* with moving dots; `inline` under a company's free summary while its full profile is fetched. Its accessible name
+	* is Enriching <identifier>.
+	*/
+	function EnrichingLoader({ label, inline = false, hook }) {
+		return h("div", {
+			className: "el-enrich-loader",
+			role: "status",
+			"aria-label": `Enriching ${label}`,
+			"data-inline": inline ? "" : void 0,
+			...hook
+		}, h("svg", {
+			className: "el-enrich-loader-mark",
+			viewBox: "0 0 60 60",
+			"aria-hidden": "true",
+			focusable: "false"
+		}, LOGOMARK_COLOUR_LAYERS.map((layer, i) => h("g", {
+			key: i,
+			className: "el-enrich-loader-layer"
+		}, layer.map(([tag, attrs], j) => h(tag, {
+			key: j,
+			...attrs
+		}))))), h("p", { "aria-hidden": "true" }, "Enriching", h("span", { className: "el-enrich-loader-static" }, "…"), h("span", { className: "el-enrich-loader-dots" }, h("span"), h("span"), h("span"), h("span"))));
+	}
+	function RetryButton({ identifier, apiKey, className }) {
+		return h(Button, {
+			className,
+			hook: { "data-retry": "" },
+			disabled: !apiKey,
+			label: `Retry ${identifier.label}`,
+			title: apiKey ? "Ask Enrich Layer again" : "Add your Enrich Layer API key to retry",
+			onClick: () => retry(identifier)
+		}, "Retry");
+	}
+	function useKey() {
+		useSyncExternalStore(subscribeKey, () => keyVersion);
+		return readKey(storage);
+	}
+	const subscribeSettings = (listener) => {
+		settingsListeners.add(listener);
+		return () => settingsListeners.delete(listener);
+	};
+	/** { askAgent, teamSharing }, re-read whenever either changes. */
+	function useSettings() {
+		useSyncExternalStore(subscribeSettings, () => settingsVersion);
+		return {
+			askAgent: readAskAgent(storage),
+			teamSharing: readTeamSharing(storage)
+		};
+	}
+	/** One on/off setting in the Settings menu: a switch with its label and a short note under it. */
+	function SettingSwitch({ label, note, checked, onChange, organizationDefault = false }) {
+		if (hostUi) return h("div", {
+			className: "el-enrich-setting",
+			"data-host-switch": ""
+		}, h(hostUi.Switch, {
+			label,
+			checked,
+			onCheckedChange: onChange
+		}), h("p", { className: "el-enrich-note" }, note), organizationDefault ? h("p", {
+			className: "el-enrich-note",
+			"data-organization-default": ""
+		}, "Set by your organization") : null);
+		return h("label", { className: "el-enrich-menu-switch" }, h("input", {
+			type: "checkbox",
+			role: "switch",
+			checked,
+			onChange: (event) => onChange(event.target.checked)
+		}), h("span", null, h("span", { className: "el-enrich-menu-switch-label" }, label), h("span", { className: "el-enrich-menu-note" }, note), organizationDefault ? h("span", {
+			className: "el-enrich-menu-note",
+			"data-organization-default": ""
+		}, "Set by your organization") : null));
+	}
+	const subscribeTeam = (listener) => {
+		teamListeners.add(listener);
+		return () => teamListeners.delete(listener);
+	};
+	function useTeam() {
+		return useSyncExternalStore(subscribeTeam, () => team);
+	}
+	function personPicture(picture) {
+		if (!picture) return "";
+		try {
+			const media = relaySession()?.media?.(picture, "small");
+			return typeof media === "string" && media ? media : picture;
+		} catch {
+			return picture;
+		}
+	}
+	function LockIcon() {
+		return h("svg", {
+			viewBox: "0 0 16 16",
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: 1.5,
+			strokeLinecap: "round",
+			strokeLinejoin: "round",
+			"aria-hidden": "true"
+		}, LOCK_PATHS.map(([tag, attrs], i) => h(tag, {
+			key: i,
+			...attrs
+		})));
+	}
+	/** Incognito: a hat over a pair of glasses, in currentColor. */
+	function IncognitoIcon() {
+		return h("svg", {
+			viewBox: "0 0 16 16",
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: 1.4,
+			strokeLinecap: "round",
+			strokeLinejoin: "round",
+			"aria-hidden": "true"
+		}, h("path", {
+			d: "M4.6 2.4 3.7 6.2h8.6l-.9-3.8c-1 .5-2.3.6-3.4.1-1.1.5-2.4.4-3.4-.1Z",
+			fill: "currentColor"
+		}), h("path", { d: "M1.5 7.2h13" }), h("circle", {
+			cx: 4.9,
+			cy: 11.2,
+			r: 2.1
+		}), h("circle", {
+			cx: 11.1,
+			cy: 11.2,
+			r: 2.1
+		}), h("path", { d: "M7 11c.6-.5 1.4-.5 2 0" }));
+	}
+	const strokeIcon = (...paths) => h("svg", {
+		viewBox: "0 0 16 16",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: 1.5,
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+		"aria-hidden": "true"
+	}, ...paths);
+	/** Settings: a gear. */
+	function GearIcon() {
+		return strokeIcon(h("circle", {
+			cx: 8,
+			cy: 8,
+			r: 2
+		}), h("path", { d: "M8 1.75v1.5M8 12.75v1.5M14.25 8h-1.5M3.25 8h-1.5M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06M12.42 12.42l-1.06-1.06M4.64 4.64 3.58 3.58" }), h("circle", {
+			cx: 8,
+			cy: 8,
+			r: 4.5
+		}));
+	}
+	function Avatar({ name, src, size }) {
+		const [state, setState] = useState("loading");
+		return h("span", {
+			className: "el-enrich-avatar",
+			"data-size": size,
+			"aria-hidden": "true"
+		}, state === "loaded" ? null : initials(name), src && state !== "failed" ? h("img", {
+			src,
+			alt: "",
+			referrerPolicy: "no-referrer",
+			loading: "lazy",
+			"data-loaded": state === "loaded" ? "" : void 0,
+			onLoad: () => setState("loaded"),
+			onError: () => setState("failed")
+		}) : null);
+	}
+	/** Paste and save a key; `replace` words it for replacing the saved one. */
+	function KeyForm({ replace, onSaved }) {
+		const [draft, setDraft] = useState("");
+		const [problem, setProblem] = useState("");
+		const save = (event) => {
+			event?.preventDefault?.();
+			try {
+				saveKey(storage, draft);
+				setDraft("");
+				setProblem("");
+				notifyKey();
+				onSaved?.();
+			} catch (error) {
+				setProblem(error.message);
+			}
+		};
+		if (hostUi) return h(React.Fragment, null, h("form", {
+			className: "el-enrich-row-actions",
+			onSubmit: save
+		}, h("span", { className: "el-enrich-host-field" }, h(hostUi.Input, {
+			type: "password",
+			placeholder: replace ? "Replace with a new key" : "Paste your API key",
+			"aria-label": "Enrich Layer API key",
+			value: draft,
+			onValueChange: (value) => {
+				setDraft(value);
+				setProblem("");
+			}
+		})), h(Button, {
+			type: "submit",
+			variant: "prominent",
+			size: "md",
+			disabled: !draft.trim()
+		}, replace ? "Replace" : "Save key")), problem ? h("p", {
+			role: "alert",
+			className: "el-enrich-note"
+		}, problem) : null);
+		return h(React.Fragment, null, h("form", {
+			className: "el-enrich-row-actions",
+			onSubmit: save
+		}, h("input", {
+			className: "el-enrich-key",
+			type: "password",
+			autoComplete: "off",
+			spellCheck: false,
+			placeholder: replace ? "Replace with a new key" : "Paste your API key",
+			"aria-label": "Enrich Layer API key",
+			value: draft,
+			onChange: (event) => setDraft(event.target.value)
+		}), h("button", {
+			type: "submit",
+			className: "el-enrich-button",
+			"data-variant": "prominent",
+			disabled: !draft.trim()
+		}, replace ? "Replace" : "Save key")), problem ? h("p", {
+			role: "alert",
+			className: "el-enrich-note"
+		}, problem) : null);
+	}
+	/** The Terms of Use and Privacy Policy links, opened in the browser like profile links. */
+	function TermsNote({ className, children }) {
+		return h("p", {
+			className,
+			"data-terms": ""
+		}, children, h("a", linkProps(TERMS_URL), "Terms of Use"), " and ", h("a", linkProps(PRIVACY_URL), "Privacy Policy"), ".");
+	}
+	/** Without a key: the page asks for one before anything else. */
+	function KeyCard({ onSaved }) {
+		return h("section", {
+			className: "el-enrich-card",
+			"aria-label": "Enrich Layer API key"
+		}, h("h3", { className: "el-enrich-card-title" }, "Enrich Layer API key"), h("p", null, "Add your key to look people up."), h(KeyForm, { onSaved }), h("p", { className: "el-enrich-note" }, "Stored only in Buzz's local storage on this computer, never shared or synced. Get a key at enrichlayer.com/dashboard."), h(TermsNote, { className: "el-enrich-note" }, "By adding a key you agree to the Enrich Layer "));
+	}
+	/**
+	* The Settings menu beside the search: the key, the agent and team settings, and the history. A details/summary menu:
+	* Escape and a click outside close it; its content is drawn only while it is open.
+	*/
+	function SettingsMenu({ hasHistory }) {
+		return HostMenu ? h(HostSettingsMenu, { hasHistory }) : h(OwnSettingsMenu, { hasHistory });
+	}
+	/** A Dialog body inside Buzz's portal: our root attribute, so the plugin's scoped notes and spacing apply there too. */
+	const dialogBody = (...children) => h("div", {
+		"data-el-enrich": "",
+		className: "el-enrich-dialog-body"
+	}, ...children);
+	/** Asks before something that cannot be undone: Cancel, then the destructive action. */
+	function ConfirmDialog({ open, onOpenChange, title, description, confirm, onConfirm }) {
+		return h(hostUi.Dialog, {
+			open,
+			onOpenChange,
+			title,
+			description,
+			size: "compact",
+			actions: h(React.Fragment, null, h(hostUi.Button, { onClick: () => onOpenChange(false) }, "Cancel"), h(hostUi.Button, {
+				variant: "destructive",
+				onClick: () => {
+					onConfirm();
+					onOpenChange(false);
+				}
+			}, confirm))
+		});
+	}
+	/** Replaces the saved key: Buzz's Field and Input, Cancel then Replace key, and the terms the key is used under. */
+	function KeyDialog({ open, onOpenChange }) {
+		const [draft, setDraft] = useState("");
+		const [problem, setProblem] = useState("");
+		const formId = "el-enrich-key-dialog";
+		const change = (next) => {
+			if (!next) {
+				setDraft("");
+				setProblem("");
+			}
+			onOpenChange(next);
+		};
+		const save = (event) => {
+			event?.preventDefault?.();
+			try {
+				saveKey(storage, draft);
+				notifyKey();
+				change(false);
+			} catch (error) {
+				setProblem(error.message);
+			}
+		};
+		return h(hostUi.Dialog, {
+			open,
+			onOpenChange: change,
+			title: "Enrich Layer API key",
+			size: "compact",
+			dismissOnOutsideClick: !draft,
+			description: "Saved only in Buzz's local storage on this computer, never shared or synced.",
+			actions: h(React.Fragment, null, h(hostUi.Button, { onClick: () => change(false) }, "Cancel"), h(hostUi.Button, {
+				variant: "prominent",
+				type: "submit",
+				form: formId,
+				disabled: !draft.trim()
+			}, "Replace key"))
+		}, dialogBody(h("form", {
+			id: formId,
+			onSubmit: save
+		}, h(hostUi.Field, {
+			label: "New key",
+			error: problem || void 0
+		}, h(hostUi.Input, {
+			type: "password",
+			placeholder: "Paste your API key",
+			value: draft,
+			onValueChange: (value) => {
+				setDraft(value);
+				setProblem("");
+			}
+		}))), h(TermsNote, { className: "el-enrich-note" }, "Using a key means you agree to the Enrich Layer ")));
+	}
+	/**
+	* Settings on Buzz's Menu (a gear icon button): the key, the agent and team switches (in a Dialog: a Menu holds only
+	* actions), Clear history and Remove key, each confirmed in a Dialog.
+	*/
+	function HostSettingsMenu({ hasHistory }) {
+		const settings = useSettings();
+		const [dialog, setDialog] = useState(null);
+		const closeOn = (open) => {
+			if (!open) setDialog(null);
+		};
+		const items = [
+			{
+				label: "Replace API key…",
+				onSelect: () => setDialog("key")
+			},
+			{
+				label: "Agent and team…",
+				onSelect: () => setDialog("settings")
+			},
+			{
+				label: "Clear history…",
+				tone: "destructive",
+				disabled: !hasHistory,
+				onSelect: () => setDialog("clear")
+			},
+			{
+				label: "Remove API key…",
+				tone: "destructive",
+				onSelect: () => setDialog("remove")
+			}
+		];
+		return h(React.Fragment, null, h("span", {
+			className: "el-enrich-host-menu",
+			"data-settings-menu": ""
+		}, h(HostMenu, {
+			items,
+			"aria-label": "Settings",
+			icon: h(GearIcon),
+			align: "end"
+		})), h(KeyDialog, {
+			open: dialog === "key",
+			onOpenChange: closeOn
+		}), h(hostUi.Dialog, {
+			open: dialog === "settings",
+			onOpenChange: closeOn,
+			title: "Agent and team",
+			actions: h(hostUi.Button, {
+				variant: "prominent",
+				onClick: () => setDialog(null)
+			}, "Done")
+		}, dialogBody(h(SettingSwitch, {
+			label: "Ask before my agent looks someone up",
+			note: "Your agent asks you in Buzz before it uses credits. People already in your history are answered without asking.",
+			checked: settings.askAgent,
+			organizationDefault: followsTeamDefault(storage, ASK_AGENT_STORAGE),
+			onChange: (on) => saveSetting(ASK_AGENT_STORAGE, on ? "on" : "off")
+		}), h(SettingSwitch, {
+			label: "Share lookups with my community",
+			note: "Your lookups are published to your Buzz community, without emails, phone numbers or posts, and you see theirs.",
+			checked: settings.teamSharing,
+			organizationDefault: followsTeamDefault(storage, TEAM_SHARING_STORAGE),
+			onChange: (on) => {
+				saveSetting(TEAM_SHARING_STORAGE, on ? "on" : "off");
+				readTeam();
+			}
+		}))), h(ConfirmDialog, {
+			open: dialog === "clear",
+			onOpenChange: closeOn,
+			title: "Clear your history?",
+			confirm: "Clear history",
+			description: settings.teamSharing ? "Your history is kept on this computer; each lookup is also shared with your Buzz community unless it is Private. Clearing it here does not remove what was shared." : "Your history is kept on this computer and is not shared.",
+			onConfirm: clearHistory
+		}), h(ConfirmDialog, {
+			open: dialog === "remove",
+			onOpenChange: closeOn,
+			title: "Remove your API key?",
+			confirm: "Remove key",
+			description: "Lookups stop until you add a key again. Your history stays on this computer.",
+			onConfirm: () => {
+				removeKey(storage);
+				notifyKey();
+			}
+		}));
+	}
+	function OwnSettingsMenu({ hasHistory }) {
+		const menu = useRef(null);
+		const settings = useSettings();
+		const [open, setOpen] = useState(false);
+		useEffect(() => {
+			const closeOutside = (event) => {
+				if (menu.current?.open && !menu.current.contains(event.target)) menu.current.open = false;
+			};
+			doc?.addEventListener("pointerdown", closeOutside);
+			return () => doc?.removeEventListener("pointerdown", closeOutside);
+		}, []);
+		const close = () => {
+			if (!menu.current) return;
+			menu.current.open = false;
+			setOpen(false);
+			menu.current.querySelector("summary")?.focus?.();
+		};
+		const onKeyDown = (event) => {
+			if (event.key !== "Escape" || !menu.current?.open) return;
+			event.preventDefault();
+			event.stopPropagation();
+			close();
+		};
+		return h("details", {
+			ref: menu,
+			className: "el-enrich-menu",
+			onToggle: (event) => setOpen(event.currentTarget.open),
+			onKeyDown
+		}, h("summary", {
+			"aria-label": "Settings",
+			title: "Settings"
+		}, h(GearIcon)), open ? h("div", { className: "el-enrich-menu-popup" }, h("div", { className: "el-enrich-menu-label" }, "Enrich Layer API key"), h("p", { className: "el-enrich-menu-note" }, "Saved only in Buzz's local storage on this computer, never shared or synced."), h(KeyForm, {
+			replace: true,
+			onSaved: close
+		}), h("button", {
+			type: "button",
+			className: "el-enrich-menu-item",
+			"data-variant": "danger",
+			onClick: () => {
+				removeKey(storage);
+				notifyKey();
+			}
+		}, "Remove key"), h("div", {
+			className: "el-enrich-menu-separator",
+			role: "separator"
+		}), h("div", { className: "el-enrich-menu-label" }, "Agent and team"), h(SettingSwitch, {
+			label: "Ask before my agent looks someone up",
+			note: "Your agent asks you in Buzz before it uses credits. People already in your history are answered without asking.",
+			checked: settings.askAgent,
+			organizationDefault: followsTeamDefault(storage, ASK_AGENT_STORAGE),
+			onChange: (on) => saveSetting(ASK_AGENT_STORAGE, on ? "on" : "off")
+		}), h(SettingSwitch, {
+			label: "Share lookups with my community",
+			note: "Your lookups are published to your Buzz community, without emails, phone numbers or posts, and you see theirs.",
+			checked: settings.teamSharing,
+			organizationDefault: followsTeamDefault(storage, TEAM_SHARING_STORAGE),
+			onChange: (on) => {
+				saveSetting(TEAM_SHARING_STORAGE, on ? "on" : "off");
+				readTeam();
+			}
+		}), h("div", {
+			className: "el-enrich-menu-separator",
+			role: "separator"
+		}), h("div", { className: "el-enrich-menu-label" }, "History"), h("p", { className: "el-enrich-menu-note" }, settings.teamSharing ? "Your history is kept on this computer; each lookup is also shared with your Buzz community unless it is Private. Clearing it here does not remove what was shared." : "Your history is kept on this computer and is not shared."), h("button", {
+			type: "button",
+			className: "el-enrich-menu-item",
+			"data-variant": "danger",
+			disabled: !hasHistory,
+			onClick: () => {
+				clearHistory();
+				close();
+			}
+		}, "Clear history"), h("div", {
+			className: "el-enrich-menu-separator",
+			role: "separator"
+		}), h(TermsNote, { className: "el-enrich-menu-note" }, "Enrich Layer ")) : null);
+	}
+	function errorDetail(error, state) {
+		if (error.kind === "rate-limit" && Number.isFinite(error.retryAt)) return `${state.advice.replace(/ Wait and try again\.$/, "")} Try again after ${new Date(error.retryAt).toLocaleTimeString([], {
+			hour: "numeric",
+			minute: "2-digit"
+		})}.`;
+		if (ACCOUNT_PROBLEMS.includes(error.kind) && error.message) return error.message;
+		return ["bad-input", "network"].includes(error.kind) && error.message && error.message !== state.title ? `${error.message} ${state.advice}` : state.advice;
+	}
+	function StateNotice({ error }) {
+		const state = ERROR_STATES[error.kind] ?? ERROR_STATES.service;
+		return h("div", {
+			className: "el-enrich-state el-enrich-fade",
+			role: "alert",
+			"data-error": error.kind
+		}, h("strong", null, state.title), h("p", null, errorDetail(error, state)), Number.isFinite(error.creditCost) && error.creditCost > 0 ? h("p", { className: "el-enrich-note" }, creditText(error.creditCost)) : null);
+	}
+	function linkProps(url) {
+		if (/^https:\/\//i.test(url)) return {
+			href: url,
+			target: "_blank",
+			rel: "noopener noreferrer"
+		};
+		return /^(mailto|tel):/i.test(url) ? { href: url } : null;
+	}
+	/** A dated series as one line (oldest left), its first and last points under it. */
+	function SeriesLine({ points }) {
+		const values = points.map((point) => point.value);
+		const low = Math.min(...values);
+		const span = Math.max(...values) - low || 1;
+		const line = points.map((point, i) => `${(i / (points.length - 1) * 100).toFixed(2)},${(22 - (point.value - low) / span * 20).toFixed(2)}`).join(" ");
+		const first = points[0];
+		const last = points[points.length - 1];
+		const label = `${formatDate(first.date)}: ${first.value.toLocaleString("en-US")} to ${formatDate(last.date)}: ${last.value.toLocaleString("en-US")}`;
+		return h(React.Fragment, null, h("svg", {
+			className: "el-enrich-series",
+			viewBox: "0 0 100 24",
+			preserveAspectRatio: "none",
+			role: "img",
+			"aria-label": label,
+			"data-series": points.length
+		}, h("polyline", {
+			points: line,
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: 1.5,
+			vectorEffect: "non-scaling-stroke",
+			strokeLinejoin: "round"
+		})), h("span", { className: "el-enrich-meta" }, label));
+	}
+	/**
+	* One panel section; a long list shows its first `limit` items (none when `collapsed`), then Show all. An item with
+	* `open` (a company key) opens that company's lookup with `onOpen`.
+	*/
+	function Section({ section, note, onOpen }) {
+		const [expanded, setExpanded] = useState(false);
+		const items = section.items ?? [];
+		const limit = section.collapsed ? 0 : section.limit;
+		const shown = limit !== void 0 && !expanded ? items.slice(0, limit) : items;
+		return h("section", {
+			className: "el-enrich-section",
+			"data-section": section.title,
+			"data-compact": section.compact ? "" : void 0
+		}, h("h2", null, section.title), section.text ? h("p", null, section.text) : null, section.series?.length > 1 ? h(SeriesLine, { points: section.series }) : null, shown.map((item, i) => {
+			const link = item.url ? linkProps(item.url) : null;
+			const title = link ? h("a", link, item.title) : item.open && onOpen ? h("button", {
+				type: "button",
+				className: "el-enrich-entry-open",
+				"data-open-company": item.open,
+				title: `Look up ${item.title}`,
+				onClick: () => onOpen(item.open)
+			}, item.title) : item.title;
+			return h("div", {
+				key: i,
+				className: "el-enrich-entry"
+			}, h("span", { className: "el-enrich-entry-title" }, title), item.subtitle ? h("span", { className: "el-enrich-entry-subtitle" }, item.subtitle) : null, item.lines ? item.lines.map((line, j) => h("span", {
+				key: `line-${j}`,
+				className: "el-enrich-entry-subtitle"
+			}, line)) : null, item.meta ? h("span", { className: "el-enrich-meta" }, item.meta) : null, item.extra ? h("span", { className: "el-enrich-meta" }, item.extra) : null, item.body ? h("span", { className: "el-enrich-entry-body" }, item.body) : null);
+		}), section.chips ? h("ul", { className: "el-enrich-chips" }, section.chips.map((chip, i) => h("li", { key: i }, chip))) : null, shown.length < items.length ? h(Button, {
+			variant: "ghost",
+			className: "el-enrich-show-all",
+			hook: { "data-show-all": "" },
+			onClick: () => setExpanded(true)
+		}, section.collapsed ? `Show ${items.length} ${section.title.toLowerCase()}` : `Show all ${items.length}`) : null, note ? h("p", { className: "el-enrich-note" }, note) : null);
+	}
+	function Detail({ entryKey, starting = null, companyOffer = null }) {
+		const entries = useHistory();
+		useTeam();
+		const apiKey = useKey();
+		const stored = entries.find((item) => item.key === entryKey);
+		const shared = stored ? null : teamProfiles.get(entryKey) ?? null;
+		const entry = (stored?.profile ? stored : null) ?? shared?.entry ?? null;
+		const lookup = lookupState(entryKey, stored) ?? (starting && !entry ? {
+			identifier: starting,
+			state: "loading"
+		} : void 0);
+		const identifier = entry ?? lookup?.identifier;
+		useEffect(() => {
+			if (!stored?.profile || stored.sections === "all" || !apiKey) return;
+			upgradeInBackground(stored, {
+				entry: stored,
+				source: "history"
+			});
+		}, [
+			entryKey,
+			stored?.sections,
+			Boolean(stored?.profile),
+			apiKey
+		]);
+		if (!identifier) return h("div", {
+			"data-el-enrich": "",
+			className: "el-enrich-detail"
+		}, h("p", { className: "el-enrich-note" }, "This lookup is no longer in your history."));
+		const summary = entry ? profileSummary(entry.profile, entry) : null;
+		const sections = entry ? profileSections(entry.profile) : [];
+		const trimmedNote = entry?.activitiesTrimmed && !shared ? "Older posts were not kept on this computer to save space; Refresh to fetch them." : "";
+		const refresh = () => enrich({
+			key: identifier.key,
+			kind: identifier.kind,
+			value: identifier.value,
+			label: identifier.label
+		}, { fresh: true }).catch(() => {});
+		const staleRefresh = entry && lookup?.state === "error" && lookup.refresh && lookup.error.kind === "stale";
+		const quietFailure = entry && lookup?.state === "error" && lookup.upgrade;
+		return h("article", {
+			"data-el-enrich": "",
+			className: "el-enrich-detail",
+			"aria-busy": lookup?.state === "loading" ? "true" : void 0
+		}, staleRefresh ? h("div", {
+			className: "el-enrich-state el-enrich-fade",
+			role: "status",
+			"data-error": "stale-refresh"
+		}, h("strong", null, "No fresh copy available"), h("p", null, "Enrich Layer could not fetch a newer profile just now. The profile below is kept.")) : lookup?.state === "error" && !quietFailure ? h(StateNotice, { error: lookup.error }) : null, lookup?.state === "loading" && !entry ? h(EnrichingLoader, { label: identifier.label }) : null, !entry && lookup?.state === "error" ? h("p", { className: "el-enrich-note" }, identifier.label) : null, !entry && lookup?.state === "error" ? h("div", { className: "el-enrich-row-actions" }, h(RetryButton, {
+			identifier,
+			apiKey
+		})) : null, entry ? null : companyOffer, entry ? h("div", { className: "el-enrich-fade" }, h("header", { className: "el-enrich-detail-head" }, h(Avatar, {
+			name: summary.name,
+			src: summary.avatar,
+			size: "lg"
+		}), h("div", { style: { minWidth: 0 } }, h("h1", null, summary.name), summary.headline ? h("p", null, summary.headline) : null, summary.currentCompanies.length ? h("p", { "data-current-companies": "" }, summary.currentCompanies.join(" · ")) : null, summary.location ? h("p", null, summary.location) : null), h(Button, {
+			hook: { "data-refresh": "" },
+			disabled: !apiKey || lookup?.state === "loading",
+			title: apiKey ? "Ask Enrich Layer for fresh data about this person" : "Add your Enrich Layer API key to refresh",
+			onClick: refresh
+		}, "Refresh")), h("p", { className: "el-enrich-links" }, summary.links.map((link) => h("a", {
+			key: link.label,
+			href: link.url,
+			target: "_blank",
+			rel: "noopener noreferrer"
+		}, link.label)), h("span", { "data-source": shared ? "team" : "history" }, shared ? `${sourceNote({
+			source: "team",
+			by: shared
+		})} · ${entry.label}` : `Looked up ${timeAgo(entry.at)} · ${entry.label}`), Number.isFinite(entry.creditCost) ? h("span", null, creditText(entry.creditCost)) : null, Number.isFinite(entry.durationMs) ? h("span", { "data-duration": "" }, durationText(entry.durationMs)) : null, lookup?.state === "loading" ? h("span", { role: "status" }, lookup.upgrade ? "Updating…" : "Refreshing…") : null), companyOffer, shared ? h("p", {
+			className: "el-enrich-note",
+			"data-shared-note": "",
+			style: { margin: "0 0 var(--space-3, .75rem)" }
+		}, "Contact details and recent posts are only on the original lookup; Refresh to fetch them.") : null, entry.private && !shared ? h("div", {
+			className: "el-enrich-state",
+			"data-private": ""
+		}, h("strong", null, h("span", {
+			className: "el-enrich-private",
+			"aria-hidden": "true"
+		}, h(LockIcon)), "Private lookup"), h("p", null, "Kept in your history only; your team cannot see it. Refreshing keeps it private."), readTeamSharing(storage) ? h("div", { className: "el-enrich-row-actions" }, h(Button, {
+			hook: { "data-share": "" },
+			onClick: () => {
+				shareLookup(entry.key);
+			}
+		}, "Share with team")) : null) : null, formatDay(summary.experienceRestrictedOn) ? h("p", {
+			className: "el-enrich-note",
+			style: { margin: "0 0 var(--space-3, .75rem)" }
+		}, `This person has hidden their work history (recorded since ${formatDay(summary.experienceRestrictedOn)}).`) : null, sections.map((section) => h(Section, {
+			key: section.title,
+			section,
+			note: section.title === "Recent activity" ? trimmedNote : ""
+		})), trimmedNote && !sections.some((section) => section.title === "Recent activity") ? h(Section, {
+			key: "Recent activity",
+			section: {
+				title: "Recent activity",
+				items: []
+			},
+			note: trimmedNote
+		}) : null, !sections.length && !trimmedNote ? h(EmptyDetail, { text: "No more profile data" }) : null, formatDay(summary.updatedAt) || formatDay(summary.activityAt) ? h("p", {
+			className: "el-enrich-note el-enrich-footer",
+			"data-updated": ""
+		}, [formatDay(summary.updatedAt) ? `Data from ${formatDay(summary.updatedAt)}` : "", formatDay(summary.activityAt) ? `last change noticed ${formatDay(summary.activityAt)}` : ""].filter(Boolean).join(" · ")) : null) : null);
+	}
+	/**
+	* One company's free summary: logo (initials when it does not load), name, website, industry, size and location.
+	* Never "No more company data": that ends a full profile only.
+	*/
+	function CompanyCard({ company, durationMs, onOpenPerson, children = null }) {
+		const domain = companyDomain(company);
+		const others = company.domain.alternatives.length ? [...new Set([company.domain.original, ...company.domain.alternatives].filter((item) => item && item !== domain))] : [];
+		const people = usePeopleAt(company);
+		return h("div", {
+			className: "el-enrich-fade",
+			"data-company": domain || company.name
+		}, h("header", { className: "el-enrich-detail-head" }, h(Avatar, {
+			name: company.name,
+			src: company.logoUrl,
+			size: "lg"
+		}), h("div", { style: { minWidth: 0 } }, h("h1", null, company.name), company.industry ? h("p", null, company.industry) : null, company.location ? h("p", { "data-company-location": "" }, company.location) : null)), h("p", { className: "el-enrich-links" }, domain ? h("a", {
+			href: `https://${domain}`,
+			target: "_blank",
+			rel: "noopener noreferrer"
+		}, domain) : null, companySize(company) ? h("span", null, companySize(company)) : null, h("span", null, "Company search · no credits used"), Number.isFinite(durationMs) ? h("span", { "data-duration": "" }, durationText(durationMs)) : null), children, h(CompanyCopy, { company }), h(CompanyPeople, {
+			company,
+			people,
+			onOpenPerson
+		}), others.length ? h(Section, { section: {
+			title: "Other websites",
+			chips: others
+		} }) : null);
+	}
+	/** Copy website and Copy name. */
+	function CompanyCopy({ company }) {
+		const domain = companyDomain(company);
+		return h("div", {
+			className: "el-enrich-row-actions",
+			"data-company-copy": ""
+		}, domain ? h(CopyButton, {
+			text: domain,
+			what: "website"
+		}) : null, h(CopyButton, {
+			text: company.name,
+			what: "name"
+		}));
+	}
+	/** People at <company>: usePeopleAt's, each opening their own lookup. */
+	function CompanyPeople({ company, people, onOpenPerson }) {
+		return people.length ? h("section", {
+			className: "el-enrich-section",
+			"data-section": "People",
+			"data-company-people": ""
+		}, h("h2", null, `People at ${company.name}`), h("ul", { className: "el-enrich-people" }, people.map((person) => h("li", { key: person.key }, h("button", {
+			type: "button",
+			className: "el-enrich-person",
+			"data-person": person.key,
+			title: `Open ${person.name} in Enrich Layer`,
+			onClick: () => onOpenPerson?.(person.key)
+		}, h(Avatar, {
+			name: person.name,
+			src: person.avatar,
+			size: "sm"
+		}), h("span", { className: "el-enrich-person-text" }, h("span", { className: "el-enrich-name" }, person.name), person.headline ? h("span", { className: "el-enrich-headline" }, person.headline) : null)))))) : null;
+	}
+	/**
+	* People in the Personal history or the team's list whose current company is this one: by the website of their
+	* current job when their profile has it, else by the company's name (legal suffixes ignored). Yours first.
+	*/
+	function usePeopleAt(company) {
+		const entries = useHistory();
+		const teamNow = useTeam();
+		const nameKey = companyNameKey(company.name);
+		const found = /* @__PURE__ */ new Map();
+		for (const entry of entries) {
+			if (!entry.profile || found.has(entry.key)) continue;
+			const summary = profileSummary(entry.profile, entry);
+			const sites = (Array.isArray(entry.profile.experience) ? entry.profile.experience : []).filter((item) => item && !item.endDate && item.company).map((item) => websiteDomain(String(item.company.websiteUrl ?? ""))).filter(Boolean);
+			if (sites.length ? sites.some((site) => companyHasDomain(company, site) || companyHasDomain(company, registrableDomain(site))) : Boolean(nameKey) && [summary.company, ...summary.currentCompanies].some((name) => companyNameKey(name) === nameKey)) found.set(entry.key, {
+				key: entry.key,
+				name: summary.name,
+				headline: summary.headline,
+				avatar: summary.avatar
+			});
+		}
+		if (teamNow.state === "ready" && nameKey) for (const row of teamNow.rows) {
+			if (found.has(row.key) || companyNameKey(row.company) !== nameKey) continue;
+			found.set(row.key, {
+				key: row.key,
+				name: row.name,
+				headline: row.headline,
+				avatar: row.avatar
+			});
+		}
+		return [...found.values()];
+	}
+	/**
+	* A small Copy button that shows its own result in place (Copied, or Couldn't copy) for a moment, as Buzz's copy
+	* buttons do.
+	*/
+	function CopyButton({ text, what }) {
+		const [result, setResult] = useState("");
+		useEffect(() => {
+			if (!result) return void 0;
+			const timer = setTimeout(() => setResult(""), 1500);
+			return () => clearTimeout(timer);
+		}, [result]);
+		const copy = () => {
+			Promise.resolve().then(() => globalThis.navigator.clipboard.writeText(text)).then(() => setResult("copied"), () => setResult("failed"));
+		};
+		return h(Button, {
+			variant: "ghost",
+			hook: {
+				"data-copy": what,
+				"data-copy-result": result || void 0
+			},
+			title: `Copy ${what}: ${text}`,
+			label: `Copy ${what}`,
+			onClick: copy
+		}, result === "copied" ? "Copied" : result === "failed" ? "Couldn't copy" : `Copy ${what}`);
+	}
+	/** The calm end of a panel with nothing more to show: the Enrich Layer logomark, muted, and one line. */
+	function EmptyDetail({ text }) {
+		return h("div", {
+			className: "el-enrich-detail-empty",
+			"data-empty-detail": ""
+		}, h("svg", {
+			className: "el-enrich-detail-empty-mark",
+			viewBox: "0 0 60 60",
+			"aria-hidden": "true",
+			focusable: "false"
+		}, LOGOMARK_COLOUR_PATHS.map(([tag, attrs], i) => h(tag, {
+			key: i,
+			...attrs
+		}))), h("p", null, text));
+	}
+	/**
+	* A company's full profile: the header (logo, name, tagline, industry, location, website, size, Refresh), where it
+	* came from with its credits and time, then the sections it has (companyProfileSections).
+	*/
+	function CompanyProfileCard({ entry, shared, lookup, apiKey, onRefresh, onOpenCompany, onOpenPerson }) {
+		const s = companyProfileSummary(entry.profile, entry.company);
+		const sections = companyProfileSections(entry.profile);
+		const others = [...new Set([entry.company.domain.original, ...entry.company.domain.alternatives].filter((item) => item && item !== s.domain))];
+		const people = usePeopleAt(entry.company);
+		const split = sections.findIndex((section) => section.title === "Posts" || section.title === "Followers");
+		const before = split < 0 ? sections : sections.slice(0, split);
+		const after = split < 0 ? [] : sections.slice(split);
+		const section = (item) => h(Section, {
+			key: item.title,
+			section: item,
+			onOpen: onOpenCompany,
+			note: item.title === "Posts" ? trimmedNote : ""
+		});
+		const trimmedNote = entry.activitiesTrimmed && !shared ? "Older posts were not kept on this computer to save space; Refresh to fetch them." : "";
+		return h("div", {
+			className: "el-enrich-fade",
+			"data-company": s.domain || s.name,
+			"data-company-profile": ""
+		}, h("header", { className: "el-enrich-detail-head" }, h(Avatar, {
+			name: s.name,
+			src: s.logo,
+			size: "lg"
+		}), h("div", { style: { minWidth: 0 } }, h("h1", null, s.name), s.tagline ? h("p", { "data-tagline": "" }, s.tagline) : null, s.industry || s.location ? h("p", null, join(s.industry, s.location)) : null), h(Button, {
+			hook: { "data-refresh": "" },
+			disabled: !apiKey || lookup?.state === "loading" || !entry.company.pageUrl,
+			title: apiKey ? "Ask Enrich Layer for a fresh profile of this company" : "Add your Enrich Layer API key to refresh",
+			onClick: onRefresh
+		}, "Refresh")), h("p", { className: "el-enrich-links" }, s.website ? h("a", {
+			href: s.website,
+			target: "_blank",
+			rel: "noopener noreferrer",
+			"data-website": ""
+		}, s.website.replace(/^https:\/\/(www\.)?/i, "").replace(/\/$/, "")) : null, s.size ? h("span", { "data-size": "" }, s.size) : null, s.links.map((link) => h("a", {
+			key: link.label,
+			href: link.url,
+			target: "_blank",
+			rel: "noopener noreferrer"
+		}, link.label)), h("span", { "data-source": shared ? "team" : "history" }, shared ? sourceNote({
+			source: "team",
+			by: shared
+		}) : `Enriched ${timeAgo(entry.profileAt ?? entry.at)}`), !shared && Number.isFinite(entry.creditCost) ? h("span", { "data-credits": "" }, creditText(entry.creditCost)) : null, Number.isFinite(entry.profileDurationMs) ? h("span", { "data-duration": "" }, durationText(entry.profileDurationMs)) : null, lookup?.state === "loading" ? h("span", { role: "status" }, "Refreshing…") : null), shared ? h("p", {
+			className: "el-enrich-note",
+			"data-shared-note": "",
+			style: { margin: "0 0 var(--space-3, .75rem)" }
+		}, "The company's emails, phone numbers and posts are only on the original lookup; Refresh to fetch them.") : null, entry.private && !shared ? h("div", {
+			className: "el-enrich-state",
+			"data-private": ""
+		}, h("strong", null, h("span", {
+			className: "el-enrich-private",
+			"aria-hidden": "true"
+		}, h(LockIcon)), "Private lookup"), h("p", null, "Kept in your history only; your team cannot see it. Refreshing keeps it private."), readTeamSharing(storage) ? h("div", { className: "el-enrich-row-actions" }, h(Button, {
+			hook: { "data-share": "" },
+			onClick: () => {
+				shareCompany(entry.key);
+			}
+		}, "Share with team")) : null) : null, h(CompanyCopy, { company: entry.company }), before.map(section), h(CompanyPeople, {
+			company: entry.company,
+			people,
+			onOpenPerson
+		}), after.map(section), others.length ? h(Section, { section: {
+			title: "Other websites",
+			chips: others
+		} }) : null, !sections.length && !people.length && !others.length ? h(EmptyDetail, { text: "No more company data" }) : null, formatDay(s.updatedAt) ? h("p", {
+			className: "el-enrich-note el-enrich-footer",
+			"data-updated": ""
+		}, `Data from ${formatDay(s.updatedAt)}`) : null);
+	}
+	/**
+	* A company in a panel: from the company history, else searched for each time the panel opens (a website: the logo
+	* endpoint, then Company Search; its exact match is kept in the company history). Nothing found and a failed search
+	* are told apart: a failure says why and offers Retry, never "No company found". Company searches use no credits.
+	* A summary without the full profile (companyEnriched) then gets it, once a session unless opened to be enriched
+	* (companyWanted) (lookupCompany: the history, the team's, else the Company API; a summary saved without its company
+	* page URL searches for it again first), the summary shown meanwhile with Enriching under it; then the profile,
+	* with Refresh. A failure says why with Retry and keeps the free summary, as does a company without a company page.
+	*/
+	function CompanyDetail({ entryKey, onOpenPerson, onOpenCompany }) {
+		const companies = useCompanies();
+		useSyncExternalStore(subscribePending, () => pendingVersion);
+		const apiKey = useKey();
+		const stored = companyEntryFor(companies, entryKey);
+		const search = useCompanySearch(entryKey);
+		const [searched, setSearched] = useState(Boolean(stored));
+		const [attempt, setAttempt] = useState(0);
+		useEffect(() => {
+			if (companyEntryFor(companyHistory.list(), entryKey)) return;
+			searchCompanyKey(entryKey);
+			setSearched(true);
+		}, [
+			entryKey,
+			attempt,
+			apiKey
+		]);
+		const state = searched && search || { state: "loading" };
+		const shownBefore = useRef(null);
+		const entry = stored ?? (state.company ? {
+			key: companyEntryKey(state.company),
+			company: state.company,
+			durationMs: state.durationMs
+		} : shownBefore.current ?? void 0);
+		shownBefore.current = entry ?? null;
+		const profileKey = entry?.key ?? entryKey;
+		const enriched = companyEnriched(entry);
+		const shared = entry && !enriched ? teamCompanies.get(profileKey) ?? null : null;
+		const profileEntry = enriched ? entry : shared ? {
+			key: profileKey,
+			at: shared.at,
+			company: entry.company,
+			profile: shared.profile,
+			profileAt: shared.at,
+			...shared.durationMs !== void 0 ? { profileDurationMs: shared.durationMs } : {}
+		} : null;
+		const lookup = companyPending.get(profileKey);
+		const wanted = companyWanted.get(entryKey) ?? companyWanted.get(profileKey);
+		const enrichNow = (options = {}) => {
+			companyWanted.delete(entryKey);
+			companyWanted.delete(profileKey);
+			notifyPending();
+			lookupCompany(entry.company, options).catch(() => {});
+		};
+		const noPage = Boolean(entry) && !entry.company.pageUrl && companyWithoutPage.has(profileKey);
+		useEffect(() => {
+			if (!entry || profileEntry || !apiKey || lookup?.state === "loading") return;
+			if (!wanted && companyUpgradeTried.has(profileKey)) return;
+			companyUpgradeTried.add(profileKey);
+			enrichNow({ private: wanted ? wanted.private === true : privateMode });
+		}, [
+			profileKey,
+			Boolean(entry),
+			Boolean(profileEntry),
+			Boolean(wanted),
+			apiKey
+		]);
+		const refresh = () => enrichCompany(entry.company, { fresh: true }).catch(() => {});
+		const openCompany = onOpenCompany ?? ((key) => openPerson(key));
+		const openSimilar = (key) => {
+			companyWanted.set(key, { private: false });
+			notifyPending();
+			openCompany(key);
+		};
+		const domain = entryKey.replace(/^company:/, "");
+		const failure = lookup?.state === "error" ? lookup.error : null;
+		const notice = profileEntry && failure && lookup.refresh && failure.kind === "stale" ? h("div", {
+			className: "el-enrich-state el-enrich-fade",
+			role: "status",
+			"data-error": "stale-refresh"
+		}, h("strong", null, "No fresh copy available"), h("p", null, "Enrich Layer could not fetch a newer profile just now. The profile below is kept.")) : failure ? h("div", {
+			className: "el-enrich-state el-enrich-fade",
+			role: "alert",
+			"data-error": failure.kind,
+			"data-company-profile-error": ""
+		}, h("strong", null, companyErrorState(failure.kind).title), h("p", null, errorDetail(failure, companyErrorState(failure.kind))), Number.isFinite(failure.creditCost) && failure.creditCost > 0 ? h("p", { className: "el-enrich-note" }, creditText(failure.creditCost)) : null, profileEntry ? null : h("div", { className: "el-enrich-row-actions" }, h(Button, {
+			hook: { "data-retry": "" },
+			disabled: !apiKey,
+			label: `Retry ${entry?.company.name ?? domain}`,
+			title: apiKey ? "Ask Enrich Layer again" : "Add your Enrich Layer API key to retry",
+			onClick: () => enrichNow()
+		}, "Retry"))) : null;
+		const fetching = lookup?.state === "loading" || apiKey && (wanted || !failure && !noPage && !companyUpgradeTried.has(profileKey));
+		const offer = entry && !profileEntry ? fetching ? h(EnrichingLoader, {
+			label: entry.company.name,
+			inline: true,
+			hook: { "data-company-enriching": "" }
+		}) : noPage ? h("p", {
+			className: "el-enrich-note",
+			"data-no-company-page": ""
+		}, "Enrich Layer has no company page for this company, so only this free summary is available.") : failure ? null : h("div", { className: "el-enrich-row-actions" }, h(Button, {
+			hook: { "data-enrich-company": "" },
+			disabled: !apiKey,
+			label: `Enrich ${entry.company.name}`,
+			title: apiKey ? "Get the full company profile from Enrich Layer" : "Add your Enrich Layer API key to enrich",
+			onClick: () => enrichNow({ private: privateMode })
+		}, "Enrich")) : null;
+		return h("article", {
+			"data-el-enrich": "",
+			className: "el-enrich-detail",
+			"aria-busy": !entry && state.state === "loading" || lookup?.state === "loading" ? "true" : void 0
+		}, entry ? notice : null, profileEntry ? h(CompanyProfileCard, {
+			entry: profileEntry,
+			shared,
+			lookup,
+			apiKey,
+			onRefresh: refresh,
+			onOpenCompany: openSimilar,
+			onOpenPerson
+		}) : entry ? h(CompanyCard, {
+			company: entry.company,
+			durationMs: entry.durationMs,
+			onOpenPerson
+		}, offer) : state.state === "missing" ? h("div", {
+			className: "el-enrich-state",
+			role: "status"
+		}, h("strong", null, "No company found"), h("p", null, state.message), state.closest?.length ? h("p", { "data-closest": "" }, `Closest matches by name: ${state.closest.join("; ")}`) : null) : state.state === "failed" ? h("div", {
+			className: "el-enrich-state",
+			role: "alert",
+			"data-company-error": ""
+		}, h("strong", null, state.title), h("p", null, state.message), h("div", null, h(Button, {
+			hook: { "data-retry": "" },
+			disabled: !apiKey,
+			label: `Retry ${domain}`,
+			title: apiKey ? "Search Enrich Layer again" : "Add your Enrich Layer API key to retry",
+			onClick: () => setAttempt((count) => count + 1)
+		}, "Retry"))) : h(EnrichingLoader, { label: domain }));
+	}
+	/**
+	* One company row: logo, name, website and industry, size, then the location in the company lists (results and the
+	* Companies history) or, with `lookedUpBy` (a node, or null in Mine), the lookups table's Looked up by cell.
+	*/
+	function CompanyRow({ company, at, current, onOpen, marked = false, lookedUpBy }) {
+		const domain = companyDomain(company);
+		return h("li", null, h("button", {
+			type: "button",
+			className: "el-enrich-item",
+			"data-company-row": domain || company.name,
+			"aria-current": current ? "true" : void 0,
+			onClick: onOpen
+		}, h(Avatar, {
+			name: company.name,
+			src: company.logoUrl,
+			size: "sm"
+		}), h("span", {
+			className: "el-enrich-name",
+			title: company.name,
+			"data-kind-marker": marked ? "Company" : void 0
+		}, company.name), h("span", {
+			className: "el-enrich-headline",
+			title: company.industry || void 0
+		}, join(domain, company.industry)), h("span", { className: "el-enrich-company el-enrich-col-wide" }, companySize(company)), lookedUpBy === void 0 ? h("span", {
+			className: "el-enrich-id el-enrich-col-wide",
+			title: company.location || void 0
+		}, company.location) : lookedUpBy, h("span", { className: "el-enrich-time" }, Number.isFinite(at) ? timeAgo(at) : "")));
+	}
+	/**
+	* One of your rows in the lookups table: avatar, name, title, company where the list is wide, `lookedUpBy` (All's
+	* You; null in Mine) and the time. A failed lookup shows the error's title and, in place of the time, Retry.
+	*/
+	function HistoryRow({ entry, lookup, identifier, current, open, apiKey, marked = false, lookedUpBy = null }) {
+		const failed = lookup?.state === "error" && !entry;
+		const summary = entry ? profileSummary(entry.profile, entry) : null;
+		const name = summary?.name ?? identifier.label;
+		const headline = lookup?.state === "loading" && !entry ? "Enriching…" : lookup?.state === "error" && !entry ? (ERROR_STATES[lookup.error.kind] ?? ERROR_STATES.service).title : summary.headline;
+		const company = summary?.company ?? "";
+		return h("li", { "data-failed": failed ? "" : void 0 }, h("button", {
+			type: "button",
+			className: "el-enrich-item",
+			"aria-current": current ? "true" : void 0,
+			"data-state": entry ? "done" : lookup?.state,
+			onClick: () => open(identifier.key)
+		}, h(Avatar, {
+			name: summary?.name ?? identifier.value,
+			src: summary?.avatar,
+			size: "sm"
+		}), h("span", {
+			className: "el-enrich-name",
+			title: name,
+			"data-kind-marker": marked ? "Person" : void 0
+		}, entry?.private ? h("span", {
+			className: "el-enrich-private",
+			role: "img",
+			"aria-label": "Private",
+			title: "Private: not shared with your team"
+		}, h(LockIcon)) : null, name), h("span", {
+			className: "el-enrich-headline",
+			title: headline || void 0
+		}, headline), h("span", {
+			className: "el-enrich-company el-enrich-col-wide",
+			title: company || void 0
+		}, company), lookedUpBy, h("span", { className: "el-enrich-time" }, entry ? timeAgo(entry.at) : "")), failed ? h(RetryButton, {
+			identifier,
+			apiKey,
+			className: "el-enrich-retry"
+		}) : null);
+	}
+	/**
+	* One teammate's row in the lookups table (Team and All): the person looked up, then who looked them up (the newest,
+	* +N more; the tooltip lists everyone and when).
+	*/
+	function TeamRow({ row, viewer, current, open, marked = false }) {
+		const [first, ...others] = row.lookers;
+		const firstName = personName(first.pubkey, viewer);
+		const who = row.lookers.map((l) => `${personName(l.pubkey, viewer)} · ${dayOf(l.at)}`).join("\n");
+		return h("li", null, h("button", {
+			type: "button",
+			className: "el-enrich-item",
+			"aria-current": current ? "true" : void 0,
+			onClick: () => open(row)
+		}, h(Avatar, {
+			name: row.name,
+			src: row.avatar,
+			size: "sm"
+		}), h("span", {
+			className: "el-enrich-name",
+			title: row.name,
+			"data-kind-marker": marked ? "Person" : void 0
+		}, row.name), h("span", {
+			className: "el-enrich-headline",
+			title: row.headline || void 0
+		}, row.headline), h("span", {
+			className: "el-enrich-company el-enrich-col-wide",
+			title: row.company || void 0
+		}, row.company), h("span", {
+			className: "el-enrich-by",
+			title: `Looked up by\n${who}`
+		}, h(Avatar, {
+			name: firstName,
+			src: personPicture(team.people.get(first.pubkey)?.picture),
+			size: "xs"
+		}), h("span", null, firstName), others.length ? h("span", { className: "el-enrich-more" }, `+${others.length}`) : null), h("span", { className: "el-enrich-time" }, timeAgo(row.at))));
+	}
+	/** All's Looked up by cell for your own rows: You, with your Buzz picture when there is one, else a plain You chip. */
+	function YouCell({ viewer }) {
+		const picture = viewer ? personPicture(team.people.get(viewer)?.picture) : "";
+		return h("span", {
+			className: "el-enrich-by",
+			"data-you": "",
+			title: "Looked up by you"
+		}, picture ? h(Avatar, {
+			name: team.people.get(viewer)?.name || "You",
+			src: picture,
+			size: "xs"
+		}) : null, h("span", { className: picture ? void 0 : "el-enrich-you" }, "You"));
+	}
+	/**
+	* The page's remembered choices in VIEW_STORAGE: { view: "all" | "mine" | "team", kind: "all" | "people" | "companies" }.
+	* Earlier versions stored "personal" (now Mine) or "team", alone or as the view; anything unreadable is All, All.
+	*/
+	function readViewChoice() {
+		let raw = null;
+		try {
+			raw = storage?.getItem("enrichlayer.enrich.view.v1") ?? null;
+		} catch {}
+		let stored = null;
+		try {
+			stored = raw === "team" || raw === "personal" ? { view: raw } : JSON.parse(raw ?? "null");
+		} catch {}
+		const view = stored?.view === "personal" ? "mine" : stored?.view;
+		return {
+			view: WHOSE_VIEWS.some(([id]) => id === view) ? view : "all",
+			kind: HISTORY_KINDS.some(([id]) => id === stored?.kind) ? stored.kind : "all"
+		};
+	}
+	function saveViewChoice(choice) {
+		try {
+			storage?.setItem(VIEW_STORAGE, JSON.stringify({
+				...readViewChoice(),
+				...choice
+			}));
+		} catch {}
+	}
+	/** A person's name for a panel tab: the profile's name once there is one, else the identifier. */
+	function personLabel(key, entries = history.list()) {
+		const entry = entries.find((item) => item.key === key) ?? teamProfiles.get(key)?.entry;
+		return entry?.profile ? profileSummary(entry.profile, entry).name : entry?.label ?? pending.get(key)?.identifier.label ?? key.replace(/^\w+:/, "");
+	}
+	function EnrichPage({ navigation } = {}) {
+		const routeKey = personKey(navigation?.target?.route?.params?.person) ?? companyKey(navigation?.target?.route?.params?.person);
+		const entries = useHistory();
+		const companyEntries = useCompanies();
+		const [kind, setKindState] = useState(() => readViewChoice().kind);
+		const [found, setFound] = useState(null);
+		const apiKey = useKey();
+		const teamList = useTeam();
+		const { teamSharing } = useSettings();
+		const [view, setViewState] = useState(() => readViewChoice().view);
+		const [isPrivate, setPrivateState] = useState(privateMode);
+		const setPrivate = (next) => {
+			privateMode = next;
+			setPrivateState(next);
+		};
+		const [note, setNote] = useState("");
+		const [query, setQuery] = useState("");
+		const [problem, setProblem] = useState("");
+		const [tabs, setTabs] = useState([]);
+		const [tab, setTab] = useState(null);
+		const [inline, setInline] = useState(null);
+		const relayConnection = useSyncExternalStore(ctx.relay?.subscribe ?? (() => () => {}), ctx.relay?.snapshot ?? (() => null), ctx.relay?.snapshot ?? (() => null));
+		const split = canPanel ? panelUi.useSplit(relayConnection?.scope, "enrichlayer.enrich.person", 440, 316) : null;
+		const inputRef = useRef(null);
+		const formRef = useRef(null);
+		const focusSearch = () => (inputRef.current ?? formRef.current?.querySelector?.("input"))?.focus?.();
+		function open(key) {
+			if (!canPanel) {
+				setInline(key);
+				return;
+			}
+			setTabs((current) => current.includes(key) ? current : [...current, key]);
+			setTab(key);
+		}
+		function close(key) {
+			setTabs((current) => {
+				const next = current.filter((item) => item !== key);
+				setTab((selected) => selected === key ? next.at(-1) ?? null : selected);
+				return next;
+			});
+		}
+		function setView(next) {
+			setViewState(next);
+			saveViewChoice({ view: next });
+		}
+		function setKind(next) {
+			setKindState(next);
+			saveViewChoice({ kind: next });
+		}
+		useEffect(() => {
+			if (view !== "mine") readTeam();
+		}, [view, teamSharing]);
+		useEffect(() => {
+			if (routeKey) open(routeKey);
+		}, [routeKey]);
+		const person = query.trim() ? parseIdentifier(query) : null;
+		const company = person?.error ? parseCompanyQuery(query) : null;
+		const parsed = person && !person.error ? person : company && !company.error ? {
+			...company,
+			kind: "company"
+		} : person;
+		function show(identifier) {
+			setNote("");
+			open(identifier.key);
+			lookup(identifier, {
+				private: isPrivate,
+				background: true
+			}).then((result) => setNote(sourceNote(result)), () => {});
+			if (isPrivate) setPrivate(false);
+		}
+		function submit(event) {
+			event?.preventDefault?.();
+			const identifier = parseIdentifier(query);
+			const companyQuery = identifier.error ? parseCompanyQuery(query) : null;
+			if (identifier.error && companyQuery.error) {
+				setProblem(/@|\/in\//i.test(query) ? identifier.error : companyQuery.error);
+				return;
+			}
+			setProblem("");
+			setQuery("");
+			if (!identifier.error) {
+				show(identifier);
+				return;
+			}
+			searchCompany(companyQuery);
+		}
+		function searchCompany(companyQuery) {
+			setNote("");
+			setKindState("companies");
+			setFound({
+				query: companyQuery,
+				state: "loading",
+				companies: []
+			});
+			findCompanies(companyQuery).then(({ companies, durationMs, closestByName = false }) => {
+				setFound({
+					query: companyQuery,
+					state: "ready",
+					companies,
+					durationMs,
+					closestByName
+				});
+				if (companyQuery.domain && companies[0] && !closestByName) openCompany(companies[0], durationMs);
+			}, (error) => setFound({
+				query: companyQuery,
+				state: "error",
+				companies: [],
+				error: (ERROR_STATES[error?.kind] ?? ERROR_STATES.service).title
+			}));
+		}
+		function openCompany(item, durationMs) {
+			const key = companyHistory.put(item, Date.now(), { durationMs }).key;
+			companyWanted.set(key, { private: isPrivate });
+			if (isPrivate) setPrivate(false);
+			notifyPending();
+			open(key);
+		}
+		const pendingRows = [...pending.values()].filter((lookup) => !entries.some((entry) => entry.key === lookup.identifier.key)).reverse();
+		const selected = canPanel ? tab : inline;
+		if (!canPanel && inline) return h("div", {
+			"data-el-enrich": "",
+			style: {
+				height: "100%",
+				display: "grid",
+				gridTemplateRows: "auto minmax(0,1fr)"
+			}
+		}, h("div", { style: { padding: "var(--space-3, .75rem) var(--space-panel-inset, 1.5rem) 0" } }, h(Button, {
+			variant: "ghost",
+			onClick: () => setInline(null)
+		}, "← Back to history")), h(inline.startsWith("company:") ? CompanyDetail : Detail, {
+			entryKey: inline,
+			onOpenPerson: open,
+			onOpenCompany: open
+		}));
+		const invalid = problem || (parsed?.error && query.trim().length > 3 ? parsed.error : "");
+		const hint = invalid || (parsed && !parsed.error ? parsed.kind === "email" ? `Email · ${parsed.label}` : parsed.kind === "company" ? `${parsed.domain ? "Website" : "Company"} · ${parsed.label} · no credits` : `Profile · ${parsed.label}` : "");
+		const shown = pendingRows.length + entries.length;
+		const states = [...pendingRows, ...entries.map((entry) => lookupState(entry.key, entry))].map((lookup) => lookup?.upgrade ? void 0 : lookup?.state);
+		const failed = states.filter((state) => state === "error").length;
+		const looking = states.filter((state) => state === "loading").length;
+		const status = hint || [
+			looking ? "Enriching…" : "",
+			failed ? `${failed} failed` : "",
+			looking ? "" : note
+		].filter(Boolean).join(" · ");
+		const viewer = relaySession()?.viewer;
+		const kindFilter = h("div", {
+			className: "el-enrich-segmented",
+			role: "group",
+			"aria-label": "All, people or companies",
+			"data-kind-filter": ""
+		}, HISTORY_KINDS.map(([id, label]) => h("button", {
+			key: id,
+			type: "button",
+			"data-kind": id,
+			"aria-pressed": kind === id ? "true" : "false",
+			onClick: () => setKind(id)
+		}, label)));
+		const caption = (text) => h("div", { className: "el-enrich-caption" }, kindFilter, h("p", {
+			className: "el-enrich-hint",
+			"data-invalid": invalid ? "" : void 0,
+			"aria-live": "polite"
+		}, text));
+		const teamLoading = teamList.state === "loading" || teamList.state === "idle";
+		const skeleton = (label) => h("div", {
+			className: "el-enrich-table",
+			role: "status",
+			"aria-label": label
+		}, h("ul", { className: "el-enrich-list" }, [
+			0,
+			1,
+			2
+		].map((i) => h("li", { key: i }, h("div", { className: "el-enrich-item" }, h("span", {
+			className: "el-enrich-avatar",
+			"data-size": "sm"
+		}), h("span", {
+			className: "el-enrich-skeleton",
+			style: { width: "70%" }
+		}), h("span", {
+			className: "el-enrich-skeleton",
+			style: { width: "50%" }
+		}), h("span", null))))));
+		const companyHead = h("div", {
+			className: "el-enrich-list-head",
+			"aria-hidden": "true"
+		}, h("span", null), h("span", null, "Name"), h("span", null, "Website · industry"), h("span", { className: "el-enrich-col-wide" }, "Size"), h("span", { className: "el-enrich-col-wide" }, "Location"), h("span", { className: "el-enrich-time" }, ""));
+		const companyResults = found ? h("div", { "data-company-results": "" }, h("div", { className: "el-enrich-caption" }, h("h2", null, found.closestByName ? "Closest matches by name" : `Results for ${found.query.label}`), h("p", {
+			className: "el-enrich-hint",
+			"aria-live": "polite"
+		}, found.state === "loading" ? "Searching…" : found.state === "error" ? found.error : found.closestByName ? `No company with the website ${found.query.domain} was found; these are named ${found.query.name}. No credits used` : found.companies.length ? found.query.domain ? "Exact website match first · no credits used" : "No credits used" : found.query.domain ? `No company with the website ${found.query.domain} was found.` : `No company named ${found.query.name} was found.`)), found.companies.length ? h("div", { className: "el-enrich-table" }, companyHead, h("ul", { className: "el-enrich-list" }, found.companies.map((item, i) => h(CompanyRow, {
+			key: `${companyEntryKey(item)}:${i}`,
+			company: item,
+			current: selected === companyEntryKey(item),
+			onOpen: () => openCompany(item, found.durationMs)
+		})))) : null) : null;
+		const teamSection = h("section", { "aria-label": "Team lookups" }, kind === "companies" ? companyResults : null, caption(status || (teamSharing ? "Lookups you make are shared with your Buzz community, except Private ones." : "")), kind === "companies" ? h("p", {
+			className: "el-enrich-empty",
+			"data-team-companies": ""
+		}, "Companies aren't shared with your team. Yours are under Mine.") : teamList.rows.length ? h("div", {
+			className: "el-enrich-table",
+			"data-view": "team"
+		}, h("div", {
+			className: "el-enrich-list-head",
+			"aria-hidden": "true"
+		}, h("span", null), h("span", null, "Name"), h("span", null, "Title"), h("span", { className: "el-enrich-col-wide" }, "Company"), h("span", null, "Looked up by"), h("span", { className: "el-enrich-time" }, "Looked up")), h("ul", { className: "el-enrich-list" }, teamList.rows.map((row) => h(TeamRow, {
+			key: row.key,
+			row,
+			viewer,
+			current: selected === row.key,
+			open: (item) => show(item)
+		})))) : !teamSharing ? h("p", {
+			className: "el-enrich-empty",
+			"data-team-off": ""
+		}, "Team sharing is off. To share your lookups with your Buzz community and see theirs, open Settings and turn on Share lookups with my community. Emails, phone numbers and posts are never shared.") : teamLoading ? skeleton("Loading team lookups") : h("p", { className: "el-enrich-empty" }, teamList.state === "unavailable" ? "Team lookups appear here when Buzz is connected to your community." : "Nobody on your team has looked anyone up yet. Lookups appear here, newest first, with who looked them up."));
+		const companySection = h("section", { "aria-label": "Companies" }, companyResults, caption(hint), companyEntries.length ? h("div", { className: "el-enrich-table" }, companyHead, h("ul", { className: "el-enrich-list" }, companyEntries.map((entry) => h(CompanyRow, {
+			key: entry.key,
+			company: entry.company,
+			at: entry.at,
+			current: selected === entry.key,
+			onOpen: () => open(entry.key)
+		})))) : h("p", { className: "el-enrich-empty" }, "Companies you open appear here, newest first. A company's full profile is shared with your team unless Private."));
+		const showAll = kind === "all";
+		const ownKeys = new Set([...entries, ...pendingRows.map((lookup) => lookup.identifier)].map((item) => item.key));
+		const teammateRows = view === "all" ? teamList.rows.filter((row) => !ownKeys.has(row.key)) : [];
+		const historyRows = showAll || teammateRows.length ? [
+			...entries,
+			...showAll ? companyEntries : [],
+			...teammateRows
+		].sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0)) : entries;
+		const historyCount = pendingRows.length + historyRows.length;
+		const withTeam = view === "all" && teamSharing;
+		const lookedUpBy = view === "all" ? h(YouCell, { viewer }) : null;
+		const historySection = h("section", { "aria-label": "Lookup history" }, caption(status), historyCount ? h("div", {
+			className: "el-enrich-table",
+			"data-view": view
+		}, h("div", {
+			className: "el-enrich-list-head",
+			"aria-hidden": "true"
+		}, h("span", null), h("span", null, "Name"), h("span", null, showAll ? "Title or website" : "Title"), h("span", { className: "el-enrich-col-wide" }, showAll ? "Company or size" : "Company"), view === "all" ? h("span", null, "Looked up by") : null, h("span", { className: "el-enrich-time" }, "Looked up")), h("ul", { className: "el-enrich-list" }, pendingRows.map((lookup) => h(HistoryRow, {
+			key: lookup.identifier.key,
+			entry: teamProfiles.get(lookup.identifier.key)?.entry ?? null,
+			lookup,
+			identifier: lookup.identifier,
+			current: selected === lookup.identifier.key,
+			open,
+			apiKey,
+			marked: showAll,
+			lookedUpBy
+		})), historyRows.map((entry) => "lookers" in entry ? h(TeamRow, {
+			key: entry.key,
+			row: entry,
+			viewer,
+			current: selected === entry.key,
+			open: (item) => show(item),
+			marked: showAll
+		}) : entry.key.startsWith("company:") ? h(CompanyRow, {
+			key: entry.key,
+			company: entry.company,
+			at: entry.at,
+			current: selected === entry.key,
+			onOpen: () => open(entry.key),
+			marked: true,
+			lookedUpBy
+		}) : h(HistoryRow, {
+			key: entry.key,
+			entry: entry.profile ? entry : null,
+			lookup: lookupState(entry.key, entry),
+			identifier: entry,
+			current: selected === entry.key,
+			open,
+			apiKey,
+			marked: showAll,
+			lookedUpBy
+		})))) : withTeam && teamLoading ? skeleton("Loading lookups") : h("p", { className: "el-enrich-empty" }, withTeam ? showAll ? "Lookups you and your team make, people and companies, appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too." : "People you and your team look up appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too." : showAll ? "People and companies you look up appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too." : "People you look up appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too."));
+		const browse = h("div", { "data-el-enrich": "" }, h("div", { className: "el-enrich-page" }, h("header", { className: "el-enrich-head" }, h("h1", { className: "el-enrich-brand" }, h("svg", {
+			viewBox: "0 0 330 60",
+			role: "img",
+			"aria-label": "Enrich Layer"
+		}, LOGOTYPE_PATHS.map(([tag, attrs], i) => h(tag, {
+			key: i,
+			...attrs
+		}))))), apiKey ? null : h(KeyCard, { onSaved: focusSearch }), h("div", { className: "el-enrich-toolbar" }, h("form", {
+			role: "search",
+			onSubmit: submit,
+			ref: formRef
+		}, h("label", {
+			className: "el-enrich-search",
+			"data-search-field": ""
+		}, h("svg", {
+			viewBox: "0 0 24 24",
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: 2,
+			strokeLinecap: "round",
+			strokeLinejoin: "round",
+			"aria-hidden": "true"
+		}, h("circle", {
+			cx: 11,
+			cy: 11,
+			r: 7
+		}), h("path", { d: "m20 20-3.5-3.5" })), h("input", {
+			ref: inputRef,
+			type: "search",
+			value: query,
+			disabled: !apiKey,
+			enterKeyHint: "search",
+			placeholder: SEARCH_PLACEHOLDER,
+			"aria-label": SEARCH_LABEL,
+			autoCorrect: "off",
+			autoCapitalize: "none",
+			spellCheck: false,
+			"aria-invalid": invalid ? "true" : void 0,
+			onChange: (event) => {
+				setQuery(event.target.value);
+				setProblem("");
+			}
+		}), query ? h("button", {
+			type: "button",
+			className: "el-enrich-clear",
+			"data-search-clear": "",
+			"aria-label": "Clear search",
+			title: "Clear",
+			onClick: () => {
+				setQuery("");
+				setProblem("");
+				inputRef.current?.focus?.();
+			}
+		}, h("svg", {
+			viewBox: "0 0 16 16",
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: 1.6,
+			strokeLinecap: "round",
+			"aria-hidden": "true"
+		}, h("path", { d: "M4.5 4.5l7 7M11.5 4.5l-7 7" }))) : null, h("button", {
+			type: "submit",
+			className: "el-enrich-search-submit",
+			"data-search-submit": "",
+			disabled: !apiKey || !query.trim()
+		}, "Look up"))), h("div", { className: "el-enrich-tools" }, teamSharing && h("button", {
+			type: "button",
+			className: "el-enrich-incognito",
+			"data-private-toggle": "",
+			"aria-pressed": isPrivate ? "true" : "false",
+			"aria-label": isPrivate ? "This lookup won't be shared" : "Don't share this lookup",
+			title: isPrivate ? "This lookup won't be shared" : "Don't share this lookup",
+			onClick: () => setPrivate(!isPrivate)
+		}, h(IncognitoIcon)), h("div", {
+			className: "el-enrich-segmented",
+			role: "group",
+			"aria-label": "Whose lookups"
+		}, WHOSE_VIEWS.map(([id, text, tip]) => h("button", {
+			key: id,
+			type: "button",
+			"data-view": id,
+			"aria-pressed": view === id ? "true" : "false",
+			title: tip,
+			onClick: () => setView(id)
+		}, text))), apiKey ? h(SettingsMenu, { hasHistory: shown > 0 || companyEntries.length > 0 }) : null)), view === "team" ? teamSection : kind === "companies" ? companySection : historySection));
+		if (!canPanel || !tabs.length) return h("div", { style: {
+			height: "100%",
+			overflow: "auto"
+		} }, browse);
+		const labelFor = (key) => key.startsWith("company:") ? companyHistory.get(key)?.company.name ?? key.slice(8) : personLabel(key, entries);
+		return h("div", {
+			ref: split.ref,
+			className: "el-enrich-split",
+			"data-panel-open": ""
+		}, browse, h("aside", {
+			className: "el-enrich-panel",
+			"aria-label": "Enrich Layer profile"
+		}, split.handle, h(panelUi.Workspace, {
+			label: "Enrich Layer profiles",
+			value: tab ?? tabs.at(-1),
+			select: setTab,
+			items: tabs.map((key) => ({
+				id: key,
+				label: labelFor(key),
+				content: h(key.startsWith("company:") ? CompanyDetail : Detail, {
+					key,
+					entryKey: key,
+					onOpenPerson: open,
+					onOpenCompany: open
+				}),
+				close: () => close(key)
+			}))
+		})));
+	}
+	let ownEmails = null;
+	let ownEmailsRead = null;
+	let ownVersion = 0;
+	const ownListeners = /* @__PURE__ */ new Set();
+	const subscribeOwn = (listener) => {
+		ownListeners.add(listener);
+		return () => ownListeners.delete(listener);
+	};
+	function readOwnEmails() {
+		if (ownEmails || ownEmailsRead) return;
+		const settle = (emails) => {
+			ownEmails = emails;
+			ownVersion += 1;
+			for (const listener of [...ownListeners]) listener();
+		};
+		const session = relaySession();
+		const viewer = session?.viewer;
+		const read = typeof session?.read === "function" ? session.read : session?.readRemote;
+		if (!HEX64.test(viewer ?? "") || typeof read !== "function") {
+			settle(/* @__PURE__ */ new Set());
+			return;
+		}
+		let timer;
+		ownEmailsRead = Promise.race([Promise.resolve().then(() => read.call(session, [{
+			kinds: [0],
+			authors: [viewer],
+			limit: 1
+		}])).then((events) => ownEmailsFrom(events, viewer), () => /* @__PURE__ */ new Set()), new Promise((resolve) => {
+			timer = setTimeout(() => resolve(/* @__PURE__ */ new Set()), 2e3);
+		})]).then((emails) => {
+			clearTimeout(timer);
+			settle(emails);
+		});
+	}
+	/** The conversation Buzz shows now (its navigation's current place), or undefined: a link in a message has no channel. */
+	function shownChannelId() {
+		try {
+			const target = ctx.navigation?.snapshot?.()?.entry?.target;
+			return target?.kind === "conversation" && typeof target.channelId === "string" ? target.channelId : void 0;
+		} catch {
+			return;
+		}
+	}
+	/**
+	* Opens one person beside the conversation (the message's, else the one shown now), else on the Enrich Layer page
+	* with that person selected. Never throws.
+	*/
+	function openPerson(key, { channelId = shownChannelId(), threadRootId, open } = {}) {
+		const target = personPanelTarget(key);
+		try {
+			if (channelId && ctx.panels?.requestOpen?.({
+				target,
+				channelId,
+				...threadRootId ? { rootId: threadRootId } : {}
+			})) return;
+		} catch {}
+		try {
+			if (open?.(target)) return;
+		} catch {}
+		try {
+			Promise.resolve(ctx.navigation?.open?.({
+				version: 1,
+				kind: "plugin",
+				pluginId: "enrichlayer.enrich",
+				pageId: "enrich",
+				params: { person: key }
+			})).catch(() => {});
+		} catch {}
+	}
+	/**
+	* One message's text link for one person: [Enrich] before a lookup, [Enriching…] while it runs, [Retry] after a
+	* failure, and [View] once someone has looked them up (Personal history, or the team's copy opened this
+	* session), from the first frame; an older copy is asked again behind it, never shown as enriching. [Enrich] and
+	* [Retry] look the person up where they are (runFromBracket), without opening anything; [View] opens them beside the
+	* conversation. With several people or companies in the message, each text names its identifier. Tooltip and
+	* accessible name: Enrich <identifier> with Enrich Layer, or View <name> in Enrich Layer.
+	*/
+	function MessageButton({ identifier, place, named, inline = false }) {
+		const entries = useHistory();
+		const teamNow = useTeam();
+		const stored = entries.find((item) => item.key === identifier.key);
+		const entry = (stored?.profile ? stored : null) ?? teamProfiles.get(identifier.key)?.entry ?? null;
+		const shared = !entry && teamNow.state === "ready" ? teamNow.rows.find((row) => row.key === identifier.key) : null;
+		const state = lookupState(identifier.key, stored)?.state;
+		const run = bracketRuns.get(identifier.key);
+		const shown = run === "running" ? "looking" : entry || shared ? "done" : state === "loading" ? "looking" : state === "error" || run === "failed" ? "failed" : "idle";
+		const name = entry ? profileSummary(entry.profile, entry).name : shared ? shared.name || shared.label : "";
+		const label = shown === "done" ? `View ${name} in Enrich Layer` : shown === "looking" ? `Enriching ${identifier.label}` : shown === "failed" ? `Retry ${identifier.label}` : `Enrich ${identifier.label} with Enrich Layer`;
+		function activate() {
+			if (shown === "looking") return;
+			if (shown !== "done") {
+				runFromBracket(identifier.key, () => lookup(identifier, {
+					via: "page",
+					background: true
+				}));
+				return;
+			}
+			lookup(identifier, {
+				via: "page",
+				background: true
+			}).catch(() => {});
+			openPerson(identifier.key, place);
+		}
+		return h(BracketControl, {
+			inline,
+			state: shown,
+			label,
+			onActivate: activate
+		}, messageLinkText(shown, named ? identifier.label : ""));
+	}
+	/**
+	* One bracketed text link: a button under a message, or, inline after a link inside Buzz's anchor, a span with
+	* role=button whose click, Enter or Space never reaches the anchor (the website does not open).
+	*/
+	function BracketControl({ inline, state, label, onActivate, hook, children }) {
+		const common = {
+			"data-state": state,
+			"aria-busy": state === "looking" ? "true" : void 0,
+			"aria-label": label,
+			title: label,
+			...hook
+		};
+		if (!inline) return h("button", {
+			type: "button",
+			...common,
+			onClick: (event) => {
+				event.stopPropagation();
+				onActivate();
+			}
+		}, children);
+		const activate = (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			onActivate();
+		};
+		const ignore = (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+		};
+		return h("span", {
+			role: "button",
+			tabIndex: 0,
+			className: "el-enrich-link-action",
+			...common,
+			onClick: activate,
+			onAuxClick: ignore,
+			onKeyDown: (event) => {
+				if (event.key === "Enter" || event.key === " ") activate(event);
+			}
+		}, children);
+	}
+	/**
+	* The bracketed text of a message link, the Enrich Layer logomark before its word: [◧ Enrich], [◧ Enriching…],
+	* [◧ Retry], [◧ View], with the identifier when named. The mark is hidden from assistive technology.
+	*/
+	function messageLinkText(shown, identifier) {
+		const words = {
+			idle: "Enrich",
+			looking: "Enriching",
+			failed: "Retry",
+			done: "View"
+		}[shown];
+		return h(React.Fragment, null, "[", h(BracketMark), `${words}${identifier ? ` ${identifier}` : ""}`, shown === "looking" ? h(EnrichingDots) : null, "]");
+	}
+	/**
+	* The ellipsis after Enriching: three dots appearing one by one (. .. ...) in a slot of fixed width, so the line never
+	* moves; the text is a static … (shown instead with reduced motion), the moving dots are drawn by the stylesheet.
+	*/
+	function EnrichingDots() {
+		return h("span", {
+			className: "el-enrich-dots",
+			"aria-hidden": "true"
+		}, h("span", { className: "el-enrich-dots-static" }, "…"), h("span", { className: "el-enrich-dot" }), h("span", { className: "el-enrich-dot" }), h("span", { className: "el-enrich-dot" }));
+	}
+	function BracketMark() {
+		return h("svg", {
+			className: "el-enrich-mark",
+			viewBox: "0 0 60 60",
+			"aria-hidden": "true",
+			focusable: "false"
+		}, LOGOMARK_COLOUR_PATHS.map(([tag, attrs], i) => h(tag, {
+			key: i,
+			...attrs
+		})));
+	}
+	/** The link menu's icon: the Enrich glyph at Buzz's 16px menu icon size. */
+	function LinkMenuIcon() {
+		return h("svg", {
+			viewBox: "0 0 60 60",
+			width: 16,
+			height: 16,
+			fill: "currentColor",
+			"aria-hidden": "true"
+		}, LOGOMARK_PATHS.map(([tag, attrs], i) => h(tag, {
+			key: i,
+			...attrs
+		})));
+	}
+	/**
+	* One message's text link for one company website, as a person's: [Enrich] (tooltip Enrich <domain> with Enrich
+	* Layer), or [View] once its full profile has been looked up (View <company> in Enrich Layer); a free summary alone
+	* reads [Enrich]. [Enrich] searches (no credits) and gets the full profile where it is (enrichCompanyKey), reading
+	* [Enriching…] until both are done; [View] opens the company, as it does when there was no full profile to get.
+	*/
+	function CompanyButton({ website, place, named, inline = false }) {
+		const companies = useCompanies();
+		useSyncExternalStore(subscribePending, () => pendingVersion);
+		const search = useCompanySearch(website.key);
+		const entry = companyEntryFor(companies, website.key);
+		const profileKey = entry?.key ?? website.key;
+		const done = companyEnriched(entry) || teamCompanies.has(profileKey);
+		const profile = companyPending.get(profileKey);
+		const run = bracketRuns.get(website.key);
+		const shown = run === "running" ? "looking" : done ? "done" : search?.state === "loading" || profile?.state === "loading" ? "looking" : search?.state === "failed" || profile?.state === "error" || run === "failed" ? "failed" : run === "answered" ? "done" : "idle";
+		const name = entry?.company.name ?? teamCompanies.get(profileKey)?.company.name ?? website.label;
+		const label = shown === "done" ? `View ${name} in Enrich Layer` : shown === "looking" ? `Enriching ${website.label}` : shown === "failed" ? `Retry ${website.label}` : `Enrich ${website.label} with Enrich Layer`;
+		function activate() {
+			if (shown === "looking") return;
+			if (shown === "done") openPerson(website.key, place);
+			else runFromBracket(website.key, () => enrichCompanyKey(website.key));
+		}
+		return h(BracketControl, {
+			inline,
+			state: shown,
+			label,
+			hook: { "data-company-button": website.domain },
+			onActivate: activate
+		}, messageLinkText(shown, named ? website.label : ""));
+	}
+	/** Buzz's globe link icon (Tabler's world outline, as Buzz's GlobeIcon), 1em. */
+	function GlobeIcon() {
+		return h("svg", {
+			className: "el-enrich-link-icon",
+			viewBox: "0 0 24 24",
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: 2,
+			strokeLinecap: "round",
+			strokeLinejoin: "round",
+			"aria-hidden": "true"
+		}, GLOBE_PATHS.map((d) => h("path", {
+			key: d,
+			d
+		})));
+	}
+	/**
+	* A profile or company website link in a message, as Buzz draws a bare web link (LinkLabel): the globe and the URL,
+	* shortened past 45 characters to its first 34 and last 10, the icon kept with the first character. Then, in a
+	* message and with a key saved, a non-breaking space and [Enrich] / [Enriching…] / [Retry] / [View].
+	* A labeled link shows its URL: Buzz gives renderers no label. A composer or preview (interactive false) draws the
+	* link only.
+	*/
+	function EnrichLink({ url, interactive }) {
+		const apiKey = useKey();
+		const key = webLinkKey(url);
+		const characters = Array.from(url);
+		const text = characters.length > 45 ? `${characters.slice(0, 34).join("")}…${characters.slice(-10).join("")}` : url;
+		const link = h("span", {
+			className: "el-enrich-link-url",
+			"data-link-kind": "web"
+		}, h("span", { className: "el-enrich-link-lead" }, h(GlobeIcon), characters[0] ?? ""), text.slice((characters[0] ?? "").length));
+		if (!interactive || !apiKey || !key) return link;
+		const bracket = key.startsWith("company:") ? h(CompanyButton, {
+			website: {
+				key,
+				domain: key.slice(8),
+				label: key.slice(8)
+			},
+			place: {},
+			inline: true
+		}) : h(MessageButton, {
+			identifier: parseIdentifier(url),
+			place: {},
+			inline: true
+		});
+		return h(React.Fragment, null, link, "\xA0", bracket);
+	}
+	/**
+	* In a person's panel opened from an email: Look up <domain>, the company of the address (a company website, not
+	* the viewer's own domain), opened in this panel's place.
+	*/
+	function EmailCompanyOffer({ email, context }) {
+		useSyncExternalStore(subscribeOwn, () => ownVersion);
+		useEffect(() => {
+			readOwnEmails();
+		}, []);
+		const domain = websiteDomain(email.split("@")[1] ?? "");
+		if (!domain || !isCompanySite(domain) || !ownEmails || [...ownEmails].some((own) => own.split("@")[1] === domain)) return null;
+		const key = `company:${domain}`;
+		const open = () => {
+			const target = personPanelTarget(key);
+			try {
+				if (context?.push?.(target) || context?.open?.(target)) return;
+			} catch {}
+			openPerson(key, {
+				channelId: context?.channelId,
+				threadRootId: context?.rootId
+			});
+		};
+		return h("div", {
+			className: "el-enrich-row-actions",
+			"data-email-company": domain
+		}, h(Button, {
+			title: `Look up ${domain} in Enrich Layer`,
+			onClick: open
+		}, `Look up ${domain}`));
+	}
+	function MessageButtons({ message, channelId, threadRootId, open }) {
+		const apiKey = useKey();
+		useSyncExternalStore(subscribeOwn, () => ownVersion);
+		const text = !message || message.diff || message.agentEnvelope || message.audience === "agents" || message.pluginRequest ? "" : message.forward?.note ?? message.content;
+		const identifiers = React.useMemo(() => (apiKey ? messageIdentifiers(text, { ownEmails }) : []).filter((identifier) => !linksInline || identifier.kind === "email"), [
+			apiKey,
+			text,
+			ownVersion
+		]);
+		const websites = React.useMemo(() => apiKey && !linksInline ? messageWebsites(text, {
+			ownEmails,
+			emails: false
+		}) : [], [
+			apiKey,
+			text,
+			ownVersion
+		]);
+		const hasEmail = identifiers.some((identifier) => identifier.kind === "email");
+		useEffect(() => {
+			if (hasEmail) readOwnEmails();
+		}, [hasEmail]);
+		if (!identifiers.length && !websites.length || hasEmail && !ownEmails) return null;
+		const place = {
+			channelId,
+			threadRootId,
+			open
+		};
+		const named = identifiers.length + websites.length > 1;
+		return h("div", {
+			"data-el-enrich-message": "",
+			role: "group",
+			"aria-label": "Enrich Layer"
+		}, identifiers.map((identifier) => h(MessageButton, {
+			key: identifier.key,
+			identifier,
+			place,
+			named
+		})), websites.map((website) => h(CompanyButton, {
+			key: website.key,
+			website,
+			place,
+			named
+		})));
+	}
+	/** A failure while drawing the buttons leaves the message as Buzz drew it. */
+	class MessageButtonsBoundary extends React.Component {
+		constructor(props) {
+			super(props);
+			this.state = { failed: false };
+		}
+		static getDerivedStateFromError() {
+			return { failed: true };
+		}
+		componentDidCatch() {}
+		render() {
+			return this.state.failed ? null : h(MessageButtons, this.props);
+		}
+	}
+	function EnrichMessageAccessory(props) {
+		return h(MessageButtonsBoundary, props);
+	}
+	/** One person in Buzz's panel beside the conversation, named by their profile once it is there. */
+	const useTabTitle = (() => {
+		try {
+			return typeof ctx.panels?.useTabTitle === "function" ? ctx.panels.useTabTitle : null;
+		} catch {
+			return null;
+		}
+	})();
+	function PersonPanel({ target, context }) {
+		const linked = String(target).startsWith("enrichlayer.enrich:person:") ? null : webLinkKey(target);
+		const key = personKey(target) ?? (linked?.startsWith("company:") ? null : linked);
+		const company = key ? null : companyKey(target) ?? linked;
+		const linkedPerson = key && linked ? parseIdentifier(target) : null;
+		useEffect(() => {
+			if (!linkedPerson || lookupState(key, history.get(key))?.state === "loading") return;
+			lookup(linkedPerson, {
+				via: "page",
+				background: true
+			}).catch(() => {});
+		}, [target]);
+		const entries = useHistory();
+		const companies = useCompanies();
+		useTeam();
+		useTabTitle?.(key ? personLabel(key, entries) : company ? companies.find((item) => item.key === company)?.company.name ?? company.slice(8) : "Enrich Layer");
+		if (company) {
+			const openPersonHere = (personKeyToOpen) => {
+				const target = personPanelTarget(personKeyToOpen);
+				try {
+					if (context?.push?.(target) || context?.open?.(target)) return;
+				} catch {}
+				openPerson(personKeyToOpen, {
+					channelId: context?.channelId,
+					threadRootId: context?.rootId
+				});
+			};
+			return h(CompanyDetail, {
+				entryKey: company,
+				onOpenPerson: openPersonHere
+			});
+		}
+		const companyOffer = key?.startsWith("email:") ? h(EmailCompanyOffer, {
+			email: key.slice(6),
+			context
+		}) : null;
+		return key ? h(Detail, {
+			entryKey: key,
+			starting: linkedPerson,
+			companyOffer
+		}) : h("div", {
+			"data-el-enrich": "",
+			className: "el-enrich-detail"
+		}, h("p", { className: "el-enrich-note" }, "This link does not name a person."));
+	}
+	let linksInline = false;
+	try {
+		if (typeof ctx.conversation?.registerLink === "function") {
+			ctx.conversation.registerLink({
+				id: "enrich-links",
+				title: "Enrich Layer",
+				matches: (url) => webLinkKey(url) !== null,
+				order: 50,
+				className: "el-enrich-link",
+				component: EnrichLink
+			});
+			linksInline = true;
+		}
+	} catch {}
+	try {
+		ctx.conversation?.registerAccessory?.({
+			id: "enrich-people",
+			title: "Enrich Layer",
+			placement: "message",
+			component: EnrichMessageAccessory
+		});
+	} catch {}
+	try {
+		const personPanel = {
+			id: "person",
+			title: "Enrich Layer",
+			component: PersonPanel,
+			matches: (target) => String(target).startsWith("enrichlayer.enrich:person:") ? personKey(target) !== null || companyKey(target) !== null : webLinkKey(target) !== null
+		};
+		const linkMenu = {
+			label: "Enrich profile",
+			icon: LinkMenuIcon
+		};
+		try {
+			ctx.panels?.register?.({
+				...personPanel,
+				linkMenu
+			});
+		} catch {
+			ctx.panels?.register?.(personPanel);
+		}
+	} catch {}
+	ctx.pages.register({
+		id: "enrich",
+		title: "Enrich Layer",
+		layout: "workspace",
+		icon: PAGE_ICON,
+		primary: true,
+		route: {
+			version: 1,
+			validate: (params) => personKey(params?.person) !== null || companyKey(params?.person) !== null
+		},
+		component: EnrichPage
+	});
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// Plugin
-
-export function apply(ctx) {
-  announceVersion();
-  const doc = globalThis.document;
-  if (doc?.head) {
-    const sheet = doc.createElement("style");
-    sheet.textContent = ENRICH_CSS;
-    doc.head.appendChild(sheet);
-    ctx.effect?.(() => () => sheet.remove());
-  }
-  const React = ctx.react;
-  const h = React.createElement;
-  const { useState, useSyncExternalStore, useRef, useEffect } = React;
-  const storage = globalThis.localStorage;
-  const history = createHistory(storage, { events: globalThis.window });
-  const companyHistory = createCompanyHistory(storage, { events: globalThis.window });
-  ctx.effect?.(() => () => { history.dispose(); companyHistory.dispose(); });
-  // Lookups in flight or failed this session, by identifier key: { identifier, state: "loading" | "error", error,
-  // refresh?, upgrade? }; upgrade marks the background ask for every section of a profile already shown.
-  const pending = new Map();
-  const pendingListeners = new Set();
-  let pendingVersion = 0;
-  const notifyPending = () => { pendingVersion += 1; for (const listener of [...pendingListeners]) listener(); };
-  const keyListeners = new Set();
-  let keyVersion = 0;
-  const notifyKey = () => { keyVersion += 1; for (const listener of [...keyListeners]) listener(); };
-  const settingsListeners = new Set();
-  let settingsVersion = 0;
-  const notifySettings = () => { settingsVersion += 1; for (const listener of [...settingsListeners]) listener(); };
-  function saveSetting(key, value) {
-    try { storage?.setItem(key, value); } catch {}
-    notifySettings();
-  }
-  // Stops the agent's confirmation notices when Buzz turns the plugin off or reloads it.
-  const activation = new AbortController();
-  ctx.effect?.(() => () => activation.abort());
-  // Organization defaults changed (another document, or this one): settings that follow them are re-read at once.
-  const settingsEvents = globalThis.window;
-  if (typeof settingsEvents?.addEventListener === "function") {
-    const onTeamDefaults = () => notifySettings();
-    const onStorage = (event) => { if (event?.key === TEAM_DEFAULTS_STORAGE || event?.key === null) notifySettings(); };
-    settingsEvents.addEventListener(TEAM_DEFAULTS_EVENT, onTeamDefaults);
-    settingsEvents.addEventListener("storage", onStorage);
-    ctx.effect?.(() => () => {
-      settingsEvents.removeEventListener(TEAM_DEFAULTS_EVENT, onTeamDefaults);
-      settingsEvents.removeEventListener("storage", onStorage);
-    });
-  }
-
-  // ---- Team lookups (see "Team lookups" above) ----
-  // The relay session while the community is connected: viewer, outbox and reads.
-  const relaySession = () => {
-    try {
-      const connection = ctx.relay?.snapshot?.();
-      return connection?.status === "ready" && connection.session && typeof connection.session === "object" ? connection.session : null;
-    } catch { return null; }
-  };
-  const readRelay = (session, filters) => (typeof session.readRemote === "function" ? session.readRemote(filters, { fresh: true }) : session.read(filters, { fresh: true }));
-  // Profiles shared by teammates and opened here this session, by identifier key: { entry, pubkey, at }. Not in
-  // the Personal history, which lists only this person's own lookups.
-  const teamProfiles = new Map();
-  // The Team list: { state: "idle" | "loading" | "ready" | "unavailable" | "off", rows, people }; "off" while team
-  // sharing is turned off.
-  let team = { state: "idle", rows: [], indexes: [], people: new Map() };
-  const teamListeners = new Set();
-  const setTeam = (next) => { team = { ...team, ...next }; for (const listener of [...teamListeners]) listener(); };
-
-  /** Buzz names and pictures for these authors, cached for the session. Never throws. */
-  async function readPeople(session, pubkeys) {
-    const missing = [...new Set(pubkeys)].filter((pubkey) => !team.people.has(pubkey));
-    if (!missing.length) return team.people;
-    try {
-      const found = peopleFrom(await within(readRelay(session, [{ kinds: [0], authors: missing, limit: missing.length * 2 }]), TEAM_READ_TIMEOUT_MS, () => { throw new Error("timeout"); }));
-      const people = new Map(team.people);
-      for (const pubkey of missing) people.set(pubkey, found.get(pubkey) ?? { name: "", picture: "" });
-      setTeam({ people });
-    } catch {}
-    return team.people;
-  }
-  function personName(pubkey, viewer) {
-    if (pubkey === viewer) return "You";
-    return team.people.get(pubkey)?.name || "A teammate";
-  }
-
-  /** Reads everyone's lookup lists into the Team list. Never throws. */
-  async function readTeam() {
-    if (!readTeamSharing(storage)) { setTeam({ state: "off" }); return; }
-    const session = relaySession();
-    if (!session || (typeof session.readRemote !== "function" && typeof session.read !== "function")) { setTeam({ state: "unavailable" }); return; }
-    setTeam({ state: team.rows.length ? "ready" : "loading" });
-    try {
-      const indexes = await within(readRelay(session, [{ kinds: [TEAM_KIND], "#d": [TEAM_INDEX_D], limit: 500 }]), TEAM_READ_TIMEOUT_MS, () => { throw new Error("timeout"); }) ?? [];
-      const rows = teamRows(indexes);
-      // The viewer's own name and picture too, for the You in All's Looked up by column.
-      await readPeople(session, [...rows.flatMap((row) => row.lookers.map((l) => l.pubkey)), ...(HEX64.test(session.viewer ?? "") ? [session.viewer] : [])]);
-      setTeam({ state: "ready", rows, indexes });
-    } catch {
-      setTeam({ state: team.rows.length ? "ready" : "unavailable" });
-    }
-  }
-
-  /** A teammate's (or this person's own, from another computer) shared lookup with its full profile, newest first, or null. */
-  async function findTeamLookup(identifier) {
-    if (!readTeamSharing(storage)) return null;
-    const session = relaySession();
-    if (!session || (typeof session.readRemote !== "function" && typeof session.read !== "function")) return null;
-    // A slow relay must not hold up a lookup: after TEAM_READ_TIMEOUT_MS it goes to Enrich Layer instead.
-    const events = await within(readRelay(session, [{ kinds: [TEAM_KIND], "#d": [TEAM_LOOKUP_D + identifier.key], limit: 50 }]), TEAM_READ_TIMEOUT_MS, () => []);
-    const found = (events ?? []).map(parseLookupEvent).filter((item) => item?.profile && item.key === identifier.key).sort((a, b) => b.at - a.at)[0];
-    if (!found) return null;
-    await readPeople(session, [found.pubkey]);
-    return { entry: { key: found.key, kind: found.kind, value: found.value, label: found.label, at: found.at, profile: found.profile, ...(found.sections ? { sections: found.sections } : {}),
-      ...(found.durationMs !== undefined ? { durationMs: found.durationMs } : {}) },
-      pubkey: found.pubkey, at: found.at };
-  }
-
-  /** Shares one of this person's lookups with the community, then their updated list (private ones left out). Resolves to whether both were sent; never throws. */
-  async function publishLookup(entry, via) {
-    const session = relaySession();
-    const outbox = session?.outbox;
-    try {
-      if (!readTeamSharing(storage) || entry.private || typeof outbox?.send !== "function" || outbox.supports?.(TEAM_KIND) !== true) return false;
-      await outbox.send(lookupEvent(entry, via));
-      const index = indexEvent(history.list().filter((item) => item.profile && !item.private));
-      await outbox.send(index);
-      // The Team list shows this lookup at once, without waiting for a new read.
-      if (team.state === "ready" && HEX64.test(session.viewer ?? "")) {
-        const indexes = [...(team.indexes ?? []).filter((event) => event.pubkey !== session.viewer), { ...index, pubkey: session.viewer, created_at: Math.floor(Date.now() / 1000) }];
-        setTeam({ rows: teamRows(indexes), indexes });
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  /**
-   * The one Enrich Layer lookup the page, the agent and Refresh share: the result goes to the Personal history and
-   * to the team unless it is private. A failure is shown from `pending` and, when no profile is kept for the person, also
-   * recorded in the history (never shared) so it outlives a reload; a failed Refresh keeps the profile already there.
-   * A private lookup, and any later lookup or Refresh of a person kept private, is saved but never shared.
-   */
-  const backoff = createBackoff();
-  async function enrich(identifier, { fresh = false, via = "page", private: isPrivate = false, upgrade = false } = {}) {
-    pending.set(identifier.key, { identifier, state: "loading", refresh: fresh, ...(upgrade ? { upgrade: true } : {}) });
-    notifyPending();
-    try {
-      const { profile, creditCost, durationMs } = await lookupPerson(ctx.host, readKey(storage), identifier, { backoff, fresh });
-      const keepPrivate = isPrivate || history.get(identifier.key)?.private === true;
-      const entry = history.put(identifier, profile, Date.now(), { creditCost, durationMs, private: keepPrivate });
-      teamProfiles.delete(identifier.key);
-      pending.delete(identifier.key);
-      notifyPending();
-      publishLookup(entry, via);
-      return entry;
-    } catch (error) {
-      const failure = error instanceof EnrichError ? error : new EnrichError("service", String(error?.message ?? error));
-      pending.set(identifier.key, { identifier, state: "error", refresh: fresh, ...(upgrade ? { upgrade: true } : {}),
-        error: { kind: failure.kind, message: failure.message, status: failure.status, retryAt: failure.retryAt, creditCost: failure.creditCost } });
-      // A 409 (no fresh copy) answers a Refresh; it is not a lookup that failed.
-      if (failure.kind !== "stale") history.fail(identifier, failure, Date.now(), { private: isPrivate || history.get(identifier.key)?.private === true });
-      notifyPending();
-      throw failure;
-    }
-  }
-
-  /**
-   * Find before asking: the Personal history, then the team's shared lookups, then Enrich Layer (kept private when
-   * `private`; reading what is already there shares nothing). A copy looked up before Enrich asked for every optional
-   * section (no ALL_SECTIONS) is asked again (any cached age) and stands in only if that fails. Resolves to
-   * { entry, source: "history" | "team" | "api", by? } where by is { pubkey, at } for a teammate's lookup.
-   *
-   * With `background` (a click), an older copy answers at once and is asked again behind it (upgradeInBackground);
-   * the agent waits for the full profile instead. A failed ask again is never shown over the copy that stands in.
-   */
-  async function lookup(identifier, { via = "page", private: isPrivate = false, background = false } = {}) {
-    const own = history.get(identifier.key);
-    const held = own?.profile ? null : teamProfiles.get(identifier.key);
-    let older = own?.profile ? { entry: own, source: "history" } : held ? { entry: held.entry, source: "team", by: held } : null;
-    if (!older) {
-      const searching = { identifier, state: "loading" };
-      pending.set(identifier.key, searching);
-      notifyPending();
-      try { older = await earlierLookup(identifier); } catch { older = null; }
-      if (older && pending.get(identifier.key) === searching) {
-        pending.delete(identifier.key);
-        notifyPending();
-      }
-    }
-    if (older?.entry.sections === ALL_SECTIONS) return older;
-    if (older && background) {
-      upgradeInBackground(identifier, older, { via, private: isPrivate });
-      return older;
-    }
-    upgraded.add(identifier.key);
-    try {
-      return { entry: await enrich(identifier, { via, private: isPrivate, upgrade: Boolean(older) }), source: "api" };
-    } catch (error) {
-      if (!older) throw error;
-      // The older copy stands in; a failed ask again is not shown as a failed row.
-      if (older.source === "team") history.forgetFailure(identifier.key);
-      return older;
-    }
-  }
-  /** Asks Enrich Layer once for every section of an older copy already shown, which is swapped in when it comes. */
-  function upgradeInBackground(identifier, older, { via = "page", private: isPrivate = false } = {}) {
-    if (upgraded.has(identifier.key) || pending.get(identifier.key)?.state === "loading" || !readKey(storage)) return;
-    upgraded.add(identifier.key);
-    const asked = { key: identifier.key, kind: identifier.kind, value: identifier.value, label: identifier.label };
-    enrich(asked, { via, private: isPrivate, upgrade: true }).catch(() => { if (older.source === "team") history.forgetFailure(identifier.key); });
-  }
-  // Lookups from before every optional section was asked for, already asked again this session (once each).
-  const upgraded = new Set();
-  /** Shares a private lookup with the team on request: marks it shared and publishes it once. */
-  async function shareLookup(key) {
-    const entry = history.share(key);
-    return entry ? publishLookup(entry, "page") : false;
-  }
-  // The page's Private switch: off by default, never stored; it covers the next page lookup only.
-  let privateMode = false;
-
-  /** A lookup already here or shared by the team, without asking Enrich Layer, or null. Never throws. */
-  async function earlierLookup(identifier) {
-    const own = history.get(identifier.key);
-    if (own?.profile) return { entry: own, source: "history" };
-    const held = teamProfiles.get(identifier.key);
-    if (held) return { entry: held.entry, source: "team", by: held };
-    let found = null;
-    try { found = await findTeamLookup(identifier); } catch {}
-    if (!found) return null;
-    teamProfiles.set(identifier.key, found);
-    // The team's copy stands in for a failure recorded earlier.
-    history.forgetFailure(identifier.key);
-    notifyPending();
-    return { entry: found.entry, source: "team", by: found };
-  }
-  /** What the agent says about where a result came from: "From Dana's lookup on Dec 4, 2026; no new Enrich Layer request". */
-  function agentSource(result) {
-    const none = "; no new Enrich Layer request";
-    if (result.source === "history") return `From the owner's Enrich Layer history (looked up ${dayOf(result.entry.at)})${none}`;
-    if (result.source === "team") {
-      const name = personName(result.by.pubkey, relaySession()?.viewer);
-      return `From ${name === "You" ? "the owner's own" : `${name}'s`} lookup on ${dayOf(result.by.at)}, shared in their Buzz community${none}`;
-    }
-    return `Enrich Layer, a new lookup; ${savedText(result.entry)}`;
-  }
-  function savedText(entry) {
-    if (!readTeamSharing(storage)) return "saved to the owner's history only (team sharing is off)";
-    return entry.private ? "saved to the owner's history only, private (not shared with their Buzz community)" : "saved to the owner's history and shared with their Buzz community";
-  }
-  /** "From Dana's lookup · Dec 3, 2026" or "From your history". */
-  function sourceNote(result) {
-    if (result.source === "history") return "From your history";
-    if (result.source !== "team") return "";
-    const name = personName(result.by.pubkey, relaySession()?.viewer);
-    return name === "You" ? `From your lookup · ${dayOf(result.by.at)}` : `From ${name}'s lookup · ${dayOf(result.by.at)}`;
-  }
-
-  /**
-   * Asks the person with Buzz's notice before the agent spends credits. Resolves to true for "Look up"; otherwise to
-   * the reason nothing was looked up, for the agent to pass on. "Look up" is the only yes: Cancel, dismissing it, a
-   * two-minute wait, the call being cancelled or the plugin being turned off all refuse, and a late "Look up" does
-   * nothing.
-   */
-  async function confirmAgentLookup(client, identifier, refresh) {
-    const howToSkip = "The owner can look this person up on the Enrich Layer page, or turn off \"Ask before my agent looks someone up\" in Enrich Layer's Settings.";
-    let notices;
-    try { notices = ctx.reflect?.get?.("notices"); } catch { notices = undefined; }
-    if (typeof notices?.show !== "function") return `This Buzz cannot ask the owner to confirm a lookup, so nothing was looked up. ${howToSkip}`;
-    client?.signal?.throwIfAborted?.();
-    if (activation.signal.aborted) return "Enrich Layer was turned off or updated. Nothing was looked up.";
-    const content = {
-      title: `Look up ${identifier.label} with Enrich Layer?`,
-      description: `Your agent asked${refresh ? " for fresh data" : ""}. This uses credits from your Enrich Layer account.`,
-      actions: [{ id: "cancel", label: "Cancel" }, { id: "lookup", label: "Look up", prominent: true }],
-    };
-    const dismiss = new AbortController();
-    let decide;
-    const decided = new Promise((resolve) => { decide = resolve; });
-    const timer = setTimeout(() => decide({ ended: "timeout" }), CONFIRM_TIMEOUT_MS);
-    const cancelled = () => decide({ ended: "cancelled" });
-    const stopped = () => decide({ ended: "stopped" });
-    client?.signal?.addEventListener?.("abort", cancelled, { once: true });
-    activation.signal.addEventListener("abort", stopped, { once: true });
-    Promise.resolve().then(() => notices.show(content, { signal: dismiss.signal })).then((choice) => decide({ choice }), (error) => decide({ error }));
-    let outcome;
-    try {
-      outcome = await decided;
-    } finally {
-      clearTimeout(timer);
-      client?.signal?.removeEventListener?.("abort", cancelled);
-      activation.signal.removeEventListener("abort", stopped);
-      dismiss.abort(); // closes the notice if it is still open
-    }
-    client?.signal?.throwIfAborted?.();
-    if (outcome.ended === "stopped") return "Enrich Layer was turned off or updated before the owner answered. Nothing was looked up.";
-    if (outcome.ended === "timeout") return `The owner did not answer within two minutes, so nothing was looked up. ${howToSkip}`;
-    if (outcome.error || outcome.choice !== "lookup") return "The owner did not allow this lookup (Cancel or dismissed). Nothing was looked up. Do not ask again unless the owner asks.";
-    return true;
-  }
-
-  ctx.agents?.addInstructions?.({
-    id: "enrich-tools",
-    text: "When the owner asks to enrich or look up a contact by profile URL or email address " +
-      "(for example \"enrich this contact jane@acme.com\"), call enrich_contact with that identifier exactly as given. " +
-      "It answers from the owner's history or a teammate's earlier lookup when there is one; tell the owner where the result came from (its `source`). " +
-      "If it returns status \"needs-confirmation\", nothing was looked up: tell the owner its `message` and do not call it again for that person unless the owner asks. " +
-      "Pass refresh: true only when the owner explicitly asks for fresh or updated data about that person. " +
-      "Pass private: true when the owner asks to look someone up privately or without sharing it with the team. " +
-      "Do not look up people the owner did not name. " +
-      "enrich_contact returns the person's full profile. Unless the owner asks for something narrower, answer with a full summary: " +
-      "current role, company and location; career history with companies, titles and dates; education; skills and career insight; " +
-      "contact details (emails with their type, phone numbers, social links) when present; and notable recent activity. " +
-      "Answer follow-up questions about the same person from the profile already returned in this conversation, without calling enrich_contact again. " +
-      "When the owner asks to enrich or look up a company by name or website, call enrich_company; pass full: true when they want its full profile " +
-      "(a website with one matching company gets it by default) and summarize what it does, its size and growth, offices, funding and notable companies around it.",
-  });
-  ctx.agents?.addTool?.({
-    name: "enrich_contact",
-    description: "Enrich Layer: look up one person by profile URL or email address. " +
-      "Returns the full profile (experience, education, skills and career insight, contact details, certifications, " +
-      "accomplishments, languages, developer profile, the newest 20 posts and the rest), and `source`: where the result came from. It checks the owner's " +
-      "history first, then the lookups their Buzz community shared, and answers from those with no Enrich Layer request; only " +
-      "someone nobody has looked up is requested from Enrich Layer, saved to the owner's history and, unless the owner turned off team sharing, shared with the community. " +
-      "Unless the owner turned off \"Ask before my agent looks someone up\", a new Enrich Layer request first asks the owner in Buzz; if they do not allow it the tool returns " +
-      "{ status: \"needs-confirmation\", message } and nothing was looked up. " +
-      "With refresh: true it always asks Enrich Layer for freshly fetched data (use only when the owner asks for fresh or updated data). " +
-      "With private: true a new lookup is saved to the owner's history only and not shared with the community (use when the owner asks for a private lookup). " +
-      "Contact details and posts are never shared with the community: a teammate's lookup comes without them (see `note`).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        identifier: { type: "string", description: "A profile URL (one whose path is /in/<name>) or an email address" },
-        refresh: { type: "boolean", default: false, description: "Ask Enrich Layer for freshly fetched data instead of an earlier lookup. Only when the owner explicitly asks for fresh or updated data." },
-        private: { type: "boolean", default: false, description: "Keep a new lookup off the team: saved to the owner's history only, not shared with their Buzz community. When the owner asks to look someone up privately or without sharing." },
-      },
-      required: ["identifier"],
-      additionalProperties: false,
-    },
-    async call(client, _context, args) {
-      const identifier = parseIdentifier(args?.identifier);
-      if (identifier.error) throw new Error(`Enrich Layer: ${identifier.error}`);
-      if (!readKey(storage)) throw new Error("Enrich Layer: the owner has not added an Enrich Layer API key. They can add it on the Enrich Layer page. Nothing was looked up.");
-      const isPrivate = args?.private === true;
-      const answer = (result, source) => {
-        const note = result.source === "team"
-          ? "Contact details and recent posts are only in the copy of whoever looked this person up. If the owner wants them, call enrich_contact with refresh: true."
-          : result.entry.activitiesTrimmed ? "Older posts were not kept in the owner's history. If the owner wants them, call enrich_contact with refresh: true." : undefined;
-        return JSON.stringify({ ...agentProfile(result.entry.profile, identifier), source, ...(note ? { note } : {}) });
-      };
-      try {
-        // Ask before my agent looks someone up: a profile already in the history (or a complete one the team shared)
-        // answers without asking and without a new request; anything that would use credits asks the person first.
-        if (readAskAgent(storage)) {
-          if (args?.refresh !== true) {
-            const ready = await earlierLookup(identifier).catch(() => null);
-            if (ready && (ready.source === "history" || ready.entry.sections === ALL_SECTIONS)) return answer(ready, agentSource(ready));
-          }
-          const allowed = await confirmAgentLookup(client, identifier, args?.refresh === true);
-          if (allowed !== true) return JSON.stringify({ status: "needs-confirmation", identifier: identifier.label, message: allowed });
-        }
-        if (args?.refresh === true) {
-          // As the panel's Refresh: a freshly fetched profile, saved and shared; a 409 answers with the copy already there.
-          try {
-            const entry = await enrich(identifier, { fresh: true, via: "agent", private: isPrivate });
-            return answer({ entry }, `Enrich Layer, freshly fetched just now; ${savedText(entry)}`);
-          } catch (error) {
-            if (error?.kind !== "stale") throw error;
-            const kept = await earlierLookup(identifier);
-            if (!kept) throw error;
-            return answer(kept, `No fresh copy available from Enrich Layer just now; this is ${agentSource(kept).replace(/^From /, "from ").replace(/; no new Enrich Layer request$/, "")}`);
-          }
-        }
-        const result = await lookup(identifier, { via: "agent", private: isPrivate });
-        return answer(result, agentSource(result));
-      } catch (error) {
-        const state = ERROR_STATES[error?.kind];
-        const accountProblem = ACCOUNT_PROBLEMS.includes(error?.kind);
-        // A 409's own text suggests raising maxAgeSeconds, which the owner cannot do; our advice stands alone.
-        const reason = accountProblem ? `${state.title}: ${error.message}`
-          : error?.kind === "stale" ? `${state.title}. ${state.advice}`
-            : `${state ? `${state.title}. ` : ""}${error?.message ?? error}`;
-        throw new Error(`Enrich Layer: ${reason}`, { cause: error });
-      }
-    },
-  });
-
-  // Company searches this session, by company key, for every link, panel and page showing that company:
-  // { state: "loading" } while one runs (from a link, a panel, the page or the agent), then { state: "failed", title,
-  // message }, or, for a link's or a panel's search, { state: "ready", company, durationMs } or { state: "missing",
-  // message, closest }. A company found is also kept in the company history.
-  const companySearches = new Map();
-  const companySearchListeners = new Set();
-  let companySearchVersion = 0;
-  const notifyCompanySearches = () => { companySearchVersion += 1; for (const listener of [...companySearchListeners]) listener(); };
-  function setCompanySearch(key, value) {
-    if (value) companySearches.set(key, value); else companySearches.delete(key);
-    notifyCompanySearches();
-  }
-  /**
-   * One company search, the exact website match first; saves the first result to the company history when `save`.
-   * Shown as searching wherever its company is shown; `settle` gives the state kept once it is done (none by default).
-   */
-  async function findCompanies(query, { save = false, settle } = {}) {
-    const searching = { state: "loading" };
-    const current = () => companySearches.get(query.key) === searching;
-    setCompanySearch(query.key, searching);
-    try {
-      const result = await searchCompanies(ctx.host, readKey(storage), query);
-      for (const company of result.companies) if (!company.pageUrl) companyWithoutPage.add(companyEntryKey(company));
-      if (save && result.companies[0] && !result.closestByName) companyHistory.put(result.companies[0], Date.now(), { durationMs: result.durationMs });
-      if (current()) setCompanySearch(query.key, settle ? settle(result) : null);
-      return result;
-    } catch (error) {
-      const known = ERROR_STATES[error?.kind] ?? ERROR_STATES.service;
-      if (current()) setCompanySearch(query.key, { state: "failed", title: known.title, message: known.advice });
-      throw error;
-    }
-  }
-  // Each company key's latest search from searchCompanyKey, so a second caller waits for the one running.
-  const companySearchRuns = new Map();
-  /**
-   * A link's or a panel's search for one company key (a website: the logo endpoint, then Company Search), unless one
-   * is running: its match is kept in the company history; nothing found is told apart from a failed search. Resolves,
-   * never rejects, to the search's outcome (companySearches') once it ends.
-   */
-  function searchCompanyKey(key) {
-    const running = companySearchRuns.get(key);
-    if (running && companySearches.get(key)?.state === "loading") return running;
-    const query = parseCompanyQuery(key.replace(/^company:/, ""));
-    if (query.error) { setCompanySearch(key, { state: "missing", message: query.error }); return Promise.resolve(companySearches.get(key)); }
-    const run = findCompanies(query, { settle: ({ companies: found, durationMs, closestByName }) => {
-      const match = closestByName ? null : query.domain ? found[0] : found.find((company) => company.name.toLowerCase() === query.name.toLowerCase()) ?? found[0];
-      if (match) {
-        companyHistory.put(match, Date.now(), { durationMs });
-        return { state: "ready", company: match, durationMs };
-      }
-      return { state: "missing", message: query.domain ? `No company with the website ${query.domain} was found.` : `No company named ${query.name} was found.`,
-        closest: closestByName ? found.slice(0, 5).map((company) => join(company.name, companyDomain(company))) : [] };
-    } }).catch(() => {}).then(() => companySearches.get(key)); // a failure is kept in companySearches
-    companySearchRuns.set(key, run);
-    return run;
-  }
-
-  // ---- Company profiles (the Company API, 1 credit each) ----
-  // Company profiles in flight or failed this session, by company key: { state: "loading" | "error", error?, refresh? }.
-  const companyPending = new Map();
-  // Company profiles shared by teammates and opened here this session, by company key: parseCompanyLookupEvent's.
-  const teamCompanies = new Map();
-  // Companies opened to be enriched ([Enrich], a search result, a similar company): their panel gets the full profile
-  // once the free search has found them, even when it asked once already this session. Any panel showing a summary
-  // without the full profile asks for it once. Each maps to { private }: the page's Private switch when it was opened.
-  const companyWanted = new Map();
-  // Companies whose panel has asked for the full profile once this session (opened again, they ask only on Retry or
-  // Enrich), and companies a free search this session found without a company page.
-  const companyUpgradeTried = new Set();
-  const companyWithoutPage = new Set();
-  const setCompanyPending = (key, value) => { if (value) companyPending.set(key, value); else companyPending.delete(key); notifyPending(); };
-
-  /** A teammate's shared profile of this company, newest first, or null. Never throws. */
-  async function findTeamCompany(key) {
-    if (!readTeamSharing(storage)) return null;
-    const session = relaySession();
-    if (!session || (typeof session.readRemote !== "function" && typeof session.read !== "function")) return null;
-    try {
-      const events = await within(readRelay(session, [{ kinds: [TEAM_KIND], "#d": [TEAM_LOOKUP_D + key], limit: 50 }]), TEAM_READ_TIMEOUT_MS, () => []);
-      const found = (events ?? []).map(parseCompanyLookupEvent).filter((item) => item?.key === key && !item.summarized).sort((a, b) => b.at - a.at)[0];
-      if (!found) return null;
-      await readPeople(session, [found.pubkey]);
-      return found;
-    } catch { return null; }
-  }
-  /** Shares one company profile with the community unless it is private or sharing is off. Never throws. */
-  async function publishCompany(entry, via) {
-    const outbox = relaySession()?.outbox;
-    try {
-      if (!readTeamSharing(storage) || entry.private || !entry.profile || typeof outbox?.send !== "function" || outbox.supports?.(TEAM_KIND) !== true) return false;
-      const input = companyLookupEvent(entry, via);
-      if (!input) return false;
-      await outbox.send(input);
-      return true;
-    } catch { return false; }
-  }
-  /**
-   * Asks the Company API for one company's full profile (its page URL from the free search): saved in the company
-   * history and shared unless private. A failure is shown from companyPending; a failed Refresh keeps the profile.
-   */
-  async function enrichCompany(company, { fresh = false, via = "page", private: isPrivate = false } = {}) {
-    const key = companyEntryKey(company);
-    if (!company.pageUrl) throw new EnrichError("not-found", "Enrich Layer has no company page for this company, so only the free summary is available.");
-    setCompanyPending(key, { state: "loading", refresh: fresh });
-    try {
-      const { profile, creditCost, durationMs } = await lookupCompanyProfile(ctx.host, readKey(storage), company.pageUrl, { backoff, fresh });
-      const keepPrivate = isPrivate || companyHistory.get(key)?.private === true;
-      const entry = companyHistory.putProfile(company, profile, Date.now(), { creditCost, durationMs, private: keepPrivate });
-      teamCompanies.delete(key);
-      setCompanyPending(key, null);
-      publishCompany(entry, via);
-      return entry;
-    } catch (error) {
-      const failure = error instanceof EnrichError ? error : new EnrichError("service", String(error?.message ?? error));
-      setCompanyPending(key, { state: "error", refresh: fresh, error: { kind: failure.kind, message: failure.message, status: failure.status, retryAt: failure.retryAt, creditCost: failure.creditCost } });
-      throw failure;
-    }
-  }
-  /**
-   * Find before asking, as for a person: this computer's company history, then the team's shared profile, then the
-   * Company API. Resolves to { entry, source: "history" | "team" | "api", by? } (by: the teammate's { pubkey, at }).
-   */
-  async function lookupCompany(company, { via = "page", private: isPrivate = false } = {}) {
-    const key = companyEntryKey(company);
-    const own = companyHistory.get(key);
-    if (companyEnriched(own)) return { entry: own, source: "history" };
-    const held = teamCompanies.get(key) ?? await findTeamCompany(key);
-    if (held) {
-      teamCompanies.set(key, held);
-      notifyPending();
-      return { entry: { key, at: held.at, company: { ...held.company, pageUrl: company.pageUrl || held.company.pageUrl }, profile: held.profile, profileAt: held.at,
-        ...(held.durationMs !== undefined ? { profileDurationMs: held.durationMs } : {}) }, source: "team", by: held };
-    }
-    return { entry: await enrichCompany(company.pageUrl ? company : await findCompanyPage(company), { via, private: isPrivate }), source: "api" };
-  }
-  /**
-   * The company page URL of a summary saved without one (before 1.17.0): the free search again, for its website (else
-   * its name), kept in the company history; shown as loading its full profile. With none found, the company joins
-   * companyWithoutPage and this throws not-found; a failed search is shown from companyPending, with Retry.
-   */
-  async function findCompanyPage(company) {
-    const key = companyEntryKey(company);
-    const none = () => new EnrichError("not-found", "Enrich Layer has no company page for this company, so only the free summary is available.");
-    if (companyWithoutPage.has(key)) throw none();
-    setCompanyPending(key, { state: "loading" });
-    let match = null;
-    try {
-      const query = parseCompanyQuery(companyDomain(company) || company.name);
-      const { companies, closestByName } = query.error ? { companies: [] } : await searchCompanies(ctx.host, readKey(storage), query);
-      match = closestByName ? null : companies.find((item) => companyEntryKey(item) === key)
-        ?? (query.domain ? companies[0] : companies.find((item) => companyNameKey(item.name) === companyNameKey(company.name)));
-    } catch (error) {
-      const failure = error instanceof EnrichError ? error : new EnrichError("service", String(error?.message ?? error));
-      setCompanyPending(key, { state: "error", error: { kind: failure.kind, message: failure.message, status: failure.status, retryAt: failure.retryAt, creditCost: failure.creditCost } });
-      throw failure;
-    }
-    if (!match?.pageUrl) {
-      companyWithoutPage.add(key);
-      setCompanyPending(key, null);
-      throw none();
-    }
-    companyHistory.setPageUrl(key, match.pageUrl);
-    return { ...company, pageUrl: match.pageUrl };
-  }
-  // Lookups started from a bracket ([Enrich] after a link or on the line under a message), by key, which reads
-  // [Enriching…] from the click until the whole lookup has ended (a company: its free search and its full profile).
-  // Kept after it: "failed" (Retry), or "answered" (View: no company found, or no company page, told in its panel).
-  const bracketRuns = new Map();
-  /** Runs one bracket's lookup (`work` resolves to "answered" or nothing, or throws), unless one is running. */
-  function runFromBracket(key, work) {
-    if (bracketRuns.get(key) === "running") return;
-    bracketRuns.set(key, "running");
-    notifyPending();
-    const settle = (outcome) => { if (outcome) bracketRuns.set(key, outcome); else bracketRuns.delete(key); notifyPending(); };
-    Promise.resolve().then(work).then((outcome) => settle(outcome === "answered" ? "answered" : null), () => settle("failed"));
-  }
-  /**
-   * A company link's lookup, start to finish: the free search unless the company history has it, then the full
-   * profile (lookupCompany: the history, the team's, else the Company API), never shared as private. Resolves to
-   * "answered" when there is no full profile to get (nothing found, no company page); a failure throws.
-   */
-  async function enrichCompanyKey(key) {
-    let entry = companyEntryFor(companyHistory.list(), key);
-    if (!entry) {
-      const found = await searchCompanyKey(key);
-      if (found?.state === "failed") throw new EnrichError("service", found.message ?? "The company search failed.");
-      if (found?.state !== "ready") return "answered";
-      entry = companyEntryFor(companyHistory.list(), key) ?? { key: companyEntryKey(found.company), company: found.company };
-    }
-    if (companyEnriched(entry) || teamCompanies.has(entry.key)) return undefined;
-    // A panel opened meanwhile (the link menu) does not ask again.
-    companyUpgradeTried.add(entry.key);
-    try {
-      await lookupCompany(entry.company, { via: "page" });
-    } catch (error) {
-      if (error?.kind === "not-found") return "answered";
-      throw error;
-    }
-    return undefined;
-  }
-  /** Shares a private company profile with the team on request. */
-  async function shareCompany(key) {
-    const entry = companyHistory.share(key);
-    return entry ? publishCompany(entry, "page") : false;
-  }
-  ctx.agents?.addTool?.({
-    name: "enrich_company",
-    description: "Enrich Layer: find a company by name or website domain and, with full: true, get its full profile. " +
-      "The search is free (Company Search) and returns up to 10 matches with name, website domain (and other domains), industry, employee count and location. " +
-      "For a domain, only companies with that domain are returned, the exact match first; when none has it, companies is empty and " +
-      "closestByName lists the companies with the site's name instead. " +
-      "full (default: true when a website has exactly one matching company, else false) also returns `profile`, the first match's full company profile " +
-      "(description, details, headcount and growth, offices, funding, acquisitions and exits, similar companies, the newest 20 posts and the rest) and `source`. " +
-      "A profile already in the owner's history or shared by their Buzz community answers with no new Enrich Layer request. " +
-      "With refresh: true the profile is freshly fetched (only when the owner asks for fresh or updated data); with private: true a new profile is not shared with the community.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        query: { type: "string", description: "A company name (\"Acme\") or its website domain (\"acme.com\")" },
-        full: { type: "boolean", description: "Also get the first match's full company profile. Default: true for a website with exactly one matching company." },
-        refresh: { type: "boolean", default: false, description: "Ask Enrich Layer for a freshly fetched company profile. Only when the owner explicitly asks for fresh or updated data." },
-        private: { type: "boolean", default: false, description: "Keep a new company profile off the team: saved to the owner's history only. When the owner asks for a private lookup." },
-      },
-      required: ["query"],
-      additionalProperties: false,
-    },
-    async call(_client, _context, args) {
-      const query = parseCompanyQuery(args?.query);
-      if (query.error) throw new Error(`Enrich Layer: ${query.error}`);
-      if (!readKey(storage)) throw new Error("Enrich Layer: the owner has not added an Enrich Layer API key. They can add it on the Enrich Layer page. Nothing was looked up.");
-      let found;
-      try {
-        found = await findCompanies(query, { save: Boolean(query.domain) });
-      } catch (error) {
-        throw new Error(`Enrich Layer: ${error?.message ?? error}`);
-      }
-      const { companies, closestByName } = found;
-      const list = companies.slice(0, 10).map(({ logoUrl: _logo, pageUrl: _page, ...company }) => company);
-      if (closestByName) {
-        return JSON.stringify({ query: query.label, companies: [], closestByName: list,
-          message: `No company with the website ${query.domain} was found. closestByName lists companies named ${query.name}; none has that website.` });
-      }
-      const result = { query: query.label, companies: list,
-        ...(list.length ? {} : { message: query.domain ? `No company with the website ${query.domain} was found.` : `No company named ${query.name} was found.` }) };
-      const full = typeof args?.full === "boolean" ? args.full : Boolean(query.domain) && companies.length === 1;
-      if (!full || !companies[0]) return JSON.stringify(result);
-      const company = companies[0];
-      if (!company.pageUrl) return JSON.stringify({ ...result, profileMessage: `Enrich Layer has no company page for ${company.name}, so no full profile is available; companies has its free summary.` });
-      const answer = (looked, source) => JSON.stringify({ ...result, profile: agentCompany(looked.entry.profile, looked.entry.company), source,
-        ...(looked.source === "team" ? { note: "The company's emails, phone numbers and posts are only in the copy of whoever looked it up. Call enrich_company with refresh: true if the owner wants them." } : {}) });
-      try {
-        const key = companyEntryKey(company);
-        const isPrivate = args?.private === true;
-        if (args?.refresh === true) {
-          try {
-            const entry = await enrichCompany(company, { fresh: true, via: "agent", private: isPrivate });
-            return answer({ entry, source: "api" }, `Enrich Layer, freshly fetched just now; ${savedText(entry)}`);
-          } catch (error) {
-            const kept = error?.kind === "stale" ? companyHistory.get(key) : null;
-            if (!kept?.profile) throw error;
-            return answer({ entry: kept, source: "history" }, `No fresh copy available from Enrich Layer just now; this is the owner's earlier lookup (${dayOf(kept.profileAt)})`);
-          }
-        }
-        const looked = await lookupCompany(company, { via: "agent", private: isPrivate });
-        return answer(looked, companySource(looked));
-      } catch (error) {
-        const state = companyErrorState(error?.kind);
-        const reason = ACCOUNT_PROBLEMS.includes(error?.kind) ? `${state.title}: ${error.message}` : `${state.title}. ${error?.kind === "stale" ? state.advice : error?.message ?? error}`;
-        throw new Error(`Enrich Layer: ${reason}`, { cause: error });
-      }
-    },
-  });
-  /** Where a company profile came from, for the agent. */
-  function companySource(result) {
-    if (result.source === "history") return `From the owner's Enrich Layer history (looked up ${dayOf(result.entry.profileAt ?? result.entry.at)}); no new Enrich Layer request`;
-    if (result.source === "team") {
-      const name = personName(result.by.pubkey, relaySession()?.viewer);
-      return `From ${name === "You" ? "the owner's own" : `${name}'s`} lookup on ${dayOf(result.by.at)}, shared in their Buzz community; no new Enrich Layer request`;
-    }
-    return `Enrich Layer, a new lookup; ${savedText(result.entry)}`;
-  }
-
-  const panelUi = (() => { try { return ctx.panels?.ui; } catch { return undefined; } })();
-  const canPanel = typeof panelUi?.Workspace === "function" && typeof panelUi?.useSplit === "function";
-  const subscribeHistory = (listener) => history.subscribe(listener);
-  const subscribePending = (listener) => { pendingListeners.add(listener); return () => pendingListeners.delete(listener); };
-  const subscribeKey = (listener) => { keyListeners.add(listener); return () => keyListeners.delete(listener); };
-  const subscribeCompanies = (listener) => companyHistory.subscribe(listener);
-  /**
-   * A company key's entry in the company history: by its key, else a company with that domain among its domains (the
-   * history keeps a company under its resolved domain), else one with its registrable domain (app.acme.com → acme.com).
-   */
-  function companyEntryFor(companies, key) {
-    const exact = companies.find((item) => item.key === key);
-    const domain = exact || typeof key !== "string" || !key.startsWith("company:") ? null : websiteDomain(key.slice("company:".length));
-    if (!domain) return exact;
-    const registrable = registrableDomain(domain);
-    return companies.find((item) => companyHasDomain(item.company, domain))
-      ?? (registrable !== domain ? companies.find((item) => companyHasDomain(item.company, registrable)) : undefined);
-  }
-  function useCompanies() {
-    useSyncExternalStore(subscribeCompanies, () => companyHistory.list());
-    return companyHistory.list();
-  }
-  const subscribeCompanySearches = (listener) => { companySearchListeners.add(listener); return () => companySearchListeners.delete(listener); };
-  /** This session's search for one company key (see companySearches), or undefined. */
-  function useCompanySearch(key) {
-    useSyncExternalStore(subscribeCompanySearches, () => companySearchVersion);
-    return companySearches.get(key);
-  }
-  /** Clear history: people and companies, with this session's lookups and searches. */
-  function clearHistory() {
-    history.clear();
-    companyHistory.clear();
-    pending.clear();
-    companySearches.clear();
-    bracketRuns.clear();
-    notifyPending();
-    notifyCompanySearches();
-  }
-  function useHistory() {
-    useSyncExternalStore(subscribeHistory, () => history.list());
-    useSyncExternalStore(subscribePending, () => pendingVersion);
-    return history.list();
-  }
-  /** A lookup's state: in flight or failed this session, else a failure recorded in the history (kept across reloads). */
-  function lookupState(key, stored) {
-    return pending.get(key) ?? (stored && !stored.profile ? { identifier: stored, state: "error", error: stored.error } : undefined);
-  }
-  /** Asks Enrich Layer again for a failed lookup; success replaces the failure, a failure is shown where it was. */
-  function retry(identifier) {
-    enrich({ key: identifier.key, kind: identifier.kind, value: identifier.value, label: identifier.label }).catch(() => {});
-  }
-  // Buzz's own controls (docs/plugin-authoring-guide.md "UI"; src/features/plugin-ui/contract.ts, the same at v1.0.11
-  // and v1.0.12-preview.5): an optional service, so a host without it gets the plugin's own markup below.
-  const hostUi = (() => {
-    try { const ui = ctx.reflect?.get?.("ui"); return ["Button", "Input", "Field", "Switch", "Dialog"].every((name) => typeof ui?.[name] === "function") ? ui : null; } catch { return null; }
-  })();
-  const HostMenu = typeof hostUi?.Menu === "function" ? hostUi.Menu : null;
-  /**
-   * A text button: Buzz's Button (variant prominent, subtle, ghost or destructive), wrapped in a span when it needs our
-   * class or a data-* hook, which the host's Button does not take; else our own capsule.
-   */
-  function Button({ variant = "subtle", size = "sm", type = "button", disabled = false, onClick, title, label, form, className, hook, children }) {
-    if (hostUi) {
-      const button = h(hostUi.Button, { variant, size, type, disabled, form, title, "aria-label": label, onClick: onClick && (() => onClick()) }, children);
-      return className || hook ? h("span", { className: `el-enrich-host-button${className ? ` ${className}` : ""}`, ...hook }, button) : button;
-    }
-    return h("button", { type, form, disabled, title, "aria-label": label, onClick, className: `el-enrich-button${className ? ` ${className}` : ""}`,
-      "data-variant": variant === "destructive" ? "danger" : variant === "subtle" ? undefined : variant, ...hook }, children);
-  }
-  /**
-   * What a panel shows while it has nothing to show yet: the full-colour logomark, its layers working, and Enriching
-   * with moving dots; `inline` under a company's free summary while its full profile is fetched. Its accessible name
-   * is Enriching <identifier>.
-   */
-  function EnrichingLoader({ label, inline = false, hook }) {
-    return h("div", { className: "el-enrich-loader", role: "status", "aria-label": `Enriching ${label}`, "data-inline": inline ? "" : undefined, ...hook },
-      h("svg", { className: "el-enrich-loader-mark", viewBox: "0 0 60 60", "aria-hidden": "true", focusable: "false" },
-        LOGOMARK_COLOUR_LAYERS.map((layer, i) => h("g", { key: i, className: "el-enrich-loader-layer" }, layer.map(([tag, attrs], j) => h(tag, { key: j, ...attrs }))))),
-      h("p", { "aria-hidden": "true" }, "Enriching", h("span", { className: "el-enrich-loader-static" }, "…"),
-        h("span", { className: "el-enrich-loader-dots" }, h("span"), h("span"), h("span"), h("span"))));
-  }
-  function RetryButton({ identifier, apiKey, className }) {
-    return h(Button, { className, hook: { "data-retry": "" }, disabled: !apiKey, label: `Retry ${identifier.label}`,
-      title: apiKey ? "Ask Enrich Layer again" : "Add your Enrich Layer API key to retry", onClick: () => retry(identifier) }, "Retry");
-  }
-  function useKey() {
-    useSyncExternalStore(subscribeKey, () => keyVersion);
-    return readKey(storage);
-  }
-  const subscribeSettings = (listener) => { settingsListeners.add(listener); return () => settingsListeners.delete(listener); };
-  /** { askAgent, teamSharing }, re-read whenever either changes. */
-  function useSettings() {
-    useSyncExternalStore(subscribeSettings, () => settingsVersion);
-    return { askAgent: readAskAgent(storage), teamSharing: readTeamSharing(storage) };
-  }
-  /** One on/off setting in the Settings menu: a switch with its label and a short note under it. */
-  function SettingSwitch({ label, note, checked, onChange, organizationDefault = false }) {
-    if (hostUi) {
-      return h("div", { className: "el-enrich-setting", "data-host-switch": "" },
-        h(hostUi.Switch, { label, checked, onCheckedChange: onChange }),
-        h("p", { className: "el-enrich-note" }, note),
-        organizationDefault ? h("p", { className: "el-enrich-note", "data-organization-default": "" }, "Set by your organization") : null);
-    }
-    return h("label", { className: "el-enrich-menu-switch" },
-      h("input", { type: "checkbox", role: "switch", checked, onChange: (event) => onChange(event.target.checked) }),
-      h("span", null, h("span", { className: "el-enrich-menu-switch-label" }, label), h("span", { className: "el-enrich-menu-note" }, note),
-        organizationDefault ? h("span", { className: "el-enrich-menu-note", "data-organization-default": "" }, "Set by your organization") : null));
-  }
-  const subscribeTeam = (listener) => { teamListeners.add(listener); return () => teamListeners.delete(listener); };
-  function useTeam() {
-    return useSyncExternalStore(subscribeTeam, () => team);
-  }
-  // The picture Buzz serves for a Buzz identity (its media proxy when it has one).
-  function personPicture(picture) {
-    if (!picture) return "";
-    try { const media = relaySession()?.media?.(picture, "small"); return typeof media === "string" && media ? media : picture; } catch { return picture; }
-  }
-
-  function LockIcon() {
-    return h("svg", { viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
-      LOCK_PATHS.map(([tag, attrs], i) => h(tag, { key: i, ...attrs })));
-  }
-
-  /** Incognito: a hat over a pair of glasses, in currentColor. */
-  function IncognitoIcon() {
-    return h("svg", { viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
-      h("path", { d: "M4.6 2.4 3.7 6.2h8.6l-.9-3.8c-1 .5-2.3.6-3.4.1-1.1.5-2.4.4-3.4-.1Z", fill: "currentColor" }),
-      h("path", { d: "M1.5 7.2h13" }),
-      h("circle", { cx: 4.9, cy: 11.2, r: 2.1 }),
-      h("circle", { cx: 11.1, cy: 11.2, r: 2.1 }),
-      h("path", { d: "M7 11c.6-.5 1.4-.5 2 0" }));
-  }
-  const strokeIcon = (...paths) => h("svg", { viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, ...paths);
-  /** Settings: a gear. */
-  function GearIcon() {
-    return strokeIcon(h("circle", { cx: 8, cy: 8, r: 2 }),
-      h("path", { d: "M8 1.75v1.5M8 12.75v1.5M14.25 8h-1.5M3.25 8h-1.5M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06M12.42 12.42l-1.06-1.06M4.64 4.64 3.58 3.58" }),
-      h("circle", { cx: 8, cy: 8, r: 4.5 }));
-  }
-
-  function Avatar({ name, src, size }) {
-    const [state, setState] = useState("loading");
-    return h("span", { className: "el-enrich-avatar", "data-size": size, "aria-hidden": "true" },
-      state === "loaded" ? null : initials(name),
-      src && state !== "failed" ? h("img", { src, alt: "", referrerPolicy: "no-referrer", loading: "lazy", "data-loaded": state === "loaded" ? "" : undefined,
-        onLoad: () => setState("loaded"), onError: () => setState("failed") }) : null);
-  }
-
-  /** Paste and save a key; `replace` words it for replacing the saved one. */
-  function KeyForm({ replace, onSaved }) {
-    const [draft, setDraft] = useState("");
-    const [problem, setProblem] = useState("");
-    const save = (event) => {
-      event?.preventDefault?.();
-      try { saveKey(storage, draft); setDraft(""); setProblem(""); notifyKey(); onSaved?.(); } catch (error) { setProblem(error.message); }
-    };
-    if (hostUi) {
-      return h(React.Fragment, null,
-        h("form", { className: "el-enrich-row-actions", onSubmit: save },
-          h("span", { className: "el-enrich-host-field" }, h(hostUi.Input, { type: "password", placeholder: replace ? "Replace with a new key" : "Paste your API key",
-            "aria-label": "Enrich Layer API key", value: draft, onValueChange: (value) => { setDraft(value); setProblem(""); } })),
-          h(Button, { type: "submit", variant: "prominent", size: "md", disabled: !draft.trim() }, replace ? "Replace" : "Save key")),
-        problem ? h("p", { role: "alert", className: "el-enrich-note" }, problem) : null);
-    }
-    return h(React.Fragment, null,
-      h("form", { className: "el-enrich-row-actions", onSubmit: save },
-        h("input", { className: "el-enrich-key", type: "password", autoComplete: "off", spellCheck: false, placeholder: replace ? "Replace with a new key" : "Paste your API key",
-          "aria-label": "Enrich Layer API key", value: draft, onChange: (event) => setDraft(event.target.value) }),
-        h("button", { type: "submit", className: "el-enrich-button", "data-variant": "prominent", disabled: !draft.trim() }, replace ? "Replace" : "Save key")),
-      problem ? h("p", { role: "alert", className: "el-enrich-note" }, problem) : null);
-  }
-
-  /** The Terms of Use and Privacy Policy links, opened in the browser like profile links. */
-  function TermsNote({ className, children }) {
-    return h("p", { className, "data-terms": "" }, children,
-      h("a", linkProps(TERMS_URL), "Terms of Use"), " and ", h("a", linkProps(PRIVACY_URL), "Privacy Policy"), ".");
-  }
-
-  /** Without a key: the page asks for one before anything else. */
-  function KeyCard({ onSaved }) {
-    return h("section", { className: "el-enrich-card", "aria-label": "Enrich Layer API key" },
-      h("h3", { className: "el-enrich-card-title" }, "Enrich Layer API key"),
-      h("p", null, "Add your key to look people up."),
-      h(KeyForm, { onSaved }),
-      h("p", { className: "el-enrich-note" }, "Stored only in Buzz's local storage on this computer, never shared or synced. Get a key at enrichlayer.com/dashboard."),
-      h(TermsNote, { className: "el-enrich-note" }, "By adding a key you agree to the Enrich Layer "));
-  }
-
-  /**
-   * The Settings menu beside the search: the key, the agent and team settings, and the history. A details/summary menu:
-   * Escape and a click outside close it; its content is drawn only while it is open.
-   */
-  function SettingsMenu({ hasHistory }) {
-    return HostMenu ? h(HostSettingsMenu, { hasHistory }) : h(OwnSettingsMenu, { hasHistory });
-  }
-
-  /** A Dialog body inside Buzz's portal: our root attribute, so the plugin's scoped notes and spacing apply there too. */
-  const dialogBody = (...children) => h("div", { "data-el-enrich": "", className: "el-enrich-dialog-body" }, ...children);
-
-  /** Asks before something that cannot be undone: Cancel, then the destructive action. */
-  function ConfirmDialog({ open, onOpenChange, title, description, confirm, onConfirm }) {
-    return h(hostUi.Dialog, { open, onOpenChange, title, description, size: "compact",
-      actions: h(React.Fragment, null,
-        h(hostUi.Button, { onClick: () => onOpenChange(false) }, "Cancel"),
-        h(hostUi.Button, { variant: "destructive", onClick: () => { onConfirm(); onOpenChange(false); } }, confirm)) });
-  }
-
-  /** Replaces the saved key: Buzz's Field and Input, Cancel then Replace key, and the terms the key is used under. */
-  function KeyDialog({ open, onOpenChange }) {
-    const [draft, setDraft] = useState("");
-    const [problem, setProblem] = useState("");
-    const formId = "el-enrich-key-dialog";
-    const change = (next) => { if (!next) { setDraft(""); setProblem(""); } onOpenChange(next); };
-    const save = (event) => {
-      event?.preventDefault?.();
-      try { saveKey(storage, draft); notifyKey(); change(false); } catch (error) { setProblem(error.message); }
-    };
-    return h(hostUi.Dialog, { open, onOpenChange: change, title: "Enrich Layer API key", size: "compact", dismissOnOutsideClick: !draft,
-      description: "Saved only in Buzz's local storage on this computer, never shared or synced.",
-      actions: h(React.Fragment, null,
-        h(hostUi.Button, { onClick: () => change(false) }, "Cancel"),
-        h(hostUi.Button, { variant: "prominent", type: "submit", form: formId, disabled: !draft.trim() }, "Replace key")) },
-      dialogBody(
-        h("form", { id: formId, onSubmit: save },
-          h(hostUi.Field, { label: "New key", error: problem || undefined },
-            h(hostUi.Input, { type: "password", placeholder: "Paste your API key", value: draft, onValueChange: (value) => { setDraft(value); setProblem(""); } }))),
-        h(TermsNote, { className: "el-enrich-note" }, "Using a key means you agree to the Enrich Layer ")));
-  }
-
-  /**
-   * Settings on Buzz's Menu (a gear icon button): the key, the agent and team switches (in a Dialog: a Menu holds only
-   * actions), Clear history and Remove key, each confirmed in a Dialog.
-   */
-  function HostSettingsMenu({ hasHistory }) {
-    const settings = useSettings();
-    const [dialog, setDialog] = useState(null);
-    const closeOn = (open) => { if (!open) setDialog(null); };
-    const items = [
-      { label: "Replace API key…", onSelect: () => setDialog("key") },
-      { label: "Agent and team…", onSelect: () => setDialog("settings") },
-      { label: "Clear history…", tone: "destructive", disabled: !hasHistory, onSelect: () => setDialog("clear") },
-      { label: "Remove API key…", tone: "destructive", onSelect: () => setDialog("remove") },
-    ];
-    return h(React.Fragment, null,
-      h("span", { className: "el-enrich-host-menu", "data-settings-menu": "" }, h(HostMenu, { items, "aria-label": "Settings", icon: h(GearIcon), align: "end" })),
-      h(KeyDialog, { open: dialog === "key", onOpenChange: closeOn }),
-      h(hostUi.Dialog, { open: dialog === "settings", onOpenChange: closeOn, title: "Agent and team",
-        actions: h(hostUi.Button, { variant: "prominent", onClick: () => setDialog(null) }, "Done") },
-        dialogBody(
-          h(SettingSwitch, { label: "Ask before my agent looks someone up", note: "Your agent asks you in Buzz before it uses credits. People already in your history are answered without asking.",
-            checked: settings.askAgent, organizationDefault: followsTeamDefault(storage, ASK_AGENT_STORAGE), onChange: (on) => saveSetting(ASK_AGENT_STORAGE, on ? "on" : "off") }),
-          h(SettingSwitch, { label: "Share lookups with my community", note: "Your lookups are published to your Buzz community, without emails, phone numbers or posts, and you see theirs.",
-            checked: settings.teamSharing, organizationDefault: followsTeamDefault(storage, TEAM_SHARING_STORAGE), onChange: (on) => { saveSetting(TEAM_SHARING_STORAGE, on ? "on" : "off"); readTeam(); } }))),
-      h(ConfirmDialog, { open: dialog === "clear", onOpenChange: closeOn, title: "Clear your history?", confirm: "Clear history",
-        description: settings.teamSharing
-          ? "Your history is kept on this computer; each lookup is also shared with your Buzz community unless it is Private. Clearing it here does not remove what was shared."
-          : "Your history is kept on this computer and is not shared.",
-        onConfirm: clearHistory }),
-      h(ConfirmDialog, { open: dialog === "remove", onOpenChange: closeOn, title: "Remove your API key?", confirm: "Remove key",
-        description: "Lookups stop until you add a key again. Your history stays on this computer.",
-        onConfirm: () => { removeKey(storage); notifyKey(); } }));
-  }
-
-  function OwnSettingsMenu({ hasHistory }) {
-    const menu = useRef(null);
-    const settings = useSettings();
-    const [open, setOpen] = useState(false);
-    useEffect(() => {
-      const closeOutside = (event) => { if (menu.current?.open && !menu.current.contains(event.target)) menu.current.open = false; };
-      doc?.addEventListener("pointerdown", closeOutside);
-      return () => doc?.removeEventListener("pointerdown", closeOutside);
-    }, []);
-    const close = () => {
-      if (!menu.current) return;
-      menu.current.open = false;
-      setOpen(false);
-      menu.current.querySelector("summary")?.focus?.();
-    };
-    const onKeyDown = (event) => {
-      if (event.key !== "Escape" || !menu.current?.open) return;
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-    };
-    return h("details", { ref: menu, className: "el-enrich-menu", onToggle: (event) => setOpen(event.currentTarget.open), onKeyDown },
-      h("summary", { "aria-label": "Settings", title: "Settings" }, h(GearIcon)),
-      open ? h("div", { className: "el-enrich-menu-popup" },
-        h("div", { className: "el-enrich-menu-label" }, "Enrich Layer API key"),
-        h("p", { className: "el-enrich-menu-note" }, "Saved only in Buzz's local storage on this computer, never shared or synced."),
-        h(KeyForm, { replace: true, onSaved: close }),
-        h("button", { type: "button", className: "el-enrich-menu-item", "data-variant": "danger", onClick: () => { removeKey(storage); notifyKey(); } }, "Remove key"),
-        h("div", { className: "el-enrich-menu-separator", role: "separator" }),
-        h("div", { className: "el-enrich-menu-label" }, "Agent and team"),
-        h(SettingSwitch, { label: "Ask before my agent looks someone up", note: "Your agent asks you in Buzz before it uses credits. People already in your history are answered without asking.",
-          checked: settings.askAgent, organizationDefault: followsTeamDefault(storage, ASK_AGENT_STORAGE), onChange: (on) => saveSetting(ASK_AGENT_STORAGE, on ? "on" : "off") }),
-        h(SettingSwitch, { label: "Share lookups with my community", note: "Your lookups are published to your Buzz community, without emails, phone numbers or posts, and you see theirs.",
-          checked: settings.teamSharing, organizationDefault: followsTeamDefault(storage, TEAM_SHARING_STORAGE), onChange: (on) => { saveSetting(TEAM_SHARING_STORAGE, on ? "on" : "off"); readTeam(); } }),
-        h("div", { className: "el-enrich-menu-separator", role: "separator" }),
-        h("div", { className: "el-enrich-menu-label" }, "History"),
-        h("p", { className: "el-enrich-menu-note" }, settings.teamSharing
-          ? "Your history is kept on this computer; each lookup is also shared with your Buzz community unless it is Private. Clearing it here does not remove what was shared."
-          : "Your history is kept on this computer and is not shared."),
-        h("button", { type: "button", className: "el-enrich-menu-item", "data-variant": "danger", disabled: !hasHistory, onClick: () => { clearHistory(); close(); } }, "Clear history"),
-        h("div", { className: "el-enrich-menu-separator", role: "separator" }),
-        h(TermsNote, { className: "el-enrich-menu-note" }, "Enrich Layer ")) : null);
-  }
-
-  // Enrich Layer's own text where it says more than our title (which identifier part is wrong; why the key was
-  // refused); elsewhere our advice alone. A rate limit says when the next lookup can go.
-  function errorDetail(error, state) {
-    if (error.kind === "rate-limit" && Number.isFinite(error.retryAt)) {
-      return `${state.advice.replace(/ Wait and try again\.$/, "")} Try again after ${new Date(error.retryAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
-    }
-    // Account problems: Enrich Layer's own reason says what to do (top up, contact support), so it stands alone.
-    if (ACCOUNT_PROBLEMS.includes(error.kind) && error.message) return error.message;
-    const own = ["bad-input", "network"].includes(error.kind) && error.message && error.message !== state.title;
-    return own ? `${error.message} ${state.advice}` : state.advice;
-  }
-  function StateNotice({ error }) {
-    const state = ERROR_STATES[error.kind] ?? ERROR_STATES.service;
-    return h("div", { className: "el-enrich-state el-enrich-fade", role: "alert", "data-error": error.kind },
-      h("strong", null, state.title),
-      h("p", null, errorDetail(error, state)),
-      Number.isFinite(error.creditCost) && error.creditCost > 0 ? h("p", { className: "el-enrich-note" }, creditText(error.creditCost)) : null);
-  }
-
-  // Links open outside Buzz: https in the browser (no opener, no referrer); mail and phone links in their own app.
-  function linkProps(url) {
-    if (/^https:\/\//i.test(url)) return { href: url, target: "_blank", rel: "noopener noreferrer" };
-    return /^(mailto|tel):/i.test(url) ? { href: url } : null;
-  }
-  /** A dated series as one line (oldest left), its first and last points under it. */
-  function SeriesLine({ points }) {
-    const values = points.map((point) => point.value);
-    const low = Math.min(...values);
-    const span = Math.max(...values) - low || 1;
-    const line = points.map((point, i) => `${((i / (points.length - 1)) * 100).toFixed(2)},${(22 - ((point.value - low) / span) * 20).toFixed(2)}`).join(" ");
-    const first = points[0];
-    const last = points[points.length - 1];
-    const label = `${formatDate(first.date)}: ${first.value.toLocaleString("en-US")} to ${formatDate(last.date)}: ${last.value.toLocaleString("en-US")}`;
-    return h(React.Fragment, null,
-      h("svg", { className: "el-enrich-series", viewBox: "0 0 100 24", preserveAspectRatio: "none", role: "img", "aria-label": label, "data-series": points.length },
-        h("polyline", { points: line, fill: "none", stroke: "currentColor", strokeWidth: 1.5, vectorEffect: "non-scaling-stroke", strokeLinejoin: "round" })),
-      h("span", { className: "el-enrich-meta" }, label));
-  }
-  /**
-   * One panel section; a long list shows its first `limit` items (none when `collapsed`), then Show all. An item with
-   * `open` (a company key) opens that company's lookup with `onOpen`.
-   */
-  function Section({ section, note, onOpen }) {
-    const [expanded, setExpanded] = useState(false);
-    const items = section.items ?? [];
-    const limit = section.collapsed ? 0 : section.limit;
-    const shown = limit !== undefined && !expanded ? items.slice(0, limit) : items;
-    return h("section", { className: "el-enrich-section", "data-section": section.title, "data-compact": section.compact ? "" : undefined },
-      h("h2", null, section.title),
-      section.text ? h("p", null, section.text) : null,
-      section.series?.length > 1 ? h(SeriesLine, { points: section.series }) : null,
-      shown.map((item, i) => {
-        const link = item.url ? linkProps(item.url) : null;
-        const title = link ? h("a", link, item.title)
-          : item.open && onOpen ? h("button", { type: "button", className: "el-enrich-entry-open", "data-open-company": item.open, title: `Look up ${item.title}`, onClick: () => onOpen(item.open) }, item.title)
-            : item.title;
-        return h("div", { key: i, className: "el-enrich-entry" },
-          h("span", { className: "el-enrich-entry-title" }, title),
-          item.subtitle ? h("span", { className: "el-enrich-entry-subtitle" }, item.subtitle) : null,
-          item.lines ? item.lines.map((line, j) => h("span", { key: `line-${j}`, className: "el-enrich-entry-subtitle" }, line)) : null,
-          item.meta ? h("span", { className: "el-enrich-meta" }, item.meta) : null,
-          item.extra ? h("span", { className: "el-enrich-meta" }, item.extra) : null,
-          item.body ? h("span", { className: "el-enrich-entry-body" }, item.body) : null);
-      }),
-      section.chips ? h("ul", { className: "el-enrich-chips" }, section.chips.map((chip, i) => h("li", { key: i }, chip))) : null,
-      shown.length < items.length ? h(Button, { variant: "ghost", className: "el-enrich-show-all", hook: { "data-show-all": "" }, onClick: () => setExpanded(true) },
-        section.collapsed ? `Show ${items.length} ${section.title.toLowerCase()}` : `Show all ${items.length}`) : null,
-      note ? h("p", { className: "el-enrich-note" }, note) : null);
-  }
-
-  function Detail({ entryKey, starting = null, companyOffer = null }) {
-    const entries = useHistory();
-    useTeam();
-    const apiKey = useKey();
-    const stored = entries.find((item) => item.key === entryKey);
-    const shared = stored ? null : teamProfiles.get(entryKey) ?? null;
-    const entry = (stored?.profile ? stored : null) ?? shared?.entry ?? null;
-    // `starting`: the identifier of a lookup about to start (a link menu's), shown as looking until it has.
-    const lookup = lookupState(entryKey, stored) ?? (starting && !entry ? { identifier: starting, state: "loading" } : undefined);
-    const identifier = entry ?? lookup?.identifier;
-    // An own lookup from before every optional section was asked for: asked again once (any cached age) when opened,
-    // behind the copy already shown.
-    useEffect(() => {
-      if (!stored?.profile || stored.sections === ALL_SECTIONS || !apiKey) return;
-      upgradeInBackground(stored, { entry: stored, source: "history" });
-    }, [entryKey, stored?.sections, Boolean(stored?.profile), apiKey]);
-    if (!identifier) return h("div", { "data-el-enrich": "", className: "el-enrich-detail" }, h("p", { className: "el-enrich-note" }, "This lookup is no longer in your history."));
-    const summary = entry ? profileSummary(entry.profile, entry) : null;
-    const sections = entry ? profileSections(entry.profile) : [];
-    // Posts cut to fit the history's size cap (fitHistory) say so where they were.
-    const trimmedNote = entry?.activitiesTrimmed && !shared ? "Older posts were not kept on this computer to save space; Refresh to fetch them." : "";
-    // Manual only: asks Enrich Layer for a freshly fetched profile; a 409 keeps this one.
-    const refresh = () => enrich({ key: identifier.key, kind: identifier.kind, value: identifier.value, label: identifier.label }, { fresh: true }).catch(() => {});
-    const staleRefresh = entry && lookup?.state === "error" && lookup.refresh && lookup.error.kind === "stale";
-    // A failed ask for every section of a profile already shown is not news: the profile stays, quietly.
-    const quietFailure = entry && lookup?.state === "error" && lookup.upgrade;
-    return h("article", { "data-el-enrich": "", className: "el-enrich-detail", "aria-busy": lookup?.state === "loading" ? "true" : undefined },
-      staleRefresh ? h("div", { className: "el-enrich-state el-enrich-fade", role: "status", "data-error": "stale-refresh" },
-        h("strong", null, "No fresh copy available"),
-        h("p", null, "Enrich Layer could not fetch a newer profile just now. The profile below is kept."))
-        : lookup?.state === "error" && !quietFailure ? h(StateNotice, { error: lookup.error }) : null,
-      lookup?.state === "loading" && !entry ? h(EnrichingLoader, { label: identifier.label }) : null,
-      !entry && lookup?.state === "error" ? h("p", { className: "el-enrich-note" }, identifier.label) : null,
-      !entry && lookup?.state === "error" ? h("div", { className: "el-enrich-row-actions" }, h(RetryButton, { identifier, apiKey })) : null,
-      entry ? null : companyOffer,
-      entry ? h("div", { className: "el-enrich-fade" },
-        h("header", { className: "el-enrich-detail-head" },
-          h(Avatar, { name: summary.name, src: summary.avatar, size: "lg" }),
-          h("div", { style: { minWidth: 0 } }, h("h1", null, summary.name), summary.headline ? h("p", null, summary.headline) : null,
-            summary.currentCompanies.length ? h("p", { "data-current-companies": "" }, summary.currentCompanies.join(" · ")) : null,
-            summary.location ? h("p", null, summary.location) : null),
-          h(Button, { hook: { "data-refresh": "" }, disabled: !apiKey || lookup?.state === "loading",
-            title: apiKey ? "Ask Enrich Layer for fresh data about this person" : "Add your Enrich Layer API key to refresh", onClick: refresh }, "Refresh")),
-        h("p", { className: "el-enrich-links" },
-          summary.links.map((link) => h("a", { key: link.label, href: link.url, target: "_blank", rel: "noopener noreferrer" }, link.label)),
-          h("span", { "data-source": shared ? "team" : "history" }, shared ? `${sourceNote({ source: "team", by: shared })} · ${entry.label}` : `Looked up ${timeAgo(entry.at)} · ${entry.label}`),
-          Number.isFinite(entry.creditCost) ? h("span", null, creditText(entry.creditCost)) : null,
-          Number.isFinite(entry.durationMs) ? h("span", { "data-duration": "" }, durationText(entry.durationMs)) : null,
-          lookup?.state === "loading" ? h("span", { role: "status" }, lookup.upgrade ? "Updating…" : "Refreshing…") : null),
-        companyOffer,
-        shared ? h("p", { className: "el-enrich-note", "data-shared-note": "", style: { margin: "0 0 var(--space-3, .75rem)" } },
-          "Contact details and recent posts are only on the original lookup; Refresh to fetch them.") : null,
-        entry.private && !shared ? h("div", { className: "el-enrich-state", "data-private": "" },
-          h("strong", null, h("span", { className: "el-enrich-private", "aria-hidden": "true" }, h(LockIcon)), "Private lookup"),
-          h("p", null, "Kept in your history only; your team cannot see it. Refreshing keeps it private."),
-          readTeamSharing(storage) ? h("div", { className: "el-enrich-row-actions" }, h(Button, { hook: { "data-share": "" }, onClick: () => { shareLookup(entry.key); } }, "Share with team")) : null) : null,
-        formatDay(summary.experienceRestrictedOn) ? h("p", { className: "el-enrich-note", style: { margin: "0 0 var(--space-3, .75rem)" } }, `This person has hidden their work history (recorded since ${formatDay(summary.experienceRestrictedOn)}).`) : null,
-        sections.map((section) => h(Section, { key: section.title, section, note: section.title === "Recent activity" ? trimmedNote : "" })),
-        trimmedNote && !sections.some((section) => section.title === "Recent activity")
-          ? h(Section, { key: "Recent activity", section: { title: "Recent activity", items: [] }, note: trimmedNote }) : null,
-        !sections.length && !trimmedNote ? h(EmptyDetail, { text: "No more profile data" }) : null,
-        formatDay(summary.updatedAt) || formatDay(summary.activityAt) ? h("p", { className: "el-enrich-note el-enrich-footer", "data-updated": "" },
-          [formatDay(summary.updatedAt) ? `Data from ${formatDay(summary.updatedAt)}` : "", formatDay(summary.activityAt) ? `last change noticed ${formatDay(summary.activityAt)}` : ""].filter(Boolean).join(" · ")) : null) : null);
-  }
-
-  /**
-   * One company's free summary: logo (initials when it does not load), name, website, industry, size and location.
-   * Never "No more company data": that ends a full profile only.
-   */
-  function CompanyCard({ company, durationMs, onOpenPerson, children = null }) {
-    const domain = companyDomain(company);
-    const others = company.domain.alternatives.length ? [...new Set([company.domain.original, ...company.domain.alternatives].filter((item) => item && item !== domain))] : [];
-    const people = usePeopleAt(company);
-    return h("div", { className: "el-enrich-fade", "data-company": domain || company.name },
-      h("header", { className: "el-enrich-detail-head" },
-        h(Avatar, { name: company.name, src: company.logoUrl, size: "lg" }),
-        h("div", { style: { minWidth: 0 } }, h("h1", null, company.name),
-          company.industry ? h("p", null, company.industry) : null,
-          company.location ? h("p", { "data-company-location": "" }, company.location) : null)),
-      h("p", { className: "el-enrich-links" },
-        domain ? h("a", { href: `https://${domain}`, target: "_blank", rel: "noopener noreferrer" }, domain) : null,
-        companySize(company) ? h("span", null, companySize(company)) : null,
-        h("span", null, "Company search · no credits used"),
-        Number.isFinite(durationMs) ? h("span", { "data-duration": "" }, durationText(durationMs)) : null),
-      children,
-      h(CompanyCopy, { company }),
-      h(CompanyPeople, { company, people, onOpenPerson }),
-      others.length ? h(Section, { section: { title: "Other websites", chips: others } }) : null);
-  }
-  /** Copy website and Copy name. */
-  function CompanyCopy({ company }) {
-    const domain = companyDomain(company);
-    return h("div", { className: "el-enrich-row-actions", "data-company-copy": "" },
-      domain ? h(CopyButton, { text: domain, what: "website" }) : null,
-      h(CopyButton, { text: company.name, what: "name" }));
-  }
-  /** People at <company>: usePeopleAt's, each opening their own lookup. */
-  function CompanyPeople({ company, people, onOpenPerson }) {
-    return people.length ? h("section", { className: "el-enrich-section", "data-section": "People", "data-company-people": "" },
-      h("h2", null, `People at ${company.name}`),
-      h("ul", { className: "el-enrich-people" }, people.map((person) => h("li", { key: person.key },
-        h("button", { type: "button", className: "el-enrich-person", "data-person": person.key, title: `Open ${person.name} in Enrich Layer`, onClick: () => onOpenPerson?.(person.key) },
-          h(Avatar, { name: person.name, src: person.avatar, size: "sm" }),
-          h("span", { className: "el-enrich-person-text" }, h("span", { className: "el-enrich-name" }, person.name),
-            person.headline ? h("span", { className: "el-enrich-headline" }, person.headline) : null)))))) : null;
-  }
-  /**
-   * People in the Personal history or the team's list whose current company is this one: by the website of their
-   * current job when their profile has it, else by the company's name (legal suffixes ignored). Yours first.
-   */
-  function usePeopleAt(company) {
-    const entries = useHistory();
-    const teamNow = useTeam();
-    const nameKey = companyNameKey(company.name);
-    const found = new Map();
-    for (const entry of entries) {
-      if (!entry.profile || found.has(entry.key)) continue;
-      const summary = profileSummary(entry.profile, entry);
-      const current = (Array.isArray(entry.profile.experience) ? entry.profile.experience : []).filter((item) => item && !item.endDate && item.company);
-      const sites = current.map((item) => websiteDomain(String(item.company.websiteUrl ?? ""))).filter(Boolean);
-      const matches = sites.length
-        ? sites.some((site) => companyHasDomain(company, site) || companyHasDomain(company, registrableDomain(site)))
-        : Boolean(nameKey) && [summary.company, ...summary.currentCompanies].some((name) => companyNameKey(name) === nameKey);
-      if (matches) found.set(entry.key, { key: entry.key, name: summary.name, headline: summary.headline, avatar: summary.avatar });
-    }
-    if (teamNow.state === "ready" && nameKey) {
-      for (const row of teamNow.rows) {
-        if (found.has(row.key) || companyNameKey(row.company) !== nameKey) continue;
-        found.set(row.key, { key: row.key, name: row.name, headline: row.headline, avatar: row.avatar });
-      }
-    }
-    return [...found.values()];
-  }
-  /**
-   * A small Copy button that shows its own result in place (Copied, or Couldn't copy) for a moment, as Buzz's copy
-   * buttons do.
-   */
-  function CopyButton({ text, what }) {
-    const [result, setResult] = useState("");
-    useEffect(() => {
-      if (!result) return undefined;
-      const timer = setTimeout(() => setResult(""), 1500);
-      return () => clearTimeout(timer);
-    }, [result]);
-    const copy = () => {
-      Promise.resolve().then(() => globalThis.navigator.clipboard.writeText(text)).then(() => setResult("copied"), () => setResult("failed"));
-    };
-    return h(Button, { variant: "ghost", hook: { "data-copy": what, "data-copy-result": result || undefined }, title: `Copy ${what}: ${text}`, label: `Copy ${what}`, onClick: copy },
-      result === "copied" ? "Copied" : result === "failed" ? "Couldn't copy" : `Copy ${what}`);
-  }
-  /** The calm end of a panel with nothing more to show: the Enrich Layer logomark, muted, and one line. */
-  function EmptyDetail({ text }) {
-    return h("div", { className: "el-enrich-detail-empty", "data-empty-detail": "" },
-      h("svg", { className: "el-enrich-detail-empty-mark", viewBox: "0 0 60 60", "aria-hidden": "true", focusable: "false" },
-        LOGOMARK_COLOUR_PATHS.map(([tag, attrs], i) => h(tag, { key: i, ...attrs }))),
-      h("p", null, text));
-  }
-  /**
-   * A company's full profile: the header (logo, name, tagline, industry, location, website, size, Refresh), where it
-   * came from with its credits and time, then the sections it has (companyProfileSections).
-   */
-  function CompanyProfileCard({ entry, shared, lookup, apiKey, onRefresh, onOpenCompany, onOpenPerson }) {
-    const s = companyProfileSummary(entry.profile, entry.company);
-    const sections = companyProfileSections(entry.profile);
-    const others = [...new Set([entry.company.domain.original, ...entry.company.domain.alternatives].filter((item) => item && item !== s.domain))];
-    const people = usePeopleAt(entry.company);
-    // People at the company come after the companies around it, before its posts and followers.
-    const split = sections.findIndex((section) => section.title === "Posts" || section.title === "Followers");
-    const before = split < 0 ? sections : sections.slice(0, split);
-    const after = split < 0 ? [] : sections.slice(split);
-    const section = (item) => h(Section, { key: item.title, section: item, onOpen: onOpenCompany, note: item.title === "Posts" ? trimmedNote : "" });
-    const trimmedNote = entry.activitiesTrimmed && !shared ? "Older posts were not kept on this computer to save space; Refresh to fetch them." : "";
-    return h("div", { className: "el-enrich-fade", "data-company": s.domain || s.name, "data-company-profile": "" },
-      h("header", { className: "el-enrich-detail-head" },
-        h(Avatar, { name: s.name, src: s.logo, size: "lg" }),
-        h("div", { style: { minWidth: 0 } }, h("h1", null, s.name),
-          s.tagline ? h("p", { "data-tagline": "" }, s.tagline) : null,
-          s.industry || s.location ? h("p", null, join(s.industry, s.location)) : null),
-        h(Button, { hook: { "data-refresh": "" }, disabled: !apiKey || lookup?.state === "loading" || !entry.company.pageUrl,
-          title: apiKey ? "Ask Enrich Layer for a fresh profile of this company" : "Add your Enrich Layer API key to refresh", onClick: onRefresh }, "Refresh")),
-      h("p", { className: "el-enrich-links" },
-        s.website ? h("a", { href: s.website, target: "_blank", rel: "noopener noreferrer", "data-website": "" }, s.website.replace(/^https:\/\/(www\.)?/i, "").replace(/\/$/, "")) : null,
-        s.size ? h("span", { "data-size": "" }, s.size) : null,
-        s.links.map((link) => h("a", { key: link.label, href: link.url, target: "_blank", rel: "noopener noreferrer" }, link.label)),
-        h("span", { "data-source": shared ? "team" : "history" }, shared ? sourceNote({ source: "team", by: shared }) : `Enriched ${timeAgo(entry.profileAt ?? entry.at)}`),
-        !shared && Number.isFinite(entry.creditCost) ? h("span", { "data-credits": "" }, creditText(entry.creditCost)) : null,
-        Number.isFinite(entry.profileDurationMs) ? h("span", { "data-duration": "" }, durationText(entry.profileDurationMs)) : null,
-        lookup?.state === "loading" ? h("span", { role: "status" }, "Refreshing…") : null),
-      shared ? h("p", { className: "el-enrich-note", "data-shared-note": "", style: { margin: "0 0 var(--space-3, .75rem)" } },
-        "The company's emails, phone numbers and posts are only on the original lookup; Refresh to fetch them.") : null,
-      entry.private && !shared ? h("div", { className: "el-enrich-state", "data-private": "" },
-        h("strong", null, h("span", { className: "el-enrich-private", "aria-hidden": "true" }, h(LockIcon)), "Private lookup"),
-        h("p", null, "Kept in your history only; your team cannot see it. Refreshing keeps it private."),
-        readTeamSharing(storage) ? h("div", { className: "el-enrich-row-actions" }, h(Button, { hook: { "data-share": "" }, onClick: () => { shareCompany(entry.key); } }, "Share with team")) : null) : null,
-      h(CompanyCopy, { company: entry.company }),
-      before.map(section),
-      h(CompanyPeople, { company: entry.company, people, onOpenPerson }),
-      after.map(section),
-      others.length ? h(Section, { section: { title: "Other websites", chips: others } }) : null,
-      !sections.length && !people.length && !others.length ? h(EmptyDetail, { text: "No more company data" }) : null,
-      formatDay(s.updatedAt) ? h("p", { className: "el-enrich-note el-enrich-footer", "data-updated": "" }, `Data from ${formatDay(s.updatedAt)}`) : null);
-  }
-  /**
-   * A company in a panel: from the company history, else searched for each time the panel opens (a website: the logo
-   * endpoint, then Company Search; its exact match is kept in the company history). Nothing found and a failed search
-   * are told apart: a failure says why and offers Retry, never "No company found". Company searches use no credits.
-   * A summary without the full profile (companyEnriched) then gets it, once a session unless opened to be enriched
-   * (companyWanted) (lookupCompany: the history, the team's, else the Company API; a summary saved without its company
-   * page URL searches for it again first), the summary shown meanwhile with Enriching under it; then the profile,
-   * with Refresh. A failure says why with Retry and keeps the free summary, as does a company without a company page.
-   */
-  function CompanyDetail({ entryKey, onOpenPerson, onOpenCompany }) {
-    const companies = useCompanies();
-    useSyncExternalStore(subscribePending, () => pendingVersion);
-    const apiKey = useKey();
-    const stored = companyEntryFor(companies, entryKey);
-    const search = useCompanySearch(entryKey);
-    // Searched each time the panel opens (or Retry, or a key added) unless the history has it; until then an earlier
-    // outcome is not shown. A company removed from the history while shown stays shown and is not searched again.
-    const [searched, setSearched] = useState(Boolean(stored));
-    const [attempt, setAttempt] = useState(0);
-    useEffect(() => {
-      if (companyEntryFor(companyHistory.list(), entryKey)) return;
-      searchCompanyKey(entryKey);
-      setSearched(true);
-    }, [entryKey, attempt, apiKey]);
-    const state = (searched && search) || { state: "loading" };
-    // The company found is shown even when the history keeps it under another of its domains (or the key is a name).
-    const shownBefore = useRef(null);
-    const entry = stored ?? (state.company ? { key: companyEntryKey(state.company), company: state.company, durationMs: state.durationMs } : shownBefore.current ?? undefined);
-    shownBefore.current = entry ?? null;
-    const profileKey = entry?.key ?? entryKey;
-    const enriched = companyEnriched(entry);
-    const shared = entry && !enriched ? teamCompanies.get(profileKey) ?? null : null;
-    const profileEntry = enriched ? entry : shared ? { key: profileKey, at: shared.at, company: entry.company, profile: shared.profile, profileAt: shared.at,
-      ...(shared.durationMs !== undefined ? { profileDurationMs: shared.durationMs } : {}) } : null;
-    const lookup = companyPending.get(profileKey);
-    const wanted = companyWanted.get(entryKey) ?? companyWanted.get(profileKey);
-    const enrichNow = (options = {}) => {
-      companyWanted.delete(entryKey);
-      companyWanted.delete(profileKey);
-      notifyPending();
-      lookupCompany(entry.company, options).catch(() => {}); // the panel shows a failure from companyPending
-    };
-    // A summary only: the full profile once the company is found (the history's or the team's first), once a session
-    // unless opened to be enriched.
-    const noPage = Boolean(entry) && !entry.company.pageUrl && companyWithoutPage.has(profileKey);
-    useEffect(() => {
-      if (!entry || profileEntry || !apiKey || lookup?.state === "loading") return;
-      if (!wanted && companyUpgradeTried.has(profileKey)) return;
-      companyUpgradeTried.add(profileKey);
-      enrichNow({ private: wanted ? wanted.private === true : privateMode });
-    }, [profileKey, Boolean(entry), Boolean(profileEntry), Boolean(wanted), apiKey]);
-    const refresh = () => enrichCompany(entry.company, { fresh: true }).catch(() => {});
-    const openCompany = onOpenCompany ?? ((key) => openPerson(key));
-    const openSimilar = (key) => { companyWanted.set(key, { private: false }); notifyPending(); openCompany(key); };
-    const domain = entryKey.replace(/^company:/, "");
-    const failure = lookup?.state === "error" ? lookup.error : null;
-    const staleRefresh = profileEntry && failure && lookup.refresh && failure.kind === "stale";
-    const notice = staleRefresh ? h("div", { className: "el-enrich-state el-enrich-fade", role: "status", "data-error": "stale-refresh" },
-      h("strong", null, "No fresh copy available"), h("p", null, "Enrich Layer could not fetch a newer profile just now. The profile below is kept."))
-      : failure ? h("div", { className: "el-enrich-state el-enrich-fade", role: "alert", "data-error": failure.kind, "data-company-profile-error": "" },
-        h("strong", null, companyErrorState(failure.kind).title),
-        h("p", null, errorDetail(failure, companyErrorState(failure.kind))),
-        Number.isFinite(failure.creditCost) && failure.creditCost > 0 ? h("p", { className: "el-enrich-note" }, creditText(failure.creditCost)) : null,
-        profileEntry ? null : h("div", { className: "el-enrich-row-actions" }, h(Button, { hook: { "data-retry": "" }, disabled: !apiKey, label: `Retry ${entry?.company.name ?? domain}`,
-          title: apiKey ? "Ask Enrich Layer again" : "Add your Enrich Layer API key to retry", onClick: () => enrichNow() }, "Retry"))) : null;
-    // Before a full profile: Enriching under the summary while it is (or is about to be) asked for, else Enrich
-    // (1 credit), or why there is none.
-    const fetching = lookup?.state === "loading" || (apiKey && (wanted || (!failure && !noPage && !companyUpgradeTried.has(profileKey))));
-    const offer = entry && !profileEntry ? fetching
-      ? h(EnrichingLoader, { label: entry.company.name, inline: true, hook: { "data-company-enriching": "" } })
-      : noPage ? h("p", { className: "el-enrich-note", "data-no-company-page": "" }, "Enrich Layer has no company page for this company, so only this free summary is available.")
-        : failure ? null
-          : h("div", { className: "el-enrich-row-actions" }, h(Button, { hook: { "data-enrich-company": "" }, disabled: !apiKey, label: `Enrich ${entry.company.name}`,
-            title: apiKey ? "Get the full company profile from Enrich Layer" : "Add your Enrich Layer API key to enrich", onClick: () => enrichNow({ private: privateMode }) }, "Enrich")) : null;
-    return h("article", { "data-el-enrich": "", className: "el-enrich-detail", "aria-busy": (!entry && state.state === "loading") || lookup?.state === "loading" ? "true" : undefined },
-      entry ? notice : null,
-      profileEntry ? h(CompanyProfileCard, { entry: profileEntry, shared, lookup, apiKey, onRefresh: refresh, onOpenCompany: openSimilar, onOpenPerson })
-        : entry ? h(CompanyCard, { company: entry.company, durationMs: entry.durationMs, onOpenPerson }, offer)
-        : state.state === "missing" ? h("div", { className: "el-enrich-state", role: "status" }, h("strong", null, "No company found"), h("p", null, state.message),
-          state.closest?.length ? h("p", { "data-closest": "" }, `Closest matches by name: ${state.closest.join("; ")}`) : null)
-        : state.state === "failed" ? h("div", { className: "el-enrich-state", role: "alert", "data-company-error": "" }, h("strong", null, state.title), h("p", null, state.message),
-          h("div", null, h(Button, { hook: { "data-retry": "" }, disabled: !apiKey, label: `Retry ${domain}`, title: apiKey ? "Search Enrich Layer again" : "Add your Enrich Layer API key to retry",
-            onClick: () => setAttempt((count) => count + 1) }, "Retry")))
-        : h(EnrichingLoader, { label: domain }));
-  }
-  /**
-   * One company row: logo, name, website and industry, size, then the location in the company lists (results and the
-   * Companies history) or, with `lookedUpBy` (a node, or null in Mine), the lookups table's Looked up by cell.
-   */
-  function CompanyRow({ company, at, current, onOpen, marked = false, lookedUpBy }) {
-    const domain = companyDomain(company);
-    return h("li", null, h("button", { type: "button", className: "el-enrich-item", "data-company-row": domain || company.name, "aria-current": current ? "true" : undefined, onClick: onOpen },
-      h(Avatar, { name: company.name, src: company.logoUrl, size: "sm" }),
-      h("span", { className: "el-enrich-name", title: company.name, "data-kind-marker": marked ? "Company" : undefined }, company.name),
-      h("span", { className: "el-enrich-headline", title: company.industry || undefined }, join(domain, company.industry)),
-      h("span", { className: "el-enrich-company el-enrich-col-wide" }, companySize(company)),
-      lookedUpBy === undefined ? h("span", { className: "el-enrich-id el-enrich-col-wide", title: company.location || undefined }, company.location) : lookedUpBy,
-      h("span", { className: "el-enrich-time" }, Number.isFinite(at) ? timeAgo(at) : "")));
-  }
-
-  /**
-   * One of your rows in the lookups table: avatar, name, title, company where the list is wide, `lookedUpBy` (All's
-   * You; null in Mine) and the time. A failed lookup shows the error's title and, in place of the time, Retry.
-   */
-  function HistoryRow({ entry, lookup, identifier, current, open, apiKey, marked = false, lookedUpBy = null }) {
-    const failed = lookup?.state === "error" && !entry;
-    const summary = entry ? profileSummary(entry.profile, entry) : null;
-    const name = summary?.name ?? identifier.label;
-    const headline = lookup?.state === "loading" && !entry ? "Enriching…"
-      : lookup?.state === "error" && !entry ? (ERROR_STATES[lookup.error.kind] ?? ERROR_STATES.service).title
-      : summary.headline;
-    const company = summary?.company ?? "";
-    return h("li", { "data-failed": failed ? "" : undefined }, h("button", { type: "button", className: "el-enrich-item", "aria-current": current ? "true" : undefined, "data-state": entry ? "done" : lookup?.state, onClick: () => open(identifier.key) },
-      h(Avatar, { name: summary?.name ?? identifier.value, src: summary?.avatar, size: "sm" }),
-      h("span", { className: "el-enrich-name", title: name, "data-kind-marker": marked ? "Person" : undefined },
-        entry?.private ? h("span", { className: "el-enrich-private", role: "img", "aria-label": "Private", title: "Private: not shared with your team" }, h(LockIcon)) : null,
-        name),
-      h("span", { className: "el-enrich-headline", title: headline || undefined }, headline),
-      h("span", { className: "el-enrich-company el-enrich-col-wide", title: company || undefined }, company),
-      lookedUpBy,
-      h("span", { className: "el-enrich-time" }, entry ? timeAgo(entry.at) : "")),
-    failed ? h(RetryButton, { identifier, apiKey, className: "el-enrich-retry" }) : null);
-  }
-
-  /**
-   * One teammate's row in the lookups table (Team and All): the person looked up, then who looked them up (the newest,
-   * +N more; the tooltip lists everyone and when).
-   */
-  function TeamRow({ row, viewer, current, open, marked = false }) {
-    const [first, ...others] = row.lookers;
-    const firstName = personName(first.pubkey, viewer);
-    const who = row.lookers.map((l) => `${personName(l.pubkey, viewer)} · ${dayOf(l.at)}`).join("\n");
-    return h("li", null, h("button", { type: "button", className: "el-enrich-item", "aria-current": current ? "true" : undefined, onClick: () => open(row) },
-      h(Avatar, { name: row.name, src: row.avatar, size: "sm" }),
-      h("span", { className: "el-enrich-name", title: row.name, "data-kind-marker": marked ? "Person" : undefined }, row.name),
-      h("span", { className: "el-enrich-headline", title: row.headline || undefined }, row.headline),
-      h("span", { className: "el-enrich-company el-enrich-col-wide", title: row.company || undefined }, row.company),
-      h("span", { className: "el-enrich-by", title: `Looked up by\n${who}` },
-        h(Avatar, { name: firstName, src: personPicture(team.people.get(first.pubkey)?.picture), size: "xs" }),
-        h("span", null, firstName),
-        others.length ? h("span", { className: "el-enrich-more" }, `+${others.length}`) : null),
-      h("span", { className: "el-enrich-time" }, timeAgo(row.at))));
-  }
-
-  /** All's Looked up by cell for your own rows: You, with your Buzz picture when there is one, else a plain You chip. */
-  function YouCell({ viewer }) {
-    const picture = viewer ? personPicture(team.people.get(viewer)?.picture) : "";
-    return h("span", { className: "el-enrich-by", "data-you": "", title: "Looked up by you" },
-      picture ? h(Avatar, { name: team.people.get(viewer)?.name || "You", src: picture, size: "xs" }) : null,
-      h("span", { className: picture ? undefined : "el-enrich-you" }, "You"));
-  }
-
-  /**
-   * The page's remembered choices in VIEW_STORAGE: { view: "all" | "mine" | "team", kind: "all" | "people" | "companies" }.
-   * Earlier versions stored "personal" (now Mine) or "team", alone or as the view; anything unreadable is All, All.
-   */
-  function readViewChoice() {
-    let raw = null;
-    try { raw = storage?.getItem(VIEW_STORAGE) ?? null; } catch {}
-    let stored = null;
-    try { stored = raw === "team" || raw === "personal" ? { view: raw } : JSON.parse(raw ?? "null"); } catch {}
-    const view = stored?.view === "personal" ? "mine" : stored?.view;
-    return {
-      view: WHOSE_VIEWS.some(([id]) => id === view) ? view : "all",
-      kind: HISTORY_KINDS.some(([id]) => id === stored?.kind) ? stored.kind : "all",
-    };
-  }
-  function saveViewChoice(choice) {
-    try { storage?.setItem(VIEW_STORAGE, JSON.stringify({ ...readViewChoice(), ...choice })); } catch {}
-  }
-
-  /** A person's name for a panel tab: the profile's name once there is one, else the identifier. */
-  function personLabel(key, entries = history.list()) {
-    const entry = entries.find((item) => item.key === key) ?? teamProfiles.get(key)?.entry;
-    return entry?.profile ? profileSummary(entry.profile, entry).name : entry?.label ?? pending.get(key)?.identifier.label ?? key.replace(/^\w+:/, "");
-  }
-
-  function EnrichPage({ navigation } = {}) {
-    // A message's Enrich button opens its person here when no panel beside the conversation can (see openPerson).
-    const routeKey = personKey(navigation?.target?.route?.params?.person) ?? companyKey(navigation?.target?.route?.params?.person);
-    const entries = useHistory();
-    const companyEntries = useCompanies();
-    const [kind, setKindState] = useState(() => readViewChoice().kind);
-    const [found, setFound] = useState(null);
-    const apiKey = useKey();
-    const teamList = useTeam();
-    const { teamSharing } = useSettings();
-    const [view, setViewState] = useState(() => readViewChoice().view);
-    const [isPrivate, setPrivateState] = useState(privateMode);
-    const setPrivate = (next) => { privateMode = next; setPrivateState(next); };
-    const [note, setNote] = useState("");
-    const [query, setQuery] = useState("");
-    const [problem, setProblem] = useState("");
-    const [tabs, setTabs] = useState([]);
-    const [tab, setTab] = useState(null);
-    const [inline, setInline] = useState(null);
-    const relayConnection = useSyncExternalStore(ctx.relay?.subscribe ?? (() => () => {}), ctx.relay?.snapshot ?? (() => null), ctx.relay?.snapshot ?? (() => null));
-    const split = canPanel ? panelUi.useSplit(relayConnection?.scope, "enrichlayer.enrich.person", 440, 316) : null;
-    const inputRef = useRef(null);
-    const formRef = useRef(null);
-    const focusSearch = () => (inputRef.current ?? formRef.current?.querySelector?.("input"))?.focus?.();
-    function open(key) {
-      if (!canPanel) { setInline(key); return; }
-      setTabs((current) => (current.includes(key) ? current : [...current, key]));
-      setTab(key);
-    }
-    function close(key) {
-      setTabs((current) => {
-        const next = current.filter((item) => item !== key);
-        setTab((selected) => (selected === key ? next.at(-1) ?? null : selected));
-        return next;
-      });
-    }
-    function setView(next) {
-      setViewState(next);
-      saveViewChoice({ view: next });
-    }
-    function setKind(next) {
-      setKindState(next);
-      saveViewChoice({ kind: next });
-    }
-    useEffect(() => { if (view !== "mine") readTeam(); }, [view, teamSharing]);
-    useEffect(() => { if (routeKey) open(routeKey); }, [routeKey]);
-    const person = query.trim() ? parseIdentifier(query) : null;
-    const company = person?.error ? parseCompanyQuery(query) : null;
-    const parsed = person && !person.error ? person : company && !company.error ? { ...company, kind: "company" } : person;
-    // Finds before asking (history, then the team, then Enrich Layer) and says quietly where the profile came from.
-    // Private applies to this lookup only: the switch goes back off as soon as it is submitted, whatever the outcome.
-    function show(identifier) {
-      setNote("");
-      open(identifier.key);
-      lookup(identifier, { private: isPrivate, background: true }).then((result) => setNote(sourceNote(result)), () => {}); // the panel and the row show a failure
-      if (isPrivate) setPrivate(false);
-    }
-    function submit(event) {
-      event?.preventDefault?.();
-      const identifier = parseIdentifier(query);
-      const companyQuery = identifier.error ? parseCompanyQuery(query) : null;
-      // Something shaped like a person (an @ or a profile path) gets the person's hint, anything else the company's.
-      if (identifier.error && companyQuery.error) { setProblem(/@|\/in\//i.test(query) ? identifier.error : companyQuery.error); return; }
-      setProblem("");
-      setQuery("");
-      if (!identifier.error) { show(identifier); return; }
-      searchCompany(companyQuery);
-    }
-    // Company search: the results list over the history; a website with one exact match opens it at once.
-    function searchCompany(companyQuery) {
-      setNote("");
-      setKindState("companies"); // the results are listed under Companies; the remembered filter stays as chosen
-      setFound({ query: companyQuery, state: "loading", companies: [] });
-      findCompanies(companyQuery).then(({ companies, durationMs, closestByName = false }) => {
-        setFound({ query: companyQuery, state: "ready", companies, durationMs, closestByName });
-        if (companyQuery.domain && companies[0] && !closestByName) openCompany(companies[0], durationMs);
-      }, (error) => setFound({ query: companyQuery, state: "error", companies: [], error: (ERROR_STATES[error?.kind] ?? ERROR_STATES.service).title }));
-    }
-    // Opening a result enriches it: its panel gets the full profile.
-    function openCompany(item, durationMs) {
-      const key = companyHistory.put(item, Date.now(), { durationMs }).key;
-      companyWanted.set(key, { private: isPrivate });
-      if (isPrivate) setPrivate(false);
-      notifyPending();
-      open(key);
-    }
-    const pendingRows = [...pending.values()].filter((lookup) => !entries.some((entry) => entry.key === lookup.identifier.key)).reverse();
-    const selected = canPanel ? tab : inline;
-    if (!canPanel && inline) {
-      return h("div", { "data-el-enrich": "", style: { height: "100%", display: "grid", gridTemplateRows: "auto minmax(0,1fr)" } },
-        h("div", { style: { padding: "var(--space-3, .75rem) var(--space-panel-inset, 1.5rem) 0" } }, h(Button, { variant: "ghost", onClick: () => setInline(null) }, "← Back to history")),
-        h(inline.startsWith("company:") ? CompanyDetail : Detail, { entryKey: inline, onOpenPerson: open, onOpenCompany: open }));
-    }
-    // What the field will look up, or why it cannot; a half-typed value stays quiet until it is a few characters long.
-    const invalid = problem || (parsed?.error && query.trim().length > 3 ? parsed.error : "");
-    const hint = invalid || (parsed && !parsed.error ? (parsed.kind === "email" ? `Email · ${parsed.label}` : parsed.kind === "company" ? `${parsed.domain ? "Website" : "Company"} · ${parsed.label} · no credits` : `Profile · ${parsed.label}`) : "");
-    // The caption counts the rows shown (lookups in flight and failed ones included) and says how many failed.
-    const shown = pendingRows.length + entries.length;
-    // An ask for every section behind a profile already shown is neither looking up nor failed.
-    const states = [...pendingRows, ...entries.map((entry) => lookupState(entry.key, entry))].map((lookup) => (lookup?.upgrade ? undefined : lookup?.state));
-    const failed = states.filter((state) => state === "error").length;
-    const looking = states.filter((state) => state === "loading").length;
-    const status = hint || [looking ? "Enriching…" : "", failed ? `${failed} failed` : "", looking ? "" : note].filter(Boolean).join(" · ");
-    const viewer = relaySession()?.viewer;
-    const kindFilter = h("div", { className: "el-enrich-segmented", role: "group", "aria-label": "All, people or companies", "data-kind-filter": "" },
-      HISTORY_KINDS.map(([id, label]) => h("button", { key: id, type: "button", "data-kind": id, "aria-pressed": kind === id ? "true" : "false", onClick: () => setKind(id) }, label)));
-    // One caption row in every view: the kind filter, then the status, left-aligned.
-    const caption = (text) => h("div", { className: "el-enrich-caption" }, kindFilter,
-      h("p", { className: "el-enrich-hint", "data-invalid": invalid ? "" : undefined, "aria-live": "polite" }, text));
-    const teamLoading = teamList.state === "loading" || teamList.state === "idle";
-    const skeleton = (label) => h("div", { className: "el-enrich-table", role: "status", "aria-label": label },
-      h("ul", { className: "el-enrich-list" }, [0, 1, 2].map((i) => h("li", { key: i }, h("div", { className: "el-enrich-item" },
-        h("span", { className: "el-enrich-avatar", "data-size": "sm" }), h("span", { className: "el-enrich-skeleton", style: { width: "70%" } }), h("span", { className: "el-enrich-skeleton", style: { width: "50%" } }), h("span", null))))));
-    const companyHead = h("div", { className: "el-enrich-list-head", "aria-hidden": "true" },
-      h("span", null), h("span", null, "Name"), h("span", null, "Website · industry"),
-      h("span", { className: "el-enrich-col-wide" }, "Size"), h("span", { className: "el-enrich-col-wide" }, "Location"), h("span", { className: "el-enrich-time" }, ""));
-    // Company search results, above the list under Companies in every view.
-    const companyResults = found ? h("div", { "data-company-results": "" },
-      h("div", { className: "el-enrich-caption" },
-        h("h2", null, found.closestByName ? "Closest matches by name" : `Results for ${found.query.label}`),
-        h("p", { className: "el-enrich-hint", "aria-live": "polite" }, found.state === "loading" ? "Searching…" : found.state === "error" ? found.error
-          : found.closestByName ? `No company with the website ${found.query.domain} was found; these are named ${found.query.name}. No credits used`
-          : found.companies.length ? (found.query.domain ? "Exact website match first · no credits used" : "No credits used")
-          : found.query.domain ? `No company with the website ${found.query.domain} was found.` : `No company named ${found.query.name} was found.`)),
-      found.companies.length ? h("div", { className: "el-enrich-table" }, companyHead,
-        h("ul", { className: "el-enrich-list" }, found.companies.map((item, i) => h(CompanyRow, { key: `${companyEntryKey(item)}:${i}`, company: item, current: selected === companyEntryKey(item), onOpen: () => openCompany(item, found.durationMs) })))) : null) : null;
-    const teamSection = h("section", { "aria-label": "Team lookups" },
-      kind === "companies" ? companyResults : null,
-      caption(status || (teamSharing ? "Lookups you make are shared with your Buzz community, except Private ones." : "")),
-      kind === "companies"
-        ? h("p", { className: "el-enrich-empty", "data-team-companies": "" }, "Companies aren't shared with your team. Yours are under Mine.")
-        : teamList.rows.length
-        ? h("div", { className: "el-enrich-table", "data-view": "team" },
-          h("div", { className: "el-enrich-list-head", "aria-hidden": "true" },
-            h("span", null), h("span", null, "Name"), h("span", null, "Title"),
-            h("span", { className: "el-enrich-col-wide" }, "Company"), h("span", null, "Looked up by"),
-            h("span", { className: "el-enrich-time" }, "Looked up")),
-          h("ul", { className: "el-enrich-list" },
-            teamList.rows.map((row) => h(TeamRow, { key: row.key, row, viewer, current: selected === row.key, open: (item) => show(item) }))))
-        : !teamSharing
-        ? h("p", { className: "el-enrich-empty", "data-team-off": "" },
-          "Team sharing is off. To share your lookups with your Buzz community and see theirs, open Settings and turn on Share lookups with my community. Emails, phone numbers and posts are never shared.")
-        : teamLoading
-          ? skeleton("Loading team lookups")
-          : h("p", { className: "el-enrich-empty" }, teamList.state === "unavailable"
-            ? "Team lookups appear here when Buzz is connected to your community."
-            : "Nobody on your team has looked anyone up yet. Lookups appear here, newest first, with who looked them up."));
-    const companySection = h("section", { "aria-label": "Companies" },
-      companyResults,
-      caption(hint),
-      companyEntries.length
-        ? h("div", { className: "el-enrich-table" }, companyHead,
-          h("ul", { className: "el-enrich-list" }, companyEntries.map((entry) => h(CompanyRow, { key: entry.key, company: entry.company, at: entry.at, current: selected === entry.key, onOpen: () => open(entry.key) }))))
-        : h("p", { className: "el-enrich-empty" }, "Companies you open appear here, newest first. A company's full profile is shared with your team unless Private."));
-    // Mine and All: kind All lists people and companies together, each with a kind marker. All adds the team's lookups
-    // (people only), your own entry winning over a teammate's copy. Newest first; lookups in flight stay on top.
-    const showAll = kind === "all";
-    const ownKeys = new Set([...entries, ...pendingRows.map((lookup) => lookup.identifier)].map((item) => item.key));
-    const teammateRows = view === "all" ? teamList.rows.filter((row) => !ownKeys.has(row.key)) : [];
-    const historyRows = showAll || teammateRows.length
-      ? [...entries, ...(showAll ? companyEntries : []), ...teammateRows].sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0))
-      : entries;
-    const historyCount = pendingRows.length + historyRows.length;
-    const withTeam = view === "all" && teamSharing;
-    // Team's table in every view: All keeps its Looked up by column (You on your rows), Mine drops it.
-    const lookedUpBy = view === "all" ? h(YouCell, { viewer }) : null;
-    const historySection = h("section", { "aria-label": "Lookup history" },
-      caption(status),
-      historyCount
-        ? h("div", { className: "el-enrich-table", "data-view": view },
-          h("div", { className: "el-enrich-list-head", "aria-hidden": "true" },
-            h("span", null), h("span", null, "Name"), h("span", null, showAll ? "Title or website" : "Title"),
-            h("span", { className: "el-enrich-col-wide" }, showAll ? "Company or size" : "Company"),
-            view === "all" ? h("span", null, "Looked up by") : null,
-            h("span", { className: "el-enrich-time" }, "Looked up")),
-          h("ul", { className: "el-enrich-list" },
-            pendingRows.map((lookup) => h(HistoryRow, { key: lookup.identifier.key, entry: teamProfiles.get(lookup.identifier.key)?.entry ?? null, lookup, identifier: lookup.identifier, current: selected === lookup.identifier.key, open, apiKey, marked: showAll, lookedUpBy })),
-            historyRows.map((entry) => ("lookers" in entry
-              ? h(TeamRow, { key: entry.key, row: entry, viewer, current: selected === entry.key, open: (item) => show(item), marked: showAll })
-              : entry.key.startsWith("company:")
-              ? h(CompanyRow, { key: entry.key, company: entry.company, at: entry.at, current: selected === entry.key, onOpen: () => open(entry.key), marked: true, lookedUpBy })
-              : h(HistoryRow, { key: entry.key, entry: entry.profile ? entry : null, lookup: lookupState(entry.key, entry), identifier: entry, current: selected === entry.key, open, apiKey, marked: showAll, lookedUpBy })))))
-        : withTeam && teamLoading
-          ? skeleton("Loading lookups")
-          : h("p", { className: "el-enrich-empty" }, withTeam
-            ? (showAll ? "Lookups you and your team make, people and companies, appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too."
-              : "People you and your team look up appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too.")
-            : showAll
-            ? "People and companies you look up appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too."
-            : "People you look up appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too."));
-    const browse = h("div", { "data-el-enrich": "" }, h("div", { className: "el-enrich-page" },
-      h("header", { className: "el-enrich-head" }, h("h1", { className: "el-enrich-brand" },
-        h("svg", { viewBox: "0 0 330 60", role: "img", "aria-label": "Enrich Layer" }, LOGOTYPE_PATHS.map(([tag, attrs], i) => h(tag, { key: i, ...attrs }))))),
-      apiKey ? null : h(KeyCard, { onSaved: focusSearch }),
-      // One toolbar row: the search field (Enter looks up), Look up, then one tight cluster of icon controls: Don't share,
-      // All | Mine | Team (whose lookups), Settings.
-      h("div", { className: "el-enrich-toolbar" },
-        h("form", { role: "search", onSubmit: submit, ref: formRef },
-          // Buzz's SearchField, capsule variant (search-field.css .search-field), drawn here with core tokens because
-          // the plugin ui exposes no SearchField: magnifier, a plain search input, Clear while there is text, and Look up
-          // inside at the end, enabled once there is text (Enter submits too).
-          h("label", { className: "el-enrich-search", "data-search-field": "" },
-            h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
-              h("circle", { cx: 11, cy: 11, r: 7 }), h("path", { d: "m20 20-3.5-3.5" })),
-            h("input", { ref: inputRef, type: "search", value: query, disabled: !apiKey, enterKeyHint: "search", placeholder: SEARCH_PLACEHOLDER, "aria-label": SEARCH_LABEL,
-              autoCorrect: "off", autoCapitalize: "none", spellCheck: false,
-              "aria-invalid": invalid ? "true" : undefined, onChange: (event) => { setQuery(event.target.value); setProblem(""); } }),
-            query ? h("button", { type: "button", className: "el-enrich-clear", "data-search-clear": "", "aria-label": "Clear search", title: "Clear",
-              onClick: () => { setQuery(""); setProblem(""); inputRef.current?.focus?.(); } },
-              h("svg", { viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", "aria-hidden": "true" }, h("path", { d: "M4.5 4.5l7 7M11.5 4.5l-7 7" }))) : null,
-            h("button", { type: "submit", className: "el-enrich-search-submit", "data-search-submit": "", disabled: !apiKey || !query.trim() }, "Look up"))),
-
-        h("div", { className: "el-enrich-tools" },
-          // Don't share this lookup: the next lookup stays in the Personal history and is not shared; it then goes back off.
-          teamSharing && h("button", { type: "button", className: "el-enrich-incognito", "data-private-toggle": "", "aria-pressed": isPrivate ? "true" : "false",
-            "aria-label": isPrivate ? "This lookup won't be shared" : "Don't share this lookup", title: isPrivate ? "This lookup won't be shared" : "Don't share this lookup",
-            onClick: () => setPrivate(!isPrivate) }, h(IncognitoIcon)),
-          h("div", { className: "el-enrich-segmented", role: "group", "aria-label": "Whose lookups" },
-            WHOSE_VIEWS.map(([id, text, tip]) => h("button", { key: id, type: "button", "data-view": id,
-              "aria-pressed": view === id ? "true" : "false", title: tip, onClick: () => setView(id) }, text))),
-          apiKey ? h(SettingsMenu, { hasHistory: shown > 0 || companyEntries.length > 0 }) : null)),
-      view === "team" ? teamSection : kind === "companies" ? companySection : historySection));
-    if (!canPanel || !tabs.length) return h("div", { style: { height: "100%", overflow: "auto" } }, browse);
-    // Buzz's own panel workspace beside the history: its tabs, Close and resize handle (the width is remembered
-    // per community by useSplit). Narrow panes show the panel over the list.
-    const labelFor = (key) => (key.startsWith("company:") ? companyHistory.get(key)?.company.name ?? key.slice(8) : personLabel(key, entries));
-    return h("div", { ref: split.ref, className: "el-enrich-split", "data-panel-open": "" },
-      browse,
-      h("aside", { className: "el-enrich-panel", "aria-label": "Enrich Layer profile" },
-        split.handle,
-        h(panelUi.Workspace, {
-          label: "Enrich Layer profiles",
-          value: tab ?? tabs.at(-1),
-          select: setTab,
-          items: tabs.map((key) => ({ id: key, label: labelFor(key), content: h(key.startsWith("company:") ? CompanyDetail : Detail, { key, entryKey: key, onOpenPerson: open, onOpenCompany: open }), close: () => close(key) })),
-        })));
-  }
-
-  // ---- Enrich links under messages ----
-  // Buzz's message accessory (conversation.registerAccessory, placement "message"; upstream
-  // src/features/conversation/contracts.ts ComposerAccessory) draws them under the message, after its reactions. Nothing is looked up until a click; a click opens the person in Enrich Layer's panel beside the
-  // conversation (ctx.panels.requestOpen, else the accessory's own open), else on the Enrich Layer page.
-
-  // The viewer's own email addresses, from their Buzz profile, read once per session and only for a message with an email.
-  let ownEmails = null;
-  let ownEmailsRead = null;
-  let ownVersion = 0;
-  const ownListeners = new Set();
-  const subscribeOwn = (listener) => { ownListeners.add(listener); return () => ownListeners.delete(listener); };
-  function readOwnEmails() {
-    if (ownEmails || ownEmailsRead) return;
-    const settle = (emails) => { ownEmails = emails; ownVersion += 1; for (const listener of [...ownListeners]) listener(); };
-    const session = relaySession();
-    const viewer = session?.viewer;
-    const read = typeof session?.read === "function" ? session.read : session?.readRemote;
-    if (!HEX64.test(viewer ?? "") || typeof read !== "function") { settle(new Set()); return; }
-    let timer;
-    ownEmailsRead = Promise.race([
-      Promise.resolve().then(() => read.call(session, [{ kinds: [0], authors: [viewer], limit: 1 }])).then((events) => ownEmailsFrom(events, viewer), () => new Set()),
-      new Promise((resolve) => { timer = setTimeout(() => resolve(new Set()), 2_000); }),
-    ]).then((emails) => { clearTimeout(timer); settle(emails); });
-  }
-
-  /** The conversation Buzz shows now (its navigation's current place), or undefined: a link in a message has no channel. */
-  function shownChannelId() {
-    try {
-      const target = ctx.navigation?.snapshot?.()?.entry?.target;
-      return target?.kind === "conversation" && typeof target.channelId === "string" ? target.channelId : undefined;
-    } catch { return undefined; }
-  }
-
-  /**
-   * Opens one person beside the conversation (the message's, else the one shown now), else on the Enrich Layer page
-   * with that person selected. Never throws.
-   */
-  function openPerson(key, { channelId = shownChannelId(), threadRootId, open } = {}) {
-    const target = personPanelTarget(key);
-    try { if (channelId && ctx.panels?.requestOpen?.({ target, channelId, ...(threadRootId ? { rootId: threadRootId } : {}) })) return; } catch {}
-    try { if (open?.(target)) return; } catch {}
-    try {
-      Promise.resolve(ctx.navigation?.open?.({ version: 1, kind: "plugin", pluginId: "enrichlayer.enrich", pageId: "enrich", params: { person: key } })).catch(() => {});
-    } catch {}
-  }
-
-  /**
-   * One message's text link for one person: [Enrich] before a lookup, [Enriching…] while it runs, [Retry] after a
-   * failure, and [View] once someone has looked them up (Personal history, or the team's copy opened this
-   * session), from the first frame; an older copy is asked again behind it, never shown as enriching. [Enrich] and
-   * [Retry] look the person up where they are (runFromBracket), without opening anything; [View] opens them beside the
-   * conversation. With several people or companies in the message, each text names its identifier. Tooltip and
-   * accessible name: Enrich <identifier> with Enrich Layer, or View <name> in Enrich Layer.
-   */
-  function MessageButton({ identifier, place, named, inline = false }) {
-    const entries = useHistory();
-    // The team's list once the page has read it: a teammate's shared lookup reads Open (nothing is read for a link).
-    const teamNow = useTeam();
-    const stored = entries.find((item) => item.key === identifier.key);
-    const entry = (stored?.profile ? stored : null) ?? teamProfiles.get(identifier.key)?.entry ?? null;
-    const shared = !entry && teamNow.state === "ready" ? teamNow.rows.find((row) => row.key === identifier.key) : null;
-    // Wherever the lookup started (this link, another message, a panel, the page, the agent), from the shared state.
-    const state = lookupState(identifier.key, stored)?.state;
-    const run = bracketRuns.get(identifier.key);
-    const shown = run === "running" ? "looking" : entry || shared ? "done" : state === "loading" ? "looking"
-      : state === "error" || run === "failed" ? "failed" : "idle";
-    const name = entry ? profileSummary(entry.profile, entry).name : shared ? shared.name || shared.label : "";
-    const label = shown === "done" ? `View ${name} in Enrich Layer` : shown === "looking" ? `Enriching ${identifier.label}`
-      : shown === "failed" ? `Retry ${identifier.label}` : `Enrich ${identifier.label} with Enrich Layer`;
-    function activate() {
-      if (shown === "looking") return;
-      // A normal lookup: the Personal history, then the team's shared lookups, then Enrich Layer (saved and shared).
-      if (shown !== "done") { runFromBracket(identifier.key, () => lookup(identifier, { via: "page", background: true })); return; }
-      // An older copy is asked again behind the one opened.
-      lookup(identifier, { via: "page", background: true }).catch(() => {});
-      openPerson(identifier.key, place);
-    }
-    return h(BracketControl, { inline, state: shown, label, onActivate: activate }, messageLinkText(shown, named ? identifier.label : ""));
-  }
-
-  /**
-   * One bracketed text link: a button under a message, or, inline after a link inside Buzz's anchor, a span with
-   * role=button whose click, Enter or Space never reaches the anchor (the website does not open).
-   */
-  function BracketControl({ inline, state, label, onActivate, hook, children }) {
-    const common = { "data-state": state, "aria-busy": state === "looking" ? "true" : undefined, "aria-label": label, title: label, ...hook };
-    if (!inline) return h("button", { type: "button", ...common, onClick: (event) => { event.stopPropagation(); onActivate(); } }, children);
-    const activate = (event) => { event.preventDefault(); event.stopPropagation(); onActivate(); };
-    const ignore = (event) => { event.preventDefault(); event.stopPropagation(); };
-    return h("span", { role: "button", tabIndex: 0, className: "el-enrich-link-action", ...common, onClick: activate, onAuxClick: ignore,
-      onKeyDown: (event) => { if (event.key === "Enter" || event.key === " ") activate(event); } }, children);
-  }
-
-  /**
-   * The bracketed text of a message link, the Enrich Layer logomark before its word: [◧ Enrich], [◧ Enriching…],
-   * [◧ Retry], [◧ View], with the identifier when named. The mark is hidden from assistive technology.
-   */
-  function messageLinkText(shown, identifier) {
-    const words = { idle: "Enrich", looking: "Enriching", failed: "Retry", done: "View" }[shown];
-    return h(React.Fragment, null, "[", h(BracketMark), `${words}${identifier ? ` ${identifier}` : ""}`, shown === "looking" ? h(EnrichingDots) : null, "]");
-  }
-  /**
-   * The ellipsis after Enriching: three dots appearing one by one (. .. ...) in a slot of fixed width, so the line never
-   * moves; the text is a static … (shown instead with reduced motion), the moving dots are drawn by the stylesheet.
-   */
-  function EnrichingDots() {
-    return h("span", { className: "el-enrich-dots", "aria-hidden": "true" },
-      h("span", { className: "el-enrich-dots-static" }, "…"), h("span", { className: "el-enrich-dot" }), h("span", { className: "el-enrich-dot" }), h("span", { className: "el-enrich-dot" }));
-  }
-  function BracketMark() {
-    return h("svg", { className: "el-enrich-mark", viewBox: "0 0 60 60", "aria-hidden": "true", focusable: "false" },
-      LOGOMARK_COLOUR_PATHS.map(([tag, attrs], i) => h(tag, { key: i, ...attrs })));
-  }
-
-  /** The link menu's icon: the Enrich glyph at Buzz's 16px menu icon size. */
-  function LinkMenuIcon() {
-    return h("svg", { viewBox: "0 0 60 60", width: 16, height: 16, fill: "currentColor", "aria-hidden": "true" }, LOGOMARK_PATHS.map(([tag, attrs], i) => h(tag, { key: i, ...attrs })));
-  }
-
-  /**
-   * One message's text link for one company website, as a person's: [Enrich] (tooltip Enrich <domain> with Enrich
-   * Layer), or [View] once its full profile has been looked up (View <company> in Enrich Layer); a free summary alone
-   * reads [Enrich]. [Enrich] searches (no credits) and gets the full profile where it is (enrichCompanyKey), reading
-   * [Enriching…] until both are done; [View] opens the company, as it does when there was no full profile to get.
-   */
-  function CompanyButton({ website, place, named, inline = false }) {
-    const companies = useCompanies();
-    useSyncExternalStore(subscribePending, () => pendingVersion);
-    const search = useCompanySearch(website.key);
-    const entry = companyEntryFor(companies, website.key);
-    const profileKey = entry?.key ?? website.key;
-    // The free summary alone is not enriched: [Enrich] until the full profile is kept (or a teammate's opened).
-    const done = companyEnriched(entry) || teamCompanies.has(profileKey);
-    const profile = companyPending.get(profileKey);
-    const run = bracketRuns.get(website.key);
-    const shown = run === "running" ? "looking" : done ? "done" : search?.state === "loading" || profile?.state === "loading" ? "looking"
-      : search?.state === "failed" || profile?.state === "error" || run === "failed" ? "failed" : run === "answered" ? "done" : "idle";
-    const name = entry?.company.name ?? teamCompanies.get(profileKey)?.company.name ?? website.label;
-    const label = shown === "done" ? `View ${name} in Enrich Layer` : shown === "looking" ? `Enriching ${website.label}`
-      : shown === "failed" ? `Retry ${website.label}` : `Enrich ${website.label} with Enrich Layer`;
-    function activate() {
-      if (shown === "looking") return;
-      if (shown === "done") openPerson(website.key, place);
-      else runFromBracket(website.key, () => enrichCompanyKey(website.key));
-    }
-    return h(BracketControl, { inline, state: shown, label, hook: { "data-company-button": website.domain }, onActivate: activate },
-      messageLinkText(shown, named ? website.label : ""));
-  }
-
-  /** Buzz's globe link icon (Tabler's world outline, as Buzz's GlobeIcon), 1em. */
-  function GlobeIcon() {
-    return h("svg", { className: "el-enrich-link-icon", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
-      GLOBE_PATHS.map((d) => h("path", { key: d, d })));
-  }
-  /**
-   * A profile or company website link in a message, as Buzz draws a bare web link (LinkLabel): the globe and the URL,
-   * shortened past 45 characters to its first 34 and last 10, the icon kept with the first character. Then, in a
-   * message and with a key saved, a non-breaking space and [Enrich] / [Enriching…] / [Retry] / [View].
-   * A labeled link shows its URL: Buzz gives renderers no label. A composer or preview (interactive false) draws the
-   * link only.
-   */
-  function EnrichLink({ url, interactive }) {
-    const apiKey = useKey();
-    const key = webLinkKey(url);
-    const characters = Array.from(url);
-    const text = characters.length > 45 ? `${characters.slice(0, 34).join("")}…${characters.slice(-10).join("")}` : url;
-    const link = h("span", { className: "el-enrich-link-url", "data-link-kind": "web" },
-      h("span", { className: "el-enrich-link-lead" }, h(GlobeIcon), characters[0] ?? ""), text.slice((characters[0] ?? "").length));
-    if (!interactive || !apiKey || !key) return link;
-    const bracket = key.startsWith("company:")
-      ? h(CompanyButton, { website: { key, domain: key.slice("company:".length), label: key.slice("company:".length) }, place: {}, inline: true })
-      : h(MessageButton, { identifier: parseIdentifier(url), place: {}, inline: true });
-    return h(React.Fragment, null, link, " ", bracket);
-  }
-
-  /**
-   * In a person's panel opened from an email: Look up <domain>, the company of the address (a company website, not
-   * the viewer's own domain), opened in this panel's place.
-   */
-  function EmailCompanyOffer({ email, context }) {
-    useSyncExternalStore(subscribeOwn, () => ownVersion);
-    useEffect(() => { readOwnEmails(); }, []);
-    const domain = websiteDomain(email.split("@")[1] ?? "");
-    if (!domain || !isCompanySite(domain) || !ownEmails || [...ownEmails].some((own) => own.split("@")[1] === domain)) return null;
-    const key = `company:${domain}`;
-    const open = () => {
-      const target = personPanelTarget(key);
-      try { if (context?.push?.(target) || context?.open?.(target)) return; } catch {}
-      openPerson(key, { channelId: context?.channelId, threadRootId: context?.rootId });
-    };
-    return h("div", { className: "el-enrich-row-actions", "data-email-company": domain },
-      h(Button, { title: `Look up ${domain} in Enrich Layer`, onClick: open }, `Look up ${domain}`));
-  }
-
-  function MessageButtons({ message, channelId, threadRootId, open }) {
-    const apiKey = useKey();
-    useSyncExternalStore(subscribeOwn, () => ownVersion);
-    const skipped = !message || message.diff || message.agentEnvelope || message.audience === "agents" || message.pluginRequest;
-    const text = skipped ? "" : message.forward?.note ?? message.content;
-    // Links carry their own [Enrich] where Buzz lets plugins draw links (registerLink); only emails, which Buzz draws
-    // as text, keep a line under the message there. An email's company is offered in the person's panel.
-    const identifiers = React.useMemo(() => (apiKey ? messageIdentifiers(text, { ownEmails }) : [])
-      .filter((identifier) => !linksInline || identifier.kind === "email"), [apiKey, text, ownVersion]);
-    const websites = React.useMemo(() => (apiKey && !linksInline ? messageWebsites(text, { ownEmails, emails: false }) : []), [apiKey, text, ownVersion]);
-    const hasEmail = identifiers.some((identifier) => identifier.kind === "email");
-    useEffect(() => { if (hasEmail) readOwnEmails(); }, [hasEmail]);
-    // An email waits for the viewer's own addresses (once a session), so their own never flashes up.
-    if ((!identifiers.length && !websites.length) || (hasEmail && !ownEmails)) return null;
-    const place = { channelId, threadRootId, open };
-    const named = identifiers.length + websites.length > 1;
-    return h("div", { "data-el-enrich-message": "", role: "group", "aria-label": "Enrich Layer" },
-      identifiers.map((identifier) => h(MessageButton, { key: identifier.key, identifier, place, named })),
-      websites.map((website) => h(CompanyButton, { key: website.key, website, place, named })));
-  }
-  /** A failure while drawing the buttons leaves the message as Buzz drew it. */
-  class MessageButtonsBoundary extends React.Component {
-    constructor(props) { super(props); this.state = { failed: false }; }
-    static getDerivedStateFromError() { return { failed: true }; }
-    componentDidCatch() {}
-    render() { return this.state.failed ? null : h(MessageButtons, this.props); }
-  }
-  function EnrichMessageAccessory(props) {
-    return h(MessageButtonsBoundary, props);
-  }
-
-  /** One person in Buzz's panel beside the conversation, named by their profile once it is there. */
-  const useTabTitle = (() => { try { return typeof ctx.panels?.useTabTitle === "function" ? ctx.panels.useTabTitle : null; } catch { return null; } })();
-  function PersonPanel({ target, context }) {
-    const linked = String(target).startsWith(PERSON_PANEL_PREFIX) ? null : webLinkKey(target);
-    const key = personKey(target) ?? (linked?.startsWith("company:") ? null : linked);
-    const company = key ? null : companyKey(target) ?? linked;
-    // Opened from a profile link's link menu: the same lookup as the message's button (history, the team, then Enrich
-    // Layer); the panel shows it looking from the first frame.
-    const linkedPerson = key && linked ? parseIdentifier(target) : null;
-    useEffect(() => {
-      if (!linkedPerson || lookupState(key, history.get(key))?.state === "loading") return;
-      lookup(linkedPerson, { via: "page", background: true }).catch(() => {});
-    }, [target]);
-    const entries = useHistory();
-    const companies = useCompanies();
-    useTeam();
-    useTabTitle?.(key ? personLabel(key, entries) : company ? companies.find((item) => item.key === company)?.company.name ?? company.slice(8) : "Enrich Layer");
-    if (company) {
-      // A person at this company opens in this panel's place, else beside the conversation or on the page.
-      const openPersonHere = (personKeyToOpen) => {
-        const target = personPanelTarget(personKeyToOpen);
-        try { if (context?.push?.(target) || context?.open?.(target)) return; } catch {}
-        openPerson(personKeyToOpen, { channelId: context?.channelId, threadRootId: context?.rootId });
-      };
-      return h(CompanyDetail, { entryKey: company, onOpenPerson: openPersonHere });
-    }
-    const companyOffer = key?.startsWith("email:") ? h(EmailCompanyOffer, { email: key.slice("email:".length), context }) : null;
-    return key ? h(Detail, { entryKey: key, starting: linkedPerson, companyOffer })
-      : h("div", { "data-el-enrich": "", className: "el-enrich-detail" }, h("p", { className: "el-enrich-note" }, "This link does not name a person."));
-  }
-
-  // Profile and company website links get [Enrich] inline, after the link inside Buzz's anchor. The order wins over
-  // Buzz's catch-all web link (100) and leaves links another renderer claims at the default band (0) or lower to it.
-  let linksInline = false;
-  try {
-    if (typeof ctx.conversation?.registerLink === "function") {
-      ctx.conversation.registerLink({ id: "enrich-links", title: "Enrich Layer", matches: (url) => webLinkKey(url) !== null, order: 50,
-        className: "el-enrich-link", component: EnrichLink });
-      linksInline = true;
-    }
-  } catch {}
-  try {
-    ctx.conversation?.registerAccessory?.({ id: "enrich-people", title: "Enrich Layer", placement: "message", component: EnrichMessageAccessory });
-  } catch {}
-  try {
-    // Its own targets, and web links to a profile or a company website, whose link menu offers Enrich profile.
-    const personPanel = { id: "person", title: "Enrich Layer", component: PersonPanel,
-      matches: (target) => (String(target).startsWith(PERSON_PANEL_PREFIX) ? personKey(target) !== null || companyKey(target) !== null : webLinkKey(target) !== null) };
-    const linkMenu = { label: "Enrich profile", icon: LinkMenuIcon };
-    // A Buzz without link menu actions may refuse the field: the panel is registered without it there.
-    try { ctx.panels?.register?.({ ...personPanel, linkMenu }); } catch { ctx.panels?.register?.(personPanel); }
-  } catch {}
-
-  ctx.pages.register({
-    id: "enrich",
-    title: "Enrich Layer",
-    layout: "workspace",
-    icon: PAGE_ICON,
-    primary: true,
-    route: { version: 1, validate: (params) => personKey(params?.person) !== null || companyKey(params?.person) !== null },
-    component: EnrichPage,
-  });
-}
+// src/index.ts
+var inject = [
+	"react",
+	"pages",
+	"panels",
+	"host",
+	"relay",
+	"agents",
+	"conversation",
+	"navigation"
+];
+export { ACCOUNT_PROBLEMS, AGENT_MAX_POSTS, AGENT_MAX_SERIES, ALL_SECTIONS, API_URL, ASK_AGENT_STORAGE, COMPANY_ERROR_STATES, COMPANY_HISTORY_EVENT, COMPANY_HISTORY_MAX, COMPANY_HISTORY_MAX_CHARS, COMPANY_HISTORY_STORAGE, COMPANY_LOGO_URL, COMPANY_OPTIONAL_SECTIONS, COMPANY_SEARCH_URL, COMPANY_URL, CONFIRM_TIMEOUT_MS, ENRICH_CSS, ERROR_STATES, EnrichError, FRESH_MAX_AGE_SECONDS, HISTORY_EVENT, HISTORY_MAX, HISTORY_MAX_CHARS, HISTORY_STORAGE, HISTORY_TRIMMED_ACTIVITIES, KEY_STORAGE, LOOKUP_TIMEOUT_MS, MAX_AGE_SECONDS, MESSAGE_MAX_IDENTIFIERS, NOT_COMPANY_SITES, OPTIONAL_SECTIONS, PAGE_ICON, PERSON_PANEL_PREFIX, PRIVACY_URL, TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_STORAGE, TEAM_EVENT_MAX_BYTES, TEAM_INDEX_D, TEAM_KIND, TEAM_LOOKUP_D, TEAM_SHARING_STORAGE, TERMS_URL, VIEW_STORAGE, agentCompany, agentProfile, apply, companyDomain, companyEmployeeCount, companyEnriched, companyEntryKey, companyErrorState, companyHasDomain, companyKey, companyLocation, companyLogoRequest, companyLookupEvent, companyNameKey, companyPageUrl, companyProfileRequest, companyProfileSections, companyProfileSummary, companySearchRequest, companySize, companySummaryProfile, createBackoff, createCompanyHistory, createHistory, creditCostOf, creditText, dateRange, dayOf, durationText, fitCompanyHistory, fitHistory, followsTeamDefault, formatDate, formatDay, indexEvent, inject, isCompanySite, locationText, lookupCompanyProfile, lookupEvent, lookupPerson, messageIdentifiers, messageWebsites, ownEmailsFrom, parseCompanyLookupEvent, parseCompanyQuery, parseIdentifier, parseLookupEvent, peopleFrom, personKey, personPanelTarget, personRequest, pickCompany, postsNewestFirst, profileImage, profileSections, profileSummary, readAskAgent, readKey, readTeamDefaults, readTeamSharing, registrableDomain, removeKey, saveKey, searchCompanies, seriesPoints, teamCompanyProfile, teamProfile, teamRows, timeAgo, unwrapInput, webLinkKey, websiteDomain, withHandleLabel };
