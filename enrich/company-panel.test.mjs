@@ -161,7 +161,7 @@ test("company panel: People at <Company> lists people from the history (by their
   }
 });
 
-test("company panel: Other websites only when the company has alternatives; with nothing beyond the header, the logomark and No more company data", async () => {
+test("company panel: Other websites only when the company has alternatives; a free summary never says No more company data; a full profile with nothing beyond the header ends with the logomark and No more company data", async () => {
   const { dom, restore } = installDom();
   try {
     const withAlternatives = { ...NORTHWIND, domain: { resolved: "northwind.example.com", original: "northwind.example.com", alternatives: ["northwind.io"] } };
@@ -176,6 +176,13 @@ test("company panel: Other websites only when the company has alternatives; with
     dom.window.localStorage.removeItem(COMPANY_HISTORY_STORAGE);
     shown = await openCompanyPanel(plain, dom, "company:northwind.example.com");
     assert.equal(shown.panel().querySelector('[data-section="Other websites"]'), null);
+    assert.equal(shown.panel().querySelector("[data-empty-detail]"), null, "a free summary is not the end of the company's data");
+    assert.ok(shown.panel().querySelector("[data-no-company-page]"), "without a company page, it says only the summary is available");
+    await act(async () => shown.root.unmount());
+
+    dom.window.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([{ key: "company:northwind.example.com", at: Date.UTC(2026, 11, 3),
+      company: { name: "Northwind Analytics", domain: { resolved: "northwind.example.com", original: "northwind.example.com", alternatives: [] } }, profile: { name: "Northwind Analytics" } }]));
+    shown = await openCompanyPanel(fakeBuzz({ respond: companyApi([]) }), dom, "company:northwind.example.com");
     const empty = shown.panel().querySelector("[data-empty-detail]");
     assert.equal(empty.textContent, "No more company data");
     assert.equal(empty.querySelector("svg.el-enrich-detail-empty-mark").getAttribute("aria-hidden"), "true");

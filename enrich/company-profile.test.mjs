@@ -311,6 +311,88 @@ test("errors: a failed profile says why with Retry and keeps the free summary; R
   }
 });
 
+/** A company summary as Enrich Layer before 1.17.0 saved it: the free search's fields, no company page URL, no profile. */
+const OLD_SUMMARY = { key: "company:brightline.example", at: Date.UTC(2026, 10, 20), durationMs: 900,
+  company: { name: "Brightline Robotics", logoUrl: "", domain: { resolved: "brightline.example", original: "brightline.example", alternatives: [] },
+    industry: "Robotics", employeeCount: 140, location: { city: "Pittsburgh", state: "Pennsylvania", country: "US" } } };
+/** The message line under "See https://brightline.example", drawn without clicking: its [Enrich] / [View] button. */
+async function companyLink(buzz, dom) {
+  const accessory = buzz.registered.accessories.find((item) => item.placement === "message");
+  const root = createRoot(dom.window.document.getElementById("root"));
+  await act(async () => root.render(h(accessory.component, { channelId: "chan-1", message: { id: "m1", content: "See https://brightline.example" }, canOpen: () => true, open: () => false })));
+  await flush();
+  return { root, button: () => dom.window.document.querySelector("[data-el-enrich-message] [data-company-button]") };
+}
+
+test("upgrade: a summary saved before 1.17.0 reads [Enrich]; its panel finds its company page (free), gets the full profile once with Loading full profile… over the summary, replaces the entry and reads [View]", async () => {
+  const { dom, restore } = installDom();
+  try {
+    dom.window.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([OLD_SUMMARY]));
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const answer = api();
+    const buzz = fakeBuzz({ respond: async (req) => { if (new URL(req.url).pathname === "/v3/company") await held; return answer(req); } });
+    apply(buzz.ctx);
+    const link = await companyLink(buzz, dom);
+    assert.deepEqual([link.button().textContent, link.button().dataset.state], ["[Enrich]", "idle"], "a summary alone is not enriched");
+
+    // Opened from the history row (no [Enrich] click): the summary at once, its location formatted, the profile loading.
+    const { root, el } = await openPanel(buzz, dom, "company:brightline.example");
+    assert.deepEqual(paths(buzz.requests), ["/v3/company/logo", "/v3/company"], "the free search for its company page, then the Company API");
+    assert.equal(new URL(buzz.requests[1].url).searchParams.get("url"), PAGE);
+    assert.equal(el.querySelector("[data-company-enriching]").textContent, "Loading full profile…");
+    assert.equal(el.querySelector("[data-company-location]").textContent, "Pittsburgh, Pennsylvania, US");
+    assert.equal(el.querySelector("[data-empty-detail]"), null, "never No more company data while the full profile loads");
+    assert.equal(link.button().textContent, "[Enriching…]");
+
+    release();
+    await flush();
+    assert.ok(el.querySelector("[data-company-profile]"), "the full profile replaces the summary");
+    assert.deepEqual([...el.querySelectorAll("[data-section]")].map((s) => s.dataset.section).slice(0, 4), ["About", "Details", "Headcount", "Offices"]);
+    const saved = JSON.parse(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE));
+    assert.deepEqual([saved.length, saved[0].key, saved[0].sections, saved[0].profile.name, saved[0].company.pageUrl], [1, "company:brightline.example", "all", "Brightline Robotics", PAGE]);
+    assert.equal(link.button().textContent, "[View]");
+    await act(async () => root.unmount());
+
+    // The full entry is reused: reopening asks nothing.
+    const before = buzz.requests.length;
+    const again = await openPanel(buzz, dom, "company:brightline.example");
+    assert.ok(again.el.querySelector("[data-company-profile]"));
+    assert.equal(buzz.requests.length, before, "no new request for a full profile");
+    await act(async () => { again.root.unmount(); link.root.unmount(); });
+  } finally {
+    restore();
+  }
+});
+
+test("upgrade: a saved summary with its company page asks the Company API alone; a failure keeps the summary with Retry, is not asked again on reopening, and Retry gets it", async () => {
+  const { dom, restore } = installDom();
+  try {
+    dom.window.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([{ ...OLD_SUMMARY, company: { ...OLD_SUMMARY.company, pageUrl: PAGE } }]));
+    let status = 500;
+    const buzz = fakeBuzz({ respond: api(() => (status === 200 ? { status: 200, body: JSON.stringify(PROFILE) } : { status, body: "{}" })) });
+    apply(buzz.ctx);
+    let shown = await openPanel(buzz, dom, "company:brightline.example");
+    assert.deepEqual(paths(buzz.requests), ["/v3/company"], "the page URL kept with the summary: no search");
+    assert.ok(shown.el.querySelector("[data-company-profile-error]"), "says why");
+    assert.ok(shown.el.querySelector("[data-company]"), "the free summary stays");
+    assert.ok(shown.el.querySelector("[data-retry]"), "Retry");
+    assert.equal(shown.el.querySelector("[data-company-enriching]"), null);
+    assert.equal(shown.el.querySelector("[data-empty-detail]"), null, "never No more company data while the full profile can still be fetched");
+    await act(async () => shown.root.unmount());
+
+    shown = await openPanel(buzz, dom, "company:brightline.example");
+    assert.equal(buzz.requests.length, 1, "asked once a session; reopening waits for Retry");
+    status = 200;
+    await shown.click("[data-retry]");
+    assert.ok(shown.el.querySelector("[data-company-profile]"));
+    assert.equal(JSON.parse(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE))[0].sections, "all");
+    await act(async () => shown.root.unmount());
+  } finally {
+    restore();
+  }
+});
+
 test("reuse: a teammate's shared company profile opens with no Company API request; Private keeps a new one off the team", async () => {
   const { dom, restore } = installDom();
   try {

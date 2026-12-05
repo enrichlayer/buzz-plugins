@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { act } from "react";
-import { apply, KEY_STORAGE, ASK_AGENT_STORAGE, TEAM_SHARING_STORAGE, HISTORY_STORAGE, COMPANY_HISTORY_STORAGE, TEAM_KIND, lookupEvent, indexEvent, personPanelTarget } from "./plugin.js";
+import { apply, KEY_STORAGE, ASK_AGENT_STORAGE, TEAM_SHARING_STORAGE, HISTORY_STORAGE, COMPANY_HISTORY_STORAGE, COMPANY_URL, TEAM_KIND, lookupEvent, indexEvent, personPanelTarget } from "./plugin.js";
 
 {
   const boot = new JSDOM("<!doctype html><html><body></body></html>");
@@ -27,9 +27,12 @@ const MATE = "b".repeat(64);
 const PARADIGM = "https://www.paradigm.xyz/";
 const PROFILE = "https://www.example.com/in/dana-whitfield-demo/";
 const PROFILE_KEY = "profile:dana-whitfield-demo";
-const PARADIGM_CO = { companyName: "Paradigm", domain: { resolved: "paradigm.xyz", original: "paradigm.xyz", alternatives: [] }, industry: "Venture Capital" };
+const PARADIGM_PAGE = "https://www.example.com/company/paradigm";
+const PARADIGM_CO = { companyName: "Paradigm", domain: { resolved: "paradigm.xyz", original: "paradigm.xyz", alternatives: [] }, industry: "Venture Capital", pageUrl: PARADIGM_PAGE };
 const ok = (body) => ({ status: 200, body: JSON.stringify(body) });
-const companyApi = (found = [PARADIGM_CO]) => (request) => (request.url.includes("/company/logo") ? ok(found) : ok([]));
+// The free search (the logo endpoint finds `found`), and the Company API's full profile for a company page.
+const companyApi = (found = [PARADIGM_CO]) => (request) => (request.url.includes("/company/logo") ? ok(found)
+  : request.url.startsWith(`${COMPANY_URL}?`) ? ok({ name: "Paradigm", tagline: "Research-driven crypto investment" }) : ok([]));
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
 function installDom() {
@@ -112,14 +115,14 @@ test("inline status: a person's failure reads [Retry] on the same link in every 
     assert.deepEqual([first.text(), second.text()], ["[Enriching…]", "[Enriching…]"]);
     slow.resolve();
     await flush();
-    assert.deepEqual([first.text(), second.text()], ["[Enriched]", "[Enriched]"]);
+    assert.deepEqual([first.text(), second.text()], ["[View]", "[View]"]);
     assert.equal(buzz.requests.length, 2);
   } finally {
     restore();
   }
 });
 
-test("inline status: a lookup the agent starts reads [Enriching…] on the link, then [Enriched]", async () => {
+test("inline status: a lookup the agent starts reads [Enriching…] on the link, then [View]", async () => {
   const { dom, restore } = installDom();
   try {
     const slow = deferred();
@@ -131,7 +134,7 @@ test("inline status: a lookup the agent starts reads [Enriching…] on the link,
     slow.resolve();
     await done;
     await flush();
-    assert.equal(link.text(), "[Enriched]");
+    assert.equal(link.text(), "[View]");
   } finally {
     restore();
   }
@@ -143,7 +146,7 @@ test("inline status: a person removed from the history in another window, or Cle
     const buzz = fakeBuzz({ respond: () => ok(fixture) });
     const link = await drawLink(buzz, dom, PROFILE);
     await link.click();
-    assert.equal(link.text(), "[Enriched]");
+    assert.equal(link.text(), "[View]");
     dom.window.localStorage.setItem(HISTORY_STORAGE, "[]");
     await act(async () => dom.window.dispatchEvent(new dom.window.StorageEvent("storage", { key: HISTORY_STORAGE })));
     assert.equal(link.text(), "[Enrich]");
@@ -167,7 +170,7 @@ async function clearHistoryOnPage(buzz, dom) {
   return root;
 }
 
-test("inline status: a company link reads [Enrich] → [Enriching…] → [Enriched]; a click again opens without a new search; a reload keeps it", async () => {
+test("inline status: a company link reads [Enrich] → [Enriching…] → [View]; a click again opens without a new search; a reload keeps it", async () => {
   const { dom, restore } = installDom();
   try {
     const slow = deferred();
@@ -181,13 +184,14 @@ test("inline status: a company link reads [Enrich] → [Enriching…] → [Enric
     assert.match(dom.window.document.querySelector("#panel").textContent, /Looking up paradigm\.xyz/);
     slow.resolve();
     await flush();
-    assert.deepEqual([link.text(), link.state()], ["[Enriched]", "done"]);
+    assert.deepEqual([link.text(), link.state()], ["[View]", "done"]);
+    assert.equal(buzz.requests.length, 2, "the search, then the full profile its panel asked for");
     await link.click();
-    assert.equal(buzz.requests.length, 1, "opened, not searched again");
+    assert.equal(buzz.requests.length, 2, "opened, not searched or enriched again");
     assert.equal(buzz.opened.length, 2);
     const reloaded = fakeBuzz({ respond: companyApi() });
     const again = await drawLink(reloaded, dom, PARADIGM, "b");
-    assert.equal(again.text(), "[Enriched]");
+    assert.equal(again.text(), "[View]");
   } finally {
     restore();
   }
@@ -205,21 +209,21 @@ test("inline status: a company search that fails reads [Retry] in every message,
     assert.ok(dom.window.document.querySelector("#panel [data-company-error]"), "the panel says why");
     answer = companyApi();
     await second.click();
-    assert.equal(buzz.requests.length, 2);
-    assert.deepEqual([first.text(), second.text()], ["[Enriched]", "[Enriched]"]);
+    assert.equal(buzz.requests.length, 3, "the failed search, the search again, then the full profile");
+    assert.deepEqual([first.text(), second.text()], ["[View]", "[View]"]);
   } finally {
     restore();
   }
 });
 
-test("inline status: a company found under another of its domains, or by the page or the agent, reads [Enriched]", async () => {
+test("inline status: a company found under another of its domains, or by the page or the agent, reads [View]", async () => {
   const { dom, restore } = installDom();
   try {
-    const alias = { companyName: "Paradigm", domain: { resolved: "paradigm.com", original: "paradigm.com", alternatives: ["paradigm.xyz"] } };
+    const alias = { companyName: "Paradigm", domain: { resolved: "paradigm.com", original: "paradigm.com", alternatives: ["paradigm.xyz"] }, pageUrl: PARADIGM_PAGE };
     const buzz = fakeBuzz({ respond: companyApi([alias]) });
     const link = await drawLink(buzz, dom, PARADIGM);
     await link.click();
-    assert.equal(link.text(), "[Enriched]");
+    assert.equal(link.text(), "[View]");
 
     const slow = deferred();
     const agent = fakeBuzz({ respond: async (request) => { await slow.promise; return companyApi()(request); } });
@@ -232,20 +236,20 @@ test("inline status: a company found under another of its domains, or by the pag
     slow.resolve();
     await done;
     await flush();
-    assert.equal(other.text(), "[Enriched]");
+    assert.equal(other.text(), "[View]");
   } finally {
     restore();
   }
 });
 
-test("inline status: a company another Enrich Layer instance looks up reads [Enriched] here at once", async () => {
+test("inline status: a company another Enrich Layer instance looks up reads [View] here at once", async () => {
   const { dom, restore } = installDom();
   try {
     const here = fakeBuzz({ respond: companyApi() });
     const link = await drawLink(here, dom, PARADIGM, "a");
     const there = fakeBuzz({ respond: companyApi() });
     await (await drawLink(there, dom, PARADIGM, "b")).click();
-    assert.equal(link.text(), "[Enriched]");
+    assert.equal(link.text(), "[View]");
   } finally {
     restore();
   }
@@ -257,18 +261,18 @@ test("inline status: Clear history clears companies too, links read [Enrich], an
     const buzz = fakeBuzz({ respond: companyApi() });
     const link = await drawLink(buzz, dom, PARADIGM);
     await link.click();
-    assert.equal(link.text(), "[Enriched]");
+    assert.equal(link.text(), "[View]");
     await clearHistoryOnPage(buzz, dom);
     assert.equal(dom.window.localStorage.getItem(COMPANY_HISTORY_STORAGE), null);
     assert.equal(link.text(), "[Enrich]");
-    assert.equal(buzz.requests.length, 1, "not searched again");
+    assert.equal(buzz.requests.length, 2, "the search and the full profile, not searched again");
     assert.match(dom.window.document.querySelector("#panel h1")?.textContent ?? "", /Paradigm/, "the panel still shows it");
   } finally {
     restore();
   }
 });
 
-test("inline status: a teammate's shared lookup reads [Enriched] once the team list arrives, and opens with no Enrich Layer request", async () => {
+test("inline status: a teammate's shared lookup reads [View] once the team list arrives, and opens with no Enrich Layer request", async () => {
   const { dom, restore } = installDom();
   try {
     dom.window.localStorage.setItem(TEAM_SHARING_STORAGE, "on");
@@ -282,10 +286,10 @@ test("inline status: a teammate's shared lookup reads [Enriched] once the team l
     await act(async () => root.render(h(buzz.registered.pages[0].component, {})));
     await flush();
     await flush();
-    assert.equal(link.text(), "[Enriched]");
+    assert.equal(link.text(), "[View]");
     await link.click();
     assert.equal(buzz.requests.length, 0);
-    assert.equal(link.text(), "[Enriched]");
+    assert.equal(link.text(), "[View]");
   } finally {
     restore();
   }
@@ -315,13 +319,13 @@ test("inline status: the full-colour Enrich Layer logomark sits inside the brack
       ["[Enrich]", "[", true, "true", 13],
       ["[Retry]", "[", true, "true", 13],
       ["[Enriching…]", "[", true, "true", 13],
-      ["[Enriched]", "[", true, "true", 13],
+      ["[View]", "[", true, "true", 13],
     ]);
-    assert.equal(bracket().getAttribute("aria-label"), "Open Dana Whitfield in Enrich Layer", "the accessible name stays the text");
+    assert.equal(bracket().getAttribute("aria-label"), "View Dana Whitfield in Enrich Layer", "the accessible name stays the text");
     assert.ok(mark().querySelector("polygon[fill='#688466']"), "the brand's greens");
     assert.equal(mark().querySelector(".el-enrich-mark-face").getAttribute("fill"), "#f3eee8", "the cream faces");
     const anchor = dom.window.document.querySelector("#a a");
-    assert.ok(anchor.textContent.endsWith("/\u00a0[Enriched]"), "a non-breaking space keeps the bracket with the link");
+    assert.ok(anchor.textContent.endsWith("/\u00a0[View]"), "a non-breaking space keeps the bracket with the link");
   } finally {
     restore();
   }

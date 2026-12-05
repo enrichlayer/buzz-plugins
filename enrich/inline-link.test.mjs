@@ -173,21 +173,25 @@ test("inline link: a company website gets [Enrich] after a non-breaking space; a
   }
 });
 
-test("inline link: a company already looked up reads [Enriched], tooltip Open <company> in Enrich Layer", async () => {
+test("inline link: a company with its full profile kept reads [View], tooltip View <company> in Enrich Layer; its free summary alone reads [Enrich]", async () => {
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
     globalThis.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([{ key: "company:paradigm.xyz", at: DEC_3, company: { name: "Paradigm" } }]));
     const buzz = fakeBuzz();
-    const { root, bracket } = await renderLink(buzz, dom, PARADIGM);
-    assert.deepEqual([bracket().textContent, bracket().title, bracket().dataset.state], ["[Enriched]", "Open Paradigm in Enrich Layer", "done"]);
+    const summary = await renderLink(buzz, dom, PARADIGM);
+    assert.deepEqual([summary.bracket().textContent, summary.bracket().title, summary.bracket().dataset.state], ["[Enrich]", "Enrich paradigm.xyz with Enrich Layer", "idle"]);
+    await act(async () => summary.root.unmount());
+    globalThis.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([{ key: "company:paradigm.xyz", at: DEC_3, company: { name: "Paradigm" }, profile: { name: "Paradigm" } }]));
+    const { root, bracket } = await renderLink(fakeBuzz(), dom, PARADIGM);
+    assert.deepEqual([bracket().textContent, bracket().title, bracket().dataset.state], ["[View]", "View Paradigm in Enrich Layer", "done"]);
     await act(async () => root.unmount());
   } finally {
     restore();
   }
 });
 
-test("inline link: a profile link's bracket goes [Enrich] → [Enriching…] → [Enriched]; Enter and Space work, and with no conversation shown the Enrich Layer page opens", async () => {
+test("inline link: a profile link's bracket goes [Enrich] → [Enriching…] → [View]; Enter and Space work, and with no conversation shown the Enrich Layer page opens", async () => {
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
@@ -203,7 +207,7 @@ test("inline link: a profile link's bracket goes [Enrich] → [Enriching…] →
     assert.deepEqual(buzz.navigated, [{ version: 1, kind: "plugin", pluginId: "enrichlayer.enrich", pageId: "enrich", params: { person: "profile:dana-whitfield-demo" } }]);
     await act(async () => answer());
     await flush();
-    assert.deepEqual([bracket().textContent, bracket().title], ["[Enriched]", "Open Dana Whitfield in Enrich Layer"]);
+    assert.deepEqual([bracket().textContent, bracket().title], ["[View]", "View Dana Whitfield in Enrich Layer"]);
     const space = await key(" ");
     assert.equal(space.defaultPrevented, true, "Space does not scroll");
     assert.equal(buzz.requests.length, 1, "already looked up: only opens");
