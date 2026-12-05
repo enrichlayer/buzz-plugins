@@ -367,7 +367,7 @@ test("panel: Refresh asks Enrich Layer for a fresh profile (maxAgeSeconds=0), up
   }
 });
 
-test("page: Private (session only, off by default) saves a lookup to Personal only, marks it, keeps it private on Refresh, and Share with team publishes it once", async () => {
+test("page: Private (off by default, next lookup only) saves a lookup to Personal only, marks it, keeps it private on Refresh, and Share with team publishes it once", async () => {
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
@@ -382,7 +382,7 @@ test("page: Private (session only, off by default) saves a lookup to Personal on
     assert.equal(toggle().textContent, "Private");
     assert.equal(toggle().getAttribute("role"), "switch");
     assert.equal(toggle().getAttribute("type"), "button", "toggling never submits the search");
-    assert.equal(toggle().getAttribute("title"), "Private: save to your history only; not shared with your team");
+    assert.equal(toggle().getAttribute("title"), "Private: the next lookup is saved to your history only, not shared with your team");
     assert.equal(toggle().getAttribute("aria-checked"), "false", "off by default");
     assert.equal(toggle().hasAttribute("aria-pressed"), false);
     assert.ok(toggle().querySelector('.el-enrich-switch-track[aria-hidden="true"] .el-enrich-switch-thumb'), "a track and thumb");
@@ -411,6 +411,7 @@ test("page: Private (session only, off by default) saves a lookup to Personal on
     });
     await act(async () => doc.querySelector('form[role="search"]').dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
     await flush();
+    assert.equal(toggle().getAttribute("aria-checked"), "false", "the switch goes back off once the lookup is submitted");
     assert.equal(buzz.requests.length, 1);
     assert.equal(relay.sent.length, 0, "a private lookup publishes nothing");
     assert.equal(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE))[0].private, true);
@@ -433,13 +434,56 @@ test("page: Private (session only, off by default) saves a lookup to Personal on
     assert.equal(doc.querySelector(".el-enrich-item .el-enrich-private"), null);
     assert.equal(doc.querySelector("[data-workspace] button[data-share]"), null);
     assert.equal("private" in JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE))[0], false);
-    // The toggle is remembered while Buzz runs (a new page in the same session), never stored.
+    // Switched on and not yet used, it is remembered while Buzz runs (a new page in the same session), never stored.
+    await act(async () => toggle().click());
     await act(async () => root.unmount());
     root = createRoot(doc.getElementById("root"));
     await act(async () => root.render(h(component, {})));
     assert.equal(toggle().getAttribute("aria-checked"), "true");
     const stored = Array.from({ length: dom.window.localStorage.length }, (_, i) => dom.window.localStorage.key(i));
     assert.deepEqual(stored.filter((k) => !/history|api-key|plugin-version/.test(k)), [], "the toggle is not stored");
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("page: Private goes back off once a lookup is submitted, whether it is answered from the history, the team, Enrich Layer, or fails", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ key: "email:old@example.com", kind: "email", value: "old@example.com", label: "old@example.com", at: DEC_1, profile: { fullName: "Old Lookup" } }]));
+    const relay = fakeRelay([sharedLookup(ALICE, DANA, DEC_3, fixture), profileEvent(ALICE, "Alice Park", "")]);
+    let status = 200;
+    const buzz = fakeBuzz({ relay, panels: fakePanels, respond: () => (status === 200 ? { status, body: JSON.stringify(fixture) } : { status, body: "{}" }) });
+    const { root, doc, search } = await renderPage(buzz, dom);
+    const toggle = () => doc.querySelector('form[role="search"] button[data-private-toggle]');
+    const privateSearch = async (value) => {
+      await act(async () => toggle().click());
+      assert.equal(toggle().getAttribute("aria-checked"), "true");
+      await search(value);
+      assert.equal(toggle().getAttribute("aria-checked"), "false", `off again after looking up ${value}`);
+    };
+    await privateSearch("old@example.com");
+    assert.equal(doc.querySelector(".el-enrich-hint").textContent, "From your history");
+    await privateSearch("https://www.linkedin.com/in/dana-whitfield-demo/");
+    assert.equal(doc.querySelector(".el-enrich-hint").textContent, `From Alice Park's lookup · ${dayOf(DEC_3)}`);
+    assert.equal(buzz.requests.length, 0);
+    status = 503;
+    await privateSearch("failed@example.com");
+    assert.equal(buzz.requests.length, 1);
+    status = 200;
+    await privateSearch("new@example.com");
+    assert.equal(buzz.requests.length, 2);
+    const stored = JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE));
+    assert.equal(stored.find((entry) => entry.key === "email:failed@example.com").private, true, "the failed lookup was private");
+    assert.equal(stored.find((entry) => entry.key === "email:new@example.com").private, true, "the successful lookup was private");
+    assert.equal(relay.sent.length, 0);
+    // The next lookup, with the switch left off, is shared.
+    await search("next@example.com");
+    assert.equal(buzz.requests.length, 3);
+    assert.equal("private" in JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE)).find((entry) => entry.key === "email:next@example.com"), false);
+    assert.deepEqual(relay.sent.map(dOf), [TEAM_LOOKUP_D + "email:next@example.com", TEAM_INDEX_D]);
     await act(async () => root.unmount());
   } finally {
     restore();
