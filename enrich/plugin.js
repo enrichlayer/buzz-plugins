@@ -1,4 +1,4 @@
-export const VERSION = "1.7.2";
+export const VERSION = "1.8.0";
 // Enrich Layer for Buzz (plugin API v1, no build step).
 //
 // Looks up a person with the Enrich Layer v3 Person API (GET https://api.enrichlayer.com/v3/person), and a company
@@ -55,8 +55,13 @@ export const ALL_SECTIONS = "all";
 export const HISTORY_TRIMMED_ACTIVITIES = 5;
 /** Posts the agent tool returns, newest first. */
 export const AGENT_MAX_POSTS = 20;
-/** Which list the page shows, "personal" (the default) or "team", remembered on this computer. */
+/**
+ * Which list the page shows, "personal" (the default) or "team", and the Personal history's filter (All, the default,
+ * People or Companies), remembered on this computer as JSON { view, kind }.
+ */
 export const VIEW_STORAGE = "enrichlayer.enrich.view.v1";
+/** The Personal history's filter: [kind, label], All first (the default). */
+const HISTORY_KINDS = [["all", "All"], ["people", "People"], ["companies", "Companies"]];
 const REQUEST_TIMEOUT_MS = 30_000;
 /** How long the agent's lookup waits for the person to answer "Look up" before it counts as refused. */
 export const CONFIRM_TIMEOUT_MS = 120_000;
@@ -269,15 +274,47 @@ export function companyKey(value) {
 // ---------------------------------------------------------------------------------------------------------------
 // API key, settings and history (this computer only)
 
-/** "off" once the person turns off "Ask before my agent looks someone up"; anything else means on (the default). */
+/** "off" once the person turns off "Ask before my agent looks someone up"; any other stored value means on. Unset
+ * follows the organization default (TEAM_DEFAULTS_STORAGE), else on. */
 export const ASK_AGENT_STORAGE = "enrichlayer.enrich.ask-agent.v1";
-/** "on" once the person turns on "Share lookups with my community"; anything else means off (the default). */
+/** "on" once the person turns on "Share lookups with my community"; any other stored value means off. Unset follows
+ * the organization default (TEAM_DEFAULTS_STORAGE), else off. */
 export const TEAM_SHARING_STORAGE = "enrichlayer.enrich.team-sharing.v1";
+/**
+ * Organization defaults another plugin or the host app in the same Buzz may set, as JSON:
+ * { "enrich": { "share": boolean, "askAgent": boolean } }. A setting follows its default only while the person has
+ * never changed it (its own key is unset); values that are not booleans are ignored.
+ */
+export const TEAM_DEFAULTS_STORAGE = "enrichlayer.team-defaults.v1";
+/** The same-document event that says TEAM_DEFAULTS_STORAGE changed (the window `storage` event covers other documents). */
+export const TEAM_DEFAULTS_EVENT = "enrichlayer.team-defaults";
+/** { share?, askAgent? }: only the organization defaults that are booleans; {} when unset, unreadable or malformed. */
+export function readTeamDefaults(storage) {
+  try {
+    const enrich = JSON.parse(storage?.getItem(TEAM_DEFAULTS_STORAGE) ?? "null")?.enrich;
+    if (!enrich || typeof enrich !== "object") return {};
+    const defaults = {};
+    if (typeof enrich.share === "boolean") defaults.share = enrich.share;
+    if (typeof enrich.askAgent === "boolean") defaults.askAgent = enrich.askAgent;
+    return defaults;
+  } catch { return {}; }
+}
+/** "on" or "off" once the person chose, else null (the setting follows the organization default, if any). */
+function readExplicitSetting(storage, key) {
+  try { const value = storage?.getItem(key); return value === null || value === undefined ? null : value; } catch { return null; }
+}
 export function readAskAgent(storage) {
-  try { return storage?.getItem(ASK_AGENT_STORAGE) !== "off"; } catch { return true; }
+  const explicit = readExplicitSetting(storage, ASK_AGENT_STORAGE);
+  return explicit !== null ? explicit !== "off" : readTeamDefaults(storage).askAgent ?? true;
 }
 export function readTeamSharing(storage) {
-  try { return storage?.getItem(TEAM_SHARING_STORAGE) === "on"; } catch { return false; }
+  const explicit = readExplicitSetting(storage, TEAM_SHARING_STORAGE);
+  return explicit !== null ? explicit === "on" : readTeamDefaults(storage).share ?? false;
+}
+/** Whether a setting currently follows an organization default: the person never changed it and a default is set. */
+export function followsTeamDefault(storage, key) {
+  const field = key === ASK_AGENT_STORAGE ? "askAgent" : key === TEAM_SHARING_STORAGE ? "share" : null;
+  return field !== null && readExplicitSetting(storage, key) === null && typeof readTeamDefaults(storage)[field] === "boolean";
 }
 
 export function readKey(storage) {
@@ -1246,6 +1283,8 @@ ${R} [data-el-enrich].el-enrich-detail { height: 100%; overflow: auto; padding: 
 ${R} [data-el-enrich] .el-enrich-detail-head { display: flex; gap: var(--space-3, .75rem); align-items: center; margin-bottom: var(--space-4, 1rem); }
 ${R} [data-el-enrich] .el-enrich-detail-head h1 { font-size: var(--text-body-lg, 1rem); }
 ${R} [data-el-enrich] .el-enrich-private { display: inline-grid; place-items: center; vertical-align: -.125em; margin-inline-end: var(--space-1, .25rem); color: var(--text-subtle, #525252); }
+/* All: a Person or Company marker before the row's name (data-kind-marker), like the chips' pill. */
+${R} [data-el-enrich] .el-enrich-name[data-kind-marker]::before { content: attr(data-kind-marker); display: inline-block; margin-inline-end: var(--space-1h, .375rem); padding: 0 var(--space-1h, .375rem); border-radius: var(--radius-pill, 9999px); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); font-weight: var(--type-weight-normal, 400); }
 ${R} [data-el-enrich] .el-enrich-private svg { width: .875rem; height: .875rem; }
 /* Private switch: Buzz's switch (components.css .buzz-switch, .buzz-switch-control, .buzz-switch-thumb), label then track,
    the whole control one button as tall as Look up. On takes the Enrich Layer theme's accent when it is applied. */
@@ -1367,6 +1406,18 @@ export function apply(ctx) {
   // Stops the agent's confirmation notices when Buzz turns the plugin off or reloads it.
   const activation = new AbortController();
   ctx.effect?.(() => () => activation.abort());
+  // Organization defaults changed (another document, or this one): settings that follow them are re-read at once.
+  const settingsEvents = globalThis.window;
+  if (typeof settingsEvents?.addEventListener === "function") {
+    const onTeamDefaults = () => notifySettings();
+    const onStorage = (event) => { if (event?.key === TEAM_DEFAULTS_STORAGE || event?.key === null) notifySettings(); };
+    settingsEvents.addEventListener(TEAM_DEFAULTS_EVENT, onTeamDefaults);
+    settingsEvents.addEventListener("storage", onStorage);
+    ctx.effect?.(() => () => {
+      settingsEvents.removeEventListener(TEAM_DEFAULTS_EVENT, onTeamDefaults);
+      settingsEvents.removeEventListener("storage", onStorage);
+    });
+  }
 
   // ---- Team lookups (see "Team lookups" above) ----
   // The relay session while the community is connected: viewer, outbox and reads.
@@ -1772,10 +1823,11 @@ export function apply(ctx) {
     return { askAgent: readAskAgent(storage), teamSharing: readTeamSharing(storage) };
   }
   /** One on/off setting in the Settings menu: a switch with its label and a short note under it. */
-  function SettingSwitch({ label, note, checked, onChange }) {
+  function SettingSwitch({ label, note, checked, onChange, organizationDefault = false }) {
     return h("label", { className: "el-enrich-menu-switch" },
       h("input", { type: "checkbox", role: "switch", checked, onChange: (event) => onChange(event.target.checked) }),
-      h("span", null, h("span", { className: "el-enrich-menu-switch-label" }, label), h("span", { className: "el-enrich-menu-note" }, note)));
+      h("span", null, h("span", { className: "el-enrich-menu-switch-label" }, label), h("span", { className: "el-enrich-menu-note" }, note),
+        organizationDefault ? h("span", { className: "el-enrich-menu-note", "data-organization-default": "" }, "Set by your organization") : null));
   }
   const subscribeTeam = (listener) => { teamListeners.add(listener); return () => teamListeners.delete(listener); };
   function useTeam() {
@@ -1868,9 +1920,9 @@ export function apply(ctx) {
         h("div", { className: "el-enrich-menu-separator", role: "separator" }),
         h("div", { className: "el-enrich-menu-label" }, "Agent and team"),
         h(SettingSwitch, { label: "Ask before my agent looks someone up", note: "Your agent asks you in Buzz before it uses credits. People already in your history are answered without asking.",
-          checked: settings.askAgent, onChange: (on) => saveSetting(ASK_AGENT_STORAGE, on ? "on" : "off") }),
+          checked: settings.askAgent, organizationDefault: followsTeamDefault(storage, ASK_AGENT_STORAGE), onChange: (on) => saveSetting(ASK_AGENT_STORAGE, on ? "on" : "off") }),
         h(SettingSwitch, { label: "Share lookups with my community", note: "Your lookups are published to your Buzz community, without emails, phone numbers or posts, and you see theirs.",
-          checked: settings.teamSharing, onChange: (on) => { saveSetting(TEAM_SHARING_STORAGE, on ? "on" : "off"); readTeam(); } }),
+          checked: settings.teamSharing, organizationDefault: followsTeamDefault(storage, TEAM_SHARING_STORAGE), onChange: (on) => { saveSetting(TEAM_SHARING_STORAGE, on ? "on" : "off"); readTeam(); } }),
         h("div", { className: "el-enrich-menu-separator", role: "separator" }),
         h("div", { className: "el-enrich-menu-label" }, "History"),
         h("p", { className: "el-enrich-menu-note" }, settings.teamSharing
@@ -2036,11 +2088,11 @@ export function apply(ctx) {
         : h("p", { className: "el-enrich-note", role: "status" }, `Looking up ${entryKey.replace(/^company:/, "")}…`));
   }
   /** One company row (results and the Companies history): logo, name, website, industry, size and location. */
-  function CompanyRow({ company, at, current, onOpen }) {
+  function CompanyRow({ company, at, current, onOpen, marked = false }) {
     const domain = companyDomain(company);
     return h("li", null, h("button", { type: "button", className: "el-enrich-item", "data-company-row": domain || company.name, "aria-current": current ? "true" : undefined, onClick: onOpen },
       h(Avatar, { name: company.name, src: company.logoUrl, size: "sm" }),
-      h("span", { className: "el-enrich-name", title: company.name }, company.name),
+      h("span", { className: "el-enrich-name", title: company.name, "data-kind-marker": marked ? "Company" : undefined }, company.name),
       h("span", { className: "el-enrich-headline", title: company.industry || undefined }, join(domain, company.industry)),
       h("span", { className: "el-enrich-company el-enrich-col-wide" }, companySize(company)),
       h("span", { className: "el-enrich-id el-enrich-col-wide", title: company.location || undefined }, company.location),
@@ -2051,7 +2103,7 @@ export function apply(ctx) {
    * One history row: avatar, name, title, then company and identifier where the list is wide, and the time. A failed
    * lookup shows the error's title and, in place of the time, Retry.
    */
-  function HistoryRow({ entry, lookup, identifier, current, open, apiKey }) {
+  function HistoryRow({ entry, lookup, identifier, current, open, apiKey, marked = false }) {
     const failed = lookup?.state === "error" && !entry;
     const summary = entry ? profileSummary(entry.profile, entry) : null;
     const name = summary?.name ?? identifier.label;
@@ -2062,7 +2114,7 @@ export function apply(ctx) {
     const label = entry ? identifier.label : "";
     return h("li", { "data-failed": failed ? "" : undefined }, h("button", { type: "button", className: "el-enrich-item", "aria-current": current ? "true" : undefined, "data-state": entry ? "done" : lookup?.state, onClick: () => open(identifier.key) },
       h(Avatar, { name: summary?.name ?? identifier.value, src: summary?.avatar, size: "sm" }),
-      h("span", { className: "el-enrich-name", title: name },
+      h("span", { className: "el-enrich-name", title: name, "data-kind-marker": marked ? "Person" : undefined },
         entry?.private ? h("span", { className: "el-enrich-private", role: "img", "aria-label": "Private", title: "Private: not shared with your team" }, h(LockIcon)) : null,
         name),
       h("span", { className: "el-enrich-headline", title: headline || undefined }, headline),
@@ -2089,8 +2141,23 @@ export function apply(ctx) {
       h("span", { className: "el-enrich-time" }, timeAgo(row.at))));
   }
 
-  function readView() {
-    try { return storage?.getItem(VIEW_STORAGE) === "team" ? "team" : "personal"; } catch { return "personal"; }
+  /**
+   * The page's remembered choices in VIEW_STORAGE: { view: "personal" | "team", kind: "all" | "people" | "companies" }.
+   * Earlier versions stored the view alone as a plain "personal" or "team"; anything unreadable is Personal, All.
+   */
+  function readViewChoice() {
+    let raw = null;
+    try { raw = storage?.getItem(VIEW_STORAGE) ?? null; } catch {}
+    if (raw === "team" || raw === "personal") return { view: raw, kind: "all" };
+    let stored = null;
+    try { stored = JSON.parse(raw ?? "null"); } catch {}
+    return {
+      view: stored?.view === "team" ? "team" : "personal",
+      kind: HISTORY_KINDS.some(([id]) => id === stored?.kind) ? stored.kind : "all",
+    };
+  }
+  function saveViewChoice(choice) {
+    try { storage?.setItem(VIEW_STORAGE, JSON.stringify({ ...readViewChoice(), ...choice })); } catch {}
   }
 
   /** A person's name for a panel tab: the profile's name once there is one, else the identifier. */
@@ -2104,12 +2171,12 @@ export function apply(ctx) {
     const routeKey = personKey(navigation?.target?.route?.params?.person) ?? companyKey(navigation?.target?.route?.params?.person);
     const entries = useHistory();
     const companyEntries = useCompanies();
-    const [kind, setKind] = useState("people");
+    const [kind, setKindState] = useState(() => readViewChoice().kind);
     const [found, setFound] = useState(null);
     const apiKey = useKey();
     const teamList = useTeam();
     const { teamSharing } = useSettings();
-    const [view, setViewState] = useState(readView);
+    const [view, setViewState] = useState(() => readViewChoice().view);
     const [isPrivate, setPrivateState] = useState(privateMode);
     const setPrivate = (next) => { privateMode = next; setPrivateState(next); };
     const [note, setNote] = useState("");
@@ -2135,7 +2202,11 @@ export function apply(ctx) {
     }
     function setView(next) {
       setViewState(next);
-      try { storage?.setItem(VIEW_STORAGE, next); } catch {}
+      saveViewChoice({ view: next });
+    }
+    function setKind(next) {
+      setKindState(next);
+      saveViewChoice({ kind: next });
     }
     useEffect(() => { if (view === "team") readTeam(); }, [view, teamSharing]);
     useEffect(() => { if (routeKey) open(routeKey); }, [routeKey]);
@@ -2163,7 +2234,7 @@ export function apply(ctx) {
     // Company search: the results list over the history; a website with one exact match opens it at once.
     function searchCompany(companyQuery) {
       setNote("");
-      setKind("companies");
+      setKindState("companies"); // the results are listed under Companies; the remembered filter stays as chosen
       setFound({ query: companyQuery, state: "loading", companies: [] });
       findCompanies(companyQuery).then(({ companies }) => {
         setFound({ query: companyQuery, state: "ready", companies });
@@ -2213,8 +2284,12 @@ export function apply(ctx) {
           : h("p", { className: "el-enrich-empty" }, teamList.state === "unavailable"
             ? "Team lookups appear here when Buzz is connected to your community."
             : "Nobody on your team has looked anyone up yet. Lookups appear here, newest first, with who looked them up."));
-    const kindFilter = h("div", { className: "el-enrich-segmented", role: "group", "aria-label": "People or companies", "data-kind-filter": "" },
-      [["people", "People"], ["companies", "Companies"]].map(([id, label]) => h("button", { key: id, type: "button", "data-kind": id, "aria-pressed": kind === id ? "true" : "false", onClick: () => setKind(id) }, label)));
+    // All: people and companies in one list, newest first (lookups in flight stay on top), each with a kind marker.
+    const showAll = kind === "all";
+    const historyRows = showAll ? [...entries, ...companyEntries].sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0)) : entries;
+    const historyCount = pendingRows.length + historyRows.length;
+    const kindFilter = h("div", { className: "el-enrich-segmented", role: "group", "aria-label": "All, people or companies", "data-kind-filter": "" },
+      HISTORY_KINDS.map(([id, label]) => h("button", { key: id, type: "button", "data-kind": id, "aria-pressed": kind === id ? "true" : "false", onClick: () => setKind(id) }, label)));
     const companyHead = h("div", { className: "el-enrich-list-head", "aria-hidden": "true" },
       h("span", null), h("span", null, "Name"), h("span", null, "Website · industry"),
       h("span", { className: "el-enrich-col-wide" }, "Size"), h("span", { className: "el-enrich-col-wide" }, "Location"), h("span", { className: "el-enrich-time" }, ""));
@@ -2266,18 +2341,22 @@ export function apply(ctx) {
         apiKey ? h(SettingsMenu, { hasHistory: shown > 0 }) : null),
       view === "team" ? teamSection : kind === "companies" ? companySection : h("section", { "aria-label": "Lookup history" },
         h("div", { className: "el-enrich-caption" },
-          h("h2", null, shown ? `History · ${shown}` : "History"), kindFilter,
+          h("h2", null, historyCount ? `History · ${historyCount}` : "History"), kindFilter,
           h("p", { className: "el-enrich-hint", "data-invalid": invalid ? "" : undefined, "aria-live": "polite" }, status)),
-        shown
+        historyCount
           ? h("div", { className: "el-enrich-table" },
             h("div", { className: "el-enrich-list-head", "aria-hidden": "true" },
-              h("span", null), h("span", null, "Name"), h("span", null, "Title"),
-              h("span", { className: "el-enrich-col-wide" }, "Company"), h("span", { className: "el-enrich-col-wide" }, "Profile or email"),
+              h("span", null), h("span", null, "Name"), h("span", null, showAll ? "Title or website" : "Title"),
+              h("span", { className: "el-enrich-col-wide" }, showAll ? "Company or size" : "Company"), h("span", { className: "el-enrich-col-wide" }, showAll ? "Profile, email or location" : "Profile or email"),
               h("span", { className: "el-enrich-time" }, "Looked up")),
             h("ul", { className: "el-enrich-list" },
-              pendingRows.map((lookup) => h(HistoryRow, { key: lookup.identifier.key, entry: teamProfiles.get(lookup.identifier.key)?.entry ?? null, lookup, identifier: lookup.identifier, current: selected === lookup.identifier.key, open, apiKey })),
-              entries.map((entry) => h(HistoryRow, { key: entry.key, entry: entry.profile ? entry : null, lookup: lookupState(entry.key, entry), identifier: entry, current: selected === entry.key, open, apiKey }))))
-          : h("p", { className: "el-enrich-empty" }, "People you look up appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too."))));
+              pendingRows.map((lookup) => h(HistoryRow, { key: lookup.identifier.key, entry: teamProfiles.get(lookup.identifier.key)?.entry ?? null, lookup, identifier: lookup.identifier, current: selected === lookup.identifier.key, open, apiKey, marked: showAll })),
+              historyRows.map((entry) => (entry.key.startsWith("company:")
+                ? h(CompanyRow, { key: entry.key, company: entry.company, at: entry.at, current: selected === entry.key, onOpen: () => open(entry.key), marked: true })
+                : h(HistoryRow, { key: entry.key, entry: entry.profile ? entry : null, lookup: lookupState(entry.key, entry), identifier: entry, current: selected === entry.key, open, apiKey, marked: showAll })))))
+          : h("p", { className: "el-enrich-empty" }, showAll
+            ? "People and companies you look up appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too."
+            : "People you look up appear here, newest first. Ask your Buzz agent to \"enrich this contact\" and its lookups appear here too."))));
     if (!canPanel || !tabs.length) return h("div", { style: { height: "100%", overflow: "auto" } }, browse);
     // Buzz's own panel workspace beside the history: its tabs, Close and resize handle (the width is remembered
     // per community by useSplit). Narrow panes show the panel over the list.
