@@ -286,8 +286,8 @@ function eventDetailSource(event) {
 function storageEventKey(event) {
 	return "key" in event ? event.key : void 0;
 }
-/** A field the API's spec does not list, read by name: `value[key]` for an object, else undefined. */
-var unlistedField = (value, key) => isRecord(value) ? value[key] : void 0;
+/** A field read by name where no type lists it (one the API's spec omits, an error's): `value[key]` for an object, else undefined. */
+var fieldOf = (value, key) => isRecord(value) ? value[key] : void 0;
 /** JSON.parse of a value read as text, as JSON.parse reads it (its argument is converted with String; throws alike). */
 function parseJson(text) {
 	return JSON.parse(String(text));
@@ -2141,10 +2141,10 @@ function companyProfileSections(profile) {
 		subtitle: join(str(l?.line1) && locationText(l) ? str(l?.line1) : "", capital(str(l?.type).replace(/_/g, " ").toLowerCase()))
 	})), { limit: 5 });
 	const summary = p.funding?.summary ?? {};
-	const fundingLine = join(usd(summary.totalFundingAmountUsd) ? `${usd(summary.totalFundingAmountUsd)} raised` : "", count(summary.roundsCount, "round"), count(unlistedField(summary, "numberOfInvestors"), "investor"), str(summary.lastRoundType) ? `last round ${roundName(summary.lastRoundType)}${formatDate(summary.lastRoundDate) ? ` in ${formatDate(summary.lastRoundDate)}` : ""}` : "");
+	const fundingLine = join(usd(summary.totalFundingAmountUsd) ? `${usd(summary.totalFundingAmountUsd)} raised` : "", count(summary.roundsCount, "round"), count(fieldOf(summary, "numberOfInvestors"), "investor"), str(summary.lastRoundType) ? `last round ${roundName(summary.lastRoundType)}${formatDate(summary.lastRoundDate) ? ` in ${formatDate(summary.lastRoundDate)}` : ""}` : "");
 	const rounds = arr(p.funding?.rounds).filter(truthy).map((r) => ({
 		title: roundName(r.fundingType) || "Round",
-		subtitle: join(money(r.moneyRaised, r.currency), count(unlistedField(r, "numberOfInvestors"), "investor")),
+		subtitle: join(money(r.moneyRaised, r.currency), count(fieldOf(r, "numberOfInvestors"), "investor")),
 		meta: formatDate(r.announcedDate),
 		extra: arr(r.investors).map((i) => str(i?.name) && `${str(i?.name)}${i?.isLead === true ? " (lead)" : ""}`).filter(Boolean).join(", ")
 	}));
@@ -2860,7 +2860,32 @@ ${R} [data-el-enrich].el-enrich-dialog-body { display: grid; gap: var(--space-4,
 ${R} [data-el-enrich].el-enrich-dialog-body :is(form, p) { margin: 0; }
 ${R} [data-el-enrich] .el-enrich-menu-switch-label { display: block; font-weight: 500; }
 `;
+// src/host-ui.ts
+/** Whether a value from ctx.reflect.get("notices") has show: its signature is Buzz's, unchecked beyond that. */
+var isNotices = (value) => typeof fieldOf(value, "show") === "function";
+/** Whether a value from ctx.reflect.get("ui") has the five controls Enrich uses: their props are Buzz's, unchecked. */
+var isPluginUi = (value) => [
+	"Button",
+	"Input",
+	"Field",
+	"Switch",
+	"Dialog"
+].every((name) => typeof fieldOf(value, name) === "function");
 // src/apply.ts
+/** The message of an error thrown by saving a key (an Error's), or "". */
+function errorMessage(error) {
+	const message = fieldOf(error, "message");
+	return typeof message === "string" ? message : "";
+}
+var isWhoseView = (value) => WHOSE_VIEWS.some(([id]) => id === value);
+var isHistoryKind = (value) => HISTORY_KINDS.some(([id]) => id === value);
+/** Whether a history row is a company's: the company history keeps only company:<…> keys, the person history none. */
+var isCompanyEntry = (entry) => entry.key.startsWith("company:");
+/** An error's kind (an EnrichError's), or "" for an error without one. */
+function errorKind(error) {
+	const kind = fieldOf(error, "kind");
+	return typeof kind === "string" ? kind : "";
+}
 function apply(ctx) {
 	announceVersion();
 	const doc = globalThis.document;
@@ -2911,7 +2936,8 @@ function apply(ctx) {
 	if (typeof settingsEvents?.addEventListener === "function") {
 		const onTeamDefaults = () => notifySettings();
 		const onStorage = (event) => {
-			if (event?.key === "enrichlayer.team-defaults.v1" || event?.key === null) notifySettings();
+			const key = storageEventKey(event);
+			if (key === "enrichlayer.team-defaults.v1" || key === null) notifySettings();
 		};
 		settingsEvents.addEventListener(TEAM_DEFAULTS_EVENT, onTeamDefaults);
 		settingsEvents.addEventListener("storage", onStorage);
@@ -2990,7 +3016,8 @@ function apply(ctx) {
 				throw new Error("timeout");
 			}) ?? [];
 			const rows = teamRows(indexes);
-			await readPeople(session, [...rows.flatMap((row) => row.lookers.map((l) => l.pubkey)), ...HEX64.test(session.viewer ?? "") ? [session.viewer] : []]);
+			const viewer = session.viewer;
+			await readPeople(session, [...rows.flatMap((row) => row.lookers.map((l) => l.pubkey)), ...hex64(viewer) ? [viewer] : []]);
 			setTeam({
 				state: "ready",
 				rows,
@@ -3009,7 +3036,7 @@ function apply(ctx) {
 			kinds: [30315],
 			"#d": ["enrichlayer.enrich/lookup:" + identifier.key],
 			limit: 50
-		}]), 8e3, () => []) ?? []).map(parseLookupEvent).filter((item) => item?.profile && item.key === identifier.key).sort((a, b) => b.at - a.at)[0];
+		}]), 8e3, () => []) ?? []).map(parseLookupEvent).filter((item) => Boolean(item?.profile) && item?.key === identifier.key).sort((a, b) => b.at - a.at)[0];
 		if (!found) return null;
 		await readPeople(session, [found.pubkey]);
 		return {
@@ -3034,12 +3061,13 @@ function apply(ctx) {
 		try {
 			if (!readTeamSharing(storage) || entry.private || typeof outbox?.send !== "function" || outbox.supports?.(30315) !== true) return false;
 			await outbox.send(lookupEvent(entry, via));
-			const index = indexEvent(history.list().filter((item) => item.profile && !item.private));
+			const index = indexEvent(history.list().filter((item) => Boolean(item.profile) && !item.private));
 			await outbox.send(index);
-			if (team.state === "ready" && HEX64.test(session.viewer ?? "")) {
-				const indexes = [...(team.indexes ?? []).filter((event) => event.pubkey !== session.viewer), {
+			const viewer = session?.viewer;
+			if (team.state === "ready" && hex64(viewer)) {
+				const indexes = [...(team.indexes ?? []).filter((event) => event.pubkey !== viewer), {
 					...index,
-					pubkey: session.viewer,
+					pubkey: viewer,
 					created_at: Math.floor(Date.now() / 1e3)
 				}];
 				setTeam({
@@ -3084,7 +3112,7 @@ function apply(ctx) {
 			publishLookup(entry, via);
 			return entry;
 		} catch (error) {
-			const failure = error instanceof EnrichError ? error : new EnrichError("service", String(error?.message ?? error));
+			const failure = error instanceof EnrichError ? error : new EnrichError("service", String(fieldOf(error, "message") ?? error));
 			pending.set(identifier.key, {
 				identifier,
 				state: "error",
@@ -3250,7 +3278,7 @@ function apply(ctx) {
 		} catch {
 			notices = void 0;
 		}
-		if (typeof notices?.show !== "function") return `This Buzz cannot ask the owner to confirm a lookup, so nothing was looked up. ${howToSkip}`;
+		if (!isNotices(notices)) return `This Buzz cannot ask the owner to confirm a lookup, so nothing was looked up. ${howToSkip}`;
 		client?.signal?.throwIfAborted?.();
 		if (activation.signal.aborted) return "Enrich Layer was turned off or updated. Nothing was looked up.";
 		const content = {
@@ -3326,8 +3354,9 @@ function apply(ctx) {
 			const isPrivate = args?.private === true;
 			const answer = (result, source) => {
 				const note = result.source === "team" ? "Contact details and recent posts are only in the copy of whoever looked this person up. If the owner wants them, call enrich_contact with refresh: true." : result.entry.activitiesTrimmed ? "Older posts were not kept in the owner's history. If the owner wants them, call enrich_contact with refresh: true." : void 0;
+				const profile = agentProfile(result.entry.profile, identifier);
 				return JSON.stringify({
-					...agentProfile(result.entry.profile, identifier),
+					...isRecord(profile) ? profile : {},
 					source,
 					...note ? { note } : {}
 				});
@@ -3353,7 +3382,7 @@ function apply(ctx) {
 					});
 					return answer({ entry }, `Enrich Layer, freshly fetched just now; ${savedText(entry)}`);
 				} catch (error) {
-					if (error?.kind !== "stale") throw error;
+					if (errorKind(error) !== "stale") throw error;
 					const kept = await earlierLookup(identifier);
 					if (!kept) throw error;
 					return answer(kept, `No fresh copy available from Enrich Layer just now; this is ${agentSource(kept).replace(/^From /, "from ").replace(/; no new Enrich Layer request$/, "")}`);
@@ -3364,8 +3393,8 @@ function apply(ctx) {
 				});
 				return answer(result, agentSource(result));
 			} catch (error) {
-				const state = ERROR_STATES[error?.kind];
-				const reason = ACCOUNT_PROBLEMS.includes(error?.kind) ? `${state.title}: ${error.message}` : error?.kind === "stale" ? `${state.title}. ${state.advice}` : `${state ? `${state.title}. ` : ""}${error?.message ?? error}`;
+				const state = ERROR_STATES[errorKind(error)];
+				const reason = ACCOUNT_PROBLEMS.includes(errorKind(error)) ? `${state?.title}: ${fieldOf(error, "message")}` : errorKind(error) === "stale" ? `${state?.title}. ${state?.advice}` : `${state ? `${state.title}. ` : ""}${fieldOf(error, "message") ?? error}`;
 				throw new Error(`Enrich Layer: ${reason}`, { cause: error });
 			}
 		}
@@ -3397,7 +3426,7 @@ function apply(ctx) {
 			if (current()) setCompanySearch(query.key, settle ? settle(result) : null);
 			return result;
 		} catch (error) {
-			const known = ERROR_STATES[error?.kind] ?? ERROR_STATES.service;
+			const known = ERROR_STATES[errorKind(error)] ?? ERROR_STATES.service;
 			if (current()) setCompanySearch(query.key, {
 				state: "failed",
 				title: known.title,
@@ -3510,7 +3539,7 @@ function apply(ctx) {
 			publishCompany(entry, via);
 			return entry;
 		} catch (error) {
-			const failure = error instanceof EnrichError ? error : new EnrichError("service", String(error?.message ?? error));
+			const failure = error instanceof EnrichError ? error : new EnrichError("service", String(fieldOf(error, "message") ?? error));
 			setCompanyPending(key, {
 				state: "error",
 				refresh: fresh,
@@ -3580,7 +3609,7 @@ function apply(ctx) {
 			const { companies, closestByName } = query.error ? { companies: [] } : await searchCompanies(ctx.host, readKey(storage), query);
 			match = closestByName ? null : companies.find((item) => companyEntryKey(item) === key) ?? (query.domain ? companies[0] : companies.find((item) => companyNameKey(item.name) === companyNameKey(company.name)));
 		} catch (error) {
-			const failure = error instanceof EnrichError ? error : new EnrichError("service", String(error?.message ?? error));
+			const failure = error instanceof EnrichError ? error : new EnrichError("service", String(fieldOf(error, "message") ?? error));
 			setCompanyPending(key, {
 				state: "error",
 				error: {
@@ -3638,7 +3667,7 @@ function apply(ctx) {
 		try {
 			await lookupCompany(entry.company, { via: "page" });
 		} catch (error) {
-			if (error?.kind === "not-found") return "answered";
+			if (errorKind(error) === "not-found") return "answered";
 			throw error;
 		}
 	}
@@ -3683,7 +3712,7 @@ function apply(ctx) {
 			try {
 				found = await findCompanies(query, { save: Boolean(query.domain) });
 			} catch (error) {
-				throw new Error(`Enrich Layer: ${error?.message ?? error}`);
+				throw new Error(`Enrich Layer: ${fieldOf(error, "message") ?? error}`);
 			}
 			const { companies, closestByName } = found;
 			const list = companies.slice(0, 10).map(({ logoUrl: _logo, pageUrl: _page, ...company }) => company);
@@ -3724,12 +3753,12 @@ function apply(ctx) {
 						source: "api"
 					}, `Enrich Layer, freshly fetched just now; ${savedText(entry)}`);
 				} catch (error) {
-					const kept = error?.kind === "stale" ? companyHistory.get(key) : null;
+					const kept = errorKind(error) === "stale" ? companyHistory.get(key) : null;
 					if (!kept?.profile) throw error;
 					return answer({
 						entry: kept,
 						source: "history"
-					}, `No fresh copy available from Enrich Layer just now; this is the owner's earlier lookup (${dayOf(kept.profileAt)})`);
+					}, `No fresh copy available from Enrich Layer just now; this is the owner's earlier lookup (${dayOf(kept.profileAt ?? kept.at)})`);
 				}
 				const looked = await lookupCompany(company, {
 					via: "agent",
@@ -3737,8 +3766,8 @@ function apply(ctx) {
 				});
 				return answer(looked, companySource(looked));
 			} catch (error) {
-				const state = companyErrorState(error?.kind);
-				const reason = ACCOUNT_PROBLEMS.includes(error?.kind) ? `${state.title}: ${error.message}` : `${state.title}. ${error?.kind === "stale" ? state.advice : error?.message ?? error}`;
+				const state = companyErrorState(errorKind(error));
+				const reason = ACCOUNT_PROBLEMS.includes(errorKind(error)) ? `${state.title}: ${fieldOf(error, "message")}` : `${state.title}. ${errorKind(error) === "stale" ? state.advice : fieldOf(error, "message") ?? error}`;
 				throw new Error(`Enrich Layer: ${reason}`, { cause: error });
 			}
 		}
@@ -3752,9 +3781,11 @@ function apply(ctx) {
 		}
 		return `Enrich Layer, a new lookup; ${savedText(result.entry)}`;
 	}
+	const panels = ctx.panels;
+	const navigation = ctx.navigation;
 	const panelUi = (() => {
 		try {
-			return ctx.panels?.ui;
+			return panels?.ui;
 		} catch {
 			return;
 		}
@@ -3829,13 +3860,7 @@ function apply(ctx) {
 	const hostUi = (() => {
 		try {
 			const ui = ctx.reflect?.get?.("ui");
-			return [
-				"Button",
-				"Input",
-				"Field",
-				"Switch",
-				"Dialog"
-			].every((name) => typeof ui?.[name] === "function") ? ui : null;
+			return isPluginUi(ui) ? ui : null;
 		} catch {
 			return null;
 		}
@@ -4051,7 +4076,7 @@ function apply(ctx) {
 				notifyKey();
 				onSaved?.();
 			} catch (error) {
-				setProblem(error.message);
+				setProblem(errorMessage(error));
 			}
 		};
 		if (hostUi) return h(React.Fragment, null, h("form", {
@@ -4116,7 +4141,11 @@ function apply(ctx) {
 	* Escape and a click outside close it; its content is drawn only while it is open.
 	*/
 	function SettingsMenu({ hasHistory }) {
-		return HostMenu ? h(HostSettingsMenu, { hasHistory }) : h(OwnSettingsMenu, { hasHistory });
+		return hostUi && HostMenu ? h(HostSettingsMenu, {
+			ui: hostUi,
+			menu: HostMenu,
+			hasHistory
+		}) : h(OwnSettingsMenu, { hasHistory });
 	}
 	/** A Dialog body inside Buzz's portal: our root attribute, so the plugin's scoped notes and spacing apply there too. */
 	const dialogBody = (...children) => h("div", {
@@ -4124,14 +4153,14 @@ function apply(ctx) {
 		className: "el-enrich-dialog-body"
 	}, ...children);
 	/** Asks before something that cannot be undone: Cancel, then the destructive action. */
-	function ConfirmDialog({ open, onOpenChange, title, description, confirm, onConfirm }) {
-		return h(hostUi.Dialog, {
+	function ConfirmDialog({ ui, open, onOpenChange, title, description, confirm, onConfirm }) {
+		return h(ui.Dialog, {
 			open,
 			onOpenChange,
 			title,
 			description,
 			size: "compact",
-			actions: h(React.Fragment, null, h(hostUi.Button, { onClick: () => onOpenChange(false) }, "Cancel"), h(hostUi.Button, {
+			actions: h(React.Fragment, null, h(ui.Button, { onClick: () => onOpenChange(false) }, "Cancel"), h(ui.Button, {
 				variant: "destructive",
 				onClick: () => {
 					onConfirm();
@@ -4141,7 +4170,7 @@ function apply(ctx) {
 		});
 	}
 	/** Replaces the saved key: Buzz's Field and Input, Cancel then Replace key, and the terms the key is used under. */
-	function KeyDialog({ open, onOpenChange }) {
+	function KeyDialog({ ui, open, onOpenChange }) {
 		const [draft, setDraft] = useState("");
 		const [problem, setProblem] = useState("");
 		const formId = "el-enrich-key-dialog";
@@ -4159,17 +4188,17 @@ function apply(ctx) {
 				notifyKey();
 				change(false);
 			} catch (error) {
-				setProblem(error.message);
+				setProblem(errorMessage(error));
 			}
 		};
-		return h(hostUi.Dialog, {
+		return h(ui.Dialog, {
 			open,
 			onOpenChange: change,
 			title: "Enrich Layer API key",
 			size: "compact",
 			dismissOnOutsideClick: !draft,
 			description: "Saved only in Buzz's local storage on this computer, never shared or synced.",
-			actions: h(React.Fragment, null, h(hostUi.Button, { onClick: () => change(false) }, "Cancel"), h(hostUi.Button, {
+			actions: h(React.Fragment, null, h(ui.Button, { onClick: () => change(false) }, "Cancel"), h(ui.Button, {
 				variant: "prominent",
 				type: "submit",
 				form: formId,
@@ -4178,10 +4207,10 @@ function apply(ctx) {
 		}, dialogBody(h("form", {
 			id: formId,
 			onSubmit: save
-		}, h(hostUi.Field, {
+		}, h(ui.Field, {
 			label: "New key",
 			error: problem || void 0
-		}, h(hostUi.Input, {
+		}, h(ui.Input, {
 			type: "password",
 			placeholder: "Paste your API key",
 			value: draft,
@@ -4195,7 +4224,7 @@ function apply(ctx) {
 	* Settings on Buzz's Menu (a gear icon button): the key, the agent and team switches (in a Dialog: a Menu holds only
 	* actions), Clear history and Remove key, each confirmed in a Dialog.
 	*/
-	function HostSettingsMenu({ hasHistory }) {
+	function HostSettingsMenu({ ui, menu: Menu, hasHistory }) {
 		const settings = useSettings();
 		const [dialog, setDialog] = useState(null);
 		const closeOn = (open) => {
@@ -4225,19 +4254,20 @@ function apply(ctx) {
 		return h(React.Fragment, null, h("span", {
 			className: "el-enrich-host-menu",
 			"data-settings-menu": ""
-		}, h(HostMenu, {
+		}, h(Menu, {
 			items,
 			"aria-label": "Settings",
 			icon: h(GearIcon),
 			align: "end"
 		})), h(KeyDialog, {
+			ui,
 			open: dialog === "key",
 			onOpenChange: closeOn
-		}), h(hostUi.Dialog, {
+		}), h(ui.Dialog, {
 			open: dialog === "settings",
 			onOpenChange: closeOn,
 			title: "Agent and team",
-			actions: h(hostUi.Button, {
+			actions: h(ui.Button, {
 				variant: "prominent",
 				onClick: () => setDialog(null)
 			}, "Done")
@@ -4257,6 +4287,7 @@ function apply(ctx) {
 				readTeam();
 			}
 		}))), h(ConfirmDialog, {
+			ui,
 			open: dialog === "clear",
 			onOpenChange: closeOn,
 			title: "Clear your history?",
@@ -4264,6 +4295,7 @@ function apply(ctx) {
 			description: settings.teamSharing ? "Your history is kept on this computer; each lookup is also shared with your Buzz community unless it is Private. Clearing it here does not remove what was shared." : "Your history is kept on this computer and is not shared.",
 			onConfirm: clearHistory
 		}), h(ConfirmDialog, {
+			ui,
 			open: dialog === "remove",
 			onOpenChange: closeOn,
 			title: "Remove your API key?",
@@ -4353,7 +4385,7 @@ function apply(ctx) {
 		}), h(TermsNote, { className: "el-enrich-menu-note" }, "Enrich Layer ")) : null);
 	}
 	function errorDetail(error, state) {
-		if (error.kind === "rate-limit" && Number.isFinite(error.retryAt)) return `${state.advice.replace(/ Wait and try again\.$/, "")} Try again after ${new Date(error.retryAt).toLocaleTimeString([], {
+		if (error.kind === "rate-limit" && finite(error.retryAt)) return `${state.advice.replace(/ Wait and try again\.$/, "")} Try again after ${new Date(error.retryAt).toLocaleTimeString([], {
 			hour: "numeric",
 			minute: "2-digit"
 		})}.`;
@@ -4366,7 +4398,7 @@ function apply(ctx) {
 			className: "el-enrich-state el-enrich-fade",
 			role: "alert",
 			"data-error": error.kind
-		}, h("strong", null, state.title), h("p", null, errorDetail(error, state)), Number.isFinite(error.creditCost) && error.creditCost > 0 ? h("p", { className: "el-enrich-note" }, creditText(error.creditCost)) : null);
+		}, h("strong", null, state.title), h("p", null, errorDetail(error, state)), finite(error.creditCost) && error.creditCost > 0 ? h("p", { className: "el-enrich-note" }, creditText(error.creditCost)) : null);
 	}
 	function linkProps(url) {
 		if (/^https:\/\//i.test(url)) return {
@@ -4414,14 +4446,15 @@ function apply(ctx) {
 			className: "el-enrich-section",
 			"data-section": section.title,
 			"data-compact": section.compact ? "" : void 0
-		}, h("h2", null, section.title), section.text ? h("p", null, section.text) : null, section.series?.length > 1 ? h(SeriesLine, { points: section.series }) : null, shown.map((item, i) => {
+		}, h("h2", null, section.title), section.text ? h("p", null, section.text) : null, section.series && section.series.length > 1 ? h(SeriesLine, { points: section.series }) : null, shown.map((item, i) => {
+			const { open } = item;
 			const link = item.url ? linkProps(item.url) : null;
-			const title = link ? h("a", link, item.title) : item.open && onOpen ? h("button", {
+			const title = link ? h("a", link, item.title) : open && onOpen ? h("button", {
 				type: "button",
 				className: "el-enrich-entry-open",
-				"data-open-company": item.open,
+				"data-open-company": open,
 				title: `Look up ${item.title}`,
-				onClick: () => onOpen(item.open)
+				onClick: () => onOpen(open)
 			}, item.title) : item.title;
 			return h("div", {
 				key: i,
@@ -4487,7 +4520,7 @@ function apply(ctx) {
 		}, h("strong", null, "No fresh copy available"), h("p", null, "Enrich Layer could not fetch a newer profile just now. The profile below is kept.")) : lookup?.state === "error" && !quietFailure ? h(StateNotice, { error: lookup.error }) : null, lookup?.state === "loading" && !entry ? h(EnrichingLoader, { label: identifier.label }) : null, !entry && lookup?.state === "error" ? h("p", { className: "el-enrich-note" }, identifier.label) : null, !entry && lookup?.state === "error" ? h("div", { className: "el-enrich-row-actions" }, h(RetryButton, {
 			identifier,
 			apiKey
-		})) : null, entry ? null : companyOffer, entry ? h("div", { className: "el-enrich-fade" }, h("header", { className: "el-enrich-detail-head" }, h(Avatar, {
+		})) : null, entry ? null : companyOffer, entry && summary ? h("div", { className: "el-enrich-fade" }, h("header", { className: "el-enrich-detail-head" }, h(Avatar, {
 			name: summary.name,
 			src: summary.avatar,
 			size: "lg"
@@ -4504,7 +4537,7 @@ function apply(ctx) {
 		}, link.label)), h("span", { "data-source": shared ? "team" : "history" }, shared ? `${sourceNote({
 			source: "team",
 			by: shared
-		})} · ${entry.label}` : `Looked up ${timeAgo(entry.at)} · ${entry.label}`), Number.isFinite(entry.creditCost) ? h("span", null, creditText(entry.creditCost)) : null, Number.isFinite(entry.durationMs) ? h("span", { "data-duration": "" }, durationText(entry.durationMs)) : null, lookup?.state === "loading" ? h("span", { role: "status" }, lookup.upgrade ? "Updating…" : "Refreshing…") : null), companyOffer, shared ? h("p", {
+		})} · ${entry.label}` : `Looked up ${timeAgo(entry.at)} · ${entry.label}`), finite(entry.creditCost) ? h("span", null, creditText(entry.creditCost)) : null, finite(entry.durationMs) ? h("span", { "data-duration": "" }, durationText(entry.durationMs)) : null, lookup?.state === "loading" ? h("span", { role: "status" }, lookup.upgrade ? "Updating…" : "Refreshing…") : null), companyOffer, shared ? h("p", {
 			className: "el-enrich-note",
 			"data-shared-note": "",
 			style: { margin: "0 0 var(--space-3, .75rem)" }
@@ -4557,7 +4590,7 @@ function apply(ctx) {
 			href: `https://${domain}`,
 			target: "_blank",
 			rel: "noopener noreferrer"
-		}, domain) : null, companySize(company) ? h("span", null, companySize(company)) : null, h("span", null, "Company search · no credits used"), Number.isFinite(durationMs) ? h("span", { "data-duration": "" }, durationText(durationMs)) : null), children, h(CompanyCopy, { company }), h(CompanyPeople, {
+		}, domain) : null, companySize(company) ? h("span", null, companySize(company)) : null, h("span", null, "Company search · no credits used"), finite(durationMs) ? h("span", { "data-duration": "" }, durationText(durationMs)) : null), children, h(CompanyCopy, { company }), h(CompanyPeople, {
 			company,
 			people,
 			onOpenPerson
@@ -4610,7 +4643,7 @@ function apply(ctx) {
 		for (const entry of entries) {
 			if (!entry.profile || found.has(entry.key)) continue;
 			const summary = profileSummary(entry.profile, entry);
-			const sites = (Array.isArray(entry.profile.experience) ? entry.profile.experience : []).filter((item) => item && !item.endDate && item.company).map((item) => websiteDomain(String(item.company.websiteUrl ?? ""))).filter(Boolean);
+			const sites = (Array.isArray(entry.profile.experience) ? entry.profile.experience : []).filter((item) => Boolean(item && !item.endDate && item.company)).map((item) => websiteDomain(String(item.company.websiteUrl ?? ""))).filter(Boolean);
 			if (sites.length ? sites.some((site) => companyHasDomain(company, site) || companyHasDomain(company, registrableDomain(site))) : Boolean(nameKey) && [summary.company, ...summary.currentCompanies].some((name) => companyNameKey(name) === nameKey)) found.set(entry.key, {
 				key: entry.key,
 				name: summary.name,
@@ -4714,7 +4747,7 @@ function apply(ctx) {
 		}, link.label)), h("span", { "data-source": shared ? "team" : "history" }, shared ? sourceNote({
 			source: "team",
 			by: shared
-		}) : `Enriched ${timeAgo(entry.profileAt ?? entry.at)}`), !shared && Number.isFinite(entry.creditCost) ? h("span", { "data-credits": "" }, creditText(entry.creditCost)) : null, Number.isFinite(entry.profileDurationMs) ? h("span", { "data-duration": "" }, durationText(entry.profileDurationMs)) : null, lookup?.state === "loading" ? h("span", { role: "status" }, "Refreshing…") : null), shared ? h("p", {
+		}) : `Enriched ${timeAgo(entry.profileAt ?? entry.at)}`), !shared && finite(entry.creditCost) ? h("span", { "data-credits": "" }, creditText(entry.creditCost)) : null, finite(entry.profileDurationMs) ? h("span", { "data-duration": "" }, durationText(entry.profileDurationMs)) : null, lookup?.state === "loading" ? h("span", { role: "status" }, "Refreshing…") : null), shared ? h("p", {
 			className: "el-enrich-note",
 			"data-shared-note": "",
 			style: { margin: "0 0 var(--space-3, .75rem)" }
@@ -4778,7 +4811,7 @@ function apply(ctx) {
 		const profileKey = entry?.key ?? entryKey;
 		const enriched = companyEnriched(entry);
 		const shared = entry && !enriched ? teamCompanies.get(profileKey) ?? null : null;
-		const profileEntry = enriched ? entry : shared ? {
+		const profileEntry = enriched ? entry : shared && entry ? {
 			key: profileKey,
 			at: shared.at,
 			company: entry.company,
@@ -4792,9 +4825,9 @@ function apply(ctx) {
 			companyWanted.delete(entryKey);
 			companyWanted.delete(profileKey);
 			notifyPending();
-			lookupCompany(entry.company, options).catch(() => {});
+			if (entry) lookupCompany(entry.company, options).catch(() => {});
 		};
-		const noPage = Boolean(entry) && !entry.company.pageUrl && companyWithoutPage.has(profileKey);
+		const noPage = !!entry && !entry.company.pageUrl && companyWithoutPage.has(profileKey);
 		useEffect(() => {
 			if (!entry || profileEntry || !apiKey || lookup?.state === "loading") return;
 			if (!wanted && companyUpgradeTried.has(profileKey)) return;
@@ -4807,7 +4840,9 @@ function apply(ctx) {
 			Boolean(wanted),
 			apiKey
 		]);
-		const refresh = () => enrichCompany(entry.company, { fresh: true }).catch(() => {});
+		const refresh = () => {
+			if (entry) enrichCompany(entry.company, { fresh: true }).catch(() => {});
+		};
 		const openCompany = onOpenCompany ?? ((key) => openPerson(key));
 		const openSimilar = (key) => {
 			companyWanted.set(key, { private: false });
@@ -4816,7 +4851,7 @@ function apply(ctx) {
 		};
 		const domain = entryKey.replace(/^company:/, "");
 		const failure = lookup?.state === "error" ? lookup.error : null;
-		const notice = profileEntry && failure && lookup.refresh && failure.kind === "stale" ? h("div", {
+		const notice = profileEntry && failure && lookup?.refresh && failure.kind === "stale" ? h("div", {
 			className: "el-enrich-state el-enrich-fade",
 			role: "status",
 			"data-error": "stale-refresh"
@@ -4825,7 +4860,7 @@ function apply(ctx) {
 			role: "alert",
 			"data-error": failure.kind,
 			"data-company-profile-error": ""
-		}, h("strong", null, companyErrorState(failure.kind).title), h("p", null, errorDetail(failure, companyErrorState(failure.kind))), Number.isFinite(failure.creditCost) && failure.creditCost > 0 ? h("p", { className: "el-enrich-note" }, creditText(failure.creditCost)) : null, profileEntry ? null : h("div", { className: "el-enrich-row-actions" }, h(Button, {
+		}, h("strong", null, companyErrorState(failure.kind).title), h("p", null, errorDetail(failure, companyErrorState(failure.kind))), finite(failure.creditCost) && failure.creditCost > 0 ? h("p", { className: "el-enrich-note" }, creditText(failure.creditCost)) : null, profileEntry ? null : h("div", { className: "el-enrich-row-actions" }, h(Button, {
 			hook: { "data-retry": "" },
 			disabled: !apiKey,
 			label: `Retry ${entry?.company.name ?? domain}`,
@@ -4904,7 +4939,7 @@ function apply(ctx) {
 		}, join(domain, company.industry)), h("span", { className: "el-enrich-company el-enrich-col-wide" }, companySize(company)), lookedUpBy === void 0 ? h("span", {
 			className: "el-enrich-id el-enrich-col-wide",
 			title: company.location || void 0
-		}, company.location) : lookedUpBy, h("span", { className: "el-enrich-time" }, Number.isFinite(at) ? timeAgo(at) : "")));
+		}, company.location) : lookedUpBy, h("span", { className: "el-enrich-time" }, finite(at) ? timeAgo(at) : "")));
 	}
 	/**
 	* One of your rows in the lookups table: avatar, name, title, company where the list is wide, `lookedUpBy` (All's
@@ -4914,7 +4949,7 @@ function apply(ctx) {
 		const failed = lookup?.state === "error" && !entry;
 		const summary = entry ? profileSummary(entry.profile, entry) : null;
 		const name = summary?.name ?? identifier.label;
-		const headline = lookup?.state === "loading" && !entry ? "Enriching…" : lookup?.state === "error" && !entry ? (ERROR_STATES[lookup.error.kind] ?? ERROR_STATES.service).title : summary.headline;
+		const headline = lookup?.state === "loading" && !entry ? "Enriching…" : lookup?.state === "error" && !entry ? (ERROR_STATES[lookup.error.kind] ?? ERROR_STATES.service).title : summary?.headline;
 		const company = summary?.company ?? "";
 		return h("li", { "data-failed": failed ? "" : void 0 }, h("button", {
 			type: "button",
@@ -4991,7 +5026,7 @@ function apply(ctx) {
 			"data-you": "",
 			title: "Looked up by you"
 		}, picture ? h(Avatar, {
-			name: team.people.get(viewer)?.name || "You",
+			name: (viewer ? team.people.get(viewer)?.name : void 0) || "You",
 			src: picture,
 			size: "xs"
 		}) : null, h("span", { className: picture ? void 0 : "el-enrich-you" }, "You"));
@@ -5009,10 +5044,12 @@ function apply(ctx) {
 		try {
 			stored = raw === "team" || raw === "personal" ? { view: raw } : JSON.parse(raw ?? "null");
 		} catch {}
-		const view = stored?.view === "personal" ? "mine" : stored?.view;
+		const storedView = fieldOf(stored, "view");
+		const view = storedView === "personal" ? "mine" : storedView;
+		const kind = fieldOf(stored, "kind");
 		return {
-			view: WHOSE_VIEWS.some(([id]) => id === view) ? view : "all",
-			kind: HISTORY_KINDS.some(([id]) => id === stored?.kind) ? stored.kind : "all"
+			view: isWhoseView(view) ? view : "all",
+			kind: isHistoryKind(kind) ? kind : "all"
 		};
 	}
 	function saveViewChoice(choice) {
@@ -5028,8 +5065,11 @@ function apply(ctx) {
 		const entry = entries.find((item) => item.key === key) ?? teamProfiles.get(key)?.entry;
 		return entry?.profile ? profileSummary(entry.profile, entry).name : entry?.label ?? pending.get(key)?.identifier.label ?? key.replace(/^\w+:/, "");
 	}
+	/** The page's panel for one key: a company's or a person's. */
+	const detailFor = (key) => key.startsWith("company:") ? CompanyDetail : Detail;
 	function EnrichPage({ navigation } = {}) {
-		const routeKey = personKey(navigation?.target?.route?.params?.person) ?? companyKey(navigation?.target?.route?.params?.person);
+		const routed = fieldOf(fieldOf(fieldOf(navigation?.target, "route"), "params"), "person");
+		const routeKey = personKey(routed) ?? companyKey(routed);
 		const entries = useHistory();
 		const companyEntries = useCompanies();
 		const [kind, setKindState] = useState(() => readViewChoice().kind);
@@ -5102,7 +5142,7 @@ function apply(ctx) {
 			event?.preventDefault?.();
 			const identifier = parseIdentifier(query);
 			const companyQuery = identifier.error ? parseCompanyQuery(query) : null;
-			if (identifier.error && companyQuery.error) {
+			if (identifier.error && companyQuery?.error) {
 				setProblem(/@|\/in\//i.test(query) ? identifier.error : companyQuery.error);
 				return;
 			}
@@ -5112,7 +5152,7 @@ function apply(ctx) {
 				show(identifier);
 				return;
 			}
-			searchCompany(companyQuery);
+			if (companyQuery && !companyQuery.error) searchCompany(companyQuery);
 		}
 		function searchCompany(companyQuery) {
 			setNote("");
@@ -5135,7 +5175,7 @@ function apply(ctx) {
 				query: companyQuery,
 				state: "error",
 				companies: [],
-				error: (ERROR_STATES[error?.kind] ?? ERROR_STATES.service).title
+				error: (ERROR_STATES[errorKind(error)] ?? ERROR_STATES.service).title
 			}));
 		}
 		function openCompany(item, durationMs) {
@@ -5157,7 +5197,7 @@ function apply(ctx) {
 		}, h("div", { style: { padding: "var(--space-3, .75rem) var(--space-panel-inset, 1.5rem) 0" } }, h(Button, {
 			variant: "ghost",
 			onClick: () => setInline(null)
-		}, "← Back to history")), h(inline.startsWith("company:") ? CompanyDetail : Detail, {
+		}, "← Back to history")), h(detailFor(inline), {
 			entryKey: inline,
 			onOpenPerson: open,
 			onOpenCompany: open
@@ -5283,7 +5323,7 @@ function apply(ctx) {
 			current: selected === entry.key,
 			open: (item) => show(item),
 			marked: showAll
-		}) : entry.key.startsWith("company:") ? h(CompanyRow, {
+		}) : isCompanyEntry(entry) ? h(CompanyRow, {
 			key: entry.key,
 			company: entry.company,
 			at: entry.at,
@@ -5387,7 +5427,7 @@ function apply(ctx) {
 			title: tip,
 			onClick: () => setView(id)
 		}, text))), apiKey ? h(SettingsMenu, { hasHistory: shown > 0 || companyEntries.length > 0 }) : null)), view === "team" ? teamSection : kind === "companies" ? companySection : historySection));
-		if (!canPanel || !tabs.length) return h("div", { style: {
+		if (!canPanel || !panelUi || !split || !tabs.length) return h("div", { style: {
 			height: "100%",
 			overflow: "auto"
 		} }, browse);
@@ -5401,12 +5441,12 @@ function apply(ctx) {
 			"aria-label": "Enrich Layer profile"
 		}, split.handle, h(panelUi.Workspace, {
 			label: "Enrich Layer profiles",
-			value: tab ?? tabs.at(-1),
+			value: tab ?? tabs[tabs.length - 1],
 			select: setTab,
 			items: tabs.map((key) => ({
 				id: key,
 				label: labelFor(key),
-				content: h(key.startsWith("company:") ? CompanyDetail : Detail, {
+				content: h(detailFor(key), {
 					key,
 					entryKey: key,
 					onOpenPerson: open,
@@ -5434,7 +5474,7 @@ function apply(ctx) {
 		const session = relaySession();
 		const viewer = session?.viewer;
 		const read = typeof session?.read === "function" ? session.read : session?.readRemote;
-		if (!HEX64.test(viewer ?? "") || typeof read !== "function") {
+		if (!hex64(viewer) || typeof read !== "function") {
 			settle(/* @__PURE__ */ new Set());
 			return;
 		}
@@ -5476,7 +5516,7 @@ function apply(ctx) {
 			if (open?.(target)) return;
 		} catch {}
 		try {
-			Promise.resolve(ctx.navigation?.open?.({
+			Promise.resolve(navigation?.open?.({
 				version: 1,
 				kind: "plugin",
 				pluginId: "enrichlayer.enrich",
@@ -5678,6 +5718,7 @@ function apply(ctx) {
 			"data-link-kind": "web"
 		}, h("span", { className: "el-enrich-link-lead" }, h(GlobeIcon), characters[0] ?? ""), text.slice((characters[0] ?? "").length));
 		if (!interactive || !apiKey || !key) return link;
+		const person = key.startsWith("company:") ? null : parseIdentifier(url);
 		const bracket = key.startsWith("company:") ? h(CompanyButton, {
 			website: {
 				key,
@@ -5686,11 +5727,11 @@ function apply(ctx) {
 			},
 			place: {},
 			inline: true
-		}) : h(MessageButton, {
-			identifier: parseIdentifier(url),
+		}) : person && !person.error ? h(MessageButton, {
+			identifier: person,
 			place: {},
 			inline: true
-		});
+		}) : null;
 		return h(React.Fragment, null, link, "\xA0", bracket);
 	}
 	/**
@@ -5787,7 +5828,7 @@ function apply(ctx) {
 	/** One person in Buzz's panel beside the conversation, named by their profile once it is there. */
 	const useTabTitle = (() => {
 		try {
-			return typeof ctx.panels?.useTabTitle === "function" ? ctx.panels.useTabTitle : null;
+			return typeof panels?.useTabTitle === "function" ? panels.useTabTitle : null;
 		} catch {
 			return null;
 		}
@@ -5796,9 +5837,10 @@ function apply(ctx) {
 		const linked = String(target).startsWith("enrichlayer.enrich:person:") ? null : webLinkKey(target);
 		const key = personKey(target) ?? (linked?.startsWith("company:") ? null : linked);
 		const company = key ? null : companyKey(target) ?? linked;
-		const linkedPerson = key && linked ? parseIdentifier(target) : null;
+		const parsedLink = key && linked ? parseIdentifier(target) : null;
+		const linkedPerson = parsedLink && !parsedLink.error ? parsedLink : null;
 		useEffect(() => {
-			if (!linkedPerson || lookupState(key, history.get(key))?.state === "loading") return;
+			if (!linkedPerson || !key || lookupState(key, history.get(key))?.state === "loading") return;
 			lookup(linkedPerson, {
 				via: "page",
 				background: true
@@ -5870,11 +5912,12 @@ function apply(ctx) {
 			label: "Enrich profile",
 			icon: LinkMenuIcon
 		};
+		const withLinkMenu = {
+			...personPanel,
+			linkMenu
+		};
 		try {
-			ctx.panels?.register?.({
-				...personPanel,
-				linkMenu
-			});
+			ctx.panels?.register?.(withLinkMenu);
 		} catch {
 			ctx.panels?.register?.(personPanel);
 		}
@@ -5887,7 +5930,7 @@ function apply(ctx) {
 		primary: true,
 		route: {
 			version: 1,
-			validate: (params) => personKey(params?.person) !== null || companyKey(params?.person) !== null
+			validate: (params) => personKey(fieldOf(params, "person")) !== null || companyKey(fieldOf(params, "person")) !== null
 		},
 		component: EnrichPage
 	});

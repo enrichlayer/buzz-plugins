@@ -45,6 +45,7 @@ export interface InputError {
   error: ErrorMessage;
   kind?: undefined;
   key?: undefined;
+  domain?: undefined;
 }
 export type ParsedIdentifier = Identifier | InputError;
 
@@ -261,3 +262,52 @@ export interface ProfileSection {
   collapsed?: boolean;
   series?: readonly SeriesPoint[];
 }
+
+/**
+ * A person's lookup in flight or failed this session (apply's `pending`): `refresh` for a Refresh, `upgrade` for the
+ * background ask for every section of a profile already shown.
+ */
+export type PendingLookup =
+  | { identifier: IdentifierFields; state: "loading"; refresh?: boolean; upgrade?: true; error?: undefined }
+  | { identifier: IdentifierFields; state: "error"; refresh?: boolean; upgrade?: true; error: LookupError };
+
+/** A teammate's shared lookup opened this session: its entry, who shared it and when. */
+export interface TeamHeld {
+  entry: PersonEntry;
+  pubkey: string;
+  at: number;
+}
+/** Who shared a lookup, and when: what a "From Dana's lookup" note names. */
+export type SharedBy = Readonly<{ pubkey: string; at: number }>;
+/** Where a lookup's result came from: this computer's history, a teammate's shared copy, or a new request. */
+export type Sourced<E> = { entry: E; source: "history" | "api"; by?: undefined } | { entry: E; source: "team"; by: SharedBy };
+/** What a person's lookup resolves to (lookup, earlierLookup). */
+export type LookupResult = Sourced<PersonEntry>;
+/** What a company's lookup resolves to (lookupCompany). */
+export type CompanyLookupResult = Sourced<CompanyEntry>;
+
+/**
+ * One company search this session (apply's `companySearches`): running, failed, or for a link's or a panel's search,
+ * its company or why there is none (`closest`: the companies named alike).
+ */
+export type CompanySearch =
+  | { state: "loading"; company?: undefined }
+  | { state: "failed"; title: string; message: string; company?: undefined }
+  | { state: "ready"; company: Company; durationMs: number }
+  | { state: "missing"; message: string; closest?: string[]; company?: undefined };
+
+/** A company's full profile in flight or failed this session (apply's `companyPending`). */
+export type CompanyPending =
+  | { state: "loading"; refresh?: boolean; error?: undefined }
+  | { state: "error"; refresh?: boolean; error: LookupError };
+
+/** The Team list (apply's `team`): "off" while team sharing is turned off. */
+export interface TeamState {
+  state: "idle" | "loading" | "ready" | "unavailable" | "off";
+  rows: TeamRow[];
+  indexes: readonly RelayEventLike[];
+  people: Map<string, TeamPerson>;
+}
+
+/** A bracket's lookup ([Enrich] under or after a message): running, then failed (Retry) or answered (View). */
+export type BracketRun = "running" | "failed" | "answered";

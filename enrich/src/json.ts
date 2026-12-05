@@ -26,8 +26,8 @@ export function eventDetailSource(event: Event): unknown {
 export function storageEventKey(event: Event): unknown {
   return "key" in event ? event.key : undefined;
 }
-/** A field the API's spec does not list, read by name: `value[key]` for an object, else undefined. */
-export const unlistedField = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined);
+/** A field read by name where no type lists it (one the API's spec omits, an error's): `value[key]` for an object, else undefined. */
+export const fieldOf = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined);
 /** JSON.parse of a value read as text, as JSON.parse reads it (its argument is converted with String; throws alike). */
 export function parseJson(text: unknown): unknown {
   return JSON.parse(String(text));

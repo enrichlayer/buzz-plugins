@@ -34,7 +34,7 @@ export const TEAM_READ_TIMEOUT_MS = 8_000;
 const TEAM_LONG_LISTS = ["similarNames", "relatedProfiles", "recommendations", "groups", "headlineOverTime"] as const satisfies readonly (keyof PersonProfile)[];
 export const HEX64 = /^[0-9a-f]{64}$/;
 /** HEX64.test as a type guard: a relay event's pubkey, when it is one. */
-const hex64 = (value: string | undefined): value is string => HEX64.test(value ?? "");
+export const hex64 = (value: string | undefined): value is string => HEX64.test(value ?? "");
 
 const byteSize = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 

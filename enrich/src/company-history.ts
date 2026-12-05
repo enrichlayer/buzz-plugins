@@ -21,7 +21,8 @@ type ProfileFields = Pick<CompanyEntry, (typeof PROFILE_FIELDS)[number]>;
  * Whether a company entry holds the full Company API profile (marked sections: ALL_SECTIONS, as a person's lookup).
  * An entry with only the free search summary (any saved before 1.17.0, or from a search alone) is not enriched.
  */
-export const companyEnriched = (entry: Pick<CompanyEntry, "profile" | "sections"> | null | undefined) => Boolean(entry?.profile) && entry?.sections === ALL_SECTIONS;
+export const companyEnriched = <E extends Pick<CompanyEntry, "profile" | "sections">>(entry: E | null | undefined): entry is E & { profile: CompanyProfile } =>
+  Boolean(entry?.profile) && entry?.sections === ALL_SECTIONS;
 /** An entry without its full profile (the free summary stays), marked profileTrimmed. */
 function withoutProfile(entry: CompanyEntry): CompanyEntry {
   const out: CompanyEntry = { ...entry, profileTrimmed: true };
