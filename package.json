@@ -2,7 +2,7 @@
   "name": "buzz-plugins-tools",
   "private": true,
   "type": "module",
-  "description": "Command-line tools for this repository. The plugin folders need no install or build.",
+  "description": "Command-line tools for this repository, and the build of plugins written in TypeScript (<folder>/src → <folder>/plugin.js; docs/converting-a-plugin.md). Plugins still in plain JavaScript need no build.",
   "engines": {
     "node": ">=22"
   },
@@ -12,7 +12,12 @@
     "bump": "node scripts/bump.mjs",
     "release:tag": "node scripts/release-tag.mjs",
     "host:check": "node scripts/managed-policy.mjs host-check",
-    "publish:enrich": "node scripts/publish-enrich.mjs"
+    "publish:enrich": "node scripts/publish-enrich.mjs",
+    "build": "node scripts/build-plugins.mjs",
+    "build:check": "node scripts/build-plugins.mjs --check",
+    "typecheck": "node scripts/typecheck.mjs",
+    "new-plugin": "node scripts/new-plugin.mjs",
+    "gen:api-types": "node scripts/gen-api-types.mjs"
   },
   "dependencies": {
     "nostr-tools": "^2.26.1"
