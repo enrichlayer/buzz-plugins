@@ -1,3 +1,4 @@
+import type { Listener } from "./types";
 import { ACCOUNT_PROBLEMS, ERROR_STATES, EnrichError, companyDomain, companyErrorState, companyHasDomain, companyNameKey, companySize, createBackoff, lookupCompanyProfile, lookupPerson, searchCompanies } from "./api";
 import { companyEnriched, companyEntryKey, createCompanyHistory } from "./company-history";
 import { agentCompany, companyProfileSections, companyProfileSummary } from "./company-profile";
@@ -36,13 +37,13 @@ export function apply(ctx) {
   // Lookups in flight or failed this session, by identifier key: { identifier, state: "loading" | "error", error,
   // refresh?, upgrade? }; upgrade marks the background ask for every section of a profile already shown.
   const pending = new Map();
-  const pendingListeners = new Set();
+  const pendingListeners = new Set<Listener>();
   let pendingVersion = 0;
   const notifyPending = () => { pendingVersion += 1; for (const listener of [...pendingListeners]) listener(); };
-  const keyListeners = new Set();
+  const keyListeners = new Set<Listener>();
   let keyVersion = 0;
   const notifyKey = () => { keyVersion += 1; for (const listener of [...keyListeners]) listener(); };
-  const settingsListeners = new Set();
+  const settingsListeners = new Set<Listener>();
   let settingsVersion = 0;
   const notifySettings = () => { settingsVersion += 1; for (const listener of [...settingsListeners]) listener(); };
   function saveSetting(key, value) {
@@ -80,7 +81,7 @@ export function apply(ctx) {
   // The Team list: { state: "idle" | "loading" | "ready" | "unavailable" | "off", rows, people }; "off" while team
   // sharing is turned off.
   let team = { state: "idle", rows: [], indexes: [], people: new Map() };
-  const teamListeners = new Set();
+  const teamListeners = new Set<Listener>();
   const setTeam = (next) => { team = { ...team, ...next }; for (const listener of [...teamListeners]) listener(); };
 
   /** Buzz names and pictures for these authors, cached for the session. Never throws. */
@@ -228,7 +229,7 @@ export function apply(ctx) {
     enrich(asked, { via, private: isPrivate, upgrade: true }).catch(() => { if (older.source === "team") history.forgetFailure(identifier.key); });
   }
   // Lookups from before every optional section was asked for, already asked again this session (once each).
-  const upgraded = new Set();
+  const upgraded = new Set<string>();
   /** Shares a private lookup with the team on request: marks it shared and publishes it once. */
   async function shareLookup(key) {
     const entry = history.share(key);
@@ -408,7 +409,7 @@ export function apply(ctx) {
   // message }, or, for a link's or a panel's search, { state: "ready", company, durationMs } or { state: "missing",
   // message, closest }. A company found is also kept in the company history.
   const companySearches = new Map();
-  const companySearchListeners = new Set();
+  const companySearchListeners = new Set<Listener>();
   let companySearchVersion = 0;
   const notifyCompanySearches = () => { companySearchVersion += 1; for (const listener of [...companySearchListeners]) listener(); };
   function setCompanySearch(key, value) {
@@ -465,8 +466,8 @@ export function apply(ctx) {
   const companyWanted = new Map();
   // Companies whose panel has asked for the full profile once this session (opened again, they ask only on Retry or
   // Enrich), and companies a free search this session found without a company page.
-  const companyUpgradeTried = new Set();
-  const companyWithoutPage = new Set();
+  const companyUpgradeTried = new Set<string>();
+  const companyWithoutPage = new Set<string>();
   const setCompanyPending = (key, value) => { if (value) companyPending.set(key, value); else companyPending.delete(key); notifyPending(); };
 
   /** A teammate's shared profile of this company, newest first, or null. Never throws. */
@@ -1636,7 +1637,7 @@ export function apply(ctx) {
   let ownEmails = null;
   let ownEmailsRead = null;
   let ownVersion = 0;
-  const ownListeners = new Set();
+  const ownListeners = new Set<Listener>();
   const subscribeOwn = (listener) => { ownListeners.add(listener); return () => ownListeners.delete(listener); };
   function readOwnEmails() {
     if (ownEmails || ownEmailsRead) return;

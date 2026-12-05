@@ -32,7 +32,8 @@ export function pluginViteConfig({ root, entry, banner, write = true }) {
   return {
     configFile: false,
     root,
-    logLevel: "warn",
+    // "error": Vite warns that outDir is the plugin folder, which is the point (Block's template does the same).
+    logLevel: "error",
     publicDir: false,
     oxc: { jsx: { runtime: "classic" } },
     build: {
@@ -42,15 +43,18 @@ export function pluginViteConfig({ root, entry, banner, write = true }) {
       write,
       reportCompressedSize: false,
       lib: { entry, formats: ["es"], fileName: () => "plugin.js" },
-      rolldownOptions: { output: { codeSplitting: false, banner: `${banner}\n` } },
+      rolldownOptions: { output: { codeSplitting: false } },
       minify: false,
     },
-    plugins: [pluginContract()],
+    plugins: [pluginContract({ banner })],
   };
 }
 
-/** Block's template's contract: React and @buzz/author are types only; the output is one module exporting apply. */
-export function pluginContract() {
+/**
+ * Block's template's contract: React and @buzz/author are types only; the output is one module exporting apply.
+ * Also puts `banner` first, after Vite's own output transforms, so the version block keeps sync's exact text.
+ */
+export function pluginContract({ banner }) {
   return {
     name: "plugin-contract",
     enforce: "pre",
@@ -65,6 +69,9 @@ export function pluginContract() {
       if (outputs.length !== 1 || module?.type !== "chunk" || module.imports.length)
         throw new Error("A Buzz plugin is one self-contained plugin.js module");
       if (!module.exports.includes("apply")) throw new Error("plugin.js must export apply(ctx)");
+      // Rolldown heads each module with a comment naming its path from the working directory: keep it from src/ on,
+      // so this repository and Enrich Layer's public one (src/ at its root) build the same bytes.
+      module.code = `${banner}\n${module.code.replace(/^\/\/ (?:[^\n]*\/)?(src\/[^\n/]+\.tsx?)$/gm, "// $1")}`;
     },
   };
 }

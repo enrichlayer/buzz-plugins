@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  BEGIN, END, OWN_STYLES, PLUGINS, VERSION_BEGIN, VERSION_END, block, bumpPlan, bumpVersion, latestTable, plan, pluginHash, versionProblems, versionsAt, syncSource, verifyStyles, versionBlock, versionsText,
+  BEGIN, BUILT, END, OWN_STYLES, PLUGINS, ownStyles, VERSION_BEGIN, VERSION_END, block, bumpPlan, bumpVersion, latestTable, plan, pluginHash, versionProblems, versionsAt, syncSource, verifyStyles, versionBlock, versionsText,
 } from "../scripts/sync-buzz-components.mjs";
 
 test("sync refuses local design changes and missing source revisions", () => {
@@ -15,7 +15,7 @@ test("sync refuses local design changes and missing source revisions", () => {
 
 test("each plugin embeds the current shared component stylesheet (run npm run sync if this fails)", () => {
   const expected = block();
-  for (const plugin of PLUGINS.filter((folder) => !OWN_STYLES.includes(folder))) {
+  for (const plugin of PLUGINS.filter((folder) => !ownStyles(folder))) {
     const source = readFileSync(new URL(`../${plugin}/plugin.js`, import.meta.url), "utf8");
     assert.equal(source.split(BEGIN).length - 1, 1, `${plugin}: one BEGIN marker`);
     assert.equal(source.split(END).length - 1, 1, `${plugin}: one END marker`);
@@ -41,7 +41,9 @@ test("version stamps and shared/versions.json are current (run npm run sync if t
     const id = JSON.parse(read(folder, "manifest.json")).id;
     assert.match(recorded.plugins[id].version, /^\d+\.\d+\.\d+$/, `${folder}: a semantic version`);
     assert.ok(read(folder, "plugin.js").includes(versionBlock(id, recorded.plugins[id].version, recorded.plugins[id].legacy)), `${folder}: VERSION matches versions.json`);
-    assert.match(read(folder, "plugin.js"), /export function apply\(ctx\) \{\n  announceVersion\(\);/, `${folder}: apply() announces its version first`);
+    // A plugin built from TypeScript (BUILT) exports apply in the bundle's closing export list, indented with tabs.
+    const announcesFirst = BUILT.includes(folder) ? /^function apply\(ctx\) \{\n\tannounceVersion\(\);/m : /export function apply\(ctx\) \{\n  announceVersion\(\);/;
+    assert.match(read(folder, "plugin.js"), announcesFirst, `${folder}: apply() announces its version first`);
   }
   assert.ok(!("release" in recorded), "no global release counter");
 });

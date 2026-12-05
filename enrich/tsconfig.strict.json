@@ -1,5 +1,0 @@
-{
-  "//": "The modules of enrich/src already typed, with every strict flag: add a module here once it is typed.",
-  "extends": "../tsconfig.base.json",
-  "files": ["src/types.ts", "src/constants.ts", "src/timing.ts", "src/icons.ts", "src/identifiers.ts", "src/settings.ts"]
-}

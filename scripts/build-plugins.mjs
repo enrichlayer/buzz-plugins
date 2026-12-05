@@ -3,6 +3,7 @@
 // listed), into its committed plugin.js, with scripts/plugin-build-config.mjs. docs/converting-a-plugin.md.
 //   node scripts/build-plugins.mjs [folder ...]          write <folder>/plugin.js
 //   node scripts/build-plugins.mjs --check [folder ...]  write nothing; exit 1 naming each stale plugin.js
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,11 +39,24 @@ export async function buildPlugin(dir, banner, { write = false } = {}) {
   return chunk.code;
 }
 
+/**
+ * A plugin that embeds Buzz components' shared styles imports "../../shared/buzz-components.css?raw"; the build
+ * refuses a stylesheet that differs from its pinned el-lander export (shared/components-source.json), as sync does.
+ */
+export function checkSharedStyles(dir) {
+  const files = readdirSync(join(dir, "src"), { recursive: true }).filter((file) => /\.tsx?$/.test(file));
+  if (!files.some((file) => readFileSync(join(dir, "src", file), "utf8").includes("shared/buzz-components.css"))) return;
+  const css = readFileSync(join(root, "shared/buzz-components.css"));
+  const pin = JSON.parse(readFileSync(join(root, "shared/components-source.json"), "utf8"));
+  if (createHash("sha256").update(css).digest("hex") !== pin.sha256) throw new Error("Shared styles differ from the pinned el-lander export. See Updating shared styles in README.md.");
+}
+
 /** Builds each folder; with check, writes nothing and returns "<folder>/plugin.js: ..." for each one that differs. */
 export async function buildAll(folders = sourcePlugins(), { check = false, versions = readVersions() } = {}) {
   const problems = [];
   for (const folder of folders) {
     const dir = join(root, folder);
+    checkSharedStyles(dir);
     const code = await buildPlugin(dir, bannerFor(dir, versions), { write: !check });
     if (check && code !== readFileSync(join(dir, "plugin.js"), "utf8")) problems.push(`${folder}/plugin.js: not built from ${folder}/src (run npm run build)`);
   }

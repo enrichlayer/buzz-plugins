@@ -26,8 +26,10 @@ export interface Identifier {
   error?: undefined;
 }
 /** Why a text is not a person or a company to look up (parseIdentifier, parseCompanyQuery). */
+/** A sentence for the person, never empty (it ends in a full stop), so `if (result.error) return` narrows a result. */
+export type ErrorMessage = `${string}.`;
 export interface InputError {
-  error: string;
+  error: ErrorMessage;
   kind?: undefined;
   key?: undefined;
 }
