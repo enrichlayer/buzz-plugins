@@ -19,6 +19,7 @@ delete globalThis.window;
 delete globalThis.document;
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/person.json", import.meta.url), "utf8"));
+const fullFixture = JSON.parse(readFileSync(new URL("./fixtures/person-full.json", import.meta.url), "utf8"));
 const h = React.createElement;
 const RELAY = { status: "ready", scope: "community:me" };
 
@@ -56,7 +57,7 @@ function withStorage(fn) {
   };
 }
 
-test("agent tool: looks up directly (no confirmation), saves to the history and returns a compact profile", withStorage(async (storage) => {
+test("agent tool: looks up directly (no confirmation), saves to the history and returns the profile", withStorage(async (storage) => {
   storage.setItem(KEY_STORAGE, "sk_test");
   const buzz = fakeBuzz();
   apply(buzz.ctx);
@@ -68,7 +69,8 @@ test("agent tool: looks up directly (no confirmation), saves to the history and 
   assert.equal(buzz.shown.length, 0, "lookups are free for the team: nothing to confirm");
   assert.doesNotMatch(buzz.registered.instructions[0].text + tool.description, /credit|Allow/i);
   assert.equal(buzz.requests.length, 1);
-  assert.match(buzz.requests[0].url, /^https:\/\/api\.enrichlayer\.com\/v3\/person\?profile=dana-whitfield-demo&maxAgeSeconds=315360000$/, "the agent accepts any cached age");
+  assert.match(buzz.requests[0].url, /^https:\/\/api\.enrichlayer\.com\/v3\/person\?profile=dana-whitfield-demo&socialLink=include&phoneNumber=include&personalEmail=include&workEmail=include&careerInsight=include&developerProfile=include&activities=include&maxAgeSeconds=315360000$/,
+    "every optional section, any cached age");
   assert.equal(out.name, "Dana Whitfield");
   assert.doesNotMatch(JSON.stringify(out), /credit/i);
   assert.equal("creditCost" in JSON.parse(storage.getItem(HISTORY_STORAGE))[0], false);
@@ -76,6 +78,33 @@ test("agent tool: looks up directly (no confirmation), saves to the history and 
   const stored = JSON.parse(storage.getItem(HISTORY_STORAGE));
   assert.deepEqual(stored.map((e) => e.key), ["profile:dana-whitfield-demo"]);
   assert.equal(stored[0].profile.fullName, "Dana Whitfield");
+  assert.equal(stored[0].sections, "all");
+}));
+
+test("agent tool: returns the full profile (contact details, every section, the newest 20 posts) and asks for a full summary", withStorage(async (storage) => {
+  storage.setItem(KEY_STORAGE, "sk_test");
+  const buzz = fakeBuzz({ respond: () => ({ status: 200, body: JSON.stringify(fullFixture) }) });
+  apply(buzz.ctx);
+  const tool = buzz.registered.tools.enrich_contact;
+  const text = await tool.call({}, {}, { identifier: "dana-whitfield-demo" });
+  const out = JSON.parse(text);
+  assert.doesNotMatch(text, /\n/, "compact JSON");
+  assert.equal(out.profile.contactInformation.emails[0].email, "dana@northwind.example.com");
+  assert.deepEqual(out.profile.contactInformation.phoneNumbers, ["+1 512 555 0142"]);
+  assert.equal(out.profile.experience.length, 3);
+  assert.equal(out.profile.experience[2].description, "Advises on data sharing standards.");
+  for (const field of ["education", "certifications", "accomplishments", "languages", "interests", "groups", "recommendations", "developerProfile", "careerInsight",
+    "similarNames", "relatedProfiles", "volunteering", "socialPresence", "headlineOverTime", "meta"]) assert.ok(field in out.profile, field);
+  assert.equal(out.profile.activities.posts.length, 20, "the newest 20 posts");
+  assert.equal(out.profile.activities.posts[0].title, "Post 1: notes on data partnerships", "newest first");
+  assert.equal(out.postsOmitted, 5);
+  assert.doesNotMatch(text, /media\.example\.com|logoUrl|coordinates/, "no images or coordinates");
+  assert.doesNotMatch(text, /:null|\[\]/, "no empty fields");
+  const instructions = buzz.registered.instructions[0].text;
+  assert.match(instructions, /full summary/);
+  assert.match(instructions, /career history with companies, titles and dates; education; skills/);
+  assert.match(instructions, /contact details/);
+  assert.match(instructions, /follow-up questions .* without calling enrich_contact again/);
 }));
 
 test("agent tool: bad input and a missing key fail without a request", withStorage(async (storage) => {
@@ -129,7 +158,7 @@ test("page: search adds to the top of the history and opens the profile in the p
     let status = 200;
     const buzz = fakeBuzz({ panels: fakePanels, respond: () => (status === 200 ? { status, headers: { "x-enrichlayer-credit-cost": "1" }, body: JSON.stringify(fixture) } : { status, body: JSON.stringify({ code: status, description: "Rate limit exceeded. See https://enrichlayer.com/docs/guides/rate-limits" }) }) });
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
-    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ key: "email:old@example.com", kind: "email", value: "old@example.com", label: "old@example.com", at: Date.now() - 3_600_000, profile: { fullName: "Old Lookup", headline: "Earlier" } }]));
+    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ key: "email:old@example.com", kind: "email", value: "old@example.com", label: "old@example.com", at: Date.now() - 3_600_000, sections: "all", profile: { fullName: "Old Lookup", headline: "Earlier" } }]));
     apply(buzz.ctx);
     const page = buzz.registered.pages[0];
     assert.equal(page.title, "Enrich");
@@ -166,9 +195,9 @@ test("page: search adds to the top of the history and opens the profile in the p
     const panel = doc.querySelector("[data-workspace]");
     assert.ok(panel, "the panel opened");
     assert.equal(panel.querySelector('[role="tab"]').textContent, "Dana Whitfield");
-    assert.deepEqual([...panel.querySelectorAll("h2")].map((n) => n.textContent).slice(0, 3), ["About", "Experience", "Education"]);
+    assert.deepEqual([...panel.querySelectorAll("h2")].map((n) => n.textContent).slice(0, 4), ["About", "Contact", "Experience", "Education"]);
     assert.equal(panel.querySelector('a[href="https://www.linkedin.com/in/dana-whitfield-demo/"]').textContent, "Open LinkedIn profile");
-    assert.ok([...panel.querySelectorAll(".el-enrich-links span")].some((n) => n.textContent === "Data from Nov 28, 2026"));
+    assert.equal(panel.querySelector("[data-updated]").textContent, "Data from Nov 28, 2026 · last change noticed Nov 20, 2026");
     assert.ok([...panel.querySelectorAll(".el-enrich-links span")].some((n) => n.textContent === "Used 1 credit"), "the reported cost shows quietly");
     assert.equal(JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE))[0].creditCost, 1);
     // A failed lookup shows its state in the panel and in its row, and is kept in the history without a profile.

@@ -905,9 +905,16 @@ Choose **Install** next to **Enrich** under **Optional** in EL Hub (or install t
 2. Type a LinkedIn profile URL (`linkedin.com/in/<name>`, with or without `www`,
    a trailing slash or a query string), a bare LinkedIn username or an email address,
    and press Enter or **Look up**. The person goes to the top of the history (a full-width list:
-   name, title, company, LinkedIn or email, when); the full profile (experience, education,
-   location and the rest, and **Data from** the date Enrich Layer recorded it) opens in the panel
-   beside it.
+   name, title, company, LinkedIn or email, when); the full profile opens in the panel beside it:
+   photo, name, headline, current companies, location and links, then About, Contact (emails with
+   their type, phone numbers, social links, website), every role with dates, location and
+   description, Education, Skills and career (seniority, skills, estimated salary), Certifications,
+   accomplishments, Volunteering, Languages, Interests, Groups, Recommendations, Developer profile
+   (GitHub), Recent activity (posts newest first, the first 5 with **Show all**), similar names and
+   people also viewed, and **Data from** the date Enrich Layer recorded it. Empty sections are left
+   out; long lists show their first few with **Show all**.
+   A lookup saved before Enrich asked for every section is asked again once (any cached age) the
+   next time it is opened or searched for, yours or a teammate's.
    Searching for someone already in your history, or someone a teammate already looked up, opens
    what is there with no new Enrich Layer request and says so quietly (**From your history** or
    **From Alice's lookup · Dec 3, 2026**). **Refresh** in the panel asks Enrich Layer for a freshly
@@ -928,7 +935,10 @@ Choose **Install** next to **Enrich** under **Optional** in EL Hub (or install t
    requested with your key, saved to your history and shared with the team (or kept private when you
    ask it to look someone up privately, `private: true`). Ask it for fresh or
    updated data and it does what **Refresh** does (`refresh: true`); if no fresh copy is available it
-   answers with the one already there and says so.
+   answers with the one already there and says so. The agent gets the whole profile (the newest 20
+   posts), writes a full summary by default (role, company, location, career history with dates,
+   education, skills, contact details when present, notable activity) and answers follow-up
+   questions from it without looking the person up again.
 
 Every lookup except **Refresh** accepts Enrich Layer's cached profile, however old (`maxAgeSeconds` of 10 years), so
 Enrich Layer answers from its cache instead of trying a live fetch; if it still has no profile to
@@ -940,16 +950,20 @@ Layer credits**, **Auto top-up limit reached** or **Account suspended**). When E
 reports what a lookup cost, the panel shows it quietly (**Used 1 credit**).
 
 Privacy: lookups go from Buzz on your Mac straight to Enrich Layer with your own key.
-Optional sections (contact details, career
-insight, activities and the like) are never requested. The key, the history (the last
-200 people) and their stored profiles are kept in Buzz's local storage on this
+Every lookup asks for every optional section (emails, phone numbers, social links, career insight,
+developer profile, recent posts). The key, the history (the last
+200 people, at most 1.5 million characters: over that, older lookups keep only their newest 5 posts,
+then none, then the oldest lookups go; the panel says when posts were not kept) and their stored
+profiles are kept in Buzz's local storage on this
 Mac: not in the Keychain, not synced. **Lookups you make are shared with your Buzz community**
 unless you choose **Private** (private lookups are never published, nor listed in the Team view):
 each one is published through the community's relay as a replaceable event (kind 30315, one per
 person looked up, so looking someone up again replaces it) with who looked them up, when, the
-LinkedIn name or email and the profile without its long lists (posts, similar names, people also
-viewed, recommendations, groups; a profile still over Buzz's 32 KiB event limit is shared as a
-summary), plus a short list of your recent lookups for the Team view. Anyone who can read the
+LinkedIn name or email and the profile **without its contact details (emails and phone numbers) and
+recent posts**, which stay only in your own history (a teammate who opens it sees a note and can
+**Refresh** to fetch them into their own history); a profile over Buzz's 32 KiB event limit is
+shared without its long lists (similar names, people also viewed, recommendations, groups, headline
+history), and if still too big as a summary. Plus a short list of your recent lookups for the Team view. Anyone who can read the
 community, its agents included, can read them. The API key is never shared.
 **Clear history** deletes the history on this Mac (what was shared stays); **Remove key** deletes the key.
 

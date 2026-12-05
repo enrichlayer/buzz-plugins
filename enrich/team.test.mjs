@@ -8,7 +8,7 @@ import React from "react";
 import { act } from "react";
 import {
   apply, HISTORY_STORAGE, KEY_STORAGE, VIEW_STORAGE, TEAM_KIND, TEAM_LOOKUP_D, TEAM_INDEX_D, TEAM_EVENT_MAX_BYTES,
-  lookupEvent, indexEvent, teamRows, parseLookupEvent, dayOf,
+  lookupEvent, indexEvent, teamRows, parseLookupEvent, teamProfile, dayOf,
 } from "./plugin.js";
 
 {
@@ -22,6 +22,7 @@ delete globalThis.window;
 delete globalThis.document;
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/person.json", import.meta.url), "utf8"));
+const fullFixture = JSON.parse(readFileSync(new URL("./fixtures/person-full.json", import.meta.url), "utf8"));
 const h = React.createElement;
 const ME = "a".repeat(64);
 const ALICE = "b".repeat(64);
@@ -61,7 +62,7 @@ function fakeRelay(events = []) {
 }
 
 function sharedLookup(pubkey, identifier, at, profile) {
-  return { ...lookupEvent({ ...identifier, at, profile }), pubkey, created_at: Math.floor(at / 1000) };
+  return { ...lookupEvent({ ...identifier, at, profile, sections: "all" }), pubkey, created_at: Math.floor(at / 1000) };
 }
 function sharedIndex(pubkey, entries, at) {
   return { ...indexEvent(entries), pubkey, created_at: Math.floor(at / 1000) };
@@ -145,7 +146,9 @@ test("team: a lookup is published as one replaceable event per identifier plus t
   assert.equal(shared.key, DANA.key);
   assert.equal(shared.via, "agent");
   assert.equal(shared.profile.fullName, "Dana Whitfield");
-  for (const field of ["activities", "similarNames", "relatedProfiles", "recommendations", "groups"]) assert.equal(field in shared.profile, false, field);
+  assert.equal(shared.sections, "all", "looked up with every optional section");
+  assert.equal("activities" in shared.profile, false);
+  for (const field of ["relatedProfiles", "experience", "education", "languages"]) assert.deepEqual(shared.profile[field], fixture[field], field);
   assert.deepEqual(JSON.parse(relay.sent[1].content).lookups.map((item) => [item.key, item.name]), [[DANA.key, "Dana Whitfield"]]);
 }));
 
@@ -163,6 +166,29 @@ test("team: shared events stay under Buzz's 32 KiB outbox limit; a huge profile 
   const kept = JSON.parse(index.content).lookups;
   assert.ok(kept.length > 50 && kept.length < 400);
   assert.equal(kept[0].key, "email:p0@example.com", "the newest are kept");
+});
+
+test("team: the shared profile is everything except contact details (emails, phone numbers) and recent posts", () => {
+  const shared = teamProfile(fullFixture);
+  const { activities: _activities, contactInformation, ...rest } = fullFixture;
+  assert.deepEqual(shared, { ...rest, contactInformation: { socialLinks: contactInformation.socialLinks } });
+  assert.doesNotMatch(JSON.stringify(shared), /dana@northwind|dana\.w@mail|555 0142|Post 1:|notes on data partnerships|Why enrichment needs consent/);
+  assert.deepEqual(teamProfile({ fullName: "A", contactInformation: { emails: [{ email: "a@b.co" }], phoneNumbers: ["1"] } }), { fullName: "A" }, "nothing personal is left behind");
+  assert.deepEqual(teamProfile(fixture).relatedProfiles, fixture.relatedProfiles);
+  // The event carries that profile and the all-sections marker; the Personal copy keeps everything.
+  const event = lookupEvent({ ...DANA, at: DEC_1, sections: "all", profile: fullFixture });
+  const body = JSON.parse(event.content);
+  assert.deepEqual(body.profile, shared);
+  assert.equal(body.sections, "all");
+  assert.equal(parseLookupEvent({ ...event, pubkey: ALICE, created_at: 1 }).sections, "all");
+  assert.equal(JSON.parse(lookupEvent({ ...DANA, at: DEC_1, profile: fixture }).content).sections, undefined, "a lookup from before every section was asked for");
+  // Over the limit: the long lists go before the whole profile does.
+  const long = { ...fullFixture, recommendations: Array.from({ length: 40 }, (_, i) => `${i} ${"great colleague ".repeat(60)}`) };
+  const trimmed = JSON.parse(lookupEvent({ ...DANA, at: DEC_1, sections: "all", profile: long }).content);
+  assert.ok(trimmed.profile, "still a profile");
+  for (const field of ["recommendations", "similarNames", "relatedProfiles", "groups", "headlineOverTime"]) assert.equal(field in trimmed.profile, false, field);
+  assert.deepEqual(trimmed.profile.experience, fullFixture.experience);
+  assert.equal("activities" in trimmed.profile || "emails" in (trimmed.profile.contactInformation ?? {}), false);
 });
 
 test("team rows: one row per identifier, newest first, with everyone who looked them up", () => {
@@ -222,7 +248,7 @@ test("page: a search found in the Personal history or the team's lookups opens w
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
-    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ key: "email:old@example.com", kind: "email", value: "old@example.com", label: "old@example.com", at: DEC_1, profile: { fullName: "Old Lookup" } }]));
+    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ key: "email:old@example.com", kind: "email", value: "old@example.com", label: "old@example.com", at: DEC_1, sections: "all", profile: { fullName: "Old Lookup" } }]));
     const relay = fakeRelay([sharedLookup(ALICE, DANA, DEC_3, fixture), profileEvent(ALICE, "Alice Park", "")]);
     const buzz = fakeBuzz({ relay, panels: fakePanels });
     const { root, doc, search } = await renderPage(buzz, dom);
@@ -248,9 +274,83 @@ test("page: a search found in the Personal history or the team's lookups opens w
   }
 });
 
+test("panel: a teammate's copy says contact details and posts stay with the original lookup; Refresh fetches them into Personal, posts collapsed to 5", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    const relay = fakeRelay([sharedLookup(ALICE, DANA, DEC_3, fullFixture), profileEvent(ALICE, "Alice Park", "")]);
+    const buzz = fakeBuzz({ relay, panels: fakePanels, respond: () => ({ status: 200, body: JSON.stringify(fullFixture) }) });
+    const { root, doc, search } = await renderPage(buzz, dom);
+    await search("dana-whitfield-demo");
+    assert.equal(buzz.requests.length, 0, "the teammate's copy is reused");
+    const panel = () => doc.querySelector("[data-workspace]");
+    const titles = () => [...panel().querySelectorAll("section[data-section] > h2")].map((n) => n.textContent);
+    assert.equal(panel().querySelector("[data-shared-note]").textContent, "Contact details and recent posts are only on the original lookup; Refresh to fetch them.");
+    assert.equal(panel().querySelector('a[href^="mailto:"], a[href^="tel:"]'), null, "no emails or phone numbers");
+    assert.equal(titles().includes("Recent activity"), false);
+    assert.ok(titles().includes("Contact"), "social links are shared");
+    assert.ok(titles().includes("Similar names") && titles().includes("Recommendations"));
+    await act(async () => panel().querySelector("[data-refresh]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+    await flush();
+    assert.equal(buzz.requests.length, 1);
+    const sent = new URL(buzz.requests[0].url).searchParams;
+    assert.deepEqual([sent.get("maxAgeSeconds"), sent.get("workEmail"), sent.get("activities")], ["0", "include", "include"]);
+    const stored = JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE));
+    assert.deepEqual(stored.map((e) => e.key), [DANA.key], "the refreshed copy is this person's own");
+    assert.equal(stored[0].profile.contactInformation.emails.length, 2);
+    assert.equal(panel().querySelector("[data-shared-note]"), null);
+    assert.deepEqual([...panel().querySelectorAll('a[href^="mailto:"], a[href^="tel:"]')].map((a) => [a.getAttribute("href"), a.getAttribute("target")]),
+      [["mailto:dana@northwind.example.com", null], ["mailto:dana.w@mail.example.com", null], ["tel:+15125550142", null]]);
+    const posts = () => panel().querySelectorAll('section[data-section="Recent activity"] .el-enrich-entry');
+    assert.equal(posts().length, 5);
+    assert.equal(posts()[0].querySelector("a").textContent, "Post 1: notes on data partnerships");
+    const showAll = panel().querySelector('section[data-section="Recent activity"] [data-show-all]');
+    assert.equal(showAll.textContent, "Show all 25");
+    await act(async () => showAll.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+    assert.equal(posts().length, 25);
+    assert.equal(panel().querySelector('section[data-section="Recent activity"] [data-show-all]'), null);
+    for (const a of panel().querySelectorAll('a[href^="https:"]')) assert.deepEqual([a.target, a.rel], ["_blank", "noopener noreferrer"]);
+    // The team's copy is republished without contact details or posts.
+    const republished = JSON.parse(relay.sent.find((input) => dOf(input) === TEAM_LOOKUP_D + DANA.key).content);
+    assert.doesNotMatch(JSON.stringify(republished), /dana@northwind|555 0142|Post 1:/);
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("page: lookups from before every section was asked for (own or a teammate's) are asked again once, with any cached age", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    const old = (value, name, at) => ({ key: `email:${value}`, kind: "email", value, label: value, at, profile: { fullName: name } });
+    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([old("old@example.com", "Old Lookup", DEC_3), old("other@example.com", "Other Lookup", DEC_1)]));
+    const legacy = { ...lookupEvent({ ...DANA, at: DEC_3, profile: fixture }), pubkey: ALICE, created_at: Math.floor(DEC_3 / 1000) };
+    const relay = fakeRelay([legacy, profileEvent(ALICE, "Alice Park", "")]);
+    const buzz = fakeBuzz({ relay, panels: fakePanels, respond: () => ({ status: 200, body: JSON.stringify(fullFixture) }) });
+    const { root, doc, search } = await renderPage(buzz, dom);
+    await search("old@example.com");
+    await search("dana-whitfield-demo");
+    const other = [...doc.querySelectorAll(".el-enrich-item")].find((row) => row.querySelector(".el-enrich-name")?.textContent === "Other Lookup");
+    await act(async () => other.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+    await flush();
+    assert.deepEqual(buzz.requests.map((r) => { const q = new URL(r.url).searchParams; return [q.get("email") ?? q.get("profile"), q.get("maxAgeSeconds"), q.get("activities")]; }), [
+      ["old@example.com", "315360000", "include"], ["dana-whitfield-demo", "315360000", "include"], ["other@example.com", "315360000", "include"]]);
+    const stored = JSON.parse(globalThis.localStorage.getItem(HISTORY_STORAGE));
+    assert.deepEqual(stored.map((e) => [e.key, e.sections]).sort(), [["email:old@example.com", "all"], ["email:other@example.com", "all"], [DANA.key, "all"]]);
+    // Once upgraded, they are reused with no request.
+    await search("old@example.com");
+    await search("dana-whitfield-demo");
+    assert.equal(buzz.requests.length, 3);
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
 test("agent: reuses the Personal history and the team's lookups, and says where the result came from", withStorage(async (storage) => {
   storage.setItem(KEY_STORAGE, "sk_test");
-  storage.setItem(HISTORY_STORAGE, JSON.stringify([{ key: "email:old@example.com", kind: "email", value: "old@example.com", label: "old@example.com", at: DEC_1, profile: { fullName: "Old Lookup" } }]));
+  storage.setItem(HISTORY_STORAGE, JSON.stringify([{ key: "email:old@example.com", kind: "email", value: "old@example.com", label: "old@example.com", at: DEC_1, sections: "all", profile: { fullName: "Old Lookup" } }]));
   const relay = fakeRelay([sharedLookup(ALICE, DANA, DEC_3, fixture), profileEvent(ALICE, "Alice Park", "")]);
   const buzz = fakeBuzz({ relay });
   apply(buzz.ctx);
@@ -282,7 +382,7 @@ test("agent: refresh is optional (default false) and the instructions keep it fo
 
 test("agent: refresh: true asks Enrich Layer for fresh data (maxAgeSeconds=0), saves it and shares it, as the panel's Refresh", withStorage(async (storage) => {
   storage.setItem(KEY_STORAGE, "sk_test");
-  storage.setItem(HISTORY_STORAGE, JSON.stringify([{ ...DANA, at: DEC_1, profile: { ...fixture, headline: "Old headline" } }]));
+  storage.setItem(HISTORY_STORAGE, JSON.stringify([{ ...DANA, at: DEC_1, sections: "all", profile: { ...fixture, headline: "Old headline" } }]));
   const relay = fakeRelay();
   const buzz = fakeBuzz({ relay });
   apply(buzz.ctx);
@@ -290,7 +390,7 @@ test("agent: refresh: true asks Enrich Layer for fresh data (maxAgeSeconds=0), s
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(buzz.requests.length, 1, "the history copy is not used");
   assert.equal(new URL(buzz.requests[0].url).searchParams.get("maxAgeSeconds"), "0");
-  assert.equal(out.headline, fixture.headline);
+  assert.equal(out.profile.headline, fixture.headline);
   assert.match(out.source, /^Enrich Layer, freshly fetched just now; saved to the owner's history and shared/);
   const stored = JSON.parse(storage.getItem(HISTORY_STORAGE));
   assert.equal(stored[0].profile.headline, fixture.headline);
@@ -324,7 +424,7 @@ test("panel: Refresh asks Enrich Layer for a fresh profile (maxAgeSeconds=0), up
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
-    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ ...DANA, at: DEC_1, profile: { ...fixture, headline: "Old headline" } }]));
+    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ ...DANA, at: DEC_1, sections: "all", profile: { ...fixture, headline: "Old headline" } }]));
     let status = 200;
     const conflict = { code: 409, name: "Conflict", description: "A fresh profile could not be fetched; a cached profile exists but is older than the requested maxAgeSeconds." };
     const relay = fakeRelay();
@@ -452,7 +552,7 @@ test("page: Private goes back off once a lookup is submitted, whether it is answ
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
-    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ key: "email:old@example.com", kind: "email", value: "old@example.com", label: "old@example.com", at: DEC_1, profile: { fullName: "Old Lookup" } }]));
+    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ key: "email:old@example.com", kind: "email", value: "old@example.com", label: "old@example.com", at: DEC_1, sections: "all", profile: { fullName: "Old Lookup" } }]));
     const relay = fakeRelay([sharedLookup(ALICE, DANA, DEC_3, fixture), profileEvent(ALICE, "Alice Park", "")]);
     let status = 200;
     const buzz = fakeBuzz({ relay, panels: fakePanels, respond: () => (status === 200 ? { status, body: JSON.stringify(fixture) } : { status, body: "{}" }) });
@@ -627,3 +727,49 @@ test("agent: private is optional (default false) and the instructions keep it fo
   assert.match(instructions[0].text, /private: true when the owner asks to look someone up privately or without sharing/);
   assert.match(tool.description, /private: true a new lookup is saved to the owner's history only and not shared/);
 }));
+
+test("agent: an older lookup without every section is asked again; if Enrich Layer fails, the older copy answers; a teammate's copy says contact details stay with them", withStorage(async (storage) => {
+  storage.setItem(KEY_STORAGE, "sk_test");
+  storage.setItem(HISTORY_STORAGE, JSON.stringify([{ ...DANA, at: DEC_1, profile: fixture }]));
+  let status = 503;
+  const relay = fakeRelay([sharedLookup(ALICE, { key: "email:sam@example.com", kind: "email", value: "sam@example.com", label: "sam@example.com" }, DEC_3, fullFixture)]);
+  const buzz = fakeBuzz({ relay, respond: () => (status === 200 ? { status, body: JSON.stringify(fullFixture) } : { status, body: "{}" }) });
+  apply(buzz.ctx);
+  const tool = buzz.registered.tools.enrich_contact;
+  const kept = JSON.parse(await tool.call({}, {}, { identifier: "dana-whitfield-demo" }));
+  assert.equal(buzz.requests.length, 1, "asked again");
+  assert.equal(new URL(buzz.requests[0].url).searchParams.get("maxAgeSeconds"), "315360000");
+  assert.match(kept.source, /^From the owner's Enrich history/);
+  assert.equal(kept.profile.fullName, "Dana Whitfield");
+  status = 200;
+  const fresh = JSON.parse(await tool.call({}, {}, { identifier: "dana-whitfield-demo" }));
+  assert.equal(buzz.requests.length, 2);
+  assert.equal(fresh.profile.contactInformation.emails.length, 2);
+  assert.equal(JSON.parse(storage.getItem(HISTORY_STORAGE))[0].sections, "all");
+  await tool.call({}, {}, { identifier: "dana-whitfield-demo" });
+  assert.equal(buzz.requests.length, 2, "then reused");
+  const shared = JSON.parse(await tool.call({}, {}, { identifier: "sam@example.com" }));
+  assert.equal(buzz.requests.length, 2, "a teammate's full lookup is reused");
+  assert.equal(shared.profile.contactInformation.emails, undefined);
+  assert.equal(shared.profile.activities, undefined);
+  assert.match(shared.note, /^Contact details and recent posts are only in the copy of whoever looked this person up/);
+}));
+
+test("panel: a lookup whose posts were trimmed to fit the history says so where the posts were", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    const { activities: _activities, ...withoutPosts } = fullFixture;
+    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ ...DANA, at: DEC_1, sections: "all", activitiesTrimmed: true, profile: withoutPosts }]));
+    const buzz = fakeBuzz({ relay: fakeRelay(), panels: fakePanels });
+    const { root, doc } = await renderPage(buzz, dom);
+    await act(async () => doc.querySelector(".el-enrich-item").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+    await flush();
+    const section = doc.querySelector('[data-workspace] section[data-section="Recent activity"]');
+    assert.equal(section.querySelector(".el-enrich-note").textContent, "Older posts were not kept on this Mac to save space; Refresh to fetch them.");
+    assert.equal(buzz.requests.length, 0, "opening it asks nothing");
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});

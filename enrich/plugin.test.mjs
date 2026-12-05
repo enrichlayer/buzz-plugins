@@ -4,12 +4,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  parseIdentifier, createHistory, lookupPerson, personRequest, profileSummary, profileSections, compactProfile,
+  parseIdentifier, createHistory, lookupPerson, personRequest, profileSummary, profileSections, agentProfile, postsNewestFirst, fitHistory,
   creditCostOf, creditText, formatDate, formatDay, dateRange, createBackoff, readKey, saveKey, removeKey, EnrichError, ERROR_STATES,
-  HISTORY_STORAGE, KEY_STORAGE, HISTORY_MAX, MAX_AGE_SECONDS,
+  HISTORY_STORAGE, KEY_STORAGE, HISTORY_MAX, HISTORY_MAX_CHARS, HISTORY_TRIMMED_ACTIVITIES, MAX_AGE_SECONDS, OPTIONAL_SECTIONS, AGENT_MAX_POSTS,
 } from "./plugin.js";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/person.json", import.meta.url), "utf8"));
+/** Every section the v3 OpenAPI declares, filled in (checked below), with 25 posts. */
+const fullFixture = JSON.parse(readFileSync(new URL("./fixtures/person-full.json", import.meta.url), "utf8"));
 const openapi = JSON.parse(readFileSync(new URL("./fixtures/openapi-v3-person.json", import.meta.url), "utf8"));
 const operation = openapi["GET /v3/person"];
 
@@ -161,7 +163,7 @@ test("API key: saved trimmed, read back, removed; never empty", () => {
   assert.equal(readKey(storage), "");
 });
 
-test("request: one identifier parameter, any cached age (MAX_AGE_SECONDS), no paid sections, Bearer key", () => {
+test("request: one identifier parameter, every optional section, any cached age (MAX_AGE_SECONDS), Bearer key", () => {
   const params = operation.parameters.map((p) => p.name);
   for (const [input, name] of [["dana-whitfield-demo", "profile"], ["a@b.co", "email"]]) {
     const req = personRequest("sk_test", parseIdentifier(input));
@@ -169,7 +171,8 @@ test("request: one identifier parameter, any cached age (MAX_AGE_SECONDS), no pa
     assert.equal(`${url.origin}${url.pathname}`, `${openapi.servers[0].url}/v3/person`);
     assert.equal(req.method, "GET");
     assert.equal(req.headers.Authorization, "Bearer sk_test");
-    assert.deepEqual([...url.searchParams.keys()], [name, "maxAgeSeconds"]);
+    assert.deepEqual([...url.searchParams.keys()], [name, ...OPTIONAL_SECTIONS, "maxAgeSeconds"]);
+    for (const section of OPTIONAL_SECTIONS) assert.equal(url.searchParams.get(section), "include", section);
     for (const key of url.searchParams.keys()) assert.ok(params.includes(key), key);
   }
   // The OpenAPI sets no maximum and no "any age" value, so the cache is always accepted with 10 years (365-day years).
@@ -178,10 +181,14 @@ test("request: one identifier parameter, any cached age (MAX_AGE_SECONDS), no pa
   assert.equal(MAX_AGE_SECONDS, 10 * 365 * 86_400);
   assert.ok(MAX_AGE_SECONDS <= 2 ** 31 - 1, "fits a 32-bit integer");
   assert.equal(new URL(personRequest("sk_test", parseIdentifier("a@b.co")).url).searchParams.get("maxAgeSeconds"), "315360000");
-  // Every optional paid section defaults to excluded, so leaving them out keeps them excluded.
-  for (const name of ["socialLink", "phoneNumber", "personalEmail", "workEmail", "careerInsight", "developerProfile", "activities"]) {
-    assert.equal(operation.parameters.find((p) => p.name === name).schema.default, "exclude", name);
+  // Every optional section the OpenAPI declares (an exclude/include enum, default exclude) is asked for with "include".
+  const optional = operation.parameters.filter((p) => p.schema?.enum?.includes("include")).map((p) => p.name);
+  assert.deepEqual([...OPTIONAL_SECTIONS].sort(), [...optional].sort());
+  for (const name of OPTIONAL_SECTIONS) {
+    const schema = operation.parameters.find((p) => p.name === name).schema;
+    assert.deepEqual([schema.default, schema.enum], ["exclude", ["exclude", "include"]], name);
   }
+  assert.equal(new URL(personRequest("sk_test", parseIdentifier("a@b.co"), { fresh: true }).url).searchParams.get("activities"), "include", "Refresh asks for every section too");
   assert.equal(openapi.securitySchemes.BearerAuth.scheme, "bearer");
 });
 
@@ -282,12 +289,17 @@ test("view: the history row and panel header from the fixture", () => {
     name: "Dana Whitfield",
     headline: "Head of Data Partnerships at Northwind Analytics",
     company: "Northwind Analytics",
+    currentCompanies: ["Northwind Analytics"],
     location: "Austin, Texas, United States",
     avatar: "https://media.example.com/dana-whitfield.jpg",
     linkedinUrl: "https://www.linkedin.com/in/dana-whitfield-demo/",
+    links: [{ label: "Website", url: "https://dana.example.com" }],
     updatedAt: "2026-11-28T09:15:00Z",
+    activityAt: "2026-11-20T00:00:00Z",
     experienceRestrictedOn: "",
   });
+  assert.deepEqual(profileSummary(fullFixture, id).links.map((l) => l.label), ["Twitter", "Facebook", "GitHub", "Website"]);
+  assert.deepEqual(profileSummary(fullFixture, id).currentCompanies, ["Northwind Analytics", "Open Data Guild"]);
   // A sparse response still names someone.
   const email = parseIdentifier("x@y.co");
   assert.equal(profileSummary({}, email).name, "x@y.co");
@@ -296,19 +308,21 @@ test("view: the history row and panel header from the fixture", () => {
 
 test("view: the panel's sections from the fixture, readable and in order", () => {
   const sections = profileSections(fixture);
-  assert.deepEqual(sections.map((s) => s.title), ["About", "Experience", "Education", "Certifications", "Volunteering", "Projects", "Honors and awards",
-    "Languages", "Industries", "Interests", "LinkedIn reach", "Website", "People also viewed"]);
+  assert.deepEqual(sections.map((s) => s.title), ["About", "Contact", "Experience", "Education", "Certifications", "Projects", "Honors and awards",
+    "Volunteering", "Languages", "Interests", "Industries", "Reach", "People also viewed"]);
   const experience = sections.find((s) => s.title === "Experience").items;
   assert.deepEqual(experience[0], { title: "Head of Data Partnerships", subtitle: "Northwind Analytics", meta: "Mar 2022 – Present · Austin, Texas",
+    extra: "Full time · Head · Business development · Decision maker · Software Development",
     body: "Own the partner program and the data supply roadmap.", url: "https://www.linkedin.com/company/northwind-analytics/" });
   assert.equal(experience[1].meta, "Jun 2018 – Feb 2022 · Remote");
   assert.deepEqual(sections.find((s) => s.title === "Education").items[0], { title: "University of Texas at Austin", subtitle: "BSc, Statistics", meta: "2010 – 2014", body: "",
     url: "https://www.linkedin.com/school/university-of-texas-at-austin/" });
-  assert.equal(sections.find((s) => s.title === "LinkedIn reach").text, "2,410 followers · 500+ connections");
-  // Paid sections render when present (skills come from careerInsight).
+  assert.deepEqual(sections.find((s) => s.title === "Reach").items, [{ title: "LinkedIn", subtitle: "2,410 followers · 500+ connections" }]);
+  // Optional sections render when present (skills come from careerInsight).
   const paid = profileSections({ careerInsight: { skills: ["SQL", "Partnerships"] }, contactInformation: { emails: [{ email: "d@n.co", type: "work" }], phoneNumbers: ["+1 555"] } });
-  assert.deepEqual(paid.map((s) => s.title), ["Skills", "Contact"]);
-  assert.deepEqual(paid[0].chips, ["SQL", "Partnerships"]);
+  assert.deepEqual(paid.map((s) => s.title), ["Contact", "Skills and career"]);
+  assert.deepEqual(paid[1].chips, ["SQL", "Partnerships"]);
+  assert.deepEqual(paid[0].items, [{ title: "d@n.co", url: "mailto:d@n.co", subtitle: "Work email", meta: "" }, { title: "+1 555", subtitle: "Phone", url: "tel:+1555" }]);
   assert.deepEqual(profileSections({}), []);
   assert.deepEqual(profileSections({ experience: [null, {}], education: "nope" }).map((s) => s.title), ["Experience"]);
 });
@@ -323,22 +337,28 @@ test("view: dates", () => {
   assert.equal(dateRange(null, null), "");
 });
 
-test("agent view: compact, with the identifier, current role and LinkedIn link", () => {
+test("agent view: the whole profile, compact (no empties, images or coordinates), posts cut to the newest AGENT_MAX_POSTS", () => {
   const id = parseIdentifier("https://www.linkedin.com/in/dana-whitfield-demo/");
-  const compact = compactProfile(fixture, id);
-  assert.deepEqual(compact, {
-    identifier: "linkedin.com/in/dana-whitfield-demo",
-    name: "Dana Whitfield",
-    headline: "Head of Data Partnerships at Northwind Analytics",
-    jobTitle: "Head of Data Partnerships",
-    company: "Northwind Analytics",
-    location: "Austin, Texas, United States",
-    linkedin: "https://www.linkedin.com/in/dana-whitfield-demo/",
-    experience: ["Head of Data Partnerships · Northwind Analytics · Mar 2022 – Present", "Integrations Lead · Contoso · Jun 2018 – Feb 2022"],
-    education: ["University of Texas at Austin · BSc, Statistics"],
-    updatedAt: "2026-11-28T09:15:00Z",
-  });
-  assert.ok(JSON.stringify(compact).length < 1000);
+  const small = agentProfile(fixture, id);
+  assert.deepEqual(Object.keys(small), ["identifier", "name", "linkedin", "location", "profile"]);
+  assert.deepEqual([small.identifier, small.name, small.linkedin, small.location],
+    ["linkedin.com/in/dana-whitfield-demo", "Dana Whitfield", "https://www.linkedin.com/in/dana-whitfield-demo/", "Austin, Texas, United States"]);
+  assert.equal(small.profile.experience[1].title, "Integrations Lead");
+  assert.equal("activities" in small.profile, false, "empty posts and articles are left out");
+  assert.equal("profileImageUrl" in small.profile, false);
+  const full = agentProfile(fullFixture, id);
+  assert.equal(AGENT_MAX_POSTS, 20);
+  assert.equal(full.profile.activities.posts.length, 20);
+  assert.deepEqual(full.profile.activities.posts.slice(0, 2).map((p) => p.publishedDate), ["2026-11-28", "2026-11-27"], "newest first");
+  assert.equal(full.postsOmitted, 5);
+  assert.equal(full.profile.activities.articles[0].title, "Why enrichment needs consent");
+  assert.deepEqual(full.profile.contactInformation.emails.map((e) => [e.email, e.type]), [["dana@northwind.example.com", "work"], ["dana.w@mail.example.com", "personal"]]);
+  assert.deepEqual(full.profile.careerInsight.estimatedSalary, { min: 180000, max: 220000 });
+  assert.equal(full.profile.developerProfile.github.contributionsCount, 412);
+  assert.equal(full.profile.accomplishments.patents[0].patentNumber, "US 12,345,678");
+  const text = JSON.stringify(full);
+  assert.doesNotMatch(text, /media\.example\.com|"logoUrl"|"coordinates"|"avatarUrl"|"imageUrl"|null|\[\]|\{\}/);
+  assert.ok(text.length < 16_000, `${text.length} characters`);
 });
 
 test("429: exponential backoff, and no request goes out while waiting", async () => {
@@ -380,9 +400,9 @@ test("view: meta dates and the rest of the response", () => {
     groups: [{ name: "Data people" }],
     similarNames: [{ name: "Dana W.", url: "https://www.linkedin.com/in/dana-w/" }],
   });
-  assert.deepEqual(titles.map((s) => s.title), ["Career insight", "GitHub", "Recommendations", "Recent posts", "Articles", "Groups", "Similar names"]);
-  assert.deepEqual(titles[0].items.map((i) => i.subtitle), ["$120,000 – $150,000", "12 years in total, 3 in the current role"]);
-  assert.equal(titles[3].items[0].meta, "Oct 2026 · 3 likes · 1 comments");
+  assert.deepEqual(titles.map((s) => s.title), ["Skills and career", "Groups", "Recommendations", "Developer profile", "Recent activity", "Articles", "Similar names"]);
+  assert.deepEqual(titles[0].items.map((i) => i.subtitle), ["12 years in total · 3 years in the current role", "$120,000 – $150,000"]);
+  assert.equal(titles[4].items[0].meta, "Oct 2026 · 3 likes · 1 comment");
 });
 
 test("fixture: every top-level field the docs list is declared by the OpenAPI", () => {
@@ -393,4 +413,98 @@ test("fixture: every top-level field the docs list is declared by the OpenAPI", 
     "developerProfile", "careerInsight", "meta"];
   assert.deepEqual(Object.keys(schema.properties).sort(), [...documented].sort());
   assert.deepEqual(Object.keys(schema.properties.meta.properties).sort(), ["activityAt", "experienceRestrictedOn", "updatedAt"]);
+});
+
+/** Every key `schema` declares that `value` lacks, recursively (every item of a list, which must not be empty). */
+function missingFields(value, schema, path = "") {
+  if (value === null || value === undefined) return [];
+  const alts = schema?.anyOf ?? schema?.oneOf ?? [schema];
+  const object = alts.find((alt) => alt?.properties);
+  const list = alts.find((alt) => alt?.items);
+  if (Array.isArray(value)) return !list ? [] : value.length ? [...new Set(value.flatMap((item) => missingFields(item, list.items, `${path}[]`)))] : [`${path}[] (empty)`];
+  if (typeof value !== "object" || !object) return [];
+  return Object.entries(object.properties).flatMap(([key, child]) => (key in value ? missingFields(value[key], child, `${path}.${key}`) : [`${path}.${key}`]));
+}
+
+test("full fixture: every field the v3 OpenAPI declares for GET /v3/person is present, and nothing else", () => {
+  const schema = operation.responses["200"].content["application/json"].schema;
+  assert.deepEqual(missingFields(fullFixture, schema), []);
+  assert.deepEqual(undeclared(fullFixture, schema), []);
+});
+
+test("view: the full fixture renders every section in reading order; long lists collapse; links are https, mailto or tel", () => {
+  const sections = profileSections(fullFixture);
+  assert.deepEqual(sections.map((s) => s.title), ["About", "Contact", "Experience", "Education", "Skills and career", "Certifications", "Projects",
+    "Honors and awards", "Publications", "Patents", "Organizations", "Courses", "Test scores", "Volunteering", "Languages", "Interests", "Industries", "Groups",
+    "Recommendations", "Developer profile", "Recent activity", "Articles", "Reach", "Earlier headlines", "Details", "Similar names", "People also viewed"]);
+  const by = (title) => sections.find((s) => s.title === title);
+  assert.deepEqual(by("Contact").items.map((i) => [i.subtitle, i.title, i.url]), [
+    ["Work email", "dana@northwind.example.com", "mailto:dana@northwind.example.com"],
+    ["Personal email", "dana.w@mail.example.com", "mailto:dana.w@mail.example.com"],
+    ["Phone", "+1 512 555 0142", "tel:+15125550142"],
+    ["LinkedIn", "linkedin.com/in/dana-whitfield-demo", "https://www.linkedin.com/in/dana-whitfield-demo/"],
+    ["Twitter", "x.com/danawhit", "https://x.com/danawhit"],
+    ["Facebook", "facebook.com/dana.whitfield", "https://www.facebook.com/dana.whitfield"],
+    ["GitHub", "github.com/danaw", "https://github.com/danaw"],
+    ["Website", "dana.example.com", "https://dana.example.com"],
+  ]);
+  assert.equal(by("Contact").items[0].meta, "Valid · checked Nov 20, 2026");
+  assert.equal(by("Experience").items.length, 3, "every role");
+  assert.equal(by("Experience").limit, undefined, "experience is never collapsed");
+  assert.deepEqual(by("Skills and career").items.map((i) => i.subtitle), ["12 years in total · 4 years in the current role · 3.5 years per role on average · Influencer", "$180,000 – $220,000"]);
+  assert.deepEqual(by("Skills and career").chips, ["Partnerships", "SQL", "Data governance"]);
+  assert.equal(by("Certifications").items[0].extra, "License CDS-1234");
+  assert.equal(by("Patents").items[0].extra, "Patent US 12,345,678 · Application US17/123,456");
+  assert.equal(by("Developer profile").items[0].subtitle, "14 public repositories · 3 gists · 57 followers · 12 following · 412 contributions");
+  const posts = by("Recent activity");
+  assert.equal(posts.limit, 5);
+  assert.equal(posts.items.length, 25);
+  assert.deepEqual(posts.items.slice(0, 2).map((i) => i.title), ["Post 1: notes on data partnerships", "Post 2: notes on data partnerships"], "newest first");
+  assert.equal(posts.items.at(-1).title, "An undated post", "undated last");
+  assert.deepEqual(by("Reach").items.map((i) => i.title), ["LinkedIn", "Twitter", "GitHub", "LinkedIn followers over time"]);
+  assert.deepEqual(by("Details").items.map((i) => `${i.title}: ${i.subtitle}`), ["Middle name: Rose", "Nickname: Dee", "Suffix: PhD", "Gender: Female"]);
+  assert.deepEqual([by("Similar names").compact, by("People also viewed").limit, by("People also viewed").items.length], [true, 5, 7]);
+  for (const section of sections) for (const item of section.items ?? []) {
+    if (item.url) assert.match(item.url, /^(https:\/\/|mailto:|tel:)/, `${section.title}: ${item.url}`);
+  }
+  for (const section of sections) for (const item of section.items ?? []) {
+    for (const [field, value] of Object.entries(item)) assert.equal(typeof value, "string", `${section.title}.${field}: nothing raw`);
+    assert.ok(item.title, `${section.title} items have a title`);
+  }
+  // Hidden when empty: a section with nothing in it is left out.
+  assert.deepEqual(profileSections({ ...fullFixture, contactInformation: { emails: [], phoneNumbers: null, socialLinks: null }, websiteUrl: null, slug: {}, activities: { posts: [], articles: [] }, careerInsight: null })
+    .map((s) => s.title).filter((t) => ["Contact", "Recent activity", "Articles", "Skills and career"].includes(t)), []);
+  assert.deepEqual(postsNewestFirst([{ title: "b", publishedDate: null }, { title: "a", publishedDate: "2026-01" }, { title: "" }]).map((p) => p.title), ["a", "b"]);
+});
+
+test("history: big profiles stay under the size cap; older lookups give up their posts first, then the oldest lookups go", () => {
+  const big = (i) => ({ ...fullFixture, fullName: `P${i}`, about: "x".repeat(3_000) });
+  const size = JSON.stringify({ key: "profile:person-0", kind: "profile", value: "person-0", label: "linkedin.com/in/person-0", at: 0, profile: big(0), sections: "all" }).length;
+  const storage = memoryStorage();
+  // Room for about 3.5 full lookups: posts go from the oldest first, then the oldest lookups.
+  const history = createHistory(storage, { maxChars: Math.round(size * 3.5) });
+  for (let i = 0; i < 6; i += 1) history.put(parseIdentifier(`person-${i}`), big(i), i);
+  const stored = storage.getItem(HISTORY_STORAGE);
+  assert.ok(stored.length <= Math.round(size * 3.5));
+  const list = history.list();
+  assert.equal(list[0].value, "person-5");
+  assert.equal(list[0].profile.activities.posts.length, 25, "the newest lookup keeps every post");
+  assert.equal(list[0].activitiesTrimmed, undefined);
+  assert.ok(list.length >= 3, `${list.length} lookups kept`);
+  for (const entry of list.slice(1)) assert.equal(entry.activitiesTrimmed, true, entry.value);
+  assert.deepEqual(list.map((e) => e.value), ["person-5", "person-4", "person-3", "person-2", "person-1", "person-0"].slice(0, list.length), "the oldest go");
+  // fitHistory: trim to the newest 5, then drop posts, then drop lookups (oldest first); the newest survives alone.
+  const entries = Array.from({ length: 4 }, (_, i) => ({ key: `profile:p${i}`, kind: "profile", value: `p${i}`, label: `p${i}`, at: 10 - i, profile: big(i) }));
+  const one = JSON.stringify(entries[0]).length;
+  const cut = fitHistory(entries, one * 4 - 1);
+  assert.equal(cut.length, 4);
+  assert.deepEqual(cut.map((e) => e.profile.activities?.posts.length ?? 0), [25, 25, 25, 5]);
+  assert.deepEqual(cut[3].profile.activities.posts.map((p) => p.publishedDate), ["2026-11-28", "2026-11-27", "2026-11-26", "2026-11-25", "2026-11-24"]);
+  const tight = fitHistory(entries, one * 2);
+  assert.ok(JSON.stringify(tight).length <= one * 2);
+  assert.equal(tight[0].profile.activities.posts.length, 25);
+  assert.ok(tight.length >= 2);
+  assert.equal(fitHistory(entries, one + 10).length, 1, "the newest stays, alone");
+  assert.deepEqual(fitHistory(entries, 100), []);
+  assert.equal(HISTORY_MAX_CHARS, 1_500_000);
 });
