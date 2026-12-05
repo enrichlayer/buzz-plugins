@@ -525,8 +525,8 @@ test("versions: semantic versions compare by number; any old integer is older th
   assert.equal(state(undefined), "pinned");
 });
 
-test("a mixed fleet: old reports (integers up to 51) give no version verdict, new 1.0.0 reports are up to date", () => {
-  assert.equal(VERSION, "1.0.0");
+test("a mixed fleet: old reports (integers up to 51) give no version verdict, new reports at the latest versions are up to date", () => {
+  assert.match(VERSION, /^1\.\d+\.\d+$/);
   const catalog = CATALOG.filter((c) => c.required);
   const ids = catalog.map((c) => c.id);
   const event = (plugins, n) => ({ kind: STATUS_KIND, pubkey: "c".repeat(63) + n, created_at: 1_800_000_000, tags: [["d", STATUS_D]], id: "e".repeat(63) + n,
@@ -534,8 +534,8 @@ test("a mixed fleet: old reports (integers up to 51) give no version verdict, ne
   // An EL Hub v50 reporting old plugins (EL Hub v50, others v10) and one reporting new plugins through their frozen integers.
   const oldHub = Object.fromEntries(ids.map((id) => [id, { state: "installed", update: "current", version: id === "enrichlayer.hub" ? 50 : 10 }]));
   const oldHubNewPlugins = Object.fromEntries(ids.map((id) => [id, { state: "installed", update: "current", version: LEGACY_VERSIONS[id] }]));
-  const newHub = buildStatusPayload(Object.fromEntries(ids.map((id) => [id, "installed"])), ids, Date.now(), Object.fromEntries(ids.map((id) => [id, { update: "current", version: "1.0.0" }]))).plugins;
-  assert.deepEqual(newHub["enrichlayer.linear"], { state: "installed", update: "current", version: 11, semver: "1.0.0" }, "old readers get Linear's frozen integer");
+  const newHub = buildStatusPayload(Object.fromEntries(ids.map((id) => [id, "installed"])), ids, Date.now(), Object.fromEntries(ids.map((id) => [id, { update: "current", version: latestVersionOf(id) }]))).plugins;
+  assert.deepEqual(newHub["enrichlayer.linear"], { state: "installed", update: "current", version: 11, semver: LATEST_VERSIONS["enrichlayer.linear"] }, "old readers get Linear's frozen integer");
   for (const [n, plugins] of [[1, oldHub], [2, oldHubNewPlugins], [3, newHub]]) {
     const report = parseStatusEvent(event(plugins, n));
     const st = personStatus(report, catalog);
@@ -543,7 +543,7 @@ test("a mixed fleet: old reports (integers up to 51) give no version verdict, ne
     for (const id of ids) assert.equal(st.marks[id], "up-to-date", `report ${n}: ${id}`);
   }
   // Integers in reports, even 50 or 51 for EL Hub, never mean a newer EL Hub exists.
-  assert.equal(latestVersionOf("enrichlayer.hub"), "1.0.0");
+  assert.equal(latestVersionOf("enrichlayer.hub"), VERSION);
   assert.equal(latestVersionOf("enrichlayer.linear"), LATEST_VERSIONS["enrichlayer.linear"]);
 });
 

@@ -185,7 +185,17 @@ never shows its own update notice for them. EL Hub runs the steps below about
 15 seconds after it starts and whenever someone chooses **Check for updates**,
 **Update** or **Update all**. Every 5 minutes it downloads the policy alone
 and goes on only when the policy changed or a team plugin's installed
-revision is no longer the one its last run left. Until a run applies, every
+revision is no longer the one its last run left, or that run left a team
+plugin behind for a reason that can heal. A plugin the updater `Could not
+apply` (for example a commit pushed seconds before), or an installed team
+plugin missing from its list, is tried again at every check for the first half
+hour, then every 30 minutes. `buzzodz` prints no separate marker for an update
+Buzz holds for review: a held one and one left behind by a race both read
+`installed, update available`. So such a plugin is tried again three times (the
+next check, the one after, then 30 minutes later); still behind after that, EL
+Hub takes it as held for review and stops retrying (its *needs your OK*
+notice is unchanged). A new policy or a new installed revision starts afresh.
+Until a run applies, every
 check is a full run, so a newly published updater or policy is picked up
 within 5 minutes with no restart. The toolbar shows when EL Hub last checked,
 or when its last attempt failed and why (**Last check failed 3 min ago: could
