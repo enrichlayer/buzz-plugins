@@ -72,10 +72,19 @@ const QUERIES = {
       }
     }
   }`,
-  search: `query Search($term: String!, $after: String) {
+  /** One team's issues for its board: the assigned query's fields, page size and order. */
+  teamIssues: `query TeamIssues($filter: IssueFilter, $after: String) {
     organization { name }
     viewer { displayName }
-    searchIssues(term: $term, first: 25, after: $after) {
+    issues(first: 100, after: $after, orderBy: updatedAt, filter: $filter) {
+      nodes { ${ISSUE_FIELDS} }
+      pageInfo { hasNextPage endCursor }
+    }
+  }`,
+  search: `query Search($term: String!, $filter: IssueFilter, $after: String) {
+    organization { name }
+    viewer { displayName }
+    searchIssues(term: $term, filter: $filter, first: 25, after: $after) {
       nodes { ${ISSUE_FIELDS} }
       pageInfo { hasNextPage endCursor }
     }
@@ -301,6 +310,51 @@ export function boardColumns(teams) {
       a.position - b.position ||
       a.name.localeCompare(b.name),
   );
+}
+
+const OPEN_STATE_FILTER = { state: { type: { nin: ["completed", "canceled"] } } };
+
+/**
+ * The list/board read for a scope: `team` null is "My issues" (the viewer's assigned issues),
+ * otherwise { id, name } of one team. A search stays workspace-wide in My issues and keeps to
+ * the team in a team scope.
+ */
+export function browseRequest({ term = "", includeClosed = false, team = null }) {
+  const teamFilter = team ? { team: { id: { eq: team.id } } } : null;
+  if (term) return { query: "search", variables: teamFilter ? { term, filter: teamFilter } : { term } };
+  const filter = { ...teamFilter, ...(includeClosed ? {} : OPEN_STATE_FILTER) };
+  return { query: team ? "teamIssues" : "assigned", variables: { filter } };
+}
+
+/** Hidden lanes and the chosen scope, kept on this device for the person using it. */
+export const BOARD_PREFS_STORAGE = "enrichlayer.linear.board-prefs.v1";
+/** The key a scope's hidden lanes are stored under: "mine" or "team:<id>". */
+export const boardScopeKey = (team) => (team ? `team:${team.id}` : "mine");
+
+export function readBoardPrefs(storage) {
+  let value = null;
+  try { value = JSON.parse(storage?.getItem(BOARD_PREFS_STORAGE) ?? "null"); } catch { /* Defaults below. */ }
+  const team = value?.team && typeof value.team.id === "string" ? { id: value.team.id, name: String(value.team.name ?? "") } : null;
+  const hidden = {};
+  for (const [scope, names] of Object.entries(value?.hidden ?? {})) {
+    if (Array.isArray(names)) hidden[scope] = names.filter((name) => typeof name === "string");
+  }
+  return { team, hidden };
+}
+
+export function writeBoardPrefs(storage, prefs) {
+  try { storage?.setItem(BOARD_PREFS_STORAGE, JSON.stringify(prefs)); } catch { /* The choice holds for this visit without storage. */ }
+}
+
+/** Lane names hidden in a scope after hiding (hide true) or showing one lane, in the order they were hidden. */
+export function withLaneHidden(prefs, team, name, hide) {
+  const scope = boardScopeKey(team);
+  const current = prefs.hidden[scope] ?? [];
+  const names = hide ? (current.includes(name) ? current : [...current, name]) : current.filter((item) => item !== name);
+  const hidden = { ...prefs.hidden };
+  if (names.length) hidden[scope] = names;
+  else delete hidden[scope];
+  return { ...prefs, hidden };
 }
 
 // A stored Linear relation has one source and target. Its label changes with the reader’s viewpoint.
@@ -1083,6 +1137,18 @@ a[data-el-linear-preview] .el-preview-heading { display:flex; align-items:center
 [data-el-linear] .el-board-card[data-insert]::before, [data-el-linear] .el-board-end[data-insert]::before { content:""; position:absolute; top:-6px; left:0; right:0; height:3px; pointer-events:none; background:var(--accent-9,#8ebb95); }
 [data-el-linear] .el-board-end { position:relative; min-height:1rem; }
 [data-el-linear] .el-drag-preview { position:fixed; z-index:100; pointer-events:none; max-width:18rem; padding:8px 12px; color:var(--neutral-12); background:var(--neutral-raised); border:1px solid var(--accent-9); box-shadow:0 4px 16px #0005; }
+/* The title keeps its own width: in a narrow (compact) lane the ⋯ button wraps below it instead of squeezing it. */
+[data-el-linear] .el-lane-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:4px; margin:0 0 8px; min-width:0; }
+[data-el-linear] .el-lane-head h3 { flex:1 0 auto; max-width:100%; min-width:0; }
+[data-el-linear] :is(.el-lane-actions,.el-hidden-lanes) { position:relative; flex:none; }
+[data-el-linear] :is(.el-lane-actions,.el-hidden-lanes)[open] { z-index:3; }
+[data-el-linear] :is(.el-lane-actions,.el-hidden-lanes) summary { cursor:pointer; list-style:none; display:grid; place-items:center; color:var(--neutral-11); }
+[data-el-linear] :is(.el-lane-actions,.el-hidden-lanes) summary::-webkit-details-marker { display:none; }
+[data-el-linear] .el-lane-actions summary { width:28px; height:28px; }
+/* As narrow as its one item, so it stays inside a compact lane and the board's clipping edge. */
+[data-el-linear] .el-lane-actions .el-move-menu { min-width:0; white-space:nowrap; }
+[data-el-linear] .el-hidden-lanes summary { box-sizing:border-box; min-height:32px; padding:0 12px; font-size:13px; white-space:nowrap; }
+[data-el-linear] .el-hidden-lanes button { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 [data-el-linear] .el-card-actions { position:absolute; top:5px; right:5px; z-index:1; }
 [data-el-linear] .el-card-actions[open] { z-index:3; }
 [data-el-linear] .el-card-actions summary { cursor:pointer; list-style:none; display:grid; place-items:center; width:30px; height:30px; color:var(--neutral-11); }
@@ -1315,6 +1381,14 @@ ${R} [data-el-linear] .el-board-card[data-insert]::before, ${R} [data-el-linear]
 ${R} [data-el-linear] .el-drag-preview { padding: var(--space-2, .5rem) var(--space-3, .75rem); border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-row, 1rem); background: var(--surface-panel, #fff); box-shadow: var(--shadow-popover, 0 8px 24px rgba(0,0,0,.12)); }
 ${R} [data-el-linear] .el-card-actions summary { border-radius: var(--radius-pill, 9999px); color: var(--text-subtle, #525252); }
 ${R} [data-el-linear] .el-card-actions summary:hover { background: var(--affordance-subtle-hover, #f1f1f2); }
+/* Lane options and "N hidden": the card's menu button and popup; "N hidden" is a quiet pill. */
+${R} [data-el-linear] .el-lane-head { margin: 0 0 var(--space-2, .5rem); gap: var(--space-1, .25rem); }
+${R} [data-el-linear] :is(.el-lane-actions, .el-hidden-lanes) summary { border-radius: var(--radius-pill, 9999px); color: var(--text-subtle, #525252); transition: background-color var(--duration-state, 150ms) var(--easing-state, ease), color var(--duration-state, 150ms) var(--easing-state, ease); }
+${R} [data-el-linear] :is(.el-lane-actions, .el-hidden-lanes) summary:hover { background: var(--affordance-subtle-hover, #f1f1f2); color: var(--text-standard, #0f0f0f); }
+${R} [data-el-linear] .el-hidden-lanes summary { min-height: var(--size-control-sm, 2rem); padding: 0 var(--space-3, .75rem); background: var(--affordance-subtle, #f5f5f6); font-size: var(--text-body-sm, .875rem); font-weight: var(--type-weight-semibold, 500); }
+${R} [data-el-linear] .el-hidden-lanes .el-move-menu { min-width: 13rem; }
+${R} [data-el-linear] .el-menu-hint { color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); }
+${R} [data-el-linear] .el-hidden-lanes .el-menu-all { margin-top: var(--space-1, .25rem); }
 ${R} [data-el-linear] .el-move-menu { gap: 0; padding: var(--space-1, .25rem); border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); background: var(--surface-panel, #fff); box-shadow: var(--shadow-popover, 0 8px 24px rgba(0,0,0,.12)); }
 ${R} [data-el-linear] .el-move-menu button { min-height: var(--size-row, 2rem); padding: 0 var(--space-2, .5rem); border-radius: var(--radius-row, 1rem) !important; }
 ${R} [data-el-linear] .el-move-menu label { display: grid; gap: var(--space-1, .25rem); margin-top: var(--space-1, .25rem); padding: var(--space-2, .5rem) var(--space-2, .5rem) var(--space-1, .25rem); border-top: 1px solid var(--border-standard, #e8e8e8); }
@@ -2141,7 +2215,32 @@ export function apply(ctx) {
    * Issue rows. Narrow containers show Issue · Title (· Status); from 48rem the extra columns
    * (priority, assignee in search results, project, updated) have fixed widths so rows never shift.
    */
-  function IssueList({ issues, onOpen, groupByState = false }) {
+  /** Closes a `details` menu on Escape and returns focus to its summary, as the card's Move menu does. */
+  function closeMenuOnEscape(event) {
+    if (event.key !== "Escape" || !event.currentTarget.open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.open = false;
+    event.currentTarget.querySelector("summary").focus();
+  }
+  const moreGlyph = () => h("svg", { width: 16, height: 16, viewBox: "0 0 16 16", fill: "currentColor", "aria-hidden": true },
+    [3, 8, 13].map((x) => h("circle", { key: x, cx: x, cy: 8, r: 1.1 })));
+
+  /**
+   * "N hidden": the lanes hidden in this scope, each with Show, and Show all. Drawn like the card's
+   * Move menu (.buzz-menu-popup); nothing when no lane is hidden.
+   */
+  function HiddenLanesMenu({ hidden, types, onShow }) {
+    if (!hidden.length) return null;
+    return h("details", { className: "el-hidden-lanes", onKeyDown: closeMenuOnEscape },
+      h("summary", { "aria-label": `${hidden.length} hidden ${hidden.length === 1 ? "lane" : "lanes"}`, title: "Hidden lanes" }, `${hidden.length} hidden`),
+      h("div", { className: "el-move-menu", role: "group", "aria-label": "Hidden lanes" },
+        hidden.map((name) => h("button", { key: name, type: "button", "aria-label": `Show ${name}`, onClick: () => onShow([name]) },
+          h(State, { state: { name, type: types.get(name) } }), h("span", { className: "el-menu-hint" }, "Show"))),
+        h("button", { type: "button", className: "el-menu-all", onClick: () => onShow(hidden) }, "Show all")));
+  }
+
+  function IssueList({ issues, onOpen, groupByState = false, hidden = [] }) {
     const groupId = React.useId();
     const extra = (issue) => [
       h("span", { key: "priority", className: "el-col-extra el-col-priority" }, issue.priorityLabel && issue.priorityLabel !== "No priority" ? issue.priorityLabel : "—"),
@@ -2166,6 +2265,8 @@ export function apply(ctx) {
       renderRows(issues));
     const groups = new Map();
     for (const issue of issues) {
+      // The board's hidden lanes are hidden groups here too, so one choice holds in both views.
+      if (hidden.includes(issue.state?.name)) continue;
       const key = JSON.stringify([issue.state?.name, issue.state?.type]);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(issue);
@@ -2187,7 +2288,8 @@ export function apply(ctx) {
    * (overscroll contained, lane header fixed above them). A pointer press is not captured until it
    * moves past the drag threshold, so wheel and trackpad scrolling over a card always reach the lane.
    */
-  function IssueBoard({ issues, teams, moving, moveErrors, onMove, onOpen, compactEmpty, setCompactEmpty, caption = null }) {
+  function IssueBoard({ issues, teams, moving, moveErrors, onMove, onOpen, compactEmpty, setCompactEmpty, caption = null,
+    hidden = [], onHideLane = () => {}, hiddenMenu = null }) {
     const board = useRef(null);
     const moveFocus = useRef(null);
     const preview = useRef(null);
@@ -2208,6 +2310,18 @@ export function apply(ctx) {
     }
     for (const cards of groups.values()) {
       cards.sort((a, b) => a.sortOrder - b.sortOrder || a.identifier.localeCompare(b.identifier));
+    }
+    // Hidden lanes are left out of the board and Jump to lane; their issues stay in Linear as they are.
+    const lanes = columns.filter((column) => !hidden.includes(column.name));
+    const hideFocus = useRef(false);
+    React.useLayoutEffect(() => {
+      if (!hideFocus.current) return;
+      hideFocus.current = false;
+      board.current?.parentElement?.querySelector(".el-hidden-lanes summary")?.focus();
+    }, [hidden]);
+    function hideLane(name) {
+      hideFocus.current = true;
+      onHideLane(name);
     }
 
     function move(issue, name, index) {
@@ -2332,8 +2446,9 @@ export function apply(ctx) {
           h("label", null, "Jump to lane", h("select", {
             style: { ...styles.input, flex: "none" }, value: "", onChange: (event) => jumpToLane(event.target.value),
           }, h("option", { value: "", disabled: true }, "Choose a lane"),
-          columns.map((column) => h("option", { key: column.name, value: column.name }, `${column.name} (${groups.get(column.name).length})`)))),
+          lanes.map((column) => h("option", { key: column.name, value: column.name }, `${column.name} (${groups.get(column.name).length})`)))),
           h("label", null, h("input", { type: "checkbox", checked: compactEmpty, onChange: (event) => setCompactEmpty(event.target.checked) }), "Compact empty lanes"),
+          hiddenMenu,
           h("span", { className: "el-help", title: dragHelp, "aria-label": dragHelp, role: "note", tabIndex: 0 }, "?"))),
       h("div", {
       ref: board, style: styles.board, "aria-label": "Linear kanban board",
@@ -2348,7 +2463,7 @@ export function apply(ctx) {
         }
       },
     },
-      columns.map((column) => {
+      lanes.map((column) => {
         const cards = groups.get(column.name);
         const isTarget = target?.name === column.name;
         return h("section", {
@@ -2356,7 +2471,12 @@ export function apply(ctx) {
           "data-compact": compactEmpty && !cards.length || undefined,
           "data-drop": isTarget || undefined, "aria-label": `${column.name} column`,
         },
-          h("h3", { style: styles.columnTitle, tabIndex: -1 }, h(State, { state: column }), h("span", { className: "el-count" }, cards.length)),
+          h("div", { className: "el-lane-head" },
+            h("h3", { style: { ...styles.columnTitle, margin: 0 }, tabIndex: -1 }, h(State, { state: column }), h("span", { className: "el-count" }, cards.length)),
+            h("details", { className: "el-lane-actions", onKeyDown: closeMenuOnEscape },
+              h("summary", { "aria-label": `${column.name} lane options`, title: "Lane options" }, moreGlyph()),
+              h("div", { className: "el-move-menu" },
+                h("button", { type: "button", onClick: () => hideLane(column.name) }, "Hide lane")))),
           h("div", { className: "el-lane-cards" },
           !cards.length && h("p", { className: "el-column-empty" }, "No issues"),
           cards.map((issue, index) => {
@@ -2684,6 +2804,16 @@ export function apply(ctx) {
       setOpenId(routeIssue);
     }, [routeIssue]);
     const [compactEmpty, setCompactEmpty] = useState(true);
+    // Which board (My issues or one team) and each board's hidden lanes, remembered on this device.
+    const [boardPrefs, setBoardPrefs] = useState(() => readBoardPrefs(globalThis.localStorage));
+    function updateBoardPrefs(next) {
+      setBoardPrefs(next);
+      writeBoardPrefs(globalThis.localStorage, next);
+    }
+    const team = boardPrefs.team;
+    const hiddenLanes = boardPrefs.hidden[boardScopeKey(team)] ?? [];
+    const hideLane = (name) => updateBoardPrefs(withLaneHidden(boardPrefs, team, name, true));
+    const showLanes = (names) => updateBoardPrefs(names.reduce((prefs, name) => withLaneHidden(prefs, team, name, false), boardPrefs));
     const [view, setView] = useState("list");
     const [includeClosed, setIncludeClosed] = useState(false);
     const [after, setAfter] = useState(null);
@@ -2694,14 +2824,9 @@ export function apply(ctx) {
     const [moving, setMoving] = useState({});
     const [moveErrors, setMoveErrors] = useState({});
     const searching = term.length > 0;
-    const baseVariables = searching
-      ? { term }
-      : {
-          filter: includeClosed
-            ? {}
-            : { state: { type: { nin: ["completed", "canceled"] } } },
-        };
-    const scope = JSON.stringify(baseVariables);
+    const browseRead = browseRequest({ term, includeClosed, team });
+    const baseVariables = browseRead.variables;
+    const scope = JSON.stringify([browseRead.query, baseVariables]);
     const previousScope = useRef(scope);
     const sameScope = previousScope.current === scope;
     const variables = { ...baseVariables, after: sameScope ? after : null };
@@ -2711,16 +2836,17 @@ export function apply(ctx) {
     scopeRef.current = operationScope;
     const [state, retry] = useLinear(
       key,
-      searching ? QUERIES.search : QUERIES.assigned,
+      QUERIES[browseRead.query],
       variables,
       true,
       relayConnection?.status === "ready" ? relayConnection.scope : "",
     );
+    // The teams feed the board's lanes and the board switch, so they load in both views.
     const [workflowState, retryWorkflow] = useLinear(
       key,
       QUERIES.workflowStates,
       {},
-      view === "board",
+      true,
     );
     useEffect(() => {
       previousScope.current = scope;
@@ -2734,8 +2860,8 @@ export function apply(ctx) {
 
     // The assigned list (not a search) also feeds "For you", so the sidebar card stays in step with the page.
     useEffect(() => {
-      if (!searching && !includeClosed && state.status === "ready" && !after) setForYou({ issues: state.data.viewer.assignedIssues.nodes ?? [], error: "" });
-    }, [state.status, state.data, searching, includeClosed, after]);
+      if (!team && !searching && !includeClosed && state.status === "ready" && !after) setForYou({ issues: state.data.viewer.assignedIssues.nodes ?? [], error: "" });
+    }, [state.status, state.data, searching, includeClosed, after, team]);
 
     function retryIssues() {
       setAfter(null);
@@ -2869,7 +2995,7 @@ export function apply(ctx) {
     if (openId) return h(IssueDetail, { id: openId, onBack: () => { returning.current = true; setOpenId(null); }, onOpen: setOpenId,
     });
     const connection = state.status === "ready"
-      ? searching ? state.data.searchIssues : state.data.viewer.assignedIssues
+      ? searching ? state.data.searchIssues : team ? state.data.issues : state.data.viewer.assignedIssues
       : null;
     const currentIssues = connection?.nodes ?? [];
     const loadedIssues = [...(sameScope ? priorIssues : []), ...currentIssues]
@@ -2882,14 +3008,33 @@ export function apply(ctx) {
       setPriorIssues(loadedIssues);
       setAfter(connection.pageInfo.endCursor);
     }
-    const teams = workflowState.status === "ready" ? workflowState.data.teams.nodes : [];
+    const teams = workflowState.status === "ready" ? workflowState.data.teams?.nodes ?? [] : [];
+    const scopeTitle = searching ? `Results for “${term}”${team ? ` in ${team.name}` : ""}` : team ? team.name : "Assigned to me";
+    const scopeMeta = (closedText, openText) => searching ? team ? `Search · ${team.name} only` : "Workspace search · all assignees"
+      : team ? includeClosed ? "All assignees · including completed and canceled." : "All assignees · open issues only."
+      : includeClosed ? closedText : openText;
+    // Lane types for the hidden-lanes menu's state glyphs.
+    const laneTypes = new Map([...teams.flatMap((item) => item.states?.nodes ?? []), ...issues.map((issue) => issue.state).filter(Boolean)]
+      .map((laneState) => [laneState.name, laneState.type]));
+    // The grouped list and the board hide the same lanes; a search's flat list shows every match.
+    const hidesLanes = view === "board" || !searching;
+    const hiddenMenu = hidesLanes ? h(HiddenLanesMenu, { hidden: hiddenLanes, types: laneTypes, onShow: showLanes }) : null;
+    const allHidden = hidesLanes && issues.length > 0 && issues.every((issue) => hiddenLanes.includes(issue.state?.name));
+    const teamOptions = team && !teams.some((item) => item.id === team.id) ? [team, ...teams] : teams;
+    const scopeSwitch = h("select", {
+      className: "el-scope", "aria-label": "Board: my issues or a team's issues", value: team?.id ?? "mine", style: { ...styles.input, flex: "none" },
+      onChange: (event) => {
+        const picked = teamOptions.find((item) => item.id === event.target.value);
+        updateBoardPrefs({ ...boardPrefs, team: picked ? { id: picked.id, name: picked.name } : null });
+      },
+    }, h("option", { value: "mine" }, "My issues"),
+    teamOptions.length ? h("optgroup", { label: "Teams" }, teamOptions.map((item) => h("option", { key: item.id, value: item.id }, item.name))) : null);
     // The board's one-line caption: what is loaded, which scope, and the refresh slot.
     const resultCaption = h("div", { className: "el-result-summary el-result-inline" },
       h("h2", { "data-el-section-title": "", className: "el-section-title", tabIndex: -1, ref: view === "board" ? resultHeading : undefined },
-        searching ? `Results for “${term}”` : "Assigned to me",
+        scopeTitle,
         state.status === "ready" ? h("span", { className: "el-count" }, ` · ${issues.length} loaded`) : null),
-      h("span", { style: styles.meta }, searching ? "Workspace search · all assignees"
-        : includeClosed ? "Including completed and canceled." : "Open assignments only.",
+      h("span", { style: styles.meta }, scopeMeta("Including completed and canceled.", "Open assignments only."),
         h(RefreshNote, { states: [state, workflowState], retry: () => { retry(); retryWorkflow(); } })),
       connection?.pageInfo?.hasNextPage || loadingMore ? h("button", { type: "button", style: styles.button, disabled: loadingMore,
         "aria-label": "Load more issues", "aria-busy": loadingMore || undefined, onClick: loadMore }, "Load more") : null);
@@ -2936,13 +3081,14 @@ export function apply(ctx) {
                         setTerm("");
                       },
                     },
-                    "Show my issues",
+                    team ? `Show all of ${team.name}` : "Show my issues",
                   )
                 : null,
             ),
             h(
               "div",
               { className:"el-toolbar" },
+              scopeSwitch,
               h(
                 "div",
                 { role: "group", "aria-label": "Linear view", className: "el-segments" },
@@ -2985,11 +3131,11 @@ export function apply(ctx) {
             view === "list" && !sidebarCards && !searching && state.status === "ready" ? h(SinceLastLooked, { onOpen: openFromResults }) : null,
             view === "list" ? h("div", { className: "el-section-bar" },
               h("div", { className: "el-result-summary" }, h("h2", { "data-el-section-title": "", className: "el-section-title", tabIndex: -1, ref: resultHeading },
-                searching ? `Results for “${term}”` : "Assigned to me",
+                scopeTitle,
                 state.status === "ready" || loadingMore ? h("span", { className: "el-count" }, ` · ${issues.length} loaded`) : null),
-                h("p", { style: styles.meta }, searching ? "Workspace search · all assignees"
-                  : includeClosed ? "Assignments include completed and canceled issues." : "Open assignments only.",
+                h("p", { style: styles.meta }, scopeMeta("Assignments include completed and canceled issues.", "Open assignments only."),
                   h(RefreshNote, { states: [state, view === "board" ? workflowState : null], retry: () => { retry(); if (view === "board") retryWorkflow(); } }))),
+              hiddenMenu,
               connection?.pageInfo?.hasNextPage || loadingMore ? h("button", { type: "button", style: styles.button, disabled: loadingMore,
                 "aria-label": "Load more issues", "aria-busy": loadingMore || undefined, onClick: loadMore },
                 "Load more") : null) : null,
@@ -3001,11 +3147,17 @@ export function apply(ctx) {
                 state.status === "ready" && issues.length === 0
                   ? searching
                     ? "No issues match."
-                    : includeClosed
-                      ? "No issues are assigned to you."
-                      : "No open issues are assigned to you."
+                    : team
+                      ? includeClosed ? `${team.name} has no issues.` : `${team.name} has no open issues.`
+                      : includeClosed
+                        ? "No issues are assigned to you."
+                        : "No open issues are assigned to you."
                   : "",
             }),
+            allHidden && (view === "list" || workflowState.status === "ready")
+              ? h("p", { role: "status", className: "el-notice", style: styles.subtle },
+                  `Every loaded issue is in a hidden lane. Show lanes again from “${hiddenLanes.length} hidden”.`)
+              : null,
             view === "board"
               ? h(Status, {
                   state: workflowState,
@@ -3017,7 +3169,7 @@ export function apply(ctx) {
                 })
               : null,
             view === "list" && issues.length
-              ? h(IssueList, { issues, onOpen: openFromResults, groupByState: !searching })
+              ? h(IssueList, { issues, onOpen: openFromResults, groupByState: !searching, hidden: hiddenLanes })
               : null,
             view === "board" && workflowState.status === "ready"
               ? h(IssueBoard, {
@@ -3029,6 +3181,9 @@ export function apply(ctx) {
                   onOpen: openFromResults,
                   compactEmpty, setCompactEmpty,
                   caption: resultCaption,
+                  hidden: hiddenLanes,
+                  onHideLane: hideLane,
+                  hiddenMenu,
                 })
               : null,
           )

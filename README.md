@@ -700,6 +700,20 @@ default. Make sure Buzz can find the executable and review its process grant.
 Confirm that the connection form names your native credential store before
 saving the key. Never put a key in a checkout, conversation or bug report.
 
+### Team boards and hidden lanes
+
+The menu beside **List / Board** picks the board: **My issues** (your assigned
+issues, the default) or any team your key can see, such as **Growth**. A team
+board shows all of that team's issues with its own lanes, pages like My issues,
+and keeps **Include closed**, search (within the team) and the card Move menu.
+
+Each lane's **⋯** button has **Hide lane**. Hidden lanes leave the board and
+**Jump to lane**, and the same states are hidden as groups in the List view
+(search results still list every match). **N hidden** next to the board options
+lists them, each with **Show**, plus **Show all**. Hiding never changes
+anything in Linear. The chosen board and each board's hidden lanes are kept on
+this device under `enrichlayer.linear.board-prefs.v1`.
+
 ## Checks and licenses
 
 Run `npm install`, then `node --test daily.test.mjs plugins.test.mjs alerts/*.test.mjs hub/*.test.mjs linear/*.test.mjs shared/*.test.mjs unfurl/*.test.mjs` with

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { apply, caughtUpStates, forYouAge, forYouChange, forYouChangeText, forYouSummary, FOR_YOU_LIMIT } from "./plugin.js";
+import { apply, boardScopeKey, browseRequest, caughtUpStates, forYouAge, forYouChange, forYouChangeText, forYouSummary, FOR_YOU_LIMIT, readBoardPrefs, withLaneHidden } from "./plugin.js";
 
 const minute = 60_000;
 const at = (ago) => new Date(Date.now() - ago).toISOString();
@@ -291,4 +291,195 @@ test("Preview styles: a plugin's hide rule keeps a reused preview link hidden (S
   // Without a host rule, Linear's own card layout applies.
   assert.equal(cascadedDisplay(elsewhere).display, "flex");
   assert.equal(cascadedDisplay(preview.querySelector(".el-preview-heading")).display, "flex");
+});
+
+test("Board scope: My issues and a team build the right read and filter", () => {
+  const open = { state: { type: { nin: ["completed", "canceled"] } } };
+  const growth = { id: "team-g", name: "Growth" };
+  assert.deepEqual(browseRequest({}), { query: "assigned", variables: { filter: open } });
+  assert.deepEqual(browseRequest({ includeClosed: true }), { query: "assigned", variables: { filter: {} } });
+  assert.deepEqual(browseRequest({ team: growth }), { query: "teamIssues", variables: { filter: { team: { id: { eq: "team-g" } }, ...open } } });
+  assert.deepEqual(browseRequest({ team: growth, includeClosed: true }), { query: "teamIssues", variables: { filter: { team: { id: { eq: "team-g" } } } } });
+  assert.deepEqual(browseRequest({ term: "pricing" }), { query: "search", variables: { term: "pricing" } });
+  assert.deepEqual(browseRequest({ term: "pricing", team: growth }), { query: "search", variables: { term: "pricing", filter: { team: { id: { eq: "team-g" } } } } });
+});
+
+test("Hidden lanes: kept per scope, in hiding order, and unreadable storage falls back to none", () => {
+  const growth = { id: "team-g", name: "Growth" };
+  let prefs = { team: null, hidden: {} };
+  prefs = withLaneHidden(prefs, null, "Draft", true);
+  prefs = withLaneHidden(prefs, null, "Draft", true);
+  prefs = withLaneHidden(prefs, growth, "Todo", true);
+  assert.deepEqual(prefs.hidden, { mine: ["Draft"], "team:team-g": ["Todo"] });
+  prefs = withLaneHidden(prefs, growth, "Todo", false);
+  assert.deepEqual(prefs.hidden, { mine: ["Draft"] });
+  assert.equal(boardScopeKey(growth), "team:team-g");
+  const storage = (value) => ({ getItem: () => value });
+  assert.deepEqual(readBoardPrefs(storage("not json")), { team: null, hidden: {} });
+  assert.deepEqual(readBoardPrefs(storage(JSON.stringify({ team: { id: "team-g", name: "Growth" }, hidden: { mine: ["Draft", 3], bad: "x" } }))),
+    { team: { id: "team-g", name: "Growth" }, hidden: { mine: ["Draft"] } });
+});
+
+/** A Linear API stand-in: answers by operation name and records every request. */
+function linearApi() {
+  const teams = [
+    { id: "team-g", name: "Growth", states: { nodes: [
+      { id: "g-triage", name: "Triage", type: "triage", position: 0 }, { id: "g-draft", name: "Draft", type: "backlog", position: 1 },
+      { id: "g-todo", name: "Todo", type: "unstarted", position: 2 }, { id: "g-doing", name: "In Progress", type: "started", position: 3 }] } },
+    { id: "team-e", name: "Engineering", states: { nodes: [
+      { id: "e-draft", name: "Draft", type: "backlog", position: 1 }, { id: "e-todo", name: "Todo", type: "unstarted", position: 2 }] } },
+  ];
+  const card = (n, team, stateId, sortOrder) => {
+    const state = teams.find((item) => item.id === team).states.nodes.find((item) => item.id === stateId);
+    return { id: `id-${n}`, identifier: `${team === "team-g" ? "GRO" : "ENG"}-${n}`, title: `Issue ${n}`, url: `https://linear.app/el/issue/X-${n}`,
+      updatedAt: at(n * minute), sortOrder, priorityLabel: "No priority", state, team: { id: team, key: "K", name: team === "team-g" ? "Growth" : "Engineering" } };
+  };
+  const mine = [card(1, "team-e", "e-draft", 1), card(2, "team-e", "e-todo", 1)];
+  const growth = [card(3, "team-g", "g-draft", 1), card(4, "team-g", "g-todo", 1), card(5, "team-g", "g-todo", 2)];
+  const requests = [];
+  const reply = (data) => ({ status: 200, body: JSON.stringify({ data }) });
+  async function request({ body }) {
+    const { query, variables } = JSON.parse(body);
+    const name = /^\s*(?:query|mutation) (\w+)/.exec(query)[1];
+    requests.push({ name, variables });
+    const page = (nodes) => ({ nodes, pageInfo: { hasNextPage: false, endCursor: null } });
+    switch (name) {
+      case "WorkflowStates": return reply({ teams: { nodes: teams } });
+      case "Assigned": return reply({ organization: { name: "EL" }, viewer: { displayName: "Me", assignedIssues: page(mine) } });
+      case "TeamIssues": return reply({ organization: { name: "EL" }, viewer: { displayName: "Me" }, issues: page(growth) });
+      case "MoveBoardCard": {
+        const moved = growth.find((item) => item.id === variables.id);
+        const state = teams[0].states.nodes.find((item) => item.id === (variables.input.stateId ?? moved.state.id));
+        Object.assign(moved, { state, sortOrder: variables.input.sortOrder });
+        return reply({ issueUpdate: { success: true, issue: moved } });
+      }
+      case "BoardPlacement": return reply({ issues: { nodes: growth.filter((item) => variables.ids.includes(item.id)).map(({ id, sortOrder, state }) => ({ id, sortOrder, state })) } });
+      default: return reply({});
+    }
+  }
+  return { request, requests };
+}
+
+async function settle(condition, label) {
+  for (let i = 0; i < 20 && !condition(); i += 1) await React.act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  assert.ok(condition(), `${label}: ${document.querySelector("main").textContent.slice(0, 400)}`);
+}
+const lanes = () => [...document.querySelectorAll("[data-linear-state]")].map((lane) => lane.dataset.linearState);
+const jumpOptions = () => [...[...document.querySelectorAll(".el-board-tools label")].find((label) => label.textContent.startsWith("Jump to lane")).querySelectorAll("option")]
+  .filter((option) => option.value).map((option) => option.value);
+const buttonNamed = (text, root = document) => [...root.querySelectorAll("button")].find((button) => button.textContent === text || button.getAttribute("aria-label") === text);
+function choose(select, value) {
+  select.value = value;
+  select.dispatchEvent(new window.Event("change", { bubbles: true }));
+}
+const savedPrefs = () => JSON.parse(localStorage.getItem("enrichlayer.linear.board-prefs.v1"));
+
+function pageHarness(t, api) {
+  const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
+  Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
+  localStorage.setItem("enrichlayer.linear.api-key.v1", "lin_api_test");
+  let root = createRoot(document.querySelector("main"));
+  t.after(async () => {
+    await React.act(() => root.unmount());
+    window.close();
+    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[name];
+  });
+  async function open() {
+    let page;
+    apply({ react: React, pages: { register: (value) => { page = value; } }, panels: { register() {} }, host: { request: api.request } });
+    await React.act(async () => root.render(React.createElement(page.component, {})));
+  }
+  async function reopen() {
+    await React.act(() => root.unmount());
+    root = createRoot(document.querySelector("main"));
+    await open();
+  }
+  return { open, reopen };
+}
+
+test("Board: hide a lane from its ⋯ menu, N hidden restores it, and the choice survives a reload", async (t) => {
+  const api = linearApi();
+  const { open, reopen } = pageHarness(t, api);
+  await open();
+  await React.act(async () => buttonNamed("Board").click());
+  await settle(() => lanes().includes("Draft"), "board lanes");
+  assert.deepEqual(lanes(), ["Draft", "Todo"]);
+  assert.equal(document.querySelector(".el-hidden-lanes"), null);
+
+  const draft = document.querySelector('[data-linear-state="Draft"]');
+  const options = draft.querySelector(".el-lane-actions summary");
+  assert.equal(options.getAttribute("aria-label"), "Draft lane options");
+  await React.act(async () => options.click());
+  await React.act(async () => buttonNamed("Hide lane", draft).click());
+  assert.deepEqual(lanes(), ["Todo"]);
+  assert.deepEqual(jumpOptions(), ["Todo"]);
+  const hidden = document.querySelector(".el-board-tools .el-hidden-lanes summary");
+  assert.equal(hidden.textContent, "1 hidden");
+  assert.equal(hidden.getAttribute("aria-label"), "1 hidden lane");
+  assert.equal(document.activeElement, hidden, "focus moves to the hidden-lanes control");
+  assert.deepEqual(savedPrefs().hidden, { mine: ["Draft"] });
+  assert.ok(!api.requests.some((request) => /Move|Update/.test(request.name)), "hiding never writes to Linear");
+
+  // List view hides the same lane's group and shows the same control.
+  await React.act(async () => buttonNamed("List").click());
+  assert.deepEqual([...document.querySelectorAll(".el-assignment-group .el-group-head .el-state")].map((node) => node.textContent), ["Todo"]);
+  assert.equal(document.querySelector(".el-section-bar .el-hidden-lanes summary").textContent, "1 hidden");
+
+  await reopen();
+  await React.act(async () => buttonNamed("Board").click());
+  await settle(() => lanes().length > 0, "board after reload");
+  assert.deepEqual(lanes(), ["Todo"]);
+  const menu = document.querySelector(".el-hidden-lanes");
+  assert.deepEqual([...menu.querySelectorAll(".el-move-menu button")].map((button) => button.getAttribute("aria-label") ?? button.textContent), ["Show Draft", "Show all"]);
+  await React.act(async () => buttonNamed("Show Draft", menu).click());
+  assert.deepEqual(lanes(), ["Draft", "Todo"]);
+  assert.deepEqual(jumpOptions(), ["Draft", "Todo"]);
+  assert.equal(document.querySelector(".el-hidden-lanes"), null);
+  assert.deepEqual(savedPrefs().hidden, {});
+});
+
+test("Team board: the switch reads one team's issues, keeps its own hidden lanes and moves cards with the same mutation", async (t) => {
+  const api = linearApi();
+  const { open, reopen } = pageHarness(t, api);
+  localStorage.setItem("enrichlayer.linear.board-prefs.v1", JSON.stringify({ team: null, hidden: { mine: ["Draft"] } }));
+  await open();
+  await React.act(async () => buttonNamed("Board").click());
+  await settle(() => lanes().length > 0, "my board");
+  const scope = document.querySelector("select.el-scope");
+  assert.deepEqual([...scope.options].map((option) => option.textContent), ["My issues", "Growth", "Engineering"]);
+  assert.equal(scope.value, "mine");
+
+  await React.act(async () => choose(scope, "team-g"));
+  await settle(() => /Growth · 3 loaded/.test(document.querySelector(".el-board-nav h2")?.textContent ?? ""), "team caption");
+  const read = api.requests.find((request) => request.name === "TeamIssues");
+  assert.deepEqual(read.variables, { filter: { team: { id: { eq: "team-g" } }, state: { type: { nin: ["completed", "canceled"] } } }, after: null });
+  // Growth's own lanes; My issues' hidden Draft lane is not hidden here.
+  assert.deepEqual(lanes(), ["Triage", "Draft", "Todo", "In Progress"]);
+  assert.equal(document.querySelector(".el-hidden-lanes"), null);
+  assert.deepEqual(savedPrefs().team, { id: "team-g", name: "Growth" });
+
+  const triage = document.querySelector('[data-linear-state="Triage"]');
+  await React.act(async () => triage.querySelector(".el-lane-actions summary").click());
+  await React.act(async () => buttonNamed("Hide lane", triage).click());
+  assert.deepEqual(lanes(), ["Draft", "Todo", "In Progress"]);
+  assert.deepEqual(savedPrefs().hidden, { mine: ["Draft"], "team:team-g": ["Triage"] });
+
+  // Moving a card on the team board: the same issueUpdate mutation as My issues.
+  const card = document.querySelector('[data-linear-card="id-3"]');
+  await React.act(async () => choose(card.querySelector("select"), "g-doing"));
+  await settle(() => api.requests.some((request) => request.name === "BoardPlacement"), "move readback");
+  const move = api.requests.find((request) => request.name === "MoveBoardCard");
+  assert.equal(move.variables.id, "id-3");
+  assert.equal(move.variables.input.stateId, "g-doing");
+  await settle(() => document.querySelector('[data-linear-state="In Progress"] [data-linear-card="id-3"]'), "card in its new lane");
+
+  // The scope is remembered; switching back brings back My issues' own hidden lanes.
+  await reopen();
+  await settle(() => /Growth · 3 loaded/.test(document.querySelector(".el-section-bar h2")?.textContent ?? ""), "remembered team scope");
+  await React.act(async () => choose(document.querySelector("select.el-scope"), "mine"));
+  await React.act(async () => buttonNamed("Board").click());
+  await settle(() => /Assigned to me/.test(document.querySelector(".el-board-nav h2")?.textContent ?? "") && lanes().length > 0, "back to my issues");
+  assert.deepEqual(lanes(), ["Todo"]);
+  assert.equal(document.querySelector(".el-hidden-lanes summary").textContent, "1 hidden");
+  assert.equal(savedPrefs().team, null);
 });
