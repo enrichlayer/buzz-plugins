@@ -1,0 +1,6 @@
+{
+  "locale": "en-US",
+  "entries": {
+    "managed: loading": "<div style=\"display: flex; flex-direction: column; height: 100%; min-height: 0;\"><label class=\"el-channel-picker\" data-el-linear=\"\">Standups channel<select><option value=\"\" disabled=\"\">Choose a channel</option><option value=\"chan-daily\">team-daily</option></select></label><section data-el-linear=\"\" class=\"el-roster\" aria-label=\"Team status\"><div class=\"el-summary\"><strong>2 / 3 checked in</strong><span>1 checked out</span><span>2 reported blockers</span><button type=\"button\" style=\"padding: 0.375rem 0.75rem; color: var(--neutral-12); background: var(--neutral-raised); border: 1px solid var(--border); border-radius: 0; min-height: 36px; cursor: pointer;\" aria-expanded=\"false\">View team ▾</button></div><small>Control Panel · Required team · 2026-12-05 UTC · Buzz + Slack · Partial coverage</small><div class=\"el-alert\"><strong>Ben Okafor · </strong>Waiting on staging</div><div class=\"el-alert\"><strong>Zed Quinn · </strong>Laptop died</div></section><div style=\"flex: 1 1 0%; min-height: 0; display: grid; grid-template-rows: minmax(0,1fr); grid-template-columns: minmax(0,1fr);\"></div></div>"
+  }
+}
