@@ -1,0 +1,323 @@
+// NIP-34 roots are stored as global repository events even when they carry h.
+// A server #h query excludes those rows. Discover the viewer's review requests
+// and authored reviews, then apply the signed channel tag locally.
+export async function discoverReviewPage(session, channel, cursor) {
+  if (!HEX64.test(session.viewer ?? "")) throw new Error("A connected identity is required to discover reviews.");
+  const limit = cursor?.limit ?? 50;
+  const page = cursor ? { until: cursor.until, limit } : { limit };
+  const events = await readConfirmedReviews(session, [
+    { kinds: [1618], "#p": [session.viewer], ...page },
+    { kinds: [1618], authors: [session.viewer], ...page },
+    ...(SERVICE_KEYS.length ? [{ kinds: [1618], authors: SERVICE_KEYS, ...page }] : []),
+  ]);
+  const roots = [...new Map(events.filter(event => event.kind === 1618).map(event => [event.id, event])).values()];
+  const requested = event => tags(event, "p").some(value => value[1] === session.viewer);
+  const signed = event => event.pubkey === session.viewer;
+  const worker = event => SERVICE_KEYS.includes(event.pubkey);
+  // The relay combines three newest-first filters. Start the next page at the
+  // newest unfinished boundary so a busy worker cannot skip a personal review.
+  const boundaries = [requested, signed, worker].flatMap(matches => {
+    const times = roots.filter(matches).map(event => event.created_at).filter(Number.isInteger).sort((a, b) => b - a);
+    return times.length >= limit ? [times[limit - 1]] : [];
+  });
+  const until = boundaries.length ? Math.max(...boundaries) : null;
+  const tied = until !== null && until === cursor?.until;
+  const crowded = tied && limit === 500;
+  const next = until === null ? null : { until: crowded ? until - 1 : until, limit: tied && !crowded ? 500 : 50 };
+  const reviews = roots.filter(event => {
+    const destinations = tags(event, "h");
+    return destinations.length === 1 && destinations[0][1] === channel &&
+      (requested(event) || signed(event) || signedChangeAuthor(event) === session.viewer);
+  });
+  return { reviews, next, crowded };
+}
+
+// A clipped history can omit either a head update or an earlier reviewer request.
+async function readFeedMemberHistory(read, ids, channels) {
+  const limit = 500;
+  const updates = [1619, 1630, 1631, 1632, 1633];
+  const events = await read([
+    { kinds: [1], "#e": ids, limit }, { kinds: [9], "#e": ids, "#h": channels, limit },
+    { kinds: updates, "#E": ids, limit }, { kinds: updates, "#e": ids, limit },
+  ]);
+  return [events.filter((e) => e.kind === 1), events.filter((e) => e.kind === 9), events.filter((e) => updates.includes(e.kind))]
+    .some((rows) => rows.length >= limit) ? null : events;
+}
+
+async function readFeedBundleDecisions(read, candidates, history, channels) {
+  const decisions = new Map();
+  const bundles = history.map(parseBundle).filter((bundle) => bundle && HEX64.test(bundle.id) &&
+    bundle.memberIds.some((id) => candidates.has(id)));
+  if (!bundles.length) return decisions;
+  const models = new Map(candidates);
+  const missing = [...new Set(bundles.flatMap((bundle) => bundle.memberIds).filter((id) => !models.has(id)))];
+  const limit = 500;
+  if (missing.length > limit || bundles.length >= limit) return null;
+  if (missing.length) {
+    const roots = (await read([{ kinds: [1618], ids: missing, limit: missing.length }])).filter((event) =>
+      event.kind === 1618 && missing.includes(event.id) && tags(event, "h").length === 1 && channels.has(tag(event, "h")));
+    if (roots.length) {
+      const changes = await readFeedMemberHistory(read, roots.map((root) => root.id), [...channels]);
+      if (!changes) return null;
+      for (const root of roots) {
+        try { models.set(root.id, reviewModel(root, changes)); } catch { /* An invalid member cannot satisfy the bundle. */ }
+      }
+    }
+  }
+  const ids = bundles.map((bundle) => bundle.id);
+  const verdicts = await read([
+    { kinds: [1], "#e": ids, "#t": ["bundle-approval", "bundle-changes-requested"], limit },
+    { kinds: [9], "#e": ids, "#h": [...channels], "#t": ["bundle-approval", "bundle-changes-requested"], limit },
+  ]);
+  if ([1, 9].some((kind) => verdicts.filter((event) => event.kind === kind).length >= limit)) return null;
+  for (const bundle of bundles) {
+    const members = bundle.memberIds.map((id) => models.get(id));
+    if (!members.every((member) => member && member.repoAddress === bundle.repository && member.channelId === members[0]?.channelId)) continue;
+    for (const event of verdicts) {
+      const verdict = bundleVerdict(event, bundle, members);
+      if (!verdict?.trusted || !verdict.current) continue;
+      for (const member of members) {
+        if (!decisions.has(member.id)) decisions.set(member.id, new Set());
+        decisions.get(member.id).add(event.pubkey.toLowerCase());
+      }
+    }
+  }
+  return decisions;
+}
+
+// Reviews owns the same signer, revision, membership and verdict checks used by the workspace.
+// A capped history cannot establish that a verdict is still outstanding.
+export async function readReviewDecisionFeed(session, channelIds, servicePubkeys = [], audience = "mine") {
+  if (!HEX64.test(session.viewer ?? "")) throw new Error("A connected reviewer is required.");
+  const viewer = session.viewer.toLowerCase();
+  const channels = new Set(channelIds);
+  if (!channels.size) return { status: "ready", items: [], limited: false };
+  const read = (filters) => readConfirmedReviews(session, filters);
+  const limit = 50;
+  const requestedFrom = audience === "team" ? {} : { "#p": [viewer] };
+  const events = await read([
+    { kinds: [1618], ...requestedFrom, limit },
+    { kinds: [1, 9], "#t": ["review-request"], ...requestedFrom, limit },
+  ]);
+  const roots = new Map(events.filter((event) => event.kind === 1618).map((event) => [event.id, event]));
+  const requests = events.filter((event) => [1, 9].includes(event.kind) && roles(event).includes("review-request"));
+  const missing = new Set(requests.flatMap((event) => tags(event, "e")
+    .filter((entry) => entry[3] === (event.kind === 1 ? "root" : "review") && HEX64.test(entry[1]) && !roots.has(entry[1]))
+    .map((entry) => entry[1])));
+  let limited = roots.size >= limit || requests.length >= limit || missing.size > limit;
+  if (missing.size) {
+    const ids = [...missing].slice(0, limit);
+    for (const event of await read([{ kinds: [1618], ids, limit: ids.length }])) {
+      if (event.kind === 1618 && ids.includes(event.id)) roots.set(event.id, event);
+    }
+  }
+  const eligible = [...roots.values()].filter((event) => tags(event, "h").length === 1 && channels.has(tag(event, "h")));
+  const ids = eligible.map((event) => event.id);
+  if (!ids.length) return { status: "ready", items: [], limited };
+  const history = await readFeedMemberHistory(read, ids, [...channels]);
+  if (!history) return { status: "ready", items: [], limited: true };
+  const models = new Map();
+  for (const root of eligible) {
+    try { models.set(root.id, reviewModel(root, history)); } catch { limited = true; }
+  }
+  const bundles = await readFeedBundleDecisions(read, models, history, channels);
+  if (!bundles) return { status: "ready", items: [], limited: true };
+  const observedAt = Date.now();
+  const items = [];
+  for (const root of eligible) {
+    const model = models.get(root.id);
+    if (!model) continue;
+    const decided = new Set([...model.approvals, ...model.changeRequests].map((entry) => entry.author.toLowerCase()));
+    for (const signer of bundles.get(model.id) ?? []) decided.add(signer);
+    const pending = model.reviewers.filter((key) => !decided.has(key));
+    const requested = pending.includes(viewer);
+    if (!pending.length || (audience !== "team" && !requested)) continue;
+    const references = root.tags.filter(([key]) => ["issue", "r", "linear"].includes(key));
+    const issueKeys = new Set(references.flatMap(([key, value]) => {
+      if (typeof value !== "string") return [];
+      if (key === "issue" && /^[A-Z][A-Z0-9]*-[1-9]\d*$/.test(value)) return [value];
+      const match = /^https:\/\/linear\.app\/[^/]+\/issue\/([A-Za-z][A-Za-z0-9]*-[1-9]\d*)(?:[/?#]|$)/.exec(value);
+      return match ? [match[1].toUpperCase()] : [];
+    }));
+    const frames = VisualReview.visualReviewMessages(history, model, VisualReview.visualReviewSigners(model, servicePubkeys));
+    items.push({ channelId: model.channelId, reviewId: model.id, title: model.title, head: model.commit,
+      requested, canDecide: reviewActors(model).has(viewer), repo: model.repoAddress.split(":").slice(2).join(":"),
+      ...(model.conversationId ? { threadId: model.conversationId } : {}),
+      ...(issueKeys.size === 1 ? { issue: [...issueKeys][0] } : {}),
+      hasVisual: VisualReview.selectVisualReview(frames, model.commit)?.atHead === true, observedAt });
+  }
+  const threaded = items.filter((item) => item.threadId);
+  if (threaded.length) {
+    const ids = [...new Set(threaded.map((item) => item.threadId))];
+    let origins = [];
+    try {
+      origins = await read([{ kinds: [9, 40002, 40008], ids, "#h": [...new Set(threaded.map((item) => item.channelId))], limit: ids.length }]);
+    } catch { /* Individual review items still open directly when a linked thread cannot be verified. */ }
+    for (const item of threaded) {
+      if (origins.some((event) => event.id === item.threadId && publicConversationRoot(event, item.channelId))) item.threadChannelId = item.channelId;
+      else delete item.threadId;
+    }
+  }
+  return { status: "ready", items, limited };
+}
+
+export async function discoverReviews(session, channel) {
+  return (await discoverReviewPage(session, channel)).reviews;
+}
+
+export function reviewRoute(params) {
+  if (!params || typeof params !== "object" || Array.isArray(params)) return null;
+  const channel = params.channel;
+  const review = params.review;
+  if (typeof channel !== "string" || !channel || channel.length > 128 ||
+    !HEX64.test(review ?? "")) return null;
+  // `view=visual` opens the review on its Visual view. Any other
+  // value opens Changes, as does a review with no trusted visual run.
+  return { channel, review: review.toLowerCase(), view: params.view === "visual" ? "visual" : "changes" };
+}
+
+const REVIEW_THREAD = "review-thread";
+const THREAD_PANEL = "enrichlayer.review:thread/";
+const REVIEW_PANEL_ROUTE = /^enrichlayer\.review:thread\/([0-9a-f]{64})(\/visual)?$/;
+const channelTag = (event, channel) => tags(event, "h").length === 1 && tag(event, "h") === channel;
+function markedId(event, role) {
+  const links = tags(event, "e").filter((entry) => entry[3] === role);
+  return links.length === 1 && HEX64.test(links[0][1]) ? links[0][1].toLowerCase() : null;
+}
+function publicConversationRoot(event, channel) {
+  return [9, 40002, 40008].includes(event?.kind) && HEX64.test(event.id ?? "") && HEX64.test(event.pubkey ?? "") &&
+    channelTag(event, channel) && !event.threadRootId && !event.replyParentId &&
+    !tags(event, "e").some((entry) => ["reply", "root"].includes(entry[3])) &&
+    event.audience !== "agents" && !tags(event, "audience").some((entry) => entry[1] === "agents");
+}
+function topLevelMessage(event, channel) {
+  return event?.kind === 9 && publicConversationRoot(event, channel);
+}
+function threadAuthors(model) {
+  return new Set([model.author, model.changeAuthor, model.owner, ...reviewActors(model)].filter(Boolean));
+}
+export function reviewThreadInput(model, viewer) {
+  if (!threadAuthors(model).has(viewer?.toLowerCase())) throw new Error("Only a change author, repository owner or reviewer can start this review thread.");
+  return { kind: 9, content: `Review: ${model.title}\n\n[Open review](buzz://plugin?id=enrichlayer.review&page=reviews&route.channel=${encodeURIComponent(model.channelId)}&route.review=${model.id})`,
+    tags: [["h", model.channelId], ["e", model.id, "", "review"], ["a", model.repoAddress], ["c", model.initialCommit],
+      ["t", REVIEW_PROTOCOL], ["t", REVIEW_THREAD]] };
+}
+
+export async function readConfirmedReviews(session, filters) {
+  // The hosted relay can return zero rows for a combined #e and #h
+  // query even when both match. Read by reference and enforce the
+  // original single-channel constraint before exposing any record.
+  const scoped = filters.filter(f => f.kinds?.length === 1 && f.kinds[0] === 9 && f["#e"] && f["#h"]);
+  if (scoped.length) {
+    const rest = filters.filter(f => !scoped.includes(f));
+    const batches = await Promise.all(scoped.map(async f => {
+      const { "#h": channels, ...reference } = f;
+      const rows = await readConfirmedReviews(session, [reference]);
+      if (rows.length >= f.limit) throw new Error("Review history may be truncated.");
+      return rows.filter(e => e.kind === 9 && channels.some(c => channelTag(e, c)) &&
+        tags(e, "e").some(t => f["#e"].includes(t[1])));
+    }));
+    if (rest.length) batches.push(await readConfirmedReviews(session, rest));
+    return [...new Map(batches.flat().map(e => [e.id, e])).values()];
+  }
+  if (typeof session.readRemote === "function") return session.readRemote(filters, { fresh: true });
+  const events = await session.read(filters, { fresh: true });
+  return events.filter((event) => !event.pending && (!event.delivery || event.delivery === "seen" || event.delivery === "accepted"));
+}
+
+// The coding-session association may point at a completely different conversation.
+// Only a signed request/root pair, a scoped worker receipt, or an authorized standalone anchor opens the review thread.
+export async function resolveReviewThread(session, root, servicePubkeys = SERVICE_KEYS) {
+  const channel = tag(root, "h");
+  if (!channel || !channelTag(root, channel)) throw new Error("This review has no unique channel.");
+  const limit = 100;
+  const related = await readConfirmedReviews(session, [
+    { kinds: [9], "#e": [root.id], "#h": [channel], "#t": [REVIEW_THREAD, "review-open-result", "review-request"], limit },
+    { kinds: [1], "#e": [root.id], "#t": ["review-request"], limit },
+    { kinds: [1619, 1630, 1631, 1632, 1633], "#E": [root.id], limit },
+    { kinds: [1619, 1630, 1631, 1632, 1633], "#e": [root.id], limit },
+  ]);
+  if (related.filter((event) => ![1, 9].includes(event.kind)).length >= limit || [1, 9].some((kind) => related.filter((event) => event.kind === kind).length >= limit)) throw new Error("Review thread links could not be verified from the available history.");
+  const model = reviewModel(root, related);
+  const direct = markedId(root, "review-request");
+  const issuers = new Set([model.author, model.owner, model.changeAuthor, ...servicePubkeys]);
+  const receipts = related.filter((event) => issuers.has(event.pubkey) && event.kind === 9 && markedId(event, "review-root") === model.id && roles(event).includes("review-open-result"));
+  const requestIds = [...new Set([direct, ...receipts.map((event) => markedId(event, "review-request"))].filter(Boolean))];
+  if (requestIds.length) {
+    const requests = await readConfirmedReviews(session, [{ kinds: [9], ids: requestIds, "#h": [channel], limit: requestIds.length }]);
+    const verified = requests.filter((event) => {
+      if (!requestIds.includes(event.id) || !topLevelMessage(event, channel)) return false;
+      const request = parseReviewOpen(event, channel);
+      if (!request || request.repoAddress !== model.repoAddress || request.commit !== model.initialCommit) return false;
+      return !reviewOpenSatisfied([request], [root, ...receipts], servicePubkeys).length;
+    }).sort(byTime);
+    if (verified.length) return { model, related, anchor: verified.find((event) => event.id === direct) ?? verified[0] };
+    // A signed immutable link must never be silently replaced if the host cannot read its message.
+    if (direct) throw new Error("The original review request is unavailable in its channel.");
+  }
+  const actors = threadAuthors(model);
+  const verified = related.filter((event) => topLevelMessage(event, channel) && roles(event).includes(REVIEW_PROTOCOL) &&
+    roles(event).includes(REVIEW_THREAD) && markedId(event, "review") === model.id &&
+    tags(event, "a").length === 1 && tag(event, "a") === model.repoAddress &&
+    tags(event, "c").length === 1 && tag(event, "c") === model.initialCommit && actors.has(event.pubkey.toLowerCase())).sort(byTime);
+  return { model, related, anchor: verified[0] ?? null };
+}
+
+// Resolve a native thread without matching user prose or claiming every ordinary message.
+export async function reviewsInThread(session, channel, threadId, servicePubkeys = SERVICE_KEYS, knownAnchor = null) {
+  const [anchor] = (knownAnchor ? [knownAnchor] : await readConfirmedReviews(session, [{ kinds: [9], ids: [threadId], "#h": [channel], limit: 1 }]))
+    .filter((event) => event.id === threadId && topLevelMessage(event, channel));
+  if (!anchor) return [];
+  let ids = [];
+  if (roles(anchor).includes(REVIEW_THREAD) && markedId(anchor, "review")) ids = [markedId(anchor, "review")];
+  else if (parseReviewOpen(anchor, channel)) {
+    const candidates = await readConfirmedReviews(session, [
+      { kinds: [1618], "#e": [threadId], limit: 50 },
+      { kinds: [9], "#h": [channel], "#e": [threadId], "#t": ["review-open-result"], limit: 50 },
+    ]);
+    ids = [...new Set(candidates.map((e) => e.kind === 1618 && markedId(e, "review-request") === threadId ? e.id :
+      markedId(e, "review-request") === threadId ? markedId(e, "review-root") : null).filter(Boolean))];
+  }
+  if (!ids.length || ids.length > 50) return [];
+  const roots = await readConfirmedReviews(session, [{ kinds: [1618], ids, limit: ids.length }]);
+  const matches = [];
+  for (const root of roots.filter((event) => event.kind === 1618 && ids.includes(event.id) && channelTag(event, channel))) {
+    const result = await resolveReviewThread(session, root, servicePubkeys);
+    if (result.anchor?.id === threadId) matches.push({ ...result.model, related: result.related });
+  }
+  return matches;
+}
+
+class ReviewUnavailable extends Error {}
+
+// Resolve a known signed root without depending on the relay's channel index.
+// Keep the selected channel as a boundary even if a relay returns extra records.
+export async function readReviewById(session, channel, id) {
+  const value = id.trim();
+  if (!HEX64.test(value)) throw new Error("Enter a 64-character review event ID.");
+  const events = await readConfirmedReviews(session, [{ kinds: [1618], ids: [value], limit: 1 }]);
+  const root = events.find((event) => event.id === value && event.kind === 1618);
+  if (!root) throw new ReviewUnavailable("Review not found or not accessible.");
+  const channels = root.tags.filter(([name]) => name === "h");
+  if (channels.length !== 1 || channels[0][1] !== channel) {
+    throw new ReviewUnavailable("This review does not belong to the selected channel.");
+  }
+  reviewModel(root, []);
+  return root;
+}
+
+// A NIP-34 root is global and cannot parent a channel reply. When the signed
+// root names a coding conversation, verify that channel event before using it
+// as the NIP-10 parent. Standalone reviews deliberately omit this parent.
+export async function verifyReviewConversation(session, review) {
+  if (!review.conversationId) return;
+  const events = await readConfirmedReviews(session, [{
+    ids: [review.conversationId],
+    kinds: [9, 40002, 40008],
+    "#h": [review.channelId],
+    limit: 1,
+  }]);
+  if (!events.some((event) => event.id === review.conversationId && publicConversationRoot(event, review.channelId))) {
+    throw new Error("The review's coding conversation is unavailable in this channel. Open the review from that conversation before replying.");
+  }
+}
