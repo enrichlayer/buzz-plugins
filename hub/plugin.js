@@ -362,7 +362,7 @@ function updateRequestLines(attempt) {
 		`  candidates for try 1: ${has(attempt.candidates)}`,
 		`  try 1: ${attempt.try1 ?? "not reached"}`,
 		`  refresh: ${attempt.refresh ?? "not needed"}`,
-		...attempt.candidates2 ? [`  snapshot before try 2: ${snapshotText(attempt.before2, attempt.at2)}`, `  candidates for try 2: ${has(attempt.candidates2)}`] : [],
+		...attempt.candidates2 ? [`  snapshot before try 2: ${snapshotText(attempt.before2, attempt.at2 ?? NaN)}`, `  candidates for try 2: ${has(attempt.candidates2)}`] : [],
 		`  try 2: ${attempt.try2 ?? "not needed"}`,
 		`  fallback: ${attempt.fallback ?? "not needed"}`,
 		...attempt.result ? [`  result: ${attempt.result}`] : []
@@ -436,6 +436,7 @@ var REPORT_STATES = /* @__PURE__ */ new Set([
 	"not-installed",
 	"unknown"
 ]);
+var isReportState = (v) => REPORT_STATES.has(v);
 var HEX64 = /^[0-9a-f]{64}$/;
 var isHex = (v) => typeof v === "string" && HEX64.test(v);
 /** Installer status ("installed" | "absent" | anything) to the reported word. */
@@ -507,6 +508,7 @@ var UPDATE_STATES = /* @__PURE__ */ new Set([
 	"pinned",
 	"unknown"
 ]);
+var isUpdateVerdict = (v) => UPDATE_STATES.has(v);
 var REVISION_RE = /^[0-9a-f]{7,64}$/;
 var shortRevision = (v) => typeof v === "string" && REVISION_RE.test(v.toLowerCase()) ? v.toLowerCase().slice(0, 12) : void 0;
 /** The update snapshot, or null when this Buzz has no update checker for plugins. Never throws. */
@@ -578,6 +580,13 @@ function publishTeamDefaults(storage = globalThis.localStorage, target = globalT
 	} catch {}
 	return wrote;
 }
+// src/types.ts
+/** True for any object (arrays too): its fields can be read, each unknown. The same test as `v && typeof v === "object"`. */
+var isFields = (value) => typeof value === "object" && value !== null;
+/** Whether value is one of list's items (Array#includes, kept as a type guard). */
+function isOneOf(list, value) {
+	return list.includes(value);
+}
 // src/versions.ts
 var VERSION_KEY_PREFIX = "enrichlayer.plugin-version:";
 /** How often an open EL Hub page re-reads the announcements (a plugin that updates later in the same window). */
@@ -600,7 +609,7 @@ var LEGACY_VERSIONS = {
 	"enrichlayer.standups": 6,
 	"enrichlayer.unfurl": 13
 };
-var validVersion = (v) => Number.isInteger(v) && v > 0 && v < 1e6 ? v : void 0;
+var validVersion = (v) => typeof v === "number" && Number.isInteger(v) && v > 0 && v < 1e6 ? v : void 0;
 var SEMVER = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 /** "1.2.3" when v is a semantic version, else undefined. */
 var validSemver = (v) => typeof v === "string" && SEMVER.test(v) ? v : void 0;
@@ -620,7 +629,8 @@ function compareVersions(a, b) {
 function readAnnouncedVersion(id, storage = globalThis.localStorage) {
 	if (id === "enrichlayer.hub") return VERSION;
 	try {
-		const record = JSON.parse(storage?.getItem("enrichlayer.plugin-version:" + id) ?? "null");
+		const parsed = JSON.parse(storage?.getItem("enrichlayer.plugin-version:" + id) ?? "null");
+		const record = isFields(parsed) ? parsed : null;
 		return validSemver(record?.semver) ?? validVersion(record?.v);
 	} catch {
 		return;
@@ -635,14 +645,15 @@ function trackVersionSince(id, version, now, storage = globalThis.localStorage) 
 	try {
 		old = JSON.parse(storage?.getItem("enrichlayer.hub.version-since:" + id) ?? "null");
 	} catch {}
-	const oldSince = Number.isFinite(old?.since) ? old.since : null;
-	if (old && validAnyVersion(old.v) === v) return {
+	const record = isFields(old) ? old : null;
+	const oldSince = typeof record?.since === "number" && Number.isFinite(record.since) ? record.since : null;
+	if (old && validAnyVersion(record?.v) === v) return {
 		version: v,
 		since: oldSince
 	};
 	const next = {
 		version: v,
-		since: old && validAnyVersion(old.v) ? now : null
+		since: old && validAnyVersion(record?.v) ? now : null
 	};
 	try {
 		storage?.setItem(VERSION_SINCE_KEY_PREFIX + id, JSON.stringify({
@@ -670,7 +681,7 @@ var MONTHS = [
 function versionLabel(version, since, now) {
 	const v = validAnyVersion(version);
 	if (!v) return "";
-	if (!Number.isFinite(since) || !Number.isFinite(now)) return `v${v}`;
+	if (typeof since !== "number" || !Number.isFinite(since) || !Number.isFinite(now)) return `v${v}`;
 	const d = new Date(since);
 	const day = (t) => {
 		const x = new Date(t);
@@ -803,14 +814,16 @@ var LINEAR_STATES = [
 	"failing",
 	"no-key"
 ];
+/** A kept or reported Linear result, read from storage or a report: LINEAR_STATES and a finite checkedAt. */
+var isLinearSeen = (v) => isFields(v) && isOneOf(LINEAR_STATES, v.state) && typeof v.checkedAt === "number" && Number.isFinite(v.checkedAt);
 /** The summary linear/plugin.js records when no key is saved. */
 var LINEAR_NO_KEY_SUMMARY = "Connect your Linear account.";
 var LINEAR_KEY = "enrichlayer.hub:linearSeen";
 /** A report's `linear` entry as { state, checkedAt } (checkedAt unix seconds), or null. */
 function parseLinearEntry(value) {
-	if (!value || typeof value !== "object" || Array.isArray(value) || !LINEAR_STATES.includes(value.state)) return null;
+	if (!isFields(value) || Array.isArray(value) || !isOneOf(LINEAR_STATES, value.state)) return null;
 	const c = value.checkedAt;
-	return Number.isInteger(c) && c > 0 && c < 1e11 ? {
+	return typeof c === "number" && Number.isInteger(c) && c > 0 && c < 1e11 ? {
 		state: value.state,
 		checkedAt: c
 	} : null;
@@ -824,9 +837,9 @@ function linearStateOf(observation) {
 /** The kept Linear result for one relay scope as { state, checkedAt } (ms), or null; one dated after now counts as absent. */
 function readLinearSeen(raw, scope, now) {
 	try {
-		const all = JSON.parse(raw);
-		const entry = all && typeof all === "object" && !Array.isArray(all) ? all[scope] : null;
-		return LINEAR_STATES.includes(entry?.state) && Number.isFinite(entry.checkedAt) && entry.checkedAt > 0 && entry.checkedAt <= now ? {
+		const all = JSON.parse(raw ?? "null");
+		const entry = isFields(all) && !Array.isArray(all) ? all[scope] : null;
+		return isLinearSeen(entry) && entry.checkedAt > 0 && entry.checkedAt <= now ? {
 			state: entry.state,
 			checkedAt: entry.checkedAt
 		} : null;
@@ -837,7 +850,7 @@ function readLinearSeen(raw, scope, now) {
 /** The later of the kept result and this window's observation (parseObservation), as { state, checkedAt } (ms), or null. */
 function nextLinearSeen(kept, observation) {
 	const state = linearStateOf(observation);
-	return state && (!kept || observation.checkedAt > kept.checkedAt) ? {
+	return state && observation && (!kept || observation.checkedAt > kept.checkedAt) ? {
 		state,
 		checkedAt: observation.checkedAt
 	} : kept ?? null;
@@ -846,14 +859,14 @@ function nextLinearSeen(kept, observation) {
 function writeLinearSeen(raw, scope, seen) {
 	let all = {};
 	try {
-		const parsed = JSON.parse(raw);
-		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) all = parsed;
+		const parsed = JSON.parse(raw ?? "null");
+		if (isFields(parsed) && !Array.isArray(parsed)) all = parsed;
 	} catch {}
 	all[scope] = {
 		state: seen.state,
 		checkedAt: seen.checkedAt
 	};
-	const kept = Object.entries(all).filter(([, v]) => LINEAR_STATES.includes(v?.state) && Number.isFinite(v.checkedAt)).sort(([, a], [, b]) => b.checkedAt - a.checkedAt).slice(0, 8);
+	const kept = Object.entries(all).filter((entry) => isLinearSeen(entry[1])).sort(([, a], [, b]) => b.checkedAt - a.checkedAt).slice(0, 8);
 	return JSON.stringify(Object.fromEntries(kept));
 }
 var utcDate = (seconds) => (/* @__PURE__ */ new Date(seconds * 1e3)).toISOString().slice(0, 10);
@@ -878,8 +891,8 @@ var LINEAR_CELLS = {
 };
 /** Team status Linear cell: { text, title, state, known }; "—" (unknown, not a no) without a reported state. */
 function linearCell(linear) {
-	const cell = LINEAR_CELLS[linear?.state];
-	if (!cell) return {
+	const cell = linear && LINEAR_CELLS[linear.state];
+	if (!linear || !cell) return {
 		text: "—",
 		title: LINEAR_UNKNOWN_TITLE,
 		state: "unknown",
@@ -894,8 +907,8 @@ function linearCell(linear) {
 }
 /** Text-only Details line (hub_get_team_status, the CLI) for a person whose report says how their Linear check went. */
 function linearDetail(linear) {
-	const cell = LINEAR_CELLS[linear?.state];
-	return cell ? `Linear: ${cell[2]}, last checked ${utcDate(linear.checkedAt)}` : "";
+	const cell = linear && LINEAR_CELLS[linear.state];
+	return linear && cell ? `Linear: ${cell[2]}, last checked ${utcDate(linear.checkedAt)}` : "";
 }
 // src/format.ts
 /** "just now", "12 min ago", "5 h ago", "3 days ago". */
@@ -917,9 +930,9 @@ var DAY_SECONDS = 86400;
 var mobileDay = (seconds) => Math.floor(seconds / DAY_SECONDS) * DAY_SECONDS;
 /** A report's `mobile` entry as { seenAt } (unix seconds), or null. */
 function parseMobileEntry(value) {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+	if (!isFields(value) || Array.isArray(value)) return null;
 	const s = value.seenAt;
-	return Number.isInteger(s) && s > 0 && s < 1e11 ? { seenAt: s } : null;
+	return typeof s === "number" && Number.isInteger(s) && s > 0 && s < 1e11 ? { seenAt: s } : null;
 }
 /**
 * One read of the viewer's own push leases as { count, newest, active, ahead }: newest is the latest created_at
@@ -933,7 +946,7 @@ function mobileLeaseSummary(events, viewer, now) {
 	let active = false;
 	let ahead = 0;
 	for (const e of Array.isArray(events) ? events : []) {
-		if (e?.kind !== 30350 || e.pubkey !== viewer || !Number.isInteger(e.created_at) || e.created_at <= 0) continue;
+		if (!isFields(e) || e.kind !== 30350 || e.pubkey !== viewer || typeof e.created_at !== "number" || !Number.isInteger(e.created_at) || e.created_at <= 0) continue;
 		if (e.created_at > nowSeconds + 600) {
 			ahead++;
 			continue;
@@ -963,8 +976,8 @@ function nextMobileSeen(kept, read) {
 */
 function readMobileSeen(raw, scope, now) {
 	try {
-		const all = JSON.parse(raw);
-		const seenAt = parseMobileEntry(all && typeof all === "object" && !Array.isArray(all) ? all[scope] : null)?.seenAt ?? null;
+		const all = JSON.parse(raw ?? "null");
+		const seenAt = parseMobileEntry(isFields(all) && !Array.isArray(all) ? all[scope] : null)?.seenAt ?? null;
 		return seenAt !== null && seenAt <= Math.floor(now / 1e3) + 600 ? seenAt : null;
 	} catch {
 		return null;
@@ -977,15 +990,15 @@ function readMobileSeen(raw, scope, now) {
 function writeMobileSeen(raw, scope, seenAt, now) {
 	let all = {};
 	try {
-		const parsed = JSON.parse(raw);
-		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) all = parsed;
+		const parsed = JSON.parse(raw ?? "null");
+		if (isFields(parsed) && !Array.isArray(parsed)) all = parsed;
 	} catch {}
 	if (seenAt === null) delete all[scope];
 	else all[scope] = {
 		seenAt,
 		at: now
 	};
-	const lastUse = (v) => Number.isFinite(v?.at) ? v.at : 0;
+	const lastUse = (v) => isFields(v) && typeof v.at === "number" && Number.isFinite(v.at) ? v.at : 0;
 	const kept = Object.entries(all).filter(([, v]) => parseMobileEntry(v)).sort(([, a], [, b]) => lastUse(b) - lastUse(a)).slice(0, 8);
 	return JSON.stringify(Object.fromEntries(kept));
 }
@@ -1016,12 +1029,12 @@ function mobileDiagnostics(read) {
 	if (!read.ok) return `read failed at ${at} (${read.error}); unknown, the kept value stands${kept}`;
 	const ahead = read.ahead ? `; ${read.ahead} dated more than 10 min ahead, ignored` : "";
 	if (!read.count) return `0 events at ${at} (no lease, or this Buzz's read does not pass kind ${MOBILE_LEASE_KIND} through)${ahead}${kept}`;
-	return `${read.count} event${read.count === 1 ? "" : "s"} at ${at}, newest created_at ${read.newest} (${iso(read.newest)}), unexpired: ${yn(read.active)}${ahead}${kept}`;
+	return `${read.count} event${read.count === 1 ? "" : "s"} at ${at}, newest created_at ${read.newest} (${iso(read.newest ?? 0)}), unexpired: ${yn(read.active)}${ahead}${kept}`;
 }
 // src/buzz-entry.ts
 /** A report's `buzz` entry as { version, silent }, or null. */
 function parseBuzzEntry(value) {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+	if (!isFields(value) || Array.isArray(value)) return null;
 	const version = typeof value.version === "string" && value.version.length <= 40 && /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(value.version) ? value.version : null;
 	if (!version || value.silent !== "ok" && value.silent !== "unsupported") return null;
 	return {
@@ -1080,9 +1093,9 @@ function publishDue(last, key, now) {
 /** Last publish for one community and identity, from the stored map; null when absent or unreadable. */
 function readLastReport(raw, scope) {
 	try {
-		const all = JSON.parse(raw);
-		const entry = all && typeof all === "object" && !Array.isArray(all) ? all[scope] : null;
-		return entry && typeof entry === "object" && typeof entry.key === "string" ? {
+		const all = JSON.parse(raw ?? "null");
+		const entry = isFields(all) && !Array.isArray(all) ? all[scope] : null;
+		return isFields(entry) && typeof entry.key === "string" ? {
 			key: entry.key,
 			at: Number(entry.at)
 		} : null;
@@ -1094,28 +1107,28 @@ function readLastReport(raw, scope) {
 function writeLastReport(raw, scope, key, at) {
 	let all = {};
 	try {
-		const parsed = JSON.parse(raw);
-		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) all = parsed;
+		const parsed = JSON.parse(raw ?? "null");
+		if (isFields(parsed) && !Array.isArray(parsed)) all = parsed;
 	} catch {}
 	all[scope] = {
 		key,
 		at
 	};
-	const kept = Object.entries(all).filter(([, v]) => v && typeof v === "object").sort(([, a], [, b]) => Number(b.at) - Number(a.at)).slice(0, 8);
+	const kept = Object.entries(all).filter((entry) => isFields(entry[1])).sort(([, a], [, b]) => Number(b.at) - Number(a.at)).slice(0, 8);
 	return JSON.stringify(Object.fromEntries(kept));
 }
 /** One reported plugin entry (v1 string or v2 object) as { state, revision?, update?, latest? }, or null. */
 function parsePluginEntry(value, version) {
-	if (version === 1) return REPORT_STATES.has(value) ? {
+	if (version === 1) return isReportState(value) ? {
 		state: value,
 		...value === "installed" ? { update: "unknown" } : {}
 	} : null;
-	if (!value || typeof value !== "object" || Array.isArray(value) || !REPORT_STATES.has(value.state)) return null;
+	if (!isFields(value) || Array.isArray(value) || !isReportState(value.state)) return null;
 	const entry = { state: value.state };
 	if (value.state !== "installed") return entry;
 	const revision = shortRevision(value.revision);
 	if (revision) entry.revision = revision;
-	entry.update = UPDATE_STATES.has(value.update) ? value.update : "unknown";
+	entry.update = isUpdateVerdict(value.update) ? value.update : "unknown";
 	const latest = entry.update === "available" ? shortRevision(value.latest) : void 0;
 	if (latest) entry.latest = latest;
 	const v = validVersion(value.version);
@@ -1140,7 +1153,7 @@ function parseStatusEvent(event) {
 	} catch {
 		return null;
 	}
-	if (!body || body.v !== 1 && body.v !== 2 || !body.plugins || typeof body.plugins !== "object" || Array.isArray(body.plugins)) return null;
+	if (!isFields(body) || body.v !== 1 && body.v !== 2 || !isFields(body.plugins) || Array.isArray(body.plugins)) return null;
 	const plugins = {};
 	for (const [id, value] of Object.entries(body.plugins)) {
 		const entry = isValidPluginId(id) ? parsePluginEntry(value, body.v) : null;
@@ -2013,7 +2026,7 @@ function notPeopleChange(team, viewer, { hide = [], show = [] } = {}) {
 	}));
 }
 // src/diagnostics.ts
-var errText = (e) => String(e?.message ?? e).slice(0, 120);
+var errText = (e) => String((isFields(e) ? e.message : void 0) ?? e).slice(0, 120);
 /** Plain text lines describing what this Buzz and relay offer. Reads only; never throws. */
 function collectDiagnostics({ installer, relay, pageProps, owner, ids = [], report, mobile, details }) {
 	const lines = [];
@@ -2523,6 +2536,7 @@ var READINESS_STATES = /* @__PURE__ */ new Set([
 	"attention",
 	"unavailable"
 ]);
+var isReadinessState = (v) => READINESS_STATES.has(v);
 /** { label, changesAt, stale }: "3 hours ago", when the label next changes, and whether a day has passed. */
 function observationAge(checkedAt, now) {
 	const elapsed = Math.max(0, now - checkedAt);
@@ -2537,8 +2551,8 @@ function observationAge(checkedAt, now) {
 /** One stored check result (the raw sessionStorage string), or null when absent, malformed or from the future. */
 function parseObservation(raw, now) {
 	try {
-		const data = JSON.parse(raw);
-		if (!READINESS_STATES.has(data?.state) || !Number.isFinite(data.checkedAt) || data.checkedAt <= 0 || data.checkedAt > now || typeof data.summary !== "string") return null;
+		const data = JSON.parse(raw ?? "null");
+		if (!isFields(data) || !isReadinessState(data.state) || typeof data.checkedAt !== "number" || !Number.isFinite(data.checkedAt) || data.checkedAt <= 0 || data.checkedAt > now || typeof data.summary !== "string") return null;
 		return {
 			state: data.state,
 			summary: data.summary.slice(0, 180),
@@ -2812,7 +2826,7 @@ async function taggedHash(tag, ...parts) {
 }
 /** True when sig (128 hex) is pubkey's (64 hex, x-only) BIP-340 signature of msg (64 hex). */
 async function schnorrVerify(sigHex, msgHex, pubHex) {
-	if (![
+	if (typeof sigHex !== "string" || typeof msgHex !== "string" || typeof pubHex !== "string" || ![
 		sigHex,
 		msgHex,
 		pubHex
@@ -2855,7 +2869,7 @@ async function verifyDetached(text, sigText, marker, signer = SILENT_SIGNER) {
 	} catch {
 		return fail("signature is not JSON");
 	}
-	if (!event || typeof event !== "object") return fail("signature is not an event");
+	if (!isFields(event)) return fail("signature is not an event");
 	if (event.pubkey !== signer) return fail("signed by another key");
 	if (event.kind !== 1064 || event.content !== "" || !Array.isArray(event.tags) || !Number.isInteger(event.created_at)) return fail("not a signature event");
 	const digest = bytesHex(await sha256(text));
@@ -2942,7 +2956,7 @@ function parseBuzzVersions(text) {
 	} catch {
 		return null;
 	}
-	if (!body || typeof body !== "object") return null;
+	if (!isFields(body)) return null;
 	const ok = (v) => typeof v === "string" && v.length <= 40 && /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(v);
 	const supported = Array.isArray(body.supported) ? body.supported.filter(ok).slice(0, 32) : [];
 	return {
@@ -2970,7 +2984,7 @@ function fallbackBuzzodzVersion(version, known) {
 * preview. An older version without a release (or a build from source) needs a supported Buzz.
 */
 function awaitsBuzzodz(version, newest) {
-	if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(String(version ?? ""))) return false;
+	if (typeof version !== "string" || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(String(version ?? ""))) return false;
 	if (typeof newest !== "string" || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(newest)) return !isStableVersion(version);
 	return compareBuzzVersions(version, newest) > 0;
 }
@@ -3024,7 +3038,7 @@ var SILENT_PROBLEMS = {
 /** SILENT_PROBLEMS' entry for a failed run (an unknown or missing problem reads as "updater"), or null. */
 function silentProblem(silent) {
 	if (silent?.outcome !== "failed" || silent.unsupported) return null;
-	return SILENT_PROBLEMS[silent.problem] ?? SILENT_PROBLEMS.updater;
+	return SILENT_PROBLEMS[String(silent.problem)] ?? SILENT_PROBLEMS.updater;
 }
 /**
 * For plugins buzzodz reports "installed from another source": the team policy never moves them (managed.rs
@@ -3079,7 +3093,7 @@ var APPROVE_SETTLED_KEY = "enrichlayer.hub:approveSettled";
 function readApproveSettled(storage) {
 	try {
 		const v = JSON.parse(storage?.getItem("enrichlayer.hub:approveSettled") ?? "{}");
-		return v && typeof v === "object" ? v : {};
+		return isFields(v) ? v : {};
 	} catch {
 		return {};
 	}
@@ -3112,7 +3126,7 @@ function updateOffer({ silent, ids = [], names = [], candidate = false, pinned =
 		waits: true
 	};
 	const run = silent?.outcome === "applied" ? parseApplyOutput(silent.output, ids) : null;
-	const ours = !!run && silent.policyInstalled !== false;
+	const ours = !!run && silent?.policyInstalled !== false;
 	const say = (text, waits = false) => ({
 		approve: false,
 		text,
@@ -3132,7 +3146,7 @@ function updateOffer({ silent, ids = [], names = [], candidate = false, pinned =
 	const held = candidate ? names : ours ? run.needsOk.map(nameOf) : [];
 	if (held.length) return approve(`${held.join(", ")} ${held.length === 1 ? "asks" : "ask"} for different access, so Buzz does not update ${held.length === 1 ? "it" : "them"} by itself.`);
 	if (silent?.unsupported) return approve(unsupportedBuzzWhy(silent.unsupported.version));
-	if ((run ? ids.filter((id) => run.updated.includes(id) && silent.notReached?.includes(id)) : []).length) return approve(OTHER_COPY_TEXT);
+	if ((run ? ids.filter((id) => run.updated.includes(id) && silent?.notReached?.includes(id)) : []).length) return approve(OTHER_COPY_TEXT);
 	if (run) {
 		if (!ours && run.needsOk.length) return say("Buzz needs your OK for this update, but another organization's plugin policy on this Mac keeps Buzz from offering it. Diagnostics has details.");
 		const reported = /* @__PURE__ */ new Set([
@@ -3141,11 +3155,11 @@ function updateOffer({ silent, ids = [], names = [], candidate = false, pinned =
 			...run.needsOk
 		]);
 		if (ids.some((id) => !reported.has(id))) return say("EL Hub's last update run did not report on this plugin. Choose Check for updates to run it again; Diagnostics has details.");
-		if (Number.isFinite(Number(silent.at)) && now - Number(silent.at) < 1e4 && run.updated.length === ids.length) return say("Updated; Buzz is loading the new version.", true);
+		if (Number.isFinite(Number(silent?.at)) && now - Number(silent?.at) < 1e4 && run.updated.length === ids.length) return say("Updated; Buzz is loading the new version.", true);
 		if (pinned) return say("Buzz has the version the team policy pins, but this copy does not report a version number, so EL Hub cannot tell how old it is. Diagnostics has details.");
 		return say("Buzz already has the version the team policy pins; the newer version is not in the policy yet. It installs by itself once it is; nothing to do.", true);
 	}
-	if (silent?.outcome === "skipped" && /not macOS/.test(silent.reason ?? "")) return approve(nonMacText(names));
+	if (silent?.outcome === "skipped" && /not macOS/.test(silent.reason ?? "")) return approve(nonMacText());
 	if (silent?.outcome === "skipped" && /in progress/.test(silent.reason ?? "")) return say("EL Hub is already updating team plugins; nothing to do.", true);
 	if (silent?.outcome === "skipped") return approve("This Buzz cannot run EL Hub's automatic updates.");
 	const problem = silentProblem(silent);
@@ -3202,13 +3216,13 @@ async function fetchTeamPolicy({ host, signer = SILENT_SIGNER }) {
 			reason: `signature: ${checked.reason}`
 		};
 		const parsed = JSON.parse(text);
-		if (parsed?.version !== 2 || parsed?.source !== "Enrich Layer" || !Array.isArray(parsed.plugins)) return {
+		if (!isFields(parsed) || parsed.version !== 2 || parsed.source !== "Enrich Layer" || !Array.isArray(parsed.plugins)) return {
 			ok: false,
 			reason: "not Enrich Layer's version 2 policy"
 		};
 		const pins = /* @__PURE__ */ new Map();
 		for (const e of parsed.plugins) {
-			if (!isValidPluginId(e?.id) || typeof e.repository !== "string" || typeof e.path !== "string" || !/^[0-9a-f]{40}$/.test(e.commit ?? "")) continue;
+			if (!isFields(e) || !isValidPluginId(e.id) || typeof e.repository !== "string" || typeof e.path !== "string" || typeof e.commit !== "string" || !/^[0-9a-f]{40}$/.test(e.commit)) continue;
 			pins.set(e.id, {
 				repository: e.repository,
 				reference: typeof e.reference === "string" && e.reference ? e.reference : "main",
@@ -3273,15 +3287,16 @@ var APPROVE_MISS_WINDOW_MS = 18e5;
 * storage: localStorage-like. Returns { form, missAt, good }.
 */
 function readApproveForm(id, { updaterApplied = false, storage } = {}) {
-	let kept = null;
+	let parsed = null;
 	try {
-		kept = JSON.parse(storage?.getItem(APPROVE_FORM_KEY_PREFIX + id) ?? "null");
+		parsed = JSON.parse(storage?.getItem(APPROVE_FORM_KEY_PREFIX + id) ?? "null");
 	} catch {}
+	const kept = isFields(parsed) ? parsed : null;
 	const valid = kept?.form === "git" || kept?.form === "bare";
 	return {
-		form: valid ? kept.form : id === "enrichlayer.hub" && !updaterApplied ? "bare" : "git",
-		missAt: Number.isFinite(kept?.missAt) ? kept.missAt : null,
-		good: valid && kept.good === true
+		form: kept?.form === "git" || kept?.form === "bare" ? kept.form : id === "enrichlayer.hub" && !updaterApplied ? "bare" : "git",
+		missAt: typeof kept?.missAt === "number" && Number.isFinite(kept.missAt) ? kept.missAt : null,
+		good: valid && kept?.good === true
 	};
 }
 function writeApproveForm(id, value, storage) {
@@ -3314,7 +3329,7 @@ async function approveInBuzz({ installer, policy, ids, names = {}, opened = () =
 	try {
 		appliedHere ||= storage?.getItem(UPDATER_APPLIED_KEY) === "1";
 	} catch {}
-	const order = [...ids].sort((a, b) => (a === SELF_ID) - (b === SELF_ID));
+	const order = [...ids].sort((a, b) => Number(a === SELF_ID) - Number(b === SELF_ID));
 	const moved = [];
 	const missing = [];
 	const kept = [];
@@ -3342,7 +3357,7 @@ async function approveInBuzz({ installer, policy, ids, names = {}, opened = () =
 		opened(id, name);
 		const ask = async () => {
 			try {
-				return await installer.requestInstall(source);
+				return await installer.requestInstall?.(source);
 			} catch (e) {
 				return `error (${errText(e)})`;
 			}
@@ -3363,7 +3378,7 @@ async function approveInBuzz({ installer, policy, ids, names = {}, opened = () =
 				await wait(500);
 				after = revision(id);
 			}
-			if (Number.isInteger(versionBefore) && Number.isInteger(version(id)) && version(id) < versionBefore) {
+			if (Number.isInteger(versionBefore) && Number.isInteger(version(id)) && Number(version(id)) < Number(versionBefore)) {
 				log(`${id}: version ${versionBefore} → ${version(id)}`);
 				downgraded.push(id);
 			} else if (before && after === before) kept.push(id);

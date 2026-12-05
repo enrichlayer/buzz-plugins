@@ -1,5 +1,8 @@
+import type { UpdateSnapshot } from "./host-types";
+import type { InstallOrigin, KeptVerdict, PluginDetail, Version, VersionSeen } from "./types";
 import { SELF_ID } from "./catalog";
 import { UPDATE_REFRESH_MS, UPDATE_VERDICT_MS, shortRevision } from "./update-state";
+import { isFields } from "./types";
 
 // ---- Plugin versions (VERSIONING.md; npm run sync stamps VERSION, npm run bump -- hub stamps LATEST_VERSIONS) ----
 // Each plugin's apply() first writes { v: <its LEGACY_VERSIONS integer>, semver: VERSION, at } to localStorage under
@@ -15,15 +18,15 @@ export const ANNOUNCEMENT_POLL_MS = 30_000;
  * New plugins announce it as `v` and new reports carry it as `version`, only for EL Hubs from before semantic
  * versions: it is at least what any of them knows as latest, so they show no false "Update available".
  */
-export const LEGACY_VERSIONS = {"enrichlayer.alerts":1,"enrichlayer.annotations":3,"enrichlayer.coding":3,"enrichlayer.deck":3,"enrichlayer.el-buzz-theme":3,"enrichlayer.hub":51,"enrichlayer.linear":11,"enrichlayer.provision":3,"enrichlayer.review":7,"enrichlayer.standups":6,"enrichlayer.unfurl":13};
-export const validVersion = (v) => (Number.isInteger(v) && v > 0 && v < 1e6 ? v : undefined);
+export const LEGACY_VERSIONS: Readonly<Partial<Record<string, number>>> = {"enrichlayer.alerts":1,"enrichlayer.annotations":3,"enrichlayer.coding":3,"enrichlayer.deck":3,"enrichlayer.el-buzz-theme":3,"enrichlayer.hub":51,"enrichlayer.linear":11,"enrichlayer.provision":3,"enrichlayer.review":7,"enrichlayer.standups":6,"enrichlayer.unfurl":13};
+export const validVersion = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v > 0 && v < 1e6 ? v : undefined);
 const SEMVER = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 /** "1.2.3" when v is a semantic version, else undefined. */
-export const validSemver = (v) => (typeof v === "string" && SEMVER.test(v) ? v : undefined);
+export const validSemver = (v: unknown) => (typeof v === "string" && SEMVER.test(v) ? v : undefined);
 /** A semantic version, or an older plugin's integer, or undefined. */
-export const validAnyVersion = (v) => validSemver(v) ?? validVersion(v);
+export const validAnyVersion = (v: unknown): Version | undefined => validSemver(v) ?? validVersion(v);
 /** Negative, zero or positive as version a is older, equal or newer than b; any integer is older than any "x.y.z". */
-export function compareVersions(a, b) {
+export function compareVersions(a: unknown, b: unknown) {
   const [sa, sb] = [validSemver(a), validSemver(b)];
   if (sa && sb) {
     const [x, y] = [sa, sb].map((v) => v.split(".").map(Number));
@@ -34,10 +37,11 @@ export function compareVersions(a, b) {
 }
 
 /** The version a plugin announced at its last activation in this app, or undefined. Never throws. */
-export function readAnnouncedVersion(id, storage = globalThis.localStorage) {
+export function readAnnouncedVersion(id: string, storage: Storage | undefined = globalThis.localStorage): Version | undefined {
   if (id === SELF_ID) return VERSION;
   try {
-    const record = JSON.parse(storage?.getItem(VERSION_KEY_PREFIX + id) ?? "null");
+    const parsed: unknown = JSON.parse(storage?.getItem(VERSION_KEY_PREFIX + id) ?? "null");
+    const record = isFields(parsed) ? parsed : null;
     return validSemver(record?.semver) ?? validVersion(record?.v);
   } catch { return undefined; }
 }
@@ -49,26 +53,28 @@ export function readAnnouncedVersion(id, storage = globalThis.localStorage) {
 export const VERSION_SINCE_KEY_PREFIX = "enrichlayer.hub.version-since:";
 
 /** { version, since } for id at version, recording a change. since is a timestamp or null. Never throws. */
-export function trackVersionSince(id, version, now, storage = globalThis.localStorage) {
+export function trackVersionSince(id: string, version: unknown, now: number, storage: Storage | undefined = globalThis.localStorage): VersionSeen | null {
   const v = validAnyVersion(version);
   if (!v) return null;
-  let old = null;
+  let old: unknown = null;
   try { old = JSON.parse(storage?.getItem(VERSION_SINCE_KEY_PREFIX + id) ?? "null"); } catch {}
-  const oldSince = Number.isFinite(old?.since) ? old.since : null;
-  if (old && validAnyVersion(old.v) === v) return { version: v, since: oldSince };
-  const next = { version: v, since: old && validAnyVersion(old.v) ? now : null };
+  // A stored record is an object; anything else (a primitive, from another writer) has none of its fields.
+  const record = isFields(old) ? old : null;
+  const oldSince = typeof record?.since === "number" && Number.isFinite(record.since) ? record.since : null;
+  if (old && validAnyVersion(record?.v) === v) return { version: v, since: oldSince };
+  const next = { version: v, since: old && validAnyVersion(record?.v) ? now : null };
   try { storage?.setItem(VERSION_SINCE_KEY_PREFIX + id, JSON.stringify({ v, since: next.since })); } catch {}
   return next;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** "v1.0.0", "v1.0.0 · updated today 2:17 PM", "… yesterday 9:05 AM", "… Nov 28" ("Nov 28, 2025" in another year). Local time. */
-export function versionLabel(version, since, now) {
+export function versionLabel(version: unknown, since: number | null | undefined, now: number) {
   const v = validAnyVersion(version);
   if (!v) return "";
-  if (!Number.isFinite(since) || !Number.isFinite(now)) return `v${v}`;
+  if (typeof since !== "number" || !Number.isFinite(since) || !Number.isFinite(now)) return `v${v}`;
   const d = new Date(since);
-  const day = (t) => { const x = new Date(t); return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
+  const day = (t: number) => { const x = new Date(t); return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
   const days = Math.round((day(now) - day(since)) / 86400000);
   const time = `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`;
   const when = days <= 0 ? `today ${time}` : days === 1 ? `yesterday ${time}`
@@ -79,26 +85,42 @@ export function versionLabel(version, since, now) {
 // The highest semantic version of each plugin in teammates' reports: EL Hub cannot know a newer EL Hub exists
 // otherwise, and its LATEST_VERSIONS table is only as new as EL Hub's own release. Integers (reports from EL Hubs
 // before semantic versions) are never recorded: they say nothing about which 1.x is newest.
-const seenVersions = new Map();
-export const hubVersionListeners = new Set();
+const seenVersions = new Map<string, string>();
+export const hubVersionListeners = new Set<() => void>();
 /** Records a plugin's semantic version seen in a report; listeners hear about a new highest one. */
-export function noteSeenVersion(id, version) {
+export function noteSeenVersion(id: string, version: unknown) {
   const v = validSemver(version);
   if (!v || (seenVersions.has(id) && compareVersions(v, seenVersions.get(id)) <= 0)) return;
   seenVersions.set(id, v);
   for (const fn of [...hubVersionListeners]) { try { fn(); } catch {} }
 }
 /** Records an EL Hub version seen in a report (semantic versions only). */
-export const noteHubVersion = (version) => noteSeenVersion(SELF_ID, version);
+export const noteHubVersion = (version: unknown) => noteSeenVersion(SELF_ID, version);
 
 /** A catalog plugin's version in this EL Hub's baked LATEST_VERSIONS (or EL Hub's own), as new as EL Hub's own release. */
-export const bakedVersionOf = (id) => (id === SELF_ID ? VERSION : validSemver(LATEST_VERSIONS[id]));
+export const bakedVersionOf = (id: string) => (id === SELF_ID ? VERSION : validSemver(LATEST_VERSIONS[id]));
 
 /** The latest version of a catalog plugin this EL Hub knows: its table (or itself), or a newer one seen in reports. */
-export function latestVersionOf(id) {
+export function latestVersionOf(id: string) {
   const own = bakedVersionOf(id);
   const seen = seenVersions.get(id);
   return own && seen ? (compareVersions(seen, own) > 0 ? seen : own) : (own ?? seen);
+}
+
+/** What pluginUpdateState reads about one plugin (see there). */
+export interface UpdateStateInput {
+  id: string;
+  status: string;
+  source?: string;
+  origin?: InstallOrigin;
+  revision?: string;
+  snapshot?: UpdateSnapshot | null;
+  previous?: KeptVerdict;
+  now: number;
+  version?: Version;
+  latestVersion?: Version;
+  updater?: string | null;
+  updaterless?: boolean;
 }
 
 /**
@@ -120,7 +142,7 @@ export function latestVersionOf(id) {
  * is behind, since a baked list can only be older than the truth; versions never make a plugin "current".
  * Buzz's own candidate still wins, so the Update button can use its token.
  */
-export function pluginUpdateState({ id, status, source, origin = "unknown", revision, snapshot, previous, now, version, latestVersion, updater, updaterless = false }) {
+export function pluginUpdateState({ id, status, source, origin = "unknown", revision, snapshot, previous, now, version, latestVersion, updater, updaterless = false }: UpdateStateInput): PluginDetail {
   if (status !== "installed") return {};
   const known = validAnyVersion(latestVersion);
   const announced = validAnyVersion(version);
@@ -157,7 +179,7 @@ export function pluginUpdateState({ id, status, source, origin = "unknown", revi
 }
 
 /** True when Hub should ask Buzz's checker to look again: stale, and nobody checked for 12h. */
-export function updateRefreshDue(snapshot, lastAttempt, now) {
+export function updateRefreshDue(snapshot: UpdateSnapshot | null | undefined, lastAttempt: unknown, now: number) {
   if (!snapshot || snapshot.status !== "stale") return false;
   const checked = Number(snapshot.checkedAt) || 0;
   const tried = Number(lastAttempt) || 0;

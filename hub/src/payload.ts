@@ -1,3 +1,4 @@
+import type { Details, PluginDetail, ReportPluginEntry, StatusPayload } from "./types";
 import { parseBuzzEntry } from "./buzz-entry";
 import { parseLinearEntry } from "./linear";
 import { mobileDay, parseMobileEntry } from "./mobile";
@@ -29,15 +30,16 @@ export const REPORT_VERSION = 2;
  * linear: { state, checkedAt } (unix seconds), this person's last Linear connection check (see "Linear"),
  * published with the start of its UTC day; left out when Linear is not installed or never checked, ignored by older Hubs.
  */
-export function buildStatusPayload(statuses, ids, now, details, retired = [], buzz = null, mobile = null, linear = null) {
+export function buildStatusPayload(statuses: Readonly<Record<string, string>> | undefined, ids: readonly string[], now: number, details: Details | undefined,
+  retired: readonly string[] = [], buzz: unknown = null, mobile: unknown = null, linear: unknown = null): StatusPayload {
   const catalog = [...new Set((Array.isArray(ids) ? ids : []).filter(isValidPluginId))];
   const old = [...new Set((Array.isArray(retired) ? retired : []).filter((id) => isValidPluginId(id) && !catalog.includes(id)))].sort();
-  const plugins = {};
+  const plugins: Record<string, ReportPluginEntry> = {};
   for (const id of catalog) {
     const state = reportState(statuses?.[id]);
-    const entry = { state };
+    const entry: ReportPluginEntry = { state };
     if (state === "installed") {
-      const d = details?.[id] ?? {};
+      const d: PluginDetail = details?.[id] ?? {};
       const revision = shortRevision(d.revision);
       if (revision) entry.revision = revision;
       entry.update = UPDATE_STATES.has(d.update) ? d.update : "unknown";

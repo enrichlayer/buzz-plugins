@@ -1,6 +1,9 @@
+import type { RelaySnapshot } from "@buzz/author";
+import type { CatalogRow, CheckerSummary, Details } from "./types";
 import { countStatuses, requiredRows, statusChip } from "./status";
 import { isHex } from "./status-report";
 import { REVISION_CHARS } from "./update-state";
+import { isFields } from "./types";
 
 // ---- Readiness: credential and local-service checks the other plugins record (moved from Setup) ----
 //
@@ -12,10 +15,45 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 export const READINESS_KEY = "el.readiness.v1";
-const READINESS_STATES = new Set(["ready", "attention", "unavailable"]);
+export type ReadinessState = "ready" | "attention" | "unavailable";
+const READINESS_STATES: ReadonlySet<unknown> = new Set<ReadinessState>(["ready", "attention", "unavailable"]);
+const isReadinessState = (v: unknown): v is ReadinessState => READINESS_STATES.has(v);
+
+/** An observation's age (observationAge). */
+export interface ObservationAge {
+  label: string;
+  changesAt: number;
+  stale: boolean;
+}
+
+/** One check result another plugin recorded (parseObservation). */
+export interface Observation {
+  state: ReadinessState;
+  summary: string;
+  checkedAt: number;
+  age: ObservationAge;
+  checkId: string | null;
+}
+
+/** Where a Readiness row leads: a plugin page (with params) or a settings card. */
+export type ReadinessTarget = { pluginId: string; pageId: string; params?: Readonly<Record<string, string>> } | { settings: string };
+
+/** One Readiness row (readinessChecks). state adds "stale" (ready but a day old) and "unknown" (never checked here). */
+export interface ReadinessCheck {
+  id: string;
+  title: string;
+  owner: string;
+  action: string;
+  state: ReadinessState | "stale" | "unknown";
+  summary: string;
+  checkedAt?: number;
+  age?: ObservationAge;
+  target: ReadinessTarget;
+}
+
 
 /** { label, changesAt, stale }: "3 hours ago", when the label next changes, and whether a day has passed. */
-export function observationAge(checkedAt, now) {
+export function observationAge(checkedAt: number, now: number): ObservationAge {
   const elapsed = Math.max(0, now - checkedAt);
   const unit = elapsed < HOUR ? MINUTE : elapsed < DAY ? HOUR : DAY;
   const count = Math.floor(elapsed / unit);
@@ -28,10 +66,10 @@ export function observationAge(checkedAt, now) {
 }
 
 /** One stored check result (the raw sessionStorage string), or null when absent, malformed or from the future. */
-export function parseObservation(raw, now) {
+export function parseObservation(raw: string | null, now: number): Observation | null {
   try {
-    const data = JSON.parse(raw);
-    if (!READINESS_STATES.has(data?.state) || !Number.isFinite(data.checkedAt) || data.checkedAt <= 0 ||
+    const data = JSON.parse(raw ?? "null");
+    if (!isFields(data) || !isReadinessState(data.state) || typeof data.checkedAt !== "number" || !Number.isFinite(data.checkedAt) || data.checkedAt <= 0 ||
         data.checkedAt > now || typeof data.summary !== "string") return null;
     return {
       state: data.state, summary: data.summary.slice(0, 180), checkedAt: data.checkedAt, age: observationAge(data.checkedAt, now),
@@ -49,9 +87,10 @@ export function parseObservation(raw, now) {
  * "unavailable" | "stale" (ready but a day old) | "unknown" (never checked in this window).
  * target: { pluginId, pageId, params? } or { settings } for the page that runs the real check.
  */
-export function readinessChecks({ statuses = {}, observations = {}, themeStatus = null } = {}) {
-  const checks = [];
-  const dependency = (id, title, owner, action, pageId, observation, instructions, params) => {
+export function readinessChecks({ statuses = {}, observations = {}, themeStatus = null }: ReadinessInput = {}) {
+  const checks: ReadinessCheck[] = [];
+  const dependency = (id: string, title: string, owner: string, action: string, pageId: string, observation: Observation | null | undefined,
+    instructions: string, params?: Readonly<Record<string, string>>) => {
     if (statuses[`enrichlayer.${id}`] === "absent") return;
     const state = observation?.state ?? "unknown";
     checks.push({
@@ -70,7 +109,7 @@ export function readinessChecks({ statuses = {}, observations = {}, themeStatus 
   dependency("provision", "Team agent roles", "Provision", "Inspect agent roles", "provision", roles,
     "In Provision, choose Check team agents to inspect this community's roles.", roles?.checkId ? { role: roles.checkId } : undefined);
   if (statuses["enrichlayer.el-buzz-theme"] !== "absent") {
-    const theme = { id: "theme", title: "Appearance", owner: "Enrich Layer theme", action: "Open theme settings",
+    const theme: ReadinessCheck = { id: "theme", title: "Appearance", owner: "Enrich Layer theme", action: "Open theme settings",
       target: { settings: "enrichlayer.el-buzz-theme/el-buzz-theme" }, state: "unknown", summary: "Open theme settings to inspect this window's palette." };
     if (themeStatus === "check") Object.assign(theme, { state: "attention", summary: "Some dark colors differ in this window" });
     if (themeStatus === "active") Object.assign(theme, { state: "ready", summary: "Dark palette verified in this window" });
@@ -80,8 +119,15 @@ export function readinessChecks({ statuses = {}, observations = {}, themeStatus 
   return checks;
 }
 
+/** What readinessChecks reads (see there). */
+export interface ReadinessInput {
+  statuses?: Readonly<Record<string, string>>;
+  observations?: Readonly<{ machine?: Observation | null; roles?: Observation | null; linear?: Observation | null }>;
+  themeStatus?: string | null;
+}
+
 /** Readiness headline: "2 need attention", "3 to check" or "All checks passed". */
-export function readinessSummary(checks) {
+export function readinessSummary(checks: readonly ReadinessCheck[]) {
   const attention = checks.filter((c) => c.state === "attention" || c.state === "unavailable" || c.state === "stale").length;
   const unknown = checks.filter((c) => c.state === "unknown").length;
   if (attention) return `${attention} need${attention === 1 ? "s" : ""} attention`;
@@ -90,7 +136,7 @@ export function readinessSummary(checks) {
 }
 
 /** Community host from the relay scope (`origin:viewer`), never a guessed value. */
-export function communityHost(connection) {
+export function communityHost(connection: RelaySnapshot | null | undefined) {
   const scope = typeof connection?.scope === "string" ? connection.scope : typeof connection?.session?.scope === "string" ? connection.session.scope : "";
   if (!scope) return "";
   const scoped = /^(.*):([0-9a-f]{64})$/.exec(scope);
@@ -103,12 +149,24 @@ export function communityHost(connection) {
 
 export const SETUP_REPORT_MAX = 4000;
 
+/** What setupReportText reads (see there). */
+export interface SetupReportInput {
+  host: string;
+  viewer: string | undefined;
+  rows?: readonly CatalogRow[];
+  statuses?: Readonly<Record<string, string>>;
+  details?: Details;
+  checker: CheckerSummary | null;
+  generatedAt?: string;
+  extra?: readonly string[];
+}
+
 /**
  * Plain-text setup report to copy or send to a channel (moved from Setup). No credentials, paths or
  * account data: plugin names and ids, install and update states, short revisions, the community host
  * and the first 8 characters of the person's key.
  */
-export function setupReportText({ host, viewer, rows = [], statuses = {}, details = {}, checker, generatedAt, extra = [] }) {
+export function setupReportText({ host, viewer, rows = [], statuses = {}, details = {}, checker, generatedAt, extra = [] }: SetupReportInput) {
   const valid = rows.filter((r) => r.ok);
   const required = requiredRows(valid);
   const c = countStatuses(required, statuses, details);

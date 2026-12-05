@@ -1,9 +1,24 @@
+import type { PluginInstaller, UpdateQueue, UpdateSnapshot } from "./host-types";
+import type { CatalogRow, Details, InstallStatus, RetiredPlugin, SetupStep, SnapshotSummary, StatusCounts, UpdateAttempt, ValidRow } from "./types";
 import { REMINDER_GAP_MS, RETIRED, SELF_ID } from "./catalog";
 
 // ---- Status helpers ----
 
+/** A plugin row's chip (rowChip). */
+export interface RowChip {
+  tone: "success" | "warning" | "unknown";
+  label: string;
+  title?: string;
+}
+
+/** A catalog id with the update token Buzz's snapshot holds for it, if any (candidateTokens). */
+export interface CandidateToken {
+  id: string;
+  token?: string;
+}
+
 /** Maps the host answer to "installed" | "absent" | "unknown". A missing method is unknown, not absent. */
-export function readStatus(installer, id) {
+export function readStatus(installer: PluginInstaller | null | undefined, id: string): InstallStatus {
   try {
     if (typeof installer?.getInstallationStatus !== "function") return "unknown";
     const s = installer.getInstallationStatus(id);
@@ -14,12 +29,12 @@ export function readStatus(installer, id) {
 }
 
 /** Retired plugin ids that are installed here, in RETIRED order. statuses: installer status per id. */
-export function installedRetired(statuses, retired = RETIRED) {
+export function installedRetired(statuses: Readonly<Record<string, string>> | null | undefined, retired: readonly RetiredPlugin[] = RETIRED) {
   return retired.filter((r) => statuses?.[r.id] === "installed").map((r) => r.id);
 }
 
 /** Plain steps to remove one plugin by hand, from the Buzz Manage plugins screen (upstream PluginMenu). */
-export function removeSteps(name) {
+export function removeSteps(name: string) {
   return `In Settings → Plugins → Manage plugins, open ${name}, choose ⋯ (More actions) → Delete, then Delete plugin.`;
 }
 
@@ -27,8 +42,8 @@ export function removeSteps(name) {
  * Counts over the valid rows: { missing, unknown, installed, outdated, pinned, remove }.
  * details: { id: { update } }; retired: installed retired ids (installedRetired).
  */
-export function countStatuses(rows, statuses, details, retired = []) {
-  const out = { missing: 0, unknown: 0, installed: 0, outdated: 0, pinned: 0, remove: Array.isArray(retired) ? retired.length : 0 };
+export function countStatuses(rows: readonly CatalogRow[], statuses: Readonly<Record<string, string>>, details: Details | null | undefined, retired: readonly string[] = []) {
+  const out: StatusCounts = { missing: 0, unknown: 0, installed: 0, outdated: 0, pinned: 0, remove: Array.isArray(retired) ? retired.length : 0 };
   for (const r of rows) {
     if (!r.ok) continue;
     const s = statuses[r.id];
@@ -43,12 +58,12 @@ export function countStatuses(rows, statuses, details, retired = []) {
 }
 
 /** Required rows (and invalid rows, so their errors still show with the team plugins) vs valid optional rows. */
-export const requiredRows = (rows) => rows.filter((r) => !r.ok || r.required !== false);
-export const optionalRows = (rows) => rows.filter((r) => r.ok && r.required === false);
+export const requiredRows = (rows: readonly CatalogRow[]) => rows.filter((r) => !r.ok || r.required !== false);
+export const optionalRows = (rows: readonly CatalogRow[]) => rows.filter((r): r is ValidRow => r.ok && r.required === false);
 
 /** Page header text. */
-export function summary({ missing, unknown, outdated = 0, pinned = 0, remove = 0 }) {
-  const parts = [];
+export function summary({ missing, unknown, outdated = 0, pinned = 0, remove = 0 }: Pick<StatusCounts, "missing" | "unknown"> & Partial<StatusCounts>) {
+  const parts: string[] = [];
   if (missing > 0) parts.push(`${missing} to install`);
   if (outdated > 0) parts.push(`${outdated} to update`);
   if (pinned > 0) parts.push(`${pinned} on an old version`);
@@ -59,7 +74,7 @@ export function summary({ missing, unknown, outdated = 0, pinned = 0, remove = 0
 }
 
 /** Checklist chip. update: "available" | "current" | "pinned" | "unknown" | undefined (only read when installed). */
-export function statusChip(status, update) {
+export function statusChip(status: string | undefined, update: string | undefined) {
   if (status === "installed") {
     if (update === "available") return "Update available";
     if (update === "pinned") return "Pinned to an old version";
@@ -74,7 +89,7 @@ export function statusChip(status, update) {
  * visually distinct (dashed outline) and explains itself in the title. checking: EL Hub's first updater run is
  * still to finish, so a plugin without a verdict is "Checking…" rather than "Not checked".
  */
-export function rowChip(status, update, checking = false) {
+export function rowChip(status: string | undefined, update: string | undefined, checking = false): RowChip {
   if (status === "installed") {
     if (update === "available") return { tone: "warning", label: "Update available" };
     if (update === "pinned") return { tone: "warning", label: "Old version", title: "An old copy (from a tag, another address or before version numbers). The line under the plugin says what happens next" };
@@ -93,19 +108,19 @@ export function rowChip(status, update, checking = false) {
  * per-plugin verdicts it produced still stand, so the newest of those is the honest "last checked".
  * Times after `now` are ignored, so a skewed clock cannot read as "just now".
  */
-export function lastCheckedAt(checker, details = {}, now = Infinity) {
+export function lastCheckedAt(checker: Readonly<{ checkedAt?: unknown }> | null | undefined, details: Readonly<Record<string, Readonly<{ checkedAt?: unknown }> | null | undefined>> | null = {}, now = Infinity) {
   const times = [Number(checker?.checkedAt), ...Object.values(details ?? {}).map((d) => Number(d?.checkedAt))].filter((t) => Number.isFinite(t) && t > 0 && t <= now);
   return times.length ? Math.max(...times) : null;
 }
 
 /** The update queue's final state, or null while it is still running. */
-export function queueOutcome(queue) {
+export function queueOutcome(queue: UpdateQueue | null | undefined) {
   const s = queue?.status;
   return s === "completed" || s === "cancelled" || s === "failed" || s === "partial" ? s : null;
 }
 
 /** [{ id, token? }] for each id from this snapshot's candidates. Read at the moment of use, never kept. */
-export function candidateTokens(snapshot, ids) {
+export function candidateTokens(snapshot: UpdateSnapshot | null | undefined, ids: readonly string[]): CandidateToken[] {
   const candidates = Array.isArray(snapshot?.candidates) ? snapshot.candidates : [];
   return ids.map((id) => {
     const c = candidates.find((x) => x && x.id === id && typeof x.token === "string");
@@ -113,15 +128,15 @@ export function candidateTokens(snapshot, ids) {
   });
 }
 
-export const secondsText = (ms) => `${Math.max(0, Math.round(ms / 1000))} s`;
+export const secondsText = (ms: number) => `${Math.max(0, Math.round(ms / 1000))} s`;
 /** "fresh, checkedAt 12 s before" for a snapshot summary { status, checkedAt } taken at `at`. */
-export const snapshotText = (s, at) => !s ? "no snapshot"
+export const snapshotText = (s: SnapshotSummary | null | undefined, at: number) => !s ? "no snapshot"
   : `${s.status ?? "?"}, checkedAt ${Number(s.checkedAt) > 0 ? `${secondsText(at - Number(s.checkedAt))} before` : "none"}`;
 
 /** Plain Diagnostics lines for the last update request (requestUpdates). Ids and results only, no tokens. */
-export function updateRequestLines(attempt) {
+export function updateRequestLines(attempt: UpdateAttempt | null | undefined) {
   if (!attempt) return ["last update request: none"];
-  const has = (list) => (list ?? []).map((c) => `${c.id} ${c.token ? "candidate with token" : "no candidate"}`).join("; ") || "none";
+  const has = (list: UpdateAttempt["candidates"]) => (list ?? []).map((c) => `${c.id} ${c.token ? "candidate with token" : "no candidate"}`).join("; ") || "none";
   return [
     `last update request: ${new Date(attempt.at).toISOString()}`,
     `  ids: ${attempt.ids.join(", ")}`,
@@ -130,7 +145,7 @@ export function updateRequestLines(attempt) {
     `  candidates for try 1: ${has(attempt.candidates)}`,
     `  try 1: ${attempt.try1 ?? "not reached"}`,
     `  refresh: ${attempt.refresh ?? "not needed"}`,
-    ...(attempt.candidates2 ? [`  snapshot before try 2: ${snapshotText(attempt.before2, attempt.at2)}`, `  candidates for try 2: ${has(attempt.candidates2)}`] : []),
+    ...(attempt.candidates2 ? [`  snapshot before try 2: ${snapshotText(attempt.before2, attempt.at2 ?? NaN)}`, `  candidates for try 2: ${has(attempt.candidates2)}`] : []),
     `  try 2: ${attempt.try2 ?? "not needed"}`,
     `  fallback: ${attempt.fallback ?? "not needed"}`,
     ...(attempt.result ? [`  result: ${attempt.result}`] : []),
@@ -138,6 +153,15 @@ export function updateRequestLines(attempt) {
 }
 
 // ---- Set me up: everything needing action, one Buzz review at a time ----
+
+/** What setupQueue reads (see there). */
+export interface SetupQueueInput {
+  rows?: readonly CatalogRow[];
+  statuses?: Readonly<Record<string, string>>;
+  details?: Details;
+  retired?: readonly string[];
+  retiredList?: readonly RetiredPlugin[];
+}
 
 /**
  * The Set me up steps, in order: installs of missing required plugins (catalog order), then updates of
@@ -147,9 +171,9 @@ export function updateRequestLines(attempt) {
  * same requestUpdates as the row's Update (tokens are read when it runs). Optional plugins keep their own
  * Install and Update; unknown states are skipped; a current plugin is never uninstalled.
  */
-export function setupQueue({ rows = [], statuses = {}, details = {}, retired = [], retiredList = RETIRED } = {}) {
-  const steps = [];
-  const valid = rows.filter((r) => r.ok && r.required !== false);
+export function setupQueue({ rows = [], statuses = {}, details = {}, retired = [], retiredList = RETIRED }: SetupQueueInput = {}) {
+  const steps: SetupStep[] = [];
+  const valid = rows.filter((r): r is ValidRow => r.ok && r.required !== false);
   for (const r of valid) if (statuses[r.id] === "absent" && r.source) steps.push({ kind: "install", id: r.id, name: r.name, source: r.source });
   for (const r of valid) if (statuses[r.id] === "installed" && details[r.id]?.update === "available") steps.push({ kind: "update", id: r.id, name: r.name });
   for (const id of retired) {
@@ -160,18 +184,18 @@ export function setupQueue({ rows = [], statuses = {}, details = {}, retired = [
   return [...steps.filter((s) => s.id !== SELF_ID || s.kind !== "update"), ...steps.filter((s) => s.id === SELF_ID && s.kind === "update")];
 }
 
-const STEP_VERB = { install: "Install", update: "Update", remove: "Remove" };
+const STEP_VERB: Readonly<Partial<Record<string, string>>> = { install: "Install", update: "Update", remove: "Remove" };
 /** "Install Linear". */
-export const stepLabel = (step) => `${STEP_VERB[step.kind] ?? step.kind} ${step.name}`;
+export const stepLabel = (step: Readonly<{ kind: string; name: string }>) => `${STEP_VERB[step.kind] ?? step.kind} ${step.name}`;
 /** "2 of 5" for the zero-based index. */
-export const progressText = (index, total) => `${Math.min(index + 1, total)} of ${total}`;
+export const progressText = (index: number, total: number) => `${Math.min(index + 1, total)} of ${total}`;
 
-export function reminderText(missing) {
+export function reminderText(missing: number) {
   return missing === 1 ? "1 company plugin to install" : `${missing} company plugins to install`;
 }
 
 /** True when something is missing and the last reminder is at least 20h old (or unreadable, or in the future). */
-export function reminderDue(missing, last, now) {
+export function reminderDue(missing: number, last: unknown, now: number) {
   if (!(missing > 0)) return false;
   const t = typeof last === "string" && last.trim() !== "" ? Number(last) : typeof last === "number" ? last : NaN;
   if (!Number.isFinite(t) || t <= 0 || t > now) return true;

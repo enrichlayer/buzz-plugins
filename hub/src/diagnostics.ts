@@ -1,14 +1,38 @@
+import type { Context, RelayData } from "@buzz/author";
+import type { PluginInstaller } from "./host-types";
+import type { MobileReadRecord } from "./mobile";
+import type { Details, Fields, RelaySession } from "./types";
 import { API_VERSION, DIAGNOSTIC_KINDS } from "./catalog";
 import { yn } from "./format";
 import { MOBILE_LEASE_KIND, mobileDiagnostics } from "./mobile";
 import { REVISION_CHARS, readUpdateSnapshot } from "./update-state";
+import { isFields } from "./types";
 
-export const errText = (e) => String(e?.message ?? e).slice(0, 120);
+export const errText = (e: unknown) => String((isFields(e) ? e.message : undefined) ?? e).slice(0, 120);
+
+/** The team status report's last outcome, for Diagnostics (setReport in apply). */
+export interface ReportOutcome {
+  status: string;
+  at?: number;
+  detail?: string;
+}
+
+/** What collectDiagnostics reads (see there). */
+export interface DiagnosticsInput {
+  installer: PluginInstaller | undefined;
+  relay: RelayData | undefined;
+  pageProps: Fields | null | undefined;
+  owner: Context["pluginOwner"];
+  ids?: readonly string[];
+  report: ReportOutcome | null;
+  mobile: MobileReadRecord | null;
+  details: Details | undefined;
+}
 
 /** Plain text lines describing what this Buzz and relay offer. Reads only; never throws. */
-export function collectDiagnostics({ installer, relay, pageProps, owner, ids = [], report, mobile, details }) {
-  const lines = [];
-  const add = (label, fn) => {
+export function collectDiagnostics({ installer, relay, pageProps, owner, ids = [], report, mobile, details }: DiagnosticsInput) {
+  const lines: string[] = [];
+  const add = (label: string, fn: () => string) => {
     try { lines.push(`${label}: ${fn()}`); } catch (e) { lines.push(`${label}: error (${errText(e)})`); }
   };
   add("pluginInstaller available", () => yn(installer));
@@ -36,12 +60,13 @@ export function collectDiagnostics({ installer, relay, pageProps, owner, ids = [
     });
   }
 
-  let session;
+  let session: RelaySession | undefined;
   let how = "";
   add("page props received", () => Object.keys(pageProps ?? {}).join(", ") || "none");
   add("session from page prop", () => {
     const s = pageProps?.session;
-    if (s && typeof s === "object") { session = s; how = "page prop `session`"; return "yes"; }
+    // Older Buzz passed the relay session as a page prop (untyped); every member used below is checked first.
+    if (s && typeof s === "object") { session = s as RelaySession; how = "page prop `session`"; return "yes"; }
     return "no";
   });
   add("relay service", () => {

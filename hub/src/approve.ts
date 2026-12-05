@@ -1,3 +1,6 @@
+import type { Host } from "@buzz/author";
+import type { InstallationSourceAnswer, PluginInstaller } from "./host-types";
+import type { ApplyRun, PolicyPin, SilentResult, SilentRun, TeamPolicy, Version } from "./types";
 import { unsupportedBuzzWhy } from "./buzz-versions";
 import { SELF_ID } from "./catalog";
 import { errText } from "./diagnostics";
@@ -5,6 +8,67 @@ import { bytesHex, sha256, verifyDetached } from "./signatures";
 import { BUZZ_DOWNLOAD, POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_ORIGINS, SILENT_RUN_LIMIT_MS, SILENT_SETTLE_MS, SILENT_SIGNER, SILENT_SOURCE } from "./silent-constants";
 import { REVISION_CHARS, sameRepository } from "./update-state";
 import { isValidPluginId } from "./validation";
+import { isFields } from "./types";
+
+/** What a failed silent run means for the person (SILENT_PROBLEMS). act: the person has something to do. */
+export interface SilentProblemNote {
+  short: string;
+  text: string;
+  act?: true;
+}
+
+/** Update's offer for some plugins (updateOffer): whether Update opens Buzz's review, and the texts. */
+export interface UpdateOffer {
+  approve: boolean;
+  text: string;
+  hint: string;
+  waits: boolean;
+}
+
+/** What updateOffer reads (see there). */
+export interface UpdateOfferInput {
+  silent: SilentRun | null;
+  ids?: readonly string[];
+  names?: readonly string[];
+  candidate?: boolean;
+  pinned?: boolean;
+  folders?: readonly string[];
+  settled?: readonly string[];
+  now?: number;
+}
+
+/** The spelling of the team's address approveInBuzz sends for one plugin, and what it remembers of it. */
+export type ApproveSpelling = "git" | "bare";
+export interface ApproveForm {
+  form: ApproveSpelling;
+  missAt: number | null;
+  good: boolean;
+}
+
+/** approveInBuzz's outcome: a note for the person, a line for Diagnostics, the plugins moved and those left as they were. */
+export interface ApproveResult {
+  note: string;
+  result: string;
+  moved: string[];
+  kept?: string[];
+}
+
+/** What approveInBuzz reads (see there). */
+export interface ApproveInput {
+  installer: PluginInstaller | undefined;
+  policy: TeamPolicy | null | undefined;
+  ids: readonly string[];
+  names?: Readonly<Record<string, string>>;
+  opened?: (id: string, name: string) => void;
+  revision?: (id: string) => string | undefined;
+  version?: (id: string) => Version | undefined;
+  sleep?: (ms: number) => Promise<unknown>;
+  log?: (line: string) => void;
+  updaterApplied?: boolean;
+  held?: readonly string[];
+  storage?: Storage;
+  now?: () => number;
+}
 
 const RETRY = "EL Hub tries again by itself every 5 minutes while Buzz is open";
 /**
@@ -13,9 +77,9 @@ const RETRY = "EL Hub tries again by itself every 5 minutes while Buzz is open";
  * the person has something to do (only then a notification says so). Every other failure heals by itself.
  */
 /** Buzz Settings' place for a managed plugin's held update (scripts/managed-policy.mjs uses it). */
-export const reviewPath = (name) => `Settings → Plugins → ${name} → Review update`;
+export const reviewPath = (name: string) => `Settings → Plugins → ${name} → Review update`;
 
-export const SILENT_PROBLEMS = {
+export const SILENT_PROBLEMS: Readonly<Partial<Record<string, SilentProblemNote>> & Record<"updater" | "version", SilentProblemNote>> = {
   download: { short: "could not reach GitHub", text: `EL Hub could not download the team's update files from GitHub. ${RETRY}; nothing to do.` },
   signature: { short: "an update file failed its signature check", text: `EL Hub installed nothing because an update file on GitHub failed its signature check. That is not something to fix on this Mac; ${RETRY}.` },
   stuck: { short: "the updater cannot run on this Mac", act: true, text: "EL Hub's updater cannot run on this Mac. Open EL Hub, choose Update and approve it in Buzz; please send Diagnostics to the EL Hub maintainers." },
@@ -25,9 +89,10 @@ export const SILENT_PROBLEMS = {
 };
 
 /** SILENT_PROBLEMS' entry for a failed run (an unknown or missing problem reads as "updater"), or null. */
-export function silentProblem(silent) {
+export function silentProblem(silent: SilentResult | null | undefined) {
   if (silent?.outcome !== "failed" || silent.unsupported) return null;
-  return SILENT_PROBLEMS[silent.problem] ?? SILENT_PROBLEMS.updater;
+  // problem is a SILENT_PROBLEMS key, or whatever a thrown error carried (looked up as its text, as before).
+  return SILENT_PROBLEMS[String(silent.problem)] ?? SILENT_PROBLEMS.updater;
 }
 
 /**
@@ -37,7 +102,7 @@ export function silentProblem(silent) {
  * recorded address. A folder install has no update source, so only Delete, then Install here, helps.
  * folder: they are folder installs (getInstallationSource "folder").
  */
-export function otherSourceText(names, { folder = false } = {}) {
+export function otherSourceText(names: readonly string[], { folder = false } = {}) {
   const one = names.length === 1;
   const page = one ? `Settings → Plugins → ${names[0]}` : "Settings → Plugins → each of them";
   const it = one ? "it" : "them";
@@ -59,7 +124,7 @@ export function nonMacText() {
 export const OTHER_COPY_TEXT = "EL Hub's automatic updates reach only the main Buzz app, not this copy of Buzz.";
 
 /** One sentence on why it did not update by itself, then what Update does (approveInBuzz). */
-export function approveText(why, names) {
+export function approveText(why: string, names: readonly string[]) {
   const what = names.length === 1 ? names[0] : names.length ? "each of them" : "it";
   return `${why} Choose Update: Buzz opens its review, and you approve ${what} once.`;
 }
@@ -85,7 +150,7 @@ export const APPROVE_MOVE_WAIT_MS = 10 * 1000;
  * the policy Buzz has now, so Buzz's own Review update works and ignores ".git" (managed same_repository); only
  * otherwise Delete, then install again (approveInBuzz).
  */
-export function approveBothRefusedText(name, self, held = false) {
+export function approveBothRefusedText(name: string, self: boolean, held = false) {
   const last = held ? `go to ${reviewPath(name)} instead`
     : `go to Settings → Plugins → ${name} → ⋯ → Delete, then ${self ? "add EL Hub again as the EL Hub README says" : "choose Install here"}`;
   return `Buzz did not update ${name} from either spelling of the team's address. Choose Update once more; if Buzz again says ${name} is already installed from another address, ${last}.`;
@@ -93,14 +158,14 @@ export function approveBothRefusedText(name, self, held = false) {
 
 /** (id → policy sha) where Buzz's review left the plugin as it was: no review or notification until the policy changes. */
 export const APPROVE_SETTLED_KEY = "enrichlayer.hub:approveSettled";
-export function readApproveSettled(storage) {
-  try { const v = JSON.parse(storage?.getItem(APPROVE_SETTLED_KEY) ?? "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+export function readApproveSettled(storage: Storage | undefined): Record<string, unknown> {
+  try { const v = JSON.parse(storage?.getItem(APPROVE_SETTLED_KEY) ?? "{}"); return isFields(v) ? v : {}; } catch { return {}; }
 }
 /** Ids whose remembered settled policy sha is policySha. */
-export function settledIds(ids, policySha, settled) {
+export function settledIds(ids: readonly string[], policySha: string | undefined, settled: Readonly<Record<string, unknown>> | undefined) {
   return policySha ? ids.filter((id) => settled?.[id] === policySha) : [];
 }
-export function settledText(names) {
+export function settledText(names: readonly string[]) {
   return `Buzz's review left ${names.join(", ")} as ${names.length === 1 ? "it was" : "they were"} under the team's current plugin list, so EL Hub offers no review until that list changes; nothing to do.`;
 }
 /** Set once any updater run applied the team policy on this Buzz (it then records every install with ".git"). */
@@ -116,14 +181,14 @@ export const UPDATER_APPLIED_KEY = "enrichlayer.hub:updaterApplied";
  * updating by itself, or a download or signature problem (the team's list cannot be checked either).
  * Returns { approve, text, hint, waits }: waits, true when the person has nothing to do.
  */
-export function updateOffer({ silent, ids = [], names = [], candidate = false, pinned = false, folders = [], settled = [], now = Date.now() }) {
-  const nameOf = (id) => names[ids.indexOf(id)] ?? id;
+export function updateOffer({ silent, ids = [], names = [], candidate = false, pinned = false, folders = [], settled = [], now = Date.now() }: UpdateOfferInput): UpdateOffer {
+  const nameOf = (id: string) => names[ids.indexOf(id)] ?? id;
   // Buzz's review already left these as they were under this policy (approveInBuzz): stay quiet until it changes.
   if (ids.length && ids.every((id) => settled.includes(id))) return { approve: false, text: settledText(names), hint: settledText(names), waits: true };
   const run = silent?.outcome === "applied" ? parseApplyOutput(silent.output, ids) : null;
-  const ours = !!run && silent.policyInstalled !== false;
-  const say = (text, waits = false) => ({ approve: false, text, hint: text, waits });
-  const approve = (why) => ({ approve: true, text: approveText(why, names), hint: approveText(why, names), waits: false });
+  const ours = !!run && silent?.policyInstalled !== false;
+  const say = (text: string, waits = false): UpdateOffer => ({ approve: false, text, hint: text, waits });
+  const approve = (why: string): UpdateOffer => ({ approve: true, text: approveText(why, names), hint: approveText(why, names), waits: false });
   // Another address first: Buzz refuses a review from the team's address for them (PluginImport.tsx conflict).
   const other = run ? run.other : [];
   if (other.length) return say(otherSourceText(other.map(nameOf), { folder: other.every((id) => folders.includes(id)) }));
@@ -132,19 +197,19 @@ export function updateOffer({ silent, ids = [], names = [], candidate = false, p
   const held = candidate ? names : ours ? run.needsOk.map(nameOf) : [];
   if (held.length) return approve(`${held.join(", ")} ${held.length === 1 ? "asks" : "ask"} for different access, so Buzz does not update ${held.length === 1 ? "it" : "them"} by itself.`);
   if (silent?.unsupported) return approve(unsupportedBuzzWhy(silent.unsupported.version));
-  const notReached = run ? ids.filter((id) => run.updated.includes(id) && silent.notReached?.includes(id)) : [];
+  const notReached = run ? ids.filter((id) => run.updated.includes(id) && silent?.notReached?.includes(id)) : [];
   if (notReached.length) return approve(OTHER_COPY_TEXT);
   if (run) {
     if (!ours && run.needsOk.length) return say("Buzz needs your OK for this update, but another organization's plugin policy on this Mac keeps Buzz from offering it. Diagnostics has details.");
     const reported = new Set([...run.updated, ...run.current, ...run.needsOk]);
     if (ids.some((id) => !reported.has(id))) return say("EL Hub's last update run did not report on this plugin. Choose Check for updates to run it again; Diagnostics has details.");
     // Updated moments ago: Buzz is reloading it. Later, still behind: the run installed what the policy pins.
-    const fresh = Number.isFinite(Number(silent.at)) && now - Number(silent.at) < SILENT_SETTLE_MS * 2;
+    const fresh = Number.isFinite(Number(silent?.at)) && now - Number(silent?.at) < SILENT_SETTLE_MS * 2;
     if (fresh && run.updated.length === ids.length) return say("Updated; Buzz is loading the new version.", true);
     if (pinned) return say("Buzz has the version the team policy pins, but this copy does not report a version number, so EL Hub cannot tell how old it is. Diagnostics has details.");
     return say("Buzz already has the version the team policy pins; the newer version is not in the policy yet. It installs by itself once it is; nothing to do.", true);
   }
-  if (silent?.outcome === "skipped" && /not macOS/.test(silent.reason ?? "")) return approve(nonMacText(names));
+  if (silent?.outcome === "skipped" && /not macOS/.test(silent.reason ?? "")) return approve(nonMacText());
   if (silent?.outcome === "skipped" && /in progress/.test(silent.reason ?? "")) return say("EL Hub is already updating team plugins; nothing to do.", true);
   if (silent?.outcome === "skipped") return approve("This Buzz cannot run EL Hub's automatic updates.");
   const problem = silentProblem(silent);
@@ -157,8 +222,8 @@ export function updateOffer({ silent, ids = [], names = [], candidate = false, p
 }
 
 /** SHA256SUMS text to Map(name → sha256). */
-export function parseSums(text) {
-  const sums = new Map();
+export function parseSums(text: string) {
+  const sums = new Map<string, string>();
   for (const line of String(text).split("\n")) {
     const m = /^([0-9a-f]{64}) [ *]([A-Za-z0-9._-]+)$/.exec(line.trim());
     if (m) sums.set(m[2], m[1]);
@@ -169,7 +234,7 @@ export function parseSums(text) {
 export const isMac = (nav = globalThis.navigator) => /Mac OS X|Macintosh/.test(String(nav?.userAgent ?? nav?.platform ?? ""));
 
 /** GET text from a release URL with host.request, following GitHub's redirects within SILENT_ORIGINS. */
-export async function fetchRelease(host, url) {
+export async function fetchRelease(host: Host, url: string) {
   for (let hop = 0; hop < 4; hop++) {
     if (!SILENT_ORIGINS.includes(new URL(url).origin)) throw new Error(`redirect to ${new URL(url).origin}`);
     const res = await host.request({ url, method: "GET", timeoutMs: 60000 });
@@ -191,7 +256,7 @@ export async function fetchRelease(host, url) {
  * reference, path, commit }) } or { ok: false, reason }. Needs only host.request to SILENT_ORIGINS, so it works
  * off macOS too. Never throws.
  */
-export async function fetchTeamPolicy({ host, signer = SILENT_SIGNER }) {
+export async function fetchTeamPolicy({ host, signer = SILENT_SIGNER }: { host: Host | undefined; signer?: string }): Promise<TeamPolicy> {
   try {
     if (typeof host?.request !== "function") return { ok: false, reason: "this Buzz has no network host" };
     const text = await fetchRelease(host, `${RELEASES}${POLICY_TAG}/managed-plugins.json`);
@@ -199,10 +264,10 @@ export async function fetchTeamPolicy({ host, signer = SILENT_SIGNER }) {
     const checked = await verifyDetached(text, sig, POLICY_MARKER, signer);
     if (!checked.ok) return { ok: false, reason: `signature: ${checked.reason}` };
     const parsed = JSON.parse(text);
-    if (parsed?.version !== 2 || parsed?.source !== SILENT_SOURCE || !Array.isArray(parsed.plugins)) return { ok: false, reason: "not Enrich Layer's version 2 policy" };
-    const pins = new Map();
+    if (!isFields(parsed) || parsed.version !== 2 || parsed.source !== SILENT_SOURCE || !Array.isArray(parsed.plugins)) return { ok: false, reason: "not Enrich Layer's version 2 policy" };
+    const pins = new Map<string, PolicyPin>();
     for (const e of parsed.plugins) {
-      if (!isValidPluginId(e?.id) || typeof e.repository !== "string" || typeof e.path !== "string" || !/^[0-9a-f]{40}$/.test(e.commit ?? "")) continue;
+      if (!isFields(e) || !isValidPluginId(e.id) || typeof e.repository !== "string" || typeof e.path !== "string" || typeof e.commit !== "string" || !/^[0-9a-f]{40}$/.test(e.commit)) continue;
       pins.set(e.id, { repository: e.repository, reference: typeof e.reference === "string" && e.reference ? e.reference : "main", path: e.path, commit: e.commit });
     }
     return { ok: true, sha: bytesHex(await sha256(text)), pins };
@@ -217,14 +282,14 @@ export async function fetchTeamPolicy({ host, signer = SILENT_SIGNER }) {
  * count) and the path matches, so the recorded repository text is used when the host exposes it and it names
  * the same repository; otherwise the policy's, which is what EL Hub's installs and the updater record.
  */
-export function approvalSource(pin, recorded) {
+export function approvalSource(pin: PolicyPin, recorded: Readonly<{ repository?: unknown; path?: unknown }> | undefined) {
   const mine = typeof recorded?.repository === "string" && sameRepository(recorded.repository.trim(), pin.repository)
     && (recorded.path ?? pin.path) === pin.path;
   return { repository: mine ? recorded.repository.trim() : pin.repository, reference: pin.reference, path: pin.path, commit: pin.commit.toLowerCase(), recorded: mine };
 }
 
 /** The two spellings of the policy's repository Buzz may have recorded: { git: "…/repo.git", bare: "…/repo" }. */
-export function repositorySpellings(repository) {
+export function repositorySpellings(repository: string): Record<ApproveSpelling, string> {
   const bare = repository.trim().replace(/\/+$/, "").replace(/\.git$/, "");
   return { git: `${bare}.git`, bare };
 }
@@ -244,15 +309,17 @@ export const APPROVE_MISS_WINDOW_MS = 30 * 60 * 1000;
  * the README's older address; one hand-added from its current ".git" address costs one cancel, once).
  * storage: localStorage-like. Returns { form, missAt, good }.
  */
-export function readApproveForm(id, { updaterApplied = false, storage } = {}) {
-  let kept = null;
-  try { kept = JSON.parse(storage?.getItem(APPROVE_FORM_KEY_PREFIX + id) ?? "null"); } catch {}
+export function readApproveForm(id: string, { updaterApplied = false, storage }: { updaterApplied?: boolean; storage?: Storage } = {}): ApproveForm {
+  let parsed: unknown = null;
+  try { parsed = JSON.parse(storage?.getItem(APPROVE_FORM_KEY_PREFIX + id) ?? "null"); } catch {}
+  // A kept form is an object; anything else (a primitive) has none of its fields.
+  const kept = isFields(parsed) ? parsed : null;
   const valid = kept?.form === "git" || kept?.form === "bare";
-  const form = valid ? kept.form : id === SELF_ID && !updaterApplied ? "bare" : "git";
-  return { form, missAt: Number.isFinite(kept?.missAt) ? kept.missAt : null, good: valid && kept.good === true };
+  const form = kept?.form === "git" || kept?.form === "bare" ? kept.form : id === SELF_ID && !updaterApplied ? "bare" : "git";
+  return { form, missAt: typeof kept?.missAt === "number" && Number.isFinite(kept.missAt) ? kept.missAt : null, good: valid && kept?.good === true };
 }
 
-function writeApproveForm(id, value, storage) {
+function writeApproveForm(id: string, value: Readonly<{ form: ApproveSpelling; good?: true; missAt?: number }>, storage: Storage | undefined) {
   try { storage?.setItem(APPROVE_FORM_KEY_PREFIX + id, JSON.stringify(value)); } catch {}
 }
 
@@ -263,7 +330,7 @@ function writeApproveForm(id, value, storage) {
  * revision(id): the installed artifact hash, to tell a real move from a reinstall of the same version.
  * Resolves { note, result, moved: ids }. Never throws.
  */
-export async function approveInBuzz({ installer, policy, ids, names = {}, opened = () => {}, revision = () => undefined, version = () => undefined, sleep: wait = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {}, updaterApplied = false, held = [], storage = defaultStorage(), now = () => Date.now() }) {
+export async function approveInBuzz({ installer, policy, ids, names = {}, opened = () => {}, revision = () => undefined, version = () => undefined, sleep: wait = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {}, updaterApplied = false, held = [], storage = defaultStorage(), now = () => Date.now() }: ApproveInput): Promise<ApproveResult> {
   if (typeof installer?.requestInstall !== "function") return { note: APPROVE_NO_INSTALLER, result: "approve: no requestInstall", moved: [] };
   if (!policy?.ok) {
     log(`policy not used: ${policy?.reason ?? "not fetched"}`);
@@ -274,16 +341,16 @@ export async function approveInBuzz({ installer, policy, ids, names = {}, opened
   // Durable evidence: an updater run on this Buzz recorded its installs with ".git" (UPDATER_APPLIED_KEY).
   let appliedHere = updaterApplied;
   try { appliedHere ||= storage?.getItem(UPDATER_APPLIED_KEY) === "1"; } catch {}
-  const order = [...ids].sort((a, b) => (a === SELF_ID) - (b === SELF_ID));
-  const moved = [];
-  const missing = [];
-  const kept = [];
-  const downgraded = []; // EL Hub cannot see the pinned version before the review; it can see it after
+  const order = [...ids].sort((a, b) => Number(a === SELF_ID) - Number(b === SELF_ID));
+  const moved: string[] = [];
+  const missing: string[] = [];
+  const kept: string[] = [];
+  const downgraded: string[] = []; // EL Hub cannot see the pinned version before the review; it can see it after
   for (const id of order) {
     const name = names[id] ?? id;
     const pin = policy.pins.get(id);
     if (!pin) { missing.push(name); continue; }
-    let recorded;
+    let recorded: Exclude<InstallationSourceAnswer, string | null | undefined> | undefined;
     try { const s = installer.getInstallationSource?.(id); if (s && typeof s === "object") recorded = s; } catch {}
     const { recorded: known, ...source } = approvalSource(pin, recorded);
     // Buzz exposes no recorded address: one of the two spellings of the team's, alternating after a cancel.
@@ -292,7 +359,7 @@ export async function approveInBuzz({ installer, policy, ids, names = {}, opened
     const before = revision(id);
     const versionBefore = version(id);
     opened(id, name);
-    const ask = async () => { try { return await installer.requestInstall(source); } catch (e) { return `error (${errText(e)})`; } };
+    const ask = async () => { try { return await installer.requestInstall?.(source); } catch (e) { return `error (${errText(e)})`; } };
     let outcome = await ask();
     // Buzz counts a review until its dialog has closed, and answers "unavailable" while its catalog loads: ask
     // again every second for about APPROVE_RETRY_MS.
@@ -304,7 +371,8 @@ export async function approveInBuzz({ installer, policy, ids, names = {}, opened
       // APPROVE_MOVE_WAIT_MS before concluding the review left the plugin as it was.
       let after = revision(id);
       for (let waited = 0; before && after === before && waited < APPROVE_MOVE_WAIT_MS; waited += 500) { await wait(500); after = revision(id); }
-      const older = Number.isInteger(versionBefore) && Number.isInteger(version(id)) && version(id) < versionBefore;
+      // Both are integers here, so Number() changes neither.
+      const older = Number.isInteger(versionBefore) && Number.isInteger(version(id)) && Number(version(id)) < Number(versionBefore);
       if (older) { log(`${id}: version ${versionBefore} → ${version(id)}`); downgraded.push(id); }
       else if (before && after === before) kept.push(id);
       else moved.push(id);
@@ -335,7 +403,7 @@ export async function approveInBuzz({ installer, policy, ids, names = {}, opened
     const settled = readApproveSettled(storage);
     for (const id of [...kept, ...downgraded]) settled[id] = policy.sha;
     try { storage?.setItem(APPROVE_SETTLED_KEY, JSON.stringify(settled)); } catch {}
-    const label = (list) => list.map((id) => names[id] ?? id).join(", ");
+    const label = (list: readonly string[]) => list.map((id) => names[id] ?? id).join(", ");
     const note = [kept.length && settledText(kept.map((id) => names[id] ?? id)),
       downgraded.length && `The team's plugin list pins an older version of ${label(downgraded)} than you had, and Buzz installed it. EL Hub offers no review for ${downgraded.length === 1 ? "it" : "them"} until that list changes; Diagnostics has details.`].filter(Boolean).join(" ");
     return { note, result: "approve: unchanged", moved, kept: [...kept, ...downgraded] };
@@ -351,15 +419,15 @@ export async function approveInBuzz({ installer, policy, ids, names = {}, opened
  * another source" (another repository or address, a folder: the policy never moves it). Plugins not
  * installed stay recommendations and are never listed.
  */
-export function parseApplyOutput(text, ids) {
+export function parseApplyOutput(text: unknown, ids: readonly string[]): ApplyRun {
   const wanted = new Set(ids);
   const lines = String(text ?? "").split("\n");
-  const updated = new Set();
-  const needsOk = new Set();
-  const current = new Set();
-  const other = new Set();
-  const couldNot = new Set();
-  const revisions = {}; // id → the revision the updater printed for it
+  const updated = new Set<string>();
+  const needsOk = new Set<string>();
+  const current = new Set<string>();
+  const other = new Set<string>();
+  const couldNot = new Set<string>();
+  const revisions: Record<string, string> = {}; // id → the revision the updater printed for it
   for (const line of lines) {
     const done = /^(?:Updated|Installed) .* \(([a-z0-9._-]+)\) at ([0-9a-f]+)\s*$/i.exec(line.trim());
     if (done && wanted.has(done[1])) { updated.add(done[1]); revisions[done[1]] = done[2].toLowerCase(); }
@@ -370,6 +438,6 @@ export function parseApplyOutput(text, ids) {
   }
   for (const id of updated) { needsOk.delete(id); current.delete(id); couldNot.delete(id); }
   for (const id of couldNot) needsOk.delete(id);
-  const list = (set) => ids.filter((id) => set.has(id));
+  const list = (set: ReadonlySet<string>) => ids.filter((id) => set.has(id));
   return { updated: list(updated), needsOk: list(needsOk), current: list(current), other: list(other), failed: list(couldNot), revisions };
 }

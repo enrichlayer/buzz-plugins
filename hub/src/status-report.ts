@@ -22,7 +22,8 @@ export const REPORT_REFRESH_MS = 24 * 60 * 60 * 1000;
 export const REPORT_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 export const REPORT_DEBOUNCE_MS = 3000;
 export const REPORT_CONFIRM_MS = 15000;
-export const REPORT_STATES: ReadonlySet<unknown> = new Set(["installed", "not-installed", "unknown"]);
+export const REPORT_STATES: ReadonlySet<unknown> = new Set<ReportState>(["installed", "not-installed", "unknown"]);
+export const isReportState = (v: unknown): v is ReportState => REPORT_STATES.has(v);
 const HEX64 = /^[0-9a-f]{64}$/;
 export const isHex = (v: unknown): v is string => typeof v === "string" && HEX64.test(v);
 

@@ -1,5 +1,5 @@
 import type { GitSourceAnswer, PluginInstaller, UpdateSnapshot } from "./host-types";
-import type { InstallOrigin, SourceInfo } from "./types";
+import type { InstallOrigin, SourceInfo, UpdateVerdict } from "./types";
 import { TEAM_REPOSITORY } from "./catalog";
 import { scpRepositoryRe } from "./validation";
 
@@ -86,7 +86,8 @@ export function classifyInstallSource(source: GitSourceAnswer | string | null | 
 export const REVISION_CHARS = 12;
 export const UPDATE_VERDICT_MS = 24 * 60 * 60 * 1000;
 export const UPDATE_REFRESH_MS = 12 * 60 * 60 * 1000;
-export const UPDATE_STATES: ReadonlySet<unknown> = new Set(["available", "current", "pinned", "unknown"]);
+export const UPDATE_STATES: ReadonlySet<unknown> = new Set<UpdateVerdict>(["available", "current", "pinned", "unknown"]);
+export const isUpdateVerdict = (v: unknown): v is UpdateVerdict => UPDATE_STATES.has(v);
 const REVISION_RE = /^[0-9a-f]{7,64}$/;
 export const shortRevision = (v: unknown) => (typeof v === "string" && REVISION_RE.test(v.toLowerCase()) ? v.toLowerCase().slice(0, REVISION_CHARS) : undefined);
 
