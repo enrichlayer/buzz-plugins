@@ -754,10 +754,13 @@ so there `GRO:` is plain text): the key becomes a tag in the field (**Growth · 
 
 The page keeps a saved copy of up to five views (My issues and the team boards
 you open, 1,000 issues each, least recently used dropped first) on this device and
-paints it at once, then reads Linear again. While Buzz runs, every 3 minutes it reads
-only the issues changed since the last sync and updates the saved views (closed,
-moved, unassigned and archived issues drop out); every 30 minutes a view is read in
-full, which also drops deleted issues. It waits while offline and backs off when
+paints it at once, then reads Linear again. A sync reads only the issues changed
+since the last one (one small request) and updates the saved views: every 10 seconds
+while the Linear page is visible, at once when it regains focus, with every Linear
+search (so an issue created seconds ago is found before Linear's search index has
+it), and every 3 minutes otherwise while Buzz runs. New issues appear in their lane or
+group, briefly marked; closed, moved, unassigned and archived issues drop out. Every
+30 minutes a view is read in full, which also drops deleted issues. It waits while offline and backs off when
 Linear rate limits. The caption says how fresh the view is (**Growth · 307 issues ·
 updated 2 min ago**, or **Syncing…**). Removing or replacing the Linear key deletes
 the saved copy.

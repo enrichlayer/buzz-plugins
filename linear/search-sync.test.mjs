@@ -5,7 +5,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import {
   apply, applyIssueChanges, BROWSE_ISSUE_LIMIT, highlightParts, instantSearch, moreFromLinear, parseTeamToken, readSavedViews,
-  SAVED_VIEWS_MAX, SAVED_VIEWS_MAX_CHARS, SAVED_VIEWS_STORAGE, SEARCH_DEBOUNCE_MS, SYNC_INTERVAL_MS, FULL_REFRESH_MS,
+  SAVED_VIEWS_MAX, SAVED_VIEWS_MAX_CHARS, SAVED_VIEWS_STORAGE, SEARCH_DEBOUNCE_MS, SYNC_INTERVAL_MS, FULL_REFRESH_MS, VISIBLE_SYNC_MS,
   syncedLabel, writeSavedViews,
 } from "./plugin.js";
 
@@ -369,4 +369,59 @@ test("Page: on My issues, typing OPS: turns into a team tag; local and Linear se
   assert.equal(token(), null, "stays text on a team board");
   assert.equal(input().value, "OPS: utm");
   assert.match(document.querySelector("[data-el-section-title]").textContent, /Results for “OPS: utm” in Growth/);
+});
+
+test("Visible page: syncs every 10 seconds and at once on focus or visibility; a new issue arrives in place, marked", async (t) => {
+  const fresh = issue(90, "Created a second ago", { updatedAt: new Date().toISOString() });
+  let changes = [];
+  const api = fakeLinear({ mine: [issue(1, "One"), issue(2, "Two")], changes: () => changes });
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { open } = setup(t, api, { saved: savedView("mine", [issue(1, "One"), issue(2, "Two")]) });
+  await open();
+  await settle(() => api.named("Assigned").length === 1 && rowIds().length === 2, "loaded");
+  const syncs = () => api.named("SyncChanges").length;
+  changes = [fresh];
+  t.mock.timers.tick(VISIBLE_SYNC_MS);
+  await settle(() => rowIds().includes("id-90"), "the new issue");
+  assert.equal(syncs(), 1);
+  const row = document.querySelector("[data-open-issue='id-90']");
+  assert.equal(row.dataset.arrived, "true", "marked as new");
+  assert.ok(row.closest("[aria-label^='Todo']"), "in its own group");
+  assert.equal(document.querySelector("[data-open-issue='id-1']").dataset.arrived, undefined);
+  // Hidden: the 10-second sync waits.
+  Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+  t.mock.timers.tick(VISIBLE_SYNC_MS);
+  await flush();
+  assert.equal(syncs(), 1, "no sync while hidden");
+  // Visible again, or focus: a sync at once.
+  Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+  await React.act(async () => document.dispatchEvent(new window.Event("visibilitychange")));
+  await settle(() => syncs() === 2, "sync on visibility");
+  await React.act(async () => window.dispatchEvent(new window.Event("focus")));
+  await settle(() => syncs() === 3, "sync on focus");
+});
+
+test("Search: each Linear search also syncs, so an issue Linear's search does not know yet is found", async (t) => {
+  const brandNew = issue(91, "Fresh campaign brief", { assignee: { id: "someone", displayName: "Sam" }, updatedAt: new Date().toISOString() });
+  const api = fakeLinear({ mine: [issue(1, "One")], search: () => [], changes: () => [brandNew] });
+  const { open } = setup(t, api, { saved: savedView("mine", [issue(1, "One")]) });
+  await open();
+  await settle(() => api.named("Assigned").length === 1, "loaded");
+  await React.act(async () => type("fresh campaign"));
+  assert.equal(api.named("SyncChanges").length, 0, "not before the pause");
+  await flush(SEARCH_DEBOUNCE_MS + 50);
+  await settle(() => rowIds().includes("id-91"), "found through the sync");
+  assert.equal(api.named("SyncChanges").length, 1);
+  assert.equal(api.named("Search").length, 1, "and Linear's search, in parallel");
+  assert.deepEqual([...document.querySelectorAll("mark.el-match")].map((mark) => mark.textContent), ["Fresh", "campaign"]);
+});
+
+test("Hidden or closed page: syncs every 3 minutes, not every 10 seconds", async (t) => {
+  const api = fakeLinear({ changes: () => [] });
+  const { tick } = await syncSetup(t, api, savedView("mine", [issue(1, "One")], Date.now() - minute));
+  t.mock.timers.tick(VISIBLE_SYNC_MS * 6);
+  await flush();
+  assert.equal(api.named("SyncChanges").length, 0);
+  await tick();
+  assert.equal(api.named("SyncChanges").length, 1);
 });

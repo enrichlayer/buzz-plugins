@@ -46,7 +46,7 @@ const KEYCHAIN_CREDENTIAL = "macos-keychain:v1";
 const ISSUE_URL = /^https:\/\/linear\.app\/[^/]+\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:[/?#]|$)/;
 
 const ISSUE_FIELDS =
-  "id identifier title url priorityLabel updatedAt sortOrder state { id name type position } team { id key name } project { name } assignee { id displayName } labels { nodes { name } }";
+  "id identifier title url priorityLabel updatedAt sortOrder state { id name type position } team { id key name } project { name } assignee { id displayName } labels(first: 5) { nodes { name } }";
 
 const QUERIES = {
   preview: `query IssuePreview($id: String!) {
@@ -99,7 +99,7 @@ const QUERIES = {
    */
   syncChanges: `query SyncChanges($since: DateTimeOrDuration!, $after: String) {
     viewer { id }
-    issues(first: 100, after: $after, orderBy: updatedAt, includeArchived: true, filter: { updatedAt: { gt: $since } }) {
+    issues(first: 25, after: $after, orderBy: updatedAt, includeArchived: true, filter: { updatedAt: { gt: $since } }) {
       nodes { ${ISSUE_FIELDS} archivedAt trashed }
       pageInfo { hasNextPage endCursor }
     }
@@ -682,6 +682,10 @@ export function syncedLabel(at, now = Date.now()) {
 
 /** How often saved views fetch what changed in Linear, and how often each is read in full (to drop deleted issues). */
 export const SYNC_INTERVAL_MS = 3 * 60 * 1000;
+/** How often saved views sync while the Linear page is open and visible (and at once on focus or a search). */
+export const VISIBLE_SYNC_MS = 10_000;
+/** How long an issue a sync brought in stays marked as new. */
+export const ARRIVAL_HIGHLIGHT_MS = 4_000;
 export const FULL_REFRESH_MS = 30 * 60 * 1000;
 /** Changed issues one sync reads at most; more than that and the views are read in full instead. */
 export const SYNC_CHANGES_MAX = 500;
@@ -1715,6 +1719,9 @@ ${R} [data-el-linear] .el-search-token-remove { display: inline-grid; place-item
 ${R} [data-el-linear] .el-search-token-remove:hover { background: var(--affordance-selected, #e8e8e8); color: var(--text-standard, #0f0f0f); }
 ${R} [data-el-linear] .el-search-token-remove:focus-visible { outline: 2px solid var(--border-focus, #0f0f0f); outline-offset: 1px; }
 ${R} [data-el-linear] .el-search-token-remove svg { width: .75rem; height: .75rem; }
+${R} [data-el-linear] [data-arrived] { animation: el-arrived 4s var(--ease-out, ease-out); }
+@keyframes el-arrived { from, 40% { box-shadow: inset 0 0 0 100vmax var(--affordance-selected, #e8e8e8); } to { box-shadow: inset 0 0 0 100vmax transparent; } }
+@media (prefers-reduced-motion: reduce) { ${R} [data-el-linear] [data-arrived] { animation: none; box-shadow: inset 2px 0 0 var(--border-focus, #0f0f0f); } }
 ${R} [data-el-linear] .el-search-status { color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); margin: var(--space-2, .5rem) 0; }
 ${R} [data-el-linear] input { caret-color: var(--text-standard, #0f0f0f); }
 ${R} [data-el-linear] :is(button,input,select) { transition: background-color var(--duration-state, 150ms) var(--easing-state, ease), color var(--duration-state, 150ms) var(--easing-state, ease); }
@@ -2317,11 +2324,19 @@ export function apply(ctx) {
   }
 
   // Saved views (SAVED_VIEWS_STORAGE): the page paints a view's saved copy first, and saves it again
-  // after each full read. While Buzz runs, syncSavedViews reads what changed in Linear since the last
-  // sync every SYNC_INTERVAL_MS and applies it to every saved view, and reads a view in full once its
-  // last full read is FULL_REFRESH_MS old (deleted issues only drop out then). One request at a time;
-  // none while offline, without a key or backing off from Linear's rate limit.
+  // after each full read. syncSavedViews reads what changed in Linear since the last sync (one small
+  // request) and applies it to every saved view: every VISIBLE_SYNC_MS while the Linear page is visible,
+  // at once when it regains focus or visibility and on each server search, else every SYNC_INTERVAL_MS
+  // while Buzz runs. A view is read in full once its last full read is FULL_REFRESH_MS old (deleted issues
+  // only drop out then). One request at a time; none while offline, without a key or backing off from
+  // Linear's rate limit.
   let savedMemo = null;
+  // Issues the recent syncs brought in (id -> time), marked for ARRIVAL_HIGHLIGHT_MS; and the latest
+  // changed issues workspace-wide, so a search finds an issue created seconds ago before Linear's search does.
+  const recentArrivals = new Map();
+  let recentChanges = [];
+  const RECENT_CHANGES_MAX = 200;
+  const arrivedRecently = (id) => Date.now() - (recentArrivals.get(id) ?? -Infinity) < ARRIVAL_HIGHLIGHT_MS;
   const savedListeners = new Set();
   const syncState = { running: false, backoffMs: 0, until: 0, stopped: false };
   function loadSaved() {
@@ -2390,9 +2405,16 @@ export function apply(ctx) {
         else {
           saved = loadSaved();
           const views = { ...saved.views };
+          const arrived = Date.now();
           for (const name of changes) {
-            if (views[name]) views[name] = { ...views[name], issues: applyIssueChanges(views[name].issues, changed, name, viewerId), syncedAt: started };
+            if (!views[name]) continue;
+            const before = new Set(views[name].issues.map((item) => item.id));
+            views[name] = { ...views[name], issues: applyIssueChanges(views[name].issues, changed, name, viewerId), syncedAt: started };
+            for (const item of views[name].issues) if (!before.has(item.id)) recentArrivals.set(item.id, arrived);
           }
+          for (const [id, at] of recentArrivals) if (arrived - at >= ARRIVAL_HIGHLIGHT_MS) recentArrivals.delete(id);
+          const fresh = new Set(changed.map((item) => item.id));
+          recentChanges = [...changed, ...recentChanges.filter((item) => !fresh.has(item.id))].slice(0, RECENT_CHANGES_MAX);
           storeSaved({ ...saved, viewerId, views });
         }
       }
@@ -2428,6 +2450,8 @@ export function apply(ctx) {
     if (!value || currentKey) {
       clearSavedViews(globalThis.localStorage);
       savedMemo = null;
+      recentArrivals.clear();
+      recentChanges = [];
     }
     previewCache.clear();
     searchCache.clear();
@@ -2573,6 +2597,9 @@ export function apply(ctx) {
       const immediate = nowSeen.current !== now;
       nowSeen.current = now;
       const timer = setTimeout(() => {
+        // In parallel: what changed in Linear just now, so an issue created seconds ago is found even
+        // before Linear's search index has it (the instant results include recent changes).
+        void syncSavedViews();
         linearQuery(queryHost, key, QUERIES.search, variables).then((data) => {
           if (!current) return;
           const nodes = data.searchIssues?.nodes ?? [];
@@ -3163,6 +3190,7 @@ export function apply(ctx) {
     function renderRows(items, statusLabel) {
       return h("ul", { style: styles.list }, items.map((issue) => h("li", { key: issue.id },
         h("button", { type: "button", className: "el-issue-row", "data-open-issue": issue.id, "aria-describedby": statusLabel,
+          "data-arrived": arrivedRecently(issue.id) || undefined,
           onClick: (event) => onOpen(issue, event.currentTarget) },
           h("span", { className: "el-issue-id" }, marked(issue.identifier, highlight)),
           h("span", { className: "el-issue-title" }, marked(issue.title, highlight)),
@@ -3400,7 +3428,7 @@ export function apply(ctx) {
             const busy = Boolean(moving[issue.id]);
             return h("article", {
               key: issue.id, className: "el-board-card", style: styles.card,
-              "data-linear-card": issue.id, "data-lifted": dragging?.id === issue.id || undefined,
+              "data-linear-card": issue.id, "data-arrived": arrivedRecently(issue.id) || undefined, "data-lifted": dragging?.id === issue.id || undefined,
               "data-insert": isTarget && target.before === issue.id || undefined,
               onPointerDown: (event) => startPointer(event, issue),
               onDragStart: (event) => event.preventDefault(),
@@ -4232,6 +4260,20 @@ export function apply(ctx) {
     }, []);
     const searchScope = team ?? searchTeam;
     const server = useServerSearch(key, term, searchScope, searchNow);
+    // While this page is visible: sync every VISIBLE_SYNC_MS, and at once when the window regains focus or visibility.
+    useEffect(() => {
+      if (!key) return undefined;
+      const visible = () => globalThis.document?.visibilityState !== "hidden";
+      const sync = () => { if (visible()) void syncSavedViews(); };
+      const timer = setInterval(sync, VISIBLE_SYNC_MS);
+      document.addEventListener("visibilitychange", sync);
+      window.addEventListener("focus", sync);
+      return () => {
+        clearInterval(timer);
+        document.removeEventListener("visibilitychange", sync);
+        window.removeEventListener("focus", sync);
+      };
+    }, [key]);
     if (openId) return h(IssueDetail, { id: openId, onBack: () => { returning.current = true; setOpenId(null); }, onOpen: setOpenId,
     });
     const viewReady = state.status === "ready" || Boolean(savedView);
@@ -4240,7 +4282,8 @@ export function apply(ctx) {
     // then Linear's own results that are not already shown, under "More from Linear".
     const searchPool = searching ? (() => {
       const pooled = new Set();
-      return [...viewIssues, ...Object.entries(savedViews.views).filter(([name]) => name !== viewName).flatMap(([, view]) => view.issues)]
+      return [...viewIssues, ...Object.entries(savedViews.views).filter(([name]) => name !== viewName).flatMap(([, view]) => view.issues),
+        ...recentChanges.filter((issue) => !issue.archivedAt && !issue.trashed)]
         .filter((issue) => (!searchScope || issue.team?.id === searchScope.id) && !pooled.has(issue.id) && pooled.add(issue.id));
     })() : [];
     const issues = searching ? instantSearch(searchPool, term) : viewIssues;
