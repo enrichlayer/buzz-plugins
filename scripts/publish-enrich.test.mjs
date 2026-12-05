@@ -1,6 +1,7 @@
 // npm run publish:enrich: what stops a publication of enrich/, and what it copies, versions and deletes in the clone.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -23,18 +24,21 @@ test("enrich/ as it is now can be published", () => {
   assert.ok(publishedFiles(enrich).every(isPublished));
 });
 
-test("publicationProblems: LinkedIn in any case, its image host, the owner's full address, and a manifest Buzz refuses", () => {
+test("publicationProblems: a forbidden term in any case, the owner's full address, and a manifest Buzz refuses", () => {
   const dirs = [];
-  const problems = (extra) => { const dir = plugin(extra); dirs.push(dir); return publicationProblems(dir); };
+  // A stand-in term, so this public test does not spell the real ones.
+  const terms = new Set([createHash("sha256").update("forbiddenword").digest("hex"), createHash("sha256").update("fbimg").digest("hex")]);
+  const problems = (extra) => { const dir = plugin(extra); dirs.push(dir); return publicationProblems(dir, terms); };
   try {
     assert.deepEqual(problems(), []);
-    assert.deepEqual(problems({ "a.test.mjs": "const url = 'https://www.LinkedIn.com/in/x';" }), ["a.test.mjs names LinkedIn"]);
-    assert.deepEqual(problems({ "fixtures/person.json": '{"photo":"https://media.licdn.com/x.jpg"}' }), ["fixtures/person.json names LinkedIn"]);
+    assert.deepEqual(problems({ "a.test.mjs": "const url = 'https://www.ForbiddenWord.com/in/x';" }), ["a.test.mjs names a forbidden term"]);
+    assert.deepEqual(problems({ "fixtures/person.json": '{"photo":"https://media.fbimg.com/x.jpg"}' }), ["fixtures/person.json names a forbidden term"]);
+    assert.deepEqual(problems({ "plugin.js": "// forbiddenwords and notforbiddenword are other words\n" }), [], "whole words only");
     assert.deepEqual(problems({ "plugin.js": `// ask ${["charlesc", "enrichlayer.com"].join("@")}\n` }), ["plugin.js has the owner's full email address"]);
     assert.deepEqual(problems({ "plugin.js": "// Email charlesc at enrichlayer dot com\n" }), [], "the spelled-out form is fine");
     assert.deepEqual(problems({ "manifest.json": JSON.stringify({ ...manifest, description: "x".repeat(281) }) }), ["manifest.json: description 1–280 bytes, is 281"]);
     assert.deepEqual(problems({ "manifest.json": "{" })[0].startsWith("manifest.json: "), true);
-    assert.deepEqual(problems({ "README.md": "linkedin", "assets/x.svg": "licdn" }), [], "files it does not publish are not its business");
+    assert.deepEqual(problems({ "README.md": "forbiddenword", "assets/x.svg": "fbimg" }), [], "files it does not publish are not its business");
   } finally {
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   }

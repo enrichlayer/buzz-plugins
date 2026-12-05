@@ -9,6 +9,7 @@
 // (undoing it on a FAIL other than "not pushed") and prints the push command. Never touches the clone's README, listing, assets, fonts or workflows, and never pushes.
 // --dry-run: only lists what would change.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -20,7 +21,19 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const BLOCK_CHECKER = process.env.BLOCK_CHECKER || join(homedir(), "el/orchestrator/.scratch/block-buzz-plugins-src");
 /** The owner's full address, which must never be published (spelled in parts so this file does not publish it). */
 const OWNER_EMAIL = ["charlesc", "enrichlayer.com"].join("@");
-const FORBIDDEN = [[/linkedin|licdn/i, "names LinkedIn"], [new RegExp(OWNER_EMAIL.replace(/\./g, "\\."), "i"), "has the owner's full email address"]];
+/**
+ * Terms that must never be published (Enrich Layer's legal rule: don't name a certain professional network or its
+ * image host), as SHA-256 hashes of the lowercase word, so this public file does not spell them either. A file is
+ * refused when any run of letters and digits in it, lowercased, hashes to one of these.
+ */
+export const FORBIDDEN_TERMS = new Set([
+  "84308bea454057aa509a12fbd5212988973d7cd513bc555a24a06dd2cc72e39e",
+  "f0c49be5668227485d3ba1c95f39fd86fcb217f292fedf55a0bab29cfa87fd6a",
+]);
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+/** Whether text contains a word whose hash is in terms. */
+export const hasForbiddenTerm = (text, terms = FORBIDDEN_TERMS) => (text.toLowerCase().match(/[a-z0-9]+/g) ?? []).some((word) => terms.has(sha256(word)));
+const OWNER_EMAIL_PATTERN = new RegExp(OWNER_EMAIL.replace(/\./g, "\\."), "i");
 
 /** Every file under dir, as paths relative to it with "/" separators, sorted. */
 function filesUnder(dir, prefix = "") {
@@ -37,13 +50,14 @@ export const isPublished = (path) => ["manifest.json", "plugin.js", "LICENSE"].i
 export const publishedFiles = (dir) => filesUnder(dir).filter(isPublished);
 
 /** Problems that stop a publication of the plugin folder dir: forbidden text in any published file, or a manifest Buzz refuses. */
-export function publicationProblems(dir) {
+export function publicationProblems(dir, terms = FORBIDDEN_TERMS) {
   const problems = [];
   const files = publishedFiles(dir);
   for (const file of ["manifest.json", "plugin.js", "LICENSE"]) if (!files.includes(file)) problems.push(`${file} is missing`);
   for (const file of files) {
     const text = readFileSync(join(dir, file), "utf8");
-    for (const [pattern, why] of FORBIDDEN) if (pattern.test(text)) problems.push(`${file} ${why}`);
+    if (hasForbiddenTerm(text, terms)) problems.push(`${file} names a forbidden term`);
+    if (OWNER_EMAIL_PATTERN.test(text)) problems.push(`${file} has the owner's full email address`);
   }
   if (files.includes("manifest.json")) {
     try { problems.push(...manifestProblems(JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")), "manifest.json")); }
