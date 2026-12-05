@@ -1,0 +1,15 @@
+{
+  "//": "Every plugin's TypeScript settings, after Block's plugin template; fully strict. A plugin's own tsconfig.json extends this one (docs/converting-a-plugin.md).",
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "types": []
+  }
+}
