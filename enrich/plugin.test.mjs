@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   parseIdentifier, createHistory, lookupPerson, personRequest, profileSummary, profileSections, compactProfile,
-  formatDate, dateRange, readKey, saveKey, removeKey, EnrichError, ERROR_STATES,
+  formatDate, formatDay, dateRange, createBackoff, ageText, cachedMaxAge, readKey, saveKey, removeKey, EnrichError, ERROR_STATES,
   HISTORY_STORAGE, KEY_STORAGE, HISTORY_MAX, MAX_AGE_SECONDS,
 } from "./plugin.js";
 
@@ -171,6 +171,7 @@ test("lookup: each documented error response becomes its own state", async () =>
     return content.examples ? Object.values(content.examples).map((e) => e.value) : [content.example];
   };
   const expect = { 400: "bad-input", 401: "invalid-key", 404: "not-found", 409: "stale", 429: "rate-limit", 500: "service", 503: "service" };
+  assert.deepEqual(Object.keys(operation.responses).sort(), ["200", "400", "401", "403", "404", "409", "429", "500", "503"], "every documented status is mapped here");
   const id = parseIdentifier("a@b.co");
   for (const [code, kind] of Object.entries(expect)) {
     for (const body of examples(code)) {
@@ -178,22 +179,24 @@ test("lookup: each documented error response becomes its own state", async () =>
       await assert.rejects(lookupPerson(host, "k", id), (error) => error instanceof EnrichError && error.kind === kind && error.message === body.description && error.status === Number(code), `${code} ${body.description}`);
     }
   }
-  // 403: out of credits (and the auto top-up limit) read as credits; suspended or deleted accounts as forbidden.
-  const forbidden = examples("403").map((body) => body.description);
-  const kinds = [];
-  for (const description of forbidden) {
-    const host = { request: async () => ({ status: 403, body: JSON.stringify({ code: 403, description }) }) };
-    await lookupPerson(host, "k", id).catch((error) => kinds.push([description.slice(0, 20), error.kind]));
+  // 403 is told apart by its body: insufficient credits, the auto top-up limit, or a suspended or deleted account.
+  const kinds = {};
+  for (const [name, { value }] of Object.entries(operation.responses["403"].content["application/json"].examples)) {
+    const host = { request: async () => ({ status: 403, body: JSON.stringify(value) }) };
+    await lookupPerson(host, "k", id).catch((error) => { kinds[name] = error.kind; });
   }
-  assert.deepEqual(kinds.map(([, kind]) => kind).sort(), ["credits", "credits", "forbidden", "forbidden"]);
-  // 402, an unreadable body, a failed connection, no key.
-  await assert.rejects(lookupPerson({ request: async () => ({ status: 402, body: "" }) }, "k", id), { kind: "credits" });
+  assert.deepEqual(kinds, { "Account has been suspended": "forbidden", "Account has been deleted": "forbidden", "Insufficient credits": "credits", "Auto top-up limit reached": "top-up-limit" });
+  // 409 carries the cached profile's age, for "Use the cached profile".
+  const conflict = examples("409")[0];
+  await assert.rejects(lookupPerson({ request: async () => ({ status: 409, body: JSON.stringify(conflict) }) }, "k", id), { kind: "stale", cachedProfileAgeSeconds: 5_184_000 });
+  // Undocumented statuses, an unreadable body, a failed connection, no key.
+  await assert.rejects(lookupPerson({ request: async () => ({ status: 402, body: "" }) }, "k", id), { kind: "service" });
   await assert.rejects(lookupPerson({ request: async () => ({ status: 200, body: "<html>" }) }, "k", id), { kind: "service" });
   await assert.rejects(lookupPerson({ request: async () => { throw new Error("offline"); } }, "k", id), { kind: "network" });
   let called = false;
   await assert.rejects(lookupPerson({ request: async () => { called = true; } }, "", id), { kind: "no-key" });
   assert.equal(called, false, "no request without a key");
-  for (const kind of ["no-key", "bad-input", "not-found", "invalid-key", "credits", "forbidden", "rate-limit", "stale", "service", "network"]) {
+  for (const kind of ["no-key", "bad-input", "not-found", "invalid-key", "credits", "top-up-limit", "forbidden", "rate-limit", "stale", "service", "network"]) {
     assert.ok(ERROR_STATES[kind]?.title && ERROR_STATES[kind]?.advice, kind);
   }
 });
@@ -224,6 +227,7 @@ test("view: the history row and panel header from the fixture", () => {
     avatar: "https://media.example.com/dana-whitfield.jpg",
     linkedinUrl: "https://www.linkedin.com/in/dana-whitfield-demo/",
     updatedAt: "2026-11-28T09:15:00Z",
+    experienceRestrictedOn: "",
   });
   // A sparse response still names someone.
   const email = parseIdentifier("x@y.co");
@@ -276,4 +280,67 @@ test("agent view: compact, with the identifier, current role and LinkedIn link",
     updatedAt: "2026-11-28T09:15:00Z",
   });
   assert.ok(JSON.stringify(compact).length < 1000);
+});
+
+test("429: exponential backoff, and no request goes out while waiting", async () => {
+  let clock = 1_000_000;
+  const now = () => clock;
+  const backoff = createBackoff();
+  const id = parseIdentifier("a@b.co");
+  let status = 429;
+  let sent = 0;
+  const host = { request: async () => { sent += 1; return status === 429 ? { status, body: JSON.stringify({ code: 429, description: "Rate limit exceeded. See https://enrichlayer.com/docs/guides/rate-limits" }) } : { status: 200, body: JSON.stringify(fixture) }; } };
+  await assert.rejects(lookupPerson(host, "k", id, { backoff, now }), (e) => e.kind === "rate-limit" && e.retryAt === clock + 60_000 && /Try again in 60 s/.test(e.message));
+  clock += 30_000;
+  await assert.rejects(lookupPerson(host, "k", id, { backoff, now }), (e) => e.kind === "rate-limit" && /Try again in 30 s/.test(e.message));
+  assert.equal(sent, 1, "nothing is sent during the wait");
+  clock += 30_000;
+  await assert.rejects(lookupPerson(host, "k", id, { backoff, now }), (e) => e.retryAt === clock + 120_000);
+  clock += 120_000;
+  await assert.rejects(lookupPerson(host, "k", id, { backoff, now }), (e) => e.retryAt === clock + 240_000 && /Try again in 4 min/.test(e.message));
+  assert.equal(sent, 3);
+  clock += 240_000;
+  status = 200;
+  await lookupPerson(host, "k", id, { backoff, now });
+  assert.equal(backoff.waitMs(clock), 0, "a success resets the backoff");
+  const capped = createBackoff();
+  for (let i = 0; i < 20; i += 1) capped.limited(0);
+  assert.equal(capped.waitMs(0), 960_000);
+});
+
+test("409: the cached profile is offered with its age and fetched with a larger maxAgeSeconds", () => {
+  assert.equal(ageText(5_184_000), "60 days");
+  assert.equal(ageText(86_400), "1 day");
+  assert.equal(ageText(7200), "2 hours");
+  assert.equal(cachedMaxAge(5_184_000), 5_187_600);
+  const url = new URL(personRequest("k", parseIdentifier("a@b.co"), { maxAgeSeconds: cachedMaxAge(5_184_000) }).url);
+  assert.equal(url.searchParams.get("maxAgeSeconds"), "5187600");
+});
+
+test("view: meta dates and the rest of the response", () => {
+  assert.equal(formatDay("2026-11-28T09:15:00Z"), "Nov 28, 2026");
+  assert.equal(formatDay(null), "");
+  const meta = profileSummary({ meta: { updatedAt: "2026-11-28T09:15:00Z", activityAt: null, experienceRestrictedOn: "2026-01-05T00:00:00Z" } }, parseIdentifier("a@b.co"));
+  assert.equal(meta.experienceRestrictedOn, "2026-01-05T00:00:00Z");
+  const titles = profileSections({
+    careerInsight: { estimatedSalary: { min: 120000, max: 150000 }, seniority: { totalExperienceYears: 12, currentTenureYears: 3 } },
+    developerProfile: { github: { username: "dana", publicReposCount: 4, followersCount: 9, languages: ["Go"] } },
+    recommendations: ["Dana is great."],
+    activities: { posts: [{ title: "Hello", likes: 3, comments: 1, publishedDate: "2026-10" }], articles: [{ title: "On data", url: "https://x.example/a" }] },
+    groups: [{ name: "Data people" }],
+    similarNames: [{ name: "Dana W.", url: "https://www.linkedin.com/in/dana-w/" }],
+  });
+  assert.deepEqual(titles.map((s) => s.title), ["Career insight", "GitHub", "Recommendations", "Recent posts", "Articles", "Groups", "Similar names"]);
+  assert.deepEqual(titles[0].items.map((i) => i.subtitle), ["$120,000 – $150,000", "12 years in total, 3 in the current role"]);
+  assert.equal(titles[3].items[0].meta, "Oct 2026 · 3 likes · 1 comments");
+});
+
+test("fixture: every top-level field the docs list is declared by the OpenAPI", () => {
+  const schema = operation.responses["200"].content["application/json"].schema;
+  const documented = ["slug", "profileImageUrl", "backgroundImageUrl", "firstName", "lastName", "fullName", "middleName", "nickname", "suffix", "gender", "headline",
+    "headlineOverTime", "jobTitle", "currentCompanies", "about", "websiteUrl", "location", "experience", "volunteering", "education", "certifications", "accomplishments",
+    "industries", "contactInformation", "languages", "interests", "socialPresence", "relatedProfiles", "recommendations", "similarNames", "groups", "activities",
+    "developerProfile", "careerInsight", "meta"];
+  assert.deepEqual(Object.keys(schema.properties).sort(), [...documented].sort());
+  assert.deepEqual(Object.keys(schema.properties.meta.properties).sort(), ["activityAt", "experienceRestrictedOn", "updatedAt"]);
 });

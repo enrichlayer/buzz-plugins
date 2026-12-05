@@ -160,11 +160,14 @@ export function createHistory(storage, { max = HISTORY_MAX, maxChars = HISTORY_M
 
 /** Why a lookup failed: kind picks the page's state, message is the person-readable reason. */
 export class EnrichError extends Error {
-  constructor(kind, message, status) {
+  constructor(kind, message, status, details = {}) {
     super(message);
     this.name = "EnrichError";
     this.kind = kind;
     this.status = status;
+    // 409: age of the freshest cached profile; rate-limit: when the next lookup may go out (ms since epoch).
+    if (Number.isFinite(details.cachedProfileAgeSeconds)) this.cachedProfileAgeSeconds = details.cachedProfileAgeSeconds;
+    if (Number.isFinite(details.retryAt)) this.retryAt = details.retryAt;
   }
 }
 
@@ -175,41 +178,78 @@ export const ERROR_STATES = {
   "not-found": { title: "No profile found", advice: "Enrich Layer has no person for this identifier. Check the spelling or try their LinkedIn URL." },
   "invalid-key": { title: "Enrich Layer refused this API key", advice: "Check the key in your Enrich Layer dashboard and save it again." },
   credits: { title: "Out of credits", advice: "Top up your Enrich Layer credits, then try again." },
-  forbidden: { title: "Enrich Layer refused this request", advice: "Your account cannot make lookups right now." },
-  "rate-limit": { title: "Too many lookups", advice: "Enrich Layer is rate limiting this key. Wait a minute and try again." },
-  stale: { title: "No fresh profile available", advice: "Enrich Layer has only an older copy of this profile. Try again later." },
+  "top-up-limit": { title: "Auto top-up limit reached", advice: "Raise the auto top-up limit or top up by hand in your Enrich Layer dashboard, then try again." },
+  forbidden: { title: "Enrich Layer refused this account", advice: "The account is suspended or deleted. Contact support@enrichlayer.com." },
+  "rate-limit": { title: "Too many lookups", advice: "Enrich Layer is rate limiting this key (trial accounts: 2 lookups a minute). Wait and try again." },
+  stale: { title: "No fresh profile available", advice: "Enrich Layer could not fetch a fresh copy. Try again later, or use the older cached profile." },
   service: { title: "Enrich Layer is unavailable", advice: "Enrich Layer could not answer just now. Try again in a few minutes." },
   network: { title: "Could not reach Enrich Layer", advice: "Check your connection and try again." },
 };
 
-function errorFor(status, description) {
+/** The EnrichError for a non-2xx response; 403 is told apart by its documented descriptions. */
+function errorFor(status, payload) {
+  const description = payload?.description;
   const said = typeof description === "string" && description.trim() ? description.trim().slice(0, 300) : "";
-  const make = (kind, fallback) => new EnrichError(kind, said || fallback, status);
+  const make = (kind, fallback, details) => new EnrichError(kind, said || fallback, status, details);
   if (status === 400) return make("bad-input", "Enrich Layer could not read that identifier.");
   if (status === 401) return make("invalid-key", "Invalid API key.");
-  if (status === 402 || (status === 403 && /credit|top.?up/i.test(said))) return make("credits", "Insufficient credits.");
-  if (status === 403) return make("forbidden", "Enrich Layer refused this request.");
+  if (status === 403 && /insufficient credits/i.test(said)) return make("credits", "Insufficient credits.");
+  if (status === 403 && /auto top.?up/i.test(said)) return make("top-up-limit", "Auto top-up limit reached.");
+  if (status === 403) return make("forbidden", "This account cannot make requests.");
   if (status === 404) return make("not-found", "Person not found.");
-  if (status === 409) return make("stale", "A fresh profile could not be fetched.");
+  if (status === 409) {
+    const age = Number(payload?.cachedProfileAgeSeconds);
+    return make("stale", "A fresh profile could not be fetched.", Number.isFinite(age) && age >= 0 ? { cachedProfileAgeSeconds: age } : {});
+  }
   if (status === 429) return make("rate-limit", "Rate limit exceeded.");
+  if (status === 500) return make("service", "Failed to fetch data.");
+  if (status === 503) return make("service", "Billing service unavailable.");
   return make("service", `Enrich Layer returned HTTP ${status}.`);
 }
 
 /** The request for one identifier: one identifier parameter, the freshness, no paid sections. */
-export function personRequest(apiKey, identifier) {
+export function personRequest(apiKey, identifier, { maxAgeSeconds = MAX_AGE_SECONDS } = {}) {
   const url = new URL(API_URL);
   url.searchParams.set(identifier.kind, identifier.value);
-  url.searchParams.set("maxAgeSeconds", String(MAX_AGE_SECONDS));
+  url.searchParams.set("maxAgeSeconds", String(Math.max(0, Math.round(maxAgeSeconds))));
   return { method: "GET", url: url.href, headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" }, timeoutMs: REQUEST_TIMEOUT_MS };
 }
 
-/** One Person API lookup through Buzz's host. Resolves to the profile, or throws an EnrichError. */
-export async function lookupPerson(host, apiKey, identifier) {
+/**
+ * Exponential backoff after HTTP 429: no lookup goes out until the wait is over, which doubles with each
+ * consecutive 429 (1, 2, 4 ... up to 16 minutes; trial keys allow 2 lookups a minute) and resets on success.
+ */
+export function createBackoff({ baseMs = 60_000, maxMs = 960_000 } = {}) {
+  let strikes = 0;
+  let until = 0;
+  return {
+    waitMs: (now = Date.now()) => Math.max(0, until - now),
+    limited(now = Date.now()) {
+      strikes += 1;
+      until = now + Math.min(maxMs, baseMs * 2 ** (strikes - 1));
+      return until;
+    },
+    succeeded() { strikes = 0; until = 0; },
+  };
+}
+
+function waitText(ms) {
+  const seconds = Math.ceil(ms / 1000);
+  return seconds < 90 ? `${seconds} s` : `${Math.ceil(seconds / 60)} min`;
+}
+
+/**
+ * One Person API lookup through Buzz's host. Resolves to the profile, or throws an EnrichError. With a backoff,
+ * a lookup during the wait after a 429 throws without sending anything.
+ */
+export async function lookupPerson(host, apiKey, identifier, { maxAgeSeconds, backoff, now = () => Date.now() } = {}) {
   if (!apiKey) throw new EnrichError("no-key", "Add your Enrich Layer API key first.");
   if (typeof host?.request !== "function") throw new EnrichError("network", "This Buzz cannot make network requests for plugins.");
+  const wait = backoff?.waitMs(now()) ?? 0;
+  if (wait > 0) throw new EnrichError("rate-limit", `Enrich Layer is rate limiting this key. Try again in ${waitText(wait)}.`, 429, { retryAt: now() + wait });
   let response;
   try {
-    response = await host.request(personRequest(apiKey, identifier));
+    response = await host.request(personRequest(apiKey, identifier, { maxAgeSeconds }));
   } catch {
     throw new EnrichError("network", "Could not reach Enrich Layer.");
   }
@@ -218,9 +258,29 @@ export async function lookupPerson(host, apiKey, identifier) {
   const status = Number(response?.status);
   if (status >= 200 && status < 300) {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status);
+    backoff?.succeeded();
     return payload;
   }
-  throw errorFor(status, payload?.description);
+  const error = errorFor(status, payload);
+  if (status === 429 && backoff) {
+    const retryAt = backoff.limited(now());
+    error.retryAt = retryAt;
+    error.message = `${error.message} Try again in ${waitText(retryAt - now())}.`;
+  }
+  throw error;
+}
+
+/** "60 days" for the 409 offer to use the cached profile. */
+export function ageText(seconds) {
+  const days = Math.round(seconds / 86_400);
+  if (days >= 1) return `${days} day${days === 1 ? "" : "s"}`;
+  const hours = Math.max(1, Math.round(seconds / 3600));
+  return `${hours} hour${hours === 1 ? "" : "s"}`;
+}
+
+/** maxAgeSeconds that accepts a cached profile `age` seconds old, with an hour's slack for the time since the 409. */
+export function cachedMaxAge(age) {
+  return Math.ceil(age) + 3600;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -236,6 +296,11 @@ export function formatDate(value) {
   if (!match) return "";
   const month = match[2] ? MONTHS[Number(match[2]) - 1] : "";
   return month ? `${month} ${match[1]}` : match[1];
+}
+/** An ISO date and time as "Nov 28, 2026" (UTC, as Enrich Layer records it); "" when unreadable. */
+export function formatDay(value) {
+  const time = Date.parse(str(value));
+  return Number.isFinite(time) ? new Date(time).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "";
 }
 export function dateRange(start, end, { open = "Present" } = {}) {
   const from = formatDate(start);
@@ -265,6 +330,7 @@ export function profileSummary(profile, identifier) {
     avatar: str(p.profileImageUrl?.linkedin) || str(p.profileImageUrl?.twitter) || str(p.profileImageUrl?.github),
     linkedinUrl: slug ? profileUrl(slug) : "",
     updatedAt: str(p.meta?.updatedAt),
+    experienceRestrictedOn: str(p.meta?.experienceRestrictedOn),
   };
 }
 
@@ -327,7 +393,26 @@ export function profileSections(profile) {
     ...arr(contact?.emails).filter((e) => str(e?.email)).map((e) => ({ title: str(e.email), subtitle: str(e.type) })),
     ...arr(contact?.phoneNumbers).map(str).filter(Boolean).map((phone) => ({ title: phone })),
   ]);
+  const insight = p.careerInsight;
+  const salary = insight?.estimatedSalary;
+  const seniority = insight?.seniority;
+  const money = (n) => `$${Math.round(n).toLocaleString("en-US")}`;
+  add("Career insight", [
+    Number.isFinite(salary?.min) || Number.isFinite(salary?.max) ? { title: "Estimated salary", subtitle: [salary.min, salary.max].filter(Number.isFinite).map(money).join(" – ") } : null,
+    Number.isFinite(seniority?.totalExperienceYears) ? { title: "Experience", subtitle: `${seniority.totalExperienceYears} years in total${Number.isFinite(seniority.currentTenureYears) ? `, ${seniority.currentTenureYears} in the current role` : ""}` } : null,
+  ].filter(Boolean));
+  const github = p.developerProfile?.github;
+  if (github && str(github.username)) {
+    add("GitHub", [{ title: str(github.username), url: `https://github.com/${encodeURIComponent(str(github.username))}`,
+      subtitle: [Number.isFinite(github.publicReposCount) ? `${github.publicReposCount} public repositories` : "", Number.isFinite(github.followersCount) ? `${github.followersCount} followers` : ""].filter(Boolean).join(" · "),
+      meta: arr(github.languages).map(str).filter(Boolean).slice(0, 8).join(", ") }]);
+  }
+  add("Recommendations", arr(p.recommendations).map(str).filter(Boolean).map((text) => ({ title: "Recommendation", body: text })));
+  add("Recent posts", arr(p.activities?.posts).filter((x) => str(x?.title)).slice(0, 10).map((x) => ({ title: str(x.title), meta: [formatDate(x.publishedDate), Number.isFinite(x.likes) ? `${x.likes} likes` : "", Number.isFinite(x.comments) ? `${x.comments} comments` : ""].filter(Boolean).join(" · "), url: withUrl(x.url) })));
+  add("Articles", arr(p.activities?.articles).filter((x) => str(x?.title)).slice(0, 10).map((x) => ({ title: str(x.title), subtitle: str(x.author), meta: formatDate(x.publishedDate), url: withUrl(x.url) })));
+  add("Groups", arr(p.groups).filter((g) => str(g?.name)).map((g) => ({ title: str(g.name), url: withUrl(g.url) })));
   if (str(p.websiteUrl)) add("Website", [{ title: str(p.websiteUrl).replace(/^https?:\/\//, ""), url: withUrl(p.websiteUrl) }]);
+  add("Similar names", arr(p.similarNames).filter((r) => str(r?.name)).slice(0, 10).map((r) => ({ title: str(r.name), subtitle: str(r.headline), meta: str(r.location), url: withUrl(r.url) })));
   add("People also viewed", arr(p.relatedProfiles).filter((r) => str(r?.name)).slice(0, 10).map((r) => ({ title: str(r.name), subtitle: str(r.headline), meta: str(r.location), url: withUrl(r.url) })));
   return sections.map((section) => (section.items ? { ...section, items: section.items.filter((item) => item.title) } : section))
     .filter((section) => !section.items || section.items.length);
@@ -373,7 +458,7 @@ export function timeAgo(at, now = Date.now()) {
 export function lookupNotice(identifier) {
   return {
     title: `Look up ${identifier.label} with Enrich Layer?`,
-    description: "Uses 1 credit",
+    description: "Uses Enrich Layer credits",
     actions: [{ id: "cancel", label: "Cancel" }, { id: "allow", label: "Allow", prominent: true }],
   };
 }
@@ -403,10 +488,10 @@ export async function confirmLookup(notices, identifier, { signal, activation, t
     dismiss.abort();
   }
   signal?.throwIfAborted?.();
-  if (outcome.ended === "timeout") throw new Error("The owner did not answer within two minutes, so nothing was looked up and no credit was used.");
-  if (outcome.ended === "cancelled") throw new Error("The lookup was cancelled before the owner answered. No credit was used.");
+  if (outcome.ended === "timeout") throw new Error("The owner did not answer within two minutes, so nothing was looked up and no credits were used.");
+  if (outcome.ended === "cancelled") throw new Error("The lookup was cancelled before the owner answered. No credits were used.");
   if (outcome.error) throw outcome.error;
-  if (outcome.choice !== "allow") throw new Error("The owner did not allow this lookup (Cancel or dismissed). Nothing was looked up and no credit was used.");
+  if (outcome.choice !== "allow") throw new Error("The owner did not allow this lookup (Cancel or dismissed). Nothing was looked up and no credits were used.");
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -530,18 +615,19 @@ export function apply(ctx) {
   ctx.effect?.(() => () => activation.abort());
 
   /** The one lookup the page and the agent share: the result goes to the history; failures stay in `pending`. */
-  async function enrich(identifier) {
+  const backoff = createBackoff();
+  async function enrich(identifier, { maxAgeSeconds } = {}) {
     pending.set(identifier.key, { identifier, state: "loading" });
     notifyPending();
     try {
-      const profile = await lookupPerson(ctx.host, readKey(storage), identifier);
+      const profile = await lookupPerson(ctx.host, readKey(storage), identifier, { maxAgeSeconds, backoff });
       const entry = history.put(identifier, profile);
       pending.delete(identifier.key);
       notifyPending();
       return entry;
     } catch (error) {
       const failure = error instanceof EnrichError ? error : new EnrichError("service", String(error?.message ?? error));
-      pending.set(identifier.key, { identifier, state: "error", error: { kind: failure.kind, message: failure.message, status: failure.status } });
+      pending.set(identifier.key, { identifier, state: "error", error: { kind: failure.kind, message: failure.message, status: failure.status, cachedProfileAgeSeconds: failure.cachedProfileAgeSeconds } });
       notifyPending();
       throw failure;
     }
@@ -551,13 +637,13 @@ export function apply(ctx) {
     id: "enrich-tools",
     text: "When the owner asks to enrich or look up a contact by LinkedIn profile URL, LinkedIn username or email address " +
       "(for example \"enrich this contact jane@acme.com\"), call enrich_contact with that identifier exactly as given. " +
-      "Each lookup spends one of the owner's Enrich Layer credits and asks them to Allow it first; if they did not allow it, " +
+      "Each lookup spends the owner's Enrich Layer credits and asks them to Allow it first; if they did not allow it, " +
       "say nothing was looked up and do not retry unless asked. Do not look up people the owner did not name.",
   });
   ctx.agents?.addTool?.({
     name: "enrich_contact",
     description: "Look up one person with Enrich Layer by LinkedIn profile URL, LinkedIn username or email address. " +
-      "Asks the owner to Allow it first (uses 1 Enrich Layer credit). Returns name, headline, company, location, " +
+      "Asks the owner to Allow it first (uses Enrich Layer credits). Returns name, headline, company, location, " +
       "LinkedIn URL and recent experience and education; the full profile appears on the owner's Enrich page.",
     inputSchema: {
       type: "object",
@@ -577,7 +663,9 @@ export function apply(ctx) {
         return JSON.stringify(compactProfile(entry.profile, identifier), null, 2);
       } catch (error) {
         const state = ERROR_STATES[error?.kind];
-        throw new Error(`Enrich: ${state ? `${state.title}. ` : ""}${error?.message ?? error}`, { cause: error });
+        const cached = Number.isFinite(error?.cachedProfileAgeSeconds)
+          ? ` A cached profile ${ageText(error.cachedProfileAgeSeconds)} old exists; the owner can open it with Use the cached profile on the Enrich page.` : "";
+        throw new Error(`Enrich: ${state ? `${state.title}. ` : ""}${error?.message ?? error}${cached}`, { cause: error });
       }
     },
   });
@@ -615,7 +703,7 @@ export function apply(ctx) {
     return h("section", { className: "el-enrich-card", "aria-label": "Enrich Layer API key" },
       apiKey
         ? h("p", null, "Your Enrich Layer API key is saved on this Mac.")
-        : h("p", null, "Add your Enrich Layer API key to look people up. Each lookup uses 1 credit from your account."),
+        : h("p", null, "Add your Enrich Layer API key to look people up. Lookups use your Enrich Layer credits."),
       h("form", { className: "el-enrich-row-actions", onSubmit: save },
         h("input", { className: "el-enrich-key", type: "password", autoComplete: "off", spellCheck: false, placeholder: apiKey ? "Replace with a new key" : "Paste your API key",
           "aria-label": "Enrich Layer API key", value: draft, onChange: (event) => setDraft(event.target.value) }),
@@ -626,11 +714,15 @@ export function apply(ctx) {
       h("p", { className: "el-enrich-note" }, "Stored only in Buzz's local storage on this Mac, never shared or synced. Lookups and their results stay on this Mac too; Remove key and Clear history delete them. Get a key at enrichlayer.com/dashboard."));
   }
 
-  function StateNotice({ error }) {
+  function StateNotice({ error, identifier }) {
     const state = ERROR_STATES[error.kind] ?? ERROR_STATES.service;
+    const cachedAge = error.kind === "stale" && Number.isFinite(error.cachedProfileAgeSeconds) ? error.cachedProfileAgeSeconds : null;
     return h("div", { className: "el-enrich-state el-enrich-fade", role: "alert", "data-error": error.kind },
       h("strong", null, state.title),
-      h("p", null, error.message && error.message !== state.title ? `${error.message} ${state.advice}` : state.advice));
+      h("p", null, error.message && error.message !== state.title ? `${error.message} ${state.advice}` : state.advice),
+      cachedAge !== null ? h("div", { className: "el-enrich-row-actions" },
+        h("button", { type: "button", className: "el-enrich-button", onClick: () => enrich(identifier, { maxAgeSeconds: cachedMaxAge(cachedAge) }).catch(() => {}) }, "Use the cached profile"),
+        h("span", { className: "el-enrich-note" }, `${ageText(cachedAge)} old`)) : null);
   }
 
   function Section({ section }) {
@@ -653,7 +745,7 @@ export function apply(ctx) {
     if (!identifier) return h("div", { "data-el-enrich": "", className: "el-enrich-detail" }, h("p", { className: "el-enrich-note" }, "This lookup is no longer in your history."));
     const summary = entry ? profileSummary(entry.profile, entry) : null;
     return h("article", { "data-el-enrich": "", className: "el-enrich-detail", "aria-busy": lookup?.state === "loading" ? "true" : undefined },
-      lookup?.state === "error" ? h(StateNotice, { error: lookup.error }) : null,
+      lookup?.state === "error" ? h(StateNotice, { error: lookup.error, identifier }) : null,
       lookup?.state === "loading" && !entry ? h("div", { role: "status", "aria-label": `Looking up ${identifier.label}` },
         h("div", { className: "el-enrich-detail-head" }, h("span", { className: "el-enrich-avatar", "data-size": "lg" }),
           h("div", { style: { flex: 1, display: "grid", gap: ".5rem" } }, h("span", { className: "el-enrich-skeleton", style: { width: "55%", height: "1rem" } }), h("span", { className: "el-enrich-skeleton", style: { width: "80%" } }))),
@@ -667,8 +759,9 @@ export function apply(ctx) {
         h("p", { className: "el-enrich-links" },
           summary.linkedinUrl ? h("a", { href: summary.linkedinUrl, target: "_blank", rel: "noopener noreferrer" }, "Open LinkedIn profile") : null,
           h("span", null, `Looked up ${timeAgo(entry.at)} · ${entry.label}`),
-          summary.updatedAt ? h("span", null, `Enrich Layer data from ${formatDate(summary.updatedAt.slice(0, 7))}`) : null,
+          formatDay(summary.updatedAt) ? h("span", null, `Data from ${formatDay(summary.updatedAt)}`) : null,
           lookup?.state === "loading" ? h("span", { role: "status" }, "Refreshing…") : null),
+        formatDay(summary.experienceRestrictedOn) ? h("p", { className: "el-enrich-note", style: { margin: "0 0 var(--space-3, .75rem)" } }, `This person has hidden their work history (recorded since ${formatDay(summary.experienceRestrictedOn)}).`) : null,
         profileSections(entry.profile).map((section) => h(Section, { key: section.title, section }))) : null);
   }
 

@@ -119,5 +119,5 @@
   "activities": { "posts": [], "articles": [] },
   "similarNames": [],
   "groups": [],
-  "meta": { "updatedAt": "2026-11-28T09:15:00Z", "activityAt": "2026-11-20T00:00:00Z" }
+  "meta": { "updatedAt": "2026-11-28T09:15:00Z", "activityAt": "2026-11-20T00:00:00Z", "experienceRestrictedOn": null }
 }

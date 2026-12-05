@@ -67,7 +67,7 @@ test("agent tool: asks first, looks up once on Allow, saves to the history and r
   const out = JSON.parse(await tool.call({ signal: new AbortController().signal }, {}, { identifier: "https://www.linkedin.com/in/dana-whitfield-demo/?trk=x" }));
   assert.equal(buzz.shown.length, 1);
   assert.equal(buzz.shown[0].title, "Look up linkedin.com/in/dana-whitfield-demo with Enrich Layer?");
-  assert.equal(buzz.shown[0].description, "Uses 1 credit");
+  assert.equal(buzz.shown[0].description, "Uses Enrich Layer credits");
   assert.deepEqual(buzz.shown[0].actions.map((a) => a.label), ["Cancel", "Allow"]);
   assert.equal(buzz.requests.length, 1);
   assert.match(buzz.requests[0].url, /^https:\/\/api\.enrichlayer\.com\/v3\/person\?profile=dana-whitfield-demo&maxAgeSeconds=2592000$/);
@@ -83,7 +83,7 @@ test("agent tool: Cancel or dismissing does nothing: no request, no credit, no h
   for (const choice of ["cancel", undefined, null]) {
     const buzz = fakeBuzz({ answer: () => choice });
     apply(buzz.ctx);
-    await assert.rejects(buzz.registered.tools.enrich_contact.call({}, {}, { identifier: "dana@northwind.example.com" }), /did not allow this lookup.*no credit was used/);
+    await assert.rejects(buzz.registered.tools.enrich_contact.call({}, {}, { identifier: "dana@northwind.example.com" }), /did not allow this lookup.*no credits were used/);
     assert.equal(buzz.shown.length, 1);
     assert.equal(buzz.requests.length, 0, String(choice));
     assert.equal(storage.getItem(HISTORY_STORAGE), null);
@@ -175,6 +175,7 @@ test("page: search adds to the top of the history and opens the profile in the p
     assert.equal(panel.querySelector('[role="tab"]').textContent, "Dana Whitfield");
     assert.deepEqual([...panel.querySelectorAll("h2")].map((n) => n.textContent).slice(0, 3), ["About", "Experience", "Education"]);
     assert.equal(panel.querySelector('a[href="https://www.linkedin.com/in/dana-whitfield-demo/"]').textContent, "Open LinkedIn profile");
+    assert.ok([...panel.querySelectorAll(".el-enrich-links span")].some((n) => n.textContent === "Data from Nov 28, 2026"));
     // A failed lookup shows its state in the panel and in its row, and is not stored.
     status = 429;
     await type("nobody@example.com");
@@ -211,6 +212,40 @@ test("page: without a key the settings card asks for one; saving it enables sear
     assert.equal(globalThis.localStorage.getItem(KEY_STORAGE), "sk_live_1");
     assert.equal(doc.querySelector('input[type="search"]').disabled, false);
     assert.equal(doc.querySelector('input[type="password"]'), null, "the card closes once the key is saved");
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("page: a 409 offers Use the cached profile, which retries once with a larger maxAgeSeconds", async () => {
+  const { dom, restore } = installDom();
+  try {
+    const conflict = { code: 409, name: "Conflict", description: "A fresh profile could not be fetched; a cached profile exists but is older than the requested maxAgeSeconds. Retry the request, or raise maxAgeSeconds to accept the cached profile.", cachedProfileAgeSeconds: 5184000 };
+    const buzz = fakeBuzz({ panels: fakePanels, respond: (req) => (new URL(req.url).searchParams.get("maxAgeSeconds") === "2592000" ? { status: 409, body: JSON.stringify(conflict) } : { status: 200, body: JSON.stringify(fixture) }) });
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    apply(buzz.ctx);
+    const root = createRoot(dom.window.document.getElementById("root"));
+    await act(async () => root.render(h(buzz.registered.pages[0].component, {})));
+    const doc = dom.window.document;
+    const input = doc.querySelector('input[type="search"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value").set.call(input, "dana-whitfield-demo");
+      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => doc.querySelector('form[role="search"]').dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+    await flush();
+    assert.equal(doc.querySelector("[data-workspace] [data-error]").getAttribute("data-error"), "stale");
+    const use = [...doc.querySelectorAll("[data-workspace] button")].find((b) => b.textContent === "Use the cached profile");
+    assert.ok(use, "the cached profile is offered");
+    assert.match(doc.querySelector("[data-workspace] [data-error]").textContent, /60 days old/);
+    assert.equal(buzz.requests.length, 1, "no automatic retry");
+    await act(async () => use.click());
+    await flush();
+    assert.equal(buzz.requests.length, 2);
+    assert.equal(new URL(buzz.requests[1].url).searchParams.get("maxAgeSeconds"), "5187600");
+    assert.equal(doc.querySelector("[data-workspace] [data-error]"), null);
+    assert.equal(doc.querySelector("[data-workspace] h1").textContent, "Dana Whitfield");
     await act(async () => root.unmount());
   } finally {
     restore();
