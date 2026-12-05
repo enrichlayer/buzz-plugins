@@ -179,13 +179,12 @@ test("lookup: each documented error response becomes its own state", async () =>
       await assert.rejects(lookupPerson(host, "k", id), (error) => error instanceof EnrichError && error.kind === kind && error.message === body.description && error.status === Number(code), `${code} ${body.description}`);
     }
   }
-  // 403 is told apart by its body: insufficient credits, the auto top-up limit, or a suspended or deleted account.
-  const kinds = {};
-  for (const [name, { value }] of Object.entries(operation.responses["403"].content["application/json"].examples)) {
+  // 403, whatever the account's reason (suspended, deleted, a billing limit): one neutral state carrying Enrich Layer's reason.
+  for (const { value } of Object.values(operation.responses["403"].content["application/json"].examples)) {
     const host = { request: async () => ({ status: 403, body: JSON.stringify(value) }) };
-    await lookupPerson(host, "k", id).catch((error) => { kinds[name] = error.kind; });
+    await assert.rejects(lookupPerson(host, "k", id), (error) => error.kind === "refused" && error.message === value.description, value.description);
   }
-  assert.deepEqual(kinds, { "Account has been suspended": "forbidden", "Account has been deleted": "forbidden", "Insufficient credits": "credits", "Auto top-up limit reached": "top-up-limit" });
+  assert.equal(ERROR_STATES.refused.title, "Enrich Layer refused this key");
   // 409 carries the cached profile's age, for "Use the cached profile".
   const conflict = examples("409")[0];
   await assert.rejects(lookupPerson({ request: async () => ({ status: 409, body: JSON.stringify(conflict) }) }, "k", id), { kind: "stale", cachedProfileAgeSeconds: 5_184_000 });
@@ -196,7 +195,7 @@ test("lookup: each documented error response becomes its own state", async () =>
   let called = false;
   await assert.rejects(lookupPerson({ request: async () => { called = true; } }, "", id), { kind: "no-key" });
   assert.equal(called, false, "no request without a key");
-  for (const kind of ["no-key", "bad-input", "not-found", "invalid-key", "credits", "top-up-limit", "forbidden", "rate-limit", "stale", "service", "network"]) {
+  for (const kind of ["no-key", "bad-input", "not-found", "invalid-key", "refused", "rate-limit", "stale", "service", "network"]) {
     assert.ok(ERROR_STATES[kind]?.title && ERROR_STATES[kind]?.advice, kind);
   }
 });

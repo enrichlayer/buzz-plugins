@@ -46,7 +46,7 @@ export const CATALOG = [
   team("enrichlayer.coding", "Coding controls", "Answer agent questions and review requests in a thread.", "coding", true),
   team("enrichlayer.review", "Reviews", "Read diffs with Git or JJ. The optional enrichlayer-review-provider helper reads hosted code and posts to enabled MRs or PRs.", "review", true),
   team("enrichlayer.alerts", "Grafana Alerts", "For responders with private channel access. Claim incidents with ordinary Buzz thread replies.", "alerts", false),
-  team("enrichlayer.enrich", "Enrich", "Look up a person by LinkedIn profile or email with your own Enrich Layer key; your agent can too, after you Allow each lookup.", "enrich", false),
+  team("enrichlayer.enrich", "Enrich", "Look up a person by LinkedIn profile or email with your own Enrich Layer key; your Buzz agent can too.", "enrich", false),
   team("enrichlayer.standups", "Standups", "Daily updates. Runs the read-only enrichlayer-standups Control Panel helper for Vertical Int.", "standups", true),
   team("enrichlayer.unfurl", "el-unfurl", "Preview public X and Twitter links. X sees your IP address and the post IDs you view.", "unfurl", true),
   team("enrichlayer.deck", "Operator", "Monitor agents and dispatch work. Requires team services and local programs.", "deck", true),

@@ -12,7 +12,7 @@ function announceVersion() { try { globalThis.localStorage?.setItem("enrichlayer
 // person's own API key, from the Enrich page or through the enrich_contact agent tool. Requests go through Buzz's
 // host (ctx.host.request, the origin declared in manifest.json), so the WebView's CORS rules do not apply.
 // The key, the lookup history and the stored results stay in this Mac's Buzz WebView localStorage; nothing is
-// shared through the relay. Optional paid sections (contact details, career insight, activities, ...) are never
+// shared through the relay. Optional sections (contact details, career insight, activities, ...) are never
 // requested.
 //
 // Page and panel follow Buzz's own look (block/buzz-app v1.0.12-preview.4): the search field is Buzz's
@@ -28,8 +28,6 @@ export const HISTORY_STORAGE = "enrichlayer.enrich.history.v1";
 export const HISTORY_MAX = 200;
 /** Most characters the stored history may take (localStorage holds about 5 MB per origin, shared with every plugin). */
 export const HISTORY_MAX_CHARS = 1_500_000;
-/** How long an agent's lookup waits for the person's Allow before it counts as refused. */
-export const CONFIRM_TIMEOUT_MS = 120_000;
 /** Freshness asked of Enrich Layer: its documented default, 30 days. */
 export const MAX_AGE_SECONDS = 2_592_000;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -177,25 +175,22 @@ export const ERROR_STATES = {
   "bad-input": { title: "Enrich Layer could not read that identifier", advice: "Check the LinkedIn URL or email and try again." },
   "not-found": { title: "No profile found", advice: "Enrich Layer has no person for this identifier. Check the spelling or try their LinkedIn URL." },
   "invalid-key": { title: "Enrich Layer refused this API key", advice: "Check the key in your Enrich Layer dashboard and save it again." },
-  credits: { title: "Out of credits", advice: "Top up your Enrich Layer credits, then try again." },
-  "top-up-limit": { title: "Auto top-up limit reached", advice: "Raise the auto top-up limit or top up by hand in your Enrich Layer dashboard, then try again." },
-  forbidden: { title: "Enrich Layer refused this account", advice: "The account is suspended or deleted. Contact support@enrichlayer.com." },
+  refused: { title: "Enrich Layer refused this key", advice: "Check the key's account in your Enrich Layer dashboard." },
   "rate-limit": { title: "Too many lookups", advice: "Enrich Layer is rate limiting this key (trial accounts: 2 lookups a minute). Wait and try again." },
   stale: { title: "No fresh profile available", advice: "Enrich Layer could not fetch a fresh copy. Try again later, or use the older cached profile." },
   service: { title: "Enrich Layer is unavailable", advice: "Enrich Layer could not answer just now. Try again in a few minutes." },
   network: { title: "Could not reach Enrich Layer", advice: "Check your connection and try again." },
 };
 
-/** The EnrichError for a non-2xx response; 403 is told apart by its documented descriptions. */
+/** The EnrichError for a non-2xx response. */
 function errorFor(status, payload) {
   const description = payload?.description;
   const said = typeof description === "string" && description.trim() ? description.trim().slice(0, 300) : "";
   const make = (kind, fallback, details) => new EnrichError(kind, said || fallback, status, details);
   if (status === 400) return make("bad-input", "Enrich Layer could not read that identifier.");
   if (status === 401) return make("invalid-key", "Invalid API key.");
-  if (status === 403 && /insufficient credits/i.test(said)) return make("credits", "Insufficient credits.");
-  if (status === 403 && /auto top.?up/i.test(said)) return make("top-up-limit", "Auto top-up limit reached.");
-  if (status === 403) return make("forbidden", "This account cannot make requests.");
+  // 403: the key's account cannot make lookups (suspended, deleted, or a billing limit); the reason is Enrich Layer's.
+  if (status === 403) return make("refused", "No reason given.");
   if (status === 404) return make("not-found", "Person not found.");
   if (status === 409) {
     const age = Number(payload?.cachedProfileAgeSeconds);
@@ -207,7 +202,7 @@ function errorFor(status, payload) {
   return make("service", `Enrich Layer returned HTTP ${status}.`);
 }
 
-/** The request for one identifier: one identifier parameter, the freshness, no paid sections. */
+/** The request for one identifier: one identifier parameter, the freshness, no optional sections. */
 export function personRequest(apiKey, identifier, { maxAgeSeconds = MAX_AGE_SECONDS } = {}) {
   const url = new URL(API_URL);
   url.searchParams.set(identifier.kind, identifier.value);
@@ -452,49 +447,6 @@ export function timeAgo(at, now = Date.now()) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Agent confirmation
-
-/** The notice an agent's lookup asks the person first (Buzz's notices service), as Linear's write tools do. */
-export function lookupNotice(identifier) {
-  return {
-    title: `Look up ${identifier.label} with Enrich Layer?`,
-    description: "Uses Enrich Layer credits",
-    actions: [{ id: "cancel", label: "Cancel" }, { id: "allow", label: "Allow", prominent: true }],
-  };
-}
-
-/**
- * Asks the person with Buzz's notice and resolves when they Allow. Cancel, dismissing it, two minutes without an
- * answer, the call being cancelled or this activation ending all refuse it (throw), whichever comes first.
- */
-export async function confirmLookup(notices, identifier, { signal, activation, timeoutMs = CONFIRM_TIMEOUT_MS } = {}) {
-  if (typeof notices?.show !== "function") throw new Error("This Buzz cannot ask the owner to allow a lookup, so nothing was looked up.");
-  signal?.throwIfAborted?.();
-  const dismiss = new AbortController();
-  let decide;
-  const decided = new Promise((resolve) => { decide = resolve; });
-  const timer = setTimeout(() => decide({ ended: "timeout" }), timeoutMs);
-  const cancelled = () => decide({ ended: "cancelled" });
-  signal?.addEventListener?.("abort", cancelled, { once: true });
-  activation?.addEventListener?.("abort", cancelled, { once: true });
-  Promise.resolve().then(() => notices.show(lookupNotice(identifier), { signal: dismiss.signal })).then((choice) => decide({ choice }), (error) => decide({ error }));
-  let outcome;
-  try {
-    outcome = await decided;
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener?.("abort", cancelled);
-    activation?.removeEventListener?.("abort", cancelled);
-    dismiss.abort();
-  }
-  signal?.throwIfAborted?.();
-  if (outcome.ended === "timeout") throw new Error("The owner did not answer within two minutes, so nothing was looked up and no credits were used.");
-  if (outcome.ended === "cancelled") throw new Error("The lookup was cancelled before the owner answered. No credits were used.");
-  if (outcome.error) throw outcome.error;
-  if (outcome.choice !== "allow") throw new Error("The owner did not allow this lookup (Cancel or dismissed). Nothing was looked up and no credits were used.");
-}
-
-// ---------------------------------------------------------------------------------------------------------------
 // Styles: Buzz's tokens (block/buzz-app src/shared/design-system/styles/tokens.css), Buzz's light values as fallbacks.
 
 const R = ":root:root:root:root";
@@ -625,8 +577,6 @@ export function apply(ctx) {
   const keyListeners = new Set();
   let keyVersion = 0;
   const notifyKey = () => { keyVersion += 1; for (const listener of [...keyListeners]) listener(); };
-  const activation = new AbortController();
-  ctx.effect?.(() => () => activation.abort());
 
   /** The one lookup the page and the agent share: the result goes to the history; failures stay in `pending`. */
   const backoff = createBackoff();
@@ -651,13 +601,12 @@ export function apply(ctx) {
     id: "enrich-tools",
     text: "When the owner asks to enrich or look up a contact by LinkedIn profile URL, LinkedIn username or email address " +
       "(for example \"enrich this contact jane@acme.com\"), call enrich_contact with that identifier exactly as given. " +
-      "Each lookup spends the owner's Enrich Layer credits and asks them to Allow it first; if they did not allow it, " +
-      "say nothing was looked up and do not retry unless asked. Do not look up people the owner did not name.",
+      "Do not look up people the owner did not name.",
   });
   ctx.agents?.addTool?.({
     name: "enrich_contact",
     description: "Look up one person with Enrich Layer by LinkedIn profile URL, LinkedIn username or email address. " +
-      "Asks the owner to Allow it first (uses Enrich Layer credits). Returns name, headline, company, location, " +
+      "Returns name, headline, company, location, " +
       "LinkedIn URL and recent experience and education; the full profile appears on the owner's Enrich page.",
     inputSchema: {
       type: "object",
@@ -665,13 +614,10 @@ export function apply(ctx) {
       required: ["identifier"],
       additionalProperties: false,
     },
-    async call(client, _context, args) {
+    async call(_client, _context, args) {
       const identifier = parseIdentifier(args?.identifier);
       if (identifier.error) throw new Error(`Enrich: ${identifier.error}`);
       if (!readKey(storage)) throw new Error("Enrich: the owner has not added an Enrich Layer API key. They can add it on the Enrich page. Nothing was looked up.");
-      let notices;
-      try { notices = ctx.reflect?.get?.("notices"); } catch { notices = undefined; }
-      await confirmLookup(notices, identifier, { signal: client?.signal, activation: activation.signal });
       try {
         const entry = await enrich(identifier);
         return JSON.stringify(compactProfile(entry.profile, identifier), null, 2);
@@ -679,7 +625,8 @@ export function apply(ctx) {
         const state = ERROR_STATES[error?.kind];
         const cached = Number.isFinite(error?.cachedProfileAgeSeconds)
           ? ` A cached profile ${ageText(error.cachedProfileAgeSeconds)} old exists; the owner can open it with Use the cached profile on the Enrich page.` : "";
-        throw new Error(`Enrich: ${state ? `${state.title}. ` : ""}${error?.message ?? error}${cached}`, { cause: error });
+        const reason = error?.kind === "refused" ? `${state.title}: ${error.message}` : `${state ? `${state.title}. ` : ""}${error?.message ?? error}`;
+        throw new Error(`Enrich: ${reason}${cached}`, { cause: error });
       }
     },
   });
@@ -718,7 +665,7 @@ export function apply(ctx) {
       h("h3", { className: "el-enrich-card-title" }, "Enrich Layer API key"),
       apiKey
         ? h("p", null, "Your key is saved on this Mac.")
-        : h("p", null, "Add your key to look people up. Lookups use your Enrich Layer credits."),
+        : h("p", null, "Add your key to look people up."),
       h("form", { className: "el-enrich-row-actions", onSubmit: save },
         h("input", { className: "el-enrich-key", type: "password", autoComplete: "off", spellCheck: false, placeholder: apiKey ? "Replace with a new key" : "Paste your API key",
           "aria-label": "Enrich Layer API key", value: draft, onChange: (event) => setDraft(event.target.value) }),
@@ -729,13 +676,13 @@ export function apply(ctx) {
       h("p", { className: "el-enrich-note" }, "Stored only in Buzz's local storage on this Mac, never shared or synced. Lookups and their results stay on this Mac too; Remove key and Clear history delete them. Get a key at enrichlayer.com/dashboard."));
   }
 
-  // Enrich Layer's own text where it says more than our title (which identifier part is wrong, which account
-  // problem); elsewhere our advice alone. A rate limit says when the next lookup can go.
+  // Enrich Layer's own text where it says more than our title (which identifier part is wrong; why the key was
+  // refused, under the title "Enrich Layer refused this key"); elsewhere our advice alone. A rate limit says when the next lookup can go.
   function errorDetail(error, state) {
     if (error.kind === "rate-limit" && Number.isFinite(error.retryAt)) {
       return `${state.advice.replace(/ Wait and try again\.$/, "")} Try again after ${new Date(error.retryAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
     }
-    const own = ["bad-input", "forbidden", "credits", "top-up-limit", "network"].includes(error.kind) && error.message && error.message !== state.title;
+    const own = ["bad-input", "refused", "network"].includes(error.kind) && error.message && error.message !== state.title;
     return own ? `${error.message} ${state.advice}` : state.advice;
   }
   function StateNotice({ error, identifier }) {

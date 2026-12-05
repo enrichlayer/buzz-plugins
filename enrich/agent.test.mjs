@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { act } from "react";
-import { apply, confirmLookup, lookupNotice, parseIdentifier, HISTORY_STORAGE, KEY_STORAGE, CONFIRM_TIMEOUT_MS } from "./plugin.js";
+import { apply, HISTORY_STORAGE, KEY_STORAGE } from "./plugin.js";
 
 // react-dom decides at load time whether a DOM exists (and how to listen for input), so it loads with one present.
 {
@@ -27,8 +27,8 @@ function memoryStorage() {
   return { getItem: (k) => (data.has(k) ? data.get(k) : null), setItem: (k, v) => data.set(k, String(v)), removeItem: (k) => data.delete(k), clear: () => data.clear(), data };
 }
 
-/** Buzz as Enrich sees it: one registered page, tools and instructions, a host that answers with `respond`, notices that answer `answer`. */
-function fakeBuzz({ answer = "allow", respond = () => ({ status: 200, body: JSON.stringify(fixture) }), panels } = {}) {
+/** Buzz as Enrich sees it: one registered page, tools and instructions, a host that answers with `respond`, and notices that record anything shown (Enrich shows none). */
+function fakeBuzz({ respond = () => ({ status: 200, body: JSON.stringify(fixture) }), panels } = {}) {
   const registered = { tools: {}, instructions: [], pages: [] };
   const requests = [];
   const shown = [];
@@ -40,7 +40,7 @@ function fakeBuzz({ answer = "allow", respond = () => ({ status: 200, body: JSON
     agents: { addTool: (tool) => { registered.tools[tool.name] = tool; }, addInstructions: (item) => registered.instructions.push(item) },
     pages: { register: (page) => registered.pages.push(page) },
     panels,
-    reflect: { get: (name) => (name === "notices" ? { show: async (content) => { shown.push(content); return typeof answer === "function" ? answer(content) : answer; } } : undefined) },
+    reflect: { get: (name) => (name === "notices" ? { show: async (content) => { shown.push(content); return "allow"; } } : undefined) },
   };
   return { ctx, registered, requests, shown };
 }
@@ -56,7 +56,7 @@ function withStorage(fn) {
   };
 }
 
-test("agent tool: asks first, looks up once on Allow, saves to the history and returns a compact profile", withStorage(async (storage) => {
+test("agent tool: looks up directly (no confirmation), saves to the history and returns a compact profile", withStorage(async (storage) => {
   storage.setItem(KEY_STORAGE, "sk_test");
   const buzz = fakeBuzz();
   apply(buzz.ctx);
@@ -65,10 +65,8 @@ test("agent tool: asks first, looks up once on Allow, saves to the history and r
   assert.deepEqual(tool.inputSchema.required, ["identifier"]);
   assert.match(buzz.registered.instructions[0].text, /enrich this contact/);
   const out = JSON.parse(await tool.call({ signal: new AbortController().signal }, {}, { identifier: "https://www.linkedin.com/in/dana-whitfield-demo/?trk=x" }));
-  assert.equal(buzz.shown.length, 1);
-  assert.equal(buzz.shown[0].title, "Look up linkedin.com/in/dana-whitfield-demo with Enrich Layer?");
-  assert.equal(buzz.shown[0].description, "Uses Enrich Layer credits");
-  assert.deepEqual(buzz.shown[0].actions.map((a) => a.label), ["Cancel", "Allow"]);
+  assert.equal(buzz.shown.length, 0, "lookups are free for the team: nothing to confirm");
+  assert.doesNotMatch(buzz.registered.instructions[0].text + tool.description, /credit|Allow/i);
   assert.equal(buzz.requests.length, 1);
   assert.match(buzz.requests[0].url, /^https:\/\/api\.enrichlayer\.com\/v3\/person\?profile=dana-whitfield-demo&maxAgeSeconds=2592000$/);
   assert.equal(out.name, "Dana Whitfield");
@@ -78,19 +76,7 @@ test("agent tool: asks first, looks up once on Allow, saves to the history and r
   assert.equal(stored[0].profile.fullName, "Dana Whitfield");
 }));
 
-test("agent tool: Cancel or dismissing does nothing: no request, no credit, no history", withStorage(async (storage) => {
-  storage.setItem(KEY_STORAGE, "sk_test");
-  for (const choice of ["cancel", undefined, null]) {
-    const buzz = fakeBuzz({ answer: () => choice });
-    apply(buzz.ctx);
-    await assert.rejects(buzz.registered.tools.enrich_contact.call({}, {}, { identifier: "dana@northwind.example.com" }), /did not allow this lookup.*no credits were used/);
-    assert.equal(buzz.shown.length, 1);
-    assert.equal(buzz.requests.length, 0, String(choice));
-    assert.equal(storage.getItem(HISTORY_STORAGE), null);
-  }
-}));
-
-test("agent tool: bad input and a missing key fail before asking", withStorage(async (storage) => {
+test("agent tool: bad input and a missing key fail without a request", withStorage(async (storage) => {
   const buzz = fakeBuzz();
   apply(buzz.ctx);
   const call = (identifier) => buzz.registered.tools.enrich_contact.call({}, {}, { identifier });
@@ -102,29 +88,18 @@ test("agent tool: bad input and a missing key fail before asking", withStorage(a
   assert.equal(buzz.requests.length, 0);
 }));
 
-test("agent tool: an API error after Allow is reported with its state and saves nothing", withStorage(async (storage) => {
+test("agent tool: an API error is reported with its state and saves nothing; a refused key gives Enrich Layer's reason", withStorage(async (storage) => {
   storage.setItem(KEY_STORAGE, "sk_test");
   const buzz = fakeBuzz({ respond: () => ({ status: 404, body: JSON.stringify({ code: 404, name: "Not Found", description: "Person not found" }) }) });
   apply(buzz.ctx);
   await assert.rejects(buzz.registered.tools.enrich_contact.call({}, {}, { identifier: "nobody@example.com" }), /Enrich: No profile found\. Person not found/);
   assert.equal(buzz.requests.length, 1);
   assert.equal(storage.getItem(HISTORY_STORAGE), null);
+  const refused = fakeBuzz({ respond: () => ({ status: 403, body: JSON.stringify({ code: 403, name: "Forbidden", description: "Account has been suspended. Please email support@enrichlayer.com for more information." }) }) });
+  apply(refused.ctx);
+  await assert.rejects(refused.registered.tools.enrich_contact.call({}, {}, { identifier: "a@b.co" }),
+    { message: "Enrich: Enrich Layer refused this key: Account has been suspended. Please email support@enrichlayer.com for more information." });
 }));
-
-test("confirmation: no notices service, a timeout or a cancelled call all refuse", async () => {
-  const id = parseIdentifier("a@b.co");
-  await assert.rejects(confirmLookup(undefined, id), /cannot ask the owner/);
-  await assert.rejects(confirmLookup({ show: () => new Promise(() => {}) }, id, { timeoutMs: 5 }), /did not answer within two minutes/);
-  const call = new AbortController();
-  const pending = confirmLookup({ show: () => new Promise(() => {}) }, id, { signal: call.signal });
-  call.abort();
-  await assert.rejects(pending);
-  let dismissed = false;
-  await confirmLookup({ show: (_content, { signal }) => { signal.addEventListener("abort", () => { dismissed = true; }); return "allow"; } }, id);
-  assert.equal(dismissed, true, "the notice is closed once answered");
-  assert.equal(CONFIRM_TIMEOUT_MS, 120_000);
-  assert.equal(lookupNotice(id).title, "Look up a@b.co with Enrich Layer?");
-});
 
 // ---- The page, rendered with jsdom ----
 
@@ -168,7 +143,7 @@ test("page: search adds to the top of the history and opens the profile in the p
     assert.equal(doc.querySelector(".el-enrich-hint").textContent, "LinkedIn profile · linkedin.com/in/dana-whitfield-demo");
     await act(async () => doc.querySelector('form[role="search"]').dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
     await flush();
-    assert.equal(buzz.shown.length, 0, "the person's own lookups need no confirmation");
+    assert.equal(buzz.shown.length, 0, "no confirmation");
     assert.deepEqual([...doc.querySelectorAll(".el-enrich-name")].map((n) => n.textContent), ["Dana Whitfield", "Old Lookup"]);
     const panel = doc.querySelector("[data-workspace]");
     assert.ok(panel, "the panel opened");

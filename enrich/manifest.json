@@ -2,7 +2,7 @@
   "id": "enrichlayer.enrich",
   "name": "Enrich",
   "apiVersion": 1,
-  "description": "Look up a person by LinkedIn profile or email with Enrich Layer, keep a history of lookups and let your Buzz agent enrich contacts. Uses your own Enrich Layer API key and credits; the key and results stay on this Mac.",
+  "description": "Look up a person by LinkedIn profile or email with Enrich Layer, keep a history of lookups and let your Buzz agent enrich contacts. Uses your own Enrich Layer API key; the key and results stay on this Mac.",
   "discovery": {
     "category": "developer-tools-and-integrations",
     "tags": [

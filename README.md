@@ -697,7 +697,7 @@ Use **Update and reload** for a folder install.
 | **Annotations** | [`annotations`](annotations) | Select text or lines of code in a message, add a comment and reply with a link back to the selection. | No additional host grants. The quote and comment are visible to people in the thread. |
 | **Enrich Layer theme** | [`el-buzz-theme`](el-buzz-theme) | Open Enrich Layer theme to try the dark palette, customize focus and status colors or change sidebar icons. | No additional host grants. Preferences stay on the device. |
 | **Grafana Alerts** | [`alerts`](alerts) | Optional incident queue and acknowledgement cards. | Requires private channel membership. Reads incidents in Buzz and sends a thread reply as you when clicked. |
-| **Enrich** | [`enrich`](enrich) | Optional. Look up a person by LinkedIn URL, username or email with your own Enrich Layer API key; keeps a history of lookups and lets your Buzz agent enrich contacts after you Allow each one. | Network access to `https://api.enrichlayer.com` only. Lookups use credits from your Enrich Layer account. The key, history and results stay on this Mac. |
+| **Enrich** | [`enrich`](enrich) | Optional. Look up a person by LinkedIn URL, username or email with your own Enrich Layer API key; keeps a history of lookups and lets your Buzz agent enrich contacts. | Network access to `https://api.enrichlayer.com` only. The key, history and results stay on this Mac. |
 | **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | Runs the read-only enrichlayer-standups helper for Vertical Int. |
 | **el-unfurl** | [`unfurl`](unfurl) | Preview links in conversations: X posts, and the title, description and image of any public web page. | Opening a conversation with a link makes Buzz fetch that page's title and image from the site, without cookies; the site (or X) sees your IP address. Review the [three HTTPS origins and the public page and image reads](unfurl/manifest.json). |
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up: each with its status, title and age, a summary of what is new, moved or updated (hover a row for the issue ID and the change), the five newest and a row to the rest, and **Mark all as seen** in its header. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
@@ -906,17 +906,16 @@ Choose **Install** next to **Enrich** under **Optional** in EL Hub (or install t
    and press **Look up**. The person goes to the top of the history; the full profile
    (experience, education, location and the rest) opens in the panel beside it.
    Looking someone up again refreshes them and moves them to the top.
-3. Ask your Buzz agent to "enrich this contact jane@example.com". Before each lookup
-   Buzz asks **Look up jane@example.com with Enrich Layer? Uses Enrich Layer credits**;
-   only **Allow** spends credits. The result appears in the same history.
+3. Ask your Buzz agent to "enrich this contact jane@example.com". It looks the person up
+   with your key, tells you who they are and adds them to the same history.
 
 If Enrich Layer cannot fetch a fresh profile but has an older cached one, the panel says how old it
 is and offers **Use the cached profile**. After a rate-limit answer (trial keys allow 2 lookups a
 minute) Enrich waits before sending again, 1 minute at first and twice as long after each further
 limit, up to 16 minutes; it never retries on its own.
 
-Privacy: lookups go from Buzz on your Mac straight to Enrich Layer with your own key
-and spend your account's credits. Optional paid sections (contact details, career
+Privacy: lookups go from Buzz on your Mac straight to Enrich Layer with your own key.
+Optional sections (contact details, career
 insight, activities and the like) are never requested. The key, the history (the last
 200 people) and their stored profiles are kept only in Buzz's local storage on this
 Mac: not in the Keychain, not synced, not shared with the team or the relay.
