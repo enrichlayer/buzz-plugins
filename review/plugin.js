@@ -33,6 +33,14 @@ var referencesReview = (event, id) => tags$1(event, "e").some((value) => value[1
 // src/host.ts
 /** Whether this host runs processes. */
 var spawns = (host) => typeof host?.spawn === "function";
+/** ctx.navigation, read when called, as `ctx.navigation` was. */
+function navigation(ctx) {
+	return ctx.navigation;
+}
+/** ctx.conversation, read when called, as `ctx.conversation` was. */
+function conversation(ctx) {
+	return ctx.conversation;
+}
 // src/diff.ts
 async function sha256(text) {
 	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -2352,6 +2360,8 @@ function parseComment(event) {
 		reviewers: role === "review-request" ? tags$1(event, "p").map((value) => value[1].toLowerCase()) : []
 	};
 }
+/** A review with its channel: every review opened from a channel has one. */
+var inChannel = (review) => Boolean(review.channelId);
 function canResolveThread(viewer, review, root) {
 	return Boolean(viewer && [
 		review.owner,
@@ -3237,6 +3247,7 @@ async function resolveReviewThread(session, root, servicePubkeys = SERVICE_KEYS)
 	]);
 	if (related.filter((event) => ![1, 9].includes(event.kind)).length >= limit || [1, 9].some((kind) => related.filter((event) => event.kind === kind).length >= limit)) throw new Error("Review thread links could not be verified from the available history.");
 	const model = reviewModel(root, related);
+	if (!inChannel(model)) throw new Error("This review has no unique channel.");
 	const direct = markedId(root, "review-request");
 	const issuers = /* @__PURE__ */ new Set([
 		model.author,
@@ -3562,6 +3573,11 @@ var styles = {
 	}
 };
 // src/apply.ts
+/** The session's outbox, for a send that has no other check: a session that cannot write does not accept messages. */
+var writableOutbox = (session) => {
+	if (!session.outbox) throw new Error("This relay does not accept stock Buzz review messages.");
+	return session.outbox;
+};
 /** A repository's remembered checkout directory (writeCheckout stores only strings). */
 var checkoutDirectory = (value) => typeof value === "string" ? value : "";
 /** A loading error's diagnostic (loadLocalDiff puts the checkout's own output in `detail`). */
@@ -3569,8 +3585,8 @@ var errorDetail = (error) => {
 	const detail = field(error, "detail");
 	return typeof detail === "string" ? detail : void 0;
 };
-/** A review with its channel: every review opened from a channel has one. */
-var inChannel = (review) => Boolean(review.channelId);
+/** An error's message, as the page shows it (everything this page catches is an Error; anything else is shown as text). */
+var errorMessage = (cause) => cause instanceof Error ? cause.message : String(cause);
 /** Whether the diff is a provider's (its model names the provider). */
 var providerSide = (side) => Boolean(side.model.provider);
 var PAGE_ICON = "data:image/svg+xml," + encodeURIComponent("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M7 12h4m-2-2v4m5-2h4\"/></svg>");
@@ -5038,7 +5054,7 @@ function apply(ctx) {
 			setError("");
 			setQueued("");
 			try {
-				if (!session.outbox.supports?.(9)) throw new Error("This relay does not accept stock Buzz review messages.");
+				if (!session.outbox?.supports?.(9)) throw new Error("This relay does not accept stock Buzz review messages.");
 				const input = reviewOpenInput({
 					viewer: session.viewer,
 					channelId: channel,
@@ -5222,7 +5238,7 @@ function apply(ctx) {
 					"#h": [channel],
 					"#t": [marker],
 					limit: 50
-				}])).find((e) => topLevelMessage(e, channel) && providerLinks(e).some((l) => l.url === item.url))?.id ?? await session.outbox.send({
+				}])).find((e) => topLevelMessage(e, channel) && providerLinks(e).some((l) => l.url === item.url))?.id ?? await writableOutbox(session).send({
 					kind: 9,
 					tags: [["h", channel], ["t", marker]],
 					content: item.url
@@ -5262,7 +5278,7 @@ function apply(ctx) {
 			"data-el-button": "outline",
 			"aria-pressed": key === filter,
 			onClick: () => setFilter(key)
-		}, text))), !items.length && h("p", null, "No matching reviews in configured repositories."), items.map((item) => {
+		}, text))), !items?.length && h("p", null, "No matching reviews in configured repositories."), items?.map((item) => {
 			const row = rows.find((row) => row.link.url === item.url);
 			return h("article", {
 				key: item.url,
@@ -5292,10 +5308,10 @@ function apply(ctx) {
 		const [initial] = useState(() => {
 			if (route) return route;
 			try {
-				const saved = storageKey && JSON.parse(localStorage.getItem(storageKey));
-				if (saved && typeof saved.channel === "string" && saved.channel && saved.channel.length <= 128) return {
+				const saved = storageKey && JSON.parse(String(localStorage.getItem(storageKey)));
+				if (isObject(saved) && typeof saved.channel === "string" && saved.channel && saved.channel.length <= 128) return {
 					channel: saved.channel,
-					review: HEX64$1.test(saved.review ?? "") ? saved.review : ""
+					review: typeof saved.review === "string" && HEX64$1.test(saved.review) ? saved.review : ""
 				};
 			} catch {}
 			return {
@@ -5336,7 +5352,7 @@ function apply(ctx) {
 			const controller = new AbortController();
 			async function resolve() {
 				try {
-					await session.channels.resolve([channelId], {
+					await session.channels.resolve?.([channelId], {
 						signal: controller.signal,
 						priority: "foreground"
 					});
@@ -5396,7 +5412,7 @@ function apply(ctx) {
 		function openRoot(event) {
 			const destination = tags$1(event, "h");
 			const destinationId = destination.length === 1 ? destination[0][1] : null;
-			if (!availableChannels.some((entry) => entry.id === destinationId)) {
+			if (destinationId === null || !availableChannels.some((entry) => entry.id === destinationId)) {
 				setSelected(null);
 				setPending("");
 				setOpenError("This review has no available channel.");
@@ -5416,7 +5432,7 @@ function apply(ctx) {
 		function backToList() {
 			returning.current = true;
 			const previous = returnRow.current?.channel;
-			const destination = availableChannels.some((entry) => entry.id === previous) ? previous : channel;
+			const destination = previous !== void 0 && availableChannels.some((entry) => entry.id === previous) ? previous : channel;
 			setSelected(null);
 			setChannelId(destination);
 			remember(destination);
@@ -5425,6 +5441,7 @@ function apply(ctx) {
 			if (selected || !returning.current || result.status === "loading") return;
 			returning.current = false;
 			const page = listRef.current;
+			if (!page) return;
 			const saved = returnRow.current;
 			const row = [...page.querySelectorAll("[data-review-id]")].find((node) => node.dataset.reviewId === saved?.id);
 			if (saved) page.scrollTop = saved.top;
@@ -5465,7 +5482,7 @@ function apply(ctx) {
 		useEffect(() => {
 			if (!channel) return;
 			let current = true;
-			setResult((previous) => older ? {
+			setResult((previous) => older && previous ? {
 				...previous,
 				loadingOlder: true,
 				moreError: ""
@@ -5477,8 +5494,8 @@ function apply(ctx) {
 			discoverReviewPage(session, channel, older?.cursor).then((page) => {
 				if (!current) return;
 				setResult((previous) => {
-					const records = new Map((older ? previous.reviews : []).map((row) => [row.event.id, row]));
-					const skipped = new Set(older ? previous.skippedIds : []);
+					const records = new Map((older && previous ? previous.reviews : []).map((row) => [row.event.id, row]));
+					const skipped = new Set(older && previous ? previous.skippedIds : []);
 					for (const event of page.reviews) try {
 						records.set(event.id, {
 							event,
@@ -5494,13 +5511,13 @@ function apply(ctx) {
 						skippedIds: skipped,
 						skipped: skipped.size,
 						next: page.next,
-						crowded: page.crowded || older && previous.crowded
+						crowded: page.crowded || older && previous?.crowded
 					};
 				});
 			}, (error) => {
 				if (!current) return;
 				const message = error instanceof Error ? error.message : String(error);
-				setResult((previous) => older ? {
+				setResult((previous) => older && previous ? {
 					...previous,
 					loadingOlder: false,
 					moreError: message
@@ -5522,7 +5539,7 @@ function apply(ctx) {
 		]);
 		const trust = useServiceKeys(session);
 		const statusEvents = useArtifactEvents(session, channel, CHANGE_STATUS_TYPE);
-		if (selected && authorized) return h(ctx.conversation?.ui?.Workspace || ctx.conversation?.ui?.Thread ? ReviewThreadEntry : Workspace, {
+		if (selected && authorized) return h(conversation(ctx)?.ui?.Workspace || conversation(ctx)?.ui?.Thread ? ReviewThreadEntry : Workspace, {
 			key: selected.id,
 			root: selected,
 			session,
@@ -5630,7 +5647,7 @@ function apply(ctx) {
 		}, result.loadingOlder ? "Loading older reviews…" : "Load older reviews"));
 	}
 	function threadTarget(session, scope, channel, thread, reviewId, view) {
-		if (!HEX64$1.test(session.viewer ?? "") || !scope?.endsWith(":" + session.viewer)) throw new Error("Reconnect to this community to open its review thread.");
+		if (!isHex64(session.viewer) || !scope?.endsWith(":" + session.viewer)) throw new Error("Reconnect to this community to open its review thread.");
 		return {
 			version: 1,
 			kind: "conversation",
@@ -5658,7 +5675,7 @@ function apply(ctx) {
 		return h(React.Fragment, null, h("a", {
 			href,
 			"data-el-button": "outline",
-			onClick: open || ctx.navigation?.open ? async (event) => {
+			onClick: open || navigation(ctx)?.open ? async (event) => {
 				if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 				event.preventDefault();
 				try {
@@ -5667,14 +5684,15 @@ function apply(ctx) {
 						setError("");
 						return;
 					}
-					if ((await ctx.navigation?.open?.(target))?.status !== "opened") throw new Error("Buzz could not open this thread in the current community.");
+					if ((await navigation(ctx)?.open?.(target))?.status !== "opened") throw new Error("Buzz could not open this thread in the current community.");
 					setError("");
 				} catch (cause) {
-					setError(cause.message);
+					setError(errorMessage(cause));
 				}
 			} : void 0
 		}, children), error && h("span", { role: "alert" }, error));
 	}
+	/** Each session's review threads being started: by review id, "sending" or the queued event's id. */
 	const pendingThreads = /* @__PURE__ */ new WeakMap();
 	function useReviewThread(session, root, keys, refresh) {
 		const [state, setState] = useState(null);
@@ -5695,7 +5713,7 @@ function apply(ctx) {
 			}, (error) => {
 				if (live) setState({
 					intent,
-					error: error.message
+					error: errorMessage(error)
 				});
 			});
 			return () => {
@@ -5705,10 +5723,11 @@ function apply(ctx) {
 		return state?.intent === intent ? state : null;
 	}
 	const WorkspaceRefresh = React.createContext(null);
+	/** ReviewBrowser opens a review here when Buzz can show its thread: the page always has a community scope. */
 	function ReviewThreadEntry(props) {
 		const { session, scope, root, servicePubkeys, initialView, onBack } = props;
-		const NativeWorkspace = ctx.conversation?.ui?.Workspace;
-		const NativeThread = ctx.conversation?.ui?.Thread;
+		const NativeWorkspace = conversation(ctx)?.ui?.Workspace;
+		const NativeThread = conversation(ctx)?.ui?.Thread;
 		const [refresh, setRefresh] = useState(0);
 		const [legacy, setLegacy] = useState(false);
 		const [composerRefresh, setComposerRefresh] = useState(0);
@@ -5751,7 +5770,7 @@ function apply(ctx) {
 				}
 				const sent = pendingThreads.get(session) ?? /* @__PURE__ */ new Map();
 				const previous = sent.get(root.id);
-				if (previous && !session.outbox.snapshot?.().some((item) => item.event?.id === previous && item.delivery === "failed")) {
+				if (previous && !session.outbox?.snapshot?.().some((item) => item.event?.id === previous && item.delivery === "failed")) {
 					setNotice("The thread was queued. Check again after Buzz confirms delivery.");
 					refreshAnchor();
 					return;
@@ -5773,7 +5792,7 @@ function apply(ctx) {
 					refreshAnchor();
 				}
 			} catch (error) {
-				if (active.current) setNotice(error.message);
+				if (active.current) setNotice(errorMessage(error));
 			} finally {
 				creating.current = false;
 				if (active.current) setBusy(false);
@@ -5788,7 +5807,7 @@ function apply(ctx) {
 			"data-el-review": "",
 			style: styles.page
 		}, back, h("p", { role: "status" }, "Finding the review thread…"));
-		if (!anchor || legacy) return h(React.Fragment, null, h("section", {
+		if (!anchor || !model || legacy) return h(React.Fragment, null, h("section", {
 			"data-el-review": "",
 			className: "el-review-thread-entry"
 		}, resolution.error ? h("p", { role: "alert" }, resolution.error) : null, !resolution.error && model && !anchor ? h("p", null, "This review has no discussion thread yet.") : null, model && !anchor && threadAuthors(model).has(session.viewer?.toLowerCase()) && session.outbox?.supports?.(9) && h("button", {
@@ -5814,7 +5833,7 @@ function apply(ctx) {
 			"data-el-review": "",
 			className: "el-review-thread-entry el-review-thread-intro",
 			"aria-label": "Review conversation"
-		}, back, h("h1", { "data-el-page-title": "" }, model.title), h("p", { className: "el-thread-meta" }, [model.branchName || model.repoAddress, model.commit.slice(0, 12)].join(" · ")), h("div", { style: styles.row }, (!NativeWorkspace || !ctx.conversation.registerAccessory) && ctx.navigation?.open && h(OpenThreadButton, {
+		}, back, h("h1", { "data-el-page-title": "" }, model.title), h("p", { className: "el-thread-meta" }, [model.branchName || model.repoAddress, model.commit.slice(0, 12)].join(" · ")), h("div", { style: styles.row }, (!NativeWorkspace || !conversation(ctx)?.registerAccessory) && navigation(ctx)?.open && h(OpenThreadButton, {
 			session,
 			scope,
 			channel: model.channelId,
@@ -5827,7 +5846,7 @@ function apply(ctx) {
 			channel: model.channelId,
 			thread: anchor.id,
 			reviewId: model.id
-		}, "Open in Channels"), !ctx.navigation?.open && h("button", {
+		}, "Open in Channels"), !navigation(ctx)?.open && h("button", {
 			type: "button",
 			"data-el-button": "outline",
 			onClick: () => setLegacy(true)
@@ -5861,12 +5880,12 @@ function apply(ctx) {
 				}
 			]
 		}));
-		return h("div", { className: "el-review-hosted-thread" }, card, h(NativeThread, {
+		return h("div", { className: "el-review-hosted-thread" }, card, NativeThread ? h(NativeThread, {
 			session,
 			scope,
 			channelId: model.channelId,
 			messageId: anchor.id
-		}));
+		}) : null);
 	}
 	function ThreadPanel(props) {
 		return h("div", {

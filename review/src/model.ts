@@ -67,6 +67,10 @@ function parseComment(event: SignedEvent): ReviewComment {
   };
 }
 
+/** A review with its channel: every review opened from a channel has one. */
+export const inChannel = <R extends Readonly<{ channelId: string | null }>>(review: R): review is R & Readonly<{ channelId: string }> =>
+  Boolean(review.channelId);
+
 /** The people who may resolve or reopen a discussion. */
 type ThreadActors = Readonly<{ owner: string | null; author: string }>;
 

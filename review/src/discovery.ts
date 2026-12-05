@@ -3,11 +3,11 @@
 import { COMMIT, HEX64, REVIEW_PROTOCOL, REVIEW_THREAD, isHex64 } from "./constants";
 import { bundleVerdict, parseBundle } from "./bundles";
 import { byTime, roles, tag, tags } from "./events";
-import { reviewActors, reviewModel, signedChangeAuthor } from "./model";
+import { inChannel, reviewActors, reviewModel, signedChangeAuthor } from "./model";
 import { parseReviewOpen, reviewOpenSatisfied } from "./review-open";
 import { SERVICE_KEYS } from "./service-keys";
 import type {
-  ChannelEvent, EventInput, ReadFilter, Review, ReviewBundle, ReviewReader, SignedEvent, ThreadReview, ViewerReader,
+  ChannelEvent, ChannelReview, EventInput, ReadFilter, Review, ReviewBundle, ReviewReader, SignedEvent, ThreadReview, ViewerReader,
 } from "./types";
 import * as VisualReview from "./visual-review";
 import { isObject } from "./visual-review/protocol";
@@ -296,7 +296,7 @@ export async function readConfirmedReviews(session: ReviewReader, filters: reado
 }
 
 /** A review root's thread: its model, the events it was read from, and the thread's first message (or null). */
-export type ReviewThreadLink = Readonly<{ model: Review; related: readonly SignedEvent[]; anchor: SignedEvent | null }>;
+export type ReviewThreadLink = Readonly<{ model: ChannelReview; related: readonly SignedEvent[]; anchor: SignedEvent | null }>;
 
 // The coding-session association may point at a completely different conversation.
 // Only a signed request/root pair, a scoped worker receipt, or an authorized standalone anchor opens the review thread.
@@ -312,6 +312,8 @@ export async function resolveReviewThread(session: ReviewReader, root: SignedEve
   ]);
   if (related.filter((event) => ![1, 9].includes(event.kind)).length >= limit || [1, 9].some((kind) => related.filter((event) => event.kind === kind).length >= limit)) throw new Error("Review thread links could not be verified from the available history.");
   const model = reviewModel(root, related);
+  // The model's channel is the root's `h` tag, checked above.
+  if (!inChannel(model)) throw new Error("This review has no unique channel.");
   const direct = markedId(root, "review-request");
   const issuers = new Set([model.author, model.owner, model.changeAuthor, ...servicePubkeys]);
   const receipts = related.filter((event) => issuers.has(event.pubkey) && event.kind === 9 && markedId(event, "review-root") === model.id && roles(event).includes("review-open-result"));

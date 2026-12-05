@@ -47,6 +47,10 @@ export type PluginTarget = Readonly<{
 /** What navigation.open answers; Reviews reads only whether it opened. */
 export type OpenResult = Readonly<{ status: string }>;
 
+/** A channel as Buzz lists it, with the viewer's membership (Buzz's ChannelSummary has it; the vendored SDK's does not). */
+export type ReviewChannel = ReturnType<RelaySnapshot["session"]["channels"]["list"]>["channels"][number] &
+  Readonly<{ viewerMembership?: Readonly<{ pubkey: string; joined: boolean }> }>;
+
 /** ctx.navigation as Reviews calls it. */
 export type ReviewNavigation = Readonly<{ open?: (target: ConversationTarget | PluginTarget) => Promise<OpenResult> }>;
 
@@ -71,15 +75,29 @@ export type ConversationWorkspaceProps = Readonly<{
   detail?: Readonly<{ target: string; rootId?: string }>;
 }>;
 
-/** ctx.conversation's ui with Channels' Workspace (absent until Channels provides it). */
-export type ConversationUi = Conversation["ui"] & Readonly<{ Workspace?: ComponentType<ConversationWorkspaceProps> }>;
+/** Buzz's EmbeddedThreadProps as Reviews passes them: without `channelName`, which Buzz's type requires. */
+export type ReviewThreadProps = Readonly<{
+  session: RelaySnapshot["session"];
+  scope: string;
+  channelId: string;
+  messageId: string;
+}>;
 
-/** ctx.conversation with its ui as Reviews reads it. */
-export type ReviewConversation = Omit<Conversation, "ui"> & { ui?: ConversationUi };
+/** ctx.conversation's ui with Channels' Workspace (absent until Channels provides it), and its Thread as Reviews renders it. */
+export type ConversationUi = Omit<Conversation["ui"], "Thread"> & Readonly<{
+  Thread?: ComponentType<ReviewThreadProps>;
+  Workspace?: ComponentType<ConversationWorkspaceProps>;
+}>;
+
+/** ctx.conversation with its ui as Reviews reads it; a Buzz before message renderers and accessories lacks them. */
+export type ReviewConversation = Omit<Conversation, "ui" | "registerMessage" | "registerAccessory"> &
+  Partial<Pick<Conversation, "registerMessage" | "registerAccessory">> & { ui?: ConversationUi };
 
 /** ctx.conversation, read when called, as `ctx.conversation` was. */
 export function conversation(ctx: Context): ReviewConversation | undefined {
-  // Untyped boundary: Buzz's conversation ui has Workspace (service.tsx), the vendored SDK's type does not.
+  // Untyped boundary: Buzz's conversation ui has Workspace (service.tsx), the vendored SDK's type does not; Reviews
+  // renders ui.Thread without the channelName Buzz's type asks for (it always has), and checks registerMessage and
+  // registerAccessory before calling them, for Buzz versions without them.
   return ctx.conversation as ReviewConversation | undefined;
 }
 

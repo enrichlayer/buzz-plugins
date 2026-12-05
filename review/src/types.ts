@@ -84,11 +84,14 @@ export type Review = ReviewBase & {
   frameDecisions: FrameDecisionMap<ReviewComment>;
 };
 
+/** A review in a channel: every review read from a channel has its `h` tag. */
+export type ChannelReview = Review & { channelId: string };
+
 /** A review as the workspace shows it: with the connected identity. */
 export type ViewedReview = Review & { viewer?: string | undefined };
 
 /** A review found in a thread (reviewsInThread), with the events it was read from. */
-export type ThreadReview = Review & { related: readonly SignedEvent[]; hasVisual?: boolean };
+export type ThreadReview = ChannelReview & { related: readonly SignedEvent[]; hasVisual?: boolean };
 
 /** One row of a parsed diff (parseDiff). */
 export type DiffLine =
