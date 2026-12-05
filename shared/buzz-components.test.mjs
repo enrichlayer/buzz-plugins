@@ -112,7 +112,8 @@ test("one plugin's change changes only its own hash: EL Hub's files and every ot
   assert.equal(after.files.hub, read("hub", "plugin.js"));
   assert.deepEqual(versionProblems(recorded, after.versions), []);
   const hubRelease = plan(changed, bumped, undefined, latestTable(bumped));
-  assert.match(hubRelease.files.hub, /"enrichlayer\.linear":"1\.1\.0"/);
+  const [major, minor] = recorded.plugins["enrichlayer.linear"].version.split(".").map(Number);
+  assert.ok(hubRelease.files.hub.includes(`"enrichlayer.linear":"${major}.${minor + 1}.0"`));
 });
 
 test("this tree against origin/main: every changed plugin bumped, no bump without a change (npm run bump)", () => {

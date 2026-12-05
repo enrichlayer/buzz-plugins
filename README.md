@@ -705,7 +705,12 @@ saving the key. Never put a key in a checkout, conversation or bug report.
 
 ### Team boards and hidden lanes
 
-The menu beside **List / Board** picks the board: **My issues** (your assigned
+The page has one toolbar row: a search field (press Enter to search; **×** clears
+the search and goes back to the board), **List / Board**, and **View**. **View**
+holds **Include closed**, the lanes you have hidden and, on the board, how to move
+cards. **Jump to lane** sits at the end of the board's caption line.
+
+The menu beside the **Linear** title picks the board: **My issues** (your assigned
 issues, the default) or any team your key can see, named with the prefix of its
 issue IDs, such as **Growth · GRO**. Your own teams come first. A team
 board shows all of that team's issues with its own lanes, pages like My issues,
@@ -713,10 +718,13 @@ and keeps **Include closed**, search (within the team) and the card Move menu.
 
 Each lane's **⋯** button has **Hide lane**. Hidden lanes leave the board and
 **Jump to lane**, and the same states are hidden as groups in the List view
-(search results still list every match). **N hidden** next to the board options
-lists them, each with **Show**, plus **Show all**. Hiding never changes
+(search results still list every match). **View** shows how many lanes are
+hidden and lists them, each with **Show**, plus **Show all**. Hiding never changes
 anything in Linear. The chosen board and each board's hidden lanes are kept on
 this device under `enrichlayer.linear.board-prefs.v1`.
+
+Empty lanes keep their full width and say **No issues**. The **Compact empty
+lanes** option was removed in v1.1.0; hide a lane you do not need instead.
 
 ## Checks and licenses
 

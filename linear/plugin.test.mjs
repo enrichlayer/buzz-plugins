@@ -375,8 +375,9 @@ async function settle(condition, label) {
   assert.ok(condition(), `${label}: ${document.querySelector("main").textContent.slice(0, 400)}`);
 }
 const lanes = () => [...document.querySelectorAll("[data-linear-state]")].map((lane) => lane.dataset.linearState);
-const jumpOptions = () => [...[...document.querySelectorAll(".el-board-tools label")].find((label) => label.textContent.startsWith("Jump to lane")).querySelectorAll("option")]
-  .filter((option) => option.value).map((option) => option.value);
+const jumpOptions = () => [...document.querySelectorAll(".el-board-nav .el-jump .el-menu-item")].map((button) => button.value);
+const viewButton = () => document.querySelector(".el-view-menu > summary");
+const scopeItems = () => [...document.querySelectorAll(".el-scope .el-menu-item")];
 const buttonNamed = (text, root = document) => [...root.querySelectorAll("button")].find((button) => button.textContent === text || button.getAttribute("aria-label") === text);
 function choose(select, value) {
   select.value = value;
@@ -407,7 +408,7 @@ function pageHarness(t, api) {
   return { open, reopen };
 }
 
-test("Board: hide a lane from its ⋯ menu, N hidden restores it, and the choice survives a reload", async (t) => {
+test("Board: hide a lane from its ⋯ menu, the View menu restores it, and the choice survives a reload", async (t) => {
   const api = linearApi();
   const { open, reopen } = pageHarness(t, api);
   await open();
@@ -423,28 +424,32 @@ test("Board: hide a lane from its ⋯ menu, N hidden restores it, and the choice
   await React.act(async () => buttonNamed("Hide lane", draft).click());
   assert.deepEqual(lanes(), ["Todo"]);
   assert.deepEqual(jumpOptions(), ["Todo"]);
-  const hidden = document.querySelector(".el-board-tools .el-hidden-lanes summary");
-  assert.equal(hidden.textContent, "1 hidden");
-  assert.equal(hidden.getAttribute("aria-label"), "1 hidden lane");
-  assert.equal(document.activeElement, hidden, "focus moves to the hidden-lanes control");
+  // The View button counts hidden lanes and holds them; focus moves there after hiding.
+  assert.equal(viewButton().getAttribute("aria-label"), "View options, 1 hidden lane");
+  assert.equal(viewButton().querySelector(".el-count").textContent, "1");
+  assert.ok(document.querySelector(".el-view-menu .el-hidden-lanes"), "the View menu lists hidden lanes");
+  assert.equal(document.activeElement, viewButton(), "focus moves to the View button");
   assert.deepEqual(savedPrefs().hidden, { mine: ["Draft"] });
   assert.ok(!api.requests.some((request) => /Move|Update/.test(request.name)), "hiding never writes to Linear");
 
-  // List view hides the same lane's group and shows the same control.
+  // List view hides the same lane's group and shows the same View menu.
   await React.act(async () => buttonNamed("List").click());
   assert.deepEqual([...document.querySelectorAll(".el-assignment-group .el-group-head .el-state")].map((node) => node.textContent), ["Todo"]);
-  assert.equal(document.querySelector(".el-section-bar .el-hidden-lanes summary").textContent, "1 hidden");
+  assert.equal(viewButton().getAttribute("aria-label"), "View options, 1 hidden lane");
+  assert.ok(document.querySelector(".el-view-menu .el-hidden-lanes"));
 
   await reopen();
   await React.act(async () => buttonNamed("Board").click());
   await settle(() => lanes().length > 0, "board after reload");
   assert.deepEqual(lanes(), ["Todo"]);
   const menu = document.querySelector(".el-hidden-lanes");
-  assert.deepEqual([...menu.querySelectorAll(".el-move-menu button")].map((button) => button.getAttribute("aria-label") ?? button.textContent), ["Show Draft", "Show all"]);
+  assert.deepEqual([...menu.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent), ["Show Draft", "Show all"]);
   await React.act(async () => buttonNamed("Show Draft", menu).click());
   assert.deepEqual(lanes(), ["Draft", "Todo"]);
   assert.deepEqual(jumpOptions(), ["Draft", "Todo"]);
   assert.equal(document.querySelector(".el-hidden-lanes"), null);
+  assert.equal(viewButton().getAttribute("aria-label"), "View options");
+  assert.equal(document.activeElement, viewButton(), "showing the last lane returns focus to the View button");
   assert.deepEqual(savedPrefs().hidden, {});
 });
 
@@ -455,13 +460,17 @@ test("Team board: the switch reads one team's issues, keeps its own hidden lanes
   await open();
   await React.act(async () => buttonNamed("Board").click());
   await settle(() => lanes().length > 0, "my board");
-  const scope = document.querySelector("select.el-scope");
+  const scope = document.querySelector("[data-el-page-header] .el-scope");
+  assert.equal(scope.querySelector("summary").textContent, "My issues");
   // Teams by name and issue-ID prefix; the viewer's own teams first.
-  assert.deepEqual([...scope.options].map((option) => option.textContent), ["My issues", "Engineering · ENG", "Growth · GRO"]);
-  assert.deepEqual([...scope.querySelectorAll("optgroup")].map((group) => group.label), ["Your teams", "Other teams"]);
-  assert.equal(scope.value, "mine");
+  assert.deepEqual(scopeItems().map((item) => item.textContent), ["My issues", "Engineering · ENG", "Growth · GRO"]);
+  assert.deepEqual([...scope.querySelectorAll(".el-menu-group-label")].map((group) => group.textContent), ["Your teams", "Other teams"]);
+  assert.deepEqual(scopeItems().map((item) => item.getAttribute("aria-current")), ["true", null, null]);
 
-  await React.act(async () => choose(scope, "team-g"));
+  await React.act(async () => scope.querySelector("summary").click());
+  await React.act(async () => buttonNamed("Growth · GRO", scope).click());
+  assert.equal(scope.open, false, "picking a scope closes the menu");
+  assert.equal(document.querySelector(".el-scope summary").textContent, "Growth · GRO");
   await settle(() => /Growth · 3 loaded/.test(document.querySelector(".el-board-nav h2")?.textContent ?? ""), "team caption");
   const read = api.requests.find((request) => request.name === "TeamIssues");
   assert.deepEqual(read.variables, { filter: { team: { id: { eq: "team-g" } }, state: { type: { nin: ["completed", "canceled"] } } }, after: null });
@@ -488,10 +497,41 @@ test("Team board: the switch reads one team's issues, keeps its own hidden lanes
   // The scope is remembered; switching back brings back My issues' own hidden lanes.
   await reopen();
   await settle(() => /Growth · 3 loaded/.test(document.querySelector(".el-section-bar h2")?.textContent ?? ""), "remembered team scope");
-  await React.act(async () => choose(document.querySelector("select.el-scope"), "mine"));
+  await React.act(async () => buttonNamed("My issues", document.querySelector(".el-scope")).click());
   await React.act(async () => buttonNamed("Board").click());
   await settle(() => /Assigned to me/.test(document.querySelector(".el-board-nav h2")?.textContent ?? "") && lanes().length > 0, "back to my issues");
   assert.deepEqual(lanes(), ["Todo"]);
-  assert.equal(document.querySelector(".el-hidden-lanes summary").textContent, "1 hidden");
+  assert.equal(viewButton().getAttribute("aria-label"), "View options, 1 hidden lane");
   assert.equal(savedPrefs().team, null);
+});
+
+test("Toolbar: the View menu holds Include closed and the drag help, and × clears a search", async (t) => {
+  const api = linearApi();
+  const { open } = pageHarness(t, api);
+  await open();
+  await React.act(async () => buttonNamed("Board").click());
+  await settle(() => lanes().length > 0, "board lanes");
+  const check = (name) => document.querySelector(`.el-view-menu input[aria-label="${name}"]`);
+  assert.equal(document.querySelector(".el-view-menu .el-menu-note").textContent, "Drag a card, or open its Move menu to reorder it or change its workflow state.");
+  // Compact empty lanes is gone: empty lanes keep their full width and say so.
+  assert.equal(check("Compact empty lanes"), null);
+  assert.equal(document.querySelector("[data-compact]"), null);
+  assert.ok([...document.querySelectorAll(".el-column-empty")].every((note) => note.textContent === "No issues"));
+  await React.act(async () => check("Include closed issues (completed and canceled)").click());
+  assert.equal(check("Include closed issues (completed and canceled)").checked, true);
+
+  // Search: Enter submits the field; × clears it and returns to My issues.
+  const input = document.querySelector('input[aria-label="Search Linear issues"]');
+  assert.equal(document.querySelector(".el-search-clear"), null);
+  assert.equal(buttonNamed("Search"), undefined, "no separate Search button");
+  // React was loaded before this jsdom window existed, so it notices typed text through its keyup polyfill.
+  const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+  await React.act(async () => { input.focus(); setValue.call(input, "drag"); input.dispatchEvent(new window.Event("input", { bubbles: true })); input.dispatchEvent(new window.Event("keyup", { bubbles: true })); });
+  assert.ok(document.querySelector(".el-search-clear"), "× shows once the field has text");
+  await React.act(async () => input.form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+  await settle(() => /Results for “drag”/.test(document.querySelector("[data-el-section-title]")?.textContent ?? ""), "search results");
+  await React.act(async () => buttonNamed("Clear search and show my issues").click());
+  await settle(() => /Assigned to me/.test(document.querySelector("[data-el-section-title]")?.textContent ?? ""), "back to my issues");
+  assert.equal(input.value, "");
+  assert.equal(document.activeElement, input, "focus stays in the search field");
 });
