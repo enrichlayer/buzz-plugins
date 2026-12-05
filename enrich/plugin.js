@@ -477,6 +477,8 @@ ${R} [data-el-enrich] .el-enrich-section { padding: var(--space-3, .75rem) 0; bo
 ${R} [data-el-enrich] .el-enrich-section p { margin: 0; white-space: pre-line; }
 ${R} [data-el-enrich] .el-enrich-entry { display: grid; gap: var(--space-half, .125rem); padding: var(--space-1h, .375rem) 0; }
 ${R} [data-el-enrich] .el-enrich-entry-title { font-weight: var(--type-weight-semibold, 500); }
+${R} [data-el-enrich] .el-enrich-entry-title a { color: inherit; text-decoration: none; }
+${R} [data-el-enrich] .el-enrich-entry-title a:hover { text-decoration: underline; text-decoration-color: var(--border-prominent, #c9c9c9); }
 ${R} [data-el-enrich] .el-enrich-entry-body { color: var(--text-subtle, #525252); white-space: pre-line; }
 ${R} [data-el-enrich] .el-enrich-chips { display: flex; flex-wrap: wrap; gap: var(--space-1h, .375rem); margin: 0; padding: 0; list-style: none; }
 ${R} [data-el-enrich] .el-enrich-chips li { padding: var(--space-half, .125rem) var(--space-2, .5rem); border-radius: var(--radius-pill, 9999px); background: var(--affordance-subtle, #f5f5f6); font-size: var(--text-caption, .75rem); }
@@ -664,7 +666,7 @@ export function apply(ctx) {
           h("div", { style: { minWidth: 0 } }, h("h1", null, summary.name), summary.headline ? h("p", null, summary.headline) : null, summary.location ? h("p", null, summary.location) : null)),
         h("p", { className: "el-enrich-links" },
           summary.linkedinUrl ? h("a", { href: summary.linkedinUrl, target: "_blank", rel: "noopener noreferrer" }, "Open LinkedIn profile") : null,
-          h("span", null, `Looked up ${timeAgo(entry.at)} by ${entry.label}`),
+          h("span", null, `Looked up ${timeAgo(entry.at)} · ${entry.label}`),
           summary.updatedAt ? h("span", null, `Enrich Layer data from ${formatDate(summary.updatedAt.slice(0, 7))}`) : null,
           lookup?.state === "loading" ? h("span", { role: "status" }, "Refreshing…") : null),
         profileSections(entry.profile).map((section) => h(Section, { key: section.title, section }))) : null);
