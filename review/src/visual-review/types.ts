@@ -85,7 +85,7 @@ export type Supporting = Readonly<{
   motion: Readonly<{ title: string; video: FrameFile; poster?: FrameFile; durationMs?: number }>[];
   qa: Readonly<{
     status?: string;
-    actions: (Readonly<{ workflow?: string; viewport?: string; routePath?: string; state?: string; kind?: string; status?: string; error?: string }> | null)[];
+    actions: (Readonly<{ workflow?: string; viewport?: string; routePath?: string; state?: string; kind?: string; status?: string; error?: string }>)[];
   }>;
   improveRun: Readonly<{
     rounds: Readonly<{

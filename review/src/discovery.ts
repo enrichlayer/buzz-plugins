@@ -51,10 +51,10 @@ export async function discoverReviewPage(session: ViewerReader, channel: string,
 }
 
 /** Reads confirmed events for a list of filters. */
-type ReadEvents = (filters: ReadFilter[]) => Promise<readonly SignedEvent[]>;
+type ReadEvents = (filters: ReviewFilter[]) => Promise<readonly SignedEvent[]>;
 
 // A clipped history can omit either a head update or an earlier reviewer request.
-export async function readFeedMemberHistory(read: ReadEvents, ids: string[], channels: string[]) {
+export async function readFeedMemberHistory(read: ReadEvents, ids: string[], channels: readonly (string | null)[]) {
   const limit = 500;
   const updates = [1619, 1630, 1631, 1632, 1633];
   const events = await read([
@@ -135,7 +135,7 @@ export async function readReviewDecisionFeed(session: ViewerReader, channelIds: 
   const viewer = session.viewer.toLowerCase();
   const channels = new Set(channelIds);
   if (!channels.size) return { status: "ready", items: [], limited: false };
-  const read = (filters: ReadFilter[]) => readConfirmedReviews(session, filters);
+  const read = (filters: ReviewFilter[]) => readConfirmedReviews(session, filters);
   const limit = 50;
   const requestedFrom = audience === "team" ? {} : { "#p": [viewer] };
   const events = await read([
@@ -253,29 +253,45 @@ export function reviewThreadInput(model: Review, viewer: string | null | undefin
       ["t", REVIEW_PROTOCOL], ["t", REVIEW_THREAD]] };
 }
 
-/** A filter read by reference and checked against its one channel here (readConfirmedReviews). */
-type ScopedFilter = ReadFilter & Readonly<{ "#e": readonly string[]; "#h": readonly string[] }>;
-const isScoped = (f: ReadFilter): f is ScopedFilter => Boolean(f.kinds?.length === 1 && f.kinds[0] === 9 && f["#e"] && f["#h"]);
+/**
+ * Channel messages read by reference and checked against their channels here (readConfirmedReviews): `#h` never
+ * reaches the relay, so it may name a review's missing channel (null), which no channel tag with a value matches.
+ */
+export type ScopedReviewFilter = Readonly<{
+  kinds: readonly [9];
+  ids?: readonly string[];
+  "#e": readonly string[];
+  "#h": readonly (string | null)[];
+  "#t"?: readonly string[];
+  limit: number;
+}>;
+/** A relay filter, or channel messages read by reference. */
+export type ReviewFilter = ReadFilter | ScopedReviewFilter;
+// Every ScopedReviewFilter passes this check, so a filter that fails it is a relay filter.
+const isScoped = (f: ReviewFilter): f is ScopedReviewFilter => Boolean(f.kinds?.length === 1 && f.kinds[0] === 9 && f["#e"] && f["#h"]);
+const isRelayFilter = (f: ReviewFilter): f is ReadFilter => !isScoped(f);
 
-export async function readConfirmedReviews(session: ReviewReader, filters: readonly ReadFilter[]): Promise<readonly SignedEvent[]> {
+export async function readConfirmedReviews(session: ReviewReader, filters: readonly ReviewFilter[]): Promise<readonly SignedEvent[]> {
   // The hosted relay can return zero rows for a combined #e and #h
   // query even when both match. Read by reference and enforce the
   // original single-channel constraint before exposing any record.
   const scoped = filters.filter(isScoped);
   if (scoped.length) {
-    const rest = filters.filter(f => !isScoped(f));
+    const rest = filters.filter(isRelayFilter);
     const batches: (readonly SignedEvent[])[] = await Promise.all(scoped.map(async f => {
       const { "#h": channels, ...reference } = f;
       const rows = await readConfirmedReviews(session, [reference]);
-      if (f.limit !== undefined && rows.length >= f.limit) throw new Error("Review history may be truncated.");
+      if (rows.length >= f.limit) throw new Error("Review history may be truncated.");
       return rows.filter(e => e.kind === 9 && channels.some(c => channelTag(e, c)) &&
         tags(e, "e").some(t => f["#e"].includes(t[1])));
     }));
     if (rest.length) batches.push(await readConfirmedReviews(session, rest));
     return [...new Map(batches.flat().map(e => [e.id, e])).values()];
   }
-  if (typeof session.readRemote === "function") return session.readRemote(filters, { fresh: true });
-  const events: readonly SignedEvent[] = await session.read(filters, { fresh: true });
+  // No scoped filter is left here (the branch above returned), so every filter is a relay filter.
+  const relayFilters = filters.filter(isRelayFilter);
+  if (typeof session.readRemote === "function") return session.readRemote(relayFilters, { fresh: true });
+  const events: readonly SignedEvent[] = await session.read(relayFilters, { fresh: true });
   return events.filter((event) => !event.pending && (!event.delivery || event.delivery === "seen" || event.delivery === "accepted"));
 }
 

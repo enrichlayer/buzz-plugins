@@ -276,7 +276,7 @@ function parseDiff(text) {
 		});
 	}
 	finish();
-	return files.filter((value) => value.path);
+	return files.filter((value) => Boolean(value.path));
 }
 function splitDiffRows(rows) {
 	const paired = [];
@@ -3172,21 +3172,23 @@ function reviewThreadInput(model, viewer) {
 	};
 }
 var isScoped = (f) => Boolean(f.kinds?.length === 1 && f.kinds[0] === 9 && f["#e"] && f["#h"]);
+var isRelayFilter = (f) => !isScoped(f);
 async function readConfirmedReviews(session, filters) {
 	const scoped = filters.filter(isScoped);
 	if (scoped.length) {
-		const rest = filters.filter((f) => !isScoped(f));
+		const rest = filters.filter(isRelayFilter);
 		const batches = await Promise.all(scoped.map(async (f) => {
 			const { "#h": channels, ...reference } = f;
 			const rows = await readConfirmedReviews(session, [reference]);
-			if (f.limit !== void 0 && rows.length >= f.limit) throw new Error("Review history may be truncated.");
+			if (rows.length >= f.limit) throw new Error("Review history may be truncated.");
 			return rows.filter((e) => e.kind === 9 && channels.some((c) => channelTag(e, c)) && tags$1(e, "e").some((t) => f["#e"].includes(t[1])));
 		}));
 		if (rest.length) batches.push(await readConfirmedReviews(session, rest));
 		return [...new Map(batches.flat().map((e) => [e.id, e])).values()];
 	}
-	if (typeof session.readRemote === "function") return session.readRemote(filters, { fresh: true });
-	return (await session.read(filters, { fresh: true })).filter((event) => !event.pending && (!event.delivery || event.delivery === "seen" || event.delivery === "accepted"));
+	const relayFilters = filters.filter(isRelayFilter);
+	if (typeof session.readRemote === "function") return session.readRemote(relayFilters, { fresh: true });
+	return (await session.read(relayFilters, { fresh: true })).filter((event) => !event.pending && (!event.delivery || event.delivery === "seen" || event.delivery === "accepted"));
 }
 async function resolveReviewThread(session, root, servicePubkeys = SERVICE_KEYS) {
 	const channel = tag(root, "h");
@@ -3560,6 +3562,17 @@ var styles = {
 	}
 };
 // src/apply.ts
+/** A repository's remembered checkout directory (writeCheckout stores only strings). */
+var checkoutDirectory = (value) => typeof value === "string" ? value : "";
+/** A loading error's diagnostic (loadLocalDiff puts the checkout's own output in `detail`). */
+var errorDetail = (error) => {
+	const detail = field(error, "detail");
+	return typeof detail === "string" ? detail : void 0;
+};
+/** A review with its channel: every review opened from a channel has one. */
+var inChannel = (review) => Boolean(review.channelId);
+/** Whether the diff is a provider's (its model names the provider). */
+var providerSide = (side) => Boolean(side.model.provider);
 var PAGE_ICON = "data:image/svg+xml," + encodeURIComponent("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M7 12h4m-2-2v4m5-2h4\"/></svg>");
 function apply(ctx) {
 	announceVersion();
@@ -3705,7 +3718,8 @@ function apply(ctx) {
 		const start = text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase());
 		return start < 0 ? text : h(React.Fragment, null, text.slice(0, start), h("mark", null, text.slice(start, start + query.length)), text.slice(start + query.length));
 	}
-	function DiffRow({ left, right, file, model, publish, split, highlighted = false, query }) {
+	function DiffRow({ left, right, file, split, highlighted = false, query, ...side }) {
+		const { model } = side;
 		const [anchor, setAnchor] = useState(null);
 		const [open, setOpen] = useState(false);
 		const oldAnchor = left?.oldLine ? {
@@ -3758,28 +3772,28 @@ function apply(ctx) {
 		} }, file.oldPath !== null && h("span", { className: "el-review-gutter" }, oldButton, h("span", { className: "el-review-number" }, left?.oldLine ?? right?.oldLine ?? "")), file.newPath !== null && h("span", { className: "el-review-gutter" }, newButton, h("span", { className: "el-review-number" }, right?.newLine ?? left?.newLine ?? "")), h("code", {
 			style: styles.code,
 			"data-change": (right ?? left)?.type
-		}, highlightMatch((right ?? left)?.text ?? "", highlighted && query))), threads.map((thread) => h(Discussion, {
+		}, highlightMatch((right ?? left)?.text ?? "", highlighted && query))), threads.map((thread) => providerSide(side) ? null : h(Discussion, {
 			key: thread.root.id,
 			thread,
-			model,
-			publish
+			model: side.model,
+			publish: side.publish
 		})), anchor ? h(CommentForm, {
 			label: `Comment on ${anchor.path} ${anchor.side} line ${anchor.line}`,
 			visible: open,
 			onCancel: () => setOpen(false),
 			finding: true,
 			destination: model.provider,
-			onSend: (content) => publish(model.provider ? {
+			onSend: (content) => providerSide(side) ? side.publish({
 				action: "comment",
 				content,
 				anchor
-			} : reviewEventInput(model, model.viewer, {
+			}) : side.publish(reviewEventInput(side.model, side.model.viewer, {
 				content,
 				anchor
 			}))
 		}) : null);
 	}
-	function FileDiff({ file, model, publish, split, query, highlightSourceIndex = null }) {
+	function FileDiff({ file, split, query, highlightSourceIndex = null, ...side }) {
 		const [expandEmptySide, setExpandEmptySide] = useState(false);
 		const oneSide = file.oldPath === null ? "New file · no previous contents" : file.newPath === null ? "Deleted file · no new contents" : null;
 		const sideBySide = split && (!oneSide || expandEmptySide);
@@ -3810,8 +3824,7 @@ function apply(ctx) {
 				left,
 				right,
 				file,
-				model,
-				publish,
+				...side,
 				split: sideBySide,
 				query,
 				highlighted: highlightSourceIndex === index
@@ -3848,6 +3861,13 @@ function apply(ctx) {
 	function FilePicker({ files, value, onChange }) {
 		const [filter, setFilter] = useState("");
 		const ref = useRef(null);
+		const close = () => {
+			const picker = ref.current;
+			if (picker) {
+				picker.open = false;
+				picker.querySelector("summary")?.focus();
+			}
+		};
 		return h("details", {
 			className: "el-file-picker",
 			ref,
@@ -3855,10 +3875,7 @@ function apply(ctx) {
 				if (e.currentTarget.open) e.currentTarget.querySelector("input")?.focus();
 			},
 			onKeyDown: (e) => {
-				if (e.key === "Escape") {
-					ref.current.open = false;
-					ref.current.querySelector("summary").focus();
-				}
+				if (e.key === "Escape") close();
 			}
 		}, h("summary", { "aria-label": "Changed file" }, decisionIcon("M4 2h5l3 3v9H4zM9 2v4h3"), h("span", { title: value }, value), decisionIcon("M4 6l4 4 4-4")), h("div", { className: "el-file-menu" }, h("input", {
 			type: "search",
@@ -3877,8 +3894,7 @@ function apply(ctx) {
 			"aria-pressed": f.path === value,
 			onClick: () => {
 				onChange(f.path);
-				ref.current.open = false;
-				ref.current.querySelector("summary").focus();
+				close();
 			}
 		}, f.path)), !files.some((f) => f.path.toLowerCase().includes(filter.toLowerCase())) ? h("p", { role: "status" }, "No matching files.") : null)));
 	}
@@ -3908,7 +3924,7 @@ function apply(ctx) {
 				setBusy(false);
 			}
 		}
-		const reportedAt = Number.isFinite(status?.createdAt) ? /* @__PURE__ */ new Date(status.createdAt * 1e3) : null;
+		const reportedAt = status && Number.isFinite(status.createdAt) ? /* @__PURE__ */ new Date(status.createdAt * 1e3) : null;
 		return h("section", {
 			"aria-label": "Submit review decision",
 			"data-head-decision": "",
@@ -4259,7 +4275,7 @@ function apply(ctx) {
 		});
 		const workspaceRef = useRef(null);
 		const [adapter, setAdapter] = useState("jj");
-		const [directory, setDirectory] = useState(() => readCheckouts()[tag(root, "a")] ?? "");
+		const [directory, setDirectory] = useState(() => checkoutDirectory(readCheckouts()[String(tag(root, "a"))]));
 		const [editingCheckout, setEditingCheckout] = useState(false);
 		const [localSource, setLocalSource] = useState(false);
 		const [diff, setDiff] = useState({
@@ -4414,7 +4430,7 @@ function apply(ctx) {
 		const model = React.useMemo(() => {
 			if (!snapshot.model) return null;
 			return {
-				...members.find((member) => member.id === snapshot.model.id) ?? reviewModel(root, snapshot.related ?? [], diffIdentity),
+				...members.find((member) => member.id === snapshot.model?.id) ?? reviewModel(root, snapshot.related ?? [], diffIdentity),
 				viewer: session.viewer
 			};
 		}, [
@@ -4456,11 +4472,12 @@ function apply(ctx) {
 			model?.mergeBase,
 			useHosted
 		]);
-		async function publish(input, verification = model) {
+		async function publish(input, verification) {
+			if (!model) return null;
 			setNotice("");
 			try {
 				if (publishUnavailable) throw new Error("The linked review thread is unavailable. Check the thread before posting.");
-				if (!session.outbox.supports(9)) throw new Error("This relay does not accept stock Buzz review messages.");
+				if (!session.outbox?.supports(9)) throw new Error("This relay does not accept stock Buzz review messages.");
 				if (threadId) {
 					const current = await resolveReviewThread(session, root, servicePubkeys);
 					if (ctx.relay.snapshot().session !== session) throw new Error("This review session changed. Reopen it before posting.");
@@ -4484,7 +4501,7 @@ function apply(ctx) {
 							]
 						]
 					};
-				} else await verifyReviewConversation(session, verification);
+				} else await verifyReviewConversation(session, verification ?? model);
 				const id = await session.outbox.send(input);
 				setNotice(`Signed event ${id.slice(0, 12)} queued. Refresh does not prove relay acceptance.`);
 				await load();
@@ -4540,7 +4557,7 @@ function apply(ctx) {
 				if (diffGeneration.current === current) setDiff({
 					status: "error",
 					message: error instanceof Error ? error.message : String(error),
-					detail: error?.detail,
+					detail: errorDetail(error),
 					files: []
 				});
 			} finally {
@@ -4613,7 +4630,7 @@ function apply(ctx) {
 		useEffect(() => {
 			const page = workspaceRef.current;
 			const nav = page?.querySelector(".el-review-overview");
-			if (!nav || typeof ResizeObserver !== "function") return void 0;
+			if (!page || !nav || typeof ResizeObserver !== "function") return void 0;
 			const measure = () => page.style.setProperty("--el-review-overview-height", nav.offsetHeight + "px");
 			measure();
 			const observer = new ResizeObserver(measure);
@@ -4644,7 +4661,7 @@ function apply(ctx) {
 		]);
 		const visualShots = visual.status === "ready" ? visual.shots : [];
 		const submissions = React.useMemo(() => {
-			if (!model || visual.status !== "ready" || visual.freshness !== "current") return [];
+			if (!model || !inChannel(model) || visual.status !== "ready" || visual.freshness !== "current") return [];
 			const context = {
 				review: model,
 				run: visual.message,
@@ -4667,13 +4684,14 @@ function apply(ctx) {
 			threadId
 		]);
 		async function saveVisualFeedback(action, value) {
-			if (visual.status !== "ready" || visual.freshness !== "current" || visual.document.skippedShots) throw new Error("Open the complete current capture to save feedback.");
+			if (!model || visual.status !== "ready" || visual.freshness !== "current" || visual.document.skippedShots) throw new Error("Open the complete current capture to save feedback.");
 			const confirmed = await readReviewById(session, model.channelId, model.id);
 			const history = await readFeedMemberHistory((filters) => readConfirmedReviews(session, filters), [model.id], [model.channelId]);
 			if (!history) throw new Error("The complete review history is unavailable. Refresh before saving feedback.");
 			const current = reviewModel(confirmed, history);
 			const selection = selectVisualReview(visualReviewMessages(history, current, visualReviewSigners(current, servicePubkeys)), current.commit);
 			if (!selection?.atHead || selection.message.id !== visual.message.id || ctx.relay.snapshot().session !== session) throw new Error("This capture or review session changed. Refresh before saving feedback.");
+			if (!inChannel(current)) throw new Error("This review does not belong to the selected channel.");
 			const input = visualFeedbackInput({
 				review: current,
 				run: selection.message,

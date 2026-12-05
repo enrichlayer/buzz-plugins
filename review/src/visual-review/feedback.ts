@@ -90,7 +90,7 @@ function validateFeedback(value: unknown, document: VisualReviewDocument): Visua
   });
   return { version: 1, kind: FEEDBACK_KIND, verdict, summary: summary.trim(), pins, findingResponses };
 }
-export function visualFeedbackInput(context: FeedbackContext, signer: string, action: unknown, value: unknown): EventInput {
+export function visualFeedbackInput(context: FeedbackContext, signer: string | undefined, action: unknown, value: unknown): EventInput {
   const { review, run, document, actors } = context;
   check(ID.test(review.id) && ID.test(run.id) && review.commit === run.commit && run.commit === document.change.commit && actors.has(signer) && oneOf(actions, action), "Only an authorized reviewer of this exact captured head can save feedback.");
   const feedback = validateFeedback(value, document);

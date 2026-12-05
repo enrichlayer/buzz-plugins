@@ -97,9 +97,9 @@ export type DiffLine =
   | Readonly<{ type: "old"; oldLine: number; newLine?: undefined; text: string }>
   | Readonly<{ type: "new"; oldLine?: undefined; newLine: number; text: string }>;
 
-/** One file of a parsed diff: a path on each side (null for an added or deleted file) and its rows. */
+/** One file of a parsed diff: its path, the path on each side (null for an added or deleted file) and its rows. */
 export type DiffFile = {
-  path: string | null;
+  path: string;
   rows: DiffLine[];
   oldPath?: string | null;
   newPath?: string | null;

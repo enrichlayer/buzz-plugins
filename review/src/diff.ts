@@ -10,8 +10,13 @@ export async function sha256(text: string) {
 }
 
 /** One search match: a row of one file, and with includeLine the matching lines of that row. */
-export type DiffMatch = { filePath: string | null; sourceIndex: number; rows?: DiffLine[] };
+export type DiffMatch = { filePath: string; sourceIndex: number; rows?: DiffLine[] };
 
+/** A match with its matching lines (searchDiff with includeLine). */
+export type LineMatch = DiffMatch & { rows: DiffLine[] };
+
+export function searchDiff(files: readonly DiffFile[], query: string, split: boolean, limit: number, includeLine: true): { matches: LineMatch[]; truncated: boolean };
+export function searchDiff(files: readonly DiffFile[], query: string, split?: boolean, limit?: number, includeLine?: boolean): { matches: DiffMatch[]; truncated: boolean };
 export function searchDiff(files: readonly DiffFile[], query: string, split = false, limit = 200, includeLine = false) {
   const needle = query.toLocaleLowerCase();
   const matches: DiffMatch[] = [];
@@ -179,10 +184,14 @@ export async function computeDiffIdentity(host: ReviewHost | null | undefined, d
   };
 }
 
+/** A file while parseDiff reads it. */
+type ParsingFile = Omit<DiffFile, "path"> & { path: string | null };
+
 export function parseDiff(text: unknown): DiffFile[] {
   if (typeof text !== "string" || text.length > MAX_DIFF) throw new Error("This diff is too large to show.");
-  const files: DiffFile[] = [];
-  let file: DiffFile | null = null;
+  // A file's path is null until its +++ line names it; files without one are dropped.
+  const files: ParsingFile[] = [];
+  let file: ParsingFile | null = null;
   let oldLine = 0;
   let newLine = 0;
   let lines = 0;
@@ -233,7 +242,7 @@ export function parseDiff(text: unknown): DiffFile[] {
     }
   }
   finish();
-  return files.filter((value) => value.path);
+  return files.filter((value): value is DiffFile => Boolean(value.path));
 }
 
 export function splitDiffRows(rows: readonly DiffLine[]) {

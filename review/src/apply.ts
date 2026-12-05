@@ -1,11 +1,12 @@
 // The Reviews page, its panels and the conversation accessories, on the host's React. One closure, as it was: the
 // components share the plugin's context, its React hooks and the review state they read.
 import type { Context } from "@buzz/author";
-import { bundleVerdict, bundleVerdictInput, parseBundle } from "./bundles";
+import type { ChangeEvent, FormEvent, ReactNode } from "react";
+import { bundleVerdict, bundleVerdictInput, parseBundle, type BundleVerdict } from "./bundles";
 import { HEX64, REVIEW_PANEL_ROUTE, REVIEW_PROTOCOL, REVIEW_THREAD, THREAD_PANEL } from "./constants";
 import { computeDiffIdentity, parseDiff, searchDiff, sha256, splitDiffRows } from "./diff";
 import {
-  ReviewUnavailable, channelTag, discoverReviewPage, markedId, readConfirmedReviews, readFeedMemberHistory, readReviewById,
+  ReviewUnavailable, type ScopedReviewFilter, channelTag, discoverReviewPage, markedId, readConfirmedReviews, readFeedMemberHistory, readReviewById,
   readReviewDecisionFeed, resolveReviewThread, reviewRoute, reviewThreadInput, reviewsInThread, threadAuthors, topLevelMessage,
   verifyReviewConversation,
 } from "./discovery";
@@ -17,17 +18,56 @@ import { displayBody, loadReviewDiff, providerCall, providerLinks, providerTarge
 import { parseReviewOpen, reviewOpenInput } from "./review-open";
 import {
   CHANGE_STATUS_TYPE, SERVICE_CONFIG_TYPE, SERVICE_KEYS, SERVICE_KEY_CHANNEL, SERVICE_ROOT_KEYS, serviceKeyConfig,
-  serviceKeyOverride, statusForReview, teamServiceTrust,
+  serviceKeyOverride, statusForReview, teamServiceTrust, type ReviewStatus,
 } from "./service-keys";
 import { markFileViewed, readCheckouts, viewedFiles, writeCheckout } from "./storage";
 import { BUZZ_COMPONENT_CSS, REVIEW_CSS, styles } from "./styles";
+import type {
+  BundleDecisionKind, DiffFile, DiffIdentities, DiffIdentity, DiffLine, EventInput, LineAnchor, Review, ReviewBundle,
+  RelaySession, ReviewDecisionKind, ReviewThread, SignedEvent, ViewedReview,
+} from "./types";
+import type { FeedbackAction, FeedbackSubmission, VisualDrafts, VisualFeedback } from "./visual-review/types";
 import * as VisualReview from "./visual-review";
+import { field } from "./visual-review/protocol";
 
 declare function announceVersion(): void;
 
+/** Queues a signed review event; resolves to its id, or null when it was not queued (the page shows why). */
+type Publish = (input: EventInput, verification?: Verification) => Promise<string | null>;
+/** The review whose coding conversation a message's thread is checked against. */
+type Verification = Readonly<{ conversationId: string | null; channelId: string | null }>;
+/** A comment for the provider: on a diff line, or a reply in a provider discussion. */
+type ProviderComment = Readonly<{ action: "comment"; content: string; anchor?: LineAnchor; thread?: string }>;
+/** What the provider panel asks the helper to do: read the review, comment, or resolve or reopen a discussion. */
+type ProviderAction =
+  | Readonly<{ action: "read" }>
+  | ProviderComment
+  | Readonly<{ action: "resolve" | "reopen"; thread: string; discussionVersion: string }>;
+/** Sends a provider action; resolves true once the provider confirms it. */
+type ProviderPublish = (input?: ProviderAction) => Promise<boolean>;
+
+/** The model a diff is drawn for: a review (with its discussions), or a provider's read-only or writable change. */
+type ReviewDiffModel = ViewedReview & Readonly<{ provider?: undefined; readOnly?: undefined }>;
+type ProviderDiffModel = Readonly<{ threads: readonly ReviewThread[]; provider: string; readOnly: boolean; commit?: undefined; viewer?: undefined }>;
+/** A diff's model with the way its comments are sent. */
+type DiffSide = Readonly<{ model: ReviewDiffModel; publish: Publish }> | Readonly<{ model: ProviderDiffModel; publish: ProviderPublish }>;
+/** A repository's remembered checkout directory (writeCheckout stores only strings). */
+const checkoutDirectory = (value: unknown) => typeof value === "string" ? value : "";
+/** A loading error's diagnostic (loadLocalDiff puts the checkout's own output in `detail`). */
+const errorDetail = (error: unknown) => {
+  const detail = field(error, "detail");
+  return typeof detail === "string" ? detail : undefined;
+};
+/** A review with its channel: every review opened from a channel has one. */
+const inChannel = <R extends Readonly<{ channelId: string | null }>>(review: R): review is R & Readonly<{ channelId: string }> =>
+  Boolean(review.channelId);
+
+/** Whether the diff is a provider's (its model names the provider). */
+const providerSide = (side: DiffSide): side is Extract<DiffSide, { model: ProviderDiffModel }> => Boolean(side.model.provider);
+
 const PAGE_ICON = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M7 12h4m-2-2v4m5-2h4"/></svg>');
 
-export function apply(ctx) {
+export function apply(ctx: Context) {
   announceVersion(); // first, so EL Hub sees this version even if activation fails later
   const React = ctx.react;
   const h = React.createElement;
@@ -40,7 +80,7 @@ export function apply(ctx) {
       return () => style.remove();
     }, []);
   }
-  const { useVisualReviewDocument, VisualReviewTab } = VisualReview.createVisualReview(React);
+  const { useVisualReviewDocument, VisualReviewTab } = VisualReview.createVisualReview<ReviewThread>(React);
   const plus = () => h("svg", { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", "aria-hidden": true }, h("path", { d: "M8 3v10M3 8h10", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round" }));
 
   function connectionSnapshot() {
@@ -48,12 +88,22 @@ export function apply(ctx) {
   }
   const useSyncExternalStore = React.useSyncExternalStore;
 
-  function CommentForm({ destination, finding, fixHead, label, visible, onCancel, onSend }) {
+  type CommentFormProps = Readonly<{
+    destination?: string | undefined;
+    finding?: boolean;
+    fixHead?: string | null;
+    label: string;
+    visible: boolean;
+    onCancel(): void;
+    /** Sends the comment; a truthy result clears the form. */
+    onSend(content: string): Promise<unknown>;
+  }>;
+  function CommentForm({ destination, finding, fixHead, label, visible, onCancel, onSend }: CommentFormProps) {
     const [draft, setDraft] = useState("");
     const [prefix, setPrefix] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
-    async function submit(event) {
+    async function submit(event: FormEvent) {
       event.preventDefault();
       if (!draft.trim() || busy) return;
       setBusy(true);
@@ -73,7 +123,7 @@ export function apply(ctx) {
     return h(
       "form",
       { onSubmit: submit, style: { display: visible ? "grid" : "none", gap: "0.5rem", margin: "0.5rem 0" } },
-      (finding || fixHead) && h("select", { "aria-label": "Feedback type", value: prefix, style: styles.input, onChange: e => setPrefix(e.target.value) },
+      (finding || fixHead) && h("select", { "aria-label": "Feedback type", value: prefix, style: styles.input, onChange: (e: ChangeEvent<HTMLSelectElement>) => setPrefix(e.target.value) },
         h("option", { value: "" }, "Discussion"),
         finding && h("option", { value: "[Blocking] " }, "Blocking finding"),
         finding && h("option", { value: "[Advisory] " }, "Advisory finding"),
@@ -81,7 +131,7 @@ export function apply(ctx) {
       h("label", { className: "el-review-field" }, label, h("textarea", {
         rows: 3, maxLength: 60_000, value: draft, disabled: busy,
         "aria-label": label, placeholder: label,
-        onInput: (event) => setDraft(event.target.value),
+        onInput: (event: ChangeEvent<HTMLTextAreaElement>) => setDraft(event.target.value),
         className: "el-review-comment-input", style: { ...styles.input, resize: "vertical" },
       })),
       error ? h("p", { role: "alert" }, error) : null,
@@ -94,7 +144,7 @@ export function apply(ctx) {
     );
   }
 
-  function Discussion({ thread, model, publish }) {
+  function Discussion({ thread, model, publish }: { thread: ReviewThread; model: ViewedReview; publish: Publish }) {
     const [replyOpen, setReplyOpen] = useState(false);
     const [actionBusy, setActionBusy] = useState(false);
     const viewer = model.viewer;
@@ -139,21 +189,23 @@ export function apply(ctx) {
     );
   }
 
-  function highlightMatch(text, query) {
+  function highlightMatch(text: string, query: string | false | undefined) {
     if (!query || !text) return text;
     const start = text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase());
     return start < 0 ? text : h(React.Fragment, null, text.slice(0, start), h("mark", null, text.slice(start, start + query.length)), text.slice(start + query.length));
   }
-  function DiffRow({ left, right, file, model, publish, split, highlighted = false, query }) {
-    const [anchor, setAnchor] = useState(null);
+  type DiffRowProps = Readonly<{ left: DiffLine | null; right: DiffLine | null; file: DiffFile; split: boolean; highlighted?: boolean; query?: string | undefined }> & DiffSide;
+  function DiffRow({ left, right, file, split, highlighted = false, query, ...side }: DiffRowProps) {
+    const { model } = side;
+    const [anchor, setAnchor] = useState<LineAnchor | null>(null);
     const [open, setOpen] = useState(false);
-    const oldAnchor = left?.oldLine ? { path: file.path, side: "old", line: left.oldLine } : null;
-    const newAnchor = right?.newLine ? { path: file.path, side: "new", line: right.newLine } : null;
+    const oldAnchor: LineAnchor | null = left?.oldLine ? { path: file.path, side: "old", line: left.oldLine } : null;
+    const newAnchor: LineAnchor | null = right?.newLine ? { path: file.path, side: "new", line: right.newLine } : null;
     const anchors = [oldAnchor, newAnchor].filter(Boolean);
     const threads = model.threads.filter((thread) =>
       thread.root.commit === model.commit && anchors.some((anchor) => sameAnchor(anchor, thread.root.anchor))
     );
-    const choose = (value) => {
+    const choose = (value: LineAnchor) => {
       setAnchor(value);
       setOpen(true);
     };
@@ -178,22 +230,24 @@ export function apply(ctx) {
             file.newPath !== null && h("span", { className: "el-review-gutter" }, newButton, h("span", { className: "el-review-number" }, right?.newLine ?? left?.newLine ?? "")),
             h("code", { style: styles.code, "data-change": (right ?? left)?.type }, highlightMatch((right ?? left)?.text ?? "", highlighted && query)),
           ),
-      threads.map((thread) => h(Discussion, { key: thread.root.id, thread, model, publish })),
+      // A provider's diff has no review discussions (its threads are empty).
+      threads.map((thread) => providerSide(side) ? null : h(Discussion, { key: thread.root.id, thread, model: side.model, publish: side.publish })),
       anchor ? h(CommentForm, {
         label: `Comment on ${anchor.path} ${anchor.side} line ${anchor.line}`,
         visible: open,
         onCancel: () => setOpen(false),
         finding: true, destination: model.provider,
-        onSend: (content) => publish(model.provider ? { action: "comment", content, anchor } : reviewEventInput(model, model.viewer, { content, anchor })),
+        onSend: (content) => providerSide(side) ? side.publish({ action: "comment", content, anchor }) : side.publish(reviewEventInput(side.model, side.model.viewer, { content, anchor })),
       }) : null,
     );
   }
 
-  function FileDiff({ file, model, publish, split, query, highlightSourceIndex = null }) {
+  type FileDiffProps = Readonly<{ file: DiffFile; split: boolean; query?: string | undefined; highlightSourceIndex?: number | null }> & DiffSide;
+  function FileDiff({ file, split, query, highlightSourceIndex = null, ...side }: FileDiffProps) {
     const [expandEmptySide, setExpandEmptySide] = useState(false);
     const oneSide = file.oldPath === null ? "New file · no previous contents" : file.newPath === null ? "Deleted file · no new contents" : null;
     const sideBySide = split && (!oneSide || expandEmptySide);
-    const rows = [];
+    const rows: ReactNode[] = [];
     const source = sideBySide ? splitDiffRows(file.rows) : file.rows.map((row) => ({ left: row, right: row }));
     for (let index = 0; index < source.length; index++) {
       const { left, right } = source[index];
@@ -202,7 +256,7 @@ export function apply(ctx) {
           style: { ...styles.meta, whiteSpace: "pre-wrap", margin: 0, padding: "8px 12px", background: "var(--neutral-3)", fontSize: "11px" } }, highlightMatch(left.text, highlightSourceIndex === index && query)));
         continue;
       }
-      rows.push(h(DiffRow, { key: index, left, right, file, model, publish, split: sideBySide, query, highlighted: highlightSourceIndex === index }));
+      rows.push(h(DiffRow, { key: index, left, right, file, ...side, split: sideBySide, query, highlighted: highlightSourceIndex === index }));
     }
     return h("section", { "aria-label": `Diff for ${file.path}`, style: { marginTop: "12px", border: "1px solid var(--border)", borderRadius: "0", overflow: "hidden" } },
       oneSide && h("div", { style: styles.row }, h("strong", null, oneSide),
@@ -212,26 +266,37 @@ export function apply(ctx) {
       rows);
   }
 
-  const decisionIcon = (d) => h("svg", { width:16, height:16, viewBox:"0 0 16 16", fill:"none", "aria-hidden":true }, h("path", {d, stroke:"currentColor", strokeWidth:1.6, strokeLinecap:"round", strokeLinejoin:"round"}));
-  function FilePicker({ files, value, onChange }) {
+  const decisionIcon = (d: string) => h("svg", { width:16, height:16, viewBox:"0 0 16 16", fill:"none", "aria-hidden":true }, h("path", {d, stroke:"currentColor", strokeWidth:1.6, strokeLinecap:"round", strokeLinejoin:"round"}));
+  function FilePicker({ files, value, onChange }: { files: readonly DiffFile[]; value: string; onChange(path: string): void }) {
     const [filter, setFilter] = useState("");
-    const ref = useRef(null);
-    return h("details", { className:"el-file-picker", ref, onToggle: e => { if (e.currentTarget.open) e.currentTarget.querySelector("input")?.focus(); }, onKeyDown: e => { if(e.key === "Escape") { ref.current.open = false; ref.current.querySelector("summary").focus(); } } },
+    const ref = useRef<HTMLDetailsElement>(null);
+    // Closes the open picker and returns focus to its summary (the picker is mounted while its controls are used).
+    const close = () => { const picker = ref.current; if (picker) { picker.open = false; picker.querySelector("summary")?.focus(); } };
+    return h("details", { className:"el-file-picker", ref, onToggle: e => { if (e.currentTarget.open) e.currentTarget.querySelector("input")?.focus(); }, onKeyDown: e => { if(e.key === "Escape") { close(); } } },
       h("summary", { "aria-label":"Changed file" }, decisionIcon("M4 2h5l3 3v9H4zM9 2v4h3"), h("span", { title: value }, value), decisionIcon("M4 6l4 4 4-4")),
       h("div", { className:"el-file-menu" },
-        h("input", { type:"search", "aria-label":"Filter changed files", placeholder:"Find a file…", value:filter, onChange:e=>setFilter(e.target.value), style:styles.input }),
+        h("input", { type:"search", "aria-label":"Filter changed files", placeholder:"Find a file…", value:filter, onChange:(e: ChangeEvent<HTMLInputElement>)=>setFilter(e.target.value), style:styles.input }),
         h("div", { className:"el-file-options", role:"group", "aria-label":"Changed files" },
-          files.filter(f=>f.path.toLowerCase().includes(filter.toLowerCase())).map(f=>h("button", { key:f.path, type:"button", "aria-pressed":f.path===value, onClick:()=>{onChange(f.path);ref.current.open=false;ref.current.querySelector("summary").focus();} },f.path)),
+          files.filter(f=>f.path.toLowerCase().includes(filter.toLowerCase())).map(f=>h("button", { key:f.path, type:"button", "aria-pressed":f.path===value, onClick:()=>{onChange(f.path);close();} },f.path)),
           !files.some(f=>f.path.toLowerCase().includes(filter.toLowerCase())) ? h("p", {role:"status"},"No matching files.") : null)));
   }
 
-  function Decision({ model, publish, diffIdentity, diffLoaded, status, configured, frameNotice = null }) {
+  type DecisionProps = Readonly<{
+    model: ViewedReview;
+    publish: Publish;
+    diffIdentity: DiffIdentity | null;
+    diffLoaded: boolean;
+    status: ReviewStatus | null;
+    configured: boolean;
+    frameNotice?: string | null;
+  }>;
+  function Decision({ model, publish, diffIdentity, diffLoaded, status, configured, frameNotice = null }: DecisionProps) {
     const [draft, setDraft] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
     const trusted = reviewActors(model).has(model.viewer?.toLowerCase());
     if (!trusted) return h("p", { style: styles.meta }, "You are not a requested reviewer for this change. You can comment, but cannot submit a trusted verdict.");
-    async function decide(decision) {
+    async function decide(decision: ReviewDecisionKind) {
       if (busy) return;
       if (decision === "changes-requested" && !draft.trim()) {
         setError("Explain the changes you are requesting.");
@@ -249,7 +314,7 @@ export function apply(ctx) {
         setBusy(false);
       }
     }
-    const reportedAt = Number.isFinite(status?.createdAt) ? new Date(status.createdAt * 1000) : null;
+    const reportedAt = status && Number.isFinite(status.createdAt) ? new Date(status.createdAt * 1000) : null;
     return h(
       "section",
       { "aria-label": "Submit review decision", "data-head-decision": "", tabIndex: -1, style: { display: "grid", gap: "8px", margin: "24px 0 0", paddingTop: "16px", borderTop: "1px solid var(--border)", maxWidth: "680px" } },
@@ -269,7 +334,7 @@ export function apply(ctx) {
               : null),
           h("p", { style: styles.meta }, diffLoaded ? "Diff loaded for this head." : "Diff has not been loaded for this head.")),
         h("p", { style: styles.meta }, "Your verdict records a review of this head. Merging is a separate action.")),
-      h("label", { style: { display: "grid", gap: "8px", fontWeight: 600 } }, "Review summary", h("textarea", { rows: 3, maxLength: 60_000, value: draft, disabled: busy, onInput: (event) => setDraft(event.target.value), "aria-label": "Review summary", "aria-describedby": "review-summary-help", placeholder: "Share your review…", className: "el-review-summary", style: { fontWeight: 400 } })),
+      h("label", { style: { display: "grid", gap: "8px", fontWeight: 600 } }, "Review summary", h("textarea", { rows: 3, maxLength: 60_000, value: draft, disabled: busy, onInput: (event: ChangeEvent<HTMLTextAreaElement>) => setDraft(event.target.value), "aria-label": "Review summary", "aria-describedby": "review-summary-help", placeholder: "Share your review…", className: "el-review-summary", style: { fontWeight: 400 } })),
       h("p", { id: "review-summary-help", style: { ...styles.meta, margin: "0 0 4px" } }, "Optional for approval. Required when requesting changes."),
       error ? h("p", { role: "alert" }, error) : null,
       h(
@@ -282,12 +347,12 @@ export function apply(ctx) {
     );
   }
 
-  function ReviewRequest({ model, publish }) {
+  function ReviewRequest({ model, publish }: { model: ViewedReview; publish: Publish }) {
     const [value, setValue] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     if (!allowedActors(model).has(model.viewer?.toLowerCase())) return null;
-    async function submit(event) {
+    async function submit(event: FormEvent) {
       event.preventDefault();
       if (busy) return;
       setBusy(true);
@@ -303,21 +368,32 @@ export function apply(ctx) {
     }
     return h("form", { onSubmit: submit, className: "el-review-request", style: styles.row },
       h("input", { "aria-label": "Reviewer public keys", value, required: true, disabled: busy,
-        placeholder: "Request reviewer · 64-character public key", onInput: (event) => setValue(event.target.value),
+        placeholder: "Request reviewer · 64-character public key", onInput: (event: ChangeEvent<HTMLInputElement>) => setValue(event.target.value),
         style: { ...styles.input, flex: "1 1 24rem" } }),
       h("button", { type: "submit", "data-el-button": "outline", style: styles.button, disabled: busy || !value.trim() },
         busy ? "Requesting…" : "Request review"),
       error ? h("span", { role: "alert" }, error) : null);
   }
 
-  function BundleDecision({ bundle, members, model, publish, currentIdentity, adapter, directory, localSource, onIdentities }) {
+  type BundleDecisionProps = Readonly<{
+    bundle: ReviewBundle;
+    members: readonly Review[];
+    model: ViewedReview;
+    publish: Publish;
+    currentIdentity: DiffIdentity | null;
+    adapter: string;
+    directory: string;
+    localSource: boolean;
+    onIdentities(identities: DiffIdentities): void;
+  }>;
+  function BundleDecision({ bundle, members, model, publish, currentIdentity, adapter, directory, localSource, onIdentities }: BundleDecisionProps) {
     const summaryHelp = React.useId();
     const [draft, setDraft] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const trusted = members.every((member) => reviewActors(member).has(model.viewer?.toLowerCase()));
     if (!trusted) return h("p", { style: styles.meta }, "A bundle verdict requires a reviewer of every member.");
-    async function decide(decision) {
+    async function decide(decision: BundleDecisionKind) {
       if (busy || !draft.trim()) {
         if (!draft.trim()) setError("Write a bundle verdict summary first.");
         return;
@@ -326,7 +402,7 @@ export function apply(ctx) {
       setError("");
       try {
         if (members.length > 20) throw new Error("Bundle verdicts are limited to 20 members at a time.");
-        const identities = {};
+        const identities: Record<string, DiffIdentity> = {};
         for (const member of members) {
           if (member.id === model.id && currentIdentity) identities[member.id] = currentIdentity;
           else {
@@ -347,7 +423,7 @@ export function apply(ctx) {
       h("label", { className: "el-review-field" }, "Bundle verdict summary",
         h("textarea", { rows: 2, maxLength: 60_000, value: draft, disabled: busy, required: true,
           "aria-describedby": summaryHelp, className: "el-review-summary",
-          onInput: (event) => setDraft(event.target.value) })),
+          onInput: (event: ChangeEvent<HTMLTextAreaElement>) => setDraft(event.target.value) })),
       h("p", { id: summaryHelp, style: { ...styles.meta, margin: 0 } },
         "A summary is required for both actions. Your decision applies to every listed revision."),
       error ? h("p", { role: "alert" }, error) : null,
@@ -358,19 +434,21 @@ export function apply(ctx) {
           disabled: busy || !draft.trim(), onClick: () => void decide("bundle-changes-requested") }, "Request bundle changes")));
   }
 
-  const EMPTY_ARTIFACT_EVENTS = Object.freeze([]);
-  const EMPTY_ARTIFACT_SNAPSHOT = Object.freeze({ status: "unsupported", events: EMPTY_ARTIFACT_EVENTS });
+  const EMPTY_ARTIFACT_EVENTS: readonly SignedEvent[] = Object.freeze([]);
+  // Also stands in for a channel list where a session has none (ReviewDecisionFeed), so it says it has no channels.
+  const EMPTY_ARTIFACT_SNAPSHOT: Readonly<{ status: "unsupported"; events: readonly SignedEvent[]; channels?: undefined }> =
+    Object.freeze({ status: "unsupported", events: EMPTY_ARTIFACT_EVENTS });
   const emptyArtifactSnapshot = () => EMPTY_ARTIFACT_SNAPSHOT;
   const noopArtifactSubscribe = () => () => {};
-  const EMPTY_SERVICE_KEYS = Object.freeze({ development: false, servicePubkeys: new Set() });
+  const EMPTY_SERVICE_KEYS: ServiceTrust = Object.freeze({ development: false, servicePubkeys: new Set<string>() });
 
-  function useArtifactEvents(session, channelId, type) {
+  function useArtifactEvents(session: RelaySession | null, channelId: string | null | undefined, type: string) {
     const view = React.useMemo(() => {
       if (!session?.artifacts?.sync || !channelId) return null;
       return session.artifacts.sync({ artifact: "current", kinds: [45010], "#h": [channelId], "#type": [type] });
     }, [session, channelId, type]);
     useEffect(() => () => view?.dispose(), [view]);
-    const snapshot = useSyncExternalStore(
+    const snapshot = useSyncExternalStore<Readonly<{ status: string; events: readonly SignedEvent[] }>>(
       view ? view.subscribe : noopArtifactSubscribe,
       view ? view.snapshot : emptyArtifactSnapshot,
       view ? view.snapshot : emptyArtifactSnapshot,
@@ -397,7 +475,7 @@ export function apply(ctx) {
   // Service keys are read by their shipped root author, so trust does not depend
   // on knowing which channel the team published them in. A finite read is enough:
   // keys rotate rarely, and only a root-signed revision can ever be trusted.
-  function useAuthoredServiceKeys(session, authors, type) {
+  function useAuthoredServiceKeys(session: RelaySession | null, authors: readonly string[] | null | undefined, type: string) {
     const key = (authors ?? []).join(",");
     const [events, setEvents] = useState(EMPTY_ARTIFACT_EVENTS);
     useEffect(() => {
@@ -417,7 +495,9 @@ export function apply(ctx) {
     return events;
   }
 
-  function useServiceKeys(session) {
+  /** The service keys this page trusts, and whether they come from this device's development override. */
+  type ServiceTrust = Readonly<{ development: boolean; servicePubkeys: ReadonlySet<string> }>;
+  function useServiceKeys(session: RelaySession | null): ServiceTrust {
     const override = React.useMemo(() => serviceKeyOverride(localStorage), []);
     const channelId = override?.channelId ?? SERVICE_KEY_CHANNEL ?? "";
     const channelEvents = useArtifactEvents(session, channelId, SERVICE_CONFIG_TYPE);
@@ -443,7 +523,7 @@ export function apply(ctx) {
       "Development service keys are set on this device. CI and merge status shown here is not checked against the team's trusted keys.");
   }
 
-  function ChangeStatusPanel({ status, model, publish, configured }) {
+  function ChangeStatusPanel({ status, model, publish, configured }: { status: ReviewStatus | null; model: ViewedReview; publish: Publish; configured: boolean }) {
     const [busy, setBusy] = useState(false);
     if (!configured) return null;
     if (!status) return h("p", { role: "status", className: "el-review-notice" }, "No CI run for this head.");
@@ -485,25 +565,64 @@ export function apply(ctx) {
       h("span", { style: styles.meta }, " The service re-checks authority and gates. A queued request is not a merge."));
   }
 
-  function Workspace({ root, session, scope, onBack, onOpenMember, servicePubkeys, developmentKeys, statusEvents, initialView = "changes", threadId = null, backLabel = "All reviews", publishUnavailable = false }) {
-    const [snapshot, setSnapshot] = useState({ status: "loading" });
+  /** A review workspace: the review root it shows and where it was opened from. */
+  type WorkspaceProps = Readonly<{
+    root: SignedEvent;
+    session: RelaySession;
+    scope: string | undefined;
+    onBack(): void;
+    onOpenMember(root: SignedEvent): void;
+    servicePubkeys: ReadonlySet<string>;
+    developmentKeys: boolean;
+    statusEvents: readonly SignedEvent[];
+    initialView?: "changes" | "visual";
+    threadId?: string | null;
+    backLabel?: string;
+    publishUnavailable?: boolean;
+  }>;
+  /** What the workspace has read: the review, its bundle and the events behind them, or why reading failed. */
+  type WorkspaceSnapshot = Readonly<{
+    status: "loading" | "refreshing" | "ready" | "error";
+    model?: Review;
+    members?: readonly Review[];
+    verdicts?: readonly BundleVerdict[];
+    related?: readonly SignedEvent[];
+    viewer?: string | undefined;
+    message?: string;
+  }> & (
+    // A bundle is read with its verdicts.
+    | Readonly<{ bundle?: null; verdictEvents?: readonly SignedEvent[] }>
+    | Readonly<{ bundle: ReviewBundle; verdictEvents: readonly SignedEvent[] }>
+  );
+  /** The diff as loaded: idle, loading, its files and text, or why it failed. */
+  type DiffState = Readonly<{
+    status: "idle" | "loading" | "ready" | "error";
+    files: DiffFile[];
+    raw?: string;
+    head?: string;
+    label?: string;
+    message?: string;
+    detail?: string | undefined;
+  }>;
+  function Workspace({ root, session, scope, onBack, onOpenMember, servicePubkeys, developmentKeys, statusEvents, initialView = "changes", threadId = null, backLabel = "All reviews", publishUnavailable = false }: WorkspaceProps) {
+    const [snapshot, setSnapshot] = useState<WorkspaceSnapshot>({ status: "loading" });
     const generation = useRef(0);
     const [notice, setNotice] = useState("");
     const [split, setSplit] = useState(() => {
       try { return localStorage.getItem("enrichlayer.review.diff-layout.v1") === "split"; }
       catch { return false; }
     });
-    const workspaceRef = useRef(null);
+    const workspaceRef = useRef<HTMLElement>(null);
     const [adapter, setAdapter] = useState("jj");
-    const [directory, setDirectory] = useState(() => readCheckouts()[tag(root, "a")] ?? "");
+    const [directory, setDirectory] = useState(() => checkoutDirectory(readCheckouts()[String(tag(root, "a"))]));
     const [editingCheckout, setEditingCheckout] = useState(false);
     const [localSource, setLocalSource] = useState(false);
-    const [diff, setDiff] = useState({ status: "idle", files: [] });
-    const [diffIdentity, setDiffIdentity] = useState(null);
-    const [bundleIdentities, setBundleIdentities] = useState({});
+    const [diff, setDiff] = useState<DiffState>({ status: "idle", files: [] });
+    const [diffIdentity, setDiffIdentity] = useState<DiffIdentity | null>(null);
+    const [bundleIdentities, setBundleIdentities] = useState<DiffIdentities>({});
     const [filePath, setFilePath] = useState("");
     const diffGeneration = useRef(0);
-    const diffAbort = useRef(null);
+    const diffAbort = useRef<AbortController | null>(null);
 
     const load = useCallback(async () => {
       const current = ++generation.current;
@@ -512,17 +631,17 @@ export function apply(ctx) {
         const related = await readConfirmedReviews(session, [
           { kinds: [1], "#e": [root.id], limit: 500 },
           ...(root.tags.some((value) => value[0] === "h")
-            ? [{ kinds: [9], "#e": [root.id], "#h": [tag(root, "h")], limit: 500 }]
+            ? [{ kinds: [9], "#e": [root.id], "#h": [tag(root, "h")], limit: 500 }] satisfies ScopedReviewFilter[]
             : []),
           { kinds: [1619, 1630, 1631, 1632, 1633], "#E": [root.id], limit: 100 },
           { kinds: [1619, 1630, 1631, 1632, 1633], "#e": [root.id], limit: 100 },
         ]);
         const model = reviewModel(root, related);
-        let bundle = null;
-        let members = [];
-        let verdicts = [];
+        let bundle: ReviewBundle | null = null;
+        let members: Review[] = [];
+        let verdicts: BundleVerdict[] = [];
         let allRelated = related;
-        let verdictEvents = [];
+        let verdictEvents: readonly SignedEvent[] = [];
         const bundleEvent = related.map(parseBundle).find((value) => value?.memberIds.includes(model.id));
         if (bundleEvent) {
           const extra = await readConfirmedReviews(session, [
@@ -562,7 +681,7 @@ export function apply(ctx) {
     ), [snapshot.members, snapshot.related, bundleIdentities]);
     const model = React.useMemo(() => {
       if (!snapshot.model) return null;
-      const selected = members.find((member) => member.id === snapshot.model.id);
+      const selected = members.find((member) => member.id === snapshot.model?.id);
       return { ...(selected ?? reviewModel(root, snapshot.related ?? [], diffIdentity)), viewer: session.viewer };
     }, [snapshot.model, snapshot.related, members, root, diffIdentity, session.viewer]);
     useEffect(() => {
@@ -588,11 +707,14 @@ export function apply(ctx) {
       };
     }, [root.id, model?.commit, model?.mergeBase, useHosted]);
 
-    async function publish(input, verification = model) {
+    async function publish(input: EventInput, verification?: Verification): Promise<string | null> {
+      // Controls that publish are drawn only with a review, so there is always one here.
+      if (!model) return null;
       setNotice("");
       try {
         if (publishUnavailable) throw new Error("The linked review thread is unavailable. Check the thread before posting.");
-        if (!session.outbox.supports(9)) throw new Error("This relay does not accept stock Buzz review messages.");
+        // A session that cannot write (no outbox) is a relay that does not accept review messages.
+        if (!session.outbox?.supports(9)) throw new Error("This relay does not accept stock Buzz review messages.");
         if (threadId) {
           const current = await resolveReviewThread(session, root, servicePubkeys);
           if (ctx.relay.snapshot().session !== session) throw new Error("This review session changed. Reopen it before posting.");
@@ -600,7 +722,7 @@ export function apply(ctx) {
           if (current.model.commit !== model.commit) throw new Error("The review head changed. Refresh the review before posting.");
           input = { ...input, tags: [...input.tags.filter((entry) => entry[0] !== "e" || !["root", "reply"].includes(entry[3])),
             ["e", threadId, "", "root"], ["e", threadId, "", "reply"]] };
-        } else await verifyReviewConversation(session, verification);
+        } else await verifyReviewConversation(session, verification ?? model);
         const id = await session.outbox.send(input);
         setNotice(`Signed event ${id.slice(0, 12)} queued. Refresh does not prove relay acceptance.`);
         await load();
@@ -633,7 +755,7 @@ export function apply(ctx) {
         setEditingCheckout(false);
         setFilePath((currentPath) => files.some((file) => file.path === currentPath) ? currentPath : files[0]?.path ?? "");
       } catch (error) {
-        if (diffGeneration.current === current) setDiff({ status: "error", message: error instanceof Error ? error.message : String(error), detail: error?.detail, files: [] });
+        if (diffGeneration.current === current) setDiff({ status: "error", message: error instanceof Error ? error.message : String(error), detail: errorDetail(error), files: [] });
       } finally {
         if (diffAbort.current === controller) diffAbort.current = null;
       }
@@ -661,7 +783,7 @@ export function apply(ctx) {
       [diff.files, searchQuery, split],
     );
     useEffect(() => setSearchIndex(0), [searchQuery, diff.raw]);
-    function chooseLayout(next) {
+    function chooseLayout(next: boolean) {
       if (next === split) return;
       const current = search.matches[searchIndex];
       if (current) {
@@ -684,12 +806,13 @@ export function apply(ctx) {
     }, [filePath, searchIndex, searchQuery, split]);
     // the latest trusted visual review run and per-frame decisions.
     const [view, setView] = useState(initialView);
-    const frameDrafts = React.useMemo(() => new Map(), [session, scope, model?.id, model?.commit]);
-    const [jump, setJump] = useState(null);
+    const frameDrafts = React.useMemo((): VisualDrafts => new Map(), [session, scope, model?.id, model?.commit]);
+    const [jump, setJump] = useState<string | null>(null);
     useEffect(() => {
       const page = workspaceRef.current;
-      const nav = page?.querySelector(".el-review-overview");
-      if (!nav || typeof ResizeObserver !== "function") return undefined;
+      const nav = page?.querySelector<HTMLElement>(".el-review-overview");
+      // The overview is inside the page, so a page is there whenever the overview is.
+      if (!page || !nav || typeof ResizeObserver !== "function") return undefined;
       const measure = () => page.style.setProperty("--el-review-overview-height", nav.offsetHeight + "px");
       measure();
       const observer = new ResizeObserver(measure);
@@ -698,7 +821,7 @@ export function apply(ctx) {
     }, [model?.id]);
     useEffect(() => {
       if (!jump) return;
-      const target = workspaceRef.current?.querySelector(jump);
+      const target = workspaceRef.current?.querySelector<HTMLElement>(jump);
       if (target) { target.focus({ preventScroll: true }); target.scrollIntoView?.({ block: "center" }); }
       setJump(null);
     }, [jump, view]);
@@ -712,9 +835,10 @@ export function apply(ctx) {
       [visualSelection, visualLoaded, visualIdentity]);
     const visualShots = visual.status === "ready" ? visual.shots : [];
     const submissions = React.useMemo(() => {
-      if (!model || visual.status !== "ready" || visual.freshness !== "current") return [];
+      // Feedback names its review's channel, so a review without one has none (no `h` tag matches a missing channel).
+      if (!model || !inChannel(model) || visual.status !== "ready" || visual.freshness !== "current") return [];
       const context = { review: model, run: visual.message, document: visual.document, actors: reviewActors(model), threadId };
-      const latest = new Map();
+      const latest = new Map<string, FeedbackSubmission>();
       for (const event of snapshot.related ?? []) {
         const row = VisualReview.parseVisualFeedbackEvent(event, context);
         if (!row) continue;
@@ -724,8 +848,9 @@ export function apply(ctx) {
       return [...latest.values()].sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
     }, [model, visual, snapshot.related, threadId]);
 
-    async function saveVisualFeedback(action, value) {
-      if (visual.status !== "ready" || visual.freshness !== "current" || visual.document.skippedShots) throw new Error("Open the complete current capture to save feedback.");
+    async function saveVisualFeedback(action: FeedbackAction, value: VisualFeedback) {
+      // A capture is shown only for a review (no review, no capture: status "none").
+      if (!model || visual.status !== "ready" || visual.freshness !== "current" || visual.document.skippedShots) throw new Error("Open the complete current capture to save feedback.");
       const confirmed = await readReviewById(session, model.channelId, model.id);
       const history = await readFeedMemberHistory((filters) => readConfirmedReviews(session, filters), [model.id], [model.channelId]);
       if (!history) throw new Error("The complete review history is unavailable. Refresh before saving feedback.");
@@ -735,6 +860,8 @@ export function apply(ctx) {
       if (!selection?.atHead || selection.message.id !== visual.message.id || ctx.relay.snapshot().session !== session) {
         throw new Error("This capture or review session changed. Refresh before saving feedback.");
       }
+      // readReviewById returned the root only from this review's channel, so the review has that channel.
+      if (!inChannel(current)) throw new Error("This review does not belong to the selected channel.");
       const context = { review: current, run: selection.message, document: visual.document, actors: reviewActors(current) };
       const input = VisualReview.visualFeedbackInput(context, session.viewer, action, value);
       if (!threadId) {
@@ -767,9 +894,9 @@ export function apply(ctx) {
     const latestVerdict = snapshot.bundle ? snapshot.verdictEvents
       .map((event) => bundleVerdict(event, snapshot.bundle, members, bundleIdentities))
       .filter(Boolean).sort((a, b) => b.createdAt - a.createdAt)[0] : null;
-    const jumpButton = (label, selector, visualView) => h("button", { type: "button", "data-el-button": "link", onClick: () => {
+    const jumpButton = (label: string, selector: string, visualView?: boolean) => h("button", { type: "button", "data-el-button": "link", onClick: () => {
       if (visualView) setView("visual");
-      if (selector === "[data-review-checks]") { const checks = workspaceRef.current?.querySelector(selector); if (checks) checks.open = true; }
+      if (selector === "[data-review-checks]") { const checks = workspaceRef.current?.querySelector<HTMLDetailsElement>(selector); if (checks) checks.open = true; }
       setJump(selector);
     } }, label);
     return h(
@@ -823,13 +950,13 @@ export function apply(ctx) {
         "aria-expanded": editingCheckout, onClick: () => setEditingCheckout(!editingCheckout) }, editingCheckout ? "Hide checkout settings" : "Change checkout")),
       hasHosted && (!loadedForHead || editingCheckout) && h("div", { style: { ...styles.row, margin: "20px 0 8px" } },
         h("div", { role: "group", "aria-label": "Read the diff from", "data-segments": "" },
-          [[false, "Hosted repository"], [true, "Local checkout"]].map(([value, label]) => h("button", { key: label, type: "button", "data-el-button": "outline", style: styles.button, "aria-pressed": localSource === value, onClick: () => setLocalSource(value) }, label))),
+          ([[false, "Hosted repository"], [true, "Local checkout"]] satisfies [boolean, string][]).map(([value, label]) => h("button", { key: label, type: "button", "data-el-button": "outline", style: styles.button, "aria-pressed": localSource === value, onClick: () => setLocalSource(value) }, label))),
         useHosted && h("button", { type: "button", disabled: diff.status === "loading", "data-el-button": "outline", style: styles.button, onClick: () => void readDiff() }, diff.status === "loading" ? "Loading…" : "Load diff"),
       ),
       !useHosted && (!loadedForHead || editingCheckout) && h(
         "form",
         { className: "el-review-toolbar", style: { ...styles.row, margin: "20px 0 8px" }, onSubmit: (event) => { event.preventDefault(); void readDiff(); } },
-        h("input", { "aria-label": "Local checkout path", value: directory, onInput: (event) => setDirectory(event.target.value), placeholder: "/path/to/checkout", required: true, style: { ...styles.input, flex: "1 1 18rem" } }),
+        h("input", { "aria-label": "Local checkout path", value: directory, onInput: (event: ChangeEvent<HTMLInputElement>) => setDirectory(event.target.value), placeholder: "/path/to/checkout", required: true, style: { ...styles.input, flex: "1 1 18rem" } }),
         h("div", { role: "group", "aria-label": "Diff source", "data-segments": "" },
           ["jj", "git"].map((value) => h("button", { key: value, type: "button", "data-el-button": "outline", style: styles.button, "aria-pressed": adapter === value, onClick: () => setAdapter(value) }, value === "jj" ? "JJ" : "Git"))),
         h("button", { type: "submit", disabled: diff.status === "loading", "data-el-button": "outline", style: styles.button }, diff.status === "loading" ? "Loading…" : "Load diff"),
@@ -859,7 +986,7 @@ export function apply(ctx) {
               h("button", { type: "button", "data-el-button": "outline", style: styles.button, "aria-pressed": split, onClick: () => chooseLayout(true) }, "Split")),
             h("div", { role: "search", className: "el-review-diff-search" },
               h("input", { type: "search", "aria-label": "Search diff", placeholder: "Search all changed files…",
-                value: searchQuery, onInput: (event) => setSearchQuery(event.target.value), style: styles.input }),
+                value: searchQuery, onInput: (event: ChangeEvent<HTMLInputElement>) => setSearchQuery(event.target.value), style: styles.input }),
               searchQuery && h("span", { role: "status", style: styles.meta }, match
                 ? `${Math.min(searchIndex + 1, search.matches.length)} of ${search.matches.length} matches · ${matchLocation}${search.truncated ? " · first 200 shown" : ""}` : "No diff matches."),
               h("button", { type: "button", "data-el-button": "outline", style: styles.button, disabled: search.matches.length < 2,
@@ -1235,7 +1362,7 @@ export function apply(ctx) {
         setOpenError("");
         setPending(eventId.trim().toLowerCase());
       } },
-        h("label", { className: "el-review-field" }, "Open a review by event ID", h("input", { "aria-label": "Review event ID", placeholder: "Paste a review event ID", value: eventId, onChange: (event) => setEventId(event.target.value), style: styles.input })),
+        h("label", { className: "el-review-field" }, "Open a review by event ID", h("input", { "aria-label": "Review event ID", placeholder: "Paste a review event ID", value: eventId, onChange: (event: ChangeEvent<HTMLInputElement>) => setEventId(event.target.value), style: styles.input })),
         h("button", { type: "submit", "data-el-button": "outline", style: styles.button, disabled: opening || !channel || !eventId.trim() }, opening ? "Opening…" : "Open review")))),
       openError ? h("p", { role: "alert" }, openError) : null,
       !channel && channelId && listReady ? h("div", null,
@@ -1588,7 +1715,7 @@ export function apply(ctx) {
             data.writable && d.resolvable && button((d.resolved ? "Reopen" : "Resolve") + " on " + name,
               () => submit({ action: d.resolved ? "reopen" : "resolve", thread: d.id, discussionVersion: d.version }))))),
         file && h("label", { className: "el-review-field" }, "Changed files · " + data.files.length,
-          h("select", { style: { ...styles.input, maxWidth: "100%" }, value: file.path, onChange: e => setPath(e.target.value) },
+          h("select", { style: { ...styles.input, maxWidth: "100%" }, value: file.path, onChange: (e: ChangeEvent<HTMLSelectElement>) => setPath(e.target.value) },
             data.files.map(f => h("option", { key: f.path, value: f.path }, (changed?.has(f.path) ? "Changed · " : "") + f.path)))),
         file && (file.partial ? h("p", null, "Open this file on " + name + ".") :
           h("div",{ref:diffRef},h(FileDiff, { key: file.path, file, model: { threads: [], provider: name, readOnly: !data.writable },
