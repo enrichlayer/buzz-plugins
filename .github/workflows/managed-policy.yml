@@ -6,7 +6,7 @@
 # lives on the rolling release "managed-policy", not in the repository, because only CI holds the key.
 # Every push to main is a release: anyone who can push to main ships same-access plugin code to every Mac running EL Hub.
 #
-# enrich/ is a copy of enrichlayer/Enrich-Layer-Buzz-Plugin: its pushes to main send an enrich-layer-updated
+# enrich/ is a copy of enrichlayer/EnrichLayer-Buzz-Plugin: its pushes to main send an enrich-layer-updated
 # repository_dispatch, and on that (or a manual run) the mirror job copies its files (scripts/mirror-enrich.mjs) and
 # commits them to main with GITHUB_TOKEN. That push starts no workflow, so this run checks and signs the new commit.
 #
@@ -57,9 +57,9 @@ jobs:
             git fetch -q origin main && git reset -q --hard origin/main
             out=$(node scripts/mirror-enrich.mjs)
             read -r version commit <<< "$out"
-            if [ -z "$(git status --porcelain)" ]; then echo "enrich/ already matches Enrich-Layer-Buzz-Plugin@$commit"; echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"; exit 0; fi
+            if [ -z "$(git status --porcelain)" ]; then echo "enrich/ already matches EnrichLayer-Buzz-Plugin@$commit"; echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"; exit 0; fi
             git add enrich shared/versions.json
-            git commit -q -m "Enrich Layer $version from Enrich-Layer-Buzz-Plugin@${commit:0:12}" -m "Copied by managed-policy run $GITHUB_RUN_ID (scripts/mirror-enrich.mjs)."
+            git commit -q -m "Enrich Layer $version from EnrichLayer-Buzz-Plugin@${commit:0:12}" -m "Copied by managed-policy run $GITHUB_RUN_ID (scripts/mirror-enrich.mjs)."
             if git push -q origin HEAD:main; then echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"; exit 0; fi
             sleep 5
           done

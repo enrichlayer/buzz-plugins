@@ -9,9 +9,9 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { apply, mirroredVersion } from "./sync-buzz-components.mjs";
 
-export const ENRICH_REPOSITORY = "https://github.com/enrichlayer/Enrich-Layer-Buzz-Plugin.git";
+export const ENRICH_REPOSITORY = "https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin.git";
 export const ENRICH_FILES = ["manifest.json", "plugin.js", "LICENSE"];
-const RAW = "https://raw.githubusercontent.com/enrichlayer/Enrich-Layer-Buzz-Plugin";
+const RAW = "https://raw.githubusercontent.com/enrichlayer/EnrichLayer-Buzz-Plugin";
 const root = new URL("../", import.meta.url);
 
 /** The commit refs/heads/main names in ENRICH_REPOSITORY. */

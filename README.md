@@ -4,7 +4,7 @@
 
 # Buzz plugins
 
-> `enrich/` is a generated copy of [enrichlayer/Enrich-Layer-Buzz-Plugin](https://github.com/enrichlayer/Enrich-Layer-Buzz-Plugin). Do not edit it here; edit Enrich Layer there ([Enrich Layer](#enrich-layer)).
+> `enrich/` is a generated copy of [enrichlayer/EnrichLayer-Buzz-Plugin](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin). Do not edit it here; edit Enrich Layer there ([Enrich Layer](#enrich-layer)).
 
 **Install EL Hub first.** It checks which of the other eight plugins are
 installed on this computer and guides you through adding the ones you want.
@@ -712,7 +712,7 @@ Use **Update and reload** for a folder install.
 | **Annotations** | [`annotations`](annotations) | Select text or lines of code in a message, add a comment and reply with a link back to the selection. | No additional host grants. The quote and comment are visible to people in the thread. |
 | **Enrich Layer theme** | [`el-buzz-theme`](el-buzz-theme) | Open Enrich Layer theme to try the dark palette, customize focus and status colors or change sidebar icons. | No additional host grants. Preferences stay on the device. |
 | **Grafana Alerts** | [`alerts`](alerts) | Optional incident queue and acknowledgement cards. | Requires private channel membership. Reads incidents in Buzz and sends a thread reply as you when clicked. |
-| **Enrich Layer** | [`enrich`](enrich) | Optional. Look up a person by LinkedIn profile or email with your own Enrich Layer API key; keeps a history of lookups and lets your Buzz agent enrich contacts. Maintained in [its own repository](https://github.com/enrichlayer/Enrich-Layer-Buzz-Plugin). | Network access to `https://api.enrichlayer.com` only. The key and your history stay on this Mac; each lookup is shared with your Buzz community. |
+| **Enrich Layer** | [`enrich`](enrich) | Optional. Look up a person by profile URL or work email, or a company by website, with your own Enrich Layer API key; keeps a history of lookups and lets your Buzz agent enrich contacts. Maintained in [its own repository](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin). | Network access to `https://api.enrichlayer.com` only. The key and your history stay on this Mac; each lookup is shared with your Buzz community. |
 | **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | Runs the read-only enrichlayer-standups helper for Vertical Int. |
 | **el-unfurl** | [`unfurl`](unfurl) | Preview links in conversations: X posts, and the title, description and image of any public web page. | Opening a conversation with a link makes Buzz fetch that page's title and image from the site, without cookies; the site (or X) sees your IP address. Review the [three HTTPS origins and the public page and image reads](unfurl/manifest.json). |
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up: each with its status, title and age, a summary of what is new, moved or updated (hover a row for the issue ID and the change), the five newest and a row to the rest, and **Mark all as seen** in its header. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
@@ -910,7 +910,7 @@ The queue covers recent Buzz history. Slack continues in parallel.
 
 ### Enrich Layer
 
-Edited only in [enrichlayer/Enrich-Layer-Buzz-Plugin](https://github.com/enrichlayer/Enrich-Layer-Buzz-Plugin),
+Edited only in [enrichlayer/EnrichLayer-Buzz-Plugin](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin),
 which documents it. [`enrich`](enrich) here is a copy of that repository's `manifest.json`, `plugin.js` and
 `LICENSE` (PolyForm Shield 1.0.0, not this repository's MIT licence): do not edit it. Each push to that
 repository's `main` sends an `enrich-layer-updated` dispatch, and the managed-policy workflow copies the files

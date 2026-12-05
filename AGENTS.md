@@ -1,6 +1,6 @@
 # buzz-plugins: instructions for agents
 
-`enrich/` is a generated copy of [enrichlayer/Enrich-Layer-Buzz-Plugin](https://github.com/enrichlayer/Enrich-Layer-Buzz-Plugin): do not edit it here. Edit Enrich Layer in that repository; `node scripts/mirror-enrich.mjs` (run by the managed-policy workflow) copies it.
+`enrich/` is a generated copy of [enrichlayer/EnrichLayer-Buzz-Plugin](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin): do not edit it here. Edit Enrich Layer in that repository; `node scripts/mirror-enrich.mjs` (run by the managed-policy workflow) copies it.
 
 ## Versions
 
