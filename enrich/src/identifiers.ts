@@ -1,7 +1,8 @@
 // ---------------------------------------------------------------------------------------------------------------
 // Identifiers
 
-import type { ApiRecord, Identifier, MessageWebsite, ParsedCompanyQuery, ParsedIdentifier } from "./types";
+import type { Identifier, MessageWebsite, ParsedCompanyQuery, ParsedIdentifier, RelayEventLike } from "./types";
+import { isRecord } from "./json";
 
 const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]{2,}$/;
 /** A public profile handle: letters (any script), digits, hyphens and underscores, 3-100 characters. */
@@ -191,13 +192,13 @@ export function messageWebsites(text: unknown, { ownEmails, emails = true }: { o
 }
 
 /** The viewer's own email addresses (lower case) from their newest Buzz profile (kind 0 `email`, or `nip05` shaped as one). */
-export function ownEmailsFrom(events: readonly ApiRecord[] | null | undefined, viewer: string | null | undefined): Set<string> {
-  const latest = (events ?? []).filter((event) => event?.kind === 0 && event.pubkey === viewer)
+export function ownEmailsFrom(events: readonly (RelayEventLike | null | undefined)[] | null | undefined, viewer: string | null | undefined): Set<string> {
+  const latest = (events ?? []).filter((event): event is RelayEventLike => event?.kind === 0 && event.pubkey === viewer)
     .sort((a, b) => (b.created_at ?? 0) - (a.created_at ?? 0))[0];
-  let body: ApiRecord | null = null;
+  let body: unknown = null;
   try { body = JSON.parse(latest?.content ?? "null"); } catch {}
   const emails = new Set<string>();
-  for (const value of [body?.email, body?.nip05]) {
+  for (const value of isRecord(body) ? [body.email, body.nip05] : []) {
     const parsed = typeof value === "string" && !value.startsWith("_@") ? parseIdentifier(value) : null;
     if (parsed?.kind === "email") emails.add(parsed.value);
   }
@@ -209,7 +210,7 @@ export function ownEmailsFrom(events: readonly ApiRecord[] | null | undefined, v
  * A profile lookup is shown by its handle only (profile:<handle>), never the URL it was looked up with: entries saved
  * before 1.7.0 kept the whole URL as their label. Other kinds are unchanged.
  */
-export function withHandleLabel<T extends ApiRecord | null | undefined>(entry: T): T {
+export function withHandleLabel<T extends { kind?: unknown; key?: unknown; label?: unknown } | null | undefined>(entry: T): T {
   if (entry?.kind !== "profile" || typeof entry.key !== "string" || !entry.key.startsWith("profile:")) return entry;
   const handle = entry.key.slice("profile:".length);
   return entry.label === handle ? entry : { ...entry, label: handle };
@@ -221,10 +222,11 @@ export function personPanelTarget(key: string): string {
 /** The identifier key a person's panel target or page route names, or null. */
 export function personKey(value: unknown): string | null {
   const key = typeof value === "string" && value.startsWith(PERSON_PANEL_PREFIX) ? value.slice(PERSON_PANEL_PREFIX.length) : value;
-  const match = typeof key === "string" ? /^(profile|email):(.+)$/.exec(key) : null;
-  if (match?.[1] === "profile") return PROFILE_NAME.test(match[2]) && match[2] === match[2].toLowerCase() ? key as string : null;
+  if (typeof key !== "string") return null;
+  const match = /^(profile|email):(.+)$/.exec(key);
+  if (match?.[1] === "profile") return PROFILE_NAME.test(match[2]) && match[2] === match[2].toLowerCase() ? key : null;
   const parsed = match ? parseIdentifier(match[2]) : null;
-  return parsed && !parsed.error && parsed.key === key ? key as string : null;
+  return parsed && !parsed.error && parsed.key === key ? key : null;
 }
 /**
  * What a web link in a message can be looked up as, for its link menu: a profile-path URL's person key, else a company
@@ -240,7 +242,8 @@ export function webLinkKey(url: unknown): string | null {
 /** The company key (company:<domain or name>) a panel target or page route names, or null. */
 export function companyKey(value: unknown): string | null {
   const key = typeof value === "string" && value.startsWith(PERSON_PANEL_PREFIX) ? value.slice(PERSON_PANEL_PREFIX.length) : value;
-  const match = typeof key === "string" ? /^company:(.+)$/.exec(key) : null;
+  if (typeof key !== "string") return null;
+  const match = /^company:(.+)$/.exec(key);
   const parsed = match ? parseCompanyQuery(match[1]) : null;
-  return parsed && !parsed.error && parsed.key === key ? key as string : null;
+  return parsed && !parsed.error && parsed.key === key ? key : null;
 }

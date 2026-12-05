@@ -1,10 +1,22 @@
+import type { CompanyResponse, PersonResponse } from "./api-types";
+
+/** A JSON object (from the API, localStorage or a relay event) whose fields are not checked yet. */
+export type JsonRecord = { [key: string]: unknown };
+
 /**
- * The one untyped edge: JSON from api.enrichlayer.com (Person, Company, Company Search), from relay events and from
- * this plugin's stored history. No SDK types it, and the code reads it field by field with runtime guards (str, arr,
- * Number.isFinite, typeof), so it stays `any` here instead of a schema the API does not promise.
+ * A value of type T as stored JSON may hold it: at every depth any field may be missing or null (a lookup saved by an
+ * earlier version, a section Enrich Layer did not return), and lists may hold nulls. Read with guards (str, arr, finite).
  */
-// biome-ignore lint/suspicious/noExplicitAny: documented edge above.
-export type ApiRecord = Record<string, any>;
+export type Loose<T> = T extends readonly (infer Item)[] ? Loose<Item>[] | null | undefined
+  : T extends object ? LooseObject<T> | null | undefined
+    : T | null | undefined;
+/** An object of type T as stored JSON may hold it: every field optional and Loose. */
+export type LooseObject<T> = { [K in keyof T]?: Loose<T[K]> };
+
+/** A person's profile: the Person API's response (src/api-types.ts), as kept and shared. */
+export type PersonProfile = LooseObject<PersonResponse>;
+/** A company's full profile: the Company API's response (src/api-types.ts), as kept and shared. */
+export type CompanyProfile = LooseObject<CompanyResponse>;
 
 /** The Web Storage calls the plugin makes: localStorage in Buzz, a Map-backed stand-in in tests; it may be missing. */
 export type KeyValueStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -58,4 +70,138 @@ export interface LookupFacts {
   creditCost?: number;
   durationMs?: number;
   private?: boolean;
+}
+
+/** Why a lookup failed, as the page keeps it: an EnrichError's kind and message, and what Enrich Layer reported. */
+export interface LookupError {
+  kind: string;
+  message: string;
+  status?: number;
+  retryAt?: number;
+  creditCost?: number;
+}
+
+/** A person to look up again, as a lookup and the history name one (an Identifier, or an entry's own fields). */
+export type IdentifierFields = Pick<Identifier, "key" | "kind" | "value" | "label">;
+
+/**
+ * One lookup in the Personal history (createHistory): Enrich Layer's profile, `sections` ALL_SECTIONS for one made
+ * with every optional section, what it cost and took, `private` for one kept off the team and `activitiesTrimmed`
+ * for one whose posts were cut to fit (fitHistory).
+ */
+export interface PersonEntry extends IdentifierFields {
+  at: number;
+  profile: PersonProfile;
+  sections?: string;
+  creditCost?: number;
+  durationMs?: number;
+  private?: boolean;
+  activitiesTrimmed?: boolean;
+  error?: undefined;
+}
+/** A lookup that failed while no profile is kept for the person: recorded so it outlives a reload, never shared. */
+export interface FailedEntry extends IdentifierFields {
+  at: number;
+  error: { kind: string; message: string };
+  private?: boolean;
+  profile?: undefined;
+  sections?: undefined;
+  creditCost?: undefined;
+  durationMs?: undefined;
+  activitiesTrimmed?: undefined;
+}
+export type HistoryEntry = PersonEntry | FailedEntry;
+
+/** One company as the plugin keeps it (pickCompany): the free search's summary, every field present. */
+export interface Company {
+  name: string;
+  logoUrl: string;
+  domain: { resolved: string; original: string; alternatives: string[] };
+  industry: string;
+  employeeCount: number | null;
+  location: string;
+  /** The company page URL the Company API takes; never shown. */
+  pageUrl: string;
+}
+
+/**
+ * One company in the company history (createCompanyHistory): the free summary and, once enriched, the Company API's
+ * full profile (`sections` ALL_SECTIONS, enriched at `profileAt`, with its credits and time).
+ */
+export interface CompanyEntry {
+  key: string;
+  at: number;
+  company: Company;
+  /** How long the search that found it took. */
+  durationMs?: number;
+  profile?: CompanyProfile;
+  sections?: string;
+  profileAt?: number;
+  creditCost?: number;
+  profileDurationMs?: number;
+  private?: boolean;
+  activitiesTrimmed?: boolean;
+  profileTrimmed?: boolean;
+}
+
+/**
+ * A relay event as Enrich reads it: from Buzz's relay reads, or an outbox input with its author added. Each field may
+ * be missing; the parsers check each one, and read `content` as JSON of unknown shape.
+ */
+export interface RelayEventLike {
+  readonly kind?: number;
+  readonly pubkey?: string;
+  readonly content?: string;
+  readonly tags?: readonly (readonly string[])[];
+  readonly created_at?: number;
+}
+
+/** A Buzz identity's name and picture (kind 0). */
+export interface TeamPerson {
+  name: string;
+  picture: string;
+}
+/** Who looked a person up, and when (ms). */
+export interface Looker {
+  pubkey: string;
+  at: number;
+}
+/** One row of the Team list (teamRows): the person looked up, with every teammate who did, newest first. */
+export interface TeamRow extends IdentifierFields {
+  at: number;
+  name: string;
+  headline: string;
+  company: string;
+  avatar: string;
+  lookers: Looker[];
+}
+
+/** One line of a panel section: a title, with optional detail; url is https, mailto: or tel:, open a company key. */
+export interface SectionItem {
+  title: string;
+  subtitle?: string;
+  meta?: string;
+  extra?: string;
+  body?: string;
+  url?: string;
+  open?: string;
+}
+/** One point of a dated series (seriesPoints). */
+export interface SeriesPoint {
+  date: string;
+  value: number;
+}
+/**
+ * One panel section (profileSections, companyProfileSections): text, items, chips or a series; `limit` items show before
+ * Show all, `collapsed` shows none, `compact` draws the items tighter.
+ */
+export interface ProfileSection {
+  title: string;
+  text?: string;
+  items?: readonly SectionItem[];
+  chips?: readonly string[];
+  limit?: number;
+  compact?: boolean;
+  collapsed?: boolean;
+  series?: readonly SeriesPoint[];
 }
