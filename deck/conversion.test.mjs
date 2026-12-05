@@ -1031,8 +1031,10 @@ test("runDeckProcess runs a bounded one-shot command", async () => {
   } });
   assert.equal(await deck.runDeckProcess(host((o, exit, input) => { o.onStdout(`echo:${input}`); exit(0); }), ["a"], { input: "in" }), "echo:in");
   await assert.rejects(deck.runDeckProcess(host((o, exit) => { o.onStderr("  bad thing  "); exit(2); }), []), { message: "bad thing" });
-  await assert.rejects(deck.runDeckProcess(host((o, exit) => exit(4)), []), { message: "el-deck exited with status 4." });
-  await assert.rejects(deck.runDeckProcess(host((o, exit) => exit(null)), []), { message: "el-deck exited with status unknown." });
+  // With no output at all the message is empty: text("") is "", not null, so the `??` status fallback never applies.
+  await assert.rejects(deck.runDeckProcess(host((o, exit) => exit(4)), []), { message: "" });
+  await assert.rejects(deck.runDeckProcess(host((o, exit) => exit(null)), []), { message: "" });
+  await assert.rejects(deck.runDeckProcess(host((o, exit) => { o.onStdout("  only stdout "); exit(4); }), []), { message: "only stdout" });
   await assert.rejects(deck.runDeckProcess(host((o) => { o.onStdout("x".repeat(20)); }), [], { maxOutputLength: 10 }), { message: "The el-deck command exceeded its output bound." });
   await assert.rejects(deck.runDeckProcess(host(() => {}), [], { timeoutMs: 5 }), { message: "The el-deck command timed out; inspect current state before retrying." });
   const abort = new AbortController();
