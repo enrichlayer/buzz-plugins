@@ -1,3 +1,6 @@
+import type { Host } from "@buzz/author";
+import type { BuzzVersions } from "./buzz-versions";
+import type { SilentResult, SilentRun, Version } from "./types";
 import { fetchRelease, isMac, parseApplyOutput, parseSums, silentProblem, updateOffer } from "./approve";
 import { buzzodzAsset, compareBuzzVersions, fallbackBuzzodzVersion, parseBuzzVersions, runningBuzzVersion } from "./buzz-versions";
 import { SELF_ID, UPDATE_FAILED } from "./catalog";
@@ -7,6 +10,78 @@ import { bytesHex, sha256, verifyDetached } from "./signatures";
 import { BUZZ_VERSIONS_ASSET, POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_EXIT, SILENT_POLL_MS, SILENT_RUN_LIMIT_MS, SILENT_SETTLE_MS, SILENT_SIGNER, SILENT_SOURCE, SUMS_MARKER } from "./silent-constants";
 import { sameRevision } from "./update-state";
 import { compareVersions, validAnyVersion, validSemver } from "./versions";
+import { isFields } from "./types";
+
+/** What runSilentUpdate keeps for EL Hub's lifetime (see there); cleared when the signer changes. */
+export interface SilentCache {
+  [key: string]: unknown;
+  signer?: string;
+  policy?: { sha256: string; sigSha: string };
+  version?: string | null;
+  machine?: string | null;
+  binaries?: Record<string, string>;
+}
+
+/** What runSilentUpdate reads (see there). */
+export interface SilentRunInput {
+  host: Host | undefined;
+  runtime?: Window;
+  nav?: Readonly<{ userAgent?: string; platform?: string }>;
+  log?: (line: string) => void;
+  signer?: string;
+  cache?: SilentCache;
+  unchanged?: (run: { policySha: string }) => boolean;
+}
+
+/** id → installed revision (or null) after an applied run, for the plugins it reported in one state. */
+export type PinRevisions = Record<string, string | null>;
+
+/** The last applied run's verdicts (updaterVerdicts). */
+export interface UpdaterVerdicts {
+  current: PinRevisions;
+  behind: PinRevisions;
+}
+
+/** One plugin an applied run left behind (silentRetry). */
+export interface RetryEntry {
+  revision: string | null;
+  since: number;
+  failed: boolean;
+  plain: number;
+  held: boolean;
+}
+
+/** silentRetry's answer: the plugins left behind under a policy, and when the next run is due (null: none). */
+export interface SilentRetry {
+  policySha: string | undefined;
+  behind: Record<string, RetryEntry>;
+  due: number | null;
+}
+
+/** One OS notification for a silent run (updateNotifications). */
+export interface UpdateNote {
+  kind: string;
+  ids: string[];
+  body: string;
+}
+
+/** The part of a run's result a CHECK_RESULT_KEY record keeps (checkRecordResult). */
+export type CheckedResult = Pick<SilentResult, "outcome"> & Partial<Pick<SilentResult, "reason" | "problem" | "unsupported" | "policyInstalled" | "output">>;
+
+/** A CHECK_RESULT_KEY record as this or another EL Hub version stored it: { at, version, endedAt?, result? }. */
+export interface CheckRecord {
+  at?: unknown;
+  version?: unknown;
+  endedAt?: unknown;
+  result?: CheckedResult | null;
+}
+
+/** requestUpdates' answer, as Set me up reads it (updateStepOutcome). */
+export interface UpdateRequestOutcome {
+  note: string;
+  result: string;
+  waits: boolean;
+}
 
 /**
  * One silent update run. host: Buzz's host service; log(line) collects Diagnostics. cache: an object kept
@@ -21,29 +96,30 @@ import { compareVersions, validAnyVersion, validSemver } from "./versions";
  * not be reached or a file is missing), "signature" (a file failed its signature or SHA-256 check),
  * "version" (the Buzz version could not be read) or "updater" (the updater or buzzodz stopped).
  */
-export async function runSilentUpdate({ host, runtime = globalThis.window, nav = globalThis.navigator, log = () => {}, signer = SILENT_SIGNER, cache = {}, unchanged = () => false }) {
+export async function runSilentUpdate({ host, runtime = globalThis.window, nav = globalThis.navigator, log = () => {}, signer = SILENT_SIGNER, cache = {}, unchanged = () => false }: SilentRunInput): Promise<SilentResult> {
   // policySha once the policy checked out: a review that left a plugin as it was stays settled after a failed run.
-  let verifiedSha;
-  const fail = (reason, outcome = "failed", problem = "updater") => {
+  let verifiedSha: string | undefined;
+  const fail = (reason: string, outcome: "failed" | "skipped" = "failed", problem: unknown = "updater"): SilentResult => {
     log(`${outcome}: ${reason}`);
     const sha = verifiedSha ? { policySha: verifiedSha } : {};
     return outcome === "failed" ? { outcome, reason, problem, ...sha } : { outcome, reason, ...sha };
   };
-  const download = (url, what = (e) => errText(e)) => fetchRelease(host, url).catch((e) => { throw Object.assign(new Error(what(e)), { problem: "download" }); });
-  // The catalog of supported Buzz versions (parseBuzzVersions), or null when it cannot be read.
-  const catalog = () => fetchRelease(host, `${RELEASES}${POLICY_TAG}/${BUZZ_VERSIONS_ASSET}`).then(parseBuzzVersions).catch(() => null);
-  // No buzzodz EL Hub can use for this Buzz (a version we do not build, a build from source): silent updates are off.
-  let policySha;
-  const unsupportedRun = async (reason, buzzVersion, known) => {
-    known ??= await catalog();
-    log(`failed: ${reason}`);
-    if (known) log(`supported Buzz versions: ${known.supported.join(", ") || "none listed"}`);
-    const newest = known?.supported.length ? [...known.supported].sort(compareBuzzVersions).at(-1) : null;
-    return { outcome: "failed", reason, buzzVersion, policySha, unsupported: { version: buzzVersion, stable: known?.stable ?? null, newest } };
-  };
+  let policySha: string | undefined;
   try {
     if (!isMac(nav)) return fail("not macOS", "skipped");
     if (typeof host?.spawn !== "function" || typeof host?.runCommand !== "function" || typeof host?.request !== "function") return fail("this Buzz has no process host", "skipped");
+    // Defined once host is known to have request (they run only from here on).
+    const download = (url: string, what = (e: unknown) => errText(e)) => fetchRelease(host, url).catch((e: unknown) => { throw Object.assign(new Error(what(e)), { problem: "download" }); });
+    // The catalog of supported Buzz versions (parseBuzzVersions), or null when it cannot be read.
+    const catalog = () => fetchRelease(host, `${RELEASES}${POLICY_TAG}/${BUZZ_VERSIONS_ASSET}`).then(parseBuzzVersions).catch(() => null);
+    // No buzzodz EL Hub can use for this Buzz (a version we do not build, a build from source): silent updates are off.
+    const unsupportedRun = async (reason: string, buzzVersion: string, known?: BuzzVersions | null): Promise<SilentResult> => {
+      known ??= await catalog();
+      log(`failed: ${reason}`);
+      if (known) log(`supported Buzz versions: ${known.supported.join(", ") || "none listed"}`);
+      const newest = known?.supported.length ? [...known.supported].sort(compareBuzzVersions).at(-1) : null;
+      return { outcome: "failed", reason, buzzVersion, policySha, unsupported: { version: buzzVersion, stable: known?.stable ?? null, newest } };
+    };
     if (cache.signer !== signer) { for (const k of Object.keys(cache)) delete cache[k]; cache.signer = signer; }
     const policy = await download(`${RELEASES}${POLICY_TAG}/managed-plugins.json`, (e) => `policy: ${errText(e)}`);
     policySha = bytesHex(await sha256(policy));
@@ -52,9 +128,9 @@ export async function runSilentUpdate({ host, runtime = globalThis.window, nav =
       const policySig = await download(`${RELEASES}${POLICY_TAG}/managed-plugins.json.sig`, (e) => `policy is unsigned (${errText(e)})`);
       const policyOk = await verifyDetached(policy, policySig, POLICY_MARKER, signer);
       if (!policyOk.ok) return fail(`policy: ${policyOk.reason}`, "failed", "signature");
-      let parsed;
+      let parsed: unknown;
       try { parsed = JSON.parse(policy); } catch { return fail("policy is not JSON", "failed", "signature"); }
-      if (parsed?.version !== 2 || parsed?.source !== SILENT_SOURCE) return fail("policy is not Enrich Layer's version 2 policy", "failed", "signature");
+      if (!isFields(parsed) || parsed.version !== 2 || parsed.source !== SILENT_SOURCE) return fail("policy is not Enrich Layer's version 2 policy", "failed", "signature");
       sigSha = bytesHex(await sha256(policySig));
       cache.policy = { sha256: policySha, sigSha };
     }
@@ -74,10 +150,10 @@ export async function runSilentUpdate({ host, runtime = globalThis.window, nav =
     const buzzVersion = String(version).trim();
     log(`Buzz ${buzzVersion}: ${asset.name}`);
     cache.binaries ??= {};
-    let binary = cache.binaries[asset.name];
+    let binary: string | undefined = cache.binaries[asset.name];
     // via: the older Buzz version whose buzzodz runs because buzzodz-v<buzzVersion> does not exist (yet). Not
     // cached: every run tries the exact release first.
-    let via, known, missing, sums;
+    let via: string | null | undefined, known: BuzzVersions | null | undefined, missing: string | undefined, sums: string | undefined;
     if (!binary) {
       try {
         sums = await fetchRelease(host, `${RELEASES}${asset.tag}/SHA256SUMS`);
@@ -88,12 +164,16 @@ export async function runSilentUpdate({ host, runtime = globalThis.window, nav =
         via = fallbackBuzzodzVersion(buzzVersion, known);
         if (!via) return unsupportedRun(missing, buzzVersion, known);
         asset = buzzodzAsset(via, cache.machine);
+        // Never null: via is a supported version, which has buzzodzAsset's grammar, on the machine read above.
+        if (!asset) throw new Error(`no buzzodz asset for Buzz ${via}`);
         log(`Buzz ${buzzVersion}: no buzzodz yet, using buzzodz-v${via}`);
         binary = cache.binaries[asset.name];
         if (!binary) sums = await download(`${RELEASES}${asset.tag}/SHA256SUMS`, (e) => `SHA256SUMS of buzzodz-v${via}: ${errText(e)}`);
       }
     }
     if (!binary) {
+      // Never undefined here: without a cached binary, SHA256SUMS was downloaded above (or the run ended).
+      if (sums === undefined) throw new Error("no SHA256SUMS");
       const sumsSig = await download(`${RELEASES}${asset.tag}/SHA256SUMS.sig`, (e) => `SHA256SUMS is unsigned (${errText(e)})`);
       const sumsOk = await verifyDetached(sums, sumsSig, SUMS_MARKER, signer);
       if (!sumsOk.ok) return fail(`SHA256SUMS: ${sumsOk.reason}`, "failed", "signature");
@@ -101,15 +181,15 @@ export async function runSilentUpdate({ host, runtime = globalThis.window, nav =
       if (!binary) return fail(`SHA256SUMS lists no ${asset.name}`, "failed", "signature");
       cache.binaries[asset.name] = binary;
     }
-    const output = [];
+    const output: string[] = [];
     const proc = await host.spawn("apply-updates", {
       args: [policySha, sigSha, asset.name, binary, asset.tag],
       onStdout: (t) => { output.push(String(t)); },
       onStderr: (t) => { output.push(String(t)); },
     });
     try { await proc.end?.(); } catch {}
-    let limit;
-    const code = await Promise.race([proc.exited, new Promise((resolve) => { limit = setTimeout(() => resolve("hung"), SILENT_RUN_LIMIT_MS); })])
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const code = await Promise.race([proc.exited, new Promise<"hung">((resolve) => { limit = setTimeout(() => resolve("hung"), SILENT_RUN_LIMIT_MS); })])
       .finally(() => clearTimeout(limit));
     if (code === "hung") {
       try { proc.kill?.(); } catch {}
@@ -123,7 +203,9 @@ export async function runSilentUpdate({ host, runtime = globalThis.window, nav =
     // An older buzzodz refuses a newer Buzz's data it does not know before it writes anything (README "Silent
     // updates"): this Buzz has no usable updater until its own is published.
     if (via && code === 70) return unsupportedRun(`${missing}; buzzodz-v${via} failed on it (${SILENT_EXIT[70]})`, buzzVersion, known);
-    if (code !== 0 && code !== 66) return fail(`exit ${code}: ${SILENT_EXIT[code] ?? "updater failed"}`, "failed", { 64: "stuck", 65: "signature", 69: "download", 71: "stuck" }[code] ?? "updater");
+    // code is a number here (null: no exit code); Number(null) is 0, which, like "null", is no key of either table.
+    const exitProblem: Readonly<Partial<Record<number, string>>> = { 64: "stuck", 65: "signature", 69: "download", 71: "stuck" };
+    if (code !== 0 && code !== 66) return fail(`exit ${code}: ${SILENT_EXIT[Number(code)] ?? "updater failed"}`, "failed", exitProblem[Number(code)] ?? "updater");
     if (/Not signed by the build's policy signer/.test(text)) return fail("buzzodz did not accept the policy signature", "failed", "signature");
     if (code === 66) log(SILENT_EXIT[66]);
     log(/Ignored:/.test(text) ? "applied, with ignored entries (see above)" : "applied");
@@ -131,7 +213,7 @@ export async function runSilentUpdate({ host, runtime = globalThis.window, nav =
     // whatever it held back. Not after 66 (another organization's policy stays in place).
     return { outcome: "applied", output: text, policySha, buzzVersion, ...(via ? { via } : {}), policyInstalled: code === 0 };
   } catch (e) {
-    return fail(errText(e), "failed", e?.problem ?? "updater");
+    return fail(errText(e), "failed", (isFields(e) ? e.problem : undefined) ?? "updater");
   }
 }
 
@@ -140,23 +222,23 @@ export async function runSilentUpdate({ host, runtime = globalThis.window, nav =
  * pin: "installed, current" or just updated to it. revisions: installed revisions read after the run; a plugin
  * whose revision later differs is no longer known to be at the pin (atPolicyPin).
  */
-export function policyPinRevisions(result, ids, revisions) {
+export function policyPinRevisions(result: SilentResult | null | undefined, ids: readonly string[], revisions: Readonly<PinRevisions> | undefined): PinRevisions {
   if (result?.outcome !== "applied") return {};
   const run = parseApplyOutput(result.output, ids);
   return Object.fromEntries([...run.current, ...run.updated].map((id) => [id, revisions?.[id] ?? null]));
 }
 /** True when a silent run's result says this Buzz cannot run the updater at all (not one that may succeed later). */
-export const updaterCannotRun = (result) => !!result?.unsupported || (result?.outcome === "skipped" && !/in progress/.test(result?.reason ?? ""));
+export const updaterCannotRun = (result: SilentResult | null | undefined) => !!result?.unsupported || (result?.outcome === "skipped" && !/in progress/.test(result?.reason ?? ""));
 
 /** True when id is at the policy pin per policyPinRevisions and its installed revision has not changed since. */
-export const atPolicyPin = (pinned, id, revision) => Object.hasOwn(pinned ?? {}, id) && (pinned[id] ?? null) === (revision ?? null);
+export const atPolicyPin = (pinned: Readonly<PinRevisions> | null | undefined, id: string, revision: string | null | undefined) => Object.hasOwn(pinned ?? {}, id) && (pinned?.[id] ?? null) === (revision ?? null);
 
 /**
  * The last applied updater run's verdicts: { current, behind }, each id → installed revision (or null) read after
  * the run. current: at the policy's pin (policyPinRevisions); behind: still "installed, update available" (held
  * for review) or "Could not apply". Plugins the run did not report (another source, not installed) are in neither.
  */
-export function updaterVerdicts(result, ids, revisions) {
+export function updaterVerdicts(result: SilentResult | null | undefined, ids: readonly string[], revisions: Readonly<PinRevisions> | undefined): UpdaterVerdicts {
   if (result?.outcome !== "applied") return { current: {}, behind: {} };
   const run = parseApplyOutput(result.output, ids);
   return {
@@ -165,7 +247,7 @@ export function updaterVerdicts(result, ids, revisions) {
   };
 }
 /** "current" | "available" | undefined for id at revision under updaterVerdicts; none once its revision changed. */
-export function updaterVerdictOf(verdicts, id, revision) {
+export function updaterVerdictOf(verdicts: UpdaterVerdicts | null | undefined, id: string, revision: string | null | undefined) {
   if (atPolicyPin(verdicts?.current, id, revision)) return "current";
   return atPolicyPin(verdicts?.behind, id, revision) ? "available" : undefined;
 }
@@ -176,7 +258,9 @@ export function updaterVerdictOf(verdicts, id, revision) {
 export const UPDATER_VERDICT_KEY_PREFIX = "enrichlayer.hub.updater-verdict:";
 
 /** Saves each id's verdict (updaterVerdictOf) from an applied run, removing ids without one. Never throws. */
-export function saveUpdaterVerdicts({ verdicts, ids, revisions, policySha, versionOf, storage = globalThis.localStorage }) {
+export function saveUpdaterVerdicts({ verdicts, ids, revisions, policySha, versionOf, storage = globalThis.localStorage }: {
+  verdicts: UpdaterVerdicts; ids: readonly string[]; revisions: Readonly<PinRevisions>; policySha: string | undefined; versionOf: (id: string) => Version | undefined; storage?: Storage;
+}) {
   for (const id of ids) {
     const update = updaterVerdictOf(verdicts, id, revisions?.[id]);
     try {
@@ -190,9 +274,11 @@ export function saveUpdaterVerdicts({ verdicts, ids, revisions, policySha, versi
  * The saved verdict for id ("current" | "available") when it was for the version the plugin announces now and,
  * once a run has read the policy (policySha), for that policy; else undefined. Never throws.
  */
-export function readSavedVerdict(id, { version, policySha }, storage = globalThis.localStorage) {
+export function readSavedVerdict(id: string, { version, policySha }: { version: Version | undefined; policySha: string | null | undefined }, storage: Storage | undefined = globalThis.localStorage) {
   try {
-    const saved = JSON.parse(storage?.getItem(UPDATER_VERDICT_KEY_PREFIX + id) ?? "null");
+    const parsed = JSON.parse(storage?.getItem(UPDATER_VERDICT_KEY_PREFIX + id) ?? "null");
+    // A saved verdict is an object; anything else (a primitive) has none of its fields.
+    const saved = isFields(parsed) ? parsed : null;
     if (saved?.update !== "current" && saved?.update !== "available") return undefined;
     if ((saved.version ?? null) !== (validAnyVersion(version) ?? null)) return undefined;
     if (policySha && saved.policySha !== policySha) return undefined;
@@ -206,10 +292,12 @@ export function readSavedVerdict(id, { version, policySha }, storage = globalThi
  * no plugin behind that is due for another try (last.retry, from silentRetry; due within half a check of now).
  * last: { policySha, revisions, retry? } from the last applied run, or null (then a run always applies).
  */
-export function silentUnchanged({ last, policySha, revisions, now = Date.now() }) {
+export function silentUnchanged({ last, policySha, revisions, now = Date.now() }: {
+  last: Readonly<{ policySha?: string; revisions: Readonly<PinRevisions>; retry?: SilentRetry }> | null; policySha: string; revisions: Readonly<PinRevisions>; now?: number;
+}) {
   if (!last || last.policySha !== policySha || JSON.stringify(last.revisions) !== JSON.stringify(revisions)) return false;
   const due = last.retry?.due;
-  return !(Number.isFinite(due) && now >= due - SILENT_POLL_MS / 2);
+  return !(typeof due === "number" && Number.isFinite(due) && now >= due - SILENT_POLL_MS / 2);
 }
 
 export const SILENT_RETRY_FAST_MS = 30 * 60 * 1000; // a plugin that keeps failing is retried at every 5-minute check this long
@@ -230,11 +318,13 @@ export const SILENT_RETRY_PLAIN = 3; // retries for a plain "update available" b
  *   SILENT_RETRY_SLOW_MS later); still behind after that, it is held: settled, never retried again.
  * A new policy, or a new installed revision for a plugin, starts that plugin afresh.
  */
-export function silentRetry({ prev, result, ids, revisions, at }) {
+export function silentRetry({ prev, result, ids, revisions, at }: {
+  prev: SilentRetry | undefined; result: SilentResult | null | undefined; ids: readonly string[]; revisions: Readonly<PinRevisions> | undefined; at: number;
+}): SilentRetry {
   const parsed = parseApplyOutput(result?.output, ids);
   const lines = String(result?.output ?? "").split("\n").map((l) => /^([a-z0-9._-]+)\s+(?:not installed|installed)\b/i.exec(l.trim())?.[1]).filter(Boolean);
   const listed = new Set(lines);
-  const behind = {};
+  const behind: Record<string, RetryEntry> = {};
   for (const id of ids) {
     const revision = revisions?.[id] ?? null;
     const failed = parsed.failed.includes(id) || (lines.length > 0 && revision !== null && !listed.has(id));
@@ -267,13 +357,15 @@ export const NEEDS_OK_GAP_MS = 24 * 60 * 60 * 1000;
  * by itself, stay quiet (the page says why). At most once a day per plugin. Nothing when nothing changed, and
  * nothing for a run that was skipped (not macOS, another run in progress).
  */
-export function updateNotifications({ result, names = {}, outdated = [], lastNeedsOk = {}, now, quiet = [] }) {
-  const notes = [];
-  const label = (ids) => ids.map((id) => names[id] ?? id).join(", ");
+export function updateNotifications({ result, names = {}, outdated = [], lastNeedsOk = {}, now, quiet = [] }: {
+  result: SilentResult | null | undefined; names?: Readonly<Record<string, string>>; outdated?: string[]; lastNeedsOk?: Readonly<Record<string, unknown>>; now: number; quiet?: readonly string[];
+}) {
+  const notes: UpdateNote[] = [];
+  const label = (ids: readonly string[]) => ids.map((id) => names[id] ?? id).join(", ");
   let kind = "needs-ok";
-  let due = [];
-  let notApplied = []; // the run's "Could not apply" plugins: Update's review still works for them
-  let body = (ids) => ids.length === 1
+  let due: string[] = [];
+  let notApplied: string[] = []; // the run's "Could not apply" plugins: Update's review still works for them
+  let body = (ids: readonly string[]) => ids.length === 1
     ? `${label(ids)} needs your OK: open EL Hub and choose Update, then approve it in Buzz's review`
     : `${label(ids)} need your OK: open EL Hub and choose Update all, then approve each in Buzz's review`;
   if (result?.outcome === "applied") {
@@ -284,15 +376,15 @@ export function updateNotifications({ result, names = {}, outdated = [], lastNee
   } else if (result?.outcome === "failed" && result.unsupported) {
     // No updater for this Buzz, for as long as it stays on it: each out-of-date plugin waits for one approval.
     due = outdated;
-    body = (ids) => `${ids.length === 1 ? "An update for" : "Updates for"} ${label(ids)} ${ids.length === 1 ? "is" : "are"} waiting for your approval: open EL Hub and choose Update${ids.length === 1 ? "" : " all"}`;
+    body = (ids: readonly string[]) => `${ids.length === 1 ? "An update for" : "Updates for"} ${label(ids)} ${ids.length === 1 ? "is" : "are"} waiting for your approval: open EL Hub and choose Update${ids.length === 1 ? "" : " all"}`;
   } else if (result?.outcome === "failed" && silentProblem(result)?.act) {
     kind = "not-updated";
     due = outdated;
-    body = (ids) => `${label(ids)} not updated: ${silentProblem(result).text}`;
+    body = (ids: readonly string[]) => `${label(ids)} not updated: ${silentProblem(result)?.text}`;
   }
-  const next = { ...lastNeedsOk };
+  const next: Record<string, unknown> = { ...lastNeedsOk };
   // quiet: Buzz's review already left these as they were under this policy (APPROVE_SETTLED_KEY).
-  const owed = (id) => { const at = Number(lastNeedsOk[id]); return !quiet.includes(id) && !(Number.isFinite(at) && at <= now && now - at < NEEDS_OK_GAP_MS); };
+  const owed = (id: string) => { const at = Number(lastNeedsOk[id]); return !quiet.includes(id) && !(Number.isFinite(at) && at <= now && now - at < NEEDS_OK_GAP_MS); };
   due = due.filter(owed);
   if (due.length) {
     notes.push({ kind, ids: due, body: body(due) });
@@ -314,10 +406,10 @@ export function updateNotifications({ result, names = {}, outdated = [], lastNee
  * a policy downloaded after the call, which the running one may not have seen). Several such calls during one
  * run share a single follow-up.
  */
-export function silentUpdater(run) {
-  let current = null;
-  let again = null; // { promise, resolve } of the follow-up run
-  const start = () => (current = Promise.resolve().then(run).finally(() => {
+export function silentUpdater<T>(run: () => T | Promise<T>) {
+  let current: Promise<T> | null = null;
+  let again: { promise: Promise<T>; resolve?: (value: T) => void; reject?: (reason: unknown) => void } | null = null; // { promise, resolve } of the follow-up run
+  const start = (): Promise<T> => (current = Promise.resolve().then(run).finally(() => {
     current = null;
     if (again) { const next = again; again = null; start().then(next.resolve, next.reject); }
   }));
@@ -325,8 +417,8 @@ export function silentUpdater(run) {
     if (!current) return start();
     if (!more) return current;
     if (!again) {
-      let resolve, reject;
-      const promise = new Promise((ok, no) => { resolve = ok; reject = no; });
+      let resolve: ((value: T) => void) | undefined, reject: ((reason: unknown) => void) | undefined;
+      const promise = new Promise<T>((ok, no) => { resolve = ok; reject = no; });
       promise.catch(() => {}); // a caller that did not wait for it still sees nothing unhandled
       again = { promise, resolve, reject };
     }
@@ -339,7 +431,9 @@ export function silentUpdater(run) {
  * wait at most settleMs for outdated() (the rows still reading "available" while Buzz reloads them) to empty.
  * Resolves { done, text }: done means every row is up to date and Buzz's review is not needed.
  */
-export async function silentThenSettled({ run, outdated, sleep, settleMs = SILENT_SETTLE_MS, now = Date.now, stepMs = 250 }) {
+export async function silentThenSettled({ run, outdated, sleep, settleMs = SILENT_SETTLE_MS, now = Date.now, stepMs = 250 }: {
+  run: () => Promise<SilentResult | null | undefined>; outdated: () => readonly string[]; sleep: (ms: number) => Promise<unknown>; settleMs?: number; now?: () => number; stepMs?: number;
+}) {
   const result = await run();
   if (result?.outcome !== "applied") return { done: false, text: `${result?.outcome ?? "not run"}${result?.reason ? ` (${result.reason})` : ""}` };
   const until = now() + settleMs;
@@ -353,7 +447,7 @@ export async function silentThenSettled({ run, outdated, sleep, settleMs = SILEN
  * "done" once EL Hub updated it silently or Buzz's review completed, "cancelled", { waiting } when it updates
  * by itself (nothing for the person to do), else { stopped } with the note that says what to do.
  */
-export function updateStepOutcome(r) {
+export function updateStepOutcome(r: UpdateRequestOutcome | null) {
   if (!r) return { stopped: "Another update is running. Choose Set me up again when it has finished." };
   if (r.result === "updated silently" || r.result === "queue completed" || r.result === "queue gone" || r.result === "approved in Buzz") return "done";
   if (r.result === "queue cancelled" || r.result === "approve cancelled") return "cancelled";
@@ -367,12 +461,12 @@ export function updateStepOutcome(r) {
  * unchanged. A later run that did not get that far says when it was and why, so "Not checked yet" only
  * shows before any run has ended.
  */
-export function lastCheckText(silent, checkedAt, now) {
+export function lastCheckText(silent: (SilentResult & { at?: number }) | null, checkedAt: number, now: number) {
   const at = Number(silent?.at);
-  if (Number.isFinite(at) && at > (Number(checkedAt) || 0)) {
+  if (silent && Number.isFinite(at) && at > (Number(checkedAt) || 0)) {
     const u = silent.unsupported;
     if (u) return `Checked ${ageText(at, now)}: automatic updates can't run on Buzz ${u.version}`;
-    if (silent.outcome === "failed") return `Last check failed ${ageText(at, now)}: ${silentProblem(silent).short}`;
+    if (silent.outcome === "failed") return `Last check failed ${ageText(at, now)}: ${silentProblem(silent)?.short}`;
     if (silent.outcome === "skipped" && /not macOS/.test(silent.reason ?? "")) return "Automatic updates are macOS only";
     if (silent.outcome === "skipped" && !/in progress/.test(silent.reason ?? "")) return `Not checked ${ageText(at, now)}: this Buzz cannot run EL Hub's updater`;
   }
@@ -385,9 +479,9 @@ export const CHECK_RESULT_KEY = "enrichlayer.hub:checkResult";
 export const CHECK_RESULT_MS = 60 * 1000;
 
 /** The part of a runSilentUpdate result checkResultText reads, small enough for localStorage. */
-export function checkRecordResult(result) {
+export function checkRecordResult(result: SilentResult | null | undefined) {
   if (!result || typeof result !== "object") return null;
-  const keep = ["outcome", "reason", "problem", "unsupported", "policyInstalled", "output"];
+  const keep: (keyof CheckedResult)[] = ["outcome", "reason", "problem", "unsupported", "policyInstalled", "output"];
   return Object.fromEntries(keep.filter((k) => result[k] !== undefined).map((k) => [k, result[k]]));
 }
 
@@ -399,9 +493,11 @@ export function checkRecordResult(result) {
  * CHECK_RESULT_MS after the run ended. names: id → display name for the team plugins; versionOf(id): the
  * version a plugin runs now (its announcement, else bakedVersionOf); outdated: ids still out of date.
  */
-export function checkResultText({ record, now, version = VERSION, names = {}, versionOf = () => undefined, outdated = [] }) {
+export function checkResultText({ record, now, version = VERSION, names = {}, versionOf = () => undefined, outdated = [] }: {
+  record: CheckRecord | null; now: number; version?: string; names?: Readonly<Record<string, string>>; versionOf?: (id: string) => Version | undefined; outdated?: readonly string[];
+}) {
   const at = Number(record?.at);
-  if (!Number.isFinite(at)) return null;
+  if (!record || !Number.isFinite(at)) return null;
   const ended = Number(record.endedAt);
   const replaced = typeof record.version === "string" && record.version !== version;
   const until = Number.isFinite(ended) ? ended + CHECK_RESULT_MS : replaced ? at + SILENT_RUN_LIMIT_MS : 0;
@@ -409,7 +505,7 @@ export function checkResultText({ record, now, version = VERSION, names = {}, ve
   const result = record.result;
   const run = result?.outcome === "applied" ? parseApplyOutput(result.output, Object.keys(names)) : null;
   const updated = run?.updated ?? [];
-  const label = (id) => { const v = versionOf(id); return v ? `${names[id] ?? id} to ${v}` : names[id] ?? id; };
+  const label = (id: string) => { const v = versionOf(id); return v ? `${names[id] ?? id} to ${v}` : names[id] ?? id; };
   const others = updated.filter((id) => id !== SELF_ID);
   const othersText = others.length === 1 ? label(others[0]) : `${others.length} plugins: ${others.map((id) => names[id] ?? id).join(", ")}`;
   if (replaced || updated.includes(SELF_ID)) {
@@ -430,7 +526,7 @@ export function checkResultText({ record, now, version = VERSION, names = {}, ve
 }
 
 /** Diagnostics lines for the last silent update run. */
-export function silentUpdateLines(last) {
+export function silentUpdateLines(last: SilentRun | null) {
   if (!last) return ["silent updates: not run yet"];
   return [`silent updates: ${last.outcome}${last.reason ? ` (${last.reason})` : ""} at ${new Date(last.at).toISOString()}${last.trigger ? ` (${last.trigger})` : ""}${Number.isFinite(last.ms) ? `, took ${(last.ms / 1000).toFixed(1)}s` : ""}`, ...last.log.map((l) => `  ${l}`)];
 }

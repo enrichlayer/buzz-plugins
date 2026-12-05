@@ -1,5 +1,47 @@
+import type { Fields, RelayEvent } from "./types";
 import { newer } from "./buzz-entry";
 import { STATUS_KIND, isHex } from "./status-report";
+import { isFields } from "./types";
+
+/** One identity in the relay-signed member list (parseRoster). */
+export interface RosterMember {
+  pubkey: string;
+  role: string;
+}
+
+/** An admin's hidden-agents list content (buildNotPeoplePayload). */
+export interface NotPeoplePayload {
+  v: 1;
+  pubkeys: string[];
+  shown?: string[];
+}
+
+/** A valid hidden-agents list event (parseNotPeopleEvent); createdAt in seconds. */
+export interface NotPeopleList {
+  pubkey: string;
+  id: string;
+  createdAt: number;
+  pubkeys: string[];
+  shown: string[];
+}
+
+/** What a kind 0 profile says of an identity (parseProfiles). */
+export interface ProfileInfo {
+  name?: string;
+  picture?: string;
+  isAgent?: true;
+  bot?: true;
+}
+
+/** The joined hidden-agents lists (resolveNotPeople): who is hidden, each counted author's list, and whether any applied. */
+export interface NotPeople {
+  hidden: Set<string>;
+  lists: Map<string, NotPeopleList>;
+  applied: boolean;
+}
+
+/** Buzz's own profile projection for an identity, as detectBots reads it. */
+export type ProfileProjection = Readonly<{ isAgent?: unknown; bot?: unknown }> | null | undefined;
 
 // ---- Hidden agents: identities an admin hid from Team status ----
 //
@@ -16,10 +58,10 @@ export const NOT_PEOPLE_D = "enrichlayer.hub/not-people";
 const NOT_PEOPLE_MAX = 500;
 const ADMIN_ROLES = new Set(["owner", "admin"]);
 
-const hexSet = (list) => [...new Set((Array.isArray(list) ? list : []).filter(isHex))];
+const hexSet = (list: unknown) => [...new Set((Array.isArray(list) ? list : []).filter(isHex))];
 
 /** The list content: { v: 1, pubkeys, shown? }, sorted, deduplicated, an identity in one of the two only. */
-export function buildNotPeoplePayload({ pubkeys = [], shown = [] } = {}) {
+export function buildNotPeoplePayload({ pubkeys = [], shown = [] }: Readonly<{ pubkeys?: unknown; shown?: unknown }> = {}): NotPeoplePayload {
   const hide = hexSet(pubkeys).sort().slice(0, NOT_PEOPLE_MAX);
   const held = new Set(hide);
   const back = hexSet(shown).filter((pk) => !held.has(pk)).sort().slice(0, NOT_PEOPLE_MAX);
@@ -27,25 +69,25 @@ export function buildNotPeoplePayload({ pubkeys = [], shown = [] } = {}) {
 }
 
 /** The event input for the outbox. */
-export function notPeopleEventInput(payload) {
+export function notPeopleEventInput(payload: Readonly<{ pubkeys?: unknown; shown?: unknown }>) {
   return { kind: STATUS_KIND, content: JSON.stringify(buildNotPeoplePayload(payload)), tags: [["d", NOT_PEOPLE_D]] };
 }
 
 /** { pubkey, id, createdAt (seconds), pubkeys, shown } or null when the event is not a valid list. */
-export function parseNotPeopleEvent(event) {
+export function parseNotPeopleEvent(event: RelayEvent | null | undefined): NotPeopleList | null {
   if (!event || typeof event !== "object" || event.kind !== STATUS_KIND || !isHex(event.pubkey) || !Number.isInteger(event.created_at) || !Array.isArray(event.tags)) return null;
   const d = event.tags.filter((t) => Array.isArray(t) && t[0] === "d");
   if (d.length !== 1 || d[0][1] !== NOT_PEOPLE_D) return null;
   if (typeof event.content !== "string" || event.content.length > 65536) return null;
-  let body;
+  let body: unknown;
   try { body = JSON.parse(event.content); } catch { return null; }
-  if (!body || body.v !== 1 || !Array.isArray(body.pubkeys)) return null;
+  if (!isFields(body) || body.v !== 1 || !Array.isArray(body.pubkeys)) return null;
   const { pubkeys, shown = [] } = buildNotPeoplePayload(body);
   return { pubkey: event.pubkey, id: typeof event.id === "string" ? event.id : "", createdAt: event.created_at, pubkeys, shown };
 }
 
 /** Owners and admins in the member list (roster from parseRoster). */
-export function rosterAdmins(roster) {
+export function rosterAdmins(roster: readonly RosterMember[] | null | undefined) {
   return hexSet((roster ?? []).filter((m) => typeof m?.role === "string" && ADMIN_ROLES.has(m.role.toLowerCase())).map((m) => m.pubkey));
 }
 
@@ -53,18 +95,19 @@ export function rosterAdmins(roster) {
  * Joins the counted lists. roster null: nothing applies (applied false). Returns { hidden: Set, lists: Map
  * author -> parsed list, applied }. Lists by anyone but a roster owner/admin or an authority are ignored.
  */
-export function resolveNotPeople(events, { roster = null, authorities = [] } = {}) {
+export function resolveNotPeople(events: readonly RelayEvent[], { roster = null, authorities = [] }: { roster?: readonly RosterMember[] | null; authorities?: readonly string[] } = {}): NotPeople {
   if (!roster) return { hidden: new Set(), lists: new Map(), applied: false };
   const trusted = new Set([...rosterAdmins(roster), ...hexSet(authorities)]);
-  const latest = new Map();
+  const latest = new Map<string, { event: RelayEvent; list: NotPeopleList }>();
   for (const e of Array.isArray(events) ? events : []) {
     if (!trusted.has(e?.pubkey)) continue;
     const list = parseNotPeopleEvent(e);
     if (list && newer(e, latest.get(e.pubkey)?.event)) latest.set(e.pubkey, { event: e, list });
   }
-  const decided = new Map();
+  const decided = new Map<string, { event: RelayEvent; hide: boolean }>();
   for (const { event, list } of latest.values()) {
-    for (const [pks, hide] of [[list.pubkeys, true], [list.shown, false]]) {
+    const decisions: [string[], boolean][] = [[list.pubkeys, true], [list.shown, false]];
+    for (const [pks, hide] of decisions) {
       for (const pk of pks) {
         const held = decided.get(pk);
         if (!held || newer(event, held.event)) decided.set(pk, { event, hide });
@@ -80,7 +123,7 @@ export function resolveNotPeople(events, { roster = null, authorities = [] } = {
  * undefined); hidden: the joined result. Entries another admin has since overruled are dropped, so
  * republishing never brings back a decision someone else reversed.
  */
-export function nextNotPeopleList({ own, hidden = new Set(), hide = [], show = [] }) {
+export function nextNotPeopleList({ own, hidden = new Set(), hide = [], show = [] }: { own?: Readonly<{ pubkeys?: readonly string[]; shown?: readonly string[] }> | null; hidden?: ReadonlySet<string>; hide?: readonly string[]; show?: readonly string[] }) {
   const add = new Set(hexSet(hide));
   const back = new Set(hexSet(show));
   const pubkeys = [...(own?.pubkeys ?? []).filter((pk) => hidden.has(pk) && !back.has(pk)), ...add];
@@ -109,31 +152,40 @@ export const AGENT_PROFILE_KIND = 10100;
 export const MANAGED_AGENT_KIND = 30177;
 export const CHANNEL_MEMBERS_KIND = 39002;
 export const BOT_ROLES = new Set(["bot", "agent"]);
+
+/** What detectBots reads (see there). */
+export interface DetectBotsInput {
+  pubkeys?: readonly string[];
+  roster?: readonly RosterMember[] | null;
+  events?: readonly RelayEvent[];
+  authorities?: readonly string[];
+  profile?: (pubkey: string) => ProfileProjection;
+}
 const SIG128 = /^[0-9a-f]{128}$/;
 
 /** True when the event carries a NIP-OA owner attestation tag (same shape test as Buzz's profiles.ts). */
-export function hasOwnerAttestation(event) {
+export function hasOwnerAttestation(event: RelayEvent | null | undefined) {
   return Array.isArray(event?.tags) && event.tags.some((t) => Array.isArray(t) && t.length === 4 && t[0] === "auth" &&
     isHex(t[1]) && t[1] !== event.pubkey && typeof t[2] === "string" && SIG128.test(t[3] ?? ""));
 }
 
-function cleanName(value) {
+function cleanName(value: unknown) {
   if (typeof value !== "string") return undefined;
   const name = value.trim();
   return name && !/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}\ufff9-\ufffb]/u.test(name) ? name.slice(0, 80) : undefined;
 }
 
 /** Latest kind 0 per author: Map pubkey -> { name?, picture?, isAgent?, bot? }. display_name wins, as in Buzz. */
-export function parseProfiles(events) {
-  const latest = new Map();
+export function parseProfiles(events: readonly RelayEvent[]) {
+  const latest = new Map<string, RelayEvent>();
   for (const e of Array.isArray(events) ? events : []) {
     if (e?.kind !== PROFILE_KIND || !isHex(e.pubkey) || !Number.isInteger(e.created_at) || !Array.isArray(e.tags)) continue;
     if (newer(e, latest.get(e.pubkey))) latest.set(e.pubkey, e);
   }
-  const out = new Map();
+  const out = new Map<string, ProfileInfo>();
   for (const [pubkey, e] of latest) {
-    let body = {};
-    try { const b = JSON.parse(e.content); if (b && typeof b === "object" && !Array.isArray(b)) body = b; } catch {}
+    let body: Fields = {};
+    try { const b = JSON.parse(e.content); if (isFields(b) && !Array.isArray(b)) body = b; } catch {}
     const name = cleanName(body.display_name) ?? cleanName(body.name);
     const picture = typeof body.picture === "string" && /^https:\/\//.test(body.picture) ? body.picture : undefined;
     const flagged = body.is_agent === true || body.isAgent === true;
@@ -148,15 +200,15 @@ export function parseProfiles(events) {
  * agents, channel member lists, status reports); authorities: relay keys trusted for kind 39002;
  * profile(pk): Buzz's profile projection, if any.
  */
-export function detectBots({ pubkeys = [], roster = null, events = [], authorities = [], profile = () => undefined }) {
+export function detectBots({ pubkeys = [], roster = null, events = [], authorities = [], profile = () => undefined }: DetectBotsInput) {
   const wanted = new Set(pubkeys.filter(isHex));
   const members = new Set((roster ?? []).map((m) => m.pubkey).filter(isHex));
   const trusted = new Set(authorities.filter(isHex));
-  const signals = new Map();
-  const add = (pk, signal) => {
+  const signals = new Map<string, Set<string>>();
+  const add = (pk: string, signal: string) => {
     if (!wanted.has(pk)) return;
     if (!signals.has(pk)) signals.set(pk, new Set());
-    signals.get(pk).add(signal);
+    signals.get(pk)?.add(signal);
   };
   for (const m of roster ?? []) if (typeof m.role === "string" && BOT_ROLES.has(m.role.toLowerCase())) add(m.pubkey, "member-role");
   const list = Array.isArray(events) ? events : [];
@@ -174,7 +226,7 @@ export function detectBots({ pubkeys = [], roster = null, events = [], authoriti
     }
   }
   for (const pk of wanted) {
-    let p;
+    let p: ProfileProjection;
     try { p = profile(pk); } catch {}
     if (p?.isAgent || p?.bot === true) add(pk, "profile-flag");
   }

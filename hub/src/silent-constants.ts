@@ -33,7 +33,7 @@ export const OTHER_COPY_MIN_MS = 15 * 1000; // a revision still unchanged this l
 export const BUZZ_VERSIONS_ASSET = "buzz-versions.json";
 export const BUZZ_DOWNLOAD = "github.com/block/buzz-app/releases/latest";
 export const BUZZ_PREVIEWS = "github.com/block/buzz-app/releases";
-export const SILENT_EXIT = {
+export const SILENT_EXIT: Readonly<Partial<Record<number, string>> & Record<64 | 65 | 66 | 69 | 70 | 71 | 75 | 143, string>> = {
   64: "the updater refused its arguments", 65: "a download did not match its signed SHA-256", 66: "another organization's plugin policy is installed; updates applied, policy left alone",
   69: "download failed", 70: "buzzodz failed", 71: "could not write the policy to Buzz's app data folder", 75: "another update run is in progress", 143: "stopped",
 };

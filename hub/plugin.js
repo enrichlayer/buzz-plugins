@@ -1323,7 +1323,7 @@ function parseNotPeopleEvent(event) {
 	} catch {
 		return null;
 	}
-	if (!body || body.v !== 1 || !Array.isArray(body.pubkeys)) return null;
+	if (!isFields(body) || body.v !== 1 || !Array.isArray(body.pubkeys)) return null;
 	const { pubkeys, shown = [] } = buildNotPeoplePayload(body);
 	return {
 		pubkey: event.pubkey,
@@ -1358,12 +1358,15 @@ function resolveNotPeople(events, { roster = null, authorities = [] } = {}) {
 		});
 	}
 	const decided = /* @__PURE__ */ new Map();
-	for (const { event, list } of latest.values()) for (const [pks, hide] of [[list.pubkeys, true], [list.shown, false]]) for (const pk of pks) {
-		const held = decided.get(pk);
-		if (!held || newer(event, held.event)) decided.set(pk, {
-			event,
-			hide
-		});
+	for (const { event, list } of latest.values()) {
+		const decisions = [[list.pubkeys, true], [list.shown, false]];
+		for (const [pks, hide] of decisions) for (const pk of pks) {
+			const held = decided.get(pk);
+			if (!held || newer(event, held.event)) decided.set(pk, {
+				event,
+				hide
+			});
+		}
 	}
 	return {
 		hidden: new Set([...decided].filter(([, v]) => v.hide).map(([pk]) => pk)),
@@ -1411,7 +1414,7 @@ function parseProfiles(events) {
 		let body = {};
 		try {
 			const b = JSON.parse(e.content);
-			if (b && typeof b === "object" && !Array.isArray(b)) body = b;
+			if (isFields(b) && !Array.isArray(b)) body = b;
 		} catch {}
 		const name = cleanName(body.display_name) ?? cleanName(body.name);
 		const picture = typeof body.picture === "string" && /^https:\/\//.test(body.picture) ? body.picture : void 0;
@@ -1439,7 +1442,7 @@ function detectBots({ pubkeys = [], roster = null, events = [], authorities = []
 	const add = (pk, signal) => {
 		if (!wanted.has(pk)) return;
 		if (!signals.has(pk)) signals.set(pk, /* @__PURE__ */ new Set());
-		signals.get(pk).add(signal);
+		signals.get(pk)?.add(signal);
 	};
 	for (const m of roster ?? []) if (typeof m.role === "string" && BOT_ROLES.has(m.role.toLowerCase())) add(m.pubkey, "member-role");
 	const list = Array.isArray(events) ? events : [];
@@ -3526,31 +3529,31 @@ async function runSilentUpdate({ host, runtime = globalThis.window, nav = global
 			...sha
 		};
 	};
-	const download = (url, what = (e) => errText(e)) => fetchRelease(host, url).catch((e) => {
-		throw Object.assign(new Error(what(e)), { problem: "download" });
-	});
-	const catalog = () => fetchRelease(host, `${RELEASES}${POLICY_TAG}/${BUZZ_VERSIONS_ASSET}`).then(parseBuzzVersions).catch(() => null);
 	let policySha;
-	const unsupportedRun = async (reason, buzzVersion, known) => {
-		known ??= await catalog();
-		log(`failed: ${reason}`);
-		if (known) log(`supported Buzz versions: ${known.supported.join(", ") || "none listed"}`);
-		const newest = known?.supported.length ? [...known.supported].sort(compareBuzzVersions).at(-1) : null;
-		return {
-			outcome: "failed",
-			reason,
-			buzzVersion,
-			policySha,
-			unsupported: {
-				version: buzzVersion,
-				stable: known?.stable ?? null,
-				newest
-			}
-		};
-	};
 	try {
 		if (!isMac(nav)) return fail("not macOS", "skipped");
 		if (typeof host?.spawn !== "function" || typeof host?.runCommand !== "function" || typeof host?.request !== "function") return fail("this Buzz has no process host", "skipped");
+		const download = (url, what = (e) => errText(e)) => fetchRelease(host, url).catch((e) => {
+			throw Object.assign(new Error(what(e)), { problem: "download" });
+		});
+		const catalog = () => fetchRelease(host, `${RELEASES}${POLICY_TAG}/${BUZZ_VERSIONS_ASSET}`).then(parseBuzzVersions).catch(() => null);
+		const unsupportedRun = async (reason, buzzVersion, known) => {
+			known ??= await catalog();
+			log(`failed: ${reason}`);
+			if (known) log(`supported Buzz versions: ${known.supported.join(", ") || "none listed"}`);
+			const newest = known?.supported.length ? [...known.supported].sort(compareBuzzVersions).at(-1) : null;
+			return {
+				outcome: "failed",
+				reason,
+				buzzVersion,
+				policySha,
+				unsupported: {
+					version: buzzVersion,
+					stable: known?.stable ?? null,
+					newest
+				}
+			};
+		};
 		if (cache.signer !== signer) {
 			for (const k of Object.keys(cache)) delete cache[k];
 			cache.signer = signer;
@@ -3568,7 +3571,7 @@ async function runSilentUpdate({ host, runtime = globalThis.window, nav = global
 			} catch {
 				return fail("policy is not JSON", "failed", "signature");
 			}
-			if (parsed?.version !== 2 || parsed?.source !== "Enrich Layer") return fail("policy is not Enrich Layer's version 2 policy", "failed", "signature");
+			if (!isFields(parsed) || parsed.version !== 2 || parsed.source !== "Enrich Layer") return fail("policy is not Enrich Layer's version 2 policy", "failed", "signature");
 			sigSha = bytesHex(await sha256(policySig));
 			cache.policy = {
 				sha256: policySha,
@@ -3605,11 +3608,13 @@ async function runSilentUpdate({ host, runtime = globalThis.window, nav = global
 			via = fallbackBuzzodzVersion(buzzVersion, known);
 			if (!via) return unsupportedRun(missing, buzzVersion, known);
 			asset = buzzodzAsset(via, cache.machine);
+			if (!asset) throw new Error(`no buzzodz asset for Buzz ${via}`);
 			log(`Buzz ${buzzVersion}: no buzzodz yet, using buzzodz-v${via}`);
 			binary = cache.binaries[asset.name];
 			if (!binary) sums = await download(`${RELEASES}${asset.tag}/SHA256SUMS`, (e) => `SHA256SUMS of buzzodz-v${via}: ${errText(e)}`);
 		}
 		if (!binary) {
+			if (sums === void 0) throw new Error("no SHA256SUMS");
 			const sumsSig = await download(`${RELEASES}${asset.tag}/SHA256SUMS.sig`, (e) => `SHA256SUMS is unsigned (${errText(e)})`);
 			const sumsOk = await verifyDetached(sums, sumsSig, SUMS_MARKER, signer);
 			if (!sumsOk.ok) return fail(`SHA256SUMS: ${sumsOk.reason}`, "failed", "signature");
@@ -3654,12 +3659,13 @@ async function runSilentUpdate({ host, runtime = globalThis.window, nav = global
 			delete cache.policy;
 		}
 		if (via && code === 70) return unsupportedRun(`${missing}; buzzodz-v${via} failed on it (${SILENT_EXIT[70]})`, buzzVersion, known);
-		if (code !== 0 && code !== 66) return fail(`exit ${code}: ${SILENT_EXIT[code] ?? "updater failed"}`, "failed", {
+		const exitProblem = {
 			64: "stuck",
 			65: "signature",
 			69: "download",
 			71: "stuck"
-		}[code] ?? "updater");
+		};
+		if (code !== 0 && code !== 66) return fail(`exit ${code}: ${SILENT_EXIT[Number(code)] ?? "updater failed"}`, "failed", exitProblem[Number(code)] ?? "updater");
 		if (/Not signed by the build's policy signer/.test(text)) return fail("buzzodz did not accept the policy signature", "failed", "signature");
 		if (code === 66) log(SILENT_EXIT[66]);
 		log(/Ignored:/.test(text) ? "applied, with ignored entries (see above)" : "applied");
@@ -3672,7 +3678,7 @@ async function runSilentUpdate({ host, runtime = globalThis.window, nav = global
 			policyInstalled: code === 0
 		};
 	} catch (e) {
-		return fail(errText(e), "failed", e?.problem ?? "updater");
+		return fail(errText(e), "failed", (isFields(e) ? e.problem : void 0) ?? "updater");
 	}
 }
 /**
@@ -3688,7 +3694,7 @@ function policyPinRevisions(result, ids, revisions) {
 /** True when a silent run's result says this Buzz cannot run the updater at all (not one that may succeed later). */
 var updaterCannotRun = (result) => !!result?.unsupported || result?.outcome === "skipped" && !/in progress/.test(result?.reason ?? "");
 /** True when id is at the policy pin per policyPinRevisions and its installed revision has not changed since. */
-var atPolicyPin = (pinned, id, revision) => Object.hasOwn(pinned ?? {}, id) && (pinned[id] ?? null) === (revision ?? null);
+var atPolicyPin = (pinned, id, revision) => Object.hasOwn(pinned ?? {}, id) && (pinned?.[id] ?? null) === (revision ?? null);
 /**
 * The last applied updater run's verdicts: { current, behind }, each id → installed revision (or null) read after
 * the run. current: at the policy's pin (policyPinRevisions); behind: still "installed, update available" (held
@@ -3731,7 +3737,8 @@ function saveUpdaterVerdicts({ verdicts, ids, revisions, policySha, versionOf, s
 */
 function readSavedVerdict(id, { version, policySha }, storage = globalThis.localStorage) {
 	try {
-		const saved = JSON.parse(storage?.getItem("enrichlayer.hub.updater-verdict:" + id) ?? "null");
+		const parsed = JSON.parse(storage?.getItem("enrichlayer.hub.updater-verdict:" + id) ?? "null");
+		const saved = isFields(parsed) ? parsed : null;
 		if (saved?.update !== "current" && saved?.update !== "available") return void 0;
 		if ((saved.version ?? null) !== (validAnyVersion(version) ?? null)) return void 0;
 		if (policySha && saved.policySha !== policySha) return void 0;
@@ -3749,7 +3756,7 @@ function readSavedVerdict(id, { version, policySha }, storage = globalThis.local
 function silentUnchanged({ last, policySha, revisions, now = Date.now() }) {
 	if (!last || last.policySha !== policySha || JSON.stringify(last.revisions) !== JSON.stringify(revisions)) return false;
 	const due = last.retry?.due;
-	return !(Number.isFinite(due) && now >= due - 15e4);
+	return !(typeof due === "number" && Number.isFinite(due) && now >= due - 15e4);
 }
 var SILENT_RETRY_FAST_MS = 18e5;
 var SILENT_RETRY_SLOW_MS = 18e5;
@@ -3832,7 +3839,7 @@ function updateNotifications({ result, names = {}, outdated = [], lastNeedsOk = 
 	} else if (result?.outcome === "failed" && silentProblem(result)?.act) {
 		kind = "not-updated";
 		due = outdated;
-		body = (ids) => `${label(ids)} not updated: ${silentProblem(result).text}`;
+		body = (ids) => `${label(ids)} not updated: ${silentProblem(result)?.text}`;
 	}
 	const next = { ...lastNeedsOk };
 	const owed = (id) => {
@@ -3943,10 +3950,10 @@ function updateStepOutcome(r) {
 */
 function lastCheckText(silent, checkedAt, now) {
 	const at = Number(silent?.at);
-	if (Number.isFinite(at) && at > (Number(checkedAt) || 0)) {
+	if (silent && Number.isFinite(at) && at > (Number(checkedAt) || 0)) {
 		const u = silent.unsupported;
 		if (u) return `Checked ${ageText(at, now)}: automatic updates can't run on Buzz ${u.version}`;
-		if (silent.outcome === "failed") return `Last check failed ${ageText(at, now)}: ${silentProblem(silent).short}`;
+		if (silent.outcome === "failed") return `Last check failed ${ageText(at, now)}: ${silentProblem(silent)?.short}`;
 		if (silent.outcome === "skipped" && /not macOS/.test(silent.reason ?? "")) return "Automatic updates are macOS only";
 		if (silent.outcome === "skipped" && !/in progress/.test(silent.reason ?? "")) return `Not checked ${ageText(at, now)}: this Buzz cannot run EL Hub's updater`;
 	}
@@ -3978,7 +3985,7 @@ function checkRecordResult(result) {
 */
 function checkResultText({ record, now, version = VERSION, names = {}, versionOf = () => void 0, outdated = [] }) {
 	const at = Number(record?.at);
-	if (!Number.isFinite(at)) return null;
+	if (!record || !Number.isFinite(at)) return null;
 	const ended = Number(record.endedAt);
 	const replaced = typeof record.version === "string" && record.version !== version;
 	const until = Number.isFinite(ended) ? ended + CHECK_RESULT_MS : replaced ? at + SILENT_RUN_LIMIT_MS : 0;

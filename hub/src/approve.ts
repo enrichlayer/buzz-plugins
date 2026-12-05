@@ -27,7 +27,7 @@ export interface UpdateOffer {
 
 /** What updateOffer reads (see there). */
 export interface UpdateOfferInput {
-  silent: SilentRun | null;
+  silent: (SilentResult & { at?: number }) | null;
   ids?: readonly string[];
   names?: readonly string[];
   candidate?: boolean;
@@ -231,7 +231,7 @@ export function parseSums(text: string) {
   return sums;
 }
 
-export const isMac = (nav = globalThis.navigator) => /Mac OS X|Macintosh/.test(String(nav?.userAgent ?? nav?.platform ?? ""));
+export const isMac = (nav: Readonly<{ userAgent?: string; platform?: string }> | undefined = globalThis.navigator) => /Mac OS X|Macintosh/.test(String(nav?.userAgent ?? nav?.platform ?? ""));
 
 /** GET text from a release URL with host.request, following GitHub's redirects within SILENT_ORIGINS. */
 export async function fetchRelease(host: Host, url: string) {
