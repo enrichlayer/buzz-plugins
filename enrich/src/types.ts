@@ -168,6 +168,48 @@ export interface RelayEventLike {
   readonly created_at?: number;
 }
 
+/** One event Enrich asks Buzz's outbox to publish (Outbox.send's input). */
+export interface OutboxInput {
+  kind: number;
+  tags: string[][];
+  content: string;
+}
+
+/** Where a lookup was asked for: the page (a panel, a message link) or the agent's tool. */
+export type LookupVia = "page" | "agent";
+
+/** Who a person is in one line (profileSummary's): what a summary-only shared lookup and the Team list show. */
+export type PersonSummaryFields = {
+  name: string;
+  headline: string;
+  company: string;
+  avatar: string;
+};
+
+/** One teammate's shared lookup (parseLookupEvent): the profile, or null for one shared as a summary only. */
+export interface TeamLookup extends IdentifierFields {
+  at: number;
+  via: LookupVia;
+  sections?: string;
+  durationMs?: number;
+  profile: PersonProfile | null;
+  /** summaryFields, overlaid with a summary-only event's own summary as sent (unchecked JSON). */
+  summary: JsonRecord;
+  pubkey: string;
+}
+
+/** One teammate's shared company profile (parseCompanyLookupEvent); `summarized` when shared without its long sections. */
+export interface TeamCompanyLookup {
+  key: string;
+  at: number;
+  via: LookupVia;
+  company: Company;
+  profile: CompanyProfile;
+  summarized: boolean;
+  durationMs?: number;
+  pubkey: string;
+}
+
 /** A Buzz identity's name and picture (kind 0). */
 export interface TeamPerson {
   name: string;
@@ -197,6 +239,8 @@ export interface SectionItem {
   body?: string;
   url?: string;
   open?: string;
+  /** A repeated Details label's values (NAICS codes), shown in place of subtitle. */
+  lines?: string[];
 }
 /** One point of a dated series (seriesPoints). */
 export interface SeriesPoint {

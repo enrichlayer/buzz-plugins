@@ -254,14 +254,14 @@ export function companyNameKey(name: unknown): string {
   return words.join("");
 }
 /** A company's website domain: the resolved one, else the original. */
-export const companyDomain = (company: Pick<Company, "domain"> | null | undefined): string => company?.domain?.resolved || company?.domain?.original || "";
+export const companyDomain = (company: Partial<Pick<Company, "domain">> | null | undefined): string => company?.domain?.resolved || company?.domain?.original || "";
 /** Whether a company's resolved, original or alternative domains include `domain`. */
-export function companyHasDomain(company: Pick<Company, "domain"> | null | undefined, domain: string | null | undefined): boolean {
+export function companyHasDomain(company: Partial<Pick<Company, "domain">> | null | undefined, domain: string | null | undefined): boolean {
   const d: Partial<Company["domain"]> = company?.domain ?? {};
   return [d.resolved, d.original, ...(d.alternatives ?? [])].some((item) => item === domain);
 }
 /** "1,200 employees" for a company's size; "" when unknown. */
-export function companySize(company: Pick<Company, "employeeCount"> | null | undefined): string {
+export function companySize(company: Partial<Pick<Company, "employeeCount">> | null | undefined): string {
   const employees = company?.employeeCount;
   return finite(employees) ? `${employees.toLocaleString("en-US")} employee${employees === 1 ? "" : "s"}` : "";
 }

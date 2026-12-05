@@ -286,6 +286,12 @@ function eventDetailSource(event) {
 function storageEventKey(event) {
 	return "key" in event ? event.key : void 0;
 }
+/** A field the API's spec does not list, read by name: `value[key]` for an object, else undefined. */
+var unlistedField = (value, key) => isRecord(value) ? value[key] : void 0;
+/** JSON.parse of a value read as text, as JSON.parse reads it (its argument is converted with String; throws alike). */
+function parseJson(text) {
+	return JSON.parse(String(text));
+}
 /**
 * Enrich Layer's Person API response, once known to be a non-array object. A boundary: the API's fields are not
 * checked one by one here; every reader treats each as possibly missing or of another type (str, arr, finite).
@@ -1107,18 +1113,21 @@ var AGENT_NETWORKS = /* @__PURE__ */ new Set([
 	"githubUrl",
 	"websiteUrl"
 ]);
+/** The profile without per-network entries outside AGENT_NETWORKS, links or url fields to profile-path URLs (recursively). */
 function agentSafe(value, parent) {
 	if (Array.isArray(value)) return value.map((item) => agentSafe(item));
-	if (isRecord(value)) {
-		const out = {};
-		for (const [key, child] of Object.entries(value)) {
-			if (NETWORK_MAPS.has(parent) && !AGENT_NETWORKS.has(key)) continue;
-			if (typeof child === "string" && /^(?:https?:\/\/)?[^/\s]+\/in\//i.test(child.trim())) continue;
-			out[key] = agentSafe(child, key);
-		}
-		return out;
-	}
+	if (isRecord(value)) return agentSafeRecord(value, parent);
 	return value;
+}
+/** agentSafe for an object: its entries, each made agent-safe. */
+function agentSafeRecord(value, parent) {
+	const out = {};
+	for (const [key, child] of Object.entries(value)) {
+		if (NETWORK_MAPS.has(parent) && !AGENT_NETWORKS.has(key)) continue;
+		if (typeof child === "string" && /^(?:https?:\/\/)?[^/\s]+\/in\//i.test(child.trim())) continue;
+		out[key] = agentSafe(child, key);
+	}
+	return out;
 }
 /**
 * What the agent gets back: the whole profile, compact (no empty fields, images or coordinates), with its posts cut
@@ -1126,7 +1135,7 @@ function agentSafe(value, parent) {
 */
 function agentProfile(profile, identifier) {
 	const s = profileSummary(profile, identifier);
-	const p = agentSafe(profile ?? {});
+	const p = agentSafeRecord(profile ?? {});
 	const activities = p.activities;
 	const posts = postsNewestFirst(isRecord(activities) ? activities.posts : void 0);
 	if (activities) p.activities = {
@@ -2015,31 +2024,34 @@ var COMPANY_SOCIAL_LINKS = [
 ];
 /** The employee count in companySize, read by its key's shape (employeeCount…, not a series), or null. */
 function companyEmployeeCount(size) {
-	if (!size || typeof size !== "object") return null;
-	const found = Object.entries(size).find(([key, value]) => /^employeeCount/i.test(key) && !/OverTime$/i.test(key) && Number.isFinite(value));
+	if (!isRecord(size)) return null;
+	const found = Object.entries(size).find((field) => /^employeeCount/i.test(field[0]) && !/OverTime$/i.test(field[0]) && finite(field[1]));
 	return found ? found[1] : null;
 }
 /** "11–50 employees", "10,001+ employees" from companySize.range; "" when absent. */
 function sizeRangeText(size) {
 	const [low, high] = arr(size?.range);
-	if (!Number.isFinite(low)) return "";
-	return Number.isFinite(high) ? `${low.toLocaleString("en-US")}–${high.toLocaleString("en-US")} employees` : `${low.toLocaleString("en-US")}+ employees`;
+	if (!finite(low)) return "";
+	return finite(high) ? `${low.toLocaleString("en-US")}–${high.toLocaleString("en-US")} employees` : `${low.toLocaleString("en-US")}+ employees`;
 }
 /** A dated series ({ date, value }), oldest first, numbers only. */
-function seriesPoints(list) {
-	return arr(list).map((x) => ({
-		date: str(x?.date),
-		value: typeof x?.value === "string" ? Number(x.value) : x?.value
-	})).filter((x) => x.date && Number.isFinite(x.value)).sort((a, b) => a.date.localeCompare(b.date));
+function seriesPoints(items) {
+	return list(items).map((x) => {
+		const point = isRecord(x) ? x : {};
+		return {
+			date: str(point.date),
+			value: typeof point.value === "string" ? Number(point.value) : point.value
+		};
+	}).filter((x) => Boolean(x.date) && finite(x.value)).sort((a, b) => a.date.localeCompare(b.date));
 }
-var percent = (rate) => Number.isFinite(rate) ? `${rate > 0 ? "+" : ""}${(Math.abs(rate) <= 1 ? rate * 100 : rate).toFixed(1).replace(/\.0$/, "")}%` : "";
-var usd = (n) => Number.isFinite(n) ? `$${n >= 1e9 ? `${(n / 1e9).toFixed(1).replace(/\.0$/, "")}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M` : Math.round(n).toLocaleString("en-US")}` : "";
-var money = (n, currency) => !Number.isFinite(n) ? "" : !str(currency) || /^usd$/i.test(str(currency)) ? usd(n) : `${Math.round(n).toLocaleString("en-US")} ${str(currency)}`;
+var percent = (rate) => finite(rate) ? `${rate > 0 ? "+" : ""}${(Math.abs(rate) <= 1 ? rate * 100 : rate).toFixed(1).replace(/\.0$/, "")}%` : "";
+var usd = (n) => finite(n) ? `$${n >= 1e9 ? `${(n / 1e9).toFixed(1).replace(/\.0$/, "")}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M` : Math.round(n).toLocaleString("en-US")}` : "";
+var money = (n, currency) => !finite(n) ? "" : !str(currency) || /^usd$/i.test(str(currency)) ? usd(n) : `${Math.round(n).toLocaleString("en-US")} ${str(currency)}`;
 /** "SERIES_B" → "Series B", "SEED" → "Seed". */
 var roundName = (type) => capital(str(type).replace(/_/g, " ").toLowerCase().replace(/\b([a-z])\b/g, (letter) => letter.toUpperCase()));
 var primaryIndustry = (industries) => {
-	const list = arr(industries).filter((i) => str(i?.value));
-	return str((list.find((i) => i.primary === true) ?? list[0])?.value);
+	const named = arr(industries).filter(withText("value"));
+	return str((named.find((i) => i.primary === true) ?? named[0])?.value);
 };
 /** What the company panel's header shows for a full profile, the free summary filling any gap. */
 function companyProfileSummary(profile, company = {}) {
@@ -2074,7 +2086,7 @@ function companyProfileSections(profile) {
 	const p = profile ?? {};
 	const sections = [];
 	const add = (title, items, options = {}) => {
-		const kept = items.filter((item) => item?.title);
+		const kept = items.filter((item) => Boolean(item?.title));
 		if (kept.length) sections.push({
 			title,
 			items: kept,
@@ -2086,7 +2098,7 @@ function companyProfileSections(profile) {
 		text: str(p.description)
 	});
 	const details = [
-		Number.isFinite(p.foundedYear) || str(p.foundedYear) ? {
+		finite(p.foundedYear) || str(p.foundedYear) ? {
 			title: "Founded",
 			subtitle: String(p.foundedYear).trim()
 		} : null,
@@ -2094,18 +2106,18 @@ function companyProfileSections(profile) {
 			title: "Type",
 			subtitle: capital(words([p.companyType]).join("").toLowerCase())
 		} : null,
-		str(p.stock?.tickerSymbol) ? {
+		p.stock && str(p.stock.tickerSymbol) ? {
 			title: "Stock",
 			subtitle: join(str(p.stock.exchange) ? `${str(p.stock.exchange)}: ${str(p.stock.tickerSymbol)}` : str(p.stock.tickerSymbol), formatDate(p.stock.ipoDate) ? `IPO ${formatDate(p.stock.ipoDate)}` : "")
 		} : null,
-		...arr(p.naicsCodes).filter((x) => str(x?.code) || str(x?.title)).map((x) => ({
+		...arr(p.naicsCodes).filter(truthy).filter((x) => str(x.code) || str(x.title)).map((x) => ({
 			title: "NAICS",
 			subtitle: join(str(x.code), str(x.title))
 		}))
-	].filter(Boolean).reduce((grouped, item) => {
+	].filter(truthy).reduce((grouped, item) => {
 		const same = grouped.find((other) => other.title === item.title);
 		if (!same) return [...grouped, item];
-		same.lines = [...same.lines ?? [same.subtitle], item.subtitle];
+		same.lines = [...same.lines ?? [same.subtitle ?? ""], item.subtitle];
 		delete same.subtitle;
 		return grouped;
 	}, []);
@@ -2118,7 +2130,7 @@ function companyProfileSections(profile) {
 	const employees = companyEmployeeCount(p.companySize);
 	const headcount = seriesPoints(p.companySize?.employeeCountOverTime);
 	const growth = p.headcountGrowthMetrics ?? {};
-	const headline = join(Number.isFinite(employees) ? count(employees, "employee") : sizeRangeText(p.companySize), percent(growth.annualGrowthRate) ? `${percent(growth.annualGrowthRate)} in a year` : "", percent(growth.quarterlyGrowthRate) ? `${percent(growth.quarterlyGrowthRate)} in a quarter` : "", capital(str(growth.trend).replace(/_/g, " ").toLowerCase()));
+	const headline = join(finite(employees) ? count(employees, "employee") : sizeRangeText(p.companySize), percent(growth.annualGrowthRate) ? `${percent(growth.annualGrowthRate)} in a year` : "", percent(growth.quarterlyGrowthRate) ? `${percent(growth.quarterlyGrowthRate)} in a quarter` : "", capital(str(growth.trend).replace(/_/g, " ").toLowerCase()));
 	if (headline || headcount.length > 1) sections.push({
 		title: "Headcount",
 		...headline ? { text: headline } : {},
@@ -2126,15 +2138,15 @@ function companyProfileSections(profile) {
 	});
 	add("Offices", arr(p.locations).map((l) => ({
 		title: locationText(l) || str(l?.line1),
-		subtitle: join(str(l?.line1) && locationText(l) ? str(l.line1) : "", capital(str(l?.type).replace(/_/g, " ").toLowerCase()))
+		subtitle: join(str(l?.line1) && locationText(l) ? str(l?.line1) : "", capital(str(l?.type).replace(/_/g, " ").toLowerCase()))
 	})), { limit: 5 });
 	const summary = p.funding?.summary ?? {};
-	const fundingLine = join(usd(summary.totalFundingAmountUsd) ? `${usd(summary.totalFundingAmountUsd)} raised` : "", count(summary.roundsCount, "round"), count(summary.numberOfInvestors, "investor"), str(summary.lastRoundType) ? `last round ${roundName(summary.lastRoundType)}${formatDate(summary.lastRoundDate) ? ` in ${formatDate(summary.lastRoundDate)}` : ""}` : "");
-	const rounds = arr(p.funding?.rounds).filter(Boolean).map((r) => ({
+	const fundingLine = join(usd(summary.totalFundingAmountUsd) ? `${usd(summary.totalFundingAmountUsd)} raised` : "", count(summary.roundsCount, "round"), count(unlistedField(summary, "numberOfInvestors"), "investor"), str(summary.lastRoundType) ? `last round ${roundName(summary.lastRoundType)}${formatDate(summary.lastRoundDate) ? ` in ${formatDate(summary.lastRoundDate)}` : ""}` : "");
+	const rounds = arr(p.funding?.rounds).filter(truthy).map((r) => ({
 		title: roundName(r.fundingType) || "Round",
-		subtitle: join(money(r.moneyRaised, r.currency), count(r.numberOfInvestors, "investor")),
+		subtitle: join(money(r.moneyRaised, r.currency), count(unlistedField(r, "numberOfInvestors"), "investor")),
 		meta: formatDate(r.announcedDate),
-		extra: arr(r.investors).map((i) => str(i?.name) && `${str(i.name)}${i.isLead === true ? " (lead)" : ""}`).filter(Boolean).join(", ")
+		extra: arr(r.investors).map((i) => str(i?.name) && `${str(i?.name)}${i?.isLead === true ? " (lead)" : ""}`).filter(Boolean).join(", ")
 	}));
 	if (fundingLine || rounds.length) sections.push({
 		title: "Funding",
@@ -2144,10 +2156,10 @@ function companyProfileSections(profile) {
 			limit: 5
 		} : {}
 	});
-	const deal = (d, verb) => str(d?.company?.name) ? {
-		title: str(d.company.name),
+	const deal = (d, verb) => d && str(d.company?.name) ? {
+		title: str(d.company?.name),
 		subtitle: verb,
-		meta: join(formatDate(d.announcedDate), money(d.priceUsd ?? d.price, Number.isFinite(d.priceUsd) ? "USD" : d.currency))
+		meta: join(formatDate(d.announcedDate), money(d.priceUsd ?? d.price, finite(d.priceUsd) ? "USD" : d.currency))
 	} : null;
 	add("Acquisitions", [deal(p.acquisitions?.acquiredBy, "Acquired this company"), ...arr(p.acquisitions?.acquired).map((d) => deal(d, "Acquired"))], { limit: 5 });
 	add("Exits", arr(p.exits).map((x) => ({ title: str(x?.company?.name) })), { limit: 5 });
@@ -2173,17 +2185,17 @@ function companyProfileSections(profile) {
 		meta: join(formatDate(x.publishedDate), count(x.likes, "like"), count(x.comments, "comment"))
 	})), { collapsed: true });
 	const followers = p.socialPresence?.followers ?? {};
-	const followerTotal = Number.isFinite(followers.total) ? followers.total : Object.values(followers).find(Number.isFinite);
+	const followerTotal = finite(followers.total) ? followers.total : Object.values(followers).find(finite);
 	const followerSeries = seriesPoints(p.socialPresence?.followerCountOverTime);
-	if (Number.isFinite(followerTotal) || followerSeries.length > 1) sections.push({
+	if (finite(followerTotal) || followerSeries.length > 1) sections.push({
 		title: "Followers",
-		...Number.isFinite(followerTotal) ? { text: count(followerTotal, "follower") } : {},
+		...finite(followerTotal) ? { text: count(followerTotal, "follower") } : {},
 		...followerSeries.length > 1 ? { series: followerSeries } : {}
 	});
 	return sections;
 }
 /** A dated series cut to its newest `keep` points. */
-var newestPoints = (list, keep) => seriesPoints(list).slice(-keep);
+var newestPoints = (items, keep) => seriesPoints(items).slice(-keep);
 /** The profile's network-named fields (keys such as employeeCountOn…, …Code in companySize) are renamed or dropped. */
 function agentCompanySize(size) {
 	if (!size || typeof size !== "object") return void 0;
@@ -2202,20 +2214,25 @@ function agentCompany(profile, company = {}) {
 	const s = companyProfileSummary(profile, company);
 	const dropPages = (value) => {
 		if (Array.isArray(value)) return value.map(dropPages);
-		if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, dropPages(child)]));
+		if (isRecord(value)) return dropPagesIn(value);
 		return typeof value === "string" && /^(?:https?:\/\/)?[^/\s]+\/(?:in|company|school|showcase)\//i.test(value.trim()) ? void 0 : value;
 	};
-	const p = dropPages(agentSafe(profile ?? {}));
-	const posts = postsNewestFirst(p.activities?.posts);
-	if (p.activities) p.activities = {
-		...p.activities,
+	const dropPagesIn = (record) => Object.fromEntries(Object.entries(record).map(([key, child]) => [key, dropPages(child)]));
+	const p = dropPagesIn(agentSafeRecord(profile ?? {}));
+	const activities = p.activities;
+	const posts = postsNewestFirst(isRecord(activities) ? activities.posts : void 0);
+	if (activities) p.activities = {
+		...activities,
 		posts: posts.slice(0, 20)
 	};
-	if (p.companySize) p.companySize = agentCompanySize(profile.companySize);
-	if (p.socialPresence) p.socialPresence = {
-		followers: p.socialPresence.followers,
-		followerCountOverTime: newestPoints(p.socialPresence.followerCountOverTime, 12)
-	};
+	if (p.companySize) p.companySize = agentCompanySize(profile?.companySize);
+	if (p.socialPresence) {
+		const presence = isRecord(p.socialPresence) ? p.socialPresence : {};
+		p.socialPresence = {
+			followers: presence.followers,
+			followerCountOverTime: newestPoints(presence.followerCountOverTime, 12)
+		};
+	}
 	return prune({
 		name: s.name,
 		website: s.website,
@@ -2243,14 +2260,12 @@ var TEAM_LONG_LISTS = [
 	"headlineOverTime"
 ];
 var HEX64 = /^[0-9a-f]{64}$/;
+/** HEX64.test as a type guard: a relay event's pubkey, when it is one. */
+var hex64 = (value) => HEX64.test(value ?? "");
 var byteSize = (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
-/**
-* The profile as shared with the team: Enrich Layer's whole response except what stays personal, the contact
-* details (contactInformation.emails and .phoneNumbers; the social links are shared) and recent posts (activities).
-*/
 function teamProfile(profile) {
 	const { activities: _activities, contactInformation, ...out } = profile ?? {};
-	if (contactInformation && typeof contactInformation === "object") {
+	if (isRecord(contactInformation)) {
 		const { emails: _emails, phoneNumbers: _phoneNumbers, ...rest } = contactInformation;
 		if (Object.keys(rest).length) out.contactInformation = rest;
 	}
@@ -2338,19 +2353,20 @@ function indexEvent(entries) {
 	}
 	return input;
 }
-var dTag = (event) => Array.isArray(event?.tags) ? event.tags.find((tag) => Array.isArray(tag) && tag[0] === "d")?.[1] : void 0;
-var validItem = (item) => item && typeof item === "object" && typeof item.key === "string" && /^(profile|email):./.test(item.key) && (item.kind === "profile" || item.kind === "email") && typeof item.value === "string" && typeof item.label === "string" && Number.isFinite(item.at);
+/** An event's d tag value (its first ["d", value] tag), or undefined. */
+var dTag = (event) => list(event?.tags).map(list).find((tag) => tag[0] === "d")?.[1];
+var validItem = (item) => isRecord(item) && typeof item.key === "string" && /^(profile|email):./.test(item.key) && (item.kind === "profile" || item.kind === "email") && typeof item.value === "string" && typeof item.label === "string" && finite(item.at);
 /** One shared lookup from a relay event, or null: { key, kind, value, label, at, via, profile | null, summary, pubkey }. */
 function parseLookupEvent(event) {
-	if (event?.kind !== 30315 || !HEX64.test(event.pubkey ?? "")) return null;
+	if (event?.kind !== 30315 || !hex64(event.pubkey)) return null;
 	let body;
 	try {
-		body = JSON.parse(event.content);
+		body = parseJson(event.content);
 	} catch {
 		return null;
 	}
 	if (!validItem(body) || dTag(event) !== "enrichlayer.enrich/lookup:" + body.key) return null;
-	const profile = body.profile && typeof body.profile === "object" && !Array.isArray(body.profile) ? body.profile : null;
+	const profile = isPlainRecord(body.profile) ? personProfileOf(body.profile) : null;
 	return {
 		key: body.key,
 		kind: body.kind,
@@ -2359,11 +2375,11 @@ function parseLookupEvent(event) {
 		at: body.at,
 		via: body.via === "agent" ? "agent" : "page",
 		...body.sections === "all" ? { sections: "all" } : {},
-		...Number.isFinite(body.durationMs) && body.durationMs >= 0 ? { durationMs: body.durationMs } : {},
+		...finite(body.durationMs) && body.durationMs >= 0 ? { durationMs: body.durationMs } : {},
 		profile,
 		summary: profile ? summaryFields(profile, body) : {
 			...summaryFields(null, body),
-			...body.summary && typeof body.summary === "object" ? body.summary : {}
+			...isRecord(body.summary) ? body.summary : {}
 		},
 		pubkey: event.pubkey
 	};
@@ -2375,22 +2391,22 @@ function parseLookupEvent(event) {
 function teamRows(events) {
 	const newest = /* @__PURE__ */ new Map();
 	for (const event of events ?? []) {
-		if (event?.kind !== 30315 || dTag(event) !== "enrichlayer.enrich/lookups" || !HEX64.test(event.pubkey ?? "") || !Number.isFinite(event.created_at)) continue;
+		if (event?.kind !== 30315 || dTag(event) !== "enrichlayer.enrich/lookups" || !hex64(event.pubkey) || !finite(event.created_at)) continue;
 		if ((newest.get(event.pubkey)?.created_at ?? -1) < event.created_at) newest.set(event.pubkey, event);
 	}
 	const rows = /* @__PURE__ */ new Map();
-	for (const event of newest.values()) {
+	for (const [pubkey, event] of newest) {
 		let body;
 		try {
-			body = JSON.parse(event.content);
+			body = parseJson(event.content);
 		} catch {
 			continue;
 		}
-		for (const item of Array.isArray(body?.lookups) ? body.lookups : []) {
+		for (const item of list(isRecord(body) ? body.lookups : void 0)) {
 			if (!validItem(item)) continue;
 			const row = rows.get(item.key);
 			const looker = {
-				pubkey: event.pubkey,
+				pubkey,
 				at: item.at
 			};
 			if (!row) {
@@ -2400,7 +2416,7 @@ function teamRows(events) {
 				});
 				continue;
 			}
-			if (row.lookers.some((l) => l.pubkey === event.pubkey)) continue;
+			if (row.lookers.some((l) => l.pubkey === pubkey)) continue;
 			row.lookers.push(looker);
 			if (item.at > row.at) Object.assign(row, pick(item));
 		}
@@ -2448,7 +2464,10 @@ var COMPANY_SUMMARY_FIELDS = [
 function companySummaryProfile(profile) {
 	const p = profile ?? {};
 	const out = {};
-	for (const field of COMPANY_SUMMARY_FIELDS) if (p[field] !== void 0) out[field] = p[field];
+	const copy = (field) => {
+		out[field] = p[field];
+	};
+	for (const field of COMPANY_SUMMARY_FIELDS) if (p[field] !== void 0) copy(field);
 	if (p.companySize && typeof p.companySize === "object") out.companySize = {
 		range: p.companySize.range,
 		employeeCount: companyEmployeeCount(p.companySize) ?? void 0
@@ -2473,7 +2492,8 @@ function companyLookupEvent(entry, via = "page") {
 	};
 	const tags = [["d", TEAM_LOOKUP_D + entry.key]];
 	const shared = teamCompanyProfile(entry.profile);
-	for (const [profile, extra] of [[shared, {}], [companySummaryProfile(shared), { summarized: true }]]) {
+	const variants = [[shared, {}], [companySummaryProfile(shared), { summarized: true }]];
+	for (const [profile, extra] of variants) {
 		const input = {
 			kind: TEAM_KIND,
 			tags,
@@ -2489,16 +2509,16 @@ function companyLookupEvent(entry, via = "page") {
 }
 /** One shared company profile from a relay event, or null: { key, at, via, company, profile, summarized, durationMs?, pubkey }. */
 function parseCompanyLookupEvent(event) {
-	if (event?.kind !== 30315 || !HEX64.test(event.pubkey ?? "")) return null;
+	if (event?.kind !== 30315 || !hex64(event.pubkey)) return null;
 	let body;
 	try {
-		body = JSON.parse(event.content);
+		body = parseJson(event.content);
 	} catch {
 		return null;
 	}
-	if (!body || body.kind !== "company" || typeof body.key !== "string" || !/^company:./.test(body.key) || dTag(event) !== "enrichlayer.enrich/lookup:" + body.key || !Number.isFinite(body.at)) return null;
-	if (!body.company || typeof body.company !== "object" || !str(body.company.name)) return null;
-	if (!body.profile || typeof body.profile !== "object" || Array.isArray(body.profile)) return null;
+	if (!isRecord(body) || body.kind !== "company" || typeof body.key !== "string" || !/^company:./.test(body.key) || dTag(event) !== "enrichlayer.enrich/lookup:" + body.key || !finite(body.at)) return null;
+	if (!isRecord(body.company) || !str(body.company.name)) return null;
+	if (!isPlainRecord(body.profile)) return null;
 	return {
 		key: body.key,
 		at: body.at,
@@ -2507,9 +2527,9 @@ function parseCompanyLookupEvent(event) {
 			...body.company,
 			companyName: body.company.name
 		}),
-		profile: body.profile,
+		profile: companyProfileOf(body.profile),
 		summarized: body.summarized === true,
-		...Number.isFinite(body.durationMs) && body.durationMs >= 0 ? { durationMs: body.durationMs } : {},
+		...finite(body.durationMs) && body.durationMs >= 0 ? { durationMs: body.durationMs } : {},
 		pubkey: event.pubkey
 	};
 }
@@ -2517,7 +2537,7 @@ function parseCompanyLookupEvent(event) {
 function peopleFrom(events) {
 	const latest = /* @__PURE__ */ new Map();
 	for (const event of events ?? []) {
-		if (event?.kind !== 0 || !HEX64.test(event.pubkey ?? "")) continue;
+		if (event?.kind !== 0 || !hex64(event.pubkey)) continue;
 		if ((latest.get(event.pubkey)?.created_at ?? -1) >= (event.created_at ?? 0)) continue;
 		latest.set(event.pubkey, event);
 	}
@@ -2525,12 +2545,13 @@ function peopleFrom(events) {
 	for (const [pubkey, event] of latest) {
 		let body;
 		try {
-			body = JSON.parse(event.content);
+			body = parseJson(event.content);
 		} catch {
 			continue;
 		}
-		const name = [body?.display_name, body?.name].find((value) => typeof value === "string" && value.trim())?.trim().slice(0, 80);
-		const picture = typeof body?.picture === "string" && /^https:\/\//.test(body.picture) ? body.picture : "";
+		const fields = isRecord(body) ? body : {};
+		const name = [fields.display_name, fields.name].find((value) => typeof value === "string" && Boolean(value.trim()))?.trim().slice(0, 80);
+		const picture = typeof fields.picture === "string" && /^https:\/\//.test(fields.picture) ? fields.picture : "";
 		people.set(pubkey, {
 			name: name ?? "",
 			picture

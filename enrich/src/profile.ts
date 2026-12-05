@@ -259,20 +259,20 @@ export const AGENT_NOISE = new Set(["profileImageUrl", "backgroundImageUrl", "lo
 const NETWORK_MAPS = new Set<string | undefined>(["slug", "socialLinks", "followers", "connections", "companyInfo"]);
 const AGENT_NETWORKS = new Set(["twitter", "facebook", "github", "crunchbase", "total", "twitterUrl", "facebookUrl", "githubUrl", "websiteUrl"]);
 /** The profile without per-network entries outside AGENT_NETWORKS, links or url fields to profile-path URLs (recursively). */
-export function agentSafe(value: JsonRecord, parent?: string): JsonRecord;
-export function agentSafe(value: unknown, parent?: string): unknown;
 export function agentSafe(value: unknown, parent?: string): unknown {
   if (Array.isArray(value)) return value.map((item: unknown) => agentSafe(item));
-  if (isRecord(value)) {
-    const out: JsonRecord = {};
-    for (const [key, child] of Object.entries(value)) {
-      if (NETWORK_MAPS.has(parent) && !AGENT_NETWORKS.has(key)) continue;
-      if (typeof child === "string" && /^(?:https?:\/\/)?[^/\s]+\/in\//i.test(child.trim())) continue;
-      out[key] = agentSafe(child, key);
-    }
-    return out;
-  }
+  if (isRecord(value)) return agentSafeRecord(value, parent);
   return value;
+}
+/** agentSafe for an object: its entries, each made agent-safe. */
+export function agentSafeRecord(value: JsonRecord, parent?: string): JsonRecord {
+  const out: JsonRecord = {};
+  for (const [key, child] of Object.entries(value)) {
+    if (NETWORK_MAPS.has(parent) && !AGENT_NETWORKS.has(key)) continue;
+    if (typeof child === "string" && /^(?:https?:\/\/)?[^/\s]+\/in\//i.test(child.trim())) continue;
+    out[key] = agentSafe(child, key);
+  }
+  return out;
 }
 
 /**
@@ -281,7 +281,7 @@ export function agentSafe(value: unknown, parent?: string): unknown {
  */
 export function agentProfile(profile: PersonProfile | null | undefined, identifier: Readonly<{ label: string }>) {
   const s = profileSummary(profile, identifier);
-  const p = agentSafe(profile ?? {});
+  const p = agentSafeRecord(profile ?? {});
   const activities = p.activities;
   const posts = postsNewestFirst(isRecord(activities) ? activities.posts : undefined);
   if (activities) p.activities = { ...activities, posts: posts.slice(0, AGENT_MAX_POSTS) };
