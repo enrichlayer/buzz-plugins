@@ -1,0 +1,320 @@
+// [Enrich] inline after a profile or company website link in a message (Buzz's conversation.registerLink): the link
+// drawn as Buzz draws a bare web link, the bracket's states, a bracket click that never opens the website, the line
+// under a message kept for emails only, the fallback for a Buzz without registerLink, and an email's company offered
+// in the person's panel. Against fakes of Buzz's APIs.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { JSDOM } from "jsdom";
+import React from "react";
+import { act } from "react";
+import { apply, HISTORY_STORAGE, KEY_STORAGE, ASK_AGENT_STORAGE, TEAM_SHARING_STORAGE, COMPANY_HISTORY_STORAGE, personPanelTarget, ENRICH_CSS } from "./plugin.js";
+
+{
+  const boot = new JSDOM("<!doctype html><html><body></body></html>");
+  globalThis.window = boot.window;
+  globalThis.document = boot.window.document;
+  globalThis.navigator ??= boot.window.navigator;
+}
+const { createRoot } = await import("react-dom/client");
+delete globalThis.window;
+delete globalThis.document;
+
+const fixture = JSON.parse(readFileSync(new URL("./fixtures/person.json", import.meta.url), "utf8"));
+const h = React.createElement;
+const ME = "a".repeat(64);
+const DEC_3 = Date.UTC(2026, 11, 3, 12);
+const PARADIGM = "https://www.paradigm.xyz/";
+const PROFILE = "https://www.example.com/in/dana-whitfield-demo/";
+
+function fakeBuzz({ registerLink = true, shown = { kind: "conversation", channelId: "chan-9" }, respond = () => ({ status: 200, body: JSON.stringify(fixture) }), ownEmail = "me@mine.example" } = {}) {
+  const registered = { panels: [], accessories: [], links: [] };
+  const requests = [];
+  const opened = [];
+  const navigated = [];
+  const profile = { kind: 0, pubkey: ME, created_at: 1, content: JSON.stringify({ email: ownEmail }) };
+  const read = async (filters) => (filters.some((filter) => filter.kinds?.includes(0)) ? [profile] : []);
+  const session = { viewer: ME, outbox: { supports: () => false, send: async () => "ok" }, read, readRemote: read };
+  const connection = { status: "ready", scope: "community:me", session };
+  const ctx = {
+    react: React,
+    effect: () => {},
+    host: { request: async (req) => { requests.push(req); return respond(req); } },
+    relay: { subscribe: () => () => {}, snapshot: () => connection },
+    agents: { addTool: () => {}, addInstructions: () => {} },
+    pages: { register: () => {} },
+    panels: { register: (panel) => registered.panels.push(panel), requestOpen: (request) => { opened.push(request); return true; }, useTabTitle: () => {} },
+    conversation: {
+      registerAccessory: (accessory) => registered.accessories.push(accessory),
+      ...(registerLink ? { registerLink: (renderer) => registered.links.push(renderer) } : {}),
+    },
+    navigation: {
+      snapshot: () => ({ entry: { id: "e1", target: { version: 1, ...shown } } }),
+      open: async (target) => { navigated.push(target); return { status: "opened" }; },
+    },
+  };
+  apply(ctx);
+  return { ctx, registered, requests, opened, navigated };
+}
+
+function installDom() {
+  const dom = new JSDOM("<!doctype html><html><head></head><body><div id=root></div><div id=panel></div></body></html>", { url: "https://buzz.test/" });
+  const names = ["window", "document", "navigator", "HTMLElement", "Node", "Event", "MouseEvent", "KeyboardEvent", "getComputedStyle", "localStorage"];
+  const previous = Object.fromEntries(names.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  for (const k of names) Object.defineProperty(globalThis, k, { value: k === "window" ? dom.window : dom.window[k], configurable: true, writable: true });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  dom.window.localStorage.setItem(ASK_AGENT_STORAGE, "off");
+  dom.window.localStorage.setItem(TEAM_SHARING_STORAGE, "off");
+  return { dom, restore() { for (const k of names) { if (previous[k]) Object.defineProperty(globalThis, k, previous[k]); else delete globalThis[k]; } dom.window.close(); } };
+}
+const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+/** Draws one link as Buzz's MessageLink does: Buzz's anchor (href, the renderer's className, its own click) around the renderer's component. */
+async function renderLink(buzz, dom, url, { interactive = true, written = "bare" } = {}) {
+  const renderer = buzz.registered.links[0];
+  const hostClicks = [];
+  const root = createRoot(dom.window.document.getElementById("root"));
+  const Content = renderer.component;
+  await act(async () => root.render(interactive
+    ? h("a", { href: url, className: renderer.className, title: url, onClick: (event) => hostClicks.push(event.type) }, h(Content, { url, written, messageId: "m1", interactive }))
+    : h("span", { className: renderer.className }, h(Content, { url, written, messageId: "m1", interactive }))));
+  await flush();
+  const doc = dom.window.document;
+  const bracket = () => doc.querySelector("#root .el-enrich-link-action");
+  const click = async (target = bracket()) => {
+    const event = new dom.window.MouseEvent("click", { bubbles: true, cancelable: true });
+    await act(async () => target.dispatchEvent(event));
+    await flush();
+    return event;
+  };
+  const key = async (name, target = bracket()) => {
+    const event = new dom.window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true });
+    await act(async () => target.dispatchEvent(event));
+    await flush();
+    return event;
+  };
+  return { root, doc, bracket, click, key, hostClicks };
+}
+async function renderMessage(buzz, dom, content) {
+  const accessory = buzz.registered.accessories.find((item) => item.placement === "message");
+  const root = createRoot(dom.window.document.getElementById("root"));
+  await act(async () => root.render(h(accessory.component, { channelId: "chan-1", message: { id: "m1", content }, canOpen: () => true, open: () => false })));
+  await flush();
+  await flush();
+  return { root, buttons: () => [...dom.window.document.querySelectorAll("[data-el-enrich-message] button")], line: () => dom.window.document.querySelector("[data-el-enrich-message]") };
+}
+
+test("registerLink: profile-path and company website links, at an order between Buzz's dedicated renderers and its catch-all web link", () => {
+  const buzz = fakeBuzz();
+  const [renderer] = buzz.registered.links;
+  assert.equal(buzz.registered.links.length, 1);
+  assert.deepEqual([renderer.id, renderer.title, renderer.order, renderer.className], ["enrich-links", "Enrich Layer", 50, "el-enrich-link"]);
+  assert.ok(renderer.order > 0 && renderer.order < 100, "wins over the globe catch-all (100), never over a dedicated renderer (0 or lower)");
+  for (const url of [PARADIGM, PROFILE, "http://www.paradigm.xyz", "https://northwind.example/pricing", "https://uk.example.com/in/kim_s"]) assert.equal(renderer.matches(url), true, url);
+  for (const url of ["https://youtube.com/watch?v=1", "https://bit.ly/x", "https://github.com/a/b", "mailto:jane@acme.com", "buzz://channel/x", "https://docs.google.com/document/d/1", "not a url"]) {
+    assert.equal(renderer.matches(url), false, url);
+  }
+});
+
+test("inline link: drawn as Buzz draws a bare web link (globe, the URL, shortened past 45 characters), with no bracket before a key is saved", async () => {
+  const { dom, restore } = installDom();
+  try {
+    const buzz = fakeBuzz();
+    const { root, doc, bracket } = await renderLink(buzz, dom, PARADIGM);
+    const url = doc.querySelector("#root a .el-enrich-link-url");
+    assert.equal(url.textContent, PARADIGM);
+    assert.equal(url.dataset.linkKind, "web");
+    const lead = url.querySelector(".el-enrich-link-lead");
+    assert.equal(lead.textContent, "h", "the icon stays with the first character");
+    assert.equal(lead.querySelector("svg.el-enrich-link-icon").getAttribute("aria-hidden"), "true");
+    assert.equal(lead.querySelectorAll("svg path").length, 5, "Buzz's globe");
+    assert.equal(bracket(), null, "no key: the link only, as Buzz draws it");
+    assert.equal(doc.querySelector("#root a").textContent, PARADIGM);
+    await act(async () => root.unmount());
+
+    const long = "https://northwind.example/a/very/long/path/that/keeps/going/on/and/on";
+    const second = await renderLink(buzz, dom, long);
+    assert.equal(second.doc.querySelector("#root .el-enrich-link-url").textContent, `${long.slice(0, 34)}…${long.slice(-10)}`, "Buzz's shortening: first 34, …, last 10");
+    await act(async () => second.root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("inline link: the stylesheet copies Buzz's link (text-link, underline, hover fill on the URL) and a smaller subtle bracket", () => {
+  assert.match(ENRICH_CSS, /\.el-enrich-link \{ color: var\(--text-link\); text-decoration: none;/);
+  assert.match(ENRICH_CSS, /\.el-enrich-link-url \{[^}]*text-decoration: underline;/);
+  assert.match(ENRICH_CSS, /\.el-enrich-link-url:hover \{ background: var\(--affordance-link-hover\); \}/);
+  assert.match(ENRICH_CSS, /\.el-enrich-link-action \{ font-size: var\(--text-caption, \.75rem\); color: var\(--text-subtle\); text-decoration: none;/);
+  assert.match(ENRICH_CSS, /\.el-enrich-link-action:hover \{ color: var\(--text-standard\); text-decoration: underline;/);
+});
+
+test("inline link: a company website gets [Enrich] after a non-breaking space; a click opens the company beside the shown conversation and never the website", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    const buzz = fakeBuzz();
+    const { root, doc, bracket, click, hostClicks } = await renderLink(buzz, dom, PARADIGM);
+    const anchor = doc.querySelector("#root a");
+    assert.equal(anchor.textContent, `${PARADIGM} [Enrich]`);
+    assert.deepEqual([bracket().getAttribute("role"), bracket().tabIndex, bracket().title, bracket().getAttribute("aria-label"), bracket().dataset.state],
+      ["button", 0, "Enrich paradigm.xyz with Enrich Layer", "Enrich paradigm.xyz with Enrich Layer", "idle"]);
+    const event = await click();
+    assert.equal(event.defaultPrevented, true, "the browser does not follow the link");
+    assert.deepEqual(hostClicks, [], "Buzz's anchor never sees the click");
+    assert.deepEqual(buzz.opened, [{ target: personPanelTarget("company:paradigm.xyz"), channelId: "chan-9" }], "beside the conversation Buzz shows now");
+    assert.equal(buzz.requests.length, 0, "opening a company costs nothing; its panel searches");
+    // The URL part is still Buzz's link.
+    await click(doc.querySelector("#root .el-enrich-link-url"));
+    assert.deepEqual(hostClicks, ["click"]);
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("inline link: a company already looked up reads [Open enrichment], tooltip Open <company> in Enrich Layer", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    globalThis.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([{ key: "company:paradigm.xyz", at: DEC_3, company: { name: "Paradigm" } }]));
+    const buzz = fakeBuzz();
+    const { root, bracket } = await renderLink(buzz, dom, PARADIGM);
+    assert.deepEqual([bracket().textContent, bracket().title, bracket().dataset.state], ["[Open enrichment]", "Open Paradigm in Enrich Layer", "done"]);
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("inline link: a profile link's bracket goes [Enrich] → [Enriching…] → [Open enrichment]; Enter and Space work, and with no conversation shown the Enrich Layer page opens", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    let answer;
+    const buzz = fakeBuzz({ shown: { kind: "home" }, respond: () => new Promise((resolve) => { answer = () => resolve({ status: 200, body: JSON.stringify(fixture) }); }) });
+    const { root, bracket, key, hostClicks } = await renderLink(buzz, dom, PROFILE);
+    assert.deepEqual([bracket().textContent, bracket().title], ["[Enrich]", "Enrich dana-whitfield-demo with Enrich Layer"]);
+    const enter = await key("Enter");
+    assert.equal(enter.defaultPrevented, true);
+    assert.deepEqual([bracket().textContent, bracket().dataset.state, bracket().getAttribute("aria-busy")], ["[Enriching…]", "looking", "true"]);
+    assert.equal(buzz.requests.length, 1, "one lookup");
+    assert.deepEqual(buzz.opened, [], "no conversation shown: nothing to open beside");
+    assert.deepEqual(buzz.navigated, [{ version: 1, kind: "plugin", pluginId: "enrichlayer.enrich", pageId: "enrich", params: { person: "profile:dana-whitfield-demo" } }]);
+    await act(async () => answer());
+    await flush();
+    assert.deepEqual([bracket().textContent, bracket().title], ["[Open enrichment]", "Open Dana Whitfield in Enrich Layer"]);
+    const space = await key(" ");
+    assert.equal(space.defaultPrevented, true, "Space does not scroll");
+    assert.equal(buzz.requests.length, 1, "already looked up: only opens");
+    assert.equal(buzz.navigated.length, 2);
+    assert.deepEqual(hostClicks, []);
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("inline link: a failed lookup reads [Retry] in the danger tone", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    const buzz = fakeBuzz({ respond: () => ({ status: 500, body: "{}" }) });
+    const { root, bracket, click } = await renderLink(buzz, dom, PROFILE);
+    await click();
+    await flush();
+    assert.deepEqual([bracket().textContent, bracket().dataset.state, bracket().title], ["[Retry]", "failed", "Retry dana-whitfield-demo"]);
+    assert.match(ENRICH_CSS, /\.el-enrich-link-action\[data-state=failed\] \{ color: var\(--text-danger\); \}/);
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("inline link: a composer or preview (interactive false) draws the link only; angle-bracket and labeled links keep the bracket and show the URL", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    const buzz = fakeBuzz();
+    const preview = await renderLink(buzz, dom, PARADIGM, { interactive: false });
+    assert.equal(preview.bracket(), null);
+    assert.equal(preview.doc.querySelector("#root").textContent, PARADIGM);
+    await act(async () => preview.root.unmount());
+    for (const written of ["angle", "labeled"]) {
+      const shown = await renderLink(buzz, dom, PARADIGM, { written });
+      assert.equal(shown.doc.querySelector("#root a").textContent, `${PARADIGM} [Enrich]`, written);
+      await act(async () => shown.root.unmount());
+    }
+  } finally {
+    restore();
+  }
+});
+
+test("accessory with registerLink: nothing under a message with only links; an email keeps one line with one [Enrich] and no company", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    const buzz = fakeBuzz();
+    const links = await renderMessage(buzz, dom, `See ${PARADIGM} and ${PROFILE}`);
+    assert.equal(links.line(), null, "no line under a message with only links");
+    await act(async () => links.root.unmount());
+    const none = await renderMessage(buzz, dom, "Nothing to look up here");
+    assert.equal(none.line(), null);
+    await act(async () => none.root.unmount());
+    const email = await renderMessage(buzz, dom, `Ask jane@acme.com, see ${PARADIGM}`);
+    assert.deepEqual(email.buttons().map((b) => [b.textContent, b.title]), [["[Enrich]", "Enrich jane@acme.com with Enrich Layer"]]);
+    await act(async () => email.root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("accessory without registerLink (older Buzz): links keep their line under the message", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    const buzz = fakeBuzz({ registerLink: false });
+    assert.equal(buzz.registered.links.length, 0);
+    const { root, buttons } = await renderMessage(buzz, dom, `See ${PARADIGM} and ${PROFILE}, or ask jane@acme.com`);
+    assert.deepEqual(buttons().map((b) => b.getAttribute("aria-label")),
+      ["Enrich dana-whitfield-demo with Enrich Layer", "Enrich jane@acme.com with Enrich Layer", "Enrich paradigm.xyz with Enrich Layer"], "the email's company acme.com is not offered under the message");
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("panel: a person found by email offers Look up <domain> for their company, opened in the panel's place; not for free mail or the viewer's own domain", async () => {
+  const { dom, restore } = installDom();
+  try {
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    const entries = ["jane@acme.com", "joe@gmail.com", "pat@mine.example"].map((email) => ({ key: `email:${email}`, kind: "email", value: email, label: email, at: DEC_3, sections: "all", profile: fixture }));
+    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify(entries));
+    const buzz = fakeBuzz();
+    const panel = buzz.registered.panels.find((item) => item.id === "person");
+    const pushed = [];
+    const draw = async (email) => {
+      const root = createRoot(dom.window.document.getElementById("panel"));
+      await act(async () => root.render(h(panel.component, { target: personPanelTarget(`email:${email}`), close: () => {}, context: { channelId: "chan-1", canOpen: () => true, open: () => false, push: (target) => { pushed.push(target); return true; } } })));
+      await flush();
+      await flush();
+      return root;
+    };
+    let root = await draw("jane@acme.com");
+    const offer = dom.window.document.querySelector("#panel [data-email-company]");
+    assert.ok(offer, "offered");
+    assert.equal(offer.dataset.emailCompany, "acme.com");
+    assert.equal(offer.querySelector("button").textContent, "Look up acme.com");
+    await act(async () => offer.querySelector("button").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+    assert.deepEqual(pushed, [personPanelTarget("company:acme.com")]);
+    await act(async () => root.unmount());
+    for (const email of ["joe@gmail.com", "pat@mine.example"]) {
+      root = await draw(email);
+      assert.ok(dom.window.document.querySelector("#panel .el-enrich-detail-head"), `${email}: the person is shown`);
+      assert.equal(dom.window.document.querySelector("#panel [data-email-company]"), null, email);
+      await act(async () => root.unmount());
+    }
+  } finally {
+    restore();
+  }
+});

@@ -24,6 +24,7 @@ Each: cause → rule → guard.
 - **"Not updated yet" right after a release.** The published policy reaches people within about 5 minutes (EL Hub's policy check, `SILENT_POLL_MS`) → check the release time (`gh api "repos/enrichlayer/buzz-plugins/actions/runs?per_page=3"`) before calling it a bug → none (expected behaviour).
 - **Moving a plugin's repository strands everyone.** Buzz never migrates a plugin installed from another repository (`ManagedState::Other`: "installed from another source") → never change a plugin's repository → `policyProblems` (`scripts/managed-policy.mjs`) checks the policy against EL Hub's catalog, not against history: review any `source.repository` change by hand.
 - **The forbidden network name.** Never spell it anywhere (code, docs, commits, reports) → `npm run publish:enrich` refuses files containing any term from its hashed list → `scripts/publish-enrich.test.mjs`.
+- **Labeled links show their URL.** Buzz's `registerLink` gives a renderer `{ url, written, messageId, interactive, dismiss }`, never the author's label, and reading Buzz's DOM (`data-link-label`) is off limits for Block's directory → Enrich Layer's inline `[Enrich]` link draws `[text](url)` as its URL, like a bare link → `enrich/inline-link.test.mjs`.
 - **Enrich Layer release order.** Release here first (push to `main`, managed-policy run green), then `npm run publish:enrich` to the public repository, without asking (see above) → none automated.
 
 ## Design: look native to Buzz
