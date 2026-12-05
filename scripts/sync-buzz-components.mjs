@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
-export const PLUGINS = ["alerts", "annotations", "coding", "deck", "el-buzz-theme", "hub", "linear", "provision", "review", "standups", "unfurl"];
+export const PLUGINS = ["alerts", "annotations", "coding", "deck", "el-buzz-theme", "enrich", "hub", "linear", "provision", "review", "standups", "unfurl"];
 export const HUB = "hub";
 export const BEGIN = "// BEGIN shared/buzz-components.css: generated, edit the source and run `npm run sync`";
 export const END = "// END shared/buzz-components.css";

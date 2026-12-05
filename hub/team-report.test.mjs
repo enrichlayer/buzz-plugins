@@ -350,7 +350,7 @@ test("required vs optional: only required plugins decide Installed, missing and 
   assert.deepEqual(reportRowState({ plugins: { a: off } }, ["a"]).missing, ["a"]);
 });
 
-test("only Grafana Alerts is optional", () => {
+test("only Grafana Alerts and Enrich are optional", () => {
   // A report from an EL Hub that did not list itself: EL Hub counts as not reported and lowers nothing.
   const { "enrichlayer.hub": _, ...withoutHub } = fullCurrent;
   const older = buildTeamRows({ roster: [{ pubkey: pk(1) }], reports: latestReports([report(pk(1), withoutHub)]), catalog: CATALOG, now: NOW });
@@ -362,7 +362,7 @@ test("only Grafana Alerts is optional", () => {
   const newer = buildTeamRows({ roster: [{ pubkey: pk(1) }], reports: latestReports([report(pk(1), { ...fullCurrent, "enrichlayer.hub": { state: "installed", update: "available" } })]), catalog: CATALOG, now: NOW });
   assert.equal(newer.rows[0].status, "partial");
   assert.deepEqual(newer.rows[0].outdated, ["EL Hub"]);
-  assert.deepEqual(CATALOG.filter((c) => !c.required).map((c) => c.name), ["Grafana Alerts"]);
+  assert.deepEqual(CATALOG.filter((c) => !c.required).map((c) => c.name), ["Grafana Alerts", "Enrich"]);
   // The published status payload still lists every catalog plugin, required or not.
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   assert.deepEqual(Object.keys(buildStatusPayload(statuses, CATALOG.map((c) => c.id), NOW).plugins).sort(), CATALOG.map((c) => c.id).sort());
@@ -557,7 +557,7 @@ test("versions in reports: parsed, published, and a teammate behind the latest k
   noteHubVersion(50);
   assert.equal(latestVersionOf("enrichlayer.hub"), VERSION, "an integer never raises EL Hub's latest");
   // A newer EL Hub in someone's report raises what "latest" means for EL Hub here.
-  const ahead = "1.3.0";
+  const ahead = VERSION.replace(/^(\d+)\..*/, (_, major) => `${Number(major) + 1}.0.0`); // always newer than this EL Hub
   noteHubVersion(ahead);
   noteHubVersion("1.2.9");
   assert.equal(latestVersionOf("enrichlayer.hub"), ahead);

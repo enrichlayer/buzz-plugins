@@ -12,6 +12,7 @@ const grants = {
     networkOrigins: ["https://github.com", "https://release-assets.githubusercontent.com", "https://objects.githubusercontent.com"],
   },
   alerts: undefined,
+  enrich: { networkOrigins: ["https://api.enrichlayer.com"] },
   provision: undefined,
   deck: {
     commands: [
@@ -91,6 +92,7 @@ const NAMES = {
   review: "Reviews",
   coding: "Coding controls",
   alerts: "Grafana Alerts",
+  enrich: "Enrich",
   standups: "Standups",
   annotations: "Annotations",
   linear: "Linear",

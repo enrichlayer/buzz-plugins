@@ -1,0 +1,279 @@
+// Enrich: identifier detection, the lookup history, the Person API request and its errors, and the view of a
+// response, against a fixture shaped by Enrich Layer's v3 OpenAPI (fixtures/openapi-v3-person.json).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  parseIdentifier, createHistory, lookupPerson, personRequest, profileSummary, profileSections, compactProfile,
+  formatDate, dateRange, readKey, saveKey, removeKey, EnrichError, ERROR_STATES,
+  HISTORY_STORAGE, KEY_STORAGE, HISTORY_MAX, MAX_AGE_SECONDS,
+} from "./plugin.js";
+
+const fixture = JSON.parse(readFileSync(new URL("./fixtures/person.json", import.meta.url), "utf8"));
+const openapi = JSON.parse(readFileSync(new URL("./fixtures/openapi-v3-person.json", import.meta.url), "utf8"));
+const operation = openapi["GET /v3/person"];
+
+export function memoryStorage(initial = {}) {
+  const data = new Map(Object.entries(initial));
+  return {
+    getItem: (key) => (data.has(key) ? data.get(key) : null),
+    setItem: (key, value) => { data.set(key, String(value)); },
+    removeItem: (key) => { data.delete(key); },
+    data,
+  };
+}
+
+test("identifiers: LinkedIn URLs in every common shape become one profile name", () => {
+  for (const input of [
+    "https://www.linkedin.com/in/dana-whitfield-demo/",
+    "https://www.linkedin.com/in/dana-whitfield-demo",
+    "http://linkedin.com/in/dana-whitfield-demo",
+    "linkedin.com/in/dana-whitfield-demo/",
+    "www.linkedin.com/in/dana-whitfield-demo?utm_source=share&utm_medium=member_desktop",
+    "https://uk.linkedin.com/in/dana-whitfield-demo/#experience",
+    "  https://www.linkedin.com/in/Dana-Whitfield-Demo/  ",
+    "in/dana-whitfield-demo",
+    "dana-whitfield-demo",
+  ]) {
+    const id = parseIdentifier(input);
+    assert.equal(id.kind, "profile", input);
+    assert.equal(id.key, "profile:dana-whitfield-demo", input);
+    assert.equal(id.value.toLowerCase(), "dana-whitfield-demo", input);
+  }
+  assert.equal(parseIdentifier("https://www.linkedin.com/in/j%C3%BCrgen-m%C3%BCller/").value, "jürgen-müller");
+  assert.equal(parseIdentifier("linkedin.com/in/x-y/").label, "linkedin.com/in/x-y");
+});
+
+test("identifiers: emails are lower-cased and keyed as emails", () => {
+  const id = parseIdentifier(" Dana.Whitfield+work@Northwind.example.com ");
+  assert.deepEqual(id, { kind: "email", value: "dana.whitfield+work@northwind.example.com", key: "email:dana.whitfield+work@northwind.example.com", label: "dana.whitfield+work@northwind.example.com" });
+  assert.equal(parseIdentifier("mailto:a@b.co").value, "a@b.co");
+});
+
+test("identifiers: junk is refused with a reason", () => {
+  for (const input of ["", "   ", null, 42, "a@b", "two words", "https://example.com/in/dana", "https://www.linkedin.com/company/northwind/",
+    "https://www.linkedin.com/", "ab", "https://www.linkedin.com/in/", "dana@", "@", "x".repeat(400), "https://www.linkedin.com/in/%E0%A4%A/"]) {
+    const id = parseIdentifier(input);
+    assert.ok(id.error, `${JSON.stringify(input)} should be refused`);
+    assert.equal(id.kind, undefined);
+  }
+});
+
+test("history: add, dedupe by identifier, newest first, persisted across a new store", () => {
+  const storage = memoryStorage();
+  const history = createHistory(storage);
+  const dana = parseIdentifier("https://www.linkedin.com/in/dana-whitfield-demo/");
+  const sam = parseIdentifier("sam@example.com");
+  history.put(dana, fixture, 1000);
+  history.put(sam, { fullName: "Sam" }, 2000);
+  assert.deepEqual(history.list().map((e) => e.key), [sam.key, dana.key]);
+  // The same person typed differently moves to the top with the refreshed result.
+  history.put(parseIdentifier("linkedin.com/in/Dana-Whitfield-Demo"), { ...fixture, headline: "New headline" }, 3000);
+  assert.deepEqual(history.list().map((e) => e.key), [dana.key, sam.key]);
+  assert.equal(history.list()[0].profile.headline, "New headline");
+  // A restart reads the same history from storage.
+  const again = createHistory(storage);
+  assert.deepEqual(again.list().map((e) => [e.key, e.at]), [[dana.key, 3000], [sam.key, 2000]]);
+  assert.equal(again.get(sam.key).profile.fullName, "Sam");
+});
+
+test("history: bounded by count and size, least recently used dropped first", () => {
+  const storage = memoryStorage();
+  const history = createHistory(storage, { max: 3 });
+  for (let i = 0; i < 5; i += 1) history.put(parseIdentifier(`person-${i}`), { fullName: `P${i}` }, i);
+  assert.deepEqual(history.list().map((e) => e.value), ["person-4", "person-3", "person-2"]);
+  assert.equal(JSON.parse(storage.getItem(HISTORY_STORAGE)).length, 3);
+  const small = createHistory(memoryStorage(), { maxChars: 600 });
+  for (let i = 0; i < 5; i += 1) small.put(parseIdentifier(`person-${i}`), { fullName: `P${i}`, about: "x".repeat(150) }, i);
+  assert.ok(small.list().length < 5 && small.list().length >= 1);
+  assert.equal(small.list()[0].value, "person-4", "the newest lookup always stays");
+  assert.equal(HISTORY_MAX, 200);
+});
+
+test("history: a full storage drops the oldest until it fits", () => {
+  const storage = memoryStorage();
+  const set = storage.setItem;
+  storage.setItem = (key, value) => { if (String(value).length > 300) throw new Error("QuotaExceededError"); set(key, value); };
+  const history = createHistory(storage);
+  for (let i = 0; i < 4; i += 1) history.put(parseIdentifier(`person-${i}`), { fullName: `P${i}`, about: "y".repeat(60) }, i);
+  assert.ok(history.list().length >= 1 && history.list().length < 4);
+  assert.equal(history.list()[0].value, "person-3");
+});
+
+test("history: corrupt or foreign data reads as empty or keeps only valid entries", () => {
+  for (const raw of ["{not json", "null", "42", '{"a":1}', '"text"']) assert.deepEqual(createHistory(memoryStorage({ [HISTORY_STORAGE]: raw })).list(), [], raw);
+  const good = { key: "email:a@b.co", kind: "email", value: "a@b.co", label: "a@b.co", at: 5, profile: { fullName: "A" } };
+  const mixed = [null, 1, "x", { key: "email:x@y.co" }, { ...good, profile: [] }, { ...good, at: "soon" }, good, { ...good, at: 1 }];
+  const history = createHistory(memoryStorage({ [HISTORY_STORAGE]: JSON.stringify(mixed) }));
+  assert.deepEqual(history.list(), [good]);
+  const throwing = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); }, removeItem() { throw new Error("denied"); } };
+  const safe = createHistory(throwing);
+  assert.deepEqual(safe.list(), []);
+  safe.put(parseIdentifier("a@b.co"), { fullName: "A" });
+  safe.clear();
+  assert.deepEqual(safe.list(), []);
+});
+
+test("history: Clear history empties it and notifies the page", () => {
+  const storage = memoryStorage();
+  const history = createHistory(storage);
+  let calls = 0;
+  history.subscribe(() => { calls += 1; });
+  history.put(parseIdentifier("a@b.co"), { fullName: "A" });
+  history.clear();
+  assert.equal(calls, 2);
+  assert.deepEqual(history.list(), []);
+  assert.equal(storage.getItem(HISTORY_STORAGE), null);
+});
+
+test("API key: saved trimmed, read back, removed; never empty", () => {
+  const storage = memoryStorage();
+  assert.equal(readKey(storage), "");
+  assert.throws(() => saveKey(storage, "  "), /API key/);
+  saveKey(storage, "  sk_test_123  ");
+  assert.equal(storage.getItem(KEY_STORAGE), "sk_test_123");
+  assert.equal(readKey(storage), "sk_test_123");
+  removeKey(storage);
+  assert.equal(readKey(storage), "");
+});
+
+test("request: one identifier parameter, the documented freshness, no paid sections, Bearer key", () => {
+  const params = operation.parameters.map((p) => p.name);
+  for (const [input, name] of [["dana-whitfield-demo", "profile"], ["a@b.co", "email"]]) {
+    const req = personRequest("sk_test", parseIdentifier(input));
+    const url = new URL(req.url);
+    assert.equal(`${url.origin}${url.pathname}`, `${openapi.servers[0].url}/v3/person`);
+    assert.equal(req.method, "GET");
+    assert.equal(req.headers.Authorization, "Bearer sk_test");
+    assert.deepEqual([...url.searchParams.keys()], [name, "maxAgeSeconds"]);
+    for (const key of url.searchParams.keys()) assert.ok(params.includes(key), key);
+  }
+  assert.equal(MAX_AGE_SECONDS, operation.parameters.find((p) => p.name === "maxAgeSeconds").schema.default);
+  // Every optional paid section defaults to excluded, so leaving them out keeps them excluded.
+  for (const name of ["socialLink", "phoneNumber", "personalEmail", "workEmail", "careerInsight", "developerProfile", "activities"]) {
+    assert.equal(operation.parameters.find((p) => p.name === name).schema.default, "exclude", name);
+  }
+  assert.equal(openapi.securitySchemes.BearerAuth.scheme, "bearer");
+});
+
+test("lookup: success returns the profile through host.request", async () => {
+  const seen = [];
+  const host = { request: async (req) => { seen.push(req); return { status: 200, headers: {}, body: JSON.stringify(fixture) }; } };
+  const profile = await lookupPerson(host, "sk_test", parseIdentifier("https://www.linkedin.com/in/dana-whitfield-demo/"));
+  assert.equal(profile.fullName, "Dana Whitfield");
+  assert.equal(seen.length, 1);
+  assert.match(seen[0].url, /profile=dana-whitfield-demo/);
+});
+
+test("lookup: each documented error response becomes its own state", async () => {
+  const examples = (code) => {
+    const content = operation.responses[code].content["application/json"];
+    return content.examples ? Object.values(content.examples).map((e) => e.value) : [content.example];
+  };
+  const expect = { 400: "bad-input", 401: "invalid-key", 404: "not-found", 409: "stale", 429: "rate-limit", 500: "service", 503: "service" };
+  const id = parseIdentifier("a@b.co");
+  for (const [code, kind] of Object.entries(expect)) {
+    for (const body of examples(code)) {
+      const host = { request: async () => ({ status: Number(code), body: JSON.stringify(body) }) };
+      await assert.rejects(lookupPerson(host, "k", id), (error) => error instanceof EnrichError && error.kind === kind && error.message === body.description && error.status === Number(code), `${code} ${body.description}`);
+    }
+  }
+  // 403: out of credits (and the auto top-up limit) read as credits; suspended or deleted accounts as forbidden.
+  const forbidden = examples("403").map((body) => body.description);
+  const kinds = [];
+  for (const description of forbidden) {
+    const host = { request: async () => ({ status: 403, body: JSON.stringify({ code: 403, description }) }) };
+    await lookupPerson(host, "k", id).catch((error) => kinds.push([description.slice(0, 20), error.kind]));
+  }
+  assert.deepEqual(kinds.map(([, kind]) => kind).sort(), ["credits", "credits", "forbidden", "forbidden"]);
+  // 402, an unreadable body, a failed connection, no key.
+  await assert.rejects(lookupPerson({ request: async () => ({ status: 402, body: "" }) }, "k", id), { kind: "credits" });
+  await assert.rejects(lookupPerson({ request: async () => ({ status: 200, body: "<html>" }) }, "k", id), { kind: "service" });
+  await assert.rejects(lookupPerson({ request: async () => { throw new Error("offline"); } }, "k", id), { kind: "network" });
+  let called = false;
+  await assert.rejects(lookupPerson({ request: async () => { called = true; } }, "", id), { kind: "no-key" });
+  assert.equal(called, false, "no request without a key");
+  for (const kind of ["no-key", "bad-input", "not-found", "invalid-key", "credits", "forbidden", "rate-limit", "stale", "service", "network"]) {
+    assert.ok(ERROR_STATES[kind]?.title && ERROR_STATES[kind]?.advice, kind);
+  }
+});
+
+/** Every key in value is a property the schema declares, recursively: the fixture is shaped like the real response. */
+function undeclared(value, schema, path = "") {
+  const pick = (s) => (s?.anyOf ?? s?.oneOf)?.find((alt) => alt.type !== "null") ?? s;
+  const s = pick(schema);
+  if (value === null || typeof value !== "object") return [];
+  if (Array.isArray(value)) return value.flatMap((item, i) => undeclared(item, s?.items, `${path}[${i}]`));
+  if (!s?.properties) return [];
+  return Object.entries(value).flatMap(([key, child]) => (key in s.properties ? undeclared(child, s.properties[key], `${path}.${key}`) : [`${path}.${key}`]));
+}
+
+test("fixture: every field is one the v3 OpenAPI declares for GET /v3/person", () => {
+  const schema = operation.responses["200"].content["application/json"].schema;
+  assert.deepEqual(undeclared(fixture, schema), []);
+  for (const key of ["slug", "experience", "education", "location", "meta"]) assert.ok(key in schema.properties, key);
+});
+
+test("view: the history row and panel header from the fixture", () => {
+  const id = parseIdentifier("https://www.linkedin.com/in/dana-whitfield-demo/");
+  assert.deepEqual(profileSummary(fixture, id), {
+    name: "Dana Whitfield",
+    headline: "Head of Data Partnerships at Northwind Analytics",
+    company: "Northwind Analytics",
+    location: "Austin, Texas, United States",
+    avatar: "https://media.example.com/dana-whitfield.jpg",
+    linkedinUrl: "https://www.linkedin.com/in/dana-whitfield-demo/",
+    updatedAt: "2026-11-28T09:15:00Z",
+  });
+  // A sparse response still names someone.
+  const email = parseIdentifier("x@y.co");
+  assert.equal(profileSummary({}, email).name, "x@y.co");
+  assert.equal(profileSummary({ firstName: "A", lastName: "B", jobTitle: "CTO", experience: [{ company: { name: "Acme" } }] }, email).headline, "CTO at Acme");
+});
+
+test("view: the panel's sections from the fixture, readable and in order", () => {
+  const sections = profileSections(fixture);
+  assert.deepEqual(sections.map((s) => s.title), ["About", "Experience", "Education", "Certifications", "Volunteering", "Projects", "Honors and awards",
+    "Languages", "Industries", "Interests", "LinkedIn reach", "Website", "People also viewed"]);
+  const experience = sections.find((s) => s.title === "Experience").items;
+  assert.deepEqual(experience[0], { title: "Head of Data Partnerships", subtitle: "Northwind Analytics", meta: "Mar 2022 – Present · Austin, Texas",
+    body: "Own the partner program and the data supply roadmap.", url: "https://www.linkedin.com/company/northwind-analytics/" });
+  assert.equal(experience[1].meta, "Jun 2018 – Feb 2022 · Remote");
+  assert.deepEqual(sections.find((s) => s.title === "Education").items[0], { title: "University of Texas at Austin", subtitle: "BSc, Statistics", meta: "2010 – 2014", body: "",
+    url: "https://www.linkedin.com/school/university-of-texas-at-austin/" });
+  assert.equal(sections.find((s) => s.title === "LinkedIn reach").text, "2,410 followers · 500+ connections");
+  // Paid sections render when present (skills come from careerInsight).
+  const paid = profileSections({ careerInsight: { skills: ["SQL", "Partnerships"] }, contactInformation: { emails: [{ email: "d@n.co", type: "work" }], phoneNumbers: ["+1 555"] } });
+  assert.deepEqual(paid.map((s) => s.title), ["Skills", "Contact"]);
+  assert.deepEqual(paid[0].chips, ["SQL", "Partnerships"]);
+  assert.deepEqual(profileSections({}), []);
+  assert.deepEqual(profileSections({ experience: [null, {}], education: "nope" }).map((s) => s.title), ["Experience"]);
+});
+
+test("view: dates", () => {
+  assert.equal(formatDate("2022-03"), "Mar 2022");
+  assert.equal(formatDate("2022-12-31"), "Dec 2022");
+  assert.equal(formatDate("2019"), "2019");
+  assert.equal(formatDate(null), "");
+  assert.equal(dateRange("2020-01", null), "Jan 2020 – Present");
+  assert.equal(dateRange(null, "2020"), "2020");
+  assert.equal(dateRange(null, null), "");
+});
+
+test("agent view: compact, with the identifier, current role and LinkedIn link", () => {
+  const id = parseIdentifier("https://www.linkedin.com/in/dana-whitfield-demo/");
+  const compact = compactProfile(fixture, id);
+  assert.deepEqual(compact, {
+    identifier: "linkedin.com/in/dana-whitfield-demo",
+    name: "Dana Whitfield",
+    headline: "Head of Data Partnerships at Northwind Analytics",
+    jobTitle: "Head of Data Partnerships",
+    company: "Northwind Analytics",
+    location: "Austin, Texas, United States",
+    linkedin: "https://www.linkedin.com/in/dana-whitfield-demo/",
+    experience: ["Head of Data Partnerships · Northwind Analytics · Mar 2022 – Present", "Integrations Lead · Contoso · Jun 2018 – Feb 2022"],
+    education: ["University of Texas at Austin · BSc, Statistics"],
+    updatedAt: "2026-11-28T09:15:00Z",
+  });
+  assert.ok(JSON.stringify(compact).length < 1000);
+});
