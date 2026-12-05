@@ -235,14 +235,15 @@ async function clickEnrich(buzz, dom) {
   return root;
 }
 
-test("flow: [Enrich] on a company link searches free, then gets the full profile (1 credit), saves, shares and shows it; reopening asks nothing", async () => {
+test("flow: [Enrich] on a company link searches free, then gets the full profile (1 credit), saves and shares it, opening nothing; its panel shows it; reopening asks nothing", async () => {
   const { dom, restore } = installDom();
   try {
     const buzz = fakeBuzz();
     const root = await clickEnrich(buzz, dom);
-    assert.equal(buzz.opened.length, 1);
-    const { root: panelRoot, el, click } = await openPanel(buzz, dom, "company:brightline.example");
+    assert.equal(buzz.opened.length, 0, "the bracket shows the lookup; no panel opens");
     assert.deepEqual(paths(buzz.requests), ["/v3/company/logo", "/v3/company"]);
+    const { root: panelRoot, el, click } = await openPanel(buzz, dom, "company:brightline.example");
+    assert.deepEqual(paths(buzz.requests), ["/v3/company/logo", "/v3/company"], "the panel asks nothing more");
     assert.equal(new URL(buzz.requests[1].url).searchParams.get("url"), PAGE);
     assert.ok(el.querySelector("[data-company-profile]"), "the full profile is shown");
     assert.equal(el.querySelector("h1").textContent, "Brightline Robotics");
@@ -311,6 +312,29 @@ test("errors: a failed profile says why with Retry and keeps the free summary; R
   }
 });
 
+test("panel content: a repeated Details label (NAICS) is shown once, its values listed under it", async () => {
+  const naics = { foundedYear: 1990, naicsCodes: [{ code: "322120", title: "Paper Mills" }, { code: "322121", title: "Paper (except Newsprint) Mills" }, { code: "322130" }] };
+  assert.deepEqual(companyProfileSections(naics), [{ title: "Details", items: [{ title: "Founded", subtitle: "1990" },
+    { title: "NAICS", lines: ["322120 · Paper Mills", "322121 · Paper (except Newsprint) Mills", "322130"] }] }]);
+  assert.deepEqual(companyProfileSections({ naicsCodes: [{ code: "322120", title: "Paper Mills" }] })[0].items, [{ title: "NAICS", subtitle: "322120 · Paper Mills" }], "one code: as before");
+  const { dom, restore } = installDom();
+  try {
+    dom.window.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([{ key: "company:brightline.example", at: Date.UTC(2026, 11, 1), company: { ...COMPANY, pageUrl: PAGE },
+      profile: { ...PROFILE, ...naics }, profileAt: Date.UTC(2026, 11, 1), sections: "all" }]));
+    const buzz = fakeBuzz();
+    apply(buzz.ctx);
+    const { root, el } = await openPanel(buzz, dom, "company:brightline.example");
+    const entries = [...el.querySelectorAll("[data-section=Details] .el-enrich-entry")];
+    assert.deepEqual(entries.map((entry) => entry.querySelector(".el-enrich-entry-title").textContent), ["Founded", "Type", "NAICS"], "one NAICS label");
+    assert.deepEqual([...entries[2].querySelectorAll(".el-enrich-entry-subtitle")].map((line) => line.textContent),
+      ["322120 · Paper Mills", "322121 · Paper (except Newsprint) Mills", "322130"]);
+    assert.equal(buzz.requests.length, 0);
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
 /** A company summary as Enrich Layer before 1.17.0 saved it: the free search's fields, no company page URL, no profile. */
 const OLD_SUMMARY = { key: "company:brightline.example", at: Date.UTC(2026, 10, 20), durationMs: 900,
   company: { name: "Brightline Robotics", logoUrl: "", domain: { resolved: "brightline.example", original: "brightline.example", alternatives: [] },
@@ -324,7 +348,7 @@ async function companyLink(buzz, dom) {
   return { root, button: () => dom.window.document.querySelector("[data-el-enrich-message] [data-company-button]") };
 }
 
-test("upgrade: a summary saved before 1.17.0 reads [Enrich]; its panel finds its company page (free), gets the full profile once with Loading full profile… over the summary, replaces the entry and reads [View]", async () => {
+test("upgrade: a summary saved before 1.17.0 reads [Enrich]; its panel finds its company page (free), gets the full profile once with Enriching under the summary, replaces the entry and reads [View]", async () => {
   const { dom, restore } = installDom();
   try {
     dom.window.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([OLD_SUMMARY]));
@@ -340,7 +364,8 @@ test("upgrade: a summary saved before 1.17.0 reads [Enrich]; its panel finds its
     const { root, el } = await openPanel(buzz, dom, "company:brightline.example");
     assert.deepEqual(paths(buzz.requests), ["/v3/company/logo", "/v3/company"], "the free search for its company page, then the Company API");
     assert.equal(new URL(buzz.requests[1].url).searchParams.get("url"), PAGE);
-    assert.equal(el.querySelector("[data-company-enriching]").textContent, "Loading full profile…");
+    assert.deepEqual([el.querySelector("[data-company-enriching]").getAttribute("role"), el.querySelector("[data-company-enriching]").getAttribute("aria-label")],
+      ["status", "Enriching Brightline Robotics"], "the brand loader under the summary");
     assert.equal(el.querySelector("[data-company-location]").textContent, "Pittsburgh, Pennsylvania, US");
     assert.equal(el.querySelector("[data-empty-detail]"), null, "never No more company data while the full profile loads");
     assert.equal(link.button().textContent, "[Enriching…]");
