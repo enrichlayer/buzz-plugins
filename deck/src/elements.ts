@@ -4,11 +4,13 @@ import type { AllHTMLAttributes, Attributes, ChangeEvent, ClassAttributes, Compo
 /** A component h draws: a function of its props (ours, the charts', React.Fragment) or a class component from Buzz. */
 export type Drawn<P> = ((props: P) => ReactNode | Promise<ReactNode>) | ComponentClass<P>;
 /** What h reads of an element's props: a form field's label, type and whether it is required, and its key. */
-export type FieldProps = Attributes & { "aria-label"?: string; type?: string; required?: boolean };
+export type FieldProps = Attributes & { "aria-label"?: string | null; type?: string | null; required?: boolean | null };
 /** data-* attributes, which the deck's styles and tests select on. */
 export type DataAttributes = { [attribute: `data-${string}`]: string | number | boolean | undefined };
+/** Props that may also be null, which React draws as absent (the deck passes text(...) results, null when missing). */
+export type OrNull<T> = { [K in keyof T]?: T[K] | null };
 /** An HTML or SVG element's props. */
-export type ElementProps = ClassAttributes<Element> & AllHTMLAttributes<Element> & SVGAttributes<Element> & DataAttributes;
+export type ElementProps = OrNull<ClassAttributes<Element> & AllHTMLAttributes<Element> & SVGAttributes<Element> & DataAttributes>;
 /** h's calls: a component with its props, or an element by tag name. */
 export interface CreateElement {
   <P extends {}>(type: Drawn<P>, props: (Attributes & P) | null, ...children: ReactNode[]): ReactElement;

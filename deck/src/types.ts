@@ -129,7 +129,7 @@ export type PipelineJob = {
   allowFailure?: boolean;
 };
 /** A stage of a pipeline and its jobs. */
-export type PipelineStage = { name?: string; jobs?: (PipelineJob | null)[] | null };
+export type PipelineStage = { name?: string; jobs?: PipelineJob[] | null };
 /** A downstream pipeline a bridge job triggered, in a stage of its parent. */
 export type DownstreamPipeline = {
   name?: string;
@@ -149,7 +149,7 @@ export type Pipeline = {
   error?: string;
   webUrl?: string;
   truncated?: boolean;
-  stages?: (PipelineStage | null)[] | null;
+  stages?: PipelineStage[] | null;
   downstream?: (DownstreamPipeline | null)[] | null;
 };
 /** A commit on the default branch and its pipeline. */
@@ -163,7 +163,7 @@ export type Commit = {
 };
 /** The ci.snapshot read: the default branch's latest commits with their checks. */
 export type ChecksSnapshot = {
-  commits?: (Commit | null)[] | null;
+  commits?: Commit[] | null;
   repo?: string;
   ref?: string;
   error?: string;
@@ -256,6 +256,20 @@ export type MergeRequest = {
   sourceBranch?: string;
   updatedAt?: string | number;
 };
+/** A pipeline of the project, on any branch or tag. */
+export type ProjectPipeline = {
+  id?: number | string;
+  ref?: string;
+  status?: string;
+  webUrl?: string;
+  failedJob?: string;
+  runningJob?: string;
+  stuck?: boolean;
+  stuckMs?: number;
+  durationMs?: number;
+};
+/** The pipelines.snapshot read: the project's recent pipelines. */
+export type PipelinesSnapshot = { pipelines?: ProjectPipeline[] | null; repo?: string; error?: string; available?: boolean };
 /** The mrs.snapshot read: the project's open merge requests. */
 export type MergeRequestsSnapshot = { mrs?: MergeRequest[] | null; repo?: string; error?: string; available?: boolean };
 
@@ -297,3 +311,133 @@ export type FactoryDurabilityDay = {
 };
 /** The factoryDurability topic: the report's days. */
 export type FactoryDurabilitySnapshot = { report?: { days?: FactoryDurabilityDay[] | null } | null; available?: boolean; error?: string };
+
+// ---------------------------------------------------------------- agent graph (the agentGraph topic)
+
+/** An agent entity: a session or subagent, its work and state. */
+export type AgentNode = {
+  id?: string;
+  title?: string;
+  who?: string;
+  subagentType?: string;
+  branch?: string;
+  repo?: string;
+  harness?: string;
+  kind?: string;
+  linearIssue?: string;
+  collision?: boolean;
+  active?: boolean;
+  lastActivity?: string | number | null;
+};
+/** A relationship: an agent that spawned another. */
+export type AgentEdge = { from: string; to: string; label?: string; state?: string; stale?: boolean; source?: string; durationMs?: number };
+/** The agentGraph topic. */
+export type AgentGraphSnapshot = {
+  nodes?: (AgentNode | null)[] | null;
+  edges?: (AgentEdge | null)[] | null;
+  available?: boolean;
+  truncated?: boolean;
+  error?: string;
+};
+
+// ---------------------------------------------------------------- convergence (the convergenceGraph topic)
+
+/** A convergence run (a lane): which run, for what, and its state. */
+export type ConvergenceLane = {
+  runId?: string;
+  workflowId?: string;
+  id?: string;
+  status?: string;
+  state?: string;
+  temporalStatus?: string;
+  reason?: unknown;
+  issue?: string;
+  iid?: unknown;
+  repo?: string;
+  phase?: string;
+};
+/** The convergenceGraph topic: its inputs' states, the runs and observations it read, and what it could not. */
+export type ConvergenceSnapshot = {
+  sources?: Readonly<Record<string, unknown>> | null;
+  lanes?: ConvergenceLane[] | null;
+  observations?: unknown[] | null;
+  errors?: unknown[] | null;
+  available?: boolean;
+  temporalObservedAt?: number;
+  malformedLanes?: unknown;
+  malformedObservations?: unknown;
+  generatedAt?: string | number | null;
+};
+
+// ---------------------------------------------------------------- sync (the Tools mirror head)
+
+/** The Tools mirror's head commit (tools-mirror-head). */
+export type SyncSnapshot = { commitSha: string };
+
+// ---------------------------------------------------------------- notifications (the notifications topic)
+
+/** An alert: its kind, its text (with an inspection command after "run:"), and the page it is about. */
+export type DeckAlert = { kind?: unknown; text?: unknown; webUrl?: unknown };
+/** The notifications topic: the loaded alerts and how many there are. */
+export type NotificationsSnapshot = { alerts?: (DeckAlert | null)[] | null; count?: number; available?: boolean };
+
+// ---------------------------------------------------------------- team agents (the presence topic)
+
+/** A teammate's agent session: who, on what, and what it collides with. */
+export type PresenceSession = {
+  sessionId?: string;
+  who?: string;
+  harness?: string;
+  linearIssue?: string;
+  branch?: string;
+  status?: string;
+  collision?: boolean;
+  issueOverlap?: boolean;
+  worktreeCollision?: boolean;
+};
+/** The presence topic: the team's sessions and the collisions and issue overlaps among them. */
+export type PresenceSnapshot = {
+  sessions?: PresenceSession[] | null;
+  collisions?: unknown[] | null;
+  issueOverlaps?: unknown[] | null;
+  available?: boolean;
+  error?: string;
+};
+
+// ---------------------------------------------------------------- visual evidence (the visualEvidence topic)
+
+/** The visual review waiting on this machine: its merge request, captures and replies. */
+export type VisualReview = {
+  title?: string;
+  repo?: string;
+  project?: string;
+  mrIid?: number | string;
+  shotCount?: unknown;
+  replyCount?: unknown;
+  status?: string;
+};
+/** The visualEvidence topic: the review and the capture upload in progress. */
+export type VisualEvidenceSnapshot = {
+  review?: VisualReview | null;
+  uploadProgress?: { done?: boolean; total?: unknown; uploaded?: unknown; component?: string } | null;
+  available?: boolean;
+  error?: string;
+};
+
+// ---------------------------------------------------------------- workflows (the workflows topic and el-deck workflow)
+
+/** A workflow run: where it is and whether it waits on a decision (paused) or failed. */
+export type WorkflowRun = {
+  workflowId?: string;
+  title?: string;
+  status?: string;
+  updatedAt?: string | number;
+  stepName?: string;
+  stepIndex?: unknown;
+  okSteps?: unknown;
+  detail?: string;
+};
+/** The workflows topic. */
+export type WorkflowsSnapshot = { runs?: WorkflowRun[] | null; available?: boolean; error?: string };
+/** A workflow definition (el-deck workflow list --json). */
+export type WorkflowDefinition = { id: string; name?: string; description?: string; steps?: unknown };

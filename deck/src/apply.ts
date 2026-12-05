@@ -1,17 +1,21 @@
 // apply(ctx): everything the plugin adds to Buzz, in one closure over the activation's state (the Operator controller,
 // the host's React and services): the Operator page with its views, the work-thread page, the task dashboard and
 // Workbench panels with the channel launcher, and the Factory message renderer.
-import type { ReactElement, ReactNode, ToggleEvent } from "react";
+import type { RelaySnapshot } from "@buzz/author";
+import type { ComponentType, FocusEvent, FormEvent, ReactElement, ReactNode, ToggleEvent } from "react";
 import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
 import { breakerState, CHECK_KINDS, checkKind, checksSummary, commitHasFailure, downstreamFailed, downstreamOf } from "./checks";
-import type { SidecarFrame } from "./controller";
+import type { ActionPayload, SidecarFrame } from "./controller";
 import { createDeckController, runDeckProcess } from "./controller";
 import type { CellProps, CreateElement, Drawn, ElementProps, FieldChangeEvent, FieldInputEvent, FieldProps, ManualSection, MarkdownBlock, TableColumn, TableGroup, TableProps } from "./elements";
+import type { FactoryNotice, FactoryTimelineEntry } from "./factory";
 import { FACTORY_ISSUE_URL, FACTORY_WORKSPACE, factoryTimeline, inFactoryCommunity, parseFactoryNotice } from "./factory";
-import type { HostContext } from "./host";
-import type { CapacityContract, CatalogManualDetail, DispatchSnapshot, DispatchTask, FleetSession, FactoryDurabilityDay, FactoryDurabilitySnapshot, FleetSnapshot, HygieneReport, HygieneSnapshot, MergeRequestsSnapshot, SetupFinding, SetupHealthSnapshot, TimingSample, UsageSnapshot, UsageWindowView } from "./types";
+import type { ChannelMessage, DeckPageNavigation, DeckPageProps, HostContext, HostTarget, PluginTarget, ReadFilter, RelaySession, RouteParams, WorkbenchBinding, WorkbenchEvent } from "./host";
+import type { ConversationRequest } from "./navigation";
+import type { WorkConversation } from "./work";
+import type { CapacityContract, CatalogManualDetail, DispatchSnapshot, DispatchTask, FleetSession, FactoryDurabilityDay, FactoryDurabilitySnapshot, FleetSnapshot, HygieneReport, HygieneSnapshot, MergeRequestsSnapshot, NotificationsSnapshot, VisualEvidenceSnapshot, WorkflowDefinition, WorkflowRun, WorkflowsSnapshot, PresenceSession, PresenceSnapshot, ConvergenceSnapshot, ChecksSnapshot, Commit, DownstreamPipeline, Pipeline, PipelineJob, PipelinesSnapshot, SyncSnapshot, AgentEdge, AgentGraphSnapshot, AgentNode, SetupFinding, SetupHealthSnapshot, TimingSample, UsageSnapshot, UsageWindowView } from "./types";
 import type { CapacityAccount, CapacityWindow, UsageAccount } from "./usage";
-import type { Feedback, Operation, RunCli, ViewState } from "./view-types";
+import type { ChooseTopic, DecisionFeedProps, Feedback, FeedSnapshot, Operation, PermissionItem, ReviewItem, RunCli, TeamBlockerRow, ViewState, WorkRow, WorkSaved } from "./view-types";
 import type { DistributionEntry } from "./operator-charts.js";
 import { PAGE_ICON } from "./icon";
 import { conversationNavigationTarget, issueNavigationTarget, WORKBENCH_PANEL_TARGET } from "./navigation";
@@ -22,7 +26,7 @@ import { DECK_CSS } from "./styles";
 import { calendarDays, dayKey, relativeTime, resetCountdown, shiftDay } from "./time";
 import { TOPIC_GROUPS, TOPICS, usesDaemonTopic } from "./topics";
 import { capacityProjection, usageAccounts } from "./usage";
-import { diagnosticSummary, isFiniteNumber, list, number, text } from "./values";
+import { diagnosticSummary, fieldOf, isFiniteNumber, list, number, text } from "./values";
 import { completeWorkbenchList, joinedWorkbenchChannels, nativeWorkbenchRoot, readinessRoute, rememberMachineReadiness, unboundWorkbenchId, WORK_DETAILS_TARGET, workbenchMembership, workbenchRoute, workConversations } from "./work";
 
 /** The generated version block (VERSIONING.md) defines it; apply calls it first. */
@@ -982,14 +986,14 @@ export function apply(ctx: HostContext): void {
           : dayDelta ? null : "The tables below show the latest daily measurements and where the report has gaps.") : null);
   }
 
-  function AgentGraph({ data, viewState }) {
+  function AgentGraph({ data, viewState }: { data: AgentGraphSnapshot; viewState: ViewState }): ReactElement {
     const [query, setQuery] = useState("");
     const [chosenParent, setChosenParent] = useState("");
     const [showAllChildren, setShowAllChildren] = useState(false);
     const nodes = list(data.nodes).filter(Boolean);
-    const edges = list(data.edges).filter((edge) => typeof edge?.from === "string" && typeof edge?.to === "string");
+    const edges = list(data.edges).filter((edge): edge is AgentEdge => typeof edge?.from === "string" && typeof edge?.to === "string");
     const nodeById = new Map(nodes.map((node) => [node.id, node]));
-    const connections = new Map();
+    const connections = new Map<string, AgentEdge[]>();
     for (const edge of edges) {
       for (const id of [edge.from, edge.to]) {
         const related = connections.get(id) ?? [];
@@ -997,15 +1001,15 @@ export function apply(ctx: HostContext): void {
         connections.set(id, related);
       }
     }
-    const shortId = (id) => text(id, 200)?.slice(0, 12) ?? "Unknown entity";
-    const entityLabel = (node, id = node?.id) => text(node?.title, 320) ?? text(node?.who, 200) ?? text(node?.subagentType, 100) ??
+    const shortId = (id: unknown) => text(id, 200)?.slice(0, 12) ?? "Unknown entity";
+    const entityLabel = (node: AgentNode | null | undefined, id = node?.id) => text(node?.title, 320) ?? text(node?.who, 200) ?? text(node?.subagentType, 100) ??
       text(node?.branch, 300) ?? text(node?.repo, 250) ??
       [text(node?.harness, 50), shortId(id)].filter(Boolean).join(" · ");
     const parents = [...new Set(edges.map(edge => edge.from))];
     const parent = parents.includes(chosenParent) ? chosenParent : parents[0];
     const children = parent ? edges.filter(edge => edge.from === parent) : [];
-    function pickParent(id) { setChosenParent(id); setShowAllChildren(false); }
-    const labelCounts = new Map();
+    function pickParent(id: string) { setChosenParent(id); setShowAllChildren(false); }
+    const labelCounts = new Map<string, number>();
     for (const node of nodes) {
       const name = entityLabel(node);
       labelCounts.set(name, (labelCounts.get(name) ?? 0) + 1);
@@ -1025,7 +1029,7 @@ export function apply(ctx: HostContext): void {
       children.length > 0 && h("figure", { "aria-label": "Agent relationships", className: "el-operator-chart el-agent-family" },
         h("figcaption", { "data-el-section-title": "" }, "Agent relationships"),
         h("div", { className: "el-agent-family-body" },
-          h("select", { "aria-label": "Parent agent", value: parent, onChange: event => pickParent(event.target.value) },
+          h("select", { "aria-label": "Parent agent", value: parent, onChange: (event: FieldChangeEvent<HTMLSelectElement>) => pickParent(event.target.value) },
             parents.map(id => h("option", { key: id, value: id }, entityLabel(nodeById.get(id), id)))),
           h("div", null, h("p", { className: "el-deck-meta" }, "Spawned agents"),
             h("ul", null, (showAllChildren ? children : children.slice(0, 5)).map((edge, index) => h("li", { key: index },
@@ -1050,7 +1054,7 @@ export function apply(ctx: HostContext): void {
           return h("tr", { key: node.id ?? index },
             h("th", { scope: "row", title: text(node.id, 200) ?? undefined },
               h("strong", null, name), h("div", { className: "el-deck-meta" }, text(node.kind, 50) ?? "Agent",
-                node.id && labelCounts.get(name) > 1 ? h(React.Fragment, null, " · ", h("code", null, shortId(node.id))) : null)),
+                node.id && (labelCounts.get(name) ?? 0) > 1 ? h(React.Fragment, null, " · ", h("code", null, shortId(node.id))) : null)),
             h("td", null,
               node.linearIssue ? h(IssueLink, { issue: node.linearIssue }) : text(node.repo, 200) ?? "—",
               branch || (node.linearIssue && node.repo) ? h("div", { className: "el-deck-meta" }, [text(node.linearIssue ? node.repo : null, 200), branch].filter(Boolean).join(" · ")) : null),
@@ -1076,8 +1080,8 @@ export function apply(ctx: HostContext): void {
         })), null, 2)))) : null);
   }
 
-  const healthyConvergenceInput = (state) => ["available", "ready", "ok"].includes(state);
-  function convergenceCoverage(data) {
+  const healthyConvergenceInput = (state: unknown) => ["available", "ready", "ok"].includes(state);
+  function convergenceCoverage(data: ConvergenceSnapshot | null | undefined) {
     const inputs = data?.sources ?? {};
     const states = Object.values(inputs);
     if (data?.available !== false && healthyConvergenceInput(inputs.temporal) &&
@@ -1085,7 +1089,7 @@ export function apply(ctx: HostContext): void {
     return states.some(healthyConvergenceInput) || list(data?.lanes).length || list(data?.observations).length
       ? "partial" : "unavailable";
   }
-  function ConvergenceGraph({ data, operation, onCli, feedback }) {
+  function ConvergenceGraph({ data, operation, onCli, feedback }: { data: ConvergenceSnapshot; operation: Operation | null; onCli: RunCli; feedback: Feedback }): ReactElement {
     const [eventsPath, setEventsPath] = useState("");
     const [eventFile, setEventFile] = useState("");
     const [runId, setRunId] = useState("");
@@ -1096,12 +1100,13 @@ export function apply(ctx: HostContext): void {
     const retainedRuns = observedLanes.length > 0 && data.sources?.temporal === "unavailable";
     const observedAt = number(data.temporalObservedAt);
     const errors = list(data.errors).map((error) => text(error, 1000)).filter(Boolean);
-    const sourceName = (name) => ({ temporal: "Temporal workflows", observations: "Observation store" }[name] ?? name);
+    const sourceNames: Readonly<Record<string, string>> = { temporal: "Temporal workflows", observations: "Observation store" };
+    const sourceName = (name: string) => sourceNames[name] ?? name;
     const blocked = operation?.busy || !eventsPath.trim();
     return h(React.Fragment, null,
       !measured ? h(Notice, { title: "Convergence inventory is incomplete", tone: "warning" },
         retainedRuns ? h("p", null, "Temporal could not refresh. Showing the last observed runs",
-          observedAt > 0 ? h(React.Fragment, null, " from ", h(Time, { value: observedAt })) : null, ".")
+          (observedAt ?? 0) > 0 ? h(React.Fragment, null, " from ", h(Time, { value: observedAt })) : null, ".")
           : h("p", null, observedLanes.length ? "The table contains the runs that were returned. Other runs or observations may be missing." : "Operator could not verify whether there are active convergence runs."),
         errors.length ? h("details", null, h("summary", null, "Coverage limits"), h("ul", null, errors.map((error, index) => h("li", { key: index }, error)))) : null)
         : errors.length ? h(Notice, { title: "Convergence diagnostics", tone: "warning" },
@@ -1118,7 +1123,7 @@ export function apply(ctx: HostContext): void {
         h("div", { className: "el-deck-summary" },
           h("div", { className: "el-deck-metric" }, h("span", null, "Loaded lanes"), h("strong", null, measured || observedLanes.length ? `${observedLanes.length} runs shown${measured ? "" : " · total unknown"}` : "Unknown")),
           h("div", { className: "el-deck-metric" }, h("span", null, "Loaded observations"), h("strong", null, measured || list(data.observations).length ? list(data.observations).length : "Unknown")),
-          h("div", { className: "el-deck-metric" }, h("span", null, "Malformed records in sample"), h("strong", null, (measured || observedLanes.length > 0 || list(data.observations).length > 0) && number(data.malformedLanes) !== null && number(data.malformedObservations) !== null ? data.malformedLanes + data.malformedObservations : "Unknown"))),
+          h("div", { className: "el-deck-metric" }, h("span", null, "Malformed records in sample"), h("strong", null, (measured || observedLanes.length > 0 || list(data.observations).length > 0) && isFiniteNumber(data.malformedLanes) && isFiniteNumber(data.malformedObservations) ? data.malformedLanes + data.malformedObservations : "Unknown"))),
         data.generatedAt ? h("p", { className: "el-deck-meta" }, "Source checked ", h(Time, { value: data.generatedAt })) : null,
         observedLanes.length ? h(Table, { label: "Observed convergence runs", className: "el-deck-holds", columns: ["Run", "Repository", "Phase", "State"] },
           observedLanes.map((lane, index) => {
@@ -1139,22 +1144,22 @@ export function apply(ctx: HostContext): void {
           })) : measured ? h("p", { role: "status" }, "No convergence runs were reported.") : null),
       h("details", null, h("summary", null, "Advanced event-log operations"),
         h("p", { className: "el-deck-meta" }, "Choose the event log that these actions will read or modify."),
-        h("input", { "aria-label": "Convergence event log", placeholder: "Absolute events.jsonl path", value: eventsPath, onInput: (event) => setEventsPath(event.target.value) }),
+        h("input", { "aria-label": "Convergence event log", placeholder: "Absolute events.jsonl path", value: eventsPath, onInput: (event: FieldInputEvent<HTMLInputElement>) => setEventsPath(event.target.value) }),
         h("div", { className: "el-deck-row-actions" },
           h("button", { type: "button", disabled: blocked, onClick: () => onCli("graph-snapshot", "Project convergence graph", ["graph", "snapshot", eventsPath.trim()], "", "workbench-cli") }, "Project snapshot")),
         h("h3", null, "Update the selected event log"),
         h("div", { className: "el-deck-row-actions" },
           h("button", { type: "button", disabled: blocked, onClick: () => onCli("graph-reconcile", "Reconcile convergence dispatch", ["graph", "reconcile", eventsPath.trim()], "", "workbench-cli") }, "Reconcile dispatch")),
         h("div", { className: "el-deck-toolbar" },
-          h("input", { "aria-label": "Convergence event JSON file", placeholder: "Path to the event JSON", value: eventFile, onInput: (event) => setEventFile(event.target.value) }),
+          h("input", { "aria-label": "Convergence event JSON file", placeholder: "Path to the event JSON", value: eventFile, onInput: (event: FieldInputEvent<HTMLInputElement>) => setEventFile(event.target.value) }),
           h("button", { type: "button", disabled: blocked || !eventFile.trim(), onClick: () => onCli("graph-append", "Append convergence event", ["graph", "append", eventsPath.trim(), "--event-file", eventFile.trim()], "", "workbench-cli") }, "Append event")),
         h("div", { className: "el-deck-toolbar" },
-          h("input", { "aria-label": "Convergence run ID", placeholder: "Telemetry run ID", value: runId, onInput: (event) => setRunId(event.target.value) }),
+          h("input", { "aria-label": "Convergence run ID", placeholder: "Telemetry run ID", value: runId, onInput: (event: FieldInputEvent<HTMLInputElement>) => setRunId(event.target.value) }),
           h("button", { type: "button", disabled: blocked || !runId.trim(), onClick: () => onCli("graph-pull", "Pull convergence run", ["graph", "pull", eventsPath.trim(), "--run-id", runId.trim()], "", "workbench-cli") }, "Pull and reconcile"))),
       feedback?.("graph-*"));
   }
 
-  function Sync({ data, bookmark, viewState }) {
+  function Sync({ data, bookmark, viewState }: { data: SyncSnapshot; bookmark: { lastSeenSha?: unknown } | null | undefined; viewState: ViewState }): ReactElement {
     const commit = data.commitSha;
     const seen = bookmark?.lastSeenSha;
     return h("section", { className: "el-deck-section el-operator-revision", "aria-label": "Tools source mirror" },
@@ -1168,7 +1173,7 @@ export function apply(ctx: HostContext): void {
           "Last changelog entry seen · ", h("code", { title: seen }, seen.slice(0, 12))) : null));
   }
 
-  function Pipelines({ data, viewState }) {
+  function Pipelines({ data, viewState }: { data: PipelinesSnapshot; viewState: ViewState }): ReactElement {
     const [query, setQuery] = useState("");
     const loaded = list(data.pipelines);
     const rows = loaded.filter((pipeline) => matches(pipeline, query));
@@ -1201,14 +1206,14 @@ export function apply(ctx: HostContext): void {
         : ["current", "unknown"].includes(viewState) ? h("p", { role: "status" }, "No pipelines were reported for this project.") : null);
   }
 
-  const formatSeconds = (value) => {
-    const seconds = number(value) === null || value < 0 ? null : Math.round(value);
+  const formatSeconds = (value: unknown) => {
+    const seconds = !isFiniteNumber(value) || value < 0 ? null : Math.round(value);
     return seconds === null ? null : seconds < 60 ? `${seconds}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s`
       : `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`;
   };
-  const httpsUrl = (value) => /^https:\/\//.test(value ?? "") ? value : null;
+  const httpsUrl = (value: string | null | undefined) => /^https:\/\//.test(value ?? "") ? value : null;
   // Each status has its own outline as well as its own colour.
-  const checkShapes = {
+  const checkShapes: Readonly<Record<string, () => ReactElement[]>> = {
     success: () => [h("circle", { key: "ring", cx: 8, cy: 8, r: 6.5 }), h("path", { key: "mark", d: "M5 8.3l2.1 2.1L11 6" })],
     failed: () => [h("circle", { key: "ring", cx: 8, cy: 8, r: 6.5 }), h("path", { key: "mark", d: "M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8" })],
     running: () => [h("path", { key: "arc", d: "M8 1.5a6.5 6.5 0 1 1-6.5 6.5" }), h("circle", { key: "dot", cx: 8, cy: 8, r: 2.2, fill: "currentColor", stroke: "none" })],
@@ -1218,13 +1223,13 @@ export function apply(ctx: HostContext): void {
     skipped: () => [h("path", { key: "mark", d: "M3 4l4 4-4 4M9 4l4 4-4 4" })],
     unknown: () => [h("circle", { key: "ring", cx: 8, cy: 8, r: 6.5 }), h("circle", { key: "dot", cx: 8, cy: 8, r: 1, fill: "currentColor" })],
   };
-  function CheckIcon({ status, label }) {
+  function CheckIcon({ status, label }: { status: unknown; label?: string | undefined }): ReactElement {
     const kind = checkKind(status);
     const name = label ?? CHECK_KINDS[kind][0];
     return h("svg", { className: "el-checks-icon", "data-check": kind, role: "img", "aria-label": name, width: 16, height: 16, viewBox: "0 0 16 16",
       fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round" }, h("title", null, name), checkShapes[kind]());
   }
-  function CheckJob({ job }) {
+  function CheckJob({ job }: { job: PipelineJob }): ReactElement {
     const name = text(job.name, 300) ?? "Unnamed job";
     const failed = job.status === "failed";
     const reason = failed ? text(job.failureReason, 200) : null;
@@ -1238,7 +1243,7 @@ export function apply(ctx: HostContext): void {
       duration ? h("span", { className: "el-deck-meta" }, duration) : null,
       url ? h("a", { href: url, target: "_blank", rel: "noreferrer", "aria-label": `Log for ${name}` }, "Log") : null);
   }
-  function CheckStages({ stages, downstream = [], failedOnly, heading = "h3" }) {
+  function CheckStages({ stages, downstream = [], failedOnly, heading = "h3" }: { stages: Pipeline["stages"]; downstream?: DownstreamPipeline[]; failedOnly: boolean; heading?: string }): ReactNode[] {
     const placed = new Set(list(stages).map((stage) => stage?.name));
     // A downstream pipeline whose stage was not reported still has to appear.
     const groups = [...list(stages), ...[...new Set(downstream.map((entry) => entry.stage))].filter((name) => !placed.has(name)).map((name) => ({ name, jobs: [] }))];
@@ -1252,7 +1257,7 @@ export function apply(ctx: HostContext): void {
         triggered.map((entry, entryIndex) => h(CheckDownstream, { key: `${entry.name}:${entryIndex}`, entry, failedOnly })));
     });
   }
-  function CheckDownstream({ entry, failedOnly }) {
+  function CheckDownstream({ entry, failedOnly }: { entry: DownstreamPipeline; failedOnly: boolean }): ReactElement {
     const name = text(entry.name, 300) ?? "Downstream pipeline";
     const target = entry.pipeline;
     const url = httpsUrl(target?.webUrl);
@@ -1269,7 +1274,9 @@ export function apply(ctx: HostContext): void {
       target?.truncated ? h("p", { className: "el-deck-meta" }, "Only the first jobs of this pipeline are shown.") : null,
       target ? h(CheckStages, { stages: target.stages, failedOnly, heading: "h4" }) : null);
   }
-  function CheckCommit({ commit, open, onToggle, failedOnly, regionId, missingPipelineLabel }) {
+  /** A commit's row of the Checks view: open or closed, filtered to failures or not. */
+  type CheckCommitProps = { commit: Commit; open: boolean; onToggle: () => void; failedOnly: boolean; regionId: string; missingPipelineLabel: string };
+  function CheckCommit({ commit, open, onToggle, failedOnly, regionId, missingPipelineLabel }: CheckCommitProps): ReactElement {
     const pipeline = commit.pipeline;
     const title = text(commit.title, 300) ?? "Untitled commit";
     const author = text(pipeline?.user, 200) ?? text(commit.authorName, 200);
@@ -1302,9 +1309,9 @@ export function apply(ctx: HostContext): void {
         pipeline ? h(CheckStages, { stages: pipeline.stages, downstream, failedOnly }) : null,
         pipeline && failedOnly && !commitHasFailure(commit) ? h("p", { className: "el-deck-meta" }, "No failed jobs.") : null) : null);
   }
-  function Checks({ data }) {
+  function Checks({ data }: { data: ChecksSnapshot }): ReactElement {
     const [failedOnly, setFailedOnly] = useState(false);
-    const [open, setOpen] = useState(() => new Set());
+    const [open, setOpen] = useState(() => new Set<string>());
     const baseId = React.useId();
     const commits = list(data.commits).filter((commit) => text(commit?.sha));
     const shown = failedOnly ? commits.filter(commitHasFailure) : commits;
@@ -1312,7 +1319,7 @@ export function apply(ctx: HostContext): void {
     const error = text(data.error, 1000)?.trim();
     const missingPipelineLabel = error || data.available === false ? "Pipeline status unavailable" : "No pipeline reported";
     const updated = number(data.generatedAt);
-    const toggle = (sha) => setOpen((previous) => {
+    const toggle = (sha: string) => setOpen((previous) => {
       const next = new Set(previous);
       if (!next.delete(sha)) next.add(sha);
       return next;
@@ -1322,7 +1329,7 @@ export function apply(ctx: HostContext): void {
         h("p", { className: "el-deck-meta" }, "Commits on ", h("strong", null, text(data.ref, 100) ?? "main"), project ? " of " : null, project ? h("strong", null, project) : null,
           updated !== null ? h(React.Fragment, null, " · Last updated ", h("time", { dateTime: new Date(updated).toISOString(), title: formatTime(updated) }, new Date(updated).toLocaleTimeString())) : null),
         commits.length ? h("label", { className: "el-checks-filter" },
-          h("input", { type: "checkbox", checked: failedOnly, onChange: (event) => setFailedOnly(event.target.checked) }), "Failed only") : null),
+          h("input", { type: "checkbox", checked: failedOnly, onChange: (event: FieldChangeEvent<HTMLInputElement>) => setFailedOnly(event.target.checked) }), "Failed only") : null),
       !commits.length && (data.available === false || error) ? h(Notice, { title: "Checks unavailable", tone: "danger" }, error ?? "GitLab did not return the commits on main.")
         : error ? h(Notice, { title: "Some CI data could not be read", tone: "warning" }, error) : null,
       shown.length ? h("ul", { className: "el-checks-list", "aria-label": "Commits and their checks" }, shown.map((commit) =>
@@ -1331,10 +1338,10 @@ export function apply(ctx: HostContext): void {
         : data.available !== false && !error ? h("p", { role: "status" }, "No commits were reported for main.") : null);
   }
 
-  function Notifications({ data, viewState, onNavigate }) {
+  function Notifications({ data, viewState, onNavigate }: { data: NotificationsSnapshot; viewState: ViewState; onNavigate: ChooseTopic }): ReactElement {
     const [query, setQuery] = useState("");
     const alerts = list(data.alerts).filter(Boolean);
-    const kinds = {
+    const kinds: Readonly<Record<string, { title: string; next: string }>> = {
       "pipeline-failed": { title: "Pipeline failed", next: "Open the pipeline and check the first failed job." },
       "mr-stalled": { title: "Merge request needs a follow-up", next: "Open the merge request and check what is waiting." },
       "credential-unhealthy": { title: "Credential needs attention", next: "Check credential health in Setup health." },
@@ -1353,7 +1360,7 @@ export function apply(ctx: HostContext): void {
       const command = commandMarker ? raw.slice(commandMarker.index + commandMarker[0].length).trim() : "";
       const impact = commandMarker ? raw.slice(0, commandMarker.index).trim() : raw;
       const releases = kind === "release-backlog" && /^managed-release estate backlogged: (\d+) release\(s\) on disk$/i.exec(impact);
-      const copy = Object.hasOwn(kinds, kind) ? kinds[kind] : null;
+      const copy = Object.hasOwn(kinds, kind) ? kinds[kind ?? ""] : null;
       return {
         key: `${alert.webUrl ?? kind}:${index}`,
         title: copy?.title ?? (kind?.split(/[-_]/).filter(Boolean).map((part, i) => i === 0 ? part[0].toUpperCase() + part.slice(1) : part).join(" ") || "Notification"),
@@ -1363,10 +1370,10 @@ export function apply(ctx: HostContext): void {
       };
     });
     const visible = notices.filter((notice) => matches({ title: notice.title, impact: notice.impact }, query.trim()));
-    const byAction = new Map();
+    const byAction = new Map<string, typeof visible>();
     for (const notice of visible) {
       if (!byAction.has(notice.title)) byAction.set(notice.title, []);
-      byAction.get(notice.title).push(notice);
+      byAction.get(notice.title)?.push(notice);
     }
     const unavailable = data.available === false || viewState === "unavailable";
     const retained = ["stale", "unconfirmed", "partial", "refreshing", "unknown"].includes(viewState);
@@ -1383,7 +1390,7 @@ export function apply(ctx: HostContext): void {
         notice.impact && (items.length > 1 || !notice.releaseSummary) ? h(RichText, { text: notice.impact }) : null,
         notice.next ? h("p", { className: "el-deck-meta" }, notice.next) : null,
         notice.link ? h("a", { href: notice.link, target: "_blank", rel: "noreferrer" }, notice.kind === "pipeline-failed" ? "Open affected pipeline" : notice.kind === "mr-stalled" ? "Open affected merge request" : "Open source") : null,
-        Array.isArray(notice.route) ? h("button", { type: "button", onClick: () => onNavigate(notice.route[0], null, false, notice.route[2]) }, notice.route[1]) : null,
+        Array.isArray(notice.route) ? h("button", { type: "button", onClick: () => onNavigate(notice.route?.[0] ?? "", null, false, notice.route?.[2]) }, notice.route[1]) : null,
         notice.command ? h("details", null, h("summary", null, "Show inspection command"),
           h("pre", null, h("code", null, notice.command))) : null))))
         : alerts.length ? h("p", { role: "status" }, "No loaded alerts match this search.")
@@ -1392,7 +1399,16 @@ export function apply(ctx: HostContext): void {
           : h("p", { role: "status" }, retained ? "The last snapshot contained no alerts. Current alerts have not been verified." : "No notifications were reported."));
   }
 
-  function Presence({ data }) {
+  /** Team sessions grouped by issue (or teammate) and activity, with their conflicts. */
+  type PresenceGroup = {
+    key: string;
+    issue: string | undefined;
+    who: string | undefined;
+    rows: { session: PresenceSession; flags: string[] }[];
+    hasConflict: boolean;
+    sharedConflict?: string;
+  };
+  function Presence({ data }: { data: PresenceSnapshot }): ReactElement {
     const [query, setQuery] = useState("");
     const loaded = list(data.sessions);
     const sessions = loaded.filter((session) => matches(session, query));
@@ -1401,11 +1417,11 @@ export function apply(ctx: HostContext): void {
     const worktreeCollisions = loaded.filter((session) => session.worktreeCollision).length;
     const hasConflicts = identityCollisions || issueOverlaps || worktreeCollisions || loaded.some((session) => session.collision || session.issueOverlap);
     const unavailable = data.available === false;
-    const groups = new Map();
-    const idle = (session) => session.status?.toLowerCase() === "idle";
+    const groups = new Map<string, PresenceGroup>();
+    const idle = (session: PresenceSession) => session.status?.toLowerCase() === "idle";
     const activeTeammates = new Set(loaded.filter((row) => !idle(row) && row.who).map((row) => row.who)).size;
     const checked = Array.isArray(data.collisions) && Array.isArray(data.issueOverlaps) || loaded.some((row) => typeof row.collision === "boolean");
-    function flags(session) {
+    function flags(session: PresenceSession) {
       return [
         session.collision ? "Identity collision" : null,
         session.issueOverlap ? "Issue overlap" : null,
@@ -1418,6 +1434,7 @@ export function apply(ctx: HostContext): void {
       const key = `${issue ? `issue:${issue}` : `teammate:${who ?? ""}`}:${idle(session) ? "idle" : "active"}`;
       if (!groups.has(key)) groups.set(key, { key, issue, who, rows: [], hasConflict: false });
       const group = groups.get(key);
+      if (!group) continue;
       const sessionFlags = flags(session);
       group.rows.push({ session, flags: sessionFlags });
       group.hasConflict ||= sessionFlags.length > 0;
@@ -1427,7 +1444,7 @@ export function apply(ctx: HostContext): void {
       const flags = group.rows[0].flags.join(" · ");
       if (flags && group.rows.length > 1 && group.rows.every((row) => row.flags.join(" · ") === flags)) group.sharedConflict = flags;
     }
-    function sessionTable(label, tableGroups) {
+    function sessionTable(label: string, tableGroups: PresenceGroup[]): ReactElement {
       const showConflicts = tableGroups.some((group) => group.hasConflict && !group.sharedConflict);
       return h(Table, { label, responsiveRows: true, columns: showConflicts ? ["Session", "Branch", "State", "Conflicts"] : ["Session", "Branch", "State"],
         groups: tableGroups.map((group) => ({
@@ -1478,7 +1495,17 @@ export function apply(ctx: HostContext): void {
       !sessions.length && (!unavailable || loaded.length) ? h("p", { role: "status" }, loaded.length ? "No sessions match this filter." : "No active team sessions.") : null);
   }
 
-  function VisualEvidence({ data, operation, onAction, viewState, feedback }) {
+  /** The Visual evidence view's props: the visualEvidence topic and its review actions (legacy sidecar actions). */
+  type VisualEvidenceProps = {
+    data: VisualEvidenceSnapshot;
+    operation: Operation | null;
+    onAction: (action: string, label: string, payload: ActionPayload) => Promise<SidecarFrame | null>;
+    viewState: ViewState;
+    feedback: Feedback;
+  };
+  /** The Workflows view's props: the workflows topic, el-deck workflow commands, and the run a work item asked for. */
+  type WorkflowsProps = { data: WorkflowsSnapshot; operation: Operation | null; onCli: RunCli; feedback: Feedback; exactRun: string | undefined };
+  function VisualEvidence({ data, operation, onAction, viewState, feedback }: VisualEvidenceProps): ReactElement {
     const review = data.review;
     const upload = data.uploadProgress;
     const unavailable = data.available === false || viewState === "unavailable";
@@ -1503,34 +1530,34 @@ export function apply(ctx: HostContext): void {
         retained ? h("p", { className: "el-deck-meta" }, "This review comes from the last observation. Refresh for the latest reply count.") : null,
         h("div", { className: "el-deck-toolbar" },
           h("button", { type: "button", className: "el-deck-strong", disabled: operation?.busy, onClick: () => onAction("openVisualEvidence", "Open visual review", { review }) }, "Open review"),
-          number(review.replyCount) > 0 ? h("button", { type: "button", disabled: operation?.busy, onClick: () => onAction("ingestVisualEvidence", "Ingest visual replies", { review }) }, "Import review replies") : null)) : null,
+          (number(review.replyCount) ?? 0) > 0 ? h("button", { type: "button", disabled: operation?.busy, onClick: () => onAction("ingestVisualEvidence", "Ingest visual replies", { review }) }, "Import review replies") : null)) : null,
       feedback?.("visual:*"),
       uploading ? h("section", { className: "el-deck-section", "aria-label": "Capture upload" },
         h("h2", null, retained ? "Last reported capture upload" : "Capture upload"),
         h("div", { role: "status", className: "el-deck-toolbar el-operator-upload" },
-          total > 0 ? h("progress", { max: total, value: uploaded ?? undefined, "aria-label": "Capture upload progress" }) : null,
-          h("div", null, total > 0 && uploaded !== null ? `${formatNumber(uploaded)} of ${formatNumber(total)} captures uploaded` : "Upload progress is not yet known.",
+          (total ?? 0) > 0 ? h("progress", { max: total, value: uploaded ?? undefined, "aria-label": "Capture upload progress" }) : null,
+          h("div", null, (total ?? 0) > 0 && uploaded !== null ? `${formatNumber(uploaded)} of ${formatNumber(total)} captures uploaded` : "Upload progress is not yet known.",
             upload.component ? h("div", { className: "el-deck-meta" }, text(upload.component, 200)) : null))) : null,
       !review && !uploading && !unavailable ? h(Notice, { title: retained ? "No reviews in the last observation" : "No captures waiting for review", tone: retained ? "warning" : "neutral" },
         retained ? "Refresh to check for new captures." : "This machine’s el-visual-evidence capture queue is empty. Start a capture from the working tree. Buzz thread attachments stay with their conversations.") : null);
   }
 
-  function Workflows({ data, operation, onCli, feedback, exactRun }) {
+  function Workflows({ data, operation, onCli, feedback, exactRun }: WorkflowsProps): ReactElement {
     const [view, setView] = useState("runs");
     const [query, setQuery] = useState("");
     const loaded = list(data.runs);
-    const lastUpdate = (run) => new Date(run.updatedAt ?? "").getTime() || 0;
+    const lastUpdate = (run: WorkflowRun) => new Date(run.updatedAt ?? "").getTime() || 0;
     const runs = loaded.filter((run) => (!exactRun || run.workflowId === exactRun) && matches(run, query)).sort((a, b) => lastUpdate(b) - lastUpdate(a));
     const gates = runs.filter((run) => run.status === "paused");
     const failures = runs.filter((run) => run.status === "failed");
     const other = runs.filter((run) => !["paused", "failed"].includes(run.status));
     const unavailable = data.available === false;
-    const [definitions, setDefinitions] = useState(null);
+    const [definitions, setDefinitions] = useState<WorkflowDefinition[] | null>(null);
     const [selected, setSelected] = useState("");
-    const [decision, setDecision] = useState(null);
+    const [decision, setDecision] = useState<string | null>(null);
     const decisionListId = React.useId();
-    const failedHeading = useRef(null);
-    const otherHeading = useRef(null);
+    const failedHeading = useRef<HTMLHeadingElement>(null);
+    const otherHeading = useRef<HTMLHeadingElement>(null);
     const chosen = definitions?.find((workflow) => workflow.id === selected);
     const [definitionsError, setDefinitionsError] = useState("");
     async function loadDefinitions() {
@@ -1538,14 +1565,15 @@ export function apply(ctx: HostContext): void {
       const output = await onCli("workflow-definitions", "Load workflow definitions", ["workflow", "list", "--json"]);
       if (typeof output !== "string") return;
       try {
-        const parsed = JSON.parse(output);
+        // el-deck workflow list --json: a list of definitions, checked below as it always was.
+        const parsed = JSON.parse(output) as (WorkflowDefinition | null)[] | null;
         if (!Array.isArray(parsed)) throw new Error("Missing definitions list");
-        const values = parsed.filter((workflow) => typeof workflow?.id === "string" && OPERATION_ID.test(workflow.id));
+        const values = parsed.filter((workflow): workflow is WorkflowDefinition => typeof workflow?.id === "string" && OPERATION_ID.test(workflow.id));
         setDefinitions(values);
         setSelected((current) => values.some((workflow) => workflow.id === current) ? current : "");
       } catch { setDefinitionsError("The runtime returned an unreadable definitions list. Reload definitions to retry."); }
     }
-    function runTable(label, rows, approve = false) {
+    function runTable(label: string, rows: WorkflowRun[], approve = false): ReactElement {
       const columns = approve ? ["Workflow", "Step and progress", "Updated", "Decision"] : ["Workflow", "Status", "Step and progress", "Updated"];
       return h(Table, { label, columns, responsiveRows: !approve, className: approve ? "el-deck-gates" : undefined }, rows.map((run, index) => {
         const id = text(run.workflowId, 200);
@@ -1583,8 +1611,8 @@ export function apply(ctx: HostContext): void {
               h("p", null, "Approving continues ", h("strong", null, title), " beyond this gate. Rejecting marks this step failed."),
               h("p", { className: "el-deck-meta" }, h("code", null, id)),
               h("div", { className: "el-deck-table-actions" },
-                h("button", { type: "button", className: "el-deck-positive", disabled: operation?.busy, onClick: () => onCli(`approve:${id}`, `Approve ${id}`, workflowArgs("resume", id, "approve")) }, "Approve and resume"),
-                h("button", { type: "button", className: "el-deck-danger", disabled: operation?.busy, onClick: () => onCli(`reject:${id}`, `Reject ${id}`, workflowArgs("resume", id, "reject")) }, "Reject this step"))) : null,
+                h("button", { type: "button", className: "el-deck-positive", disabled: operation?.busy, onClick: () => onCli(`approve:${id}`, `Approve ${id}`, workflowArgs("resume", id ?? "", "approve")) }, "Approve and resume"),
+                h("button", { type: "button", className: "el-deck-danger", disabled: operation?.busy, onClick: () => onCli(`reject:${id}`, `Reject ${id}`, workflowArgs("resume", id ?? "", "reject")) }, "Reject this step"))) : null,
             receipt)) : null);
       }));
     }
@@ -1596,7 +1624,7 @@ export function apply(ctx: HostContext): void {
         } }, label))),
       view === "definitions" ? h("section", { className: "el-deck-section", "aria-label": "Workflow definitions" },
         h("div", { className: "el-deck-toolbar el-deck-definitions" },
-          definitions?.length ? h("select", { "aria-label": "Workflow to run", value: selected, onChange: (event) => setSelected(event.target.value) }, h("option", { value: "" }, "Choose a definition"), definitions.map((workflow) => h("option", { key: workflow.id, value: workflow.id }, text(workflow.name, 500) ?? workflow.id))) : null,
+          definitions?.length ? h("select", { "aria-label": "Workflow to run", value: selected, onChange: (event: FieldChangeEvent<HTMLSelectElement>) => setSelected(event.target.value) }, h("option", { value: "" }, "Choose a definition"), definitions.map((workflow) => h("option", { key: workflow.id, value: workflow.id }, text(workflow.name, 500) ?? workflow.id))) : null,
           definitions?.length ? h("button", { type: "button", disabled: operation?.busy || !selected, onClick: () => onCli(`run:${selected}`, `Run ${selected}`, workflowArgs("run", selected)) }, chosen ? `Run ${text(chosen.name, 500) ?? chosen.id}` : "Run workflow") : null,
           h("button", { type: "button", className: definitions?.length ? "el-deck-quiet" : undefined, disabled: operation?.busy, onClick: loadDefinitions }, definitions ? "Reload definitions" : "Load definitions")),
         chosen ? h("p", { className: "el-deck-meta" }, text(chosen.description, 800) ?? "Starts a new workflow run.", number(chosen.steps) !== null ? ` · ${chosen.steps} steps` : null, " · ", h("code", null, chosen.id)) : null,
@@ -1623,13 +1651,13 @@ export function apply(ctx: HostContext): void {
 
   const noSubscribe = () => () => {};
   const noSnapshot = () => null;
-  function NoticeTime({ at }) {
+  function NoticeTime({ at }: { at: string }): ReactElement {
     return h("time", { dateTime: at }, new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }));
   }
 
-  function WorkspaceTimeline({ notice, connection }) {
-    const [result, setResult] = useState({ status: "idle" });
-    const reading = useRef(null);
+  function WorkspaceTimeline({ notice, connection }: { notice: Extract<FactoryNotice, { kind: "audit" }>; connection: RelaySnapshot }): ReactElement {
+    const [result, setResult] = useState<{ status: string; rows?: FactoryTimelineEntry[] }>({ status: "idle" });
+    const reading = useRef<AbortController | null>(null);
     const mounted = useRef(false);
     useEffect(() => {
       mounted.current = true;
@@ -1661,9 +1689,9 @@ export function apply(ctx: HostContext): void {
     const decision = rows.find(row => row.kind === "decision" && row.id === notice.decision);
     const event = rows.find(row => row.kind === "event" && decision?.mailboxIds?.includes(row.id) &&
       row.thresholdMinutes !== undefined && Object.hasOwn(row, "lastReceiptAt"));
-    const elapsedMinutes = event?.lastReceiptAt ? Math.floor((Date.parse(decision.at) - Date.parse(event.lastReceiptAt)) / 60_000) : null;
+    const elapsedMinutes = event?.lastReceiptAt ? Math.floor((Date.parse(decision?.at) - Date.parse(event.lastReceiptAt)) / 60_000) : null;
     const elapsed = elapsedMinutes === 0 ? "less than a minute" : elapsedMinutes === 1 ? "1 minute" : `${elapsedMinutes} minutes`;
-    function history(items) {
+    function history(items: FactoryTimelineEntry[]): ReactElement {
       return h("ol", { className: "factory-history" }, items.map(row => h("li", { key: row.kind + row.id },
         h(NoticeTime, { at: row.at }), row.summary)));
     }
@@ -1672,10 +1700,10 @@ export function apply(ctx: HostContext): void {
       h("h3", null, "Factory workspace sync is overdue"),
       h("p", null, event
         ? h(React.Fragment, null, event.lastReceiptAt === null ? "No sync receipt had arrived." :
-          elapsedMinutes >= 0 ? `The last receipt arrived ${elapsed} before this alert.` : "The recorded receipt is later than this alert.",
+          (elapsedMinutes ?? 0) >= 0 ? `The last receipt arrived ${elapsed} before this alert.` : "The recorded receipt is later than this alert.",
           ` Alert threshold: ${event.thresholdMinutes} minute${event.thresholdMinutes === 1 ? "" : "s"}.`)
         : "The audit raised this alert after the expected sync receipt failed to arrive."),
-      h("details", { onToggle: e => { if (e.currentTarget.open && result.status === "idle") void load(); } },
+      h("details", { onToggle: (e: ToggleEvent<HTMLDetailsElement>) => { if (e.currentTarget.open && result.status === "idle") void load(); } },
         h("summary", null, "Inspect timeline"),
         h("div", { className: "factory-detail" },
           h("p", null, "Alert raised ", h(NoticeTime, { at: notice.at })),
@@ -1696,18 +1724,18 @@ export function apply(ctx: HostContext): void {
               h("dt", null, "Audit event"), h("dd", null, "source.silent"))))));
   }
 
-  function FactoryNotice({ message }) {
+  function FactoryNotice({ message }: { message: ChannelMessage }): ReactElement {
     const connection = useSyncExternalStore(ctx.relay?.subscribe ?? noSubscribe, ctx.relay?.snapshot ?? noSnapshot, noSnapshot);
     const notice = parseFactoryNotice(message);
     if (!notice || !inFactoryCommunity(connection)) return h("span", null, message.content);
-    const issueLink = label => h("a", { href: FACTORY_ISSUE_URL + notice.issue, target: "_blank", rel: "noopener noreferrer" }, label);
+    const issueLink = (label: string) => h("a", { href: FACTORY_ISSUE_URL + notice.issue, target: "_blank", rel: "noopener noreferrer" }, label);
     if (notice.kind === "audit") return h(WorkspaceTimeline, {
       key: JSON.stringify([connection.scope, connection.generation, message.id]), notice, connection });
     if (notice.kind === "complete") return h("article", { "data-factory-notice": "complete" },
       h("p", null, issueLink(notice.issue), " · Repair complete"),
       notice.reason && h("details", null, h("summary", null, "Details"), h("p", { className: "factory-detail" }, notice.reason)));
     const insufficient = notice.groups.get("insufficient references") ?? [];
-    const label = { "insufficient references": "Insufficient references", "no floor earned": "No floor earned",
+    const label: Readonly<Record<string, string>> = { "insufficient references": "Insufficient references", "no floor earned": "No floor earned",
       "floor earned": "Floor earned", "accruing nothing": "Accruing nothing" };
     return h("article", { "data-factory-notice": "weekly" },
       h("h3", null, "Weekly calibration", notice.replay !== null && ` · ${notice.replay.toLocaleString()} decisions replayed`),
@@ -1718,13 +1746,13 @@ export function apply(ctx: HostContext): void {
       notice.replayStatus === "no orchestrator decisions in window" && h("p", null, "No Orchestrator decisions in this period."),
       h("details", null, h("summary", null, "Show findings"),
         h("dl", null, Object.keys(label).filter(key => notice.groups.has(key)).map(key => h("div", { key, className: "factory-group" },
-          h("dt", null, label[key]), h("dd", null, notice.groups.get(key).join(", "))))),
+          h("dt", null, label[key]), h("dd", null, notice.groups.get(key)?.join(", "))))),
         issueLink("Open report issue " + notice.issue)));
   }
 
   ctx.conversation?.registerMessage?.({ id: "factory-activity", title: "Factory activity",
     matches: message => inFactoryCommunity(ctx.relay?.snapshot?.()) && Boolean(parseFactoryNotice(message)), component: FactoryNotice });
-  function WorkThreadTitle({ session, row, fallback }) {
+  function WorkThreadTitle({ session, row, fallback }: { session: RelaySession; row: WorkConversation; fallback: string }): ReactNode {
     const cached = session.channels?.window?.(row.channelId)?.rows?.find((m) => m.id === row.threadId);
     const [content, setContent] = useState(cached?.content);
     useEffect(() => {
@@ -1742,9 +1770,21 @@ export function apply(ctx: HostContext): void {
     }, [session, row.channelId, row.threadId]);
     return content?.split("\n").find((line) => line.trim())?.trim().slice(0, 100) || fallback;
   }
-  function SessionConversations({ session, open, channelId, threadId }) {
+  /** Opens a conversation (a channel, a thread, a message in it); resolves to whether Buzz opened it. */
+  type OpenConversation = (request: ConversationRequest) => Promise<boolean>;
+  /** The work threads of a relay session, all of them or one thread's, with Open buttons when `open` is given. */
+  type SessionConversationsProps = { session: RelaySession; open?: OpenConversation; channelId?: string; threadId?: string };
+  /** enrichlayer.coding's question shortcut: the session, the thread, the agent, and how to open a question in it. */
+  type QuestionShortcutProps = {
+    session: RelaySession;
+    context: { channelId: string; rootId: string };
+    agent: string;
+    openQuestion: (messageId: string) => Promise<void>;
+  };
+  function SessionConversations({ session, open, channelId, threadId }: SessionConversationsProps): ReactElement {
+    // enrichlayer.coding's question shortcut: registered as a panel, its component takes the props below, not PanelProps.
     const QuestionShortcut = useSyncExternalStore(ctx.panels?.subscribe ?? noSubscribe,
-      () => ctx.panels?.resolve?.("enrichlayer.coding:question-shortcut")?.component);
+      () => ctx.panels?.resolve?.("enrichlayer.coding:question-shortcut")?.component as ComponentType<QuestionShortcutProps> | undefined);
     const activity = session.agentActivity;
     const feed = useSyncExternalStore(activity?.subscribe ?? noSubscribe, activity?.snapshot ?? noSnapshot, noSnapshot);
     useEffect(() => activity?.activate?.(), [activity]);
@@ -1755,7 +1795,7 @@ export function apply(ctx: HostContext): void {
     const writable = channels.filter((c) => c.name && !c.huddle && !c.metadataPending && !c.readOnly && !c.pending && !c.hidden && !c.archived && ["stream", "forum"].includes(c.channelType ?? "stream"));
     const [destination, setDestination] = useState("");
     const chosenChannel = writable.find((channel) => channel.id === destination);
-    const [error, setError] = useState(null);
+    const [error, setError] = useState<string | null>(null);
     const allRows = workConversations(feed).filter((row) => !channelId || (row.channelId === channelId && row.threadId === threadId));
     const [page, setPage] = useState(0);
     const lastPage = Math.max(0, Math.ceil(allRows.length / 8) - 1);
@@ -1766,9 +1806,9 @@ export function apply(ctx: HostContext): void {
     useEffect(() => {
       if (agentIds) session.profiles?.ensure?.(agentIds.split(",")).catch(() => {});
     }, [session, agentIds, profileGeneration]);
-    const labels = { waiting: "Queued", working: "Working", done: "Completed", ended: "Ended", stopped: "Stopped", superseded: "Superseded", error: "Failed", unknown: "Status unknown" };
-    async function visit(target) {
-      setError((await open(target)) ? null : "Buzz could not open this conversation. Check that you still have access to the channel.");
+    const labels: Readonly<Record<string, string>> = { waiting: "Queued", working: "Working", done: "Completed", ended: "Ended", stopped: "Stopped", superseded: "Superseded", error: "Failed", unknown: "Status unknown" };
+    async function visit(target: ConversationRequest) {
+      setError((await open?.(target)) ? null : "Buzz could not open this conversation. Check that you still have access to the channel.");
     }
     return h("section", { className: "el-deck-section", "aria-label": "Session conversations" },
       h("h2", { "data-el-section-title": "" }, channelId ? "Session activity" : "Session conversations"),
@@ -1795,7 +1835,7 @@ export function apply(ctx: HostContext): void {
       open && writable.length ? h("form", { className: "el-deck-toolbar", onSubmit: (event) => {
         event.preventDefault();
         if (chosenChannel) visit({ channelId: chosenChannel.id });
-      } }, h("select", { "aria-label": "Channel", value: destination, onChange: (event) => setDestination(event.target.value) },
+      } }, h("select", { "aria-label": "Channel", value: destination, onChange: (event: FieldChangeEvent<HTMLSelectElement>) => setDestination(event.target.value) },
         h("option", { value: "" }, "Choose a channel"), writable.map((c) => h("option", { key: c.id, value: c.id }, c.name))),
         h("button", { type: "submit", disabled: !chosenChannel }, chosenChannel ? `Open #${chosenChannel.name}` : "Open channel"),
         chosenChannel ? h("span", { className: "el-deck-meta" }, "Mention your coding agent in the channel to start a work thread.") : null) : null,
@@ -1809,7 +1849,7 @@ export function apply(ctx: HostContext): void {
     return window.innerWidth > 650 && window.innerWidth - 20 * rem > 40.6875 * rem;
   }
   // A work thread opens in its real Buzz conversation, with the Work panel beside it when installed.
-  async function openWorkThread({ channelId, threadId, messageId }, panelTarget = WORK_DETAILS_TARGET) {
+  async function openWorkThread({ channelId, threadId, messageId }: ConversationRequest, panelTarget = WORK_DETAILS_TARGET): Promise<boolean> {
     const detail = threadId && ctx.panels?.resolve?.(panelTarget) && roomForWorkPanel()
       ? { target: panelTarget, rootId: threadId } : undefined;
     const next = conversationNavigationTarget({ channelId, threadId, messageId, detail }, ctx.relay?.snapshot?.());
@@ -1818,7 +1858,7 @@ export function apply(ctx: HostContext): void {
     catch { return false; }
   }
   // Work threads, each opening in its real conversation; reads the relay only while shown.
-  function WorkThreadIndex() {
+  function WorkThreadIndex(): ReactElement {
     const connection = useSyncExternalStore(ctx.relay?.subscribe ?? noSubscribe, ctx.relay?.snapshot ?? noSnapshot, ctx.relay?.snapshot ?? noSnapshot);
     return connection?.status === "ready"
       ? h(SessionConversations, { key: JSON.stringify([connection.scope, connection.generation]), session: connection.session, open: openWorkThread })
@@ -1826,8 +1866,8 @@ export function apply(ctx: HostContext): void {
   }
   // Keep navigation per signed-in relay session. A new session cannot inherit another
   // viewer's review titles, history or selection. Review eligibility always comes from Reviews.
-  const workLocations = new WeakMap();
-  function RecentWorkThreads({ session, onVisit, restore }) {
+  const workLocations = new WeakMap<RelaySession, WorkSaved>();
+  function RecentWorkThreads({ session, onVisit, restore }: { session: RelaySession; onVisit: (row: WorkConversation) => void; restore: RestoreFocus }): ReactElement {
     const activity = session.agentActivity;
     const feed = useSyncExternalStore(activity?.subscribe ?? noSubscribe, activity?.snapshot ?? noSnapshot, noSnapshot);
     const directory = useSyncExternalStore(session.channels?.subscribeList ?? noSubscribe, session.channels?.list ?? noSnapshot, noSnapshot);
@@ -1836,7 +1876,7 @@ export function apply(ctx: HostContext): void {
     const channels = new Map(list(directory?.channels).filter(channel => !channel.cached && !channel.metadataPending && !channel.hidden)
       .map(channel => [channel.id, channel]));
     const rows = workConversations(feed).filter(row => channels.has(row.channelId));
-    const seen = new Set(), latest = [];
+    const seen = new Set<string>(), latest: WorkConversation[] = [];
     for (const row of rows) {
       const thread = JSON.stringify([row.channelId, row.threadId]);
       if (seen.has(thread)) continue;
@@ -1846,16 +1886,24 @@ export function apply(ctx: HostContext): void {
     }
     return h("section", { "aria-label": "Recent thread activity" }, h("h3", null, "Recent thread activity"),
       latest.length ? h("ul", { className: "el-deck-panel-sessions el-work-queue" }, latest.map(row =>
-        h("li", { key: row.key }, h("button", { type: "button", className: "el-deck-quiet", ref: el => restore(el, "thread:" + row.key), onClick: () => onVisit(row) },
+        h("li", { key: row.key }, h("button", { type: "button", className: "el-deck-quiet", ref: (el: HTMLButtonElement | null) => restore(el, "thread:" + row.key), onClick: () => onVisit(row) },
           h(WorkThreadTitle, { session, row, fallback: "Thread " + row.threadId.slice(0, 8) })),
-          h("div", { className: "el-deck-meta" }, channels.get(row.channelId).name, " · ", row.state, " · ", relativeTime(row.at)))))
+          h("div", { className: "el-deck-meta" }, channels.get(row.channelId)?.name, " · ", row.state, " · ", relativeTime(row.at)))))
         : h("p", { role: "status" }, feed?.status === "listening" && directory?.channels ? "No recent activity in loaded work threads." :
           feed?.status === "connecting" || directory?.status === "loading" ? "Loading recent threads…" : "Recent thread activity is unavailable."));
   }
 
-  function TeamBlockers({ topic, refresh, onSource, saved }) {
-    const [state, setState] = useState({ status: "loading" });
-    const group = useRef(null);
+  /** Focuses an element the Work view returns to (key names it), restoring the scroll. */
+  type RestoreFocus = (el: HTMLElement | null, key: string) => void;
+  /** The Work view's team blockers from the workflows or dispatch topic, refreshed with the decisions. */
+  type TeamBlockersProps = { topic: string; refresh: number; onSource: (topic: string, id: string | undefined) => void; saved: WorkSaved };
+  /** The permission requests for the viewer, from enrichlayer.coding's decision feed. */
+  type PermissionDecisionsProps = { connection: RelaySnapshot; refresh: number; visit: (target: HostTarget | null, originKey?: string) => void; restore: RestoreFocus };
+  /** The Work view in one relay session: its saved place, and the views it opens. */
+  type WorkQueueProps = { connection: RelaySnapshot; saved: WorkSaved; onThreads: () => void; onSource: (topic: string, id: string | undefined) => void };
+  function TeamBlockers({ topic, refresh, onSource, saved }: TeamBlockersProps): ReactElement {
+    const [state, setState] = useState<{ status: string; rows?: TeamBlockerRow[]; generatedAt?: string | number | null }>({ status: "loading" });
+    const group = useRef<HTMLElement>(null);
     const workflow = topic === "workflows";
     const title = workflow ? "Paused workflows" : "Dispatch blockers";
     useEffect(() => {
@@ -1863,7 +1911,8 @@ export function apply(ctx: HostContext): void {
       setState(previous => ({ ...previous, status: "loading" }));
       readTopicSnapshot(controller, topic, () => active).then(result => {
         if (!active || !result) return;
-        const rows = workflow ? result.data.runs : result.data.tasks;
+        // The workflows or dispatch topic's observation, read as that topic's rows as it always was.
+        const rows = workflow ? (result.data as WorkflowsSnapshot).runs : (result.data as DispatchSnapshot).tasks;
         const valid = result.data.available !== false && Array.isArray(rows);
         setState({ status: valid && !result.warning ? "ready" : "unconfirmed", rows: Array.isArray(rows) ? rows : [],
           generatedAt: result.data.generatedAt });
@@ -1890,18 +1939,19 @@ export function apply(ctx: HostContext): void {
       })) : state.status === "ready" ? h("p", null, "None in this observation.") : null);
   }
 
-  function PermissionDecisions({ connection, refresh, visit, restore }) {
+  function PermissionDecisions({ connection, refresh, visit, restore }: PermissionDecisionsProps): ReactElement {
+    // enrichlayer.coding's decision feed: registered as a panel, its component takes DecisionFeedProps, not PanelProps.
     const Feed = useSyncExternalStore(ctx.panels?.subscribe ?? noSubscribe,
-      () => ctx.panels?.resolve?.("enrichlayer.coding:decision-feed")?.component ?? null);
-    const [response, setResponse] = useState(null);
-    const receive = useCallback(data => setResponse({ feed: Feed, data }), [Feed]);
+      () => (ctx.panels?.resolve?.("enrichlayer.coding:decision-feed")?.component ?? null) as ComponentType<DecisionFeedProps<PermissionItem>> | null);
+    const [response, setResponse] = useState<{ feed: ComponentType<DecisionFeedProps<PermissionItem>> | null; data: FeedSnapshot<PermissionItem> } | null>(null);
+    const receive = useCallback((data: FeedSnapshot<PermissionItem>) => setResponse({ feed: Feed, data }), [Feed]);
     const snapshot = Feed && response?.feed === Feed ? response.data : null;
     const permissions = list(snapshot?.items);
     return h(React.Fragment, null,
       Feed && h(Feed, { scope: connection.scope, refresh, onSnapshot: receive }),
       permissions.length > 0 && h("ul", { "aria-label": "Permission requests for you", className: "el-deck-panel-sessions el-work-queue" },
         permissions.map(row => h("li", { key: JSON.stringify([row.channelId, row.messageId]) },
-          h("button", { type: "button", className: "el-deck-quiet", ref: el => restore(el, "permission:" + row.messageId), onClick: () => visit(conversationNavigationTarget(
+          h("button", { type: "button", className: "el-deck-quiet", ref: (el: HTMLButtonElement | null) => restore(el, "permission:" + row.messageId), onClick: () => visit(conversationNavigationTarget(
             { channelId: row.channelId, threadId: row.threadId, messageId: row.messageId }, connection), "permission:" + row.messageId) }, row.title),
           h("div", { className: "el-deck-meta" }, "Permission requested from you · Observed ", relativeTime(row.observedAt))))),
       h("p", { className: "el-deck-meta", role: "status" }, !Feed ? "Enable Coding controls to check permission requests." :
@@ -1911,7 +1961,7 @@ export function apply(ctx: HostContext): void {
         !permissions.length ? "No open permission requests for you in the loaded history." : null));
   }
 
-  function WorkHome({ onThreads, onSource }) {
+  function WorkHome({ onThreads, onSource }: { onThreads: () => void; onSource: (topic: string, id: string | undefined) => void }): ReactElement {
     const connection = useSyncExternalStore(ctx.relay?.subscribe ?? noSubscribe, ctx.relay?.snapshot ?? noSnapshot, noSnapshot);
     if (connection?.status !== "ready" || !connection.session?.viewer ||
       !connection.scope?.endsWith(":" + connection.session.viewer)) return h("p", { role: "status" }, "Connect to Buzz to open your work.");
@@ -1923,22 +1973,23 @@ export function apply(ctx: HostContext): void {
     return h(WorkQueue, { key: JSON.stringify([connection.scope, connection.generation]), connection, saved, onThreads, onSource });
   }
 
-  function WorkQueue({ connection, saved, onThreads, onSource }) {
+  function WorkQueue({ connection, saved, onThreads, onSource }: WorkQueueProps): ReactElement {
+    // enrichlayer.review's decision feed: registered as a panel, its component takes DecisionFeedProps, not PanelProps.
     const Feed = useSyncExternalStore(ctx.panels?.subscribe ?? noSubscribe,
-      () => ctx.panels?.resolve?.("enrichlayer.review:decision-feed")?.component ?? null);
-    const [snapshot, setSnapshot] = useState(null);
+      () => (ctx.panels?.resolve?.("enrichlayer.review:decision-feed")?.component ?? null) as ComponentType<DecisionFeedProps<ReviewItem>> | null);
+    const [snapshot, setSnapshot] = useState<{ feed: ComponentType<DecisionFeedProps<ReviewItem>> | null; audience: string; value: FeedSnapshot<ReviewItem> } | null>(null);
     const [version, refresh] = useState(0);
     const [filter, setFilter] = useState(saved.filter);
     const [selected, setSelected] = useState(saved.selected);
     const [error, setError] = useState("");
-    const surface = useRef(null);
-    const heading = useRef(null);
-    const rows = useRef(new Map());
-    const returnTo = useRef(saved.focus);
-    const receive = useCallback(value => setSnapshot({ feed: Feed, audience: filter, value }), [Feed, filter]);
+    const surface = useRef<HTMLElement>(null);
+    const heading = useRef<HTMLHeadingElement>(null);
+    const rows = useRef(new Map<string, HTMLElement>());
+    const returnTo = useRef<string | null>(saved.focus);
+    const receive = useCallback((value: FeedSnapshot<ReviewItem>) => setSnapshot({ feed: Feed, audience: filter, value }), [Feed, filter]);
     const source = Feed && snapshot?.feed === Feed && snapshot.audience === filter ? snapshot.value : null;
     const items = Array.isArray(source?.items) ? source.items : [];
-    const keyOf = item => JSON.stringify([item.channelId, item.reviewId]);
+    const keyOf = (item: { channelId: string; reviewId: string }) => JSON.stringify([item.channelId, item.reviewId]);
     const rowsForView = filter === "team" ? items : items.filter(item => item.canDecide && item.requested);
     const item = items.find(row => keyOf(row) === selected);
     const lastOpened = saved.recent.find(row => keyOf(row) === selected);
@@ -1948,14 +1999,14 @@ export function apply(ctx: HostContext): void {
       }
       return document.scrollingElement;
     }
-    function restoreOrigin(el, key) {
+    function restoreOrigin(el: HTMLElement | null, key: string) {
       if (!el || returnTo.current !== key) return;
       const container = scrollContainer();
       if (container) container.scrollTop = saved.scroll;
       el.focus({ preventScroll: true });
       returnTo.current = null;
     }
-    function remember(row) {
+    function remember(row: WorkRow) {
       saved.teamFocus = null;
       const key = keyOf(row);
       saved.scroll = scrollContainer()?.scrollTop ?? 0;
@@ -1988,7 +2039,7 @@ export function apply(ctx: HostContext): void {
         returnTo.current = null;
       }
     }, [selected, source?.status, saved]);
-    async function visit(target, originKey = "detail") {
+    async function visit(target: HostTarget | null, originKey = "detail") {
       const current = ctx.relay?.snapshot?.();
       if (!target || !ctx.navigation?.open || current?.session !== connection.session ||
         current?.generation !== connection.generation || current?.scope !== connection.scope) return;
@@ -2000,16 +2051,16 @@ export function apply(ctx: HostContext): void {
       setError("Buzz could not open this destination. Check your access and try again.");
     }
     const recent = saved.recent;
-    function itemList(list, section) {
+    function itemList(list: readonly WorkRow[], section: string): ReactElement {
       return h("ul", { className: "el-deck-panel-sessions el-work-queue" }, list.map(row => {
         const key = keyOf(row);
         return h("li", { key }, h("button", { type: "button", className: "el-deck-quiet", onClick: () => remember(row),
-          ref: el => { if (section === "queue" || !rowsForView.some(entry => keyOf(entry) === key)) {
+          ref: (el: HTMLButtonElement | null) => { if (section === "queue" || !rowsForView.some(entry => keyOf(entry) === key)) {
             if (el) rows.current.set(key, el); else rows.current.delete(key);
           } } }, row.title),
           section === "recent" ? h("div", { className: "el-deck-meta" }, "Opened ", relativeTime(row.openedAt)) :
           h("div", { className: "el-deck-meta" }, row.requested ? "Requested from you" : row.canDecide ? "You can review as repository owner" : "Team review",
-            row.issue ? " · " + row.issue : "", row.repo ? " · " + row.repo : "", " · ", row.head.slice(0, 8),
+            row.issue ? " · " + row.issue : "", row.repo ? " · " + row.repo : "", " · ", row.head?.slice(0, 8),
             " · Observed ", relativeTime(row.observedAt)));
       }));
     }
@@ -2018,9 +2069,9 @@ export function apply(ctx: HostContext): void {
       !source || source.status === "loading" ? h("p", { role: "status" }, "Checking review decisions…") :
       source.status === "error" ? h("p", { role: "alert" }, "Could not verify review decisions. Refresh to retry.") :
       source.limited ? h("p", { role: "status" }, "Showing decisions from the loaded review history.") : null;
-    const destinationScope = { communityOrigin: connection.scope.slice(0, -(connection.session.viewer.length + 1)), viewer: connection.session.viewer };
-    const reviewTarget = view => ({ version: 1, kind: "plugin", pluginId: "enrichlayer.review", pageId: "reviews",
-      params: { channel: (item ?? lastOpened).channelId, review: (item ?? lastOpened).reviewId, ...(view === "visual" ? { view } : {}) }, scope: destinationScope });
+    const destinationScope = { communityOrigin: (connection.scope ?? "").slice(0, -((connection.session.viewer ?? "").length + 1)), viewer: connection.session.viewer ?? "" };
+    const reviewTarget = (view?: string): PluginTarget => ({ version: 1, kind: "plugin", pluginId: "enrichlayer.review", pageId: "reviews",
+      params: { channel: (item ?? lastOpened)?.channelId ?? "", review: (item ?? lastOpened)?.reviewId ?? "", ...(view === "visual" ? { view } : {}) }, scope: destinationScope });
     return h("section", { ref: surface, className: "el-work-home", "aria-label": "Work queue" },
       Feed && h(Feed, { scope: connection.scope, audience: filter, onSnapshot: receive, refresh: version }),
       selected ? h(React.Fragment, null,
@@ -2062,20 +2113,21 @@ export function apply(ctx: HostContext): void {
             h("button", { type: "button", onClick: onThreads }, "Browse work threads"))));
   }
 
-  function BindWorkbench({ connection, sessionId, navigation }) {
+  function BindWorkbench({ connection, sessionId, navigation }: { connection: RelaySnapshot; sessionId: string; navigation: DeckPageNavigation | undefined }): ReactElement {
     const { session } = connection;
-    const origin = connection.scope.slice(0, -(session.viewer.length + 1));
+    const origin = (connection.scope ?? "").slice(0, -((session.viewer ?? "").length + 1));
     const key = "enrichlayer.deck.workbench.v1." + session.viewer + "." + sessionId;
     const directory = useSyncExternalStore(session.channels?.subscribeList ?? noSubscribe, session.channels?.list ?? noSnapshot);
     const channels = joinedWorkbenchChannels(directory);
     const [saved, setSaved] = useState(() => {
       try {
-        const value = JSON.parse(window.localStorage.getItem(key));
+        // This device's saved binding: checked below as it always was.
+        const value = JSON.parse(window.localStorage.getItem(key)) as WorkbenchBinding | null;
         return typeof value?.communityOrigin === "string" && value.threadId && workbenchRoute(value) ? value : null;
       } catch { return null; }
     });
     const [channelId, setChannel] = useState("");
-    const [snapshot, setSnapshot] = useState(null);
+    const [snapshot, setSnapshot] = useState<{ channelId: string; rows: WorkbenchEvent[]; error?: undefined } | { channelId: string; error: true; rows?: undefined } | null>(null);
     const [attempt, setAttempt] = useState(0);
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
@@ -2090,7 +2142,7 @@ export function apply(ctx: HostContext): void {
       return valid.current && active.status === "ready" && active.scope === connection.scope &&
         active.session === session && active.generation === connection.generation;
     }
-    const read = filters => (session.readRemote ?? session.read).call(session, filters, { fresh: true });
+    const read = (filters: ReadFilter[]) => (session.readRemote ?? session.read).call(session, filters, { fresh: true });
     const chosen = channels.find(row => row.id === channelId);
     useEffect(() => {
       if (!chosen || (saved && !editing)) return;
@@ -2102,7 +2154,7 @@ export function apply(ctx: HostContext): void {
       }, () => { if (live) setSnapshot({ channelId, error: true }); });
       return () => { live = false; };
     }, [chosen?.id, attempt, saved, editing]);
-    async function visit(target, persist) {
+    async function visit(target: WorkbenchBinding, persist: boolean) {
       if (!current() || busy) return;
       setBusy(true);
       setError("");
@@ -2132,12 +2184,13 @@ export function apply(ctx: HostContext): void {
           try {
             const response = await runDeckProcess(host, [], {processId: "task-dashboard", timeoutMs: 3000,
               input: JSON.stringify({op: "open-session", scope, sessionId}) + "\n"});
-            if (JSON.parse(response).connected === true) panelTarget = "enrichlayer.deck:task-dashboard";
+            // The task-dashboard helper's reply, as it always was read.
+            if ((JSON.parse(response) as { connected?: unknown }).connected === true) panelTarget = "enrichlayer.deck:task-dashboard";
           } catch { /* A generic Workbench link can still open when the machine helper is unavailable. */ }
           if (!current() || !membership()) return;
         }
         if (!await openWorkThread(target, panelTarget)) throw new Error("Buzz could not open this thread. Try opening it again.");
-      } catch (cause) { if (current()) setError(cause.message || "Buzz could not check the thread."); }
+      } catch (cause) { if (current()) setError(String(fieldOf(cause, "message") || "Buzz could not check the thread.")); }
       finally { if (current()) setBusy(false); }
     }
     useEffect(() => {
@@ -2149,7 +2202,7 @@ export function apply(ctx: HostContext): void {
       void visit(target, false);
       return stop;
     }, [directory?.status, Boolean(directory)]); // Forward the initial binding once membership is available.
-    function openLink(event) {
+    function openLink(event: FormEvent) {
       event.preventDefault();
       try {
         const url = new URL(link.trim());
@@ -2170,7 +2223,7 @@ export function apply(ctx: HostContext): void {
         h("button", { type: "button", disabled: busy, onClick: () => { setEditing(true); setError(""); } }, "Choose another thread")) :
       h(React.Fragment, null, h("h2", { "data-el-section-title": "" }, "Choose a work thread"),
         h("p", null, "Future opens of this Workbench return to your chosen thread on this device."),
-        h("label", null, "Buzz channel ", h("select", { value: channelId, disabled: busy, onChange: e => { setChannel(e.target.value); setError(""); } },
+        h("label", null, "Buzz channel ", h("select", { value: channelId, disabled: busy, onChange: (e: FieldChangeEvent<HTMLSelectElement>) => { setChannel(e.target.value); setError(""); } },
           h("option", { value: "" }, "Choose a channel"), channels.map(row => h("option", { key: row.id, value: row.id }, row.name)))),
         !channels.length && h("p", { role: "status" }, directory?.status === "ready" ? "No joined work channels are available." :
           directory?.status === "error" ? "Buzz could not load your channels." : "Loading joined channels…"),
@@ -2186,25 +2239,26 @@ export function apply(ctx: HostContext): void {
         } }, "Open channel to start a thread"),
         h("p", { className: "el-deck-meta" }, "For an older or newly created thread, open its Workbench and choose Copy session link."),
         h("form", { onSubmit: openLink }, h("label", null, "Workbench session link ", h("input", { type: "text", value: link,
-          onChange: e => setLink(e.target.value), placeholder: "buzz://plugin?…" })),
+          onChange: (e: FieldChangeEvent<HTMLInputElement>) => setLink(e.target.value), placeholder: "buzz://plugin?…" })),
           h("button", { type: "submit", disabled: busy || !link.trim() }, "Use linked thread")),
         editing && h("button", { type: "button", onClick: () => setEditing(false) }, "Keep saved thread")),
       error && h("p", { role: "alert" }, error));
   }
   // Session links (buzz://plugin?id=enrichlayer.deck&page=workbench&route.*) predate the in-thread
   // Workbench. This hidden page only forwards them to the real thread and leaves no history entry.
-  function WorkThreadLinkPage({ navigation } = {}) {
+  function WorkThreadLinkPage({ navigation }: DeckPageProps = {}): ReactElement {
     const connection = useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot, ctx.relay.snapshot);
-    const params = navigation?.target?.route?.params;
+    // Buzz's route data (any JSON value): its fields are checked one by one, and a value that is not an object has none.
+    const params = navigation?.target?.route?.params as RouteParams | null | undefined;
     const route = workbenchRoute(params);
     const origin = params?.communityOrigin;
     const ready = connection.status === "ready";
     const foreign = ready && Boolean(origin) && (!connection.session.viewer || connection.scope !== origin + ":" + connection.session.viewer);
     const forward = Boolean(ready && route && !foreign);
-    const [failed, setFailed] = useState(null);
+    const [failed, setFailed] = useState<string | null | undefined>(null);
     const entry = navigation?.entryId;
     async function go() {
-      setFailed((await openWorkThread(route)) ? null : entry);
+      setFailed((await openWorkThread(route ?? {})) ? null : entry);
     }
     useEffect(() => {
       // Back to this entry offers the link again instead of bouncing forward.
@@ -2217,8 +2271,8 @@ export function apply(ctx: HostContext): void {
     if (!ready) body = h("p", { role: "status" }, "Connect to Buzz to open this work thread.");
     else if (foreign) body = h("p", { role: "status" }, "This work thread belongs to ", origin, ". Switch to that community in Buzz and reopen the link.");
     else if (unboundWorkbenchId(params) && connection.scope?.endsWith(":" + connection.session.viewer))
-      body = h(BindWorkbench, { key: JSON.stringify([connection.scope, connection.generation, navigation?.entryId, params.sessionId]),
-        connection, sessionId: params.sessionId, navigation });
+      body = h(BindWorkbench, { key: JSON.stringify([connection.scope, connection.generation, navigation?.entryId, params?.sessionId]),
+        connection, sessionId: params?.sessionId ?? "", navigation });
     else if (!route) body = h(SessionConversations, { session: connection.session, open: openWorkThread });
     else body = h(React.Fragment, null,
       failed === entry ? h("p", { role: "alert" }, "Buzz could not open this work thread. Check that you still have access to the channel.")
@@ -2227,7 +2281,7 @@ export function apply(ctx: HostContext): void {
     return h("main", { "data-el-deck": "", "data-el-page-stack": "", className: "el-workbench-index" },
       h("header", { "data-el-page-header": "" }, h("h1", { "data-el-page-title": "" }, route || unboundWorkbenchId(params) ? "Work thread" : "Work threads")), body);
   }
-  function CopyWorkbenchLink({ route }) {
+  function CopyWorkbenchLink({ route }: { route: WorkbenchBinding }): ReactElement {
     const [status, setStatus] = useState("");
     const params = new URLSearchParams({ id: "enrichlayer.deck", page: "workbench", "route.channelId": route.channelId,
       "route.threadId": route.threadId, "route.communityOrigin": route.communityOrigin });
@@ -2239,7 +2293,7 @@ export function apply(ctx: HostContext): void {
     return h(React.Fragment, null, h("button", { type: "button", className: "el-deck-quiet", onClick: copy }, "Copy session link"),
       status === "Copied" && h("span", { role: "status" }, status),
       status === "Select link" && h("input", { "aria-label": "Workbench session link", readOnly: true, value: url,
-        onFocus: (event) => event.currentTarget.select() }));
+        onFocus: (event: FocusEvent<HTMLInputElement>) => event.currentTarget.select() }));
   }
   function Workbench({ data, viewState, inventoryNoticeShown, operation, onCli, feedback }) {
     const available = data?.available !== false && Array.isArray(data?.sessions);

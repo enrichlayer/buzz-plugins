@@ -20,8 +20,8 @@ interface ObjectConstructor {
   values<T>(o: { [s: string]: T } | ArrayLike<T>): T[];
   values(o: {}): unknown[];
 }
-// includes and has take any value and answer whether the collection holds it (SameValueZero), so a list or set of
-// strings can be asked about a value not yet known to be a string, as the plugin does throughout.
+// includes, has and get take any value and answer whether the collection holds it (SameValueZero), so a list, set or
+// map keyed by strings can be asked about a value not yet known to be a string, as the plugin does throughout.
 interface Array<T> {
   includes(searchElement: unknown, fromIndex?: number): boolean;
 }
@@ -33,6 +33,14 @@ interface Set<T> {
 }
 interface ReadonlySet<T> {
   has(value: unknown): boolean;
+}
+interface Map<K, V> {
+  has(key: unknown): boolean;
+  get(key: unknown): V | undefined;
+}
+interface ReadonlyMap<K, V> {
+  has(key: unknown): boolean;
+  get(key: unknown): V | undefined;
 }
 // test converts its argument to a string first, so a value not yet known to be a string can be tested as it always was.
 interface RegExp {

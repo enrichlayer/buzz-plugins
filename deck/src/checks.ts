@@ -13,7 +13,7 @@ export function checkKind(status: unknown): string {
   if (["created", "pending", "preparing", "waiting_for_resource", "scheduled"].includes(status)) return "pending";
   return typeof status === "string" && Object.hasOwn(CHECK_KINDS, status) ? status : "unknown";
 }
-export const stageJobs = (stages: (PipelineStage | null)[] | null | undefined): (PipelineJob | null)[] => (Array.isArray(stages) ? stages : []).flatMap((stage) => Array.isArray(stage?.jobs) ? stage.jobs : []);
+export const stageJobs = (stages: PipelineStage[] | null | undefined): PipelineJob[] => (Array.isArray(stages) ? stages : []).flatMap((stage) => Array.isArray(stage?.jobs) ? stage.jobs : []);
 export const downstreamOf = (pipeline: Pipeline | null | undefined): (DownstreamPipeline | null)[] => Array.isArray(pipeline?.downstream) ? pipeline.downstream : [];
 export const downstreamFailed = (entry: DownstreamPipeline | null): boolean => entry?.status === "failed" || entry?.pipeline?.status === "failed" ||
   stageJobs(entry?.pipeline?.stages).some((job) => job?.status === "failed");

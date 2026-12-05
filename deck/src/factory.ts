@@ -8,7 +8,7 @@ export type FactoryMessage = Readonly<{ channelId?: string; signerId?: string | 
 export type FactoryNotice =
   | Readonly<{ kind: "complete"; issue: string; reason: string }>
   | Readonly<{ kind: "weekly"; groups: Map<string, string[]>; replay: number | null; replayStatus: string | undefined; issue: string }>
-  | Readonly<{ kind: "audit"; decision: string; at: string }>;
+  | Readonly<{ kind: "audit"; decision: string; at: string; issue?: undefined }>;
 /** One entry of the Factory workspace timeline (factory-workspace-timeline), as factoryTimeline checks it. */
 export type FactoryTimelineEntry = Readonly<{
   kind: "event" | "decision";
@@ -32,7 +32,7 @@ export const FACTORY_WORKSPACE = "resync:factory-workspace";
 export const FACTORY_ISSUE_URL = "https://linear.app/verticalint/issue/";
 const DECISION_ID = /^[1-9]\d{0,18}$/;
 
-export function inFactoryCommunity(connection: RelayScope | null | undefined): boolean {
+export function inFactoryCommunity<Connection extends RelayScope>(connection: Connection | null | undefined): connection is Connection {
   return connection?.status === "ready" && Boolean(connection.session?.viewer) &&
     connection.scope === FACTORY_ORIGIN + ":" + connection.session.viewer;
 }

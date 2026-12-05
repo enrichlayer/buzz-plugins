@@ -1,8 +1,9 @@
 // The Buzz host as the deck uses it: the plugin Context from the vendored SDK (@buzz/author), with the parts Buzz has at
 // v1.0.12-preview.5 that the SDK does not type yet, as Buzz declares them there: plugin targets and a thread's context
 // (src/features/navigation/targets.ts), a page visit's traversal and passThrough (src/features/navigation/service.ts),
-// and the fields of agent activity and channels listed below.
-import type { Context, Navigation, NavigationScope, OpenTarget, PageNavigation, RelaySnapshot } from "@buzz/author";
+// and the fields of the relay session, agent activity and channels listed below.
+import type { Context, Conversation, JsonValue, Navigation, NavigationScope, OpenTarget, RelaySnapshot } from "@buzz/author";
+import type { ComponentType } from "react";
 
 /** What the navigation helpers read of a relay snapshot: its status, its `origin:viewer` scope and the viewer. */
 export type RelayScope = Readonly<{
@@ -35,12 +36,16 @@ export type ConversationTarget = {
   detail?: WorkDetail;
 };
 
-/** Buzz's relay session, as ctx.relay.snapshot() gives it. */
-export type RelaySession = RelaySnapshot["session"];
+/** Buzz's relay session, as ctx.relay.snapshot() gives it, with its profiles' generation (a counter that moves when a
+ * profile arrives; src/features/relay/profile-directory.ts), which the SDK does not list. */
+type SdkRelaySession = RelaySnapshot["session"];
+export type RelaySession = Omit<SdkRelaySession, "profiles"> & Readonly<{ profiles: SdkRelaySession["profiles"] & { generation?(): number } }>;
 /** The viewer's channel directory (session.channels.list()). */
 export type ChannelDirectory = ReturnType<RelaySession["channels"]["list"]>;
 /** A channel of the directory, with the viewer's membership Buzz reports at v1.0.12-preview.5 (relay/contracts.ts). */
 export type WorkbenchChannel = ChannelDirectory["channels"][number] & Readonly<{ viewerMembership?: Readonly<{ pubkey: string; joined: boolean }> }>;
+/** A relay read's filter (session.read). */
+export type ReadFilter = Parameters<RelaySession["read"]>[0][number];
 /** An event session.read returns, with the message fields Buzz adds when it has them (a pending send, thread links, the
  * agents-only audience). */
 export type WorkbenchEvent = Awaited<ReturnType<RelaySession["read"]>>[number]
@@ -88,11 +93,18 @@ export type HostTarget = OpenTarget | PluginTarget | ConversationTarget;
 export type HostNavigation = Omit<Navigation, "open"> & Readonly<{ open(target: HostTarget): ReturnType<Navigation["open"]> }>;
 /** The plugin Context with that navigation. */
 export type HostContext = Omit<Context, "navigation"> & Readonly<{ navigation: HostNavigation }>;
-/** A page visit (PageProps.navigation), with whether Back/Forward returned to it and passThrough, which lets the next
- * page opened from it take its place in history. */
-export type HostPageNavigation = PageNavigation & Readonly<{
+/** A page visit (PageProps.navigation) as the deck's pages read it: its entry, its target's route data, whether
+ * Back/Forward returned to it, and passThrough, which lets the next page opened from it take its place in history. */
+export type DeckPageNavigation = Readonly<{
+  entryId?: string;
+  target?: Readonly<{ route?: Readonly<{ params?: JsonValue }> }>;
   traversal?: true;
   passThrough?(passes: () => boolean): () => void;
 }>;
-/** What the deck's pages read of their props: the visit that opened them. */
-export type DeckPageProps = { navigation?: HostPageNavigation | undefined };
+/** What the deck's pages read of their props (PageProps): the visit that opened them. */
+export type DeckPageProps = { navigation?: DeckPageNavigation | undefined };
+/** A message as Buzz hands a message renderer (the SDK's ChannelMessage). */
+export type ChannelMessage = Parameters<Conversation["registerMessage"]>[0]["component"] extends ComponentType<infer Props>
+  ? Props extends { message: infer Message } ? Message : never : never;
+/** A Workbench session bound to a thread: the community, channel and thread, as saved on this device and in links. */
+export type WorkbenchBinding = { communityOrigin: string; channelId: string; threadId: string };
