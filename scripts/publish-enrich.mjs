@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Publishes enrich/ to a clone of the public enrichlayer/EnrichLayer-Buzz-Plugin, only when the owner says so
+// Publishes enrich/ to a clone of the public enrichlayer/EnrichLayer-Buzz-Plugin, after each team release
 // (AGENTS.md, Release Enrich Layer to its public repository):
 //   npm run publish:enrich -- <clone> [--dry-run]
 // Refuses unless this repository is clean, on main and at origin/main, and enrich/ passes the publication checks

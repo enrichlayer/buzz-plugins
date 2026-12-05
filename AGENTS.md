@@ -6,9 +6,9 @@ Follow [VERSIONING.md](VERSIONING.md): bump a plugin with `npm run bump -- <fold
 
 ## Release Enrich Layer to its public repository
 
-`enrich/` is Enrich Layer's source; the team installs it from here like any plugin. Publish a version to the public
-[enrichlayer/EnrichLayer-Buzz-Plugin](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin) only when the owner
-says so: on a clean `main` matching `origin/main`, run `npm run publish:enrich -- <path to its clone>` (`--dry-run`
+`enrich/` is Enrich Layer's source; the team installs it from here like any plugin. Publish each released version to the public
+[enrichlayer/EnrichLayer-Buzz-Plugin](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin) right after the team
+release, without asking the owner (standing instruction): on a clean `main` matching `origin/main`, run `npm run publish:enrich -- <path to its clone>` (`--dry-run`
 first to see what would change). It checks the files (no forbidden terms from its hashed list, no full owner email, Buzz's manifest
 limits), copies `manifest.json`, `plugin.js`, `LICENSE`, the tests and fixtures, sets the package version, runs that
 repository's `npm test` and Block's checker, commits `Enrich Layer <version>` and prints the push command. Its README,

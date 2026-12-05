@@ -910,7 +910,7 @@ The queue covers recent Buzz history. Slack continues in parallel.
 
 Developed here in [`enrich`](enrich) (its `LICENSE` is the PolyForm Internal Use License 1.0.0, not this
 repository's MIT licence). The public [enrichlayer/EnrichLayer-Buzz-Plugin](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin)
-gets a release only when the owner says so: `npm run publish:enrich -- <clone of it>` (`--dry-run` to only compare).
+gets each version right after the team release: `npm run publish:enrich -- <clone of it>` (`--dry-run` to only compare).
 Choose **Install** next to **Enrich Layer** under **Optional** in EL Hub.
 
 Team defaults: on every start EL Hub stores the team's Enrich Layer settings under
