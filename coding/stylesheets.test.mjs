@@ -27,6 +27,7 @@ test("the re-recorded snapshots are the 1.0.2 snapshots without their <style> el
   let removed = 0;
   for (const [name, recorded] of Object.entries(perViewStyles)) {
     removed += [...recorded.matchAll(STYLE_ELEMENT)].length;
+    if (name === "codingPlanContent.schema-breaks") continue; // changed by a bug fix: the next test
     assert.equal(snapshots[name], recorded.replace(STYLE_ELEMENT, ""), `snapshot ${name}`);
     assert.doesNotMatch(snapshots[name], /<style/, `snapshot ${name}`);
   }
@@ -36,6 +37,16 @@ test("the re-recorded snapshots are the 1.0.2 snapshots without their <style> el
     for (const [, recordedDigest, css] of recorded.matchAll(STYLE_ELEMENT)) digests.add(recordedDigest ?? digest(css));
   }
   assert.deepEqual([...digests].sort(), [CHOICE, CHOICE_AND_COMPONENTS, QUESTION_CARD].sort());
+});
+
+test("the one snapshot a bug fix changed: a plan step whose status is a list is refused, as other bad input is", () => {
+  const before = JSON.parse(perViewStyles["codingPlanContent.schema-breaks"]);
+  const after = JSON.parse(snapshots["codingPlanContent.schema-breaks"]);
+  assert.equal(after.length, before.length);
+  // Item 9 is [{ text: "x", status: ["pending"] }], which 1.0.2 wrote out as a pending step.
+  assert.equal(before[9], "**Work plan**\n\n- [ ] x\n\n<!-- enrichlayer.work-plan.v1 -->");
+  assert.deepEqual(after[9], { name: "Error", message: "Give one to 32 single-line tasks, each with text and a pending, in_progress, blocked, skipped or done status." });
+  assert.deepEqual(after.filter((_, i) => i !== 9), before.filter((_, i) => i !== 9));
 });
 
 test("apply adds the three stylesheets to the head once, in order, with the CSS text the views drew", () => {

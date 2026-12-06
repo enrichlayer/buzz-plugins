@@ -2,7 +2,7 @@
 // NIP-AR artifact revision (kind 45010) of type buzz.agent_prompt rooted at its anchor message. Answering or
 // cancelling publishes the next revision; a permission request binds who may decide it, and an Operator question
 // accepts only the update its asking bridge publishes.
-import { HEX_64, isHex64, testsAsText } from "./constants";
+import { HEX_64, isHex64 } from "./constants";
 import { isOneOf, isPlainObject, type JsonObject } from "./standard/json";
 
 export const AGENT_PROMPT_TYPE = "buzz.agent_prompt";
@@ -57,6 +57,10 @@ export type RootedRevision = ArtifactRevision & { root: string };
 /** One entry of an Operator round marker: the question's artifact `d`, its title and an optional short subject. */
 export type RoundEntry = { d: string; title: string; subject?: string };
 
+/** Whether a field of a parsed prompt is a 64-hex event ID or pubkey: a string first. */
+function isHexId(value: unknown): value is string {
+  return typeof value === "string" && HEX_64.test(value);
+}
 export function boundedText(value: unknown, maximum: number, preserveWhitespace = false): string | null {
   if (typeof value !== "string") return null;
   const result = preserveWhitespace ? value : value.trim();
@@ -89,7 +93,7 @@ function parsePromptQuestion(value: unknown): PromptQuestion | null {
 }
 /** Whether a value is a well-formed permission request. */
 function isPermissionRequest(value: unknown): value is PermissionRequest {
-  return !(!isPlainObject(value) || value.version !== 1 || !testsAsText(HEX_64, value.ownerPubkey ?? "") || !testsAsText(HEX_64, value.agentPubkey ?? "") || typeof value.cwd !== "string" || !value.cwd || value.cwd.length > 4096 || [...value.cwd].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) || value.command !== null && (typeof value.command !== "string" || value.command.length > 64e3) || !isPlainObject(value.toolCall));
+  return !(!isPlainObject(value) || value.version !== 1 || !isHexId(value.ownerPubkey) || !isHexId(value.agentPubkey) || typeof value.cwd !== "string" || !value.cwd || value.cwd.length > 4096 || [...value.cwd].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) || value.command !== null && (typeof value.command !== "string" || value.command.length > 64e3) || !isPlainObject(value.toolCall));
 }
 export function parsePermissionRequest(value: unknown): PermissionRequest | null {
   if (!isPermissionRequest(value)) return null;
@@ -130,7 +134,7 @@ export function parseAgentPrompt(content: string, signer: string): AgentPrompt |
 }
 /** Whether a value is one well-formed round entry. */
 function roundEntry(q: unknown): q is RoundEntry {
-  return isPlainObject(q) && testsAsText(UUID, q.d) && Boolean(boundedText(q.title, 2e3)) && (q.subject === void 0 || Boolean(boundedText(q.subject, 40)));
+  return isPlainObject(q) && typeof q.d === "string" && UUID.test(q.d) && Boolean(boundedText(q.title, 2e3)) && (q.subject === void 0 || Boolean(boundedText(q.subject, 40)));
 }
 function validRoundEntries(entries: unknown): entries is RoundEntry[] {
   return Array.isArray(entries) && entries.length >= 1 && entries.length <= 99 && entries.every(roundEntry) && new Set(entries.map((q) => q.d)).size === entries.length;
@@ -161,7 +165,7 @@ export function operatorDisplayState(state: string | undefined, lines: readonly 
   return lines.find((line) => ["answered", "withdrawn", "expired"].includes(line.state))?.state ?? state;
 }
 export function operatorOrigin(prompt: AgentPrompt | null | undefined): prompt is OperatorPrompt {
-  return prompt?.state === "open" && !prompt.raw.permission && prompt.questions.length === 1 && isPlainObject(prompt.raw.operator) && prompt.raw.operator.blocking === true && testsAsText(HEX_64, prompt.raw.operator.round ?? "");
+  return prompt?.state === "open" && !prompt.raw.permission && prompt.questions.length === 1 && isPlainObject(prompt.raw.operator) && prompt.raw.operator.blocking === true && isHexId(prompt.raw.operator.round);
 }
 /** A revision with its signer and envelope, as resolvedOperatorUpdate compares it with the creation. */
 type RevisionEnvelope = Pick<ArtifactRevision, "op" | "prev" | "d" | "root" | "h" | "type" | "content" | "pubkey">;
@@ -174,7 +178,7 @@ export function resolvedOperatorUpdate(original: AgentPrompt | null | undefined,
   if (source !== void 0 && (prompt.state !== "answered" || revision.pubkey !== creation.pubkey || !isOneOf(["typed", "terminal"], source))) return null;
   if (closure !== void 0 && (closure !== "expired" || prompt.state !== "cancelled")) return null;
   if (source === "typed") {
-    if (!isPlainObject(typedReply) || !testsAsText(HEX_64, typedReply.id ?? "") || !testsAsText(HEX_64, typedReply.pubkey ?? "")) return null;
+    if (!isPlainObject(typedReply) || !isHexId(typedReply.id) || !isHexId(typedReply.pubkey)) return null;
   } else if (typedReply !== void 0) return null;
   if (prompt.state === "cancelled" && revision.pubkey !== creation.pubkey) return null;
   return prompt;

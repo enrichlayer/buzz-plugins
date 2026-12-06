@@ -6,9 +6,13 @@ process.env.TZ = "UTC";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { act } from "react";
-import { THREAD, applyPlugin, artifact, dom, fakeSession, h, id, mount, note, rowOf, settle } from "./test-dom.mjs";
+import { AGENT, CH, ME, T0, THREAD, applyPlugin, artifact, dom, fakeSession, h, id, mount, note, plugin, rowOf, settle } from "./test-dom.mjs";
 
+const HEX = id(0x77);
 const UUID_D = "00000000-0000-4000-8000-000000000031";
+/** A choice prompt's message: its visible text with the !choose fallback, then the marker. */
+const choiceMessage = (prompt, fallback) =>
+  `Pick one\n\n${fallback}\n<!-- enrichlayer.choice.v1 ${encodeURIComponent(JSON.stringify(prompt))} -->`;
 
 test("Ctrl/⌘+Enter does not submit a shared answer while an input method is composing", async () => {
   const anchor = note({ id: id(0x700), parent: THREAD, content: "Question for you" });
@@ -49,4 +53,67 @@ test("Ctrl/⌘+Enter does not submit a shared answer while an input method is co
     dispose();
     await card.unmount();
   }
+});
+
+test("choice prompts: an option ID and the prompt ID must be strings", () => {
+  const options = [{ id: "a", label: "A" }, { id: "b", label: "B" }];
+  const prompt = { id: "q-1", kind: "question", title: "Pick one", options, multiple: false, allowOther: false };
+  assert.ok(plugin.parseChoice(choiceMessage(prompt, "!choose q-1 a")), "a well-formed prompt parses");
+  // 1.0.2 read ["a"] as "a", and a missing ID as "undefined".
+  assert.equal(plugin.parseChoice(choiceMessage({ ...prompt, options: [{ id: ["a"], label: "A" }, options[1]] }, "!choose q-1 b")), null);
+  const { id: _id, ...withoutId } = prompt;
+  assert.equal(plugin.parseChoice(choiceMessage(withoutId, "!choose undefined a")), null);
+});
+
+test("coding answers: a receipt's answerEvent and the tool's answerEvent must be strings", async () => {
+  const prompt = { id: "00000000-0000-4000-8000-000000000077", kind: "question", title: "Which colour?", multiple: false, allowOther: false,
+    options: [{ id: "option1", label: "Red" }, { id: "option2", label: "Blue" }] };
+  const anchor = note({ id: id(0x801), parent: THREAD, content: plugin.choiceContent(prompt) });
+  const receipt = (answerEvent) => artifact({ id: id(0x802), d: prompt.id, root: anchor.id, type: "enrichlayer.coding_answer",
+    title: "Coding answer", content: { version: 1, answerEvent } });
+  assert.equal(plugin.acceptedCodingAnswerId(receipt(HEX), anchor), HEX);
+  assert.equal(plugin.acceptedCodingAnswerId(receipt([HEX]), anchor), null, "1.0.2 returned the array");
+
+  const tools = {};
+  plugin.registerCodingAgentTools({ addTool: (tool) => { tools[tool.name] = tool; } });
+  const ask = (answerEvent) => tools.coding_ask_question.call({ pubkey: AGENT, key: "k", query: async () => [] }, {},
+    { key: "colour", question: "Which colour?", options: ["Red", "Blue"], answerEvent });
+  // The arguments are checked before the thread: a valid call fails only for want of a thread here.
+  await assert.rejects(ask(HEX), /Use a coding session bound to one Buzz thread/);
+  await assert.rejects(ask([HEX]), /Give the question a unique key and distinct, nonempty option labels/);
+});
+
+test("shared questions: pubkeys, round entries, an Operator round and a typed reply's IDs must be strings", () => {
+  const permission = { version: 1, ownerPubkey: ME, agentPubkey: AGENT, cwd: "/work/repo", command: "npm test",
+    toolCall: { tool: "bash", input: { command: "npm test" } } };
+  assert.ok(plugin.parsePermissionRequest(permission));
+  assert.equal(plugin.parsePermissionRequest({ ...permission, ownerPubkey: [ME] }), null);
+  assert.equal(plugin.parsePermissionRequest({ ...permission, agentPubkey: [AGENT] }), null);
+
+  const round = (entries) => `Questions\n<!-- enrichlayer.operator.round.v1 ${encodeURIComponent(JSON.stringify(entries))} -->`;
+  assert.ok(plugin.parseOperatorRound(round([{ d: UUID_D, title: "Deploy today?" }])));
+  assert.equal(plugin.parseOperatorRound(round([{ d: [UUID_D], title: "Deploy today?" }])), null);
+
+  const question = { id: "deploy", header: "Deploy", question: "Should we deploy today?", multiSelect: false, allowOther: true,
+    options: [{ label: "A. Yes, today" }, { label: "B. Wait until Monday" }] };
+  const asked = (round) => ({ version: 1, kind: "question", state: "open", operator: { blocking: true, round }, questions: [question] });
+  const creation = { id: id(0x901), d: UUID_D, root: id(0x900), h: CH, type: "buzz.agent_prompt", pubkey: AGENT };
+  const update = (content, pubkey) => ({ op: "update", prev: creation.id, d: creation.d, root: creation.root, h: creation.h,
+    type: creation.type, pubkey, content: JSON.stringify(content) });
+  const answered = (round, extra = {}, answeredBy = ME) => ({ ...asked(round), state: "answered", answer: { deploy: ["A. Yes, today"] }, answeredBy, ...extra });
+  const resolve = (round, revision) => plugin.resolvedOperatorUpdate(plugin.parseAgentPrompt(JSON.stringify(asked(round)), AGENT), creation, revision);
+  const ROUND = id(0x902);
+  assert.ok(resolve(ROUND, update(answered(ROUND), ME)));
+  assert.equal(resolve([ROUND], update(answered([ROUND]), ME)), null, "an Operator round named by a list");
+  const typed = (typedReply) => update(answered(ROUND, { source: "typed", typedReply }, AGENT), AGENT);
+  assert.ok(resolve(ROUND, typed({ id: id(0x903), pubkey: ME })));
+  assert.equal(resolve(ROUND, typed({ id: [id(0x903)], pubkey: ME })), null);
+  assert.equal(resolve(ROUND, typed({ id: id(0x903), pubkey: [ME] })), null);
+});
+
+test("work plans: a step's status must be a string", () => {
+  const now = new Date(T0 * 1000);
+  assert.match(plugin.codingPlanContent([{ text: "x", status: "pending" }], { now }), /- \[ \] x/);
+  assert.throws(() => plugin.codingPlanContent([{ text: "x", status: ["pending"] }], { now }),
+    /Give one to 32 single-line tasks, each with text and a pending, in_progress, blocked, skipped or done status\./);
 });

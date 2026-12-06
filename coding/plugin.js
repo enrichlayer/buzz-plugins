@@ -9,14 +9,6 @@ var MARKER_RE = /(?:^|\n)<!-- enrichlayer\.choice\.v1 (\S+) -->\s*$/;
 var ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 var OPTION = /^[a-z][a-z0-9_-]{0,31}$/;
 var HEX_64 = /^[0-9a-f]{64}$/;
-/**
-* `pattern.test(value)` for a value not yet known to be a string, as the plugin has always tested parsed JSON and relay
-* fields: RegExp.test reads its argument as text (ToString), so an absent field tests as "undefined", null as "null", a
-* boolean as "true" or "false" and an array of one string as that string. The template literal converts the same way.
-*/
-function testsAsText(pattern, value) {
-	return pattern.test(`${value}`);
-}
 /** Whether a string is a 64-hex event ID (lowercase). */
 function isHex64(value) {
 	return value !== void 0 && HEX_64.test(value);
@@ -56,11 +48,11 @@ function navigationFailure(reason, fallback) {
 	return reason === "unavailable" ? "That conversation is not available in this community." : fallback;
 }
 function validOption(option) {
-	return isObject(option) && testsAsText(OPTION, option.id) && typeof option.label === "string" && option.label.trim().length > 0 && option.label.length <= 80;
+	return isObject(option) && typeof option.id === "string" && OPTION.test(option.id) && typeof option.label === "string" && option.label.trim().length > 0 && option.label.length <= 80;
 }
 /** Whether a parsed marker is a choice prompt the plugin can draw. */
 function isChoicePrompt(value) {
-	return !(!isObject(value) || !testsAsText(ID, value.id) || typeof value.title !== "string" || !value.title.trim() || value.title.length > 2e3 || !isOneOf(CHOICE_KINDS, value.kind) || !Array.isArray(value.options) || value.options.length < 1 || value.options.length > 8 || !value.options.every(validOption) || new Set(value.options.map((option) => option.id)).size !== value.options.length || typeof value.multiple !== "boolean" || typeof value.allowOther !== "boolean" || value.multiple && value.options.length < 2);
+	return !(!isObject(value) || typeof value.id !== "string" || !ID.test(value.id) || typeof value.title !== "string" || !value.title.trim() || value.title.length > 2e3 || !isOneOf(CHOICE_KINDS, value.kind) || !Array.isArray(value.options) || value.options.length < 1 || value.options.length > 8 || !value.options.every(validOption) || new Set(value.options.map((option) => option.id)).size !== value.options.length || typeof value.multiple !== "boolean" || typeof value.allowOther !== "boolean" || value.multiple && value.options.length < 2);
 }
 function parseChoice(content) {
 	if (typeof content !== "string") return null;
@@ -314,6 +306,10 @@ var ARTIFACT_OPS = [
 	"delete",
 	"restore"
 ];
+/** Whether a field of a parsed prompt is a 64-hex event ID or pubkey: a string first. */
+function isHexId(value) {
+	return typeof value === "string" && HEX_64.test(value);
+}
 function boundedText(value, maximum, preserveWhitespace = false) {
 	if (typeof value !== "string") return null;
 	const result = preserveWhitespace ? value : value.trim();
@@ -358,7 +354,7 @@ function parsePromptQuestion(value) {
 }
 /** Whether a value is a well-formed permission request. */
 function isPermissionRequest(value) {
-	return !(!isPlainObject(value) || value.version !== 1 || !testsAsText(HEX_64, value.ownerPubkey ?? "") || !testsAsText(HEX_64, value.agentPubkey ?? "") || typeof value.cwd !== "string" || !value.cwd || value.cwd.length > 4096 || [...value.cwd].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) || value.command !== null && (typeof value.command !== "string" || value.command.length > 64e3) || !isPlainObject(value.toolCall));
+	return !(!isPlainObject(value) || value.version !== 1 || !isHexId(value.ownerPubkey) || !isHexId(value.agentPubkey) || typeof value.cwd !== "string" || !value.cwd || value.cwd.length > 4096 || [...value.cwd].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) || value.command !== null && (typeof value.command !== "string" || value.command.length > 64e3) || !isPlainObject(value.toolCall));
 }
 function parsePermissionRequest(value) {
 	if (!isPermissionRequest(value)) return null;
@@ -411,7 +407,7 @@ function parseAgentPrompt(content, signer) {
 }
 /** Whether a value is one well-formed round entry. */
 function roundEntry(q) {
-	return isPlainObject(q) && testsAsText(UUID, q.d) && Boolean(boundedText(q.title, 2e3)) && (q.subject === void 0 || Boolean(boundedText(q.subject, 40)));
+	return isPlainObject(q) && typeof q.d === "string" && UUID.test(q.d) && Boolean(boundedText(q.title, 2e3)) && (q.subject === void 0 || Boolean(boundedText(q.subject, 40)));
 }
 function validRoundEntries(entries) {
 	return Array.isArray(entries) && entries.length >= 1 && entries.length <= 99 && entries.every(roundEntry) && new Set(entries.map((q) => q.d)).size === entries.length;
@@ -437,7 +433,7 @@ function operatorDisplayState(state, lines = []) {
 	].includes(line.state))?.state ?? state;
 }
 function operatorOrigin(prompt) {
-	return prompt?.state === "open" && !prompt.raw.permission && prompt.questions.length === 1 && isPlainObject(prompt.raw.operator) && prompt.raw.operator.blocking === true && testsAsText(HEX_64, prompt.raw.operator.round ?? "");
+	return prompt?.state === "open" && !prompt.raw.permission && prompt.questions.length === 1 && isPlainObject(prompt.raw.operator) && prompt.raw.operator.blocking === true && isHexId(prompt.raw.operator.round);
 }
 function resolvedOperatorUpdate(original, creation, revision) {
 	if (!operatorOrigin(original) || revision?.op !== "update" || revision.prev !== creation.id || revision.d !== creation.d || revision.root !== creation.root || revision.h !== creation.h || revision.type !== creation.type) return null;
@@ -448,7 +444,7 @@ function resolvedOperatorUpdate(original, creation, revision) {
 	if (source !== void 0 && (prompt.state !== "answered" || revision.pubkey !== creation.pubkey || !isOneOf(["typed", "terminal"], source))) return null;
 	if (closure !== void 0 && (closure !== "expired" || prompt.state !== "cancelled")) return null;
 	if (source === "typed") {
-		if (!isPlainObject(typedReply) || !testsAsText(HEX_64, typedReply.id ?? "") || !testsAsText(HEX_64, typedReply.pubkey ?? "")) return null;
+		if (!isPlainObject(typedReply) || !isHexId(typedReply.id) || !isHexId(typedReply.pubkey)) return null;
 	} else if (typedReply !== void 0) return null;
 	if (prompt.state === "cancelled" && revision.pubkey !== creation.pubkey) return null;
 	return prompt;
@@ -1035,7 +1031,7 @@ function acceptedCodingAnswerId(event, anchor) {
 	if (!anchor || !Array.isArray(anchor.tags) || !revision || revision.type !== "enrichlayer.coding_answer" || revision.op !== "create" || revision.pubkey !== anchor.pubkey || revision.root !== anchor.id || revision.h !== singleArtifactTag(anchor, "h") || revision.d !== parseChoice(anchor.content)?.id) return null;
 	try {
 		const content = JSON.parse(revision.content);
-		return isObject(content) && content.version === 1 && testsAsText(HEX_64, content.answerEvent) ? content.answerEvent : null;
+		return isObject(content) && content.version === 1 && typeof content.answerEvent === "string" && HEX_64.test(content.answerEvent) ? content.answerEvent : null;
 	} catch {
 		return null;
 	}
@@ -1125,7 +1121,7 @@ async function settleCodingAnswer(client, filter, anchor, prompt) {
 	}
 }
 function questionForTool(args, id) {
-	if (typeof args.key !== "string" || !ID.test(args.key) || typeof args.question !== "string" || !Array.isArray(args.options) || args.options.length < 1 || args.options.length > 8 || args.allowOther !== void 0 && typeof args.allowOther !== "boolean" || args.answerEvent !== void 0 && !testsAsText(HEX_64, args.answerEvent) || !args.options.every((label) => typeof label === "string" && Boolean(label.trim()) && label.trim().length <= 80) || new Set(args.options.map((label) => label.trim())).size !== args.options.length) throw new Error("Give the question a unique key and distinct, nonempty option labels.");
+	if (typeof args.key !== "string" || !ID.test(args.key) || typeof args.question !== "string" || !Array.isArray(args.options) || args.options.length < 1 || args.options.length > 8 || args.allowOther !== void 0 && typeof args.allowOther !== "boolean" || args.answerEvent !== void 0 && (typeof args.answerEvent !== "string" || !HEX_64.test(args.answerEvent)) || !args.options.every((label) => typeof label === "string" && Boolean(label.trim()) && label.trim().length <= 80) || new Set(args.options.map((label) => label.trim())).size !== args.options.length) throw new Error("Give the question a unique key and distinct, nonempty option labels.");
 	return {
 		id,
 		kind: "question",
@@ -1248,9 +1244,9 @@ async function codingQuestion(client, context, args, locks) {
 	});
 }
 // src/plan.ts
-/** Whether a value names a step state. Object.hasOwn reads the value as a property key, as String does. */
+/** Whether a value names a step state. */
 function isPlanStatus(value) {
-	return Object.hasOwn(PLAN_STATES, String(value));
+	return typeof value === "string" && Object.hasOwn(PLAN_STATES, value);
 }
 /** `value?.length` for a value of unknown type. */
 function lengthOf(value) {
