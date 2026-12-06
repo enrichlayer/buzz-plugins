@@ -13,6 +13,7 @@
     "release:tag": "node scripts/release-tag.mjs",
     "host:check": "node scripts/managed-policy.mjs host-check",
     "publish:enrich": "node scripts/publish-enrich.mjs",
+    "export": "node scripts/export-plugin.mjs",
     "build": "node scripts/build-plugins.mjs",
     "build:check": "node scripts/build-plugins.mjs --check",
     "typecheck": "node scripts/typecheck.mjs",

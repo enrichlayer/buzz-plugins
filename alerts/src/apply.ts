@@ -3,23 +3,18 @@ import type { Context, Conversation, RelaySnapshot } from "@buzz/author";
 import type { ComponentType, CSSProperties } from "react";
 import { allowedIn, connected, isConnected, privateChannels, verified } from "./access";
 import { incident, limit, priority, queue, statuses } from "./incident";
+import type { ConversationWorkspaceProps } from "./standard/host";
 import { STYLES } from "./styles";
-import type {
-  Binding,
-  ChannelMessage,
-  Connection,
-  ConversationTarget,
-  Incident,
-  QueueView,
-  RelaySession,
-  WorkspaceProps,
-} from "./types";
+import type { Binding, ChannelMessage, Connection, ConversationTarget, Incident, QueueView, RelaySession } from "./types";
 
 /** Defined by plugin.js's generated version block (VERSIONING.md), which the build puts above this code. */
 declare function announceVersion(): void;
 
-/** Buzz's conversation ui with the Workspace the Channels plugin supplies, which the vendored SDK does not type. */
-type HostConversationUi = Conversation["ui"] & Readonly<{ Workspace: ComponentType<WorkspaceProps> }>;
+/**
+ * Buzz's conversation ui with the Workspace the Channels plugin supplies, which the vendored SDK does not type; this
+ * page has always drawn it without checking it is there (the standard's HostConversationUi has it optional).
+ */
+type HostConversationUi = Conversation["ui"] & Readonly<{ Workspace: ComponentType<ConversationWorkspaceProps> }>;
 
 export function apply(ctx: Context) {
   announceVersion();

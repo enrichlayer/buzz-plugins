@@ -34,8 +34,9 @@ The shared setup, at the root, once:
 ## Rules
 
 - **Full strict, no exceptions.** No `any` (explicit or implied), no `@ts-nocheck` / `@ts-ignore` /
-  `@ts-expect-error`, no `compilerOptions` in the plugin's `tsconfig.json`. `npm run typecheck` must pass for the
-  plugin before it is released.
+  `@ts-expect-error`, no non-null assertions, no `compilerOptions` in the plugin's `tsconfig.json`. `npm run typecheck`
+  must pass for the plugin before it is released. Then adopt the standard (shared helpers, host types and strict
+  typings copied into the plugin, no widened typings): [adopting-the-standard.md](adopting-the-standard.md).
 - **Behaviour identical.** The existing tests pass unchanged against the built `plugin.js`. Keep every exported name
   (tests and EL Hub import them), every localStorage key, event name, relay kind and `d` tag, CSS text and data URL.
 - **Type the host from the SDK.** `import type { Context, Host, HostRequest, HostResponse, Page, Pages, Panel,

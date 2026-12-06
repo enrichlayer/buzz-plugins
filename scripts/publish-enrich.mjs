@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildSetupFiles as exportSetupFiles } from "./export-plugin.mjs";
 import { manifestProblems } from "./manifest-limits.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -50,9 +51,7 @@ function filesUnder(dir, prefix = "") {
 /** Whether a path (relative to the plugin folder or the clone) is one this command publishes and keeps in sync. */
 export const isPublished = (path) => ["manifest.json", "plugin.js", "LICENSE"].includes(path) || /^[^/]+\.test\.mjs$/.test(path) || path.startsWith("fixtures/") || path.startsWith("src/");
 
-/** The @buzz/author types tarball this repository builds with (package.json devDependencies). */
 const rootPackage = () => JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-const authorTarball = () => rootPackage().devDependencies["@buzz/author"].replace(/^file:/, "");
 
 /** The public repository's vite.config.ts: this repository's build (plugin-build-config.mjs), version from package.json. */
 export const VITE_CONFIG = `// Builds src/ into plugin.js exactly as Enrich Layer's team repository does (plugin-build-config.mjs, copied from it).
@@ -67,17 +66,11 @@ const { id } = JSON.parse(readFileSync(new URL("manifest.json", import.meta.url)
 export default defineConfig(pluginViteConfig({ root, entry: "src/index.ts", banner: versionBlock(id, version) }));
 `;
 
-/** { path: text or bytes }: the build setup a clone needs to build src/ (only for a plugin folder with src/). */
-export function buildSetupFiles() {
-  const base = JSON.parse(readFileSync(join(root, "tsconfig.base.json"), "utf8"));
-  const tarball = authorTarball();
-  return {
-    "tsconfig.json": `${JSON.stringify({ compilerOptions: base.compilerOptions, include: ["src"] }, null, 2)}\n`,
-    "vite.config.ts": VITE_CONFIG,
-    "plugin-build-config.mjs": readFileSync(join(root, "scripts/plugin-build-config.mjs"), "utf8"),
-    [tarball]: readFileSync(join(root, tarball)),
-  };
-}
+/**
+ * { path: text or bytes }: the build setup a clone needs to build src/ (only for a plugin folder with src/): every
+ * plugin's export setup (scripts/export-plugin.mjs), with Enrich Layer's own vite.config.ts.
+ */
+export const buildSetupFiles = () => exportSetupFiles(VITE_CONFIG);
 
 /** package.json for a clone that builds src/: build and typecheck scripts, and their pinned dev dependencies. */
 export function withBuild(pkg) {

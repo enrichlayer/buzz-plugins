@@ -11,8 +11,9 @@ went up on every sync (EL Hub reached v51).
 - **MAJOR** (`1.0.0` → `2.0.0`): a change every teammate has to approve (any change to the `host` block in
   `manifest.json`), or one that breaks compatibility with other plugins or older EL Hubs.
 
-A version changes only when that plugin's own shipped files (`manifest.json`, `plugin.js`) change, once per
-release, where a release is a push to `main`. Several local commits before one push are one bump. One plugin's
+A version changes only when that plugin's own shipped files (`manifest.json`, `plugin.js`, and `README.md` once the
+plugin has adopted the standard: docs/adopting-the-standard.md) change, once per release, where a release is a push
+to `main`. Several local commits before one push are one bump. One plugin's
 change never bumps another plugin, EL Hub included.
 
 ## How to bump
