@@ -118,10 +118,12 @@ No key or other credential is shared.
 repository:
 
 - `npm run build` builds `plugin.js`.
-- `npm run typecheck` checks the types.
-- `node --test standups/*.test.mjs daily.test.mjs` runs the tests: `today.test.mjs` checks the Today action and panel,
-  `links.test.mjs` the short link names, `plugin.test.mjs` the fixes since 1.1.3, `conversion.test.mjs` pins what the
-  plugin draws and does, and `daily.test.mjs` checks it with the Linear plugin.
+- `npm run typecheck` checks the types, of the tests in `test/` too.
+- `npm test -- standups` runs the tests in `test/`, which exercise the built `plugin.js`: `today.test.ts` checks the
+  Today action and panel, `week.test.ts` the week card and a person's tab, `links.test.ts` the short link names,
+  `plugin.test.ts` the fixes since 1.1.3 and that a broken Linear preview cannot break the card, and
+  `conversion.test.ts` pins what the plugin draws and does. The repository's `test/daily.test.mjs` checks it with the
+  Linear plugin.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `npm run export -- standups <dir>` writes this folder as a repository of its own, which builds the same `plugin.js`.
