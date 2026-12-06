@@ -682,9 +682,10 @@ function storedPage(value, key) {
 			...cachedFields(item)
 		});
 	}
+	const savedIcon = value.icon;
 	let icon = null;
-	if (value.icon !== void 0) {
-		icon = storedIcon(value.icon);
+	if (savedIcon !== void 0) {
+		icon = storedIcon(savedIcon);
 		if (!icon) return null;
 	}
 	return {

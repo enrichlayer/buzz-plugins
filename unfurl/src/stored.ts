@@ -66,9 +66,10 @@ export function storedPage(value: unknown, key: string): PageEntry | null {
     const box: ImageBox = knownSize(item.width, item.height) ?? {};
     media.push({ src, alt: "", video, ...box, ...cachedFields(item) });
   }
+  const savedIcon = value.icon;
   let icon: ImageItem | null = null;
-  if (value.icon !== undefined) {
-    icon = storedIcon(value.icon);
+  if (savedIcon !== undefined) {
+    icon = storedIcon(savedIcon);
     if (!icon) return null;
   }
   return { url: key, title, description, siteName,
