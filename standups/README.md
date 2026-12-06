@@ -37,8 +37,10 @@ channel. Anyone with no post shows as **Not seen** on the page and under **Not y
 panel read the same roster.
 
 In Vertical Int's `team-daily`, the roster comes from Control Panel through the `enrichlayer-standups` helper instead:
-the required team and its UTC day, refreshed every minute. Without the helper or access to Control Panel, the page says
-the requirements are unavailable and posting still works.
+the required team and its UTC day, refreshed every minute. Without the helper or access to Control Panel (or when it
+answers something that is not a roster), the page and the Today panel show the channel's members as in any other
+channel, with the note "Channel members. The required roster from Control Panel is unavailable." They keep asking
+Control Panel once a minute and show its roster as soon as it answers. Posting works either way.
 
 **Linear issues** on a standup card lists the Linear issues it links to. When Enrich Layer's Linear plugin is
 installed, each one shows its preview, and issue keys written without a link are listed too. A link written as

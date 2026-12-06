@@ -223,7 +223,7 @@ test("a viewer can select a joined channel without Linear, scoped to their commu
   } finally { await view.unmount(); stop(); localStorage.clear(); }
 });
 
-test("Control Panel selects required people, shows blockers before expansion and fails closed", async () => {
+test("Control Panel selects required people, shows blockers before expansion and falls back to the channel's members", async () => {
   const subscribe=()=>()=>{};
   const profiles=new Map([["a",{name:"Alias"}]]);
   const list={channels:[{id:"d",name:"team-daily",members:["a","agent"]}]};
@@ -239,13 +239,17 @@ test("Control Panel selects required people, shows blockers before expansion and
   for (channel of ["d","other"]) {
     const view=await render(pages.daily.component);
     try {
-      assert.doesNotMatch(view.container.textContent,/Alias|agent/);
       if(channel==="d"){
+        assert.doesNotMatch(view.container.textContent,/Alias|agent/);
         assert.match(view.container.textContent,/1 \/ 1 checked in/);
         assert.match(view.container.textContent,/Canonical · Need review/);
         await act(()=>view.container.querySelector("button").click());
         assert.equal(view.container.querySelectorAll("article").length,1);
-      } else assert.match(view.container.textContent,/requirements unavailable/);
+      } else {
+        // A roster for another channel is no roster: the channel's members stand in, with a note.
+        assert.match(view.container.textContent,/Channel members\. The required roster from Control Panel is unavailable\./);
+        assert.match(view.container.textContent,/0 \/ 2 checked in/);
+      }
     } finally {await view.unmount();}
   }
   stop();

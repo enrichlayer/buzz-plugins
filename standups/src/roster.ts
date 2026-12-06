@@ -75,11 +75,19 @@ export function rosterHook(ctx: HostContext) {
       }
     }
     const [panel, setPanel] = useState<PanelState>(null);
-    const managed = isManaged(channel, scope);
+    // Vertical Int's team-daily asks Control Panel for its required roster. Until the first answer the roster is
+    // loading; while Control Panel's roster cannot be read (no helper, a failure, an answer that is not a roster) the
+    // channel's members stand in for it (fallback), and its answer replaces them whenever one arrives.
+    const managedChannel = isManaged(channel, scope);
     useEffect(() => {
-      if (!managed) return;
-      let active = true;
+      if (!managedChannel) return;
+      let active = true, loading = false;
+      // Buzz ends a command after 5 s (plugin-authoring-guide.md:351); a host that does not still leaves loading here.
+      const slow = setTimeout(() => { if (active) setPanel((current) => current ?? {error:true}); }, 10000);
       async function load() {
+        // One run at a time: a command still running when the next minute comes is not started again.
+        if (loading) return;
+        loading = true;
         try {
           // parseJson reads a null answer as "null", as JSON.parse(String(...)) always has; the check below then refuses it.
           const data = parseJson(await ctx.host.runCommand("standup-roster"));
@@ -88,12 +96,19 @@ export function rosterHook(ctx: HostContext) {
           // Untyped boundary: enrichlayer-standups' answer past these checks is trusted as its roster, as it always was.
           if (active) setPanel(data as RosterPanel);
         } catch { if (active) setPanel({error:true}); }
+        finally { loading = false; }
       }
       load();
       const timer = setInterval(load,60000);
-      return () => { active=false; clearInterval(timer); };
-    },[managed,scope,dailyId]);
-    const people: readonly RosterPerson[] = managed ? panel?.rows ?? [] : (members ?? [])
+      return () => { active=false; clearInterval(timer); clearTimeout(slow); };
+    },[managedChannel,scope,dailyId]);
+    /** Control Panel's roster is shown. */
+    const managed = managedChannel && !!panel?.rows;
+    /** The channel's members are shown because Control Panel's roster cannot be read. */
+    const fallback = managedChannel && !!panel?.error;
+    /** Control Panel has not answered yet. */
+    const pending = managedChannel && !panel;
+    const people: readonly RosterPerson[] = managed ? panel?.rows ?? [] : pending ? [] : (members ?? [])
       .filter(id => !profiles.get(id)?.isAgent)
       .map(id => ({id,keys:[id],name:profiles.get(id)?.name ?? id.slice(0,12)}));
     const rows = people.map(person => {
@@ -129,9 +144,9 @@ export function rosterHook(ctx: HostContext) {
       return {...person,tz,today,first,last,blocker,checkInId:checkIn?.id,picture};
     }).sort((a,b)=>Number(!!b.blocker)-Number(!!a.blocker) || a.name.localeCompare(b.name));
     const mine = rows.find(r=>listIncludes(r.keys, session.viewer));
-    const available = managed ? panel?.rows : members && history && !history.unavailable;
+    const available = managed ? panel?.rows : !pending && members && history && !history.unavailable;
     const partial = managed ? panel?.partial : history?.partial || history?.unavailable;
-    return { now, rows, mine, managed, panel, history, members, available, partial };
+    return { now, rows, mine, managed, fallback, pending, panel, history, members, available, partial };
   };
 }
 
@@ -141,9 +156,9 @@ export type Roster = ReturnType<ReturnType<typeof rosterHook>>;
 export type RosterRow = Roster["rows"][number];
 
 /** What the roster says while it has no rows to show (loading, or unavailable), or undefined once it has. */
-export function rosterNotice({ available, managed, panel, history, members }: Roster): string | undefined {
+export function rosterNotice({ available, pending, history, members }: Roster): string | undefined {
   if (available) return;
-  return managed ? panel?.error ?
-    "Control Panel requirements unavailable. Posting is still enabled." : "Loading Control Panel…" :
-    history?.unavailable || !members ? "Roster unavailable" : "Loading posts…";
+  return pending ? "Loading Control Panel…" : history?.unavailable || !members ? "Roster unavailable" : "Loading posts…";
 }
+/** The line that says the channel's members stand in for Control Panel's roster. */
+export const FALLBACK_NOTE = "Channel members. The required roster from Control Panel is unavailable.";
