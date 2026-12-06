@@ -1,32 +1,14 @@
 // Copied from shared/standard/linear-links.ts by `npm run sync`: edit it there, then run `npm run sync`.
-// Linear's issue link rules: the identifier in a linear.app issue link, and the issues a message mentions, read
-// with the bundled Markdown parser (markdown-parser.js, which a plugin carrying this module carries too).
+// Linear's issue link rules for a whole message: the issues a message mentions, read with the bundled Markdown parser
+// (markdown-parser.js, which a plugin carrying this module carries too). The rules for one URL are in
+// linear-link-urls.ts and are exported from here as well.
+import type { IssueReference } from "./linear-link-urls";
+import { linearIssueReferenceFromUrl } from "./linear-link-urls";
 import type { MarkdownNode } from "./markdown-parser.js";
 import { LinearMarkdown } from "./markdown-parser.js";
 
-const ISSUE_URL = /^https:\/\/linear\.app\/[^/]+\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:[/?#]|$)/;
-
-/** An issue a link or a message refers to: its identifier and, from a link, its workspace. */
-export interface IssueReference {
-  id: string;
-  workspace: string | null;
-}
-
-/** The identifier in a linear.app issue link, or null. */
-export function issueIdFromUrl(url: unknown): string | null {
-  const match = ISSUE_URL.exec(String(url));
-  return match ? match[1].toUpperCase() : null;
-}
-
-/** Strict single-URL matcher for Buzz's link preview registry. */
-export function linearIssueReferenceFromUrl(value: unknown): IssueReference | null {
-  if (typeof value !== "string" || !/^https:\/\/linear\.app\//i.test(value) || /[\s\\]/.test(value)) return null;
-  const url = new URL(value);
-  const id = issueIdFromUrl(url.href);
-  const workspace = url.pathname.split("/")[1];
-  if (!id || !/^[a-z0-9_-]+$/i.test(workspace)) return null;
-  return { id, workspace: workspace.toLowerCase() };
-}
+export type { IssueReference } from "./linear-link-urls";
+export { issueIdFromUrl, linearIssueReferenceFromUrl } from "./linear-link-urls";
 
 /** References in visible prose. Use the host's Markdown grammar for links and code. */
 export function linearMessageReferences(content: string): IssueReference[] {
