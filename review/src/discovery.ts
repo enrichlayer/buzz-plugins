@@ -1,17 +1,17 @@
 // Finding reviews: the viewer's reviews in a channel, the requested-reviews feed, the review thread a root belongs to,
 // and the relay reads behind them, each checked against the signed channel tag.
-import { HEX64, REVIEW_PROTOCOL, REVIEW_THREAD, REVIEW_UPDATE_KINDS, isHex64 } from "./constants";
 import { bundleVerdict, parseBundle } from "./bundles";
+import { HEX64, REVIEW_PROTOCOL, REVIEW_THREAD, REVIEW_UPDATE_KINDS, isHex64 } from "./constants";
 import { byTime, roles, tag, tags } from "./events";
 import { truthy } from "./guards";
 import { inChannel, isActor, reviewActors, reviewModel, signedChangeAuthor } from "./model";
 import { parseReviewOpen, reviewOpenSatisfied } from "./review-open";
 import { SERVICE_KEYS } from "./service-keys";
+import { isPlainObject } from "./standard/json";
 import type {
   ChannelEvent, ChannelReview, EventInput, ReadFilter, Review, ReviewBundle, ReviewReader, SignedEvent, ThreadReview, ViewerReader,
 } from "./types";
 import * as VisualReview from "./visual-review";
-import { isObject } from "./visual-review/protocol";
 
 /** Where the next page of reviews starts: the newest unfinished timestamp, and how many to read there. */
 export type ReviewCursor = Readonly<{ until: number; limit: number }>;
@@ -231,7 +231,7 @@ export async function discoverReviews(session: ViewerReader, channel: string) {
 export type ReviewRoute = Readonly<{ channel: string; review: string; view: "visual" | "changes" }>;
 
 export function reviewRoute(params: unknown): ReviewRoute | null {
-  if (!isObject(params)) return null;
+  if (!isPlainObject(params)) return null;
   const channel = params.channel;
   const review = params.review;
   if (typeof channel !== "string" || !channel || channel.length > 128 ||

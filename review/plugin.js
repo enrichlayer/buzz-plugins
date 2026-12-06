@@ -324,8 +324,45 @@ function splitDiffRows(rows) {
 	}
 	return paired;
 }
+// src/standard/json.ts
+/**
+* Whether a value is an object whose fields can be read: arrays included, as `typeof` says, null excluded.
+* (`Boolean(value) && typeof value === "object"` decides the same for every value.)
+*/
+function isObject(value) {
+	return typeof value === "object" && value !== null;
+}
+/** Whether a value is an object and not an array: the shape of a JSON object, a profile, an entry or an event's body. */
+function isPlainObject(value) {
+	return isObject(value) && !Array.isArray(value);
+}
+/**
+* Number.isFinite, as a type guard: true only for a finite number. Its false branch also excludes NaN and the
+* infinities, which are numbers: use it where the false branch does not read the value as a number.
+*/
+function isFiniteNumber(value) {
+	return Number.isFinite(value);
+}
+function list(value) {
+	return Array.isArray(value) ? value : [];
+}
+/** Whether value is one of the items, as `items.includes(value)` decides (SameValueZero: NaN is one of [NaN]). */
+function isOneOf(items, value) {
+	return items.includes(value);
+}
+/** Whether value is one of the items by `===`, as `items.some((item) => item === value)` decides: NaN is never one. */
+function isOneOfStrictly(items, value) {
+	return items.some((item) => item === value);
+}
+/**
+* A JSON object's field: `value[key]` when value is an object that is not an array, else undefined (unlike fieldOf,
+* an array's `length` or index reads as undefined).
+*/
+function plainFieldOf(value, key) {
+	return isPlainObject(value) ? value[key] : void 0;
+}
 // src/events.ts
-var tags$1 = (event, name) => (Array.isArray(event?.tags) ? event.tags : []).filter((tag) => tag[0] === name);
+var tags$1 = (event, name) => list(event?.tags).filter((tag) => tag[0] === name);
 var tag = (event, name) => tags$1(event, name)[0]?.[1] ?? null;
 var roles = (event) => tags$1(event, "t").map((value) => value[1]);
 var byTime = (a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id);
@@ -503,6 +540,216 @@ function reviewFindings(threads, head) {
 		};
 	});
 }
+// src/standard/storage.ts
+/** The window's localStorage, or undefined where there is none or reading it throws. */
+function localStorageOrUndefined() {
+	try {
+		return globalThis.localStorage ?? void 0;
+	} catch {
+		return;
+	}
+}
+/** The text saved under key, or null when there is none or storage cannot be read. */
+function readStored(key, storage = localStorageOrUndefined()) {
+	try {
+		return storage ? storage.getItem(key) : null;
+	} catch {
+		return null;
+	}
+}
+/** Saves text under key; false when there is no storage or it refused (full, blocked). */
+function writeStored(key, value, storage = localStorageOrUndefined()) {
+	try {
+		if (!storage) return false;
+		storage.setItem(key, value);
+		return true;
+	} catch {
+		return false;
+	}
+}
+/**
+* The JSON saved under key, typed unknown until checked; undefined when there is none, storage cannot be read or the
+* text is not JSON.
+*/
+function readStoredJson(key, storage = localStorageOrUndefined()) {
+	const text = readStored(key, storage);
+	if (text === null) return void 0;
+	try {
+		return JSON.parse(text);
+	} catch {
+		return;
+	}
+}
+// src/service-keys.ts
+var CHANGE_STATUS_TYPE = "enrichlayer.change_status.v1";
+var SERVICE_CONFIG_TYPE = "enrichlayer.service_keys.v1";
+var SERVICE_CONFIG_STORAGE = "enrichlayer.review.service-keys.dev.v1";
+var SERVICE_ROOT_KEYS = [];
+var SERVICE_KEY_CHANNEL = null;
+var SERVICE_KEYS = [];
+var CI_STATES = /* @__PURE__ */ new Set([
+	"queued",
+	"running",
+	"passed",
+	"failed",
+	"cancelled",
+	"interrupted"
+]);
+var TASK_STATES = /* @__PURE__ */ new Set([
+	"would_execute",
+	"reused",
+	"blocked",
+	"executed",
+	"passed",
+	"failed",
+	"refused",
+	"cancelled",
+	"indeterminate"
+]);
+var GATE_STATES = [
+	"pass",
+	"fail",
+	"waiting"
+];
+var MERGE_STATES = /* @__PURE__ */ new Set([
+	"none",
+	"requested",
+	"merged",
+	"refused"
+]);
+/** Membership of each closed vocabulary, as a type guard (a set or list of strings has no other members). */
+var isCiState = (value) => typeof value === "string" && CI_STATES.has(value);
+var isTaskState = (value) => typeof value === "string" && TASK_STATES.has(value);
+var isGateState = (value) => isOneOf(GATE_STATES, value);
+var isMergeState = (value) => typeof value === "string" && MERGE_STATES.has(value);
+/** A string the pattern matches. */
+var matching = (pattern, value) => typeof value === "string" && pattern.test(value);
+function boundedString(value, maximum, fallback = "") {
+	return typeof value === "string" && value.length <= maximum ? value : fallback;
+}
+function serviceKeyList(value) {
+	if (!Array.isArray(value) || value.length > 64) return null;
+	const keys = [...new Set(value.map((key) => typeof key === "string" ? key.toLowerCase() : ""))];
+	return keys.every((key) => HEX64$1.test(key)) ? keys : null;
+}
+function serviceKeyConfig(event, rootPubkeys) {
+	const roots = new Set((rootPubkeys ?? []).map((key) => key.toLowerCase()));
+	if (event?.kind !== 45010 || !roots.has(event.pubkey?.toLowerCase()) || tag(event, "type") !== "enrichlayer.service_keys.v1" || !HEX64$1.test(event.id ?? "")) return null;
+	try {
+		const value = JSON.parse(event.content);
+		const servicePubkeys = serviceKeyList(plainFieldOf(value, "servicePubkeys"));
+		if (plainFieldOf(value, "version") !== 1 || !servicePubkeys) return null;
+		return {
+			id: event.id,
+			channelId: tag(event, "h"),
+			servicePubkeys,
+			updatedAt: event.created_at
+		};
+	} catch {
+		return null;
+	}
+}
+function directServiceKeys(value) {
+	if (!Array.isArray(value) || value.length > 64) return [];
+	const keys = value.filter((key) => typeof key === "string" && HEX64$1.test(key)).map((key) => key.toLowerCase());
+	return [...new Set(keys)];
+}
+/** The newest service-key configuration among these events that one of the root keys signed, if any. */
+function latestServiceKeyConfig(events, rootPubkeys) {
+	return events.map((event) => serviceKeyConfig(event, rootPubkeys)).filter(truthy).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+}
+function teamServiceTrust(events, rootPubkeys, directKeys = []) {
+	const direct = directServiceKeys(directKeys);
+	if (!Array.isArray(rootPubkeys) || rootPubkeys.length === 0) return direct.length > 0 ? new Set(direct) : null;
+	const current = latestServiceKeyConfig(events ?? [], rootPubkeys);
+	const keys = new Set(current?.servicePubkeys ?? []);
+	for (const key of direct) keys.add(key);
+	return keys;
+}
+function serviceKeyOverride(storage) {
+	const value = readStoredJson(SERVICE_CONFIG_STORAGE, storage);
+	if (!isPlainObject(value) || value.development !== true) return null;
+	const rootPubkeys = serviceKeyList(value.rootPubkeys);
+	const servicePubkeys = serviceKeyList(value.servicePubkeys);
+	if (!rootPubkeys || !servicePubkeys || typeof value.channelId !== "string" || value.channelId.length > 128) return null;
+	return {
+		development: true,
+		channelId: value.channelId,
+		rootPubkeys,
+		servicePubkeys
+	};
+}
+function parseChangeStatus(event, trustedPubkeys) {
+	const trusted = trustedPubkeys instanceof Set ? trustedPubkeys : new Set(trustedPubkeys ?? []);
+	const changeId = tag(event, "root");
+	if (event?.kind !== 45010 || !HEX64$1.test(event.id ?? "") || !trusted.has(event.pubkey?.toLowerCase()) || tag(event, "type") !== "enrichlayer.change_status.v1" || !matching(HEX64$1, changeId) || !tag(event, "h")) return null;
+	try {
+		const value = JSON.parse(event.content);
+		const ci = plainFieldOf(value, "ci");
+		if (!isPlainObject(value) || value.version !== 1 || value.changeId !== changeId || typeof value.repo !== "string" || !value.repo || value.repo.length > 512 || !matching(COMMIT$1, value.headSha) || !isPlainObject(ci) || !isCiState(ci.state)) return null;
+		const tasks = list(ci.tasks).slice(0, 200).map((task) => {
+			const state = plainFieldOf(task, "state");
+			const logUrl = plainFieldOf(task, "logUrl");
+			const startedAt = plainFieldOf(task, "startedAt");
+			const endedAt = plainFieldOf(task, "endedAt");
+			return {
+				name: boundedString(plainFieldOf(task, "name"), 200),
+				state: isTaskState(state) ? state : "indeterminate",
+				detail: boundedString(plainFieldOf(task, "detail"), 4e3),
+				reusedFrom: boundedString(plainFieldOf(task, "reusedFrom"), 200),
+				logExcerpt: boundedString(plainFieldOf(task, "logExcerpt"), 8e3),
+				logUrl: matching(/^https:\/\//, logUrl) ? logUrl : "",
+				startedAt: typeof startedAt === "string" ? startedAt : null,
+				endedAt: typeof endedAt === "string" ? endedAt : null
+			};
+		}).filter((task) => task.name);
+		const gates = list(value.gates).slice(0, 50).map((gate) => {
+			const state = plainFieldOf(gate, "state");
+			return {
+				id: boundedString(plainFieldOf(gate, "id"), 100),
+				state: isGateState(state) ? state : "waiting",
+				reason: boundedString(plainFieldOf(gate, "reason"), 1e3)
+			};
+		}).filter((gate) => gate.id);
+		const mergeState = plainFieldOf(value.merge, "state");
+		const requestedBy = plainFieldOf(value.merge, "requestedBy");
+		const mergeSha = plainFieldOf(value.merge, "mergeSha");
+		const requestHeadSha = plainFieldOf(value.merge, "requestHeadSha");
+		const merge = {
+			state: isMergeState(mergeState) ? mergeState : "none",
+			requestedBy: matching(HEX64$1, requestedBy) ? requestedBy.toLowerCase() : null,
+			mergeSha: matching(COMMIT$1, mergeSha) ? mergeSha : null,
+			requestHeadSha: matching(COMMIT$1, requestHeadSha) ? requestHeadSha : null,
+			reason: boundedString(plainFieldOf(value.merge, "reason"), 4e3)
+		};
+		return {
+			id: event.id,
+			signer: event.pubkey.toLowerCase(),
+			createdAt: event.created_at,
+			channelId: tag(event, "h"),
+			changeId,
+			repo: value.repo,
+			headSha: value.headSha,
+			ci: {
+				state: ci.state,
+				runId: boundedString(ci.runId, 200),
+				updatedAt: boundedString(ci.updatedAt, 100),
+				tasks
+			},
+			gates,
+			merge
+		};
+	} catch {
+		return null;
+	}
+}
+function statusForReview(events, review, trustedPubkeys) {
+	const record = events.map((event) => parseChangeStatus(event, trustedPubkeys)).filter((record) => record?.changeId === review.id && record.channelId === review.channelId).sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id))[0] ?? null;
+	return record ? {
+		...record,
+		stale: record.headSha !== review.commit
+	} : null;
+}
 // src/visual-review/protocol.ts
 var REVIEW_PROTOCOL$1 = "enrichlayer.review.v2";
 var VISUAL_REVIEW_LABEL = "visual-review";
@@ -538,8 +785,6 @@ var CONTROL = /[\u0000-\u001f\u007f]/;
 var isVerdict = (value) => VERDICTS.has(value);
 var isDeltaClass = (value) => DELTA_CLASSES.has(value);
 var isSeverity = (value) => SEVERITIES.has(value);
-/** Number.isFinite, as a type guard. */
-var finite = (value) => Number.isFinite(value);
 var tagsNamed = (event, name) => (Array.isArray(event?.tags) ? event.tags : []).filter((tag) => Array.isArray(tag) && tag[0] === name);
 var firstTag = (event, name) => tagsNamed(event, name)[0]?.[1] ?? null;
 var labels = (event) => tagsNamed(event, "t").map((tag) => tag[1]);
@@ -549,9 +794,6 @@ var Unreadable = class extends Error {};
 var fail = (message) => {
 	throw new Unreadable(message);
 };
-var isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-/** `value?.[key]` for a JSON value: an object's field, and undefined for anything else (no JSON array, string, number or boolean has a field of that name). */
-var field = (value, key) => isObject(value) ? value[key] : void 0;
 function text(value, maximum, name, { optional = false, empty = false } = {}) {
 	if (value == null && optional) return null;
 	if (typeof value !== "string" || value.length > maximum || !empty && !value.trim()) fail(`${name} is missing or too long`);
@@ -563,9 +805,9 @@ function textList(value, maximum, name) {
 	return value.map((entry) => text(entry, MAX_TEXT, name));
 }
 function cleanFrame(frame) {
-	const route = field(frame, "route");
-	const viewport = field(frame, "viewport");
-	const digest = field(frame, "sha256");
+	const route = plainFieldOf(frame, "route");
+	const viewport = plainFieldOf(frame, "viewport");
+	const digest = plainFieldOf(frame, "sha256");
 	const sha256 = typeof digest === "string" ? digest.toLowerCase() : "";
 	if (typeof route !== "string" || !route.trim() || route.length > 2048 || CONTROL.test(route) || typeof viewport !== "string" || !VIEWPORT.test(viewport) || !HEX64.test(sha256)) return null;
 	return {
@@ -607,7 +849,7 @@ function frameDecisionContent(frame, decision, note = "") {
 	return detail ? `Rejected the ${title} frame: ${detail}` : `Rejected the ${title} frame.`;
 }
 function frameFile(value, name) {
-	if (!isObject(value)) fail(`${name} frame is missing`);
+	if (!isPlainObject(value)) fail(`${name} frame is missing`);
 	const file = value.file;
 	if (typeof file !== "string" || !file || file.length > 255 || /[/\\]/.test(file) || CONTROL.test(file)) fail(`${name} frame names no attachment`);
 	if (typeof value.sha256 !== "string" || !HEX64.test(value.sha256)) fail(`${name} frame has no SHA-256`);
@@ -620,7 +862,7 @@ function frameFile(value, name) {
 	};
 }
 function shortStrings(value, keys) {
-	if (!isObject(value)) return null;
+	if (!isPlainObject(value)) return null;
 	const out = {};
 	for (const key of keys) {
 		const entry = value[key];
@@ -629,10 +871,10 @@ function shortStrings(value, keys) {
 	return out;
 }
 function validFindingRegion(region, frame) {
-	return Boolean(isObject(region) && frame.width && frame.height && finite(region.x) && finite(region.y) && finite(region.width) && finite(region.height) && region.x >= 0 && region.y >= 0 && region.width > 0 && region.height > 0 && region.x + region.width <= frame.width && region.y + region.height <= frame.height);
+	return Boolean(isPlainObject(region) && frame.width && frame.height && isFiniteNumber(region.x) && isFiniteNumber(region.y) && isFiniteNumber(region.width) && isFiniteNumber(region.height) && region.x >= 0 && region.y >= 0 && region.width > 0 && region.height > 0 && region.x + region.width <= frame.width && region.y + region.height <= frame.height);
 }
 function parseShot(value) {
-	if (!isObject(value)) fail("a shot is not an object");
+	if (!isPlainObject(value)) fail("a shot is not an object");
 	const route = text(value.route, 2048, "route");
 	const viewport = text(value.viewport, 64, "viewport");
 	const after = frameFile(value.after, "after");
@@ -643,7 +885,7 @@ function parseShot(value) {
 	})) fail("a shot has an invalid route or viewport");
 	let baselineReplanned = null;
 	if (value.baselineReplanned != null) {
-		if (!isObject(value.baselineReplanned)) fail("baselineReplanned is not an object");
+		if (!isPlainObject(value.baselineReplanned)) fail("baselineReplanned is not an object");
 		const replanned = {
 			...shortStrings(value.baselineReplanned, [
 				"label",
@@ -680,7 +922,7 @@ function parseShot(value) {
 		reviewVerdict: isVerdict(value.reviewVerdict) ? value.reviewVerdict : null,
 		reasons: textList(value.reasons, MAX_LIST, "reasons"),
 		findings: findings.map((finding) => {
-			if (!isObject(finding) || !isSeverity(finding.severity)) fail("a finding has no known severity");
+			if (!isPlainObject(finding) || !isSeverity(finding.severity)) fail("a finding has no known severity");
 			return {
 				description: text(finding.description, MAX_TEXT, "finding description"),
 				dimension: text(finding.dimension, 200, "finding dimension", { optional: true }),
@@ -703,8 +945,8 @@ function parseShot(value) {
 }
 /** A pin's position when both its coordinates are finite numbers. */
 var pinRegion = (region) => {
-	const x = field(region, "x"), y = field(region, "y");
-	return finite(x) && finite(y) ? { region: {
+	const x = plainFieldOf(region, "x"), y = plainFieldOf(region, "y");
+	return isFiniteNumber(x) && isFiniteNumber(y) ? { region: {
 		x,
 		y
 	} } : {};
@@ -712,10 +954,10 @@ var pinRegion = (region) => {
 /** The improvement run's scope notes: at most 200 strings of at most 4,000 characters. */
 var scopeNotes = (notes) => Array.isArray(notes) ? notes.filter((s) => typeof s === "string" && s.length <= 4e3).slice(0, 200) : [];
 function parseSupporting(value) {
-	if (!value || !isObject(value)) return null;
+	if (!value || !isPlainObject(value)) return null;
 	const list = (array, parse) => Array.isArray(array) ? array.slice(0, 200).flatMap((entry) => {
 		try {
-			return isObject(entry) ? [parse(entry)] : [];
+			return isPlainObject(entry) ? [parse(entry)] : [];
 		} catch (error) {
 			if (error instanceof Unreadable) return [];
 			throw error;
@@ -742,7 +984,7 @@ function parseSupporting(value) {
 		})),
 		qa: {
 			...shortStrings(value.qa, ["status"]),
-			actions: list(field(value.qa, "actions"), (entry) => shortStrings(entry, [
+			actions: list(plainFieldOf(value.qa, "actions"), (entry) => shortStrings(entry, [
 				"workflow",
 				"viewport",
 				"routePath",
@@ -753,7 +995,7 @@ function parseSupporting(value) {
 			]))
 		},
 		improveRun: {
-			rounds: list(field(value.improveRun, "rounds"), (entry) => ({
+			rounds: list(plainFieldOf(value.improveRun, "rounds"), (entry) => ({
 				...shortStrings(entry, ["agent", "overallVerdict"]),
 				...counts(entry, [
 					"round",
@@ -763,9 +1005,9 @@ function parseSupporting(value) {
 					"qaActionCount"
 				])
 			})),
-			diffScopeNotes: scopeNotes(field(value.improveRun, "diffScopeNotes"))
+			diffScopeNotes: scopeNotes(plainFieldOf(value.improveRun, "diffScopeNotes"))
 		},
-		existingFeedback: isObject(value.existingFeedback) ? {
+		existingFeedback: isPlainObject(value.existingFeedback) ? {
 			...shortStrings(value.existingFeedback, ["verdict", "summary"]),
 			...counts(value.existingFeedback, ["pinCount", "findingResponseCount"]),
 			pins: list(value.existingFeedback.pins, (p) => ({
@@ -797,15 +1039,15 @@ function parseVisualReviewDocument(value) {
 				fail("the record is not JSON");
 			}
 		}
-		if (!isObject(value) || value.version !== 1 || value.kind !== "enrichlayer.visual-review") fail("the record is not a version 1 visual review");
+		if (!isPlainObject(value) || value.version !== 1 || value.kind !== "enrichlayer.visual-review") fail("the record is not a version 1 visual review");
 		const change = value.change;
-		if (!isObject(change) || typeof change.commit !== "string" || !COMMIT.test(change.commit)) fail("the record names no captured commit");
+		if (!isPlainObject(change) || typeof change.commit !== "string" || !COMMIT.test(change.commit)) fail("the record names no captured commit");
 		if (!Array.isArray(value.shots) || value.shots.length > 200) fail("the record has no bounded shot list");
 		const mechanics = value.mechanics == null ? [] : value.mechanics;
 		if (!Array.isArray(mechanics) || mechanics.length > 500) fail("mechanics is not a bounded list");
 		let rejection = null;
 		if (value.rejection != null) {
-			if (!isObject(value.rejection) || !isRejectionCause(value.rejection.cause)) fail("the rejection has no known cause");
+			if (!isPlainObject(value.rejection) || !isRejectionCause(value.rejection.cause)) fail("the rejection has no known cause");
 			rejection = {
 				cause: value.rejection.cause,
 				line: text(value.rejection.line, MAX_TEXT, "rejection line")
@@ -837,7 +1079,7 @@ function parseVisualReviewDocument(value) {
 				skippedShots,
 				...value.supporting ? { supporting: parseSupporting(value.supporting) } : {},
 				mechanics: mechanics.map((entry) => {
-					if (!isObject(entry) || typeof entry.count !== "number" || !Number.isSafeInteger(entry.count) || entry.count < 0) fail("a mechanics row is malformed");
+					if (!isPlainObject(entry) || typeof entry.count !== "number" || !Number.isSafeInteger(entry.count) || entry.count < 0) fail("a mechanics row is malformed");
 					return {
 						frame: text(entry.frame, 300, "mechanics frame"),
 						code: text(entry.code, 200, "mechanics code"),
@@ -1062,180 +1304,6 @@ function frameRejectionNotice(rollup) {
 	if (!count) return null;
 	return count === 1 ? "You rejected 1 frame. Request changes, or accept the frame to withdraw the rejection." : `You rejected ${count} frames. Request changes, or accept the frames to withdraw the rejections.`;
 }
-// src/service-keys.ts
-var CHANGE_STATUS_TYPE = "enrichlayer.change_status.v1";
-var SERVICE_CONFIG_TYPE = "enrichlayer.service_keys.v1";
-var SERVICE_CONFIG_STORAGE = "enrichlayer.review.service-keys.dev.v1";
-var SERVICE_ROOT_KEYS = [];
-var SERVICE_KEY_CHANNEL = null;
-var SERVICE_KEYS = [];
-var CI_STATES = /* @__PURE__ */ new Set([
-	"queued",
-	"running",
-	"passed",
-	"failed",
-	"cancelled",
-	"interrupted"
-]);
-var TASK_STATES = /* @__PURE__ */ new Set([
-	"would_execute",
-	"reused",
-	"blocked",
-	"executed",
-	"passed",
-	"failed",
-	"refused",
-	"cancelled",
-	"indeterminate"
-]);
-var GATE_STATES = [
-	"pass",
-	"fail",
-	"waiting"
-];
-var MERGE_STATES = /* @__PURE__ */ new Set([
-	"none",
-	"requested",
-	"merged",
-	"refused"
-]);
-/** Membership of each closed vocabulary, as a type guard (a set or list of strings has no other members). */
-var isCiState = (value) => typeof value === "string" && CI_STATES.has(value);
-var isTaskState = (value) => typeof value === "string" && TASK_STATES.has(value);
-var isGateState = (value) => typeof value === "string" && GATE_STATES.includes(value);
-var isMergeState = (value) => typeof value === "string" && MERGE_STATES.has(value);
-/** A string the pattern matches. */
-var matching = (pattern, value) => typeof value === "string" && pattern.test(value);
-function boundedString(value, maximum, fallback = "") {
-	return typeof value === "string" && value.length <= maximum ? value : fallback;
-}
-function serviceKeyList(value) {
-	if (!Array.isArray(value) || value.length > 64) return null;
-	const keys = [...new Set(value.map((key) => typeof key === "string" ? key.toLowerCase() : ""))];
-	return keys.every((key) => HEX64$1.test(key)) ? keys : null;
-}
-function serviceKeyConfig(event, rootPubkeys) {
-	const roots = new Set((rootPubkeys ?? []).map((key) => key.toLowerCase()));
-	if (event?.kind !== 45010 || !roots.has(event.pubkey?.toLowerCase()) || tag(event, "type") !== "enrichlayer.service_keys.v1" || !HEX64$1.test(event.id ?? "")) return null;
-	try {
-		const value = JSON.parse(event.content);
-		const servicePubkeys = serviceKeyList(field(value, "servicePubkeys"));
-		if (field(value, "version") !== 1 || !servicePubkeys) return null;
-		return {
-			id: event.id,
-			channelId: tag(event, "h"),
-			servicePubkeys,
-			updatedAt: event.created_at
-		};
-	} catch {
-		return null;
-	}
-}
-function directServiceKeys(value) {
-	if (!Array.isArray(value) || value.length > 64) return [];
-	const keys = value.filter((key) => typeof key === "string" && HEX64$1.test(key)).map((key) => key.toLowerCase());
-	return [...new Set(keys)];
-}
-/** The newest service-key configuration among these events that one of the root keys signed, if any. */
-function latestServiceKeyConfig(events, rootPubkeys) {
-	return events.map((event) => serviceKeyConfig(event, rootPubkeys)).filter(truthy).sort((a, b) => b.updatedAt - a.updatedAt)[0];
-}
-function teamServiceTrust(events, rootPubkeys, directKeys = []) {
-	const direct = directServiceKeys(directKeys);
-	if (!Array.isArray(rootPubkeys) || rootPubkeys.length === 0) return direct.length > 0 ? new Set(direct) : null;
-	const current = latestServiceKeyConfig(events ?? [], rootPubkeys);
-	const keys = new Set(current?.servicePubkeys ?? []);
-	for (const key of direct) keys.add(key);
-	return keys;
-}
-function serviceKeyOverride(storage) {
-	try {
-		const value = JSON.parse(storage.getItem("enrichlayer.review.service-keys.dev.v1") ?? "null");
-		if (!isObject(value) || value.development !== true) return null;
-		const rootPubkeys = serviceKeyList(value.rootPubkeys);
-		const servicePubkeys = serviceKeyList(value.servicePubkeys);
-		if (!rootPubkeys || !servicePubkeys || typeof value.channelId !== "string" || value.channelId.length > 128) return null;
-		return {
-			development: true,
-			channelId: value.channelId,
-			rootPubkeys,
-			servicePubkeys
-		};
-	} catch {
-		return null;
-	}
-}
-function parseChangeStatus(event, trustedPubkeys) {
-	const trusted = trustedPubkeys instanceof Set ? trustedPubkeys : new Set(trustedPubkeys ?? []);
-	const changeId = tag(event, "root");
-	if (event?.kind !== 45010 || !HEX64$1.test(event.id ?? "") || !trusted.has(event.pubkey?.toLowerCase()) || tag(event, "type") !== "enrichlayer.change_status.v1" || !matching(HEX64$1, changeId) || !tag(event, "h")) return null;
-	try {
-		const value = JSON.parse(event.content);
-		const ci = field(value, "ci");
-		if (!isObject(value) || value.version !== 1 || value.changeId !== changeId || typeof value.repo !== "string" || !value.repo || value.repo.length > 512 || !matching(COMMIT$1, value.headSha) || !isObject(ci) || !isCiState(ci.state)) return null;
-		const tasks = (Array.isArray(ci.tasks) ? ci.tasks : []).slice(0, 200).map((task) => {
-			const state = field(task, "state");
-			const logUrl = field(task, "logUrl");
-			const startedAt = field(task, "startedAt");
-			const endedAt = field(task, "endedAt");
-			return {
-				name: boundedString(field(task, "name"), 200),
-				state: isTaskState(state) ? state : "indeterminate",
-				detail: boundedString(field(task, "detail"), 4e3),
-				reusedFrom: boundedString(field(task, "reusedFrom"), 200),
-				logExcerpt: boundedString(field(task, "logExcerpt"), 8e3),
-				logUrl: matching(/^https:\/\//, logUrl) ? logUrl : "",
-				startedAt: typeof startedAt === "string" ? startedAt : null,
-				endedAt: typeof endedAt === "string" ? endedAt : null
-			};
-		}).filter((task) => task.name);
-		const gates = (Array.isArray(value.gates) ? value.gates : []).slice(0, 50).map((gate) => {
-			const state = field(gate, "state");
-			return {
-				id: boundedString(field(gate, "id"), 100),
-				state: isGateState(state) ? state : "waiting",
-				reason: boundedString(field(gate, "reason"), 1e3)
-			};
-		}).filter((gate) => gate.id);
-		const mergeState = field(value.merge, "state");
-		const requestedBy = field(value.merge, "requestedBy");
-		const mergeSha = field(value.merge, "mergeSha");
-		const requestHeadSha = field(value.merge, "requestHeadSha");
-		const merge = {
-			state: isMergeState(mergeState) ? mergeState : "none",
-			requestedBy: matching(HEX64$1, requestedBy) ? requestedBy.toLowerCase() : null,
-			mergeSha: matching(COMMIT$1, mergeSha) ? mergeSha : null,
-			requestHeadSha: matching(COMMIT$1, requestHeadSha) ? requestHeadSha : null,
-			reason: boundedString(field(value.merge, "reason"), 4e3)
-		};
-		return {
-			id: event.id,
-			signer: event.pubkey.toLowerCase(),
-			createdAt: event.created_at,
-			channelId: tag(event, "h"),
-			changeId,
-			repo: value.repo,
-			headSha: value.headSha,
-			ci: {
-				state: ci.state,
-				runId: boundedString(ci.runId, 200),
-				updatedAt: boundedString(ci.updatedAt, 100),
-				tasks
-			},
-			gates,
-			merge
-		};
-	} catch {
-		return null;
-	}
-}
-function statusForReview(events, review, trustedPubkeys) {
-	const record = events.map((event) => parseChangeStatus(event, trustedPubkeys)).filter((record) => record?.changeId === review.id && record.channelId === review.channelId).sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id))[0] ?? null;
-	return record ? {
-		...record,
-		stale: record.headSha !== review.commit
-	} : null;
-}
 // src/visual-review/feedback.ts
 var VISUAL_FEEDBACK = "visual-feedback";
 var FEEDBACK_KIND = "enrichlayer.visual-feedback";
@@ -1267,11 +1335,9 @@ var check = (ok, message) => {
 };
 var shortText = (value, max) => typeof value === "string" && value.length <= max;
 var unit = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1;
-/** Whether `value` is one of `list` (Array#includes, as a type guard). */
-var oneOf = (list, value) => list.some((entry) => entry === value);
 /** A disposition's name (a key of DISPOSITIONS). */
 var isDisposition = (value) => typeof value === "string" && Object.hasOwn(DISPOSITIONS, value);
-var isPinKind = (value) => oneOf(PIN_KINDS, value);
+var isPinKind = (value) => isOneOfStrictly(PIN_KINDS, value);
 var emptyVisualFeedback = () => ({
 	version: 1,
 	kind: FEEDBACK_KIND,
@@ -1285,7 +1351,7 @@ function validDeferral(note) {
 	return shortText(note, 4e3) && /\b[A-Z][A-Z0-9]+-\d+\b/.test(note) && note.replace(/\b[A-Z][A-Z0-9]+-\d+\b/g, "").replace(/^[-—:\s]+/, "").trim().length >= 5;
 }
 function validateFeedback(value, document) {
-	check(isObject(value) && value.version === 1 && value.kind === FEEDBACK_KIND && oneOf(VERDICTS2, value.verdict) && shortText(value.summary, 4e3), "Invalid feedback summary or verdict.");
+	check(isPlainObject(value) && value.version === 1 && value.kind === FEEDBACK_KIND && isOneOfStrictly(VERDICTS2, value.verdict) && shortText(value.summary, 4e3), "Invalid feedback summary or verdict.");
 	check(Array.isArray(value.pins) && value.pins.length <= 200 && Array.isArray(value.findingResponses) && value.findingResponses.length <= 500, "Too many feedback entries.");
 	const shots = /* @__PURE__ */ new Map();
 	const shotIds = /* @__PURE__ */ new Set(), repeatedIds = /* @__PURE__ */ new Set();
@@ -1296,9 +1362,9 @@ function validateFeedback(value, document) {
 		if (shot.shotId) shotIds.add(shot.shotId);
 	}
 	function anchor(entry) {
-		const frame = cleanFrame(field(entry, "frame"));
+		const frame = cleanFrame(plainFieldOf(entry, "frame"));
 		const shot = frame && shots.get(frameKey(frame));
-		const shotId = field(entry, "shotId");
+		const shotId = plainFieldOf(entry, "shotId");
 		check(shot && !(shot.shotId !== void 0 && repeatedIds.has(shot.shotId)) && (shotId === void 0 || shotId === shot.shotId), "Feedback does not match a unique captured frame.");
 		return {
 			shot,
@@ -1311,8 +1377,8 @@ function validateFeedback(value, document) {
 	const pinIds = /* @__PURE__ */ new Set();
 	const pins = value.pins.map((pin) => {
 		const { fields } = anchor(pin);
-		const x = field(field(pin, "region"), "x"), y = field(field(pin, "region"), "y");
-		check(isObject(pin) && typeof pin.id === "string" && /^[\w.-]{1,128}$/.test(pin.id) && !pinIds.has(pin.id) && isPinKind(pin.kind) && shortText(pin.comment, 4e3) && pin.comment.trim() && unit(x) && unit(y), "A pin needs a unique ID, a position on the image, and a comment.");
+		const x = plainFieldOf(plainFieldOf(pin, "region"), "x"), y = plainFieldOf(plainFieldOf(pin, "region"), "y");
+		check(isPlainObject(pin) && typeof pin.id === "string" && /^[\w.-]{1,128}$/.test(pin.id) && !pinIds.has(pin.id) && isPinKind(pin.kind) && shortText(pin.comment, 4e3) && pin.comment.trim() && unit(x) && unit(y), "A pin needs a unique ID, a position on the image, and a comment.");
 		pinIds.add(pin.id);
 		return {
 			...fields,
@@ -1328,9 +1394,9 @@ function validateFeedback(value, document) {
 	const answerIds = /* @__PURE__ */ new Set();
 	const findingResponses = value.findingResponses.map((entry) => {
 		const { shot, fields } = anchor(entry);
-		const findingIndex = field(entry, "findingIndex");
+		const findingIndex = plainFieldOf(entry, "findingIndex");
 		const key = findingKey(shot.frame, findingIndex);
-		check(isObject(entry) && typeof findingIndex === "number" && Number.isInteger(findingIndex) && findingIndex >= 0 && findingIndex < shot.findings.length && !answerIds.has(key) && isDisposition(entry.disposition) && (entry.note === void 0 || shortText(entry.note, 4e3)), "Invalid or duplicate finding response.");
+		check(isPlainObject(entry) && typeof findingIndex === "number" && Number.isInteger(findingIndex) && findingIndex >= 0 && findingIndex < shot.findings.length && !answerIds.has(key) && isDisposition(entry.disposition) && (entry.note === void 0 || shortText(entry.note, 4e3)), "Invalid or duplicate finding response.");
 		check(entry.disposition !== "override" || validDeferral(entry.note), "Deferral needs a Linear issue and rationale.");
 		answerIds.add(key);
 		return {
@@ -1351,7 +1417,7 @@ function validateFeedback(value, document) {
 }
 function visualFeedbackInput(context, signer, action, value) {
 	const { review, run, document, actors } = context;
-	check(ID.test(review.id) && ID.test(run.id) && review.commit === run.commit && run.commit === document.change.commit && signer !== void 0 && actors.has(signer) && oneOf(actions, action), "Only an authorized reviewer of this exact captured head can save feedback.");
+	check(ID.test(review.id) && ID.test(run.id) && review.commit === run.commit && run.commit === document.change.commit && signer !== void 0 && actors.has(signer) && isOneOfStrictly(actions, action), "Only an authorized reviewer of this exact captured head can save feedback.");
 	const feedback = validateFeedback(value, document);
 	const content = JSON.stringify(feedback);
 	check(new TextEncoder().encode(content).length <= 6e4, "Feedback exceeds the Buzz message size. Shorten the notes.");
@@ -1388,7 +1454,7 @@ function parseVisualFeedbackEvent(event, context) {
 	if (event?.kind !== 9 || !ID.test(event.id) || !ID.test(event.pubkey) || !Number.isSafeInteger(event.created_at) || !Array.isArray(event.tags) || !shortText(event.content, 6e4) || event.pending || event.delivery && !["seen", "accepted"].includes(event.delivery) || event.audience === "agents" || tags(event, "audience").some((t) => t[1] === "agents") || !exact(event, "h", review.channelId) || !exact(event, "a", review.repoAddress) || !exact(event, "c", review.commit) || !exact(event, "e", review.id, "review") || !exact(event, "e", run.id, "visual-run") || threadId && !feedbackInThread(event, threadId)) return null;
 	const roles = tags(event, "t").map((t) => t[1]);
 	const action = tags(event, "feedback-action")[0]?.[1];
-	if (roles.length !== 2 || !roles.includes("enrichlayer.review.v2") || !roles.includes("visual-feedback") || !exact(event, "feedback-action", action) || !oneOf(actions, action)) return null;
+	if (roles.length !== 2 || !roles.includes("enrichlayer.review.v2") || !roles.includes("visual-feedback") || !exact(event, "feedback-action", action) || !isOneOfStrictly(actions, action)) return null;
 	try {
 		const input = visualFeedbackInput(context, event.pubkey, action, JSON.parse(event.content));
 		return {
@@ -2626,7 +2692,7 @@ function parseBundle(event) {
 	};
 }
 var BUNDLE_DECISIONS = ["bundle-approval", "bundle-changes-requested"];
-var isBundleDecision = (value) => BUNDLE_DECISIONS.includes(value);
+var isBundleDecision = (value) => isOneOf(BUNDLE_DECISIONS, value);
 function bundleVerdictInput(bundle, members, viewer, decision, content, diffIdentities = null) {
 	if (!["bundle-approval", "bundle-changes-requested"].includes(decision)) throw new Error("Unknown bundle decision.");
 	const body = String(content ?? "").trim();
@@ -2779,7 +2845,7 @@ function reviewOpenInput(options) {
 }
 function parseReviewOpen(event, channelId) {
 	if (!event || event.kind !== 9 || !HEX64$1.test(String(event.id ?? ""))) return null;
-	const tags = Array.isArray(event.tags) ? event.tags : [];
+	const tags = list(event.tags);
 	const roles = tags.filter((tag) => tag[0] === "t").map((tag) => tag[1]);
 	if (!roles.includes("review-open") || !roles.includes("enrichlayer.review.v2")) return null;
 	const h = tags.filter((tag) => tag[0] === "h").map((tag) => tag[1]);
@@ -2816,7 +2882,7 @@ function reviewOpenSatisfied(requests, events, servicePubkeys = SERVICE_KEYS) {
 			...servicePubkeys
 		]);
 		if (!isHex64(event?.id) || !isHex64(event?.pubkey) || !trusted.has(event.pubkey)) return false;
-		const tags = Array.isArray(event.tags) ? event.tags : [];
+		const tags = list(event.tags);
 		const exact = (name, value) => {
 			const matches = tags.filter((tag) => tag[0] === name);
 			return matches.length === 1 && matches[0][1] === value;
@@ -3132,7 +3198,7 @@ async function discoverReviews(session, channel) {
 	return (await discoverReviewPage(session, channel)).reviews;
 }
 function reviewRoute(params) {
-	if (!isObject(params)) return null;
+	if (!isPlainObject(params)) return null;
 	const channel = params.channel;
 	const review = params.review;
 	if (typeof channel !== "string" || !channel || channel.length > 128 || typeof review !== "string" || !HEX64$1.test(review)) return null;
@@ -3744,7 +3810,7 @@ function createChannelTools(rt, { OpenThreadButton }) {
 	};
 }
 // src/conversation.ts
-var isFeedbackRecord = (value) => isObject(value) && typeof value.summary === "string" && Array.isArray(value.pins) && Array.isArray(value.findingResponses);
+var isFeedbackRecord = (value) => isPlainObject(value) && typeof value.summary === "string" && Array.isArray(value.pins) && Array.isArray(value.findingResponses);
 /** A message's visual feedback record, or null when its body is not one. */
 function messageFeedback(message) {
 	const body = message?.sourceContent ?? message?.content;
@@ -4552,106 +4618,10 @@ function createDiffView(rt) {
 		FilePicker
 	};
 }
-// src/runtime.ts
-/** An error's message, as the page shows it: an Error's own message, else the fallback, else the value as text. */
-var errorMessage = (cause, fallback) => cause instanceof Error ? cause.message : fallback ?? String(cause);
-function createReviewRuntime(ctx) {
-	const React = ctx.react;
-	const h = React.createElement;
-	const { useEffect, useState } = React;
-	let stylesheet = null;
-	let mountedSurfaces = 0;
-	function useReviewStyles() {
-		useEffect(() => {
-			if (!stylesheet) {
-				stylesheet = document.createElement("style");
-				stylesheet.textContent = REVIEW_CSS + visualReviewStyles + buzz_components_default;
-			}
-			const style = stylesheet;
-			if (mountedSurfaces++ === 0) document.head.appendChild(style);
-			return () => {
-				if (--mountedSurfaces === 0) style.remove();
-			};
-		}, []);
-	}
-	const { useVisualReviewDocument, VisualReviewTab } = createVisualReview(React);
-	/** The relay connection, and its session once it is ready. */
-	function useConnection() {
-		const connection = React.useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot, ctx.relay.snapshot);
-		return {
-			connection,
-			session: connection.status === "ready" ? connection.session : null
-		};
-	}
-	/**
-	* A form's queued action: whether it is running and why it last failed. `run` clears the error, runs the task and
-	* shows the error's message (or the fallback for anything that is not an Error) if it fails.
-	*/
-	function useQueuedAction() {
-		const [busy, setBusy] = useState(false);
-		const [error, setError] = useState("");
-		async function run(task, fallback) {
-			setBusy(true);
-			setError("");
-			try {
-				await task();
-			} catch (cause) {
-				setError(errorMessage(cause, fallback));
-			} finally {
-				setBusy(false);
-			}
-		}
-		return {
-			busy,
-			error,
-			setError,
-			run
-		};
-	}
-	const plus = () => h("svg", {
-		width: 16,
-		height: 16,
-		viewBox: "0 0 16 16",
-		fill: "none",
-		"aria-hidden": true
-	}, h("path", {
-		d: "M8 3v10M3 8h10",
-		stroke: "currentColor",
-		strokeWidth: 1.5,
-		strokeLinecap: "round"
-	}));
-	const decisionIcon = (d) => h("svg", {
-		width: 16,
-		height: 16,
-		viewBox: "0 0 16 16",
-		fill: "none",
-		"aria-hidden": true
-	}, h("path", {
-		d,
-		stroke: "currentColor",
-		strokeWidth: 1.6,
-		strokeLinecap: "round",
-		strokeLinejoin: "round"
-	}));
-	/** A page of the plugin's own, drawn with the plugin's page styles (a loading or error state, or a whole page). */
-	const pageSection = (...children) => h("section", {
-		"data-el-review": "",
-		style: styles.page
-	}, ...children);
-	return {
-		ctx,
-		React,
-		h,
-		useReviewStyles,
-		useConnection,
-		useQueuedAction,
-		useVisualReviewDocument,
-		VisualReviewTab,
-		plus,
-		decisionIcon,
-		pageSection,
-		WorkspaceRefresh: React.createContext(null)
-	};
+// src/standard/errors.ts
+/** An error's message as a page shows it: an Error's message, and any other thrown value as String(value). */
+function errorText(error) {
+	return error instanceof Error ? error.message : String(error);
 }
 // src/page.ts
 function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, DevelopmentKeysNotice, useArtifactEvents, useServiceKeys }) {
@@ -4714,13 +4684,11 @@ function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, C
 		const channels = useSyncExternalStore(session.channels.subscribeList, session.channels.list, session.channels.list);
 		const [initial] = useState(() => {
 			if (route) return route;
-			try {
-				const saved = storageKey && JSON.parse(String(localStorage.getItem(storageKey)));
-				if (isObject(saved) && typeof saved.channel === "string" && saved.channel && saved.channel.length <= 128) return {
-					channel: saved.channel,
-					review: typeof saved.review === "string" && HEX64$1.test(saved.review) ? saved.review : ""
-				};
-			} catch {}
+			const saved = storageKey ? readStoredJson(storageKey) : void 0;
+			if (isPlainObject(saved) && typeof saved.channel === "string" && saved.channel && saved.channel.length <= 128) return {
+				channel: saved.channel,
+				review: typeof saved.review === "string" && HEX64$1.test(saved.review) ? saved.review : ""
+			};
 			return {
 				channel: "",
 				review: ""
@@ -4728,12 +4696,10 @@ function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, C
 		});
 		function remember(channel, review = "") {
 			if (!storageKey) return;
-			try {
-				localStorage.setItem(storageKey, JSON.stringify({
-					channel,
-					review
-				}));
-			} catch {}
+			writeStored(storageKey, JSON.stringify({
+				channel,
+				review
+			}));
 		}
 		const [channelId, setChannelId] = useState(initial.channel);
 		const [pending, setPending] = useState(initial.review);
@@ -4872,7 +4838,7 @@ function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, C
 			}, (error) => {
 				if (!live) return;
 				setPending("");
-				setOpenError(errorMessage(error));
+				setOpenError(errorText(error));
 				if (error instanceof ReviewUnavailable) remember(channel);
 			});
 			return () => {
@@ -4923,7 +4889,7 @@ function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, C
 				});
 			}, (error) => {
 				if (!current) return;
-				const message = errorMessage(error);
+				const message = errorText(error);
 				setResult((previous) => older && previous ? {
 					...previous,
 					loadingOlder: false,
@@ -5222,7 +5188,7 @@ function createThreadViews(rt, { Workspace }) {
 					if ((await navigation(ctx)?.open?.(target))?.status !== "opened") throw new Error("Buzz could not open this thread in the current community.");
 					setError("");
 				} catch (cause) {
-					setError(errorMessage(cause));
+					setError(errorText(cause));
 				}
 			} : void 0
 		}, children), error && h("span", { role: "alert" }, error));
@@ -5248,7 +5214,7 @@ function createThreadViews(rt, { Workspace }) {
 			}, (error) => {
 				if (live) setState({
 					intent,
-					error: errorMessage(error)
+					error: errorText(error)
 				});
 			});
 			return () => {
@@ -5326,7 +5292,7 @@ function createThreadViews(rt, { Workspace }) {
 					refreshAnchor();
 				}
 			} catch (error) {
-				if (active.current) setNotice(errorMessage(error));
+				if (active.current) setNotice(errorText(error));
 			} finally {
 				creating.current = false;
 				if (active.current) setBusy(false);
@@ -5463,7 +5429,7 @@ function createPanels(rt, { Workspace, ProviderReview, useArtifactEvents, useSer
 			})().catch((cause) => {
 				if (live) setState({
 					intent,
-					error: errorMessage(cause)
+					error: errorText(cause)
 				});
 			});
 			return () => {
@@ -5501,7 +5467,7 @@ function createPanels(rt, { Workspace, ProviderReview, useArtifactEvents, useSer
 						}
 					}))?.status !== "opened") throw new Error("Buzz could not open the bundle member.");
 				} catch (cause) {
-					setError(errorMessage(cause));
+					setError(errorText(cause));
 				}
 			}
 		}));
@@ -5598,7 +5564,7 @@ function createPanels(rt, { Workspace, ProviderReview, useArtifactEvents, useSer
 	};
 }
 // src/provider-review.ts
-var isReviewPass = (value) => isObject(value) && Array.isArray(value.hashes);
+var isReviewPass = (value) => isPlainObject(value) && Array.isArray(value.hashes);
 /** A provider anchor's line field: `oldLine` or `newLine`, as `side + "Line"`. */
 var lineKey = (side) => side === "old" ? "oldLine" : "newLine";
 function createProviderReview(rt, { CommentForm, FileDiff }) {
@@ -5669,7 +5635,7 @@ function createProviderReview(rt, { CommentForm, FileDiff }) {
 				return true;
 			} catch (e) {
 				if (input.action === "read") setData(null);
-				setNotice(errorMessage(e) + " Check the desktop review helper and refresh.");
+				setNotice(errorText(e) + " Check the desktop review helper and refresh.");
 				return false;
 			} finally {
 				running.current = false;
@@ -5723,12 +5689,8 @@ function createProviderReview(rt, { CommentForm, FileDiff }) {
 				head: data.head,
 				hashes: fingerprints.hashes
 			};
-			try {
-				localStorage.setItem(fingerprints.key, JSON.stringify(pass));
-				setBaseline(pass);
-			} catch {
-				setNotice("Cannot save your place on this device.");
-			}
+			if (writeStored(fingerprints.key, JSON.stringify(pass))) setBaseline(pass);
+			else setNotice("Cannot save your place on this device.");
 		}
 		const comment = (id, label) => data?.writable && (reply === id ? h(CommentForm, {
 			key: id,
@@ -5811,15 +5773,110 @@ function createProviderReview(rt, { CommentForm, FileDiff }) {
 	}
 	return { ProviderReview };
 }
-// src/storage.ts
-var isViewedScope = (entry) => isObject(entry) && typeof entry.scope === "string" && typeof entry.digest === "string" && Array.isArray(entry.files) && entry.files.every((file) => typeof file === "string");
-function viewedScopes(storage) {
-	try {
-		const value = JSON.parse(storage.getItem("enrichlayer.review.viewed.v1") ?? "[]");
-		return Array.isArray(value) ? value.filter(isViewedScope) : [];
-	} catch {
-		return [];
+// src/runtime.ts
+function createReviewRuntime(ctx) {
+	const React = ctx.react;
+	const h = React.createElement;
+	const { useEffect, useState } = React;
+	let stylesheet = null;
+	let mountedSurfaces = 0;
+	function useReviewStyles() {
+		useEffect(() => {
+			if (!stylesheet) {
+				stylesheet = document.createElement("style");
+				stylesheet.textContent = REVIEW_CSS + visualReviewStyles + buzz_components_default;
+			}
+			const style = stylesheet;
+			if (mountedSurfaces++ === 0) document.head.appendChild(style);
+			return () => {
+				if (--mountedSurfaces === 0) style.remove();
+			};
+		}, []);
 	}
+	const { useVisualReviewDocument, VisualReviewTab } = createVisualReview(React);
+	/** The relay connection, and its session once it is ready. */
+	function useConnection() {
+		const connection = React.useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot, ctx.relay.snapshot);
+		return {
+			connection,
+			session: connection.status === "ready" ? connection.session : null
+		};
+	}
+	/**
+	* A form's queued action: whether it is running and why it last failed. `run` clears the error, runs the task and
+	* shows the error's message if it fails (with a fallback, anything thrown that is not an Error shows the fallback).
+	*/
+	function useQueuedAction() {
+		const [busy, setBusy] = useState(false);
+		const [error, setError] = useState("");
+		async function run(task, fallback) {
+			setBusy(true);
+			setError("");
+			try {
+				await task();
+			} catch (cause) {
+				setError(fallback !== void 0 && !(cause instanceof Error) ? fallback : errorText(cause));
+			} finally {
+				setBusy(false);
+			}
+		}
+		return {
+			busy,
+			error,
+			setError,
+			run
+		};
+	}
+	const plus = () => h("svg", {
+		width: 16,
+		height: 16,
+		viewBox: "0 0 16 16",
+		fill: "none",
+		"aria-hidden": true
+	}, h("path", {
+		d: "M8 3v10M3 8h10",
+		stroke: "currentColor",
+		strokeWidth: 1.5,
+		strokeLinecap: "round"
+	}));
+	const decisionIcon = (d) => h("svg", {
+		width: 16,
+		height: 16,
+		viewBox: "0 0 16 16",
+		fill: "none",
+		"aria-hidden": true
+	}, h("path", {
+		d,
+		stroke: "currentColor",
+		strokeWidth: 1.6,
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}));
+	/** A page of the plugin's own, drawn with the plugin's page styles (a loading or error state, or a whole page). */
+	const pageSection = (...children) => h("section", {
+		"data-el-review": "",
+		style: styles.page
+	}, ...children);
+	return {
+		ctx,
+		React,
+		h,
+		useReviewStyles,
+		useConnection,
+		useQueuedAction,
+		useVisualReviewDocument,
+		VisualReviewTab,
+		plus,
+		decisionIcon,
+		pageSection,
+		WorkspaceRefresh: React.createContext(null)
+	};
+}
+// src/storage.ts
+var isViewedScope = (entry) => isPlainObject(entry) && typeof entry.scope === "string" && typeof entry.digest === "string" && Array.isArray(entry.files) && entry.files.every((file) => typeof file === "string");
+function viewedScopes(storage) {
+	const value = readStoredJson(VIEWED_STORAGE, storage);
+	return Array.isArray(value) ? value.filter(isViewedScope) : [];
 }
 function viewedFiles(storage, scope, digest) {
 	const entry = viewedScopes(storage).find((entry) => entry.scope === scope && entry.digest === digest);
@@ -5838,12 +5895,8 @@ function markFileViewed(storage, scope, digest, filePath) {
 }
 /** Each repository's checkout directory, by repository address; the values are as stored, checked where read. */
 function readCheckouts() {
-	try {
-		const value = JSON.parse(localStorage.getItem("enrichlayer.review.checkouts.v1") ?? "{}");
-		return isObject(value) ? value : {};
-	} catch {
-		return {};
-	}
+	const value = readStoredJson(CHECKOUT_STORAGE);
+	return isPlainObject(value) ? value : {};
 }
 function writeCheckout(repository, directory) {
 	const values = readCheckouts();
@@ -5852,11 +5905,13 @@ function writeCheckout(repository, directory) {
 	localStorage.setItem(CHECKOUT_STORAGE, JSON.stringify(Object.fromEntries(entries)));
 }
 // src/workspace.ts
+/** Where this device remembers the diff layout: "split" or "unified". */
+var DIFF_LAYOUT_STORAGE = "enrichlayer.review.diff-layout.v1";
 /** A repository's remembered checkout directory (writeCheckout stores only strings). */
 var checkoutDirectory = (value) => typeof value === "string" ? value : "";
 /** A loading error's diagnostic (loadLocalDiff puts the checkout's own output in `detail`). */
 var errorDetail = (error) => {
-	const detail = field(error, "detail");
+	const detail = plainFieldOf(error, "detail");
 	return typeof detail === "string" ? detail : void 0;
 };
 function createWorkspace(rt, { Discussion, FileDiff, FilePicker }, { Decision, ReviewRequest, BundleDecision, ChangeStatusPanel, DevelopmentKeysNotice }) {
@@ -5866,13 +5921,7 @@ function createWorkspace(rt, { Discussion, FileDiff, FilePicker }, { Decision, R
 		const [snapshot, setSnapshot] = useState({ status: "loading" });
 		const generation = useRef(0);
 		const [notice, setNotice] = useState("");
-		const [split, setSplit] = useState(() => {
-			try {
-				return localStorage.getItem("enrichlayer.review.diff-layout.v1") === "split";
-			} catch {
-				return false;
-			}
-		});
+		const [split, setSplit] = useState(() => readStored(DIFF_LAYOUT_STORAGE) === "split");
 		const workspaceRef = useRef(null);
 		const [adapter, setAdapter] = useState("jj");
 		const [directory, setDirectory] = useState(() => checkoutDirectory(readCheckouts()[String(tag(root, "a"))]));
@@ -5973,7 +6022,7 @@ function createWorkspace(rt, { Discussion, FileDiff, FilePicker }, { Decision, R
 				if (generation.current === current) setSnapshot((previous) => ({
 					...previous,
 					status: "error",
-					message: errorMessage(error)
+					message: errorText(error)
 				}));
 			}
 		}, [root, session]);
@@ -6069,7 +6118,7 @@ function createWorkspace(rt, { Discussion, FileDiff, FilePicker }, { Decision, R
 				setSnapshot((previous) => ({
 					...previous,
 					status: "error",
-					message: errorMessage(error)
+					message: errorText(error)
 				}));
 				return null;
 			}
@@ -6114,7 +6163,7 @@ function createWorkspace(rt, { Discussion, FileDiff, FilePicker }, { Decision, R
 			} catch (error) {
 				if (diffGeneration.current === current) setDiff({
 					status: "error",
-					message: errorMessage(error),
+					message: errorText(error),
 					detail: errorDetail(error),
 					files: []
 				});
@@ -6156,9 +6205,7 @@ function createWorkspace(rt, { Discussion, FileDiff, FilePicker }, { Decision, R
 				setSearchIndex(Math.max(0, same));
 			}
 			setSplit(next);
-			try {
-				localStorage.setItem("enrichlayer.review.diff-layout.v1", next ? "split" : "unified");
-			} catch {}
+			writeStored(DIFF_LAYOUT_STORAGE, next ? "split" : "unified");
 		}
 		useEffect(() => {
 			if (!search.matches.length) return;

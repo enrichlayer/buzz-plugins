@@ -2,16 +2,17 @@
 // resolutions posted back to the provider.
 import type { ChangeEvent, FocusEvent } from "react";
 import { sha256 } from "./diff";
-import type { ProviderAction } from "./diff-view";
-import type { DiffView } from "./diff-view";
+import type { DiffView, ProviderAction } from "./diff-view";
 import { displayBody, providerCall, reviewFindings, type ForgeLink, type ProviderReview as ProviderReviewData } from "./provider";
-import { errorMessage, type ReviewRuntime } from "./runtime";
+import type { ReviewRuntime } from "./runtime";
+import { errorText } from "./standard/errors";
+import { isPlainObject } from "./standard/json";
+import { writeStored } from "./standard/storage";
 import { styles } from "./styles";
-import { isObject } from "./visual-review/protocol";
 
 /** A review pass remembered on this device: the head it was at and each file patch's fingerprint, as stored. */
 type ReviewPass = Readonly<{ head?: unknown; hashes: readonly unknown[] }>;
-const isReviewPass = (value: unknown): value is ReviewPass => isObject(value) && Array.isArray(value.hashes);
+const isReviewPass = (value: unknown): value is ReviewPass => isPlainObject(value) && Array.isArray(value.hashes);
 /** A provider anchor's line field: `oldLine` or `newLine`, as `side + "Line"`. */
 const lineKey = (side: "old" | "new") => side === "old" ? "oldLine" : "newLine";
 
@@ -63,7 +64,7 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
         return true;
       } catch (e) {
         if (input.action === "read") setData(null);
-        setNotice(errorMessage(e) + " Check the desktop review helper and refresh.");
+        setNotice(errorText(e) + " Check the desktop review helper and refresh.");
         return false;
       } finally {
         running.current = false;
@@ -97,8 +98,8 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
       // The button that calls this is drawn only for a review with its fingerprints.
       if (!data || !fingerprints) return;
       const pass = {head:data.head,hashes:fingerprints.hashes};
-      try { localStorage.setItem(fingerprints.key, JSON.stringify(pass)); setBaseline(pass); }
-      catch { setNotice("Cannot save your place on this device."); }
+      if (writeStored(fingerprints.key, JSON.stringify(pass))) setBaseline(pass);
+      else setNotice("Cannot save your place on this device.");
     }
     // Comment controls are drawn inside the review, so its data is there.
     const comment = (id: string, label: string) => data?.writable && (reply === id

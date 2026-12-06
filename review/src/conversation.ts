@@ -9,16 +9,16 @@ import { providerLinks, providerTarget, type ForgeLink } from "./provider";
 import type { RelayHooks } from "./relay-hooks";
 import { parseReviewOpen } from "./review-open";
 import type { ReviewRuntime } from "./runtime";
+import { isPlainObject } from "./standard/json";
 import { styles } from "./styles";
 import type { ThreadViews } from "./thread";
 import type { ReadFilter, RelaySession, SignedEvent, ThreadReview } from "./types";
 import * as VisualReview from "./visual-review";
-import { isObject } from "./visual-review/protocol";
 
 /** A visual feedback record as the conversation shows it: its summary and how many pins and responses it has. */
 type FeedbackRecord = Readonly<{ summary: string; pins: readonly unknown[]; findingResponses: readonly unknown[] }>;
 // Anything else is not a record (before, reading a field of null threw, and the catch answered null for it too).
-const isFeedbackRecord = (value: unknown): value is FeedbackRecord => isObject(value) &&
+const isFeedbackRecord = (value: unknown): value is FeedbackRecord => isPlainObject(value) &&
   typeof value.summary === "string" && Array.isArray(value.pins) && Array.isArray(value.findingResponses);
 /** A message's visual feedback record, or null when its body is not one. */
 export function messageFeedback(message: Readonly<{ sourceContent?: string; content?: string }> | null | undefined) {

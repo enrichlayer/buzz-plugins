@@ -3,6 +3,7 @@ import { COMMIT, HEX64, REVIEW_PROTOCOL } from "./constants";
 import { isStockReview, roles, tag, tags } from "./events";
 import { truthy } from "./guards";
 import { isActor, ownerFromAddress, reviewActors } from "./model";
+import { isOneOf } from "./standard/json";
 import type { BundleDecisionKind, DiffIdentities, EventInput, Review, ReviewBundle, SignedEvent } from "./types";
 
 export function parseBundle(event: SignedEvent | null | undefined): ReviewBundle | null {
@@ -24,8 +25,8 @@ export function parseBundle(event: SignedEvent | null | undefined): ReviewBundle
   };
 }
 
-const BUNDLE_DECISIONS: readonly string[] = ["bundle-approval", "bundle-changes-requested"] satisfies BundleDecisionKind[];
-const isBundleDecision = (value: string): value is BundleDecisionKind => BUNDLE_DECISIONS.includes(value);
+const BUNDLE_DECISIONS: readonly BundleDecisionKind[] = ["bundle-approval", "bundle-changes-requested"];
+const isBundleDecision = (value: string): value is BundleDecisionKind => isOneOf(BUNDLE_DECISIONS, value);
 
 export function bundleVerdictInput(bundle: ReviewBundle, members: readonly Review[], viewer: string | null | undefined, decision: BundleDecisionKind, content: string | null | undefined, diffIdentities: DiffIdentities | null = null): EventInput {
   if (!["bundle-approval", "bundle-changes-requested"].includes(decision)) {

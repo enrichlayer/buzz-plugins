@@ -1,5 +1,6 @@
 // The visual review protocol: the signed message that publishes a capture run, its visual-review.json record,
 // frame anchors and the per-frame accept/reject decisions reviewers sign beside their verdict.
+import { isFiniteNumber, isPlainObject, plainFieldOf, type JsonObject } from "../standard/json";
 import type {
   Attachment, DeltaClass, DiffIdentity, Frame, FrameComment, FrameDecision, FrameDecisionMap, FrameFile, FrameRollup,
   FrameState, FrameStatus, LoadedDocument, MechanicsRow, ParsedDocument, Region, ResolvedMedia, Severity, Shot,
@@ -32,8 +33,6 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 const isVerdict = (value: unknown): value is Verdict => VERDICTS.has(value);
 const isDeltaClass = (value: unknown): value is DeltaClass => DELTA_CLASSES.has(value);
 const isSeverity = (value: unknown): value is Severity => SEVERITIES.has(value);
-/** Number.isFinite, as a type guard. */
-const finite = (value: unknown): value is number => Number.isFinite(value);
 
 /** A tagged event: its tags are string lists by the relay's contract, still checked before use. */
 export type Tagged = Readonly<{ tags?: readonly (readonly string[])[] }> | null | undefined;
@@ -49,11 +48,6 @@ const Unreadable = class extends Error {
 const fail: (message: string) => never = (message) => {
   throw new Unreadable(message);
 };
-/** A JSON object (not an array), read field by field. */
-export type JsonObject = Readonly<Record<string, unknown>>;
-export const isObject = (value: unknown): value is JsonObject => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-/** `value?.[key]` for a JSON value: an object's field, and undefined for anything else (no JSON array, string, number or boolean has a field of that name). */
-export const field = (value: unknown, key: string): unknown => isObject(value) ? value[key] : undefined;
 
 type TextOptions = Readonly<{ optional?: boolean; empty?: boolean }>;
 function text(value: unknown, maximum: number, name: string, options: TextOptions & Readonly<{ optional: true }>): string | null;
@@ -69,9 +63,9 @@ function textList(value: unknown, maximum: number, name: string) {
   return value.map((entry) => text(entry, MAX_TEXT, name));
 }
 export function cleanFrame(frame: unknown): Frame | null {
-  const route = field(frame, "route");
-  const viewport = field(frame, "viewport");
-  const digest = field(frame, "sha256");
+  const route = plainFieldOf(frame, "route");
+  const viewport = plainFieldOf(frame, "viewport");
+  const digest = plainFieldOf(frame, "sha256");
   const sha256 = typeof digest === "string" ? digest.toLowerCase() : "";
   if (typeof route !== "string" || !route.trim() || route.length > 2048 || CONTROL.test(route) || typeof viewport !== "string" || !VIEWPORT.test(viewport) || !HEX64.test(sha256)) return null;
   return { route, viewport, sha256 };
@@ -98,7 +92,7 @@ export function frameDecisionContent(frame: Frame, decision: FrameDecision, note
   return detail ? `Rejected the ${title} frame: ${detail}` : `Rejected the ${title} frame.`;
 }
 function frameFile(value: unknown, name: string): FrameFile {
-  if (!isObject(value)) fail(`${name} frame is missing`);
+  if (!isPlainObject(value)) fail(`${name} frame is missing`);
   const file = value.file;
   if (typeof file !== "string" || !file || file.length > 255 || /[/\\]/.test(file) || CONTROL.test(file)) fail(`${name} frame names no attachment`);
   if (typeof value.sha256 !== "string" || !HEX64.test(value.sha256)) fail(`${name} frame has no SHA-256`);
@@ -109,7 +103,7 @@ function frameFile(value: unknown, name: string): FrameFile {
 function shortStrings<K extends string>(value: JsonObject, keys: readonly K[]): Partial<Record<K, string>>;
 function shortStrings<K extends string>(value: unknown, keys: readonly K[]): Partial<Record<K, string>> | null;
 function shortStrings<K extends string>(value: unknown, keys: readonly K[]) {
-  if (!isObject(value)) return null;
+  if (!isPlainObject(value)) return null;
   const out: Partial<Record<K, string>> = {};
   for (const key of keys) {
     const entry = value[key];
@@ -119,18 +113,18 @@ function shortStrings<K extends string>(value: unknown, keys: readonly K[]) {
 }
 function validFindingRegion(region: unknown, frame: FrameFile): region is Region {
   // Every call reads only whether this holds.
-  return Boolean(isObject(region) && frame.width && frame.height && finite(region.x) && finite(region.y) && finite(region.width) && finite(region.height) &&
+  return Boolean(isPlainObject(region) && frame.width && frame.height && isFiniteNumber(region.x) && isFiniteNumber(region.y) && isFiniteNumber(region.width) && isFiniteNumber(region.height) &&
     region.x >= 0 && region.y >= 0 && region.width > 0 && region.height > 0 && region.x + region.width <= frame.width && region.y + region.height <= frame.height);
 }
 function parseShot(value: unknown): Shot {
-  if (!isObject(value)) fail("a shot is not an object");
+  if (!isPlainObject(value)) fail("a shot is not an object");
   const route = text(value.route, 2048, "route");
   const viewport = text(value.viewport, 64, "viewport");
   const after = frameFile(value.after, "after");
   if (!cleanFrame({ route, viewport, sha256: after.sha256 })) fail("a shot has an invalid route or viewport");
   let baselineReplanned = null;
   if (value.baselineReplanned != null) {
-    if (!isObject(value.baselineReplanned)) fail("baselineReplanned is not an object");
+    if (!isPlainObject(value.baselineReplanned)) fail("baselineReplanned is not an object");
     const replanned = {
       ...shortStrings(value.baselineReplanned, ["label", "verdict", "reason", "shotId"]),
       decision: shortStrings(value.baselineReplanned.decision, ["decision", "mode", "reason"]),
@@ -154,7 +148,7 @@ function parseShot(value: unknown): Shot {
     reviewVerdict: isVerdict(value.reviewVerdict) ? value.reviewVerdict : null,
     reasons: textList(value.reasons, MAX_LIST, "reasons"),
     findings: findings.map((finding): ShotFinding => {
-      if (!isObject(finding) || !isSeverity(finding.severity)) fail("a finding has no known severity");
+      if (!isPlainObject(finding) || !isSeverity(finding.severity)) fail("a finding has no known severity");
       return {
         description: text(finding.description, MAX_TEXT, "finding description"),
         dimension: text(finding.dimension, 200, "finding dimension", { optional: true }),
@@ -173,17 +167,17 @@ function parseShot(value: unknown): Shot {
 }
 /** A pin's position when both its coordinates are finite numbers. */
 const pinRegion = (region: unknown) => {
-  const x = field(region, "x"), y = field(region, "y");
-  return finite(x) && finite(y) ? { region: { x, y } } : {};
+  const x = plainFieldOf(region, "x"), y = plainFieldOf(region, "y");
+  return isFiniteNumber(x) && isFiniteNumber(y) ? { region: { x, y } } : {};
 };
 /** The improvement run's scope notes: at most 200 strings of at most 4,000 characters. */
 const scopeNotes = (notes: unknown) =>
   Array.isArray(notes) ? notes.filter((s): s is string => typeof s === "string" && s.length <= 4e3).slice(0, 200) : [];
 function parseSupporting(value: unknown): Supporting | null {
-  if (!value || !isObject(value)) return null;
+  if (!value || !isPlainObject(value)) return null;
   const list = <T>(array: unknown, parse: (entry: JsonObject) => T): T[] => Array.isArray(array) ? array.slice(0, 200).flatMap((entry) => {
     try {
-      return isObject(entry) ? [parse(entry)] : [];
+      return isPlainObject(entry) ? [parse(entry)] : [];
     } catch (error) {
       if (error instanceof Unreadable) return [];
       throw error;
@@ -205,15 +199,15 @@ function parseSupporting(value: unknown): Supporting | null {
       ...entry.poster ? { poster: frameFile(entry.poster, "poster") } : {},
       ...counts(entry, ["durationMs"])
     })),
-    qa: { ...shortStrings(value.qa, ["status"]), actions: list(field(value.qa, "actions"), (entry) => shortStrings(entry, ["workflow", "viewport", "routePath", "state", "kind", "status", "error"])) },
+    qa: { ...shortStrings(value.qa, ["status"]), actions: list(plainFieldOf(value.qa, "actions"), (entry) => shortStrings(entry, ["workflow", "viewport", "routePath", "state", "kind", "status", "error"])) },
     improveRun: {
-      rounds: list(field(value.improveRun, "rounds"), (entry) => ({
+      rounds: list(plainFieldOf(value.improveRun, "rounds"), (entry) => ({
         ...shortStrings(entry, ["agent", "overallVerdict"]),
         ...counts(entry, ["round", "shotCount", "actionableFindingCount", "waivedFindingCount", "qaActionCount"])
       })),
-      diffScopeNotes: scopeNotes(field(value.improveRun, "diffScopeNotes"))
+      diffScopeNotes: scopeNotes(plainFieldOf(value.improveRun, "diffScopeNotes"))
     },
-    existingFeedback: isObject(value.existingFeedback) ? {
+    existingFeedback: isPlainObject(value.existingFeedback) ? {
       ...shortStrings(value.existingFeedback, ["verdict", "summary"]),
       ...counts(value.existingFeedback, ["pinCount", "findingResponseCount"]),
       pins: list(value.existingFeedback.pins, (p) => ({
@@ -242,15 +236,15 @@ export function parseVisualReviewDocument(value: unknown): ParsedDocument {
         fail("the record is not JSON");
       }
     }
-    if (!isObject(value) || value.version !== 1 || value.kind !== VISUAL_REVIEW_KIND) fail("the record is not a version 1 visual review");
+    if (!isPlainObject(value) || value.version !== 1 || value.kind !== VISUAL_REVIEW_KIND) fail("the record is not a version 1 visual review");
     const change = value.change;
-    if (!isObject(change) || typeof change.commit !== "string" || !COMMIT.test(change.commit)) fail("the record names no captured commit");
+    if (!isPlainObject(change) || typeof change.commit !== "string" || !COMMIT.test(change.commit)) fail("the record names no captured commit");
     if (!Array.isArray(value.shots) || value.shots.length > MAX_SHOTS) fail("the record has no bounded shot list");
     const mechanics = value.mechanics == null ? [] : value.mechanics;
     if (!Array.isArray(mechanics) || mechanics.length > MAX_MECHANICS) fail("mechanics is not a bounded list");
     let rejection = null;
     if (value.rejection != null) {
-      if (!isObject(value.rejection) || !isRejectionCause(value.rejection.cause)) fail("the rejection has no known cause");
+      if (!isPlainObject(value.rejection) || !isRejectionCause(value.rejection.cause)) fail("the rejection has no known cause");
       rejection = { cause: value.rejection.cause, line: text(value.rejection.line, MAX_TEXT, "rejection line") };
     }
     const shots = [];
@@ -281,7 +275,7 @@ export function parseVisualReviewDocument(value: unknown): ParsedDocument {
         skippedShots,
         ...value.supporting ? { supporting: parseSupporting(value.supporting) } : {},
         mechanics: mechanics.map((entry): MechanicsRow => {
-          if (!isObject(entry) || typeof entry.count !== "number" || !Number.isSafeInteger(entry.count) || entry.count < 0) fail("a mechanics row is malformed");
+          if (!isPlainObject(entry) || typeof entry.count !== "number" || !Number.isSafeInteger(entry.count) || entry.count < 0) fail("a mechanics row is malformed");
           return { frame: text(entry.frame, 300, "mechanics frame"), code: text(entry.code, 200, "mechanics code"), count: entry.count };
         })
       }

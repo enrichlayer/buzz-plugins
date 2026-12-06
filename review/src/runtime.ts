@@ -2,13 +2,10 @@
 // stylesheet, the relay connection, the visual review components, and the small helpers each surface draws with.
 import type { Context } from "@buzz/author";
 import type { ReactNode } from "react";
+import { errorText } from "./standard/errors";
 import { BUZZ_COMPONENT_CSS, REVIEW_CSS, styles } from "./styles";
 import type { ReviewThread } from "./types";
 import * as VisualReview from "./visual-review";
-
-/** An error's message, as the page shows it: an Error's own message, else the fallback, else the value as text. */
-export const errorMessage = (cause: unknown, fallback?: string) =>
-  cause instanceof Error ? cause.message : fallback ?? String(cause);
 
 export type ReviewRuntime = ReturnType<typeof createReviewRuntime>;
 
@@ -43,7 +40,7 @@ export function createReviewRuntime(ctx: Context) {
 
   /**
    * A form's queued action: whether it is running and why it last failed. `run` clears the error, runs the task and
-   * shows the error's message (or the fallback for anything that is not an Error) if it fails.
+   * shows the error's message if it fails (with a fallback, anything thrown that is not an Error shows the fallback).
    */
   function useQueuedAction() {
     const [busy, setBusy] = useState(false);
@@ -54,7 +51,7 @@ export function createReviewRuntime(ctx: Context) {
       try {
         await task();
       } catch (cause) {
-        setError(errorMessage(cause, fallback));
+        setError(fallback !== undefined && !(cause instanceof Error) ? fallback : errorText(cause));
       } finally {
         setBusy(false);
       }

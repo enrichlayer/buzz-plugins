@@ -5,7 +5,8 @@ import { THREAD_PANEL, isHex64 } from "./constants";
 import { type ReviewThreadLink, readReviewById, resolveReviewThread, reviewThreadInput, threadAuthors } from "./discovery";
 import { conversation, navigation, type ConversationTarget } from "./host";
 import { isActor } from "./model";
-import { errorMessage, type ReviewRuntime } from "./runtime";
+import type { ReviewRuntime } from "./runtime";
+import { errorText } from "./standard/errors";
 import { styles } from "./styles";
 import type { RelaySession, SignedEvent } from "./types";
 import type { WorkspaceProps, WorkspaceViews } from "./workspace";
@@ -55,7 +56,7 @@ export function createThreadViews(rt: ReviewRuntime, { Workspace }: WorkspaceVie
           const result = await navigation(ctx)?.open?.(target);
           if (result?.status !== "opened") throw new Error("Buzz could not open this thread in the current community.");
           setError("");
-        } catch (cause) { setError(errorMessage(cause)); }
+        } catch (cause) { setError(errorText(cause)); }
       } : undefined }, children),
       error && h("span", { role: "alert" }, error));
   }
@@ -69,7 +70,7 @@ export function createThreadViews(rt: ReviewRuntime, { Workspace }: WorkspaceVie
       let live = true;
       resolveReviewThread(session, root, keys).then((value) => {
         if (live) setState({ intent, ...value });
-      }, (error) => { if (live) setState({ intent, error: errorMessage(error) }); });
+      }, (error) => { if (live) setState({ intent, error: errorText(error) }); });
       return () => { live = false; };
     }, [intent]);
     return state?.intent === intent ? state : null;
@@ -121,7 +122,7 @@ export function createThreadViews(rt: ReviewRuntime, { Workspace }: WorkspaceVie
         try { id = await session.outbox.send(input); } catch (error) { sent.delete(root.id); throw error; }
         sent.set(root.id, id);
         if (active.current) { setNotice("Thread queued. Waiting for relay confirmation."); refreshAnchor(); }
-      } catch (error) { if (active.current) setNotice(errorMessage(error)); }
+      } catch (error) { if (active.current) setNotice(errorText(error)); }
       finally { creating.current = false; if (active.current) setBusy(false); }
     }
     const back = h("button", { type: "button", "data-el-button": "link", onClick: onBack }, "All reviews");

@@ -8,12 +8,14 @@ import { tags } from "./events";
 import { conversation, type ReviewChannel } from "./host";
 import { reviewModel } from "./model";
 import type { RelayHooks } from "./relay-hooks";
-import { errorMessage, type ReviewRuntime } from "./runtime";
+import type { ReviewRuntime } from "./runtime";
 import { CHANGE_STATUS_TYPE, statusForReview, type ReviewStatus } from "./service-keys";
+import { errorText } from "./standard/errors";
+import { isPlainObject } from "./standard/json";
+import { readStoredJson, writeStored } from "./standard/storage";
 import { styles } from "./styles";
 import type { ThreadViews } from "./thread";
 import type { Review, RelaySession, SignedEvent } from "./types";
-import { isObject } from "./visual-review/protocol";
 import type { WorkspaceViews } from "./workspace";
 
 /** What this module draws with from the other modules. */
@@ -96,18 +98,15 @@ export function createReviewsPage(
     const channels = useSyncExternalStore(session.channels.subscribeList, session.channels.list, session.channels.list);
     const [initial] = useState((): Readonly<{ channel: string; review: string }> => {
       if (route) return route;
-      try {
-        // JSON.parse reads its argument as a string, so a missing entry ("null") parses to null.
-        const saved = storageKey && JSON.parse(String(localStorage.getItem(storageKey)));
-        if (isObject(saved) && typeof saved.channel === "string" && saved.channel && saved.channel.length <= 128) {
-          return { channel: saved.channel, review: typeof saved.review === "string" && HEX64.test(saved.review) ? saved.review : "" };
-        }
-      } catch { /* Browser storage can be unavailable. */ }
+      const saved = storageKey ? readStoredJson(storageKey) : undefined;
+      if (isPlainObject(saved) && typeof saved.channel === "string" && saved.channel && saved.channel.length <= 128) {
+        return { channel: saved.channel, review: typeof saved.review === "string" && HEX64.test(saved.review) ? saved.review : "" };
+      }
       return { channel: "", review: "" };
     });
     function remember(channel: string, review = "") {
       if (!storageKey) return;
-      try { localStorage.setItem(storageKey, JSON.stringify({ channel, review })); } catch { /* Optional navigation history. */ }
+      writeStored(storageKey, JSON.stringify({ channel, review })); // Optional navigation history.
     }
     const [channelId, setChannelId] = useState(initial.channel);
     const [pending, setPending] = useState(initial.review);
@@ -224,7 +223,7 @@ export function createReviewsPage(
         (error) => {
           if (!live) return;
           setPending("");
-          setOpenError(errorMessage(error));
+          setOpenError(errorText(error));
           if (error instanceof ReviewUnavailable) remember(channel);
         },
       );
@@ -252,7 +251,7 @@ export function createReviewsPage(
         },
         (error) => {
           if (!current) return;
-          const message = errorMessage(error);
+          const message = errorText(error);
           setResult(previous => older && previous ? { ...previous, loadingOlder: false, moreError: message } :
             { channel, status: "error", message, reviews: [] });
         },

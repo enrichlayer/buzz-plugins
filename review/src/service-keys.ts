@@ -3,8 +3,9 @@
 import { COMMIT, HEX64 } from "./constants";
 import { tag } from "./events";
 import { truthy } from "./guards";
+import { isOneOf, isPlainObject, list, plainFieldOf } from "./standard/json";
+import { readStoredJson } from "./standard/storage";
 import type { SignedEvent } from "./types";
-import { field, isObject } from "./visual-review/protocol";
 
 export const CHANGE_STATUS_TYPE = "enrichlayer.change_status.v1";
 export const SERVICE_CONFIG_TYPE = "enrichlayer.service_keys.v1";
@@ -19,13 +20,13 @@ type GateState = "pass" | "fail" | "waiting";
 type MergeState = "none" | "requested" | "merged" | "refused";
 const CI_STATES: ReadonlySet<string> = new Set<CiState>(["queued", "running", "passed", "failed", "cancelled", "interrupted"]);
 const TASK_STATES: ReadonlySet<string> = new Set<TaskState>(["would_execute", "reused", "blocked", "executed", "passed", "failed", "refused", "cancelled", "indeterminate"]);
-const GATE_STATES: readonly string[] = ["pass", "fail", "waiting"] satisfies GateState[];
+const GATE_STATES: readonly GateState[] = ["pass", "fail", "waiting"];
 const MERGE_STATES: ReadonlySet<string> = new Set<MergeState>(["none", "requested", "merged", "refused"]);
 
 /** Membership of each closed vocabulary, as a type guard (a set or list of strings has no other members). */
 const isCiState = (value: unknown): value is CiState => typeof value === "string" && CI_STATES.has(value);
 const isTaskState = (value: unknown): value is TaskState => typeof value === "string" && TASK_STATES.has(value);
-const isGateState = (value: unknown): value is GateState => typeof value === "string" && GATE_STATES.includes(value);
+const isGateState = (value: unknown): value is GateState => isOneOf(GATE_STATES, value);
 const isMergeState = (value: unknown): value is MergeState => typeof value === "string" && MERGE_STATES.has(value);
 /** A string the pattern matches. */
 const matching = (pattern: RegExp, value: unknown): value is string => typeof value === "string" && pattern.test(value);
@@ -51,8 +52,8 @@ export function serviceKeyConfig(event: SignedEvent | null | undefined, rootPubk
     tag(event, "type") !== SERVICE_CONFIG_TYPE || !HEX64.test(event.id ?? "")) return null;
   try {
     const value = JSON.parse(event.content);
-    const servicePubkeys = serviceKeyList(field(value, "servicePubkeys"));
-    if (field(value, "version") !== 1 || !servicePubkeys) return null;
+    const servicePubkeys = serviceKeyList(plainFieldOf(value, "servicePubkeys"));
+    if (plainFieldOf(value, "version") !== 1 || !servicePubkeys) return null;
     return { id: event.id, channelId: tag(event, "h"), servicePubkeys, updatedAt: event.created_at };
   } catch { return null; }
 }
@@ -96,14 +97,12 @@ export type ServiceKeyOverride = Readonly<{ development: true; channelId: string
 
 // Per-device development configuration is never mistaken for team trust.
 export function serviceKeyOverride(storage: Pick<Storage, "getItem">): ServiceKeyOverride | null {
-  try {
-    const value = JSON.parse(storage.getItem(SERVICE_CONFIG_STORAGE) ?? "null");
-    if (!isObject(value) || value.development !== true) return null;
-    const rootPubkeys = serviceKeyList(value.rootPubkeys);
-    const servicePubkeys = serviceKeyList(value.servicePubkeys);
-    if (!rootPubkeys || !servicePubkeys || typeof value.channelId !== "string" || value.channelId.length > 128) return null;
-    return { development: true, channelId: value.channelId, rootPubkeys, servicePubkeys };
-  } catch { return null; }
+  const value = readStoredJson(SERVICE_CONFIG_STORAGE, storage);
+  if (!isPlainObject(value) || value.development !== true) return null;
+  const rootPubkeys = serviceKeyList(value.rootPubkeys);
+  const servicePubkeys = serviceKeyList(value.servicePubkeys);
+  if (!rootPubkeys || !servicePubkeys || typeof value.channelId !== "string" || value.channelId.length > 128) return null;
+  return { development: true, channelId: value.channelId, rootPubkeys, servicePubkeys };
 }
 
 /** One CI task of a change status. */
@@ -146,44 +145,44 @@ export function parseChangeStatus(event: SignedEvent | null | undefined, trusted
     !matching(HEX64, changeId) || !tag(event, "h")) return null;
   try {
     const value = JSON.parse(event.content);
-    const ci = field(value, "ci");
-    if (!isObject(value) || value.version !== 1 || value.changeId !== changeId ||
+    const ci = plainFieldOf(value, "ci");
+    if (!isPlainObject(value) || value.version !== 1 || value.changeId !== changeId ||
       typeof value.repo !== "string" || !value.repo || value.repo.length > 512 ||
-      !matching(COMMIT, value.headSha) || !isObject(ci) || !isCiState(ci.state)) return null;
-    const tasks = (Array.isArray(ci.tasks) ? ci.tasks : []).slice(0, 200).map((task): CiTask => {
-      const state = field(task, "state");
-      const logUrl = field(task, "logUrl");
-      const startedAt = field(task, "startedAt");
-      const endedAt = field(task, "endedAt");
+      !matching(COMMIT, value.headSha) || !isPlainObject(ci) || !isCiState(ci.state)) return null;
+    const tasks = list(ci.tasks).slice(0, 200).map((task): CiTask => {
+      const state = plainFieldOf(task, "state");
+      const logUrl = plainFieldOf(task, "logUrl");
+      const startedAt = plainFieldOf(task, "startedAt");
+      const endedAt = plainFieldOf(task, "endedAt");
       return {
-        name: boundedString(field(task, "name"), 200),
+        name: boundedString(plainFieldOf(task, "name"), 200),
         state: isTaskState(state) ? state : "indeterminate",
-        detail: boundedString(field(task, "detail"), 4000),
-        reusedFrom: boundedString(field(task, "reusedFrom"), 200),
-        logExcerpt: boundedString(field(task, "logExcerpt"), 8000),
+        detail: boundedString(plainFieldOf(task, "detail"), 4000),
+        reusedFrom: boundedString(plainFieldOf(task, "reusedFrom"), 200),
+        logExcerpt: boundedString(plainFieldOf(task, "logExcerpt"), 8000),
         logUrl: matching(/^https:\/\//, logUrl) ? logUrl : "",
         startedAt: typeof startedAt === "string" ? startedAt : null,
         endedAt: typeof endedAt === "string" ? endedAt : null,
       };
     }).filter((task) => task.name);
-    const gates = (Array.isArray(value.gates) ? value.gates : []).slice(0, 50).map((gate) => {
-      const state = field(gate, "state");
+    const gates = list(value.gates).slice(0, 50).map((gate) => {
+      const state = plainFieldOf(gate, "state");
       return {
-        id: boundedString(field(gate, "id"), 100),
+        id: boundedString(plainFieldOf(gate, "id"), 100),
         state: isGateState(state) ? state : "waiting",
-        reason: boundedString(field(gate, "reason"), 1000),
+        reason: boundedString(plainFieldOf(gate, "reason"), 1000),
       };
     }).filter((gate) => gate.id);
-    const mergeState = field(value.merge, "state");
-    const requestedBy = field(value.merge, "requestedBy");
-    const mergeSha = field(value.merge, "mergeSha");
-    const requestHeadSha = field(value.merge, "requestHeadSha");
+    const mergeState = plainFieldOf(value.merge, "state");
+    const requestedBy = plainFieldOf(value.merge, "requestedBy");
+    const mergeSha = plainFieldOf(value.merge, "mergeSha");
+    const requestHeadSha = plainFieldOf(value.merge, "requestHeadSha");
     const merge = {
       state: isMergeState(mergeState) ? mergeState : "none",
       requestedBy: matching(HEX64, requestedBy) ? requestedBy.toLowerCase() : null,
       mergeSha: matching(COMMIT, mergeSha) ? mergeSha : null,
       requestHeadSha: matching(COMMIT, requestHeadSha) ? requestHeadSha : null,
-      reason: boundedString(field(value.merge, "reason"), 4000),
+      reason: boundedString(plainFieldOf(value.merge, "reason"), 4000),
     };
     return {
       id: event.id,

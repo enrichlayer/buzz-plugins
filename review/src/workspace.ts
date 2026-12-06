@@ -4,8 +4,7 @@ import type { ChangeEvent } from "react";
 import { newestBundleVerdicts, parseBundle, type BundleVerdict } from "./bundles";
 import type { DecisionViews } from "./decisions";
 import { computeDiffIdentity, parseDiff, searchDiff, sha256 } from "./diff";
-import type { Verification } from "./diff-view";
-import type { DiffView } from "./diff-view";
+import type { DiffView, Verification } from "./diff-view";
 import {
   type ScopedReviewFilter, readConfirmedReviews, readFeedMemberHistory, readReviewById, resolveReviewThread, reviewUpdateFilters,
   verifyReviewConversation,
@@ -13,20 +12,24 @@ import {
 import { tag } from "./events";
 import { inChannel, isActor, reviewActors, reviewEventInput, reviewModel, sameAnchor } from "./model";
 import { loadReviewDiff } from "./provider";
-import { errorMessage, type ReviewRuntime } from "./runtime";
+import type { ReviewRuntime } from "./runtime";
 import { statusForReview } from "./service-keys";
+import { errorText } from "./standard/errors";
+import { plainFieldOf } from "./standard/json";
+import { readStored, writeStored } from "./standard/storage";
 import { markFileViewed, readCheckouts, viewedFiles, writeCheckout } from "./storage";
 import { styles } from "./styles";
 import type { DiffFile, DiffIdentities, DiffIdentity, EventInput, Review, ReviewBundle, RelaySession, SignedEvent } from "./types";
 import * as VisualReview from "./visual-review";
-import { field } from "./visual-review/protocol";
 import type { FeedbackAction, FeedbackSubmission, VisualDrafts, VisualFeedback } from "./visual-review/types";
 
+/** Where this device remembers the diff layout: "split" or "unified". */
+const DIFF_LAYOUT_STORAGE = "enrichlayer.review.diff-layout.v1";
 /** A repository's remembered checkout directory (writeCheckout stores only strings). */
 const checkoutDirectory = (value: unknown) => typeof value === "string" ? value : "";
 /** A loading error's diagnostic (loadLocalDiff puts the checkout's own output in `detail`). */
 const errorDetail = (error: unknown) => {
-  const detail = field(error, "detail");
+  const detail = plainFieldOf(error, "detail");
   return typeof detail === "string" ? detail : undefined;
 };
 
@@ -83,10 +86,7 @@ export function createWorkspace(
     const [snapshot, setSnapshot] = useState<WorkspaceSnapshot>({ status: "loading" });
     const generation = useRef(0);
     const [notice, setNotice] = useState("");
-    const [split, setSplit] = useState(() => {
-      try { return localStorage.getItem("enrichlayer.review.diff-layout.v1") === "split"; }
-      catch { return false; }
-    });
+    const [split, setSplit] = useState(() => readStored(DIFF_LAYOUT_STORAGE) === "split");
     const workspaceRef = useRef<HTMLElement>(null);
     const [adapter, setAdapter] = useState("jj");
     const [directory, setDirectory] = useState(() => checkoutDirectory(readCheckouts()[String(tag(root, "a"))]));
@@ -143,7 +143,7 @@ export function createWorkspace(
           related: allRelated, verdictEvents, viewer: session.viewer });
       } catch (error) {
         if (generation.current === current) {
-          setSnapshot((previous) => ({ ...previous, status: "error", message: errorMessage(error) }));
+          setSnapshot((previous) => ({ ...previous, status: "error", message: errorText(error) }));
         }
       }
     }, [root, session]);
@@ -202,7 +202,7 @@ export function createWorkspace(
         return id;
       } catch (error) {
         setNotice("");
-        setSnapshot((previous) => ({ ...previous, status: "error", message: errorMessage(error) }));
+        setSnapshot((previous) => ({ ...previous, status: "error", message: errorText(error) }));
         return null;
       }
     }
@@ -228,7 +228,7 @@ export function createWorkspace(
         setEditingCheckout(false);
         setFilePath((currentPath) => files.some((file) => file.path === currentPath) ? currentPath : files[0]?.path ?? "");
       } catch (error) {
-        if (diffGeneration.current === current) setDiff({ status: "error", message: errorMessage(error), detail: errorDetail(error), files: [] });
+        if (diffGeneration.current === current) setDiff({ status: "error", message: errorText(error), detail: errorDetail(error), files: [] });
       } finally {
         if (diffAbort.current === controller) diffAbort.current = null;
       }
@@ -265,7 +265,7 @@ export function createWorkspace(
         setSearchIndex(Math.max(0, same));
       }
       setSplit(next);
-      try { localStorage.setItem("enrichlayer.review.diff-layout.v1", next ? "split" : "unified"); } catch { /* Optional layout preference. */ }
+      writeStored(DIFF_LAYOUT_STORAGE, next ? "split" : "unified"); // Optional layout preference.
     }
     useEffect(() => {
       if (!search.matches.length) return;

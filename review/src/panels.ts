@@ -7,8 +7,9 @@ import { navigation, type DecisionFeedProps, type PanelProps } from "./host";
 import { providerLinks, providerTarget, type ForgeLink } from "./provider";
 import type { ProviderReviewViews } from "./provider-review";
 import { EMPTY_ARTIFACT_SNAPSHOT, emptyArtifactSnapshot, noopArtifactSubscribe, type RelayHooks } from "./relay-hooks";
-import { errorMessage, type ReviewRuntime } from "./runtime";
+import type { ReviewRuntime } from "./runtime";
 import { CHANGE_STATUS_TYPE } from "./service-keys";
+import { errorText } from "./standard/errors";
 import { threadTarget } from "./thread";
 import type { RelaySession, SignedEvent } from "./types";
 import type { WorkspaceViews } from "./workspace";
@@ -41,7 +42,7 @@ export function createPanels(rt: ReviewRuntime, { Workspace, ProviderReview, use
         const result = await resolveReviewThread(session, root, trust.servicePubkeys);
         if (result.anchor?.id !== thread) throw new Error("This review belongs to another discussion thread.");
         if (live) setState({ intent, root });
-      })().catch((cause) => { if (live) setState({ intent, error: errorMessage(cause) }); });
+      })().catch((cause) => { if (live) setState({ intent, error: errorText(cause) }); });
       return () => { live = false; };
     }, [intent]);
     if (!session || !parsed || !channel || !isHex64(thread)) return h("p", { role: "status" }, "Open the review from its discussion thread.");
@@ -58,7 +59,7 @@ export function createPanels(rt: ReviewRuntime, { Workspace, ProviderReview, use
             const result = await navigation(ctx)?.open?.({ version: 1, kind: "plugin", pluginId: "enrichlayer.review", pageId: "reviews", scope: targetScope,
               params: { channel: memberChannel, review: member.id } });
             if (result?.status !== "opened") throw new Error("Buzz could not open the bundle member.");
-          } catch (cause) { setError(errorMessage(cause)); }
+          } catch (cause) { setError(errorText(cause)); }
         } }));
   }
   function ProviderPanel({ target, context, close }: PanelProps) {
