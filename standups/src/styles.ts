@@ -165,3 +165,31 @@ ${S} .el-roster > [role=status], ${S} .el-standups-empty { display: block; paddi
 ${S} .el-standups-empty { margin: var(--space-6, 1.5rem); }
 @media (prefers-reduced-motion: reduce) { ${S} :is(.el-roster,.el-daily-tools,.el-daily,dialog.el-checkin) * { transition: none !important; } }
 `;
+/** The Today panel beside the standups channel, drawn as Buzz draws its own side panels and member lists (the Pinned
+ * panel's status lines, ChannelMembersDialog's group headings and 48px rows with a 32px round avatar), in core tokens
+ * with Buzz's light values as fallbacks. */
+export const TODAY_PANEL_CSS = `
+/* Today panel: Buzz's Pinned panel body and member list (pins-panel.tsx, ChannelMembersDialog.module.css). */
+.el-today { box-sizing: border-box; display: flex; flex-direction: column; gap: var(--space-4, 1rem); height: 100%; min-height: 0; overflow-y: auto; padding: var(--space-3, .75rem) var(--space-1, .25rem) var(--space-6, 1.5rem); color: var(--text-standard, #0f0f0f); font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4285714285714286); }
+.el-today :is(h2,h3,p,ul) { margin: 0; }
+.el-today ul { padding: 0; list-style: none; }
+.el-today-head { padding-inline: var(--space-control-inset, 1rem); }
+.el-today-head h2 { font-size: var(--text-label-sm, .875rem); line-height: var(--text-label-sm--line-height, 1.4285714285714286); font-weight: 500; }
+.el-today-head p, .el-today-time { font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); color: var(--text-subtle, #525252); font-variant-numeric: tabular-nums; }
+.el-today-group + .el-today-group { border-top: 1px solid var(--border-standard, #e8e8e8); padding-top: var(--space-2, .5rem); }
+.el-today-group h3 { padding: var(--space-2, .5rem) var(--space-control-inset, 1rem); font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); font-weight: 400; color: var(--text-subtle, #525252); }
+.el-today-row { box-sizing: border-box; display: flex; align-items: center; gap: var(--space-row-gap, .5rem); min-height: calc(var(--space-8, 2rem) + var(--space-4, 1rem)); padding: var(--space-half, .125rem) var(--space-control-inset, 1rem); border-radius: var(--radius-row, 1rem); color: inherit; text-decoration: none; }
+.el-today-row[href] { cursor: pointer; transition: background-color var(--duration-fast, 120ms) var(--easing-state, ease); }
+@media (hover: hover) { .el-today-row[href]:hover { background: var(--affordance-subtle, #f5f5f6); } }
+.el-today-row[href]:active { background: var(--affordance-subtle-pressed, #dadada); }
+.el-today-row[href]:focus-visible { outline: 2px solid var(--border-focus, #000000); outline-offset: -2px; }
+.el-today-avatar { display: grid; flex: none; place-items: center; width: var(--space-8, 2rem); height: var(--space-8, 2rem); border-radius: var(--radius-pill, 9999rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); font-weight: 500; }
+@media (hover: hover) { .el-today-row[href]:hover .el-today-avatar { background: var(--surface-panel, #ffffff); } }
+.el-today-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.el-today-blocker { display: inline-flex; flex: none; color: var(--text-warning, #4f3422); }
+.el-today-blocker svg { width: var(--space-3, .75rem); height: var(--space-3, .75rem); }
+.el-today-time { flex: none; margin-inline-start: auto; padding-inline-start: var(--space-2, .5rem); text-align: end; }
+.el-today-status { padding-inline: var(--space-control-inset, 1rem); color: var(--text-subtle, #525252); }
+.el-today-status[role=alert] { color: var(--text-danger, #a9252c); }
+@media (prefers-reduced-motion: reduce) { .el-today-row[href] { transition: none; } }
+`;

@@ -5,4 +5,4 @@
 export { apply } from "./apply";
 export { issueIdFromUrl, linearIssueReferenceFromUrl, linearMessageReferences } from "./standard/linear-links";
 
-export const inject = ["react","conversation","pages","relay","navigation","host"];
+export const inject = ["react","conversation","pages","relay","navigation","host","panels"];
