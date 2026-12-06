@@ -3,8 +3,9 @@
 ## What it does
 
 Linear brings your Linear issues into Buzz. It adds a Linear page with your issues or a team's as a list or a board,
-a search, and each issue in full. In conversations it previews Linear issue links and the issue keys a message
-mentions (such as `GRO-12`), and opens a Linear link in a panel beside the conversation. A "Linear · For you" card in
+a search, and each issue in full. In conversations a link to a Linear issue reads as the issue's key (such as
+`GRO-1476`), it previews Linear issue links and the issue keys a message mentions, and it opens a Linear link in a
+panel beside the conversation. A "Linear · For you" card in
 Buzz's sidebar lists your assigned issues that changed since you last caught up.
 
 With Ask agent turned on, your own agent running in this Buzz can read Linear for you and, only after you allow each
@@ -25,6 +26,12 @@ change, move an issue, create one or add a comment.
    reviews and messages that link it. Where Buzz has a panel workspace, issues open as tabs beside the list.
 6. Ask agent, at the end of the toolbar, opens a chat with your agent in a Linear thread of your DM with it. Your first
    click turns Ask agent on for you; View, Turn off Ask agent turns it off.
+
+In any message, a link to a Linear issue (`https://linear.app/<workspace>/issue/GRO-1476/...`) shows as `GRO-1476`,
+with or without a Linear key. It opens, copies and shows its full address on hover like any other Buzz link, and its
+link menu still opens the issue beside the conversation. Links written with your own text read as the key too, as
+Buzz does not tell plugins that text. Links to Linear projects, documents and views keep Buzz's own look, and Buzz
+versions without inline link renderers keep showing the address.
 
 ## Settings
 
@@ -49,8 +56,8 @@ The plugin uses these Buzz services (`inject` in `src/index.ts`):
   Ask agent.
 - `agents`: to give your local agents the Linear tools and their instructions, and to list the agents running here.
 - `navigation`: to open a review or a message that links an issue, and your DM with an agent.
-- `conversation`: to preview Linear links and issue keys in messages, to show your DM thread in the Ask agent tab, and
-  to send your first message there.
+- `conversation`: to show Linear issue links as their keys and preview them, to preview issue keys in messages, to show
+  your DM thread in the Ask agent tab, and to send your first message there.
 
 It also asks Buzz for two optional services when they are there: notices, to ask you to Allow each change an agent
 wants to make, and sidebar sections, for the For you card.

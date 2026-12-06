@@ -1,4 +1,4 @@
-// The page's inline styles and its stylesheets (LINEAR_CSS, LINEAR_NATIVE_CSS, AGENT_CSS), which apply() puts in one <style>
+// The page's inline styles and its stylesheets (LINEAR_CSS, LINEAR_NATIVE_CSS, AGENT_CSS, LINK_CSS), which apply() puts in one <style>
 // around Buzz's shared component styles.
 import type { CSSProperties } from "react";
 
@@ -634,4 +634,16 @@ ${R} .el-agent-actions [role=alert], ${R} .el-agent-error { margin:0; color:var(
 ${R} .el-agent-actions button { min-height:2rem; padding:0 var(--space-3, .75rem); border:0; border-radius:var(--radius-pill, 9999px); background:var(--affordance-strong, #18181b); color:var(--text-inverse, #fff); font:inherit; font-weight:var(--type-weight-semibold, 500); cursor:pointer; }
 ${R} .el-agent-actions button:disabled { opacity:.5; cursor:default; }
 @media (prefers-reduced-motion: reduce) { ${R} :is(.el-agent-button, .el-agent-chip) { transition:none !important; } }
+`;
+
+// An issue link drawn as its key (issue-links.ts): Buzz's own inline link (InlineReference.module.css .link, .icon,
+// .lead) with core tokens. Deliberately unprefixed (one class), so Buzz's message rules for links, such as a message
+// bubble's own link colour and no hover fill (Messages.module.css .messageBubble .text a), outrank it as they outrank
+// Buzz's own link class.
+export const LINK_CSS = `
+.el-linear-link { padding:var(--space-half, .125rem); margin-inline:calc(-1 * var(--space-half, .125rem)); border-radius:var(--radius-chip, .75rem); color:var(--text-link, #0f0f0f); background:transparent; text-decoration:underline; overflow-wrap:anywhere; box-decoration-break:clone; -webkit-box-decoration-break:clone; }
+.el-linear-link:hover { background:var(--affordance-link-hover, #f1f1f2); }
+.el-linear-link:focus-visible { outline:2px solid var(--border-focus, #000); outline-offset:2px; }
+.el-linear-link .el-linear-link-icon { display:inline-block; width:1em; height:1em; margin-right:calc(var(--space-half, .125rem) * 1.5); vertical-align:-0.125em; }
+.el-linear-link .el-linear-link-lead { white-space:nowrap; }
 `;
