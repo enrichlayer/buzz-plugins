@@ -1,11 +1,11 @@
 // Checks of a selection against the signed Markdown of its message, made again just before an annotation is sent.
 import { MAX_LANGUAGE } from "./constants";
-import { isInteger } from "./json";
+import { isInteger } from "./standard/json";
 import type { Anchor, CodeAnchor, CodeBlock } from "./types";
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})(.*)$/;
 
-export function isCode(anchor: Anchor | null | undefined): anchor is CodeAnchor {
+export function isCode(anchor: Anchor | undefined): anchor is CodeAnchor {
   return anchor?.kind === "code";
 }
 
@@ -15,6 +15,11 @@ export function newlines(text: string): number {
 
 function normalizedCode(value: string | undefined): string {
   return String(value ?? "").replace(/[ \t]+$/gm, "").replace(/\n+$/, "");
+}
+
+/** A value as text with each run of whitespace made one space, trimmed: how a selection and its source compare. */
+function collapsedText(value: unknown): string {
+  return String(value ?? "").replace(/\s+/g, " ").trim();
 }
 
 // Fenced blocks as the renderer sees them, so an anchor can be re-resolved from
@@ -43,7 +48,7 @@ export function codeBlocks(content: unknown): CodeBlock[] {
 
 export function codeSelectionMatches(content: unknown, anchor: CodeAnchor | undefined): boolean {
   const source = normalizedCode(anchor?.code);
-  const selected = String(anchor?.selected ?? "").replace(/\s+/g, " ").trim();
+  const selected = collapsedText(anchor?.selected);
   const start = anchor?.startLine;
   const end = anchor?.endLine;
   if (!source || !selected || !isInteger(start) || !isInteger(end)) return false;
@@ -55,17 +60,16 @@ export function codeSelectionMatches(content: unknown, anchor: CodeAnchor | unde
   if (matching.length !== 1) return false;
   const lines = matching[0].body.split("\n");
   if (start < 1 || end < start || end > lines.length) return false;
-  return lines.slice(start - 1, end).join("\n").replace(/\s+/g, " ").trim().includes(selected);
+  return collapsedText(lines.slice(start - 1, end).join("\n")).includes(selected);
 }
 
 export function annotationSourceMatches(content: unknown, anchor: Anchor | undefined): boolean {
   if (isCode(anchor)) return codeSelectionMatches(content, anchor);
-  const normalize = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim();
-  const source = normalize(content);
-  const selected = normalize(anchor?.selected);
+  const source = collapsedText(content);
+  const selected = collapsedText(anchor?.selected);
   if (!source || !selected) return false;
-  const prefix = normalize(anchor?.before);
-  const suffix = normalize(anchor?.after);
+  const prefix = collapsedText(anchor?.before);
+  const suffix = collapsedText(anchor?.after);
   let index = source.indexOf(selected);
   let matches = 0;
   while (index !== -1) {

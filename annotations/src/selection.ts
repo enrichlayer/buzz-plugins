@@ -4,12 +4,30 @@ import { newlines } from "./source";
 import type { CapturedSelection } from "./types";
 
 /** Whether a node is an element (nodeType 1), as the selection's containers are checked. */
-function isElement(node: Node | null | undefined): node is Element {
-  return node?.nodeType === 1;
+function isElement(node: Node): node is Element {
+  return node.nodeType === 1;
+}
+
+/** The node when it is an element, else its parent element: where a selection's container is looked up from. */
+function elementOf(node: Node): Element | null {
+  return isElement(node) ? node : node.parentElement;
+}
+
+/** Whether both ends of the range are inside `node`. */
+function holds(node: Node, range: Range): boolean {
+  return node.contains(range.startContainer) && node.contains(range.endContainer);
+}
+
+/** The text of `container` before the range starts. */
+function textBefore(range: Range, container: Node): string {
+  const preceding = range.cloneRange();
+  preceding.selectNodeContents(container);
+  preceding.setEnd(range.startContainer, range.startOffset);
+  return preceding.toString();
 }
 
 function editable(node: Node): boolean {
-  const element = isElement(node) ? node : node?.parentElement;
+  const element = elementOf(node);
   return Boolean(
     element?.closest("input, textarea, [contenteditable='true'], [role='textbox']"),
   );
@@ -22,13 +40,10 @@ function renderedCodeSelection(
   code: Element,
   range: Range,
 ): { source: string; start: number; text: string } | null {
-  if (!code.contains(range.startContainer) || !code.contains(range.endContainer)) return null;
+  if (!holds(code, range)) return null;
   const lines = [...code.querySelectorAll(":scope > [data-line]")];
   if (!lines.length) {
-    const before = range.cloneRange();
-    before.selectNodeContents(code);
-    before.setEnd(range.startContainer, range.startOffset);
-    return { source: code.textContent ?? "", start: before.toString().length, text: range.toString() };
+    return { source: code.textContent ?? "", start: textBefore(range, code).length, text: range.toString() };
   }
   const source = lines.map((line) => line.textContent ?? "").join("\n");
   const offset = (node: Node, position: number) => {
@@ -58,31 +73,29 @@ export function captureSelection(): CapturedSelection | null {
   if (editable(range.startContainer) || editable(range.endContainer)) return null;
   const selected = range.toString().trim();
   if (!selected || selected.length > MAX_SELECTION) return null;
-  const element = isElement(range.commonAncestorContainer)
-    ? range.commonAncestorContainer
-    : range.commonAncestorContainer.parentElement;
+  const element = elementOf(range.commonAncestorContainer);
   // Buzz's message rows are HTML elements: focus returns to one when the editor closes.
   const row = element?.closest<HTMLElement>("[data-message-id]");
   const timeline = row?.closest("[data-channel-timeline]");
   const messageId = row?.getAttribute("data-message-id") ?? "";
   const channelId = timeline?.getAttribute("data-channel-timeline") ?? "";
   if (!element || !row || !timeline || !HEX_64.test(messageId) || !channelId) return null;
-  if (!row.contains(range.startContainer) || !row.contains(range.endContainer)) return null;
+  if (!holds(row, range)) return null;
 
   // Stock Buzz's row also contains author, timestamp and action text. Those
   // are not part of the signed message and must never become quote context.
   const body = element.closest("[data-message-action-anchor]") ?? row;
-  if (!body.contains(range.startContainer) || !body.contains(range.endContainer)) return null;
+  if (!holds(body, range)) return null;
 
   // Code blocks carry their own canonical text: anchor to the fence body and
   // line numbers instead of prose context, which cannot distinguish repeated
   // snippets and is sensitive to renderer whitespace.
-  const startElement = isElement(range.startContainer) ? range.startContainer : range.startContainer.parentElement;
+  const startElement = elementOf(range.startContainer);
   // Theme code-block contributions replace the host's pre with their own
   // code element. Recognize that explicit boundary without treating inline
   // code as a fenced block.
   const block = startElement?.closest("pre, code[data-el-buzz-syntax]");
-  if (block && row.contains(block) && block.contains(range.startContainer) && block.contains(range.endContainer)) {
+  if (block && row.contains(block) && holds(block, range)) {
     const codeElement = block.matches("code") ? block : block.querySelector("code") ?? block;
     const captured = renderedCodeSelection(codeElement, range);
     const source = captured?.source ?? "";
@@ -116,9 +129,6 @@ export function captureSelection(): CapturedSelection | null {
     }
   }
 
-  const preceding = range.cloneRange();
-  preceding.selectNodeContents(body);
-  preceding.setEnd(range.startContainer, range.startOffset);
   const following = range.cloneRange();
   following.selectNodeContents(body);
   following.setStart(range.endContainer, range.endOffset);
@@ -127,7 +137,7 @@ export function captureSelection(): CapturedSelection | null {
     channelId,
     row,
     selected,
-    before: preceding.toString().slice(-CONTEXT),
+    before: textBefore(range, body).slice(-CONTEXT),
     after: following.toString().slice(0, CONTEXT),
     rect: range.getBoundingClientRect(),
   };
