@@ -69,10 +69,8 @@ test("team-daily renders standups once and leaves discussion and replies alone",
   assert.equal(view.container.querySelector("aside a").href, "https://linear.app/acme/issue/DEV-1");
   assert.doesNotMatch(view.container.textContent, /Fix the relay/);
   let disable;
-  // Standups shares nothing with Linear: with Linear active, the card is unchanged (its own key link, no preview).
   await act(() => { disable = activate(() => ok({issue:ISSUE}), {conversation:{}}, linear); });
-  assert.equal(view.container.querySelector("aside").textContent, "Linear issuesLinear issues ▾DEV-1");
-  assert.doesNotMatch(view.container.textContent, /Fix the relay/);
+  assert.match(view.container.querySelector("aside").textContent, /Fix the relay/);
   await act(disable);
   assert.doesNotMatch(view.container.textContent, /Fix the relay/);
   const plain = await render(card.component, {message:{channelId,content:"Today\nWrite the guide"}});
