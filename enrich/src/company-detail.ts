@@ -14,7 +14,7 @@ import { companyEntryFor, sharedCompanyEntry } from "./company-lookups";
 import { companyProfileSections, companyProfileSummary } from "./company-profile";
 import { NEW_TAB, TRIMMED_POSTS_NOTE, keyTitle } from "./controls";
 import { registrableDomain, websiteDomain } from "./identifiers";
-import { finite } from "./json";
+import { isFiniteNumber } from "./standard/json";
 import { creditText, durationText, formatDay, join, profileSummary, timeAgo } from "./profile";
 
 /** A company a panel shows before the company history has it: the free search's match, without a profile. */
@@ -46,7 +46,7 @@ export function createCompanyDetail(rt: Runtime, view: HostView, sync: TeamSync,
         domain ? h("a", { href: `https://${domain}`, ...NEW_TAB }, domain) : null,
         companySize(company) ? h("span", null, companySize(company)) : null,
         h("span", null, "Company search · no credits used"),
-        finite(durationMs) ? h("span", { "data-duration": "" }, durationText(durationMs)) : null),
+        isFiniteNumber(durationMs) ? h("span", { "data-duration": "" }, durationText(durationMs)) : null),
       children,
       h(CompanyCopy, { company }),
       h(CompanyPeople, { company, people, onOpenPerson }),
@@ -123,8 +123,8 @@ export function createCompanyDetail(rt: Runtime, view: HostView, sync: TeamSync,
         s.size ? h("span", { "data-size": "" }, s.size) : null,
         s.links.map((link) => h("a", { key: link.label, href: link.url, ...NEW_TAB }, link.label)),
         h("span", { "data-source": shared ? "team" : "history" }, shared ? sync.sourceNote({ source: "team", by: shared }) : `Enriched ${timeAgo(entry.profileAt ?? entry.at)}`),
-        !shared && finite(entry.creditCost) ? h("span", { "data-credits": "" }, creditText(entry.creditCost)) : null,
-        finite(entry.profileDurationMs) ? h("span", { "data-duration": "" }, durationText(entry.profileDurationMs)) : null,
+        !shared && isFiniteNumber(entry.creditCost) ? h("span", { "data-credits": "" }, creditText(entry.creditCost)) : null,
+        isFiniteNumber(entry.profileDurationMs) ? h("span", { "data-duration": "" }, durationText(entry.profileDurationMs)) : null,
         lookup?.state === "loading" ? h("span", { role: "status" }, "Refreshing…") : null),
       shared ? sharedNote("The company's emails, phone numbers and posts are only on the original lookup; Refresh to fetch them.") : null,
       entry.private && !shared ? privateNotice(() => { companies.shareCompany(entry.key); }) : null,

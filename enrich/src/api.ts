@@ -1,7 +1,8 @@
 import type { Host, HostRequest, HostResponse } from "@buzz/author";
 import type { Company, CompanyProfile, CompanyQuery, ErrorState, ErrorStates, Identifier, JsonRecord, LookupError, PersonProfile, RequestHost } from "./types";
 import { API_URL, COMPANY_LOGO_URL, COMPANY_OPTIONAL_SECTIONS, COMPANY_SEARCH_URL, COMPANY_URL, FRESH_MAX_AGE_SECONDS, LOOKUP_TIMEOUT_MS, MAX_AGE_SECONDS, OPTIONAL_SECTIONS, REQUEST_TIMEOUT_MS } from "./constants";
-import { companyProfileOf, fieldOf, finite, isPlainRecord, isRecord, list, personProfileOf } from "./json";
+import { companyProfileOf, personProfileOf } from "./json";
+import { fieldOf, isFiniteNumber, isObject, isPlainObject, list } from "./standard/json";
 import { within } from "./timing";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -39,7 +40,7 @@ export function errorKind(error: unknown): string {
 
 /** Credits Enrich Layer charged for one response (its X-EnrichLayer-Credit-Cost header), or undefined when absent. */
 export function creditCostOf(headers: unknown): number | undefined {
-  if (!isRecord(headers)) return undefined;
+  if (!isObject(headers)) return undefined;
   const name = Object.keys(headers).find((key) => key.toLowerCase() === "x-enrichlayer-credit-cost");
   const value = name === undefined ? NaN : Number(String(headers[name]).trim());
   return name !== undefined && Number.isFinite(value) && value >= 0 && String(headers[name]).trim() !== "" ? value : undefined;
@@ -99,7 +100,7 @@ const STATUS_ERRORS: ReadonlyArray<Readonly<{ status: number; said?: RegExp; kin
 ];
 /** The EnrichError for a non-2xx response (STATUS_ERRORS, else a service failure); `subject` names what a 404 did not find. */
 function errorFor(status: number, payload: unknown, subject = "Person") {
-  const description = isRecord(payload) ? payload.description : undefined;
+  const description = isObject(payload) ? payload.description : undefined;
   const said = typeof description === "string" && description.trim() ? description.trim().slice(0, 300) : "";
   const known = STATUS_ERRORS.find((item) => item.status === status && (!item.said || item.said.test(said)));
   if (!known) return new EnrichError("service", said || `Enrich Layer returned HTTP ${status}.`, status);
@@ -195,7 +196,7 @@ async function send(host: Pick<Host, "request">, makeRequest: () => HostRequest)
   try {
     response = await within(host.request(makeRequest()), LOOKUP_TIMEOUT_MS, () => { throw new EnrichError("timeout", "Enrich Layer did not answer in time."); });
   } catch (error) {
-    if (isRecord(error) && error.kind === "timeout") throw error;
+    if (isObject(error) && error.kind === "timeout") throw error;
     throw new EnrichError("network", "Could not reach Enrich Layer.");
   }
   let payload: unknown = null;
@@ -212,7 +213,7 @@ async function requestProfile<P>(host: RequestHost, apiKey: string, makeRequest:
   const started = now();
   const { payload, status, creditCost } = await send(host, makeRequest);
   if (status >= 200 && status < 300) {
-    if (!isPlainRecord(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status, { creditCost });
+    if (!isPlainObject(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status, { creditCost });
     backoff?.succeeded();
     const durationMs = Math.max(0, now() - started);
     return creditCost === undefined ? { profile: read(payload), durationMs } : { profile: read(payload), creditCost, durationMs };
@@ -246,7 +247,7 @@ export const COMPANY_PAGE = /^https:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,}\/company\/[^/
  * network key of its own), or "". The Company API takes it to return the full profile.
  */
 export function companyPageUrl(item: unknown): string {
-  if (!isRecord(item)) return "";
+  if (!isObject(item)) return "";
   return Object.values(item).map((value) => (typeof value === "string" ? value.trim() : "")).find((value) => COMPANY_PAGE.test(value)) ?? "";
 }
 
@@ -257,8 +258,8 @@ export function companyPageUrl(item: unknown): string {
  */
 export function pickCompany(item: unknown): Company {
   const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim().slice(0, 300) : "");
-  const fields: JsonRecord = isRecord(item) ? item : {};
-  const domain: JsonRecord = isRecord(fields.domain) ? fields.domain : {};
+  const fields: JsonRecord = isObject(item) ? item : {};
+  const domain: JsonRecord = isObject(fields.domain) ? fields.domain : {};
   const resolved = lowerHost(domain.resolved);
   const original = lowerHost(domain.original);
   return {
@@ -266,7 +267,7 @@ export function pickCompany(item: unknown): Company {
     logoUrl: /^https:\/\//i.test(text(fields.logoUrl)) ? text(fields.logoUrl) : "",
     domain: { resolved, original, alternatives: list(domain.alternatives).map(lowerHost).filter(Boolean).slice(0, 20) },
     industry: text(fields.industry),
-    employeeCount: finite(fields.employeeCount) ? fields.employeeCount : null,
+    employeeCount: isFiniteNumber(fields.employeeCount) ? fields.employeeCount : null,
     location: companyLocation(fields.location),
     pageUrl: companyPageUrl(item),
   };
@@ -277,7 +278,7 @@ export function pickCompany(item: unknown): Company {
  */
 export function companyLocation(location: unknown): string {
   if (typeof location === "string") return location.trim().slice(0, 300);
-  if (!isRecord(location)) return "";
+  if (!isObject(location)) return "";
   return [location.city, location.state, location.country].filter((part): part is string => typeof part === "string" && Boolean(part.trim())).map((part) => part.trim()).join(", ").slice(0, 300);
 }
 /** A company name compared across sources: lower case, letters and digits only, legal suffixes (Inc, LLC, Ltd…) dropped. */
@@ -296,7 +297,7 @@ export function companyHasDomain(company: Partial<Pick<Company, "domain">> | nul
 /** "1,200 employees" for a company's size; "" when unknown. */
 export function companySize(company: Partial<Pick<Company, "employeeCount">> | null | undefined): string {
   const employees = company?.employeeCount;
-  return finite(employees) ? `${employees.toLocaleString("en-US")} employee${employees === 1 ? "" : "s"}` : "";
+  return isFiniteNumber(employees) ? `${employees.toLocaleString("en-US")} employee${employees === 1 ? "" : "s"}` : "";
 }
 
 /**
@@ -321,7 +322,7 @@ export async function searchCompanies(host: RequestHost, apiKey: string, query: 
     if (status === 404) return [];
     if (!(status >= 200 && status < 300)) throw errorFor(status, payload);
     if (!Array.isArray(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status);
-    return payload.filter(isRecord).map(pickCompany).filter((company) => company.name);
+    return payload.filter(isObject).map(pickCompany).filter((company) => company.name);
   }
   // A subdomain (app.acme.com) is also tried as its registrable domain (acme.com).
   const domains = [query.domain, ...(query.registrable ? [query.registrable] : [])];

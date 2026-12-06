@@ -1,7 +1,8 @@
-import type { FailedEntry, HistoryEntry, IdentifierFields, LookupFacts, MaybeStorage, PersonEntry, PersonProfile, StoreEvents } from "./types";
+import type { FailedEntry, HistoryEntry, IdentifierFields, LookupFacts, PersonEntry, PersonProfile, StoreEvents } from "./types";
+import type { MaybeStorage } from "./standard/storage";
 import { ALL_SECTIONS, HISTORY_EVENT, HISTORY_MAX, HISTORY_MAX_CHARS, HISTORY_STORAGE, HISTORY_TRIMMED_ACTIVITIES } from "./constants";
 import { withHandleLabel } from "./identifiers";
-import { isPlainRecord, isRecord } from "./json";
+import { isObject, isPlainObject } from "./standard/json";
 import { arr, postsNewestFirst } from "./profile";
 import { createStoredList } from "./stored-list";
 
@@ -10,11 +11,11 @@ import { createStoredList } from "./stored-list";
  * what a lookup needs (key, kind, value, at, and a profile object or an error) and trusts the rest as written.
  */
 function validEntry(entry: unknown): entry is HistoryEntry {
-  return isRecord(entry) && typeof entry.key === "string" && /^(profile|email):./.test(entry.key)
+  return isObject(entry) && typeof entry.key === "string" && /^(profile|email):./.test(entry.key)
     && (entry.kind === "profile" || entry.kind === "email") && typeof entry.value === "string"
     && Number.isFinite(entry.at)
-    && (isPlainRecord(entry.profile)
-      || entry.profile === undefined && isRecord(entry.error) && typeof entry.error.kind === "string" && typeof entry.error.message === "string");
+    && (isPlainObject(entry.profile)
+      || entry.profile === undefined && isObject(entry.error) && typeof entry.error.kind === "string" && typeof entry.error.message === "string");
 }
 
 /** The entry with its posts and articles cut to `keep` each (newest first), marked activitiesTrimmed. */

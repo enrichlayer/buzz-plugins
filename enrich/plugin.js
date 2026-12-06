@@ -263,42 +263,39 @@ var LOCK_PATHS = [["rect", {
 	height: 6.5,
 	rx: 1.5
 }], ["path", { d: "M5.5 7V5a2.5 2.5 0 0 1 5 0v2" }]];
-// src/json.ts
-/** Whether a value is an object whose fields can be read (an array counts, as `typeof` says). */
-var isRecord = (value) => Boolean(value) && typeof value === "object";
-/** Whether a value is an object and not an array: the shape of a profile, an entry or an event's body. */
-var isPlainRecord = (value) => isRecord(value) && !Array.isArray(value);
+// src/standard/json.ts
 /**
-* Number.isFinite as a type guard: true only for a finite number. Its false branch also excludes NaN and the
+* Whether a value is an object whose fields can be read: arrays included, as `typeof` says, null excluded.
+* (`Boolean(value) && typeof value === "object"` decides the same for every value.)
+*/
+function isObject(value) {
+	return typeof value === "object" && value !== null;
+}
+/** Whether a value is an object and not an array: the shape of a JSON object, a profile, an entry or an event's body. */
+function isPlainObject(value) {
+	return isObject(value) && !Array.isArray(value);
+}
+/**
+* Number.isFinite, as a type guard: true only for a finite number. Its false branch also excludes NaN and the
 * infinities, which are numbers: use it where the false branch does not read the value as a number.
 */
-var finite = (value) => Number.isFinite(value);
-/** A list's items, or none for anything that is not an array (Array.isArray's `any[]` kept as `unknown[]`). */
+function isFiniteNumber(value) {
+	return Number.isFinite(value);
+}
 function list(value) {
 	return Array.isArray(value) ? value : [];
 }
-/** A store event's `detail.source` (which store wrote), or undefined for an event without one. */
-function eventDetailSource(event) {
-	const detail = "detail" in event ? event.detail : void 0;
-	return isRecord(detail) ? detail.source : void 0;
+/** `value?.[key]` for any value: an object's (or an array's) field, else undefined. */
+function fieldOf(value, key) {
+	return isObject(value) ? value[key] : void 0;
 }
-/** A `storage` event's key (null when the whole storage was cleared), or undefined for an event without one. */
-function storageEventKey(event) {
-	return "key" in event ? event.key : void 0;
-}
-/** A field read by name where no type lists it (one the API's spec omits, an error's): `value[key]` for an object, else undefined. */
-var fieldOf = (value, key) => isRecord(value) ? value[key] : void 0;
-/** JSON.parse of a value read as text, as JSON.parse reads it (its argument is converted with String; throws alike). */
+/**
+* JSON.parse of a value read as text, its answer typed unknown until checked: JSON.parse converts its argument to a
+* string, and so does this (null parses as null). Throws as JSON.parse does.
+*/
 function parseJson(text) {
 	return JSON.parse(String(text));
 }
-/**
-* Enrich Layer's Person API response, once known to be a non-array object. A boundary: the API's fields are not
-* checked one by one here; every reader treats each as possibly missing or of another type (str, arr, finite).
-*/
-var personProfileOf = (record) => record;
-/** The Company API's response, once known to be a non-array object; the same boundary as personProfileOf. */
-var companyProfileOf = (record) => record;
 // src/identifiers.ts
 var EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]{2,}$/;
 /** A public profile handle: letters (any script), digits, hyphens and underscores, 3-100 characters. */
@@ -601,7 +598,7 @@ function ownEmailsFrom(events, viewer) {
 		body = JSON.parse(latest?.content ?? "null");
 	} catch {}
 	const emails = /* @__PURE__ */ new Set();
-	for (const value of isRecord(body) ? [body.email, body.nip05] : []) {
+	for (const value of isObject(body) ? [body.email, body.nip05] : []) {
 		const parsed = typeof value === "string" && !value.startsWith("_@") ? parseIdentifier(value) : null;
 		if (parsed?.kind === "email") emails.add(parsed.value);
 	}
@@ -652,6 +649,56 @@ function companyKey(value) {
 	const parsed = match ? parseCompanyQuery(match[1]) : null;
 	return parsed && !parsed.error && parsed.key === key ? key : null;
 }
+// src/standard/storage.ts
+/** The window's localStorage, or undefined where there is none or reading it throws. */
+function localStorageOrUndefined() {
+	try {
+		return globalThis.localStorage ?? void 0;
+	} catch {
+		return;
+	}
+}
+/** The text saved under key, or null when there is none or storage cannot be read. */
+function readStored(key, storage = localStorageOrUndefined()) {
+	try {
+		return storage ? storage.getItem(key) : null;
+	} catch {
+		return null;
+	}
+}
+/** Saves text under key; false when there is no storage or it refused (full, blocked). */
+function writeStored(key, value, storage = localStorageOrUndefined()) {
+	try {
+		if (!storage) return false;
+		storage.setItem(key, value);
+		return true;
+	} catch {
+		return false;
+	}
+}
+/** Removes key; false when there is no storage or it refused. */
+function removeStored(key, storage = localStorageOrUndefined()) {
+	try {
+		if (!storage) return false;
+		storage.removeItem(key);
+		return true;
+	} catch {
+		return false;
+	}
+}
+/**
+* The JSON saved under key, typed unknown until checked; undefined when there is none, storage cannot be read or the
+* text is not JSON.
+*/
+function readStoredJson(key, storage = localStorageOrUndefined()) {
+	const text = readStored(key, storage);
+	if (text === null) return void 0;
+	try {
+		return JSON.parse(text);
+	} catch {
+		return;
+	}
+}
 // src/settings.ts
 /** "off" once the person turns off "Ask before my agent looks someone up"; any other stored value means on. Unset
 * follows the organization default (TEAM_DEFAULTS_STORAGE), else on. */
@@ -669,26 +716,22 @@ var TEAM_DEFAULTS_STORAGE = "enrichlayer.team-defaults.v1";
 var TEAM_DEFAULTS_EVENT = "enrichlayer.team-defaults";
 /** { share?, askAgent? }: only the organization defaults that are booleans; {} when unset, unreadable or malformed. */
 function readTeamDefaults(storage) {
-	try {
-		const stored = JSON.parse(storage?.getItem("enrichlayer.team-defaults.v1") ?? "null");
-		const enrich = isRecord(stored) ? stored.enrich : void 0;
-		if (!isRecord(enrich)) return {};
-		const defaults = {};
-		if (typeof enrich.share === "boolean") defaults.share = enrich.share;
-		if (typeof enrich.askAgent === "boolean") defaults.askAgent = enrich.askAgent;
-		return defaults;
-	} catch {
-		return {};
-	}
+	const stored = readStoredJson(TEAM_DEFAULTS_STORAGE, storageOrNone(storage));
+	const enrich = isObject(stored) ? stored.enrich : void 0;
+	if (!isObject(enrich)) return {};
+	const defaults = {};
+	if (typeof enrich.share === "boolean") defaults.share = enrich.share;
+	if (typeof enrich.askAgent === "boolean") defaults.askAgent = enrich.askAgent;
+	return defaults;
 }
+/**
+* This storage, or null for none: never undefined, which the standard's storage helpers take as "the window's
+* localStorage" (their default), so a store given no storage keeps reading and writing none.
+*/
+var storageOrNone = (storage) => storage ?? null;
 /** "on" or "off" once the person chose, else null (the setting follows the organization default, if any). */
 function readExplicitSetting(storage, key) {
-	try {
-		const value = storage?.getItem(key);
-		return value === null || value === void 0 ? null : value;
-	} catch {
-		return null;
-	}
+	return readStored(key, storageOrNone(storage)) ?? null;
 }
 function readAskAgent(storage) {
 	const explicit = readExplicitSetting(storage, ASK_AGENT_STORAGE);
@@ -716,9 +759,7 @@ function saveKey(storage, key) {
 	storage.setItem(KEY_STORAGE, value);
 }
 function removeKey(storage) {
-	try {
-		storage?.removeItem(KEY_STORAGE);
-	} catch {}
+	removeStored(KEY_STORAGE, storageOrNone(storage));
 }
 // src/profile.ts
 /** "Used 1 credit", from what Enrich Layer reported for a lookup. */
@@ -777,7 +818,7 @@ function dateRange(start, end, { open = "Present" } = {}) {
 	return from ? `${from} – ${to}` : to;
 }
 function locationText(location) {
-	if (!isRecord(location)) return "";
+	if (!isObject(location)) return "";
 	return str(location.rawLocationString) || [
 		location.city,
 		location.stateFullName ?? location.state,
@@ -839,7 +880,7 @@ function profileSummary(profile, identifier) {
 	};
 }
 function postsNewestFirst(posts) {
-	return list(posts).filter((post) => isRecord(post) && Boolean(str(post.title))).map((post, i) => ({
+	return list(posts).filter((post) => isObject(post) && Boolean(str(post.title))).map((post, i) => ({
 		post,
 		i,
 		date: str(post.publishedDate)
@@ -847,7 +888,7 @@ function postsNewestFirst(posts) {
 }
 var words = (items) => arr(items).map((word) => str(word).replace(/_/g, " ")).filter(Boolean);
 var capital = (text) => text ? text[0].toUpperCase() + text.slice(1) : "";
-var count = (n, one, many = `${one}s`) => finite(n) ? `${n.toLocaleString("en-US")} ${n === 1 ? one : many}` : "";
+var count = (n, one, many = `${one}s`) => isFiniteNumber(n) ? `${n.toLocaleString("en-US")} ${n === 1 ? one : many}` : "";
 var join = (...parts) => parts.flat().filter(Boolean).join(" · ");
 var DOMAIN_EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]{2,}$/;
 /**
@@ -918,13 +959,13 @@ function profileSections(profile) {
 	const salary = insight.estimatedSalary;
 	const seniority = insight.seniority ?? {};
 	const money = (n) => `$${Math.round(n).toLocaleString("en-US")}`;
-	const years = (n) => finite(n) ? `${n} year${n === 1 ? "" : "s"}` : "";
+	const years = (n) => isFiniteNumber(n) ? `${n} year${n === 1 ? "" : "s"}` : "";
 	const careerItems = [Number.isFinite(seniority.totalExperienceYears) || Number.isFinite(seniority.currentTenureYears) || Number.isFinite(seniority.averageTenureYears) || seniority.isInfluencer === true ? {
 		title: "Seniority",
 		subtitle: join(years(seniority.totalExperienceYears) && `${years(seniority.totalExperienceYears)} in total`, years(seniority.currentTenureYears) && `${years(seniority.currentTenureYears)} in the current role`, years(seniority.averageTenureYears) && `${years(seniority.averageTenureYears)} per role on average`, seniority.isInfluencer === true ? "Influencer" : "")
-	} : null, finite(salary?.min) || finite(salary?.max) ? {
+	} : null, isFiniteNumber(salary?.min) || isFiniteNumber(salary?.max) ? {
 		title: "Estimated salary",
-		subtitle: [salary.min, salary.max].filter(finite).map(money).join(" – ")
+		subtitle: [salary.min, salary.max].filter(isFiniteNumber).map(money).join(" – ")
 	} : null].filter(truthy);
 	const skills = words(insight.skills);
 	if (careerItems.length || skills.length) sections.push({
@@ -1004,7 +1045,7 @@ function profileSections(profile) {
 	if (github && str(github.username)) add("Developer profile", [{
 		title: `GitHub · ${str(github.username)}`,
 		url: `https://github.com/${encodeURIComponent(str(github.username))}`,
-		subtitle: join(count(github.publicReposCount, "public repository", "public repositories"), count(github.publicGistsCount, "gist"), count(github.followersCount, "follower"), finite(github.followingCount) ? `${github.followingCount.toLocaleString("en-US")} following` : "", count(github.contributionsCount, "contribution")),
+		subtitle: join(count(github.publicReposCount, "public repository", "public repositories"), count(github.publicGistsCount, "gist"), count(github.followersCount, "follower"), isFiniteNumber(github.followingCount) ? `${github.followingCount.toLocaleString("en-US")} following` : "", count(github.contributionsCount, "contribution")),
 		meta: words(github.languages).join(", ")
 	}]);
 	add("Recent activity", postsNewestFirst(p.activities?.posts).map((x) => ({
@@ -1023,13 +1064,13 @@ function profileSections(profile) {
 	].map(([network, title]) => {
 		const followers = p.socialPresence?.followers?.[network];
 		const connections = p.socialPresence?.connections?.[network];
-		const subtitle = join(count(followers, "follower"), finite(connections) ? `${connections.toLocaleString("en-US")} connections` : "");
+		const subtitle = join(count(followers, "follower"), isFiniteNumber(connections) ? `${connections.toLocaleString("en-US")} connections` : "");
 		return subtitle ? {
 			title,
 			subtitle
 		} : null;
 	}).filter(truthy);
-	const overTime = (items) => arr(items).filter((x) => Boolean(str(x?.date) && (finite(x?.value) || str(x?.value)))).map((x) => `${formatDate(x.date)}: ${finite(x.value) ? x.value.toLocaleString("en-US") : str(x.value)}`);
+	const overTime = (items) => arr(items).filter((x) => Boolean(str(x?.date) && (isFiniteNumber(x?.value) || str(x?.value)))).map((x) => `${formatDate(x.date)}: ${isFiniteNumber(x.value) ? x.value.toLocaleString("en-US") : str(x.value)}`);
 	const followerHistory = overTime(p.socialPresence?.followerCountOverTime);
 	add("Reach", [...reach, followerHistory.length ? {
 		title: "Followers over time",
@@ -1071,7 +1112,7 @@ function prune(value, noise) {
 		const kept = value.map((item) => prune(item, noise)).filter((item) => item !== void 0);
 		return kept.length ? kept : void 0;
 	}
-	if (isRecord(value)) {
+	if (isObject(value)) {
 		const out = {};
 		for (const [key, child] of Object.entries(value)) {
 			if (noise.has(key)) continue;
@@ -1116,7 +1157,7 @@ var AGENT_NETWORKS = /* @__PURE__ */ new Set([
 /** The profile without per-network entries outside AGENT_NETWORKS, links or url fields to profile-path URLs (recursively). */
 function agentSafe(value, parent) {
 	if (Array.isArray(value)) return value.map((item) => agentSafe(item));
-	if (isRecord(value)) return agentSafeRecord(value, parent);
+	if (isObject(value)) return agentSafeRecord(value, parent);
 	return value;
 }
 /** agentSafe for an object: its entries, each made agent-safe. */
@@ -1137,7 +1178,7 @@ function agentProfile(profile, identifier) {
 	const s = profileSummary(profile, identifier);
 	const p = agentSafeRecord(profile ?? {});
 	const activities = p.activities;
-	const posts = postsNewestFirst(isRecord(activities) ? activities.posts : void 0);
+	const posts = postsNewestFirst(isObject(activities) ? activities.posts : void 0);
 	if (activities) p.activities = {
 		...activities,
 		posts: posts.slice(0, 20)
@@ -1176,6 +1217,23 @@ function dayOf(at) {
 function initials(name) {
 	return name.split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((word) => [...word][0]?.toUpperCase() ?? "").join("") || "?";
 }
+// src/json.ts
+/** A store event's `detail.source` (which store wrote), or undefined for an event without one. */
+function eventDetailSource(event) {
+	const detail = "detail" in event ? event.detail : void 0;
+	return isObject(detail) ? detail.source : void 0;
+}
+/** A `storage` event's key (null when the whole storage was cleared), or undefined for an event without one. */
+function storageEventKey(event) {
+	return "key" in event ? event.key : void 0;
+}
+/**
+* Enrich Layer's Person API response, once known to be a non-array object. A boundary: the API's fields are not
+* checked one by one here; every reader treats each as possibly missing or of another type (str, arr, isFiniteNumber).
+*/
+var personProfileOf = (record) => record;
+/** The Company API's response, once known to be a non-array object; the same boundary as personProfileOf. */
+var companyProfileOf = (record) => record;
 // src/stored-list.ts
 /**
 * Entries newest first, deduped by key (the first stored wins), at most `max`, read once and cached. Storage errors and
@@ -1220,25 +1278,13 @@ function createStoredList(storage, options) {
 	}
 	function read() {
 		if (cache) return cache;
-		let parsed;
-		try {
-			parsed = JSON.parse(storage?.getItem(storageKey) ?? "[]");
-		} catch {
-			parsed = [];
-		}
 		const seen = /* @__PURE__ */ new Set();
-		cache = list(parsed).filter((item) => valid(item) && !seen.has(item.key) && Boolean(seen.add(item.key))).map(toEntry).sort((a, b) => b.at - a.at).slice(0, max);
+		cache = list(readStoredJson(storageKey, storageOrNone(storage))).filter((item) => valid(item) && !seen.has(item.key) && Boolean(seen.add(item.key))).map(toEntry).sort((a, b) => b.at - a.at).slice(0, max);
 		return cache;
 	}
 	function write(entries) {
 		let next = fit(entries.slice(0, max));
-		for (;;) try {
-			storage?.setItem(storageKey, JSON.stringify(next));
-			break;
-		} catch {
-			if (!next.length) break;
-			next = next.slice(0, -1);
-		}
+		while (!writeStored(storageKey, JSON.stringify(next), storageOrNone(storage)) && storage && next.length) next = next.slice(0, -1);
 		cache = next;
 		notify();
 		announce();
@@ -1261,9 +1307,7 @@ function createStoredList(storage, options) {
 			return entry;
 		},
 		clear() {
-			try {
-				storage?.removeItem(storageKey);
-			} catch {}
+			removeStored(storageKey, storageOrNone(storage));
 			cache = [];
 			notify();
 			announce();
@@ -1285,7 +1329,7 @@ function createStoredList(storage, options) {
 * what a lookup needs (key, kind, value, at, and a profile object or an error) and trusts the rest as written.
 */
 function validEntry(entry) {
-	return isRecord(entry) && typeof entry.key === "string" && /^(profile|email):./.test(entry.key) && (entry.kind === "profile" || entry.kind === "email") && typeof entry.value === "string" && Number.isFinite(entry.at) && (isPlainRecord(entry.profile) || entry.profile === void 0 && isRecord(entry.error) && typeof entry.error.kind === "string" && typeof entry.error.message === "string");
+	return isObject(entry) && typeof entry.key === "string" && /^(profile|email):./.test(entry.key) && (entry.kind === "profile" || entry.kind === "email") && typeof entry.value === "string" && Number.isFinite(entry.at) && (isPlainObject(entry.profile) || entry.profile === void 0 && isObject(entry.error) && typeof entry.error.kind === "string" && typeof entry.error.message === "string");
 }
 /** The entry with its posts and articles cut to `keep` each (newest first), marked activitiesTrimmed. */
 function trimActivities(entry, keep) {
@@ -1450,7 +1494,7 @@ function errorKind(error) {
 }
 /** Credits Enrich Layer charged for one response (its X-EnrichLayer-Credit-Cost header), or undefined when absent. */
 function creditCostOf(headers) {
-	if (!isRecord(headers)) return void 0;
+	if (!isObject(headers)) return void 0;
 	const name = Object.keys(headers).find((key) => key.toLowerCase() === "x-enrichlayer-credit-cost");
 	const value = name === void 0 ? NaN : Number(String(headers[name]).trim());
 	return name !== void 0 && Number.isFinite(value) && value >= 0 && String(headers[name]).trim() !== "" ? value : void 0;
@@ -1614,7 +1658,7 @@ var STATUS_ERRORS = [
 ];
 /** The EnrichError for a non-2xx response (STATUS_ERRORS, else a service failure); `subject` names what a 404 did not find. */
 function errorFor(status, payload, subject = "Person") {
-	const description = isRecord(payload) ? payload.description : void 0;
+	const description = isObject(payload) ? payload.description : void 0;
 	const said = typeof description === "string" && description.trim() ? description.trim().slice(0, 300) : "";
 	const known = STATUS_ERRORS.find((item) => item.status === status && (!item.said || item.said.test(said)));
 	if (!known) return new EnrichError("service", said || `Enrich Layer returned HTTP ${status}.`, status);
@@ -1710,7 +1754,7 @@ async function send(host, makeRequest) {
 			throw new EnrichError("timeout", "Enrich Layer did not answer in time.");
 		});
 	} catch (error) {
-		if (isRecord(error) && error.kind === "timeout") throw error;
+		if (isObject(error) && error.kind === "timeout") throw error;
 		throw new EnrichError("network", "Could not reach Enrich Layer.");
 	}
 	let payload = null;
@@ -1731,7 +1775,7 @@ async function requestProfile(host, apiKey, makeRequest, read, { backoff, now, s
 	const started = now();
 	const { payload, status, creditCost } = await send(host, makeRequest);
 	if (status >= 200 && status < 300) {
-		if (!isPlainRecord(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status, { creditCost });
+		if (!isPlainObject(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status, { creditCost });
 		backoff?.succeeded();
 		const durationMs = Math.max(0, now() - started);
 		return creditCost === void 0 ? {
@@ -1768,7 +1812,7 @@ var COMPANY_PAGE = /^https:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,}\/company\/[^/?#\s]+\/?
 * network key of its own), or "". The Company API takes it to return the full profile.
 */
 function companyPageUrl(item) {
-	if (!isRecord(item)) return "";
+	if (!isObject(item)) return "";
 	return Object.values(item).map((value) => typeof value === "string" ? value.trim() : "").find((value) => COMPANY_PAGE.test(value)) ?? "";
 }
 /**
@@ -1778,8 +1822,8 @@ function companyPageUrl(item) {
 */
 function pickCompany(item) {
 	const text = (value) => typeof value === "string" && value.trim() ? value.trim().slice(0, 300) : "";
-	const fields = isRecord(item) ? item : {};
-	const domain = isRecord(fields.domain) ? fields.domain : {};
+	const fields = isObject(item) ? item : {};
+	const domain = isObject(fields.domain) ? fields.domain : {};
 	const resolved = lowerHost(domain.resolved);
 	const original = lowerHost(domain.original);
 	return {
@@ -1791,7 +1835,7 @@ function pickCompany(item) {
 			alternatives: list(domain.alternatives).map(lowerHost).filter(Boolean).slice(0, 20)
 		},
 		industry: text(fields.industry),
-		employeeCount: finite(fields.employeeCount) ? fields.employeeCount : null,
+		employeeCount: isFiniteNumber(fields.employeeCount) ? fields.employeeCount : null,
 		location: companyLocation(fields.location),
 		pageUrl: companyPageUrl(item)
 	};
@@ -1802,7 +1846,7 @@ function pickCompany(item) {
 */
 function companyLocation(location) {
 	if (typeof location === "string") return location.trim().slice(0, 300);
-	if (!isRecord(location)) return "";
+	if (!isObject(location)) return "";
 	return [
 		location.city,
 		location.state,
@@ -1829,7 +1873,7 @@ function companyHasDomain(company, domain) {
 /** "1,200 employees" for a company's size; "" when unknown. */
 function companySize(company) {
 	const employees = company?.employeeCount;
-	return finite(employees) ? `${employees.toLocaleString("en-US")} employee${employees === 1 ? "" : "s"}` : "";
+	return isFiniteNumber(employees) ? `${employees.toLocaleString("en-US")} employee${employees === 1 ? "" : "s"}` : "";
 }
 async function searchCompanies(host, apiKey, query, { now = () => Date.now() } = {}) {
 	checkCanRequest(host, apiKey);
@@ -1842,7 +1886,7 @@ async function searchCompanies(host, apiKey, query, { now = () => Date.now() } =
 		if (status === 404) return [];
 		if (!(status >= 200 && status < 300)) throw errorFor(status, payload);
 		if (!Array.isArray(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status);
-		return payload.filter(isRecord).map(pickCompany).filter((company) => company.name);
+		return payload.filter(isObject).map(pickCompany).filter((company) => company.name);
 	}
 	const domains = [query.domain, ...query.registrable ? [query.registrable] : []];
 	const withDomain = (companies) => companies.filter((company) => domains.some((domain) => companyHasDomain(company, domain))).sort((a, b) => Number(domains.includes(b.domain.resolved)) - Number(domains.includes(a.domain.resolved)));
@@ -1938,8 +1982,8 @@ function fitCompanyHistory(entries, maxChars) {
 * throw; over COMPANY_HISTORY_MAX_CHARS older profiles give way (fitCompanyHistory).
 */
 function createCompanyHistory(storage, { max = 200, maxChars = COMPANY_HISTORY_MAX_CHARS, events } = {}) {
-	const valid = (entry) => isRecord(entry) && typeof entry.key === "string" && /^company:./.test(entry.key) && finite(entry.at) && isRecord(entry.company) && typeof entry.company.name === "string" && Boolean(entry.company.name);
-	const isProfile = isPlainRecord;
+	const valid = (entry) => isObject(entry) && typeof entry.key === "string" && /^company:./.test(entry.key) && isFiniteNumber(entry.at) && isObject(entry.company) && typeof entry.company.name === "string" && Boolean(entry.company.name);
+	const isProfile = isPlainObject;
 	const store = createStoredList(storage, {
 		storageKey: COMPANY_HISTORY_STORAGE,
 		eventName: COMPANY_HISTORY_EVENT,
@@ -1953,13 +1997,13 @@ function createCompanyHistory(storage, { max = 200, maxChars = COMPANY_HISTORY_M
 				...entry.company,
 				companyName: entry.company.name
 			}),
-			...finite(entry.durationMs) ? { durationMs: entry.durationMs } : {},
+			...isFiniteNumber(entry.durationMs) ? { durationMs: entry.durationMs } : {},
 			...isProfile(entry.profile) ? {
 				profile: companyProfileOf(entry.profile),
 				sections: "all",
-				profileAt: finite(entry.profileAt) ? entry.profileAt : entry.at,
-				...finite(entry.creditCost) ? { creditCost: entry.creditCost } : {},
-				...finite(entry.profileDurationMs) ? { profileDurationMs: entry.profileDurationMs } : {},
+				profileAt: isFiniteNumber(entry.profileAt) ? entry.profileAt : entry.at,
+				...isFiniteNumber(entry.creditCost) ? { creditCost: entry.creditCost } : {},
+				...isFiniteNumber(entry.profileDurationMs) ? { profileDurationMs: entry.profileDurationMs } : {},
 				...entry.private === true ? { private: true } : {},
 				...entry.activitiesTrimmed === true ? { activitiesTrimmed: true } : {}
 			} : {},
@@ -2049,29 +2093,29 @@ var COMPANY_SOCIAL_LINKS = [
 ];
 /** The employee count in companySize, read by its key's shape (employeeCount…, not a series), or null. */
 function companyEmployeeCount(size) {
-	if (!isRecord(size)) return null;
-	const found = Object.entries(size).find((field) => /^employeeCount/i.test(field[0]) && !/OverTime$/i.test(field[0]) && finite(field[1]));
+	if (!isObject(size)) return null;
+	const found = Object.entries(size).find((field) => /^employeeCount/i.test(field[0]) && !/OverTime$/i.test(field[0]) && isFiniteNumber(field[1]));
 	return found ? found[1] : null;
 }
 /** "11–50 employees", "10,001+ employees" from companySize.range; "" when absent. */
 function sizeRangeText(size) {
 	const [low, high] = arr(size?.range);
-	if (!finite(low)) return "";
-	return finite(high) ? `${low.toLocaleString("en-US")}–${high.toLocaleString("en-US")} employees` : `${low.toLocaleString("en-US")}+ employees`;
+	if (!isFiniteNumber(low)) return "";
+	return isFiniteNumber(high) ? `${low.toLocaleString("en-US")}–${high.toLocaleString("en-US")} employees` : `${low.toLocaleString("en-US")}+ employees`;
 }
 /** A dated series ({ date, value }), oldest first, numbers only. */
 function seriesPoints(items) {
 	return list(items).map((x) => {
-		const point = isRecord(x) ? x : {};
+		const point = isObject(x) ? x : {};
 		return {
 			date: str(point.date),
 			value: typeof point.value === "string" ? Number(point.value) : point.value
 		};
-	}).filter((x) => Boolean(x.date) && finite(x.value)).sort((a, b) => a.date.localeCompare(b.date));
+	}).filter((x) => Boolean(x.date) && isFiniteNumber(x.value)).sort((a, b) => a.date.localeCompare(b.date));
 }
-var percent = (rate) => finite(rate) ? `${rate > 0 ? "+" : ""}${(Math.abs(rate) <= 1 ? rate * 100 : rate).toFixed(1).replace(/\.0$/, "")}%` : "";
-var usd = (n) => finite(n) ? `$${n >= 1e9 ? `${(n / 1e9).toFixed(1).replace(/\.0$/, "")}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M` : Math.round(n).toLocaleString("en-US")}` : "";
-var money = (n, currency) => !finite(n) ? "" : !str(currency) || /^usd$/i.test(str(currency)) ? usd(n) : `${Math.round(n).toLocaleString("en-US")} ${str(currency)}`;
+var percent = (rate) => isFiniteNumber(rate) ? `${rate > 0 ? "+" : ""}${(Math.abs(rate) <= 1 ? rate * 100 : rate).toFixed(1).replace(/\.0$/, "")}%` : "";
+var usd = (n) => isFiniteNumber(n) ? `$${n >= 1e9 ? `${(n / 1e9).toFixed(1).replace(/\.0$/, "")}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M` : Math.round(n).toLocaleString("en-US")}` : "";
+var money = (n, currency) => !isFiniteNumber(n) ? "" : !str(currency) || /^usd$/i.test(str(currency)) ? usd(n) : `${Math.round(n).toLocaleString("en-US")} ${str(currency)}`;
 /** "SERIES_B" → "Series B", "SEED" → "Seed". */
 var roundName = (type) => capital(str(type).replace(/_/g, " ").toLowerCase().replace(/\b([a-z])\b/g, (letter) => letter.toUpperCase()));
 var primaryIndustry = (industries) => {
@@ -2123,7 +2167,7 @@ function companyProfileSections(profile) {
 		text: str(p.description)
 	});
 	const details = [
-		finite(p.foundedYear) || str(p.foundedYear) ? {
+		isFiniteNumber(p.foundedYear) || str(p.foundedYear) ? {
 			title: "Founded",
 			subtitle: String(p.foundedYear).trim()
 		} : null,
@@ -2155,7 +2199,7 @@ function companyProfileSections(profile) {
 	const employees = companyEmployeeCount(p.companySize);
 	const headcount = seriesPoints(p.companySize?.employeeCountOverTime);
 	const growth = p.headcountGrowthMetrics ?? {};
-	const headline = join(finite(employees) ? count(employees, "employee") : sizeRangeText(p.companySize), percent(growth.annualGrowthRate) ? `${percent(growth.annualGrowthRate)} in a year` : "", percent(growth.quarterlyGrowthRate) ? `${percent(growth.quarterlyGrowthRate)} in a quarter` : "", capital(str(growth.trend).replace(/_/g, " ").toLowerCase()));
+	const headline = join(isFiniteNumber(employees) ? count(employees, "employee") : sizeRangeText(p.companySize), percent(growth.annualGrowthRate) ? `${percent(growth.annualGrowthRate)} in a year` : "", percent(growth.quarterlyGrowthRate) ? `${percent(growth.quarterlyGrowthRate)} in a quarter` : "", capital(str(growth.trend).replace(/_/g, " ").toLowerCase()));
 	if (headline || headcount.length > 1) sections.push({
 		title: "Headcount",
 		...headline ? { text: headline } : {},
@@ -2184,7 +2228,7 @@ function companyProfileSections(profile) {
 	const deal = (d, verb) => d && str(d.company?.name) ? {
 		title: str(d.company?.name),
 		subtitle: verb,
-		meta: join(formatDate(d.announcedDate), money(d.priceUsd ?? d.price, finite(d.priceUsd) ? "USD" : d.currency))
+		meta: join(formatDate(d.announcedDate), money(d.priceUsd ?? d.price, isFiniteNumber(d.priceUsd) ? "USD" : d.currency))
 	} : null;
 	add("Acquisitions", [deal(p.acquisitions?.acquiredBy, "Acquired this company"), ...arr(p.acquisitions?.acquired).map((d) => deal(d, "Acquired"))], { limit: 5 });
 	add("Exits", arr(p.exits).map((x) => ({ title: str(x?.company?.name) })), { limit: 5 });
@@ -2210,11 +2254,11 @@ function companyProfileSections(profile) {
 		meta: join(formatDate(x.publishedDate), count(x.likes, "like"), count(x.comments, "comment"))
 	})), { collapsed: true });
 	const followers = p.socialPresence?.followers ?? {};
-	const followerTotal = finite(followers.total) ? followers.total : Object.values(followers).find(finite);
+	const followerTotal = isFiniteNumber(followers.total) ? followers.total : Object.values(followers).find(isFiniteNumber);
 	const followerSeries = seriesPoints(p.socialPresence?.followerCountOverTime);
-	if (finite(followerTotal) || followerSeries.length > 1) sections.push({
+	if (isFiniteNumber(followerTotal) || followerSeries.length > 1) sections.push({
 		title: "Followers",
-		...finite(followerTotal) ? { text: count(followerTotal, "follower") } : {},
+		...isFiniteNumber(followerTotal) ? { text: count(followerTotal, "follower") } : {},
 		...followerSeries.length > 1 ? { series: followerSeries } : {}
 	});
 	return sections;
@@ -2239,20 +2283,20 @@ function agentCompany(profile, company = {}) {
 	const s = companyProfileSummary(profile, company);
 	const dropPages = (value) => {
 		if (Array.isArray(value)) return value.map(dropPages);
-		if (isRecord(value)) return dropPagesIn(value);
+		if (isObject(value)) return dropPagesIn(value);
 		return typeof value === "string" && /^(?:https?:\/\/)?[^/\s]+\/(?:in|company|school|showcase)\//i.test(value.trim()) ? void 0 : value;
 	};
 	const dropPagesIn = (record) => Object.fromEntries(Object.entries(record).map(([key, child]) => [key, dropPages(child)]));
 	const p = dropPagesIn(agentSafeRecord(profile ?? {}));
 	const activities = p.activities;
-	const posts = postsNewestFirst(isRecord(activities) ? activities.posts : void 0);
+	const posts = postsNewestFirst(isObject(activities) ? activities.posts : void 0);
 	if (activities) p.activities = {
 		...activities,
 		posts: posts.slice(0, 20)
 	};
 	if (p.companySize) p.companySize = agentCompanySize(profile?.companySize);
 	if (p.socialPresence) {
-		const presence = isRecord(p.socialPresence) ? p.socialPresence : {};
+		const presence = isObject(p.socialPresence) ? p.socialPresence : {};
 		p.socialPresence = {
 			followers: presence.followers,
 			followerCountOverTime: newestPoints(presence.followerCountOverTime, 12)
@@ -2290,7 +2334,7 @@ var hex64 = (value) => HEX64.test(value ?? "");
 var byteSize = (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 function teamProfile(profile) {
 	const { activities: _activities, contactInformation, ...out } = profile ?? {};
-	if (isRecord(contactInformation)) {
+	if (isObject(contactInformation)) {
 		const { emails: _emails, phoneNumbers: _phoneNumbers, ...rest } = contactInformation;
 		if (Object.keys(rest).length) out.contactInformation = rest;
 	}
@@ -2380,7 +2424,7 @@ function indexEvent(entries) {
 }
 /** An event's d tag value (its first ["d", value] tag), or undefined. */
 var dTag = (event) => list(event?.tags).map(list).find((tag) => tag[0] === "d")?.[1];
-var validItem = (item) => isRecord(item) && typeof item.key === "string" && /^(profile|email):./.test(item.key) && (item.kind === "profile" || item.kind === "email") && typeof item.value === "string" && typeof item.label === "string" && finite(item.at);
+var validItem = (item) => isObject(item) && typeof item.key === "string" && /^(profile|email):./.test(item.key) && (item.kind === "profile" || item.kind === "email") && typeof item.value === "string" && typeof item.label === "string" && isFiniteNumber(item.at);
 /** One shared lookup from a relay event, or null: { key, kind, value, label, at, via, profile | null, summary, pubkey }. */
 function parseLookupEvent(event) {
 	if (event?.kind !== 30315 || !hex64(event.pubkey)) return null;
@@ -2391,7 +2435,7 @@ function parseLookupEvent(event) {
 		return null;
 	}
 	if (!validItem(body) || dTag(event) !== "enrichlayer.enrich/lookup:" + body.key) return null;
-	const profile = isPlainRecord(body.profile) ? personProfileOf(body.profile) : null;
+	const profile = isPlainObject(body.profile) ? personProfileOf(body.profile) : null;
 	return {
 		key: body.key,
 		kind: body.kind,
@@ -2400,11 +2444,11 @@ function parseLookupEvent(event) {
 		at: body.at,
 		via: body.via === "agent" ? "agent" : "page",
 		...body.sections === "all" ? { sections: "all" } : {},
-		...finite(body.durationMs) && body.durationMs >= 0 ? { durationMs: body.durationMs } : {},
+		...isFiniteNumber(body.durationMs) && body.durationMs >= 0 ? { durationMs: body.durationMs } : {},
 		profile,
 		summary: profile ? summaryFields(profile, body) : {
 			...summaryFields(null, body),
-			...isRecord(body.summary) ? body.summary : {}
+			...isObject(body.summary) ? body.summary : {}
 		},
 		pubkey: event.pubkey
 	};
@@ -2416,7 +2460,7 @@ function parseLookupEvent(event) {
 function teamRows(events) {
 	const newest = /* @__PURE__ */ new Map();
 	for (const event of events ?? []) {
-		if (event?.kind !== 30315 || dTag(event) !== "enrichlayer.enrich/lookups" || !hex64(event.pubkey) || !finite(event.created_at)) continue;
+		if (event?.kind !== 30315 || dTag(event) !== "enrichlayer.enrich/lookups" || !hex64(event.pubkey) || !isFiniteNumber(event.created_at)) continue;
 		if ((newest.get(event.pubkey)?.created_at ?? -1) < event.created_at) newest.set(event.pubkey, event);
 	}
 	const rows = /* @__PURE__ */ new Map();
@@ -2427,7 +2471,7 @@ function teamRows(events) {
 		} catch {
 			continue;
 		}
-		for (const item of list(isRecord(body) ? body.lookups : void 0)) {
+		for (const item of list(isObject(body) ? body.lookups : void 0)) {
 			if (!validItem(item)) continue;
 			const row = rows.get(item.key);
 			const looker = {
@@ -2541,9 +2585,9 @@ function parseCompanyLookupEvent(event) {
 	} catch {
 		return null;
 	}
-	if (!isRecord(body) || body.kind !== "company" || typeof body.key !== "string" || !/^company:./.test(body.key) || dTag(event) !== "enrichlayer.enrich/lookup:" + body.key || !finite(body.at)) return null;
-	if (!isRecord(body.company) || !str(body.company.name)) return null;
-	if (!isPlainRecord(body.profile)) return null;
+	if (!isObject(body) || body.kind !== "company" || typeof body.key !== "string" || !/^company:./.test(body.key) || dTag(event) !== "enrichlayer.enrich/lookup:" + body.key || !isFiniteNumber(body.at)) return null;
+	if (!isObject(body.company) || !str(body.company.name)) return null;
+	if (!isPlainObject(body.profile)) return null;
 	return {
 		key: body.key,
 		at: body.at,
@@ -2554,7 +2598,7 @@ function parseCompanyLookupEvent(event) {
 		}),
 		profile: companyProfileOf(body.profile),
 		summarized: body.summarized === true,
-		...finite(body.durationMs) && body.durationMs >= 0 ? { durationMs: body.durationMs } : {},
+		...isFiniteNumber(body.durationMs) && body.durationMs >= 0 ? { durationMs: body.durationMs } : {},
 		pubkey: event.pubkey
 	};
 }
@@ -2574,7 +2618,7 @@ function peopleFrom(events) {
 		} catch {
 			continue;
 		}
-		const fields = isRecord(body) ? body : {};
+		const fields = isObject(body) ? body : {};
 		const name = [fields.display_name, fields.name].find((value) => typeof value === "string" && Boolean(value.trim()))?.trim().slice(0, 80);
 		const picture = typeof fields.picture === "string" && /^https:\/\//.test(fields.picture) ? fields.picture : "";
 		people.set(pubkey, {
@@ -3137,17 +3181,9 @@ function createCompanyLookups(rt, sync) {
 		shareCompany
 	};
 }
-// src/host-ui.ts
+// src/standard/host.ts
 /** Whether a value from ctx.reflect.get("notices") has show: its signature is Buzz's, unchecked beyond that. */
 var isNotices = (value) => typeof fieldOf(value, "show") === "function";
-/** Whether a value from ctx.reflect.get("ui") has the five controls Enrich uses: their props are Buzz's, unchecked. */
-var isPluginUi = (value) => [
-	"Button",
-	"Input",
-	"Field",
-	"Switch",
-	"Dialog"
-].every((name) => typeof fieldOf(value, name) === "function");
 // src/agent-tools.ts
 var NO_KEY = "Enrich Layer: the owner has not added an Enrich Layer API key. They can add it on the Enrich Layer page. Nothing was looked up.";
 function registerAgentTools(rt, sync, people, companyLookups) {
@@ -3263,7 +3299,7 @@ function registerAgentTools(rt, sync, people, companyLookups) {
 				const note = result.source === "team" ? "Contact details and recent posts are only in the copy of whoever looked this person up. If the owner wants them, call enrich_contact with refresh: true." : result.entry.activitiesTrimmed ? "Older posts were not kept in the owner's history. If the owner wants them, call enrich_contact with refresh: true." : void 0;
 				const profile = agentProfile(result.entry.profile, identifier);
 				return JSON.stringify({
-					...isRecord(profile) ? profile : {},
+					...isObject(profile) ? profile : {},
 					source,
 					...note ? { note } : {}
 				});
@@ -3423,7 +3459,7 @@ function linkProps(url) {
 	return /^(mailto|tel):/i.test(url) ? { href: url } : null;
 }
 function errorDetail(error, state) {
-	if (error.kind === "rate-limit" && finite(error.retryAt)) return `${state.advice.replace(/ Wait and try again\.$/, "")} Try again after ${new Date(error.retryAt).toLocaleTimeString([], {
+	if (error.kind === "rate-limit" && isFiniteNumber(error.retryAt)) return `${state.advice.replace(/ Wait and try again\.$/, "")} Try again after ${new Date(error.retryAt).toLocaleTimeString([], {
 		hour: "numeric",
 		minute: "2-digit"
 	})}.`;
@@ -3607,7 +3643,7 @@ function createControls(rt, view) {
 			role: "alert",
 			"data-error": error.kind,
 			...hook
-		}, h("strong", null, state.title), h("p", null, errorDetail(error, state)), finite(error.creditCost) && error.creditCost > 0 ? h("p", { className: "el-enrich-note" }, creditText(error.creditCost)) : null, ...actions);
+		}, h("strong", null, state.title), h("p", null, errorDetail(error, state)), isFiniteNumber(error.creditCost) && error.creditCost > 0 ? h("p", { className: "el-enrich-note" }, creditText(error.creditCost)) : null, ...actions);
 	}
 	function StateNotice({ error }) {
 		return failureNotice(error, errorState(error.kind));
@@ -3783,7 +3819,7 @@ function createCompanyDetail(rt, view, sync, companies, controls) {
 		}, detailHead(company.name, company.logoUrl, [company.industry ? h("p", null, company.industry) : null, company.location ? h("p", { "data-company-location": "" }, company.location) : null]), h("p", { className: "el-enrich-links" }, domain ? h("a", {
 			href: `https://${domain}`,
 			...NEW_TAB
-		}, domain) : null, companySize(company) ? h("span", null, companySize(company)) : null, h("span", null, "Company search · no credits used"), finite(durationMs) ? h("span", { "data-duration": "" }, durationText(durationMs)) : null), children, h(CompanyCopy, { company }), h(CompanyPeople, {
+		}, domain) : null, companySize(company) ? h("span", null, companySize(company)) : null, h("span", null, "Company search · no credits used"), isFiniteNumber(durationMs) ? h("span", { "data-duration": "" }, durationText(durationMs)) : null), children, h(CompanyCopy, { company }), h(CompanyPeople, {
 			company,
 			people,
 			onOpenPerson
@@ -3894,7 +3930,7 @@ function createCompanyDetail(rt, view, sync, companies, controls) {
 		}, link.label)), h("span", { "data-source": shared ? "team" : "history" }, shared ? sync.sourceNote({
 			source: "team",
 			by: shared
-		}) : `Enriched ${timeAgo(entry.profileAt ?? entry.at)}`), !shared && finite(entry.creditCost) ? h("span", { "data-credits": "" }, creditText(entry.creditCost)) : null, finite(entry.profileDurationMs) ? h("span", { "data-duration": "" }, durationText(entry.profileDurationMs)) : null, lookup?.state === "loading" ? h("span", { role: "status" }, "Refreshing…") : null), shared ? sharedNote("The company's emails, phone numbers and posts are only on the original lookup; Refresh to fetch them.") : null, entry.private && !shared ? privateNotice(() => {
+		}) : `Enriched ${timeAgo(entry.profileAt ?? entry.at)}`), !shared && isFiniteNumber(entry.creditCost) ? h("span", { "data-credits": "" }, creditText(entry.creditCost)) : null, isFiniteNumber(entry.profileDurationMs) ? h("span", { "data-duration": "" }, durationText(entry.profileDurationMs)) : null, lookup?.state === "loading" ? h("span", { role: "status" }, "Refreshing…") : null), shared ? sharedNote("The company's emails, phone numbers and posts are only on the original lookup; Refresh to fetch them.") : null, entry.private && !shared ? privateNotice(() => {
 			companies.shareCompany(entry.key);
 		}) : null, h(CompanyCopy, { company: entry.company }), before.map(section), h(CompanyPeople, {
 			company: entry.company,
@@ -4031,6 +4067,14 @@ function createCompanyDetail(rt, view, sync, companies, controls) {
 	return { CompanyDetail };
 }
 // src/host-view.ts
+/** Whether a value from ctx.reflect.get("ui") has the five controls Enrich uses: their props are Buzz's, unchecked. */
+var isPluginUi = (value) => [
+	"Button",
+	"Input",
+	"Field",
+	"Switch",
+	"Dialog"
+].every((name) => typeof fieldOf(value, name) === "function");
 function createHostView(ctx) {
 	const panels = ctx.panels;
 	const navigation = ctx.navigation;
@@ -4206,9 +4250,7 @@ function createRuntime(ctx) {
 		},
 		privateMode: false,
 		saveSetting(key, value) {
-			try {
-				storage?.setItem(key, value);
-			} catch {}
+			writeStored(key, value, storageOrNone(storage));
 			settingsChanges.notify();
 		},
 		setCompanySearch(key, value) {
@@ -4644,10 +4686,7 @@ var AGENT_LOOKUPS = "Ask your Buzz agent to \"enrich this contact\" and its look
 * Earlier versions stored "personal" (now Mine) or "team", alone or as the view; anything unreadable is All, All.
 */
 function readViewChoice(storage) {
-	let raw = null;
-	try {
-		raw = storage?.getItem("enrichlayer.enrich.view.v1") ?? null;
-	} catch {}
+	const raw = readStored("enrichlayer.enrich.view.v1", storageOrNone(storage)) ?? null;
 	let stored = null;
 	try {
 		stored = raw === "team" || raw === "personal" ? { view: raw } : JSON.parse(raw ?? "null");
@@ -4661,12 +4700,10 @@ function readViewChoice(storage) {
 	};
 }
 function saveViewChoice(storage, choice) {
-	try {
-		storage?.setItem(VIEW_STORAGE, JSON.stringify({
-			...readViewChoice(storage),
-			...choice
-		}));
-	} catch {}
+	writeStored(VIEW_STORAGE, JSON.stringify({
+		...readViewChoice(storage),
+		...choice
+	}), storageOrNone(storage));
 }
 function createEnrichPage(rt, hostView, sync, people, companyLookups, controls, { KeyCard, SettingsMenu, Detail, CompanyDetail }) {
 	const { companyHistory, companyWanted, ctx, h, pending, pendingChanges, React, storage, teamProfiles } = rt;
@@ -4699,7 +4736,7 @@ function createEnrichPage(rt, hostView, sync, people, companyLookups, controls, 
 		}, join(domain, company.industry)), h("span", { className: "el-enrich-company el-enrich-col-wide" }, companySize(company)), lookedUpBy === void 0 ? h("span", {
 			className: "el-enrich-id el-enrich-col-wide",
 			title: company.location || void 0
-		}, company.location) : lookedUpBy, h("span", { className: "el-enrich-time" }, finite(at) ? timeAgo(at) : "")));
+		}, company.location) : lookedUpBy, h("span", { className: "el-enrich-time" }, isFiniteNumber(at) ? timeAgo(at) : "")));
 	}
 	/**
 	* One of your rows in the lookups table: avatar, name, title, company where the list is wide, `lookedUpBy` (All's
@@ -5239,7 +5276,7 @@ function createPersonDetail(rt, sync, people, controls) {
 		}, link.label)), h("span", { "data-source": shared ? "team" : "history" }, shared ? `${sync.sourceNote({
 			source: "team",
 			by: shared
-		})} · ${entry.label}` : `Looked up ${timeAgo(entry.at)} · ${entry.label}`), finite(entry.creditCost) ? h("span", null, creditText(entry.creditCost)) : null, finite(entry.durationMs) ? h("span", { "data-duration": "" }, durationText(entry.durationMs)) : null, lookup?.state === "loading" ? h("span", { role: "status" }, lookup.upgrade ? "Updating…" : "Refreshing…") : null), companyOffer, shared ? sharedNote("Contact details and recent posts are only on the original lookup; Refresh to fetch them.") : null, entry.private && !shared ? privateNotice(() => {
+		})} · ${entry.label}` : `Looked up ${timeAgo(entry.at)} · ${entry.label}`), isFiniteNumber(entry.creditCost) ? h("span", null, creditText(entry.creditCost)) : null, isFiniteNumber(entry.durationMs) ? h("span", { "data-duration": "" }, durationText(entry.durationMs)) : null, lookup?.state === "loading" ? h("span", { role: "status" }, lookup.upgrade ? "Updating…" : "Refreshing…") : null), companyOffer, shared ? sharedNote("Contact details and recent posts are only on the original lookup; Refresh to fetch them.") : null, entry.private && !shared ? privateNotice(() => {
 			people.shareLookup(entry.key);
 		}) : null, formatDay(summary.experienceRestrictedOn) ? h("p", {
 			className: "el-enrich-note",
@@ -5527,12 +5564,13 @@ function registerPersonPanel(rt, view, people, controls, { Detail, CompanyDetail
 		ctx.panels.register(personPanel);
 	}
 }
-// src/settings-menu.ts
-/** The message of an error thrown by saving a key (an Error's), or "". */
-function errorMessage(error) {
-	const message = fieldOf(error, "message");
+// src/standard/errors.ts
+/** The message of a thrown object (an Error) when it is a string, else "". A function's message is not read. */
+function messageText(error) {
+	const message = isObject(error) ? error["message"] : void 0;
 	return typeof message === "string" ? message : "";
 }
+// src/settings-menu.ts
 /** What Clear history says about the history: kept here, and whether each lookup was also shared. */
 var historyNote = (teamSharing) => teamSharing ? "Your history is kept on this computer; each lookup is also shared with your Buzz community unless it is Private. Clearing it here does not remove what was shared." : "Your history is kept on this computer and is not shared.";
 /** The Settings menu's two switches: each one's stored setting, its label and note, and what changes with it. */
@@ -5582,7 +5620,7 @@ function createSettingsMenu(rt, view, sync, controls) {
 				keyChanges.notify();
 				onSaved?.();
 			} catch (error) {
-				setProblem(errorMessage(error));
+				setProblem(messageText(error));
 			}
 		};
 		const placeholder = replace ? "Replace with a new key" : "Paste your API key";
@@ -5682,7 +5720,7 @@ function createSettingsMenu(rt, view, sync, controls) {
 				keyChanges.notify();
 				change(false);
 			} catch (error) {
-				setProblem(errorMessage(error));
+				setProblem(messageText(error));
 			}
 		};
 		return h(ui.Dialog, {

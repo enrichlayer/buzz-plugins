@@ -6,7 +6,7 @@ export type JsonRecord = { [key: string]: unknown };
 
 /**
  * A value of type T as stored JSON may hold it: at every depth any field may be missing or null (a lookup saved by an
- * earlier version, a section Enrich Layer did not return), and lists may hold nulls. Read with guards (str, arr, finite).
+ * earlier version, a section Enrich Layer did not return), and lists may hold nulls. Read with guards (str, arr, isFiniteNumber).
  */
 export type Loose<T> = T extends readonly (infer Item)[] ? Loose<Item>[] | null | undefined
   : T extends object ? LooseObject<T> | null | undefined
@@ -18,10 +18,6 @@ export type LooseObject<T> = { [K in keyof T]?: Loose<T[K]> };
 export type PersonProfile = LooseObject<PersonResponse>;
 /** A company's full profile: the Company API's response (src/api-types.ts), as kept and shared. */
 export type CompanyProfile = LooseObject<CompanyResponse>;
-
-/** The Web Storage calls the plugin makes: localStorage in Buzz, a Map-backed stand-in in tests; it may be missing. */
-export type KeyValueStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-export type MaybeStorage = KeyValueStorage | null | undefined;
 
 /** Where a store announces its changes (the window in Buzz, where other copies of the plugin listen); absent in tests. */
 export type StoreEvents = (EventTarget & { CustomEvent?: typeof CustomEvent }) | null | undefined;

@@ -9,7 +9,7 @@ import type { Runtime } from "./runtime";
 import type { TeamSync } from "./team-sync";
 import { ALL_SECTIONS } from "./constants";
 import { NEW_TAB, NOTE_GAP, TRIMMED_POSTS_NOTE } from "./controls";
-import { finite } from "./json";
+import { isFiniteNumber } from "./standard/json";
 import { creditText, durationText, formatDay, profileSections, profileSummary, timeAgo } from "./profile";
 
 export function createPersonDetail(rt: Runtime, sync: TeamSync, people: PersonLookups, controls: Controls) {
@@ -57,8 +57,8 @@ export function createPersonDetail(rt: Runtime, sync: TeamSync, people: PersonLo
         h("p", { className: "el-enrich-links" },
           summary.links.map((link) => h("a", { key: link.label, href: link.url, ...NEW_TAB }, link.label)),
           h("span", { "data-source": shared ? "team" : "history" }, shared ? `${sync.sourceNote({ source: "team", by: shared })} · ${entry.label}` : `Looked up ${timeAgo(entry.at)} · ${entry.label}`),
-          finite(entry.creditCost) ? h("span", null, creditText(entry.creditCost)) : null,
-          finite(entry.durationMs) ? h("span", { "data-duration": "" }, durationText(entry.durationMs)) : null,
+          isFiniteNumber(entry.creditCost) ? h("span", null, creditText(entry.creditCost)) : null,
+          isFiniteNumber(entry.durationMs) ? h("span", { "data-duration": "" }, durationText(entry.durationMs)) : null,
           lookup?.state === "loading" ? h("span", { role: "status" }, lookup.upgrade ? "Updating…" : "Refreshing…") : null),
         companyOffer,
         shared ? sharedNote("Contact details and recent posts are only on the original lookup; Refresh to fetch them.") : null,

@@ -3,7 +3,8 @@ import { companyDomain, pickCompany } from "./api";
 import { COMPANY_SOCIAL_LINKS, companyEmployeeCount } from "./company-profile";
 import { ALL_SECTIONS } from "./constants";
 import { withHandleLabel } from "./identifiers";
-import { companyProfileOf, finite, isPlainRecord, isRecord, list, parseJson, personProfileOf } from "./json";
+import { companyProfileOf, personProfileOf } from "./json";
+import { isFiniteNumber, isObject, isPlainObject, list, parseJson } from "./standard/json";
 import { profileSummary, str } from "./profile";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -47,7 +48,7 @@ export function teamProfile(profile: CompanyProfile | null | undefined): Company
 // Both profiles' fields are all optional (LooseObject), so either one without some of them is still one of its kind.
 export function teamProfile(profile: JsonRecord | null | undefined): JsonRecord {
   const { activities: _activities, contactInformation, ...out } = profile ?? {};
-  if (isRecord(contactInformation)) {
+  if (isObject(contactInformation)) {
     const { emails: _emails, phoneNumbers: _phoneNumbers, ...rest } = contactInformation;
     if (Object.keys(rest).length) out.contactInformation = rest;
   }
@@ -98,8 +99,8 @@ export function indexEvent(entries: readonly PersonEntry[]): OutboxInput {
 const dTag = (event: RelayEventLike | null | undefined): unknown => list(event?.tags).map(list).find((tag) => tag[0] === "d")?.[1];
 /** A shared lookup as an event's JSON holds it: a person's identifier fields and when, checked one by one. */
 type SharedItem = JsonRecord & IdentifierFields & { at: number };
-const validItem = (item: unknown): item is SharedItem => isRecord(item) && typeof item.key === "string" && /^(profile|email):./.test(item.key)
-  && (item.kind === "profile" || item.kind === "email") && typeof item.value === "string" && typeof item.label === "string" && finite(item.at);
+const validItem = (item: unknown): item is SharedItem => isObject(item) && typeof item.key === "string" && /^(profile|email):./.test(item.key)
+  && (item.kind === "profile" || item.kind === "email") && typeof item.value === "string" && typeof item.label === "string" && isFiniteNumber(item.at);
 
 /** One shared lookup from a relay event, or null: { key, kind, value, label, at, via, profile | null, summary, pubkey }. */
 export function parseLookupEvent(event: RelayEventLike | null | undefined): TeamLookup | null {
@@ -107,10 +108,10 @@ export function parseLookupEvent(event: RelayEventLike | null | undefined): Team
   let body: unknown;
   try { body = parseJson(event.content); } catch { return null; }
   if (!validItem(body) || dTag(event) !== TEAM_LOOKUP_D + body.key) return null;
-  const profile = isPlainRecord(body.profile) ? personProfileOf(body.profile) : null;
+  const profile = isPlainObject(body.profile) ? personProfileOf(body.profile) : null;
   return { key: body.key, kind: body.kind, value: body.value, label: withHandleLabel(body).label, at: body.at, via: body.via === "agent" ? "agent" : "page",
-    ...(body.sections === ALL_SECTIONS ? { sections: ALL_SECTIONS } : {}), ...(finite(body.durationMs) && body.durationMs >= 0 ? { durationMs: body.durationMs } : {}),
-    profile, summary: profile ? summaryFields(profile, body) : { ...summaryFields(null, body), ...(isRecord(body.summary) ? body.summary : {}) },
+    ...(body.sections === ALL_SECTIONS ? { sections: ALL_SECTIONS } : {}), ...(isFiniteNumber(body.durationMs) && body.durationMs >= 0 ? { durationMs: body.durationMs } : {}),
+    profile, summary: profile ? summaryFields(profile, body) : { ...summaryFields(null, body), ...(isObject(body.summary) ? body.summary : {}) },
     pubkey: event.pubkey };
 }
 
@@ -121,14 +122,14 @@ export function parseLookupEvent(event: RelayEventLike | null | undefined): Team
 export function teamRows(events: readonly (RelayEventLike | null | undefined)[] | null | undefined): TeamRow[] {
   const newest = new Map<string, RelayEventLike>();
   for (const event of events ?? []) {
-    if (event?.kind !== TEAM_KIND || dTag(event) !== TEAM_INDEX_D || !hex64(event.pubkey) || !finite(event.created_at)) continue;
+    if (event?.kind !== TEAM_KIND || dTag(event) !== TEAM_INDEX_D || !hex64(event.pubkey) || !isFiniteNumber(event.created_at)) continue;
     if ((newest.get(event.pubkey)?.created_at ?? -1) < event.created_at) newest.set(event.pubkey, event);
   }
   const rows = new Map<string, TeamRow>();
   for (const [pubkey, event] of newest) {
     let body: unknown;
     try { body = parseJson(event.content); } catch { continue; }
-    for (const item of list(isRecord(body) ? body.lookups : undefined)) {
+    for (const item of list(isObject(body) ? body.lookups : undefined)) {
       if (!validItem(item)) continue;
       const row = rows.get(item.key);
       const looker = { pubkey, at: item.at };
@@ -186,11 +187,11 @@ export function parseCompanyLookupEvent(event: RelayEventLike | null | undefined
   if (event?.kind !== TEAM_KIND || !hex64(event.pubkey)) return null;
   let body: unknown;
   try { body = parseJson(event.content); } catch { return null; }
-  if (!isRecord(body) || body.kind !== "company" || typeof body.key !== "string" || !/^company:./.test(body.key) || dTag(event) !== TEAM_LOOKUP_D + body.key || !finite(body.at)) return null;
-  if (!isRecord(body.company) || !str(body.company.name)) return null;
-  if (!isPlainRecord(body.profile)) return null;
+  if (!isObject(body) || body.kind !== "company" || typeof body.key !== "string" || !/^company:./.test(body.key) || dTag(event) !== TEAM_LOOKUP_D + body.key || !isFiniteNumber(body.at)) return null;
+  if (!isObject(body.company) || !str(body.company.name)) return null;
+  if (!isPlainObject(body.profile)) return null;
   return { key: body.key, at: body.at, via: body.via === "agent" ? "agent" : "page", company: pickCompany({ ...body.company, companyName: body.company.name }),
-    profile: companyProfileOf(body.profile), summarized: body.summarized === true, ...(finite(body.durationMs) && body.durationMs >= 0 ? { durationMs: body.durationMs } : {}), pubkey: event.pubkey };
+    profile: companyProfileOf(body.profile), summarized: body.summarized === true, ...(isFiniteNumber(body.durationMs) && body.durationMs >= 0 ? { durationMs: body.durationMs } : {}), pubkey: event.pubkey };
 }
 
 
@@ -206,7 +207,7 @@ export function peopleFrom(events: readonly (RelayEventLike | null | undefined)[
   for (const [pubkey, event] of latest) {
     let body: unknown;
     try { body = parseJson(event.content); } catch { continue; }
-    const fields: JsonRecord = isRecord(body) ? body : {};
+    const fields: JsonRecord = isObject(body) ? body : {};
     const name = [fields.display_name, fields.name].find((value): value is string => typeof value === "string" && Boolean(value.trim()))?.trim().slice(0, 80);
     const picture = typeof fields.picture === "string" && /^https:\/\//.test(fields.picture) ? fields.picture : "";
     people.set(pubkey, { name: name ?? "", picture });

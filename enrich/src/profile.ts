@@ -1,7 +1,7 @@
 import type { PersonResponse } from "./api-types";
 import type { JsonRecord, Loose, LooseObject, PersonProfile, ProfileSection, SectionItem } from "./types";
 import { AGENT_MAX_POSTS } from "./constants";
-import { finite, isRecord, list } from "./json";
+import { isFiniteNumber, isObject, list } from "./standard/json";
 
 /** "Used 1 credit", from what Enrich Layer reported for a lookup. */
 export function creditText(cost: number) {
@@ -51,7 +51,7 @@ export function dateRange(start: unknown, end: unknown, { open = "Present" }: { 
 }
 
 export function locationText(location: unknown) {
-  if (!isRecord(location)) return "";
+  if (!isObject(location)) return "";
   return str(location.rawLocationString) || [location.city, location.stateFullName ?? location.state, location.countryFullName ?? location.country].map(str).filter(Boolean).join(", ");
 }
 
@@ -102,7 +102,7 @@ export function profileSummary(profile: PersonProfile | null | undefined, identi
 export function postsNewestFirst<T extends { title?: unknown; publishedDate?: unknown }>(posts: readonly (T | null | undefined)[] | null | undefined): T[];
 export function postsNewestFirst(posts: unknown): JsonRecord[];
 export function postsNewestFirst(posts: unknown): JsonRecord[] {
-  return list(posts).filter((post): post is JsonRecord => isRecord(post) && Boolean(str(post.title)))
+  return list(posts).filter((post): post is JsonRecord => isObject(post) && Boolean(str(post.title)))
     .map((post, i) => ({ post, i, date: str(post.publishedDate) }))
     .sort((a, b) => (a.date && b.date ? b.date.localeCompare(a.date) : a.date ? -1 : b.date ? 1 : 0) || a.i - b.i)
     .map(({ post }) => post);
@@ -110,7 +110,7 @@ export function postsNewestFirst(posts: unknown): JsonRecord[] {
 
 export const words = (items: unknown) => arr(items).map((word) => str(word).replace(/_/g, " ")).filter(Boolean);
 export const capital = (text: string) => (text ? text[0].toUpperCase() + text.slice(1) : "");
-export const count = (n: unknown, one: string, many = `${one}s`) => (finite(n) ? `${n.toLocaleString("en-US")} ${n === 1 ? one : many}` : "");
+export const count = (n: unknown, one: string, many = `${one}s`) => (isFiniteNumber(n) ? `${n.toLocaleString("en-US")} ${n === 1 ? one : many}` : "");
 export const join = (...parts: (string | readonly string[])[]) => parts.flat().filter(Boolean).join(" · ");
 type Contact = LooseObject<NonNullable<PersonResponse["contactInformation"]>>;
 type CareerInsight = LooseObject<NonNullable<PersonResponse["careerInsight"]>>;
@@ -165,13 +165,13 @@ export function profileSections(profile: PersonProfile | null | undefined): Prof
   const salary = insight.estimatedSalary;
   const seniority: Seniority = insight.seniority ?? {};
   const money = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
-  const years = (n: unknown) => (finite(n) ? `${n} year${n === 1 ? "" : "s"}` : "");
+  const years = (n: unknown) => (isFiniteNumber(n) ? `${n} year${n === 1 ? "" : "s"}` : "");
   const careerItems = [
     Number.isFinite(seniority.totalExperienceYears) || Number.isFinite(seniority.currentTenureYears) || Number.isFinite(seniority.averageTenureYears) || seniority.isInfluencer === true
       ? { title: "Seniority", subtitle: join(years(seniority.totalExperienceYears) && `${years(seniority.totalExperienceYears)} in total`,
         years(seniority.currentTenureYears) && `${years(seniority.currentTenureYears)} in the current role`,
         years(seniority.averageTenureYears) && `${years(seniority.averageTenureYears)} per role on average`, seniority.isInfluencer === true ? "Influencer" : "") } : null,
-    finite(salary?.min) || finite(salary?.max) ? { title: "Estimated salary", subtitle: [salary.min, salary.max].filter(finite).map(money).join(" – ") } : null,
+    isFiniteNumber(salary?.min) || isFiniteNumber(salary?.max) ? { title: "Estimated salary", subtitle: [salary.min, salary.max].filter(isFiniteNumber).map(money).join(" – ") } : null,
   ].filter(truthy);
   const skills = words(insight.skills);
   if (careerItems.length || skills.length) sections.push({ title: "Skills and career", ...(careerItems.length ? { items: careerItems } : {}), ...(skills.length ? { chips: skills } : {}) });
@@ -208,7 +208,7 @@ export function profileSections(profile: PersonProfile | null | undefined): Prof
   if (github && str(github.username)) {
     add("Developer profile", [{ title: `GitHub · ${str(github.username)}`, url: `https://github.com/${encodeURIComponent(str(github.username))}`,
       subtitle: join(count(github.publicReposCount, "public repository", "public repositories"), count(github.publicGistsCount, "gist"),
-        count(github.followersCount, "follower"), finite(github.followingCount) ? `${github.followingCount.toLocaleString("en-US")} following` : "",
+        count(github.followersCount, "follower"), isFiniteNumber(github.followingCount) ? `${github.followingCount.toLocaleString("en-US")} following` : "",
         count(github.contributionsCount, "contribution")),
       meta: words(github.languages).join(", ") }]);
   }
@@ -220,11 +220,11 @@ export function profileSections(profile: PersonProfile | null | undefined): Prof
   const reach = [["twitter", "Twitter"], ["facebook", "Facebook"], ["github", "GitHub"]].map(([network, title]) => {
     const followers = p.socialPresence?.followers?.[network];
     const connections = p.socialPresence?.connections?.[network];
-    const subtitle = join(count(followers, "follower"), finite(connections) ? `${connections.toLocaleString("en-US")} connections` : "");
+    const subtitle = join(count(followers, "follower"), isFiniteNumber(connections) ? `${connections.toLocaleString("en-US")} connections` : "");
     return subtitle ? { title, subtitle } : null;
   }).filter(truthy);
-  const overTime = (items: Loose<DatedValue[]>) => arr(items).filter((x): x is LooseObject<DatedValue> => Boolean(str(x?.date) && (finite(x?.value) || str(x?.value))))
-    .map((x) => `${formatDate(x.date)}: ${finite(x.value) ? x.value.toLocaleString("en-US") : str(x.value)}`);
+  const overTime = (items: Loose<DatedValue[]>) => arr(items).filter((x): x is LooseObject<DatedValue> => Boolean(str(x?.date) && (isFiniteNumber(x?.value) || str(x?.value))))
+    .map((x) => `${formatDate(x.date)}: ${isFiniteNumber(x.value) ? x.value.toLocaleString("en-US") : str(x.value)}`);
   const followerHistory = overTime(p.socialPresence?.followerCountOverTime);
   add("Reach", [...reach, followerHistory.length ? { title: "Followers over time", subtitle: followerHistory.join(" · ") } : null].filter(truthy));
   add("Earlier headlines", arr(p.headlineOverTime).filter((x): x is LooseObject<DatedValue> => Boolean(str(x?.date) && str(String(x?.value ?? "")))).map((x) => ({ title: String(x.value).trim(), meta: formatDate(x.date) })), { limit: 5 });
@@ -241,7 +241,7 @@ export function profileSections(profile: PersonProfile | null | undefined): Prof
 /** Drops nulls, empty strings, empty lists and objects, and the keys in `noise`, recursively. */
 export function prune(value: unknown, noise: ReadonlySet<string>): unknown {
   if (Array.isArray(value)) { const kept = value.map((item: unknown) => prune(item, noise)).filter((item) => item !== undefined); return kept.length ? kept : undefined; }
-  if (isRecord(value)) {
+  if (isObject(value)) {
     const out: JsonRecord = {};
     for (const [key, child] of Object.entries(value)) {
       if (noise.has(key)) continue;
@@ -261,7 +261,7 @@ const AGENT_NETWORKS = new Set(["twitter", "facebook", "github", "crunchbase", "
 /** The profile without per-network entries outside AGENT_NETWORKS, links or url fields to profile-path URLs (recursively). */
 export function agentSafe(value: unknown, parent?: string): unknown {
   if (Array.isArray(value)) return value.map((item: unknown) => agentSafe(item));
-  if (isRecord(value)) return agentSafeRecord(value, parent);
+  if (isObject(value)) return agentSafeRecord(value, parent);
   return value;
 }
 /** agentSafe for an object: its entries, each made agent-safe. */
@@ -283,7 +283,7 @@ export function agentProfile(profile: PersonProfile | null | undefined, identifi
   const s = profileSummary(profile, identifier);
   const p = agentSafeRecord(profile ?? {});
   const activities = p.activities;
-  const posts = postsNewestFirst(isRecord(activities) ? activities.posts : undefined);
+  const posts = postsNewestFirst(isObject(activities) ? activities.posts : undefined);
   if (activities) p.activities = { ...activities, posts: posts.slice(0, AGENT_MAX_POSTS) };
   const out = prune({
     identifier: identifier.label,

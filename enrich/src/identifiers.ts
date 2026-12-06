@@ -2,7 +2,7 @@
 // Identifiers
 
 import type { Identifier, MessageWebsite, ParsedCompanyQuery, ParsedIdentifier, RelayEventLike } from "./types";
-import { isRecord } from "./json";
+import { isObject } from "./standard/json";
 
 const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]{2,}$/;
 /** A public profile handle: letters (any script), digits, hyphens and underscores, 3-100 characters. */
@@ -198,7 +198,7 @@ export function ownEmailsFrom(events: readonly (RelayEventLike | null | undefine
   let body: unknown = null;
   try { body = JSON.parse(latest?.content ?? "null"); } catch {}
   const emails = new Set<string>();
-  for (const value of isRecord(body) ? [body.email, body.nip05] : []) {
+  for (const value of isObject(body) ? [body.email, body.nip05] : []) {
     const parsed = typeof value === "string" && !value.startsWith("_@") ? parseIdentifier(value) : null;
     if (parsed?.kind === "email") emails.add(parsed.value);
   }

@@ -3,13 +3,13 @@
 
 import type { ReactNode } from "react";
 import type { ErrorState, LookupError, ProfileSection, SeriesPoint } from "./types";
-import type { HostClipboard, PluginButtonProps } from "./host-ui";
+import type { HostServices, PluginButtonProps } from "./standard/host";
 import type { HostView } from "./host-view";
 import type { Runtime } from "./runtime";
 import { ACCOUNT_PROBLEMS, errorState } from "./api";
 import { PRIVACY_URL, TERMS_URL } from "./constants";
 import { LOCK_PATHS, LOGOMARK_COLOUR_LAYERS, LOGOMARK_COLOUR_PATHS } from "./icons";
-import { finite } from "./json";
+import { isFiniteNumber } from "./standard/json";
 import { creditText, formatDate, initials } from "./profile";
 import { readTeamSharing } from "./settings";
 
@@ -42,7 +42,7 @@ export function linkProps(url: string): { href: string; target?: string; rel?: s
 // Enrich Layer's own text where it says more than our title (which identifier part is wrong; why the key was
 // refused); elsewhere our advice alone. A rate limit says when the next lookup can go.
 export function errorDetail(error: LookupError, state: ErrorState) {
-  if (error.kind === "rate-limit" && finite(error.retryAt)) {
+  if (error.kind === "rate-limit" && isFiniteNumber(error.retryAt)) {
     return `${state.advice.replace(/ Wait and try again\.$/, "")} Try again after ${new Date(error.retryAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
   }
   // Account problems: Enrich Layer's own reason says what to do (top up, contact support), so it stands alone.
@@ -146,7 +146,7 @@ export function createControls(rt: Runtime, view: HostView) {
     return h("div", { className: "el-enrich-state el-enrich-fade", role: "alert", "data-error": error.kind, ...hook },
       h("strong", null, state.title),
       h("p", null, errorDetail(error, state)),
-      finite(error.creditCost) && error.creditCost > 0 ? h("p", { className: "el-enrich-note" }, creditText(error.creditCost)) : null,
+      isFiniteNumber(error.creditCost) && error.creditCost > 0 ? h("p", { className: "el-enrich-note" }, creditText(error.creditCost)) : null,
       ...actions);
   }
   function StateNotice({ error }: { error: LookupError }) {
@@ -234,7 +234,7 @@ export function createControls(rt: Runtime, view: HostView) {
     }, [result]);
     const copy = () => {
       // Buzz's own copy where the host has it (WebKit often refuses navigator.clipboard on macOS), else the browser's.
-      const host: HostClipboard = ctx.host;
+      const host: HostServices = ctx.host;
       Promise.resolve().then(() => (host.writeClipboardText ? host.writeClipboardText(text) : globalThis.navigator.clipboard.writeText(text)))
         .then(() => setResult("copied"), () => setResult("failed"));
     };

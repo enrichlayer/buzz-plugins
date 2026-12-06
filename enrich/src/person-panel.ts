@@ -4,9 +4,9 @@
 import type { ComponentProps, ComponentType, ReactNode } from "react";
 import type { Panel } from "@buzz/author";
 import type { IdentifierFields } from "./types";
-import type { HostPanel } from "./host-ui";
+import type { HostPanel, HostPanelContext } from "./standard/host";
 import type { Controls } from "./controls";
-import type { HostView, PanelContext } from "./host-view";
+import type { HostView } from "./host-view";
 import type { PersonLookups } from "./person-lookups";
 import type { Runtime } from "./runtime";
 import { LOGOMARK_PATHS } from "./icons";
@@ -16,7 +16,7 @@ import { PERSON_PANEL_PREFIX, companyKey, parseIdentifier, personKey, webLinkKey
 type PanelParts = {
   Detail: ComponentType<{ entryKey: string; starting?: IdentifierFields | null; companyOffer?: ReactNode }>;
   CompanyDetail: ComponentType<{ entryKey: string; onOpenPerson?: (key: string) => void }>;
-  EmailCompanyOffer: ComponentType<{ email: string; context?: PanelContext }>;
+  EmailCompanyOffer: ComponentType<{ email: string; context?: HostPanelContext }>;
 };
 
 export function registerPersonPanel(rt: Runtime, view: HostView, people: PersonLookups, controls: Controls, { Detail, CompanyDetail, EmailCompanyOffer }: PanelParts) {

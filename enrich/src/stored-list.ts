@@ -1,8 +1,12 @@
 // ---------------------------------------------------------------------------------------------------------------
 // A list kept in localStorage: the Personal history and the company history are each one.
 
-import type { Listener, MaybeStorage, StoreEvents } from "./types";
-import { eventDetailSource, list, storageEventKey } from "./json";
+import type { Listener, StoreEvents } from "./types";
+import type { MaybeStorage } from "./standard/storage";
+import { eventDetailSource, storageEventKey } from "./json";
+import { list } from "./standard/json";
+import { readStoredJson, removeStored, writeStored } from "./standard/storage";
+import { storageOrNone } from "./settings";
 
 /** How one stored list is kept: where, how many, what a valid stored item is and how it reads, how it is cut to fit. */
 export interface StoredListOptions<S extends { key: string }, E extends { key: string; at: number }> {
@@ -52,21 +56,15 @@ export function createStoredList<S extends { key: string }, E extends { key: str
   }
   function read() {
     if (cache) return cache;
-    let parsed: unknown;
-    try { parsed = JSON.parse(storage?.getItem(storageKey) ?? "[]"); } catch { parsed = []; }
     const seen = new Set<string>();
-    cache = list(parsed).filter((item): item is S => valid(item) && !seen.has(item.key) && Boolean(seen.add(item.key)))
+    cache = list(readStoredJson(storageKey, storageOrNone(storage))).filter((item): item is S => valid(item) && !seen.has(item.key) && Boolean(seen.add(item.key)))
       .map(toEntry).sort((a, b) => b.at - a.at).slice(0, max);
     return cache;
   }
   function write(entries: readonly E[]) {
     let next = fit(entries.slice(0, max));
-    for (;;) {
-      try { storage?.setItem(storageKey, JSON.stringify(next)); break; } catch {
-        if (!next.length) break;
-        next = next.slice(0, -1);
-      }
-    }
+    // Refused (over the quota): drop the oldest until it fits.
+    while (!writeStored(storageKey, JSON.stringify(next), storageOrNone(storage)) && storage && next.length) next = next.slice(0, -1);
     cache = next;
     notify();
     announce();
@@ -89,7 +87,7 @@ export function createStoredList<S extends { key: string }, E extends { key: str
       return entry;
     },
     clear() {
-      try { storage?.removeItem(storageKey); } catch {}
+      removeStored(storageKey, storageOrNone(storage));
       cache = [];
       notify();
       announce();

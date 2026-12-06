@@ -6,7 +6,7 @@ import { createControls } from "./controls";
 import { createHostView } from "./host-view";
 import { PAGE_ICON } from "./icons";
 import { companyKey, personKey } from "./identifiers";
-import { fieldOf } from "./json";
+import { fieldOf } from "./standard/json";
 import { createMessageLinks } from "./message-links";
 import { createEnrichPage } from "./page";
 import { createPersonDetail } from "./person-detail";

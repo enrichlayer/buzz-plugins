@@ -2,7 +2,7 @@
 // The agent's tools: enrich_contact and enrich_company, with their instructions and the owner's confirmation.
 
 import type { CompanyLookupResult, IdentifierFields, LookupResult, PersonEntry, Sourced } from "./types";
-import type { HostAgents, ToolClient } from "./host-ui";
+import type { HostAgents, ToolClient } from "./standard/host";
 import type { CompanyLookups } from "./company-lookups";
 import type { PersonLookups } from "./person-lookups";
 import type { Runtime } from "./runtime";
@@ -12,9 +12,9 @@ import { companyEntryKey } from "./company-history";
 import { agentCompany } from "./company-profile";
 import { noCompanyFound } from "./company-lookups";
 import { ALL_SECTIONS, CONFIRM_TIMEOUT_MS } from "./constants";
-import { isNotices } from "./host-ui";
+import { isNotices } from "./standard/host";
 import { parseCompanyQuery, parseIdentifier } from "./identifiers";
-import { fieldOf, isRecord } from "./json";
+import { fieldOf, isObject } from "./standard/json";
 import { agentProfile, dayOf } from "./profile";
 import { readAskAgent, readKey, readTeamSharing } from "./settings";
 
@@ -141,7 +141,7 @@ export function registerAgentTools(rt: Runtime, sync: TeamSync, people: PersonLo
           ? "Contact details and recent posts are only in the copy of whoever looked this person up. If the owner wants them, call enrich_contact with refresh: true."
           : result.entry.activitiesTrimmed ? "Older posts were not kept in the owner's history. If the owner wants them, call enrich_contact with refresh: true." : undefined;
         const profile = agentProfile(result.entry.profile, identifier);
-        return JSON.stringify({ ...(isRecord(profile) ? profile : {}), source, ...(note ? { note } : {}) });
+        return JSON.stringify({ ...(isObject(profile) ? profile : {}), source, ...(note ? { note } : {}) });
       };
       try {
         // Ask before my agent looks someone up: a profile already in the history (or a complete one the team shared)

@@ -16,7 +16,9 @@ import { noCompanyFound } from "./company-lookups";
 import { HISTORY_KINDS, SEARCH_LABEL, SEARCH_PLACEHOLDER, VIEW_STORAGE, WHOSE_VIEWS } from "./constants";
 import { LOGOTYPE_PATHS } from "./icons";
 import { companyKey, parseCompanyQuery, parseIdentifier, personKey } from "./identifiers";
-import { fieldOf, finite } from "./json";
+import { fieldOf, isFiniteNumber } from "./standard/json";
+import { storageOrNone } from "./settings";
+import { readStored, writeStored } from "./standard/storage";
 import { dayOf, join, profileSummary, timeAgo } from "./profile";
 
 /** A form's submit event, or none when a form is saved another way. */
@@ -49,8 +51,7 @@ const AGENT_LOOKUPS = "Ask your Buzz agent to \"enrich this contact\" and its lo
  * Earlier versions stored "personal" (now Mine) or "team", alone or as the view; anything unreadable is All, All.
  */
 function readViewChoice(storage: Storage): ViewChoice {
-  let raw: string | null = null;
-  try { raw = storage?.getItem(VIEW_STORAGE) ?? null; } catch {}
+  const raw = readStored(VIEW_STORAGE, storageOrNone(storage)) ?? null;
   let stored: unknown = null;
   try { stored = raw === "team" || raw === "personal" ? { view: raw } : JSON.parse(raw ?? "null"); } catch {}
   const storedView = fieldOf(stored, "view");
@@ -62,7 +63,7 @@ function readViewChoice(storage: Storage): ViewChoice {
   };
 }
 function saveViewChoice(storage: Storage, choice: Partial<ViewChoice>) {
-  try { storage?.setItem(VIEW_STORAGE, JSON.stringify({ ...readViewChoice(storage), ...choice })); } catch {}
+  writeStored(VIEW_STORAGE, JSON.stringify({ ...readViewChoice(storage), ...choice }), storageOrNone(storage));
 }
 
 export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync, people: PersonLookups, companyLookups: CompanyLookups, controls: Controls,
@@ -84,7 +85,7 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
       h("span", { className: "el-enrich-headline", title: company.industry || undefined }, join(domain, company.industry)),
       h("span", { className: "el-enrich-company el-enrich-col-wide" }, companySize(company)),
       lookedUpBy === undefined ? h("span", { className: "el-enrich-id el-enrich-col-wide", title: company.location || undefined }, company.location) : lookedUpBy,
-      h("span", { className: "el-enrich-time" }, finite(at) ? timeAgo(at) : "")));
+      h("span", { className: "el-enrich-time" }, isFiniteNumber(at) ? timeAgo(at) : "")));
   }
 
   /**

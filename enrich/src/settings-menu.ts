@@ -2,12 +2,12 @@
 // The API key and the Settings menu: the key, the agent and team switches, Clear history and Remove key.
 
 import type { ComponentType, KeyboardEvent, ReactNode } from "react";
-import type { PluginMenuItem, PluginMenuProps, PluginUi } from "./host-ui";
+import type { PluginMenuItem, PluginMenuProps, PluginUi } from "./standard/host";
 import type { Controls } from "./controls";
 import type { HostView } from "./host-view";
 import type { Runtime, Settings } from "./runtime";
 import type { TeamSync } from "./team-sync";
-import { fieldOf } from "./json";
+import { messageText } from "./standard/errors";
 import { ASK_AGENT_STORAGE, TEAM_SHARING_STORAGE, followsTeamDefault, removeKey, saveKey } from "./settings";
 
 /** A form's submit event, or none when a form is saved another way. */
@@ -15,11 +15,6 @@ type Submitted = Readonly<{ preventDefault?: () => void }>;
 /** Opens or closes a dialog. */
 type OpenChange = (open: boolean) => void;
 
-/** The message of an error thrown by saving a key (an Error's), or "". */
-function errorMessage(error: unknown): string {
-  const message = fieldOf(error, "message");
-  return typeof message === "string" ? message : "";
-}
 /** What Clear history says about the history: kept here, and whether each lookup was also shared. */
 const historyNote = (teamSharing: boolean) => (teamSharing
   ? "Your history is kept on this computer; each lookup is also shared with your Buzz community unless it is Private. Clearing it here does not remove what was shared."
@@ -49,7 +44,7 @@ export function createSettingsMenu(rt: Runtime, view: HostView, sync: TeamSync, 
     const [problem, setProblem] = useState("");
     const save = (event?: Submitted) => {
       event?.preventDefault?.();
-      try { saveKey(storage, draft); setDraft(""); setProblem(""); keyChanges.notify(); onSaved?.(); } catch (error) { setProblem(errorMessage(error)); }
+      try { saveKey(storage, draft); setDraft(""); setProblem(""); keyChanges.notify(); onSaved?.(); } catch (error) { setProblem(messageText(error)); }
     };
     const placeholder = replace ? "Replace with a new key" : "Paste your API key";
     const submit = replace ? "Replace" : "Save key";
@@ -103,7 +98,7 @@ export function createSettingsMenu(rt: Runtime, view: HostView, sync: TeamSync, 
     const change = (next: boolean) => { if (!next) { setDraft(""); setProblem(""); } onOpenChange(next); };
     const save = (event?: Submitted) => {
       event?.preventDefault?.();
-      try { saveKey(storage, draft); keyChanges.notify(); change(false); } catch (error) { setProblem(errorMessage(error)); }
+      try { saveKey(storage, draft); keyChanges.notify(); change(false); } catch (error) { setProblem(messageText(error)); }
     };
     return h(ui.Dialog, { open, onOpenChange: change, title: "Enrich Layer API key", size: "compact", dismissOnOutsideClick: !draft,
       description: "Saved only in Buzz's local storage on this computer, never shared or synced.",

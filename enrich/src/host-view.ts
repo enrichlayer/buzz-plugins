@@ -1,16 +1,16 @@
 // ---------------------------------------------------------------------------------------------------------------
 // What Buzz lends the plugin's views: its own controls, its panel workspace, and where a person or company opens.
 
-import type { Context, Panel } from "@buzz/author";
-import type { ComponentProps } from "react";
-import type { HostNavigation, HostPanels, PluginUi } from "./host-ui";
-import { isPluginUi } from "./host-ui";
+import type { Context } from "@buzz/author";
+import type { HostNavigation, HostPanelContext, HostPanels, PluginUi } from "./standard/host";
 import { personPanelTarget } from "./identifiers";
+import { fieldOf } from "./standard/json";
 
 /** Where a message link opens what it names: beside its conversation (and thread), else the accessory's own open. */
 export type Place = { channelId?: string; threadRootId?: string; open?: (target: string) => boolean };
-/** A panel's context: the conversation it was opened from, and how to open another target in its place. */
-export type PanelContext = ComponentProps<Panel["component"]>["context"];
+/** Whether a value from ctx.reflect.get("ui") has the five controls Enrich uses: their props are Buzz's, unchecked. */
+const isPluginUi = (value: unknown): value is PluginUi =>
+  ["Button", "Input", "Field", "Switch", "Dialog"].every((name) => typeof fieldOf(value, name) === "function");
 
 export type HostView = ReturnType<typeof createHostView>;
 
@@ -49,7 +49,7 @@ export function createHostView(ctx: Context) {
     } catch {}
   }
   /** Opens a person or company in this panel's place, else beside its conversation or on the page. */
-  function openInPanel(context: PanelContext | undefined, key: string) {
+  function openInPanel(context: HostPanelContext | undefined, key: string) {
     const target = personPanelTarget(key);
     try { if (context?.push?.(target) || context?.open?.(target)) return; } catch {}
     openPerson(key, { channelId: context?.channelId, threadRootId: context?.rootId });

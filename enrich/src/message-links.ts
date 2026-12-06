@@ -9,10 +9,10 @@
 import type { ComposerAccessoryProps } from "@buzz/author";
 import type { KeyboardEvent, ReactNode, SyntheticEvent } from "react";
 import type { IdentifierFields, MessageWebsite, RelayEventLike } from "./types";
-import type { HostMessage, LinkProps } from "./host-ui";
+import type { HostMessage, HostPanelContext, LinkProps } from "./standard/host";
 import type { CompanyLookups } from "./company-lookups";
 import type { Controls, DataHook } from "./controls";
-import type { HostView, PanelContext, Place } from "./host-view";
+import type { HostView, Place } from "./host-view";
 import type { PersonLookups } from "./person-lookups";
 import type { RelayFilters, Runtime } from "./runtime";
 import { companyEnriched } from "./company-history";
@@ -188,7 +188,7 @@ export function createMessageLinks(rt: Runtime, view: HostView, people: PersonLo
    * In a person's panel opened from an email: Look up <domain>, the company of the address (a company website, not
    * the viewer's own domain), opened in this panel's place.
    */
-  function EmailCompanyOffer({ email, context }: { email: string; context?: PanelContext }) {
+  function EmailCompanyOffer({ email, context }: { email: string; context?: HostPanelContext }) {
     useOwnEmails();
     useEffect(() => { readOwnEmails(); }, []);
     const domain = websiteDomain(email.split("@")[1] ?? "");

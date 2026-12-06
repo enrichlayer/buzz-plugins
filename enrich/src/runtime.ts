@@ -8,7 +8,8 @@ import { createBackoff } from "./api";
 import { createCompanyHistory } from "./company-history";
 import { createHistory } from "./history";
 import { storageEventKey } from "./json";
-import { TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_STORAGE, readAskAgent, readKey, readTeamSharing } from "./settings";
+import { writeStored } from "./standard/storage";
+import { TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_STORAGE, readAskAgent, readKey, readTeamSharing, storageOrNone } from "./settings";
 
 /** A change counter and its listeners: what useSyncExternalStore reads for state kept outside React. */
 export type Signal = Readonly<{
@@ -180,7 +181,7 @@ export function createRuntime(ctx: Context): Runtime {
     setTeam: (next) => { rt.team = { ...rt.team, ...next }; teamChanges.notify(); },
     privateMode: false,
     saveSetting(key, value) {
-      try { storage?.setItem(key, value); } catch {}
+      writeStored(key, value, storageOrNone(storage));
       settingsChanges.notify();
     },
     setCompanySearch(key, value) {
