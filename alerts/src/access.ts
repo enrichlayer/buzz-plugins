@@ -1,6 +1,7 @@
 // Who may see and claim incidents: the connected community, its private #alerts channels, and the pinned publisher.
 import type { RelaySnapshot } from "@buzz/author";
 import { hex } from "./incident";
+import { fieldOf } from "./standard/json";
 import type { Binding, Candidate, ChannelSummary, Connection, RelaySession } from "./types";
 
 /** The community origin of a ready snapshot whose scope is `origin:viewer`; undefined otherwise. */
@@ -16,12 +17,12 @@ export function isConnected(c: RelaySnapshot): c is Connection {
   return !!connected(c);
 }
 
-/** Buzz's viewer-scoped membership evidence on a channel (newer than the vendored SDK's ChannelSummary). */
+/**
+ * Buzz's viewer-scoped membership evidence on a channel (ViewerMembership in the standard's host types, newer than the
+ * vendored SDK's ChannelSummary), read as unknown: `joined` of an object, else undefined.
+ */
 function joined(c: ChannelSummary): unknown {
-  const membership: unknown = "viewerMembership" in c ? c.viewerMembership : undefined;
-  return typeof membership === "object" && membership !== null && "joined" in membership
-    ? membership.joined
-    : undefined;
+  return fieldOf(fieldOf(c, "viewerMembership"), "joined");
 }
 
 export function privateChannels(session: RelaySession): ChannelSummary[] {
