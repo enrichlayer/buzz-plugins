@@ -164,8 +164,7 @@ export function operatorDisplayState(state: string | undefined, lines: readonly 
   return lines.find((line) => ["answered", "withdrawn", "expired"].includes(line.state))?.state ?? state;
 }
 export function operatorOrigin(prompt: AgentPrompt | null | undefined): prompt is OperatorPrompt {
-  const operator = prompt?.raw.operator;
-  return prompt?.state === "open" && !prompt.raw.permission && prompt.questions.length === 1 && object(operator) && operator.blocking === true && HEX_64.test(operator.round ?? "");
+  return prompt?.state === "open" && !prompt.raw.permission && prompt.questions.length === 1 && object(prompt.raw.operator) && prompt.raw.operator.blocking === true && HEX_64.test(prompt.raw.operator.round ?? "");
 }
 /** A revision with its signer and envelope, as resolvedOperatorUpdate compares it with the creation. */
 type RevisionEnvelope = Pick<ArtifactRevision, "op" | "prev" | "d" | "root" | "h" | "type" | "content" | "pubkey">;

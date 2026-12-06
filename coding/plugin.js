@@ -404,8 +404,7 @@ function operatorDisplayState(state, lines = []) {
 	].includes(line.state))?.state ?? state;
 }
 function operatorOrigin(prompt) {
-	const operator = prompt?.raw.operator;
-	return prompt?.state === "open" && !prompt.raw.permission && prompt.questions.length === 1 && object(operator) && operator.blocking === true && HEX_64.test(operator.round ?? "");
+	return prompt?.state === "open" && !prompt.raw.permission && prompt.questions.length === 1 && object(prompt.raw.operator) && prompt.raw.operator.blocking === true && HEX_64.test(prompt.raw.operator.round ?? "");
 }
 function resolvedOperatorUpdate(original, creation, revision) {
 	if (!operatorOrigin(original) || revision?.op !== "update" || revision.prev !== creation.id || revision.d !== creation.d || revision.root !== creation.root || revision.h !== creation.h || revision.type !== creation.type) return null;
@@ -725,11 +724,12 @@ function waitForOutboxDelivery(outbox, send, timeoutMs = 12e3) {
 }
 async function publishPromptArtifact(session, head, content, timeoutMs) {
 	if (!head || !session.viewer) throw new Error("A connected Buzz identity is required.");
-	if (!session.outbox.supports(45010)) throw new Error("This relay does not accept shared prompt artifacts.");
+	const outbox = session.outbox;
+	if (!outbox?.supports(45010)) throw new Error("This relay does not accept shared prompt artifacts.");
 	let id;
 	try {
-		return await waitForOutboxDelivery(session.outbox, () => {
-			id = session.outbox.send({
+		return await waitForOutboxDelivery(outbox, () => {
+			id = outbox.send({
 				kind: ARTIFACT_KIND,
 				content,
 				tags: buildArtifactUpdateTags(head)

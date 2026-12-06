@@ -1289,9 +1289,26 @@ test("shared prompt card: its creator cancels it", async (t) => {
   await card.unmount();
 });
 
+// The one deliberate change of the TypeScript conversion: a session that cannot sign (no outbox) gets the plugin's own
+// sentence, where the hand-written plugin showed the engine's TypeError (the snapshot "shared.no-outbox" is the build's).
+test("shared prompt card on a session without an outbox: answering says the relay does not accept it", async (t) => {
+  withDate(t);
+  const ANCHOR = id(0x1d00);
+  const anchor = note({ id: ANCHOR, parent: THREAD, content: "Question for you" });
+  const { session } = fakeSession({ events: [anchor, artifact({ id: id(0x1d01), d: uuid(0x1d), root: ANCHOR, content: PROMPT_OPEN })] });
+  assert.equal(session.outbox, undefined);
+  const card = await mount(h(setup(session).registered.accessories["native-agent-prompt"].component, { message: rowOf(anchor), session }));
+  await card.click((el) => el.getAttribute("role") === "radio" && el.textContent === "Postgres");
+  await card.click(byText("Submit answer"));
+  assert.equal(card.container.querySelector("[role=alert]")?.textContent, "This relay does not accept shared prompt artifacts.");
+  snap("shared.no-outbox", card.html());
+  await card.unmount();
+});
+
 test("publishPromptArtifact without an outbox; plan input outside the tool's schema", async () => {
   const create = plugin.parseArtifactRevision(artifact({ id: id(0x1b01), d: uuid(0x1b), root: id(0x1b00), content: PROMPT_OPEN }));
   const { session } = fakeSession();
+  // Recorded from the build: the hand-written plugin threw the engine's TypeError here (see "shared.no-outbox").
   snap("publishPromptArtifact.no-outbox", await plugin.publishPromptArtifact(session, create, "{}")
     .then(() => null, (error) => ({ name: error.name, message: error.message })));
   const now = new Date(NOW);
