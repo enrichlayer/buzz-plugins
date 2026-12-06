@@ -7,6 +7,7 @@ import { deliver } from "./delivery";
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { linearMessageReferences } from "./standard/linear-links";
 import { shortenLinks } from "./short-links";
+import { createOwnPosts } from "./own-posts";
 import { FALLBACK_NOTE, rosterHook, rosterNotice, rosterTime } from "./roster";
 import type { RosterRow } from "./roster";
 import { CHECKED_OUT, fields, heading, isBlockersTitle, saysNoBlockers, standupSections } from "./sections";
@@ -30,7 +31,8 @@ export function apply(ctx: HostContext) {
   sheet.textContent = CSS + BUZZ_COMPONENT_CSS + STANDUPS_NATIVE_CSS + TODAY_PANEL_CSS;
   document.head.appendChild(sheet);
   ctx.effect?.(() => () => sheet.remove());
-  const useRoster = rosterHook(ctx);
+  const ownPosts = createOwnPosts();
+  const useRoster = rosterHook(ctx, ownPosts);
   const choices = new WeakMap<RelaySession, string>();
   const storageKey = (scope: string) => "enrichlayer.standups.channel:" + scope;
   function joined(session: RelaySession) {
@@ -96,9 +98,12 @@ export function apply(ctx: HostContext) {
   }
 
   const Status = React.createContext<CheckInStatus | null>(null);
-  function StandupForm({ session, dailyId }: { session: RelaySession; dailyId: string }) {
+  function StandupForm({ session, scope, dailyId }: { session: RelaySession; scope: string; dailyId: string }) {
     const status = React.useContext(Status);
-    const checked = status?.id === dailyId && status.checked;
+    // Checked in today: the page's roster, or this person's own delivered check-in or the roster's word (own-posts.ts).
+    const ownKey = ownPosts.key(scope, dailyId);
+    React.useSyncExternalStore(ownPosts.subscribe, ownPosts.version);
+    const checked = status?.id === dailyId && status.checked || ownPosts.checkedToday(ownKey, new Date());
     const action = (label: string, hint: string, path: string, fn: () => void, primary?: boolean) => h("button", {
       type:"button",style:styles.button,className:"el-action"+(primary?" el-primary":""),
       disabled:busy,onClick:fn,title:hint,
@@ -130,8 +135,11 @@ export function apply(ctx: HostContext) {
       try {
         if (dailyChannel(session)?.id !== dailyId) throw new Error("Channel changed");
         waiting.current = new AbortController();
-        await deliver(session.outbox, () => session.messages.send(dailyId, checkout ? CHECKED_OUT : fields.flatMap((title, i) =>
+        let sent: unknown;
+        await deliver(session.outbox, () => sent = session.messages.send(dailyId, checkout ? CHECKED_OUT : fields.flatMap((title, i) =>
           values[i].trim() ? ["**" + title + "**\n" + values[i].trim()] : []).join("\n\n")), waiting.current.signal);
+        // Delivered: the composer, the Today panel and the page show it now, not at the roster's next read.
+        ownPosts.record(ownKey, checkout ? "checkOut" : "checkIn", { at: new Date(), id: typeof sent === "string" ? sent : "" });
         dialog.current?.close();
         if (!checkout) set(["", "", ""]);
         fail("");
@@ -171,7 +179,7 @@ export function apply(ctx: HostContext) {
   conversation?.registerAccessory?.({
     id: "daily-form", title: "Post standup", placement: "composer",
     component: props => props.channelId && props.channelId === dailyChannel(props.session)?.id && !props.threadRootId
-      ? h(StandupForm, { key: props.scope + props.channelId, session: props.session, dailyId: props.channelId }) : null,
+      ? h(StandupForm, { key: props.scope + props.channelId, session: props.session, scope: props.scope, dailyId: props.channelId }) : null,
   });
 
   type DailyRosterProps = {
