@@ -72,9 +72,10 @@ It keeps these in this computer's Buzz storage:
 - `enrichlayer.enrich.view.v1`: which lookups the page lists.
 - `enrichlayer.enrich.skip-sites.v1`: the sites you added to Skip these sites, and those you switched off (at most
   200 each).
-- `enrichlayer.plugin-version:enrichlayer.enrich`: its version, which EL Hub reads.
+- `enrichlayer.plugin-version:enrichlayer.enrich`: its version, for a plugin manager your organization may run.
 
-It reads `enrichlayer.team-defaults.v1`, your organization's defaults, which EL Hub writes.
+It reads `enrichlayer.team-defaults.v1`, your organization's defaults, when your organization sets them; without them
+every setting has the default above. It needs no other plugin.
 
 It sends each lookup's identifier, or the company's name or website, to Enrich Layer with your key. With sharing on,
 each person and each company profile you look up that is not private is published to your Buzz community's relay,
