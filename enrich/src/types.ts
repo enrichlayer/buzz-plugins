@@ -260,7 +260,7 @@ export interface ProfileSection {
 }
 
 /**
- * A person's lookup in flight or failed this session (apply's `pending`): `refresh` for a Refresh, `upgrade` for the
+ * A person's lookup in flight or failed this session (the runtime's `pending`): `refresh` for a Refresh, `upgrade` for the
  * background ask for every section of a profile already shown.
  */
 export type PendingLookup =
@@ -283,7 +283,7 @@ export type LookupResult = Sourced<PersonEntry>;
 export type CompanyLookupResult = Sourced<CompanyEntry>;
 
 /**
- * One company search this session (apply's `companySearches`): running, failed, or for a link's or a panel's search,
+ * One company search this session (the runtime's `companySearches`): running, failed, or for a link's or a panel's search,
  * its company or why there is none (`closest`: the companies named alike).
  */
 export type CompanySearch =
@@ -292,12 +292,12 @@ export type CompanySearch =
   | { state: "ready"; company: Company; durationMs: number }
   | { state: "missing"; message: string; closest?: string[]; company?: undefined };
 
-/** A company's full profile in flight or failed this session (apply's `companyPending`). */
+/** A company's full profile in flight or failed this session (the runtime's `companyPending`). */
 export type CompanyPending =
   | { state: "loading"; refresh?: boolean; error?: undefined }
   | { state: "error"; refresh?: boolean; error: LookupError };
 
-/** The Team list (apply's `team`): "off" while team sharing is turned off. */
+/** The Team list (the runtime's `team`): "off" while team sharing is turned off. */
 export interface TeamState {
   state: "idle" | "loading" | "ready" | "unavailable" | "off";
   rows: TeamRow[];
