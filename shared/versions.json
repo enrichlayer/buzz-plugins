@@ -16,9 +16,9 @@
       "hash": "edac459c37c24e24"
     },
     "enrichlayer.deck": {
-      "version": "1.0.3",
+      "version": "1.0.4",
       "legacy": 3,
-      "hash": "8347ae2a07a78b4d"
+      "hash": "d923caeba6423a3a"
     },
     "enrichlayer.el-buzz-theme": {
       "version": "1.0.2",
@@ -45,9 +45,9 @@
       "hash": "7ddb2ee9b595a17c"
     },
     "enrichlayer.review": {
-      "version": "1.0.3",
+      "version": "1.0.4",
       "legacy": 7,
-      "hash": "9a69afc4dd9e82c3"
+      "hash": "09c5c8162f0d4a4d"
     },
     "enrichlayer.standups": {
       "version": "1.6.0",
