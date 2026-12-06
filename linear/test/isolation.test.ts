@@ -1,6 +1,6 @@
 // Linear on its own (AGENTS.md, One repository, independent plugins): it owns Linear links (an issue URL reads as its key
-// with Linear's mark), shares nothing with Standups at runtime (no window slot, no claim read), styles only its own
-// elements and removes only its own stylesheet, and a link into another plugin's page (Reviews) fails with a sentence.
+// with Linear's mark), its window slot and Standups' claim cannot break either side, it styles only its own elements and
+// removes only its own stylesheet, and a link into another plugin's page (Reviews) fails with a sentence.
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
@@ -92,16 +92,25 @@ test("Buzz without registerLink: no issue links, and activation does not throw",
   assert.deepEqual(accessories, ["linear-mentions"]);
 });
 
-test("nothing is shared with Standups: no preview slot is filled, and a claim Standups leaves is never read", async (t) => {
+test("the slot Standups reads: Linear's preview is there while Linear runs, and unexpected props draw nothing", async (t) => {
   const p = harness(t);
-  assert.equal(Reflect.get(window, PREVIEW_SLOT), undefined, "Linear fills no window slot");
-  // A claim Standups would leave, throwing: Linear never asks it, and draws its own previews under any message.
+  const Shared: ComponentType<Readonly<Record<string, unknown>>> = present(Reflect.get(window, PREVIEW_SLOT));
+  for (const props of [{}, { id: 7, workspaces: [null] }, { id: "GRO-11", workspaces: "el" }, { id: "GRO-11", workspaces: [3] }, { id: "GRO-11", workspaces: [null], open: "x" }]) {
+    await p.render(h("div", { id: "slot" }, h(Shared, props)));
+    assert.equal(present(document.querySelector("#slot")).childElementCount, 0, JSON.stringify(props));
+  }
+  await p.render(h("div", { id: "slot" }, h(Shared, { id: "GRO-11", workspaces: [null] })));
+  assert.equal(present(document.querySelector("#slot a[data-el-linear-preview]")).textContent, "GRO-11TodoPreview of GRO-11");
+  p.dispose();
+  assert.equal(Reflect.get(window, PREVIEW_SLOT), undefined, "dispose empties the slot");
+});
+
+test("a Standups claim that throws leaves the message unclaimed: Linear's previews still draw", async (t) => {
+  const p = harness(t);
   Reflect.set(window, CLAIMS_SLOT, () => { throw new Error("Standups failed"); });
   const Accessory = present(p.registered.accessories[0]).component;
   await p.render(h(Accessory, { message: { id: "m1", channelId: "c", content: "Working on GRO-11" }, open: () => true }));
   assert.equal(present(document.querySelector("a[data-el-linear-preview]")).textContent, "GRO-11TodoPreview of GRO-11");
-  p.dispose();
-  assert.equal(Reflect.get(window, PREVIEW_SLOT), undefined);
 });
 
 test("Linear's stylesheet styles only Linear's elements, and dispose removes only it", (t) => {

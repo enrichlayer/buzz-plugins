@@ -10664,6 +10664,13 @@ function createQuietChannels(rt) {
 		}
 	};
 }
+// src/standard/shared-slots.ts
+/** Linear's IssuePreview component, for Standups. */
+var PREVIEW_KEY = Symbol.for("enrichlayer.linear.preview.v1");
+/** Whether Standups shows a message itself (Linear then adds no previews to it). */
+var CLAIMS_KEY = Symbol.for("enrichlayer.standups.claims.v1");
+/** The window event either plugin dispatches when it fills or empties its slot. */
+var INTEGRATION_CHANGED = "enrichlayer.standups.integration.v1";
 // src/previews.ts
 function acquirePreview(rt, id, revision) {
 	const previews = rt.previews;
@@ -10704,7 +10711,7 @@ function acquirePreview(rt, id, revision) {
 	entry.users++;
 	return entry;
 }
-/** Registers the link preview and the message accessory. */
+/** Registers the link preview and the message accessory, and shares IssuePreview with Standups while this activation runs. */
 function registerPreviews(rt) {
 	const { ctx, React, h, auth } = rt;
 	const { useEffect, useState } = React;
@@ -10746,6 +10753,28 @@ function registerPreviews(rt) {
 		}, h("span", { className: "el-preview-heading" }, h("small", null, id), issue.state?.name && h("span", { "data-el-badge": issue.state.type === "completed" ? "success" : "outline" }, issue.state.name)), h("strong", null, issue.title), issue.assignee?.displayName && h("small", null, issue.assignee.displayName));
 	}
 	const conversation = ctx.conversation;
+	const notify = () => window.dispatchEvent(new window.Event(INTEGRATION_CHANGED));
+	const subscribe = (listener) => {
+		window.addEventListener(INTEGRATION_CHANGED, listener);
+		return () => window.removeEventListener(INTEGRATION_CHANGED, listener);
+	};
+	/**
+	* The preview Standups draws through the slot, for a caller whose props Linear cannot vouch for: anything but an issue
+	* key, a list of workspaces (each text or null) and an optional open function draws nothing instead of throwing.
+	*/
+	function SharedIssuePreview(props) {
+		const { id, workspaces, open } = props ?? {};
+		if (typeof id !== "string" || !Array.isArray(workspaces) || !workspaces.every((item) => item === null || typeof item === "string") || open !== void 0 && typeof open !== "function") return null;
+		return h(IssuePreview, props);
+	}
+	ctx.effect?.(() => {
+		window[PREVIEW_KEY] = SharedIssuePreview;
+		notify();
+		return () => {
+			if (window[PREVIEW_KEY] === SharedIssuePreview) delete window[PREVIEW_KEY];
+			notify();
+		};
+	});
 	const quiet = createQuietChannels(rt);
 	function LinearLinkPreview({ url, open }) {
 		const quietHere = React.useSyncExternalStore(quiet.subscribe, quiet.here);
@@ -10759,7 +10788,15 @@ function registerPreviews(rt) {
 	function LinearMessagePreview({ message, open }) {
 		const [expandedMessage, setExpandedMessage] = useState(null);
 		React.useSyncExternalStore(subscribePreviewKey, () => auth.revision);
-		if (React.useSyncExternalStore(quiet.subscribe, () => quiet.channel(message?.channelId)) || !auth.key || !message || message.diff || message.agentEnvelope || message.audience === "agents" || message.pluginRequest) return null;
+		const owned = React.useSyncExternalStore(subscribe, () => {
+			try {
+				return !!(message && window[CLAIMS_KEY]?.(message));
+			} catch {
+				return false;
+			}
+		});
+		const quietChannel = React.useSyncExternalStore(quiet.subscribe, () => quiet.channel(message?.channelId));
+		if (owned || quietChannel || !auth.key || !message || message.diff || message.agentEnvelope || message.audience === "agents" || message.pluginRequest) return null;
 		const refs = linearMessageReferences(message.forward?.note ?? message.content);
 		const groups = /* @__PURE__ */ new Map();
 		for (const { id, workspace } of refs) addToGroup(groups, id, workspace);

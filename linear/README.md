@@ -100,7 +100,8 @@ results) stays in memory while the plugin runs.
 It sends your key and requests to Linear only. Ask agent sends the messages you write to your own agent, in your DM
 with it, and the Linear tools give your agent what they read from Linear (issues, teams, labels, projects, and the
 names of active people, without email addresses). While the Ask agent tab is open and sharing is on, your agent can read what the page shows (the scope, list
-or board, search and selected issue), and only from that thread. It shares nothing with other plugins.
+or board, search and selected issue), and only from that thread. The Standups plugin draws Linear previews with this
+plugin's preview component; the key is never shared with it.
 
 ## Development
 
