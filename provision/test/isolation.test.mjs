@@ -140,6 +140,33 @@ test("EL Hub throwing from its readiness listener changes nothing on Provision's
   assert.deepEqual(reported.map((error) => error.detail?.message), ["EL Hub broke", "EL Hub broke"], "reported, not thrown into Provision");
 });
 
+test("the page's stylesheet styles only Provision's page, never another plugin's elements beside it", async () => {
+  const [page] = buzzOnly();
+  const own = document.createElement("div");
+  // Another plugin's page, drawn with the same shared component attributes Provision's copy of the styles names.
+  const other = document.createElement("div");
+  other.innerHTML = '<section data-el-page-stack><header data-el-page-header><h1 data-el-page-title>Other</h1><p data-el-page-description>D</p></header><button data-el-button data-el-action>b</button><table><tr><td>x</td></tr></table><details><summary>s</summary></details><input></section>';
+  document.body.append(own, other);
+  const root = createRoot(own);
+  await act(async () => root.render(React.createElement(page.component, {})));
+  const section = own.querySelector("section[data-el-provision]");
+  const sheet = section.querySelector("style").sheet;
+  const selectors = (rules) => [...rules].flatMap((rule) => (rule.cssRules && !rule.selectorText ? selectors(rule.cssRules) : rule.selectorText ? [rule.selectorText] : []));
+  const all = selectors(sheet.cssRules);
+  assert.ok(all.length > 100, `the page's rules (${all.length})`);
+  let inside = 0;
+  for (const selector of all) {
+    // Pseudo-elements and states never match a query: drop them to see which elements a rule reaches.
+    const reached = [...document.querySelectorAll(selector.replace(/::?(?:before|after|placeholder|selection)\b/g, ""))];
+    assert.deepEqual(reached.filter((element) => !section.contains(element)), [], selector);
+    inside += reached.length;
+  }
+  assert.ok(inside > 100, `the rules reach the page's own elements (${inside})`);
+  await act(async () => root.unmount());
+  own.remove();
+  other.remove();
+});
+
 test("a refused readiness record (sessionStorage throwing) changes nothing on Provision's page and sends no event", async () => {
   useStore();
   const Storage = window.Storage.prototype;
