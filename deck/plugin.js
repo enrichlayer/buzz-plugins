@@ -13521,6 +13521,12 @@ var ACCOUNT_STATES = /* @__PURE__ */ new Set([
 	"unreachable",
 	"unsupported"
 ]);
+/** A ledger period's calls and tokens, each a finite number or null. */
+var ledgerPeriod = (period) => ({
+	calls: number(period?.calls),
+	ctx: number(period?.ctx),
+	output: number(period?.output)
+});
 /** Whitelist the credential-free account projection; never render raw rows. */
 function usageAccounts(snapshot) {
 	return list(snapshot?.accounts).flatMap((account) => {
@@ -13561,16 +13567,8 @@ function usageAccounts(snapshot) {
 				}))
 			} : null,
 			ledger: account.ledger ? {
-				today: {
-					calls: number(account.ledger.today?.calls),
-					ctx: number(account.ledger.today?.ctx),
-					output: number(account.ledger.today?.output)
-				},
-				d7: {
-					calls: number(account.ledger.d7?.calls),
-					ctx: number(account.ledger.d7?.ctx),
-					output: number(account.ledger.d7?.output)
-				},
+				today: ledgerPeriod(account.ledger.today),
+				d7: ledgerPeriod(account.ledger.d7),
 				lastAt: text(account.ledger.lastAt, 100),
 				exhausted: account.ledger.exhausted ? {
 					at: text(account.ledger.exhausted.at, 100),
@@ -14778,8 +14776,10 @@ function createDeckPage(rt, ui, views, WorkHome, threads) {
 					};
 					retainedViews.current.delete(cacheKey);
 					retainedViews.current.set(cacheKey, observation);
-					const oldest = retainedViews.current.keys().next().value;
-					if (retainedViews.current.size > 40 && oldest !== void 0) retainedViews.current.delete(oldest);
+					if (retainedViews.current.size > 40) {
+						const oldest = retainedViews.current.keys().next().value;
+						if (oldest !== void 0) retainedViews.current.delete(oldest);
+					}
 					setState(observation);
 				}
 				return warning ? null : data;

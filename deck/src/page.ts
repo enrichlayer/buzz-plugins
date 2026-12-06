@@ -341,8 +341,10 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
           // Bound project-specific retained views for the life of this page.
           retainedViews.current.delete(cacheKey);
           retainedViews.current.set(cacheKey, observation);
-          const oldest = retainedViews.current.keys().next().value;
-          if (retainedViews.current.size > 40 && oldest !== undefined) retainedViews.current.delete(oldest);
+          if (retainedViews.current.size > 40) {
+            const oldest = retainedViews.current.keys().next().value;
+            if (oldest !== undefined) retainedViews.current.delete(oldest);
+          }
           setState(observation);
         }
         return warning ? null : data;
