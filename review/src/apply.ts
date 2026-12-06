@@ -1167,11 +1167,7 @@ export function apply(ctx: Context) {
         const prior = await readConfirmedReviews(session, [{ kinds: [9], "#h": [channel], "#t": [marker], limit: 50 }]);
         const previous = prior.find(e => topLevelMessage(e, channel) && providerLinks(e).some(l => l.url === item.url));
         const id = previous?.id ?? await writableOutbox(session).send({ kind: 9, tags: [["h",channel],["t",marker]], content: item.url });
-        // Known bug, kept as it was: this read has no `limit`, which Buzz's reader rejects ("Relay read limit must be
-        // between 1 and 500"), so a posted link's row is never added here. Fixed in its own release (add `limit: 1`).
-        const posted: Partial<ReadFilter> = { ids:[id], kinds:[9], "#h":[channel] };
-        // Untyped boundary: Buzz's ReadFilter requires `limit`, which this read lacks (above).
-        const events = await readConfirmedReviews(session, [posted as ReadFilter]);
+        const events = await readConfirmedReviews(session, [{ ids:[id], kinds:[9], "#h":[channel], limit: 1 }]);
         if (events.some(e => e.id === id && topLevelMessage(e,channel) && providerLinks(e).some(l => l.url === item.url)))
           setRows(rows => [{thread:id,link:item}, ...rows.filter(row => row.link.url !== item.url)]);
       } catch { setQueued(q => ({ ...q, [item.url]: "Check channel before retrying" })); }
