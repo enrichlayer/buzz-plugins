@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Command-line tools for this repository, and the build of plugins written in TypeScript (<folder>/src → <folder>/plugin.js; docs/converting-a-plugin.md). Plugins still in plain JavaScript need no build.",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "scripts": {
     "sync": "node scripts/sync-buzz-components.mjs",
@@ -17,6 +17,7 @@
     "build": "node scripts/build-plugins.mjs",
     "build:check": "node scripts/build-plugins.mjs --check",
     "typecheck": "node scripts/typecheck.mjs",
+    "test": "node scripts/test.mjs",
     "standards": "node scripts/buzz-standards.mjs",
     "new-plugin": "node scripts/new-plugin.mjs",
     "gen:api-types": "node scripts/gen-api-types.mjs"
@@ -26,6 +27,9 @@
   },
   "devDependencies": {
     "@buzz/author": "file:vendor/buzz-author-0.0.0-preview.1-89e2d15.tgz",
+    "@types/jsdom": "^21.1.7",
+    "@types/node": "^24.19.4",
+    "@types/react-dom": "~19.2.7",
     "jsdom": "^26.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

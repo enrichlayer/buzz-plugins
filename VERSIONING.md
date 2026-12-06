@@ -29,7 +29,7 @@ never changes a version.
 
 ## What is checked
 
-`npm run sync:check` (CI, and `shared/buzz-components.test.mjs`) fails when:
+`npm run sync:check` (CI, and `shared/test/buzz-components.test.mjs`) fails when:
 
 - a generated block or a hash in `shared/versions.json` is stale (run `npm run sync`);
 - a plugin's shipped files differ from the hash recorded at `origin/main` and its version did not go up;

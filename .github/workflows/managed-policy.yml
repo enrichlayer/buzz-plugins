@@ -39,7 +39,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version: 24
       - run: npm ci --ignore-scripts
       # Plugins written in TypeScript (<folder>/src, found by scripts/build-plugins.mjs): strict types, and a
       # committed plugin.js that is exactly what its src builds to (sync:check checks the build too).
@@ -49,10 +49,8 @@ jobs:
       # Block's standards for Buzz plugins (AGENTS.md): nothing beyond shared/buzz-standards-baseline.json, and no
       # baseline entry a fix made unnecessary. Prints the per-plugin table of what remains.
       - run: npm run standards
-      # The listed folders, plus every plugin built from TypeScript, so a converted plugin's tests run with no edit here.
-      - run: |
-          built=$(node scripts/build-plugins.mjs --list | grep -vxE 'alerts|enrich|hub|linear' | sed 's|$|/*.test.mjs|' || true)
-          node --test plugins.test.mjs alerts/*.test.mjs enrich/*.test.mjs hub/*.test.mjs linear/*.test.mjs shared/*.test.mjs scripts/*.test.mjs template/*.test.mjs $built
+      # Every test in every test/ folder, .test.mjs and .test.ts (scripts/test.mjs), so a plugin's tests run with no edit here.
+      - run: npm test
       - run: |
           node scripts/managed-policy.mjs pin team/managed-plugins.json "$RUNNER_TEMP/managed-plugins.json"
           node scripts/managed-policy.mjs check "$RUNNER_TEMP/managed-plugins.json"
@@ -74,7 +72,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version: 24
       - run: npm ci --ignore-scripts
       - name: Fetch and verify buzzodz ${{ env.TOOL_VERSION }}
         env:

@@ -45,8 +45,8 @@ claim an incident, a Buzz message in that incident's thread, which the channel's
 repository:
 
 - `npm run build` builds `plugin.js`.
-- `npm run typecheck` checks the types.
-- `node --test alerts/plugin.test.mjs` runs the tests.
+- `npm run typecheck` checks the types, of the tests in `test/` too.
+- `npm test -- alerts` runs the tests in `test/`, which exercise the built `plugin.js`.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `npm run export -- alerts <dir>` writes this folder as a repository of its own, which builds the same `plugin.js`.

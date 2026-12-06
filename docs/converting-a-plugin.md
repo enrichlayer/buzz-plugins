@@ -14,7 +14,8 @@ and `VERSIONING.md` too. One person (or agent) converts one plugin and touches o
   src/index.ts(x)    the entry: exports `inject`, `apply(ctx)` and every name plugin.js exported before
   src/*.ts(x)        the modules
   tsconfig.json      exactly { "extends": "../tsconfig.base.json", "include": ["src"] }
-  *.test.mjs         the existing tests, unchanged: they import ./plugin.js (the built file)
+  test/              the tests, their helpers and fixtures: they import ../plugin.js (the built file);
+                     *.test.mjs until converted to *.test.ts (Tests in TypeScript, below)
 ```
 
 Nothing else is needed: the root tooling finds a plugin with `manifest.json` and `src/index.ts` or `src/index.tsx`
@@ -88,8 +89,8 @@ The shared setup, at the root, once:
    npm run build:check               # committed plugin.js == what src builds to
    npm run sync:check                # generated blocks, hashes, versions (also checks the build)
    npm run standards                 # Block's standards: nothing beyond the plugin's baseline (AGENTS.md)
-   node --test <folder>/*.test.mjs
-   perl -e 'alarm 300; exec @ARGV' node --test *.test.mjs */*.test.mjs
+   npm test -- <folder>              # this plugin's tests
+   npm test                          # every test (stops after 5 minutes)
    npm run host:check                # host blocks unchanged from the published policy (12 of 12)
    git status --short                # nothing under node_modules/, dist/ or other build output
    ```
@@ -107,23 +108,157 @@ Checked against Buzz's plugin manager (`gh api 'repos/block/buzz-app/contents/cr
   host grants are unchanged and the publisher is unchanged (`automatic.rs`). A conversion changes only `plugin.js`'s
   text, so all of that holds; never change `manifest.json`, the repository or the path.
 - Repository limits: 20,000 tree entries, 256 MB. `node_modules/` is git-ignored at any depth and
-  `shared/plugin-folders.test.mjs` fails if build output, `node_modules` or a stray `manifest.json` (outside the
+  `shared/test/plugin-folders.test.mjs` fails if build output, `node_modules` or a stray `manifest.json` (outside the
   released plugin folders) is committed, or if a plugin folder's Buzz-read files change.
 
 ## Plugin-specific traps
 
 - **hub.** `manifest.json` carries `hub/updater.sh` verbatim as a host command: never touch either (the silent-update
-  tests in `hub/silent-updates.test.mjs` read it). EL Hub's `LATEST_VERSIONS` block is written into
+  tests in `hub/test/silent-updates.test.mjs` read it). EL Hub's `LATEST_VERSIONS` block is written into
   `hub/plugin.js` by `npm run bump -- hub` (`scripts/sync-buzz-components.mjs` `plan`, `HUB` branch), which sync
   skips for a built plugin: converting hub needs that block generated into `hub/src` (for example a
   `src/latest-versions.ts` written by bump) and the matching change in `scripts/bump.mjs` / `plan`, the only root
-  change a conversion may need; keep `LEGACY_VERSIONS` and `VERSION_KEY_PREFIX` exported. Run every `hub/*.test.mjs`.
+  change a conversion may need; keep `LEGACY_VERSIONS` and `VERSION_KEY_PREFIX` exported. Run every `hub/test/*.test.mjs` (`npm test -- hub`).
 - **unfurl.** `unfurl/README.md` is read by Buzz: leave it as is. Its built-in site icons and image cache constants
   (data URLs, `ICON_BYTES`, `MAX_ICON_PIXELS`, Cache API names) must stay byte-equal; keep them as string literals.
 - **linear** (and every plugin with `BUZZ_COMPONENT_CSS`): import the shared stylesheet as above; the concatenation
   order (`LINEAR_CSS + BUZZ_COMPONENT_CSS + LINEAR_NATIVE_CSS ...`) stays the same.
 - **Any plugin whose tests read `plugin.js` as text** (regexes over its source): CSS and template literals survive,
   but code formatting does not; such a test may need its pattern loosened, with the reason in the commit.
+
+## Tests in TypeScript
+
+Every plugin's tests are in `<folder>/test/`, with their helpers and fixtures, and import the built `../plugin.js`:
+they test what ships. They are `*.test.mjs` until the plugin's tests are converted; `alerts` is converted and is the
+reference (`alerts/test/`). One person (or agent) converts one plugin's tests, touching only `<folder>/test/` and
+`<folder>/README.md` (and the version bump that README needs). The root is set up once, already:
+
+- `tsconfig.test.json`: `tsconfig.base.json`'s strict settings plus what Node runs tests with: Node's types
+  (`@types/node`), `.ts` extensions in imports, `erasableSyntaxOnly` (no `enum`, `namespace`, parameter properties or
+  other syntax Node cannot strip) and `verbatimModuleSyntax` (a type-only import must say `import type`).
+- `npm test` (`scripts/test.mjs`) runs every `test/*.test.mjs` and `test/*.test.ts` in one `node --test` run, stopped
+  after 5 minutes; `npm test -- <folder>` runs one plugin's. Node 24 (CI and `engines`) strips types unflagged.
+- `npm run typecheck` runs `tsc -p <folder>/test` for a plugin with `test/tsconfig.json` (it then prints
+  `<folder>: types check, tests included.`) and refuses in `test/` what it refuses in `src/` (`testProblems`,
+  `scripts/typecheck.mjs`). Tests still in `.mjs` are not typechecked.
+- Root dev dependencies with types: `@types/node`, `@types/jsdom`, `@types/react-dom`, and `@types/react` through
+  `@buzz/author`. A test that needs another package's types asks before adding one.
+
+### What converted tests look like
+
+```
+<folder>/test/
+  tsconfig.json      exactly { "extends": "../../tsconfig.test.json", "include": [".", "../src"] }
+  plugin.ts          the built ../plugin.js, typed from ../src/index.ts(x) (below)
+  *.test.ts          the tests
+  <helper>.ts        each helper .mjs, same name (hub's test-helpers, coding's test-dom, deck's conversion-fixtures)
+  fixtures/ ...      unchanged (JSON, HTML snapshots)
+```
+
+### The typed plugin.js: `test/plugin.ts`
+
+`plugin.js` has no types. `test/plugin.ts` imports it by path, which TypeScript does not follow, and types it from the
+source it is built from, so the tests still run the built file and the types cannot drift from it:
+
+```ts
+// The built plugin.js, which the tests exercise, typed from the source it is built from (src/index.ts) and the
+// version block the build puts first.
+import type * as Source from "../src/index.ts";
+
+export type Plugin = typeof Source & Readonly<{ VERSION: string }>;
+
+// plugin.js has no types of its own: a path import keeps TypeScript off it, and this annotation types what it exports.
+const plugin: Plugin = await import(new URL("../plugin.js", import.meta.url).href);
+
+export const { apply, inject, parse, queue, VERSION } = plugin;
+```
+
+- `export const { ... }` lists every name `src/index.ts(x)` exports, plus `VERSION`. Use `src/index.tsx` where that is
+  the entry. A name the build adds besides `VERSION` (hub: its generated version lists) goes into the
+  `Readonly<{ ... }>` with its type.
+- In the tests, `from "../plugin.js"` becomes `from "./plugin.ts"` (`import * as plugin from "./plugin.ts"` for a
+  namespace import). A test that loads `plugin.js` afresh (a query string, or a `data:` URL of edited text) keeps
+  doing so and annotates the result: `const { apply }: Plugin = await import(...)` with
+  `import type { Plugin } from "./plugin.ts"`. A test that reads `plugin.js` as text keeps reading it.
+- Another plugin's `plugin.js`, a root script (`../../scripts/*.mjs`) or `hub/report.mjs`: import it by path and
+  declare, at the import, only the shape the test reads, as `alerts` does with EL Hub's catalog:
+
+  ```ts
+  // EL Hub's built plugin.js: this test declares only the catalog fields it checks (a contract between the two plugins).
+  const { CATALOG }: { CATALOG: readonly Readonly<{ id: string; required: boolean }>[] } = await import(
+    new URL("../../hub/plugin.js", import.meta.url).href
+  );
+  ```
+
+  Never import another plugin's `src/`.
+
+### Rules
+
+The source's rules (Rules, above) hold for tests: no `any`, no `@ts-` comments, no non-null assertions, no
+`declare global`, `declare module` or `.d.ts` in `test/`, no widened built-in typings (`../src/standard/lib.d.ts`
+applies: `JSON.parse` returns `unknown`), and no `.tsx` (Node cannot strip JSX; use `React.createElement`).
+
+- **No assertion changes.** A conversion moves, renames and adds types. Where a test must change to typecheck, it
+  changes only by these typing-only rewrites, each listed in the commit message:
+  - annotations on variables, parameters and empty arrays (`const reads: (readonly Filter[])[] = []`,
+    `new Map<string, unknown>()`);
+  - `present(value)` where the test uses a value it expects present (`querySelector`, `find`, a callback's
+    capture): a helper that fails the test when the value is missing and narrows it otherwise. Copy it from
+    `alerts/test/plugin.test.ts` into the test file, or into a helper file when several tests use it;
+  - `Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })`
+    for jsdom's globals, which TypeScript will not let a test assign one by one;
+  - the fake host: `apply(host({ ... }))` with
+    `const host = (services: object): Context => services as Context;` and the comment above it in `alerts`;
+  - import specifiers (`./plugin.ts`, `.ts` helpers, path imports with a declared shape).
+- **Fakes are typed by what the test reads.** Declare small local types for what a fake receives and captures (a
+  registered page or card, a relay filter, a listener's batch: `alerts` has `Rendered`, `Card`, `Filter`, `Batch`),
+  not Buzz's whole SDK types; they meet the plugin's types only at `host()`.
+- **Casts only at a real untyped boundary, with a one-line reason above them:** the fake host (`host()`), and a
+  fixture parsed from JSON (`JSON.parse(text) as Person`: `// a fixture recorded from the API: a Person`). None
+  elsewhere.
+- **Helpers** are `.ts` files in `test/` without `.test.` in their name, imported with their `.ts` extension; the
+  runner never runs them as tests.
+
+### Steps
+
+1. Branch from `origin/main`; `npm ci`. Note `npm test -- <folder>`'s test count.
+2. `git mv` each `<folder>/test/*.test.mjs` to `.test.ts`, and each helper `.mjs` to `.ts`, before editing, so
+   history follows the files.
+3. Write `<folder>/test/tsconfig.json` (exactly as above) and `<folder>/test/plugin.ts`.
+4. Point the imports at `./plugin.ts` and the `.ts` helpers, then `npm run typecheck` until it prints
+   `<folder>: types check, tests included.`, fixing only by the typing-only rewrites above.
+5. `<folder>/README.md`, Development: the test line becomes
+   ``- `npm test -- <folder>` runs the tests in `test/`, which exercise the built `plugin.js`.`` and the typecheck line
+   ``- `npm run typecheck` checks the types, of the tests in `test/` too.`` (as in `alerts/README.md`). Buzz installs
+   README.md, so this is a release: `npm run sync`, then `npm run bump -- <folder> patch` (once per push;
+   VERSIONING.md).
+6. Check, all of them green, and paste the last lines in your report:
+
+   ```sh
+   npm run build && git status --short   # after committing: a rebuild leaves no diff
+   npm run typecheck                     # "<folder>: types check, tests included."
+   npm run standards
+   npm run sync:check
+   npm test -- <folder>                  # the same number of tests as in step 1
+   npm test                              # every test
+   npm run host:check                    # 12 of 12 unchanged
+   node -e 'import("./scripts/publish-enrich.mjs").then(({ hasForbiddenTerm }) => { const fs = require("fs"); const bad = require("child_process").execSync("git ls-files <folder>", { encoding: "utf8" }).split("\n").filter((f) => f && hasForbiddenTerm(fs.readFileSync(f, "utf8"))); console.log(bad.length ? bad : "no forbidden terms"); })'
+   ```
+
+7. Commit `<folder>/test/`, `<folder>/README.md`, `<folder>/plugin.js` and `shared/versions.json`, with the
+   typing-only rewrites listed in the message.
+
+### Plugin notes
+
+- **enrich**: `npm run publish:enrich` copies `test/` to the public repository as it is, and that repository's
+  `npm test` is plain `node --test`, which would also run `test/plugin.ts` and needs Node 24, while
+  `test/tsconfig.json` would point at a `tsconfig.test.json` it does not have. Converting Enrich's tests also needs
+  publish-enrich to write a stand-alone `test/tsconfig.json`, the test types and an explicit test script, and the
+  public repository's workflow on Node 24: a root change, so ask first.
+- **hub**: `test/test-helpers.mjs` becomes `test/test-helpers.ts`; `report.mjs` is EL Hub's command-line report, not a
+  test helper: it stays `.mjs` beside `manifest.json`, and its tests import it by path with a declared shape.
+  `updater.sh` is read by the silent-update tests and is never edited.
+- **standups, linear**: `test/daily.test.mjs` at the root checks both plugins and stays `.mjs`.
 
 ## Enrich Layer: follow-up
 
@@ -142,8 +277,8 @@ instead of closing over it.
 ## New plugins
 
 `npm run new-plugin -- <folder> <id> "<Name>"` copies `template/` (a page drawn with Buzz's tokens and its ui
-controls, `updates.defaultEnabled: false`, no host access, a test) and builds it. `template/` has
-`manifest.template.json`, never `manifest.json`, so Buzz never offers it; `scripts/new-plugin.test.mjs` builds,
+controls, `updates.defaultEnabled: false`, no host access, a test in TypeScript in `test/`) and builds it. `template/` has
+`manifest.template.json`, never `manifest.json`, so Buzz never offers it; `scripts/test/new-plugin.test.mjs` builds,
 typechecks and tests a plugin made from it on every CI run, and checks it against Block's standards with no
 baseline (`npm run standards`; AGENTS.md). A new plugin ships only when someone adds it on purpose:
 

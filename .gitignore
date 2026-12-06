@@ -1,5 +1,5 @@
 node_modules/
-# scripts/new-plugin.test.mjs builds a throwaway plugin here
+# scripts/test/new-plugin.test.mjs builds a throwaway plugin here
 .new-plugin-test-*/
 # scripts/export-plugin.mjs --check (npm run sync:check) builds each adopted plugin's export here
 .export-check/
