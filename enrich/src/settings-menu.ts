@@ -9,6 +9,8 @@ import type { Runtime, Settings } from "./runtime";
 import type { TeamSync } from "./team-sync";
 import { messageText } from "./standard/errors";
 import { ASK_AGENT_STORAGE, TEAM_SHARING_STORAGE, followsTeamDefault, removeKey, saveKey } from "./settings";
+import type { SkipChoice, SkipSite } from "./skip-sites";
+import { SKIP_SITES_STORAGE, choiceWithSite, choiceWithSiteOn, choiceWithoutSite, readSkipChoice, skipSiteList } from "./skip-sites";
 
 /** A form's submit event, or none when a form is saved another way. */
 type Submitted = Readonly<{ preventDefault?: () => void }>;
@@ -59,6 +61,50 @@ export function createSettingsMenu(rt: Runtime, view: HostView, sync: TeamSync, 
           ? h(Button, { type: "submit", variant: "prominent", size: "md", disabled: !draft.trim() }, submit)
           : h("button", { type: "submit", className: "el-enrich-button", "data-variant": "prominent", disabled: !draft.trim() }, submit)),
       problem ? h("p", { role: "alert", className: "el-enrich-note" }, problem) : null);
+  }
+
+  /** Saves the person's Skip these sites choices, which every link and panel reads at once. */
+  const saveSkipChoice = (choice: SkipChoice) => rt.saveSetting(SKIP_SITES_STORAGE, JSON.stringify({ added: choice.added, off: choice.off }));
+  /**
+   * Skip these sites: add a site (a URL or a domain, kept as its bare domain), remove one you added, and switch each
+   * built-in or organization site off or on. Buzz's Input, Switch and Button when the host has them.
+   */
+  function SkipSitesEditor() {
+    rt.useSettings();
+    const sites = skipSiteList(storage);
+    const [draft, setDraft] = useState("");
+    const [problem, setProblem] = useState("");
+    const add = (event?: Submitted) => {
+      event?.preventDefault?.();
+      const next = choiceWithSite(readSkipChoice(storage), sites, draft);
+      if (next.error !== undefined) { setProblem(next.error); return; }
+      saveSkipChoice(next.choice);
+      setDraft("");
+      setProblem("");
+    };
+    const source = { you: "Added by you", organization: "Set by your organization", "built-in": "Built in" } as const;
+    const row = (site: SkipSite) => {
+      const setOn = (on: boolean) => saveSkipChoice(choiceWithSiteOn(readSkipChoice(storage), site.domain, on));
+      const note = h("span", { className: "el-enrich-note" }, source[site.source]);
+      const control = site.source === "you"
+        ? h(React.Fragment, null, h("span", { className: "el-enrich-site-name" }, site.domain),
+          h(Button, { variant: "ghost", label: `Remove ${site.domain}`, onClick: () => saveSkipChoice(choiceWithoutSite(readSkipChoice(storage), site.domain)) }, "Remove"))
+        : hostUi ? h(hostUi.Switch, { label: site.domain, checked: site.on, onCheckedChange: setOn })
+          : h("label", { className: "el-enrich-menu-switch" }, h("input", { type: "checkbox", role: "switch", checked: site.on, onChange: (event) => setOn(event.target.checked) }),
+            h("span", { className: "el-enrich-menu-switch-label" }, site.domain));
+      return h("li", { key: site.domain, "data-skip-site": site.domain, "data-source": site.source }, control, note);
+    };
+    return h("div", { className: "el-enrich-sites", "data-skip-sites": "" },
+      h("p", { className: "el-enrich-note" }, "Links to these sites and their subdomains get no [Enrich]. Switch one off to get [Enrich] there again."),
+      h("form", { className: "el-enrich-row-actions", onSubmit: add },
+        hostUi
+          ? h("span", { className: "el-enrich-host-field" }, h(hostUi.Input, { placeholder: "example.com", "aria-label": "Site to skip", value: draft,
+            onValueChange: (value) => { setDraft(value); setProblem(""); } }))
+          : h("input", { className: "el-enrich-key", type: "text", autoComplete: "off", spellCheck: false, placeholder: "example.com", "aria-label": "Site to skip", value: draft,
+            onChange: (event) => { setDraft(event.target.value); setProblem(""); } }),
+        h(Button, { type: "submit", disabled: !draft.trim() }, "Add")),
+      problem ? h("p", { role: "alert", className: "el-enrich-note" }, problem) : null,
+      h("ul", { className: "el-enrich-site-list" }, sites.map(row)));
   }
 
   /** Without a key: the page asks for one before anything else. */
@@ -118,11 +164,12 @@ export function createSettingsMenu(rt: Runtime, view: HostView, sync: TeamSync, 
    */
   function HostSettingsMenu({ ui, menu: Menu, hasHistory }: { ui: PluginUi; menu: ComponentType<PluginMenuProps>; hasHistory: boolean }) {
     const settings = rt.useSettings();
-    const [dialog, setDialog] = useState<"key" | "settings" | "clear" | "remove" | null>(null);
+    const [dialog, setDialog] = useState<"key" | "settings" | "sites" | "clear" | "remove" | null>(null);
     const closeOn = (open: boolean) => { if (!open) setDialog(null); };
     const items: PluginMenuItem[] = [
       { label: "Replace API key…", onSelect: () => setDialog("key") },
       { label: "Agent and team…", onSelect: () => setDialog("settings") },
+      { label: "Skip these sites…", onSelect: () => setDialog("sites") },
       { label: "Clear history…", tone: "destructive", disabled: !hasHistory, onSelect: () => setDialog("clear") },
       { label: "Remove API key…", tone: "destructive", onSelect: () => setDialog("remove") },
     ];
@@ -132,6 +179,9 @@ export function createSettingsMenu(rt: Runtime, view: HostView, sync: TeamSync, 
       h(ui.Dialog, { open: dialog === "settings", onOpenChange: closeOn, title: "Agent and team",
         actions: h(ui.Button, { variant: "prominent", onClick: () => setDialog(null) }, "Done") },
         dialogBody(...settingSwitches(settings))),
+      h(ui.Dialog, { open: dialog === "sites", onOpenChange: closeOn, title: "Skip these sites",
+        actions: h(ui.Button, { variant: "prominent", onClick: () => setDialog(null) }, "Done") },
+        dialogBody(h(SkipSitesEditor))),
       h(ConfirmDialog, { ui, open: dialog === "clear", onOpenChange: closeOn, title: "Clear your history?", confirm: "Clear history",
         description: historyNote(settings.teamSharing),
         onConfirm: rt.clearHistory }),
@@ -144,6 +194,7 @@ export function createSettingsMenu(rt: Runtime, view: HostView, sync: TeamSync, 
     const menu = useRef<HTMLDetailsElement>(null);
     const settings = rt.useSettings();
     const [open, setOpen] = useState(false);
+    const [showSites, setShowSites] = useState(false);
     useEffect(() => {
       // A DOM boundary: a pointerdown on the document targets a node (lib.dom types target as any EventTarget).
       const closeOutside = (event: Event) => { if (menu.current?.open && !menu.current.contains(event.target as Node | null)) menu.current.open = false; };
@@ -172,6 +223,9 @@ export function createSettingsMenu(rt: Runtime, view: HostView, sync: TeamSync, 
         h("div", { className: "el-enrich-menu-separator", role: "separator" }),
         h("div", { className: "el-enrich-menu-label" }, "Agent and team"),
         ...settingSwitches(settings),
+        h("div", { className: "el-enrich-menu-separator", role: "separator" }),
+        h("div", { className: "el-enrich-menu-label" }, "Skip these sites"),
+        showSites ? h(SkipSitesEditor) : h("div", null, h(Button, { variant: "ghost", hook: { "data-show-skip-sites": "" }, onClick: () => setShowSites(true) }, "Show sites…")),
         h("div", { className: "el-enrich-menu-separator", role: "separator" }),
         h("div", { className: "el-enrich-menu-label" }, "History"),
         h("p", { className: "el-enrich-menu-note" }, historyNote(settings.teamSharing)),

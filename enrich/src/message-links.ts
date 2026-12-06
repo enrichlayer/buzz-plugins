@@ -18,8 +18,9 @@ import type { RelayFilters, Runtime } from "./runtime";
 import { companyEnriched } from "./company-history";
 import { companyEntryFor } from "./company-lookups";
 import { createSignal } from "./runtime";
+import { isSkippedSite, offeredLinkKey, skipSiteList } from "./skip-sites";
 import { GLOBE_PATHS, LOGOMARK_COLOUR_PATHS } from "./icons";
-import { isCompanySite, messageIdentifiers, messageWebsites, ownEmailsFrom, parseIdentifier, webLinkKey, websiteDomain } from "./identifiers";
+import { isCompanySite, messageIdentifiers, messageWebsites, ownEmailsFrom, parseIdentifier, websiteDomain } from "./identifiers";
 import { profileSummary } from "./profile";
 import { hex64 } from "./team";
 
@@ -170,13 +171,14 @@ export function createMessageLinks(rt: Runtime, view: HostView, people: PersonLo
    */
   function EnrichLink({ url, interactive }: LinkProps) {
     const apiKey = rt.useKey();
-    const key = webLinkKey(url);
+    rt.useSettings(); // a site added to or switched off Skip these sites applies at once
+    const key = offeredLinkKey(url, skipSiteList(rt.storage));
     const characters = Array.from(url);
     const text = characters.length > 45 ? `${characters.slice(0, 34).join("")}…${characters.slice(-10).join("")}` : url;
     const link = h("span", { className: "el-enrich-link-url", "data-link-kind": "web" },
       h("span", { className: "el-enrich-link-lead" }, h(GlobeIcon), characters[0] ?? ""), text.slice((characters[0] ?? "").length));
     if (!interactive || !apiKey || !key) return link;
-    // Any other key is a profile URL's (webLinkKey), so the URL parses as that person.
+    // Any other key is a profile URL's (offeredLinkKey), so the URL parses as that person.
     const person = key.startsWith("company:") ? null : parseIdentifier(url);
     const bracket = key.startsWith("company:")
       ? h(CompanyButton, { website: { key, domain: key.slice("company:".length), label: key.slice("company:".length) }, place: {}, inline: true })
@@ -206,10 +208,15 @@ export function createMessageLinks(rt: Runtime, view: HostView, people: PersonLo
     const text = skipped ? "" : message.forward?.note ?? message.content;
     // Links carry their own [Enrich] where Buzz lets plugins draw links (registerLink); only emails, which Buzz draws
     // as text, keep a line under the message there. An email's company is offered in the person's panel.
+    // A link to a site on Skip these sites (a profile link only when its own host is listed) gets none.
     const ownVersion = ownChanges.version();
+    rt.useSettings();
+    const sites = skipSiteList(rt.storage);
     const identifiers = React.useMemo(() => (apiKey ? messageIdentifiers(text, { ownEmails }) : [])
-      .filter((identifier) => !linksInline || identifier.kind === "email"), [apiKey, text, ownVersion]);
-    const websites = React.useMemo(() => (apiKey && !linksInline ? messageWebsites(text, { ownEmails, emails: false }) : []), [apiKey, text, ownVersion]);
+      .filter((identifier) => (!linksInline || identifier.kind === "email") && (identifier.kind !== "profile" || !isSkippedSite(websiteDomain(identifier.value), sites))),
+    [apiKey, text, ownVersion, sites]);
+    const websites = React.useMemo(() => (apiKey && !linksInline ? messageWebsites(text, { ownEmails, emails: false }) : []).filter((website) => !isSkippedSite(website.domain, sites)),
+      [apiKey, text, ownVersion, sites]);
     const hasEmail = identifiers.some((identifier) => identifier.kind === "email");
     useEffect(() => { if (hasEmail) readOwnEmails(); }, [hasEmail]);
     // An email waits for the viewer's own addresses (once a session), so their own never flashes up.
@@ -239,7 +246,7 @@ export function createMessageLinks(rt: Runtime, view: HostView, people: PersonLo
    */
   function register() {
     if (typeof ctx.conversation?.registerLink === "function") {
-      ctx.conversation.registerLink({ id: "enrich-links", title: "Enrich Layer", matches: (url) => webLinkKey(url) !== null, order: 50,
+      ctx.conversation.registerLink({ id: "enrich-links", title: "Enrich Layer", matches: (url) => offeredLinkKey(url, skipSiteList(rt.storage)) !== null, order: 50,
         className: "el-enrich-link", component: EnrichLink });
       linksInline = true;
     }

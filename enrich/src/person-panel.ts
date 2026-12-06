@@ -10,7 +10,8 @@ import type { HostView } from "./host-view";
 import type { PersonLookups } from "./person-lookups";
 import type { Runtime } from "./runtime";
 import { LOGOMARK_PATHS } from "./icons";
-import { PERSON_PANEL_PREFIX, companyKey, parseIdentifier, personKey, webLinkKey } from "./identifiers";
+import { PERSON_PANEL_PREFIX, companyKey, parseIdentifier, personKey } from "./identifiers";
+import { offeredLinkKey, skipSiteList } from "./skip-sites";
 
 /** The panels a person's panel draws: a person's, a company's, and the company of an email address. */
 type PanelParts = {
@@ -26,12 +27,13 @@ export function registerPersonPanel(rt: Runtime, view: HostView, people: PersonL
 
   /** One person in Buzz's panel beside the conversation, named by their profile once it is there. */
   function PersonPanel({ target, context }: ComponentProps<Panel["component"]>) {
-    const linked = String(target).startsWith(PERSON_PANEL_PREFIX) ? null : webLinkKey(target);
+    rt.useSettings();
+    const linked = String(target).startsWith(PERSON_PANEL_PREFIX) ? null : offeredLinkKey(target, skipSiteList(rt.storage));
     const key = personKey(target) ?? (linked?.startsWith("company:") ? null : linked);
     const company = key ? null : companyKey(target) ?? linked;
     // Opened from a profile link's link menu: the same lookup as the message's button (history, the team, then Enrich
     // Layer); the panel shows it looking from the first frame.
-    // key and linked are a profile URL's person (webLinkKey), so target parses as that person.
+    // key and linked are a profile URL's person (offeredLinkKey), so target parses as that person.
     const parsedLink = key && linked ? parseIdentifier(target) : null;
     const linkedPerson = parsedLink && !parsedLink.error ? parsedLink : null;
     useEffect(() => {
@@ -60,7 +62,7 @@ export function registerPersonPanel(rt: Runtime, view: HostView, people: PersonL
   // Its own targets, and web links to a profile or a company website, whose link menu offers Enrich profile. Only the
   // link menu field, which an older Buzz may refuse, is retried without.
   const personPanel: Panel = { id: "person", title: "Enrich Layer", component: PersonPanel,
-    matches: (target) => (String(target).startsWith(PERSON_PANEL_PREFIX) ? personKey(target) !== null || companyKey(target) !== null : webLinkKey(target) !== null) };
+    matches: (target) => (String(target).startsWith(PERSON_PANEL_PREFIX) ? personKey(target) !== null || companyKey(target) !== null : offeredLinkKey(target, skipSiteList(rt.storage)) !== null) };
   const withLinkMenu: HostPanel = { ...personPanel, linkMenu: { label: "Enrich profile", icon: LinkMenuIcon } };
   if (typeof ctx.panels?.register === "function") {
     try { ctx.panels.register(withLinkMenu); } catch { ctx.panels.register(personPanel); }

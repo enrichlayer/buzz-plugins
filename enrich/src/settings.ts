@@ -21,8 +21,8 @@ export const TEAM_DEFAULTS_STORAGE = "enrichlayer.team-defaults.v1";
 /** The same-document event that says TEAM_DEFAULTS_STORAGE changed (the window `storage` event covers other documents). */
 export const TEAM_DEFAULTS_EVENT = "enrichlayer.team-defaults";
 /** The organization defaults Enrich reads (TEAM_DEFAULTS_STORAGE .enrich). */
-export interface TeamDefaults { share?: boolean; askAgent?: boolean }
-/** { share?, askAgent? }: only the organization defaults that are booleans; {} when unset, unreadable or malformed. */
+export interface TeamDefaults { share?: boolean; askAgent?: boolean; skipSites?: string[] }
+/** { share?, askAgent?, skipSites? }: only the organization defaults of the right type; {} when unset, unreadable or malformed. */
 export function readTeamDefaults(storage: MaybeStorage): TeamDefaults {
   const stored = readStoredJson(TEAM_DEFAULTS_STORAGE, storageOrNone(storage));
   const enrich = isObject(stored) ? stored.enrich : undefined;
@@ -30,6 +30,8 @@ export function readTeamDefaults(storage: MaybeStorage): TeamDefaults {
   const defaults: TeamDefaults = {};
   if (typeof enrich.share === "boolean") defaults.share = enrich.share;
   if (typeof enrich.askAgent === "boolean") defaults.askAgent = enrich.askAgent;
+  // Sites the organization skips (skip-sites.ts checks each is a domain); anything but text in the list is ignored.
+  if (Array.isArray(enrich.skipSites)) defaults.skipSites = enrich.skipSites.filter((site): site is string => typeof site === "string");
   return defaults;
 }
 /**

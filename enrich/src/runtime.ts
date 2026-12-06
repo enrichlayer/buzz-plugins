@@ -9,6 +9,7 @@ import { createCompanyHistory } from "./company-history";
 import { createHistory } from "./history";
 import { storageEventKey } from "./json";
 import { writeStored } from "./standard/storage";
+import { SKIP_SITES_STORAGE } from "./skip-sites";
 import { TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_STORAGE, readAskAgent, readKey, readTeamSharing, storageOrNone } from "./settings";
 
 /** A change counter and its listeners: what useSyncExternalStore reads for state kept outside React. */
@@ -140,7 +141,7 @@ export function createRuntime(ctx: Context): Runtime {
   const settingsEvents = globalThis.window;
   if (typeof settingsEvents?.addEventListener === "function") {
     const onTeamDefaults = () => settingsChanges.notify();
-    const onStorage = (event: Event) => { const key = storageEventKey(event); if (key === TEAM_DEFAULTS_STORAGE || key === null) settingsChanges.notify(); };
+    const onStorage = (event: Event) => { const key = storageEventKey(event); if (key === TEAM_DEFAULTS_STORAGE || key === SKIP_SITES_STORAGE || key === null) settingsChanges.notify(); };
     settingsEvents.addEventListener(TEAM_DEFAULTS_EVENT, onTeamDefaults);
     settingsEvents.addEventListener("storage", onStorage);
     ctx.effect?.(() => () => {
