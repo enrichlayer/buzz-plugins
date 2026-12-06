@@ -32,7 +32,7 @@ Dispatched on `window` with `CustomEvent`; each listener is removed when its plu
 ## Window slots
 
 `window[Symbol.for(…)]`, so each plugin finds the other's value without importing it (`linear/src/shared-slots.ts`,
-`standups/src/shared-slots.ts`). Each plugin empties its slot when it is disabled.
+`standups/src/shared-slots.ts`; one description of both, for when they adopt the standard: `shared/standard/shared-slots.ts`). Each plugin empties its slot when it is disabled.
 
 | Slot | Filled by | Read by | Value |
 |---|---|---|---|
