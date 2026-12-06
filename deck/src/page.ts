@@ -96,7 +96,7 @@ type RuntimeHealthProps = { attempt: number; setup: boolean; problem: string | n
 export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorViews, WorkHome: WorkHomeView, threads: WorkThreads) {
   const { ctx, host, controller, React, h } = rt;
   const { useCallback, useEffect, useRef, useState, useSyncExternalStore } = React;
-  const { Status, Notice, Output } = ui;
+  const { PluginPageLink, Status, Notice, Output } = ui;
   const { WorkThreadIndex } = threads;
   // The view opened last in this activation: the next visit to the page starts there.
   let lastTopic = ctx.relay ? "work" : "usage";
@@ -198,16 +198,10 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
         : "Inspect the latest el-sync update log, resolve the reported failure, then run el-sync up."));
   }
 
+  // EL Hub's readiness page, when EL Hub is there: without it the page shows no link, and readiness is still recorded.
   function ReadinessLink(): ReactElement {
-    const [unavailable, setUnavailable] = useState(false);
-    async function open() {
-      try {
-        const result = await ctx.navigation.open?.({ version: 1, kind: "page", pluginId: "enrichlayer.hub", pageId: "main" });
-        setUnavailable(result?.status !== "opened");
-      } catch { setUnavailable(true); }
-    }
-    return h("div", { className: "el-deck-toolbar" }, h("button", { type: "button", onClick: open }, "Open readiness"),
-      unavailable && h("span", { role: "status" }, "Open EL Hub from the dock to check readiness."));
+    return h(PluginPageLink, { pluginId: "enrichlayer.hub", pageId: "main", label: "Open readiness",
+      failed: "Open EL Hub from the dock to check readiness." });
   }
 
   function DeckPage({ navigation }: DeckPageProps = {}): ReactElement {

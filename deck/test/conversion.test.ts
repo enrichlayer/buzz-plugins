@@ -118,7 +118,11 @@ type Scenario = Readonly<{
   relaySnapshot?: object;
   relay?: false;
   panels?: Readonly<Record<string, ComponentType<never>>>;
+  /** The pages Buzz lists (pages.snapshot); without it the fake has no page registry, as older Buzz. */
+  pages?: readonly Readonly<{ pluginId: string; id: string }>[];
   navigationStatus?: string;
+  /** Buzz's reason when navigation does not open a target. */
+  navigationReason?: string;
 }>;
 /** What apply registers, as the tests read it. */
 type RegisteredPage = Readonly<{ id: string; title: string; icon: string; primary?: boolean; route: Readonly<{ version: number; validate: (params: unknown) => boolean }>; component: ComponentType<object> }>;
@@ -134,8 +138,6 @@ function payload(value: Payload | string | undefined): Payload {
   assert.ok(typeof value === "object", "expected a request payload");
   return value;
 }
-/** The props a decision feed panel gets in these tests: where it hands its snapshot, and whose decisions. */
-type FeedProps = Readonly<{ onSnapshot: (snapshot: object) => void; audience?: string }>;
 // A fixture as a function receives it from outside (el-deck's JSON, Buzz's relay and messages): it may break the
 // declared types on purpose, as such input can, and the function checks it itself.
 const fromOutside = <T>(value: unknown): T => value as T;
@@ -254,7 +256,8 @@ function harness(t: TestContext, scenario: Scenario = {}) {
     host,
     relay: scenario.relay === false ? undefined : relay,
     effect: (fn: () => () => void) => { registered.effects.push(fn()); },
-    pages: { register: (page: RegisteredPage) => registered.pages.push(page) },
+    pages: { register: (page: RegisteredPage) => registered.pages.push(page),
+      ...(scenario.pages ? { snapshot: () => scenario.pages, subscribe: () => () => {} } : {}) },
     panels: {
       register: (panel: RegisteredPanel) => registered.panels.push(panel),
       subscribe: () => () => {},
@@ -262,7 +265,7 @@ function harness(t: TestContext, scenario: Scenario = {}) {
       requestOpen: (request: object) => { requestedPanels.push(request); return true; },
     },
     conversation: { registerMessage: (message: RegisteredMessage) => registered.messages.push(message) },
-    navigation: { open: async (target: Payload) => { opened.push(target); return { status: scenario.navigationStatus ?? "opened" }; } },
+    navigation: { open: async (target: Payload) => { opened.push(target); return { status: scenario.navigationStatus ?? "opened", ...(scenario.navigationReason ? { reason: scenario.navigationReason } : {}) }; } },
   };
   const read = new Set<string | symbol>();
   deck.apply(asContext(new Proxy(ctx, { get(target, key) { read.add(key); return target[key]; } })));
@@ -403,38 +406,25 @@ test("Operator page without a relay opens on Usage", async (t) => {
   matchSnapshot("usage-legacy", content().innerHTML);
 });
 
-const reviewFeed = (items: readonly object[], extra: object = {}) => function ReviewFeed({ onSnapshot, audience }: FeedProps) {
-  React.useEffect(() => { onSnapshot({ status: "ready", items, ...extra }); }, [audience]);
-  return React.createElement("span", { "data-feed": "review" });
-};
-const codingFeed = (items: readonly object[]) => function CodingFeed({ onSnapshot }: FeedProps) {
-  React.useEffect(() => { onSnapshot({ status: "ready", items }); }, []);
-  return null;
-};
-
-test("Work: review decisions, permission requests and recent threads; team view and a decision's detail", async (t) => {
+test("Work: where review decisions and permission requests are, the team's blockers and recent threads", async (t) => {
   const { content, main, opened } = await operator(t, "Work", {
-    panels: { "enrichlayer.review:decision-feed": reviewFeed(F.reviewItems), "enrichlayer.coding:decision-feed": codingFeed(F.permissionItems) },
+    pages: [{ pluginId: "enrichlayer.review", id: "reviews" }], panels: { "enrichlayer.coding:work-details": () => null },
     topics: { workflows: F.workflows, dispatch: F.dispatch },
   });
   matchSnapshot("work-mine", content().innerHTML);
+  await click(byText(main, "button", "Open Reviews"));
+  assert.deepEqual(opened.at(-1), { version: 1, kind: "page", pluginId: "enrichlayer.review", pageId: "reviews" });
   await click(byText(main, "button", "Team work"));
   matchSnapshot("work-team", content().innerHTML);
-  await click(byText(main, "button", "Review the lander hero"));
-  matchSnapshot("work-detail", content().innerHTML);
-  await click(byText(main, "button", "Open visual evidence"));
-  assert.deepEqual(opened.at(-1), { version: 1, kind: "plugin", pluginId: "enrichlayer.review", pageId: "reviews",
-    params: { channel: "c1", review: "r1", view: "visual" }, scope: { communityOrigin: F.ORIGIN, viewer: F.VIEWER } });
-  await click(byText(main, "button", "Back to work"));
-  await click(byText(main, "button", "Team work"));
   await click(byText(main, "button", "Deploy gate"));
   assert.equal(present(content().querySelector("h1")).textContent, "Workflows");
   matchSnapshot("work-to-workflow", content().innerHTML);
 });
 
-test("Work: limited and failing review feeds", async (t) => {
-  const { content } = await operator(t, "Work", { panels: { "enrichlayer.review:decision-feed": reviewFeed([], { limited: true }) } });
-  matchSnapshot("work-limited", content().innerHTML);
+test("Work: without Reviews and Coding controls, plain sentences instead of their links", async (t) => {
+  const { content } = await operator(t, "Work", { pages: [] });
+  matchSnapshot("work-without-reviews-or-coding", content().innerHTML);
+  assert.equal(byText(content(), "button", "Open Reviews"), undefined);
 });
 
 test("Work threads: the work-thread index from agent activity", async (t) => {
@@ -1301,6 +1291,56 @@ test("Workbench panel: a session link leaves out the community when the relay sc
   // The link opens the thread: the work-thread page accepts it.
   const params = Object.fromEntries([...new URL(link).searchParams].filter(([key]) => key.startsWith("route.")).map(([key, value]) => [key.slice(6), value]));
   assert.equal(present(h.registered.pages.find((page) => page.id === "workbench")).route.validate(params), true);
+});
+
+// ---------------------------------------------------------------- isolation: Deck works with every other plugin missing or failing
+
+test("Isolation: the Work view and Work threads never draw another plugin's components, even ones that throw", async (t) => {
+  const throwing = () => { throw new Error("another plugin failed"); };
+  const panels = { "enrichlayer.review:decision-feed": throwing, "enrichlayer.coding:decision-feed": throwing, "enrichlayer.coding:question-shortcut": throwing };
+  const { content, main } = await operator(t, "Work", { panels, pages: [{ pluginId: "enrichlayer.review", id: "reviews" }] });
+  assert.ok(byText(content(), "button", "Open Reviews"));
+  await click(byText(main, "button", "Team work"));
+  assert.ok(byText(content(), "h2", "Team decisions"));
+  await click(byText(main, "nav button", "Work threads"));
+  assert.ok(content().querySelector("[data-open-thread]"));
+});
+
+test("Isolation: a Reviews page that does not open leaves a plain sentence, not Buzz's reason", async (t) => {
+  const { content, main } = await operator(t, "Work", { pages: [{ pluginId: "enrichlayer.review", id: "reviews" }],
+    navigationStatus: "failed", navigationReason: "plugin-unavailable" });
+  await click(byText(main, "button", "Open Reviews"));
+  assert.ok(byText(content(), "span", "Buzz could not open Reviews. Open it from the dock."));
+  assert.ok(!content().innerHTML.includes("plugin-unavailable"));
+});
+
+test("Isolation: a Linear issue link that Buzz does not open falls back to the issue's web address, not Buzz's reason", async (t) => {
+  const { content } = await operator(t, "Dispatch", { topics: { dispatch: F.dispatch }, navigationStatus: "failed", navigationReason: "plugin-unavailable" });
+  const link = present(content().querySelector<HTMLAnchorElement>("a[data-issue]"));
+  await click(link);
+  assert.match(link.textContent ?? "", / · open website$/);
+  assert.equal(link.title, "Open in Linear website");
+  assert.match(link.href, /^https:\/\/linear\.app\/verticalint\/issue\//);
+  assert.ok(!content().innerHTML.includes("plugin-unavailable"));
+});
+
+test("Isolation: without EL Hub, Setup health has no readiness link and still records readiness; when EL Hub does not open, a plain sentence", async (t) => {
+  await t.test("EL Hub missing", async (st) => {
+    const { content, win } = await operator(st, null, { topics: { setupHealth: F.setupHealth }, pages: [] },
+      { navigation: { target: { route: { params: { topic: "setup-health" } } }, entryId: "e1" } });
+    assert.equal(present(content().querySelector("h1")).textContent, "Setup health");
+    assert.equal(byText(content(), "button", "Open readiness"), undefined);
+    assert.ok(byText(content(), "button", "Repair setup"));
+    assert.match(present(win.sessionStorage.getItem(`el.readiness.v1:machine:${F.SCOPE}`)), /^\{"state":"attention",/);
+  });
+  await t.test("EL Hub does not open", async (st) => {
+    const { content } = await operator(st, null, { topics: { setupHealth: F.setupHealth }, pages: [{ pluginId: "enrichlayer.hub", id: "main" }],
+      navigationStatus: "failed", navigationReason: "plugin-unavailable" },
+      { navigation: { target: { route: { params: { topic: "setup-health" } } }, entryId: "e1" } });
+    await click(byText(content(), "button", "Open readiness"));
+    assert.ok(byText(content(), "span", "Open EL Hub from the dock to check readiness."));
+    assert.ok(!content().innerHTML.includes("plugin-unavailable"));
+  });
 });
 
 test("The host commands and processes the plugin uses are ones its manifest declares", () => {

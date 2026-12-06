@@ -365,7 +365,7 @@
         "font-family: sans-serif": 1
       },
       "host-controls": {
-        "<button>": 115,
+        "<button>": 107,
         "<input>": 21,
         "<select>": 6,
         "<textarea>": 3

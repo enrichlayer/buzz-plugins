@@ -30,10 +30,36 @@ export function distributionByState<Row>(rows: readonly Row[], pick: (row: Row) 
  * than a current one. */
 export const showsRetained = (viewState: ViewState): boolean => ["stale", "unconfirmed", "partial", "refreshing", "unknown"].includes(viewState);
 
+/** A link to another plugin's page: its plugin and page, the button's label, an optional line beside it, and the
+ * sentences shown when the page is not there or Buzz does not open it. */
+type PluginPageLinkProps = { pluginId: string; pageId: string; label: string; failed: string; note?: string; missing?: string };
+
 /** The shared parts, drawn with the runtime's React. */
 export function createParts(rt: DeckRuntime) {
   const { ctx, React, h } = rt;
-  const { useState } = React;
+  const { useState, useSyncExternalStore } = React;
+  const subscribePages = (listener: () => void) => ctx.pages.subscribe?.(listener) ?? (() => {});
+  /** Whether Buzz can open another plugin's page: it has navigation, and the page is registered (on a Buzz without the
+   * page registry, the page is tried). */
+  const pageRegistered = (pluginId: string, pageId: string): boolean => Boolean(ctx.navigation?.open) &&
+    (ctx.pages.snapshot?.().some((page) => page.pluginId === pluginId && page.id === pageId) ?? true);
+
+  /** A button that opens another plugin's page through Buzz, shown only while that page can open; when it cannot, the
+   * missing sentence (or nothing), and when Buzz does not open it, the failed sentence: never Buzz's own reason. */
+  function PluginPageLink({ pluginId, pageId, label, failed, note, missing }: PluginPageLinkProps): ReactElement | null {
+    const [unavailable, setUnavailable] = useState(false);
+    const available = useSyncExternalStore(subscribePages, () => pageRegistered(pluginId, pageId));
+    if (!available) return missing ? h("p", { className: "el-deck-meta", role: "status" }, missing) : null;
+    async function open() {
+      try {
+        const result = await ctx.navigation.open?.({ version: 1, kind: "page", pluginId, pageId });
+        setUnavailable(result?.status !== "opened");
+      } catch { setUnavailable(true); }
+    }
+    return h("div", { className: "el-deck-toolbar" }, h("button", { type: "button", onClick: open }, label),
+      note ? h("span", { className: "el-deck-meta" }, note) : null,
+      unavailable && h("span", { role: "status" }, failed));
+  }
 
   function IssueLink({ issue }: { issue: string | null | undefined }): ReactNode {
     const [fallback, setFallback] = useState(false);
@@ -108,7 +134,7 @@ export function createParts(rt: DeckRuntime) {
     loaded ? h("p", { role: "status" }, noMatch)
     : viewState === "stale" ? h("p", { role: "status" }, staleNone)
     : ["current", "unknown"].includes(viewState) ? h("p", { role: "status" }, none) : null;
-  return { IssueLink, Status, Notice, Table, Filter, Time, Output, unavailableNotice, emptyListStatus, projectListStatus };
+  return { IssueLink, PluginPageLink, Status, Notice, Table, Filter, Time, Output, unavailableNotice, emptyListStatus, projectListStatus };
 }
 /** The shared parts (createParts). */
 export type DeckParts = ReturnType<typeof createParts>;

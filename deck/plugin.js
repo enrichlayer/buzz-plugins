@@ -13749,7 +13749,37 @@ var showsRetained = (viewState) => [
 /** The shared parts, drawn with the runtime's React. */
 function createParts(rt) {
 	const { ctx, React, h } = rt;
-	const { useState } = React;
+	const { useState, useSyncExternalStore } = React;
+	const subscribePages = (listener) => ctx.pages.subscribe?.(listener) ?? (() => {});
+	/** Whether Buzz can open another plugin's page: it has navigation, and the page is registered (on a Buzz without the
+	* page registry, the page is tried). */
+	const pageRegistered = (pluginId, pageId) => Boolean(ctx.navigation?.open) && (ctx.pages.snapshot?.().some((page) => page.pluginId === pluginId && page.id === pageId) ?? true);
+	/** A button that opens another plugin's page through Buzz, shown only while that page can open; when it cannot, the
+	* missing sentence (or nothing), and when Buzz does not open it, the failed sentence: never Buzz's own reason. */
+	function PluginPageLink({ pluginId, pageId, label, failed, note, missing }) {
+		const [unavailable, setUnavailable] = useState(false);
+		if (!useSyncExternalStore(subscribePages, () => pageRegistered(pluginId, pageId))) return missing ? h("p", {
+			className: "el-deck-meta",
+			role: "status"
+		}, missing) : null;
+		async function open() {
+			try {
+				const result = await ctx.navigation.open?.({
+					version: 1,
+					kind: "page",
+					pluginId,
+					pageId
+				});
+				setUnavailable(result?.status !== "opened");
+			} catch {
+				setUnavailable(true);
+			}
+		}
+		return h("div", { className: "el-deck-toolbar" }, h("button", {
+			type: "button",
+			onClick: open
+		}, label), note ? h("span", { className: "el-deck-meta" }, note) : null, unavailable && h("span", { role: "status" }, failed));
+	}
 	function IssueLink({ issue }) {
 		const [fallback, setFallback] = useState(false);
 		if (typeof issue !== "string" || !ISSUE_ID.test(issue)) return issue ?? "—";
@@ -13859,6 +13889,7 @@ function createParts(rt) {
 	const projectListStatus = (loaded, viewState, noMatch, staleNone, none) => loaded ? h("p", { role: "status" }, noMatch) : viewState === "stale" ? h("p", { role: "status" }, staleNone) : ["current", "unknown"].includes(viewState) ? h("p", { role: "status" }, none) : null;
 	return {
 		IssueLink,
+		PluginPageLink,
 		Status,
 		Notice,
 		Table,
@@ -14530,7 +14561,7 @@ var matchesAction = (id, pattern) => pattern.endsWith("*") ? id.startsWith(patte
 function createDeckPage(rt, ui, views, WorkHome, threads) {
 	const { ctx, host, controller, React, h } = rt;
 	const { useCallback, useEffect, useRef, useState, useSyncExternalStore } = React;
-	const { Status, Notice, Output } = ui;
+	const { PluginPageLink, Status, Notice, Output } = ui;
 	const { WorkThreadIndex } = threads;
 	let lastTopic = ctx.relay ? "work" : "usage";
 	function OperationPanel({ operation, onCancel, onDismiss }) {
@@ -14660,24 +14691,12 @@ function createDeckPage(rt, ui, views, WorkHome, threads) {
 		}, h("h2", { "data-el-section-title": "" }, "Operator runtime"), h("dl", { className: "el-deck-meta el-deck-facts" }, facts.map(([label, value]) => value && h(React.Fragment, { key: label }, h("dt", null, label), h("dd", null, value)))), recovery && h("p", null, recovery), updateBlocked && h("p", null, phase === "remote-unverified" ? "Check Tools distribution access and the managed update log, then run el-sync up to verify the target." : "Inspect the latest el-sync update log, resolve the reported failure, then run el-sync up."));
 	}
 	function ReadinessLink() {
-		const [unavailable, setUnavailable] = useState(false);
-		async function open() {
-			try {
-				const result = await ctx.navigation.open?.({
-					version: 1,
-					kind: "page",
-					pluginId: "enrichlayer.hub",
-					pageId: "main"
-				});
-				setUnavailable(result?.status !== "opened");
-			} catch {
-				setUnavailable(true);
-			}
-		}
-		return h("div", { className: "el-deck-toolbar" }, h("button", {
-			type: "button",
-			onClick: open
-		}, "Open readiness"), unavailable && h("span", { role: "status" }, "Open EL Hub from the dock to check readiness."));
+		return h(PluginPageLink, {
+			pluginId: "enrichlayer.hub",
+			pageId: "main",
+			label: "Open readiness",
+			failed: "Open EL Hub from the dock to check readiness."
+		});
 	}
 	function DeckPage({ navigation } = {}) {
 		const params = navigation?.target?.route?.params;
@@ -17985,10 +18004,11 @@ function createOperatorViews(rt, ui, markdown) {
 }
 // src/work-home.ts
 /** The Work view. */
-function createWorkHome(rt, threads) {
+function createWorkHome(rt, ui, threads) {
 	const { ctx, controller, React, h } = rt;
-	const { useCallback, useEffect, useRef, useState, useSyncExternalStore } = React;
+	const { useEffect, useRef, useState, useSyncExternalStore } = React;
 	const { WorkThreadTitle } = threads;
+	const { PluginPageLink } = ui;
 	const workLocations = /* @__PURE__ */ new WeakMap();
 	function RecentWorkThreads({ session, onVisit, restore }) {
 		const activity = session.agentActivity;
@@ -18076,35 +18096,13 @@ function createWorkHome(rt, threads) {
 			}, row.title || id), h("div", { className: "el-deck-meta" }, id, " · ", workflow ? row.stepName || "Workflow paused for a decision" : row.blockedReason || "Dispatch blocked", typeof row.who === "string" && row.who ? " · " + row.who : ""));
 		})) : state.status === "ready" ? h("p", null, "None in this observation.") : null);
 	}
-	function PermissionDecisions({ connection, refresh, visit, restore }) {
-		const Feed = useSyncExternalStore(ctx.panels?.subscribe ?? noSubscribe, () => ctx.panels?.resolve?.("enrichlayer.coding:decision-feed")?.component ?? null);
-		const [response, setResponse] = useState(null);
-		const receive = useCallback((data) => setResponse({
-			feed: Feed,
-			data
-		}), [Feed]);
-		const snapshot = Feed && response?.feed === Feed ? response.data : null;
-		const permissions = list(snapshot?.items);
-		return h(React.Fragment, null, Feed && h(Feed, {
-			scope: connection.scope,
-			refresh,
-			onSnapshot: receive
-		}), permissions.length > 0 && h("ul", {
-			"aria-label": "Permission requests for you",
-			className: "el-deck-panel-sessions el-work-queue"
-		}, permissions.map((row) => h("li", { key: JSON.stringify([row.channelId, row.messageId]) }, h("button", {
-			type: "button",
-			className: "el-deck-quiet",
-			ref: (el) => restore(el, "permission:" + row.messageId),
-			onClick: () => visit(conversationNavigationTarget({
-				channelId: row.channelId,
-				threadId: row.threadId,
-				messageId: row.messageId
-			}, connection), "permission:" + row.messageId)
-		}, row.title), h("div", { className: "el-deck-meta" }, "Permission requested from you · Observed ", relativeTime(row.observedAt))))), h("p", {
+	/** Where the viewer answers permission requests: in their threads, through Coding controls' Work panel beside them. */
+	function PermissionRequestsNote() {
+		const coding = useSyncExternalStore(ctx.panels?.subscribe ?? noSubscribe, () => Boolean(ctx.panels?.resolve?.(WORK_DETAILS_TARGET)));
+		return h("p", {
 			className: "el-deck-meta",
 			role: "status"
-		}, !Feed ? "Enable Coding controls to check permission requests." : !snapshot || snapshot.status === "loading" ? "Checking permission requests…" : snapshot.status === "error" ? "Could not verify permission requests." : snapshot.limited ? "Permission requests cover the loaded history." : !permissions.length ? "No open permission requests for you in the loaded history." : null));
+		}, coding ? "Coding controls shows permission requests in their threads. Open a work thread below to answer them." : "Turn on Coding controls to see and answer permission requests in their threads.");
 	}
 	function WorkHome({ onThreads, onSource }) {
 		const connection = useSyncExternalStore(ctx.relay?.subscribe ?? noSubscribe, ctx.relay?.snapshot ?? noSnapshot, noSnapshot);
@@ -18115,8 +18113,6 @@ function createWorkHome(rt, threads) {
 				scope: connection.scope,
 				generation: connection.generation,
 				filter: "mine",
-				selected: null,
-				recent: [],
 				focus: null,
 				scroll: 0
 			};
@@ -18131,27 +18127,11 @@ function createWorkHome(rt, threads) {
 		});
 	}
 	function WorkQueue({ connection, saved, onThreads, onSource }) {
-		const Feed = useSyncExternalStore(ctx.panels?.subscribe ?? noSubscribe, () => ctx.panels?.resolve?.("enrichlayer.review:decision-feed")?.component ?? null);
-		const [snapshot, setSnapshot] = useState(null);
 		const [version, refresh] = useState(0);
 		const [filter, setFilter] = useState(saved.filter);
-		const [selected, setSelected] = useState(saved.selected);
 		const [error, setError] = useState("");
 		const surface = useRef(null);
-		const heading = useRef(null);
-		const rows = useRef(/* @__PURE__ */ new Map());
 		const returnTo = useRef(saved.focus);
-		const receive = useCallback((value) => setSnapshot({
-			feed: Feed,
-			audience: filter,
-			value
-		}), [Feed, filter]);
-		const source = Feed && snapshot?.feed === Feed && snapshot.audience === filter ? snapshot.value : null;
-		const items = Array.isArray(source?.items) ? source.items : [];
-		const keyOf = (item) => JSON.stringify([item.channelId, item.reviewId]);
-		const rowsForView = filter === "team" ? items : items.filter((item) => item.canDecide && item.requested);
-		const item = items.find((row) => keyOf(row) === selected);
-		const lastOpened = saved.recent.find((row) => keyOf(row) === selected);
 		function scrollContainer() {
 			for (let el = surface.current?.parentElement; el; el = el.parentElement) if (/auto|scroll/.test(window.getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight) return el;
 			return document.scrollingElement;
@@ -18163,132 +18143,21 @@ function createWorkHome(rt, threads) {
 			el.focus({ preventScroll: true });
 			returnTo.current = null;
 		}
-		function remember(row) {
-			saved.teamFocus = null;
-			const key = keyOf(row);
-			saved.scroll = scrollContainer()?.scrollTop ?? 0;
-			saved.recent = [{
-				channelId: row.channelId,
-				reviewId: row.reviewId,
-				title: row.title,
-				openedAt: Date.now()
-			}, ...saved.recent.filter((previous) => keyOf(previous) !== key)].slice(0, 8);
-			saved.selected = key;
-			returnTo.current = "detail";
-			setSelected(key);
-			setError("");
-		}
-		function back() {
-			returnTo.current = selected;
-			saved.selected = null;
-			saved.focus = selected;
-			setSelected(null);
-			setError("");
-		}
-		useEffect(() => {
-			if (!returnTo.current) return;
-			if (selected && heading.current) {
-				heading.current.focus();
-				returnTo.current = null;
-			} else if (!selected && source?.status === "ready" && !/^(permission|thread):/.test(returnTo.current)) {
-				const row = rows.current.get(returnTo.current);
-				if (row) {
-					const container = scrollContainer();
-					if (container) container.scrollTop = saved.scroll;
-					row.focus({ preventScroll: true });
-				} else heading.current?.focus();
-				returnTo.current = null;
-			}
-		}, [
-			selected,
-			source?.status,
-			saved
-		]);
-		async function visit(target, originKey = "detail") {
+		async function visit(target, originKey) {
 			const current = ctx.relay?.snapshot?.();
 			if (!target || !ctx.navigation?.open || current?.session !== connection.session || current?.generation !== connection.generation || current?.scope !== connection.scope) return;
 			saved.focus = originKey;
-			if (originKey !== "detail") saved.scroll = scrollContainer()?.scrollTop ?? 0;
+			saved.scroll = scrollContainer()?.scrollTop ?? 0;
 			try {
 				if ((await ctx.navigation.open(target))?.status === "opened") return;
 			} catch {}
 			setError("Buzz could not open this destination. Check your access and try again.");
 		}
-		const recent = saved.recent;
-		function itemList(list, section) {
-			return h("ul", { className: "el-deck-panel-sessions el-work-queue" }, list.map((row) => {
-				const key = keyOf(row);
-				return h("li", { key }, h("button", {
-					type: "button",
-					className: "el-deck-quiet",
-					onClick: () => remember(row),
-					ref: (el) => {
-						if (section === "queue" || !rowsForView.some((entry) => keyOf(entry) === key)) {
-							if (el) rows.current.set(key, el);
-							else rows.current.delete(key);
-						}
-					}
-				}, row.title), section === "recent" ? h("div", { className: "el-deck-meta" }, "Opened ", relativeTime(row.openedAt)) : h("div", { className: "el-deck-meta" }, row.requested ? "Requested from you" : row.canDecide ? "You can review as repository owner" : "Team review", row.issue ? " · " + row.issue : "", row.repo ? " · " + row.repo : "", " · ", row.head?.slice(0, 8), " · Observed ", relativeTime(row.observedAt)));
-			}));
-		}
-		const retry = h("button", {
-			type: "button",
-			onClick: () => refresh((v) => v + 1),
-			disabled: source?.status === "loading"
-		}, "Refresh decisions");
-		const notices = !Feed ? h("p", { role: "status" }, "Enable Reviews to load review decisions.") : !source || source.status === "loading" ? h("p", { role: "status" }, "Checking review decisions…") : source.status === "error" ? h("p", { role: "alert" }, "Could not verify review decisions. Refresh to retry.") : source.limited ? h("p", { role: "status" }, "Showing decisions from the loaded review history.") : null;
-		const destinationScope = {
-			communityOrigin: (connection.scope ?? "").slice(0, -((connection.session.viewer ?? "").length + 1)),
-			viewer: connection.session.viewer ?? ""
-		};
-		const reviewTarget = (view) => ({
-			version: 1,
-			kind: "plugin",
-			pluginId: "enrichlayer.review",
-			pageId: "reviews",
-			params: {
-				channel: (item ?? lastOpened)?.channelId ?? "",
-				review: (item ?? lastOpened)?.reviewId ?? "",
-				...view === "visual" ? { view } : {}
-			},
-			scope: destinationScope
-		});
 		return h("section", {
 			ref: surface,
 			className: "el-work-home",
 			"aria-label": "Work queue"
-		}, Feed && h(Feed, {
-			scope: connection.scope,
-			audience: filter,
-			onSnapshot: receive,
-			refresh: version
-		}), selected ? h(React.Fragment, null, h("button", {
-			type: "button",
-			className: "el-deck-quiet",
-			onClick: back
-		}, "Back to work"), h("h2", {
-			ref: heading,
-			tabIndex: -1
-		}, item?.title ?? lastOpened?.title ?? "Review decision"), notices, item ? h(React.Fragment, null, h("p", null, item.requested ? "Your review was requested for this revision." : item.canDecide ? "You can review this revision as repository owner." : "This revision is awaiting a team reviewer."), h("p", { className: "el-deck-meta" }, item.repo && item.repo + " · ", "Head ", h("code", null, item.head.slice(0, 12)), " · Observed ", relativeTime(item.observedAt)), h("div", { className: "el-deck-row-actions" }, h("button", {
-			type: "button",
-			className: "el-deck-strong",
-			onClick: () => visit(reviewTarget())
-		}, item.canDecide ? "Review this revision" : "View review"), item.hasVisual && h("button", {
-			type: "button",
-			onClick: () => visit(reviewTarget("visual"))
-		}, "Open visual evidence"), item.issue && ISSUE_ID.test(item.issue) && h("button", {
-			type: "button",
-			onClick: () => visit(issueNavigationTarget(item.issue, connection))
-		}, "Open " + item.issue), item.threadId && item.threadChannelId && h("button", {
-			type: "button",
-			onClick: () => visit(conversationNavigationTarget({
-				channelId: item.threadChannelId,
-				threadId: item.threadId
-			}, connection))
-		}, "Open originating thread")), h("details", null, h("summary", null, "Review identifiers"), h("p", { className: "el-deck-meta" }, "Channel ", item.channelId, " · Review ", item.reviewId, " · Head ", item.head))) : source?.status === "ready" && h("p", { role: "status" }, "This review is no longer in the loaded decision queue."), !item && lastOpened && h("button", {
-			type: "button",
-			onClick: () => visit(reviewTarget())
-		}, "Open current review"), error && h("p", { role: "alert" }, error), retry) : h(React.Fragment, null, h("div", { className: "el-deck-toolbar" }, h("div", {
+		}, h("div", { className: "el-deck-toolbar" }, h("div", {
 			className: "el-deck-tabs",
 			role: "group",
 			"aria-label": "Decision scope",
@@ -18301,16 +18170,17 @@ function createWorkHome(rt, threads) {
 				saved.filter = id;
 				setFilter(id);
 			}
-		}, label))), retry), h("section", { className: "el-deck-section" }, h("h2", {
-			ref: heading,
-			tabIndex: -1,
-			"data-el-section-title": ""
-		}, filter === "mine" ? "Needs your decision" : "Team decisions"), notices, rowsForView.length ? itemList(rowsForView, "queue") : source?.status === "ready" && h("p", null, source.limited ? "No pending review decisions could be verified in this partial result." : filter === "mine" ? "No review decisions assigned to you in the loaded history." : "No pending review decisions in the loaded history."), filter === "mine" && h(PermissionDecisions, {
-			connection,
-			refresh: version,
-			visit,
-			restore: restoreOrigin
-		})), filter === "team" && ["workflows", "dispatch"].map((topic) => h(TeamBlockers, {
+		}, label))), filter === "team" && h("button", {
+			type: "button",
+			onClick: () => refresh((v) => v + 1)
+		}, "Refresh blockers")), h("section", { className: "el-deck-section" }, h("h2", { "data-el-section-title": "" }, filter === "mine" ? "Needs your decision" : "Team decisions"), h(PluginPageLink, {
+			pluginId: "enrichlayer.review",
+			pageId: "reviews",
+			label: "Open Reviews",
+			note: filter === "mine" ? "Review decisions waiting for you are in Reviews." : "The team's review decisions are in Reviews.",
+			missing: "Reviews is not turned on in Buzz, so review decisions are not shown here.",
+			failed: "Buzz could not open Reviews. Open it from the dock."
+		}), filter === "mine" && h(PermissionRequestsNote)), filter === "team" && ["workflows", "dispatch"].map((topic) => h(TeamBlockers, {
 			key: topic,
 			topic,
 			refresh: version,
@@ -18320,7 +18190,7 @@ function createWorkHome(rt, threads) {
 				saved.focus = null;
 				onSource(sourceTopic, id);
 			}
-		})), h("section", { className: "el-deck-section" }, h("h2", { "data-el-section-title": "" }, "Continue work"), recent.length ? itemList(recent, "recent") : h("p", null, "Reviews you open here will appear in this list."), h(RecentWorkThreads, {
+		})), h("section", { className: "el-deck-section" }, h("h2", { "data-el-section-title": "" }, "Continue work"), h(RecentWorkThreads, {
 			session: connection.session,
 			restore: restoreOrigin,
 			onVisit: (row) => visit(conversationNavigationTarget({
@@ -18330,7 +18200,7 @@ function createWorkHome(rt, threads) {
 		}), error && h("p", { role: "alert" }, error), h("button", {
 			type: "button",
 			onClick: onThreads
-		}, "Browse work threads"))));
+		}, "Browse work threads")));
 	}
 	return WorkHome;
 }
@@ -18370,7 +18240,6 @@ function createWorkThreads(rt, ui) {
 		return content?.split("\n").find((line) => line.trim())?.trim().slice(0, 100) || fallback;
 	}
 	function SessionConversations({ session, open, channelId, threadId }) {
-		const QuestionShortcut = useSyncExternalStore(ctx.panels?.subscribe ?? noSubscribe, () => ctx.panels?.resolve?.("enrichlayer.coding:question-shortcut")?.component);
 		const activity = session.agentActivity;
 		const feed = useSyncExternalStore(activity?.subscribe ?? noSubscribe, activity?.snapshot ?? noSnapshot, noSnapshot);
 		useEffect(() => activity?.activate?.(), [activity]);
@@ -18425,19 +18294,7 @@ function createWorkThreads(rt, ui) {
 				session,
 				row,
 				fallback: `Work thread ${row.threadId.slice(0, 8)}`
-			}) : `Work thread ${row.threadId.slice(0, 8)}`), channelId ? null : ` · ${channel?.name || row.channelId.slice(0, 8)} · ${person}`), h("div", { className: "el-deck-meta" }, labels[row.state] ?? "Status unknown", row.tool ? ` · ${row.tool}` : "", " · ", h(Time, { value: row.at })), open && h("div", { className: "el-deck-session-actions" }, !channelId && readable && QuestionShortcut ? h(QuestionShortcut, {
-				session,
-				context: {
-					channelId: row.channelId,
-					rootId: row.threadId
-				},
-				agent: row.agent,
-				openQuestion: (messageId) => visit({
-					channelId: row.channelId,
-					threadId: row.threadId,
-					messageId
-				})
-			}) : null, h("button", {
+			}) : `Work thread ${row.threadId.slice(0, 8)}`), channelId ? null : ` · ${channel?.name || row.channelId.slice(0, 8)} · ${person}`), h("div", { className: "el-deck-meta" }, labels[row.state] ?? "Status unknown", row.tool ? ` · ${row.tool}` : "", " · ", h(Time, { value: row.at })), open && h("div", { className: "el-deck-session-actions" }, h("button", {
 				type: "button",
 				"data-open-thread": "",
 				"aria-label": `Open thread ${row.threadId.slice(0, 8)} with ${person}`,
@@ -18822,7 +18679,7 @@ function apply(ctx) {
 	};
 	const ui = createParts(rt);
 	const threads = createWorkThreads(rt, ui);
-	const DeckPage = createDeckPage(rt, ui, createOperatorViews(rt, ui, createMarkdown(rt)), createWorkHome(rt, threads), threads);
+	const DeckPage = createDeckPage(rt, ui, createOperatorViews(rt, ui, createMarkdown(rt)), createWorkHome(rt, ui, threads), threads);
 	const { TaskDashboardPanel, WorkbenchPanel, WorkbenchLauncher } = createPanels(rt, ui, threads);
 	const { WorkThreadLinkPage } = threads;
 	const FactoryNotice = createFactoryNotice(rt);

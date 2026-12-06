@@ -41,7 +41,7 @@ export function apply(ctx: HostContext): void {
   const rt: DeckRuntime = { ctx, host, controller, React, h, charts };
   const ui = createParts(rt);
   const threads = createWorkThreads(rt, ui);
-  const DeckPage = createDeckPage(rt, ui, createOperatorViews(rt, ui, createMarkdown(rt)), createWorkHome(rt, threads), threads);
+  const DeckPage = createDeckPage(rt, ui, createOperatorViews(rt, ui, createMarkdown(rt)), createWorkHome(rt, ui, threads), threads);
   const { TaskDashboardPanel, WorkbenchPanel, WorkbenchLauncher } = createPanels(rt, ui, threads);
   const { WorkThreadLinkPage } = threads;
   const FactoryNotice = createFactoryNotice(rt);
