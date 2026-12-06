@@ -275,6 +275,13 @@ export const wizard = {
   ],
 };
 
+export const reviewItems = [
+  { channelId: "c1", reviewId: "r1", title: "Review the lander hero", canDecide: true, requested: true, issue: "DEV-3", repo: "el-lander",
+    head: "abcdef1234567890", observedAt: iso(15), hasVisual: true, threadId: THREAD, threadChannelId: "c1" },
+  { channelId: "c2", reviewId: "r2", title: "Team review of the API", canDecide: false, requested: false, head: "0123456789abcdef", observedAt: iso(40) },
+];
+export const permissionItems = [{ channelId: "c1", threadId: THREAD, messageId: "d".repeat(64), title: "Allow git push", observedAt: iso(4) }];
+
 export const agentFeed = {
   status: "listening",
   local: [

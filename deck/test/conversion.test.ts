@@ -138,6 +138,8 @@ function payload(value: Payload | string | undefined): Payload {
   assert.ok(typeof value === "object", "expected a request payload");
   return value;
 }
+/** The props a decision feed panel gets in these tests: where it hands its snapshot, and whose decisions. */
+type FeedProps = Readonly<{ onSnapshot: (snapshot: object) => void; audience?: string }>;
 // A fixture as a function receives it from outside (el-deck's JSON, Buzz's relay and messages): it may break the
 // declared types on purpose, as such input can, and the function checks it itself.
 const fromOutside = <T>(value: unknown): T => value as T;
@@ -407,25 +409,38 @@ test("Operator page without a relay opens on Usage", async (t) => {
   matchSnapshot("usage-legacy", content().innerHTML);
 });
 
-test("Work: where review decisions and permission requests are, the team's blockers and recent threads", async (t) => {
+const reviewFeed = (items: readonly object[], extra: object = {}) => function ReviewFeed({ onSnapshot, audience }: FeedProps) {
+  React.useEffect(() => { onSnapshot({ status: "ready", items, ...extra }); }, [audience]);
+  return React.createElement("span", { "data-feed": "review" });
+};
+const codingFeed = (items: readonly object[]) => function CodingFeed({ onSnapshot }: FeedProps) {
+  React.useEffect(() => { onSnapshot({ status: "ready", items }); }, []);
+  return null;
+};
+
+test("Work: review decisions, permission requests and recent threads; team view and a decision's detail", async (t) => {
   const { content, main, opened } = await operator(t, "Work", {
-    pages: [{ pluginId: "enrichlayer.review", id: "reviews" }], panels: { "enrichlayer.coding:work-details": () => null },
+    panels: { "enrichlayer.review:decision-feed": reviewFeed(F.reviewItems), "enrichlayer.coding:decision-feed": codingFeed(F.permissionItems) },
     topics: { workflows: F.workflows, dispatch: F.dispatch },
   });
   matchSnapshot("work-mine", content().innerHTML);
-  await click(byText(main, "button", "Open Reviews"));
-  assert.deepEqual(opened.at(-1), { version: 1, kind: "page", pluginId: "enrichlayer.review", pageId: "reviews" });
   await click(byText(main, "button", "Team work"));
   matchSnapshot("work-team", content().innerHTML);
+  await click(byText(main, "button", "Review the lander hero"));
+  matchSnapshot("work-detail", content().innerHTML);
+  await click(byText(main, "button", "Open visual evidence"));
+  assert.deepEqual(opened.at(-1), { version: 1, kind: "plugin", pluginId: "enrichlayer.review", pageId: "reviews",
+    params: { channel: "c1", review: "r1", view: "visual" }, scope: { communityOrigin: F.ORIGIN, viewer: F.VIEWER } });
+  await click(byText(main, "button", "Back to work"));
+  await click(byText(main, "button", "Team work"));
   await click(byText(main, "button", "Deploy gate"));
   assert.equal(present(content().querySelector("h1")).textContent, "Workflows");
   matchSnapshot("work-to-workflow", content().innerHTML);
 });
 
-test("Work: without Reviews and Coding controls, plain sentences instead of their links", async (t) => {
-  const { content } = await operator(t, "Work", { pages: [] });
-  matchSnapshot("work-without-reviews-or-coding", content().innerHTML);
-  assert.equal(byText(content(), "button", "Open Reviews"), undefined);
+test("Work: limited and failing review feeds", async (t) => {
+  const { content } = await operator(t, "Work", { panels: { "enrichlayer.review:decision-feed": reviewFeed([], { limited: true }) } });
+  matchSnapshot("work-limited", content().innerHTML);
 });
 
 test("Work threads: the work-thread index from agent activity", async (t) => {
@@ -1296,22 +1311,37 @@ test("Workbench panel: a session link leaves out the community when the relay sc
 
 // ---------------------------------------------------------------- isolation: Deck works with every other plugin missing or failing
 
-test("Isolation: the Work view and Work threads never draw another plugin's components, even ones that throw", async (t) => {
+test("Isolation: another plugin's panel that throws is caught; the rest of the Work view and Work threads still render", async (t) => {
   const throwing = () => { throw new Error("another plugin failed"); };
   const panels = { "enrichlayer.review:decision-feed": throwing, "enrichlayer.coding:decision-feed": throwing, "enrichlayer.coding:question-shortcut": throwing };
-  const { content, main } = await operator(t, "Work", { panels, pages: [{ pluginId: "enrichlayer.review", id: "reviews" }] });
-  assert.ok(byText(content(), "button", "Open Reviews"));
+  const { content, main } = await operator(t, "Work", { panels, topics: { workflows: F.workflows, dispatch: F.dispatch } });
+  assert.ok(byText(content(), "h2", "Needs your decision"));
+  assert.ok(byText(content(), "p", "Could not verify review decisions. Refresh to retry."));
+  assert.ok(byText(content(), "p", "Could not verify permission requests."));
+  assert.ok(byText(content(), "button", "Browse work threads"));
   await click(byText(main, "button", "Team work"));
   assert.ok(byText(content(), "h2", "Team decisions"));
+  assert.ok(byText(content(), "button", "Deploy gate"));
+  await click(byText(main, "nav button", "Work threads"));
+  assert.ok(content().querySelector("[data-open-thread]"));
+});
+
+test("Isolation: a panel value that is not a component is left out, as when its plugin is off", async (t) => {
+  const panels = fromOutside<Scenario["panels"]>({ "enrichlayer.review:decision-feed": "not a component", "enrichlayer.coding:decision-feed": { render: 1 },
+    "enrichlayer.coding:question-shortcut": 7 });
+  const { content, main } = await operator(t, "Work", { panels });
+  assert.ok(byText(content(), "p", "Enable Reviews to load review decisions."));
+  assert.ok(byText(content(), "p", "Enable Coding controls to check permission requests."));
   await click(byText(main, "nav button", "Work threads"));
   assert.ok(content().querySelector("[data-open-thread]"));
 });
 
 test("Isolation: a Reviews page that does not open leaves a plain sentence, not Buzz's reason", async (t) => {
-  const { content, main } = await operator(t, "Work", { pages: [{ pluginId: "enrichlayer.review", id: "reviews" }],
+  const { content, main } = await operator(t, "Work", { panels: { "enrichlayer.review:decision-feed": reviewFeed(F.reviewItems) },
     navigationStatus: "failed", navigationReason: "plugin-unavailable" });
-  await click(byText(main, "button", "Open Reviews"));
-  assert.ok(byText(content(), "span", "Buzz could not open Reviews. Open it from the dock."));
+  await click(byText(main, "button", "Review the lander hero"));
+  await click(byText(main, "button", "Review this revision"));
+  assert.ok(byText(content(), "p", "Buzz could not open this destination. Check your access and try again."));
   assert.ok(!content().innerHTML.includes("plugin-unavailable"));
 });
 
