@@ -1,5 +1,6 @@
-// Standups' own copy of Linear's issue link rules (linear/src/links.ts): the identifier in an issue URL and the issues a
-// message mentions. daily.test.mjs checks that both copies behave the same.
+// Copied from shared/standard/linear-links.ts by `npm run sync`: edit it there, then run `npm run sync`.
+// Linear's issue link rules: the identifier in a linear.app issue link, and the issues a message mentions, read
+// with the bundled Markdown parser (markdown-parser.js, which a plugin carrying this module carries too).
 import type { MarkdownNode } from "./markdown-parser.js";
 import { LinearMarkdown } from "./markdown-parser.js";
 

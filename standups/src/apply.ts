@@ -3,8 +3,9 @@
 // ctx, as the plugin has always been: the views share the chosen channel, the integration event and the check-in
 // status through it.
 import type { ChangeEvent, Dispatch, KeyboardEvent, ReactNode, SetStateAction, SyntheticEvent } from "react";
-import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
-import { linearIssueReferenceFromUrl, linearMessageReferences } from "./links";
+import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
+import { isObject, parseJson } from "./standard/json";
+import { linearIssueReferenceFromUrl, linearMessageReferences } from "./standard/linear-links";
 import {
   CHECKED_OUT,
   eventTag,
@@ -15,7 +16,9 @@ import {
   saysNoBlockers,
   standupSections,
 } from "./sections";
-import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY } from "./shared-slots";
+import type { ClaimedMessage } from "./standard/shared-slots";
+import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY } from "./standard/shared-slots";
+import { readStored, writeStored } from "./standard/storage";
 import { CSS, STANDUPS_NATIVE_CSS, styles } from "./styles";
 import type {
   CheckInStatus,
@@ -28,10 +31,9 @@ import type {
   RosterHistory,
   RosterPanel,
   RosterPerson,
-  SectionSource,
   VisibleEvent,
 } from "./types";
-import { isRecord, listIncludes } from "./types";
+import { listIncludes } from "./types";
 
 /** Defined by plugin.js's generated version block (VERSIONING.md), which the build puts above this code. */
 declare function announceVersion(): void;
@@ -61,7 +63,7 @@ export function apply(ctx: HostContext) {
     const connection = ctx.relay?.snapshot();
     const scope = session === connection?.session ? connection.scope : session.scope;
     let choice: string | null | undefined = choices.get(session);
-    try { if (!choice && scope) choice = localStorage.getItem(storageKey(scope)); } catch {}
+    if (!choice && scope) choice = readStored(storageKey(scope));
     const channels = joined(session).filter(c => choice ? c.id === choice : c.name === "team-daily");
     return channels.length === 1 ? channels[0] : null;
   }
@@ -71,7 +73,7 @@ export function apply(ctx: HostContext) {
     window.addEventListener(INTEGRATION_CHANGED, listener);
     return () => window.removeEventListener(INTEGRATION_CHANGED, listener);
   };
-  function sections(message: SectionSource, dailyId = dailyChannel()?.id) {
+  function sections(message: ClaimedMessage, dailyId = dailyChannel()?.id) {
     return standupSections(message, dailyId);
   }
   /** The plain button that shows or hides a list (the card's Linear issues, the roster's team). */
@@ -260,9 +262,9 @@ export function apply(ctx: HostContext) {
       let active = true;
       async function load() {
         try {
-          // String(): JSON.parse reads a null answer as "null", as it always has; the check below then refuses it.
-          const data = JSON.parse(String(await ctx.host.runCommand("standup-roster")));
-          if (!isRecord(data) || data.channel !== dailyId || !Array.isArray(data.rows) ||
+          // parseJson reads a null answer as "null", as JSON.parse(String(...)) always has; the check below then refuses it.
+          const data = parseJson(await ctx.host.runCommand("standup-roster"));
+          if (!isObject(data) || data.channel !== dailyId || !Array.isArray(data.rows) ||
               data.date !== utcDay(new Date())) throw Error();
           // Untyped boundary: enrichlayer-standups' answer past these checks is trusted as its roster, as it always was.
           if (active) setPanel(data as RosterPanel);
@@ -350,7 +352,7 @@ export function apply(ctx: HostContext) {
     const picker = h("label", {className:"el-channel-picker","data-el-linear":""}, "Standups channel",
       h("select", {value:dailyId || "", onChange:(e: ChangeEvent<HTMLSelectElement>) => {
         choices.set(session, e.target.value);
-        try { if (scope) localStorage.setItem(storageKey(scope), e.target.value); } catch {}
+        if (scope) writeStored(storageKey(scope), e.target.value);
         refresh(n=>n+1);
         notify();
       }}, h("option",{value:"",disabled:true},"Choose a channel"),
@@ -372,7 +374,7 @@ export function apply(ctx: HostContext) {
     id:"daily", title:"Standups", layout:"workspace", component:DailyPage,
   });
 
-  const claims = (message: SectionSource) => !!conversation.registerMessage && !!sections(message);
+  const claims = (message: ClaimedMessage) => !!conversation.registerMessage && !!sections(message);
 
   ctx.effect?.(() => {
     window[CLAIMS_KEY] = claims;
