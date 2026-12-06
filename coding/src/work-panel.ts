@@ -1,5 +1,6 @@
 // The work panel: a work thread's checklist and questions, and its evidence, beside the thread.
 import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
+import { evidenceKey } from "./capture";
 import type { createEvidenceViews, EvidenceSelection } from "./evidence-views";
 import type { CodingPanelProps, CodingSession, PanelContext } from "./host";
 import { workMessageLink, type MessageLink } from "./message-links";
@@ -49,8 +50,8 @@ export function createWorkPanel({ ctx, React, h, useConnection, useThreadRead }:
     const messageLink = (messageId: string) => workMessageLink(ctx, { session, scope, channelId, root, messageId, close, setOpenError, keepDetails: true });
     const [sourceStep, setSourceStep] = React.useState<{ index: number; title: string; sourceKey: string } | null>(null);
     function openStepEvidence(ref: PlanEvidence, step: { index: number; title: string }) {
-      setSourceStep({ ...step, sourceKey: JSON.stringify([ref.messageId, ref.kind, ref.url]) });
-      const key = JSON.stringify([ref.messageId, ref.kind, ref.url]);
+      const key = evidenceKey(ref.messageId, ref.kind, ref.url);
+      setSourceStep({ ...step, sourceKey: key });
       select({ filter: null, item: { ...ref, key, label: ref.label ?? "Referenced evidence", categories: [] } });
       setMode("Evidence");
       evidenceTab.current?.focus();

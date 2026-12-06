@@ -3,6 +3,7 @@
 // publishes the next revision of the question's artifact; a conflict means another answer won the race.
 import type * as ReactNamespace from "react";
 import type { ComponentType, KeyboardEvent, ReactElement } from "react";
+import { errorText } from "./json";
 import { createAnswerChoices, operatorOptionText, type QuestionDraft } from "./questions-choices";
 import {
   buildAnsweredContent,
@@ -132,7 +133,7 @@ export function createQuestionCard(React: typeof ReactNamespace, { styles = ques
             setError("Someone else updated this question first, and loading their change failed. Try again.");
           }
         } else {
-          setError(cause instanceof Error ? cause.message : "Could not save the shared answer.");
+          setError(errorText(cause, "Could not save the shared answer."));
         }
       } finally {
         savingRef.current = false;
@@ -149,7 +150,7 @@ export function createQuestionCard(React: typeof ReactNamespace, { styles = ques
         await publish(artifact.head, JSON.stringify({ ...request, state: "cancelled" }));
         await reload(artifact.head.d);
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "Could not cancel this question.");
+        setError(errorText(cause, "Could not cancel this question."));
       } finally {
         savingRef.current = false;
         setSending(false);

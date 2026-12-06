@@ -53,11 +53,17 @@ function captureDigest(value: unknown): string {
   return typeof value === "string" && /^[a-f0-9]{64}$/i.test(value) ? value.toLowerCase() : "";
 }
 
+/** The device category a capture's viewport name starts with. */
+const DEVICE_VIEWPORTS: readonly (readonly [RegExp, string])[] = [
+  [/^(mobile|phone|iphone|pixel)(?:[ ._-]|$)/i, "Mobile"],
+  [/^(tablet|ipad)(?:[ ._-]|$)/i, "Tablet"],
+  [/^(desktop|laptop|macbook|wide)(?:[ ._-]|$)/i, "Desktop"],
+];
+
 function captureViewport(value: unknown): string {
   if (typeof value !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,47}$/.test(value)) return "";
-  if (/^(mobile|phone|iphone|pixel)(?:[ ._-]|$)/i.test(value)) return "Mobile";
-  if (/^(tablet|ipad)(?:[ ._-]|$)/i.test(value)) return "Tablet";
-  if (/^(desktop|laptop|macbook|wide)(?:[ ._-]|$)/i.test(value)) return "Desktop";
+  const device = DEVICE_VIEWPORTS.find(([pattern]) => pattern.test(value));
+  if (device) return device[1];
   if (value.toLowerCase() === "ios-simulator") return "iOS simulator";
   const label = value.replace(/[-_]/g, " ").trim();
   return label.charAt(0).toUpperCase() + label.slice(1);
@@ -145,14 +151,11 @@ export function captureEvidenceMetadata(document: unknown, attachments: unknown)
     files.push({ url: fileUrl, names });
   }
   for (const { url, names } of files) {
-    if (byUrl.has(url)) {
-      const known = byUrl.get(url);
-      if (known) result.set(url, known);
-      continue;
-    }
     const digest = captureMediaDigest(url);
-    if (byDigest.has(digest)) {
-      const known = byDigest.get(digest);
+    // A record that names the file's URL, else its media digest, decides alone (null: ambiguous, no metadata).
+    const [exact, key] = byUrl.has(url) ? [byUrl, url] : [byDigest, digest];
+    if (exact.has(key)) {
+      const known = exact.get(key);
       if (known) result.set(url, known);
       continue;
     }
@@ -225,7 +228,12 @@ export function workEvidenceItems(row: ChannelRow, documents: ReadonlyMap<string
     items.push({ kind: file.kind, categories: entry?.categories ?? ["Other evidence"], url: file.url,
       name: file.name, label: entry?.label || file.name || "Attachment" });
   }
-  return items.map((item) => ({ ...item, messageId: row.id, key: JSON.stringify([row.id, item.kind, item.url]) }));
+  return items.map((item) => ({ ...item, messageId: row.id, key: evidenceKey(row.id, item.kind, item.url) }));
+}
+
+/** The key of a piece of evidence: its message, kind and URL. */
+export function evidenceKey(messageId: string, kind: EvidenceItem["kind"], url: string): string {
+  return JSON.stringify([messageId, kind, url]);
 }
 
 // Stock Buzz media replies identify the attachment with buzz:media and the source

@@ -814,7 +814,7 @@ function operatorStateLine(event, creation, round) {
 	};
 	if (line.state === "answered") {
 		const receipts = event.tags.filter((tag) => tag[0] === "operator-session-receipt");
-		if (receipts.length === 1 && receipts[0].length === 2 && /^[0-9a-f]{64}$/.test(receipts[0][1])) line.sessionReceipt = receipts[0][1];
+		if (receipts.length === 1 && receipts[0].length === 2 && HEX_64.test(receipts[0][1])) line.sessionReceipt = receipts[0][1];
 	}
 	return line;
 }
@@ -947,7 +947,7 @@ function watchPromptChannel(session, channelId, listener, bounded = false) {
 				}
 				update(events, "ready");
 			} catch (cause) {
-				if (version === readVersion) update([], "error", cause instanceof Error ? cause.message : String(cause));
+				if (version === readVersion) update([], "error", errorText(cause));
 			}
 		};
 		const useFallback = () => {
@@ -1835,11 +1835,16 @@ function captureMediaDigest(url) {
 function captureDigest(value) {
 	return typeof value === "string" && /^[a-f0-9]{64}$/i.test(value) ? value.toLowerCase() : "";
 }
+/** The device category a capture's viewport name starts with. */
+var DEVICE_VIEWPORTS = [
+	[/^(mobile|phone|iphone|pixel)(?:[ ._-]|$)/i, "Mobile"],
+	[/^(tablet|ipad)(?:[ ._-]|$)/i, "Tablet"],
+	[/^(desktop|laptop|macbook|wide)(?:[ ._-]|$)/i, "Desktop"]
+];
 function captureViewport(value) {
 	if (typeof value !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,47}$/.test(value)) return "";
-	if (/^(mobile|phone|iphone|pixel)(?:[ ._-]|$)/i.test(value)) return "Mobile";
-	if (/^(tablet|ipad)(?:[ ._-]|$)/i.test(value)) return "Tablet";
-	if (/^(desktop|laptop|macbook|wide)(?:[ ._-]|$)/i.test(value)) return "Desktop";
+	const device = DEVICE_VIEWPORTS.find(([pattern]) => pattern.test(value));
+	if (device) return device[1];
 	if (value.toLowerCase() === "ios-simulator") return "iOS simulator";
 	const label = value.replace(/[-_]/g, " ").trim();
 	return label.charAt(0).toUpperCase() + label.slice(1);
@@ -1939,14 +1944,10 @@ function captureEvidenceMetadata(document, attachments) {
 		});
 	}
 	for (const { url, names } of files) {
-		if (byUrl.has(url)) {
-			const known = byUrl.get(url);
-			if (known) result.set(url, known);
-			continue;
-		}
 		const digest = captureMediaDigest(url);
-		if (byDigest.has(digest)) {
-			const known = byDigest.get(digest);
+		const [exact, key] = byUrl.has(url) ? [byUrl, url] : [byDigest, digest];
+		if (exact.has(key)) {
+			const known = exact.get(key);
 			if (known) result.set(url, known);
 			continue;
 		}
@@ -2027,12 +2028,16 @@ function workEvidenceItems(row, documents) {
 	return items.map((item) => ({
 		...item,
 		messageId: row.id,
-		key: JSON.stringify([
-			row.id,
-			item.kind,
-			item.url
-		])
+		key: evidenceKey(row.id, item.kind, item.url)
 	}));
+}
+/** The key of a piece of evidence: its message, kind and URL. */
+function evidenceKey(messageId, kind, url) {
+	return JSON.stringify([
+		messageId,
+		kind,
+		url
+	]);
 }
 var CAPTURE_PANEL = "enrichlayer.coding:capture/";
 function captureTime(seconds) {
@@ -3743,7 +3748,7 @@ function createQuestionCard(React, { styles = questionCardStyles, icon } = {}) {
 				} catch {
 					setError("Someone else updated this question first, and loading their change failed. Try again.");
 				}
-				else setError(cause instanceof Error ? cause.message : "Could not save the shared answer.");
+				else setError(errorText(cause, "Could not save the shared answer."));
 			} finally {
 				savingRef.current = false;
 				setSending(false);
@@ -3762,7 +3767,7 @@ function createQuestionCard(React, { styles = questionCardStyles, icon } = {}) {
 				}));
 				await reload(artifact.head.d);
 			} catch (cause) {
-				setError(cause instanceof Error ? cause.message : "Could not cancel this question.");
+				setError(errorText(cause, "Could not cancel this question."));
 			} finally {
 				savingRef.current = false;
 				setSending(false);
@@ -4969,19 +4974,11 @@ function createWorkPanel({ ctx, React, h, useConnection, useThreadRead }, { Thre
 		});
 		const [sourceStep, setSourceStep] = React.useState(null);
 		function openStepEvidence(ref, step) {
+			const key = evidenceKey(ref.messageId, ref.kind, ref.url);
 			setSourceStep({
 				...step,
-				sourceKey: JSON.stringify([
-					ref.messageId,
-					ref.kind,
-					ref.url
-				])
+				sourceKey: key
 			});
-			const key = JSON.stringify([
-				ref.messageId,
-				ref.kind,
-				ref.url
-			]);
 			select({
 				filter: null,
 				item: {
