@@ -3,7 +3,7 @@
 import { HEX_64, ID } from "./constants";
 import { codingQuestion } from "./coding-question";
 import type { HostAgents, ToolArgs, ToolClient, ToolContext } from "./host";
-import { messageOf, nameOf } from "./json";
+import { thrownField } from "./json";
 import { codingPlan, PLAN_EVIDENCE_KINDS, PLAN_ISSUE, PLAN_STATES, PLAN_TIME } from "./plan";
 
 /** What a Coding controls tool does with a call: its reply to the agent. */
@@ -19,8 +19,8 @@ export function codingToolCall(call: CodingToolBody): CodingToolBody {
     try {
       return await call(client, context, args);
     } catch (error) {
-      if ((client?.signal?.aborted && error === client.signal.reason) || nameOf(error) === "AbortError") throw error;
-      let message = String(messageOf(error) ?? error).trim().replace(/^Coding controls:\s*/, "");
+      if ((client?.signal?.aborted && error === client.signal.reason) || thrownField(error, "name") === "AbortError") throw error;
+      let message = String(thrownField(error, "message") ?? error).trim().replace(/^Coding controls:\s*/, "");
       if (!/[.!?]$/.test(message)) message += ".";
       throw new Error(`Coding controls: ${message}`, { cause: error });
     }

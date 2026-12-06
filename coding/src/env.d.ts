@@ -18,8 +18,3 @@ interface ObjectConstructor {
   values<T>(o: { [s: string]: T } | ArrayLike<T>): T[];
   values(o: {}): unknown[];
 }
-// RegExp.prototype.test reads its argument as a string (ToString), whatever its type. The plugin tests fields of
-// parsed JSON and relay events that way before it knows they are strings (an absent id tests as "undefined").
-interface RegExp {
-  test(value: unknown): boolean;
-}

@@ -1,6 +1,7 @@
 // Choice prompts, answers and state lines: ordinary signed messages with a trailing marker. A person without the
 // plugin reads the visible text and answers with !choose; the plugin draws buttons from the marker.
-import { HEX_64, ID, MARKER, MARKER_RE, OPTION } from "./constants";
+import { HEX_64, ID, MARKER, MARKER_RE, OPTION, testsAsText } from "./constants";
+import type { VisibleEvent } from "./host";
 import { isObject, isOneOf } from "./json";
 
 export const CHOICE_KINDS = ["question", "permission", "plan"] as const;
@@ -25,7 +26,7 @@ export function navigationFailure(reason: string | undefined, fallback: string):
 function validOption(option: unknown): option is ChoiceOption {
   return (
     isObject(option) &&
-    OPTION.test(option.id) &&
+    testsAsText(OPTION, option.id) &&
     typeof option.label === "string" &&
     option.label.trim().length > 0 &&
     option.label.length <= 80
@@ -36,7 +37,7 @@ function validOption(option: unknown): option is ChoiceOption {
 function isChoicePrompt(value: unknown): value is ChoicePrompt {
   return !(
     !isObject(value) ||
-    !ID.test(value.id) ||
+    !testsAsText(ID, value.id) ||
     typeof value.title !== "string" ||
     !value.title.trim() ||
     value.title.length > 2_000 ||
@@ -255,4 +256,39 @@ export function parseChoiceResponse(content: unknown): ChoiceResponse | null {
   const match = /^!choose ([A-Za-z0-9][A-Za-z0-9._:-]{0,127}) ([\s\S]+)$/.exec(content.trim());
   if (!match || match[2].length > 4_200) return null;
   return { promptId: match[1], answer: match[2] };
+}
+
+// One thread event as the entry askStateLines reads.
+export function askEntry(event: VisibleEvent): AskEntry {
+  return { id: event.id, author: event.pubkey, content: event.content, at: event.created_at };
+}
+
+/** A !choose reply found in a thread: the row (or the event read as one) and its answer. */
+export type ReplyRow = Readonly<{ id: string; authorId: string; signerId?: string | undefined; createdAt: number; replyParentId?: string | undefined }>;
+export type FoundReply = { row: ReplyRow; response: ChoiceResponse };
+
+/** Adds a found reply to the replies of the prompt it answers. */
+export function addReply(replies: Map<string, FoundReply[]>, reply: FoundReply): void {
+  if (!replies.has(reply.response.promptId)) replies.set(reply.response.promptId, []);
+  replies.get(reply.response.promptId)?.push(reply);
+}
+
+/** The first reply that answers a question for someone other than its asker, with the answer's text and the message to link. */
+export function submittedChoice(row: ReplyRow, prompt: ChoicePrompt, replies: readonly FoundReply[], root: string): { answer: string; messageId: string } | null {
+  for (const { row: reply, response } of replies) {
+    if ((reply.signerId ?? reply.authorId) === (row.signerId ?? row.authorId) || reply.createdAt < row.createdAt ||
+        (reply.replyParentId && reply.replyParentId !== root && reply.replyParentId !== row.id)) continue;
+    const [ids, other] = response.answer.split(/(?:^|,)other:([\s\S]*)/);
+    const selected = ids ? ids.split(",") : [];
+    if (other !== undefined) {
+      if (!prompt.allowOther) continue;
+      selected.push("other");
+    }
+    if (selected.length !== new Set(selected).size) continue;
+    try { choiceResponse(prompt, selected, other); } catch { continue; }
+    // choiceResponse above accepted every id, so each names an option.
+    const answer = selected.map((id) => id === "other" && other !== undefined ? other.trim() : prompt.options.find((item) => item.id === id)?.label).join(", ");
+    return { answer, messageId: reply.replyParentId === row.id ? reply.id : row.id };
+  }
+  return null;
 }

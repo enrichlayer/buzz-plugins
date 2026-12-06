@@ -14,22 +14,16 @@ export function isOneOf<T>(values: readonly T[], value: unknown): value is T {
   return list.includes(value);
 }
 
-/** `error?.message`: the field of any thrown value (an Error, a string, an object), else undefined. */
-export function messageOf(error: unknown): unknown {
+/** `error?.[field]`: a field of any thrown value (an Error, a string, an object), else undefined; `delivery` is the
+ * delivery an outbox failure carries (waitForOutboxDelivery). */
+export function thrownField(error: unknown, field: "message" | "name" | "delivery"): unknown {
   return (typeof error === "object" && error !== null) || typeof error === "function"
-    ? "message" in error ? error.message : undefined : undefined;
+    ? field in error ? Reflect.get(error, field) : undefined : undefined;
 }
 
-/** `error?.name`, as messageOf reads the message. */
-export function nameOf(error: unknown): unknown {
-  return (typeof error === "object" && error !== null) || typeof error === "function"
-    ? "name" in error ? error.name : undefined : undefined;
-}
-
-/** `error.delivery`, the delivery an outbox failure carries (waitForOutboxDelivery), as messageOf reads the message. */
-export function deliveryOf(error: unknown): unknown {
-  return (typeof error === "object" && error !== null) || typeof error === "function"
-    ? "delivery" in error ? error.delivery : undefined : undefined;
+/** A thrown value as text: an Error's message, else `fallback`, else the value converted. */
+export function errorText(cause: unknown, fallback?: string): string {
+  return cause instanceof Error ? cause.message : fallback ?? String(cause);
 }
 
 /** The strings of a JSON array the plugin wrote itself (JSON.stringify of a list of strings). */

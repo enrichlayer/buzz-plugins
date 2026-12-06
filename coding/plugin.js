@@ -8,10 +8,18 @@ var MARKER = "enrichlayer.choice.v1";
 var MARKER_RE = /(?:^|\n)<!-- enrichlayer\.choice\.v1 (\S+) -->\s*$/;
 var ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 var OPTION = /^[a-z][a-z0-9_-]{0,31}$/;
-var HEX_64$1 = /^[0-9a-f]{64}$/;
-/** Whether a value reads as a 64-hex event ID (HEX_64.test reads any value as text, as the plugin always has). */
+var HEX_64 = /^[0-9a-f]{64}$/;
+/**
+* `pattern.test(value)` for a value not yet known to be a string, as the plugin has always tested parsed JSON and relay
+* fields: RegExp.test reads its argument as text (ToString), so an absent field tests as "undefined", null as "null", a
+* boolean as "true" or "false" and an array of one string as that string. The template literal converts the same way.
+*/
+function testsAsText(pattern, value) {
+	return pattern.test(`${value}`);
+}
+/** Whether a string is a 64-hex event ID (lowercase). */
 function isHex64(value) {
-	return HEX_64$1.test(value);
+	return value !== void 0 && HEX_64.test(value);
 }
 // src/json.ts
 /** Whether a value is an object (arrays included), so its fields can be read. */
@@ -22,17 +30,14 @@ function isObject(value) {
 function isOneOf(values, value) {
 	return values.includes(value);
 }
-/** `error?.message`: the field of any thrown value (an Error, a string, an object), else undefined. */
-function messageOf(error) {
-	return typeof error === "object" && error !== null || typeof error === "function" ? "message" in error ? error.message : void 0 : void 0;
+/** `error?.[field]`: a field of any thrown value (an Error, a string, an object), else undefined; `delivery` is the
+* delivery an outbox failure carries (waitForOutboxDelivery). */
+function thrownField(error, field) {
+	return typeof error === "object" && error !== null || typeof error === "function" ? field in error ? Reflect.get(error, field) : void 0 : void 0;
 }
-/** `error?.name`, as messageOf reads the message. */
-function nameOf(error) {
-	return typeof error === "object" && error !== null || typeof error === "function" ? "name" in error ? error.name : void 0 : void 0;
-}
-/** `error.delivery`, the delivery an outbox failure carries (waitForOutboxDelivery), as messageOf reads the message. */
-function deliveryOf(error) {
-	return typeof error === "object" && error !== null || typeof error === "function" ? "delivery" in error ? error.delivery : void 0 : void 0;
+/** A thrown value as text: an Error's message, else `fallback`, else the value converted. */
+function errorText(cause, fallback) {
+	return cause instanceof Error ? cause.message : fallback ?? String(cause);
 }
 /** The strings of a JSON array the plugin wrote itself (JSON.stringify of a list of strings). */
 function parseStringList(text) {
@@ -55,11 +60,11 @@ function navigationFailure(reason, fallback) {
 	return reason === "unavailable" ? "That conversation is not available in this community." : fallback;
 }
 function validOption(option) {
-	return isObject(option) && OPTION.test(option.id) && typeof option.label === "string" && option.label.trim().length > 0 && option.label.length <= 80;
+	return isObject(option) && testsAsText(OPTION, option.id) && typeof option.label === "string" && option.label.trim().length > 0 && option.label.length <= 80;
 }
 /** Whether a parsed marker is a choice prompt the plugin can draw. */
 function isChoicePrompt(value) {
-	return !(!isObject(value) || !ID.test(value.id) || typeof value.title !== "string" || !value.title.trim() || value.title.length > 2e3 || !isOneOf(CHOICE_KINDS, value.kind) || !Array.isArray(value.options) || value.options.length < 1 || value.options.length > 8 || !value.options.every(validOption) || new Set(value.options.map((option) => option.id)).size !== value.options.length || typeof value.multiple !== "boolean" || typeof value.allowOther !== "boolean" || value.multiple && value.options.length < 2);
+	return !(!isObject(value) || !testsAsText(ID, value.id) || typeof value.title !== "string" || !value.title.trim() || value.title.length > 2e3 || !isOneOf(CHOICE_KINDS, value.kind) || !Array.isArray(value.options) || value.options.length < 1 || value.options.length > 8 || !value.options.every(validOption) || new Set(value.options.map((option) => option.id)).size !== value.options.length || typeof value.multiple !== "boolean" || typeof value.allowOther !== "boolean" || value.multiple && value.options.length < 2);
 }
 function parseChoice(content) {
 	if (typeof content !== "string") return null;
@@ -189,7 +194,7 @@ function isFinalState(state) {
 * author counts, whatever marker another signer writes.
 */
 function askStateLines(questionId, author, entries) {
-	if (!HEX_64$1.test(questionId ?? "") || typeof author !== "string" || !author) return [];
+	if (!HEX_64.test(questionId ?? "") || typeof author !== "string" || !author) return [];
 	const lines = [];
 	for (const entry of entries ?? []) {
 		if (!entry || entry.author !== author || entry.id === questionId) continue;
@@ -250,8 +255,43 @@ function parseChoiceResponse(content) {
 		answer: match[2]
 	};
 }
+function askEntry(event) {
+	return {
+		id: event.id,
+		author: event.pubkey,
+		content: event.content,
+		at: event.created_at
+	};
+}
+/** Adds a found reply to the replies of the prompt it answers. */
+function addReply(replies, reply) {
+	if (!replies.has(reply.response.promptId)) replies.set(reply.response.promptId, []);
+	replies.get(reply.response.promptId)?.push(reply);
+}
+/** The first reply that answers a question for someone other than its asker, with the answer's text and the message to link. */
+function submittedChoice(row, prompt, replies, root) {
+	for (const { row: reply, response } of replies) {
+		if ((reply.signerId ?? reply.authorId) === (row.signerId ?? row.authorId) || reply.createdAt < row.createdAt || reply.replyParentId && reply.replyParentId !== root && reply.replyParentId !== row.id) continue;
+		const [ids, other] = response.answer.split(/(?:^|,)other:([\s\S]*)/);
+		const selected = ids ? ids.split(",") : [];
+		if (other !== void 0) {
+			if (!prompt.allowOther) continue;
+			selected.push("other");
+		}
+		if (selected.length !== new Set(selected).size) continue;
+		try {
+			choiceResponse(prompt, selected, other);
+		} catch {
+			continue;
+		}
+		return {
+			answer: selected.map((id) => id === "other" && other !== void 0 ? other.trim() : prompt.options.find((item) => item.id === id)?.label).join(", "),
+			messageId: reply.replyParentId === row.id ? reply.id : row.id
+		};
+	}
+	return null;
+}
 // src/questions-protocol.ts
-var HEX_64 = /^[0-9a-f]{64}$/;
 var AGENT_PROMPT_TYPE = "buzz.agent_prompt";
 var ARTIFACT_KIND = 45010;
 var MAX_OTHER_ARTIFACT_ANSWER = 2e3;
@@ -325,7 +365,7 @@ function parsePromptQuestion(value) {
 }
 /** Whether a value is a well-formed permission request. */
 function isPermissionRequest(value) {
-	return !(!object(value) || value.version !== 1 || !HEX_64.test(value.ownerPubkey ?? "") || !HEX_64.test(value.agentPubkey ?? "") || typeof value.cwd !== "string" || !value.cwd || value.cwd.length > 4096 || [...value.cwd].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) || value.command !== null && (typeof value.command !== "string" || value.command.length > 64e3) || !object(value.toolCall));
+	return !(!object(value) || value.version !== 1 || !testsAsText(HEX_64, value.ownerPubkey ?? "") || !testsAsText(HEX_64, value.agentPubkey ?? "") || typeof value.cwd !== "string" || !value.cwd || value.cwd.length > 4096 || [...value.cwd].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) || value.command !== null && (typeof value.command !== "string" || value.command.length > 64e3) || !object(value.toolCall));
 }
 function parsePermissionRequest(value) {
 	if (!isPermissionRequest(value)) return null;
@@ -361,7 +401,7 @@ function parseAgentPrompt(content, signer) {
 		answeredBy: null,
 		raw
 	};
-	if (!object(raw.answer) || Object.keys(raw.answer).length !== questions.length || !HEX_64.test(raw.answeredBy ?? "") || raw.answeredBy !== signer.toLowerCase()) return null;
+	if (!object(raw.answer) || Object.keys(raw.answer).length !== questions.length || typeof raw.answeredBy !== "string" || !HEX_64.test(raw.answeredBy) || raw.answeredBy !== signer.toLowerCase()) return null;
 	const answer = {};
 	for (const question of questions) {
 		const choices = raw.answer[question.id];
@@ -378,7 +418,7 @@ function parseAgentPrompt(content, signer) {
 }
 /** Whether a value is one well-formed round entry. */
 function roundEntry(q) {
-	return object(q) && UUID.test(q.d) && Boolean(boundedText(q.title, 2e3)) && (q.subject === void 0 || Boolean(boundedText(q.subject, 40)));
+	return object(q) && testsAsText(UUID, q.d) && Boolean(boundedText(q.title, 2e3)) && (q.subject === void 0 || Boolean(boundedText(q.subject, 40)));
 }
 function validRoundEntries(entries) {
 	return Array.isArray(entries) && entries.length >= 1 && entries.length <= 99 && entries.every(roundEntry) && new Set(entries.map((q) => q.d)).size === entries.length;
@@ -404,7 +444,7 @@ function operatorDisplayState(state, lines = []) {
 	].includes(line.state))?.state ?? state;
 }
 function operatorOrigin(prompt) {
-	return prompt?.state === "open" && !prompt.raw.permission && prompt.questions.length === 1 && object(prompt.raw.operator) && prompt.raw.operator.blocking === true && HEX_64.test(prompt.raw.operator.round ?? "");
+	return prompt?.state === "open" && !prompt.raw.permission && prompt.questions.length === 1 && object(prompt.raw.operator) && prompt.raw.operator.blocking === true && testsAsText(HEX_64, prompt.raw.operator.round ?? "");
 }
 function resolvedOperatorUpdate(original, creation, revision) {
 	if (!operatorOrigin(original) || revision?.op !== "update" || revision.prev !== creation.id || revision.d !== creation.d || revision.root !== creation.root || revision.h !== creation.h || revision.type !== creation.type) return null;
@@ -415,7 +455,7 @@ function resolvedOperatorUpdate(original, creation, revision) {
 	if (source !== void 0 && (prompt.state !== "answered" || revision.pubkey !== creation.pubkey || !isOneOf(["typed", "terminal"], source))) return null;
 	if (closure !== void 0 && (closure !== "expired" || prompt.state !== "cancelled")) return null;
 	if (source === "typed") {
-		if (!object(typedReply) || !HEX_64.test(typedReply.id ?? "") || !HEX_64.test(typedReply.pubkey ?? "")) return null;
+		if (!object(typedReply) || !testsAsText(HEX_64, typedReply.id ?? "") || !testsAsText(HEX_64, typedReply.pubkey ?? "")) return null;
 	} else if (typedReply !== void 0) return null;
 	if (prompt.state === "cancelled" && revision.pubkey !== creation.pubkey) return null;
 	return prompt;
@@ -432,7 +472,7 @@ function operatorRevision(creation, original, head, revisions) {
 	return resolvedOperatorUpdate(original, creation, first) ? first : null;
 }
 function buildAnsweredContent(prompt, answer, answeredBy) {
-	if (!HEX_64.test(answeredBy)) throw new Error("A connected Buzz identity is required.");
+	if (!isHex64(answeredBy)) throw new Error("A connected Buzz identity is required.");
 	if (!object(answer) || Object.keys(answer).length !== prompt.questions.length) throw new Error("Answer every question before submitting.");
 	for (const question of prompt.questions) if (!isValidQuestionAnswer(question, answer[question.id])) throw new Error(`Answer every question before submitting (${question.header}).`);
 	return JSON.stringify({
@@ -955,11 +995,15 @@ function messageSession(relay) {
 }
 // src/coding-question.ts
 function inCodingThread(event, channel, root) {
-	if (event?.kind !== 9 || !Array.isArray(event.tags) || !HEX_64$1.test(event.id) || !HEX_64$1.test(event.pubkey) || !Number.isSafeInteger(event.created_at)) return false;
+	if (event?.kind !== 9 || !Array.isArray(event.tags) || !HEX_64.test(event.id) || !HEX_64.test(event.pubkey) || !Number.isSafeInteger(event.created_at)) return false;
 	const channels = event.tags.filter(([name]) => name === "h");
 	const roots = event.tags.filter(([name, , , marker]) => name === "e" && marker === "root");
 	const replies = event.tags.filter(([name, , , marker]) => name === "e" && marker === "reply");
-	return channels.length === 1 && channels[0][1] === channel && replies.length === 1 && HEX_64$1.test(replies[0][1]) && roots.length <= 1 && (roots[0]?.[1] ?? replies[0][1]) === root;
+	return channels.length === 1 && channels[0][1] === channel && replies.length === 1 && HEX_64.test(replies[0][1]) && roots.length <= 1 && (roots[0]?.[1] ?? replies[0][1]) === root;
+}
+/** The message a thread event replies to: the value of its "reply" e tag. */
+function replyParentOf(event) {
+	return event.tags.find(([name, , , marker]) => name === "e" && marker === "reply")?.[1];
 }
 function codingAnswerFromEvent(event, anchor, prompt) {
 	if (!anchor || !Array.isArray(anchor.tags) || !prompt) return null;
@@ -984,7 +1028,7 @@ function acceptedCodingAnswerId(event, anchor) {
 	if (!anchor || !Array.isArray(anchor.tags) || !revision || revision.type !== "enrichlayer.coding_answer" || revision.op !== "create" || revision.pubkey !== anchor.pubkey || revision.root !== anchor.id || revision.h !== singleArtifactTag(anchor, "h") || revision.d !== parseChoice(anchor.content)?.id) return null;
 	try {
 		const content = JSON.parse(revision.content);
-		return isObject(content) && content.version === 1 && isHex64(content.answerEvent) ? content.answerEvent : null;
+		return isObject(content) && content.version === 1 && testsAsText(HEX_64, content.answerEvent) ? content.answerEvent : null;
 	} catch {
 		return null;
 	}
@@ -1024,7 +1068,7 @@ async function* codingThreadPages(client, filter) {
 		yield rows;
 		if (rows.length < 200) return;
 		const last = rows[rows.length - 1];
-		if (last.id === cursor.before_id || !HEX_64$1.test(last.id)) throw new Error("The Buzz thread read did not advance.");
+		if (last.id === cursor.before_id || !HEX_64.test(last.id)) throw new Error("The Buzz thread read did not advance.");
 		cursor = {
 			until: last.created_at,
 			before_id: last.id
@@ -1074,7 +1118,7 @@ async function settleCodingAnswer(client, filter, anchor, prompt) {
 	}
 }
 function questionForTool(args, id) {
-	if (typeof args.key !== "string" || !ID.test(args.key) || typeof args.question !== "string" || !Array.isArray(args.options) || args.options.length < 1 || args.options.length > 8 || args.allowOther !== void 0 && typeof args.allowOther !== "boolean" || args.answerEvent !== void 0 && !HEX_64$1.test(args.answerEvent) || !args.options.every((label) => typeof label === "string" && Boolean(label.trim()) && label.trim().length <= 80) || new Set(args.options.map((label) => label.trim())).size !== args.options.length) throw new Error("Give the question a unique key and distinct, nonempty option labels.");
+	if (typeof args.key !== "string" || !ID.test(args.key) || typeof args.question !== "string" || !Array.isArray(args.options) || args.options.length < 1 || args.options.length > 8 || args.allowOther !== void 0 && typeof args.allowOther !== "boolean" || args.answerEvent !== void 0 && !testsAsText(HEX_64, args.answerEvent) || !args.options.every((label) => typeof label === "string" && Boolean(label.trim()) && label.trim().length <= 80) || new Set(args.options.map((label) => label.trim())).size !== args.options.length) throw new Error("Give the question a unique key and distinct, nonempty option labels.");
 	return {
 		id,
 		kind: "question",
@@ -1294,13 +1338,13 @@ function planStepDetails(item) {
 		details.criterion = item.criterion;
 	}
 	if (item.questionEvent !== void 0) {
-		if (typeof item.questionEvent !== "string" || !HEX_64$1.test(item.questionEvent)) throw new Error("Use the exact coding_ask_question question event ID.");
+		if (typeof item.questionEvent !== "string" || !HEX_64.test(item.questionEvent)) throw new Error("Use the exact coding_ask_question question event ID.");
 		details.questionEvent = item.questionEvent;
 	}
 	if (item.evidence !== void 0) {
 		if (!Array.isArray(item.evidence) || item.evidence.length > 8) throw new Error("Give up to eight evidence references per step.");
 		details.evidence = item.evidence.map((ref) => {
-			if (!isObject(ref) || typeof ref.messageId !== "string" || !HEX_64$1.test(ref.messageId) || !isOneOf(PLAN_EVIDENCE_KINDS, ref.kind) || typeof ref.url !== "string" || !ref.url.length || ref.url.length > 2048 || /[\s\u0000-\u001f\u007f]/u.test(ref.url) || ref.label !== void 0 && !validPlanText(ref.label)) throw new Error("Evidence needs its exact message ID, kind and URL, with an optional short label.");
+			if (!isObject(ref) || typeof ref.messageId !== "string" || !HEX_64.test(ref.messageId) || !isOneOf(PLAN_EVIDENCE_KINDS, ref.kind) || typeof ref.url !== "string" || !ref.url.length || ref.url.length > 2048 || /[\s\u0000-\u001f\u007f]/u.test(ref.url) || ref.label !== void 0 && !validPlanText(ref.label)) throw new Error("Evidence needs its exact message ID, kind and URL, with an optional short label.");
 			return {
 				messageId: ref.messageId,
 				kind: ref.kind,
@@ -1439,7 +1483,7 @@ function codingPlanContent(items, { previous = [], now = /* @__PURE__ */ new Dat
 	return content;
 }
 function isPlanEdit(event, anchor) {
-	return event?.kind === 40003 && HEX_64$1.test(event.id) && event.pubkey === anchor.pubkey && Number.isSafeInteger(event.created_at) && singleArtifactTag(event, "h") === singleArtifactTag(anchor, "h") && event.tags.some(([name, target]) => name === "e" && target === anchor.id);
+	return event?.kind === 40003 && HEX_64.test(event.id) && event.pubkey === anchor.pubkey && Number.isSafeInteger(event.created_at) && singleArtifactTag(event, "h") === singleArtifactTag(anchor, "h") && event.tags.some(([name, target]) => name === "e" && target === anchor.id);
 }
 async function codingPlan(client, context, args, locks) {
 	const receipt = (values) => JSON.stringify(values);
@@ -1523,8 +1567,8 @@ function codingToolCall(call) {
 		try {
 			return await call(client, context, args);
 		} catch (error) {
-			if (client?.signal?.aborted && error === client.signal.reason || nameOf(error) === "AbortError") throw error;
-			let message = String(messageOf(error) ?? error).trim().replace(/^Coding controls:\s*/, "");
+			if (client?.signal?.aborted && error === client.signal.reason || thrownField(error, "name") === "AbortError") throw error;
+			let message = String(thrownField(error, "message") ?? error).trim().replace(/^Coding controls:\s*/, "");
 			if (!/[.!?]$/.test(message)) message += ".";
 			throw new Error(`Coding controls: ${message}`, { cause: error });
 		}
@@ -1566,7 +1610,7 @@ function registerCodingAgentTools(agents) {
 							},
 							questionEvent: {
 								type: "string",
-								pattern: HEX_64$1.source,
+								pattern: HEX_64.source,
 								description: "Exact questionEvent returned by coding_ask_question in this thread."
 							},
 							evidence: {
@@ -1583,7 +1627,7 @@ function registerCodingAgentTools(agents) {
 									properties: {
 										messageId: {
 											type: "string",
-											pattern: HEX_64$1.source,
+											pattern: HEX_64.source,
 											description: "ID of the source message in this thread."
 										},
 										kind: {
@@ -1703,7 +1747,7 @@ function registerCodingAgentTools(agents) {
 				},
 				ifRevision: {
 					type: "string",
-					pattern: HEX_64$1.source
+					pattern: HEX_64.source
 				}
 			}
 		},
@@ -1745,7 +1789,7 @@ function registerCodingAgentTools(agents) {
 				allowOther: { type: "boolean" },
 				answerEvent: {
 					type: "string",
-					pattern: HEX_64$1.source,
+					pattern: HEX_64.source,
 					description: "When woken by a reply, provide its event ID for an immediate check of the question's accepted answer."
 				}
 			}
@@ -1757,8 +1801,6 @@ function registerCodingAgentTools(agents) {
 		text: "For multi-step work in a coding thread, use coding_update_plan at the start and update the same list when tasks start or finish. Use Buzz send for meaningful progress while you work, with audience everyone, final false and the triggering request ID when available. For work-plan steps, include an observable criterion when known. Bind evidence with its exact posted messageId, attachment kind and URL; use the questionEvent from coding_ask_question for a related decision. Keep those fields when updating a step. Mark a step blocked with a blocker naming what blocks it, or skipped with a detail saying why. Add waits for CI, deploys or reviewers a step waits on, results for what a finished step produced, and the issue key it works on. The tool records when each blocker and wait began. When sharing a visual-evidence run, use send with files to post its capture.json and the corresponding artifacts together in the work thread. Keep their original names. Include the published review URL when available. Use coding_ask_question for each decision that needs the operator, with a separate stable key so each question has its own checklist item and reply branch. After a !choose reply, call coding_ask_question with the same question and key to read the signed answer before continuing."
 	});
 }
-// shared/buzz-components.css?raw
-var buzz_components_default = "/* Generated by el-lander scripts/export-buzz-components.mts. */\n/* Offline markup bindings for @el/ui Buttons, Inputs and Cards.\n * scripts/export-buzz-components.mts resolves --export-* from the design\n * tokens, Button utilities and Lucide. The host provides palette and fonts.\n * Legacy plugin roots coexist with the opt-in data-el-plugin root.\n */\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) {\n  --el-control-min-height: calc(0.25rem * 9);\n  --el-font-ui: var(--font-inter, \"EL Buzz Inter\", Inter, system-ui, sans-serif);\n  --el-font-label: var(--font-retron, \"EL Buzz Retron\", Retron2000, ui-monospace, monospace);\n  font-family: var(--el-font-ui);\n}\n\n/* Workspace pages follow the Control Panel's space-y-6 section layout.\n * Percentage padding follows the host pane even inside a wide window. */\n[data-el-page-stack] {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  align-content: start;\n  gap: 1.5rem;\n  box-sizing: border-box;\n  padding: clamp(1rem, 3%, 1.5rem);\n}\n:root:root:root [data-el-page-stack] > [data-el-page-header] { margin-block-end: 0; }\n\n/* Cards/PageHeader: the title and its metadata form one group, and actions\n * have their own trailing slot. Use the available pane width on desktop. */\n:root:root:root [data-el-page-header] {\n  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;\n  gap: .75rem 1rem; margin: 0 0 1.5rem; min-width: 0;\n}\n:root:root:root [data-el-page-header] > :first-child { min-width: 0; }\n:root:root:root [data-el-page-title] {\n  font-family: var(--el-font-ui); color: var(--neutral-12); font-size: 1.5rem;\n  line-height: 2rem; font-weight: 400; letter-spacing: normal; margin: 0; overflow-wrap: anywhere;\n}\n:root:root:root [data-el-page-description] {\n  font-family: var(--el-font-ui); color: var(--neutral-11); font-size: 0.875rem;\n  line-height: 1.25rem; font-weight: 400; margin: 0.25rem 0 0;\n}\n:root:root:root [data-el-page-actions] {\n  display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; min-width: 0;\n}\n@container (max-width:39.99rem) {\n  :root:root:root [data-el-page-actions] { flex-basis: 100%; }\n}\n/* Cards/SectionHeader: captions group records. Keep record titles and\n * decision prompts in sentence case using the surrounding content face. */\n:root:root:root [data-el-section-title] {\n  font-family: var(--el-font-label); font-size: .75rem; line-height: 1rem; font-weight: 400;\n  letter-spacing: .05em; text-transform: uppercase; color: var(--neutral-11); margin: 0 0 1rem;\n}\n[data-el-section-header] {\n  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;\n  gap:0.5rem 1rem; margin-block-end:1rem;\n}\n:root:root:root [data-el-section-header] > [data-el-section-title] { margin:0; }\n\n/* Cards/Badge, size sm. The status label provides the meaning in both palettes. */\n[data-el-badge] {\n  display:inline-flex; align-items:center; align-self:center; width:fit-content;\n  padding:.125rem 0.5rem; font:400 .75rem/1rem var(--el-font-ui);\n  color:var(--neutral-11); border:1px solid var(--border); white-space:nowrap;\n}\n[data-el-badge=\"success\"] { color:var(--text-success); }\n[data-el-badge=\"warning\"] { color:var(--text-warning); }\n[data-el-badge=\"info\"] { color:var(--text-categorical-blue,var(--neutral-11)); }\n:is([data-el-badge=\"success\"],[data-el-badge=\"warning\"],[data-el-badge=\"info\"]) {\n  background:color-mix(in srgb,currentColor 10%,transparent);\n  border-color:color-mix(in srgb,currentColor 20%,transparent);\n}\n:root:root:root :is([data-el-page-actions] :is(button,a),[data-el-button]):has(> svg[aria-hidden=\"true\"]) {\n  display: inline-flex; align-items: center; gap: 0.5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-setup],[data-el-provision],[data-el-choice],[data-el-annotation],[data-el-theme-settings]) :is(button,a) > svg[aria-hidden=\"true\"] {\n  vertical-align: middle; flex: none; align-self: center;\n}\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) :is(button,input,textarea,select,article),\n:root:root:root button[data-el-annotation], :root:root:root [data-el-annotation=\"editor\"] { border-radius:0 !important; }\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear]) :is(.el-file-picker summary,.el-file-menu,.el-review-notice,.el-notice,.el-connect,.el-credentials[open]) { border-radius:0 !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) { border-radius:0.5rem !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) button { border-radius:4px !important; }\n\n\n/* Button sm / primary / outline / destructive / link from @el/ui/Buttons/buttonStyles.ts. */\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button] { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; padding:0 calc(0.25rem * 3) !important; font-size:0.875rem !important; font-weight:500 !important; line-height:1.4 !important; background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important; transition:background-color 200ms,border-color 200ms,color 200ms; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:hover:not(:disabled) { background:var(--neutral-4) !important; border-color:var(--border) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) :is(.el-approve,.el-review-primary) { background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--accent-contrast) !important; border-color:color-mix(in srgb,var(--neutral-12) 15%,transparent) !important; box-shadow:none; }\n:root:root:root :is([data-el-review],[data-el-plugin]) :is(.el-approve,.el-review-primary):hover:not(:disabled) { background:var(--component-button-primary-hover,var(--main-hover,var(--accent-10))) !important; color:var(--accent-contrast) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-request { background:var(--destructive-soft,var(--affordance-danger)) !important; color:var(--destructive-soft-foreground,var(--text-danger)) !important; border-color:color-mix(in srgb,var(--destructive-soft-foreground,var(--text-danger)) 30%,transparent) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-request:hover:not(:disabled) { background:var(--destructive-soft-hover,var(--affordance-danger-hover)) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-review-quiet { background:transparent !important; border-color:transparent !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-review-quiet:hover:not(:disabled) { text-decoration:underline; text-underline-offset:4px; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:disabled { pointer-events:none; opacity:.5; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }\n@media (prefers-reduced-motion:reduce) { :root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button] { transition:none; } }\n\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] [data-el-button] { border:0 !important; background:transparent !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] [data-el-button][aria-pressed=true] { background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--accent-contrast) !important; }\n\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] { height:auto; min-height:40px; }\n\n/* @el/ui size=sm: align single-line fields and their actions at 36px. */\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(input:not([type=checkbox]):not([type=radio]),select) { box-sizing:border-box; height:calc(0.25rem * 9) !important; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; padding-block:0 !important; padding-inline:calc(0.25rem * 3) !important; font-size:0.875rem !important; line-height:1.4 !important; }\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) button:not(.el-review-line-action):not(.el-drag):not(.el-issue-row):not(.el-review-list-item):not(.el-card-title) { box-sizing:border-box; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; font-size:0.875rem !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-file-picker summary { box-sizing:border-box; min-height:calc(0.25rem * 9); padding-block:0; font-size:0.875rem; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options) { height:auto !important; min-height:40px; }\n/* Inputs/Select, size sm. Keep the native popup and keyboard behavior. */\n:root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]) {\n  appearance:none; -webkit-appearance:none;\n  padding-inline-end:40px !important;\n  background-image:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23888%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-chevron-down%22%3E%3Cpath%20d%3D%22m6%209%206%206%206-6%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\") !important;\n  background-repeat:no-repeat !important; background-position:right 1rem center !important;\n}\n:root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]):dir(rtl) { background-position:left 1rem center !important; }\n@media (forced-colors:active) {\n  :root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]) { appearance:auto; -webkit-appearance:auto; background-image:none !important; padding-inline-end:calc(0.25rem * 3) !important; }\n}\n@media (pointer:coarse) {\n  :root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) {\n    --el-control-min-height:calc(0.25rem * 11);\n  }\n  :root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(a[data-el-button],button:not(.el-review-line-action):not(.el-drag)) {\n    min-height:var(--el-control-min-height) !important;\n  }\n}\n\n/* @el/ui Cards/DataTable and Inputs/SegmentedControl. The container retains\n * overflow and narrow row layouts set by each view. */\n:root:root:root [data-el-data-table] { width:100%; border-collapse:collapse; font:400 0.875rem/1.25rem var(--el-font-ui); }\n:root:root:root [data-el-data-table] thead th { color:var(--neutral-12); font-weight:500; background:var(--neutral-3); border-block-end:1px solid var(--border); }\n:root:root:root [data-el-data-table] tbody tr:hover { background:var(--neutral-2); }\n:root:root:root [data-el-segmented-control] { display:inline-flex; align-items:center; flex-wrap:wrap; gap:0.25rem; padding:.125rem; border:1px solid var(--border); border-radius:0.5rem; background:var(--neutral-2); }\n:root:root:root [data-el-deck] [data-el-segmented-control] button { min-height:2rem; padding-inline:.75rem; margin:0; border:1px solid transparent; border-radius:0.25rem !important; background:transparent; }\n:root:root:root [data-el-segmented-control] button[aria-pressed=true] { color:var(--accent-12); background:var(--accent-4); border-color:var(--accent-7); }\n\n/* Shared UX rules for every plugin root (the EL Hub consistency rules):\n * one focus ring, one notice style, one outline style for secondary buttons, one chip height,\n * and busy buttons that keep their label and size (aria-busy only). */\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible {\n  outline:2px solid var(--border-focus,var(--accent-9)); outline-offset:2px;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice) {\n  box-sizing:border-box; padding:1rem; border:1px solid var(--border); border-radius:0;\n  background:var(--neutral-2); color:var(--neutral-12); font-size:0.875rem; line-height:1.45;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice):is([role=alert],[data-el-notice=alert]) {\n  border-color:color-mix(in srgb,var(--text-danger,#e5484d) 45%,var(--border));\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]) {\n  background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]):hover:not(:disabled) {\n  background:var(--neutral-4) !important; border-color:var(--border) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) [data-el-badge] {\n  box-sizing:border-box; min-height:1.5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) button[aria-busy=true] { cursor:progress; }\n\n/* Opt-in icons for labeled plugin controls. Masks inherit the foreground and\n   leave both the accessible name and the text-only fallback intact. */\n:root:root:root :is(a,button)[data-el-action] {\n  display:inline-flex; align-items:center; justify-content:center; gap:0.5rem;\n  max-width:100%; white-space:normal; overflow-wrap:anywhere;\n  min-height:var(--el-control-min-height,calc(0.25rem * 9)); border-radius:0;\n  cursor:pointer;\n  transition:background-color 200ms, border-color 200ms, color 200ms, box-shadow 200ms;\n}\n[data-el-action]::before {\n  content:var(--el-icon-content,none); display:inline-block; width:1rem; height:1rem; flex:none;\n  transition:transform 200ms;\n  background-color:currentColor;\n  -webkit-mask:var(--el-action-icon,linear-gradient(transparent,transparent)) center / contain no-repeat;\n  mask:var(--el-action-icon,linear-gradient(transparent,transparent)) center / contain no-repeat;\n}\n:root:root:root [data-el-action]:focus-visible { outline:2px solid var(--border-focus,var(--accent-11)); outline-offset:2px; }\n:root:root:root :is([data-el-action],[data-el-button])[data-el-emphasis=\"primary\"] {\n  background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--component-button-primary-fg,var(--accent-contrast,var(--neutral-1,#151715))) !important;\n  border:1px solid transparent; font-weight:500; text-decoration:none;\n}\n:root:root:root :is([data-el-action],[data-el-button])[data-el-emphasis=\"primary\"]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n  background:var(--component-button-primary-hover,var(--main-hover,var(--accent-10,var(--accent-9)))) !important;\n}\n/* Inset feedback preserves each plugin's action palette and hit area. */\n@media (hover:hover) {\n  :root:root:root [data-el-action]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n    box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 55%,transparent);\n  }\n  [data-el-action]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"])::before {\n    transform:scale(1.12);\n  }\n}\n:root:root:root [data-el-action]:active:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n  box-shadow:inset 0 0 0 2px currentColor;\n  transition:none;\n}\n[data-el-action]:active:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"])::before {\n  transform:scale(.9);\n  transition:none;\n}\n:root:root:root [data-el-action]:is(:disabled,[aria-disabled=\"true\"]) {\n  cursor:not-allowed; opacity:.65;\n}\n:root:root:root [data-el-action][aria-busy=\"true\"],\n:root:root:root [data-el-action][aria-busy=\"true\"]:disabled {\n  cursor:progress; opacity:1;\n}\n[data-el-action][aria-busy=\"true\"]::before {\n  content:\"\";\n  --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-loader-circle%22%3E%3Cpath%20d%3D%22M21%2012a9%209%200%201%201-6.219-8.56%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\");\n  animation:el-action-pending 1s linear infinite;\n}\n@keyframes el-action-pending { to { transform:rotate(1turn); } }\n@media (prefers-reduced-motion:reduce) {\n  :root:root:root :is(a,button)[data-el-action], :root:root:root [data-el-action]::before {\n    transition:none; animation:none; transform:none;\n  }\n}\n@media (pointer:coarse) { :root:root:root :is(a,button)[data-el-action] { min-height:calc(0.25rem * 11); } }\n@media (forced-colors:active) {\n  [data-el-action]::before { forced-color-adjust:none; background:ButtonText; }\n  [data-el-action]:disabled::before { background:GrayText; }\n  :root:root:root [data-el-action]:is(:hover,:active,:focus-visible):not(:disabled) {\n    outline:2px solid Highlight; outline-offset:2px;\n  }\n}\n[data-el-action=\"acknowledge\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-user-check%22%3E%3Cpath%20d%3D%22M16%2021v-2a4%204%200%200%200-4-4H6a4%204%200%200%200-4%204v2%22%3E%3C%2Fpath%3E%3Ccircle%20cx%3D%229%22%20cy%3D%227%22%20r%3D%224%22%3E%3C%2Fcircle%3E%3Cpolyline%20points%3D%2216%2011%2018%2013%2022%209%22%3E%3C%2Fpolyline%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"recover\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-activity%22%3E%3Cpath%20d%3D%22M22%2012h-2.48a2%202%200%200%200-1.93%201.46l-2.35%208.36a.25.25%200%200%201-.48%200L9.24%202.18a.25.25%200%200%200-.48%200l-2.35%208.36A2%202%200%200%201%204.49%2012H2%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"send\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-send%22%3E%3Cpath%20d%3D%22M14.536%2021.686a.5.5%200%200%200%20.937-.024l6.5-19a.496.496%200%200%200-.635-.635l-19%206.5a.5.5%200%200%200-.024.937l7.93%203.18a2%202%200%200%201%201.112%201.11z%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22m21.854%202.147-10.94%2010.939%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"dashboard\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-layout-dashboard%22%3E%3Crect%20width%3D%227%22%20height%3D%229%22%20x%3D%223%22%20y%3D%223%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%225%22%20x%3D%2214%22%20y%3D%223%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%229%22%20x%3D%2214%22%20y%3D%2212%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%225%22%20x%3D%223%22%20y%3D%2216%22%20rx%3D%221%22%3E%3C%2Frect%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"checklist\"],\n[data-el-action=\"set-me-up\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-list-checks%22%3E%3Cpath%20d%3D%22m3%2017%202%202%204-4%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22m3%207%202%202%204-4%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%206h8%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%2012h8%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%2018h8%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"copy\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-copy%22%3E%3Crect%20width%3D%2214%22%20height%3D%2214%22%20x%3D%228%22%20y%3D%228%22%20rx%3D%222%22%20ry%3D%222%22%3E%3C%2Frect%3E%3Cpath%20d%3D%22M4%2016c-1.1%200-2-.9-2-2V4c0-1.1.9-2%202-2h10c1.1%200%202%20.9%202%202%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"refresh\"],\n[data-el-action=\"check-updates\"],\n[data-el-action=\"check-again\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-refresh-cw%22%3E%3Cpath%20d%3D%22M3%2012a9%209%200%200%201%209-9%209.75%209.75%200%200%201%206.74%202.74L21%208%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M21%203v5h-5%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M21%2012a9%209%200%200%201-9%209%209.75%209.75%200%200%201-6.74-2.74L3%2016%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M8%2016H3v5%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"download\"],\n[data-el-action=\"install\"],\n[data-el-action=\"update\"],\n[data-el-action=\"update-all\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-download%22%3E%3Cpath%20d%3D%22M21%2015v4a2%202%200%200%201-2%202H5a2%202%200%200%201-2-2v-4%22%3E%3C%2Fpath%3E%3Cpolyline%20points%3D%227%2010%2012%2015%2017%2010%22%3E%3C%2Fpolyline%3E%3Cline%20x1%3D%2212%22%20x2%3D%2212%22%20y1%3D%2215%22%20y2%3D%223%22%3E%3C%2Fline%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"diff\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-diff%22%3E%3Cpath%20d%3D%22M12%203v14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M5%2010h14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M5%2021h14%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"image\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-image%22%3E%3Crect%20width%3D%2218%22%20height%3D%2218%22%20x%3D%223%22%20y%3D%223%22%20rx%3D%222%22%20ry%3D%222%22%3E%3C%2Frect%3E%3Ccircle%20cx%3D%229%22%20cy%3D%229%22%20r%3D%222%22%3E%3C%2Fcircle%3E%3Cpath%20d%3D%22m21%2015-3.086-3.086a2%202%200%200%200-2.828%200L6%2021%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"thread\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-message-square%22%3E%3Cpath%20d%3D%22M21%2015a2%202%200%200%201-2%202H7l-4%204V5a2%202%200%200%201%202-2h14a2%202%200%200%201%202%202z%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"forward\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-forward%22%3E%3Cpolyline%20points%3D%2215%2017%2020%2012%2015%207%22%3E%3C%2Fpolyline%3E%3Cpath%20d%3D%22M4%2018v-2a4%204%200%200%201%204-4h12%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"add\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-plus%22%3E%3Cpath%20d%3D%22M5%2012h14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M12%205v14%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"settings\"],\n[data-el-action=\"manage-plugins\"],\n[data-el-action=\"manage-agents\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-settings2%22%3E%3Cpath%20d%3D%22M20%207h-9%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M14%2017H5%22%3E%3C%2Fpath%3E%3Ccircle%20cx%3D%2217%22%20cy%3D%2217%22%20r%3D%223%22%3E%3C%2Fcircle%3E%3Ccircle%20cx%3D%227%22%20cy%3D%227%22%20r%3D%223%22%3E%3C%2Fcircle%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"reset\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-rotate-ccw%22%3E%3Cpath%20d%3D%22M3%2012a9%209%200%201%200%209-9%209.75%209.75%200%200%200-6.74%202.74L3%208%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M3%203v5h5%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n\n[data-el-action]:has(> svg)::before { content:none; }\n\n/* Hub reserves fixed slots. Give the longer pending labels the full width. */\n:root:root:root [data-el-row-action=\"plugin\"] button[data-el-action] {\n  padding-inline:4px !important; gap:4px;\n}\n[data-el-row-action=\"plugin\"] button[data-el-action][aria-busy=\"true\"]::before { content:none; }\n\n/*! Lucide icons\nISC License\n\nCopyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\nOR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.\n*/\n";
 // src/capture.ts
 /** `value?.[key]` for parsed JSON: an object's field, else undefined. */
 function fieldOf(value, key) {
@@ -2009,7 +2051,7 @@ function captureReplyTime(content) {
 	return Number.isFinite(seconds) ? seconds : null;
 }
 function isCaptureReply(row) {
-	return Boolean(row?.audience !== "agents" && HEX_64$1.test(row?.id ?? "") && HEX_64$1.test(row?.threadRootId ?? "") && HEX_64$1.test(row?.replyParentId ?? "") && typeof row?.mediaTargetUrl === "string" && row.mediaTargetUrl);
+	return Boolean(row?.audience !== "agents" && HEX_64.test(row?.id ?? "") && HEX_64.test(row?.threadRootId ?? "") && HEX_64.test(row?.replyParentId ?? "") && typeof row?.mediaTargetUrl === "string" && row.mediaTargetUrl);
 }
 function uniqueCaptureKind(row, url) {
 	const kinds = new Set((row.attachments ?? []).filter((file) => file.url === url).map((file) => file.kind));
@@ -2037,7 +2079,7 @@ function evidenceCategoryOrder(a, b) {
 async function readPermissionDecisionFeed(session, channelIds) {
 	const channels = [...new Set(channelIds)];
 	const viewer = session.viewer?.toLowerCase();
-	if (!HEX_64$1.test(viewer ?? "")) throw new Error("A connected identity is required.");
+	if (!HEX_64.test(viewer ?? "")) throw new Error("A connected identity is required.");
 	if (!channels.length) return {
 		status: "ready",
 		items: [],
@@ -2130,6 +2172,1408 @@ async function readPermissionDecisionFeed(session, channelIds) {
 		limited
 	};
 }
+// src/decision-feed-panel.ts
+function createDecisionFeedPanel({ React, useConnection }) {
+	function PermissionDecisionFeed({ scope, onSnapshot, refresh }) {
+		const connection = useConnection();
+		const session = connection.status === "ready" && connection.scope === scope ? connection.session : null;
+		const list = React.useSyncExternalStore(session?.channels?.subscribeList ?? noopPermissionSubscribe, session?.channels?.list ?? emptyPermissionChannels, session?.channels?.list ?? emptyPermissionChannels);
+		const channels = JSON.stringify((list?.channels ?? []).filter((row) => !row.cached).map((row) => row.id).sort());
+		const ready = list?.status === "ready" || list?.status == null && (list?.channels?.length ?? 0) > 0;
+		React.useEffect(() => {
+			session?.channels?.ensureList?.();
+		}, [session]);
+		React.useEffect(() => {
+			let live = true;
+			if (typeof onSnapshot !== "function") return void 0;
+			if (!session || !ready) {
+				onSnapshot({
+					status: connection.status === "connecting" || session?.channels?.list && list?.status !== "error" ? "loading" : "error",
+					items: []
+				});
+				return;
+			}
+			onSnapshot({
+				status: "loading",
+				items: []
+			});
+			readPermissionDecisionFeed(session, parseStringList(channels)).then((snapshot) => {
+				if (live) onSnapshot(snapshot);
+			}, () => {
+				if (live) onSnapshot({
+					status: "error",
+					items: []
+				});
+			});
+			return () => {
+				live = false;
+			};
+		}, [
+			session,
+			scope,
+			ready,
+			channels,
+			refresh,
+			connection.status,
+			list?.status,
+			onSnapshot
+		]);
+		return null;
+	}
+	const noopPermissionSubscribe = () => () => {};
+	const emptyPermissionChannels = () => null;
+	return PermissionDecisionFeed;
+}
+// src/message-links.ts
+/** A primary-button click with no modifier key; any other click keeps the link's own behaviour. */
+function isPlainClick(event) {
+	return !(event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
+}
+/** The fallback href of a link to a message in its thread. */
+function messageHref(channelId, messageId, root) {
+	return "buzz://message/?" + new URLSearchParams({
+		channel: channelId,
+		id: messageId,
+		thread: root
+	});
+}
+function workMessageLink(ctx, { session, scope, channelId, root, messageId, close, setOpenError, keepDetails = false }) {
+	async function open(event) {
+		if (!isPlainClick(event)) return;
+		event.preventDefault();
+		setOpenError("");
+		try {
+			const current = ctx.relay.snapshot();
+			if (current.status !== "ready" || current.session !== session || current.scope !== scope || !session.viewer || !scope?.endsWith(":" + session.viewer)) throw new Error("Reconnect to this community to open the message.");
+			const dock = event.currentTarget.closest("[data-panel-dock]");
+			const covering = Boolean(dock && window.getComputedStyle(dock).position === "absolute");
+			if (covering) close?.();
+			const result = await ctx.navigation.open({
+				version: 1,
+				kind: "conversation",
+				scope: {
+					communityOrigin: scope.slice(0, -(session.viewer.length + 1)),
+					viewer: session.viewer
+				},
+				channelId,
+				messageId,
+				threadRootId: root,
+				context: "channel",
+				...keepDetails && !covering ? { detail: {
+					target: "enrichlayer.coding:work-details",
+					rootId: root
+				} } : {}
+			});
+			if (result?.status !== "opened") throw new Error(navigationFailure(result?.reason, "Buzz could not open this message in its thread."));
+		} catch (cause) {
+			setOpenError(errorText(cause));
+		}
+	}
+	return {
+		href: messageHref(channelId, messageId, root),
+		onClick: open
+	};
+}
+// src/questions-styles.ts
+var questionCardStyles = `
+[data-el-choice] { color: var(--neutral-12); font-size: 1rem; line-height: 1.6; font-family: inherit; max-width: 640px; min-width:0; overflow-wrap:anywhere; }
+[data-el-choice] button { box-sizing: border-box; min-height: 36px; padding: 5px 12px; border: 1px solid var(--border, var(--neutral-6)); border-radius: 0; background: var(--neutral-raised); color: var(--neutral-12); font-family: inherit; font-size: .8125rem; line-height: 20px; font-weight: 500; cursor: pointer; }
+[data-el-choice] button:hover:not(:disabled) { background: var(--neutral-4); }
+[data-el-choice] button:active:not(:disabled) { background: var(--neutral-5); }
+[data-el-choice] :is(button, textarea, summary):focus-visible { outline: 2px solid var(--border-focus, var(--accent-9)); outline-offset: 2px; }
+[data-el-choice] button:disabled { opacity: .55; cursor: default; }
+[data-el-choice] button[data-selected="true"], [data-el-choice] button[data-primary] { background: var(--accent-9); border-color: var(--accent-9); color: var(--accent-contrast); }
+[data-el-choice] button[data-primary]:hover:not(:disabled) { background: var(--accent-10); }
+[data-el-choice] textarea { width: 100%; box-sizing: border-box; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border, var(--neutral-6)); border-radius: 0; background: var(--neutral-1); color: var(--neutral-12); font: inherit; resize: vertical; caret-color: var(--accent-11); }
+[data-el-choice] textarea::placeholder { color: var(--neutral-11); }
+[data-el-choice] p { margin: 12px 0 0; font-size: .8125rem; }
+[data-el-choice] details { margin-top: 12px; color: var(--neutral-11); font-size: .8125rem; }
+[data-el-choice] summary { width: fit-content; cursor: pointer; padding: 4px 0; }
+[data-el-choice] details code { display: block; margin-top: 6px; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--neutral-11); }
+[data-el-choice] .el-choice-title { font-weight:600; max-width:65ch; }
+[data-el-choice] button[data-selected=true]:is(:hover,:active):not(:disabled) { background:var(--accent-10); color:var(--accent-contrast); }
+[data-el-choice] [role=alert] { color:var(--red-11,#e99aaa); }
+[data-el-choice] .el-choice-tabs { display:flex; flex-wrap:wrap; gap:2px; padding:2px; border:1px solid var(--border,var(--neutral-6)); border-radius:8px; background:var(--neutral-1); }
+[data-el-choice] .el-choice-tabs button { display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; border:0; border-radius:4px; background:transparent; }
+[data-el-choice] .el-choice-tabs button svg { flex:none; }
+[data-el-choice] .el-choice-tabs button[aria-selected=true] { background:var(--accent-9); color:var(--accent-contrast); }
+[data-el-choice] [role=tabpanel] { margin-top:12px; min-width:0; }
+[data-el-choice] .el-choice-question-options { display:grid; gap:12px; margin-top:12px; }
+[data-el-choice] .el-choice-option-wrap { min-width:0; }
+[data-el-choice] [data-question-option] { max-width:100%; text-align:left; white-space:normal; overflow-wrap:anywhere; }
+[data-el-choice] .el-choice-option-wrap p { margin:6px 0 0; color:var(--neutral-11); }
+[data-el-choice] .el-choice-option-wrap pre, [data-el-choice] details pre { max-height:256px; overflow:auto; margin:8px 0 0; padding:12px; background:var(--neutral-1); color:var(--neutral-12); white-space:pre-wrap; overflow-wrap:anywhere; }
+[data-operator-question] { border-inline-start:3px solid var(--amber-9,var(--accent-9)); padding-inline-start:14px; margin-block:10px; }
+[data-operator-question=closed] { border-color:var(--border,var(--neutral-6)); }
+[data-operator-question] .el-operator-status { color:var(--amber-11,var(--accent-11)); font-weight:600; font-size:.8125rem; margin:0 0 4px; }
+[data-operator-question=closed] .el-operator-status { color:var(--text-subtle,var(--neutral-11)); }
+[data-operator-question] :is(.el-choice-title,.el-operator-answer) { margin:0; font-size:1.0625rem; font-weight:600; line-height:1.4; white-space:pre-wrap; }
+[data-operator-question] .el-operator-answer:focus-visible { outline:2px solid var(--border-focus,var(--accent-9)); outline-offset:2px; }
+[data-operator-question] .el-operator-origin { margin:4px 0 0; color:var(--text-subtle,var(--neutral-11)); }
+[data-operator-question] :is(.el-operator-context,.el-operator-details p) { margin:6px 0 0; color:var(--neutral-12); font-size:.9375rem; line-height:1.5; white-space:pre-wrap; }
+[data-operator-question] .el-operator-details { margin-top:4px; }
+[data-operator-question] .el-operator-details summary { box-sizing:border-box; min-height:44px; padding-block:10px; color:var(--accent-11); }
+[data-operator-question] .el-choice-question-options { gap:6px; }
+[data-operator-question] [data-question-option] { display:flex; gap:8px; align-items:baseline; width:100%; min-height:44px; padding:12px; line-height:1.45; font-size:.9375rem; background:transparent; }
+[data-operator-question] button[data-question-option][aria-checked=true],
+[data-operator-question] button[data-question-option][aria-checked=true]:is(:hover,:active):not(:disabled) { border-color:var(--accent-8,var(--accent-9)); background:var(--accent-3); color:var(--neutral-12); }
+[data-operator-question] [data-question-option]::before { content:""; flex:none; box-sizing:border-box; align-self:baseline; width:.8em; height:.8em; border:1px solid var(--neutral-9); border-radius:50%; }
+[data-operator-question] [data-question-option][role=checkbox]::before { border-radius:2px; }
+[data-operator-question] [data-question-option][aria-checked=true]::before { border:.26em solid currentColor; }
+[data-operator-question] .el-operator-letter { flex:none; color:var(--neutral-11); font-weight:600; }
+[data-operator-question] .el-operator-option-text { min-width:0; }
+[data-operator-question] [data-question-option] small { display:block; margin-top:2px; font-size:.8125rem; color:var(--neutral-11); }
+[data-operator-question] .el-choice-option-wrap p { margin:3px 0 5px 12px; font-size:.8125rem; }
+[data-operator-question] textarea { min-height:80px; }
+[data-operator-question] .el-choice-actions button { min-height:44px; padding-block:12px; }
+[data-el-choice] .el-choice-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; margin-top:16px; }
+[data-el-choice] .el-choice-actions > span { flex:1 1 240px; color:var(--neutral-11); font-size:.75rem; }
+[data-operator-question] .el-choice-actions { justify-content:flex-start; }
+[data-operator-question] .el-choice-actions > span { flex-basis:100%; }
+[data-el-choice] .el-choice-answers { display:grid; gap:12px; margin:12px 0 0; }
+[data-el-choice] .el-choice-answers dt { color:var(--neutral-11); font-size:.8125rem; }
+[data-el-choice] .el-choice-answers dd { margin:4px 0 0; }
+[data-el-choice] .el-choice-answers dd span { display:block; }
+[data-el-choice] ::selection { background: var(--accent-overlay); }
+@media (pointer: coarse) { [data-el-choice] button { min-height: 44px; } }
+`;
+// src/styles.ts
+var CHOICE_CSS = questionCardStyles + `
+[data-el-choice] .el-choice-options { display: flex; width: fit-content; max-width: 100%; flex-wrap: wrap; align-items: stretch; gap: 2px; margin-top: 12px; padding: 2px; border: 1px solid var(--border, var(--neutral-6)); border-radius: 8px; background: var(--neutral-1); }
+[data-el-choice] .el-choice-options button { border: 0; border-radius: 4px; max-width: 100%; overflow-wrap: anywhere; font-size: .8125rem; padding-inline: 10px; }
+[data-el-choice] .el-choice-options button:not([data-selected="true"]) { background: transparent; }
+[data-el-choice] .el-choice-options button:hover:not(:disabled):not([data-selected="true"]) { background: var(--neutral-4); }
+[data-el-choice] .el-choice-options button:focus-visible { z-index: 1; outline-offset: 0; }
+.el-work-plan { min-width:0; max-width:100%; color:var(--neutral-12); font:inherit; }
+.el-work-plan summary { padding:6px 2px; cursor:pointer; overflow-wrap:anywhere; }
+.el-work-plan summary:focus-visible { outline:2px solid var(--border-focus); }
+.el-work-plan-current { display:block; margin-inline-start:1rem; color:var(--neutral-11); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.el-work-plan-steps { padding-inline-start:1.5rem; margin:2px 0 8px; max-height:min(28vh,13rem); overflow:auto; }
+.el-work-plan-steps li { padding:3px 0; overflow-wrap:anywhere; }
+.el-work-plan-steps small { margin-inline-start:.6rem; color:var(--neutral-11); }
+.el-work-plan-steps li[data-state=in_progress] { font-weight:600; }
+.el-work-plan-steps > li > details { margin:0; }
+.el-work-plan-steps > li > details > p { margin:2px 0 4px; color:var(--neutral-11); font-weight:400; }
+.el-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.el-work-details[data-el-choice] { box-sizing:border-box; width:100%; max-width:none; height:100%; min-height:0; padding:12px 16px; overflow:auto; container-type:inline-size; }
+.el-work-details .el-choice-tabs { width:fit-content; margin-bottom:12px; }
+.el-work-details .el-choice-tabs button[aria-pressed=true] { background:var(--affordance-selected); color:var(--text-standard); font-weight:600; box-shadow:inset 0 -2px var(--border-prominent); }
+.el-work-details .el-work-plan { color:var(--text-standard); }
+.el-work-now { margin:0 0 14px; }
+.el-work-now h2 { margin:0 0 6px; font-size:1rem; font-weight:600; line-height:1.35; max-width:65ch; overflow-wrap:anywhere; text-wrap:balance; }
+.el-work-now p { margin:0; font-size:.875rem; color:var(--neutral-11); }
+.el-work-now .el-work-progress strong { color:var(--text-standard); font-weight:600; font-variant-numeric:tabular-nums; }
+.el-work-now progress { display:block; width:100%; height:4px; margin:8px 0; border:0; background:var(--neutral-4); appearance:none; }
+.el-work-now progress::-webkit-progress-bar { background:var(--neutral-4); }
+.el-work-now progress::-webkit-progress-value { background:var(--accent-9, var(--border-prominent)); }
+.el-work-now progress::-moz-progress-bar { background:var(--accent-9, var(--border-prominent)); }
+.el-work-now .el-work-focus { color:var(--text-standard); overflow-wrap:anywhere; }
+.el-work-now .el-work-focus span { font-weight:600; }
+.el-work-details .el-work-plan-steps { max-height:none; margin:0; padding:0; list-style:none; }
+.el-work-details .el-work-plan-steps > li { display:block; padding:10px 0; border-bottom:1px solid var(--border); font-size:.875rem; font-weight:400; line-height:1.45; }
+.el-work-details .el-step-head { display:grid; grid-template-columns:1.5rem minmax(0,1fr) auto; align-items:baseline; gap:8px; }
+.el-work-details .el-step-n { color:var(--neutral-11); font-variant-numeric:tabular-nums; text-align:end; }
+.el-work-details .el-step-title { overflow-wrap:anywhere; }
+.el-work-details .el-step-badge { padding:1px 6px; border:1px solid var(--border); font-size:.75rem; line-height:1.4; color:var(--neutral-11); white-space:nowrap; }
+.el-work-details li[data-state=in_progress] .el-step-title { font-weight:600; }
+.el-work-details li[data-state=in_progress] .el-step-badge { border-color:var(--border-prominent); color:var(--text-standard); font-weight:600; }
+.el-work-details li:is([data-state=done],[data-state=skipped]) .el-step-title { color:var(--neutral-11); }
+.el-work-details li[data-state=blocked] .el-step-badge { border-color:var(--text-danger, var(--border-prominent)); color:var(--text-danger, var(--text-standard)); font-weight:600; }
+.el-step-link { color:var(--accent-11); font:inherit; background:transparent; border:none; padding:0; text-decoration:underline; text-underline-offset:.16em; cursor:pointer; }
+.el-work-details :is(.el-step-blocker,.el-step-wait,.el-step-detail,.el-step-issue) { margin:0; font-size:.875rem; color:var(--text-standard); }
+.el-work-details :is(.el-step-wait,.el-step-issue) > span:first-child { color:var(--neutral-11); }
+.el-work-details .el-step-blocker > span:first-child, .el-work-details .el-step-wait[data-overdue] > span:first-child { color:var(--text-danger, var(--text-standard)); font-weight:600; }
+.el-work-details .el-step-key { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.el-work-details .el-step-results { margin:0; padding:0; list-style:none; display:grid; gap:2px; font-size:.875rem; }
+.el-work-details .el-step-results a { color:var(--text-standard); text-decoration:underline; text-underline-offset:2px; overflow-wrap:anywhere; }
+.el-work-now .el-work-focus[data-blocked] span { color:var(--text-danger, var(--text-standard)); }
+.el-work-plan-steps li[data-state=blocked] small { color:var(--text-danger, var(--neutral-11)); }
+.el-work-details .el-step-body { margin:6px 0 0 calc(1.5rem + 8px); display:grid; gap:6px; font-weight:400; }
+.el-work-details .el-step-criterion { margin:0; font-size:.875rem; color:var(--text-standard); }
+.el-work-details .el-step-criterion > span { display:block; color:var(--neutral-11); }
+.el-work-details .el-step-evidence { display:flex; flex-wrap:wrap; gap:6px; }
+.el-work-details .el-step-evidence button { margin:0; padding:2px 8px; overflow-wrap:anywhere; }
+.el-work-details .el-step-question > [data-el-choice] { margin:0; }
+.el-work-details .el-step-question-link { display:inline-block; margin-top:4px; font-size:.8125rem; color:var(--text-standard); text-decoration:underline; text-underline-offset:2px; }
+.el-work-details details.el-step-fold { margin:0; color:inherit; font-size:inherit; }
+.el-work-details details.el-step-fold > summary { width:auto; padding:0; cursor:pointer; list-style:none; }
+.el-work-details details.el-step-fold > summary::-webkit-details-marker { display:none; }
+.el-work-details details.el-step-fold > summary .el-step-badge::after { content:" ▸" / ""; }
+.el-work-details details.el-step-fold[open] > summary .el-step-badge::after { content:" ▾" / ""; }
+.el-work-details details.el-step-fold > summary:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
+.el-work-details figure { display:grid; gap:8px; min-width:0; margin:12px 0; }
+.el-work-details figure figcaption, .el-work-details .el-work-thread-name { font-size:.9375rem; font-weight:600; overflow-wrap:anywhere; }
+.el-work-details .el-evidence-filename { display:block; font-weight:400; color:var(--neutral-11); }
+.el-work-details .el-evidence-actions { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; }
+.el-work-details :is(img,video) { display:block; width:100%; max-height:min(48vh,28rem); object-fit:contain; object-position:left center; background:var(--neutral-2); }
+.el-work-details :is(img,video):dir(rtl) { object-position:right center; }
+.el-work-details select { max-width:100%; font:inherit; }
+.el-evidence-filter { display:none; }
+.el-step-source { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px; margin:0 0 12px; }
+@container (max-width:32rem) {
+  .el-work-details .el-evidence-categories { display:none; }
+  .el-work-details .el-evidence-filter { display:grid; gap:4px; margin-bottom:12px; }
+}
+.el-evidence-categories { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin:0 0 12px; }
+.el-work-details .el-evidence-categories button { border:0; padding-inline:9px; background:transparent; color:var(--text-subtle); }
+.el-work-details .el-evidence-categories button[aria-pressed=true] { background:var(--affordance-selected); color:var(--text-standard); box-shadow:inset 0 -2px var(--border-prominent); }
+.el-work-details .el-evidence-picker { display:grid; gap:4px; font-size:.8125rem; }
+.el-work-details .el-evidence-picker select, .el-work-details audio { width:100%; }
+.el-work-details .el-capture-discussion { margin-block-start:8px; }
+.el-capture-discussion button + button { margin-inline-start:6px; }
+.el-work-details .el-evidence-link { display:inline-block; padding-block:8px; color:var(--text-standard); text-decoration:underline; }
+.el-work-details figcaption { margin-block:6px; color:var(--neutral-11); font-size:.8125rem; }
+.el-operator-questions { margin:8px 0 20px; }
+.el-operator-questions h2 { margin:0 0 6px; font-size:.9375rem; font-weight:600; }
+.el-operator-questions ul { list-style:none; padding:0; margin:0; }
+.el-operator-questions a { display:grid; grid-template-columns:1rem minmax(0,1fr) 1em; align-items:start; gap:10px; min-height:44px; box-sizing:border-box; padding:9px 2px; border-bottom:1px solid var(--border); color:var(--text-standard); text-decoration:none; line-height:1.4; }
+.el-operator-questions a:hover .el-question-label, .el-operator-questions a:focus-visible .el-question-label { text-decoration:underline; }
+.el-operator-questions a:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
+.el-question-check { box-sizing:border-box; display:grid; place-items:center; width:1rem; height:1rem; margin-top:2px; border:1px solid var(--border-prominent,currentColor); font-size:.75rem; }
+.el-question-check[data-complete=true] { background:var(--affordance-selected); }
+.el-operator-questions a small { display:block; margin-top:2px; color:var(--text-subtle); }
+@media(pointer:coarse){ .el-work-plan summary { min-height:44px; box-sizing:border-box; } }
+[data-el-choice] .el-choice-options button[data-intent=allow] { color:var(--accent-11); }
+[data-el-choice] .el-choice-options button[data-intent=deny] { color:var(--red-11,#e99aaa); }
+[data-el-choice] .el-choice-options button[data-selected=true] { background:var(--accent-9); color:var(--accent-contrast); }
+[data-el-choice] .el-choice-other-field { display:grid; gap:6px; margin-top:12px; font-size:.875rem; font-weight:500; }
+[data-el-choice] .el-choice-other-field textarea { margin-top:0; font-weight:400; }
+[data-el-choice] .el-choice-again { border-color:transparent; background:transparent; color:var(--accent-11); }
+.el-operator-shortcut { display:flex; flex-wrap:wrap; align-items:center; gap:0 14px; padding-inline-start:10px; border-inline-start:3px solid var(--border-focus,var(--accent-9)); }
+.el-operator-index { display:grid; gap:2px; min-width:0; }
+.el-operator-index strong { font-size:1rem; font-weight:600; color:var(--neutral-12); }
+.el-operator-index-line { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 12px; overflow-wrap:anywhere; }
+.el-operator-index details { color:var(--neutral-11); }
+.el-operator-index ol { margin:0; padding-inline-start:1.5rem; }
+.el-operator-index summary { cursor:pointer; }
+.el-operator-index a, .el-operator-shortcut a { display:inline-flex; align-items:center; min-height:44px; color:var(--accent-11); text-decoration:underline; }
+[data-operator-round] { min-width:0; }
+[data-operator-round] > strong { display:block; font-size:.9375rem; }
+[data-el-choice] .el-choice-badge { display:block; color:var(--neutral-11); font-size:.75rem; font-weight:600; }
+[data-el-choice] .el-choice-badge[data-state=open] { color:var(--accent-11); }
+[data-el-choice] .el-choice-body { margin:6px 0 0; max-width:65ch; color:var(--neutral-11); font-size:.875rem; white-space:pre-wrap; }
+[data-el-choice] .el-choice-letter { margin-inline-end:8px; font-weight:700; }
+[data-el-choice] .el-choice-recommended { margin-inline-start:8px; font-size:.75rem; font-weight:400; }
+[data-el-choice] .el-choice-states { display:grid; gap:4px; margin:12px 0 0; padding:0; list-style:none; font-size:.8125rem; color:var(--neutral-11); }
+[data-el-choice] .el-choice-states li:last-child { color:var(--neutral-12); }
+[data-el-choice] .el-choice-round { display:grid; gap:12px; margin:12px 0 0; padding:0; list-style:none; }
+[data-el-choice] .el-choice-round > li { padding-top:12px; border-top:1px solid var(--border, var(--neutral-6)); }
+[data-el-choice] .el-prompt-suggestions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; margin:0 0 8px; padding:0; border:0; }
+[data-el-choice] .el-prompt-suggestions > span { color:var(--neutral-11); font-size:.75rem; }
+[data-el-choice] .el-prompt-suggestions button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+`;
+// src/plan-views.ts
+var STEP_LABELS = {
+	pending: "To do",
+	in_progress: "In progress",
+	blocked: "Blocked",
+	skipped: "Skipped",
+	done: "Done"
+};
+function planCounts(items) {
+	const done = items.filter((item) => item.status === "done").length;
+	const skipped = items.filter((item) => item.status === "skipped").length;
+	return {
+		done,
+		skipped,
+		counted: items.length - skipped
+	};
+}
+function threadTitle(row) {
+	const line = String(row?.sourceContent ?? row?.content ?? "").replace(/<!--[\s\S]*?-->/g, "").split("\n").map((text) => text.replace(/<\/?[A-Za-z][^<>]*>/g, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*(?:[#>*+-]+\s*|\d+[.)]\s+)(?:\[[ xX]\]\s+)?/, "").replace(/[*`]|(^|\W)_+|_+(?=\W|$)/g, "$1").trim()).find(Boolean);
+	return line ? line.length > 120 ? line.slice(0, 119) + "…" : line : null;
+}
+function updatedAt(row) {
+	const value = [row?.editedAt, row?.createdAt].filter((time) => typeof time === "number" && Number.isFinite(time)).sort((a, b) => b - a)[0];
+	return value === void 0 ? null : new Date(value < 0xe8d4a51000 ? value * 1e3 : value);
+}
+function createPlanViews({ ctx, React, h, useConnection, useThreadRead }, { ChoiceMessage }) {
+	function planTimeLabel(iso) {
+		const time = new Date(iso);
+		const today = time.toDateString() === (/* @__PURE__ */ new Date()).toDateString();
+		return h("time", {
+			dateTime: iso,
+			title: time.toLocaleString()
+		}, today ? time.toLocaleTimeString([], {
+			hour: "numeric",
+			minute: "2-digit"
+		}) : time.toLocaleString([], {
+			month: "short",
+			day: "numeric",
+			hour: "numeric",
+			minute: "2-digit"
+		}));
+	}
+	/** A time after its label, as a step's blocker and waits show it. */
+	function timeAfter(label, iso) {
+		return [label, h(React.Fragment, { key: "t" }, planTimeLabel(iso))];
+	}
+	function PlanIssueLink({ issue }) {
+		const [error, setError] = React.useState("");
+		const connection = useConnection();
+		const viewer = connection?.session?.viewer;
+		const scope = connection?.scope;
+		const suffix = ":" + viewer;
+		if (!ctx.navigation?.open || connection?.status !== "ready" || !isHex64(viewer) || typeof scope !== "string" || !scope.endsWith(suffix)) return h("span", { className: "el-step-key" }, issue);
+		const open = async () => {
+			setError("");
+			const current = ctx.relay.snapshot();
+			if (current.status !== "ready" || current.scope !== scope || current.session !== connection.session) {
+				setError("Return to this community to open the issue.");
+				return;
+			}
+			try {
+				const result = await ctx.navigation.open({
+					version: 1,
+					kind: "plugin",
+					pluginId: "enrichlayer.linear",
+					pageId: "issues",
+					params: { issue },
+					scope: {
+						communityOrigin: scope.slice(0, -suffix.length),
+						viewer
+					}
+				});
+				if (result?.status !== "opened") setError(result?.reason || "Buzz could not open the issue.");
+			} catch {
+				setError("Buzz could not open the issue.");
+			}
+		};
+		return h(React.Fragment, null, h("button", {
+			type: "button",
+			className: "el-step-key el-step-link",
+			"aria-label": `Open issue ${issue}`,
+			onClick: open
+		}, issue), error && h("span", { role: "alert" }, " ", error));
+	}
+	function PlanSteps({ items }) {
+		return h("ol", { className: "el-work-plan-steps" }, items.map((item, index) => {
+			const line = [h("span", { key: "title" }, item.text), h("small", { key: "state" }, STEP_LABELS[item.status])];
+			const more = [item.status === "blocked" && item.blocker && h("p", { key: "blocker" }, h("strong", null, "Blocked by "), item.blocker.what, item.blocker.issue && " · ", item.blocker.issue && h(PlanIssueLink, { issue: item.blocker.issue })), item.criterion && h("p", { key: "criterion" }, h("strong", null, "Done when "), item.criterion)].filter(Boolean);
+			return h("li", {
+				key: item.text + ":" + index,
+				"data-state": item.status
+			}, more.length ? h("details", null, h("summary", null, line), more) : line);
+		}));
+	}
+	function PanelStep({ item, index, session, channelId, root, onEvidence, messageLink }) {
+		const [open, setOpen] = React.useState(false);
+		const [opened, setOpened] = React.useState(false);
+		const evidence = item.evidence ?? [];
+		const head = [
+			h("span", {
+				key: "n",
+				className: "el-step-n"
+			}, h("span", { className: "el-sr" }, "Step "), index + 1, h("span", { className: "el-sr" }, ":")),
+			h("span", {
+				key: "title",
+				className: "el-step-title"
+			}, item.text),
+			h("span", {
+				key: "state",
+				className: "el-step-badge"
+			}, STEP_LABELS[item.status])
+		];
+		const issue = (key) => key ? [" · ", h(PlanIssueLink, {
+			key: "issue",
+			issue: key
+		})] : null;
+		const body = [
+			item.status === "blocked" && item.blocker && h("p", {
+				key: "blocker",
+				className: "el-step-blocker"
+			}, h("span", null, "Blocked by"), " ", item.blocker.what, item.blocker.note ? " — " + item.blocker.note : null, issue(item.blocker.issue), item.blocker.since ? timeAfter(" · since ", item.blocker.since) : null),
+			onEvidence && evidence.length > 0 && h("div", {
+				key: "evidence",
+				className: "el-step-evidence",
+				role: "group",
+				"aria-label": "Evidence"
+			}, evidence.map((ref, i) => h("button", {
+				type: "button",
+				key: i,
+				onClick: () => onEvidence(ref, {
+					index,
+					title: item.text
+				})
+			}, ref.label ?? "Open " + ref.kind + (evidence.length > 1 ? " " + (i + 1) : "")))),
+			item.questionEvent && h(StepQuestion, {
+				key: "question",
+				session,
+				channelId,
+				root,
+				messageId: item.questionEvent,
+				messageLink
+			}),
+			item.status !== "done" && item.status !== "skipped" && (item.waits ?? []).map((wait, i) => {
+				const overdue = wait.until && Date.parse(wait.until) < Date.now();
+				return h("p", {
+					key: "wait" + i,
+					className: "el-step-wait",
+					"data-overdue": overdue ? "" : void 0
+				}, h("span", null, overdue ? "Overdue" : "Waiting on"), " ", wait.what, wait.note ? " — " + wait.note : null, issue(wait.issue), wait.until ? timeAfter(" · due ", wait.until) : wait.since ? timeAfter(" · since ", wait.since) : null);
+			}),
+			item.criterion && h("p", {
+				key: "criterion",
+				className: "el-step-criterion"
+			}, h("span", null, "Done when"), " ", item.criterion),
+			item.detail && h("p", {
+				key: "detail",
+				className: "el-step-detail"
+			}, item.detail),
+			item.results !== void 0 && item.results.length > 0 && h("ul", {
+				key: "results",
+				className: "el-step-results",
+				"aria-label": "Results"
+			}, item.results.map((result, i) => h("li", { key: i }, result.url ? h("a", {
+				href: result.url,
+				target: "_blank",
+				rel: "noopener noreferrer"
+			}, result.title, h("span", { className: "el-sr" }, " (opens in a new tab)")) : result.title, result.note ? " — " + result.note : null))),
+			item.issue && h("p", {
+				key: "issue",
+				className: "el-step-issue"
+			}, h("span", null, "Issue"), " ", h("span", { className: "el-step-key" }, item.issue))
+		].flat().filter(Boolean);
+		if ((item.status === "done" || item.status === "skipped") && body.length) return h("li", { "data-state": item.status }, h("details", {
+			className: "el-step-fold",
+			open,
+			onToggle: (event) => {
+				setOpen(event.currentTarget.open);
+				if (event.currentTarget.open) setOpened(true);
+			}
+		}, h("summary", { className: "el-step-head" }, head), opened ? h("div", { className: "el-step-body" }, body) : null));
+		return h("li", { "data-state": item.status }, h("div", { className: "el-step-head" }, head), body.length ? h("div", { className: "el-step-body" }, body) : null);
+	}
+	function StepQuestion({ session, channelId, root, messageId, messageLink }) {
+		const { snapshot } = useThreadRead(session, channelId, messageId, true);
+		const row = snapshot?.targetStatus === "ready" ? snapshot.target : null;
+		return h("div", { className: "el-step-question" }, row && row.id === messageId && row.channelId === channelId && (row.threadRootId ?? row.id) === root && parseChoice(row.sourceContent ?? row.content) ? h(ChoiceMessage, { message: row }) : snapshot && snapshot.targetStatus !== "loading" ? h("p", { role: "status" }, "This question is not available in the panel.") : null, messageLink && h("a", {
+			className: "el-step-question-link",
+			...messageLink(messageId)
+		}, "View question in chat"));
+	}
+	function WorkNow({ title, items, updated }) {
+		const { done, skipped, counted } = planCounts(items);
+		const currentIndex = items.findIndex((item) => item.status === "in_progress");
+		const blockedIndex = items.findIndex((item) => item.status === "blocked");
+		const nextIndex = items.findIndex((item) => item.status === "pending");
+		const focus = currentIndex >= 0 ? ["Working on", currentIndex] : blockedIndex >= 0 ? ["Blocked at", blockedIndex] : nextIndex >= 0 ? ["Next", nextIndex] : null;
+		const blocked = items.filter((item) => item.status === "blocked").length;
+		const progress = counted === 0 ? "All steps skipped" : done === counted ? "All steps done" : `${done} of ${counted} steps done`;
+		return h("header", { className: "el-work-now" }, title ? h("h2", null, title) : null, h("p", { className: "el-work-progress" }, h("strong", null, progress), skipped && counted ? ` · ${skipped} skipped` : null, updated ? h(React.Fragment, null, " · Updated ", h("time", {
+			dateTime: updated.toISOString(),
+			title: updated.toLocaleString()
+		}, updated.toLocaleTimeString([], {
+			hour: "numeric",
+			minute: "2-digit"
+		}))) : null), counted ? h("progress", {
+			max: counted,
+			value: done,
+			"aria-hidden": true
+		}) : null, focus ? h("p", {
+			className: "el-work-focus",
+			"data-blocked": focus[0] === "Blocked at" ? "" : void 0
+		}, h("span", null, focus[0]), ` step ${focus[1] + 1}`) : null, blocked && focus?.[0] !== "Blocked at" ? h("p", {
+			className: "el-work-focus",
+			"data-blocked": ""
+		}, h("span", null, blocked === 1 ? "Blocked" : `${blocked} blocked`), ` · step ${blockedIndex + 1}`) : null);
+	}
+	function PlanSummary({ items, expanded = false, onEvidence, messageLink, panel, title, updated }) {
+		const current = items.find((item) => item.status === "in_progress");
+		const { done, counted } = planCounts(items);
+		const [open, setOpen] = React.useState(expanded);
+		if (panel) return h("section", {
+			className: "el-work-plan",
+			"data-el-choice": "",
+			"aria-label": "Work plan"
+		}, h("style", null, CHOICE_CSS), h(WorkNow, {
+			title,
+			items,
+			updated
+		}), h("ol", {
+			className: "el-work-plan-steps",
+			role: "list"
+		}, items.map((item, index) => h(PanelStep, {
+			key: item.text + ":" + index,
+			item,
+			index,
+			session: panel.session,
+			channelId: panel.channelId,
+			root: panel.root,
+			onEvidence,
+			messageLink
+		}))));
+		return h("details", {
+			className: "el-work-plan",
+			"data-el-choice": "",
+			"data-compact-work-plan": expanded ? void 0 : "",
+			open,
+			onToggle: (event) => setOpen(event.currentTarget.open)
+		}, h("style", null, CHOICE_CSS), h("summary", null, h("strong", null, "Work plan"), " · ", counted ? `${done} of ${counted} done` : "all skipped", current && !open ? h("span", { className: "el-work-plan-current" }, "Now: ", current.text) : null), h(PlanSteps, { items }));
+	}
+	function PlanMessage({ message }) {
+		const items = parseCodingPlan(message.sourceContent ?? message.content);
+		return items ? h(PlanSummary, {
+			items,
+			expanded: true
+		}) : null;
+	}
+	function RetainedPlan({ session, channelId, root, anchor, panel, onEvidence, messageLink, title }) {
+		const { snapshot } = useThreadRead(session, channelId, anchor.id, true);
+		if (snapshot?.targetStatus === "error" || snapshot?.status === "error") return h("small", { role: "status" }, "Could not refresh the work plan. Open its message in the thread.");
+		const row = snapshot?.targetStatus === "ready" && snapshot.target;
+		if (!row || row.id !== anchor.id || row.authorId !== anchor.pubkey || row.channelId !== channelId || row.threadRootId !== root) return panel ? h("p", { role: "status" }, !snapshot || snapshot.targetStatus === "loading" ? "Loading checklist…" : "This checklist is no longer available.") : null;
+		const items = parseCodingPlan(row.sourceContent ?? row.content);
+		return items ? h(PlanSummary, {
+			items,
+			expanded: panel,
+			onEvidence,
+			messageLink,
+			title,
+			updated: panel ? updatedAt(row) : null,
+			panel: panel ? {
+				session,
+				channelId,
+				root
+			} : null
+		}) : panel ? h("p", null, "This message no longer contains a checklist.") : null;
+	}
+	function ThreadPlan({ session, channelId, threadRootId, panel = false, onEvidence, messageLink, title }) {
+		const [anchors, setAnchors] = React.useState([]);
+		const [status, setStatus] = React.useState("loading");
+		React.useEffect(() => {
+			if (!threadRootId || !session.observe || !session.thread) return;
+			const view = session.observe([{
+				kinds: [9],
+				"#h": [channelId],
+				"#e": [threadRootId],
+				"#t": [PLAN_TAG],
+				limit: 16
+			}]);
+			const update = () => {
+				const latest = /* @__PURE__ */ new Map();
+				const snapshot = view.snapshot();
+				setStatus(snapshot.status);
+				for (const event of snapshot.events) {
+					if (!deliveredEvent(event) || !inCodingThread(event, channelId, threadRootId) || !parseCodingPlan(event.content) || !event.tags.some(([name, value]) => name === "t" && value === "enrichlayer.work-plan.v1")) continue;
+					const previous = latest.get(event.pubkey);
+					if (!previous || previous.created_at < event.created_at || previous.created_at === event.created_at && previous.id < event.id) latest.set(event.pubkey, event);
+				}
+				setAnchors([...latest.values()]);
+			};
+			const stop = view.subscribe(update);
+			update();
+			view.refresh().catch(() => {});
+			return () => {
+				stop();
+				view.dispose();
+			};
+		}, [
+			session,
+			channelId,
+			threadRootId
+		]);
+		if (!threadRootId) return null;
+		if (panel && !anchors.length) return h(React.Fragment, null, title && h("h2", { className: "el-work-thread-name" }, title), h("p", { role: "status" }, status === "error" ? "Could not load this thread’s checklist." : status === "loading" || status === "idle" ? "Loading checklist…" : "The agent hasn’t posted a checklist in this thread yet."));
+		return h(React.Fragment, null, anchors.map((anchor, index) => h(RetainedPlan, {
+			key: anchor.id,
+			session,
+			channelId,
+			root: threadRootId,
+			anchor,
+			panel,
+			onEvidence,
+			messageLink,
+			title: index === 0 ? title : null
+		})));
+	}
+	return {
+		PlanMessage,
+		ThreadPlan
+	};
+}
+// src/evidence-views.ts
+/** The key of a capture's draft: its thread and the capture. */
+function captureKey(channelId, root, itemKey) {
+	return JSON.stringify([
+		channelId,
+		root,
+		itemKey
+	]);
+}
+function createEvidenceViews({ ctx, React, h, useConnection, useThreadRead }) {
+	/** A Retry button that reads a thread again. */
+	function retryButton(reader) {
+		return h("button", {
+			type: "button",
+			onClick: () => void reader.current?.refresh().catch(() => {})
+		}, "Retry");
+	}
+	const captureDrafts = /* @__PURE__ */ new WeakMap();
+	function captureStore(session) {
+		const existing = captureDrafts.get(session);
+		if (existing) return existing;
+		const drafts = /* @__PURE__ */ new Map(), listeners = /* @__PURE__ */ new Set();
+		const store = {
+			get: (key) => drafts.get(key),
+			set(key, value) {
+				if (value) drafts.set(key, value);
+				else drafts.delete(key);
+				for (const listener of listeners) listener();
+			},
+			subscribe(listener) {
+				listeners.add(listener);
+				return () => listeners.delete(listener);
+			}
+		};
+		captureDrafts.set(session, store);
+		return store;
+	}
+	function CaptureDiscussion({ session, channelId, root, item, media, reader, description }) {
+		const store = captureStore(session);
+		const key = captureKey(channelId, root, item.key);
+		const draft = React.useSyncExternalStore(store.subscribe, () => store.get(key));
+		const [notice, setNotice] = React.useState("");
+		const trigger = React.useRef(null), input = React.useRef(null), focus = React.useRef(null);
+		const active = draft?.state === "editing";
+		function begin() {
+			if (store.get(key)) return;
+			const video = item.kind === "video" && media.current;
+			if (video && !video.paused) video.pause();
+			const seconds = video && Number.isFinite(video.currentTime) ? video.currentTime : null;
+			setNotice("");
+			focus.current = "draft";
+			store.set(key, {
+				state: "editing",
+				text: "",
+				seconds
+			});
+		}
+		React.useLayoutEffect(() => {
+			if (focus.current === "draft" && active) input.current?.focus();
+			if (focus.current === "trigger" && !draft) trigger.current?.focus();
+			focus.current = null;
+		}, [active, Boolean(draft)]);
+		function delivered(id) {
+			if (store.get(key)?.id !== id) return;
+			store.set(key, void 0);
+			setNotice("Reply sent.");
+		}
+		async function checkDelivery(entry) {
+			try {
+				if ((await readConfirmed(session, [{
+					ids: [entry.id],
+					kinds: [9],
+					"#h": [channelId],
+					limit: 1
+				}])).some((event) => event.id === entry.id && event.pubkey === session.viewer)) {
+					delivered(entry.id);
+					return;
+				}
+			} catch {}
+			if (store.get(key)?.id !== entry.id) return;
+			const pending = session.outbox?.snapshot().find((event) => event.event.id === entry.id);
+			if (pending?.delivery === "failed" || pending?.refused) {
+				setNotice(pending.error || "Buzz could not send this reply.");
+				store.set(key, {
+					text: entry.text,
+					seconds: entry.seconds,
+					state: "editing"
+				});
+			} else store.set(key, {
+				...entry,
+				state: "unknown"
+			});
+		}
+		async function send(event) {
+			event.preventDefault();
+			const current = store.get(key);
+			if (!current || current.state !== "editing" || !current.text.trim()) return;
+			const source = reader.current?.snapshot();
+			const row = source?.target;
+			if (ctx.relay.snapshot().session !== session || source?.status === "error" || source?.targetStatus !== "ready" || row?.id !== item.messageId || row.audience === "agents" || row.channelId !== channelId || (row.threadRootId ?? row.id) !== root || uniqueCaptureKind(row, item.url) !== item.kind) {
+				setNotice("This capture is no longer available to reply to.");
+				return;
+			}
+			const content = (current.seconds === null ? "" : "[" + captureTime(current.seconds) + "] ") + current.text.trim();
+			let id;
+			const enqueue = () => {
+				const mentions = HEX_64.test(row.authorId) && row.authorId !== session.viewer ? [row.authorId] : [];
+				id = session.messages.reply(channelId, root, content, mentions, [], row.id, [], {}, item.url);
+				store.set(key, {
+					...current,
+					state: "sending",
+					id
+				});
+				return id;
+			};
+			try {
+				setNotice("");
+				store.set(key, {
+					...current,
+					state: "sending"
+				});
+				if (session.outbox) {
+					await waitForOutboxDelivery(session.outbox, enqueue);
+					delivered(id);
+				} else {
+					const queued = enqueue();
+					store.set(key, {
+						...current,
+						state: "queued",
+						id: queued
+					});
+				}
+			} catch (error) {
+				if (id && thrownField(error, "delivery") !== "failed") {
+					await checkDelivery({
+						...current,
+						id
+					});
+					return;
+				}
+				store.set(key, {
+					...current,
+					state: "editing"
+				});
+				setNotice(String(thrownField(error, "message") || "Buzz could not send the reply."));
+			}
+		}
+		if (!draft) return h(React.Fragment, null, h("button", {
+			type: "button",
+			ref: trigger,
+			onClick: begin,
+			"aria-label": `Discuss ${description || item.label}`
+		}, "Discuss this capture"), notice && h("small", { role: "status" }, notice));
+		if (!active) return h("p", { role: "status" }, draft.state === "unknown" ? "Buzz has not confirmed this reply. " : draft.state === "queued" ? "Reply queued in Buzz. " : "Sending reply…", (draft.state === "queued" || draft.state === "unknown") && h("button", {
+			type: "button",
+			onClick: () => checkDelivery(draft)
+		}, "Check delivery"));
+		return h("form", {
+			className: "el-capture-discussion",
+			onSubmit: send
+		}, h("label", null, "Reply about ", item.label, draft.seconds !== null ? " at " + captureTime(draft.seconds) : "", h("textarea", {
+			ref: input,
+			rows: 3,
+			maxLength: 8e3,
+			value: draft.text,
+			onInput: (event) => store.set(key, {
+				...draft,
+				text: event.currentTarget.value
+			})
+		})), h("button", {
+			type: "submit",
+			disabled: !draft.text.trim()
+		}, "Send reply"), h("button", {
+			type: "button",
+			onClick: () => {
+				focus.current = "trigger";
+				store.set(key, void 0);
+				setNotice("");
+			}
+		}, "Cancel"), notice && h("small", { role: "status" }, notice));
+	}
+	function EvidencePreview({ session, channelId, root, item, openMedia, messageLink, documents, snapshot, reader, seconds, description }) {
+		const [failed, setFailed] = React.useState(false);
+		const media = React.useRef(null);
+		const row = snapshot?.targetStatus === "ready" && snapshot.target;
+		if (snapshot?.status === "error" || snapshot?.targetStatus === "error") return h("p", { role: "status" }, "Could not load the attachment. ", retryButton(reader));
+		if (!row && snapshot?.targetStatus !== "unavailable") return h("p", { role: "status" }, "Loading attachment…");
+		const current = row && row.audience !== "agents" && row.channelId === channelId && (row.id === root || row.threadRootId === root) && row.id === item.messageId && workEvidenceItems(row, documents).find((entry) => entry.key === item.key);
+		if (!current) return h("p", { role: "status" }, "This evidence is no longer available in this thread.");
+		if (current.kind === "review") return h("figure", null, h("figcaption", null, current.label), h("a", {
+			className: "el-evidence-link",
+			href: current.url,
+			target: "_blank",
+			rel: "noopener noreferrer"
+		}, "Open full evidence review"));
+		if (current.kind === "file") return h("figure", null, h("figcaption", null, current.label), h("a", {
+			className: "el-evidence-link",
+			...messageLink?.(row.id)
+		}, "View file in chat"));
+		const attachment = row.attachments.find((file) => file.url === current.url && file.kind === current.kind);
+		if (!attachment) return h("p", { role: "status" }, "This evidence is no longer available in this thread.");
+		const src = session.media(attachment.url);
+		const name = current.label;
+		const caption = description || name;
+		if (!src || failed) return h("p", { role: "status" }, "Buzz could not display ", name, ". ", src && h("button", {
+			type: "button",
+			onClick: () => setFailed(false)
+		}, "Retry preview"));
+		return h("figure", null, h("figcaption", null, caption, attachment.name && !caption.includes(attachment.name) && h("small", { className: "el-evidence-filename" }, attachment.name)), h("div", { className: "el-evidence-actions" }, openMedia && attachment.kind !== "audio" && h("button", {
+			type: "button",
+			onClick: () => openMedia(row.id, attachment)
+		}, "Open in viewer"), ["image", "video"].includes(attachment.kind) && h(CaptureDiscussion, {
+			session,
+			channelId,
+			root,
+			item: current,
+			media,
+			reader,
+			description
+		})), attachment.kind === "image" ? h("img", {
+			src,
+			alt: name,
+			onError: () => setFailed(true)
+		}) : h(attachment.kind, {
+			src,
+			ref: media,
+			controls: true,
+			preload: "metadata",
+			"aria-label": name,
+			onError: () => setFailed(true),
+			onLoadedMetadata: (event) => {
+				const time = seconds ?? captureStore(session).get(captureKey(channelId, root, item.key))?.seconds;
+				if (time != null && Number.isFinite(time)) event.currentTarget.currentTime = time;
+			}
+		}));
+	}
+	function useCaptureDocuments(session, posts) {
+		const urls = new Set(posts.flatMap((post) => (post.attachments ?? []).filter(isCaptureDocument).map((file) => file.url)));
+		const sources = JSON.stringify([...urls].sort());
+		const [documents, setDocuments] = React.useState(() => /* @__PURE__ */ new Map());
+		const [retry, setRetry] = React.useState(0);
+		const cache = React.useRef(/* @__PURE__ */ new Map());
+		React.useEffect(() => {
+			const controller = new AbortController();
+			const current = cache.current;
+			const wanted = new Set(parseStringList(sources));
+			for (const url of current.keys()) if (!wanted.has(url)) current.delete(url);
+			if (current.size !== documents.size) setDocuments(new Map(current));
+			async function load() {
+				for (const url of wanted) {
+					if (current.has(url)) continue;
+					let doc;
+					try {
+						doc = await readCaptureDocument(session, url, AbortSignal.any([controller.signal, AbortSignal.timeout(12e3)]));
+					} catch {
+						doc = null;
+					}
+					if (controller.signal.aborted) return;
+					current.set(url, doc);
+					setDocuments(new Map(current));
+				}
+			}
+			load();
+			return () => controller.abort();
+		}, [
+			session,
+			sources,
+			retry
+		]);
+		const loading = [...urls].some((url) => !documents.has(url));
+		const failed = [...urls].filter((url) => documents.has(url) && !documents.get(url));
+		function retryMetadata() {
+			for (const url of failed) cache.current.delete(url);
+			setDocuments(new Map(cache.current));
+			setRetry((count) => count + 1);
+		}
+		return {
+			documents,
+			loading,
+			failed,
+			retryMetadata
+		};
+	}
+	function WorkEvidence({ session, channelId, root, openMedia, selection, select, messageLink }) {
+		const { snapshot, reader } = useThreadRead(session, channelId, root, false);
+		const rows = [...snapshot?.replies ?? []].reverse();
+		if (snapshot?.root) rows.push(snapshot.root);
+		const posts = rows.filter((row) => row.channelId === channelId && (row.id === root || row.threadRootId === root) && row.audience !== "agents");
+		const { filter, item } = selection;
+		const exact = useThreadRead(session, channelId, item?.messageId, true);
+		const retained = exact.snapshot?.targetStatus === "ready" && exact.snapshot.target;
+		if (retained && retained.id === item?.messageId && retained.channelId === channelId && retained.audience !== "agents" && (retained.threadRootId === root || retained.id === root) && !posts.some((row) => row.id === retained.id)) posts.push(retained);
+		const { documents, loading, failed, retryMetadata } = useCaptureDocuments(session, posts);
+		const files = posts.flatMap((row) => workEvidenceItems(row, documents));
+		if (item && !files.some((file) => file.key === item.key)) files.push(item);
+		const categories = [...new Set(files.flatMap((file) => file.categories))].sort(evidenceCategoryOrder);
+		const category = isOneOf(categories, filter) || loading ? filter : null;
+		const visible = category ? files.filter((file) => file.categories.includes(category)) : files;
+		const active = visible.find((file) => file.key === item?.key) ?? visible[0];
+		React.useEffect(() => {
+			if (loading) return;
+			if (active?.key !== item?.key || filter !== category || active && item && (active.label !== item.label || active.categories.join() !== item.categories.join())) select({
+				filter: category,
+				item: active ?? null
+			});
+		}, [
+			loading,
+			active?.key,
+			active?.label,
+			active?.categories.join(),
+			category,
+			filter,
+			item,
+			select
+		]);
+		const pickerLabels = evidencePickerLabels(visible, category);
+		const categoryGroups = [["Device", categories.filter((name) => [
+			"Desktop",
+			"Tablet",
+			"Mobile",
+			"iOS simulator"
+		].includes(name))], ["Evidence", categories.filter((name) => ![
+			"Desktop",
+			"Tablet",
+			"Mobile",
+			"iOS simulator"
+		].includes(name))]];
+		const title = snapshot?.root?.id === root && snapshot.root.channelId === channelId && snapshot.root.audience !== "agents" ? threadTitle(snapshot.root) : null;
+		const activeIndex = visible.findIndex((entry) => entry.key === active?.key);
+		const displayLabel = pickerLabels[activeIndex];
+		const description = displayLabel && pickerLabels.filter((label) => label === displayLabel).length > 1 ? `${displayLabel} · item ${activeIndex + 1} of ${visible.length}` : displayLabel;
+		function chooseCategory(next) {
+			select({
+				filter: next,
+				item: !next || active?.categories.includes(next) ? active : files.find((entry) => entry.categories.includes(next))
+			});
+		}
+		return h(React.Fragment, null, title && h("h2", { className: "el-work-thread-name" }, title), categories.some((value) => value !== "Other evidence") && h(React.Fragment, null, h("label", { className: "el-evidence-filter" }, "Filter evidence", h("select", {
+			value: category ?? "",
+			onChange: (e) => chooseCategory(e.currentTarget.value || null)
+		}, h("option", { value: "" }, "All evidence"), categoryGroups.filter(([, values]) => values.length).map(([label, values]) => h("optgroup", {
+			key: label,
+			label
+		}, values.map((name) => h("option", {
+			key: name,
+			value: name
+		}, name)))))), h("div", {
+			className: "el-evidence-categories",
+			role: "group",
+			"aria-label": "Evidence category"
+		}, [null, ...categories].map((value) => h("button", {
+			key: value ?? "all",
+			type: "button",
+			"aria-pressed": category === value,
+			onClick: () => chooseCategory(value)
+		}, value ?? "All evidence")))), loading && h("small", { role: "status" }, "Reading capture metadata…"), failed.length > 0 && h("p", { role: "status" }, "Could not read capture metadata. ", h("button", {
+			type: "button",
+			onClick: retryMetadata
+		}, "Retry metadata")), visible.length > 1 && h("label", { className: "el-evidence-picker" }, "Evidence item", h("select", {
+			value: active.key,
+			onChange: (e) => select({
+				filter: category,
+				item: visible.find((file) => file.key === e.currentTarget.value)
+			})
+		}, visible.map((file, i) => h("option", {
+			key: file.key,
+			value: file.key
+		}, i + 1 + ". " + pickerLabels[i])))), active && h(EvidencePreview, {
+			key: active.key,
+			session,
+			channelId,
+			root,
+			item: active,
+			openMedia,
+			messageLink,
+			documents,
+			description,
+			snapshot: active.messageId === item?.messageId ? exact.snapshot : null,
+			reader: exact.reader
+		}), snapshot?.status === "error" ? h("p", { role: "status" }, "Could not load this thread’s evidence. ", retryButton(reader)) : !active && h("p", { role: "status" }, !snapshot || snapshot.status !== "ready" ? "Loading evidence…" : snapshot.canLoadMore || snapshot.limited ? "No evidence in the loaded messages." : "No evidence attached or linked in this thread yet. Images, recordings and review links shared in its messages appear here."), snapshot?.canLoadMore && h("button", {
+			type: "button",
+			disabled: snapshot.status === "loading",
+			onClick: () => void reader.current?.loadMore().catch(() => {})
+		}, "Load more messages"));
+	}
+	function CaptureReplyAccessory({ message, open }) {
+		const [error, setError] = React.useState(false);
+		if (!isCaptureReply(message)) return null;
+		const time = captureReplyTime(message.content);
+		return h(React.Fragment, null, h("button", {
+			type: "button",
+			onClick: () => setError(!open(CAPTURE_PANEL + message.id))
+		}, time === null ? "Open capture" : "Open capture at " + captureTime(time)), error && h("small", { role: "status" }, "Could not open this capture here. Reopen its thread and try again."));
+	}
+	function DiscussedCapture({ target, context, close }) {
+		const connection = useConnection();
+		if (connection.status !== "ready" || !context?.rootId) return h("p", { role: "status" }, "Open this reply in its Buzz thread.");
+		return h(DiscussedCaptureBody, {
+			key: JSON.stringify([
+				connection.scope,
+				connection.generation,
+				context.channelId,
+				context.rootId,
+				target
+			]),
+			session: connection.session,
+			scope: connection.scope,
+			close,
+			channelId: context.channelId,
+			root: context.rootId,
+			openMedia: context.openMedia,
+			noteId: target.slice(CAPTURE_PANEL.length)
+		});
+	}
+	function DiscussedCaptureBody({ session, scope, close, channelId, root, noteId, openMedia }) {
+		const [openError, setOpenError] = React.useState("");
+		const note = useThreadRead(session, channelId, noteId, true);
+		const reply = note.snapshot?.targetStatus === "ready" ? note.snapshot.target : void 0;
+		const valid = reply?.id === noteId && reply.channelId === channelId && reply.threadRootId === root && reply.audience !== "agents" && isCaptureReply(reply);
+		const source = useThreadRead(session, channelId, valid ? reply.replyParentId : null, true);
+		const row = source.snapshot?.targetStatus === "ready" ? source.snapshot.target : void 0;
+		const readable = valid && row?.id === reply.replyParentId && row.channelId === channelId && (row.threadRootId ?? row.id) === root && row.audience !== "agents";
+		const { documents } = useCaptureDocuments(session, readable ? [row] : []);
+		const kind = readable && uniqueCaptureKind(row, reply.mediaTargetUrl);
+		const item = readable && (kind === "image" || kind === "video") && workEvidenceItems(row, documents).find((file) => file.url === reply.mediaTargetUrl && file.kind === kind);
+		const failed = [note, ...valid ? [source] : []].find(({ snapshot }) => snapshot?.status === "error" || snapshot?.targetStatus === "error");
+		if (failed) return h("p", { role: "status" }, "Could not load this capture. ", retryButton(failed.reader));
+		if ([note, ...valid ? [source] : []].some(({ snapshot }) => !snapshot || snapshot.targetStatus === "loading")) return h("p", { role: "status" }, "Loading capture…");
+		if (!item) return h("p", { role: "status" }, "This capture is no longer available in this thread.");
+		return h("section", {
+			className: "el-work-details",
+			"data-el-choice": "",
+			"aria-label": "Referenced capture"
+		}, h("style", null, CHOICE_CSS), h("blockquote", null, threadTitle(reply)), h("a", {
+			className: "el-evidence-link",
+			...workMessageLink(ctx, {
+				session,
+				scope,
+				channelId,
+				root,
+				messageId: noteId,
+				close,
+				setOpenError
+			})
+		}, "Back to reply in thread"), openError && h("p", { role: "alert" }, openError), h(EvidencePreview, {
+			key: item.key,
+			session,
+			channelId,
+			root,
+			item,
+			openMedia,
+			documents,
+			snapshot: source.snapshot,
+			reader: source.reader,
+			seconds: item.kind === "video" ? captureReplyTime(reply.content) : null
+		}));
+	}
+	return {
+		WorkEvidence,
+		CaptureReplyAccessory,
+		DiscussedCapture
+	};
+}
+// shared/buzz-components.css?raw
+var buzz_components_default = "/* Generated by el-lander scripts/export-buzz-components.mts. */\n/* Offline markup bindings for @el/ui Buttons, Inputs and Cards.\n * scripts/export-buzz-components.mts resolves --export-* from the design\n * tokens, Button utilities and Lucide. The host provides palette and fonts.\n * Legacy plugin roots coexist with the opt-in data-el-plugin root.\n */\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) {\n  --el-control-min-height: calc(0.25rem * 9);\n  --el-font-ui: var(--font-inter, \"EL Buzz Inter\", Inter, system-ui, sans-serif);\n  --el-font-label: var(--font-retron, \"EL Buzz Retron\", Retron2000, ui-monospace, monospace);\n  font-family: var(--el-font-ui);\n}\n\n/* Workspace pages follow the Control Panel's space-y-6 section layout.\n * Percentage padding follows the host pane even inside a wide window. */\n[data-el-page-stack] {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  align-content: start;\n  gap: 1.5rem;\n  box-sizing: border-box;\n  padding: clamp(1rem, 3%, 1.5rem);\n}\n:root:root:root [data-el-page-stack] > [data-el-page-header] { margin-block-end: 0; }\n\n/* Cards/PageHeader: the title and its metadata form one group, and actions\n * have their own trailing slot. Use the available pane width on desktop. */\n:root:root:root [data-el-page-header] {\n  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;\n  gap: .75rem 1rem; margin: 0 0 1.5rem; min-width: 0;\n}\n:root:root:root [data-el-page-header] > :first-child { min-width: 0; }\n:root:root:root [data-el-page-title] {\n  font-family: var(--el-font-ui); color: var(--neutral-12); font-size: 1.5rem;\n  line-height: 2rem; font-weight: 400; letter-spacing: normal; margin: 0; overflow-wrap: anywhere;\n}\n:root:root:root [data-el-page-description] {\n  font-family: var(--el-font-ui); color: var(--neutral-11); font-size: 0.875rem;\n  line-height: 1.25rem; font-weight: 400; margin: 0.25rem 0 0;\n}\n:root:root:root [data-el-page-actions] {\n  display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; min-width: 0;\n}\n@container (max-width:39.99rem) {\n  :root:root:root [data-el-page-actions] { flex-basis: 100%; }\n}\n/* Cards/SectionHeader: captions group records. Keep record titles and\n * decision prompts in sentence case using the surrounding content face. */\n:root:root:root [data-el-section-title] {\n  font-family: var(--el-font-label); font-size: .75rem; line-height: 1rem; font-weight: 400;\n  letter-spacing: .05em; text-transform: uppercase; color: var(--neutral-11); margin: 0 0 1rem;\n}\n[data-el-section-header] {\n  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;\n  gap:0.5rem 1rem; margin-block-end:1rem;\n}\n:root:root:root [data-el-section-header] > [data-el-section-title] { margin:0; }\n\n/* Cards/Badge, size sm. The status label provides the meaning in both palettes. */\n[data-el-badge] {\n  display:inline-flex; align-items:center; align-self:center; width:fit-content;\n  padding:.125rem 0.5rem; font:400 .75rem/1rem var(--el-font-ui);\n  color:var(--neutral-11); border:1px solid var(--border); white-space:nowrap;\n}\n[data-el-badge=\"success\"] { color:var(--text-success); }\n[data-el-badge=\"warning\"] { color:var(--text-warning); }\n[data-el-badge=\"info\"] { color:var(--text-categorical-blue,var(--neutral-11)); }\n:is([data-el-badge=\"success\"],[data-el-badge=\"warning\"],[data-el-badge=\"info\"]) {\n  background:color-mix(in srgb,currentColor 10%,transparent);\n  border-color:color-mix(in srgb,currentColor 20%,transparent);\n}\n:root:root:root :is([data-el-page-actions] :is(button,a),[data-el-button]):has(> svg[aria-hidden=\"true\"]) {\n  display: inline-flex; align-items: center; gap: 0.5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-setup],[data-el-provision],[data-el-choice],[data-el-annotation],[data-el-theme-settings]) :is(button,a) > svg[aria-hidden=\"true\"] {\n  vertical-align: middle; flex: none; align-self: center;\n}\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) :is(button,input,textarea,select,article),\n:root:root:root button[data-el-annotation], :root:root:root [data-el-annotation=\"editor\"] { border-radius:0 !important; }\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear]) :is(.el-file-picker summary,.el-file-menu,.el-review-notice,.el-notice,.el-connect,.el-credentials[open]) { border-radius:0 !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) { border-radius:0.5rem !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) button { border-radius:4px !important; }\n\n\n/* Button sm / primary / outline / destructive / link from @el/ui/Buttons/buttonStyles.ts. */\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button] { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; padding:0 calc(0.25rem * 3) !important; font-size:0.875rem !important; font-weight:500 !important; line-height:1.4 !important; background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important; transition:background-color 200ms,border-color 200ms,color 200ms; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:hover:not(:disabled) { background:var(--neutral-4) !important; border-color:var(--border) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) :is(.el-approve,.el-review-primary) { background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--accent-contrast) !important; border-color:color-mix(in srgb,var(--neutral-12) 15%,transparent) !important; box-shadow:none; }\n:root:root:root :is([data-el-review],[data-el-plugin]) :is(.el-approve,.el-review-primary):hover:not(:disabled) { background:var(--component-button-primary-hover,var(--main-hover,var(--accent-10))) !important; color:var(--accent-contrast) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-request { background:var(--destructive-soft,var(--affordance-danger)) !important; color:var(--destructive-soft-foreground,var(--text-danger)) !important; border-color:color-mix(in srgb,var(--destructive-soft-foreground,var(--text-danger)) 30%,transparent) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-request:hover:not(:disabled) { background:var(--destructive-soft-hover,var(--affordance-danger-hover)) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-review-quiet { background:transparent !important; border-color:transparent !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-review-quiet:hover:not(:disabled) { text-decoration:underline; text-underline-offset:4px; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:disabled { pointer-events:none; opacity:.5; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }\n@media (prefers-reduced-motion:reduce) { :root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button] { transition:none; } }\n\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] [data-el-button] { border:0 !important; background:transparent !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] [data-el-button][aria-pressed=true] { background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--accent-contrast) !important; }\n\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] { height:auto; min-height:40px; }\n\n/* @el/ui size=sm: align single-line fields and their actions at 36px. */\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(input:not([type=checkbox]):not([type=radio]),select) { box-sizing:border-box; height:calc(0.25rem * 9) !important; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; padding-block:0 !important; padding-inline:calc(0.25rem * 3) !important; font-size:0.875rem !important; line-height:1.4 !important; }\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) button:not(.el-review-line-action):not(.el-drag):not(.el-issue-row):not(.el-review-list-item):not(.el-card-title) { box-sizing:border-box; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; font-size:0.875rem !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-file-picker summary { box-sizing:border-box; min-height:calc(0.25rem * 9); padding-block:0; font-size:0.875rem; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options) { height:auto !important; min-height:40px; }\n/* Inputs/Select, size sm. Keep the native popup and keyboard behavior. */\n:root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]) {\n  appearance:none; -webkit-appearance:none;\n  padding-inline-end:40px !important;\n  background-image:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23888%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-chevron-down%22%3E%3Cpath%20d%3D%22m6%209%206%206%206-6%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\") !important;\n  background-repeat:no-repeat !important; background-position:right 1rem center !important;\n}\n:root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]):dir(rtl) { background-position:left 1rem center !important; }\n@media (forced-colors:active) {\n  :root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]) { appearance:auto; -webkit-appearance:auto; background-image:none !important; padding-inline-end:calc(0.25rem * 3) !important; }\n}\n@media (pointer:coarse) {\n  :root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) {\n    --el-control-min-height:calc(0.25rem * 11);\n  }\n  :root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(a[data-el-button],button:not(.el-review-line-action):not(.el-drag)) {\n    min-height:var(--el-control-min-height) !important;\n  }\n}\n\n/* @el/ui Cards/DataTable and Inputs/SegmentedControl. The container retains\n * overflow and narrow row layouts set by each view. */\n:root:root:root [data-el-data-table] { width:100%; border-collapse:collapse; font:400 0.875rem/1.25rem var(--el-font-ui); }\n:root:root:root [data-el-data-table] thead th { color:var(--neutral-12); font-weight:500; background:var(--neutral-3); border-block-end:1px solid var(--border); }\n:root:root:root [data-el-data-table] tbody tr:hover { background:var(--neutral-2); }\n:root:root:root [data-el-segmented-control] { display:inline-flex; align-items:center; flex-wrap:wrap; gap:0.25rem; padding:.125rem; border:1px solid var(--border); border-radius:0.5rem; background:var(--neutral-2); }\n:root:root:root [data-el-deck] [data-el-segmented-control] button { min-height:2rem; padding-inline:.75rem; margin:0; border:1px solid transparent; border-radius:0.25rem !important; background:transparent; }\n:root:root:root [data-el-segmented-control] button[aria-pressed=true] { color:var(--accent-12); background:var(--accent-4); border-color:var(--accent-7); }\n\n/* Shared UX rules for every plugin root (the EL Hub consistency rules):\n * one focus ring, one notice style, one outline style for secondary buttons, one chip height,\n * and busy buttons that keep their label and size (aria-busy only). */\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible {\n  outline:2px solid var(--border-focus,var(--accent-9)); outline-offset:2px;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice) {\n  box-sizing:border-box; padding:1rem; border:1px solid var(--border); border-radius:0;\n  background:var(--neutral-2); color:var(--neutral-12); font-size:0.875rem; line-height:1.45;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice):is([role=alert],[data-el-notice=alert]) {\n  border-color:color-mix(in srgb,var(--text-danger,#e5484d) 45%,var(--border));\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]) {\n  background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]):hover:not(:disabled) {\n  background:var(--neutral-4) !important; border-color:var(--border) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) [data-el-badge] {\n  box-sizing:border-box; min-height:1.5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) button[aria-busy=true] { cursor:progress; }\n\n/* Opt-in icons for labeled plugin controls. Masks inherit the foreground and\n   leave both the accessible name and the text-only fallback intact. */\n:root:root:root :is(a,button)[data-el-action] {\n  display:inline-flex; align-items:center; justify-content:center; gap:0.5rem;\n  max-width:100%; white-space:normal; overflow-wrap:anywhere;\n  min-height:var(--el-control-min-height,calc(0.25rem * 9)); border-radius:0;\n  cursor:pointer;\n  transition:background-color 200ms, border-color 200ms, color 200ms, box-shadow 200ms;\n}\n[data-el-action]::before {\n  content:var(--el-icon-content,none); display:inline-block; width:1rem; height:1rem; flex:none;\n  transition:transform 200ms;\n  background-color:currentColor;\n  -webkit-mask:var(--el-action-icon,linear-gradient(transparent,transparent)) center / contain no-repeat;\n  mask:var(--el-action-icon,linear-gradient(transparent,transparent)) center / contain no-repeat;\n}\n:root:root:root [data-el-action]:focus-visible { outline:2px solid var(--border-focus,var(--accent-11)); outline-offset:2px; }\n:root:root:root :is([data-el-action],[data-el-button])[data-el-emphasis=\"primary\"] {\n  background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--component-button-primary-fg,var(--accent-contrast,var(--neutral-1,#151715))) !important;\n  border:1px solid transparent; font-weight:500; text-decoration:none;\n}\n:root:root:root :is([data-el-action],[data-el-button])[data-el-emphasis=\"primary\"]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n  background:var(--component-button-primary-hover,var(--main-hover,var(--accent-10,var(--accent-9)))) !important;\n}\n/* Inset feedback preserves each plugin's action palette and hit area. */\n@media (hover:hover) {\n  :root:root:root [data-el-action]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n    box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 55%,transparent);\n  }\n  [data-el-action]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"])::before {\n    transform:scale(1.12);\n  }\n}\n:root:root:root [data-el-action]:active:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n  box-shadow:inset 0 0 0 2px currentColor;\n  transition:none;\n}\n[data-el-action]:active:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"])::before {\n  transform:scale(.9);\n  transition:none;\n}\n:root:root:root [data-el-action]:is(:disabled,[aria-disabled=\"true\"]) {\n  cursor:not-allowed; opacity:.65;\n}\n:root:root:root [data-el-action][aria-busy=\"true\"],\n:root:root:root [data-el-action][aria-busy=\"true\"]:disabled {\n  cursor:progress; opacity:1;\n}\n[data-el-action][aria-busy=\"true\"]::before {\n  content:\"\";\n  --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-loader-circle%22%3E%3Cpath%20d%3D%22M21%2012a9%209%200%201%201-6.219-8.56%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\");\n  animation:el-action-pending 1s linear infinite;\n}\n@keyframes el-action-pending { to { transform:rotate(1turn); } }\n@media (prefers-reduced-motion:reduce) {\n  :root:root:root :is(a,button)[data-el-action], :root:root:root [data-el-action]::before {\n    transition:none; animation:none; transform:none;\n  }\n}\n@media (pointer:coarse) { :root:root:root :is(a,button)[data-el-action] { min-height:calc(0.25rem * 11); } }\n@media (forced-colors:active) {\n  [data-el-action]::before { forced-color-adjust:none; background:ButtonText; }\n  [data-el-action]:disabled::before { background:GrayText; }\n  :root:root:root [data-el-action]:is(:hover,:active,:focus-visible):not(:disabled) {\n    outline:2px solid Highlight; outline-offset:2px;\n  }\n}\n[data-el-action=\"acknowledge\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-user-check%22%3E%3Cpath%20d%3D%22M16%2021v-2a4%204%200%200%200-4-4H6a4%204%200%200%200-4%204v2%22%3E%3C%2Fpath%3E%3Ccircle%20cx%3D%229%22%20cy%3D%227%22%20r%3D%224%22%3E%3C%2Fcircle%3E%3Cpolyline%20points%3D%2216%2011%2018%2013%2022%209%22%3E%3C%2Fpolyline%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"recover\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-activity%22%3E%3Cpath%20d%3D%22M22%2012h-2.48a2%202%200%200%200-1.93%201.46l-2.35%208.36a.25.25%200%200%201-.48%200L9.24%202.18a.25.25%200%200%200-.48%200l-2.35%208.36A2%202%200%200%201%204.49%2012H2%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"send\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-send%22%3E%3Cpath%20d%3D%22M14.536%2021.686a.5.5%200%200%200%20.937-.024l6.5-19a.496.496%200%200%200-.635-.635l-19%206.5a.5.5%200%200%200-.024.937l7.93%203.18a2%202%200%200%201%201.112%201.11z%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22m21.854%202.147-10.94%2010.939%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"dashboard\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-layout-dashboard%22%3E%3Crect%20width%3D%227%22%20height%3D%229%22%20x%3D%223%22%20y%3D%223%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%225%22%20x%3D%2214%22%20y%3D%223%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%229%22%20x%3D%2214%22%20y%3D%2212%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%225%22%20x%3D%223%22%20y%3D%2216%22%20rx%3D%221%22%3E%3C%2Frect%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"checklist\"],\n[data-el-action=\"set-me-up\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-list-checks%22%3E%3Cpath%20d%3D%22m3%2017%202%202%204-4%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22m3%207%202%202%204-4%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%206h8%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%2012h8%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%2018h8%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"copy\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-copy%22%3E%3Crect%20width%3D%2214%22%20height%3D%2214%22%20x%3D%228%22%20y%3D%228%22%20rx%3D%222%22%20ry%3D%222%22%3E%3C%2Frect%3E%3Cpath%20d%3D%22M4%2016c-1.1%200-2-.9-2-2V4c0-1.1.9-2%202-2h10c1.1%200%202%20.9%202%202%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"refresh\"],\n[data-el-action=\"check-updates\"],\n[data-el-action=\"check-again\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-refresh-cw%22%3E%3Cpath%20d%3D%22M3%2012a9%209%200%200%201%209-9%209.75%209.75%200%200%201%206.74%202.74L21%208%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M21%203v5h-5%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M21%2012a9%209%200%200%201-9%209%209.75%209.75%200%200%201-6.74-2.74L3%2016%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M8%2016H3v5%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"download\"],\n[data-el-action=\"install\"],\n[data-el-action=\"update\"],\n[data-el-action=\"update-all\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-download%22%3E%3Cpath%20d%3D%22M21%2015v4a2%202%200%200%201-2%202H5a2%202%200%200%201-2-2v-4%22%3E%3C%2Fpath%3E%3Cpolyline%20points%3D%227%2010%2012%2015%2017%2010%22%3E%3C%2Fpolyline%3E%3Cline%20x1%3D%2212%22%20x2%3D%2212%22%20y1%3D%2215%22%20y2%3D%223%22%3E%3C%2Fline%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"diff\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-diff%22%3E%3Cpath%20d%3D%22M12%203v14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M5%2010h14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M5%2021h14%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"image\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-image%22%3E%3Crect%20width%3D%2218%22%20height%3D%2218%22%20x%3D%223%22%20y%3D%223%22%20rx%3D%222%22%20ry%3D%222%22%3E%3C%2Frect%3E%3Ccircle%20cx%3D%229%22%20cy%3D%229%22%20r%3D%222%22%3E%3C%2Fcircle%3E%3Cpath%20d%3D%22m21%2015-3.086-3.086a2%202%200%200%200-2.828%200L6%2021%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"thread\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-message-square%22%3E%3Cpath%20d%3D%22M21%2015a2%202%200%200%201-2%202H7l-4%204V5a2%202%200%200%201%202-2h14a2%202%200%200%201%202%202z%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"forward\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-forward%22%3E%3Cpolyline%20points%3D%2215%2017%2020%2012%2015%207%22%3E%3C%2Fpolyline%3E%3Cpath%20d%3D%22M4%2018v-2a4%204%200%200%201%204-4h12%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"add\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-plus%22%3E%3Cpath%20d%3D%22M5%2012h14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M12%205v14%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"settings\"],\n[data-el-action=\"manage-plugins\"],\n[data-el-action=\"manage-agents\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-settings2%22%3E%3Cpath%20d%3D%22M20%207h-9%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M14%2017H5%22%3E%3C%2Fpath%3E%3Ccircle%20cx%3D%2217%22%20cy%3D%2217%22%20r%3D%223%22%3E%3C%2Fcircle%3E%3Ccircle%20cx%3D%227%22%20cy%3D%227%22%20r%3D%223%22%3E%3C%2Fcircle%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"reset\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-rotate-ccw%22%3E%3Cpath%20d%3D%22M3%2012a9%209%200%201%200%209-9%209.75%209.75%200%200%200-6.74%202.74L3%208%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M3%203v5h5%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n\n[data-el-action]:has(> svg)::before { content:none; }\n\n/* Hub reserves fixed slots. Give the longer pending labels the full width. */\n:root:root:root [data-el-row-action=\"plugin\"] button[data-el-action] {\n  padding-inline:4px !important; gap:4px;\n}\n[data-el-row-action=\"plugin\"] button[data-el-action][aria-busy=\"true\"]::before { content:none; }\n\n/*! Lucide icons\nISC License\n\nCopyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\nOR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.\n*/\n";
+// src/legacy-choice.ts
+function createLegacyChoice({ React, h, CodingIcon }) {
+	function LegacyChoice({ message, session, prompt, artifact, receipt, compact = false }) {
+		const [selected, setSelected] = React.useState([]);
+		const [other, setOther] = React.useState("");
+		const [queued, setQueued] = React.useState(false);
+		const [error, setError] = React.useState("");
+		const [sending, setSending] = React.useState(false);
+		const [delivery, setDelivery] = React.useState("");
+		const [events, setEvents] = React.useState(emptyThreadEvents);
+		const [exact, setExact] = React.useState(null);
+		const [sentAt, setSentAt] = React.useState(0);
+		const [now, setNow] = React.useState(() => Date.now());
+		const [windowRead, setWindowRead] = React.useState(false);
+		const [stateEvents, setStateEvents] = React.useState(emptyThreadEvents);
+		const outgoing = React.useRef(null);
+		const statusRef = React.useRef(null);
+		const focusAfterAnswer = React.useRef(false);
+		const root = message.threadRootId ?? message.id;
+		const coding = Boolean(message.threadRootId && prompt.kind === "question" && UUID.test(prompt.id));
+		const reanswer = prompt.kind === "question" && !coding;
+		const author = message.signerId ?? message.authorId;
+		React.useEffect(() => {
+			if (!session?.observe || !coding && !HEX_64.test(root)) return;
+			let stop;
+			try {
+				stop = watchChoiceThread(session, message.channelId, root, (rows) => {
+					setEvents(rows);
+					setWindowRead(true);
+				});
+			} catch (cause) {
+				if (coding) setError(errorText(cause));
+			}
+			return () => {
+				stop?.();
+				setWindowRead(false);
+			};
+		}, [
+			session,
+			message.channelId,
+			root,
+			coding
+		]);
+		const needStates = Boolean(session?.observe && windowRead && HEX_64.test(message.id) && HEX_64.test(author ?? "") && !events.some((event) => event.id === message.id));
+		React.useEffect(() => {
+			setStateEvents(emptyThreadEvents);
+			if (!needStates || !session || !author) return;
+			try {
+				return watchAskStates(session, message.channelId, message.id, author, setStateEvents);
+			} catch {}
+		}, [
+			session,
+			message.channelId,
+			message.id,
+			author,
+			needStates
+		]);
+		const stateSources = new Map([...events, ...stateEvents].filter(deliveredEvent).map((event) => [event.id, event]));
+		const stateLines = askStateLines(message.id, author, [...stateSources.values()].map(askEntry));
+		const final = askFinalState(stateLines);
+		const localAnchor = events.find((event) => event.id === message.id && deliveredEvent(event));
+		const verified = exact?.receiptId === receipt?.id ? exact?.events : null;
+		const anchor = localAnchor ?? verified?.find((event) => event.id === message.id);
+		const answerId = receipt && anchor && acceptedCodingAnswerId(receipt, anchor);
+		const chosenEvent = answerId && (events.find((event) => event.id === answerId && deliveredEvent(event)) ?? verified?.find((event) => event.id === answerId));
+		const matchingReply = !anchor && events.some((event) => parseChoiceResponse(event.content)?.promptId === prompt.id);
+		const needExact = Boolean(coding && (!anchor && (receipt || matchingReply) || answerId && !chosenEvent));
+		React.useEffect(() => {
+			if (!needExact || !session) return;
+			let live = true;
+			const resolve = async () => {
+				const lookup = (ids) => readConfirmed(session, [{
+					ids,
+					kinds: [9],
+					"#h": [message.channelId],
+					limit: ids.length
+				}]);
+				const source = localAnchor ?? (await lookup([message.id])).find((event) => event.id === message.id);
+				const id = source && receipt && acceptedCodingAnswerId(receipt, source);
+				const rows = source ? [source] : [];
+				if (id) rows.push(...await lookup([id]));
+				if (live) setExact({
+					receiptId: receipt?.id,
+					events: rows
+				});
+			};
+			resolve().catch((cause) => {
+				if (live) setError(errorText(cause));
+			});
+			return () => {
+				live = false;
+			};
+		}, [
+			session,
+			needExact,
+			localAnchor?.id,
+			receipt?.id,
+			message.channelId,
+			message.id
+		]);
+		const answer = chosenEvent && codingAnswerFromEvent(chosenEvent, anchor, prompt);
+		const candidate = coding && anchor && !answerId && events.filter(deliveredEvent).sort((a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id)).map((event) => codingAnswerFromEvent(event, anchor, prompt)).find(Boolean);
+		const previous = coding && anchor && events.filter((event) => !deliveredEvent(event) && event.pubkey === session?.viewer && codingAnswerFromEvent(event, anchor, prompt)).sort((a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id))[0];
+		const outstanding = !outgoing.current && previous && previous.delivery !== "failed" ? previous : null;
+		const ackAt = sentAt || (outstanding ? outstanding.created_at * 1e3 : 0);
+		const closed = Boolean(final);
+		React.useEffect(() => {
+			if (!reanswer || !ackAt || closed) return;
+			const wait = ackAt + 6e4 - Date.now();
+			if (wait <= 0) {
+				setNow(Date.now());
+				return;
+			}
+			const timer = setTimeout(() => setNow(Date.now()), wait + 20);
+			return () => clearTimeout(timer);
+		}, [
+			reanswer,
+			ackAt,
+			closed
+		]);
+		React.useLayoutEffect(() => {
+			if (!focusAfterAnswer.current || !statusRef.current) return;
+			statusRef.current.focus({ preventScroll: true });
+			focusAfterAnswer.current = false;
+		}, [
+			queued,
+			answer ? answer.answerEvent : void 0,
+			candidate ? candidate.answerEvent : void 0
+		]);
+		const result = answer || candidate;
+		if (result) {
+			const who = result.respondent === session?.viewer ? "you" : `${result.respondent.slice(0, 8)}…`;
+			return h("article", { "data-el-choice": "" }, h("style", null, CHOICE_CSS + buzz_components_default), h("div", { className: "el-choice-title" }, h(CodingIcon), prompt.title), h("p", {
+				key: "queued",
+				role: "status",
+				tabIndex: -1,
+				ref: statusRef
+			}, answer ? `Answered by ${who}` : `Submitted by ${who} · awaiting agent confirmation`), h("p", null, result.answer));
+		}
+		if (answerId && !answer) return h("article", { "data-el-choice": "" }, h("p", null, prompt.title), h("p", { role: verified || error ? "alert" : "status" }, verified || error ? "The recorded answer could not be verified." : "Loading the recorded answer…"));
+		const shownDelivery = delivery || (outstanding?.delivery === "sending" ? "queued" : outstanding?.delivery);
+		async function checkDelivery() {
+			const attempt = outgoing.current ?? outstanding;
+			if (!attempt || !session) return;
+			try {
+				const recorded = (await readConfirmed(session, [{
+					ids: [attempt.id],
+					kinds: [9],
+					"#h": [message.channelId],
+					limit: 1
+				}])).some((event) => event.id === attempt.id && event.pubkey === session.viewer && inCodingThread(event, message.channelId, root) && event.content === attempt.content);
+				outgoing.current = attempt;
+				setQueued(true);
+				setDelivery(recorded ? "sent" : "unknown");
+			} catch {
+				setDelivery("unknown");
+			}
+		}
+		async function send(options) {
+			if (!session) {
+				setError("Buzz is not connected.");
+				return;
+			}
+			if (sending || closed || (reanswer ? queued && delivery === "unknown" : outgoing.current || outstanding)) return;
+			if (reanswer) outgoing.current = null;
+			setSending(true);
+			setError("");
+			try {
+				if (!HEX_64.test(root)) throw new Error("The prompt has no valid thread root.");
+				const recipients = HEX_64.test(message.authorId) ? [message.authorId] : [];
+				const content = choiceResponse(prompt, options, other);
+				const enqueue = () => {
+					const id = coding ? session.messages.reply(message.channelId, root, content, recipients, [], message.id) : session.messages.reply(message.channelId, root, content, recipients);
+					outgoing.current = {
+						id,
+						content
+					};
+					setSentAt(Date.now());
+					focusAfterAnswer.current = true;
+					setSelected(options);
+					setQueued(true);
+					setDelivery("queued");
+					return id;
+				};
+				if (session.outbox) {
+					await waitForOutboxDelivery(session.outbox, enqueue);
+					setDelivery("sent");
+				} else enqueue();
+			} catch (cause) {
+				if (outgoing.current && thrownField(cause, "delivery") !== "failed") await checkDelivery();
+				else {
+					outgoing.current = null;
+					setQueued(false);
+					setError(errorText(cause, "The answer could not be sent."));
+				}
+			} finally {
+				setSending(false);
+			}
+		}
+		function toggle(option) {
+			setQueued(false);
+			setSelected((current) => current.includes(option) ? current.filter((value) => value !== option) : [...current, option]);
+		}
+		const controlsDisabled = sending || closed || (reanswer ? queued && delivery === "unknown" : queued || Boolean(outstanding));
+		const waiting = !controlsDisabled && !queued && session?.viewer !== message.authorId && (coding || prompt.kind === "question");
+		const lettered = letteredChoice(prompt);
+		const bodyText = compact ? null : choiceQuestionText(prompt);
+		const shownLines = compact ? stateLines.slice(-1) : stateLines;
+		const children = [
+			h("style", { key: "styles" }, CHOICE_CSS + buzz_components_default),
+			final || waiting ? h("small", {
+				key: "needs-answer",
+				className: "el-choice-badge",
+				"data-state": final ? final.state : "open"
+			}, final ? askStateLabel(final.state) : "Needs an answer") : null,
+			h("div", {
+				key: "title",
+				className: "el-choice-title",
+				style: {
+					whiteSpace: "pre-wrap",
+					overflowWrap: "anywhere"
+				}
+			}, h(CodingIcon), prompt.title),
+			bodyText ? h("p", {
+				key: "body",
+				className: "el-choice-body"
+			}, bodyText) : null,
+			h("div", {
+				key: "options",
+				role: "group",
+				"aria-label": prompt.multiple ? "Choose one or more answers" : "Choose an answer",
+				className: "el-choice-options"
+			}, prompt.options.map((option) => {
+				const active = selected.includes(option.id);
+				return h("button", {
+					key: option.id,
+					type: "button",
+					"aria-pressed": prompt.multiple ? active : void 0,
+					disabled: controlsDisabled,
+					"data-selected": active ? "true" : void 0,
+					"data-intent": prompt.kind === "permission" && /^(allow|deny)$/.test(option.id) ? option.id : void 0,
+					"aria-label": lettered ? `${option.id.toUpperCase()}. ${option.label}${option.recommended === true ? ", recommended" : ""}` : void 0,
+					onClick: () => prompt.multiple ? toggle(option.id) : send([option.id])
+				}, lettered ? h("span", { className: "el-choice-letter" }, option.id.toUpperCase()) : null, option.label, option.recommended === true ? h("span", { className: "el-choice-recommended" }, "recommended") : null);
+			}), prompt.allowOther && h("button", {
+				key: "other",
+				type: "button",
+				"aria-pressed": prompt.multiple ? selected.includes("other") : void 0,
+				disabled: controlsDisabled,
+				"data-selected": selected.includes("other") ? "true" : void 0,
+				onClick: () => prompt.multiple ? toggle("other") : setSelected(["other"])
+			}, "Other…"))
+		];
+		if (shownLines.length) children.push(h("ol", {
+			key: "states",
+			className: "el-choice-states",
+			"aria-label": "What happened to this question"
+		}, shownLines.map((line) => h("li", {
+			key: line.id,
+			"data-state": line.state
+		}, line.text))));
+		if (artifact.status === "error") children.push(h("p", {
+			key: "artifact-error",
+			role: "alert"
+		}, `Shared answer state is unavailable (${artifact.message}). Answers will use the visible !choose reply instead.`));
+		if (selected.includes("other")) children.push(h("label", {
+			key: "other-input",
+			className: "el-choice-other-field"
+		}, "Other answer", h("textarea", {
+			rows: 3,
+			maxLength: 4e3,
+			value: other,
+			disabled: controlsDisabled,
+			"aria-label": "Other answer",
+			placeholder: "Write your answer…",
+			onInput: (event) => {
+				setOther(event.currentTarget.value);
+				setQueued(false);
+			}
+		})));
+		if (prompt.multiple || selected.includes("other")) children.push(h("button", {
+			key: "submit",
+			type: "button",
+			disabled: controlsDisabled || !selected.length || selected.includes("other") && !other.trim(),
+			onClick: () => send(selected),
+			"data-primary": "",
+			style: { marginTop: "12px" }
+		}, sending ? "Queueing answer…" : "Send answer"));
+		if (!closed && (queued || outstanding)) children.push(h("p", {
+			key: "queued",
+			role: "status",
+			tabIndex: -1,
+			ref: statusRef
+		}, shownDelivery === "unknown" ? "Delivery is unconfirmed." : reanswer ? choiceAckText(ackAt, Math.max(now, ackAt), shownDelivery) : shownDelivery === "sent" ? "Answer sent in this thread." : "Answer queued in this thread. ", shownDelivery === "unknown" ? h("button", {
+			type: "button",
+			onClick: () => void checkDelivery()
+		}, "Check delivery") : !reanswer && !coding && !sending ? h("button", {
+			type: "button",
+			className: "el-choice-again",
+			onClick: () => {
+				outgoing.current = null;
+				setQueued(false);
+			}
+		}, "Choose again") : null));
+		const failure = error || !queued && previous && previous.delivery === "failed" && previous.error;
+		if (failure) children.push(h("p", {
+			key: "error",
+			role: "alert"
+		}, failure));
+		if (!compact) children.push(h("details", { key: "fallback" }, h("summary", null, "Text/mobile command"), h("code", { style: { overflowWrap: "anywhere" } }, `!choose ${prompt.id} ${prompt.options[0].id}`)));
+		return h("article", {
+			"data-el-choice": "",
+			"aria-label": `${prompt.kind} choice`
+		}, children);
+	}
+	return LegacyChoice;
+}
 // src/questions-choices.ts
 function optionLetter(index) {
 	return String.fromCharCode(65 + index);
@@ -2219,69 +3663,6 @@ function createAnswerChoices(React) {
 		}) : null);
 	};
 }
-// src/questions-styles.ts
-var questionCardStyles = `
-[data-el-choice] { color: var(--neutral-12); font-size: 1rem; line-height: 1.6; font-family: inherit; max-width: 640px; min-width:0; overflow-wrap:anywhere; }
-[data-el-choice] button { box-sizing: border-box; min-height: 36px; padding: 5px 12px; border: 1px solid var(--border, var(--neutral-6)); border-radius: 0; background: var(--neutral-raised); color: var(--neutral-12); font-family: inherit; font-size: .8125rem; line-height: 20px; font-weight: 500; cursor: pointer; }
-[data-el-choice] button:hover:not(:disabled) { background: var(--neutral-4); }
-[data-el-choice] button:active:not(:disabled) { background: var(--neutral-5); }
-[data-el-choice] :is(button, textarea, summary):focus-visible { outline: 2px solid var(--border-focus, var(--accent-9)); outline-offset: 2px; }
-[data-el-choice] button:disabled { opacity: .55; cursor: default; }
-[data-el-choice] button[data-selected="true"], [data-el-choice] button[data-primary] { background: var(--accent-9); border-color: var(--accent-9); color: var(--accent-contrast); }
-[data-el-choice] button[data-primary]:hover:not(:disabled) { background: var(--accent-10); }
-[data-el-choice] textarea { width: 100%; box-sizing: border-box; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border, var(--neutral-6)); border-radius: 0; background: var(--neutral-1); color: var(--neutral-12); font: inherit; resize: vertical; caret-color: var(--accent-11); }
-[data-el-choice] textarea::placeholder { color: var(--neutral-11); }
-[data-el-choice] p { margin: 12px 0 0; font-size: .8125rem; }
-[data-el-choice] details { margin-top: 12px; color: var(--neutral-11); font-size: .8125rem; }
-[data-el-choice] summary { width: fit-content; cursor: pointer; padding: 4px 0; }
-[data-el-choice] details code { display: block; margin-top: 6px; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--neutral-11); }
-[data-el-choice] .el-choice-title { font-weight:600; max-width:65ch; }
-[data-el-choice] button[data-selected=true]:is(:hover,:active):not(:disabled) { background:var(--accent-10); color:var(--accent-contrast); }
-[data-el-choice] [role=alert] { color:var(--red-11,#e99aaa); }
-[data-el-choice] .el-choice-tabs { display:flex; flex-wrap:wrap; gap:2px; padding:2px; border:1px solid var(--border,var(--neutral-6)); border-radius:8px; background:var(--neutral-1); }
-[data-el-choice] .el-choice-tabs button { display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; border:0; border-radius:4px; background:transparent; }
-[data-el-choice] .el-choice-tabs button svg { flex:none; }
-[data-el-choice] .el-choice-tabs button[aria-selected=true] { background:var(--accent-9); color:var(--accent-contrast); }
-[data-el-choice] [role=tabpanel] { margin-top:12px; min-width:0; }
-[data-el-choice] .el-choice-question-options { display:grid; gap:12px; margin-top:12px; }
-[data-el-choice] .el-choice-option-wrap { min-width:0; }
-[data-el-choice] [data-question-option] { max-width:100%; text-align:left; white-space:normal; overflow-wrap:anywhere; }
-[data-el-choice] .el-choice-option-wrap p { margin:6px 0 0; color:var(--neutral-11); }
-[data-el-choice] .el-choice-option-wrap pre, [data-el-choice] details pre { max-height:256px; overflow:auto; margin:8px 0 0; padding:12px; background:var(--neutral-1); color:var(--neutral-12); white-space:pre-wrap; overflow-wrap:anywhere; }
-[data-operator-question] { border-inline-start:3px solid var(--amber-9,var(--accent-9)); padding-inline-start:14px; margin-block:10px; }
-[data-operator-question=closed] { border-color:var(--border,var(--neutral-6)); }
-[data-operator-question] .el-operator-status { color:var(--amber-11,var(--accent-11)); font-weight:600; font-size:.8125rem; margin:0 0 4px; }
-[data-operator-question=closed] .el-operator-status { color:var(--text-subtle,var(--neutral-11)); }
-[data-operator-question] :is(.el-choice-title,.el-operator-answer) { margin:0; font-size:1.0625rem; font-weight:600; line-height:1.4; white-space:pre-wrap; }
-[data-operator-question] .el-operator-answer:focus-visible { outline:2px solid var(--border-focus,var(--accent-9)); outline-offset:2px; }
-[data-operator-question] .el-operator-origin { margin:4px 0 0; color:var(--text-subtle,var(--neutral-11)); }
-[data-operator-question] :is(.el-operator-context,.el-operator-details p) { margin:6px 0 0; color:var(--neutral-12); font-size:.9375rem; line-height:1.5; white-space:pre-wrap; }
-[data-operator-question] .el-operator-details { margin-top:4px; }
-[data-operator-question] .el-operator-details summary { box-sizing:border-box; min-height:44px; padding-block:10px; color:var(--accent-11); }
-[data-operator-question] .el-choice-question-options { gap:6px; }
-[data-operator-question] [data-question-option] { display:flex; gap:8px; align-items:baseline; width:100%; min-height:44px; padding:12px; line-height:1.45; font-size:.9375rem; background:transparent; }
-[data-operator-question] button[data-question-option][aria-checked=true],
-[data-operator-question] button[data-question-option][aria-checked=true]:is(:hover,:active):not(:disabled) { border-color:var(--accent-8,var(--accent-9)); background:var(--accent-3); color:var(--neutral-12); }
-[data-operator-question] [data-question-option]::before { content:""; flex:none; box-sizing:border-box; align-self:baseline; width:.8em; height:.8em; border:1px solid var(--neutral-9); border-radius:50%; }
-[data-operator-question] [data-question-option][role=checkbox]::before { border-radius:2px; }
-[data-operator-question] [data-question-option][aria-checked=true]::before { border:.26em solid currentColor; }
-[data-operator-question] .el-operator-letter { flex:none; color:var(--neutral-11); font-weight:600; }
-[data-operator-question] .el-operator-option-text { min-width:0; }
-[data-operator-question] [data-question-option] small { display:block; margin-top:2px; font-size:.8125rem; color:var(--neutral-11); }
-[data-operator-question] .el-choice-option-wrap p { margin:3px 0 5px 12px; font-size:.8125rem; }
-[data-operator-question] textarea { min-height:80px; }
-[data-operator-question] .el-choice-actions button { min-height:44px; padding-block:12px; }
-[data-el-choice] .el-choice-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; margin-top:16px; }
-[data-el-choice] .el-choice-actions > span { flex:1 1 240px; color:var(--neutral-11); font-size:.75rem; }
-[data-operator-question] .el-choice-actions { justify-content:flex-start; }
-[data-operator-question] .el-choice-actions > span { flex-basis:100%; }
-[data-el-choice] .el-choice-answers { display:grid; gap:12px; margin:12px 0 0; }
-[data-el-choice] .el-choice-answers dt { color:var(--neutral-11); font-size:.8125rem; }
-[data-el-choice] .el-choice-answers dd { margin:4px 0 0; }
-[data-el-choice] .el-choice-answers dd span { display:block; }
-[data-el-choice] ::selection { background: var(--accent-overlay); }
-@media (pointer: coarse) { [data-el-choice] button { min-height: 44px; } }
-`;
 // src/questions-card.ts
 /** Whether an artifact has a current head, as the card needs. */
 function hasHead(artifact) {
@@ -2590,196 +3971,16 @@ function createQuestionCard(React, { styles = questionCardStyles, icon } = {}) {
 		})), permission ? h("details", null, h("summary", null, "Tool request"), h("p", null, permission.cwd), h("pre", null, permission.command ?? JSON.stringify(permission.toolCall, null, 2))) : null, !canAnswer ? h("p", { role: "status" }, permission ? "Waiting for the agent's owner to decide." : "Connect to Buzz to answer.") : null, error ? h("p", { role: "alert" }, error) : null, h("div", { className: "el-choice-actions" }, operator ? submitButton : shortcuts, cancelButton, operator ? shortcuts : submitButton));
 	};
 }
-// src/styles.ts
-var CHOICE_CSS = questionCardStyles + `
-[data-el-choice] .el-choice-options { display: flex; width: fit-content; max-width: 100%; flex-wrap: wrap; align-items: stretch; gap: 2px; margin-top: 12px; padding: 2px; border: 1px solid var(--border, var(--neutral-6)); border-radius: 8px; background: var(--neutral-1); }
-[data-el-choice] .el-choice-options button { border: 0; border-radius: 4px; max-width: 100%; overflow-wrap: anywhere; font-size: .8125rem; padding-inline: 10px; }
-[data-el-choice] .el-choice-options button:not([data-selected="true"]) { background: transparent; }
-[data-el-choice] .el-choice-options button:hover:not(:disabled):not([data-selected="true"]) { background: var(--neutral-4); }
-[data-el-choice] .el-choice-options button:focus-visible { z-index: 1; outline-offset: 0; }
-.el-work-plan { min-width:0; max-width:100%; color:var(--neutral-12); font:inherit; }
-.el-work-plan summary { padding:6px 2px; cursor:pointer; overflow-wrap:anywhere; }
-.el-work-plan summary:focus-visible { outline:2px solid var(--border-focus); }
-.el-work-plan-current { display:block; margin-inline-start:1rem; color:var(--neutral-11); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.el-work-plan-steps { padding-inline-start:1.5rem; margin:2px 0 8px; max-height:min(28vh,13rem); overflow:auto; }
-.el-work-plan-steps li { padding:3px 0; overflow-wrap:anywhere; }
-.el-work-plan-steps small { margin-inline-start:.6rem; color:var(--neutral-11); }
-.el-work-plan-steps li[data-state=in_progress] { font-weight:600; }
-.el-work-plan-steps > li > details { margin:0; }
-.el-work-plan-steps > li > details > p { margin:2px 0 4px; color:var(--neutral-11); font-weight:400; }
-.el-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-.el-work-details[data-el-choice] { box-sizing:border-box; width:100%; max-width:none; height:100%; min-height:0; padding:12px 16px; overflow:auto; container-type:inline-size; }
-.el-work-details .el-choice-tabs { width:fit-content; margin-bottom:12px; }
-.el-work-details .el-choice-tabs button[aria-pressed=true] { background:var(--affordance-selected); color:var(--text-standard); font-weight:600; box-shadow:inset 0 -2px var(--border-prominent); }
-.el-work-details .el-work-plan { color:var(--text-standard); }
-.el-work-now { margin:0 0 14px; }
-.el-work-now h2 { margin:0 0 6px; font-size:1rem; font-weight:600; line-height:1.35; max-width:65ch; overflow-wrap:anywhere; text-wrap:balance; }
-.el-work-now p { margin:0; font-size:.875rem; color:var(--neutral-11); }
-.el-work-now .el-work-progress strong { color:var(--text-standard); font-weight:600; font-variant-numeric:tabular-nums; }
-.el-work-now progress { display:block; width:100%; height:4px; margin:8px 0; border:0; background:var(--neutral-4); appearance:none; }
-.el-work-now progress::-webkit-progress-bar { background:var(--neutral-4); }
-.el-work-now progress::-webkit-progress-value { background:var(--accent-9, var(--border-prominent)); }
-.el-work-now progress::-moz-progress-bar { background:var(--accent-9, var(--border-prominent)); }
-.el-work-now .el-work-focus { color:var(--text-standard); overflow-wrap:anywhere; }
-.el-work-now .el-work-focus span { font-weight:600; }
-.el-work-details .el-work-plan-steps { max-height:none; margin:0; padding:0; list-style:none; }
-.el-work-details .el-work-plan-steps > li { display:block; padding:10px 0; border-bottom:1px solid var(--border); font-size:.875rem; font-weight:400; line-height:1.45; }
-.el-work-details .el-step-head { display:grid; grid-template-columns:1.5rem minmax(0,1fr) auto; align-items:baseline; gap:8px; }
-.el-work-details .el-step-n { color:var(--neutral-11); font-variant-numeric:tabular-nums; text-align:end; }
-.el-work-details .el-step-title { overflow-wrap:anywhere; }
-.el-work-details .el-step-badge { padding:1px 6px; border:1px solid var(--border); font-size:.75rem; line-height:1.4; color:var(--neutral-11); white-space:nowrap; }
-.el-work-details li[data-state=in_progress] .el-step-title { font-weight:600; }
-.el-work-details li[data-state=in_progress] .el-step-badge { border-color:var(--border-prominent); color:var(--text-standard); font-weight:600; }
-.el-work-details li:is([data-state=done],[data-state=skipped]) .el-step-title { color:var(--neutral-11); }
-.el-work-details li[data-state=blocked] .el-step-badge { border-color:var(--text-danger, var(--border-prominent)); color:var(--text-danger, var(--text-standard)); font-weight:600; }
-.el-step-link { color:var(--accent-11); font:inherit; background:transparent; border:none; padding:0; text-decoration:underline; text-underline-offset:.16em; cursor:pointer; }
-.el-work-details :is(.el-step-blocker,.el-step-wait,.el-step-detail,.el-step-issue) { margin:0; font-size:.875rem; color:var(--text-standard); }
-.el-work-details :is(.el-step-wait,.el-step-issue) > span:first-child { color:var(--neutral-11); }
-.el-work-details .el-step-blocker > span:first-child, .el-work-details .el-step-wait[data-overdue] > span:first-child { color:var(--text-danger, var(--text-standard)); font-weight:600; }
-.el-work-details .el-step-key { font-variant-numeric:tabular-nums; white-space:nowrap; }
-.el-work-details .el-step-results { margin:0; padding:0; list-style:none; display:grid; gap:2px; font-size:.875rem; }
-.el-work-details .el-step-results a { color:var(--text-standard); text-decoration:underline; text-underline-offset:2px; overflow-wrap:anywhere; }
-.el-work-now .el-work-focus[data-blocked] span { color:var(--text-danger, var(--text-standard)); }
-.el-work-plan-steps li[data-state=blocked] small { color:var(--text-danger, var(--neutral-11)); }
-.el-work-details .el-step-body { margin:6px 0 0 calc(1.5rem + 8px); display:grid; gap:6px; font-weight:400; }
-.el-work-details .el-step-criterion { margin:0; font-size:.875rem; color:var(--text-standard); }
-.el-work-details .el-step-criterion > span { display:block; color:var(--neutral-11); }
-.el-work-details .el-step-evidence { display:flex; flex-wrap:wrap; gap:6px; }
-.el-work-details .el-step-evidence button { margin:0; padding:2px 8px; overflow-wrap:anywhere; }
-.el-work-details .el-step-question > [data-el-choice] { margin:0; }
-.el-work-details .el-step-question-link { display:inline-block; margin-top:4px; font-size:.8125rem; color:var(--text-standard); text-decoration:underline; text-underline-offset:2px; }
-.el-work-details details.el-step-fold { margin:0; color:inherit; font-size:inherit; }
-.el-work-details details.el-step-fold > summary { width:auto; padding:0; cursor:pointer; list-style:none; }
-.el-work-details details.el-step-fold > summary::-webkit-details-marker { display:none; }
-.el-work-details details.el-step-fold > summary .el-step-badge::after { content:" ▸" / ""; }
-.el-work-details details.el-step-fold[open] > summary .el-step-badge::after { content:" ▾" / ""; }
-.el-work-details details.el-step-fold > summary:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
-.el-work-details figure { display:grid; gap:8px; min-width:0; margin:12px 0; }
-.el-work-details figure figcaption, .el-work-details .el-work-thread-name { font-size:.9375rem; font-weight:600; overflow-wrap:anywhere; }
-.el-work-details .el-evidence-filename { display:block; font-weight:400; color:var(--neutral-11); }
-.el-work-details .el-evidence-actions { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; }
-.el-work-details :is(img,video) { display:block; width:100%; max-height:min(48vh,28rem); object-fit:contain; object-position:left center; background:var(--neutral-2); }
-.el-work-details :is(img,video):dir(rtl) { object-position:right center; }
-.el-work-details select { max-width:100%; font:inherit; }
-.el-evidence-filter { display:none; }
-.el-step-source { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px; margin:0 0 12px; }
-@container (max-width:32rem) {
-  .el-work-details .el-evidence-categories { display:none; }
-  .el-work-details .el-evidence-filter { display:grid; gap:4px; margin-bottom:12px; }
+// src/runtime.ts
+/** The session of a ready connection, else null. */
+function readySession(connection) {
+	return connection.status === "ready" ? connection.session : null;
 }
-.el-evidence-categories { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin:0 0 12px; }
-.el-work-details .el-evidence-categories button { border:0; padding-inline:9px; background:transparent; color:var(--text-subtle); }
-.el-work-details .el-evidence-categories button[aria-pressed=true] { background:var(--affordance-selected); color:var(--text-standard); box-shadow:inset 0 -2px var(--border-prominent); }
-.el-work-details .el-evidence-picker { display:grid; gap:4px; font-size:.8125rem; }
-.el-work-details .el-evidence-picker select, .el-work-details audio { width:100%; }
-.el-work-details .el-capture-discussion { margin-block-start:8px; }
-.el-capture-discussion button + button { margin-inline-start:6px; }
-.el-work-details .el-evidence-link { display:inline-block; padding-block:8px; color:var(--text-standard); text-decoration:underline; }
-.el-work-details figcaption { margin-block:6px; color:var(--neutral-11); font-size:.8125rem; }
-.el-operator-questions { margin:8px 0 20px; }
-.el-operator-questions h2 { margin:0 0 6px; font-size:.9375rem; font-weight:600; }
-.el-operator-questions ul { list-style:none; padding:0; margin:0; }
-.el-operator-questions a { display:grid; grid-template-columns:1rem minmax(0,1fr) 1em; align-items:start; gap:10px; min-height:44px; box-sizing:border-box; padding:9px 2px; border-bottom:1px solid var(--border); color:var(--text-standard); text-decoration:none; line-height:1.4; }
-.el-operator-questions a:hover .el-question-label, .el-operator-questions a:focus-visible .el-question-label { text-decoration:underline; }
-.el-operator-questions a:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
-.el-question-check { box-sizing:border-box; display:grid; place-items:center; width:1rem; height:1rem; margin-top:2px; border:1px solid var(--border-prominent,currentColor); font-size:.75rem; }
-.el-question-check[data-complete=true] { background:var(--affordance-selected); }
-.el-operator-questions a small { display:block; margin-top:2px; color:var(--text-subtle); }
-@media(pointer:coarse){ .el-work-plan summary { min-height:44px; box-sizing:border-box; } }
-[data-el-choice] .el-choice-options button[data-intent=allow] { color:var(--accent-11); }
-[data-el-choice] .el-choice-options button[data-intent=deny] { color:var(--red-11,#e99aaa); }
-[data-el-choice] .el-choice-options button[data-selected=true] { background:var(--accent-9); color:var(--accent-contrast); }
-[data-el-choice] .el-choice-other-field { display:grid; gap:6px; margin-top:12px; font-size:.875rem; font-weight:500; }
-[data-el-choice] .el-choice-other-field textarea { margin-top:0; font-weight:400; }
-[data-el-choice] .el-choice-again { border-color:transparent; background:transparent; color:var(--accent-11); }
-.el-operator-shortcut { display:flex; flex-wrap:wrap; align-items:center; gap:0 14px; padding-inline-start:10px; border-inline-start:3px solid var(--border-focus,var(--accent-9)); }
-.el-operator-index { display:grid; gap:2px; min-width:0; }
-.el-operator-index strong { font-size:1rem; font-weight:600; color:var(--neutral-12); }
-.el-operator-index-line { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 12px; overflow-wrap:anywhere; }
-.el-operator-index details { color:var(--neutral-11); }
-.el-operator-index ol { margin:0; padding-inline-start:1.5rem; }
-.el-operator-index summary { cursor:pointer; }
-.el-operator-index a, .el-operator-shortcut a { display:inline-flex; align-items:center; min-height:44px; color:var(--accent-11); text-decoration:underline; }
-[data-operator-round] { min-width:0; }
-[data-operator-round] > strong { display:block; font-size:.9375rem; }
-[data-el-choice] .el-choice-badge { display:block; color:var(--neutral-11); font-size:.75rem; font-weight:600; }
-[data-el-choice] .el-choice-badge[data-state=open] { color:var(--accent-11); }
-[data-el-choice] .el-choice-body { margin:6px 0 0; max-width:65ch; color:var(--neutral-11); font-size:.875rem; white-space:pre-wrap; }
-[data-el-choice] .el-choice-letter { margin-inline-end:8px; font-weight:700; }
-[data-el-choice] .el-choice-recommended { margin-inline-start:8px; font-size:.75rem; font-weight:400; }
-[data-el-choice] .el-choice-states { display:grid; gap:4px; margin:12px 0 0; padding:0; list-style:none; font-size:.8125rem; color:var(--neutral-11); }
-[data-el-choice] .el-choice-states li:last-child { color:var(--neutral-12); }
-[data-el-choice] .el-choice-round { display:grid; gap:12px; margin:12px 0 0; padding:0; list-style:none; }
-[data-el-choice] .el-choice-round > li { padding-top:12px; border-top:1px solid var(--border, var(--neutral-6)); }
-[data-el-choice] .el-prompt-suggestions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; margin:0 0 8px; padding:0; border:0; }
-[data-el-choice] .el-prompt-suggestions > span { color:var(--neutral-11); font-size:.75rem; }
-[data-el-choice] .el-prompt-suggestions button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
-`;
-// src/suggestions.ts
-var SUGGESTION_FENCE = /(?:^|\n)```suggested-prompts\n([\s\S]{1,6000})\n```\s*$/;
-var MENTION_START = /(?<![\p{L}\p{N}])@/u;
-function parsePromptSuggestions(content) {
-	if (typeof content !== "string" || !content.includes("```suggested-prompts\n")) return null;
-	const match = SUGGESTION_FENCE.exec(content);
-	if (!match) return null;
-	let value;
-	try {
-		value = JSON.parse(match[1]);
-	} catch {
-		return null;
-	}
-	if (!isObject(value) || value.version !== 1 || !Array.isArray(value.suggestions) || value.suggestions.length > 3) return null;
-	const suggestions = [];
-	const seen = /* @__PURE__ */ new Set();
-	for (const entry of value.suggestions) {
-		if (!isObject(entry)) return null;
-		const { label, prompt } = entry;
-		if (typeof label !== "string" || typeof prompt !== "string" || !label.trim() || label.length > 64 || !prompt.trim() || prompt.length > 1e3 || /[\p{Cf}\p{Zl}\p{Zp}]/u.test(label) || /[\p{Cf}\p{Zl}\p{Zp}]/u.test(prompt) || [...label].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) >= 127 && character.charCodeAt(0) <= 159) || [...prompt].some((character) => character.charCodeAt(0) < 32 && character !== "\n" && character !== "	" || character.charCodeAt(0) >= 127 && character.charCodeAt(0) <= 159) || label.includes("```") || prompt.includes("```") || MENTION_START.test(label) || MENTION_START.test(prompt)) return null;
-		const key = prompt.trim().toLowerCase();
-		if (seen.has(key)) return null;
-		seen.add(key);
-		suggestions.push({
-			label: label.trim(),
-			prompt: prompt.trim()
-		});
-	}
-	return {
-		body: content.slice(0, match.index).trimEnd(),
-		suggestions
-	};
+/** The key that remounts a message's view when the connection changes. */
+function connectionKey(connection, messageId) {
+	return `${connection.scope}:${connection.generation}:${messageId}`;
 }
-function latestPromptSuggestions(messages, isKnownAgent) {
-	const latest = messages.reduce((current, message) => !current || message.createdAt >= current.createdAt ? message : current, null);
-	if (!latest || latest.pending || isOneOf([
-		"sending",
-		"failed",
-		"unknown"
-	], latest.delivery) || !isKnownAgent(latest.authorId ?? latest.pubkey)) return null;
-	const parsed = parsePromptSuggestions(latest.sourceContent ?? latest.content);
-	if (!parsed?.suggestions.length) return null;
-	return {
-		messageId: latest.id,
-		authorId: latest.authorId ?? latest.pubkey,
-		author: latest.author ?? "agent",
-		suggestions: parsed.suggestions
-	};
-}
-function suggestionFooter(content, isKnownAgent) {
-	const parsed = parsePromptSuggestions(content);
-	return isKnownAgent && parsed ? parsed.body : content;
-}
-// src/apply.ts
-/** Whether a panel was opened from a thread, as the work panel needs. */
-function hasRoot(context) {
-	return Boolean(context.rootId);
-}
-/** deliveredEvent for a thread row that may be absent (a thread read's root). */
-function deliveredRow(row) {
-	return Boolean(deliveredEvent(row));
-}
-function apply(ctx) {
-	announceVersion();
-	registerCodingAgentTools(ctx.agents);
+function createRuntime(ctx) {
 	const React = ctx.react;
 	const h = React.createElement;
 	function CodingIcon() {
@@ -2801,6 +4002,67 @@ function apply(ctx) {
 			}
 		}, h("path", { d: "m4 6 6 6-6 6m9 0h7" }));
 	}
+	function useThreadRead(session, channelId, messageId, exact) {
+		const [snapshot, setSnapshot] = React.useState(null);
+		const reader = React.useRef(null);
+		React.useEffect(() => {
+			if (!messageId) return;
+			const view = session.thread(channelId, messageId, { exact });
+			reader.current = view;
+			const update = () => setSnapshot(view.snapshot());
+			const stop = view.subscribe(update);
+			update();
+			view.refresh().catch(() => {});
+			return () => {
+				stop();
+				reader.current = null;
+				view.dispose();
+			};
+		}, [
+			session,
+			channelId,
+			messageId,
+			exact
+		]);
+		return {
+			snapshot,
+			reader
+		};
+	}
+	function usePromptChannel(session, channelId) {
+		const [channel, setChannel] = React.useState(loadingPrompts);
+		React.useEffect(() => {
+			setChannel(loadingPrompts);
+			if (session) return watchPromptChannel(session, channelId, setChannel);
+		}, [session, channelId]);
+		return channel;
+	}
+	return {
+		ctx,
+		React,
+		h,
+		CodingIcon,
+		useThreadRead,
+		usePromptChannel,
+		useConnection: () => messageSession({
+			react: React,
+			service: ctx.relay
+		})
+	};
+}
+// src/prompt-views.ts
+function operatorAnchor(message) {
+	const content = message?.sourceContent ?? message?.content;
+	if (!HEX_64.test(message?.id ?? "") || typeof content !== "string") return null;
+	const marker = /(?:^|\n)<!-- enrichlayer\.operator\.question\.v1 ([a-f0-9-]{36}) -->\s*$/i.exec(content);
+	if (marker && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(marker[1])) return {
+		d: marker[1],
+		fallback: content.slice(0, marker.index).trimEnd()
+	};
+	if (/^Question [1-9]\d? · [^\n]/.test(content) || /^Q[1-9]\d? of [1-9]\d? · [^\n]+\n/.test(content) && /\nReply `[1-9]\d?A` in this thread, or reply to this message with an option label/.test(content)) return { fallback: content };
+	return null;
+}
+function createPromptViews({ React, h, CodingIcon, useConnection, usePromptChannel }, LegacyChoice) {
 	const QuestionCard = createQuestionCard(React, {
 		styles: questionCardStyles + buzz_components_default,
 		icon: CodingIcon
@@ -2814,113 +4076,6 @@ function apply(ctx) {
 			onStateChange,
 			publish: (head, content) => publishPromptArtifact(session, head, content)
 		});
-	}
-	function knownAgent(session, pubkey) {
-		if (!isHex64(pubkey)) return false;
-		if (session.profiles?.snapshot()?.get(pubkey)?.isAgent) return true;
-		return (session.agentChoices?.snapshot()?.identities ?? []).some((identity) => (identity.pubkey ?? identity.agent?.pubkey) === pubkey);
-	}
-	function SuggestionMessage({ message }) {
-		const connection = messageSession({
-			react: React,
-			service: ctx.relay
-		});
-		const session = connection.status === "ready" ? connection.session : null;
-		const content = message.sourceContent ?? message.content;
-		const known = session ? knownAgent(session, message.authorId) : false;
-		return h("article", { "data-el-choice": "" }, h("style", null, CHOICE_CSS + buzz_components_default), h("div", {
-			className: "el-choice-title",
-			style: { whiteSpace: "pre-wrap" }
-		}, suggestionFooter(content, known)));
-	}
-	function SuggestionButtons({ source, disabled, insertText, focus }) {
-		const [dismissed, setDismissed] = React.useState(false);
-		React.useEffect(() => setDismissed(false), [source.messageId]);
-		if (dismissed) return null;
-		return h("fieldset", {
-			className: "el-prompt-suggestions",
-			"aria-label": "Suggested prompts to add to your draft",
-			disabled,
-			onKeyDown: (event) => {
-				if (event.key === "Escape") {
-					event.preventDefault();
-					event.stopPropagation();
-					setDismissed(true);
-					focus();
-				}
-			}
-		}, h("span", null, `Add to your draft · ${source.author}`), source.suggestions.map((suggestion) => h("button", {
-			key: suggestion.prompt,
-			type: "button",
-			title: suggestion.prompt,
-			disabled,
-			onClick: () => {
-				if (insertText(suggestion.prompt)) {
-					setDismissed(true);
-					focus();
-				}
-			}
-		}, suggestion.label)), h("button", {
-			type: "button",
-			"aria-label": "Dismiss suggestions",
-			disabled,
-			onClick: () => {
-				setDismissed(true);
-				focus();
-			}
-		}, "Dismiss"));
-	}
-	const EMPTY_PROFILES = /* @__PURE__ */ new Map();
-	const EMPTY_AGENT_CHOICES = Object.freeze({ identities: Object.freeze([]) });
-	const emptyProfiles = () => EMPTY_PROFILES;
-	const emptyAgentChoices = () => EMPTY_AGENT_CHOICES;
-	function useSuggestionProfiles(session) {
-		React.useSyncExternalStore(session.profiles?.subscribe ?? (() => () => {}), session.profiles?.snapshot ?? emptyProfiles, session.profiles?.snapshot ?? emptyProfiles);
-		React.useSyncExternalStore(session.agentChoices?.subscribe ?? (() => () => {}), session.agentChoices?.snapshot ?? emptyAgentChoices, session.agentChoices?.snapshot ?? emptyAgentChoices);
-	}
-	function suggestionSource(session, messages) {
-		return latestPromptSuggestions(messages.map((message) => ({
-			...message,
-			author: session.profiles?.snapshot()?.get(message.authorId)?.name ?? "agent"
-		})), (pubkey) => knownAgent(session, pubkey));
-	}
-	function ChannelSuggestionTool(props) {
-		const { session, channelId } = props;
-		useSuggestionProfiles(session);
-		const window = React.useSyncExternalStore((listener) => session.channels.subscribeWindow(channelId, listener), () => session.channels.window(channelId), () => session.channels.window(channelId));
-		React.useEffect(() => {
-			session.channels.ensure(channelId);
-		}, [session, channelId]);
-		const source = suggestionSource(session, window.rows ?? []);
-		return source ? h(SuggestionButtons, {
-			...props,
-			source
-		}) : null;
-	}
-	function ThreadSuggestionTool(props) {
-		const { session, channelId, threadRootId } = props;
-		useSuggestionProfiles(session);
-		const thread = React.useMemo(() => session.thread(channelId, threadRootId), [
-			session,
-			channelId,
-			threadRootId
-		]);
-		const snapshot = React.useSyncExternalStore(thread.subscribe, thread.snapshot, thread.snapshot);
-		React.useEffect(() => {
-			thread.refresh();
-			return () => thread.dispose();
-		}, [thread]);
-		const source = suggestionSource(session, [snapshot.root, ...snapshot.replies ?? []].filter((row) => Boolean(row)));
-		return source ? h(SuggestionButtons, {
-			...props,
-			source
-		}) : null;
-	}
-	function SuggestionTool(props) {
-		return h("div", { "data-el-choice": "" }, h("style", null, CHOICE_CSS + buzz_components_default), props.threadRootId ? h(ThreadSuggestionTool, {
-			...props,
-			threadRootId: props.threadRootId
-		}) : h(ChannelSuggestionTool, props));
 	}
 	function useSharedPrompt(session, head) {
 		const [artifact, setArtifact] = React.useState(null);
@@ -2943,7 +4098,7 @@ function apply(ctx) {
 		React.useEffect(() => {
 			let live = true;
 			reload().catch((cause) => {
-				if (live) setError(cause instanceof Error ? cause.message : String(cause));
+				if (live) setError(errorText(cause));
 			});
 			return () => {
 				live = false;
@@ -2955,221 +4110,6 @@ function apply(ctx) {
 			error,
 			reload
 		};
-	}
-	function QuestionLink({ session, channelId, root, anchor, operatorAuthor, children }) {
-		const [error, setError] = React.useState("");
-		const link = new URLSearchParams({
-			channel: channelId,
-			id: anchor,
-			thread: root
-		});
-		async function reveal(event) {
-			if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-			const connection = ctx.relay.snapshot();
-			const suffix = ":" + session?.viewer;
-			if (!ctx.navigation?.open || !session?.viewer || connection.session !== session || !connection.scope?.endsWith(suffix)) return;
-			event.preventDefault();
-			setError("");
-			try {
-				const target = {
-					version: 1,
-					kind: "conversation",
-					scope: {
-						communityOrigin: connection.scope.slice(0, -suffix.length),
-						viewer: session.viewer
-					},
-					channelId,
-					messageId: anchor,
-					threadRootId: root,
-					context: "channel"
-				};
-				let result = await ctx.navigation.open(target);
-				if (operatorAuthor && result?.status === "failed" && ["not-found", "unavailable"].includes(result.reason)) {
-					if ((await readConfirmed(session, [{
-						kinds: [9],
-						ids: [anchor],
-						authors: [operatorAuthor],
-						"#h": [channelId],
-						limit: 1
-					}])).some((e) => e.kind === 9 && e.id === anchor && e.pubkey === operatorAuthor && e.tags?.some((t) => t[0] === "h" && t[1] === channelId) && e.tags.some((t) => t[0] === "e" && t[1] === root && t[3] === "root") && !e.tags.some((t) => t[0] === "e" && t[3] === "reply")) && ctx.relay.snapshot().session === session) result = await ctx.navigation.open({
-						...target,
-						threadRootId: anchor
-					});
-				}
-				if (!isOneOf([
-					"opened",
-					"superseded",
-					"cancelled"
-				], result?.status)) throw new Error();
-			} catch {
-				setError("Buzz could not open the question.");
-			}
-		}
-		return h(React.Fragment, null, h("a", {
-			href: "buzz://message/?" + link,
-			onClick: reveal
-		}, children), error ? h("span", { role: "alert" }, error) : null);
-	}
-	function RoundQuestionState({ session, head, message, entry, report }) {
-		const { artifact, error } = useSharedPrompt(session, head);
-		React.useEffect(() => {
-			if (error) {
-				report(head.d, head.id, "unavailable");
-				return;
-			}
-			if (!artifact || artifact.head?.id !== head.id) return;
-			const { operator, creation, prompt } = resolvedArtifactPrompt(artifact);
-			if (!operator || creation?.pubkey !== (message.signerId ?? message.authorId) || !prompt || operatorRound(prompt) !== message.id || prompt.questions[0].question !== entry.title) {
-				report(head.d, head.id, "unavailable");
-				return;
-			}
-			report(head.d, head.id, prompt.state);
-			if (prompt.state === "open") return artifact.subscribeProgress?.((lines) => report(head.d, head.id, operatorDisplayState(prompt.state, lines)));
-		}, [
-			artifact,
-			error,
-			head.d,
-			head.id,
-			entry.title,
-			message.id,
-			message.signerId,
-			message.authorId,
-			report
-		]);
-		return null;
-	}
-	function OperatorRoundBody({ session, message }) {
-		const entries = parseOperatorRound(message.sourceContent ?? message.content);
-		const [channel, setChannel] = React.useState(loadingPrompts);
-		const [states, setStates] = React.useState({});
-		const report = React.useCallback((d, id, state) => {
-			setStates((last) => last[d]?.id === id && last[d]?.state === state ? last : {
-				...last,
-				[d]: {
-					id,
-					state
-				}
-			});
-		}, []);
-		React.useEffect(() => {
-			if (session) return watchPromptChannel(session, message.channelId, setChannel);
-		}, [session, message.channelId]);
-		if (!entries) return null;
-		const heads = /* @__PURE__ */ new Map();
-		for (const list of channel.anchors.values()) for (const head of list) if (head.type === "buzz.agent_prompt") heads.set(head.d, head);
-		const questions = entries.map((entry, index) => {
-			const head = heads.get(entry.d);
-			return {
-				entry,
-				index,
-				head,
-				state: head && states[entry.d]?.id === head.id ? states[entry.d]?.state : null
-			};
-		});
-		const pending = questions.filter((q) => q.state === "open");
-		const available = questions.filter((q) => Boolean(q.state && q.state !== "unavailable"));
-		const unavailable = isOneOf(["restricted", "error"], channel.status) || questions.some((q) => q.state === "unavailable" || !q.head && channel.status === "ready");
-		const heading = pending.length ? `${pending.length} blocking question${pending.length === 1 ? "" : "s"}` : unavailable ? "Question status unavailable" : available.length !== questions.length ? "Checking questions…" : questions.every((q) => q.state === "answered") ? "All questions answered" : "No questions waiting";
-		const first = pending[0] ?? available[0];
-		const action = (q) => h(QuestionLink, {
-			session,
-			channelId: message.channelId,
-			root: message.id,
-			anchor: q.head.root,
-			operatorAuthor: message.signerId ?? message.authorId
-		}, q.state === "open" ? "Answer in thread" : q.state === "answered" ? "View answer" : "View question");
-		return h("section", {
-			"data-el-choice": "",
-			"data-operator-round": "",
-			className: "el-operator-index",
-			"aria-label": "Operator questions"
-		}, h("style", null, CHOICE_CSS), h("strong", { role: "status" }, heading), first ? h("div", { className: "el-operator-index-line" }, h("span", null, first.entry.subject || first.head.title || `Question ${first.index + 1}`), action(first)) : null, pending.length > 0 && unavailable ? h("small", null, "Some question statuses are unavailable.") : null, available.length > 1 ? h("details", null, h("summary", null, `All ${available.length} questions`), h("ol", null, available.map((q) => h("li", { key: q.entry.d }, q.entry.subject || q.head.title || `Question ${q.index + 1}`, " · ", action(q))))) : null, session && !isOneOf(["restricted", "error"], channel.status) ? questions.map(({ head, entry }) => head ? h(RoundQuestionState, {
-			key: head.d,
-			session,
-			head,
-			message,
-			entry,
-			report
-		}) : null) : null);
-	}
-	function ChannelQuestionShortcut({ session, channelId, threadRootId }) {
-		const [channel, setChannel] = React.useState(loadingPrompts);
-		React.useEffect(() => {
-			setChannel(loadingPrompts);
-			if (session && channelId && !threadRootId) return watchPromptChannel(session, channelId, setChannel);
-		}, [
-			session,
-			channelId,
-			threadRootId
-		]);
-		const candidates = React.useMemo(() => {
-			const result = [];
-			if (!threadRootId && channelId && channel.status === "ready") for (const list of channel.anchors.values()) for (const head of list) {
-				if (head.h !== channelId || head.type !== "buzz.agent_prompt" || head.op !== "create") continue;
-				const prompt = parseAgentPrompt(head.content, head.pubkey);
-				if (operatorOrigin(prompt)) result.push({
-					head,
-					prompt
-				});
-			}
-			return result;
-		}, [
-			channel,
-			channelId,
-			threadRootId
-		]);
-		const [closed, setClosed] = React.useState(/* @__PURE__ */ new Set());
-		React.useEffect(() => {
-			const finalIds = /* @__PURE__ */ new Set();
-			const stops = candidates.map(({ head, prompt }) => watchOperatorProgress(session, head, prompt.raw.operator.round, (lines) => {
-				const final = operatorDisplayState("open", lines) !== "open";
-				if (final === finalIds.has(head.id)) return;
-				if (final) finalIds.add(head.id);
-				else finalIds.delete(head.id);
-				setClosed(new Set(finalIds));
-			}));
-			setClosed(new Set(finalIds));
-			return () => {
-				for (const stop of stops) stop?.();
-			};
-		}, [session, candidates]);
-		const open = candidates.filter(({ head }) => !closed.has(head.id));
-		if (!open.length) return null;
-		open.sort((a, b) => a.head.createdAt - b.head.createdAt || a.head.id.localeCompare(b.head.id));
-		const oldest = open[0];
-		const root = oldest.prompt.raw.operator.round;
-		return h("div", {
-			"data-el-choice": "",
-			className: "el-operator-shortcut"
-		}, h("style", null, CHOICE_CSS), h("strong", { role: "status" }, `${open.length} blocking question${open.length === 1 ? "" : "s"}`), h(QuestionLink, {
-			session,
-			channelId,
-			root,
-			anchor: oldest.head.root,
-			operatorAuthor: oldest.head.pubkey
-		}, "Answer in thread"));
-	}
-	function OperatorRound({ message }) {
-		const connection = messageSession({
-			react: React,
-			service: ctx.relay
-		});
-		return h(OperatorRoundBody, {
-			key: `${connection.scope}:${connection.generation}:${message.id}`,
-			session: connection.status === "ready" ? connection.session : null,
-			message
-		});
-	}
-	function operatorAnchor(message) {
-		const content = message?.sourceContent ?? message?.content;
-		if (!HEX_64$1.test(message?.id ?? "") || typeof content !== "string") return null;
-		const marker = /(?:^|\n)<!-- enrichlayer\.operator\.question\.v1 ([a-f0-9-]{36}) -->\s*$/i.exec(content);
-		if (marker && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(marker[1])) return {
-			d: marker[1],
-			fallback: content.slice(0, marker.index).trimEnd()
-		};
-		if (/^Question [1-9]\d? · [^\n]/.test(content) || /^Q[1-9]\d? of [1-9]\d? · [^\n]+\n/.test(content) && /\nReply `[1-9]\d?A` in this thread, or reply to this message with an option label/.test(content)) return { fallback: content };
-		return null;
 	}
 	function AnchorText({ children }) {
 		return h("p", { style: {
@@ -3194,11 +4134,7 @@ function apply(ctx) {
 		});
 	}
 	function PromptRow({ message, session, prompt, compact, anchor }) {
-		const [channel, setChannel] = React.useState(loadingPrompts);
-		React.useEffect(() => {
-			setChannel(loadingPrompts);
-			if (session) return watchPromptChannel(session, message.channelId, setChannel);
-		}, [session, message.channelId]);
+		const channel = usePromptChannel(session, message.channelId);
 		const anchors = session && channel.anchors.get(message.id);
 		const heads = anchors?.filter((head) => head.type === "buzz.agent_prompt" && (!anchor?.d || head.d === anchor.d));
 		if (anchor) {
@@ -3230,14 +4166,11 @@ function apply(ctx) {
 		});
 	}
 	function ChoiceMessage({ message, compact = false }) {
-		const connection = messageSession({
-			react: React,
-			service: ctx.relay
-		});
-		const session = connection.status === "ready" ? connection.session : null;
+		const connection = useConnection();
+		const session = readySession(connection);
 		const prompt = parseChoice(message.sourceContent ?? message.content);
 		return h(PromptRow, {
-			key: `${connection.scope}:${connection.generation}:${message.id}`,
+			key: connectionKey(connection, message.id),
 			message,
 			session,
 			prompt,
@@ -3245,14 +4178,11 @@ function apply(ctx) {
 		});
 	}
 	function OperatorQuestionMessage({ message }) {
-		const connection = messageSession({
-			react: React,
-			service: ctx.relay
-		});
+		const connection = useConnection();
 		return h(PromptRow, {
-			key: `${connection.scope}:${connection.generation}:${message.id}`,
+			key: connectionKey(connection, message.id),
 			message,
-			session: connection.status === "ready" ? connection.session : null,
+			session: readySession(connection),
 			anchor: operatorAnchor(message)
 		});
 	}
@@ -3263,1262 +4193,19 @@ function apply(ctx) {
 			session
 		});
 	}
-	function askEntry(event) {
-		return {
-			id: event.id,
-			author: event.pubkey,
-			content: event.content,
-			at: event.created_at
-		};
-	}
-	function LegacyChoice({ message, session, prompt, artifact, receipt, compact = false }) {
-		const [selected, setSelected] = React.useState([]);
-		const [other, setOther] = React.useState("");
-		const [queued, setQueued] = React.useState(false);
-		const [error, setError] = React.useState("");
-		const [sending, setSending] = React.useState(false);
-		const [delivery, setDelivery] = React.useState("");
-		const [events, setEvents] = React.useState(emptyThreadEvents);
-		const [exact, setExact] = React.useState(null);
-		const [sentAt, setSentAt] = React.useState(0);
-		const [now, setNow] = React.useState(() => Date.now());
-		const [windowRead, setWindowRead] = React.useState(false);
-		const [stateEvents, setStateEvents] = React.useState(emptyThreadEvents);
-		const outgoing = React.useRef(null);
-		const statusRef = React.useRef(null);
-		const focusAfterAnswer = React.useRef(false);
-		const root = message.threadRootId ?? message.id;
-		const coding = Boolean(message.threadRootId && prompt.kind === "question" && UUID.test(prompt.id));
-		const reanswer = prompt.kind === "question" && !coding;
-		const author = message.signerId ?? message.authorId;
-		React.useEffect(() => {
-			if (!session?.observe || !coding && !HEX_64$1.test(root)) return;
-			let stop;
-			try {
-				stop = watchChoiceThread(session, message.channelId, root, (rows) => {
-					setEvents(rows);
-					setWindowRead(true);
-				});
-			} catch (cause) {
-				if (coding) setError(cause instanceof Error ? cause.message : String(cause));
-			}
-			return () => {
-				stop?.();
-				setWindowRead(false);
-			};
-		}, [
-			session,
-			message.channelId,
-			root,
-			coding
-		]);
-		const needStates = Boolean(session?.observe && windowRead && HEX_64$1.test(message.id) && HEX_64$1.test(author ?? "") && !events.some((event) => event.id === message.id));
-		React.useEffect(() => {
-			setStateEvents(emptyThreadEvents);
-			if (!needStates || !session || !author) return;
-			try {
-				return watchAskStates(session, message.channelId, message.id, author, setStateEvents);
-			} catch {}
-		}, [
-			session,
-			message.channelId,
-			message.id,
-			author,
-			needStates
-		]);
-		const stateSources = new Map([...events, ...stateEvents].filter(deliveredEvent).map((event) => [event.id, event]));
-		const stateLines = askStateLines(message.id, author, [...stateSources.values()].map(askEntry));
-		const final = askFinalState(stateLines);
-		const localAnchor = events.find((event) => event.id === message.id && deliveredEvent(event));
-		const verified = exact?.receiptId === receipt?.id ? exact?.events : null;
-		const anchor = localAnchor ?? verified?.find((event) => event.id === message.id);
-		const answerId = receipt && anchor && acceptedCodingAnswerId(receipt, anchor);
-		const chosenEvent = answerId && (events.find((event) => event.id === answerId && deliveredEvent(event)) ?? verified?.find((event) => event.id === answerId));
-		const matchingReply = !anchor && events.some((event) => parseChoiceResponse(event.content)?.promptId === prompt.id);
-		const needExact = Boolean(coding && (!anchor && (receipt || matchingReply) || answerId && !chosenEvent));
-		React.useEffect(() => {
-			if (!needExact || !session) return;
-			let live = true;
-			const resolve = async () => {
-				const lookup = (ids) => readConfirmed(session, [{
-					ids,
-					kinds: [9],
-					"#h": [message.channelId],
-					limit: ids.length
-				}]);
-				const source = localAnchor ?? (await lookup([message.id])).find((event) => event.id === message.id);
-				const id = source && receipt && acceptedCodingAnswerId(receipt, source);
-				const rows = source ? [source] : [];
-				if (id) rows.push(...await lookup([id]));
-				if (live) setExact({
-					receiptId: receipt?.id,
-					events: rows
-				});
-			};
-			resolve().catch((cause) => {
-				if (live) setError(cause instanceof Error ? cause.message : String(cause));
-			});
-			return () => {
-				live = false;
-			};
-		}, [
-			session,
-			needExact,
-			localAnchor?.id,
-			receipt?.id,
-			message.channelId,
-			message.id
-		]);
-		const answer = chosenEvent && codingAnswerFromEvent(chosenEvent, anchor, prompt);
-		const candidate = coding && anchor && !answerId && events.filter(deliveredEvent).sort((a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id)).map((event) => codingAnswerFromEvent(event, anchor, prompt)).find(Boolean);
-		const previous = coding && anchor && events.filter((event) => !deliveredEvent(event) && event.pubkey === session?.viewer && codingAnswerFromEvent(event, anchor, prompt)).sort((a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id))[0];
-		const outstanding = !outgoing.current && previous && previous.delivery !== "failed" ? previous : null;
-		const ackAt = sentAt || (outstanding ? outstanding.created_at * 1e3 : 0);
-		const closed = Boolean(final);
-		React.useEffect(() => {
-			if (!reanswer || !ackAt || closed) return;
-			const wait = ackAt + 6e4 - Date.now();
-			if (wait <= 0) {
-				setNow(Date.now());
-				return;
-			}
-			const timer = setTimeout(() => setNow(Date.now()), wait + 20);
-			return () => clearTimeout(timer);
-		}, [
-			reanswer,
-			ackAt,
-			closed
-		]);
-		React.useLayoutEffect(() => {
-			if (!focusAfterAnswer.current || !statusRef.current) return;
-			statusRef.current.focus({ preventScroll: true });
-			focusAfterAnswer.current = false;
-		}, [
-			queued,
-			answer ? answer.answerEvent : void 0,
-			candidate ? candidate.answerEvent : void 0
-		]);
-		const result = answer || candidate;
-		if (result) {
-			const who = result.respondent === session?.viewer ? "you" : `${result.respondent.slice(0, 8)}…`;
-			return h("article", { "data-el-choice": "" }, h("style", null, CHOICE_CSS + buzz_components_default), h("div", { className: "el-choice-title" }, h(CodingIcon), prompt.title), h("p", {
-				key: "queued",
-				role: "status",
-				tabIndex: -1,
-				ref: statusRef
-			}, answer ? `Answered by ${who}` : `Submitted by ${who} · awaiting agent confirmation`), h("p", null, result.answer));
-		}
-		if (answerId && !answer) return h("article", { "data-el-choice": "" }, h("p", null, prompt.title), h("p", { role: verified || error ? "alert" : "status" }, verified || error ? "The recorded answer could not be verified." : "Loading the recorded answer…"));
-		const shownDelivery = delivery || (outstanding?.delivery === "sending" ? "queued" : outstanding?.delivery);
-		async function checkDelivery() {
-			const attempt = outgoing.current ?? outstanding;
-			if (!attempt || !session) return;
-			try {
-				const recorded = (await readConfirmed(session, [{
-					ids: [attempt.id],
-					kinds: [9],
-					"#h": [message.channelId],
-					limit: 1
-				}])).some((event) => event.id === attempt.id && event.pubkey === session.viewer && inCodingThread(event, message.channelId, root) && event.content === attempt.content);
-				outgoing.current = attempt;
-				setQueued(true);
-				setDelivery(recorded ? "sent" : "unknown");
-			} catch {
-				setDelivery("unknown");
-			}
-		}
-		async function send(options) {
-			if (!session) {
-				setError("Buzz is not connected.");
-				return;
-			}
-			if (sending || closed || (reanswer ? queued && delivery === "unknown" : outgoing.current || outstanding)) return;
-			if (reanswer) outgoing.current = null;
-			setSending(true);
-			setError("");
-			try {
-				if (!HEX_64$1.test(root)) throw new Error("The prompt has no valid thread root.");
-				const recipients = HEX_64$1.test(message.authorId) ? [message.authorId] : [];
-				const content = choiceResponse(prompt, options, other);
-				const enqueue = () => {
-					const id = coding ? session.messages.reply(message.channelId, root, content, recipients, [], message.id) : session.messages.reply(message.channelId, root, content, recipients);
-					outgoing.current = {
-						id,
-						content
-					};
-					setSentAt(Date.now());
-					focusAfterAnswer.current = true;
-					setSelected(options);
-					setQueued(true);
-					setDelivery("queued");
-					return id;
-				};
-				if (session.outbox) {
-					await waitForOutboxDelivery(session.outbox, enqueue);
-					setDelivery("sent");
-				} else enqueue();
-			} catch (cause) {
-				if (outgoing.current && deliveryOf(cause) !== "failed") await checkDelivery();
-				else {
-					outgoing.current = null;
-					setQueued(false);
-					setError(cause instanceof Error ? cause.message : "The answer could not be sent.");
-				}
-			} finally {
-				setSending(false);
-			}
-		}
-		function toggle(option) {
-			setQueued(false);
-			setSelected((current) => current.includes(option) ? current.filter((value) => value !== option) : [...current, option]);
-		}
-		const controlsDisabled = sending || closed || (reanswer ? queued && delivery === "unknown" : queued || Boolean(outstanding));
-		const waiting = !controlsDisabled && !queued && session?.viewer !== message.authorId && (coding || prompt.kind === "question");
-		const lettered = letteredChoice(prompt);
-		const bodyText = compact ? null : choiceQuestionText(prompt);
-		const shownLines = compact ? stateLines.slice(-1) : stateLines;
-		const children = [
-			h("style", { key: "styles" }, CHOICE_CSS + buzz_components_default),
-			final || waiting ? h("small", {
-				key: "needs-answer",
-				className: "el-choice-badge",
-				"data-state": final ? final.state : "open"
-			}, final ? askStateLabel(final.state) : "Needs an answer") : null,
-			h("div", {
-				key: "title",
-				className: "el-choice-title",
-				style: {
-					whiteSpace: "pre-wrap",
-					overflowWrap: "anywhere"
-				}
-			}, h(CodingIcon), prompt.title),
-			bodyText ? h("p", {
-				key: "body",
-				className: "el-choice-body"
-			}, bodyText) : null,
-			h("div", {
-				key: "options",
-				role: "group",
-				"aria-label": prompt.multiple ? "Choose one or more answers" : "Choose an answer",
-				className: "el-choice-options"
-			}, prompt.options.map((option) => {
-				const active = selected.includes(option.id);
-				return h("button", {
-					key: option.id,
-					type: "button",
-					"aria-pressed": prompt.multiple ? active : void 0,
-					disabled: controlsDisabled,
-					"data-selected": active ? "true" : void 0,
-					"data-intent": prompt.kind === "permission" && /^(allow|deny)$/.test(option.id) ? option.id : void 0,
-					"aria-label": lettered ? `${option.id.toUpperCase()}. ${option.label}${option.recommended === true ? ", recommended" : ""}` : void 0,
-					onClick: () => prompt.multiple ? toggle(option.id) : send([option.id])
-				}, lettered ? h("span", { className: "el-choice-letter" }, option.id.toUpperCase()) : null, option.label, option.recommended === true ? h("span", { className: "el-choice-recommended" }, "recommended") : null);
-			}), prompt.allowOther && h("button", {
-				key: "other",
-				type: "button",
-				"aria-pressed": prompt.multiple ? selected.includes("other") : void 0,
-				disabled: controlsDisabled,
-				"data-selected": selected.includes("other") ? "true" : void 0,
-				onClick: () => prompt.multiple ? toggle("other") : setSelected(["other"])
-			}, "Other…"))
-		];
-		if (shownLines.length) children.push(h("ol", {
-			key: "states",
-			className: "el-choice-states",
-			"aria-label": "What happened to this question"
-		}, shownLines.map((line) => h("li", {
-			key: line.id,
-			"data-state": line.state
-		}, line.text))));
-		if (artifact.status === "error") children.push(h("p", {
-			key: "artifact-error",
-			role: "alert"
-		}, `Shared answer state is unavailable (${artifact.message}). Answers will use the visible !choose reply instead.`));
-		if (selected.includes("other")) children.push(h("label", {
-			key: "other-input",
-			className: "el-choice-other-field"
-		}, "Other answer", h("textarea", {
-			rows: 3,
-			maxLength: 4e3,
-			value: other,
-			disabled: controlsDisabled,
-			"aria-label": "Other answer",
-			placeholder: "Write your answer…",
-			onInput: (event) => {
-				setOther(event.currentTarget.value);
-				setQueued(false);
-			}
-		})));
-		if (prompt.multiple || selected.includes("other")) children.push(h("button", {
-			key: "submit",
-			type: "button",
-			disabled: controlsDisabled || !selected.length || selected.includes("other") && !other.trim(),
-			onClick: () => send(selected),
-			"data-primary": "",
-			style: { marginTop: "12px" }
-		}, sending ? "Queueing answer…" : "Send answer"));
-		if (!closed && (queued || outstanding)) children.push(h("p", {
-			key: "queued",
-			role: "status",
-			tabIndex: -1,
-			ref: statusRef
-		}, shownDelivery === "unknown" ? "Delivery is unconfirmed." : reanswer ? choiceAckText(ackAt, Math.max(now, ackAt), shownDelivery) : shownDelivery === "sent" ? "Answer sent in this thread." : "Answer queued in this thread. ", shownDelivery === "unknown" ? h("button", {
-			type: "button",
-			onClick: () => void checkDelivery()
-		}, "Check delivery") : !reanswer && !coding && !sending ? h("button", {
-			type: "button",
-			className: "el-choice-again",
-			onClick: () => {
-				outgoing.current = null;
-				setQueued(false);
-			}
-		}, "Choose again") : null));
-		const failure = error || !queued && previous && previous.delivery === "failed" && previous.error;
-		if (failure) children.push(h("p", {
-			key: "error",
-			role: "alert"
-		}, failure));
-		if (!compact) children.push(h("details", { key: "fallback" }, h("summary", null, "Text/mobile command"), h("code", { style: { overflowWrap: "anywhere" } }, `!choose ${prompt.id} ${prompt.options[0].id}`)));
-		return h("article", {
-			"data-el-choice": "",
-			"aria-label": `${prompt.kind} choice`
-		}, children);
-	}
-	const STEP_LABELS = {
-		pending: "To do",
-		in_progress: "In progress",
-		blocked: "Blocked",
-		skipped: "Skipped",
-		done: "Done"
+	return {
+		useSharedPrompt,
+		ChoiceMessage,
+		OperatorQuestionMessage,
+		NativePromptAccessory
 	};
-	function planCounts(items) {
-		const done = items.filter((item) => item.status === "done").length;
-		const skipped = items.filter((item) => item.status === "skipped").length;
-		return {
-			done,
-			skipped,
-			counted: items.length - skipped
-		};
-	}
-	function planTimeLabel(iso) {
-		const time = new Date(iso);
-		const today = time.toDateString() === (/* @__PURE__ */ new Date()).toDateString();
-		return h("time", {
-			dateTime: iso,
-			title: time.toLocaleString()
-		}, today ? time.toLocaleTimeString([], {
-			hour: "numeric",
-			minute: "2-digit"
-		}) : time.toLocaleString([], {
-			month: "short",
-			day: "numeric",
-			hour: "numeric",
-			minute: "2-digit"
-		}));
-	}
-	function PlanIssueLink({ issue }) {
-		const [error, setError] = React.useState("");
-		const connection = messageSession({
-			react: React,
-			service: ctx.relay
-		});
-		const viewer = connection?.session?.viewer;
-		const scope = connection?.scope;
-		const suffix = ":" + viewer;
-		if (!ctx.navigation?.open || connection?.status !== "ready" || !isHex64(viewer) || typeof scope !== "string" || !scope.endsWith(suffix)) return h("span", { className: "el-step-key" }, issue);
-		const open = async () => {
-			setError("");
-			const current = ctx.relay.snapshot();
-			if (current.status !== "ready" || current.scope !== scope || current.session !== connection.session) {
-				setError("Return to this community to open the issue.");
-				return;
-			}
-			try {
-				const result = await ctx.navigation.open({
-					version: 1,
-					kind: "plugin",
-					pluginId: "enrichlayer.linear",
-					pageId: "issues",
-					params: { issue },
-					scope: {
-						communityOrigin: scope.slice(0, -suffix.length),
-						viewer
-					}
-				});
-				if (result?.status !== "opened") setError(result?.reason || "Buzz could not open the issue.");
-			} catch {
-				setError("Buzz could not open the issue.");
-			}
-		};
-		return h(React.Fragment, null, h("button", {
-			type: "button",
-			className: "el-step-key el-step-link",
-			"aria-label": `Open issue ${issue}`,
-			onClick: open
-		}, issue), error && h("span", { role: "alert" }, " ", error));
-	}
-	function PlanSteps({ items }) {
-		return h("ol", { className: "el-work-plan-steps" }, items.map((item, index) => {
-			const line = [h("span", { key: "title" }, item.text), h("small", { key: "state" }, STEP_LABELS[item.status])];
-			const more = [item.status === "blocked" && item.blocker && h("p", { key: "blocker" }, h("strong", null, "Blocked by "), item.blocker.what, item.blocker.issue && " · ", item.blocker.issue && h(PlanIssueLink, { issue: item.blocker.issue })), item.criterion && h("p", { key: "criterion" }, h("strong", null, "Done when "), item.criterion)].filter(Boolean);
-			return h("li", {
-				key: item.text + ":" + index,
-				"data-state": item.status
-			}, more.length ? h("details", null, h("summary", null, line), more) : line);
-		}));
-	}
-	function PanelStep({ item, index, session, channelId, root, onEvidence, messageLink }) {
-		const [open, setOpen] = React.useState(false);
-		const [opened, setOpened] = React.useState(false);
-		const evidence = item.evidence ?? [];
-		const head = [
-			h("span", {
-				key: "n",
-				className: "el-step-n"
-			}, h("span", { className: "el-sr" }, "Step "), index + 1, h("span", { className: "el-sr" }, ":")),
-			h("span", {
-				key: "title",
-				className: "el-step-title"
-			}, item.text),
-			h("span", {
-				key: "state",
-				className: "el-step-badge"
-			}, STEP_LABELS[item.status])
-		];
-		const issue = (key) => key ? [" · ", h(PlanIssueLink, {
-			key: "issue",
-			issue: key
-		})] : null;
-		const body = [
-			item.status === "blocked" && item.blocker && h("p", {
-				key: "blocker",
-				className: "el-step-blocker"
-			}, h("span", null, "Blocked by"), " ", item.blocker.what, item.blocker.note ? " — " + item.blocker.note : null, issue(item.blocker.issue), item.blocker.since ? [" · since ", h(React.Fragment, { key: "t" }, planTimeLabel(item.blocker.since))] : null),
-			onEvidence && evidence.length > 0 && h("div", {
-				key: "evidence",
-				className: "el-step-evidence",
-				role: "group",
-				"aria-label": "Evidence"
-			}, evidence.map((ref, i) => h("button", {
-				type: "button",
-				key: i,
-				onClick: () => onEvidence(ref, {
-					index,
-					title: item.text
-				})
-			}, ref.label ?? "Open " + ref.kind + (evidence.length > 1 ? " " + (i + 1) : "")))),
-			item.questionEvent && h(StepQuestion, {
-				key: "question",
-				session,
-				channelId,
-				root,
-				messageId: item.questionEvent,
-				messageLink
-			}),
-			item.status !== "done" && item.status !== "skipped" && (item.waits ?? []).map((wait, i) => {
-				const overdue = wait.until && Date.parse(wait.until) < Date.now();
-				return h("p", {
-					key: "wait" + i,
-					className: "el-step-wait",
-					"data-overdue": overdue ? "" : void 0
-				}, h("span", null, overdue ? "Overdue" : "Waiting on"), " ", wait.what, wait.note ? " — " + wait.note : null, issue(wait.issue), wait.until ? [" · due ", h(React.Fragment, { key: "t" }, planTimeLabel(wait.until))] : wait.since ? [" · since ", h(React.Fragment, { key: "t" }, planTimeLabel(wait.since))] : null);
-			}),
-			item.criterion && h("p", {
-				key: "criterion",
-				className: "el-step-criterion"
-			}, h("span", null, "Done when"), " ", item.criterion),
-			item.detail && h("p", {
-				key: "detail",
-				className: "el-step-detail"
-			}, item.detail),
-			item.results !== void 0 && item.results.length > 0 && h("ul", {
-				key: "results",
-				className: "el-step-results",
-				"aria-label": "Results"
-			}, item.results.map((result, i) => h("li", { key: i }, result.url ? h("a", {
-				href: result.url,
-				target: "_blank",
-				rel: "noopener noreferrer"
-			}, result.title, h("span", { className: "el-sr" }, " (opens in a new tab)")) : result.title, result.note ? " — " + result.note : null))),
-			item.issue && h("p", {
-				key: "issue",
-				className: "el-step-issue"
-			}, h("span", null, "Issue"), " ", h("span", { className: "el-step-key" }, item.issue))
-		].flat().filter(Boolean);
-		if ((item.status === "done" || item.status === "skipped") && body.length) return h("li", { "data-state": item.status }, h("details", {
-			className: "el-step-fold",
-			open,
-			onToggle: (event) => {
-				setOpen(event.currentTarget.open);
-				if (event.currentTarget.open) setOpened(true);
-			}
-		}, h("summary", { className: "el-step-head" }, head), opened ? h("div", { className: "el-step-body" }, body) : null));
-		return h("li", { "data-state": item.status }, h("div", { className: "el-step-head" }, head), body.length ? h("div", { className: "el-step-body" }, body) : null);
-	}
-	function StepQuestion({ session, channelId, root, messageId, messageLink }) {
-		const { snapshot } = useThreadRead(session, channelId, messageId, true);
-		const row = snapshot?.targetStatus === "ready" ? snapshot.target : null;
-		const valid = row && row.id === messageId && row.channelId === channelId && (row.threadRootId ?? row.id) === root && parseChoice(row.sourceContent ?? row.content);
-		return h("div", { className: "el-step-question" }, valid ? h(ChoiceMessage, { message: row }) : snapshot && snapshot.targetStatus !== "loading" ? h("p", { role: "status" }, "This question is not available in the panel.") : null, messageLink && h("a", {
-			className: "el-step-question-link",
-			...messageLink(messageId)
-		}, "View question in chat"));
-	}
-	function threadTitle(row) {
-		const line = String(row?.sourceContent ?? row?.content ?? "").replace(/<!--[\s\S]*?-->/g, "").split("\n").map((text) => text.replace(/<\/?[A-Za-z][^<>]*>/g, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*(?:[#>*+-]+\s*|\d+[.)]\s+)(?:\[[ xX]\]\s+)?/, "").replace(/[*`]|(^|\W)_+|_+(?=\W|$)/g, "$1").trim()).find(Boolean);
-		return line ? line.length > 120 ? line.slice(0, 119) + "…" : line : null;
-	}
-	function updatedAt(row) {
-		const value = [row?.editedAt, row?.createdAt].filter((time) => typeof time === "number" && Number.isFinite(time)).sort((a, b) => b - a)[0];
-		return value === void 0 ? null : new Date(value < 0xe8d4a51000 ? value * 1e3 : value);
-	}
-	function WorkNow({ title, items, updated }) {
-		const { done, skipped, counted } = planCounts(items);
-		const currentIndex = items.findIndex((item) => item.status === "in_progress");
-		const blockedIndex = items.findIndex((item) => item.status === "blocked");
-		const nextIndex = items.findIndex((item) => item.status === "pending");
-		const focus = currentIndex >= 0 ? ["Working on", currentIndex] : blockedIndex >= 0 ? ["Blocked at", blockedIndex] : nextIndex >= 0 ? ["Next", nextIndex] : null;
-		const blocked = items.filter((item) => item.status === "blocked").length;
-		const progress = counted === 0 ? "All steps skipped" : done === counted ? "All steps done" : `${done} of ${counted} steps done`;
-		return h("header", { className: "el-work-now" }, title ? h("h2", null, title) : null, h("p", { className: "el-work-progress" }, h("strong", null, progress), skipped && counted ? ` · ${skipped} skipped` : null, updated ? h(React.Fragment, null, " · Updated ", h("time", {
-			dateTime: updated.toISOString(),
-			title: updated.toLocaleString()
-		}, updated.toLocaleTimeString([], {
-			hour: "numeric",
-			minute: "2-digit"
-		}))) : null), counted ? h("progress", {
-			max: counted,
-			value: done,
-			"aria-hidden": true
-		}) : null, focus ? h("p", {
-			className: "el-work-focus",
-			"data-blocked": focus[0] === "Blocked at" ? "" : void 0
-		}, h("span", null, focus[0]), ` step ${focus[1] + 1}`) : null, blocked && focus?.[0] !== "Blocked at" ? h("p", {
-			className: "el-work-focus",
-			"data-blocked": ""
-		}, h("span", null, blocked === 1 ? "Blocked" : `${blocked} blocked`), ` · step ${blockedIndex + 1}`) : null);
-	}
-	function PlanSummary({ items, expanded = false, onEvidence, messageLink, panel, title, updated }) {
-		const current = items.find((item) => item.status === "in_progress");
-		const { done, counted } = planCounts(items);
-		const [open, setOpen] = React.useState(expanded);
-		if (panel) return h("section", {
-			className: "el-work-plan",
-			"data-el-choice": "",
-			"aria-label": "Work plan"
-		}, h("style", null, CHOICE_CSS), h(WorkNow, {
-			title,
-			items,
-			updated
-		}), h("ol", {
-			className: "el-work-plan-steps",
-			role: "list"
-		}, items.map((item, index) => h(PanelStep, {
-			key: item.text + ":" + index,
-			item,
-			index,
-			session: panel.session,
-			channelId: panel.channelId,
-			root: panel.root,
-			onEvidence,
-			messageLink
-		}))));
-		return h("details", {
-			className: "el-work-plan",
-			"data-el-choice": "",
-			"data-compact-work-plan": expanded ? void 0 : "",
-			open,
-			onToggle: (event) => setOpen(event.currentTarget.open)
-		}, h("style", null, CHOICE_CSS), h("summary", null, h("strong", null, "Work plan"), " · ", counted ? `${done} of ${counted} done` : "all skipped", current && !open ? h("span", { className: "el-work-plan-current" }, "Now: ", current.text) : null), h(PlanSteps, { items }));
-	}
-	function PlanMessage({ message }) {
-		const items = parseCodingPlan(message.sourceContent ?? message.content);
-		return items ? h(PlanSummary, {
-			items,
-			expanded: true
-		}) : null;
-	}
-	function useThreadRead(session, channelId, messageId, exact) {
-		const [snapshot, setSnapshot] = React.useState(null);
-		const reader = React.useRef(null);
-		React.useEffect(() => {
-			if (!messageId) return;
-			const view = session.thread(channelId, messageId, { exact });
-			reader.current = view;
-			const update = () => setSnapshot(view.snapshot());
-			const stop = view.subscribe(update);
-			update();
-			view.refresh().catch(() => {});
-			return () => {
-				stop();
-				reader.current = null;
-				view.dispose();
-			};
-		}, [
-			session,
-			channelId,
-			messageId,
-			exact
-		]);
-		return {
-			snapshot,
-			reader
-		};
-	}
-	function RetainedPlan({ session, channelId, root, anchor, panel, onEvidence, messageLink, title }) {
-		const { snapshot } = useThreadRead(session, channelId, anchor.id, true);
-		if (snapshot?.targetStatus === "error" || snapshot?.status === "error") return h("small", { role: "status" }, "Could not refresh the work plan. Open its message in the thread.");
-		const row = snapshot?.targetStatus === "ready" && snapshot.target;
-		if (!row || row.id !== anchor.id || row.authorId !== anchor.pubkey || row.channelId !== channelId || row.threadRootId !== root) return panel ? h("p", { role: "status" }, !snapshot || snapshot.targetStatus === "loading" ? "Loading checklist…" : "This checklist is no longer available.") : null;
-		const items = parseCodingPlan(row.sourceContent ?? row.content);
-		return items ? h(PlanSummary, {
-			items,
-			expanded: panel,
-			onEvidence,
-			messageLink,
-			title,
-			updated: panel ? updatedAt(row) : null,
-			panel: panel ? {
-				session,
-				channelId,
-				root
-			} : null
-		}) : panel ? h("p", null, "This message no longer contains a checklist.") : null;
-	}
-	const captureDrafts = /* @__PURE__ */ new WeakMap();
-	function captureStore(session) {
-		const existing = captureDrafts.get(session);
-		if (existing) return existing;
-		const drafts = /* @__PURE__ */ new Map(), listeners = /* @__PURE__ */ new Set();
-		const store = {
-			get: (key) => drafts.get(key),
-			set(key, value) {
-				if (value) drafts.set(key, value);
-				else drafts.delete(key);
-				for (const listener of listeners) listener();
-			},
-			subscribe(listener) {
-				listeners.add(listener);
-				return () => listeners.delete(listener);
-			}
-		};
-		captureDrafts.set(session, store);
-		return store;
-	}
-	function CaptureDiscussion({ session, channelId, root, item, media, reader, description }) {
-		const store = captureStore(session);
-		const key = JSON.stringify([
-			channelId,
-			root,
-			item.key
-		]);
-		const draft = React.useSyncExternalStore(store.subscribe, () => store.get(key));
-		const [notice, setNotice] = React.useState("");
-		const trigger = React.useRef(null), input = React.useRef(null), focus = React.useRef(null);
-		const active = draft?.state === "editing";
-		function begin() {
-			if (store.get(key)) return;
-			const video = item.kind === "video" && media.current;
-			if (video && !video.paused) video.pause();
-			const seconds = video && Number.isFinite(video.currentTime) ? video.currentTime : null;
-			setNotice("");
-			focus.current = "draft";
-			store.set(key, {
-				state: "editing",
-				text: "",
-				seconds
-			});
-		}
-		React.useLayoutEffect(() => {
-			if (focus.current === "draft" && active) input.current?.focus();
-			if (focus.current === "trigger" && !draft) trigger.current?.focus();
-			focus.current = null;
-		}, [active, Boolean(draft)]);
-		function delivered(id) {
-			if (store.get(key)?.id !== id) return;
-			store.set(key, void 0);
-			setNotice("Reply sent.");
-		}
-		async function checkDelivery(entry) {
-			try {
-				if ((await readConfirmed(session, [{
-					ids: [entry.id],
-					kinds: [9],
-					"#h": [channelId],
-					limit: 1
-				}])).some((event) => event.id === entry.id && event.pubkey === session.viewer)) {
-					delivered(entry.id);
-					return;
-				}
-			} catch {}
-			if (store.get(key)?.id !== entry.id) return;
-			const pending = session.outbox?.snapshot().find((event) => event.event.id === entry.id);
-			if (pending?.delivery === "failed" || pending?.refused) {
-				setNotice(pending.error || "Buzz could not send this reply.");
-				store.set(key, {
-					text: entry.text,
-					seconds: entry.seconds,
-					state: "editing"
-				});
-			} else store.set(key, {
-				...entry,
-				state: "unknown"
-			});
-		}
-		async function send(event) {
-			event.preventDefault();
-			const current = store.get(key);
-			if (!current || current.state !== "editing" || !current.text.trim()) return;
-			const source = reader.current?.snapshot();
-			const row = source?.target;
-			if (ctx.relay.snapshot().session !== session || source?.status === "error" || source?.targetStatus !== "ready" || row?.id !== item.messageId || row.audience === "agents" || row.channelId !== channelId || (row.threadRootId ?? row.id) !== root || uniqueCaptureKind(row, item.url) !== item.kind) {
-				setNotice("This capture is no longer available to reply to.");
-				return;
-			}
-			const content = (current.seconds === null ? "" : "[" + captureTime(current.seconds) + "] ") + current.text.trim();
-			let id;
-			const enqueue = () => {
-				const mentions = HEX_64$1.test(row.authorId) && row.authorId !== session.viewer ? [row.authorId] : [];
-				id = session.messages.reply(channelId, root, content, mentions, [], row.id, [], {}, item.url);
-				store.set(key, {
-					...current,
-					state: "sending",
-					id
-				});
-				return id;
-			};
-			try {
-				setNotice("");
-				store.set(key, {
-					...current,
-					state: "sending"
-				});
-				if (session.outbox) {
-					await waitForOutboxDelivery(session.outbox, enqueue);
-					delivered(id);
-				} else {
-					const queued = enqueue();
-					store.set(key, {
-						...current,
-						state: "queued",
-						id: queued
-					});
-				}
-			} catch (error) {
-				if (id && deliveryOf(error) !== "failed") {
-					await checkDelivery({
-						...current,
-						id
-					});
-					return;
-				}
-				store.set(key, {
-					...current,
-					state: "editing"
-				});
-				setNotice(String(messageOf(error) || "Buzz could not send the reply."));
-			}
-		}
-		if (!draft) return h(React.Fragment, null, h("button", {
-			type: "button",
-			ref: trigger,
-			onClick: begin,
-			"aria-label": `Discuss ${description || item.label}`
-		}, "Discuss this capture"), notice && h("small", { role: "status" }, notice));
-		if (!active) return h("p", { role: "status" }, draft.state === "unknown" ? "Buzz has not confirmed this reply. " : draft.state === "queued" ? "Reply queued in Buzz. " : "Sending reply…", (draft.state === "queued" || draft.state === "unknown") && h("button", {
-			type: "button",
-			onClick: () => checkDelivery(draft)
-		}, "Check delivery"));
-		return h("form", {
-			className: "el-capture-discussion",
-			onSubmit: send
-		}, h("label", null, "Reply about ", item.label, draft.seconds !== null ? " at " + captureTime(draft.seconds) : "", h("textarea", {
-			ref: input,
-			rows: 3,
-			maxLength: 8e3,
-			value: draft.text,
-			onInput: (event) => store.set(key, {
-				...draft,
-				text: event.currentTarget.value
-			})
-		})), h("button", {
-			type: "submit",
-			disabled: !draft.text.trim()
-		}, "Send reply"), h("button", {
-			type: "button",
-			onClick: () => {
-				focus.current = "trigger";
-				store.set(key, void 0);
-				setNotice("");
-			}
-		}, "Cancel"), notice && h("small", { role: "status" }, notice));
-	}
-	function EvidencePreview({ session, channelId, root, item, openMedia, messageLink, documents, snapshot, reader, seconds, description }) {
-		const [failed, setFailed] = React.useState(false);
-		const media = React.useRef(null);
-		const row = snapshot?.targetStatus === "ready" && snapshot.target;
-		if (snapshot?.status === "error" || snapshot?.targetStatus === "error") return h("p", { role: "status" }, "Could not load the attachment. ", h("button", {
-			type: "button",
-			onClick: () => void reader.current?.refresh().catch(() => {})
-		}, "Retry"));
-		if (!row && snapshot?.targetStatus !== "unavailable") return h("p", { role: "status" }, "Loading attachment…");
-		const current = row && row.audience !== "agents" && row.channelId === channelId && (row.id === root || row.threadRootId === root) && row.id === item.messageId && workEvidenceItems(row, documents).find((entry) => entry.key === item.key);
-		if (!current) return h("p", { role: "status" }, "This evidence is no longer available in this thread.");
-		if (current.kind === "review") return h("figure", null, h("figcaption", null, current.label), h("a", {
-			className: "el-evidence-link",
-			href: current.url,
-			target: "_blank",
-			rel: "noopener noreferrer"
-		}, "Open full evidence review"));
-		if (current.kind === "file") return h("figure", null, h("figcaption", null, current.label), h("a", {
-			className: "el-evidence-link",
-			...messageLink?.(row.id)
-		}, "View file in chat"));
-		const attachment = row.attachments.find((file) => file.url === current.url && file.kind === current.kind);
-		if (!attachment) return h("p", { role: "status" }, "This evidence is no longer available in this thread.");
-		const src = session.media(attachment.url);
-		const name = current.label;
-		const caption = description || name;
-		if (!src || failed) return h("p", { role: "status" }, "Buzz could not display ", name, ". ", src && h("button", {
-			type: "button",
-			onClick: () => setFailed(false)
-		}, "Retry preview"));
-		return h("figure", null, h("figcaption", null, caption, attachment.name && !caption.includes(attachment.name) && h("small", { className: "el-evidence-filename" }, attachment.name)), h("div", { className: "el-evidence-actions" }, openMedia && attachment.kind !== "audio" && h("button", {
-			type: "button",
-			onClick: () => openMedia(row.id, attachment)
-		}, "Open in viewer"), ["image", "video"].includes(attachment.kind) && h(CaptureDiscussion, {
-			session,
-			channelId,
-			root,
-			item: current,
-			media,
-			reader,
-			description
-		})), attachment.kind === "image" ? h("img", {
-			src,
-			alt: name,
-			onError: () => setFailed(true)
-		}) : h(attachment.kind, {
-			src,
-			ref: media,
-			controls: true,
-			preload: "metadata",
-			"aria-label": name,
-			onError: () => setFailed(true),
-			onLoadedMetadata: (event) => {
-				const time = seconds ?? captureStore(session).get(JSON.stringify([
-					channelId,
-					root,
-					item.key
-				]))?.seconds;
-				if (time != null && Number.isFinite(time)) event.currentTarget.currentTime = time;
-			}
-		}));
-	}
-	function useCaptureDocuments(session, posts) {
-		const urls = new Set(posts.flatMap((post) => (post.attachments ?? []).filter(isCaptureDocument).map((file) => file.url)));
-		const sources = JSON.stringify([...urls].sort());
-		const [documents, setDocuments] = React.useState(() => /* @__PURE__ */ new Map());
-		const [retry, setRetry] = React.useState(0);
-		const cache = React.useRef(/* @__PURE__ */ new Map());
-		React.useEffect(() => {
-			const controller = new AbortController();
-			const current = cache.current;
-			const wanted = new Set(parseStringList(sources));
-			for (const url of current.keys()) if (!wanted.has(url)) current.delete(url);
-			if (current.size !== documents.size) setDocuments(new Map(current));
-			async function load() {
-				for (const url of wanted) {
-					if (current.has(url)) continue;
-					let doc;
-					try {
-						doc = await readCaptureDocument(session, url, AbortSignal.any([controller.signal, AbortSignal.timeout(12e3)]));
-					} catch {
-						doc = null;
-					}
-					if (controller.signal.aborted) return;
-					current.set(url, doc);
-					setDocuments(new Map(current));
-				}
-			}
-			load();
-			return () => controller.abort();
-		}, [
-			session,
-			sources,
-			retry
-		]);
-		const loading = [...urls].some((url) => !documents.has(url));
-		const failed = [...urls].filter((url) => documents.has(url) && !documents.get(url));
-		function retryMetadata() {
-			for (const url of failed) cache.current.delete(url);
-			setDocuments(new Map(cache.current));
-			setRetry((count) => count + 1);
-		}
-		return {
-			documents,
-			loading,
-			failed,
-			retryMetadata
-		};
-	}
-	function WorkEvidence({ session, channelId, root, openMedia, selection, select, messageLink }) {
-		const { snapshot, reader } = useThreadRead(session, channelId, root, false);
-		const rows = [...snapshot?.replies ?? []].reverse();
-		if (snapshot?.root) rows.push(snapshot.root);
-		const posts = rows.filter((row) => row.channelId === channelId && (row.id === root || row.threadRootId === root) && row.audience !== "agents");
-		const { filter, item } = selection;
-		const exact = useThreadRead(session, channelId, item?.messageId, true);
-		const retained = exact.snapshot?.targetStatus === "ready" && exact.snapshot.target;
-		if (retained && retained.id === item?.messageId && retained.channelId === channelId && retained.audience !== "agents" && (retained.threadRootId === root || retained.id === root) && !posts.some((row) => row.id === retained.id)) posts.push(retained);
-		const { documents, loading, failed, retryMetadata } = useCaptureDocuments(session, posts);
-		const files = posts.flatMap((row) => workEvidenceItems(row, documents));
-		if (item && !files.some((file) => file.key === item.key)) files.push(item);
-		const categories = [...new Set(files.flatMap((file) => file.categories))].sort(evidenceCategoryOrder);
-		const category = isOneOf(categories, filter) || loading ? filter : null;
-		const visible = category ? files.filter((file) => file.categories.includes(category)) : files;
-		const active = visible.find((file) => file.key === item?.key) ?? visible[0];
-		React.useEffect(() => {
-			if (loading) return;
-			if (active?.key !== item?.key || filter !== category || active && item && (active.label !== item.label || active.categories.join() !== item.categories.join())) select({
-				filter: category,
-				item: active ?? null
-			});
-		}, [
-			loading,
-			active?.key,
-			active?.label,
-			active?.categories.join(),
-			category,
-			filter,
-			item,
-			select
-		]);
-		const pickerLabels = evidencePickerLabels(visible, category);
-		const categoryGroups = [["Device", categories.filter((name) => [
-			"Desktop",
-			"Tablet",
-			"Mobile",
-			"iOS simulator"
-		].includes(name))], ["Evidence", categories.filter((name) => ![
-			"Desktop",
-			"Tablet",
-			"Mobile",
-			"iOS simulator"
-		].includes(name))]];
-		const title = snapshot?.root?.id === root && snapshot.root.channelId === channelId && snapshot.root.audience !== "agents" ? threadTitle(snapshot.root) : null;
-		const activeIndex = visible.findIndex((entry) => entry.key === active?.key);
-		const displayLabel = pickerLabels[activeIndex];
-		const description = displayLabel && pickerLabels.filter((label) => label === displayLabel).length > 1 ? `${displayLabel} · item ${activeIndex + 1} of ${visible.length}` : displayLabel;
-		function chooseCategory(next) {
-			select({
-				filter: next,
-				item: !next || active?.categories.includes(next) ? active : files.find((entry) => entry.categories.includes(next))
-			});
-		}
-		return h(React.Fragment, null, title && h("h2", { className: "el-work-thread-name" }, title), categories.some((value) => value !== "Other evidence") && h(React.Fragment, null, h("label", { className: "el-evidence-filter" }, "Filter evidence", h("select", {
-			value: category ?? "",
-			onChange: (e) => chooseCategory(e.currentTarget.value || null)
-		}, h("option", { value: "" }, "All evidence"), categoryGroups.filter(([, values]) => values.length).map(([label, values]) => h("optgroup", {
-			key: label,
-			label
-		}, values.map((name) => h("option", {
-			key: name,
-			value: name
-		}, name)))))), h("div", {
-			className: "el-evidence-categories",
-			role: "group",
-			"aria-label": "Evidence category"
-		}, [null, ...categories].map((value) => h("button", {
-			key: value ?? "all",
-			type: "button",
-			"aria-pressed": category === value,
-			onClick: () => chooseCategory(value)
-		}, value ?? "All evidence")))), loading && h("small", { role: "status" }, "Reading capture metadata…"), failed.length > 0 && h("p", { role: "status" }, "Could not read capture metadata. ", h("button", {
-			type: "button",
-			onClick: retryMetadata
-		}, "Retry metadata")), visible.length > 1 && h("label", { className: "el-evidence-picker" }, "Evidence item", h("select", {
-			value: active.key,
-			onChange: (e) => select({
-				filter: category,
-				item: visible.find((file) => file.key === e.currentTarget.value)
-			})
-		}, visible.map((file, i) => h("option", {
-			key: file.key,
-			value: file.key
-		}, i + 1 + ". " + pickerLabels[i])))), active && h(EvidencePreview, {
-			key: active.key,
-			session,
-			channelId,
-			root,
-			item: active,
-			openMedia,
-			messageLink,
-			documents,
-			description,
-			snapshot: active.messageId === item?.messageId ? exact.snapshot : null,
-			reader: exact.reader
-		}), snapshot?.status === "error" ? h("p", { role: "status" }, "Could not load this thread’s evidence. ", h("button", {
-			type: "button",
-			onClick: () => void reader.current?.refresh().catch(() => {})
-		}, "Retry")) : !active && h("p", { role: "status" }, !snapshot || snapshot.status !== "ready" ? "Loading evidence…" : snapshot.canLoadMore || snapshot.limited ? "No evidence in the loaded messages." : "No evidence attached or linked in this thread yet. Images, recordings and review links shared in its messages appear here."), snapshot?.canLoadMore && h("button", {
-			type: "button",
-			disabled: snapshot.status === "loading",
-			onClick: () => void reader.current?.loadMore().catch(() => {})
-		}, "Load more messages"));
-	}
-	function CaptureReplyAccessory({ message, open }) {
-		const [error, setError] = React.useState(false);
-		if (!isCaptureReply(message)) return null;
-		const time = captureReplyTime(message.content);
-		return h(React.Fragment, null, h("button", {
-			type: "button",
-			onClick: () => setError(!open(CAPTURE_PANEL + message.id))
-		}, time === null ? "Open capture" : "Open capture at " + captureTime(time)), error && h("small", { role: "status" }, "Could not open this capture here. Reopen its thread and try again."));
-	}
-	function DiscussedCapture({ target, context, close }) {
-		const connection = messageSession({
-			react: React,
-			service: ctx.relay
-		});
-		if (connection.status !== "ready" || !context?.rootId) return h("p", { role: "status" }, "Open this reply in its Buzz thread.");
-		return h(DiscussedCaptureBody, {
-			key: JSON.stringify([
-				connection.scope,
-				connection.generation,
-				context.channelId,
-				context.rootId,
-				target
-			]),
-			session: connection.session,
-			scope: connection.scope,
-			close,
-			channelId: context.channelId,
-			root: context.rootId,
-			openMedia: context.openMedia,
-			noteId: target.slice(CAPTURE_PANEL.length)
-		});
-	}
-	function DiscussedCaptureBody({ session, scope, close, channelId, root, noteId, openMedia }) {
-		const [openError, setOpenError] = React.useState("");
-		const note = useThreadRead(session, channelId, noteId, true);
-		const reply = note.snapshot?.targetStatus === "ready" ? note.snapshot.target : void 0;
-		const valid = reply?.id === noteId && reply.channelId === channelId && reply.threadRootId === root && reply.audience !== "agents" && isCaptureReply(reply);
-		const source = useThreadRead(session, channelId, valid ? reply.replyParentId : null, true);
-		const row = source.snapshot?.targetStatus === "ready" ? source.snapshot.target : void 0;
-		const readable = valid && row?.id === reply.replyParentId && row.channelId === channelId && (row.threadRootId ?? row.id) === root && row.audience !== "agents";
-		const { documents } = useCaptureDocuments(session, readable ? [row] : []);
-		const kind = readable && uniqueCaptureKind(row, reply.mediaTargetUrl);
-		const item = readable && (kind === "image" || kind === "video") && workEvidenceItems(row, documents).find((file) => file.url === reply.mediaTargetUrl && file.kind === kind);
-		const failed = [note, ...valid ? [source] : []].find(({ snapshot }) => snapshot?.status === "error" || snapshot?.targetStatus === "error");
-		if (failed) return h("p", { role: "status" }, "Could not load this capture. ", h("button", {
-			type: "button",
-			onClick: () => void failed.reader.current?.refresh().catch(() => {})
-		}, "Retry"));
-		if ([note, ...valid ? [source] : []].some(({ snapshot }) => !snapshot || snapshot.targetStatus === "loading")) return h("p", { role: "status" }, "Loading capture…");
-		if (!item) return h("p", { role: "status" }, "This capture is no longer available in this thread.");
-		return h("section", {
-			className: "el-work-details",
-			"data-el-choice": "",
-			"aria-label": "Referenced capture"
-		}, h("style", null, CHOICE_CSS), h("blockquote", null, threadTitle(reply)), h("a", {
-			className: "el-evidence-link",
-			...workMessageLink({
-				session,
-				scope,
-				channelId,
-				root,
-				messageId: noteId,
-				close,
-				setOpenError
-			})
-		}, "Back to reply in thread"), openError && h("p", { role: "alert" }, openError), h(EvidencePreview, {
-			key: item.key,
-			session,
-			channelId,
-			root,
-			item,
-			openMedia,
-			documents,
-			snapshot: source.snapshot,
-			reader: source.reader,
-			seconds: item.kind === "video" ? captureReplyTime(reply.content) : null
-		}));
-	}
-	function workMessageLink({ session, scope, channelId, root, messageId, close, setOpenError, keepDetails = false }) {
-		const query = new URLSearchParams({
-			channel: channelId,
-			id: messageId,
-			thread: root
-		});
-		async function open(event) {
-			if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-			event.preventDefault();
-			setOpenError("");
-			try {
-				const current = ctx.relay.snapshot();
-				if (current.status !== "ready" || current.session !== session || current.scope !== scope || !session.viewer || !scope?.endsWith(":" + session.viewer)) throw new Error("Reconnect to this community to open the message.");
-				const dock = event.currentTarget.closest("[data-panel-dock]");
-				const covering = Boolean(dock && window.getComputedStyle(dock).position === "absolute");
-				if (covering) close?.();
-				const result = await ctx.navigation.open({
-					version: 1,
-					kind: "conversation",
-					scope: {
-						communityOrigin: scope.slice(0, -(session.viewer.length + 1)),
-						viewer: session.viewer
-					},
-					channelId,
-					messageId,
-					threadRootId: root,
-					context: "channel",
-					...keepDetails && !covering ? { detail: {
-						target: "enrichlayer.coding:work-details",
-						rootId: root
-					} } : {}
-				});
-				if (result?.status !== "opened") throw new Error(navigationFailure(result?.reason, "Buzz could not open this message in its thread."));
-			} catch (cause) {
-				setOpenError(cause instanceof Error ? cause.message : String(cause));
-			}
-		}
-		return {
-			href: "buzz://message/?" + query,
-			onClick: open
-		};
-	}
-	function WorkDetails({ context, close }) {
-		const connection = messageSession({
-			react: React,
-			service: ctx.relay
-		});
-		if (connection.status !== "ready") return h("p", { role: "status" }, "Connect to Buzz to view work details.");
-		if (!context?.channelId || !hasRoot(context)) return h("p", null, "Open a work thread to see its checklist and evidence.");
-		return h(WorkDetailsBody, {
-			key: JSON.stringify([
-				connection.scope,
-				connection.generation,
-				context.channelId,
-				context.rootId
-			]),
-			session: connection.session,
-			scope: connection.scope,
-			context,
-			close
-		});
-	}
-	function ChecklistView({ session, channelId, root, questionLink, openStepEvidence, messageLink }) {
-		const thread = useThreadRead(session, channelId, root, false);
-		return h(React.Fragment, null, h(ThreadPlan, {
-			session,
-			channelId,
-			threadRootId: root,
-			panel: true,
-			onEvidence: openStepEvidence,
-			messageLink,
-			title: threadTitle(thread.snapshot?.root?.id === root && thread.snapshot.root.channelId === channelId && thread.snapshot.root.audience !== "agents" ? thread.snapshot.root : null)
-		}), h(OperatorQuestions, {
-			session,
-			channelId,
-			root,
-			renderLink: questionLink,
-			thread
-		}));
-	}
-	function WorkDetailsBody({ session, scope, context, close }) {
-		const [mode, setMode] = React.useState("Checklist");
-		const evidenceTab = React.useRef(null);
-		const checklistTab = React.useRef(null);
-		const [selection, select] = React.useState({
-			filter: null,
-			item: null
-		});
-		const [openError, setOpenError] = React.useState("");
-		const { channelId, rootId: root, openMedia } = context;
-		const messageLink = (messageId) => workMessageLink({
-			session,
-			scope,
-			channelId,
-			root,
-			messageId,
-			close,
-			setOpenError,
-			keepDetails: true
-		});
-		const [sourceStep, setSourceStep] = React.useState(null);
-		function openStepEvidence(ref, step) {
-			setSourceStep({
-				...step,
-				sourceKey: JSON.stringify([
-					ref.messageId,
-					ref.kind,
-					ref.url
-				])
-			});
-			const key = JSON.stringify([
-				ref.messageId,
-				ref.kind,
-				ref.url
-			]);
-			select({
-				filter: null,
-				item: {
-					...ref,
-					key,
-					label: ref.label ?? "Referenced evidence",
-					categories: []
-				}
-			});
-			setMode("Evidence");
-			evidenceTab.current?.focus();
-		}
-		function questionLink({ title, state, answer, messageId }) {
-			const done = state === "Answered";
-			return h("a", messageLink(messageId), h("span", {
-				className: "el-question-check",
-				"data-complete": done,
-				"aria-hidden": true
-			}, done ? "✓" : state === "Cancelled" ? "–" : ""), h("span", null, h("span", { className: "el-question-label" }, title), h("small", null, answer ? state + " · " + answer : state)), h("span", { "aria-hidden": true }, "→"));
-		}
-		return h("section", {
-			"data-el-choice": "",
-			className: "el-work-details",
-			"aria-label": "Work details"
-		}, h("style", null, CHOICE_CSS + buzz_components_default), h("div", {
-			role: "group",
-			"aria-label": "Work panel view",
-			className: "el-choice-tabs"
-		}, ["Checklist", "Evidence"].map((label) => h("button", {
-			key: label,
-			ref: label === "Evidence" ? evidenceTab : checklistTab,
-			type: "button",
-			"aria-pressed": mode === label,
-			"data-selected": mode === label,
-			onClick: () => setMode(label)
-		}, label))), mode === "Evidence" && sourceStep && sourceStep.sourceKey === selection.item?.key && h("p", { className: "el-step-source" }, h("button", {
-			type: "button",
-			"data-el-button": "link",
-			onClick: () => {
-				setMode("Checklist");
-				checklistTab.current?.focus();
-			}
-		}, "Back to checklist"), `Step ${sourceStep.index + 1} · ${sourceStep.title}`), mode === "Checklist" ? h(ChecklistView, {
-			session,
-			channelId,
-			root,
-			questionLink,
-			openStepEvidence,
-			messageLink
-		}) : h(WorkEvidence, {
-			session,
-			channelId,
-			root,
-			openMedia,
-			selection,
-			select,
-			messageLink
-		}), openError && h("p", { role: "alert" }, openError));
-	}
+}
+// src/question-list.ts
+/** deliveredEvent for a thread row that may be absent (a thread read's root). */
+function deliveredRow(row) {
+	return Boolean(deliveredEvent(row));
+}
+function createQuestionList({ React, h, useThreadRead }) {
 	function useSharedQuestionParts(session, heads) {
 		const [parts, setParts] = React.useState(() => /* @__PURE__ */ new Map());
 		const cache = React.useRef(/* @__PURE__ */ new Map());
@@ -4566,28 +4253,6 @@ function apply(ctx) {
 		}, [session, sources]);
 		return parts;
 	}
-	function submittedChoice(row, prompt, replies, root) {
-		for (const { row: reply, response } of replies) {
-			if ((reply.signerId ?? reply.authorId) === (row.signerId ?? row.authorId) || reply.createdAt < row.createdAt || reply.replyParentId && reply.replyParentId !== root && reply.replyParentId !== row.id) continue;
-			const [ids, other] = response.answer.split(/(?:^|,)other:([\s\S]*)/);
-			const selected = ids ? ids.split(",") : [];
-			if (other !== void 0) {
-				if (!prompt.allowOther) continue;
-				selected.push("other");
-			}
-			if (selected.length !== new Set(selected).size) continue;
-			try {
-				choiceResponse(prompt, selected, other);
-			} catch {
-				continue;
-			}
-			return {
-				answer: selected.map((id) => id === "other" && other !== void 0 ? other.trim() : prompt.options.find((item) => item.id === id)?.label).join(", "),
-				messageId: reply.replyParentId === row.id ? reply.id : row.id
-			};
-		}
-		return null;
-	}
 	function MarkedQuestionItem({ session, row, prompt, submitted, receipt, final, root, renderLink }) {
 		const [verified, setVerified] = React.useState(null);
 		React.useEffect(() => {
@@ -4605,7 +4270,7 @@ function apply(ctx) {
 				const event = answerId && await read(answerId);
 				const answer = event && codingAnswerFromEvent(event, anchor, prompt);
 				if (!answer) return null;
-				const parent = event.tags.find(([name, , , marker]) => name === "e" && marker === "reply")?.[1];
+				const parent = replyParentOf(event);
 				return {
 					answer: answer.answer,
 					messageId: parent === row.id ? event.id : row.id
@@ -4664,13 +4329,10 @@ function apply(ctx) {
 				questions.set(row.id, prompt);
 			}
 			const response = parseChoiceResponse(content);
-			if (response) {
-				if (!replies.has(response.promptId)) replies.set(response.promptId, []);
-				replies.get(response.promptId)?.push({
-					row,
-					response
-				});
-			}
+			if (response) addReply(replies, {
+				row,
+				response
+			});
 		}
 		const records = [];
 		const sharedHeads = [];
@@ -4771,67 +4433,217 @@ function apply(ctx) {
 			onClick: () => void reader.current?.loadMore().catch(() => {})
 		}, "Load more questions"));
 	}
-	function ThreadPlan({ session, channelId, threadRootId, panel = false, onEvidence, messageLink, title }) {
-		const [anchors, setAnchors] = React.useState([]);
-		const [status, setStatus] = React.useState("loading");
-		React.useEffect(() => {
-			if (!threadRootId || !session.observe || !session.thread) return;
-			const view = session.observe([{
-				kinds: [9],
-				"#h": [channelId],
-				"#e": [threadRootId],
-				"#t": [PLAN_TAG],
-				limit: 16
-			}]);
-			const update = () => {
-				const latest = /* @__PURE__ */ new Map();
-				const snapshot = view.snapshot();
-				setStatus(snapshot.status);
-				for (const event of snapshot.events) {
-					if (!deliveredEvent(event) || !inCodingThread(event, channelId, threadRootId) || !parseCodingPlan(event.content) || !event.tags.some(([name, value]) => name === "t" && value === "enrichlayer.work-plan.v1")) continue;
-					const previous = latest.get(event.pubkey);
-					if (!previous || previous.created_at < event.created_at || previous.created_at === event.created_at && previous.id < event.id) latest.set(event.pubkey, event);
+	return OperatorQuestions;
+}
+// src/round-views.ts
+/** The heading of a round with questions still open. */
+function blockingQuestions(count) {
+	return `${count} blocking question${count === 1 ? "" : "s"}`;
+}
+function createRoundViews({ ctx, React, h, useConnection, usePromptChannel }, { useSharedPrompt }) {
+	function QuestionLink({ session, channelId, root, anchor, operatorAuthor, children }) {
+		const [error, setError] = React.useState("");
+		async function reveal(event) {
+			if (!isPlainClick(event)) return;
+			const connection = ctx.relay.snapshot();
+			const suffix = ":" + session?.viewer;
+			if (!ctx.navigation?.open || !session?.viewer || connection.session !== session || !connection.scope?.endsWith(suffix)) return;
+			event.preventDefault();
+			setError("");
+			try {
+				const target = {
+					version: 1,
+					kind: "conversation",
+					scope: {
+						communityOrigin: connection.scope.slice(0, -suffix.length),
+						viewer: session.viewer
+					},
+					channelId,
+					messageId: anchor,
+					threadRootId: root,
+					context: "channel"
+				};
+				let result = await ctx.navigation.open(target);
+				if (operatorAuthor && result?.status === "failed" && ["not-found", "unavailable"].includes(result.reason)) {
+					if ((await readConfirmed(session, [{
+						kinds: [9],
+						ids: [anchor],
+						authors: [operatorAuthor],
+						"#h": [channelId],
+						limit: 1
+					}])).some((e) => e.kind === 9 && e.id === anchor && e.pubkey === operatorAuthor && e.tags?.some((t) => t[0] === "h" && t[1] === channelId) && e.tags.some((t) => t[0] === "e" && t[1] === root && t[3] === "root") && !e.tags.some((t) => t[0] === "e" && t[3] === "reply")) && ctx.relay.snapshot().session === session) result = await ctx.navigation.open({
+						...target,
+						threadRootId: anchor
+					});
 				}
-				setAnchors([...latest.values()]);
+				if (!isOneOf([
+					"opened",
+					"superseded",
+					"cancelled"
+				], result?.status)) throw new Error();
+			} catch {
+				setError("Buzz could not open the question.");
+			}
+		}
+		return h(React.Fragment, null, h("a", {
+			href: messageHref(channelId, anchor, root),
+			onClick: reveal
+		}, children), error ? h("span", { role: "alert" }, error) : null);
+	}
+	function RoundQuestionState({ session, head, message, entry, report }) {
+		const { artifact, error } = useSharedPrompt(session, head);
+		React.useEffect(() => {
+			if (error) {
+				report(head.d, head.id, "unavailable");
+				return;
+			}
+			if (!artifact || artifact.head?.id !== head.id) return;
+			const { operator, creation, prompt } = resolvedArtifactPrompt(artifact);
+			if (!operator || creation?.pubkey !== (message.signerId ?? message.authorId) || !prompt || operatorRound(prompt) !== message.id || prompt.questions[0].question !== entry.title) {
+				report(head.d, head.id, "unavailable");
+				return;
+			}
+			report(head.d, head.id, prompt.state);
+			if (prompt.state === "open") return artifact.subscribeProgress?.((lines) => report(head.d, head.id, operatorDisplayState(prompt.state, lines)));
+		}, [
+			artifact,
+			error,
+			head.d,
+			head.id,
+			entry.title,
+			message.id,
+			message.signerId,
+			message.authorId,
+			report
+		]);
+		return null;
+	}
+	function OperatorRoundBody({ session, message }) {
+		const entries = parseOperatorRound(message.sourceContent ?? message.content);
+		const [channel, setChannel] = React.useState(loadingPrompts);
+		const [states, setStates] = React.useState({});
+		const report = React.useCallback((d, id, state) => {
+			setStates((last) => last[d]?.id === id && last[d]?.state === state ? last : {
+				...last,
+				[d]: {
+					id,
+					state
+				}
+			});
+		}, []);
+		React.useEffect(() => {
+			if (session) return watchPromptChannel(session, message.channelId, setChannel);
+		}, [session, message.channelId]);
+		if (!entries) return null;
+		const heads = /* @__PURE__ */ new Map();
+		for (const list of channel.anchors.values()) for (const head of list) if (head.type === "buzz.agent_prompt") heads.set(head.d, head);
+		const questions = entries.map((entry, index) => {
+			const head = heads.get(entry.d);
+			return {
+				entry,
+				index,
+				head,
+				state: head && states[entry.d]?.id === head.id ? states[entry.d]?.state : null
 			};
-			const stop = view.subscribe(update);
-			update();
-			view.refresh().catch(() => {});
-			return () => {
-				stop();
-				view.dispose();
-			};
+		});
+		const pending = questions.filter((q) => q.state === "open");
+		const available = questions.filter((q) => Boolean(q.state && q.state !== "unavailable"));
+		const unavailable = isOneOf(["restricted", "error"], channel.status) || questions.some((q) => q.state === "unavailable" || !q.head && channel.status === "ready");
+		const heading = pending.length ? blockingQuestions(pending.length) : unavailable ? "Question status unavailable" : available.length !== questions.length ? "Checking questions…" : questions.every((q) => q.state === "answered") ? "All questions answered" : "No questions waiting";
+		const first = pending[0] ?? available[0];
+		const action = (q) => h(QuestionLink, {
+			session,
+			channelId: message.channelId,
+			root: message.id,
+			anchor: q.head.root,
+			operatorAuthor: message.signerId ?? message.authorId
+		}, q.state === "open" ? "Answer in thread" : q.state === "answered" ? "View answer" : "View question");
+		return h("section", {
+			"data-el-choice": "",
+			"data-operator-round": "",
+			className: "el-operator-index",
+			"aria-label": "Operator questions"
+		}, h("style", null, CHOICE_CSS), h("strong", { role: "status" }, heading), first ? h("div", { className: "el-operator-index-line" }, h("span", null, first.entry.subject || first.head.title || `Question ${first.index + 1}`), action(first)) : null, pending.length > 0 && unavailable ? h("small", null, "Some question statuses are unavailable.") : null, available.length > 1 ? h("details", null, h("summary", null, `All ${available.length} questions`), h("ol", null, available.map((q) => h("li", { key: q.entry.d }, q.entry.subject || q.head.title || `Question ${q.index + 1}`, " · ", action(q))))) : null, session && !isOneOf(["restricted", "error"], channel.status) ? questions.map(({ head, entry }) => head ? h(RoundQuestionState, {
+			key: head.d,
+			session,
+			head,
+			message,
+			entry,
+			report
+		}) : null) : null);
+	}
+	function ChannelQuestionShortcut({ session, channelId, threadRootId }) {
+		const [channel, setChannel] = React.useState(loadingPrompts);
+		React.useEffect(() => {
+			setChannel(loadingPrompts);
+			if (session && channelId && !threadRootId) return watchPromptChannel(session, channelId, setChannel);
 		}, [
 			session,
 			channelId,
 			threadRootId
 		]);
-		if (!threadRootId) return null;
-		if (panel && !anchors.length) return h(React.Fragment, null, title && h("h2", { className: "el-work-thread-name" }, title), h("p", { role: "status" }, status === "error" ? "Could not load this thread’s checklist." : status === "loading" || status === "idle" ? "Loading checklist…" : "The agent hasn’t posted a checklist in this thread yet."));
-		return h(React.Fragment, null, anchors.map((anchor, index) => h(RetainedPlan, {
-			key: anchor.id,
+		const candidates = React.useMemo(() => {
+			const result = [];
+			if (!threadRootId && channelId && channel.status === "ready") for (const list of channel.anchors.values()) for (const head of list) {
+				if (head.h !== channelId || head.type !== "buzz.agent_prompt" || head.op !== "create") continue;
+				const prompt = parseAgentPrompt(head.content, head.pubkey);
+				if (operatorOrigin(prompt)) result.push({
+					head,
+					prompt
+				});
+			}
+			return result;
+		}, [
+			channel,
+			channelId,
+			threadRootId
+		]);
+		const [closed, setClosed] = React.useState(/* @__PURE__ */ new Set());
+		React.useEffect(() => {
+			const finalIds = /* @__PURE__ */ new Set();
+			const stops = candidates.map(({ head, prompt }) => watchOperatorProgress(session, head, prompt.raw.operator.round, (lines) => {
+				const final = operatorDisplayState("open", lines) !== "open";
+				if (final === finalIds.has(head.id)) return;
+				if (final) finalIds.add(head.id);
+				else finalIds.delete(head.id);
+				setClosed(new Set(finalIds));
+			}));
+			setClosed(new Set(finalIds));
+			return () => {
+				for (const stop of stops) stop?.();
+			};
+		}, [session, candidates]);
+		const open = candidates.filter(({ head }) => !closed.has(head.id));
+		if (!open.length) return null;
+		open.sort((a, b) => a.head.createdAt - b.head.createdAt || a.head.id.localeCompare(b.head.id));
+		const oldest = open[0];
+		const root = oldest.prompt.raw.operator.round;
+		return h("div", {
+			"data-el-choice": "",
+			className: "el-operator-shortcut"
+		}, h("style", null, CHOICE_CSS), h("strong", { role: "status" }, blockingQuestions(open.length)), h(QuestionLink, {
 			session,
 			channelId,
-			root: threadRootId,
-			anchor,
-			panel,
-			onEvidence,
-			messageLink,
-			title: index === 0 ? title : null
-		})));
+			root,
+			anchor: oldest.head.root,
+			operatorAuthor: oldest.head.pubkey
+		}, "Answer in thread"));
+	}
+	function OperatorRound({ message }) {
+		const connection = useConnection();
+		return h(OperatorRoundBody, {
+			key: connectionKey(connection, message.id),
+			session: readySession(connection),
+			message
+		});
 	}
 	function RoundMessage({ message }) {
-		const connection = messageSession({
-			react: React,
-			service: ctx.relay
-		});
-		const session = connection.status === "ready" ? connection.session : null;
+		const session = readySession(useConnection());
 		const round = parseAskRound(message.sourceContent ?? message.content);
 		const [events, setEvents] = React.useState(emptyThreadEvents);
-		const [channel, setChannel] = React.useState(loadingPrompts);
 		React.useEffect(() => {
 			setEvents(emptyThreadEvents);
-			if (!session?.observe || !HEX_64$1.test(message.id)) return;
+			if (!session?.observe || !HEX_64.test(message.id)) return;
 			try {
 				return watchChoiceThread(session, message.channelId, message.id, setEvents);
 			} catch {}
@@ -4840,10 +4652,7 @@ function apply(ctx) {
 			message.channelId,
 			message.id
 		]);
-		React.useEffect(() => {
-			setChannel(loadingPrompts);
-			if (session) return watchPromptChannel(session, message.channelId, setChannel);
-		}, [session, message.channelId]);
+		const channel = usePromptChannel(session, message.channelId);
 		if (!round) return h("span", null, message.content);
 		const delivered = session ? events.filter((event) => deliveredEvent(event) && inCodingThread(event, message.channelId, message.id)) : [];
 		const entries = delivered.map(askEntry);
@@ -4860,19 +4669,15 @@ function apply(ctx) {
 				});
 			}
 			const response = parseChoiceResponse(event.content);
-			if (response) {
-				if (!replies.has(response.promptId)) replies.set(response.promptId, []);
-				const replyParentId = event.tags.find(([name, , , marker]) => name === "e" && marker === "reply")?.[1];
-				replies.get(response.promptId)?.push({
-					row: {
-						id: event.id,
-						authorId: event.pubkey,
-						createdAt: event.created_at,
-						replyParentId
-					},
-					response
-				});
-			}
+			if (response) addReply(replies, {
+				row: {
+					id: event.id,
+					authorId: event.pubkey,
+					createdAt: event.created_at,
+					replyParentId: replyParentOf(event)
+				},
+				response
+			});
 		}
 		const records = questions.sort((a, b) => a.event.created_at - b.event.created_at || a.event.id.localeCompare(b.event.id)).map(({ event, prompt }) => {
 			const candidates = replies.get(prompt.id) ?? [];
@@ -4904,14 +4709,10 @@ function apply(ctx) {
 			"data-el-choice": "",
 			className: "el-operator-index",
 			"aria-label": "Question round"
-		}, h("style", null, CHOICE_CSS), h("strong", { role: "status" }, pending.length ? `${pending.length} blocking question${pending.length === 1 ? "" : "s"}` : showSummary ? "Question round" : "No questions waiting"), first ? h("div", { className: "el-operator-index-line" }, h("span", null, first.prompt.title), action(first)) : null, showSummary && round.text ? h("p", { className: "el-choice-body" }, round.text) : null, partial && records.length > 0 ? h("small", null, `Showing ${records.length} of ${round.total} questions.`) : null, records.length > 1 ? h("details", null, h("summary", null, `All ${records.length} questions`), h("ol", null, records.map((q) => h("li", { key: q.event.id }, q.prompt.title, " · ", action(q))))) : null);
+		}, h("style", null, CHOICE_CSS), h("strong", { role: "status" }, pending.length ? blockingQuestions(pending.length) : showSummary ? "Question round" : "No questions waiting"), first ? h("div", { className: "el-operator-index-line" }, h("span", null, first.prompt.title), action(first)) : null, showSummary && round.text ? h("p", { className: "el-choice-body" }, round.text) : null, partial && records.length > 0 ? h("small", null, `Showing ${records.length} of ${round.total} questions.`) : null, records.length > 1 ? h("details", null, h("summary", null, `All ${records.length} questions`), h("ol", null, records.map((q) => h("li", { key: q.event.id }, q.prompt.title, " · ", action(q))))) : null);
 	}
 	function ChoiceReply({ message }) {
-		const connection = messageSession({
-			react: React,
-			service: ctx.relay
-		});
-		const session = connection.status === "ready" ? connection.session : null;
+		const session = readySession(useConnection());
 		const root = message.threadRootId;
 		const [events, setEvents] = React.useState(emptyThreadEvents);
 		React.useEffect(() => {
@@ -4933,10 +4734,341 @@ function apply(ctx) {
 		}
 		return command ? h("details", null, h("summary", null, "Coding prompt reply"), h("code", null, message.sourceContent ?? message.content)) : h("span", null, message.content);
 	}
+	return {
+		QuestionLink,
+		OperatorRound,
+		ChannelQuestionShortcut,
+		RoundMessage,
+		ChoiceReply
+	};
+}
+// src/suggestions.ts
+var SUGGESTION_FENCE = /(?:^|\n)```suggested-prompts\n([\s\S]{1,6000})\n```\s*$/;
+var MENTION_START = /(?<![\p{L}\p{N}])@/u;
+function parsePromptSuggestions(content) {
+	if (typeof content !== "string" || !content.includes("```suggested-prompts\n")) return null;
+	const match = SUGGESTION_FENCE.exec(content);
+	if (!match) return null;
+	let value;
+	try {
+		value = JSON.parse(match[1]);
+	} catch {
+		return null;
+	}
+	if (!isObject(value) || value.version !== 1 || !Array.isArray(value.suggestions) || value.suggestions.length > 3) return null;
+	const suggestions = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const entry of value.suggestions) {
+		if (!isObject(entry)) return null;
+		const { label, prompt } = entry;
+		if (typeof label !== "string" || typeof prompt !== "string" || !label.trim() || label.length > 64 || !prompt.trim() || prompt.length > 1e3 || /[\p{Cf}\p{Zl}\p{Zp}]/u.test(label) || /[\p{Cf}\p{Zl}\p{Zp}]/u.test(prompt) || [...label].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) >= 127 && character.charCodeAt(0) <= 159) || [...prompt].some((character) => character.charCodeAt(0) < 32 && character !== "\n" && character !== "	" || character.charCodeAt(0) >= 127 && character.charCodeAt(0) <= 159) || label.includes("```") || prompt.includes("```") || MENTION_START.test(label) || MENTION_START.test(prompt)) return null;
+		const key = prompt.trim().toLowerCase();
+		if (seen.has(key)) return null;
+		seen.add(key);
+		suggestions.push({
+			label: label.trim(),
+			prompt: prompt.trim()
+		});
+	}
+	return {
+		body: content.slice(0, match.index).trimEnd(),
+		suggestions
+	};
+}
+function latestPromptSuggestions(messages, isKnownAgent) {
+	const latest = messages.reduce((current, message) => !current || message.createdAt >= current.createdAt ? message : current, null);
+	if (!latest || latest.pending || isOneOf([
+		"sending",
+		"failed",
+		"unknown"
+	], latest.delivery) || !isKnownAgent(latest.authorId ?? latest.pubkey)) return null;
+	const parsed = parsePromptSuggestions(latest.sourceContent ?? latest.content);
+	if (!parsed?.suggestions.length) return null;
+	return {
+		messageId: latest.id,
+		authorId: latest.authorId ?? latest.pubkey,
+		author: latest.author ?? "agent",
+		suggestions: parsed.suggestions
+	};
+}
+function suggestionFooter(content, isKnownAgent) {
+	const parsed = parsePromptSuggestions(content);
+	return isKnownAgent && parsed ? parsed.body : content;
+}
+// src/suggestion-views.ts
+/** Whether a pubkey is an agent this viewer knows: by its profile, or among the agents it can choose. */
+function knownAgent(session, pubkey) {
+	if (!isHex64(pubkey)) return false;
+	if (session.profiles?.snapshot()?.get(pubkey)?.isAgent) return true;
+	return (session.agentChoices?.snapshot()?.identities ?? []).some((identity) => (identity.pubkey ?? identity.agent?.pubkey) === pubkey);
+}
+function suggestionSource(session, messages) {
+	return latestPromptSuggestions(messages.map((message) => ({
+		...message,
+		author: session.profiles?.snapshot()?.get(message.authorId)?.name ?? "agent"
+	})), (pubkey) => knownAgent(session, pubkey));
+}
+function createSuggestionViews({ React, h, useConnection }) {
+	function SuggestionMessage({ message }) {
+		const session = readySession(useConnection());
+		const content = message.sourceContent ?? message.content;
+		const known = session ? knownAgent(session, message.authorId) : false;
+		return h("article", { "data-el-choice": "" }, h("style", null, CHOICE_CSS + buzz_components_default), h("div", {
+			className: "el-choice-title",
+			style: { whiteSpace: "pre-wrap" }
+		}, suggestionFooter(content, known)));
+	}
+	function SuggestionButtons({ source, disabled, insertText, focus }) {
+		const [dismissed, setDismissed] = React.useState(false);
+		React.useEffect(() => setDismissed(false), [source.messageId]);
+		if (dismissed) return null;
+		return h("fieldset", {
+			className: "el-prompt-suggestions",
+			"aria-label": "Suggested prompts to add to your draft",
+			disabled,
+			onKeyDown: (event) => {
+				if (event.key === "Escape") {
+					event.preventDefault();
+					event.stopPropagation();
+					setDismissed(true);
+					focus();
+				}
+			}
+		}, h("span", null, `Add to your draft · ${source.author}`), source.suggestions.map((suggestion) => h("button", {
+			key: suggestion.prompt,
+			type: "button",
+			title: suggestion.prompt,
+			disabled,
+			onClick: () => {
+				if (insertText(suggestion.prompt)) {
+					setDismissed(true);
+					focus();
+				}
+			}
+		}, suggestion.label)), h("button", {
+			type: "button",
+			"aria-label": "Dismiss suggestions",
+			disabled,
+			onClick: () => {
+				setDismissed(true);
+				focus();
+			}
+		}, "Dismiss"));
+	}
+	const EMPTY_PROFILES = /* @__PURE__ */ new Map();
+	const EMPTY_AGENT_CHOICES = Object.freeze({ identities: Object.freeze([]) });
+	const emptyProfiles = () => EMPTY_PROFILES;
+	const emptyAgentChoices = () => EMPTY_AGENT_CHOICES;
+	function useSuggestionProfiles(session) {
+		React.useSyncExternalStore(session.profiles?.subscribe ?? (() => () => {}), session.profiles?.snapshot ?? emptyProfiles, session.profiles?.snapshot ?? emptyProfiles);
+		React.useSyncExternalStore(session.agentChoices?.subscribe ?? (() => () => {}), session.agentChoices?.snapshot ?? emptyAgentChoices, session.agentChoices?.snapshot ?? emptyAgentChoices);
+	}
+	function ChannelSuggestionTool(props) {
+		const { session, channelId } = props;
+		useSuggestionProfiles(session);
+		const window = React.useSyncExternalStore((listener) => session.channels.subscribeWindow(channelId, listener), () => session.channels.window(channelId), () => session.channels.window(channelId));
+		React.useEffect(() => {
+			session.channels.ensure(channelId);
+		}, [session, channelId]);
+		const source = suggestionSource(session, window.rows ?? []);
+		return source ? h(SuggestionButtons, {
+			...props,
+			source
+		}) : null;
+	}
+	function ThreadSuggestionTool(props) {
+		const { session, channelId, threadRootId } = props;
+		useSuggestionProfiles(session);
+		const thread = React.useMemo(() => session.thread(channelId, threadRootId), [
+			session,
+			channelId,
+			threadRootId
+		]);
+		const snapshot = React.useSyncExternalStore(thread.subscribe, thread.snapshot, thread.snapshot);
+		React.useEffect(() => {
+			thread.refresh();
+			return () => thread.dispose();
+		}, [thread]);
+		const source = suggestionSource(session, [snapshot.root, ...snapshot.replies ?? []].filter((row) => Boolean(row)));
+		return source ? h(SuggestionButtons, {
+			...props,
+			source
+		}) : null;
+	}
+	function SuggestionTool(props) {
+		return h("div", { "data-el-choice": "" }, h("style", null, CHOICE_CSS + buzz_components_default), props.threadRootId ? h(ThreadSuggestionTool, {
+			...props,
+			threadRootId: props.threadRootId
+		}) : h(ChannelSuggestionTool, props));
+	}
+	return {
+		SuggestionMessage,
+		SuggestionTool
+	};
+}
+// src/work-panel.ts
+/** Whether a panel was opened from a thread, as the work panel needs. */
+function hasRoot(context) {
+	return Boolean(context.rootId);
+}
+function createWorkPanel({ ctx, React, h, useConnection, useThreadRead }, { ThreadPlan, OperatorQuestions, WorkEvidence }) {
+	function WorkDetails({ context, close }) {
+		const connection = useConnection();
+		if (connection.status !== "ready") return h("p", { role: "status" }, "Connect to Buzz to view work details.");
+		if (!context?.channelId || !hasRoot(context)) return h("p", null, "Open a work thread to see its checklist and evidence.");
+		return h(WorkDetailsBody, {
+			key: JSON.stringify([
+				connection.scope,
+				connection.generation,
+				context.channelId,
+				context.rootId
+			]),
+			session: connection.session,
+			scope: connection.scope,
+			context,
+			close
+		});
+	}
+	function ChecklistView({ session, channelId, root, questionLink, openStepEvidence, messageLink }) {
+		const thread = useThreadRead(session, channelId, root, false);
+		return h(React.Fragment, null, h(ThreadPlan, {
+			session,
+			channelId,
+			threadRootId: root,
+			panel: true,
+			onEvidence: openStepEvidence,
+			messageLink,
+			title: threadTitle(thread.snapshot?.root?.id === root && thread.snapshot.root.channelId === channelId && thread.snapshot.root.audience !== "agents" ? thread.snapshot.root : null)
+		}), h(OperatorQuestions, {
+			session,
+			channelId,
+			root,
+			renderLink: questionLink,
+			thread
+		}));
+	}
+	function WorkDetailsBody({ session, scope, context, close }) {
+		const [mode, setMode] = React.useState("Checklist");
+		const evidenceTab = React.useRef(null);
+		const checklistTab = React.useRef(null);
+		const [selection, select] = React.useState({
+			filter: null,
+			item: null
+		});
+		const [openError, setOpenError] = React.useState("");
+		const { channelId, rootId: root, openMedia } = context;
+		const messageLink = (messageId) => workMessageLink(ctx, {
+			session,
+			scope,
+			channelId,
+			root,
+			messageId,
+			close,
+			setOpenError,
+			keepDetails: true
+		});
+		const [sourceStep, setSourceStep] = React.useState(null);
+		function openStepEvidence(ref, step) {
+			setSourceStep({
+				...step,
+				sourceKey: JSON.stringify([
+					ref.messageId,
+					ref.kind,
+					ref.url
+				])
+			});
+			const key = JSON.stringify([
+				ref.messageId,
+				ref.kind,
+				ref.url
+			]);
+			select({
+				filter: null,
+				item: {
+					...ref,
+					key,
+					label: ref.label ?? "Referenced evidence",
+					categories: []
+				}
+			});
+			setMode("Evidence");
+			evidenceTab.current?.focus();
+		}
+		function questionLink({ title, state, answer, messageId }) {
+			const done = state === "Answered";
+			return h("a", messageLink(messageId), h("span", {
+				className: "el-question-check",
+				"data-complete": done,
+				"aria-hidden": true
+			}, done ? "✓" : state === "Cancelled" ? "–" : ""), h("span", null, h("span", { className: "el-question-label" }, title), h("small", null, answer ? state + " · " + answer : state)), h("span", { "aria-hidden": true }, "→"));
+		}
+		return h("section", {
+			"data-el-choice": "",
+			className: "el-work-details",
+			"aria-label": "Work details"
+		}, h("style", null, CHOICE_CSS + buzz_components_default), h("div", {
+			role: "group",
+			"aria-label": "Work panel view",
+			className: "el-choice-tabs"
+		}, ["Checklist", "Evidence"].map((label) => h("button", {
+			key: label,
+			ref: label === "Evidence" ? evidenceTab : checklistTab,
+			type: "button",
+			"aria-pressed": mode === label,
+			"data-selected": mode === label,
+			onClick: () => setMode(label)
+		}, label))), mode === "Evidence" && sourceStep && sourceStep.sourceKey === selection.item?.key && h("p", { className: "el-step-source" }, h("button", {
+			type: "button",
+			"data-el-button": "link",
+			onClick: () => {
+				setMode("Checklist");
+				checklistTab.current?.focus();
+			}
+		}, "Back to checklist"), `Step ${sourceStep.index + 1} · ${sourceStep.title}`), mode === "Checklist" ? h(ChecklistView, {
+			session,
+			channelId,
+			root,
+			questionLink,
+			openStepEvidence,
+			messageLink
+		}) : h(WorkEvidence, {
+			session,
+			channelId,
+			root,
+			openMedia,
+			selection,
+			select,
+			messageLink
+		}), openError && h("p", { role: "alert" }, openError));
+	}
+	return WorkDetails;
+}
+// src/apply.ts
+/** A message renderer's match: the message's text (its source when Buzz kept it) parses as this kind. */
+function readsAs(parse) {
+	return (message) => parse(message.sourceContent ?? message.content) !== null;
+}
+function apply(ctx) {
+	announceVersion();
+	registerCodingAgentTools(ctx.agents);
+	const runtime = createRuntime(ctx);
+	const { h } = runtime;
+	const { ChoiceMessage, OperatorQuestionMessage, NativePromptAccessory, useSharedPrompt } = createPromptViews(runtime, createLegacyChoice(runtime));
+	const { OperatorRound, ChannelQuestionShortcut, RoundMessage, ChoiceReply } = createRoundViews(runtime, { useSharedPrompt });
+	const { SuggestionMessage, SuggestionTool } = createSuggestionViews(runtime);
+	const { PlanMessage, ThreadPlan } = createPlanViews(runtime, { ChoiceMessage });
+	const { WorkEvidence, CaptureReplyAccessory, DiscussedCapture } = createEvidenceViews(runtime);
+	const OperatorQuestions = createQuestionList(runtime);
+	const WorkDetails = createWorkPanel(runtime, {
+		ThreadPlan,
+		OperatorQuestions,
+		WorkEvidence
+	});
+	const PermissionDecisionFeed = createDecisionFeedPanel(runtime);
 	ctx.conversation.registerMessage({
 		id: "remote-coding-choice",
 		title: "Remote coding choice",
-		matches: (message) => parseChoice(message.sourceContent ?? message.content) !== null,
+		matches: readsAs(parseChoice),
 		component: ChoiceMessage
 	});
 	ctx.conversation.registerAccessory({
@@ -4948,13 +5080,13 @@ function apply(ctx) {
 	ctx.conversation.registerMessage({
 		id: "agent-prompt-suggestions",
 		title: "Agent prompt suggestions",
-		matches: (message) => parsePromptSuggestions(message.sourceContent ?? message.content) !== null,
+		matches: readsAs(parsePromptSuggestions),
 		component: SuggestionMessage
 	});
 	ctx.conversation.registerMessage({
 		id: "work-plan",
 		title: "Work plan",
-		matches: (message) => Boolean(parseCodingPlan(message.sourceContent ?? message.content)),
+		matches: readsAs(parseCodingPlan),
 		component: PlanMessage
 	});
 	ctx.conversation.registerMessage({
@@ -4972,7 +5104,7 @@ function apply(ctx) {
 	ctx.conversation.registerMessage({
 		id: "operator-round",
 		title: "Operator questions",
-		matches: (message) => Boolean(parseOperatorRound(message.sourceContent ?? message.content)),
+		matches: readsAs(parseOperatorRound),
 		component: OperatorRound
 	});
 	ctx.conversation.registerMessage({
@@ -4999,57 +5131,6 @@ function apply(ctx) {
 		placement: "message",
 		component: CaptureReplyAccessory
 	});
-	function PermissionDecisionFeed({ scope, onSnapshot, refresh }) {
-		const connection = messageSession({
-			react: React,
-			service: ctx.relay
-		});
-		const session = connection.status === "ready" && connection.scope === scope ? connection.session : null;
-		const list = React.useSyncExternalStore(session?.channels?.subscribeList ?? noopPermissionSubscribe, session?.channels?.list ?? emptyPermissionChannels, session?.channels?.list ?? emptyPermissionChannels);
-		const channels = JSON.stringify((list?.channels ?? []).filter((row) => !row.cached).map((row) => row.id).sort());
-		const ready = list?.status === "ready" || list?.status == null && (list?.channels?.length ?? 0) > 0;
-		React.useEffect(() => {
-			session?.channels?.ensureList?.();
-		}, [session]);
-		React.useEffect(() => {
-			let live = true;
-			if (typeof onSnapshot !== "function") return void 0;
-			if (!session || !ready) {
-				onSnapshot({
-					status: connection.status === "connecting" || session?.channels?.list && list?.status !== "error" ? "loading" : "error",
-					items: []
-				});
-				return;
-			}
-			onSnapshot({
-				status: "loading",
-				items: []
-			});
-			readPermissionDecisionFeed(session, parseStringList(channels)).then((snapshot) => {
-				if (live) onSnapshot(snapshot);
-			}, () => {
-				if (live) onSnapshot({
-					status: "error",
-					items: []
-				});
-			});
-			return () => {
-				live = false;
-			};
-		}, [
-			session,
-			scope,
-			ready,
-			channels,
-			refresh,
-			connection.status,
-			list?.status,
-			onSnapshot
-		]);
-		return null;
-	}
-	const noopPermissionSubscribe = () => () => {};
-	const emptyPermissionChannels = () => null;
 	ctx.panels?.register({
 		id: "decision-feed",
 		title: "Permission requests",
@@ -5059,7 +5140,7 @@ function apply(ctx) {
 	ctx.panels?.register({
 		id: "discussed-capture",
 		title: "Evidence",
-		matches: (target) => typeof target === "string" && target.startsWith("enrichlayer.coding:capture/") && HEX_64$1.test(target.slice(27)),
+		matches: (target) => typeof target === "string" && target.startsWith("enrichlayer.coding:capture/") && HEX_64.test(target.slice(27)),
 		component: DiscussedCapture
 	});
 	ctx.panels?.register({
