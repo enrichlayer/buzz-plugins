@@ -156,7 +156,7 @@ const relayFor = (connection) => ({ subscribe, snapshot: () => connection });
 test("exports: the same names, inject list and a VERSION matching shared/versions.json", () => {
   assert.deepEqual(Object.keys(plugin).sort(),
     ["VERSION", "apply", "inject", "issueIdFromUrl", "linearIssueReferenceFromUrl", "linearMessageReferences"]);
-  assert.deepEqual(plugin.inject, ["react", "conversation", "pages", "relay", "navigation", "host"]);
+  assert.deepEqual(plugin.inject, ["react", "conversation", "pages", "relay", "navigation", "host", "panels"]);
   const versions = JSON.parse(readFileSync(new URL("../shared/versions.json", import.meta.url), "utf8"));
   assert.equal(plugin.VERSION, versions.plugins["enrichlayer.standups"].version);
   assert.match(plugin.VERSION, /^\d+\.\d+\.\d+$/);
@@ -169,7 +169,8 @@ test("apply: registrations, host surface, version announcement, stylesheet and o
   const connection = { status: "ready", scope: "s", session: makeSession({ channels: [] }) };
   const run = activate({ relay: relayFor(connection), navigation: { open() {} }, host: { runCommand: async () => "" } });
 
-  // Registrations: one message renderer, one composer accessory, one page; no panels, agent tools, settings.
+  // Registrations: one message renderer, one composer accessory, one page; no agent tools or settings, and no panel
+  // here, where ctx.panels has no register (the Today panel's own tests are in plugin.test.mjs).
   assert.deepEqual(run.calls, [
     ["effect"],
     ["conversation.registerMessage", "daily-card"],
@@ -187,7 +188,7 @@ test("apply: registrations, host surface, version announcement, stylesheet and o
   assert.deepEqual(Object.keys(page).sort(), ["component", "id", "layout", "title"]);
   assert.deepEqual([page.title, page.layout], ["Standups", "workspace"]);
   // Host surface read at activation.
-  assert.deepEqual([...run.keys].sort(), ["conversation", "effect", "pages", "react", "relay"]);
+  assert.deepEqual([...run.keys].sort(), ["conversation", "effect", "pages", "panels", "react", "relay"]);
   assert.deepEqual([...run.conversationKeys].sort(), ["registerAccessory", "registerMessage", "ui"]);
 
   // Version announcement (VERSIONING.md).
@@ -195,7 +196,7 @@ test("apply: registrations, host surface, version announcement, stylesheet and o
   assert.deepEqual(Object.keys(announced).sort(), ["at", "semver", "v"]);
   assert.deepEqual([announced.v, announced.semver, announced.at], [6, plugin.VERSION, FIXED]);
 
-  // One stylesheet: Standups' base CSS, the pinned shared export, then Standups' native layer.
+  // One stylesheet: Standups' base CSS, the pinned shared export, Standups' native layer, then the Today panel's.
   assert.equal(document.head.children.length, headBefore + 1);
   const sheet = document.head.lastElementChild;
   assert.equal(sheet.tagName, "STYLE");
@@ -204,7 +205,9 @@ test("apply: registrations, host surface, version announcement, stylesheet and o
   assert.ok(at > 0, "the shared stylesheet is embedded verbatim");
   assert.match(sheet.textContent.slice(0, at), /^\n\.el-roster \{/);
   assert.match(sheet.textContent.slice(at + shared.length), /^\n:root:root:root:root:root :is\(\.el-roster,/);
-  snapshot("stylesheet", sheet.textContent);
+  const today = sheet.textContent.indexOf("\n/* Today panel:");
+  assert.ok(today > at + shared.length, "the Today panel's layer comes last");
+  snapshot("stylesheet", sheet.textContent.slice(0, today));
 
   // The ownership predicate Linear reads, published with a change event.
   assert.equal(typeof window[CLAIMS], "function");
@@ -420,14 +423,14 @@ test("daily-form: only in the standups channel's composer", async () => {
   run.dispose();
 });
 
-test("daily-form: Check in, Check out and Team status buttons; the check-in form posts a standup", async () => {
+test("daily-form: Check in, Check out and Today buttons; the check-in form posts a standup", async () => {
   const { session, run, Form, navigation } = formHost();
   const view = await render(h(Form, { session, scope: "scope-a", channelId: DAILY }));
   snapshot("form: buttons", view.html());
   const buttons = [...view.container.querySelectorAll(".el-daily-tools > button")];
-  assert.deepEqual(buttons.map((b) => b.querySelector("strong").textContent), ["Check in", "Check out", "Team status"]);
+  assert.deepEqual(buttons.map((b) => b.querySelector("strong").textContent), ["Check in", "Check out", "Today"]);
   assert.deepEqual(buttons.map((b) => b.className), ["el-action el-primary", "el-action", "el-action"]);
-  assert.deepEqual(buttons.map((b) => b.title), ["Share your plan and blockers", "Mark your day complete", "Open the team page"]);
+  assert.deepEqual(buttons.map((b) => b.title), ["Share your plan and blockers", "Mark your day complete", "See who has checked in"]);
 
   await click(buttons[2]);
   assert.deepEqual(navigation.opened, { version: 1, kind: "page", pluginId: "enrichlayer.standups", pageId: "daily" });
@@ -505,7 +508,7 @@ test("daily-form: Check in, Check out and Team status buttons; the check-in form
   run.dispose();
 });
 
-test("daily-form: refuses to post after the channel changes, and hides Team status without navigation", async () => {
+test("daily-form: refuses to post after the channel changes, and hides Today without navigation", async () => {
   const { session, connection, run, Form } = formHost({ navigation: null });
   const view = await render(h(Form, { session, scope: "scope-a", channelId: DAILY }));
   assert.deepEqual([...view.container.querySelectorAll(".el-daily-tools > button strong")].map((s) => s.textContent), ["Check in", "Check out"]);
@@ -626,7 +629,7 @@ test("page: team status loading, with posts, filtered and unavailable", async ()
   assert.deepEqual([...view.container.querySelectorAll(".el-alert")].map((a) => a.textContent),
     ["Ben Okafor · Waiting on staging access", "Dev Patel · Need design sign-off"]);
   assert.equal(view.container.querySelector(".el-roster > small").textContent, "Channel members · Local day · Buzz only");
-  // The viewer has checked in: the composer offers an update and no Team status button.
+  // The viewer has checked in: the composer offers an update and no Today button.
   assert.deepEqual([...view.container.querySelectorAll(".el-daily-tools > button strong")].map((s) => s.textContent), ["Update standup", "Check out"]);
   assert.deepEqual(workspaces.at(-1).target, { channelId: DAILY });
   assert.equal(workspaces.at(-1).id, "el-standups-" + DAILY);

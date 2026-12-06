@@ -1,46 +1,24 @@
-// Standups in Buzz: the standup card that draws a standup message, the composer's Check in / Check out / Team status
-// actions with the check-in dialog, and the Standups page with the team's roster above the channel. One closure over
-// ctx, as the plugin has always been: the views share the chosen channel, the integration event and the check-in
-// status through it.
+// Standups in Buzz: the standup card that draws a standup message, the composer's Check in / Check out / Today
+// actions with the check-in dialog, the Standups page with the team's roster above the channel, and the Today panel
+// beside the channel (today-panel.ts). One closure over ctx, as the plugin has always been: the views share the chosen
+// channel, the integration event and the check-in status through it.
 import type { ChangeEvent, Dispatch, KeyboardEvent, ReactNode, SetStateAction, SyntheticEvent } from "react";
 import { deliver } from "./delivery";
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
-import { isObject, parseJson } from "./standard/json";
 import { linearIssueReferenceFromUrl, linearMessageReferences } from "./standard/linear-links";
-import {
-  CHECKED_OUT,
-  eventTag,
-  eventTags,
-  fields,
-  heading,
-  isBlockersTitle,
-  saysNoBlockers,
-  standupSections,
-} from "./sections";
+import { rosterHook, rosterNotice, rosterTime } from "./roster";
+import type { RosterRow } from "./roster";
+import { CHECKED_OUT, fields, heading, isBlockersTitle, saysNoBlockers, standupSections } from "./sections";
 import type { ClaimedMessage } from "./standard/shared-slots";
 import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY } from "./standard/shared-slots";
 import { readStored, writeStored } from "./standard/storage";
-import { CSS, STANDUPS_NATIVE_CSS, styles } from "./styles";
-import type {
-  CheckInStatus,
-  HostChannel,
-  HostContext,
-  HostMessage,
-  HostProfile,
-  PanelState,
-  RelaySession,
-  RosterHistory,
-  RosterPanel,
-  RosterPerson,
-  VisibleEvent,
-} from "./types";
+import { CSS, STANDUPS_NATIVE_CSS, TODAY_PANEL_CSS, styles } from "./styles";
+import { openToday, registerTodayPanel } from "./today-panel";
+import type { CheckInStatus, HostChannel, HostContext, HostMessage, RelaySession } from "./types";
 import { listIncludes } from "./types";
 
 /** Defined by plugin.js's generated version block (VERSIONING.md), which the build puts above this code. */
 declare function announceVersion(): void;
-
-/** A roster time (Unix seconds) as a Date, or the falsy time itself when there is none. */
-const fromSeconds = (seconds: number | null | undefined): Date | 0 | null | undefined => seconds && new Date(seconds*1000);
 
 export function apply(ctx: HostContext) {
   announceVersion();
@@ -48,9 +26,10 @@ export function apply(ctx: HostContext) {
   const {createElement:h,useEffect,useState,useRef} = React;
   const conversation = ctx.conversation;
   const sheet = document.createElement("style");
-  sheet.textContent = CSS + BUZZ_COMPONENT_CSS + STANDUPS_NATIVE_CSS;
+  sheet.textContent = CSS + BUZZ_COMPONENT_CSS + STANDUPS_NATIVE_CSS + TODAY_PANEL_CSS;
   document.head.appendChild(sheet);
   ctx.effect?.(() => () => sheet.remove());
+  const useRoster = rosterHook(ctx);
   const choices = new WeakMap<RelaySession, string>();
   const storageKey = (scope: string) => "enrichlayer.standups.channel:" + scope;
   function joined(session: RelaySession) {
@@ -175,9 +154,9 @@ export function apply(ctx: HostContext) {
         "M4 20l1-5L17 3l4 4L9 19z M14 6l4 4",()=>show(false),!checked),
       action("Check out","Mark your day complete",
         "M2 19h20 M6 16a6 6 0 0112 0 M12 2v5 M9 5l3 3 3-3 M3 10l2 2 M21 10l-2 2",()=>show(true),checked),
-      !status && conversation.ui?.Workspace && ctx.navigation && action("Team status","Open the team page",
+      !status && conversation.ui?.Workspace && ctx.navigation && action("Today","See who has checked in",
         "M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2 M13 7a4 4 0 11-8 0 4 4 0 018 0z M22 21v-2a4 4 0 00-3-3.87 M16 3.13a4 4 0 010 7.75",
-        () => ctx.navigation.open({version:1,kind:"page",pluginId:"enrichlayer.standups",pageId:"daily"})),
+        () => openToday(ctx, dailyId)),
       h("dialog", { ref: dialog, className: "el-checkin", "aria-label": checkout ? "Check out" : "Daily standup",
         onCancel: (e: SyntheticEvent<HTMLDialogElement>) => { if (busy) e.preventDefault(); },
         onKeyDown: (e: KeyboardEvent<HTMLDialogElement>) => e.stopPropagation() },
@@ -209,122 +188,22 @@ export function apply(ctx: HostContext) {
     setChecked: Dispatch<SetStateAction<boolean>>;
   };
   function DailyRoster({ session, channel, scope, setChecked }: DailyRosterProps) {
-    const profiles: ReadonlyMap<string, HostProfile> = React.useSyncExternalStore(session.profiles.subscribe, session.profiles.snapshot);
-    const [history, setHistory] = useState<RosterHistory>(null);
-    const dailyId = channel.id;
-    const members = channel.members;
-    useEffect(() => {
-      if (members?.length) session.profiles.ensure(members)?.catch?.(() => {});
-    }, [session, members]);
-    useEffect(() => {
-      let stopped = false, reading = false;
-      async function refresh() {
-        if (reading || stopped) return;
-        reading = true;
-        try {
-          const events = await session.read([{ kinds: [9, 40002, 40003, 5], "#h": [dailyId],
-            since: Math.floor(Date.now()/1000) - 27*3600, limit: 200 }], { fresh: true });
-          if (!stopped) setHistory({ events, partial: events.length >= 200 });
-        } catch {
-          if (!stopped) setHistory({ unavailable: true });
-        } finally { reading = false; }
-      }
-      refresh();
-      const timer = setInterval(refresh, 60000);
-      // Buzz calls an incoming listener with a batch (an array) of new messages.
-      const unsubscribe = session.subscribeIncoming?.((messages) => {
-        if (messages.some(message => message.channelId === dailyId)) refresh();
-      });
-      return () => { stopped = true; clearInterval(timer); unsubscribe?.(); };
-    }, [session]);
-    const now = new Date();
-    const utcDay = (date: Date) => date.toISOString().slice(0,10);
-    const day = (date: Date, timeZone?: string) => date.toLocaleDateString("en-CA", { timeZone });
-    const clock = (date: Date, timeZone?: string) => date.toLocaleTimeString([], { timeZone, hour: "numeric", minute: "2-digit" });
-    const roots = new Map<string, VisibleEvent>();
-    const events = (history?.events ?? []).filter(e => eventTag(e, "h") === dailyId && e.created_at*1000 <= +now);
-    for (const e of events) {
-      if ([9,40002].includes(e.kind) && !e.tags.some(t => ["e","q","forward","auth","buzz:workflow","buzz:workflow-owner"].includes(t[0])))
-        roots.set(e.id, e);
-    }
-    for (const e of events.sort((a,b) => a.created_at - b.created_at)) {
-      if (![5,40003].includes(e.kind)) continue;
-      for (const [,id] of eventTags(e, "e")) {
-        const root = roots.get(id);
-        if (!root || root.pubkey !== e.pubkey) continue;
-        if (e.kind === 5) roots.delete(id);
-        else roots.set(id, {...root, content:e.content});
-      }
-    }
+    const roster = useRoster(session, channel, scope);
+    const { now, rows, mine, managed, panel, available, partial } = roster;
+    useEffect(()=>{ setChecked(!!mine?.first); },[!!mine?.first,setChecked]);
     const [expanded, expand] = useState(false);
     const [filter, search] = useState("");
-    const [panel, setPanel] = useState<PanelState>(null);
-    const managed = channel.name === "team-daily" &&
-      /^(?:https|wss):\/\/verticalint\.communities\.buzz\.xyz\/?(?::[a-f0-9]{64})?$/.test(scope);
-    useEffect(() => {
-      if (!managed) return;
-      let active = true;
-      async function load() {
-        try {
-          // parseJson reads a null answer as "null", as JSON.parse(String(...)) always has; the check below then refuses it.
-          const data = parseJson(await ctx.host.runCommand("standup-roster"));
-          if (!isObject(data) || data.channel !== dailyId || !Array.isArray(data.rows) ||
-              data.date !== utcDay(new Date())) throw Error();
-          // Untyped boundary: enrichlayer-standups' answer past these checks is trusted as its roster, as it always was.
-          if (active) setPanel(data as RosterPanel);
-        } catch { if (active) setPanel({error:true}); }
-      }
-      load();
-      const timer = setInterval(load,60000);
-      return () => { active=false; clearInterval(timer); };
-    },[managed,scope,dailyId]);
-    const people: readonly RosterPerson[] = managed ? panel?.rows ?? [] : (members ?? [])
-      .filter(id => !profiles.get(id)?.isAgent)
-      .map(id => ({id,keys:[id],name:profiles.get(id)?.name ?? id.slice(0,12)}));
-    const rows = people.map(person => {
-      const tz = person.tz || person.keys.map(k=>profiles.get(k)?.tz).find(Boolean);
-      // panel?.: managed rows come only from a loaded panel.
-      const today = managed ? panel?.date : day(now,tz);
-      let first = fromSeconds(person.first), last = fromSeconds(person.last);
-      let blocker = person.blocker || "", blockerTs = person.blockerTs || 0;
-      for (const event of roots.values()) {
-        if (!person.keys.includes(event.pubkey)) continue;
-        const time = new Date(event.created_at*1000);
-        if ((managed ? utcDay(time) : day(time,tz)) !== today) continue;
-        if (event.content.trim() === CHECKED_OUT) {
-          if (!managed && (!last || time > last)) last = time;
-          continue;
-        }
-        if (!heading.test(event.content.trimStart().split("\n",1)[0])) continue;
-        const parts = sections({channelId:dailyId,content:event.content},dailyId);
-        if (!parts) continue;
-        if (!managed && (!first || time < first)) first = time;
-        const answer = parts.find(p=>isBlockersTitle(p.title))?.lines.join(" ").trim();
-        if (answer && event.created_at >= blockerTs) {
-          blockerTs = event.created_at;
-          blocker = saysNoBlockers(answer) ? "" : answer.slice(0,400);
-        }
-      }
-      return {...person,tz,today,first,last,blocker};
-    }).sort((a,b)=>Number(!!b.blocker)-Number(!!a.blocker) || a.name.localeCompare(b.name));
-    type RosterRow = (typeof rows)[number];
-    const mine = rows.find(r=>listIncludes(r.keys, session.viewer));
-    useEffect(()=>{ setChecked(!!mine?.first); },[!!mine?.first,setChecked]);
-    const available = managed ? panel?.rows : members && history && !history.unavailable;
-    const partial = managed ? panel?.partial : history?.partial || history?.unavailable;
     const blockers = rows.filter(r=>r.blocker);
     const filtered = rows.filter(r=>r.name.toLowerCase().includes(filter.trim().toLowerCase()));
     function stamp(r: RosterRow, time: RosterRow["first"]) {
       if (!time) return h("small",null,"Not seen");
-      const local = (zone?: string) => (day(time,zone) !== day(now,zone) ? day(time,zone)+" " : "") + clock(time,zone);
+      const local = (zone?: string) => rosterTime(time, now, zone);
       const viewer = local();
       return h("time",{dateTime:time.toISOString()},r.tz ? local(r.tz) : viewer+" for you",
         r.tz && local(r.tz)!==viewer && h("small",null,viewer+" for you"));
     }
     return h("section",{"data-el-linear":"",className:"el-roster","aria-label":"Team status"},
-      !available ? h("strong",{role:"status"}, managed ? panel?.error ?
-        "Control Panel requirements unavailable. Posting is still enabled." : "Loading Control Panel…" :
-        history?.unavailable || !members ? "Roster unavailable" : "Loading posts…") :
+      !available ? h("strong",{role:"status"}, rosterNotice(roster)) :
       h(React.Fragment,null,
         h("div",{className:"el-summary"},
           h("strong",null,rows.filter(r=>r.first).length+" / "+rows.length+" checked in"),
@@ -379,6 +258,7 @@ export function apply(ctx: HostContext) {
   if (conversation?.ui && ctx.relay) ctx.pages.register({
     id:"daily", title:"Standups", layout:"workspace", component:DailyPage,
   });
+  registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster });
 
   const claims = (message: ClaimedMessage) => !!conversation.registerMessage && !!sections(message);
 
