@@ -1,3 +1,4 @@
+// Copied from shared/standard/markdown-parser.js by `npm run sync`: edit it there, then run `npm run sync`.
 /*! Bundled Markdown parser licenses
 (The MIT License)
 

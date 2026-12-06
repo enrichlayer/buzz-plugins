@@ -1014,7 +1014,7 @@
         "font: system-ui": 6
       },
       "host-controls": {
-        "<button>": 4,
+        "<button>": 3,
         "<input>": 1,
         "<select>": 1,
         "<textarea>": 1
@@ -1024,7 +1024,7 @@
         "showModal()": 1
       },
       "readable-source": {
-        "src/markdown-parser.js: minified line": 2
+        "src/standard/markdown-parser.js: minified line": 2
       },
       "tokens": {
         "--accent-10": 2,
