@@ -1,14 +1,8 @@
-// The plugin's own types, and the Buzz types it reads that @buzz/author names only through other types.
-import type { MessageRenderer, OpenTarget, RelaySnapshot } from "@buzz/author";
+// The plugin's own types. The Buzz types it reads are the standard's (src/standard/host.ts).
+import type { RelaySnapshot } from "@buzz/author";
+import type { RelaySession } from "./standard/host";
 
-/** The app-owned relay session a snapshot carries. */
-export type RelaySession = RelaySnapshot["session"];
-/** One channel in the session's channel list. */
-export type ChannelSummary = ReturnType<RelaySession["channels"]["list"]>["channels"][number];
-/** One message Buzz hands a message renderer. */
-export type ChannelMessage = Parameters<MessageRenderer["matches"]>[0];
-/** One event a finite relay read returns. */
-export type VisibleEvent = Awaited<ReturnType<RelaySession["read"]>>[number];
+export type { ChannelMessage, ChannelSummary, ConversationTarget, RelaySession, VisibleEvent } from "./standard/host";
 
 /** A session whose viewer is known: what `connected` checks. */
 export type ConnectedSession = RelaySession & Readonly<{ viewer: string }>;
@@ -59,15 +53,3 @@ export type Binding = Candidate & Readonly<{ origin: string }>;
 export type QueueView =
   | Readonly<{ items: readonly QueueItem[]; partial: boolean; failed?: undefined }>
   | Readonly<{ failed: true; items?: undefined; partial?: undefined }>;
-
-/** Props of Buzz's `conversation.ui.Workspace` that this plugin passes (Buzz's ConversationWorkspaceProps). */
-export type WorkspaceProps = {
-  id: string;
-  scope: string;
-  session: RelaySession;
-  label: string;
-  target: Readonly<{ channelId: string }>;
-};
-
-/** A conversation target with `context`, which Buzz's navigation reads and the vendored SDK does not type yet. */
-export type ConversationTarget = Extract<OpenTarget, { kind: "conversation" }> & Readonly<{ context: "channel" }>;

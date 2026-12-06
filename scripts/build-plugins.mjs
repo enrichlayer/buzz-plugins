@@ -6,9 +6,10 @@
 //   node scripts/build-plugins.mjs --list                 print the folders it builds, one per line (CI runs their tests)
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ENTRIES, pluginViteConfig, versionBlock } from "./plugin-build-config.mjs";
+import { adopted } from "./standard.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
@@ -49,25 +50,41 @@ export function bannerFor(dir, versions, latest = latestOf(dir)) {
   return latest ? `${block}\n${latestBlock(latest)}` : block;
 }
 
+/**
+ * code with each module's heading comment as a path from the plugin folder dir: Rolldown writes it from the working
+ * directory (`// alerts/src/standard/json.ts`), and plugin-build-config.mjs shortens only files directly in src/. A
+ * plugin that has adopted the standard is built this way, so its export, built from its own folder, writes the same
+ * bytes (scripts/export-plugin.mjs); the others keep the headings they were released with.
+ */
+export function modulePathsFromFolder(code, dir, cwd = process.cwd()) {
+  const prefix = relative(cwd, dir).split(sep).join("/");
+  if (!prefix) return code;
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return code.replace(new RegExp(`^// ${escaped}/(src/[^\n]+)$`, "gm"), "// $1");
+}
+
 /** plugin.js built from the plugin folder dir (absolute), as text; writes it too unless write is false. */
 export async function buildPlugin(dir, banner, { write = false } = {}) {
   const { build } = await import("vite");
   const result = await build(pluginViteConfig({ root: dir, entry: join(dir, sourceEntry(dir)), banner, write: false }));
   const [chunk] = (Array.isArray(result) ? result[0] : result).output;
-  if (write) writeFileSync(join(dir, "plugin.js"), chunk.code);
-  return chunk.code;
+  const code = adopted(dir) ? modulePathsFromFolder(chunk.code, dir) : chunk.code;
+  if (write) writeFileSync(join(dir, "plugin.js"), code);
+  return code;
 }
 
 /**
- * A plugin that embeds Buzz components' shared styles imports "../../shared/buzz-components.css?raw"; the build
- * refuses a stylesheet that differs from its pinned el-lander export (shared/components-source.json), as sync does.
+ * A plugin that embeds Buzz components' shared styles imports "../../shared/buzz-components.css?raw", or, once it has
+ * adopted the standard, its own copy "./standard/buzz-components.css?raw"; the build refuses a stylesheet that differs
+ * from its pinned el-lander export (shared/components-source.json), as sync does.
  */
 export function checkSharedStyles(dir) {
   const files = readdirSync(join(dir, "src"), { recursive: true }).filter((file) => /\.tsx?$/.test(file));
-  if (!files.some((file) => readFileSync(join(dir, "src", file), "utf8").includes("shared/buzz-components.css"))) return;
-  const css = readFileSync(join(root, "shared/buzz-components.css"));
+  if (!files.some((file) => /(?:shared|standard)\/buzz-components\.css/.test(readFileSync(join(dir, "src", file), "utf8")))) return;
   const pin = JSON.parse(readFileSync(join(root, "shared/components-source.json"), "utf8"));
-  if (createHash("sha256").update(css).digest("hex") !== pin.sha256) throw new Error("Shared styles differ from the pinned el-lander export. See Updating shared styles in README.md.");
+  const copy = join(dir, "src/standard/buzz-components.css");
+  for (const file of [join(root, "shared/buzz-components.css"), ...(existsSync(copy) ? [copy] : [])])
+    if (createHash("sha256").update(readFileSync(file)).digest("hex") !== pin.sha256) throw new Error(`${file}: shared styles differ from the pinned el-lander export. See Updating shared styles in README.md.`);
 }
 
 /** Builds each folder; with check, writes nothing and returns "<folder>/plugin.js: ..." for each one that differs. */
