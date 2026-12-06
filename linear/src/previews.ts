@@ -103,11 +103,21 @@ export function registerPreviews(rt: LinearRuntime): void {
     return () => window.removeEventListener(INTEGRATION_CHANGED, listener);
   };
 
+  /**
+   * The preview Standups draws through the slot, for a caller whose props Linear cannot vouch for: anything but an issue
+   * key, a list of workspaces (each text or null) and an optional open function draws nothing instead of throwing.
+   */
+  function SharedIssuePreview(props: IssuePreviewProps) {
+    const { id, workspaces, open }: Partial<Record<keyof IssuePreviewProps, unknown>> = props ?? {};
+    if (typeof id !== "string" || !Array.isArray(workspaces) || !workspaces.every((item) => item === null || typeof item === "string") ||
+        (open !== undefined && typeof open !== "function")) return null;
+    return h(IssuePreview, props);
+  }
   ctx.effect?.(() => {
-    window[PREVIEW_KEY] = IssuePreview;
+    window[PREVIEW_KEY] = SharedIssuePreview;
     notify();
     return () => {
-      if (window[PREVIEW_KEY] === IssuePreview) delete window[PREVIEW_KEY];
+      if (window[PREVIEW_KEY] === SharedIssuePreview) delete window[PREVIEW_KEY];
       notify();
     };
   });
@@ -122,7 +132,10 @@ export function registerPreviews(rt: LinearRuntime): void {
   function LinearMessagePreview({ message, open }: MessagePreviewProps) {
     const [expandedMessage, setExpandedMessage] = useState<string | null>(null);
     React.useSyncExternalStore(subscribePreviewKey, () => auth.revision);
-    const owned = React.useSyncExternalStore(subscribe, () => !!(message && window[CLAIMS_KEY]?.(message)));
+    // Standups' claim on the message, read safely: a claim that throws leaves the message unclaimed.
+    const owned = React.useSyncExternalStore(subscribe, () => {
+      try { return !!(message && window[CLAIMS_KEY]?.(message)); } catch { return false; }
+    });
     // The message names its channel, so its own channel decides.
     const quietChannel = React.useSyncExternalStore(quiet.subscribe, () => quiet.channel(message?.channelId));
     // A link written <url> (no preview asked for) is skipped by linearMessageReferences; Buzz hands an accessory no tags.
