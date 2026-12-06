@@ -1,3 +1,4 @@
+// Copied from shared/standard/markdown-parser.d.ts by `npm run sync`: edit it there, then run `npm run sync`.
 // Types for markdown-parser.js, a bundle of mdast-util-from-markdown (its license is at the top of that file) that
 // linearMessageReferences reads with: the mdast tree fromMarkdown returns without extensions, as far as it is read.
 // Every node it builds has a position. A node kind without children says so (children?: undefined), so reading

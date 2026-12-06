@@ -1,25 +1,27 @@
 // Ask agent's choices on this device: whether it is on for a person, the chosen agent per community and its Linear
 // thread, and the words for what the page shows.
 import type { Agents } from "@buzz/author";
-import { isObject } from "./types";
+import { isObject, list } from "./standard/json";
+import type { KeyValueStorage } from "./standard/storage";
+import { readStoredJson, writeStored } from "./standard/storage";
 
-/** Storage as these helpers use it: the window's localStorage, or none. */
-export type KeyValueStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+/** Whether JSON this module parsed itself is an object, which it may then change before writing it back. */
+const isParsedObject = (value: unknown): value is Record<string, unknown> => isObject(value);
 
 /** Ask agent, per person on this device: off until their first click on the Ask agent button, off again from View. */
 export const AGENT_BETA_STORAGE = "enrichlayer.linear.agent-beta.v1";
 export function readAgentBeta(storage: KeyValueStorage | null | undefined, person: string | undefined): boolean {
   if (!person) return false;
-  try {
-    const people = JSON.parse(storage?.getItem(AGENT_BETA_STORAGE) ?? "null");
-    return isObject(people) && people[person] === true;
-  } catch { return false; }
+  // `?? null`: no storage reads nothing (the standard's helpers take undefined as "this window's").
+  const people = readStoredJson(AGENT_BETA_STORAGE, storage ?? null);
+  return isObject(people) && people[person] === true;
 }
 export function writeAgentBeta(storage: KeyValueStorage | null | undefined, person: string | undefined, on: boolean): void {
   if (!person) return;
+  // Unreadable or malformed stored JSON writes nothing (the parse throws), unlike readStoredJson's undefined: kept here.
   try {
     const people = JSON.parse(storage?.getItem(AGENT_BETA_STORAGE) ?? "null") ?? {};
-    if (isObject(people)) {
+    if (isParsedObject(people)) {
       if (on) people[person] = true; else delete people[person];
     } else if (on) {
       // Stored JSON that is not an object takes no property (setting one throws in a module): nothing is written.
@@ -42,7 +44,7 @@ export type LocalAgent = AgentsSnapshot["agents"][number];
  * Hosts without `running` fall back to the viewer's own agents.
  */
 export function localAgents(snapshot: Partial<Pick<AgentsSnapshot, "agents" | "running">> | null | undefined, viewer: string | undefined): LocalAgent[] {
-  const agents = Array.isArray(snapshot?.agents) ? snapshot.agents : [];
+  const agents = list(snapshot?.agents);
   const running = Array.isArray(snapshot?.running) ? new Set(snapshot.running.map((agent) => agent?.pubkey)) : null;
   return agents
     .filter((agent) => typeof agent?.pubkey === "string" && !agent.deleting && !agent.unfinished && (running ? running.has(agent.pubkey) : agent.owner === viewer))
@@ -76,18 +78,16 @@ export interface AgentPrefs {
 
 /** The chosen agent per community and each agent's Linear thread ({ channelId, rootId }), on this device. */
 export function readAgentPrefs(storage: KeyValueStorage | null | undefined): AgentPrefs {
-  try {
-    const value = JSON.parse(storage?.getItem(AGENT_STORAGE) ?? "null");
-    if (value && typeof value === "object") {
-      // Storage boundary: writeAgentPrefs's JSON, whose two fields are copied as they are, unchecked as before.
-      const stored = value as Partial<AgentPrefs>;
-      return { choice: { ...stored.choice }, threads: { ...stored.threads } };
-    }
-  } catch {}
+  const value = readStoredJson(AGENT_STORAGE, storage ?? null);
+  if (value && typeof value === "object") {
+    // Storage boundary: writeAgentPrefs's JSON, whose two fields are copied as they are, unchecked as before.
+    const stored = value as Partial<AgentPrefs>;
+    return { choice: { ...stored.choice }, threads: { ...stored.threads } };
+  }
   return { choice: {}, threads: {} };
 }
 export function writeAgentPrefs(storage: KeyValueStorage | null | undefined, prefs: AgentPrefs): void {
-  try { storage?.setItem(AGENT_STORAGE, JSON.stringify(prefs)); } catch {}
+  writeStored(AGENT_STORAGE, JSON.stringify(prefs), storage ?? null);
 }
 
 /** What the Linear page shows, as linear_current_view and the context chip describe it. */

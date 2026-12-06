@@ -3,6 +3,7 @@
 import type { Host, HostResponse } from "@buzz/author";
 import type { Query } from "./queries";
 import { API, KEY_STORAGE } from "./queries";
+import { readStored } from "./standard/storage";
 
 /** A process host.spawn started (Buzz names it HostProcess; the SDK does not export the name). */
 type HostProcess = Awaited<ReturnType<NonNullable<Host["spawn"]>>>;
@@ -34,13 +35,10 @@ interface GraphQLPayload<T> {
 }
 
 export function readKey(): string {
-  try {
-    return localStorage.getItem(KEY_STORAGE) ?? "";
-  } catch {
-    return "";
-  }
+  return readStored(KEY_STORAGE) ?? "";
 }
 
+// Unlike writeStored, a refused write throws here: setKey then stops before it takes the new key.
 export function writeKey(value: string): void {
   if (value) localStorage.setItem(KEY_STORAGE, value);
   else localStorage.removeItem(KEY_STORAGE);
