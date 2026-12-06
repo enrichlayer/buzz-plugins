@@ -346,13 +346,17 @@ test("inline status: the full-colour Enrich Layer logomark sits inside the brack
   }
 });
 
-test("inline status: the mark's stylesheet: 1em of the bracket's text, centred on its letters, a pulse only while enriching (none with reduced motion), cream faces in Buzz's standard text colour, light and dark", async () => {
+test("inline status: the mark's stylesheet: 1em of the bracket's text, centred on its letters, a pulse only while enriching (none with reduced motion), cream faces dark green on light", async () => {
   const { ENRICH_CSS } = await import("./plugin.js");
   assert.match(ENRICH_CSS, /\.el-enrich-mark \{ display: inline-block; width: 1em; height: 1em; margin-inline: \.0625em \.25em; vertical-align: -\.15em; \}/);
   assert.match(ENRICH_CSS, /\.el-enrich-link-action\[aria-busy=true\] > \.el-enrich-mark, [^{]+\{ animation: el-enrich-pulse/);
   assert.match(ENRICH_CSS, /@media \(prefers-reduced-motion: reduce\) \{\s*\S+ \.el-enrich-link-action\[aria-busy=true\] > \.el-enrich-mark, [^{]+\{ animation: none; \}/);
-  // One core role carries light and dark: no rule reads Buzz's dark-mode marker.
-  assert.deepEqual(ENRICH_CSS.match(/[^\n]*\.el-enrich-mark-face \{[^}]*\}/g), [":root:root:root:root .el-enrich-mark-face { fill: var(--text-standard); }"]);
+  // Owner decision, 2026-12-06: Enrich Layer keeps its design; Block's rule on host markers and core-only colours is
+  // knowingly not followed here.
+  assert.deepEqual(ENRICH_CSS.match(/[^\n]*\.el-enrich-mark-face \{[^}]*\}/g), [
+    ":root:root:root:root .el-enrich-mark-face { fill: #597358; }",
+    ":root:root:root:root[data-color-mode=\"dark\"] .el-enrich-mark-face, :root:root:root:root.dark .el-enrich-mark-face { fill: #f3eee8; }",
+  ]);
   assert.match(ENRICH_CSS, /\.el-enrich-link \.el-enrich-link-action \{ margin-inline-start: var\(--space-half, \.125rem\); \}/, "a little more room after the link");
 });
 

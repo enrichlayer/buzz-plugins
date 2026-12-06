@@ -150,9 +150,10 @@ export const ENRICH_CSS = `
    the whole control one button as tall as Look up. On takes the Enrich Layer theme's accent when it is applied. */
 [data-el-enrich] button.el-enrich-incognito { display: grid; flex: none; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 0; border-radius: var(--radius-pill, 9999px); background: transparent; color: var(--text-subtle); cursor: pointer; transition: background-color var(--duration-state, 150ms) var(--easing-state, ease), color var(--duration-state, 150ms) var(--easing-state, ease); }
 [data-el-enrich] button.el-enrich-incognito:hover:not([aria-pressed=true]) { background: var(--affordance-subtle-hover); color: var(--text-standard); }
-/* Pressed: the person's accent, so it never reads as a second Look up. Buzz's only core pair of an accent fill and its
-   matched contrast text is the sidebar selection's (accent 9 and accent contrast), readable on every accent, light and dark. */
-[data-el-enrich] button.el-enrich-incognito[aria-pressed=true] { background: var(--surface-sidebar-selected); color: var(--text-sidebar-selected); }
+/* Pressed: Enrich Layer's green (the wordmark's), so it never reads as a second Look up; white glyph in light and dark.
+   Owner decision, 2026-12-06: Enrich Layer keeps its design; Block's rule on host markers and core-only colours is
+   knowingly not followed here. */
+[data-el-enrich] button.el-enrich-incognito[aria-pressed=true] { background: #597358; color: #fff; }
 [data-el-enrich] button.el-enrich-incognito svg { width: 1rem; height: 1rem; }
 [data-el-enrich] button.el-enrich-incognito:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
 [data-el-enrich] .el-enrich-detail-head > :is(button, .el-enrich-host-button) { flex: none; margin-inline-start: auto; align-self: flex-start; }
@@ -222,11 +223,13 @@ ${R} [data-el-enrich-message] button[data-state=failed] { color: var(--text-dang
   [data-el-enrich] button.el-enrich-person { transition: none; }
 }
 /* The full-colour Enrich Layer logomark inside a bracket, before its word, at the bracket's text size, centred on its
-   letters; it pulses gently while enriching. Its cream faces take Buzz's standard text colour, so they stand out on
-   light and dark backgrounds alike. */
+   letters; it pulses gently while enriching. Its cream faces turn the brand's dark green on light backgrounds.
+   Owner decision, 2026-12-06: Enrich Layer keeps its design; Block's rule on host markers and core-only colours is
+   knowingly not followed here. */
 ${R} .el-enrich-mark { display: inline-block; width: 1em; height: 1em; margin-inline: .0625em .25em; vertical-align: -.15em; }
 ${R} .el-enrich-link-action[aria-busy=true] > .el-enrich-mark, ${R} [data-el-enrich-message] button[aria-busy=true] > .el-enrich-mark { animation: el-enrich-pulse 1.4s var(--easing-settle, ease-in-out) infinite; }
-${R} .el-enrich-mark-face { fill: var(--text-standard); }
+${R} .el-enrich-mark-face { fill: #597358; }
+${R}[data-color-mode="dark"] .el-enrich-mark-face, ${R}.dark .el-enrich-mark-face { fill: #f3eee8; }
 @media (prefers-reduced-motion: reduce) {
   ${R} .el-enrich-link-action[aria-busy=true] > .el-enrich-mark, ${R} [data-el-enrich-message] button[aria-busy=true] > .el-enrich-mark { animation: none; }
 }
@@ -295,11 +298,14 @@ ${R} .el-enrich-link .el-enrich-link-action { margin-inline-start: var(--space-h
 @font-face { font-family: "Enrich Layer Work Sans"; font-style: normal; font-weight: 600; font-display: swap; src: url(${WORK_SANS_600}) format("woff2"); }
 [data-el-enrich] :is(.el-enrich-caption h2, .el-enrich-detail-head h1, .el-enrich-card-title) { font-family: "Enrich Layer Work Sans", ui-sans-serif, system-ui, sans-serif; font-weight: 600; letter-spacing: -.01em; }
 [data-el-enrich] .el-enrich-section > h2 { font-family: "Enrich Layer Work Sans", ui-sans-serif, system-ui, sans-serif; font-weight: 600; font-size: .6875rem; text-transform: uppercase; letter-spacing: .08em; color: var(--text-subtle); }
-/* Page header: the Enrich Layer logotype at about the height of Buzz's page title; the wordmark is drawn in Buzz's
-   standard text colour, which carries light and dark. */
-[data-el-enrich] h1.el-enrich-brand { display: flex; align-items: center; margin: 0; line-height: 1; color: var(--text-standard); }
+/* Page header: the Enrich Layer logotype at about the height of Buzz's page title; the wordmark follows the theme. */
+[data-el-enrich] h1.el-enrich-brand { display: flex; align-items: center; margin: 0; line-height: 1; }
 [data-el-enrich] h1.el-enrich-brand svg { display: block; height: 2rem; width: auto; }
-[data-el-enrich] .el-enrich-wordmark { fill: currentColor; }
+[data-el-enrich] .el-enrich-wordmark { fill: #597358; }
+/* Buzz marks dark mode with data-color-mode="dark" on <html> (src/shared/theme/service.ts); .dark is its design viewer.
+   Owner decision, 2026-12-06: Enrich Layer keeps its design; Block's rule on host markers and core-only colours is
+   knowingly not followed here. */
+${R}[data-color-mode="dark"] [data-el-enrich] .el-enrich-wordmark, ${R}.dark [data-el-enrich] .el-enrich-wordmark { fill: #fff; }
 /* Settings switches: a checkbox with its label and a note, in the menu's padding. */
 [data-el-enrich] label.el-enrich-menu-switch { display: grid; grid-template-columns: auto minmax(0,1fr); gap: var(--space-2, .5rem); align-items: start; padding: var(--space-1, .25rem) var(--space-3, .75rem); cursor: pointer; }
 [data-el-enrich] label.el-enrich-menu-switch input { margin: .15rem 0 0; accent-color: var(--text-standard); }
