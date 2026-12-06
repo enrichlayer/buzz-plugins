@@ -1,8 +1,9 @@
 import type { Context } from "@buzz/author";
 import { IMAGE_CACHE_NAME } from "./constants";
-import { createCards } from "./cards";
+import { createCards, type CardClose } from "./cards";
+import { createHiddenCards } from "./hidden";
 import {
-  hasLinkRenderers, linkPreviews, navigationService, relayService, settingsCardsService, switchUi, type UnfurlHost,
+  buttonUi, hasLinkRenderers, linkPreviews, navigationService, relayService, settingsCardsService, switchUi, type UnfurlHost,
 } from "./host";
 import { openImageCache } from "./image-cache";
 import { normalisePageUrl, previewsPage, siteKey } from "./links";
@@ -10,10 +11,10 @@ import { createRuntime } from "./runtime";
 import { builtInSiteIconHost } from "./site-icons";
 import { createPageStore, createPostStore, createSiteIconStore } from "./store";
 import { localStorageOrUndefined } from "./standard/storage";
-import { createQuietChannels } from "./quiet";
+import { createQuietChannels, relayScope } from "./quiet";
 import { createQuietSettings } from "./settings-card";
 import { createShortLinkText, shortLink } from "./short-links";
-import { CARD_CSS, LINK_CSS, SETTINGS_CSS } from "./styles";
+import { CARD_CSS, CLOSE_CSS, LINK_CSS, SETTINGS_CSS } from "./styles";
 import type { ImageOwner, StoreStorage } from "./types";
 import { postId } from "./x";
 
@@ -59,24 +60,54 @@ export function apply(ctx: Context): void {
 
   if (typeof document !== "undefined") {
     const sheet = document.createElement("style");
-    sheet.textContent = CARD_CSS + SETTINGS_CSS + LINK_CSS;
+    sheet.textContent = CARD_CSS + SETTINGS_CSS + LINK_CSS + CLOSE_CSS;
     document.head.append(sheet);
     ctx.effect?.(() => () => sheet.remove());
   }
 
-  const { PostCard, PageCard } = createCards({ createElement, useEffect, useRef, useState }, runtime);
+  const { PostCard, PageCard } = createCards({ createElement, useEffect, useRef, useState }, runtime, buttonUi(ctx));
   const h = createElement;
   const host: UnfurlHost = ctx.host;
 
+  const windowEvents = typeof globalThis.window?.addEventListener === "function" ? globalThis.window : null;
   // Channels the person (or the team default) made quiet: no card there, so nothing is fetched for it either.
   const quiet = createQuietChannels({
     storage,
-    events: typeof globalThis.window?.addEventListener === "function" ? globalThis.window : null,
+    events: windowEvents,
     navigation: () => navigationService(ctx),
     relay: () => relayService(ctx),
   });
   /** Whether cards are quiet in the conversation this window shows, read in the first render and kept current. */
   const useQuiet = () => useSyncExternalStore(quiet.subscribe, quiet.here, quiet.here);
+
+  // Cards the person hid for themselves, per community (the relay's), message and link.
+  const hidden = createHiddenCards({
+    storage,
+    events: windowEvents,
+    scope: () => {
+      try {
+        const snapshot = relayService(ctx)?.snapshot();
+        return (snapshot && relayScope(snapshot)) ?? "";
+      } catch {
+        return "";
+      }
+    },
+  });
+  /**
+   * A card's X and whether the person hid it. On a message the person may edit, Buzz's `dismiss` rewrites the link
+   * as <url> in it, an ordinary edit, so no one gets the card; anywhere else (or if Buzz refuses that edit) the X hides
+   * the card for this person on this device. A card outside a message (no messageId) has no X.
+   */
+  const useClose = (url: string, messageId: string | undefined, dismiss: (() => Promise<void>) | undefined) => {
+    const read = () => messageId !== undefined && hidden.has(messageId, url);
+    const isHidden = useSyncExternalStore(hidden.subscribe, read, read);
+    if (messageId === undefined) return { isHidden, close: undefined };
+    const hide = () => hidden.hide(messageId, url);
+    const close: CardClose = dismiss
+      ? { label: "Remove preview for everyone", run: () => { dismiss().catch(hide); } }
+      : { label: "Hide preview", run: hide };
+    return { isHidden, close };
+  };
 
   // A catch-all behind every other preview: Buzz draws one card per link, the lowest order winning, so X
   // posts (-10) and any plugin at the default order (0), such as Linear issues, keep their own cards.
@@ -87,10 +118,11 @@ export function apply(ctx: Context): void {
       title: "Web pages",
       order: 100,
       matches: previewsPage,
-      component({ url, open }) {
+      component({ url, open, messageId, dismiss }) {
         const quietHere = useQuiet();
+        const { isHidden, close } = useClose(url, messageId, dismiss);
         const pageKey = previewsPage(url) ? normalisePageUrl(url) : null;
-        return pageKey && !quietHere ? h(PageCard, { key: pageKey, pageKey, url, open }) : null;
+        return pageKey && !quietHere && !isHidden ? h(PageCard, { key: pageKey, pageKey, url, open, close }) : null;
       },
     });
   }
@@ -100,10 +132,11 @@ export function apply(ctx: Context): void {
     title: "X posts",
     order: -10,
     matches: url => postId(url) !== null,
-    component({ url, open }) {
+    component({ url, open, messageId, dismiss }) {
       const quietHere = useQuiet();
+      const { isHidden, close } = useClose(url, messageId, dismiss);
       const id = postId(url);
-      return id && !quietHere ? h(PostCard, { key: id, id, url, open }) : null;
+      return id && !quietHere && !isHidden ? h(PostCard, { key: id, id, url, open, close }) : null;
     },
   });
 

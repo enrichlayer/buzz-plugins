@@ -69,3 +69,10 @@ export const MAX_TEAM_QUIET_CHANNELS = 100;
 export const MAX_CHANNEL_NAME = 200;
 /** A channel id or community partition longer than this is not stored. */
 export const MAX_QUIET_KEY = 512;
+/**
+ * Cards a person hid for themselves on this device: per community, message and link. At most MAX_HIDDEN_CARDS, the
+ * oldest leaving first, in at most MAX_HIDDEN_STORE_CHARS JSON characters.
+ */
+export const HIDDEN_STORE_KEY = "enrichlayer.unfurl.hidden.v1";
+export const MAX_HIDDEN_CARDS = 500;
+export const MAX_HIDDEN_STORE_CHARS = 100_000;

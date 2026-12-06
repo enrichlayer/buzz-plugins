@@ -18,6 +18,8 @@ export {
 export { BUILT_IN_SITE_ICONS, LINK_MARKS, builtInSiteIconHost } from "./site-icons";
 export { shortLinkName } from "./short-links";
 export { readQuietChoices, readTeamQuietChannels } from "./quiet";
+export { HIDDEN_STORE_KEY, MAX_HIDDEN_CARDS } from "./constants";
+export { readHiddenCards } from "./hidden";
 export { publicUrl, normalisePageUrl, youtubeId, oneTimeLink, previewsPage, siteKey } from "./links";
 export { imageFits, imageSize, animatedImage, downscaleImage } from "./images";
 export { fetchPage, pageLayout } from "./pages";

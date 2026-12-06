@@ -1,7 +1,7 @@
 // What unfurl reads of Buzz beyond the vendored @buzz/author: narrowed views of the standard's host types
 // (src/standard/host.ts, Buzz v1.0.12-preview.5), each holding only the members unfurl calls.
 import type { Context, Conversation, Host, Navigation, RelayData, SettingsCard } from "@buzz/author";
-import type { HostServices, LinkPreviewRenderer, LinkProps, PluginSwitchProps } from "./standard/host";
+import type { HostServices, LinkPreviewProps, LinkPreviewRenderer, LinkProps, PluginButtonProps, PluginSwitchProps } from "./standard/host";
 import { fieldOf } from "./standard/json";
 import type { ComponentType } from "react";
 
@@ -27,8 +27,17 @@ export function readsPages(host: UnfurlHost): host is UnfurlHost & PageReader {
   return typeof host.readPage === "function";
 }
 
+/**
+ * A card's props: the standard's LinkPreviewProps and Buzz's `dismiss` (contracts.ts:175-191, v1.0.12-preview.5;
+ * absent at v1.0.11), present only when the viewer may edit the message: one edit that rewrites the card's link as
+ * <url>, rejecting with an Error when the message changed so the link is no longer there as drawn.
+ */
+export type PreviewProps = LinkPreviewProps & Readonly<{ dismiss?: (() => Promise<void>) | undefined }>;
+
 /** ctx.conversation's registerLinkPreview, called as it is: a host without it throws, as calling it did. */
-type LinkPreviews = Readonly<{ registerLinkPreview(renderer: LinkPreviewRenderer): void }>;
+type LinkPreviews = Readonly<{
+  registerLinkPreview(renderer: Omit<LinkPreviewRenderer, "component"> & Readonly<{ component: ComponentType<PreviewProps> }>): void;
+}>;
 
 /** ctx.conversation with registerLinkPreview, read when called, as `ctx.conversation.registerLinkPreview` was. */
 export function linkPreviews(ctx: Context): Conversation & LinkPreviews {
@@ -119,4 +128,18 @@ function hasSwitch(value: unknown): value is SwitchUi {
 export function switchUi(ctx: Context): SwitchUi | null {
   const service = uiService(ctx);
   return hasSwitch(service) ? service : null;
+}
+
+/** Buzz's button (ctx.reflect.get("ui").Button), which a card's X is drawn with. */
+export type ButtonUi = Readonly<{ Button: ComponentType<PluginButtonProps> }>;
+
+/** Whether a registry value has Buzz's Button: its props are Buzz's, unchecked. */
+function hasButton(value: unknown): value is ButtonUi {
+  return typeof fieldOf(value, "Button") === "function";
+}
+
+/** ctx.reflect.get("ui"), Buzz's own controls, when this Buzz has its Button. */
+export function buttonUi(ctx: Context): ButtonUi | null {
+  const service = uiService(ctx);
+  return hasButton(service) ? service : null;
 }

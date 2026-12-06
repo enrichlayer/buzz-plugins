@@ -116,7 +116,7 @@ export function readTeamQuietChannels(storage: StoreStorage | null): string[] {
 }
 
 /** A relay snapshot's community partition (`origin:viewer`, as Buzz builds it), or undefined. */
-function relayScope(snapshot: RelaySnapshot): string | undefined {
+export function relayScope(snapshot: RelaySnapshot): string | undefined {
   if (snapshot.scope !== undefined) return snapshot.scope;
   return snapshot.origin && snapshot.viewer ? snapshot.origin + ":" + snapshot.viewer : undefined;
 }

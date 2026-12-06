@@ -128,3 +128,23 @@ export const LINK_CSS = `
 .el-unfurl-link .el-unfurl-link-icon { display:inline-block; width:1em; height:1em; margin-right:calc(var(--space-half, .125rem) * 1.5); vertical-align:-0.125em; }
 .el-unfurl-link .el-unfurl-link-lead { white-space:nowrap; }
 `;
+
+// A card's X (cards.ts withClose): in the card's top trailing corner, beside its link rather than in it, shown while
+// the card is hovered or anything in it has keyboard focus. Buzz's own Button draws it where Buzz lends one; the
+// plain button below is the fallback for a Buzz without it, sized and coloured like Buzz's quiet icon buttons.
+export const CLOSE_CSS = `
+.el-unfurl-dismissable { position: relative; display: block; width: fit-content; max-width: 100%; }
+.el-unfurl-close {
+  position: absolute; top: var(--space-1, .25rem); inset-inline-end: var(--space-1, .25rem);
+  display: inline-flex; border-radius: var(--radius-pill, 9999px); background: var(--affordance-subtle, #f5f5f6);
+  opacity: 0; transition: opacity var(--duration-state, 150ms) var(--easing-state, ease);
+}
+.el-unfurl-dismissable:hover .el-unfurl-close, .el-unfurl-dismissable:focus-within .el-unfurl-close { opacity: 1; }
+.el-unfurl-close-button {
+  display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; padding: 0; border: 0;
+  border-radius: var(--radius-pill, 9999px); background: transparent; color: var(--text-subtle, #525252); cursor: pointer;
+}
+.el-unfurl-close-button:hover { background: var(--affordance-subtle-hover, #f1f1f2); }
+.el-unfurl-close-button:focus-visible { outline: 2px solid var(--border-focus, #000); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .el-unfurl-close { transition: none; } }
+`;

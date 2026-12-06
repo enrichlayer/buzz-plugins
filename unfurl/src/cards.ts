@@ -6,6 +6,7 @@ import { ICON_BYTES, PAGE_IMAGE_BYTES } from "./constants";
 import { builtInSiteIconHost, BUILT_IN_SITE_ICONS } from "./site-icons";
 import { pageLayout } from "./pages";
 import { siteKey, youtubeId } from "./links";
+import type { ButtonUi } from "./host";
 import type { Runtime } from "./runtime";
 import type { MediaItem } from "./types";
 
@@ -13,9 +14,12 @@ import type { MediaItem } from "./types";
 export type CardReact = Pick<typeof React, "createElement" | "useEffect" | "useRef" | "useState">;
 
 /** A post card: the post's ID and the link it was written as. */
-export type PostCardProps = LinkPreviewProps & { id: string };
+export type PostCardProps = LinkPreviewProps & { id: string; close?: CardClose | undefined };
 /** A page card: the page's normalised URL (its key) and the link it was written as. */
-export type PageCardProps = LinkPreviewProps & { pageKey: string };
+export type PageCardProps = LinkPreviewProps & { pageKey: string; close?: CardClose | undefined };
+
+/** A card's X: what it says (its accessible name and tooltip) and what it does. */
+export type CardClose = Readonly<{ label: "Remove preview for everyone" | "Hide preview"; run(): void }>;
 
 type FrameShape = { ratio: string; span: boolean };
 
@@ -37,7 +41,7 @@ function reducedMotion(): boolean {
 }
 
 /** The two cards, drawing with `react` from what `runtime` holds. */
-export function createCards(react: CardReact, runtime: Runtime): {
+export function createCards(react: CardReact, runtime: Runtime, ui: ButtonUi | null): {
   PostCard: React.FC<PostCardProps>;
   PageCard: React.FC<PageCardProps>;
 } {
@@ -182,7 +186,23 @@ export function createCards(react: CardReact, runtime: Runtime): {
     }));
   }
 
-  function PostCard({ id, url, open }: PostCardProps) {
+  /**
+   * A card with its X in the top trailing corner, shown on hover and keyboard focus (styles.ts), beside the card's link
+   * rather than in it. Drawn with Buzz's own Button where Buzz lends it (ctx.reflect.get("ui")), else a plain button.
+   */
+  function withClose(close: CardClose | undefined, collapsing: boolean, card: React.ReactElement): React.ReactElement {
+    if (!close || collapsing) return card;
+    const icon = h("svg", { viewBox: "0 0 24 24", width: "16", height: "16", fill: "none", stroke: "currentColor",
+      strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", focusable: "false" },
+    h("path", { d: "M18 6l-12 12" }), h("path", { d: "M6 6l12 12" }));
+    const run = () => close.run();
+    return h("span", { className: "el-unfurl-dismissable" }, card,
+      h("span", { className: "el-unfurl-close" }, ui
+        ? h(ui.Button, { variant: "ghost", size: "sm", type: "button", "aria-label": close.label, title: close.label, onClick: run }, icon)
+        : h("button", { type: "button", className: "el-unfurl-close-button", "aria-label": close.label, title: close.label, onClick: run }, icon)));
+  }
+
+  function PostCard({ id, url, open, close }: PostCardProps) {
     const [post, setPost] = useState(() => readPost(id));
     const placeholderShown = useRef(post === undefined);
     const [gone, setGone] = useState(false);
@@ -205,7 +225,7 @@ export function createCards(react: CardReact, runtime: Runtime): {
     const media = ready ? ready.media.filter(item => !failed.includes(item.src)) : [];
     const source = h("span", { key: "source", className: "el-unfurl-source" },
       h("span", { "aria-hidden": "true" }, "𝕏"), "x.com ");
-    return h("a", {
+    return withClose(close, collapsing, h("a", {
       href: url,
       target: "_blank",
       rel: "noopener noreferrer",
@@ -229,7 +249,7 @@ export function createCards(react: CardReact, runtime: Runtime): {
     media.length > 0 && h("span", {
       className: "el-unfurl-media",
       style: { gridTemplateColumns: media.length > 1 ? "repeat(2,minmax(0,1fr))" : "minmax(0,1fr)" },
-    }, media.map((item, index) => h(MediaFrame, { key: item.src, item, onFail, ...frameShape(media, index) }))));
+    }, media.map((item, index) => h(MediaFrame, { key: item.src, item, onFail, ...frameShape(media, index) })))));
   }
 
   const globe = () => h("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" },
@@ -255,7 +275,7 @@ export function createCards(react: CardReact, runtime: Runtime): {
    * text when it is a large landscape image (or a video still) and as a square thumbnail on the trailing edge
    * otherwise. The page is read only once the card is on screen.
    */
-  function PageCard({ pageKey, url, open }: PageCardProps) {
+  function PageCard({ pageKey, url, open, close }: PageCardProps) {
     const video = youtubeId(pageKey) !== null;
     const [page, setPage] = useState(() => readStoredPage(pageKey));
     const placeholderShown = useRef(page === undefined);
@@ -310,7 +330,7 @@ export function createCards(react: CardReact, runtime: Runtime): {
       className, style: { aspectRatio: className === "el-unfurl-frame" ? "16 / 9" : "1 / 1" },
       "data-placeholder": "", "aria-hidden": "true",
     });
-    return h("a", {
+    return withClose(close, collapsing, h("a", {
       ref: card,
       href: url,
       target: "_blank",
@@ -339,7 +359,7 @@ export function createCards(react: CardReact, runtime: Runtime): {
       image ? h(MediaFrame, {
         key: image.src, item: image, maxBytes: PAGE_IMAGE_BYTES, onFail,
         ratio: video || !image.width ? "16 / 9" : Math.round(Math.min(image.width / image.height, 2.4) * 1000) / 1000 + " / 1",
-      }) : placeholderFrame("el-unfurl-frame")));
+      }) : placeholderFrame("el-unfurl-frame"))));
   }
 
   return { PostCard, PageCard };

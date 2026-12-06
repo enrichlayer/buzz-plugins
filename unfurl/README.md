@@ -40,6 +40,13 @@ Cards appear below messages with links. Click the card or press Enter while it h
 for the full post, photos or video. Unavailable posts keep their ordinary link. Use angle brackets around a URL to
 suppress a preview in Buzz.
 
+Each card in a message has an X in its top corner, shown when you point at the card or move to it with the keyboard:
+
+- On a message you may edit (your own, or one an agent you own wrote), **Remove preview for everyone** asks Buzz to
+  rewrite that link in the message as `<url>`, an ordinary edit, so no one gets the card.
+- On anyone else's message, or where Buzz cannot make that edit, **Hide preview** hides that card for you on this
+  device only. The same link in other messages keeps its card.
+
 ## Settings
 
 In Buzz's Settings, under the community, **el-unfurl link previews** lists your channels, each with a switch. A channel
@@ -89,6 +96,8 @@ It stays on this device, even after the message is deleted:
   removed first as new ones arrive.
 - `enrichlayer.unfurl.quiet.v1` in local storage: the channels you switched, per community and person, on this
   device only, up to 200 channels in each of 20 communities.
+- `enrichlayer.unfurl.hidden.v1` in local storage: the cards you hid, by community, message and link, on this device
+  only, the newest 500.
 - `enrichlayer.plugin-version:enrichlayer.unfurl` in local storage: the plugin's version, recorded at start, which
   EL Hub reads.
 
