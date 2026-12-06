@@ -455,7 +455,7 @@ async function runDeckProcess(host, args, { input = "", timeoutMs = 3e4, process
 			return child.exited;
 		})();
 		const code = await Promise.race([execution, interruption]);
-		if (code !== 0) throw new Error(text(stderr.trim() || stdout.trim(), 4e3) ?? `el-deck exited with status ${code ?? "unknown"}.`);
+		if (code !== 0) throw new Error(text(stderr.trim() || stdout.trim(), 4e3) || `el-deck exited with status ${code ?? "unknown"}.`);
 		return stdout;
 	} finally {
 		clearTimeout(timer);
