@@ -52,6 +52,7 @@ test("src/standard.json names only known modules, each with the modules it needs
   const problems = syncStandard(dir, label);
   assert.deepEqual(problems, [
     `${label}/${OPTIONS_FILE}: "linear-links" needs "markdown-parser" too`,
+    `${label}/${OPTIONS_FILE}: "linear-links" needs "linear-link-urls" too`,
     `${label}/${OPTIONS_FILE}: no optional module "markdown" (there are ${Object.keys(OPTIONAL).join(", ")})`,
   ]);
 }));

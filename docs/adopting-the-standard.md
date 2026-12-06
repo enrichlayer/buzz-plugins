@@ -41,7 +41,8 @@ If the plugin needs optional modules, list them in `<plugin>/src/standard.json`:
 | --- | --- |
 | `buzz-components` | imports `../../shared/buzz-components.css?raw` today |
 | `markdown-parser` | has its own `markdown-parser.js` and `markdown-parser.d.ts` (linear, standups) |
-| `linear-links` | has Linear's issue link rules in `links.ts` (linear, standups); needs `markdown-parser` |
+| `linear-link-urls` | only needs to recognise a linear.app issue link (unfurl); needs nothing |
+| `linear-links` | has Linear's issue link rules in `links.ts` (linear, standups); needs `markdown-parser` and `linear-link-urls` |
 | `shared-slots` | has `shared-slots.ts`, the window slots Linear and Standups share (linear, standups) |
 
 Then run `npm run sync`. It writes `<plugin>/src/standard/` (each file headed "Copied from shared/standard/...";
@@ -193,7 +194,7 @@ when a plugin's shipped files changed without one. A new optional module also ne
 
 ## Notes for particular plugins
 
-- **linear, standups**: carry `markdown-parser`, `linear-links` and `shared-slots` and delete their own
+- **linear, standups**: carry `markdown-parser`, `linear-link-urls`, `linear-links` and `shared-slots` and delete their own
   `markdown-parser.js`, `markdown-parser.d.ts`, `shared-slots.ts` and the shared part of `links.ts` (Linear keeps
   `linearIssueRoute` and its `ISSUE_URL` in its own files). `shared-slots.ts` holds the one description of both
   slots: `IssuePreviewProps` and `ClaimedMessage`, the fields Standups' claim reads. `daily.test.mjs` keeps checking

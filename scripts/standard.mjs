@@ -25,7 +25,8 @@ export const CORE = ["README.md", "errors.ts", "host.ts", "json.ts", "lib.d.ts",
 export const OPTIONAL = {
   "buzz-components": { files: { "buzz-components.css": "shared/buzz-components.css" }, needs: [] },
   "markdown-parser": { files: { "markdown-parser.js": `${STANDARD}/markdown-parser.js`, "markdown-parser.d.ts": `${STANDARD}/markdown-parser.d.ts` }, needs: [] },
-  "linear-links": { files: { "linear-links.ts": `${STANDARD}/linear-links.ts` }, needs: ["markdown-parser"] },
+  "linear-link-urls": { files: { "linear-link-urls.ts": `${STANDARD}/linear-link-urls.ts` }, needs: [] },
+  "linear-links": { files: { "linear-links.ts": `${STANDARD}/linear-links.ts` }, needs: ["markdown-parser", "linear-link-urls"] },
   "shared-slots": { files: { "shared-slots.ts": `${STANDARD}/shared-slots.ts` }, needs: [] },
 };
 
