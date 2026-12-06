@@ -49,6 +49,21 @@ policy. Never import from outside a plugin's folder: the standard is copied in b
 the template's sections, and its export builds the same `plugin.js` (`npm run sync:check`). Each plugin adopts it with
 [docs/adopting-the-standard.md](docs/adopting-the-standard.md).
 
+Build every plugin to work on its own at runtime too:
+
+- **Each plugin works fully with every other plugin disabled, missing or failing.** Share code by copying it in (the
+  standard), never at runtime: no window slots, globals, events, storage or components that one plugin hands another.
+- **EL Hub is the one exception.** It is required for the team, so its silent updates, version reports and team
+  defaults (`enrichlayer.team-defaults.v1`, [docs/cross-plugin-contract.md](docs/cross-plugin-contract.md)) are
+  allowed. Without EL Hub a plugin must still fully work; it loses only updates and the team's defaults.
+- **Each site belongs to one plugin (separation of concerns).** The plugin that owns a site handles everything about
+  its links: Linear owns Linear links (short names, marks, key links, previews); el-unfurl handles only links no other
+  plugin owns. A plugin may keep its own copy of such code only where Buzz never calls the owner (inside its own
+  rendered Markdown, for example), and says so in a comment.
+- **Disabling or updating a plugin never changes another's look or behaviour.** Styles are scoped to the plugin's own
+  elements (el-buzz-theme is global by design and nothing may depend on it), and dispose removes only what the
+  plugin added.
+
 ## Block's standards: `npm run standards`
 
 `scripts/buzz-standards.mjs` checks every plugin folder against Block's own rules for Buzz plugins (the plugin
