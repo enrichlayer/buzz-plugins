@@ -60,6 +60,12 @@ export const reviewUpdateFilters = (ids: readonly string[], limit: number): Read
   { kinds: [...REVIEW_UPDATE_KINDS], "#e": ids, limit },
 ];
 
+/** Whether a capped read may have left events out: it returned as many events of one of these groups of kinds as its limit. */
+function reachedLimit(events: readonly SignedEvent[], limit: number, groups: readonly ((kind: number) => boolean)[]) {
+  return groups.some((inGroup) => events.filter((event) => inGroup(event.kind)).length >= limit);
+}
+const isKind = (wanted: number) => (kind: number) => kind === wanted;
+
 // A clipped history can omit either a head update or an earlier reviewer request.
 export async function readFeedMemberHistory(read: ReadEvents, ids: string[], channels: readonly (string | null)[]) {
   const limit = 500;
@@ -67,8 +73,7 @@ export async function readFeedMemberHistory(read: ReadEvents, ids: string[], cha
     { kinds: [1], "#e": ids, limit }, { kinds: [9], "#e": ids, "#h": channels, limit },
     ...reviewUpdateFilters(ids, limit),
   ]);
-  return [events.filter((e) => e.kind === 1), events.filter((e) => e.kind === 9), events.filter((e) => REVIEW_UPDATE_KINDS.includes(e.kind))]
-    .some((rows) => rows.length >= limit) ? null : events;
+  return reachedLimit(events, limit, [isKind(1), isKind(9), (kind) => REVIEW_UPDATE_KINDS.includes(kind)]) ? null : events;
 }
 
 /** Whether an event names exactly one channel and that channel is one of these. */
@@ -103,7 +108,7 @@ async function readFeedBundleDecisions(read: ReadEvents, candidates: ReadonlyMap
     { kinds: [1], "#e": ids, "#t": ["bundle-approval", "bundle-changes-requested"], limit },
     { kinds: [9], "#e": ids, "#h": [...channels], "#t": ["bundle-approval", "bundle-changes-requested"], limit },
   ]);
-  if ([1, 9].some((kind) => verdicts.filter((event) => event.kind === kind).length >= limit)) return null;
+  if (reachedLimit(verdicts, limit, [isKind(1), isKind(9)])) return null;
   for (const bundle of bundles) {
     const members = bundle.memberIds.map((id) => models.get(id));
     if (!members.every((member): member is Review => member !== undefined && member.repoAddress === bundle.repository && member.channelId === members[0]?.channelId)) continue;
@@ -325,7 +330,7 @@ export async function resolveReviewThread(session: ReviewReader, root: SignedEve
     { kinds: [1], "#e": [root.id], "#t": ["review-request"], limit },
     ...reviewUpdateFilters([root.id], limit),
   ]);
-  if (related.filter((event) => ![1, 9].includes(event.kind)).length >= limit || [1, 9].some((kind) => related.filter((event) => event.kind === kind).length >= limit)) throw new Error("Review thread links could not be verified from the available history.");
+  if (reachedLimit(related, limit, [(kind) => ![1, 9].includes(kind), isKind(1), isKind(9)])) throw new Error("Review thread links could not be verified from the available history.");
   const model = reviewModel(root, related);
   // The model's channel is the root's `h` tag, checked above.
   if (!inChannel(model)) throw new Error("This review has no unique channel.");

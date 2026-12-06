@@ -2921,6 +2921,11 @@ var reviewUpdateFilters = (ids, limit) => [{
 	"#e": ids,
 	limit
 }];
+/** Whether a capped read may have left events out: it returned as many events of one of these groups of kinds as its limit. */
+function reachedLimit(events, limit, groups) {
+	return groups.some((inGroup) => events.filter((event) => inGroup(event.kind)).length >= limit);
+}
+var isKind = (wanted) => (kind) => kind === wanted;
 async function readFeedMemberHistory(read, ids, channels) {
 	const limit = 500;
 	const events = await read([
@@ -2937,11 +2942,11 @@ async function readFeedMemberHistory(read, ids, channels) {
 		},
 		...reviewUpdateFilters(ids, limit)
 	]);
-	return [
-		events.filter((e) => e.kind === 1),
-		events.filter((e) => e.kind === 9),
-		events.filter((e) => REVIEW_UPDATE_KINDS.includes(e.kind))
-	].some((rows) => rows.length >= limit) ? null : events;
+	return reachedLimit(events, limit, [
+		isKind(1),
+		isKind(9),
+		(kind) => REVIEW_UPDATE_KINDS.includes(kind)
+	]) ? null : events;
 }
 /** Whether an event names exactly one channel and that channel is one of these. */
 function inOneChannelOf(event, channels) {
@@ -2984,7 +2989,7 @@ async function readFeedBundleDecisions(read, candidates, history, channels) {
 		"#t": ["bundle-approval", "bundle-changes-requested"],
 		limit
 	}]);
-	if ([1, 9].some((kind) => verdicts.filter((event) => event.kind === kind).length >= limit)) return null;
+	if (reachedLimit(verdicts, limit, [isKind(1), isKind(9)])) return null;
 	for (const bundle of bundles) {
 		const members = bundle.memberIds.map((id) => models.get(id));
 		if (!members.every((member) => member !== void 0 && member.repoAddress === bundle.repository && member.channelId === members[0]?.channelId)) continue;
@@ -3232,7 +3237,11 @@ async function resolveReviewThread(session, root, servicePubkeys = SERVICE_KEYS)
 		},
 		...reviewUpdateFilters([root.id], limit)
 	]);
-	if (related.filter((event) => ![1, 9].includes(event.kind)).length >= limit || [1, 9].some((kind) => related.filter((event) => event.kind === kind).length >= limit)) throw new Error("Review thread links could not be verified from the available history.");
+	if (reachedLimit(related, limit, [
+		(kind) => ![1, 9].includes(kind),
+		isKind(1),
+		isKind(9)
+	])) throw new Error("Review thread links could not be verified from the available history.");
 	const model = reviewModel(root, related);
 	if (!inChannel(model)) throw new Error("This review has no unique channel.");
 	const direct = markedId(root, "review-request");
