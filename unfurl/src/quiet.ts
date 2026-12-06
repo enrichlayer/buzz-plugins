@@ -71,7 +71,7 @@ function keepNewest<K, V>(map: Map<K, V>, max: number): Map<K, V> {
 }
 
 /** The person's choices in `storage`; anything malformed is dropped, and at most the caps are kept (the newest). */
-export function readQuietChoices(storage: StoreStorage | null): QuietChoices {
+export function readQuietChoices(storage: Pick<Storage, "getItem"> | null): QuietChoices {
   const choices: QuietChoices = new Map();
   const saved = readStoredJson(QUIET_STORE_KEY, storage);
   if (!isObject(saved) || saved.v !== 1) return choices;
@@ -107,7 +107,7 @@ export function writeQuietChoices(storage: StoreStorage | null, choices: QuietCh
 }
 
 /** EL Hub's team default: the channel names in `unfurl.quietChannels`, or none when it is absent or malformed. */
-export function readTeamQuietChannels(storage: StoreStorage | null): string[] {
+export function readTeamQuietChannels(storage: Pick<Storage, "getItem"> | null): string[] {
   const names = fieldOf(fieldOf(readStoredJson(TEAM_DEFAULTS_KEY, storage), "unfurl"), "quietChannels");
   if (!Array.isArray(names)) return [];
   return names
