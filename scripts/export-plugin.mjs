@@ -28,7 +28,8 @@ export function viteConfigText({ entry, latest = false }) {
   const latestLines = latest
     ? `const latest = JSON.parse(readFileSync(new URL(${JSON.stringify(LATEST_FILE)}, import.meta.url), "utf8"));\n` +
       `const sorted = Object.fromEntries(Object.entries(latest).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));\n` +
-      `const banner = \`\${versionBlock(id, version, legacyVersion)}\\n${LATEST_BEGIN}\\nexport const LATEST_VERSIONS = \${JSON.stringify(sorted)};\\n${LATEST_END}\`;\n`
+      // The marker lines are written as JSON strings: LATEST_BEGIN holds backticks, which would end a template literal.
+      `const banner = versionBlock(id, version, legacyVersion) + "\\n" + ${JSON.stringify(LATEST_BEGIN)} + "\\nexport const LATEST_VERSIONS = " + JSON.stringify(sorted) + ";\\n" + ${JSON.stringify(LATEST_END)};\n`
     : `const banner = versionBlock(id, version, legacyVersion);\n`;
   return `// Builds src/ into plugin.js exactly as the buzz-plugins repository does (plugin-build-config.mjs, copied from it).
 import { readFileSync } from "node:fs";
