@@ -7,7 +7,7 @@ a copy; `npm run sync` writes the copies and `npm run sync:check` refuses any co
 it: docs/adopting-the-standard.md, at the root of the repository.
 
 Every adopted plugin carries the core files. A plugin lists the optional modules it carries in its
-`src/standard.json`, as `{ "optional": ["markdown-parser", "linear-links"] }`. Code a plugin does not import never
+`src/standard.json`, as `{ "optional": ["markdown-parser", "linear-link-urls", "linear-links"] }`. Code a plugin does not import never
 reaches its `plugin.js`: the build keeps only what is used, and the types are erased.
 
 ## Core files
@@ -27,7 +27,8 @@ reaches its `plugin.js`: the build keeps only what is used, and the types are er
 | --- | --- | --- |
 | `buzz-components` | `buzz-components.css`, the pinned el-lander export (`shared/buzz-components.css`), copied byte for byte with no header | plugins whose pages use the shared component styles: alerts, annotations, coding, deck, el-buzz-theme, hub, linear, provision, review, standups (not enrich or unfurl, which draw their own) |
 | `markdown-parser` | `markdown-parser.js` (a bundle of mdast-util-from-markdown, its license at its top) and `markdown-parser.d.ts` | linear, standups |
-| `linear-links` | `linear-links.ts`: Linear's issue link rules (needs `markdown-parser`) | linear, standups |
+| `linear-link-urls` | `linear-link-urls.ts`: the issue a single linear.app link names (needs nothing) | linear, standups, unfurl |
+| `linear-links` | `linear-links.ts`: the issues a whole message mentions (needs `markdown-parser` and `linear-link-urls`) | linear, standups |
 | `shared-slots` | `shared-slots.ts`: the window slots Linear and Standups share | linear, standups |
 
 ## Differences kept
