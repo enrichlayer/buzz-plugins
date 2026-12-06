@@ -1176,6 +1176,109 @@ function dayOf(at) {
 function initials(name) {
 	return name.split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((word) => [...word][0]?.toUpperCase() ?? "").join("") || "?";
 }
+// src/stored-list.ts
+/**
+* Entries newest first, deduped by key (the first stored wins), at most `max`, read once and cached. Storage errors and
+* corrupt data never throw: unreadable data reads as an empty list, invalid items are dropped; a write over the
+* storage quota drops the oldest entries until it fits (an empty list is always storable).
+*
+* With `events` (the window), every write is announced with `eventName`, and that event from another store or a
+* `storage` event for this key re-reads the list and notifies subscribers: Buzz can run more than one copy of the
+* plugin in one window (an update replaces it while the old copy's buttons and panels still draw), and each must see
+* what the others saved. `dispose` stops listening.
+*/
+function createStoredList(storage, options) {
+	const { storageKey, eventName, events, max, valid, toEntry, fit } = options;
+	const listeners = /* @__PURE__ */ new Set();
+	let cache = null;
+	const source = {};
+	const notify = () => {
+		for (const listener of [...listeners]) listener();
+	};
+	const reread = () => {
+		cache = null;
+		notify();
+	};
+	const onListEvent = (event) => {
+		if (eventDetailSource(event) !== source) reread();
+	};
+	const onStorage = (event) => {
+		const key = storageEventKey(event);
+		if (key === storageKey || key === null) reread();
+	};
+	const listen = typeof events?.addEventListener === "function";
+	if (listen) {
+		events.addEventListener(eventName, onListEvent);
+		events.addEventListener("storage", onStorage);
+	}
+	function announce() {
+		if (!listen) return;
+		try {
+			const Custom = events.CustomEvent ?? globalThis.CustomEvent;
+			events.dispatchEvent(new Custom(eventName, { detail: { source } }));
+		} catch {}
+	}
+	function read() {
+		if (cache) return cache;
+		let parsed;
+		try {
+			parsed = JSON.parse(storage?.getItem(storageKey) ?? "[]");
+		} catch {
+			parsed = [];
+		}
+		const seen = /* @__PURE__ */ new Set();
+		cache = list(parsed).filter((item) => valid(item) && !seen.has(item.key) && Boolean(seen.add(item.key))).map(toEntry).sort((a, b) => b.at - a.at).slice(0, max);
+		return cache;
+	}
+	function write(entries) {
+		let next = fit(entries.slice(0, max));
+		for (;;) try {
+			storage?.setItem(storageKey, JSON.stringify(next));
+			break;
+		} catch {
+			if (!next.length) break;
+			next = next.slice(0, -1);
+		}
+		cache = next;
+		notify();
+		announce();
+	}
+	return {
+		list: () => read(),
+		get: (key) => read().find((entry) => entry.key === key) ?? null,
+		write,
+		/** Writes `entry` at the top, in place of the entry with its key. */
+		putFirst(entry) {
+			write([entry, ...read().filter((item) => item.key !== entry.key)]);
+		},
+		/** Replaces one entry in place with `change(found)`, unless there is none or that is null; returns the new entry or null. */
+		update(key, change) {
+			const entries = read();
+			const found = entries.find((item) => item.key === key);
+			const entry = found ? change(found) : null;
+			if (!entry) return null;
+			write(entries.map((item) => item.key === key ? entry : item));
+			return entry;
+		},
+		clear() {
+			try {
+				storage?.removeItem(storageKey);
+			} catch {}
+			cache = [];
+			notify();
+			announce();
+		},
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+		dispose() {
+			if (!listen) return;
+			events.removeEventListener(eventName, onListEvent);
+			events.removeEventListener("storage", onStorage);
+		}
+	};
+}
 // src/history.ts
 /**
 * Whether stored JSON is a history entry. A boundary: entries are this plugin's own writes (put, fail), so it checks
@@ -1234,74 +1337,24 @@ function fitHistory(entries, maxChars) {
 * { key, kind, value, label, at, profile, sections?, creditCost?, durationMs?, private?, activitiesTrimmed? } where profile
 * is Enrich Layer's response, durationMs how long its request took, sections is ALL_SECTIONS for a lookup made with every optional section, private marks a lookup kept off
 * the team and activitiesTrimmed one whose posts were cut to fit (fitHistory), or, for a lookup that failed and has no
-* profile yet, { key, kind, value, label, at, error: { kind, message }, private? } (never shared). Storage errors and
-* corrupt data never throw: unreadable data reads as an empty history, invalid entries are dropped.
-*
-* With `events` (the window), every write is announced with a HISTORY_EVENT, and a HISTORY_EVENT from another store
-* or a `storage` event for the history re-reads it and notifies subscribers: Buzz can run more than one copy of the
-* plugin in one window (an update replaces it while the old copy's buttons and panels still draw), and each must see
-* what the others saved. `dispose` stops listening.
+* profile yet, { key, kind, value, label, at, error: { kind, message }, private? } (never shared). Kept as
+* createStoredList keeps a list: storage errors and corrupt data never throw, and with `events` (the window) every copy
+* of the plugin in the document sees what the others saved.
 */
 function createHistory(storage, { max = 200, maxChars = HISTORY_MAX_CHARS, events } = {}) {
-	const listeners = /* @__PURE__ */ new Set();
-	let cache = null;
-	const source = {};
-	const notify = () => {
-		for (const listener of [...listeners]) listener();
-	};
-	const reread = () => {
-		cache = null;
-		notify();
-	};
-	const onHistoryEvent = (event) => {
-		if (eventDetailSource(event) !== source) reread();
-	};
-	const onStorage = (event) => {
-		const key = storageEventKey(event);
-		if (key === "enrichlayer.enrich.history.v1" || key === null) reread();
-	};
-	const listen = typeof events?.addEventListener === "function";
-	if (listen) {
-		events.addEventListener(HISTORY_EVENT, onHistoryEvent);
-		events.addEventListener("storage", onStorage);
-	}
-	function announce() {
-		if (!listen) return;
-		try {
-			const Custom = events.CustomEvent ?? globalThis.CustomEvent;
-			events.dispatchEvent(new Custom(HISTORY_EVENT, { detail: { source } }));
-		} catch {}
-	}
-	function read() {
-		if (cache) return cache;
-		let parsed;
-		try {
-			parsed = JSON.parse(storage?.getItem("enrichlayer.enrich.history.v1") ?? "[]");
-		} catch {
-			parsed = [];
-		}
-		const seen = /* @__PURE__ */ new Set();
-		cache = list(parsed).filter((entry) => validEntry(entry) && !seen.has(entry.key) && Boolean(seen.add(entry.key))).map(withHandleLabel).sort((a, b) => b.at - a.at).slice(0, max);
-		return cache;
-	}
-	function write(entries) {
-		let next = fitHistory(entries.slice(0, max), maxChars);
-		let text = JSON.stringify(next);
-		for (;;) try {
-			storage?.setItem(HISTORY_STORAGE, text);
-			break;
-		} catch {
-			if (!next.length) break;
-			next = next.slice(0, -1);
-			text = JSON.stringify(next);
-		}
-		cache = next;
-		notify();
-		announce();
-	}
+	const store = createStoredList(storage, {
+		storageKey: HISTORY_STORAGE,
+		eventName: HISTORY_EVENT,
+		events,
+		max,
+		valid: validEntry,
+		toEntry: withHandleLabel,
+		fit: (entries) => fitHistory(entries, maxChars)
+	});
+	const { list: read, write } = store;
 	return {
-		list: () => read(),
-		get: (key) => read().find((entry) => entry.key === key) ?? null,
+		list: store.list,
+		get: store.get,
 		/** Adds or refreshes one lookup and moves it to the top. */
 		put(identifier, profile, at = Date.now(), { creditCost, durationMs, private: isPrivate = false } = {}) {
 			const entry = {
@@ -1316,7 +1369,7 @@ function createHistory(storage, { max = 200, maxChars = HISTORY_MAX_CHARS, event
 				...Number.isFinite(durationMs) ? { durationMs } : {},
 				...isPrivate ? { private: true } : {}
 			};
-			write([entry, ...read().filter((item) => item.key !== entry.key)]);
+			store.putFirst(entry);
 			return entry;
 		},
 		/** Records a failed lookup at the top, unless a profile for this person is already kept; returns the entry or null. */
@@ -1334,7 +1387,7 @@ function createHistory(storage, { max = 200, maxChars = HISTORY_MAX_CHARS, event
 				},
 				...isPrivate ? { private: true } : {}
 			};
-			write([entry, ...read().filter((item) => item.key !== entry.key)]);
+			store.putFirst(entry);
 			return entry;
 		},
 		/** Drops a recorded failure (a lookup since found elsewhere); a kept profile stays. */
@@ -1343,30 +1396,15 @@ function createHistory(storage, { max = 200, maxChars = HISTORY_MAX_CHARS, event
 		},
 		/** Marks one lookup shared (no longer private), in place; returns the entry or null. */
 		share(key) {
-			const entries = read();
-			const found = entries.find((item) => item.key === key);
-			if (!found?.profile) return null;
-			const { private: _private, ...entry } = found;
-			write(entries.map((item) => item.key === key ? entry : item));
-			return entry;
+			return store.update(key, (found) => {
+				if (!found.profile) return null;
+				const { private: _private, ...entry } = found;
+				return entry;
+			});
 		},
-		clear() {
-			try {
-				storage?.removeItem(HISTORY_STORAGE);
-			} catch {}
-			cache = [];
-			notify();
-			announce();
-		},
-		subscribe(listener) {
-			listeners.add(listener);
-			return () => listeners.delete(listener);
-		},
-		dispose() {
-			if (!listen) return;
-			events.removeEventListener(HISTORY_EVENT, onHistoryEvent);
-			events.removeEventListener("storage", onStorage);
-		}
+		clear: store.clear,
+		subscribe: store.subscribe,
+		dispose: store.dispose
 	};
 }
 // src/timing.ts
@@ -1503,34 +1541,89 @@ var COMPANY_ERROR_STATES = {
 };
 /** The title and advice for a failed company profile. */
 var companyErrorState = (kind) => COMPANY_ERROR_STATES[kind] ?? ERROR_STATES[kind] ?? ERROR_STATES.service;
-/** The EnrichError for a non-2xx response; `subject` names what a 404 did not find. */
+/**
+* The failure kind and fallback text of each refused status Enrich Layer v3 documents, the first match winning: a 403
+* means the key's account cannot make lookups, and its documented reasons get their own kinds (the text is Enrich
+* Layer's); a 404's text names its `subject`.
+*/
+var STATUS_ERRORS = [
+	{
+		status: 400,
+		kind: "bad-input",
+		fallback: "Enrich Layer could not read that identifier."
+	},
+	{
+		status: 401,
+		kind: "invalid-key",
+		fallback: "Invalid API key."
+	},
+	{
+		status: 403,
+		said: /insufficient credits/i,
+		kind: "credits",
+		fallback: "Insufficient credits."
+	},
+	{
+		status: 403,
+		said: /auto top.?up/i,
+		kind: "top-up-limit",
+		fallback: "Auto top-up limit reached."
+	},
+	{
+		status: 403,
+		said: /suspended/i,
+		kind: "suspended",
+		fallback: "Account has been suspended."
+	},
+	{
+		status: 403,
+		said: /deleted/i,
+		kind: "deleted",
+		fallback: "This account has been deleted."
+	},
+	{
+		status: 403,
+		kind: "refused",
+		fallback: "No reason given."
+	},
+	{
+		status: 404,
+		kind: "not-found",
+		fallback: (subject) => `${subject} not found.`
+	},
+	{
+		status: 409,
+		kind: "stale",
+		fallback: "A fresh profile could not be fetched."
+	},
+	{
+		status: 429,
+		kind: "rate-limit",
+		fallback: "Rate limit exceeded."
+	},
+	{
+		status: 500,
+		kind: "service",
+		fallback: "Failed to fetch data."
+	},
+	{
+		status: 503,
+		kind: "service",
+		fallback: "Billing service unavailable."
+	}
+];
+/** The EnrichError for a non-2xx response (STATUS_ERRORS, else a service failure); `subject` names what a 404 did not find. */
 function errorFor(status, payload, subject = "Person") {
 	const description = isRecord(payload) ? payload.description : void 0;
 	const said = typeof description === "string" && description.trim() ? description.trim().slice(0, 300) : "";
-	const make = (kind, fallback, details) => new EnrichError(kind, said || fallback, status, details);
-	if (status === 400) return make("bad-input", "Enrich Layer could not read that identifier.");
-	if (status === 401) return make("invalid-key", "Invalid API key.");
-	if (status === 403 && /insufficient credits/i.test(said)) return make("credits", "Insufficient credits.");
-	if (status === 403 && /auto top.?up/i.test(said)) return make("top-up-limit", "Auto top-up limit reached.");
-	if (status === 403 && /suspended/i.test(said)) return make("suspended", "Account has been suspended.");
-	if (status === 403 && /deleted/i.test(said)) return make("deleted", "This account has been deleted.");
-	if (status === 403) return make("refused", "No reason given.");
-	if (status === 404) return make("not-found", `${subject} not found.`);
-	if (status === 409) return make("stale", "A fresh profile could not be fetched.");
-	if (status === 429) return make("rate-limit", "Rate limit exceeded.");
-	if (status === 500) return make("service", "Failed to fetch data.");
-	if (status === 503) return make("service", "Billing service unavailable.");
-	return make("service", `Enrich Layer returned HTTP ${status}.`);
+	const known = STATUS_ERRORS.find((item) => item.status === status && (!item.said || item.said.test(said)));
+	if (!known) return new EnrichError("service", said || `Enrich Layer returned HTTP ${status}.`, status);
+	return new EnrichError(known.kind, said || (typeof known.fallback === "string" ? known.fallback : known.fallback(subject)), status);
 }
-/**
-* The request for one identifier: one identifier parameter, every optional section, and MAX_AGE_SECONDS (any cached
-* age) or, for a Refresh, FRESH_MAX_AGE_SECONDS.
-*/
-function personRequest(apiKey, identifier, { fresh = false } = {}) {
-	const url = new URL(API_URL);
-	url.searchParams.set(identifier.kind, identifier.value);
-	for (const section of OPTIONAL_SECTIONS) url.searchParams.set(section, "include");
-	url.searchParams.set("maxAgeSeconds", String(fresh ? 0 : MAX_AGE_SECONDS));
+/** A GET request to Enrich Layer with the key, for JSON: `base` with these query parameters, set in order. */
+function getRequest(apiKey, base, params) {
+	const url = new URL(base);
+	for (const [name, value] of params) url.searchParams.set(name, value);
 	return {
 		method: "GET",
 		url: url.href,
@@ -1540,6 +1633,18 @@ function personRequest(apiKey, identifier, { fresh = false } = {}) {
 		},
 		timeoutMs: REQUEST_TIMEOUT_MS
 	};
+}
+/** What a profile request asks for after its subject: every optional section, and MAX_AGE_SECONDS or, `fresh`, FRESH_MAX_AGE_SECONDS. */
+function* profileParams(sections, fresh) {
+	for (const section of sections) yield [section, "include"];
+	yield ["maxAgeSeconds", String(fresh ? 0 : MAX_AGE_SECONDS)];
+}
+/**
+* The request for one identifier: one identifier parameter, every optional section, and MAX_AGE_SECONDS (any cached
+* age) or, for a Refresh, FRESH_MAX_AGE_SECONDS.
+*/
+function personRequest(apiKey, identifier, { fresh = false } = {}) {
+	return getRequest(apiKey, API_URL, [[identifier.kind, identifier.value], ...profileParams(OPTIONAL_SECTIONS, fresh)]);
 }
 /**
 * Exponential backoff after HTTP 429: no lookup goes out until the wait is over, which doubles with each
@@ -1579,19 +1684,7 @@ async function lookupPerson(host, apiKey, identifier, { backoff, fresh = false, 
 * for a Refresh, FRESH_MAX_AGE_SECONDS.
 */
 function companyProfileRequest(apiKey, pageUrl, { fresh = false } = {}) {
-	const url = new URL(COMPANY_URL);
-	url.searchParams.set("url", pageUrl);
-	for (const section of COMPANY_OPTIONAL_SECTIONS) url.searchParams.set(section, "include");
-	url.searchParams.set("maxAgeSeconds", String(fresh ? 0 : MAX_AGE_SECONDS));
-	return {
-		method: "GET",
-		url: url.href,
-		headers: {
-			Authorization: `Bearer ${apiKey}`,
-			Accept: "application/json"
-		},
-		timeoutMs: REQUEST_TIMEOUT_MS
-	};
+	return getRequest(apiKey, COMPANY_URL, [["url", pageUrl], ...profileParams(COMPANY_OPTIONAL_SECTIONS, fresh)]);
 }
 /** One Company API lookup through Buzz's host, as lookupPerson: { profile, creditCost?, durationMs } or an EnrichError. */
 async function lookupCompanyProfile(host, apiKey, pageUrl, { backoff, fresh = false, now = () => Date.now() } = {}) {
@@ -1601,13 +1694,16 @@ async function lookupCompanyProfile(host, apiKey, pageUrl, { backoff, fresh = fa
 		subject: "Company"
 	});
 }
-/** One profile request (`read` gives the response's object its type), as lookupPerson describes. */
-async function requestProfile(host, apiKey, makeRequest, read, { backoff, now, subject }) {
+/** Throws before a request without a key, or on a Buzz whose host cannot make requests for plugins. */
+function checkCanRequest(host, apiKey) {
 	if (!apiKey) throw new EnrichError("no-key", "Add your Enrich Layer API key first.");
 	if (!canRequest(host)) throw new EnrichError("network", "This Buzz cannot make network requests for plugins.");
-	const wait = backoff?.waitMs(now()) ?? 0;
-	if (wait > 0) throw new EnrichError("rate-limit", `Enrich Layer is rate limiting this key. Try again in ${waitText(wait)}.`, 429, { retryAt: now() + wait });
-	const started = now();
+}
+/**
+* One request through Buzz's host (`makeRequest` builds it), within LOOKUP_TIMEOUT_MS: its status, its body as JSON
+* (null when unreadable) and the credits it cost. A timeout or a request that fails throws an EnrichError.
+*/
+async function send(host, makeRequest) {
 	let response;
 	try {
 		response = await within(host.request(makeRequest()), LOOKUP_TIMEOUT_MS, () => {
@@ -1621,8 +1717,19 @@ async function requestProfile(host, apiKey, makeRequest, read, { backoff, now, s
 	try {
 		payload = JSON.parse(response?.body ?? "");
 	} catch {}
-	const status = Number(response?.status);
-	const creditCost = creditCostOf(response?.headers);
+	return {
+		payload,
+		status: Number(response?.status),
+		creditCost: creditCostOf(response?.headers)
+	};
+}
+/** One profile request (`read` gives the response's object its type), as lookupPerson describes. */
+async function requestProfile(host, apiKey, makeRequest, read, { backoff, now, subject }) {
+	checkCanRequest(host, apiKey);
+	const wait = backoff?.waitMs(now()) ?? 0;
+	if (wait > 0) throw new EnrichError("rate-limit", `Enrich Layer is rate limiting this key. Try again in ${waitText(wait)}.`, 429, { retryAt: now() + wait });
+	const started = now();
+	const { payload, status, creditCost } = await send(host, makeRequest);
 	if (status >= 200 && status < 300) {
 		if (!isPlainRecord(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status, { creditCost });
 		backoff?.succeeded();
@@ -1647,31 +1754,11 @@ async function requestProfile(host, apiKey, makeRequest, read, { backoff, now, s
 }
 /** The company logo request for one website domain: the same company records, matched by domain. */
 function companyLogoRequest(apiKey, domain) {
-	const url = new URL(COMPANY_LOGO_URL);
-	url.searchParams.set("q", domain);
-	return {
-		method: "GET",
-		url: url.href,
-		headers: {
-			Authorization: `Bearer ${apiKey}`,
-			Accept: "application/json"
-		},
-		timeoutMs: REQUEST_TIMEOUT_MS
-	};
+	return getRequest(apiKey, COMPANY_LOGO_URL, [["q", domain]]);
 }
 /** The Company Search request for one name. */
 function companySearchRequest(apiKey, name) {
-	const url = new URL(COMPANY_SEARCH_URL);
-	url.searchParams.set("q", name);
-	return {
-		method: "GET",
-		url: url.href,
-		headers: {
-			Authorization: `Bearer ${apiKey}`,
-			Accept: "application/json"
-		},
-		timeoutMs: REQUEST_TIMEOUT_MS
-	};
+	return getRequest(apiKey, COMPANY_SEARCH_URL, [["q", name]]);
 }
 var lowerHost = (value) => typeof value === "string" ? value.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/[/:?#].*$/, "") : "";
 /** A company page URL (https://<host>/company/<slug>), or "". */
@@ -1745,27 +1832,12 @@ function companySize(company) {
 	return finite(employees) ? `${employees.toLocaleString("en-US")} employee${employees === 1 ? "" : "s"}` : "";
 }
 async function searchCompanies(host, apiKey, query, { now = () => Date.now() } = {}) {
-	if (!apiKey) throw new EnrichError("no-key", "Add your Enrich Layer API key first.");
-	if (!canRequest(host)) throw new EnrichError("network", "This Buzz cannot make network requests for plugins.");
+	checkCanRequest(host, apiKey);
 	const started = now();
 	const costs = [];
 	const buzz = host;
 	async function ask(request) {
-		let response;
-		try {
-			response = await within(buzz.request(request), LOOKUP_TIMEOUT_MS, () => {
-				throw new EnrichError("timeout", "Enrich Layer did not answer in time.");
-			});
-		} catch (error) {
-			if (isRecord(error) && error.kind === "timeout") throw error;
-			throw new EnrichError("network", "Could not reach Enrich Layer.");
-		}
-		let payload = null;
-		try {
-			payload = JSON.parse(response?.body ?? "");
-		} catch {}
-		const status = Number(response?.status);
-		const cost = creditCostOf(response?.headers);
+		const { payload, status, creditCost: cost } = await send(buzz, () => request);
 		if (cost !== void 0) costs.push(cost);
 		if (status === 404) return [];
 		if (!(status >= 200 && status < 300)) throw errorFor(status, payload);
@@ -1866,47 +1938,15 @@ function fitCompanyHistory(entries, maxChars) {
 * throw; over COMPANY_HISTORY_MAX_CHARS older profiles give way (fitCompanyHistory).
 */
 function createCompanyHistory(storage, { max = 200, maxChars = COMPANY_HISTORY_MAX_CHARS, events } = {}) {
-	const listeners = /* @__PURE__ */ new Set();
-	let cache = null;
-	const source = {};
-	const notify = () => {
-		for (const listener of [...listeners]) listener();
-	};
-	const reread = () => {
-		cache = null;
-		notify();
-	};
-	const onHistoryEvent = (event) => {
-		if (eventDetailSource(event) !== source) reread();
-	};
-	const onStorage = (event) => {
-		const key = storageEventKey(event);
-		if (key === "enrichlayer.enrich.company-history.v1" || key === null) reread();
-	};
-	const listen = typeof events?.addEventListener === "function";
-	if (listen) {
-		events.addEventListener(COMPANY_HISTORY_EVENT, onHistoryEvent);
-		events.addEventListener("storage", onStorage);
-	}
-	function announce() {
-		if (!listen) return;
-		try {
-			const Custom = events.CustomEvent ?? globalThis.CustomEvent;
-			events.dispatchEvent(new Custom(COMPANY_HISTORY_EVENT, { detail: { source } }));
-		} catch {}
-	}
 	const valid = (entry) => isRecord(entry) && typeof entry.key === "string" && /^company:./.test(entry.key) && finite(entry.at) && isRecord(entry.company) && typeof entry.company.name === "string" && Boolean(entry.company.name);
 	const isProfile = isPlainRecord;
-	function read() {
-		if (cache) return cache;
-		let parsed;
-		try {
-			parsed = JSON.parse(storage?.getItem("enrichlayer.enrich.company-history.v1") ?? "[]");
-		} catch {
-			parsed = [];
-		}
-		const seen = /* @__PURE__ */ new Set();
-		cache = list(parsed).filter((entry) => valid(entry) && !seen.has(entry.key) && Boolean(seen.add(entry.key))).map((entry) => ({
+	const store = createStoredList(storage, {
+		storageKey: COMPANY_HISTORY_STORAGE,
+		eventName: COMPANY_HISTORY_EVENT,
+		events,
+		max,
+		valid,
+		toEntry: (entry) => ({
 			key: entry.key,
 			at: entry.at,
 			company: pickCompany({
@@ -1924,22 +1964,10 @@ function createCompanyHistory(storage, { max = 200, maxChars = COMPANY_HISTORY_M
 				...entry.activitiesTrimmed === true ? { activitiesTrimmed: true } : {}
 			} : {},
 			...entry.profileTrimmed === true && !isProfile(entry.profile) ? { profileTrimmed: true } : {}
-		})).sort((a, b) => b.at - a.at).slice(0, max);
-		return cache;
-	}
-	function write(entries) {
-		let next = fitCompanyHistory(entries.slice(0, max), maxChars);
-		for (;;) try {
-			storage?.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify(next));
-			break;
-		} catch {
-			if (!next.length) break;
-			next = next.slice(0, -1);
-		}
-		cache = next;
-		notify();
-		announce();
-	}
+		}),
+		fit: (entries) => fitCompanyHistory(entries, maxChars)
+	});
+	const read = store.list;
 	const profileOf = (entry) => {
 		const out = {};
 		const copy = (field, from) => {
@@ -1949,8 +1977,8 @@ function createCompanyHistory(storage, { max = 200, maxChars = COMPANY_HISTORY_M
 		return out;
 	};
 	return {
-		list: () => read(),
-		get: (key) => read().find((entry) => entry.key === key) ?? null,
+		list: store.list,
+		get: store.get,
 		/** Adds or refreshes one company and moves it to the top, keeping a full profile already kept for it; returns the entry. */
 		put(company, at = Date.now(), { durationMs } = {}) {
 			const key = companyEntryKey(company);
@@ -1965,7 +1993,7 @@ function createCompanyHistory(storage, { max = 200, maxChars = COMPANY_HISTORY_M
 				...Number.isFinite(durationMs) ? { durationMs } : {},
 				...profileOf(kept)
 			};
-			write([entry, ...read().filter((item) => item.key !== entry.key)]);
+			store.putFirst(entry);
 			return read().find((item) => item.key === key) ?? entry;
 		},
 		/** Saves a company's full profile (the Company API's response) and moves it to the top; returns the entry. */
@@ -1984,50 +2012,30 @@ function createCompanyHistory(storage, { max = 200, maxChars = COMPANY_HISTORY_M
 				...Number.isFinite(durationMs) ? { profileDurationMs: durationMs } : {},
 				...isPrivate ? { private: true } : {}
 			};
-			write([entry, ...read().filter((item) => item.key !== key)]);
+			store.putFirst(entry);
 			return read().find((item) => item.key === key) ?? entry;
 		},
 		/** Keeps the company page URL found for a summary saved without one, in place; returns the entry or null. */
 		setPageUrl(key, pageUrl) {
-			const entries = read();
-			const found = entries.find((item) => item.key === key);
-			if (!found || !COMPANY_PAGE.test(pageUrl ?? "")) return null;
-			const entry = {
+			return store.update(key, (found) => COMPANY_PAGE.test(pageUrl ?? "") ? {
 				...found,
 				company: {
 					...found.company,
 					pageUrl
 				}
-			};
-			write(entries.map((item) => item.key === key ? entry : item));
-			return entry;
+			} : null);
 		},
 		/** Marks one company profile shared (no longer private), in place; returns the entry or null. */
 		share(key) {
-			const entries = read();
-			const found = entries.find((item) => item.key === key);
-			if (!found?.profile) return null;
-			const { private: _private, ...entry } = found;
-			write(entries.map((item) => item.key === key ? entry : item));
-			return entry;
+			return store.update(key, (found) => {
+				if (!found.profile) return null;
+				const { private: _private, ...entry } = found;
+				return entry;
+			});
 		},
-		clear() {
-			try {
-				storage?.removeItem(COMPANY_HISTORY_STORAGE);
-			} catch {}
-			cache = [];
-			notify();
-			announce();
-		},
-		subscribe(listener) {
-			listeners.add(listener);
-			return () => listeners.delete(listener);
-		},
-		dispose() {
-			if (!listen) return;
-			events.removeEventListener(COMPANY_HISTORY_EVENT, onHistoryEvent);
-			events.removeEventListener("storage", onStorage);
-		}
+		clear: store.clear,
+		subscribe: store.subscribe,
+		dispose: store.dispose
 	};
 }
 // src/company-profile.ts
