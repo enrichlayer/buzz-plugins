@@ -1,7 +1,8 @@
 // What every Reviews surface shares, created once by `apply`: the plugin's context, the host's React, the one
 // stylesheet, the relay connection, the visual review components, and the small helpers each surface draws with.
 import type { Context } from "@buzz/author";
-import { BUZZ_COMPONENT_CSS, REVIEW_CSS } from "./styles";
+import type { ReactNode } from "react";
+import { BUZZ_COMPONENT_CSS, REVIEW_CSS, styles } from "./styles";
 import type { ReviewThread } from "./types";
 import * as VisualReview from "./visual-review";
 
@@ -64,11 +65,14 @@ export function createReviewRuntime(ctx: Context) {
   const plus = () => h("svg", { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", "aria-hidden": true }, h("path", { d: "M8 3v10M3 8h10", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round" }));
   const decisionIcon = (d: string) => h("svg", { width:16, height:16, viewBox:"0 0 16 16", fill:"none", "aria-hidden":true }, h("path", {d, stroke:"currentColor", strokeWidth:1.6, strokeLinecap:"round", strokeLinejoin:"round"}));
 
+  /** A page of the plugin's own, drawn with the plugin's page styles (a loading or error state, or a whole page). */
+  const pageSection = (...children: ReactNode[]) => h("section", { "data-el-review": "", style: styles.page }, ...children);
+
   /** The refresh count of the Buzz workspace a review thread is shown in; null outside one. */
   const WorkspaceRefresh = React.createContext<number | null>(null);
 
   return {
     ctx, React, h, useReviewStyles, useConnection, useQueuedAction, useVisualReviewDocument, VisualReviewTab, plus, decisionIcon,
-    WorkspaceRefresh,
+    pageSection, WorkspaceRefresh,
   };
 }

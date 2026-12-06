@@ -1,7 +1,7 @@
 // Reviews in Buzz's conversations: the review activity beside a thread's messages, the review card above a review
 // thread's composer, and the readable rendition of a visual feedback message.
 import { REVIEW_PROTOCOL, REVIEW_THREAD, isHex64 } from "./constants";
-import { channelTag, markedId, readConfirmedReviews, reviewsInThread, topLevelMessage } from "./discovery";
+import { channelTag, markedId, readConfirmedReviews, reviewUpdateFilters, reviewsInThread, topLevelMessage } from "./discovery";
 import { roles, tag } from "./events";
 import { navigation, panels, type AccessoryProps } from "./host";
 import { reviewModel } from "./model";
@@ -137,8 +137,7 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
       if (reviewIds) {
         const ids = reviewIds.split(",");
         filters.push({ kinds: [9], "#h": [channelId], "#e": ids, "#t": [VisualReview.VISUAL_REVIEW_LABEL, "review-request"], limit: 100 },
-          { kinds: [1619, 1630, 1631, 1632, 1633], "#E": ids, limit: 100 },
-          { kinds: [1619, 1630, 1631, 1632, 1633], "#e": ids, limit: 100 });
+          ...reviewUpdateFilters(ids, 100));
       }
       try { feed = session.observe?.(filters); }
       catch { return; } // The manual refresh also works when the host is at its subscription limit.

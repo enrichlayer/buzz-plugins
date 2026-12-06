@@ -17,6 +17,14 @@ var REVIEW_PROTOCOL = "enrichlayer.review.v2";
 var CHECKOUT_STORAGE = "enrichlayer.review.checkouts.v1";
 var VIEWED_STORAGE = "enrichlayer.review.viewed.v1";
 var REVIEW_THREAD = "review-thread";
+/** The events that update a review root (NIP-34): a new head, and its open, applied, closed and draft statuses. */
+var REVIEW_UPDATE_KINDS = [
+	1619,
+	1630,
+	1631,
+	1632,
+	1633
+];
 var THREAD_PANEL = "enrichlayer.review:thread/";
 var REVIEW_PANEL_ROUTE = /^enrichlayer\.review:thread\/([0-9a-f]{64})(\/visual)?$/;
 /** HEX64.test(value ?? ""), as a type guard. */
@@ -2403,13 +2411,7 @@ function reviewModel(root, related = [], evidence = null) {
 		commit: fields.commit
 	};
 	const allowed = allowedActors(base);
-	const update = related.filter((event) => [
-		1619,
-		1630,
-		1631,
-		1632,
-		1633
-	].includes(event.kind) && allowed.has(event.pubkey.toLowerCase()) && (tag(event, "E") === base.id || tag(event, "e") === base.id)).sort(byTime).at(-1);
+	const update = related.filter((event) => REVIEW_UPDATE_KINDS.includes(event.kind) && allowed.has(event.pubkey.toLowerCase()) && (tag(event, "E") === base.id || tag(event, "e") === base.id)).sort(byTime).at(-1);
 	const updatedCommit = tag(update, "c");
 	const updatedMergeBase = tag(update, "merge-base");
 	const updatedBranchName = tag(update, "branch-name");
@@ -2909,15 +2911,18 @@ async function discoverReviewPage(session, channel, cursor) {
 		crowded
 	};
 }
+/** Filters for the updates of these review roots, which name a root by `E` (NIP-34) or by `e`. */
+var reviewUpdateFilters = (ids, limit) => [{
+	kinds: [...REVIEW_UPDATE_KINDS],
+	"#E": ids,
+	limit
+}, {
+	kinds: [...REVIEW_UPDATE_KINDS],
+	"#e": ids,
+	limit
+}];
 async function readFeedMemberHistory(read, ids, channels) {
 	const limit = 500;
-	const updates = [
-		1619,
-		1630,
-		1631,
-		1632,
-		1633
-	];
 	const events = await read([
 		{
 			kinds: [1],
@@ -2930,21 +2935,12 @@ async function readFeedMemberHistory(read, ids, channels) {
 			"#h": channels,
 			limit
 		},
-		{
-			kinds: updates,
-			"#E": ids,
-			limit
-		},
-		{
-			kinds: updates,
-			"#e": ids,
-			limit
-		}
+		...reviewUpdateFilters(ids, limit)
 	]);
 	return [
 		events.filter((e) => e.kind === 1),
 		events.filter((e) => e.kind === 9),
-		events.filter((e) => updates.includes(e.kind))
+		events.filter((e) => REVIEW_UPDATE_KINDS.includes(e.kind))
 	].some((rows) => rows.length >= limit) ? null : events;
 }
 /** Whether an event names exactly one channel and that channel is one of these. */
@@ -3225,28 +3221,7 @@ async function resolveReviewThread(session, root, servicePubkeys = SERVICE_KEYS)
 			"#t": ["review-request"],
 			limit
 		},
-		{
-			kinds: [
-				1619,
-				1630,
-				1631,
-				1632,
-				1633
-			],
-			"#E": [root.id],
-			limit
-		},
-		{
-			kinds: [
-				1619,
-				1630,
-				1631,
-				1632,
-				1633
-			],
-			"#e": [root.id],
-			limit
-		}
+		...reviewUpdateFilters([root.id], limit)
 	]);
 	if (related.filter((event) => ![1, 9].includes(event.kind)).length >= limit || [1, 9].some((kind) => related.filter((event) => event.kind === kind).length >= limit)) throw new Error("Review thread links could not be verified from the available history.");
 	const model = reviewModel(root, related);
@@ -3542,7 +3517,7 @@ var writableOutbox = (session) => {
 	return session.outbox;
 };
 function createChannelTools(rt, { OpenThreadButton }) {
-	const { ctx, h } = rt;
+	const { ctx, h, useQueuedAction } = rt;
 	const { useEffect, useState } = rt.React;
 	function ReviewOpenForm({ session, scope, channel, channelName }) {
 		const [fields, setFields] = useState({
@@ -3555,19 +3530,16 @@ function createChannelTools(rt, { OpenThreadButton }) {
 			clones: "",
 			reviewers: ""
 		});
-		const [busy, setBusy] = useState(false);
 		const [queued, setQueued] = useState("");
-		const [error, setError] = useState("");
+		const { busy, error, run } = useQueuedAction();
 		const update = (key) => (change) => setFields((value) => ({
 			...value,
 			[key]: change.target.value
 		}));
 		const submit = async (change) => {
 			change.preventDefault();
-			setBusy(true);
-			setError("");
 			setQueued("");
-			try {
+			await run(async () => {
 				if (!session.outbox?.supports?.(9)) throw new Error("This relay does not accept stock Buzz review messages.");
 				const input = reviewOpenInput({
 					viewer: session.viewer,
@@ -3583,11 +3555,7 @@ function createChannelTools(rt, { OpenThreadButton }) {
 				});
 				const id = await session.outbox.send(input);
 				setQueued(id);
-			} catch (problem) {
-				setError(problem instanceof Error ? problem.message : String(problem));
-			} finally {
-				setBusy(false);
-			}
+			});
 		};
 		const field = (key, label, extra = {}) => h("label", { className: "el-review-field" }, label, h("input", {
 			"aria-label": label,
@@ -3970,27 +3938,7 @@ function createConversationViews(rt, { OpenThreadButton, useServiceKeys }) {
 					"#e": ids,
 					"#t": [VISUAL_REVIEW_LABEL, "review-request"],
 					limit: 100
-				}, {
-					kinds: [
-						1619,
-						1630,
-						1631,
-						1632,
-						1633
-					],
-					"#E": ids,
-					limit: 100
-				}, {
-					kinds: [
-						1619,
-						1630,
-						1631,
-						1632,
-						1633
-					],
-					"#e": ids,
-					limit: 100
-				});
+				}, ...reviewUpdateFilters(ids, 100));
 			}
 			try {
 				feed = session.observe?.(filters);
@@ -4069,13 +4017,18 @@ function createConversationViews(rt, { OpenThreadButton, useServiceKeys }) {
 	};
 }
 // src/decisions.ts
+/** The CI summary's task counts: each count's label and the task states it counts. */
+var TASK_COUNTS = [
+	["passed", ["passed"]],
+	["running", ["would_execute", "executed"]],
+	["failed", ["failed", "refused"]]
+];
 function createDecisionViews(rt) {
-	const { ctx, React, h, decisionIcon } = rt;
+	const { ctx, React, h, useQueuedAction, decisionIcon } = rt;
 	const { useState } = React;
 	function Decision({ model, publish, diffIdentity, diffLoaded, status, configured, frameNotice = null }) {
 		const [draft, setDraft] = useState("");
-		const [error, setError] = useState("");
-		const [busy, setBusy] = useState(false);
+		const { busy, error, setError, run } = useQueuedAction();
 		if (!isActor(reviewActors(model), model.viewer)) return h("p", { style: styles.meta }, "You are not a requested reviewer for this change. You can comment, but cannot submit a trusted verdict.");
 		async function decide(decision) {
 			if (busy) return;
@@ -4083,20 +4036,14 @@ function createDecisionViews(rt) {
 				setError("Explain the changes you are requesting.");
 				return;
 			}
-			setBusy(true);
-			setError("");
-			try {
+			await run(async () => {
 				const content = draft.trim() || "Approved these changes.";
 				if (await publish(reviewEventInput(model, model.viewer, {
 					content,
 					decision,
 					diffIdentity
 				}))) setDraft("");
-			} catch (cause) {
-				setError(cause instanceof Error ? cause.message : "The review decision could not be queued.");
-			} finally {
-				setBusy(false);
-			}
+			}, "The review decision could not be queued.");
 		}
 		const reportedAt = status && Number.isFinite(status.createdAt) ? /* @__PURE__ */ new Date(status.createdAt * 1e3) : null;
 		return h("section", {
@@ -4153,21 +4100,14 @@ function createDecisionViews(rt) {
 	}
 	function ReviewRequest({ model, publish }) {
 		const [value, setValue] = useState("");
-		const [busy, setBusy] = useState(false);
-		const [error, setError] = useState("");
+		const { busy, error, run } = useQueuedAction();
 		if (!isActor(allowedActors(model), model.viewer)) return null;
 		async function submit(event) {
 			event.preventDefault();
 			if (busy) return;
-			setBusy(true);
-			setError("");
-			try {
+			await run(async () => {
 				if (await publish(reviewRequestInput(model, model.viewer, value.split(/[\s,]+/).filter(Boolean)))) setValue("");
-			} catch (cause) {
-				setError(cause instanceof Error ? cause.message : "The review request could not be queued.");
-			} finally {
-				setBusy(false);
-			}
+			}, "The review request could not be queued.");
 		}
 		return h("form", {
 			onSubmit: submit,
@@ -4194,17 +4134,14 @@ function createDecisionViews(rt) {
 	function BundleDecision({ bundle, members, model, publish, currentIdentity, adapter, directory, localSource, onIdentities }) {
 		const summaryHelp = React.useId();
 		const [draft, setDraft] = useState("");
-		const [busy, setBusy] = useState(false);
-		const [error, setError] = useState("");
+		const { busy, error, setError, run } = useQueuedAction();
 		if (!members.every((member) => isActor(reviewActors(member), model.viewer))) return h("p", { style: styles.meta }, "A bundle verdict requires a reviewer of every member.");
 		async function decide(decision) {
 			if (busy || !draft.trim()) {
 				if (!draft.trim()) setError("Write a bundle verdict summary first.");
 				return;
 			}
-			setBusy(true);
-			setError("");
-			try {
+			await run(async () => {
 				if (members.length > 20) throw new Error("Bundle verdicts are limited to 20 members at a time.");
 				const identities = {};
 				for (const member of members) if (member.id === model.id && currentIdentity) identities[member.id] = currentIdentity;
@@ -4224,11 +4161,7 @@ function createDecisionViews(rt) {
 					...model,
 					conversationId: members[0].conversationId
 				})) setDraft("");
-			} catch (cause) {
-				setError(cause instanceof Error ? cause.message : "The bundle verdict could not be queued.");
-			} finally {
-				setBusy(false);
-			}
+			}, "The bundle verdict could not be queued.");
 		}
 		return h("div", { className: "el-bundle-decision" }, h("label", { className: "el-review-field" }, "Bundle verdict summary", h("textarea", {
 			rows: 2,
@@ -4275,11 +4208,7 @@ function createDecisionViews(rt) {
 			role: "status",
 			className: "el-review-notice"
 		}, "No CI run for this head.");
-		const running = /* @__PURE__ */ new Set(["would_execute", "executed"]);
-		const failed = /* @__PURE__ */ new Set(["failed", "refused"]);
-		const passed = status.ci.tasks.filter((task) => task.state === "passed").length;
-		const active = status.ci.tasks.filter((task) => running.has(task.state)).length;
-		const failures = status.ci.tasks.filter((task) => failed.has(task.state)).length;
+		const counts = TASK_COUNTS.map(([label, states]) => `${status.ci.tasks.filter((task) => states.includes(task.state)).length} ${label}`);
 		const requestVoid = status.merge.requestHeadSha && status.merge.requestHeadSha !== model.commit;
 		return h("section", {
 			"aria-label": "CI and merge status",
@@ -4287,7 +4216,7 @@ function createDecisionViews(rt) {
 		}, h("div", { style: styles.row }, h("strong", { "data-ci-state": status.ci.state }, status.stale ? `CI ${status.ci.state} · stale head` : `CI ${status.ci.state}`), status.ci.runId ? h("span", { style: styles.meta }, `Run ${status.ci.runId}`) : null, h("span", { style: styles.meta }, `Head ${status.headSha.slice(0, 12)}`)), status.ci.tasks.length ? h("p", {
 			role: "status",
 			style: styles.meta
-		}, `${passed} passed · ${active} running · ${failures} failed · ${status.ci.tasks.length} total`) : null, status.ci.tasks.length ? h("div", {
+		}, `${counts.join(" · ")} · ${status.ci.tasks.length} total`) : null, status.ci.tasks.length ? h("div", {
 			role: "table",
 			"aria-label": "Pipeline tasks"
 		}, status.ci.tasks.map((task) => {
@@ -4336,29 +4265,22 @@ function createDecisionViews(rt) {
 /** Whether the diff is a provider's (its model names the provider). */
 var providerSide = (side) => Boolean(side.model.provider);
 function createDiffView(rt) {
-	const { React, h, plus, decisionIcon } = rt;
+	const { React, h, useQueuedAction, plus, decisionIcon } = rt;
 	const { useRef, useState } = React;
 	function CommentForm({ destination, finding, fixHead, label, visible, onCancel, onSend }) {
 		const [draft, setDraft] = useState("");
 		const [prefix, setPrefix] = useState("");
-		const [busy, setBusy] = useState(false);
-		const [error, setError] = useState("");
+		const { busy, error, run } = useQueuedAction();
 		async function submit(event) {
 			event.preventDefault();
 			if (!draft.trim() || busy) return;
-			setBusy(true);
-			setError("");
-			try {
+			await run(async () => {
 				if (await onSend(prefix + draft)) {
 					setPrefix("");
 					setDraft("");
 					onCancel();
 				}
-			} catch (cause) {
-				setError(cause instanceof Error ? cause.message : "The comment could not be queued.");
-			} finally {
-				setBusy(false);
-			}
+			}, "The comment could not be queued.");
 		}
 		return h("form", {
 			onSubmit: submit,
@@ -4626,18 +4548,116 @@ function createDiffView(rt) {
 		FilePicker
 	};
 }
+// src/runtime.ts
+/** An error's message, as the page shows it: an Error's own message, else the fallback, else the value as text. */
+var errorMessage = (cause, fallback) => cause instanceof Error ? cause.message : fallback ?? String(cause);
+function createReviewRuntime(ctx) {
+	const React = ctx.react;
+	const h = React.createElement;
+	const { useEffect, useState } = React;
+	let stylesheet = null;
+	let mountedSurfaces = 0;
+	function useReviewStyles() {
+		useEffect(() => {
+			if (!stylesheet) {
+				stylesheet = document.createElement("style");
+				stylesheet.textContent = REVIEW_CSS + visualReviewStyles + buzz_components_default;
+			}
+			const style = stylesheet;
+			if (mountedSurfaces++ === 0) document.head.appendChild(style);
+			return () => {
+				if (--mountedSurfaces === 0) style.remove();
+			};
+		}, []);
+	}
+	const { useVisualReviewDocument, VisualReviewTab } = createVisualReview(React);
+	/** The relay connection, and its session once it is ready. */
+	function useConnection() {
+		const connection = React.useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot, ctx.relay.snapshot);
+		return {
+			connection,
+			session: connection.status === "ready" ? connection.session : null
+		};
+	}
+	/**
+	* A form's queued action: whether it is running and why it last failed. `run` clears the error, runs the task and
+	* shows the error's message (or the fallback for anything that is not an Error) if it fails.
+	*/
+	function useQueuedAction() {
+		const [busy, setBusy] = useState(false);
+		const [error, setError] = useState("");
+		async function run(task, fallback) {
+			setBusy(true);
+			setError("");
+			try {
+				await task();
+			} catch (cause) {
+				setError(errorMessage(cause, fallback));
+			} finally {
+				setBusy(false);
+			}
+		}
+		return {
+			busy,
+			error,
+			setError,
+			run
+		};
+	}
+	const plus = () => h("svg", {
+		width: 16,
+		height: 16,
+		viewBox: "0 0 16 16",
+		fill: "none",
+		"aria-hidden": true
+	}, h("path", {
+		d: "M8 3v10M3 8h10",
+		stroke: "currentColor",
+		strokeWidth: 1.5,
+		strokeLinecap: "round"
+	}));
+	const decisionIcon = (d) => h("svg", {
+		width: 16,
+		height: 16,
+		viewBox: "0 0 16 16",
+		fill: "none",
+		"aria-hidden": true
+	}, h("path", {
+		d,
+		stroke: "currentColor",
+		strokeWidth: 1.6,
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}));
+	/** A page of the plugin's own, drawn with the plugin's page styles (a loading or error state, or a whole page). */
+	const pageSection = (...children) => h("section", {
+		"data-el-review": "",
+		style: styles.page
+	}, ...children);
+	return {
+		ctx,
+		React,
+		h,
+		useReviewStyles,
+		useConnection,
+		useQueuedAction,
+		useVisualReviewDocument,
+		VisualReviewTab,
+		plus,
+		decisionIcon,
+		pageSection,
+		WorkspaceRefresh: React.createContext(null)
+	};
+}
 // src/page.ts
 function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, DevelopmentKeysNotice, useArtifactEvents, useServiceKeys }) {
-	const { ctx, React, h, useReviewStyles, useConnection } = rt;
+	const { ctx, React, h, useReviewStyles, useConnection, pageSection } = rt;
 	const { useEffect, useRef, useState, useSyncExternalStore } = React;
 	function ReviewPage({ navigation }) {
 		const route = reviewRoute(navigation?.target?.route?.params);
 		useReviewStyles();
 		const { connection, session } = useConnection();
-		if (!session) return h("section", {
-			"data-el-review": "",
-			style: styles.page
-		}, h("h1", { "data-el-page-title": "" }, "Reviews"), h("p", {
+		if (!session) return pageSection(h("h1", { "data-el-page-title": "" }, "Reviews"), h("p", {
 			role: "status",
 			className: "el-review-status"
 		}, "Connect to a community to load reviews."));
@@ -4848,7 +4868,7 @@ function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, C
 			}, (error) => {
 				if (!live) return;
 				setPending("");
-				setOpenError(error instanceof Error ? error.message : String(error));
+				setOpenError(errorMessage(error));
 				if (error instanceof ReviewUnavailable) remember(channel);
 			});
 			return () => {
@@ -4899,7 +4919,7 @@ function createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, C
 				});
 			}, (error) => {
 				if (!current) return;
-				const message = error instanceof Error ? error.message : String(error);
+				const message = errorMessage(error);
 				setResult((previous) => older && previous ? {
 					...previous,
 					loadingOlder: false,
@@ -5152,101 +5172,6 @@ function createRelayHooks(rt) {
 		useServiceKeys
 	};
 }
-// src/runtime.ts
-/** An error's message, as the page shows it: an Error's own message, else the fallback, else the value as text. */
-var errorMessage = (cause, fallback) => cause instanceof Error ? cause.message : fallback ?? String(cause);
-function createReviewRuntime(ctx) {
-	const React = ctx.react;
-	const h = React.createElement;
-	const { useEffect, useState } = React;
-	let stylesheet = null;
-	let mountedSurfaces = 0;
-	function useReviewStyles() {
-		useEffect(() => {
-			if (!stylesheet) {
-				stylesheet = document.createElement("style");
-				stylesheet.textContent = REVIEW_CSS + visualReviewStyles + buzz_components_default;
-			}
-			const style = stylesheet;
-			if (mountedSurfaces++ === 0) document.head.appendChild(style);
-			return () => {
-				if (--mountedSurfaces === 0) style.remove();
-			};
-		}, []);
-	}
-	const { useVisualReviewDocument, VisualReviewTab } = createVisualReview(React);
-	/** The relay connection, and its session once it is ready. */
-	function useConnection() {
-		const connection = React.useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot, ctx.relay.snapshot);
-		return {
-			connection,
-			session: connection.status === "ready" ? connection.session : null
-		};
-	}
-	/**
-	* A form's queued action: whether it is running and why it last failed. `run` clears the error, runs the task and
-	* shows the error's message (or the fallback for anything that is not an Error) if it fails.
-	*/
-	function useQueuedAction() {
-		const [busy, setBusy] = useState(false);
-		const [error, setError] = useState("");
-		async function run(task, fallback) {
-			setBusy(true);
-			setError("");
-			try {
-				await task();
-			} catch (cause) {
-				setError(errorMessage(cause, fallback));
-			} finally {
-				setBusy(false);
-			}
-		}
-		return {
-			busy,
-			error,
-			setError,
-			run
-		};
-	}
-	const plus = () => h("svg", {
-		width: 16,
-		height: 16,
-		viewBox: "0 0 16 16",
-		fill: "none",
-		"aria-hidden": true
-	}, h("path", {
-		d: "M8 3v10M3 8h10",
-		stroke: "currentColor",
-		strokeWidth: 1.5,
-		strokeLinecap: "round"
-	}));
-	const decisionIcon = (d) => h("svg", {
-		width: 16,
-		height: 16,
-		viewBox: "0 0 16 16",
-		fill: "none",
-		"aria-hidden": true
-	}, h("path", {
-		d,
-		stroke: "currentColor",
-		strokeWidth: 1.6,
-		strokeLinecap: "round",
-		strokeLinejoin: "round"
-	}));
-	return {
-		ctx,
-		React,
-		h,
-		useReviewStyles,
-		useConnection,
-		useQueuedAction,
-		useVisualReviewDocument,
-		VisualReviewTab,
-		plus,
-		decisionIcon,
-		WorkspaceRefresh: React.createContext(null)
-	};
-}
 // src/thread.ts
 function threadTarget(session, scope, channel, thread, reviewId, view) {
 	if (!isHex64(session.viewer) || !scope?.endsWith(":" + session.viewer)) throw new Error("Reconnect to this community to open its review thread.");
@@ -5268,7 +5193,7 @@ function threadTarget(session, scope, channel, thread, reviewId, view) {
 	};
 }
 function createThreadViews(rt, { Workspace }) {
-	const { ctx, React, h, WorkspaceRefresh } = rt;
+	const { ctx, React, h, WorkspaceRefresh, pageSection } = rt;
 	const { useEffect, useRef, useState } = React;
 	function OpenThreadButton({ session, scope, channel, thread, reviewId, view, open, children }) {
 		const [error, setError] = useState("");
@@ -5407,10 +5332,7 @@ function createThreadViews(rt, { Workspace }) {
 			"data-el-button": "link",
 			onClick: onBack
 		}, "All reviews");
-		if (!resolution) return h("section", {
-			"data-el-review": "",
-			style: styles.page
-		}, back, h("p", { role: "status" }, "Finding the review thread…"));
+		if (!resolution) return pageSection(back, h("p", { role: "status" }, "Finding the review thread…"));
 		if (!anchor || !model || legacy) return h(React.Fragment, null, h("section", {
 			"data-el-review": "",
 			className: "el-review-thread-entry"
@@ -5936,7 +5858,7 @@ var errorDetail = (error) => {
 	return typeof detail === "string" ? detail : void 0;
 };
 function createWorkspace(rt, { Discussion, FileDiff, FilePicker }, { Decision, ReviewRequest, BundleDecision, ChangeStatusPanel, DevelopmentKeysNotice }) {
-	const { ctx, React, h, useVisualReviewDocument, VisualReviewTab, decisionIcon } = rt;
+	const { ctx, React, h, useVisualReviewDocument, VisualReviewTab, decisionIcon, pageSection } = rt;
 	const { useCallback, useEffect, useRef, useState } = React;
 	function Workspace({ root, session, scope, onBack, onOpenMember, servicePubkeys, developmentKeys, statusEvents, initialView = "changes", threadId = null, backLabel = "All reviews", publishUnavailable = false }) {
 		const [snapshot, setSnapshot] = useState({ status: "loading" });
@@ -5982,28 +5904,7 @@ function createWorkspace(rt, { Discussion, FileDiff, FilePicker }, { Decision, R
 						"#h": [tag(root, "h")],
 						limit: 500
 					}] : [],
-					{
-						kinds: [
-							1619,
-							1630,
-							1631,
-							1632,
-							1633
-						],
-						"#E": [root.id],
-						limit: 100
-					},
-					{
-						kinds: [
-							1619,
-							1630,
-							1631,
-							1632,
-							1633
-						],
-						"#e": [root.id],
-						limit: 100
-					}
+					...reviewUpdateFilters([root.id], 100)
 				]);
 				const model = reviewModel(root, related);
 				let bundle = null;
@@ -6019,28 +5920,7 @@ function createWorkspace(rt, { Discussion, FileDiff, FilePicker }, { Decision, R
 							kinds: [1618],
 							limit: bundleEvent.memberIds.length
 						},
-						{
-							kinds: [
-								1619,
-								1630,
-								1631,
-								1632,
-								1633
-							],
-							"#E": bundleEvent.memberIds,
-							limit: 100
-						},
-						{
-							kinds: [
-								1619,
-								1630,
-								1631,
-								1632,
-								1633
-							],
-							"#e": bundleEvent.memberIds,
-							limit: 100
-						},
+						...reviewUpdateFilters(bundleEvent.memberIds, 100),
 						{
 							kinds: [1],
 							"#e": bundleEvent.memberIds,
@@ -6091,7 +5971,7 @@ function createWorkspace(rt, { Discussion, FileDiff, FilePicker }, { Decision, R
 				if (generation.current === current) setSnapshot((previous) => ({
 					...previous,
 					status: "error",
-					message: error instanceof Error ? error.message : String(error)
+					message: errorMessage(error)
 				}));
 			}
 		}, [root, session]);
@@ -6187,7 +6067,7 @@ function createWorkspace(rt, { Discussion, FileDiff, FilePicker }, { Decision, R
 				setSnapshot((previous) => ({
 					...previous,
 					status: "error",
-					message: error instanceof Error ? error.message : String(error)
+					message: errorMessage(error)
 				}));
 				return null;
 			}
@@ -6232,7 +6112,7 @@ function createWorkspace(rt, { Discussion, FileDiff, FilePicker }, { Decision, R
 			} catch (error) {
 				if (diffGeneration.current === current) setDiff({
 					status: "error",
-					message: error instanceof Error ? error.message : String(error),
+					message: errorMessage(error),
 					detail: errorDetail(error),
 					files: []
 				});
@@ -6393,17 +6273,11 @@ function createWorkspace(rt, { Discussion, FileDiff, FilePicker }, { Decision, R
 		}
 		const visualRollup = frameRollup(visualShots, model?.frameDecisions, session.viewer);
 		const showVisual = view === "visual" && visualMessages.length > 0;
-		if (snapshot.status === "loading") return h("section", {
-			"data-el-review": "",
-			style: styles.page
-		}, h("p", {
+		if (snapshot.status === "loading") return pageSection(h("p", {
 			role: "status",
 			className: "el-review-status"
 		}, "Loading review…"));
-		if (!model) return h("section", {
-			"data-el-review": "",
-			style: styles.page
-		}, h("button", {
+		if (!model) return pageSection(h("button", {
 			type: "button",
 			className: "el-review-back",
 			onClick: onBack

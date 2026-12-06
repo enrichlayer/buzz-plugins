@@ -1,6 +1,6 @@
 // Finding reviews: the viewer's reviews in a channel, the requested-reviews feed, the review thread a root belongs to,
 // and the relay reads behind them, each checked against the signed channel tag.
-import { COMMIT, HEX64, REVIEW_PROTOCOL, REVIEW_THREAD, isHex64 } from "./constants";
+import { HEX64, REVIEW_PROTOCOL, REVIEW_THREAD, REVIEW_UPDATE_KINDS, isHex64 } from "./constants";
 import { bundleVerdict, parseBundle } from "./bundles";
 import { byTime, roles, tag, tags } from "./events";
 import { truthy } from "./guards";
@@ -54,15 +54,20 @@ export async function discoverReviewPage(session: ViewerReader, channel: string,
 /** Reads confirmed events for a list of filters. */
 type ReadEvents = (filters: ReviewFilter[]) => Promise<readonly SignedEvent[]>;
 
+/** Filters for the updates of these review roots, which name a root by `E` (NIP-34) or by `e`. */
+export const reviewUpdateFilters = (ids: readonly string[], limit: number): ReadFilter[] => [
+  { kinds: [...REVIEW_UPDATE_KINDS], "#E": ids, limit },
+  { kinds: [...REVIEW_UPDATE_KINDS], "#e": ids, limit },
+];
+
 // A clipped history can omit either a head update or an earlier reviewer request.
 export async function readFeedMemberHistory(read: ReadEvents, ids: string[], channels: readonly (string | null)[]) {
   const limit = 500;
-  const updates = [1619, 1630, 1631, 1632, 1633];
   const events = await read([
     { kinds: [1], "#e": ids, limit }, { kinds: [9], "#e": ids, "#h": channels, limit },
-    { kinds: updates, "#E": ids, limit }, { kinds: updates, "#e": ids, limit },
+    ...reviewUpdateFilters(ids, limit),
   ]);
-  return [events.filter((e) => e.kind === 1), events.filter((e) => e.kind === 9), events.filter((e) => updates.includes(e.kind))]
+  return [events.filter((e) => e.kind === 1), events.filter((e) => e.kind === 9), events.filter((e) => REVIEW_UPDATE_KINDS.includes(e.kind))]
     .some((rows) => rows.length >= limit) ? null : events;
 }
 
@@ -313,8 +318,7 @@ export async function resolveReviewThread(session: ReviewReader, root: SignedEve
   const related = await readConfirmedReviews(session, [
     { kinds: [9], "#e": [root.id], "#h": [channel], "#t": [REVIEW_THREAD, "review-open-result", "review-request"], limit },
     { kinds: [1], "#e": [root.id], "#t": ["review-request"], limit },
-    { kinds: [1619, 1630, 1631, 1632, 1633], "#E": [root.id], limit },
-    { kinds: [1619, 1630, 1631, 1632, 1633], "#e": [root.id], limit },
+    ...reviewUpdateFilters([root.id], limit),
   ]);
   if (related.filter((event) => ![1, 9].includes(event.kind)).length >= limit || [1, 9].some((kind) => related.filter((event) => event.kind === kind).length >= limit)) throw new Error("Review thread links could not be verified from the available history.");
   const model = reviewModel(root, related);

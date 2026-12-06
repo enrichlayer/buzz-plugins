@@ -23,24 +23,21 @@ const writableOutbox = (session: RelaySession) => {
 type ChannelProps = Readonly<{ session: RelaySession; scope: string | undefined; channel: string }>;
 
 export function createChannelTools(rt: ReviewRuntime, { OpenThreadButton }: Pick<ThreadViews, "OpenThreadButton">) {
-  const { ctx, h } = rt;
+  const { ctx, h, useQueuedAction } = rt;
   const { useEffect, useState } = rt.React;
   function ReviewOpenForm({ session, scope, channel, channelName }: ChannelProps & Readonly<{ channelName: string }>) {
     const [fields, setFields] = useState({
       repoAddress: "", subject: "", body: "", commit: "",
       mergeBase: "", branchName: "", clones: "", reviewers: "",
     });
-    const [busy, setBusy] = useState(false);
     const [queued, setQueued] = useState("");
-    const [error, setError] = useState("");
+    const { busy, error, run } = useQueuedAction();
     type Field = keyof typeof fields;
     const update = (key: Field) => (change: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setFields((value) => ({ ...value, [key]: change.target.value }));
     const submit = async (change: FormEvent) => {
       change.preventDefault();
-      setBusy(true);
-      setError("");
       setQueued("");
-      try {
+      await run(async () => {
         // A session that cannot write (no outbox) is a relay that does not accept review messages.
         if (!session.outbox?.supports?.(9)) throw new Error("This relay does not accept stock Buzz review messages.");
         const input = reviewOpenInput({
@@ -57,11 +54,7 @@ export function createChannelTools(rt: ReviewRuntime, { OpenThreadButton }: Pick
         });
         const id = await session.outbox.send(input);
         setQueued(id);
-      } catch (problem) {
-        setError(problem instanceof Error ? problem.message : String(problem));
-      } finally {
-        setBusy(false);
-      }
+      });
     };
     const field = (key: Field, label: string, extra: Readonly<{ placeholder?: string; maxLength?: number }> = {}) => h("label", { className: "el-review-field" }, label,
       h("input", { "aria-label": label, value: fields[key], onInput: update(key), style: styles.input, ...extra }));

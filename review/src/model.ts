@@ -1,6 +1,6 @@
 // The review model: a signed NIP-34 root, its head updates and the stock Buzz discussion around it, and the signed
 // events the plugin queues to comment, decide and request reviewers or a merge.
-import { COMMIT, HEX64, REVIEW_PROTOCOL, REVIEW_THREAD, ROLES, isCommit, isHex64 } from "./constants";
+import { COMMIT, HEX64, REVIEW_PROTOCOL, REVIEW_THREAD, REVIEW_UPDATE_KINDS, ROLES, isCommit, isHex64 } from "./constants";
 import { cleanPath } from "./diff";
 import { byTime, isStockReview, referencesReview, roles, tag, tags } from "./events";
 import { truthy } from "./guards";
@@ -142,7 +142,7 @@ export function reviewModel(root: SignedEvent | null | undefined, related: reado
   const allowed = allowedActors(base);
   const update = related
     .filter((event) =>
-      [1619, 1630, 1631, 1632, 1633].includes(event.kind) &&
+      REVIEW_UPDATE_KINDS.includes(event.kind) &&
       allowed.has(event.pubkey.toLowerCase()) &&
       (tag(event, "E") === base.id || tag(event, "e") === base.id)
     )

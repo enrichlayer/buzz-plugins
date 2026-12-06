@@ -37,7 +37,7 @@ type ThreadResolution = Readonly<{ intent: object }> & (
 );
 
 export function createThreadViews(rt: ReviewRuntime, { Workspace }: WorkspaceViews) {
-  const { ctx, React, h, WorkspaceRefresh } = rt;
+  const { ctx, React, h, WorkspaceRefresh, pageSection } = rt;
   const { useEffect, useRef, useState } = React;
   function OpenThreadButton({ session, scope, channel, thread, reviewId, view, open, children }: OpenThreadProps) {
     const [error, setError] = useState("");
@@ -122,7 +122,7 @@ export function createThreadViews(rt: ReviewRuntime, { Workspace }: WorkspaceVie
       finally { creating.current = false; if (active.current) setBusy(false); }
     }
     const back = h("button", { type: "button", "data-el-button": "link", onClick: onBack }, "All reviews");
-    if (!resolution) return h("section", { "data-el-review": "", style: styles.page }, back, h("p", { role: "status" }, "Finding the review thread…"));
+    if (!resolution) return pageSection(back, h("p", { role: "status" }, "Finding the review thread…"));
     // A resolved thread with an anchor always has its review.
     if (!anchor || !model || legacy) return h(React.Fragment, null,
       h("section", { "data-el-review": "", className: "el-review-thread-entry" },

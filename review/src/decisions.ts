@@ -10,8 +10,15 @@ import type { BundleDecisionKind, DiffIdentities, DiffIdentity, Review, ReviewBu
 import type { Publish } from "./diff-view";
 import type { ReviewRuntime } from "./runtime";
 
+/** The CI summary's task counts: each count's label and the task states it counts. */
+const TASK_COUNTS: readonly (readonly [label: string, states: readonly string[]])[] = [
+  ["passed", ["passed"]],
+  ["running", ["would_execute", "executed"]],
+  ["failed", ["failed", "refused"]],
+];
+
 export function createDecisionViews(rt: ReviewRuntime) {
-  const { ctx, React, h, decisionIcon } = rt;
+  const { ctx, React, h, useQueuedAction, decisionIcon } = rt;
   const { useState } = React;
   type DecisionProps = Readonly<{
     model: ViewedReview;
@@ -24,8 +31,7 @@ export function createDecisionViews(rt: ReviewRuntime) {
   }>;
   function Decision({ model, publish, diffIdentity, diffLoaded, status, configured, frameNotice = null }: DecisionProps) {
     const [draft, setDraft] = useState("");
-    const [error, setError] = useState("");
-    const [busy, setBusy] = useState(false);
+    const { busy, error, setError, run } = useQueuedAction();
     const trusted = isActor(reviewActors(model), model.viewer);
     if (!trusted) return h("p", { style: styles.meta }, "You are not a requested reviewer for this change. You can comment, but cannot submit a trusted verdict.");
     async function decide(decision: ReviewDecisionKind) {
@@ -34,17 +40,11 @@ export function createDecisionViews(rt: ReviewRuntime) {
         setError("Explain the changes you are requesting.");
         return;
       }
-      setBusy(true);
-      setError("");
-      try {
+      await run(async () => {
         const content = draft.trim() || "Approved these changes.";
         const sent = await publish(reviewEventInput(model, model.viewer, { content, decision, diffIdentity }));
         if (sent) setDraft("");
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "The review decision could not be queued.");
-      } finally {
-        setBusy(false);
-      }
+      }, "The review decision could not be queued.");
     }
     const reportedAt = status && Number.isFinite(status.createdAt) ? new Date(status.createdAt * 1000) : null;
     return h(
@@ -81,22 +81,15 @@ export function createDecisionViews(rt: ReviewRuntime) {
 
   function ReviewRequest({ model, publish }: { model: ViewedReview; publish: Publish }) {
     const [value, setValue] = useState("");
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState("");
+    const { busy, error, run } = useQueuedAction();
     if (!isActor(allowedActors(model), model.viewer)) return null;
     async function submit(event: FormEvent) {
       event.preventDefault();
       if (busy) return;
-      setBusy(true);
-      setError("");
-      try {
+      await run(async () => {
         const input = reviewRequestInput(model, model.viewer, value.split(/[\s,]+/).filter(Boolean));
         if (await publish(input)) setValue("");
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "The review request could not be queued.");
-      } finally {
-        setBusy(false);
-      }
+      }, "The review request could not be queued.");
     }
     return h("form", { onSubmit: submit, className: "el-review-request", style: styles.row },
       h("input", { "aria-label": "Reviewer public keys", value, required: true, disabled: busy,
@@ -121,8 +114,7 @@ export function createDecisionViews(rt: ReviewRuntime) {
   function BundleDecision({ bundle, members, model, publish, currentIdentity, adapter, directory, localSource, onIdentities }: BundleDecisionProps) {
     const summaryHelp = React.useId();
     const [draft, setDraft] = useState("");
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState("");
+    const { busy, error, setError, run } = useQueuedAction();
     const trusted = members.every((member) => isActor(reviewActors(member), model.viewer));
     if (!trusted) return h("p", { style: styles.meta }, "A bundle verdict requires a reviewer of every member.");
     async function decide(decision: BundleDecisionKind) {
@@ -130,9 +122,7 @@ export function createDecisionViews(rt: ReviewRuntime) {
         if (!draft.trim()) setError("Write a bundle verdict summary first.");
         return;
       }
-      setBusy(true);
-      setError("");
-      try {
+      await run(async () => {
         if (members.length > 20) throw new Error("Bundle verdicts are limited to 20 members at a time.");
         const identities: Record<string, DiffIdentity> = {};
         for (const member of members) {
@@ -145,11 +135,7 @@ export function createDecisionViews(rt: ReviewRuntime) {
         onIdentities(identities);
         const input = bundleVerdictInput(bundle, members, model.viewer, decision, draft, identities);
         if (await publish(input, { ...model, conversationId: members[0].conversationId })) setDraft("");
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "The bundle verdict could not be queued.");
-      } finally {
-        setBusy(false);
-      }
+      }, "The bundle verdict could not be queued.");
     }
     return h("div", { className: "el-bundle-decision" },
       h("label", { className: "el-review-field" }, "Bundle verdict summary",
@@ -176,18 +162,14 @@ export function createDecisionViews(rt: ReviewRuntime) {
     const [busy, setBusy] = useState(false);
     if (!configured) return null;
     if (!status) return h("p", { role: "status", className: "el-review-notice" }, "No CI run for this head.");
-    const running = new Set(["would_execute", "executed"]);
-    const failed = new Set(["failed", "refused"]);
-    const passed = status.ci.tasks.filter((task) => task.state === "passed").length;
-    const active = status.ci.tasks.filter((task) => running.has(task.state)).length;
-    const failures = status.ci.tasks.filter((task) => failed.has(task.state)).length;
+    const counts = TASK_COUNTS.map(([label, states]) => `${status.ci.tasks.filter((task) => states.includes(task.state)).length} ${label}`);
     const requestVoid = status.merge.requestHeadSha && status.merge.requestHeadSha !== model.commit;
     return h("section", { "aria-label": "CI and merge status", className: "el-review-notice" },
       h("div", { style: styles.row },
         h("strong", { "data-ci-state": status.ci.state }, status.stale ? `CI ${status.ci.state} · stale head` : `CI ${status.ci.state}`),
         status.ci.runId ? h("span", { style: styles.meta }, `Run ${status.ci.runId}`) : null,
         h("span", { style: styles.meta }, `Head ${status.headSha.slice(0, 12)}`)),
-      status.ci.tasks.length ? h("p", { role: "status", style: styles.meta }, `${passed} passed · ${active} running · ${failures} failed · ${status.ci.tasks.length} total`) : null,
+      status.ci.tasks.length ? h("p", { role: "status", style: styles.meta }, `${counts.join(" · ")} · ${status.ci.tasks.length} total`) : null,
       status.ci.tasks.length ? h("div", { role: "table", "aria-label": "Pipeline tasks" }, status.ci.tasks.map((task) => {
         const start = task.startedAt ? Date.parse(task.startedAt) : NaN;
         const end = task.endedAt ? Date.parse(task.endedAt) : NaN;

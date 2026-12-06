@@ -14,13 +14,13 @@ import type { DecisionViews } from "./decisions";
 import type { ThreadViews } from "./thread";
 import type { WorkspaceViews } from "./workspace";
 import type { RelayHooks } from "./relay-hooks";
-import type { ReviewRuntime } from "./runtime";
+import { errorMessage, type ReviewRuntime } from "./runtime";
 
 /** What this module draws with from the other modules. */
 type ReviewsPageParts = Pick<WorkspaceViews & ThreadViews & ChannelTools & DecisionViews & RelayHooks, "Workspace" | "ReviewThreadEntry" | "ReviewOpenForm" | "ChannelLinks" | "DevelopmentKeysNotice" | "useArtifactEvents" | "useServiceKeys">;
 
 export function createReviewsPage(rt: ReviewRuntime, { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, DevelopmentKeysNotice, useArtifactEvents, useServiceKeys }: ReviewsPageParts) {
-  const { ctx, React, h, useReviewStyles, useConnection } = rt;
+  const { ctx, React, h, useReviewStyles, useConnection, pageSection } = rt;
   const { useEffect, useRef, useState, useSyncExternalStore } = React;
   /** The page's props as it reads them: the route of the target it was opened for (a page target has one). */
   type ReviewPageProps = Readonly<{ navigation?: Readonly<{ target?: Readonly<{ version: 1; route?: Readonly<{ params: unknown }> }> }> | undefined }>;
@@ -28,7 +28,7 @@ export function createReviewsPage(rt: ReviewRuntime, { Workspace, ReviewThreadEn
     const route = reviewRoute(navigation?.target?.route?.params);
     useReviewStyles();
     const { connection, session } = useConnection();
-    if (!session) return h("section", { "data-el-review": "", style: styles.page }, h("h1", { "data-el-page-title": "" }, "Reviews"), h("p", { role: "status", className: "el-review-status" }, "Connect to a community to load reviews."));
+    if (!session) return pageSection(h("h1", { "data-el-page-title": "" }, "Reviews"), h("p", { role: "status", className: "el-review-status" }, "Connect to a community to load reviews."));
     const scope = connection.scope ?? session.scope;
     const storageKey = scope && session.viewer ? "enrichlayer.review.navigation.v1." + JSON.stringify([scope, session.viewer]) : null;
     return h(ReviewBrowser, { key: JSON.stringify([scope, session.viewer, connection.generation, route]), session, scope, storageKey, route });
@@ -217,7 +217,7 @@ export function createReviewsPage(rt: ReviewRuntime, { Workspace, ReviewThreadEn
         (error) => {
           if (!live) return;
           setPending("");
-          setOpenError(error instanceof Error ? error.message : String(error));
+          setOpenError(errorMessage(error));
           if (error instanceof ReviewUnavailable) remember(channel);
         },
       );
@@ -245,7 +245,7 @@ export function createReviewsPage(rt: ReviewRuntime, { Workspace, ReviewThreadEn
         },
         (error) => {
           if (!current) return;
-          const message = error instanceof Error ? error.message : String(error);
+          const message = errorMessage(error);
           setResult(previous => older && previous ? { ...previous, loadingOlder: false, moreError: message } :
             { channel, status: "error", message, reviews: [] });
         },

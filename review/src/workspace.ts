@@ -3,7 +3,10 @@
 import type { ChangeEvent } from "react";
 import { newestBundleVerdicts, parseBundle, type BundleVerdict } from "./bundles";
 import { computeDiffIdentity, parseDiff, searchDiff, sha256 } from "./diff";
-import { type ScopedReviewFilter, readConfirmedReviews, readFeedMemberHistory, readReviewById, resolveReviewThread, verifyReviewConversation } from "./discovery";
+import {
+  type ScopedReviewFilter, readConfirmedReviews, readFeedMemberHistory, readReviewById, resolveReviewThread, reviewUpdateFilters,
+  verifyReviewConversation,
+} from "./discovery";
 import { tag } from "./events";
 import { inChannel, isActor, reviewActors, reviewEventInput, reviewModel, sameAnchor } from "./model";
 import { loadReviewDiff } from "./provider";
@@ -17,7 +20,7 @@ import type { Verification } from "./diff-view";
 import type { DiffView } from "./diff-view";
 import type { DecisionViews } from "./decisions";
 import * as VisualReview from "./visual-review";
-import type { ReviewRuntime } from "./runtime";
+import { errorMessage, type ReviewRuntime } from "./runtime";
 
 /** A repository's remembered checkout directory (writeCheckout stores only strings). */
 const checkoutDirectory = (value: unknown) => typeof value === "string" ? value : "";
@@ -69,7 +72,7 @@ type DiffState = Readonly<{
 }>;
 
 export function createWorkspace(rt: ReviewRuntime, { Discussion, FileDiff, FilePicker }: DiffView, { Decision, ReviewRequest, BundleDecision, ChangeStatusPanel, DevelopmentKeysNotice }: DecisionViews) {
-  const { ctx, React, h, useVisualReviewDocument, VisualReviewTab, decisionIcon } = rt;
+  const { ctx, React, h, useVisualReviewDocument, VisualReviewTab, decisionIcon, pageSection } = rt;
   const { useCallback, useEffect, useRef, useState } = React;
   function Workspace({ root, session, scope, onBack, onOpenMember, servicePubkeys, developmentKeys, statusEvents, initialView = "changes", threadId = null, backLabel = "All reviews", publishUnavailable = false }: WorkspaceProps) {
     const [snapshot, setSnapshot] = useState<WorkspaceSnapshot>({ status: "loading" });
@@ -100,8 +103,7 @@ export function createWorkspace(rt: ReviewRuntime, { Discussion, FileDiff, FileP
           ...(root.tags.some((value) => value[0] === "h")
             ? [{ kinds: [9], "#e": [root.id], "#h": [tag(root, "h")], limit: 500 }] satisfies ScopedReviewFilter[]
             : []),
-          { kinds: [1619, 1630, 1631, 1632, 1633], "#E": [root.id], limit: 100 },
-          { kinds: [1619, 1630, 1631, 1632, 1633], "#e": [root.id], limit: 100 },
+          ...reviewUpdateFilters([root.id], 100),
         ]);
         const model = reviewModel(root, related);
         let bundle: ReviewBundle | null = null;
@@ -113,8 +115,7 @@ export function createWorkspace(rt: ReviewRuntime, { Discussion, FileDiff, FileP
         if (bundleEvent) {
           const extra = await readConfirmedReviews(session, [
             { ids: bundleEvent.memberIds, kinds: [1618], limit: bundleEvent.memberIds.length },
-            { kinds: [1619, 1630, 1631, 1632, 1633], "#E": bundleEvent.memberIds, limit: 100 },
-            { kinds: [1619, 1630, 1631, 1632, 1633], "#e": bundleEvent.memberIds, limit: 100 },
+            ...reviewUpdateFilters(bundleEvent.memberIds, 100),
             { kinds: [1], "#e": bundleEvent.memberIds, limit: 500 },
             { kinds: [9], "#e": bundleEvent.memberIds, "#h": [model.channelId], limit: 500 },
             { kinds: [1], "#e": [bundleEvent.id], limit: 100 },
@@ -137,7 +138,7 @@ export function createWorkspace(rt: ReviewRuntime, { Discussion, FileDiff, FileP
           related: allRelated, verdictEvents, viewer: session.viewer });
       } catch (error) {
         if (generation.current === current) {
-          setSnapshot((previous) => ({ ...previous, status: "error", message: error instanceof Error ? error.message : String(error) }));
+          setSnapshot((previous) => ({ ...previous, status: "error", message: errorMessage(error) }));
         }
       }
     }, [root, session]);
@@ -196,7 +197,7 @@ export function createWorkspace(rt: ReviewRuntime, { Discussion, FileDiff, FileP
         return id;
       } catch (error) {
         setNotice("");
-        setSnapshot((previous) => ({ ...previous, status: "error", message: error instanceof Error ? error.message : String(error) }));
+        setSnapshot((previous) => ({ ...previous, status: "error", message: errorMessage(error) }));
         return null;
       }
     }
@@ -222,7 +223,7 @@ export function createWorkspace(rt: ReviewRuntime, { Discussion, FileDiff, FileP
         setEditingCheckout(false);
         setFilePath((currentPath) => files.some((file) => file.path === currentPath) ? currentPath : files[0]?.path ?? "");
       } catch (error) {
-        if (diffGeneration.current === current) setDiff({ status: "error", message: error instanceof Error ? error.message : String(error), detail: errorDetail(error), files: [] });
+        if (diffGeneration.current === current) setDiff({ status: "error", message: errorMessage(error), detail: errorDetail(error), files: [] });
       } finally {
         if (diffAbort.current === controller) diffAbort.current = null;
       }
@@ -342,8 +343,8 @@ export function createWorkspace(rt: ReviewRuntime, { Discussion, FileDiff, FileP
     const visualRollup = VisualReview.frameRollup(visualShots, model?.frameDecisions, session.viewer);
     const showVisual = view === "visual" && visualMessages.length > 0;
 
-    if (snapshot.status === "loading") return h("section", { "data-el-review": "", style: styles.page }, h("p", { role: "status", className: "el-review-status" }, "Loading review…"));
-    if (!model) return h("section", { "data-el-review": "", style: styles.page }, h("button", { type: "button", className: "el-review-back", onClick: onBack }, decisionIcon("M10 3L5 8l5 5M5 8h9"), backLabel), h("p", { role: "alert", className: "el-review-status" }, snapshot.message), h("button", { type: "button", "data-el-button": "outline", style: styles.button, onClick: load }, "Try again"));
+    if (snapshot.status === "loading") return pageSection(h("p", { role: "status", className: "el-review-status" }, "Loading review…"));
+    if (!model) return pageSection(h("button", { type: "button", className: "el-review-back", onClick: onBack }, decisionIcon("M10 3L5 8l5 5M5 8h9"), backLabel), h("p", { role: "alert", className: "el-review-status" }, snapshot.message), h("button", { type: "button", "data-el-button": "outline", style: styles.button, onClick: load }, "Try again"));
     const file = diff.files.find((candidate) => candidate.path === filePath);
     const loadedForHead = diff.status === "ready" && diff.head === model.commit;
     const status = statusForReview(statusEvents, model, servicePubkeys);

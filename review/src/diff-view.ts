@@ -32,7 +32,7 @@ export type DiffSide = Readonly<{ model: ReviewDiffModel; publish: Publish }> | 
 const providerSide = (side: DiffSide): side is Extract<DiffSide, { model: ProviderDiffModel }> => Boolean(side.model.provider);
 
 export function createDiffView(rt: ReviewRuntime) {
-  const { React, h, plus, decisionIcon } = rt;
+  const { React, h, useQueuedAction, plus, decisionIcon } = rt;
   const { useRef, useState } = React;
   type CommentFormProps = Readonly<{
     destination?: string | undefined;
@@ -47,24 +47,17 @@ export function createDiffView(rt: ReviewRuntime) {
   function CommentForm({ destination, finding, fixHead, label, visible, onCancel, onSend }: CommentFormProps) {
     const [draft, setDraft] = useState("");
     const [prefix, setPrefix] = useState("");
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState("");
+    const { busy, error, run } = useQueuedAction();
     async function submit(event: FormEvent) {
       event.preventDefault();
       if (!draft.trim() || busy) return;
-      setBusy(true);
-      setError("");
-      try {
+      await run(async () => {
         if (await onSend(prefix + draft)) {
           setPrefix("");
           setDraft("");
           onCancel();
         }
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "The comment could not be queued.");
-      } finally {
-        setBusy(false);
-      }
+      }, "The comment could not be queued.");
     }
     return h(
       "form",
