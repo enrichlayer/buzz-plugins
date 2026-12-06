@@ -1,16 +1,17 @@
 // Finding reviews: the viewer's reviews in a channel, the requested-reviews feed, the review thread a root belongs to,
 // and the relay reads behind them, each checked against the signed channel tag.
-import { COMMIT, HEX64, REVIEW_PROTOCOL, REVIEW_THREAD, isHex64 } from "./constants";
 import { bundleVerdict, parseBundle } from "./bundles";
+import { HEX64, REVIEW_PROTOCOL, REVIEW_THREAD, REVIEW_UPDATE_KINDS, isHex64 } from "./constants";
 import { byTime, roles, tag, tags } from "./events";
-import { inChannel, reviewActors, reviewModel, signedChangeAuthor } from "./model";
+import { truthy } from "./guards";
+import { inChannel, isActor, reviewActors, reviewModel, signedChangeAuthor } from "./model";
 import { parseReviewOpen, reviewOpenSatisfied } from "./review-open";
 import { SERVICE_KEYS } from "./service-keys";
+import { isPlainObject } from "./standard/json";
 import type {
   ChannelEvent, ChannelReview, EventInput, ReadFilter, Review, ReviewBundle, ReviewReader, SignedEvent, ThreadReview, ViewerReader,
 } from "./types";
 import * as VisualReview from "./visual-review";
-import { isObject } from "./visual-review/protocol";
 
 /** Where the next page of reviews starts: the newest unfinished timestamp, and how many to read there. */
 export type ReviewCursor = Readonly<{ until: number; limit: number }>;
@@ -53,16 +54,33 @@ export async function discoverReviewPage(session: ViewerReader, channel: string,
 /** Reads confirmed events for a list of filters. */
 type ReadEvents = (filters: ReviewFilter[]) => Promise<readonly SignedEvent[]>;
 
+/** Filters for the updates of these review roots, which name a root by `E` (NIP-34) or by `e`. */
+export const reviewUpdateFilters = (ids: readonly string[], limit: number): ReadFilter[] => [
+  { kinds: [...REVIEW_UPDATE_KINDS], "#E": ids, limit },
+  { kinds: [...REVIEW_UPDATE_KINDS], "#e": ids, limit },
+];
+
+/** Whether a capped read may have left events out: it returned as many events of one of these groups of kinds as its limit. */
+function reachedLimit(events: readonly SignedEvent[], limit: number, groups: readonly ((kind: number) => boolean)[]) {
+  return groups.some((inGroup) => events.filter((event) => inGroup(event.kind)).length >= limit);
+}
+const isKind = (wanted: number) => (kind: number) => kind === wanted;
+
 // A clipped history can omit either a head update or an earlier reviewer request.
 export async function readFeedMemberHistory(read: ReadEvents, ids: string[], channels: readonly (string | null)[]) {
   const limit = 500;
-  const updates = [1619, 1630, 1631, 1632, 1633];
   const events = await read([
     { kinds: [1], "#e": ids, limit }, { kinds: [9], "#e": ids, "#h": channels, limit },
-    { kinds: updates, "#E": ids, limit }, { kinds: updates, "#e": ids, limit },
+    ...reviewUpdateFilters(ids, limit),
   ]);
-  return [events.filter((e) => e.kind === 1), events.filter((e) => e.kind === 9), events.filter((e) => updates.includes(e.kind))]
-    .some((rows) => rows.length >= limit) ? null : events;
+  return reachedLimit(events, limit, [isKind(1), isKind(9), (kind) => REVIEW_UPDATE_KINDS.includes(kind)]) ? null : events;
+}
+
+/** Whether an event names exactly one channel and that channel is one of these. */
+function inOneChannelOf(event: SignedEvent, channels: ReadonlySet<string>) {
+  if (tags(event, "h").length !== 1) return false;
+  const channel = tag(event, "h");
+  return channel !== null && channels.has(channel);
 }
 
 async function readFeedBundleDecisions(read: ReadEvents, candidates: ReadonlyMap<string, Review>, history: readonly SignedEvent[], channels: ReadonlySet<string>) {
@@ -76,7 +94,7 @@ async function readFeedBundleDecisions(read: ReadEvents, candidates: ReadonlyMap
   if (missing.length > limit || bundles.length >= limit) return null;
   if (missing.length) {
     const roots = (await read([{ kinds: [1618], ids: missing, limit: missing.length }])).filter((event) =>
-      event.kind === 1618 && missing.includes(event.id) && tags(event, "h").length === 1 && channels.has(tag(event, "h")));
+      event.kind === 1618 && missing.includes(event.id) && inOneChannelOf(event, channels));
     if (roots.length) {
       const changes = await readFeedMemberHistory(read, roots.map((root) => root.id), [...channels]);
       if (!changes) return null;
@@ -90,7 +108,7 @@ async function readFeedBundleDecisions(read: ReadEvents, candidates: ReadonlyMap
     { kinds: [1], "#e": ids, "#t": ["bundle-approval", "bundle-changes-requested"], limit },
     { kinds: [9], "#e": ids, "#h": [...channels], "#t": ["bundle-approval", "bundle-changes-requested"], limit },
   ]);
-  if ([1, 9].some((kind) => verdicts.filter((event) => event.kind === kind).length >= limit)) return null;
+  if (reachedLimit(verdicts, limit, [isKind(1), isKind(9)])) return null;
   for (const bundle of bundles) {
     const members = bundle.memberIds.map((id) => models.get(id));
     if (!members.every((member): member is Review => member !== undefined && member.repoAddress === bundle.repository && member.channelId === members[0]?.channelId)) continue;
@@ -154,7 +172,7 @@ export async function readReviewDecisionFeed(session: ViewerReader, channelIds: 
       if (event.kind === 1618 && ids.includes(event.id)) roots.set(event.id, event);
     }
   }
-  const eligible = [...roots.values()].filter((event) => tags(event, "h").length === 1 && channels.has(tag(event, "h")));
+  const eligible = [...roots.values()].filter((event) => inOneChannelOf(event, channels));
   const ids = eligible.map((event) => event.id);
   if (!ids.length) return { status: "ready", items: [], limited };
   const history = await readFeedMemberHistory(read, ids, [...channels]);
@@ -192,10 +210,10 @@ export async function readReviewDecisionFeed(session: ViewerReader, channelIds: 
   const threaded = items.filter((item) => item.threadId);
   if (threaded.length) {
     // Every threaded item has a thread id (the filter above).
-    const ids = [...new Set(threaded.map((item) => item.threadId).filter(Boolean))];
+    const ids = [...new Set(threaded.map((item) => item.threadId).filter(truthy))];
     let origins: readonly ChannelEvent[] = [];
     try {
-      origins = await read([{ kinds: [9, 40002, 40008], ids, "#h": [...new Set(threaded.map((item) => item.channelId).filter(Boolean))], limit: ids.length }]);
+      origins = await read([{ kinds: [9, 40002, 40008], ids, "#h": [...new Set(threaded.map((item) => item.channelId).filter(truthy))], limit: ids.length }]);
     } catch { /* Individual review items still open directly when a linked thread cannot be verified. */ }
     for (const item of threaded) {
       if (origins.some((event) => event.id === item.threadId && publicConversationRoot(event, item.channelId))) item.threadChannelId = item.channelId;
@@ -213,7 +231,7 @@ export async function discoverReviews(session: ViewerReader, channel: string) {
 export type ReviewRoute = Readonly<{ channel: string; review: string; view: "visual" | "changes" }>;
 
 export function reviewRoute(params: unknown): ReviewRoute | null {
-  if (!isObject(params)) return null;
+  if (!isPlainObject(params)) return null;
   const channel = params.channel;
   const review = params.review;
   if (typeof channel !== "string" || !channel || channel.length > 128 ||
@@ -229,7 +247,7 @@ export function markedId(event: SignedEvent, role: string) {
   return links.length === 1 && HEX64.test(links[0][1]) ? links[0][1].toLowerCase() : null;
 }
 function publicConversationRoot(event: ChannelEvent | null | undefined, channel: string | null) {
-  return [9, 40002, 40008].includes(event?.kind) && isHex64(event?.id) && HEX64.test(event.pubkey ?? "") &&
+  return event !== null && event !== undefined && [9, 40002, 40008].includes(event.kind) && isHex64(event.id) && HEX64.test(event.pubkey ?? "") &&
     channelTag(event, channel) && !event.threadRootId && !event.replyParentId &&
     !tags(event, "e").some((entry) => ["reply", "root"].includes(entry[3])) &&
     event.audience !== "agents" && !tags(event, "audience").some((entry) => entry[1] === "agents");
@@ -237,15 +255,20 @@ function publicConversationRoot(event: ChannelEvent | null | undefined, channel:
 export function topLevelMessage(event: ChannelEvent | null | undefined, channel: string | null) {
   return event?.kind === 9 && publicConversationRoot(event, channel);
 }
+/** A channel's top-level message, read by its id; undefined when the relay has no such message. */
+export async function readTopLevelMessage(session: ReviewReader, channel: string, id: string) {
+  return (await readConfirmedReviews(session, [{ kinds: [9], ids: [id], "#h": [channel], limit: 1 }]))
+    .find((event) => event.id === id && topLevelMessage(event, channel));
+}
 
 /** The review's fields that decide who may start its thread. */
 type ThreadStarters = Parameters<typeof reviewActors>[0] & Readonly<{ changeAuthor: string | null; owner: string | null }>;
 
 export function threadAuthors(model: ThreadStarters) {
-  return new Set([model.author, model.changeAuthor, model.owner, ...reviewActors(model)].filter(Boolean));
+  return new Set([model.author, model.changeAuthor, model.owner, ...reviewActors(model)].filter(truthy));
 }
 export function reviewThreadInput(model: ChannelReview, viewer: string | null | undefined): EventInput {
-  if (!threadAuthors(model).has(viewer?.toLowerCase())) throw new Error("Only a change author, repository owner or reviewer can start this review thread.");
+  if (!isActor(threadAuthors(model), viewer)) throw new Error("Only a change author, repository owner or reviewer can start this review thread.");
   return { kind: 9, content: `Review: ${model.title}\n\n[Open review](buzz://plugin?id=enrichlayer.review&page=reviews&route.channel=${encodeURIComponent(model.channelId)}&route.review=${model.id})`,
     tags: [["h", model.channelId], ["e", model.id, "", "review"], ["a", model.repoAddress], ["c", model.initialCommit],
       ["t", REVIEW_PROTOCOL], ["t", REVIEW_THREAD]] };
@@ -305,17 +328,16 @@ export async function resolveReviewThread(session: ReviewReader, root: SignedEve
   const related = await readConfirmedReviews(session, [
     { kinds: [9], "#e": [root.id], "#h": [channel], "#t": [REVIEW_THREAD, "review-open-result", "review-request"], limit },
     { kinds: [1], "#e": [root.id], "#t": ["review-request"], limit },
-    { kinds: [1619, 1630, 1631, 1632, 1633], "#E": [root.id], limit },
-    { kinds: [1619, 1630, 1631, 1632, 1633], "#e": [root.id], limit },
+    ...reviewUpdateFilters([root.id], limit),
   ]);
-  if (related.filter((event) => ![1, 9].includes(event.kind)).length >= limit || [1, 9].some((kind) => related.filter((event) => event.kind === kind).length >= limit)) throw new Error("Review thread links could not be verified from the available history.");
+  if (reachedLimit(related, limit, [(kind) => ![1, 9].includes(kind), isKind(1), isKind(9)])) throw new Error("Review thread links could not be verified from the available history.");
   const model = reviewModel(root, related);
   // The model's channel is the root's `h` tag, checked above.
   if (!inChannel(model)) throw new Error("This review has no unique channel.");
   const direct = markedId(root, "review-request");
   const issuers = new Set([model.author, model.owner, model.changeAuthor, ...servicePubkeys]);
   const receipts = related.filter((event) => issuers.has(event.pubkey) && event.kind === 9 && markedId(event, "review-root") === model.id && roles(event).includes("review-open-result"));
-  const requestIds = [...new Set([direct, ...receipts.map((event) => markedId(event, "review-request"))].filter(Boolean))];
+  const requestIds = [...new Set([direct, ...receipts.map((event) => markedId(event, "review-request"))].filter(truthy))];
   if (requestIds.length) {
     const requests = await readConfirmedReviews(session, [{ kinds: [9], ids: requestIds, "#h": [channel], limit: requestIds.length }]);
     const verified = requests.filter((event) => {
@@ -338,8 +360,9 @@ export async function resolveReviewThread(session: ReviewReader, root: SignedEve
 
 // Resolve a native thread without matching user prose or claiming every ordinary message.
 export async function reviewsInThread(session: ReviewReader, channel: string, threadId: string, servicePubkeys: Iterable<string> = SERVICE_KEYS, knownAnchor: SignedEvent | null = null): Promise<ThreadReview[]> {
-  const [anchor] = (knownAnchor ? [knownAnchor] : await readConfirmedReviews(session, [{ kinds: [9], ids: [threadId], "#h": [channel], limit: 1 }]))
-    .filter((event) => event.id === threadId && topLevelMessage(event, channel));
+  const anchor = knownAnchor
+    ? knownAnchor.id === threadId && topLevelMessage(knownAnchor, channel) ? knownAnchor : undefined
+    : await readTopLevelMessage(session, channel, threadId);
   if (!anchor) return [];
   let ids: string[] = [];
   const reviewId = markedId(anchor, "review");
@@ -350,7 +373,7 @@ export async function reviewsInThread(session: ReviewReader, channel: string, th
       { kinds: [9], "#h": [channel], "#e": [threadId], "#t": ["review-open-result"], limit: 50 },
     ]);
     ids = [...new Set(candidates.map((e) => e.kind === 1618 && markedId(e, "review-request") === threadId ? e.id :
-      markedId(e, "review-request") === threadId ? markedId(e, "review-root") : null).filter(Boolean))];
+      markedId(e, "review-request") === threadId ? markedId(e, "review-root") : null).filter(truthy))];
   }
   if (!ids.length || ids.length > 50) return [];
   const roots = await readConfirmedReviews(session, [{ kinds: [1618], ids, limit: ids.length }]);
