@@ -4,6 +4,7 @@ import type { ReactElement } from "react";
 import { addToGroup } from "./collections";
 import type { AccessoryProps } from "./host-ui";
 import { QUERIES } from "./queries";
+import { createQuietChannels } from "./quiet-channels";
 import type { LinearRuntime, PreviewEntry } from "./runtime";
 import { readLinear } from "./runtime";
 import { linearIssueReferenceFromUrl, linearMessageReferences } from "./standard/linear-links";
@@ -110,16 +111,22 @@ export function registerPreviews(rt: LinearRuntime): void {
       notify();
     };
   });
+  // The team's quiet channels (quiet-channels.ts): no preview cards there.
+  const quiet = createQuietChannels(rt);
   function LinearLinkPreview({ url, open }: LinkPreviewProps) {
+    // Buzz tells a link preview only its message id, so the conversation this window shows decides.
+    const quietHere = React.useSyncExternalStore(quiet.subscribe, quiet.here);
     const reference = linearIssueReferenceFromUrl(url);
-    return reference && h(IssuePreview, { id: reference.id, workspaces: [reference.workspace], open: () => Boolean(open?.()) });
+    return !quietHere && reference && h(IssuePreview, { id: reference.id, workspaces: [reference.workspace], open: () => Boolean(open?.()) });
   }
   function LinearMessagePreview({ message, open }: MessagePreviewProps) {
     const [expandedMessage, setExpandedMessage] = useState<string | null>(null);
     React.useSyncExternalStore(subscribePreviewKey, () => auth.revision);
     const owned = React.useSyncExternalStore(subscribe, () => !!(message && window[CLAIMS_KEY]?.(message)));
+    // The message names its channel, so its own channel decides.
+    const quietChannel = React.useSyncExternalStore(quiet.subscribe, () => quiet.channel(message?.channelId));
     // A link written <url> (no preview asked for) is skipped by linearMessageReferences; Buzz hands an accessory no tags.
-    if (owned || !auth.key || !message || message.diff || message.agentEnvelope || message.audience === "agents" || message.pluginRequest) return null;
+    if (owned || quietChannel || !auth.key || !message || message.diff || message.agentEnvelope || message.audience === "agents" || message.pluginRequest) return null;
     const refs = linearMessageReferences(message.forward?.note ?? message.content);
     const groups = new Map<string, (string | null)[]>();
     for (const { id, workspace } of refs) addToGroup(groups, id, workspace);
