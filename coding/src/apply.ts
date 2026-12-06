@@ -15,7 +15,6 @@ import { createQuestionList } from "./question-list";
 import { parseOperatorRound } from "./questions-protocol";
 import { createRoundViews } from "./round-views";
 import { createRuntime } from "./runtime";
-import { installStylesheets } from "./styles";
 import { createSuggestionViews } from "./suggestion-views";
 import { parsePromptSuggestions } from "./suggestions";
 import { createWorkPanel } from "./work-panel";
@@ -30,11 +29,6 @@ function readsAs(parse: (content: unknown) => object | null): (message: ChannelR
 export function apply(ctx: HostContext): void {
   announceVersion(); // first, so EL Hub sees this version even if activation fails later
   registerCodingAgentTools(ctx.agents);
-  const doc = globalThis.document;
-  if (doc?.head) {
-    const release = installStylesheets(doc);
-    ctx.effect?.(() => release);
-  }
   const runtime = createRuntime(ctx);
   const { h } = runtime;
   const { ChoiceMessage, OperatorQuestionMessage, NativePromptAccessory, useSharedPrompt } =

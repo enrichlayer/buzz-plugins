@@ -3,6 +3,8 @@ import type { KeyboardEvent } from "react";
 import { isHex64 } from "./constants";
 import type { ChannelRow, CodingSession, MessageProps, ToolProps } from "./host";
 import { readySession, type CodingRuntime } from "./runtime";
+import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
+import { CHOICE_CSS } from "./styles";
 import { latestPromptSuggestions, suggestionFooter, type SuggestionSource } from "./suggestions";
 
 /** Whether a pubkey is an agent this viewer knows: by its profile, or among the agents it can choose. */
@@ -26,6 +28,7 @@ export function createSuggestionViews({ React, h, useConnection }: CodingRuntime
     const content = message.sourceContent ?? message.content;
     const known = session ? knownAgent(session, message.authorId) : false;
     return h("article", { "data-el-choice": "" },
+      h("style", null, CHOICE_CSS + BUZZ_COMPONENT_CSS),
       h("div", { className: "el-choice-title", style: { whiteSpace: "pre-wrap" } },
         suggestionFooter(content, known)));
   }
@@ -111,6 +114,7 @@ export function createSuggestionViews({ React, h, useConnection }: CodingRuntime
 
   function SuggestionTool(props: ToolProps) {
     return h("div", { "data-el-choice": "" },
+      h("style", null, CHOICE_CSS + BUZZ_COMPONENT_CSS),
       // React copies the props it is given, so passing a copy that says the thread is there changes nothing.
       props.threadRootId ? h(ThreadSuggestionTool, { ...props, threadRootId: props.threadRootId }) : h(ChannelSuggestionTool, props));
   }

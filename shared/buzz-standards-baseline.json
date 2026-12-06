@@ -157,6 +157,9 @@
         "[data-operator-round]": 1,
         "[data-operator-round] > strong": 1
       },
+      "style-in-render": {
+        "<style> rendered by a component": 17
+      },
       "tokens": {
         "--accent-10": 4,
         "--accent-11": 9,

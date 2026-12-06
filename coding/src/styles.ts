@@ -1,7 +1,6 @@
 // Coding controls' own styles, after the shared question card's: legacy choice cards, the work plan, the work panel
-// (checklist and evidence), Operator questions and suggested prompts. apply adds them to the document once.
+// (checklist and evidence), Operator questions and suggested prompts.
 import { questionCardStyles } from "./questions-styles";
-import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 
 export const CHOICE_CSS = questionCardStyles + `
 [data-el-choice] .el-choice-options { display: flex; width: fit-content; max-width: 100%; flex-wrap: wrap; align-items: stretch; gap: 2px; margin-top: 12px; padding: 2px; border: 1px solid var(--border, var(--neutral-6)); border-radius: 8px; background: var(--neutral-1); }
@@ -127,35 +126,3 @@ export const CHOICE_CSS = questionCardStyles + `
 [data-el-choice] .el-prompt-suggestions > span { color:var(--neutral-11); font-size:.75rem; }
 [data-el-choice] .el-prompt-suggestions button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 `;
-
-/**
- * The plugin's stylesheets in cascade order: CHOICE_CSS (which starts with the question card's questionCardStyles), then
- * Buzz-style components (BUZZ_COMPONENT_CSS), the order in which the views that drew both concatenated them.
- */
-const STYLESHEETS: readonly string[] = [CHOICE_CSS, BUZZ_COMPONENT_CSS];
-
-let stylesheetUsers = 0;
-let stylesheetElements: HTMLStyleElement[] = [];
-
-/**
- * Adds one style element per stylesheet to the document's head, once however many times the plugin is applied, and
- * returns the release that removes them when the last application is disposed.
- */
-export function installStylesheets(doc: Document): () => void {
-  if (!stylesheetUsers++) {
-    stylesheetElements = STYLESHEETS.map((text) => {
-      const sheet = doc.createElement("style");
-      sheet.textContent = text;
-      doc.head.appendChild(sheet);
-      return sheet;
-    });
-  }
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    if (--stylesheetUsers) return;
-    for (const sheet of stylesheetElements) sheet.remove();
-    stylesheetElements = [];
-  };
-}

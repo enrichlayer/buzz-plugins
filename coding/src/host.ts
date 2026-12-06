@@ -172,6 +172,4 @@ export type HostContext = Readonly<{
   agents: HostAgents;
   panels: HostPanels;
   navigation: HostNavigation;
-  /** Buzz's Context (cordis) runs the cleanup an effect returns when the plugin is disposed. */
-  effect?: ((execute: () => () => void) => unknown) | undefined;
 }>;
