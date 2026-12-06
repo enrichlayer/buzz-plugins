@@ -684,6 +684,10 @@
         "https://www.facebook.com": 1,
         "https://x.com": 1
       },
+      "colours": {
+        "#597358": 1,
+        "#fff": 1
+      },
       "fonts": {
         "@font-face Enrich Layer Work Sans": 1,
         "font-family: \"Enrich Layer Work Sans\", ui-sans-serif, system-ui, sans-serif": 2
@@ -691,6 +695,10 @@
       "host-controls": {
         "<button>": 13,
         "<input>": 1
+      },
+      "host-markers": {
+        ".dark": 2,
+        "data-color-mode": 2
       }
     },
     "hub": {

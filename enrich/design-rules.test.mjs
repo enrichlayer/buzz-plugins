@@ -1,5 +1,7 @@
 // Buzz's plugin design rules for Enrich Layer's stylesheet (block/buzz-app docs/plugin-authoring-guide.md "UI"): no
-// colours of our own, only Buzz's core tokens, and no global styles.
+// colours of our own outside the logo and the pressed Don't share button, only Buzz's core tokens, and no global styles.
+// Owner decision, 2026-12-06: Enrich Layer keeps its design; Block's rule on host markers and core-only colours is
+// knowingly not followed here.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -11,12 +13,27 @@ const SOURCE = readFileSync(new URL("./plugin.js", import.meta.url), "utf8");
 const ROOT = ":root:root:root:root";
 const COLOUR = /#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(/i;
 /**
- * The only place that may name a colour: Enrich Layer's logo artwork (the full-colour logomark, its loader layers and
- * the logotype), from LOGOMARK_COLOUR_PATHS to the end of LOGOTYPE_PATHS in plugin.js.
+ * The only places in plugin.js that may name a colour: Enrich Layer's logo artwork (the full-colour logomark, its loader
+ * layers and the logotype), from LOGOMARK_COLOUR_PATHS to the end of LOGOTYPE_PATHS, and the stylesheet.
  */
 const LOGO_ARTWORK = SOURCE.slice(SOURCE.indexOf("var LOGOMARK_COLOUR_PATHS = ["), SOURCE.indexOf("\n];\n", SOURCE.indexOf("var LOGOTYPE_PATHS = [")) + 4);
+const STYLESHEET = SOURCE.slice(SOURCE.indexOf("var ENRICH_CSS = `"), SOURCE.indexOf("\n`;\n", SOURCE.indexOf("var ENRICH_CSS = `")) + 4);
+/**
+ * Owner decision, 2026-12-06: Enrich Layer keeps its design; Block's rule on host markers and core-only colours is
+ * knowingly not followed here. The logo rules read Buzz's dark-mode marker (data-color-mode="dark" on <html>, .dark in
+ * its design viewer): the logomark's cream faces are the brand's dark green on light and cream in dark, the logotype's
+ * wordmark brand green on light and white in dark.
+ */
+const DARK_LOGO_RULES = [
+  `${ROOT}[data-color-mode="dark"] .el-enrich-mark-face, ${ROOT}.dark .el-enrich-mark-face`,
+  `${ROOT}[data-color-mode="dark"] [data-el-enrich] .el-enrich-wordmark, ${ROOT}.dark [data-el-enrich] .el-enrich-wordmark`,
+];
+/** The only rules that may name a colour: the logo rules, and the pressed Don't share button in Enrich Layer's green. */
+const COLOUR_ALLOWED = [`${ROOT} .el-enrich-mark-face`, "[data-el-enrich] .el-enrich-wordmark", ...DARK_LOGO_RULES, "[data-el-enrich] button.el-enrich-incognito[aria-pressed=true]"];
+/** Buzz's dark-mode marker on <html>, as the logo rules read it. */
+const DARK_MARKER = /^:root:root:root:root(?:\.dark|\[data-color-mode="dark"\]) /;
 /** A selector inside the plugin: under its root attribute ([data-el-enrich], [data-el-enrich-message]) or one of its own classes. */
-const SCOPED = /^(?::root:root:root:root )?(?:\[data-el-enrich(?:-message)?\]|\.el-enrich-[\w-]+)/;
+const SCOPED = /^(?::root:root:root:root(?:\.dark|\[data-color-mode="dark"\])? )?(?:\[data-el-enrich(?:-message)?\]|\.el-enrich-[\w-]+)/;
 /** What Enrich Layer draws inside a Buzz message, where Buzz's unlayered message styles must be outranked. */
 const IN_MESSAGE = /^(?:\[data-el-enrich-message\]|\.el-enrich-(?:link|mark|dots)\b)/;
 /** Buzz's own theme and accent markers, internal to Buzz (plugin-authoring-guide.md, UI). */
@@ -65,26 +82,27 @@ test("design rules: the core token fixture comes from Buzz's registry at a named
   assert.ok(ALL.length > 100, "the stylesheet parses into its rules");
 });
 
-test("design rules: no colour of our own: the stylesheet names none, and plugin.js names them only in the logo artwork", () => {
-  const offending = ALL.filter((rule) => COLOUR.test(rule.body) && !rule.prelude.startsWith("@font-face")).map((rule) => `${rule.prelude} { ${rule.body.match(COLOUR)[0]} }`);
+test("design rules: no colour of our own: the stylesheet names them only in the logo rules and the pressed Don't share button, plugin.js only in the logo artwork", () => {
+  const offending = ALL.filter((rule) => COLOUR.test(rule.body) && !rule.prelude.startsWith("@font-face") && !COLOUR_ALLOWED.includes(rule.prelude)).map((rule) => `${rule.prelude} { ${rule.body.match(COLOUR)[0]} }`);
   assert.deepEqual(offending, []);
+  assert.deepEqual(COLOUR_ALLOWED.filter((prelude) => !ALL.some((rule) => rule.prelude === prelude)), [], "every allowed rule exists");
   assert.ok(LOGO_ARTWORK.length > 1000 && /#597358/.test(LOGO_ARTWORK), "the logo artwork is found, with its brand colours");
-  const outside = SOURCE.replace(LOGO_ARTWORK, "");
+  assert.ok(STYLESHEET.length > 10000, "the stylesheet is found in plugin.js");
+  const outside = SOURCE.replace(LOGO_ARTWORK, "").replace(STYLESHEET, "");
   assert.deepEqual(outside.match(new RegExp(COLOUR.source, "gi")), null, "no colour in plugin.js outside the logo artwork");
 });
 
-test("design rules: the pressed Don't share button takes Buzz's matched core pair of accent fill and its contrast text", () => {
+test("design rules: the pressed Don't share button is Enrich Layer's green with a white glyph, light and dark", () => {
   const pressed = ALL.filter((rule) => rule.prelude === "[data-el-enrich] button.el-enrich-incognito[aria-pressed=true]");
-  assert.deepEqual(pressed.map((rule) => rule.body.trim()), ["background: var(--surface-sidebar-selected); color: var(--text-sidebar-selected);"]);
-  assert.ok(CORE.colour.includes("--surface-sidebar-selected") && CORE.colour.includes("--text-sidebar-selected"), "both are core roles");
+  assert.deepEqual(pressed.map((rule) => rule.body.trim()), ["background: #597358; color: #fff;"]);
 });
 
-test("design rules: nothing reads Buzz's theme or accent markers; tokens alone carry light and dark", () => {
-  const css = ENRICH_CSS.replace(/\/\*[\s\S]*?\*\//g, "");
+test("design rules: only the logo rules read Buzz's dark-mode marker; nothing reads its other theme or accent markers", () => {
   const marked = ALL.filter((rule) => !rule.prelude.startsWith("@font-face")).flatMap((rule) => selectors(rule.prelude))
     .filter((selector) => HOST_MARKER.test(selector.replace(/^:root:root:root:root /, "")));
-  assert.deepEqual(marked, []);
-  assert.doesNotMatch(css, /data-color-mode|\.dark\b|prefers-color-scheme/);
+  assert.deepEqual(marked, DARK_LOGO_RULES.flatMap(selectors));
+  assert.deepEqual(ALL.filter((rule) => DARK_LOGO_RULES.includes(rule.prelude)).map((rule) => rule.body.trim()), ["fill: #f3eee8;", "fill: #fff;"]);
+  assert.doesNotMatch(ENRICH_CSS.replace(/\/\*[\s\S]*?\*\//g, ""), /prefers-color-scheme/);
 });
 
 test("design rules: every var() is one of Buzz's core tokens", () => {
@@ -112,6 +130,8 @@ test("design rules: only rules for what is drawn inside a Buzz message carry the
   for (const rule of ALL) {
     if (rule.prelude.startsWith("@")) continue;
     for (const selector of selectors(rule.prelude)) {
+      // The logo rules' dark-mode marker sits on <html> with the prefix; the test above pins them.
+      if (DARK_MARKER.test(selector)) continue;
       const prefixed = selector.startsWith(`${ROOT} `);
       if (prefixed !== IN_MESSAGE.test(selector.replace(`${ROOT} `, ""))) wrong.push(`${rule.at} ${selector}`.trim());
     }
