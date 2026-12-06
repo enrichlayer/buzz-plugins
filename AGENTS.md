@@ -10,7 +10,7 @@ Follow [VERSIONING.md](VERSIONING.md): bump a plugin with `npm run bump -- <fold
 [enrichlayer/EnrichLayer-Buzz-Plugin](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin) right after the team
 release, without asking the owner (standing instruction): on a clean `main` matching `origin/main`, run `npm run publish:enrich -- <path to its clone>` (`--dry-run`
 first to see what would change). It checks the files (no forbidden terms from its hashed list, no full owner email, Buzz's manifest
-limits), copies `manifest.json`, `plugin.js`, `LICENSE`, `test/` (the tests and fixtures), and `src/` with its build setup (tsconfig, Vite config, `@buzz/author` types), sets the package version, checks that `npm run build` there rebuilds `plugin.js` byte for byte, runs that
+limits), copies `manifest.json`, `plugin.js`, `LICENSE`, `test/` (the tests and fixtures; its `npm test` fails with no test file, and runs `.test.ts` on Node 24), and `src/` (not `src/standard/README.md`, which names the other plugins) with its build setup (tsconfig, Vite config, `@buzz/author` types), sets the package version, checks that `npm run build` there rebuilds `plugin.js` byte for byte, runs that
 repository's `npm test` and Block's checker, commits `Enrich Layer <version>` and prints the push command. Its README,
 listing, assets, fonts and workflows are edited there by hand.
 

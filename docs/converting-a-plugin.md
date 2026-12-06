@@ -250,11 +250,10 @@ applies: `JSON.parse` returns `unknown`), and no `.tsx` (Node cannot strip JSX; 
 
 ### Plugin notes
 
-- **enrich**: `npm run publish:enrich` copies `test/` to the public repository as it is, and that repository's
-  `npm test` is plain `node --test`, which would also run `test/plugin.ts` and needs Node 24, while
-  `test/tsconfig.json` would point at a `tsconfig.test.json` it does not have. Converting Enrich's tests also needs
-  publish-enrich to write a stand-alone `test/tsconfig.json`, the test types and an explicit test script, and the
-  public repository's workflow on Node 24: a root change, so ask first.
+- **enrich**: `npm run publish:enrich` copies `test/` to the public repository and, once `enrich/test/tsconfig.json`
+  exists, writes a stand-alone `test/tsconfig.json` there, adds the test types and `tsc -p test` to its typecheck; the
+  public `npm test` runs `test/*.test.mjs` and `test/*.test.ts` on Node 24 (`engines`) and fails with no test file.
+  The public repository's own workflows are edited there by hand: check they run Node 24 before publishing.
 - **hub**: `test/test-helpers.mjs` becomes `test/test-helpers.ts`; `report.mjs` is EL Hub's command-line report, not a
   test helper: it stays `.mjs` beside `manifest.json`, and its tests import it by path with a declared shape.
   `updater.sh` is read by the silent-update tests and is never edited.
