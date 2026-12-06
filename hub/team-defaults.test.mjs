@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { TEAM_DEFAULTS, TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_KEY, publishTeamDefaults } from "./plugin.js";
 import { mapStorage, mount } from "./test-helpers.mjs";
 
-const EXPECTED = { enrich: { share: true, askAgent: false }, unfurl: { quietChannels: ["team-daily"] } };
+const EXPECTED = { enrich: { share: true, askAgent: false }, unfurl: { quietChannels: ["team-daily"] }, linear: { quietChannels: ["team-daily"] } };
 
 function eventTarget() {
   const target = new EventTarget();
