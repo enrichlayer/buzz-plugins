@@ -1,12 +1,20 @@
 // The selection observer (ctx.effect): a launcher beside the selected text, the editor, and sending the reply.
 import type { Context } from "@buzz/author";
-import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
 import { HEX_64, MAX_COMMENT } from "./constants";
 import { annotationContent } from "./marker";
 import { captureSelection } from "./selection";
 import { annotationSourceMatches, isCode } from "./source";
+import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
+import type { VisibleEvent } from "./standard/host";
+import { list } from "./standard/json";
 import { ANNOTATION_CSS } from "./styles";
-import type { CapturedSelection, FocusTarget, VisibleEvent } from "./types";
+import type { CapturedSelection, FocusTarget } from "./types";
+
+/** The launcher's pencil icon: its SVG attributes, set in this order. */
+const LAUNCHER_ICON_ATTRIBUTES: Readonly<Record<string, string>> = {
+  viewBox: "0 0 24 24", width: "18", height: "18", fill: "none", stroke: "currentColor", "stroke-width": "2",
+  "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false",
+};
 
 async function sha256Hex(text: string): Promise<string | null> {
   const subtle = globalThis.crypto?.subtle;
@@ -21,7 +29,7 @@ function isHex64(value: string | undefined): value is string {
 }
 
 function rootId(event: Pick<VisibleEvent, "tags">, fallback: string): string {
-  const tags = Array.isArray(event?.tags) ? event.tags : [];
+  const tags = list(event?.tags);
   const root = tags.find((tag) => tag[0] === "e" && tag[3] === "root")?.[1];
   const first = tags.find((tag) => tag[0] === "e")?.[1];
   return isHex64(root) ? root : isHex64(first) ? first : fallback;
@@ -75,9 +83,7 @@ export function selectionObserver(ctx: Context): () => void {
     title: `Annotate selection (${modifier}+Shift+M)`,
   });
   const launcherIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  for (const [name, value] of Object.entries({ viewBox: "0 0 24 24", width: "18", height: "18",
-    fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round",
-    "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false" })) launcherIcon.setAttribute(name, value);
+  for (const [name, value] of Object.entries(LAUNCHER_ICON_ATTRIBUTES)) launcherIcon.setAttribute(name, value);
   const launcherPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
   launcherPath.setAttribute("d", "M4 4h12v5M4 4v14h5m4-1 6-6 3 3-6 6-4 1 1-4Z");
   launcherIcon.append(launcherPath);
@@ -146,15 +152,30 @@ export function selectionObserver(ctx: Context): () => void {
     launcher.hidden = true;
   }
 
+  /** Marks a send in progress or over, and disables the editor's controls while one is. */
+  function setSending(busy: boolean) {
+    sending = busy;
+    submit.disabled = busy;
+    cancel.disabled = busy;
+    input.disabled = busy;
+  }
+
+  /** Shows a message under the comment: "status" for progress, "alert" for a problem. */
+  function showStatus(role: "status" | "alert", text: string) {
+    status.setAttribute("role", role);
+    status.textContent = text;
+  }
+
+  function clearStatus() {
+    status.textContent = "";
+    status.removeAttribute("role");
+  }
+
   function close(restoreFocus = true) {
     editor.hidden = true;
     editor.style.display = "none";
-    sending = false;
-    submit.disabled = false;
-    cancel.disabled = false;
-    input.disabled = false;
-    status.textContent = "";
-    status.removeAttribute("role");
+    setSending(false);
+    clearStatus();
     if (restoreFocus) {
       const target = previousFocus?.isConnected &&
         !previousFocus.hidden &&
@@ -179,8 +200,7 @@ export function selectionObserver(ctx: Context): () => void {
       : document.createTextNode(anchor.selected));
     input.value = "";
     submit.disabled = true;
-    status.textContent = "";
-    status.removeAttribute("role");
+    clearStatus();
     hideLauncher();
     editor.hidden = false;
     editor.style.display = "grid";
@@ -192,18 +212,13 @@ export function selectionObserver(ctx: Context): () => void {
     if (!anchor || sending) return;
     const comment = input.value.trim();
     if (!comment) {
-      status.setAttribute("role", "alert");
-      status.textContent = "Write a comment before sending.";
+      showStatus("alert", "Write a comment before sending.");
       input.focus();
       return;
     }
     const operation = anchor;
-    sending = true;
-    submit.disabled = true;
-    cancel.disabled = true;
-    input.disabled = true;
-    status.setAttribute("role", "status");
-    status.textContent = "Sending annotation…";
+    setSending(true);
+    showStatus("status", "Sending annotation…");
     try {
       const connection = ctx.relay.snapshot();
       if (connection.status !== "ready") throw new Error("Buzz is not connected.");
@@ -238,13 +253,8 @@ export function selectionObserver(ctx: Context): () => void {
       close();
     } catch (error) {
       if (disposed || abort.signal.aborted) return;
-      sending = false;
-      submit.disabled = false;
-      cancel.disabled = false;
-      input.disabled = false;
-      status.setAttribute("role", "alert");
-      status.textContent =
-        error instanceof Error ? error.message : "The annotation could not be sent.";
+      setSending(false);
+      showStatus("alert", error instanceof Error ? error.message : "The annotation could not be sent.");
     }
   }
 
@@ -272,9 +282,10 @@ export function selectionObserver(ctx: Context): () => void {
       return;
     }
     if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "m") {
-      if (captureSelection()) {
+      const captured = captureSelection();
+      if (captured) {
         event.preventDefault();
-        anchor = captureSelection();
+        anchor = captured;
         open();
       }
     }

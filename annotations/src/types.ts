@@ -1,13 +1,5 @@
-// The plugin's own types, and the Buzz types it reads that @buzz/author names only through other types.
-import type { MessageRenderer, RelaySnapshot } from "@buzz/author";
-import type { JsonObject } from "./json";
-
-/** The app-owned relay session a snapshot carries. */
-export type RelaySession = RelaySnapshot["session"];
-/** One message Buzz hands a message renderer. */
-export type ChannelMessage = Parameters<MessageRenderer["matches"]>[0];
-/** One event a finite relay read returns. */
-export type VisibleEvent = Awaited<ReturnType<RelaySession["read"]>>[number];
+// The plugin's own types. The Buzz types it reads (ChannelMessage, VisibleEvent) are the standard's (./standard/host).
+import type { JsonObject } from "./standard/json";
 
 /** A prose selection to annotate: its message, the exact text and the prose on each side of it. */
 export type ProseAnchor = Readonly<{
