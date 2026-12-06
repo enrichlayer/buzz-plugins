@@ -67,6 +67,9 @@ async function type(element, value) {
 }
 const byText = (root, selector, text) => [...root.querySelectorAll(selector)].find((element) => element.textContent.trim() === text);
 
+/** Every host command and process the Buzz harness below was asked for, across all tests (checked by the last test). */
+const hostIdsUsed = new Set();
+
 /** A relay session with channels, agent activity, profiles, thread readers and event reads. */
 function fakeSession({ feed = F.agentFeed, channelRows = F.channels, events = [] } = {}) {
   const directory = { status: "ready", channels: channelRows };
@@ -105,10 +108,12 @@ function harness(t, scenario = {}) {
   const host = {
     async runCommand(id, input) {
       calls.push(["runCommand", id, input]);
+      hostIdsUsed.add(`command ${id}`);
       return id === "daemon-status" ? scenario.daemonStatus ?? JSON.stringify({ running: true, live: { ready: true } }) : null;
     },
     async spawn(id, options = {}) {
       calls.push(["spawn", id, options.args ?? null]);
+      hostIdsUsed.add(`process ${id}`);
       let exit;
       const exited = new Promise((resolve) => { exit = resolve; });
       const emit = (frame) => setTimeout(() => options.onStdout(`${JSON.stringify(frame)}\n`), 0);
@@ -1043,4 +1048,143 @@ test("runDeckProcess runs a bounded one-shot command", async () => {
   await assert.rejects(pending, { message: "The el-deck command was cancelled; inspect current state before retrying." });
   await assert.rejects(deck.runDeckProcess(host(() => {}), [], { signal: AbortSignal.abort() }), { message: "The el-deck command was cancelled." });
   await assert.rejects(deck.runDeckProcess({}, []), { message: "This Buzz build cannot start the reviewed el-deck CLI process." });
+});
+
+// ---------------------------------------------------------------- the actions each view runs, and the host processes behind them
+
+test("Fleet: opening a session's folder and transcript runs openFleet on the legacy sidecar", async (t) => {
+  const { content, main, calls } = await operator(t, "Fleet", { topics: { fleet: F.fleet }, actions: {
+    openFleet: ({ kind }) => ({ message: kind === "open-cwd" ? "Opened the folder." : "Revealed the transcript." }),
+  } });
+  await click(main.querySelector('button[aria-label="Open folder for 0123456789abcdef"]'));
+  await click(byText(main, "button", "Dismiss"));
+  await click(main.querySelector('button[aria-label="Reveal transcript for 0123456789abcdef"]'));
+  matchSnapshot("fleet-open", content().innerHTML);
+  assert.deepEqual(calls.filter((call) => call[2] === "openFleet").map((call) => [call[1], call[3].kind, call[3].session.sessionId]),
+    [["deck-agent", "open-cwd", "0123456789abcdef"], ["deck-agent", "reveal-transcript", "0123456789abcdef"]]);
+});
+
+test("Setup health: Repair setup runs healSetup with its progress, then reads setup health again", async (t) => {
+  const { content, main, calls } = await operator(t, "Setup health", { topics: { setupHealth: F.setupHealth }, actions: {
+    healSetup: () => ({ lines: [{ t: "heal", message: "Renewing the GitLab token" }], message: "Setup repaired." }),
+  } });
+  await click(byText(main, "button", "Repair setup"));
+  matchSnapshot("setup-health-repaired", content().innerHTML);
+  assert.deepEqual(calls.filter((call) => call[0] === "action").map((call) => [call[1], call[2]]),
+    [["operator-agent", "refreshTopic"], ["deck-agent", "healSetup"], ["operator-agent", "refreshTopic"]]);
+});
+
+test("Hygiene: applying the previewed cleanup, and turning automatic cleanup off", async (t) => {
+  const { content, main, calls } = await operator(t, "Hygiene", { topics: { hygiene: F.hygiene }, processes: {
+    "deck-cli": (args) => ({ stdout: JSON.stringify(args.includes("--apply")
+      ? { summary: { safe: 2 }, removed: ["/w/a"], skippedPreRemove: [], skippedRemove: ["/w/b"] } : F.hygieneScan) }),
+  }, actions: { readAutoClean: () => ({ data: { enabled: true } }), toggleAutoClean: () => ({ data: { enabled: false } }) } });
+  await click(byText(main, "button", "Preview cleanup"));
+  await click(main.querySelector('input[type="checkbox"]'));
+  await click(byText(main, "button", "Apply cleanup"));
+  await click(byText(main, "button", "Read current setting"));
+  await click(byText(main, "button", "Disable automatic cleanup"));
+  matchSnapshot("hygiene-applied", content().innerHTML);
+  assert.deepEqual(calls.filter((call) => call[0] === "process").map((call) => call[2]),
+    [["hygiene", "clean", "--dry-run", "--json"], ["hygiene", "clean", "--apply", "--protect-live", "--json"]]);
+  assert.deepEqual(calls.filter((call) => call[2] === "readAutoClean" || call[2] === "toggleAutoClean").map((call) => [call[1], call[2]]),
+    [["deck-agent", "readAutoClean"], ["deck-agent", "toggleAutoClean"]]);
+});
+
+test("Convergence: the event-log operations run el-deck graph commands through workbench-cli", async (t) => {
+  const { content, main, calls } = await operator(t, "Convergence", { topics: { convergenceGraph: F.convergence }, processes: {
+    "workbench-cli": (args) => ({ stdout: JSON.stringify({ ok: true, command: args[1] }) }),
+  } });
+  await type(main.querySelector('input[aria-label="Convergence event log"]'), "/tmp/events.jsonl");
+  await click(byText(main, "button", "Project snapshot"));
+  await click(byText(main, "button", "Reconcile dispatch"));
+  await type(main.querySelector('input[aria-label="Convergence event JSON file"]'), "/tmp/event.json");
+  await click(byText(main, "button", "Append event"));
+  await type(main.querySelector('input[aria-label="Convergence run ID"]'), "run-1");
+  await click(byText(main, "button", "Pull and reconcile"));
+  matchSnapshot("convergence-graph-operations", content().innerHTML);
+  assert.deepEqual(calls.filter((call) => call[0] === "process").map((call) => [call[1], call[2]]), [
+    ["workbench-cli", ["graph", "snapshot", "/tmp/events.jsonl"]],
+    ["workbench-cli", ["graph", "reconcile", "/tmp/events.jsonl"]],
+    ["workbench-cli", ["graph", "append", "/tmp/events.jsonl", "--event-file", "/tmp/event.json"]],
+    ["workbench-cli", ["graph", "pull", "/tmp/events.jsonl", "--run-id", "run-1"]],
+  ]);
+});
+
+test("Workbench: inspecting a session, running a command, finalizing evidence and collecting expired sessions", async (t) => {
+  const { content, main, calls } = await operator(t, "Local evidence sessions", { topics: { workbench: F.workbench }, processes: {
+    "deck-cli": (args) => ({ stdout: JSON.stringify({ ok: true, action: args[1] }) }),
+  } });
+  await click(main.querySelector('button[aria-label="View session wb-1"]'));
+  await click(byText(main, "button", "Inspect session"));
+  await type(main.querySelector('textarea[aria-label="Workbench command"]'), "  ls -la  ");
+  await click(byText(main, "button", "Run command"));
+  await type(main.querySelector('input[aria-label="Workbench summary"]'), "Checked the hero");
+  await type(main.querySelector('textarea[aria-label="Workbench conclusion"]'), "It renders");
+  await type(main.querySelector('input[aria-label="Workbench artifact IDs"]'), "a1, a2");
+  await click(main.querySelector('form input[type="checkbox"]'));
+  await click(byText(main, "button", "Finalize evidence"));
+  matchSnapshot("workbench-finalized", content().innerHTML);
+  await click(byText(main, "button", "Collect expired sessions"));
+  assert.deepEqual(calls.filter((call) => call[0] === "process").map((call) => [call[2], call[3]]), [
+    [["workbench", "inspect", "wb-1"], ""],
+    [["workbench", "exec", "wb-1", "--command", "ls -la"], ""],
+    [["workbench", "finalize", "wb-1", "--submission-file", "/dev/stdin", "--post-linear"],
+      JSON.stringify({ summary: "Checked the hero", conclusion: "It renders", issue: "DEV-77", artifactIds: ["a1", "a2"] })],
+    [["workbench", "gc"], ""],
+  ]);
+});
+
+test("Workflows: running a definition", async (t) => {
+  const { content, main, calls } = await operator(t, "Workflows", { topics: { workflows: F.workflows }, processes: {
+    "deck-cli": (args) => (args[1] === "list" ? { stdout: JSON.stringify(F.workflowDefinitions) } : { stdout: "started wf-9" }),
+  } });
+  await click(byText(main, "button", "Definitions"));
+  await type(main.querySelector('select[aria-label="Workflow to run"]'), "deploy");
+  await click(byText(main, "button", "Run Deploy"));
+  matchSnapshot("workflows-run", content().innerHTML);
+  assert.deepEqual(calls.filter((call) => call[0] === "process").map((call) => call[2]), [["workflow", "list", "--json"], ["workflow", "run", "deploy"]]);
+});
+
+test("Visual evidence: importing review replies runs ingestVisualEvidence", async (t) => {
+  const { content, main, calls } = await operator(t, "Visual evidence", { topics: { visualEvidence: F.visualEvidence }, actions: {
+    ingestVisualEvidence: () => ({ message: "Imported 2 replies." }),
+  } });
+  await click(byText(main, "button", "Import review replies"));
+  assert.ok(calls.some((call) => call[1] === "deck-agent" && call[2] === "ingestVisualEvidence" && call[3].review.replyCount === 2));
+  matchSnapshot("visual-evidence-ingested", content().innerHTML);
+});
+
+test("Task dashboard panel: answering questions, choosing a dashboard and saving an offline copy", async (t) => {
+  const inputs = [];
+  const choices = [{ id: "dash-2", source: "local", title: "Other dashboard", project: "tools", slug: "other" }];
+  const h = harness(t, { processes: { "task-dashboard": (args, input) => {
+    const request = JSON.parse(input);
+    inputs.push(request.op);
+    if (request.op === "list") return { stdout: JSON.stringify({ items: choices }) };
+    if (request.op === "export") return { stdout: JSON.stringify({ ...F.dashboardModel, exportFile: "/tmp/dash-1.html" }) };
+    if (request.op === "answer") return { stdout: JSON.stringify({ ...F.dashboardModel, pending: request.answers.map(({ questionId, answer }) => ({ questionId, answer })) }) };
+    return { stdout: JSON.stringify(F.dashboardModel) };
+  } } });
+  const main = await h.render(h.panel("task-dashboard").component, { target: "enrichlayer.deck:task-dashboard", close() {}, context: { channelId: "c1", rootId: F.THREAD, canOpen: () => true, open: () => true } });
+  await type(main.querySelector("label input"), "keep it");
+  await click(byText(main, "button", "Send answers to dashboard agent"));
+  matchSnapshot("task-dashboard-answered", main.innerHTML);
+  await click(byText(main, "button", "Choose local dashboard"));
+  await click(byText(main, "button", "Other dashboard · tools · other"));
+  await click(byText(main, "button", "Save offline dashboard, state and resume brief"));
+  matchSnapshot("task-dashboard-exported", main.innerHTML);
+  assert.deepEqual(inputs, ["read", "answer", "list", "bind", "export"]);
+});
+
+test("The host commands and processes the plugin uses are ones its manifest declares", () => {
+  const manifest = JSON.parse(readFileSync(new URL("./manifest.json", import.meta.url), "utf8"));
+  const declared = new Set([...manifest.host.commands.map(({ id }) => `command ${id}`), ...manifest.host.processes.map(({ id }) => `process ${id}`)]);
+  assert.deepEqual([...hostIdsUsed].sort(), ["command daemon-status", "process deck-agent", "process deck-cli", "process operator-agent",
+    "process task-dashboard", "process tools-mirror-head", "process workbench-cli"]);
+  for (const id of hostIdsUsed) assert.ok(declared.has(id), id);
+  // Declared but never asked for here: the topic commands the bridges replaced (no code path runs them), and the
+  // Factory timeline, which only a trusted Factory channel reaches (none in this build).
+  assert.deepEqual([...declared].filter((id) => !hostIdsUsed.has(id)).sort(), ["command agent-graph", "command convergence-graph", "command dispatch",
+    "command factory-durability", "command fleet", "command hygiene", "command mrs", "command setup-health", "process factory-workspace-timeline"]);
 });
