@@ -4,15 +4,16 @@
 import assert from "node:assert/strict";
 import { after, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
+import type { ReactElement, ReactNode } from "react";
+import type { Root } from "react-dom/client";
+import { host, html, present } from "./helpers.ts";
+import type { Props, Registered } from "./helpers.ts";
 
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { url: "https://app.test/" });
-globalThis.window = dom.window;
-globalThis.document = dom.window.document;
-globalThis.localStorage = dom.window.localStorage;
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
 Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-dom.window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
-dom.window.HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
+dom.window.HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
+dom.window.HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.removeAttribute("open"); };
 
 // One fixed clock (2026-12-05 15:30 UTC) for every "now" the roster reads; posts are within the hour before it, so
 // they fall on the same day in UTC, America/Los_Angeles and Asia/Bangkok.
@@ -20,16 +21,25 @@ const RealDate = Date;
 const FIXED = RealDate.UTC(2026, 11, 5, 15, 30, 0);
 const NOW = FIXED / 1000;
 let clockMs = FIXED;
-globalThis.Date = class extends RealDate {
-  constructor(...args) { super(...(args.length ? args : [clockMs])); }
-  static now() { return clockMs; }
-};
+// The fixed clock: Date with no arguments is clockMs; with any, the real Date.
+class FixedDate extends RealDate {
+  constructor();
+  constructor(value: number | string | Date);
+  constructor(year: number, monthIndex: number, date?: number, hours?: number, minutes?: number, seconds?: number, ms?: number);
+  constructor(...args: [] | [number | string | Date] | [number, number, number?, number?, number?, number?, number?]) {
+    if (args.length === 0) super(clockMs);
+    else if (args.length === 1) super(args[0]);
+    else super(...args);
+  }
+  static override now() { return clockMs; }
+}
+Object.assign(globalThis, { Date: FixedDate });
 
 const React = (await import("react")).default;
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
 const h = React.createElement;
-const plugin = await import("../plugin.js");
+const plugin = await import("./plugin.ts");
 
 const DAILY = "chan-daily";
 const TARGET = "enrichlayer.standups:today";
@@ -39,19 +49,37 @@ const SCOPE = ORIGIN + ":" + VIEWER;
 const MANAGED_ORIGIN = "https://verticalint.communities.buzz.xyz";
 const PAGE = { version: 1, kind: "page", pluginId: "enrichlayer.standups", pageId: "daily" };
 const nothing = () => () => {};
-const mounted = new Set();
-const disposers = [];
+const mounted = new Set<Root>();
+const disposers: (() => void)[] = [];
 after(async () => {
   for (const root of mounted) await act(async () => root.unmount());
   for (const dispose of disposers) dispose();
 });
 
 /** A standup post (or any post) by pubkey, minutes before now. */
-const post = (id, pubkey, content, minutesAgo) => ({ id, pubkey, kind: 9, created_at: NOW - minutesAgo * 60, content, tags: [["h", DAILY]] });
+const post = (id: string, pubkey: string, content: string, minutesAgo: number) => ({ id, pubkey, kind: 9, created_at: NOW - minutesAgo * 60, content, tags: [["h", DAILY]] });
 const standup = (blockers = "None") => "**Today**\nShip the roster\n\n**Blockers**\n" + blockers;
 
+/** A post as a relay read answers it, and a session as the tests build one (its fields the plugin reads, loosely). */
+type Post = ReturnType<typeof post>;
+type Session = {
+  viewer: string;
+  channels: { list: () => object; subscribeList: () => () => void; ensureList(): void };
+  profiles: { subscribe: () => () => void; snapshot: () => ReadonlyMap<string, object>; ensure: () => Promise<void> };
+  read: () => Promise<readonly Post[]>;
+  media?: (url: string, size?: string) => string | undefined;
+  messages?: object;
+};
+/** A connection as the tests give one: its status, scope and session. */
+type Connection = { status: string; scope?: string; session: Session };
+/** A navigation target and a panel request, as the fakes capture them. */
+type Target = Readonly<{ version?: number; kind: string; messageId?: string; scope?: object; channelId?: string; detail?: Readonly<{ target: string }> }>;
+type Request = Readonly<{ target: string; channelId: string }>;
+
 /** A ready session in a community, with one standups channel (team-daily) and these members, profiles and posts. */
-function makeSession({ members = [VIEWER, "pk-bo", "pk-cy"], names = { [VIEWER]: "Ana Ruiz", "pk-bo": "Bo Lind", "pk-cy": "Cy Moss" }, read = async () => [], viewer = VIEWER, pictures = {}, media } = {}) {
+function makeSession({ members = [VIEWER, "pk-bo", "pk-cy"], names = { [VIEWER]: "Ana Ruiz", "pk-bo": "Bo Lind", "pk-cy": "Cy Moss" }, read = async () => [], viewer = VIEWER, pictures = {}, media }:
+  { members?: string[]; names?: Readonly<Record<string, string>>; read?: () => Promise<readonly Post[]>; viewer?: string; pictures?: Readonly<Record<string, string>>;
+    media?: (url: string, size?: string) => string | undefined } = {}): Session {
   const profiles = new Map(Object.entries(names).map(([key, name]) => [key, pictures[key] ? { name, picture: pictures[key] } : { name }]));
   const channels = { channels: [{ id: DAILY, name: "team-daily", members, viewerMembership: { joined: true } }] };
   return {
@@ -64,32 +92,35 @@ function makeSession({ members = [VIEWER, "pk-bo", "pk-cy"], names = { [VIEWER]:
 }
 
 /** Activates the plugin; returns its registrations and what it asked of navigation and panels. */
-function activate({ connection, panels = "default", host = {}, navigation, ui } = {}) {
-  const cleanups = [];
-  const contributions = {};
-  const pages = {};
-  const registered = {};
-  const opened = [];
-  const requests = [];
-  const register = (c) => { contributions[c.id] = c; };
-  const ctx = {
+/** The panels service a test gives: the default (registering, and opening every request), none, or its own. */
+type Panels = "default" | null | Readonly<{ register?: (p: Registered) => void; requestOpen?: (request: Request) => unknown }>;
+type ActivateOptions = { connection?: Connection | undefined; panels?: Panels; host?: object; navigation?: object; ui?: object };
+function activate({ connection, panels = "default", host: services = {}, navigation, ui }: ActivateOptions = {}) {
+  const cleanups: unknown[] = [];
+  const contributions: Record<string, Registered> = {};
+  const pages: Record<string, Registered> = {};
+  const registered: Record<string, Registered> = {};
+  const opened: Target[] = [];
+  const requests: Request[] = [];
+  const register = (c: Registered) => { contributions[c.id] = c; };
+  const ctx: Record<string, unknown> = {
     react: React,
-    effect: (fn) => cleanups.push(fn()),
+    effect: (fn: () => unknown) => cleanups.push(fn()),
     conversation: { registerMessage: register, registerAccessory: register, ui: { Workspace: () => null } },
-    pages: { register: (p) => { pages[p.id] = p; } },
+    pages: { register: (p: Registered) => { pages[p.id] = p; } },
     relay: connection && { subscribe: nothing, snapshot: () => connection },
-    navigation: navigation ?? { open: async (target) => { opened.push(target); return { status: "opened" }; } },
-    host,
+    navigation: navigation ?? { open: async (target: Target) => { opened.push(target); return { status: "opened" }; } },
+    host: services,
   };
-  if (ui) ctx.reflect = { get: (name) => (name === "ui" ? ui : undefined) };
-  if (panels === "default") ctx.panels = { register: (p) => { registered[p.id] = p; }, requestOpen: (request) => { requests.push(request); return true; } };
-  else if (panels) ctx.panels = { ...panels, register: panels.register ?? ((p) => { registered[p.id] = p; }) };
-  plugin.apply(ctx);
-  disposers.push(() => cleanups.reverse().forEach((fn) => fn?.()));
+  if (ui) ctx.reflect = { get: (name: string) => (name === "ui" ? ui : undefined) };
+  if (panels === "default") ctx.panels = { register: (p: Registered) => { registered[p.id] = p; }, requestOpen: (request: Request) => { requests.push(request); return true; } };
+  else if (panels) ctx.panels = { ...panels, register: panels.register ?? ((p: Registered) => { registered[p.id] = p; }) };
+  plugin.apply(host(ctx));
+  disposers.push(() => cleanups.reverse().forEach((fn) => { if (typeof fn === "function") fn(); }));
   return { contributions, pages, registered, opened, requests, ctx };
 }
 
-async function render(element) {
+async function render(element: ReactElement) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -98,19 +129,19 @@ async function render(element) {
   return { container, unmount: async () => { mounted.delete(root); await act(async () => root.unmount()); container.remove(); } };
 }
 const flush = () => act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
-const click = (el, init = {}) => act(async () => el.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, ...init })));
+const click = (el: Element | null | undefined, init = {}) => act(async () => present(el).dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, ...init })));
 
 /** The panel drawn for a connection, once its reads settle. */
-async function panel(connection, options = {}) {
+async function panel(connection: Connection, options: ActivateOptions = {}) {
   const run = activate({ connection, ...options });
-  const view = await render(h(run.registered.today.component, { target: TARGET, close() {}, context: { channelId: DAILY } }));
+  const view = await render(h(present(run.registered.today).component, { target: TARGET, close() {}, context: { channelId: DAILY } }));
   await flush();
   return { ...run, view };
 }
-const text = (root, selector) => [...root.querySelectorAll(selector)].map((el) => el.textContent);
+const text = (root: ParentNode, selector: string) => [...root.querySelectorAll(selector)].map((el) => el.textContent);
 /** Each group's heading and its rows' names. */
-const groups = (root) => [...root.querySelectorAll("section")].map((section) =>
-  [section.querySelector("h3").textContent, ...text(section, ".el-today-name")]);
+const groups = (root: ParentNode) => [...root.querySelectorAll("section")].map((section) =>
+  [present(section.querySelector("h3")).textContent, ...text(section, ".el-today-name")]);
 
 const MIXED = [
   post("e-bo", "pk-bo", standup("Waiting on review"), 50),
@@ -125,10 +156,10 @@ test("inject declares panels, which Buzz provides from 1.0.11 on (src/app/servic
 test("Today action: opens the Today panel beside the standups channel", async () => {
   const connection = { status: "ready", scope: SCOPE, session: makeSession() };
   const run = activate({ connection });
-  const view = await render(h(run.contributions["daily-form"].component, { session: connection.session, scope: SCOPE, channelId: DAILY }));
-  const today = [...view.container.querySelectorAll(".el-daily-tools > button")].at(-1);
-  assert.equal(today.querySelector("strong").textContent, "Today");
-  assert.equal(today.querySelector("small").textContent, "See who has checked in");
+  const view = await render(h(present(run.contributions["daily-form"]).component, { session: connection.session, scope: SCOPE, channelId: DAILY }));
+  const today = present([...view.container.querySelectorAll(".el-daily-tools > button")].at(-1));
+  assert.equal(present(today.querySelector("strong")).textContent, "Today");
+  assert.equal(present(today.querySelector("small")).textContent, "See who has checked in");
   await click(today);
   assert.deepEqual(run.requests, [{ target: TARGET, channelId: DAILY }]);
   assert.deepEqual(run.opened, [], "the page is not opened");
@@ -158,8 +189,8 @@ test("Today panel: registered once as a kept, addressable panel for its own targ
   const today = registered.today;
   assert.deepEqual(Object.keys(today).sort(), ["addressable", "channelLauncher", "channelPlacement", "component", "id", "keepOpen", "matches", "title"]);
   assert.deepEqual([today.id, today.title, today.keepOpen, today.addressable, today.channelPlacement], ["today", "Standups", true, true, "tab"]);
-  assert.equal(today.matches(TARGET), true);
-  assert.equal(today.matches("enrichlayer.standups:other"), false);
+  assert.equal(present(today.matches)(TARGET), true);
+  assert.equal(present(today.matches)("enrichlayer.standups:other"), false);
   assert.deepEqual(Object.keys(activate({ connection: undefined }).registered), [], "no relay: no panel");
   assert.doesNotThrow(() => activate({ connection, panels: null }), "no panels service: the plugin still activates");
 });
@@ -175,24 +206,24 @@ test("Today panel: connect, channel, loading and unavailable states", async () =
   const none = await panel({ status: "ready", scope: SCOPE, session: noChannel });
   assert.equal(none.view.container.textContent, "Choose a standups channel on the Standups page.");
   const loading = await panel({ status: "ready", scope: SCOPE, session: makeSession({ read: () => new Promise(() => {}) }) });
-  assert.equal(loading.view.container.querySelector("[role=status]").textContent, "Loading posts…");
+  assert.equal(present(loading.view.container.querySelector("[role=status]")).textContent, "Loading posts…");
   const failed = await panel({ status: "ready", scope: SCOPE, session: makeSession({ read: async () => { throw new Error("offline"); } }) });
-  assert.equal(failed.view.container.querySelector("[role=status]").textContent, "Roster unavailable");
+  assert.equal(present(failed.view.container.querySelector("[role=status]")).textContent, "Roster unavailable");
   for (const run of [disconnected, noScope, none, loading, failed]) await run.view.unmount();
 });
 
 test("Today panel: a mixed member roster, checked in by time and not yet by name, with check-out, blocker and you", async () => {
   const { view } = await panel({ status: "ready", scope: SCOPE, session: makeSession({ read: async () => MIXED }) });
   const root = view.container;
-  assert.equal(root.querySelector("h2").textContent, new RealDate(FIXED).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }));
-  assert.equal(root.querySelector(".el-today-head p").textContent, "2 of 3 checked in");
+  assert.equal(present(root.querySelector("h2")).textContent, new RealDate(FIXED).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }));
+  assert.equal(present(root.querySelector(".el-today-head p")).textContent, "2 of 3 checked in");
   assert.deepEqual(groups(root), [["Checked in · 2", "Bo Lind", "Ana Ruiz (you)"], ["Not yet · 1", "Cy Moss"]]);
-  const [bo, ana] = root.querySelectorAll("a.el-today-row");
+  const [bo, ana] = [...root.querySelectorAll("a.el-today-row")].map(html);
   assert.deepEqual([...bo.querySelectorAll("time")].map((t) => t.dateTime), [new RealDate((NOW - 50 * 60) * 1000).toISOString()]);
   assert.deepEqual([...ana.querySelectorAll("time")].map((t) => t.dateTime),
     [new RealDate((NOW - 20 * 60) * 1000).toISOString(), new RealDate((NOW - 5 * 60) * 1000).toISOString()]);
-  assert.match(ana.querySelector(".el-today-time").textContent, / · Out /);
-  const marker = bo.querySelector(".el-today-blocker");
+  assert.match(present(ana.querySelector(".el-today-time")).textContent, / · Out /);
+  const marker = present(bo.querySelector(".el-today-blocker"));
   assert.deepEqual([marker.getAttribute("role"), marker.getAttribute("aria-label")], ["img", "Blocker: Waiting on review"]);
   assert.equal(ana.querySelector(".el-today-blocker"), null, "None is no blocker");
   assert.equal(root.querySelector("section:last-child a"), null, "Not yet rows are not interactive");
@@ -204,10 +235,10 @@ test("Today panel: a mixed member roster, checked in by time and not yet by name
 test("Today panel: everyone in, and nobody in", async () => {
   const all = [post("1", VIEWER, standup(), 30), post("2", "pk-bo", standup(), 20), post("3", "pk-cy", standup(), 10)];
   const everyone = await panel({ status: "ready", scope: SCOPE, session: makeSession({ read: async () => all }) });
-  assert.equal(everyone.view.container.querySelector(".el-today-head p").textContent, "3 of 3 checked in");
+  assert.equal(present(everyone.view.container.querySelector(".el-today-head p")).textContent, "3 of 3 checked in");
   assert.deepEqual(groups(everyone.view.container).map((g) => g[0]), ["Checked in · 3"]);
   const nobody = await panel({ status: "ready", scope: SCOPE, session: makeSession({ read: async () => [] }) });
-  assert.equal(nobody.view.container.querySelector(".el-today-head p").textContent, "0 of 3 checked in");
+  assert.equal(present(nobody.view.container.querySelector(".el-today-head p")).textContent, "0 of 3 checked in");
   assert.deepEqual(groups(nobody.view.container), [["Not yet · 3", "Ana Ruiz (you)", "Bo Lind", "Cy Moss"]]);
   assert.equal(nobody.view.container.querySelector("a"), null);
   await everyone.view.unmount();
@@ -223,19 +254,19 @@ test("Today panel: Vertical Int's managed roster from Control Panel, including a
   ] };
   const loading = await panel({ status: "ready", scope, session: makeSession({ read: async () => [post("e-ana", VIEWER, standup(), 40)] }) },
     { host: { runCommand: () => new Promise(() => {}) } });
-  assert.equal(loading.view.container.querySelector("[role=status]").textContent, "Loading Control Panel…");
+  assert.equal(present(loading.view.container.querySelector("[role=status]")).textContent, "Loading Control Panel…");
   const failed = await panel({ status: "ready", scope, session: makeSession() }, { host: { runCommand: async () => { throw new Error("no access"); } } });
   // Control Panel unavailable: the channel's members, with a note (the fallback tests are in this file's end).
   assert.equal(failed.view.container.querySelector("[role=status]"), null);
-  assert.equal(failed.view.container.querySelector(".el-today-head p + p").textContent, "Channel members. The required roster from Control Panel is unavailable.");
+  assert.equal(present(failed.view.container.querySelector(".el-today-head p + p")).textContent, "Channel members. The required roster from Control Panel is unavailable.");
   const { view } = await panel({ status: "ready", scope, session: makeSession({ read: async () => [post("e-ana", VIEWER, standup(), 40)] }) },
     { host: { runCommand: async () => JSON.stringify(roster) } });
   const root = view.container;
-  assert.equal(root.querySelector("h2").textContent, "Saturday, December 5 (UTC)");
+  assert.equal(present(root.querySelector("h2")).textContent, "Saturday, December 5 (UTC)");
   assert.deepEqual(groups(root), [["Checked in · 2", "Bo Lind", "Ana Ruiz (you)"], ["Not yet · 1", "Cy Moss"]]);
-  const [bo, ana] = root.querySelectorAll("section[aria-label=\"Checked in\"] li > .el-today-row");
+  const [bo, ana] = [...root.querySelectorAll("section[aria-label=\"Checked in\"] li > .el-today-row")].map(html);
   assert.equal(bo.tagName, "DIV", "a check-in with no standup in the channel opens nothing");
-  assert.equal(bo.querySelector(".el-today-blocker").getAttribute("aria-label"), "Blocker: Needs access");
+  assert.equal(present(bo.querySelector(".el-today-blocker")).getAttribute("aria-label"), "Blocker: Needs access");
   assert.equal(ana.tagName, "A");
   assert.equal(ana.getAttribute("href"), "buzz://message/?channel=chan-daily&id=e-ana");
   for (const run of [loading, failed]) await run.view.unmount();
@@ -244,7 +275,7 @@ test("Today panel: Vertical Int's managed roster from Control Panel, including a
 
 test("Today panel: where Buzz cannot open a person's tab, a checked-in row reveals that standup and keeps the panel beside it", async () => {
   const run = await panel({ status: "ready", scope: SCOPE, session: makeSession({ read: async () => MIXED }) }, { panels: NO_TABS });
-  const [bo] = run.view.container.querySelectorAll("a.el-today-row");
+  const [bo] = [...run.view.container.querySelectorAll("a.el-today-row")].map(html);
   assert.equal(bo.getAttribute("href"), "buzz://message/?channel=chan-daily&id=e-bo");
   const event = new window.MouseEvent("click", { bubbles: true, cancelable: true });
   await act(async () => bo.dispatchEvent(event));
@@ -273,7 +304,7 @@ test("Today panel: a failed open says so in the panel", async () => {
     const run = await panel({ status: "ready", scope: SCOPE, session: makeSession({ read: async () => MIXED }) }, { navigation: { open }, panels: NO_TABS });
     await click(run.view.container.querySelector("a.el-today-row"));
     await flush();
-    assert.equal(run.view.container.querySelector("[role=alert]").textContent, "Couldn’t open Bo Lind’s standup. Find it in the channel.", name);
+    assert.equal(present(run.view.container.querySelector("[role=alert]")).textContent, "Couldn’t open Bo Lind’s standup. Find it in the channel.", name);
     await run.view.unmount();
   }
   // The session the panel drew is no longer the connected one.
@@ -282,7 +313,7 @@ test("Today panel: a failed open says so in the panel", async () => {
   connection.session = makeSession();
   await click(run.view.container.querySelector("a.el-today-row"));
   await flush();
-  assert.match(run.view.container.querySelector("[role=alert]").textContent, /^Couldn’t open Bo Lind’s standup/);
+  assert.match(present(run.view.container.querySelector("[role=alert]")).textContent, /^Couldn’t open Bo Lind’s standup/);
   assert.deepEqual(run.opened, []);
   await run.view.unmount();
 });
@@ -293,34 +324,34 @@ test("the Standups page and the Today panel show the same people from the same d
   const page = await render(h(run.pages.daily.component));
   await flush();
   await click([...page.container.querySelectorAll(".el-summary button")].at(-1));
-  const pageRows = [...page.container.querySelectorAll(".el-roster article")].map((row) =>
-    [row.querySelector("strong").textContent, row.dataset.elState === "missing" ? "not yet" : "in"]);
+  const pageRows = [...page.container.querySelectorAll(".el-roster article")].map(html).map((row) =>
+    [present(row.querySelector("strong")).textContent, row.dataset.elState === "missing" ? "not yet" : "in"]);
   const side = await render(h(run.registered.today.component, { target: TARGET, close() {}, context: { channelId: DAILY } }));
   await flush();
   const panelRows = [...side.container.querySelectorAll("section")].flatMap((section) =>
     text(section, ".el-today-name").map((name) => [name, section.getAttribute("aria-label") === "Not yet" ? "not yet" : "in"]));
   assert.deepEqual(panelRows.sort(), pageRows.sort());
   assert.equal(pageRows.length, 3);
-  assert.match(page.container.querySelector(".el-summary strong").textContent, /^2 \/ 3 checked in$/);
-  assert.equal(side.container.querySelector(".el-today-head p").textContent, "2 of 3 checked in");
+  assert.match(present(page.container.querySelector(".el-summary strong")).textContent, /^2 \/ 3 checked in$/);
+  assert.equal(present(side.container.querySelector(".el-today-head p")).textContent, "2 of 3 checked in");
   await page.unmount();
   await side.unmount();
 });
 
 /** The avatars of a panel's rows: each one's initial (while shown) and its picture's source and state. */
-const avatars = (root) => [...root.querySelectorAll(".el-today-avatar")].map((avatar) => {
+const avatars = (root: ParentNode) => [...root.querySelectorAll(".el-today-avatar")].map((avatar) => {
   const img = avatar.querySelector("img");
   return [avatar.textContent, img ? img.getAttribute("src") : null, img ? img.className : null];
 });
 const NOBODY_PICTURES = { [VIEWER]: "https://pics.test/ana.png", "pk-bo": "http://pics.test/bo.png" };
 
 test("Today panel: profile pictures from Buzz's media address, with the initial until they load", async () => {
-  const media = (url, size) => (url.startsWith("https://") && size === "small" ? url + "?small" : undefined);
+  const media = (url: string, size?: string) => (url.startsWith("https://") && size === "small" ? url + "?small" : undefined);
   const run = await panel({ status: "ready", scope: SCOPE, session: makeSession({ pictures: NOBODY_PICTURES, media }) });
   const root = run.view.container;
   // Ana's https picture through session.media; Bo's http picture is one Buzz cannot load; Cy has none.
   assert.deepEqual(avatars(root), [["A", "https://pics.test/ana.png?small", "el-today-picture"], ["B", null, null], ["C", null, null]]);
-  const img = root.querySelector("img");
+  const img = present(root.querySelector("img"));
   assert.deepEqual([img.getAttribute("alt"), img.getAttribute("referrerpolicy"), img.closest("[aria-hidden]") !== null], ["", "no-referrer", true]);
   await act(async () => img.dispatchEvent(new window.Event("load")));
   assert.deepEqual(avatars(root)[0], ["", "https://pics.test/ana.png?small", "el-today-picture el-today-loaded"]);
@@ -329,7 +360,7 @@ test("Today panel: profile pictures from Buzz's media address, with the initial 
 
 test("Today panel: the initial stays where a picture fails to load, Buzz refuses it, or there is no session.media and it is not https", async () => {
   const failing = await panel({ status: "ready", scope: SCOPE, session: makeSession({ pictures: NOBODY_PICTURES, media: (url) => url }) });
-  await act(async () => failing.view.container.querySelector("img").dispatchEvent(new window.Event("error")));
+  await act(async () => present(failing.view.container.querySelector("img")).dispatchEvent(new window.Event("error")));
   assert.deepEqual(avatars(failing.view.container)[0], ["A", null, null]);
   await failing.view.unmount();
   const throwing = await panel({ status: "ready", scope: SCOPE, session: makeSession({ pictures: NOBODY_PICTURES, media: () => { throw new Error("closed"); } }) });
@@ -353,10 +384,10 @@ test("Today panel: a managed row with no Buzz profile keeps its initial", async 
 });
 
 /** The header button drawn for a channel. */
-async function launcher(run, { channelId = DAILY, scope = SCOPE, pressed = false } = {}) {
-  const toggled = [];
+async function launcher(run: ReturnType<typeof activate>, { channelId = DAILY, scope = SCOPE, pressed = false } = {}) {
+  const toggled: string[] = [];
   const context = { scope, channelId, channelName: "team-daily", viewer: VIEWER, relayUrl: "wss://community.test" };
-  const view = await render(h(run.registered.today.channelLauncher, { context, pressed, toggle: (target) => toggled.push(target),
+  const view = await render(h(present(present(run.registered.today).channelLauncher), { context, pressed, toggle: (target: string) => toggled.push(target),
     available: () => true, canOpen: () => true, open: () => true }));
   return { view, toggled };
 }
@@ -364,13 +395,13 @@ async function launcher(run, { channelId = DAILY, scope = SCOPE, pressed = false
 test("header button: on the standups channel only, pressed while the panel is open, toggling the panel", async () => {
   const run = activate({ connection: { status: "ready", scope: SCOPE, session: makeSession() } });
   const closed = await launcher(run);
-  const button = closed.view.container.querySelector("button");
+  const button = present(closed.view.container.querySelector("button"));
   assert.deepEqual([button.getAttribute("aria-label"), button.getAttribute("aria-expanded"), button.title], ["See who has checked in", "false", "See who has checked in"]);
   assert.equal(button.className, "el-today-launcher");
   await click(button);
   assert.deepEqual(closed.toggled, [TARGET]);
   const open = await launcher(run, { pressed: true });
-  const pressedButton = open.view.container.querySelector("button");
+  const pressedButton = present(open.view.container.querySelector("button"));
   assert.deepEqual([pressedButton.getAttribute("aria-label"), pressedButton.getAttribute("aria-expanded")], ["Hide who has checked in", "true"]);
   const other = await launcher(run, { channelId: "chan-random" });
   assert.equal(other.view.container.innerHTML, "", "no button on another channel");
@@ -380,8 +411,8 @@ test("header button: on the standups channel only, pressed while the panel is op
 });
 
 test("header button: Buzz's ui.Button where the host has one, ghost when closed and subtle when pressed", async () => {
-  const props = [];
-  const Button = (p) => { props.push(p); return h("button", { type: "button", "data-ui": "", onClick: p.onClick }, p.children); };
+  const props: Props[] = [];
+  const Button = (p: Props & { onClick?: () => void; children?: ReactNode }) => { props.push(p); return h("button", { type: "button", "data-ui": "", onClick: p.onClick }, p.children); };
   const run = activate({ connection: { status: "ready", scope: SCOPE, session: makeSession() }, ui: { Button } });
   const closed = await launcher(run);
   const open = await launcher(run, { pressed: true });
@@ -395,15 +426,15 @@ test("header button: Buzz's ui.Button where the host has one, ghost when closed 
 });
 
 test("header button: a Buzz that refuses or lacks channel launchers still gets the panel, and Today still opens it", async () => {
-  const registered = {};
-  const requests = [];
+  const registered: Record<string, Registered> = {};
+  const requests: Request[] = [];
   const panels = {
-    register: (p) => { if (p.channelLauncher) throw new Error("unknown field"); registered[p.id] = p; },
-    requestOpen: (request) => { requests.push(request); return true; },
+    register: (p: Registered) => { if (p.channelLauncher) throw new Error("unknown field"); registered[p.id] = p; },
+    requestOpen: (request: Request) => { requests.push(request); return true; },
   };
   const connection = { status: "ready", scope: SCOPE, session: makeSession() };
   const run = activate({ connection, panels });
-  assert.deepEqual(Object.keys(registered.today).sort(), ["addressable", "component", "id", "keepOpen", "matches", "title"]);
+  assert.deepEqual(Object.keys(present(registered.today)).sort(), ["addressable", "component", "id", "keepOpen", "matches", "title"]);
   const view = await render(h(run.contributions["daily-form"].component, { session: connection.session, scope: SCOPE, channelId: DAILY }));
   await click([...view.container.querySelectorAll(".el-daily-tools > button")].at(-1));
   assert.deepEqual(requests, [{ target: TARGET, channelId: DAILY }]);
@@ -418,14 +449,14 @@ const CONTROL_PANEL = { channel: DAILY, date: "2026-12-05", rows: [
   { id: "dee", keys: ["pk-dee"], name: "Dee Park" },
 ] };
 /** A Control Panel command that counts its runs and answers as told. */
-function command(answer) {
-  const run = { count: 0, answer };
-  run.runCommand = (id) => { assert.equal(id, "standup-roster"); run.count++; return run.answer(); };
+function command(answer: () => unknown) {
+  const run: { count: number; answer: () => unknown; runCommand?: (id: string) => unknown } = { count: 0, answer };
+  run.runCommand = (id: string) => { assert.equal(id, "standup-roster"); run.count++; return run.answer(); };
   return run;
 }
 const managedSession = () => makeSession({ read: async () => MIXED });
 /** The page's summary, its caption and its status, once its reads settle. */
-async function page(options) {
+async function page(options: ActivateOptions) {
   const run = activate({ connection: { status: "ready", scope: MANAGED_SCOPE, session: managedSession() }, ...options });
   const view = await render(h(run.pages.daily.component));
   await flush();
@@ -451,8 +482,8 @@ test("Control Panel unavailable: the panel shows the channel's members, with a n
     assert.equal(root.querySelector("[role=status]"), null, name);
     assert.deepEqual(text(root, ".el-today-head p"), ["2 of 3 checked in", NOTE], name);
     assert.deepEqual(groups(root), [["Checked in · 2", "Bo Lind", "Ana Ruiz (you)"], ["Not yet · 1", "Cy Moss"]], name);
-    assert.equal(root.querySelector("a.el-today-row").getAttribute("href"), "buzz://message/?channel=chan-daily&id=e-bo", name);
-    assert.equal(root.querySelector("h2").textContent, new RealDate(FIXED).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }), name);
+    assert.equal(present(root.querySelector("a.el-today-row")).getAttribute("href"), "buzz://message/?channel=chan-daily&id=e-bo", name);
+    assert.equal(present(root.querySelector("h2")).textContent, new RealDate(FIXED).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }), name);
     await view.unmount();
   }
 });
@@ -466,10 +497,10 @@ test("Control Panel unavailable: the page shows its member roster with the same 
 });
 
 test("Control Panel slow: loading while the first answer is on its way, then its roster; past 10 s the members stand in", async () => {
-  let answer;
-  const slow = command(() => new Promise((resolve) => { answer = resolve; }));
+  let answer: (value: string) => void = () => {};
+  const slow = command(() => new Promise<string>((resolve) => { answer = resolve; }));
   const { view } = await panel({ status: "ready", scope: MANAGED_SCOPE, session: managedSession() }, { host: slow });
-  assert.equal(view.container.querySelector("[role=status]").textContent, "Loading Control Panel…");
+  assert.equal(present(view.container.querySelector("[role=status]")).textContent, "Loading Control Panel…");
   await act(async () => answer(JSON.stringify(CONTROL_PANEL)));
   await flush();
   assert.deepEqual(groups(view.container), [["Checked in · 1", "Ana Ruiz (you)"], ["Not yet · 1", "Dee Park"]]);
@@ -480,7 +511,7 @@ test("Control Panel slow: loading while the first answer is on its way, then its
     const stuck = await panel({ status: "ready", scope: MANAGED_SCOPE, session: managedSession() }, { host: hanging });
     await act(async () => mock.timers.tick(9999));
     await flush();
-    assert.equal(stuck.view.container.querySelector("[role=status]").textContent, "Loading Control Panel…");
+    assert.equal(present(stuck.view.container.querySelector("[role=status]")).textContent, "Loading Control Panel…");
     await act(async () => mock.timers.tick(1));
     await flush();
     assert.deepEqual(text(stuck.view.container, ".el-today-head p"), ["2 of 3 checked in", NOTE]);
@@ -500,7 +531,7 @@ test("Control Panel recovers: its roster replaces the members at the next minute
     const { view } = await panel({ status: "ready", scope: MANAGED_SCOPE, session: managedSession() }, { host: flaky });
     assert.deepEqual(text(view.container, ".el-today-head p"), ["2 of 3 checked in", NOTE]);
     flaky.answer = async () => JSON.stringify(CONTROL_PANEL);
-    const seen = [];
+    const seen: string[] = [];
     const observer = new window.MutationObserver(() => { if (view.container.querySelector("[role=status]")) seen.push("loading"); });
     observer.observe(view.container, { childList: true, subtree: true });
     await act(async () => mock.timers.tick(60000));
@@ -538,26 +569,26 @@ test("Control Panel failing: the command runs once at first and once a minute, a
 test("Control Panel unavailable and the members unavailable too: Roster unavailable", async () => {
   const unread = makeSession({ read: async () => { throw new Error("offline"); } });
   const failedRead = await panel({ status: "ready", scope: MANAGED_SCOPE, session: unread }, { host: command(async () => null) });
-  assert.equal(failedRead.view.container.querySelector("[role=status]").textContent, "Roster unavailable");
+  assert.equal(present(failedRead.view.container.querySelector("[role=status]")).textContent, "Roster unavailable");
   assert.equal(failedRead.view.container.querySelector(".el-today-head"), null);
   await failedRead.view.unmount();
   const noMembers = makeSession({ read: async () => MIXED });
   const listed = { channels: [{ id: DAILY, name: "team-daily", viewerMembership: { joined: true } }] };
   noMembers.channels.list = () => listed;
   const empty = await panel({ status: "ready", scope: MANAGED_SCOPE, session: noMembers }, { host: command(async () => null) });
-  assert.equal(empty.view.container.querySelector("[role=status]").textContent, "Roster unavailable");
+  assert.equal(present(empty.view.container.querySelector("[role=status]")).textContent, "Roster unavailable");
   await empty.view.unmount();
   const run = activate({ connection: { status: "ready", scope: MANAGED_SCOPE, session: makeSession({ read: async () => { throw new Error("offline"); } }) }, host: command(async () => null) });
   const view = await render(h(run.pages.daily.component));
   await flush();
-  assert.equal(view.container.querySelector(".el-roster [role=status]").textContent, "Roster unavailable");
+  assert.equal(present(view.container.querySelector(".el-roster [role=status]")).textContent, "Roster unavailable");
   await view.unmount();
 });
 
 test("Today panel styles: a red blocker mark (Buzz's danger text), and at the pane's narrowest the name truncates before the times", () => {
   activate({ connection: { status: "ready", scope: SCOPE, session: makeSession() } });
   const css = [...document.head.querySelectorAll("style")].map((s) => s.textContent).join("\n");
-  const rule = (selector) => css.split("\n").find((line) => line.startsWith(selector + " {"));
+  const rule = (selector: string) => present(css.split("\n").find((line) => line.startsWith(selector + " {")));
   assert.match(rule(".el-today-blocker"), /color: var\(--text-danger, #a9252c\)/);
   assert.match(rule(".el-today-name"), /min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;/);
   assert.match(rule(".el-today-time"), /flex: none; max-width: 60%;/);
@@ -566,22 +597,22 @@ test("Today panel styles: a red blocker mark (Buzz's danger text), and at the pa
 
 // ---- One "checked in today" for the composer, the panel and the page (src/own-posts.ts) -------------------------
 /** The channel's composer and the Today panel of one activation, the session's posts failing or answering with ids. */
-async function composerAndPanel({ fail = false, read = async () => [] } = {}) {
+async function composerAndPanel({ fail = false, read = async (): Promise<readonly Post[]> => [] } = {}) {
   const session = makeSession({ read });
   let sends = 0;
   session.messages = { send: () => { if (fail) throw new Error("offline"); return "e-sent-" + ++sends; } };
   const run = activate({ connection: { status: "ready", scope: SCOPE, session } });
-  const form = await render(h(run.contributions["daily-form"].component, { session, scope: SCOPE, channelId: DAILY }));
-  const side = await render(h(run.registered.today.component, { target: TARGET, close() {}, context: { channelId: DAILY } }));
+  const form = await render(h(present(run.contributions["daily-form"]).component, { session, scope: SCOPE, channelId: DAILY }));
+  const side = await render(h(present(run.registered.today).component, { target: TARGET, close() {}, context: { channelId: DAILY } }));
   await flush();
-  const actions = () => [...form.container.querySelectorAll(".el-daily-tools > button")].map((b) => [b.querySelector("strong").textContent, b.className]);
-  async function post(checkout) {
+  const actions = () => [...form.container.querySelectorAll(".el-daily-tools > button")].map((b) => [present(b.querySelector("strong")).textContent, b.className]);
+  async function post(checkout: boolean) {
     await click(form.container.querySelectorAll(".el-daily-tools > button")[checkout ? 1 : 0]);
     if (!checkout) {
-      const [today, , blockers] = form.container.querySelectorAll("textarea");
-      const setValue = (element, value) => {
-        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value").set.call(element, value);
-        element.dispatchEvent(new window.Event("input", { bubbles: true }));
+      const [today, , blockers] = [...form.container.querySelectorAll("textarea")];
+      const setValue = (element: HTMLTextAreaElement | undefined, value: string) => {
+        present(present(Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")).set).call(element, value);
+        present(element).dispatchEvent(new window.Event("input", { bubbles: true }));
       };
       await act(async () => setValue(today, "Ship the roster"));
       await act(async () => setValue(blockers, "None"));
@@ -602,7 +633,7 @@ test("a delivered check-in shows at once in the channel's composer and the Today
     await views.post(false);
     assert.deepEqual(views.actions().slice(0, 2), [UPDATE, CHECK_OUT_NOW]);
     assert.deepEqual(groups(views.side.container)[0], ["Checked in · 1", "Ana Ruiz (you)"]);
-    assert.equal(views.side.container.querySelector("a.el-today-row").getAttribute("href"), "buzz://message/?channel=chan-daily&id=e-sent-1");
+    assert.equal(present(views.side.container.querySelector("a.el-today-row")).getAttribute("href"), "buzz://message/?channel=chan-daily&id=e-sent-1");
     // The next minute's read is still behind (no posts yet): nothing flips back.
     await act(async () => mock.timers.tick(60000));
     await flush();
@@ -610,7 +641,7 @@ test("a delivered check-in shows at once in the channel's composer and the Today
     assert.deepEqual(groups(views.side.container)[0], ["Checked in · 1", "Ana Ruiz (you)"]);
     // A delivered check-out shows its time in the panel at once.
     await views.post(true);
-    assert.match(views.side.container.querySelector("a.el-today-row .el-today-time").textContent, / · Out /);
+    assert.match(present(views.side.container.querySelector("a.el-today-row .el-today-time")).textContent, / · Out /);
     await views.unmount();
   } finally {
     mock.timers.reset();
@@ -620,7 +651,7 @@ test("a delivered check-in shows at once in the channel's composer and the Today
 test("a failed post changes nothing, and a check-in from yesterday is not today's", async () => {
   const failing = await composerAndPanel({ fail: true });
   await failing.post(false);
-  assert.equal(failing.form.container.querySelector("[role=alert]").textContent, "Couldn’t confirm delivery. Check the channel before retrying.");
+  assert.equal(present(failing.form.container.querySelector("[role=alert]")).textContent, "Couldn’t confirm delivery. Check the channel before retrying.");
   assert.deepEqual(failing.actions().slice(0, 2), [CHECK_IN, CHECK_OUT]);
   assert.deepEqual(groups(failing.side.container).map((g) => g[0]), ["Not yet · 3"]);
   await failing.unmount();
@@ -632,7 +663,7 @@ test("a failed post changes nothing, and a check-in from yesterday is not today'
   clockMs = FIXED + 24 * 3600 * 1000;
   try {
     const fresh = await render(h(views.run.contributions["daily-form"].component, { session: views.session, scope: SCOPE, channelId: DAILY }));
-    assert.equal(fresh.container.querySelector(".el-daily-tools > button strong").textContent, "Check in");
+    assert.equal(present(fresh.container.querySelector(".el-daily-tools > button strong")).textContent, "Check in");
     await fresh.unmount();
   } finally {
     clockMs = FIXED;
