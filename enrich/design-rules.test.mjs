@@ -20,16 +20,15 @@ const LOGO_ARTWORK = SOURCE.slice(SOURCE.indexOf("var LOGOMARK_COLOUR_PATHS = ["
 const STYLESHEET = SOURCE.slice(SOURCE.indexOf("var ENRICH_CSS = `"), SOURCE.indexOf("\n`;\n", SOURCE.indexOf("var ENRICH_CSS = `")) + 4);
 /**
  * Owner decision, 2026-12-06: Enrich Layer keeps its design; Block's rule on host markers and core-only colours is
- * knowingly not followed here. The logo rules read Buzz's dark-mode marker (data-color-mode="dark" on <html>, .dark in
- * its design viewer): the logomark's cream faces are the brand's dark green on light and cream in dark, the logotype's
- * wordmark brand green on light and white in dark.
+ * knowingly not followed here. The logomark's rule reads Buzz's dark-mode marker (data-color-mode="dark" on <html>,
+ * .dark in its design viewer): its cream faces are the brand's dark green on light and cream in dark. The logotype's
+ * wordmark needs no marker: it is drawn in Buzz's text colour, black on light themes and white on dark ones.
  */
 const DARK_LOGO_RULES = [
   `${ROOT}[data-color-mode="dark"] .el-enrich-mark-face, ${ROOT}.dark .el-enrich-mark-face`,
-  `${ROOT}[data-color-mode="dark"] [data-el-enrich] .el-enrich-wordmark, ${ROOT}.dark [data-el-enrich] .el-enrich-wordmark`,
 ];
 /** The only rules that may name a colour: the logo rules, and the pressed Don't share button in Enrich Layer's green. */
-const COLOUR_ALLOWED = [`${ROOT} .el-enrich-mark-face`, "[data-el-enrich] .el-enrich-wordmark", ...DARK_LOGO_RULES, "[data-el-enrich] button.el-enrich-incognito[aria-pressed=true]"];
+const COLOUR_ALLOWED = [`${ROOT} .el-enrich-mark-face`, ...DARK_LOGO_RULES, "[data-el-enrich] button.el-enrich-incognito[aria-pressed=true]"];
 /** Buzz's dark-mode marker on <html>, as the logo rules read it. */
 const DARK_MARKER = /^:root:root:root:root(?:\.dark|\[data-color-mode="dark"\]) /;
 /** A selector inside the plugin: under its root attribute ([data-el-enrich], [data-el-enrich-message]) or one of its own classes. */
@@ -101,7 +100,7 @@ test("design rules: only the logo rules read Buzz's dark-mode marker; nothing re
   const marked = ALL.filter((rule) => !rule.prelude.startsWith("@font-face")).flatMap((rule) => selectors(rule.prelude))
     .filter((selector) => HOST_MARKER.test(selector.replace(/^:root:root:root:root /, "")));
   assert.deepEqual(marked, DARK_LOGO_RULES.flatMap(selectors));
-  assert.deepEqual(ALL.filter((rule) => DARK_LOGO_RULES.includes(rule.prelude)).map((rule) => rule.body.trim()), ["fill: #f3eee8;", "fill: #fff;"]);
+  assert.deepEqual(ALL.filter((rule) => DARK_LOGO_RULES.includes(rule.prelude)).map((rule) => rule.body.trim()), ["fill: #f3eee8;"]);
   assert.doesNotMatch(ENRICH_CSS.replace(/\/\*[\s\S]*?\*\//g, ""), /prefers-color-scheme/);
 });
 

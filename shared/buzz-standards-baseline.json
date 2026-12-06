@@ -695,8 +695,8 @@
         "<input>": 1
       },
       "host-markers": {
-        ".dark": 2,
-        "data-color-mode": 2
+        ".dark": 1,
+        "data-color-mode": 1
       }
     },
     "hub": {

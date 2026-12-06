@@ -152,7 +152,7 @@ export const ENRICH_CSS = `
    the whole control one button as tall as Look up. On takes the Enrich Layer theme's accent when it is applied. */
 [data-el-enrich] button.el-enrich-incognito { display: grid; flex: none; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 0; border-radius: var(--radius-pill, 9999px); background: transparent; color: var(--text-subtle); cursor: pointer; transition: background-color var(--duration-state, 150ms) var(--easing-state, ease), color var(--duration-state, 150ms) var(--easing-state, ease); }
 [data-el-enrich] button.el-enrich-incognito:hover:not([aria-pressed=true]) { background: var(--affordance-subtle-hover); color: var(--text-standard); }
-/* Pressed: Enrich Layer's green (the wordmark's), so it never reads as a second Look up; white glyph in light and dark.
+/* Pressed: Enrich Layer's green (the logomark's), so it never reads as a second Look up; white glyph in light and dark.
    Owner decision, 2026-12-06: Enrich Layer keeps its design; Block's rule on host markers and core-only colours is
    knowingly not followed here. */
 [data-el-enrich] button.el-enrich-incognito[aria-pressed=true] { background: #597358; color: #fff; }
@@ -300,14 +300,11 @@ ${R} .el-enrich-link .el-enrich-link-action { margin-inline-start: var(--space-h
 @font-face { font-family: "Enrich Layer Work Sans"; font-style: normal; font-weight: 600; font-display: swap; src: url(${WORK_SANS_600}) format("woff2"); }
 [data-el-enrich] :is(.el-enrich-caption h2, .el-enrich-detail-head h1, .el-enrich-card-title) { font-family: "Enrich Layer Work Sans", ui-sans-serif, system-ui, sans-serif; font-weight: 600; letter-spacing: -.01em; }
 [data-el-enrich] .el-enrich-section > h2 { font-family: "Enrich Layer Work Sans", ui-sans-serif, system-ui, sans-serif; font-weight: 600; font-size: .6875rem; text-transform: uppercase; letter-spacing: .08em; color: var(--text-subtle); }
-/* Page header: the Enrich Layer logotype at about the height of Buzz's page title; the wordmark follows the theme. */
+/* Page header: the Enrich Layer logotype at about the height of Buzz's page title. */
 [data-el-enrich] h1.el-enrich-brand { display: flex; align-items: center; margin: 0; line-height: 1; }
 [data-el-enrich] h1.el-enrich-brand svg { display: block; height: 2rem; width: auto; }
-[data-el-enrich] .el-enrich-wordmark { fill: #597358; }
-/* Buzz marks dark mode with data-color-mode="dark" on <html> (src/shared/theme/service.ts); .dark is its design viewer.
-   Owner decision, 2026-12-06: Enrich Layer keeps its design; Block's rule on host markers and core-only colours is
-   knowingly not followed here. */
-${R}[data-color-mode="dark"] [data-el-enrich] .el-enrich-wordmark, ${R}.dark [data-el-enrich] .el-enrich-wordmark { fill: #fff; }
+/* The wordmark is drawn in Buzz's text colour (owner decision, 2026-12-06): black on light themes, white on dark ones. */
+[data-el-enrich] .el-enrich-wordmark { fill: var(--text-standard); }
 /* Settings switches: a checkbox with its label and a note, in the menu's padding. */
 [data-el-enrich] label.el-enrich-menu-switch { display: grid; grid-template-columns: auto minmax(0,1fr); gap: var(--space-2, .5rem); align-items: start; padding: var(--space-1, .25rem) var(--space-3, .75rem); cursor: pointer; }
 [data-el-enrich] label.el-enrich-menu-switch input { margin: .15rem 0 0; accent-color: var(--text-standard); }
