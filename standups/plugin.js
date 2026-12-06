@@ -5541,9 +5541,12 @@ var TODAY_PANEL_CSS = `
 .el-today-launcher:focus-visible { outline: 2px solid var(--border-focus, #000000); outline-offset: 2px; }
 @media (hover: hover) { .el-today-row[href]:hover .el-today-avatar { background: var(--surface-panel, #ffffff); } }
 .el-today-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.el-today-blocker { display: inline-flex; flex: none; color: var(--text-warning, #4f3422); }
+.el-today-blocker { display: inline-flex; flex: none; color: var(--text-danger, #a9252c); }
 .el-today-blocker svg { width: var(--space-3, .75rem); height: var(--space-3, .75rem); }
-.el-today-time { flex: none; margin-inline-start: auto; padding-inline-start: var(--space-2, .5rem); text-align: end; }
+/* At the side pane's narrowest (19.75rem, Channels.module.css --split-floor) the name truncates first; a long time
+   (a day before it, or a check-out) wraps between its times instead of clipping, within 60% of the row. */
+.el-today-time { flex: none; max-width: 60%; margin-inline-start: auto; padding-inline-start: var(--space-2, .5rem); text-align: end; }
+.el-today-time time { white-space: nowrap; }
 .el-today-status { padding-inline: var(--space-control-inset, 1rem); color: var(--text-subtle, #525252); }
 .el-today-status[role=alert] { color: var(--text-danger, #a9252c); }
 @media (prefers-reduced-motion: reduce) { .el-today-row[href], .el-today-avatar .el-today-picture { transition: none; } }

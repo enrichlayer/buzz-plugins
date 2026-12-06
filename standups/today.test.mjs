@@ -549,3 +549,13 @@ test("Control Panel unavailable and the members unavailable too: Roster unavaila
   assert.equal(view.container.querySelector(".el-roster [role=status]").textContent, "Roster unavailable");
   await view.unmount();
 });
+
+test("Today panel styles: a red blocker mark (Buzz's danger text), and at the pane's narrowest the name truncates before the times", () => {
+  activate({ connection: { status: "ready", scope: SCOPE, session: makeSession() } });
+  const css = [...document.head.querySelectorAll("style")].map((s) => s.textContent).join("\n");
+  const rule = (selector) => css.split("\n").find((line) => line.startsWith(selector + " {"));
+  assert.match(rule(".el-today-blocker"), /color: var\(--text-danger, #a9252c\)/);
+  assert.match(rule(".el-today-name"), /min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;/);
+  assert.match(rule(".el-today-time"), /flex: none; max-width: 60%;/);
+  assert.match(rule(".el-today-time time"), /white-space: nowrap;/);
+});
