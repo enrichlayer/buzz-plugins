@@ -4969,6 +4969,10 @@ function linearMessageReferences(content) {
 function isObject(value) {
 	return typeof value === "object" && value !== null;
 }
+/** `value?.[key]` for any value: an object's (or an array's) field, else undefined. */
+function fieldOf(value, key) {
+	return isObject(value) ? value[key] : void 0;
+}
 /**
 * JSON.parse of a value read as text, its answer typed unknown until checked: JSON.parse converts its argument to a
 * string, and so does this (null parses as null). Throws as JSON.parse does.
@@ -5171,6 +5175,7 @@ function rosterHook(ctx) {
 					blocker = saysNoBlockers(answer) ? "" : answer.slice(0, 400);
 				}
 			}
+			const picture = person.keys.map((k) => profiles.get(k)?.picture).find(Boolean);
 			return {
 				...person,
 				tz,
@@ -5178,7 +5183,8 @@ function rosterHook(ctx) {
 				first,
 				last,
 				blocker,
-				checkInId: checkIn?.id
+				checkInId: checkIn?.id,
+				picture
 			};
 		}).sort((a, b) => Number(!!b.blocker) - Number(!!a.blocker) || a.name.localeCompare(b.name));
 		return {
@@ -5398,7 +5404,15 @@ var TODAY_PANEL_CSS = `
 @media (hover: hover) { .el-today-row[href]:hover { background: var(--affordance-subtle, #f5f5f6); } }
 .el-today-row[href]:active { background: var(--affordance-subtle-pressed, #dadada); }
 .el-today-row[href]:focus-visible { outline: 2px solid var(--border-focus, #000000); outline-offset: -2px; }
-.el-today-avatar { display: grid; flex: none; place-items: center; width: var(--space-8, 2rem); height: var(--space-8, 2rem); border-radius: var(--radius-pill, 9999rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); font-weight: 500; }
+.el-today-avatar { position: relative; display: grid; flex: none; place-items: center; width: var(--space-8, 2rem); height: var(--space-8, 2rem); overflow: hidden; border-radius: var(--radius-pill, 9999rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); font-weight: 500; }
+/* A profile picture fills the same circle over the initial, fading in once it has loaded (avatar.css). */
+.el-today-avatar .el-today-picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--duration-settle, 220ms) var(--easing-enter, cubic-bezier(0.23, 1, 0.32, 1)); }
+.el-today-avatar .el-today-loaded { opacity: 1; }
+/* The header button where Buzz has no ui.Button: Buzz's toolbar icon button, filled while the panel is open. */
+.el-today-launcher { display: inline-grid; place-items: center; width: var(--space-8, 2rem); height: var(--space-8, 2rem); padding: 0; border: 0; border-radius: var(--radius-icon-button, 1.125rem); background: transparent; color: var(--text-standard, #0f0f0f); cursor: pointer; }
+@media (hover: hover) { .el-today-launcher:hover { background: var(--affordance-subtle, #f5f5f6); } }
+.el-today-launcher[aria-expanded=true] { background: var(--affordance-selected, #e8e8e8); }
+.el-today-launcher:focus-visible { outline: 2px solid var(--border-focus, #000000); outline-offset: 2px; }
 @media (hover: hover) { .el-today-row[href]:hover .el-today-avatar { background: var(--surface-panel, #ffffff); } }
 .el-today-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .el-today-blocker { display: inline-flex; flex: none; color: var(--text-warning, #4f3422); }
@@ -5406,7 +5420,7 @@ var TODAY_PANEL_CSS = `
 .el-today-time { flex: none; margin-inline-start: auto; padding-inline-start: var(--space-2, .5rem); text-align: end; }
 .el-today-status { padding-inline: var(--space-control-inset, 1rem); color: var(--text-subtle, #525252); }
 .el-today-status[role=alert] { color: var(--text-danger, #a9252c); }
-@media (prefers-reduced-motion: reduce) { .el-today-row[href] { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .el-today-row[href], .el-today-avatar .el-today-picture { transition: none; } }
 `;
 // src/today-panel.ts
 /** The Today panel's target: what the composer action and a row's message link open beside the channel. */
@@ -5439,6 +5453,27 @@ var byTime = (a, b) => (a.first ? +a.first : 0) - (b.first ? +b.first : 0) || a.
 var byName = (a, b) => a.name.localeCompare(b.name);
 /** A person's initial, as Buzz's avatar shows a person without a picture. */
 var initial = (name) => Array.from(name.trim())[0]?.toUpperCase() || "?";
+/**
+* Where to load a profile picture from: Buzz's own address for it (session.media, as Enrich Layer's personPicture
+* reads a teammate's: Buzz's proxy for relay media, the URL itself for an https image), or none when Buzz says it
+* cannot load it. Without session.media, only an https URL, as Buzz's mediaUrl accepts (src/features/relay/transport.ts:285).
+*/
+function pictureSource(session, picture) {
+	if (!picture) return;
+	try {
+		if (typeof session.media === "function") {
+			const source = session.media(picture, "small");
+			return typeof source === "string" && source ? source : void 0;
+		}
+	} catch {
+		return;
+	}
+	return /^https:\/\//.test(picture) ? picture : void 0;
+}
+/** The people icon of the Today action and the header button. */
+var peoplePath = "M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2 M13 7a4 4 0 11-8 0 4 4 0 018 0z M22 21v-2a4 4 0 00-3-3.87 M16 3.13a4 4 0 010 7.75";
+/** Buzz's ui.Button, when ctx.reflect.get("ui") has one (its props are Buzz's PluginButtonProps, unchecked). */
+var hasButton = (ui) => typeof fieldOf(ui, "Button") === "function";
 /** The day a roster covers, as a heading: the viewer's day, or Control Panel's UTC day. */
 function dayHeading({ managed, panel, now }) {
 	const options = {
@@ -5458,6 +5493,63 @@ function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }) {
 	const React = ctx.react;
 	const { createElement: h, useEffect, useState } = React;
 	const frame = (...children) => h("div", { className: "el-today" }, ...children);
+	/** A person's 32px round picture, or their initial until it loads, and instead when there is none or it fails. */
+	function Avatar({ name, src }) {
+		const [state, setState] = useState("loading");
+		return h("span", {
+			className: "el-today-avatar",
+			"aria-hidden": true
+		}, state === "loaded" ? null : initial(name), src && state !== "failed" ? h("img", {
+			src,
+			alt: "",
+			referrerPolicy: "no-referrer",
+			draggable: false,
+			className: state === "loaded" ? "el-today-picture el-today-loaded" : "el-today-picture",
+			onLoad: () => setState("loaded"),
+			onError: () => setState("failed")
+		}) : null);
+	}
+	/** The panel's button in Buzz's channel header, on the standups channel only: pressed while the panel is open. */
+	function TodayLauncher({ context, pressed, toggle }) {
+		const connection = React.useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot);
+		const session = connection.session;
+		React.useSyncExternalStore(session.channels.subscribeList, session.channels.list);
+		const dailyId = React.useSyncExternalStore(subscribe, () => dailyChannel(session)?.id);
+		if (connection.status !== "ready" || connection.scope !== context.scope || !dailyId || context.channelId !== dailyId) return null;
+		const label = pressed ? "Hide who has checked in" : "See who has checked in";
+		const icon = h("svg", {
+			viewBox: "0 0 24 24",
+			width: 16,
+			height: 16,
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: 1.8,
+			strokeLinecap: "round",
+			strokeLinejoin: "round",
+			"aria-hidden": true
+		}, h("path", { d: peoplePath }));
+		const onClick = () => toggle(TODAY_TARGET);
+		let ui;
+		try {
+			ui = ctx.reflect?.get?.("ui");
+		} catch {
+			ui = void 0;
+		}
+		return hasButton(ui) ? h(ui.Button, {
+			variant: pressed ? "subtle" : "ghost",
+			size: "sm",
+			title: label,
+			"aria-label": label,
+			onClick
+		}, icon) : h("button", {
+			type: "button",
+			className: "el-today-launcher",
+			title: label,
+			"aria-label": label,
+			"aria-expanded": pressed,
+			onClick
+		}, icon);
+	}
 	const status = (text) => frame(h("p", {
 		role: "status",
 		className: "el-today-status"
@@ -5519,12 +5611,13 @@ function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }) {
 		}
 		function person(row) {
 			const first = row.first, last = row.last;
+			const picture = pictureSource(session, row.picture);
 			return [
-				h("span", {
-					key: "avatar",
-					className: "el-today-avatar",
-					"aria-hidden": true
-				}, initial(row.name)),
+				h(Avatar, {
+					key: "avatar:" + (picture ?? ""),
+					name: row.name,
+					src: picture
+				}),
 				h("span", {
 					key: "name",
 					className: "el-today-name"
@@ -5580,7 +5673,16 @@ function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }) {
 		addressable: true,
 		component: TodayPanel
 	};
-	panels.register(todayPanel);
+	const withLauncher = {
+		...todayPanel,
+		channelLauncher: TodayLauncher,
+		channelPlacement: "tab"
+	};
+	try {
+		panels.register(withLauncher);
+	} catch {
+		panels.register(todayPanel);
+	}
 }
 // src/apply.ts
 function apply(ctx) {

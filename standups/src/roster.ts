@@ -124,7 +124,9 @@ export function rosterHook(ctx: HostContext) {
           blocker = saysNoBlockers(answer) ? "" : answer.slice(0,400);
         }
       }
-      return {...person,tz,today,first,last,blocker,checkInId:checkIn?.id};
+      // The picture of the person's first key with a Buzz profile that has one (none for a managed row without one).
+      const picture = person.keys.map(k=>profiles.get(k)?.picture).find(Boolean);
+      return {...person,tz,today,first,last,blocker,checkInId:checkIn?.id,picture};
     }).sort((a,b)=>Number(!!b.blocker)-Number(!!a.blocker) || a.name.localeCompare(b.name));
     const mine = rows.find(r=>listIncludes(r.keys, session.viewer));
     const available = managed ? panel?.rows : members && history && !history.unavailable;

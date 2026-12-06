@@ -183,7 +183,15 @@ export const TODAY_PANEL_CSS = `
 @media (hover: hover) { .el-today-row[href]:hover { background: var(--affordance-subtle, #f5f5f6); } }
 .el-today-row[href]:active { background: var(--affordance-subtle-pressed, #dadada); }
 .el-today-row[href]:focus-visible { outline: 2px solid var(--border-focus, #000000); outline-offset: -2px; }
-.el-today-avatar { display: grid; flex: none; place-items: center; width: var(--space-8, 2rem); height: var(--space-8, 2rem); border-radius: var(--radius-pill, 9999rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); font-weight: 500; }
+.el-today-avatar { position: relative; display: grid; flex: none; place-items: center; width: var(--space-8, 2rem); height: var(--space-8, 2rem); overflow: hidden; border-radius: var(--radius-pill, 9999rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); font-weight: 500; }
+/* A profile picture fills the same circle over the initial, fading in once it has loaded (avatar.css). */
+.el-today-avatar .el-today-picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--duration-settle, 220ms) var(--easing-enter, cubic-bezier(0.23, 1, 0.32, 1)); }
+.el-today-avatar .el-today-loaded { opacity: 1; }
+/* The header button where Buzz has no ui.Button: Buzz's toolbar icon button, filled while the panel is open. */
+.el-today-launcher { display: inline-grid; place-items: center; width: var(--space-8, 2rem); height: var(--space-8, 2rem); padding: 0; border: 0; border-radius: var(--radius-icon-button, 1.125rem); background: transparent; color: var(--text-standard, #0f0f0f); cursor: pointer; }
+@media (hover: hover) { .el-today-launcher:hover { background: var(--affordance-subtle, #f5f5f6); } }
+.el-today-launcher[aria-expanded=true] { background: var(--affordance-selected, #e8e8e8); }
+.el-today-launcher:focus-visible { outline: 2px solid var(--border-focus, #000000); outline-offset: 2px; }
 @media (hover: hover) { .el-today-row[href]:hover .el-today-avatar { background: var(--surface-panel, #ffffff); } }
 .el-today-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .el-today-blocker { display: inline-flex; flex: none; color: var(--text-warning, #4f3422); }
@@ -191,5 +199,5 @@ export const TODAY_PANEL_CSS = `
 .el-today-time { flex: none; margin-inline-start: auto; padding-inline-start: var(--space-2, .5rem); text-align: end; }
 .el-today-status { padding-inline: var(--space-control-inset, 1rem); color: var(--text-subtle, #525252); }
 .el-today-status[role=alert] { color: var(--text-danger, #a9252c); }
-@media (prefers-reduced-motion: reduce) { .el-today-row[href] { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .el-today-row[href], .el-today-avatar .el-today-picture { transition: none; } }
 `;

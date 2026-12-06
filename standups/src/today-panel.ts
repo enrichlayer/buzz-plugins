@@ -1,11 +1,14 @@
 // The Today panel: who has posted a standup today, in Buzz's panel beside the standups channel, opened by the
 // composer's Today action. It draws the same roster as the Standups page (roster.ts) in two groups, Checked in and
 // Not yet, as Buzz's member list draws its groups; a checked-in row reveals that person's standup in the channel and
-// keeps the panel beside it. Where Buzz cannot open the panel, the action opens the Standups page as before.
-import type { MouseEvent, ReactNode } from "react";
+// keeps the panel beside it. Where Buzz cannot open the panel, the action opens the Standups page as before. On the
+// standups channel only, Buzz's channel header also gets the panel's button (channelLauncher), pressed while it is open.
+import type { ChannelLauncherProps } from "@buzz/author";
+import type { ComponentType, MouseEvent, ReactNode } from "react";
 import type { Roster, RosterRow } from "./roster";
 import { rosterNotice, rosterTime } from "./roster";
-import type { HostPanel } from "./standard/host";
+import type { HostPanel, PluginButtonProps } from "./standard/host";
+import { fieldOf } from "./standard/json";
 import type { HostChannel, HostContext, RelaySession } from "./types";
 
 /** The Today panel's target: what the composer action and a row's message link open beside the channel. */
@@ -31,6 +34,27 @@ const byTime = (a: RosterRow, b: RosterRow) => (a.first ? +a.first : 0) - (b.fir
 const byName = (a: RosterRow, b: RosterRow) => a.name.localeCompare(b.name);
 /** A person's initial, as Buzz's avatar shows a person without a picture. */
 const initial = (name: string) => Array.from(name.trim())[0]?.toUpperCase() || "?";
+/**
+ * Where to load a profile picture from: Buzz's own address for it (session.media, as Enrich Layer's personPicture
+ * reads a teammate's: Buzz's proxy for relay media, the URL itself for an https image), or none when Buzz says it
+ * cannot load it. Without session.media, only an https URL, as Buzz's mediaUrl accepts (src/features/relay/transport.ts:285).
+ */
+function pictureSource(session: RelaySession, picture: string | undefined): string | undefined {
+  if (!picture) return;
+  try {
+    if (typeof session.media === "function") {
+      const source = session.media(picture, "small");
+      return typeof source === "string" && source ? source : undefined;
+    }
+  } catch {
+    return;
+  }
+  return /^https:\/\//.test(picture) ? picture : undefined;
+}
+/** The people icon of the Today action and the header button. */
+export const peoplePath = "M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2 M13 7a4 4 0 11-8 0 4 4 0 018 0z M22 21v-2a4 4 0 00-3-3.87 M16 3.13a4 4 0 010 7.75";
+/** Buzz's ui.Button, when ctx.reflect.get("ui") has one (its props are Buzz's PluginButtonProps, unchecked). */
+const hasButton = (ui: unknown): ui is Readonly<{ Button: ComponentType<PluginButtonProps> }> => typeof fieldOf(ui, "Button") === "function";
 /** The day a roster covers, as a heading: the viewer's day, or Control Panel's UTC day. */
 function dayHeading({ managed, panel, now }: Roster) {
   const options: Intl.DateTimeFormatOptions = { weekday: "long", month: "long", day: "numeric" };
@@ -56,6 +80,34 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }: 
   const { createElement: h, useEffect, useState } = React;
 
   const frame = (...children: ReactNode[]) => h("div", { className: "el-today" }, ...children);
+
+  /** A person's 32px round picture, or their initial until it loads, and instead when there is none or it fails. */
+  function Avatar({ name, src }: { name: string; src: string | undefined }) {
+    const [state, setState] = useState<"loading" | "loaded" | "failed">("loading");
+    return h("span", { className: "el-today-avatar", "aria-hidden": true },
+      state === "loaded" ? null : initial(name),
+      src && state !== "failed" ? h("img", { src, alt: "", referrerPolicy: "no-referrer", draggable: false,
+        className: state === "loaded" ? "el-today-picture el-today-loaded" : "el-today-picture",
+        onLoad: () => setState("loaded"), onError: () => setState("failed") }) : null);
+  }
+
+  /** The panel's button in Buzz's channel header, on the standups channel only: pressed while the panel is open. */
+  function TodayLauncher({ context, pressed, toggle }: ChannelLauncherProps) {
+    const connection = React.useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot);
+    const session = connection.session;
+    React.useSyncExternalStore(session.channels.subscribeList, session.channels.list);
+    const dailyId = React.useSyncExternalStore(subscribe, () => dailyChannel(session)?.id);
+    if (connection.status !== "ready" || connection.scope !== context.scope || !dailyId || context.channelId !== dailyId) return null;
+    const label = pressed ? "Hide who has checked in" : "See who has checked in";
+    const icon = h("svg", { viewBox: "0 0 24 24", width: 16, height: 16, fill: "none", stroke: "currentColor", strokeWidth: 1.8,
+      strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, h("path", { d: peoplePath }));
+    const onClick = () => toggle(TODAY_TARGET);
+    let ui: unknown;
+    try { ui = ctx.reflect?.get?.("ui"); } catch { ui = undefined; }
+    // Buzz's Button has no aria-expanded, so its label says what pressing it does; the plain fallback has both.
+    return hasButton(ui) ? h(ui.Button, { variant: pressed ? "subtle" : "ghost", size: "sm", title: label, "aria-label": label, onClick }, icon)
+      : h("button", { type: "button", className: "el-today-launcher", title: label, "aria-label": label, "aria-expanded": pressed, onClick }, icon);
+  }
   const status = (text: string) => frame(h("p", { role: "status", className: "el-today-status" }, text));
 
   function TodayPanel() {
@@ -105,8 +157,9 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }: 
 
     function person(row: RosterRow): ReactNode[] {
       const first = row.first, last = row.last;
+      const picture = pictureSource(session, row.picture);
       return [
-        h("span", { key: "avatar", className: "el-today-avatar", "aria-hidden": true }, initial(row.name)),
+        h(Avatar, { key: "avatar:" + (picture ?? ""), name: row.name, src: picture }),
         h("span", { key: "name", className: "el-today-name" }, row.name, row === mine && " (you)"),
         row.blocker ? h("span", { key: "blocker", className: "el-today-blocker", role: "img", "aria-label": "Blocker: " + row.blocker, title: row.blocker },
           h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
@@ -138,5 +191,9 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }: 
   // keepOpen and addressable, as coding's work panel: the panel stays beside the channel when a row reveals a message.
   const todayPanel: HostPanel = { id: "today", title: "Standups", matches: (target) => target === TODAY_TARGET,
     keepOpen: true, addressable: true, component: TodayPanel };
-  panels.register(todayPanel);
+  // The header button opens the panel as a tab in the channel's side pane, as Buzz's Pinned panel does
+  // (channelPlacement "tab"), where the Today action's request opens it too. A Buzz that refuses the launcher still
+  // gets the panel.
+  const withLauncher: HostPanel = { ...todayPanel, channelLauncher: TodayLauncher, channelPlacement: "tab" };
+  try { panels.register(withLauncher); } catch { panels.register(todayPanel); }
 }
