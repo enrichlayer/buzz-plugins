@@ -137,29 +137,9 @@ function builtInSiteIconHost(hostname) {
 * 24 × 24 box, the globe's, filled with the link's colour (currentColor). Shapes from Simple Icons 16.40.0 (CC0).
 */
 var LINK_MARKS = {
-	linear: "M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z",
 	intercom: "M21 0H3C1.343 0 0 1.343 0 3v18c0 1.658 1.343 3 3 3h18c1.658 0 3-1.342 3-3V3c0-1.657-1.342-3-3-3zm-5.801 4.399c0-.44.36-.8.802-.8.44 0 .8.36.8.8v10.688c0 .442-.36.801-.8.801-.443 0-.802-.359-.802-.801V4.399zM11.2 3.994c0-.44.357-.799.8-.799s.8.359.8.799v11.602c0 .44-.357.8-.8.8s-.8-.36-.8-.8V3.994zm-4 .405c0-.44.359-.8.799-.8.443 0 .802.36.802.8v10.688c0 .442-.36.801-.802.801-.44 0-.799-.359-.799-.801V4.399zM3.199 6c0-.442.36-.8.802-.8.44 0 .799.358.799.8v7.195c0 .441-.359.8-.799.8-.443 0-.802-.36-.802-.8V6zM20.52 18.202c-.123.105-3.086 2.593-8.52 2.593-5.433 0-8.397-2.486-8.521-2.593-.335-.288-.375-.792-.086-1.128.285-.334.79-.375 1.125-.09.047.041 2.693 2.211 7.481 2.211 4.848 0 7.456-2.186 7.479-2.207.334-.289.839-.25 1.128.086.289.336.25.84-.086 1.128zm.281-5.007c0 .441-.36.8-.801.8-.441 0-.801-.36-.801-.8V6c0-.442.361-.8.801-.8.441 0 .801.357.801.8v7.195z",
 	gitlab: "m23.6004 9.5927-.0337-.0862L20.3.9814a.851.851 0 0 0-.3362-.405.8748.8748 0 0 0-.9997.0539.8748.8748 0 0 0-.29.4399l-2.2055 6.748H7.5375l-2.2057-6.748a.8573.8573 0 0 0-.29-.4412.8748.8748 0 0 0-.9997-.0537.8585.8585 0 0 0-.3362.4049L.4332 9.5015l-.0325.0862a6.0657 6.0657 0 0 0 2.0119 7.0105l.0113.0087.03.0213 4.976 3.7264 2.462 1.8633 1.4995 1.1321a1.0085 1.0085 0 0 0 1.2197 0l1.4995-1.1321 2.4619-1.8633 5.006-3.7489.0125-.01a6.0682 6.0682 0 0 0 2.0094-7.003z"
 };
-// src/standard/linear-link-urls.ts
-var ISSUE_URL = /^https:\/\/linear\.app\/[^/]+\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:[/?#]|$)/;
-/** The identifier in a linear.app issue link, or null. */
-function issueIdFromUrl(url) {
-	const match = ISSUE_URL.exec(String(url));
-	return match ? match[1].toUpperCase() : null;
-}
-/** Strict single-URL matcher for Buzz's link preview registry. */
-function linearIssueReferenceFromUrl(value) {
-	if (typeof value !== "string" || !/^https:\/\/linear\.app\//i.test(value) || /[\s\\]/.test(value)) return null;
-	const url = new URL(value);
-	const id = issueIdFromUrl(url.href);
-	const workspace = url.pathname.split("/")[1];
-	if (!id || !/^[a-z0-9_-]+$/i.test(workspace)) return null;
-	return {
-		id,
-		workspace: workspace.toLowerCase()
-	};
-}
 // src/short-links.ts
 /** Intercom's app hosts: app.intercom.com and its EU and Australian regions. */
 var INTERCOM_HOST = /^app(?:\.(?:eu|au))?\.intercom\.com$/;
@@ -172,37 +152,29 @@ var INTERCOM_CONVERSATION = /^\/a\/(?:inbox\/[^/]+\/inbox(?:\/[^/]+){0,2}\/conve
 /** A gitlab.com merge request or issue: <namespace>/<project>/-/merge_requests/<n> or /-/issues/<n>. */
 var GITLAB_ITEM = /^\/((?:[\w.-]+\/)+[\w.-]+)\/-\/(merge_requests|issues)\/([1-9]\d{0,9})\/?$/;
 /**
-* The sites, in the order they are tried. Linear and Intercom links are web links to Buzz, which draws them at order
+* The sites, in the order they are tried. Intercom links are web links to Buzz, which draws them at order
 * 100, and Enrich Layer claims company websites at 50: the default band (0) wins. Buzz's own Links plugin claims
 * gitlab.com at 0 and wins a tie by its id (buzz.links before enrichlayer.unfurl), so GitLab links take -1.
 */
-var SHORT_LINK_SITES = [
-	{
-		site: "linear",
-		order: 0,
-		name: (url) => linearIssueReferenceFromUrl(url.href)?.id ?? null
-	},
-	{
-		site: "intercom",
-		order: 0,
-		name: (url) => {
-			if (url.protocol !== "https:" || !INTERCOM_HOST.test(url.hostname)) return null;
-			const conversation = INTERCOM_CONVERSATION.exec(url.pathname);
-			return conversation ? "Intercom #" + conversation[1] : null;
-		}
-	},
-	{
-		site: "gitlab",
-		order: -1,
-		name: (url) => {
-			if (url.protocol !== "https:" || url.hostname !== "gitlab.com" || url.port || url.username || url.password) return null;
-			const item = GITLAB_ITEM.exec(url.pathname);
-			if (!item) return null;
-			const path = item[1].split("/");
-			return path[0] + "/" + path[path.length - 1] + (item[2] === "merge_requests" ? "!" : "#") + item[3];
-		}
+var SHORT_LINK_SITES = [{
+	site: "intercom",
+	order: 0,
+	name: (url) => {
+		if (url.protocol !== "https:" || !INTERCOM_HOST.test(url.hostname)) return null;
+		const conversation = INTERCOM_CONVERSATION.exec(url.pathname);
+		return conversation ? "Intercom #" + conversation[1] : null;
 	}
-];
+}, {
+	site: "gitlab",
+	order: -1,
+	name: (url) => {
+		if (url.protocol !== "https:" || url.hostname !== "gitlab.com" || url.port || url.username || url.password) return null;
+		const item = GITLAB_ITEM.exec(url.pathname);
+		if (!item) return null;
+		const path = item[1].split("/");
+		return path[0] + "/" + path[path.length - 1] + (item[2] === "merge_requests" ? "!" : "#") + item[3];
+	}
+}];
 /** A link's short name and the site it names, or null for any other address (or text that is not a URL). */
 function shortLink(value) {
 	if (typeof value !== "string") return null;
@@ -944,6 +916,11 @@ var ONE_TIME_PATH_WITH_QUERY = /* @__PURE__ */ new Set([
 var TRACKING_PARAM = /^(?:utm_\w+|fbclid|gclid|dclid|gbraid|wbraid|msclkid|yclid|twclid|igshid|mc_cid|mc_eid|_hsenc|_hsmi|si|ref_src)$/i;
 /** Names that resolve only inside a network: the host refuses private addresses, but a name on a VPN can resolve publicly. */
 var LOCAL_NAME = /(?:^|\.)(?:localhost|local|internal|intranet|lan|home|corp|home\.arpa|test|example|invalid|onion)$/i;
+/**
+* Sites another plugin owns, which get no page card: Linear's links are the Linear plugin's (its issue card and short
+* name), so with Linear off a Linear link stays an ordinary link; its pages are behind a sign-in anyway.
+*/
+var OWNED_BY_A_PLUGIN = /(?:^|\.)linear\.app$/i;
 /** Links to files rather than pages: no head to read. */
 var FILE_PATH = /\.(?:png|jpe?g|gif|webp|avif|svg|ico|bmp|tiff?|heic|pdf|zip|gz|tgz|bz2|xz|7z|rar|dmg|pkg|exe|msi|deb|rpm|apk|mp[34]|m4[av]|mov|webm|mkv|avi|wav|ogg|flac|csv|json|xml|txt|wasm)$/i;
 /** `value` (resolved against `base`) as an https URL on a public name, or null. Every hop is checked here. */
@@ -997,13 +974,13 @@ function oneTimeLink(url) {
 		].some((part) => words.some((set) => part !== void 0 && set.has(part)));
 	});
 }
-/** Whether the generic card may preview `value`: an https page on a public name that is not an X post or a one-time link. */
+/** Whether the generic card may preview `value`: an https page on a public name that is not an X post, a one-time link or a site another plugin owns (Linear). */
 function previewsPage(value) {
 	if (postId(value) !== null) return false;
 	const key = normalisePageUrl(value);
 	if (key === null) return false;
 	const url = new URL(key);
-	return !FILE_PATH.test(url.pathname) && !oneTimeLink(url);
+	return !FILE_PATH.test(url.pathname) && !oneTimeLink(url) && !OWNED_BY_A_PLUGIN.test(url.hostname);
 }
 /** The key a site's icon is remembered under: `https://<host>/`, or null. */
 function siteKey(value) {

@@ -37,9 +37,15 @@ function Switch({ id, checked, onCheckedChange, "aria-label": label }: { id?: st
 }
 
 /** Activates el-unfurl on a fake Buzz showing `channelId`; `defaults` is EL Hub's stored value, `choices` the person's. */
-function harness(t: TestContext, { channelId = "c-general", defaults, choices, relayScope = PARTITION, settings = true }: { channelId?: string; defaults?: unknown; choices?: unknown[]; relayScope?: string; settings?: boolean } = {}) {
+function harness(t: TestContext, { channelId = "c-general", defaults, choices, relayScope = PARTITION, settings = true, unreadable }: { channelId?: string; defaults?: unknown; choices?: unknown[]; relayScope?: string; settings?: boolean; unreadable?: string } = {}) {
   const { window } = new JSDOM("<!doctype html><html><head></head><body><main></main></body></html>", { url: "https://buzz.test/" });
-  Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
+  // `unreadable`: a key whose read throws, as storage another plugin wrote may.
+  const storage = unreadable === undefined ? window.localStorage : {
+    getItem: (key: string) => { if (key === unreadable) throw new Error("unreadable"); return window.localStorage.getItem(key); },
+    setItem: (key: string, value: string) => window.localStorage.setItem(key, value),
+    removeItem: (key: string) => window.localStorage.removeItem(key),
+  };
+  Object.assign(globalThis, { window, document: window.document, localStorage: storage, IS_REACT_ACT_ENVIRONMENT: true });
   if (defaults !== undefined) localStorage.setItem(TEAM_DEFAULTS_KEY, typeof defaults === "string" ? defaults : JSON.stringify(defaults));
   if (choices) localStorage.setItem(QUIET_STORE_KEY, JSON.stringify({ v: 1, scopes: [[PARTITION, choices]] }));
   const reads: string[] = [];
@@ -237,4 +243,24 @@ test("stored choices are checked and capped: at most 200 channels per community 
     storage.set(QUIET_STORE_KEY, value);
     assert.equal(readQuietChoices(local).size, 0, value);
   }
+});
+
+test("without EL Hub (no team defaults), team-daily has its cards; everything else works as before", async (t) => {
+  const { render, settle, page, cards } = harness(t, { channelId: "c-daily" });
+  await render(h("div", null, page(), h(present(cards[0]).component, { active: () => true })));
+  await settle();
+  assert.ok(card(), "no default: the card shows");
+  assert.equal(document.querySelector(".el-unfurl-settings-hint"), null, "no channel is quiet by team default");
+  await React.act(async () => present(document.querySelector<HTMLElement>("[aria-label='No link previews in team-daily']")).click());
+  assert.equal(card(), null, "the person's own choice still works");
+});
+
+test("EL Hub's value unreadable or its event odd: no default, no error, cards show", async (t) => {
+  const { render, settle, page, window } = harness(t, { channelId: "c-daily", defaults: { unfurl: { quietChannels: ["team-daily"] } },
+    unreadable: TEAM_DEFAULTS_KEY });
+  await render(page());
+  await settle();
+  assert.ok(card());
+  await React.act(async () => { window.dispatchEvent(new window.CustomEvent(TEAM_DEFAULTS_EVENT, { detail: "junk" })); });
+  assert.ok(card());
 });
