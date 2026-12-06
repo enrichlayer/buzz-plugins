@@ -7,7 +7,7 @@ import type { HostTarget, PluginTarget } from "./standard/host";
 import { conversationNavigationTarget, issueNavigationTarget } from "./navigation";
 import { ISSUE_ID, OPERATION_ID } from "./operations";
 import type { DeckRuntime } from "./runtime";
-import { noSnapshot, noSubscribe } from "./runtime";
+import { embeddedPanel, noSnapshot, noSubscribe } from "./runtime";
 import { readTopicSnapshot } from "./snapshots";
 import { relativeTime } from "./time";
 import { viewData } from "./topics";
@@ -28,7 +28,7 @@ type WorkQueueProps = { connection: RelaySnapshot; saved: WorkSaved; onThreads: 
 
 /** The Work view. */
 export function createWorkHome(rt: DeckRuntime, threads: WorkThreads) {
-  const { ctx, controller, React, h } = rt;
+  const { ctx, controller, React, h, Embedded } = rt;
   const { useCallback, useEffect, useRef, useState, useSyncExternalStore } = React;
   const { WorkThreadTitle } = threads;
   // Keep navigation per signed-in relay session. A new session cannot inherit another
@@ -99,13 +99,13 @@ export function createWorkHome(rt: DeckRuntime, threads: WorkThreads) {
   function PermissionDecisions({ connection, refresh, visit, restore }: PermissionDecisionsProps): ReactElement {
     // enrichlayer.coding's decision feed: registered as a panel, its component takes DecisionFeedProps, not PanelProps.
     const Feed = useSyncExternalStore(ctx.panels?.subscribe ?? noSubscribe,
-      () => (ctx.panels?.resolve?.("enrichlayer.coding:decision-feed")?.component ?? null) as ComponentType<DecisionFeedProps<PermissionItem>> | null);
+      () => embeddedPanel<DecisionFeedProps<PermissionItem>>(ctx, "enrichlayer.coding:decision-feed"));
     const [response, setResponse] = useState<{ feed: ComponentType<DecisionFeedProps<PermissionItem>> | null; data: FeedSnapshot<PermissionItem> } | null>(null);
     const receive = useCallback((data: FeedSnapshot<PermissionItem>) => setResponse({ feed: Feed, data }), [Feed]);
     const snapshot = Feed && response?.feed === Feed ? response.data : null;
     const permissions = list(snapshot?.items);
     return h(React.Fragment, null,
-      Feed && h(Feed, { scope: connection.scope, refresh, onSnapshot: receive }),
+      Feed && h(Embedded, { onError: () => receive({ status: "error" }) }, h(Feed, { scope: connection.scope, refresh, onSnapshot: receive })),
       permissions.length > 0 && h("ul", { "aria-label": "Permission requests for you", className: "el-deck-panel-sessions el-work-queue" },
         permissions.map(row => h("li", { key: JSON.stringify([row.channelId, row.messageId]) },
           h("button", { type: "button", className: "el-deck-quiet", ref: (el: HTMLButtonElement | null) => restore(el, "permission:" + row.messageId), onClick: () => visit(conversationNavigationTarget(
@@ -133,7 +133,7 @@ export function createWorkHome(rt: DeckRuntime, threads: WorkThreads) {
   function WorkQueue({ connection, saved, onThreads, onSource }: WorkQueueProps): ReactElement {
     // enrichlayer.review's decision feed: registered as a panel, its component takes DecisionFeedProps, not PanelProps.
     const Feed = useSyncExternalStore(ctx.panels?.subscribe ?? noSubscribe,
-      () => (ctx.panels?.resolve?.("enrichlayer.review:decision-feed")?.component ?? null) as ComponentType<DecisionFeedProps<ReviewItem>> | null);
+      () => embeddedPanel<DecisionFeedProps<ReviewItem>>(ctx, "enrichlayer.review:decision-feed"));
     const [snapshot, setSnapshot] = useState<{ feed: ComponentType<DecisionFeedProps<ReviewItem>> | null; audience: string; value: FeedSnapshot<ReviewItem> } | null>(null);
     const [version, refresh] = useState(0);
     const [filter, setFilter] = useState(saved.filter);
@@ -230,7 +230,7 @@ export function createWorkHome(rt: DeckRuntime, threads: WorkThreads) {
     const reviewTarget = (view?: string): PluginTarget => ({ version: 1, kind: "plugin", pluginId: "enrichlayer.review", pageId: "reviews",
       params: { channel: (item ?? lastOpened)?.channelId ?? "", review: (item ?? lastOpened)?.reviewId ?? "", ...(view === "visual" ? { view } : {}) }, scope: destinationScope });
     return h("section", { ref: surface, className: "el-work-home", "aria-label": "Work queue" },
-      Feed && h(Feed, { scope: connection.scope, audience: filter, onSnapshot: receive, refresh: version }),
+      Feed && h(Embedded, { onError: () => receive({ status: "error" }) }, h(Feed, { scope: connection.scope, audience: filter, onSnapshot: receive, refresh: version })),
       selected ? h(React.Fragment, null,
         h("button", { type: "button", className: "el-deck-quiet", onClick: back }, "Back to work"),
         h("h2", { ref: heading, tabIndex: -1 }, item?.title ?? lastOpened?.title ?? "Review decision"),

@@ -30,8 +30,10 @@ export type RouteParams = Readonly<{
 
 /** ctx.navigation, whose open the deck checks for before using it, as older hosts lack it. */
 export type HostNavigation = Omit<BuzzNavigation, "open"> & Partial<Pick<BuzzNavigation, "open">>;
-/** The plugin Context with that navigation. */
-export type HostContext = Omit<Context, "navigation"> & Readonly<{ navigation: HostNavigation }>;
+/** ctx.pages, whose registry (snapshot, subscribe) the deck checks for before reading it, as older hosts lack it. */
+export type HostPages = Omit<Context["pages"], "snapshot" | "subscribe"> & Partial<Pick<Context["pages"], "snapshot" | "subscribe">>;
+/** The plugin Context with that navigation and those pages. */
+export type HostContext = Omit<Context, "navigation" | "pages"> & Readonly<{ navigation: HostNavigation; pages: HostPages }>;
 /** What the deck's pages read of their props (PageProps): the visit that opened them. */
 export type DeckPageProps = { navigation?: PageVisit | undefined };
 /** A Workbench session bound to a thread: the community, channel and thread, as saved on this device and in links. */

@@ -1,7 +1,7 @@
-// Realistic Operator observations for deck/test/conversion.test.mjs. Every time is relative to NOW, which the test
+// Realistic Operator observations for deck/test/conversion.test.ts. Every time is relative to NOW, which the test
 // freezes, so relative labels ("5m ago") and calendar placement never depend on when the test runs.
 export const NOW = Date.UTC(2026, 10, 18, 12, 0, 0); // Wednesday 18 November 2026, 12:00 UTC
-export const iso = (minutesAgo) => new Date(NOW - minutesAgo * 60_000).toISOString();
+export const iso = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
 export const VIEWER = "a".repeat(64);
 export const ORIGIN = "https://community.test";
 export const SCOPE = `${ORIGIN}:${VIEWER}`;
@@ -161,7 +161,7 @@ export const pipelines = {
   ],
 };
 
-const sha = (c) => c.repeat(40);
+const sha = (c: string) => c.repeat(40);
 export const checks = {
   available: true, repo: "group/project", ref: "main", generatedAt: NOW - 30_000,
   commits: [

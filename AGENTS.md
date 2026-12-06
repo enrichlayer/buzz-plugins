@@ -57,7 +57,11 @@ the template's sections, and its export builds the same `plugin.js` (`npm run sy
 Build every plugin to work on its own at runtime too:
 
 - **Each plugin works fully with every other plugin disabled, missing or failing.** Share code by copying it in (the
-  standard), never at runtime: no window slots, globals, events, storage or components that one plugin hands another.
+  standard). Add no new runtime handoff between plugins (window slots, globals, events, storage, components).
+- **Isolation work is not a redesign.** Nothing a person sees changes for it. The existing handoffs that show one
+  plugin's content inside another (Linear's issue preview in a standup card; Reviews' and Coding controls' panels in
+  Deck's Work view) stay, as optional extras: the receiving plugin draws them inside an error boundary or try/catch,
+  looks complete without them, and never breaks when the other plugin is off, missing or throws.
 - **EL Hub is the one exception.** It is required for the team, so its silent updates, version reports and team
   defaults (`enrichlayer.team-defaults.v1`, [docs/cross-plugin-contract.md](docs/cross-plugin-contract.md)) are
   allowed. Without EL Hub a plugin must still fully work; it loses only updates and the team's defaults.
@@ -68,6 +72,11 @@ Build every plugin to work on its own at runtime too:
 - **Disabling or updating a plugin never changes another's look or behaviour.** Styles are scoped to the plugin's own
   elements (el-buzz-theme is global by design and nothing may depend on it), and dispose removes only what the
   plugin added.
+- **Shared stylesheets are fine, shipped as copies.** A stylesheet several plugins use lives once in the standard
+  (`shared/standard/`, an optional module such as `buzz-components`), is edited only there, and `npm run sync` ships
+  a copy into each plugin that lists it. Each plugin embeds its own copy, scoped to its own root
+  (`buzzComponentsRoot`), so it still stands alone. Never rely on a stylesheet another plugin injects at runtime, and
+  never wear another plugin's attributes or class names to pick up its styles.
 
 ## Block's standards: `npm run standards`
 

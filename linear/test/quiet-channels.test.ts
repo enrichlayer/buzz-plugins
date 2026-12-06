@@ -5,61 +5,74 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
+import type { TestContext } from "node:test";
 import React from "react";
+import type { ComponentType, ReactElement } from "react";
 import { createRoot } from "react-dom/client";
-import * as plugin from "../plugin.js";
+import { graphqlRequest, host, present } from "./helpers.ts";
+import * as plugin from "./plugin.ts";
 
 const h = React.createElement;
 const TEAM_DEFAULTS = "enrichlayer.team-defaults.v1";
 const SCOPE = { communityOrigin: "https://relay.test", viewer: "me" };
 
-function harness(t, { defaults } = {}) {
+/** The conversation the fake navigation shows. */
+type Target = Readonly<{ kind: string; scope: Readonly<{ communityOrigin: string; viewer: string }>; channelId: string }>;
+/** What the test registers and draws: the message accessory, the link preview card and the inline renderer. */
+type Registered = {
+  accessories: Readonly<{ component: ComponentType<{ message: Readonly<{ id: string; channelId: string; content: string }>; open(): boolean }> }>[];
+  linkPreviews: Readonly<{ component: ComponentType<{ url: string; messageId: string; open(): boolean }> }>[];
+  inline: Readonly<{ matches(content: Readonly<{ text: string; message: Readonly<{ id: string; channelId: string; content: string }> }>): readonly unknown[] }>[];
+};
+
+function harness(t: TestContext, { defaults }: { defaults?: string } = {}) {
   const { window } = new JSDOM("<!doctype html><html><head></head><body><main></main></body></html>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   localStorage.setItem("enrichlayer.linear.api-key.v1", "lin_api_test");
   if (defaults !== undefined) localStorage.setItem(TEAM_DEFAULTS, defaults);
-  const registered = { accessories: [], linkPreviews: [], inline: [] };
-  const disposers = [];
-  const navListeners = new Set();
-  let navTarget = { kind: "conversation", scope: SCOPE, channelId: "ch-daily" };
+  const registered: Registered = { accessories: [], linkPreviews: [], inline: [] };
+  const disposers: (() => void)[] = [];
+  const navListeners = new Set<() => void>();
+  let navTarget: Target = { kind: "conversation", scope: SCOPE, channelId: "ch-daily" };
   const channels = { list: () => ({ status: "ready", channels: [{ id: "ch-daily", name: "team-daily" }, { id: "ch-general", name: "general" }] }), subscribeList: () => () => {} };
-  plugin.apply({
+  plugin.apply(host({
     react: React,
     pages: { register() {} },
     panels: { register() {} },
-    host: { request: async (input) => {
-      const { query, variables } = JSON.parse(input.body);
+    host: { request: async (input: { body: string }) => {
+      const { query, variables } = graphqlRequest(input.body);
       const data = /query IssuePreview/.test(query)
         ? { issue: { identifier: variables.id, title: `Preview of ${variables.id}`, url: `https://linear.app/el/issue/${variables.id}/x`, state: { name: "Todo", type: "unstarted" } } }
         : { organization: { urlKey: "el" }, teams: { nodes: [{ key: "GRO" }] } };
       return { status: 200, body: JSON.stringify({ data }) };
     } },
     relay: { snapshot: () => ({ status: "ready", scope: "https://relay.test:me", session: { viewer: "me", channels } }), subscribe: () => () => {} },
-    navigation: { snapshot: () => ({ entry: { target: navTarget } }), subscribe: (listener) => { navListeners.add(listener); return () => navListeners.delete(listener); },
+    navigation: { snapshot: () => ({ entry: { target: navTarget } }), subscribe: (listener: () => void) => { navListeners.add(listener); return () => navListeners.delete(listener); },
       open: async () => ({ status: "opened" }) },
     agents: { addTool() {}, addInstructions() {} },
-    conversation: { registerAccessory: (value) => registered.accessories.push(value), registerLinkPreview: (value) => registered.linkPreviews.push(value),
-      registerInline: (value) => registered.inline.push(value) },
+    conversation: { registerAccessory: (value: Registered["accessories"][number]) => registered.accessories.push(value),
+      registerLinkPreview: (value: Registered["linkPreviews"][number]) => registered.linkPreviews.push(value),
+      registerInline: (value: Registered["inline"][number]) => registered.inline.push(value) },
     reflect: { get: () => undefined },
-    effect: (setup) => { const dispose = setup(); if (typeof dispose === "function") disposers.push(dispose); },
-  });
-  const root = createRoot(document.querySelector("main"));
+    effect: (setup: () => void | (() => void)) => { const dispose = setup(); if (typeof dispose === "function") disposers.push(dispose); },
+  }));
+  const root = createRoot(present(document.querySelector("main")));
   t.after(async () => {
     await React.act(() => root.unmount());
     for (const dispose of disposers.splice(0).reverse()) dispose();
     window.close();
-    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[name];
+    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, name);
   });
   const settle = () => React.act(async () => { for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0)); });
   return {
     registered, settle,
-    navigate: (target) => React.act(async () => { navTarget = target; for (const listener of [...navListeners]) listener(); }),
-    render: async (element) => { await React.act(async () => root.render(element)); await settle(); },
+    navigate: (target: Target) => React.act(async () => { navTarget = target; for (const listener of [...navListeners]) listener(); }),
+    render: async (element: ReactElement) => { await React.act(async () => root.render(element)); await settle(); },
   };
 }
 
 /** The accessory under a message in each channel, and the link preview card, side by side. */
-function Previews({ registered }) {
+function Previews({ registered }: { registered: Registered }) {
   const Accessory = registered.accessories[0].component;
   const Card = registered.linkPreviews[0].component;
   return h(React.Fragment, null,

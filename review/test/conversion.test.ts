@@ -7,8 +7,27 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { matchFilters } from "nostr-tools";
-import * as plugin from "../plugin.js";
+import type { ComponentType } from "react";
+import { host, matches, present, type FakeEvent, type Filter } from "./fakes.ts";
+import * as plugin from "./plugin.ts";
+
+/** What the fixture recorded (fixtures/conversion.json). */
+type Expected = Readonly<{
+  STYLE_LENGTH: number; STYLE_SHA: string; CONNECTING_HTML: string; EMPTY_HTML: string; ITEMS_HTML: string;
+  WORKSPACE_HTML: string; HOSTED_HTML: string; ERROR_HTML: string; READS: unknown; FEED_SNAPSHOT: unknown;
+}>;
+/** What apply registers, as the tests read it. */
+type Page = Readonly<{ icon: string; route: Readonly<{ version: number; validate(params: unknown): boolean }>; component: ComponentType<{ navigation?: object }> }>;
+type FeedSnapshot = { status: string; items: { observedAt?: unknown }[] };
+type Panel = Readonly<{ id: string; matches(target: unknown): boolean; component: ComponentType<{ scope?: string; onSnapshot?(value: FeedSnapshot): void }> }>;
+type Renderer = Readonly<{ matches(message: object): boolean; component: ComponentType<{ message?: object }> }>;
+/** What the plugin passes to host.spawn, as this fake reads it. */
+type SpawnOptions = Readonly<{ onStdout(text: string): void }>;
+/** A signed event as the fake relay holds it. */
+type SignedFake = FakeEvent & Readonly<{ sig: string }>;
+
+// A registered entry's field, read as the shape the test checks it has (apply's entries are the plugin's own types).
+const untyped = <T,>(value: unknown): T => value as T;
 
 const VIEWER = "a".repeat(64);
 const OWNER = "b".repeat(64);
@@ -19,10 +38,11 @@ const ROOT_ID = "1".repeat(64);
 const COMMIT = "d".repeat(40);
 const BASE = "e".repeat(40);
 // Recorded from the hand-written plugin.js (1.0.0, commit e5699b6): markup, relay reads and the feed snapshot.
-const expected = JSON.parse(readFileSync(new URL("./fixtures/conversion.json", import.meta.url), "utf8"));
-const sha = (text) => createHash("sha256").update(text).digest("hex");
+// a fixture recorded from the hand-written plugin.js: an Expected
+const expected = JSON.parse(readFileSync(new URL("./fixtures/conversion.json", import.meta.url), "utf8")) as Expected;
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
-const reviewRoot = {
+const reviewRoot: SignedFake = {
   id: ROOT_ID, pubkey: AUTHOR, kind: 1618, created_at: 100, content: "Fix the parser", sig: "",
   tags: [["a", `30617:${OWNER}:repository`], ["c", COMMIT], ["merge-base", BASE], ["subject", "Fix the parser"],
     ["branch-name", "feature/parser"], ["p", VIEWER], ["h", CHANNEL]],
@@ -31,10 +51,9 @@ const reviewRoot = {
 // A jsdom window as the page's globals: document, localStorage and the browser timers the page reads.
 function installDom() {
   const dom = new JSDOM("<!doctype html><html><head></head><body><main></main></body></html>", { url: "https://example.invalid/" });
-  globalThis.window = dom.window;
-  globalThis.document = dom.window.document;
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document });
   Object.defineProperty(globalThis, "localStorage", { value: dom.window.localStorage, configurable: true, writable: true });
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   return dom;
 }
 
@@ -42,38 +61,41 @@ function installDom() {
 const DIFF = "diff --git a/src/parse.js b/src/parse.js\nindex 1111111..2222222 100644\n--- a/src/parse.js\n+++ b/src/parse.js\n" +
   "@@ -1,3 +1,3 @@\n export function parse(text) {\n-  return text.split(\",\");\n+  return text ? text.split(\",\") : [];\n }\n";
 const fakeHost = {
-  resolveDirectory: async (path) => path,
-  spawn: async (id, options) => ({
+  resolveDirectory: async (path: string) => path,
+  spawn: async (id: string, options: SpawnOptions) => ({
     exited: Promise.resolve(0),
     kill: async () => {},
     write: async () => {},
-    end: async (input) => {
-      if (id === "review-provider") options.onStdout(JSON.stringify({ commit: JSON.parse(input).commit, diff: DIFF }));
+    end: async (input: string) => {
+      // The plugin's request to the desktop helper, as JSON text.
+      if (id === "review-provider") options.onStdout(JSON.stringify({ commit: (JSON.parse(input) as Readonly<Record<string, unknown>>).commit, diff: DIFF }));
       else options.onStdout("9".repeat(40) + " " + "0".repeat(40) + "\n");
     },
   }),
 };
 
-function fakeContext({ connection }) {
-  const registered = { pages: [], panels: [], messages: [], accessories: [], opened: [], requested: [] };
-  const listeners = new Set();
+function fakeContext({ connection }: { connection: object }) {
+  const registered: { pages: Page[]; panels: Panel[]; messages: Renderer[]; accessories: object[]; opened: unknown[]; requested: unknown[] } =
+    { pages: [], panels: [], messages: [], accessories: [], opened: [], requested: [] };
+  const listeners = new Set<() => void>();
   const ctx = {
     react: React,
-    relay: { subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); }, snapshot: () => connection },
+    relay: { subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); }, snapshot: () => connection },
     host: fakeHost,
-    pages: { register: (page) => { registered.pages.push(page); return () => {}; } },
-    panels: { register: (panel) => { registered.panels.push(panel); return () => {}; }, requestOpen: (target) => registered.requested.push(target) },
-    navigation: { open: (target) => { registered.opened.push(target); return { ok: true }; } },
+    pages: { register: (page: Page) => { registered.pages.push(page); return () => {}; } },
+    panels: { register: (panel: Panel) => { registered.panels.push(panel); return () => {}; }, requestOpen: (target: unknown) => registered.requested.push(target) },
+    navigation: { open: (target: unknown) => { registered.opened.push(target); return { ok: true }; } },
     conversation: {
-      registerMessage: (message) => { registered.messages.push(message); return () => {}; },
-      registerAccessory: (accessory) => { registered.accessories.push(accessory); return () => {}; },
+      registerMessage: (message: Renderer) => { registered.messages.push(message); return () => {}; },
+      registerAccessory: (accessory: object) => { registered.accessories.push(accessory); return () => {}; },
     },
   };
   return { ctx, registered };
 }
 
-function fakeSession({ events = [], failure = null, channels = [{ id: CHANNEL, name: CHANNEL }] } = {}) {
-  const reads = [];
+function fakeSession({ events = [], failure = null, channels = [{ id: CHANNEL, name: CHANNEL }] }:
+  { events?: SignedFake[]; failure?: string | null; channels?: { id: string; name: string }[] } = {}) {
+  const reads: (readonly Filter[])[] = [];
   const list = { status: "ready", channels };
   return {
     reads,
@@ -85,24 +107,24 @@ function fakeSession({ events = [], failure = null, channels = [{ id: CHANNEL, n
       ensureList: () => {},
     },
     outbox: { supports: () => true, send: async () => "f".repeat(64) },
-    readRemote: async (filters) => {
+    readRemote: async (filters: readonly Filter[]) => {
       reads.push(filters);
       if (failure) throw new Error(failure);
-      return events.filter((event) => matchFilters(filters, event));
+      return events.filter((event) => matches(filters, event));
     },
   };
 }
 
 const settle = async () => { for (let i = 0; i < 8; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 5))); };
 
-async function renderPage(connection) {
+async function renderPage(connection: object) {
   const dom = installDom();
   const { ctx, registered } = fakeContext({ connection });
-  plugin.apply(ctx);
-  const root = createRoot(document.querySelector("main"));
+  plugin.apply(host(ctx));
+  const root = createRoot(present(document.querySelector("main")));
   await act(() => root.render(React.createElement(registered.pages[0].component, { navigation: {} })));
   await settle();
-  return { dom, root, registered, html: () => document.querySelector("main").innerHTML };
+  return { dom, root, registered, html: () => present(document.querySelector("main")).innerHTML };
 }
 
 test("the module exports the same names", () => {
@@ -123,8 +145,8 @@ test("the module exports the same names", () => {
 
 test("apply registers the same page, panels, message renderer and accessories", async () => {
   const { registered, dom } = await renderPage({ status: "connecting", generation: 0 });
-  const shape = (entry) => Object.fromEntries(Object.entries(entry).map(([key, value]) =>
-    [key, typeof value === "function" ? "function" : key === "route" ? { version: value.version, validate: typeof value.validate } : value]));
+  const shape = (entry: object) => Object.fromEntries(Object.entries(entry).map(([key, value]) =>
+    [key, typeof value === "function" ? "function" : key === "route" ? { version: untyped<Page["route"]>(value).version, validate: typeof untyped<Page["route"]>(value).validate } : value]));
   assert.deepEqual(registered.pages.map(shape), [{
     id: "reviews", title: "Reviews", primary: true, component: "function",
     icon: registered.pages[0].icon, route: { version: 1, validate: "function" },
@@ -153,10 +175,10 @@ test("apply registers the same page, panels, message renderer and accessories", 
     { id: "thread-review", title: "Review in this thread", placement: "composer", component: "function" },
   ]);
   // The page's stylesheet: the plugin's own CSS, Visual review's, then the shared component styles, in that order.
-  const style = document.head.querySelector("style").textContent;
+  const style = present(present(document.head.querySelector("style")).textContent);
   assert.equal(style.length, expected.STYLE_LENGTH);
   assert.equal(sha(style), expected.STYLE_SHA);
-  assert.equal(document.querySelector("main").innerHTML, expected.CONNECTING_HTML);
+  assert.equal(present(document.querySelector("main")).innerHTML, expected.CONNECTING_HTML);
   dom.window.close();
 });
 
@@ -168,9 +190,9 @@ test("the visual feedback message renderer draws only its own records", async ()
   assert.equal(renderer.matches({ sourceContent: body, content: "x" }), true);
   assert.equal(renderer.matches({ content: "{\"version\":1}" }), false);
   assert.equal(renderer.matches({ content: body.replace('"pins":[1,2]', '"pins":3') }), false);
-  const root = createRoot(document.querySelector("main"));
+  const root = createRoot(present(document.querySelector("main")));
   await act(() => root.render(React.createElement(renderer.component, { message: { content: body } })));
-  assert.equal(document.querySelector("main").innerHTML,
+  assert.equal(present(document.querySelector("main")).innerHTML,
     "<div><strong>Visual feedback</strong><p>Two pins</p><span>1 finding responses · 2 pins</span></div>");
   dom.window.close();
 });
@@ -186,7 +208,7 @@ test("the Reviews page lists a requested review and opens its workspace", async 
   const session = fakeSession({ events: [reviewRoot] });
   const { html, dom } = await renderPage({ status: "ready", generation: 1, scope: SCOPE, session });
   assert.equal(html(), expected.ITEMS_HTML);
-  await act(() => document.querySelector(`[data-review-id="${ROOT_ID}"]`).click());
+  await act(() => present(document.querySelector<HTMLElement>(`[data-review-id="${ROOT_ID}"]`)).click());
   await settle();
   assert.equal(html(), expected.WORKSPACE_HTML);
   assert.deepEqual(session.reads, expected.READS);
@@ -197,10 +219,10 @@ test("a hosted review opens with its diff and a finding", async () => {
   const clone = "https://" + "a".repeat(32) + ".artifacts.cloudflare.net/git/source-mirror/tools.git";
   const root = { ...reviewRoot, tags: [...reviewRoot.tags, ["clone", clone]] };
   const input = plugin.reviewEventInput(plugin.reviewModel(root), VIEWER, { content: "[Blocking] Check the empty case" });
-  const finding = { id: "2".repeat(64), pubkey: VIEWER, kind: input.kind, created_at: 200, content: input.content, tags: input.tags, sig: "" };
+  const finding: SignedFake = { id: "2".repeat(64), pubkey: VIEWER, kind: input.kind, created_at: 200, content: input.content, tags: input.tags, sig: "" };
   const session = fakeSession({ events: [root, finding] });
   const { html, dom } = await renderPage({ status: "ready", generation: 1, scope: SCOPE, session });
-  await act(() => document.querySelector(`[data-review-id="${ROOT_ID}"]`).click());
+  await act(() => present(document.querySelector<HTMLElement>(`[data-review-id="${ROOT_ID}"]`)).click());
   await settle();
   assert.equal(html(), expected.HOSTED_HTML);
   dom.window.close();
@@ -216,12 +238,12 @@ test("the Reviews page shows a relay failure", async () => {
 test("the requested-reviews panel reports the viewer's pending review", async () => {
   const session = fakeSession({ events: [reviewRoot] });
   const { registered, dom } = await renderPage({ status: "ready", generation: 1, scope: SCOPE, session });
-  const feed = registered.panels.find((panel) => panel.id === "decision-feed");
-  const snapshots = [];
-  const root = createRoot(document.querySelector("main"));
-  await act(() => root.render(React.createElement(feed.component, { scope: SCOPE, onSnapshot: (value) => snapshots.push(value) })));
+  const feed = present(registered.panels.find((panel) => panel.id === "decision-feed"));
+  const snapshots: FeedSnapshot[] = [];
+  const root = createRoot(present(document.querySelector("main")));
+  await act(() => root.render(React.createElement(feed.component, { scope: SCOPE, onSnapshot: (value: FeedSnapshot) => snapshots.push(value) })));
   await settle();
-  const last = snapshots.at(-1);
+  const last = present(snapshots.at(-1));
   assert.equal(typeof last.items[0]?.observedAt, "number");
   for (const item of last.items) delete item.observedAt;
   assert.deepEqual(snapshots.slice(0, -1).map((value) => value.status), ["loading"]);

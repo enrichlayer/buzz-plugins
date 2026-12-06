@@ -1,7 +1,7 @@
 // Work threads: an agent's work in a Buzz thread, listed per relay session, opened in its real conversation (with the
 // Work panel beside it when there is room), and the Workbench page that forwards session links to their thread.
 import type { RelaySnapshot } from "@buzz/author";
-import type { ComponentType, FocusEvent, FormEvent, ReactElement, ReactNode } from "react";
+import type { FocusEvent, FormEvent, ReactElement, ReactNode } from "react";
 import { runDeckProcess } from "./controller";
 import type { FieldChangeEvent } from "./elements";
 import type { DeckPageProps, RelaySession, RouteParams, WorkbenchBinding } from "./host";
@@ -10,7 +10,7 @@ import type { ConversationRequest } from "./navigation";
 import { conversationNavigationTarget } from "./navigation";
 import type { DeckParts } from "./parts";
 import type { DeckRuntime } from "./runtime";
-import { noSnapshot, noSubscribe } from "./runtime";
+import { embeddedPanel, noSnapshot, noSubscribe } from "./runtime";
 import { fieldOf, list } from "./standard/json";
 import { readStoredJson, writeStored } from "./standard/storage";
 import { joinedWorkbenchChannels, nativeWorkbenchRoot, unboundWorkbenchId, WORK_DETAILS_TARGET, workbenchMembership, workbenchRoute, workConversations } from "./work";
@@ -36,7 +36,7 @@ function roomForWorkPanel() {
 
 /** The work-thread lists, the thread opener and the Workbench page. */
 export function createWorkThreads(rt: DeckRuntime, ui: DeckParts) {
-  const { ctx, host, React, h } = rt;
+  const { ctx, host, React, h, Embedded } = rt;
   const { useEffect, useRef, useState, useSyncExternalStore } = React;
   const { Time } = ui;
   function WorkThreadTitle({ session, row, fallback }: { session: RelaySession; row: { channelId: string; threadId: string }; fallback: string }): ReactNode {
@@ -60,7 +60,7 @@ export function createWorkThreads(rt: DeckRuntime, ui: DeckParts) {
   function SessionConversations({ session, open, channelId, threadId }: SessionConversationsProps): ReactElement {
     // enrichlayer.coding's question shortcut: registered as a panel, its component takes the props below, not PanelProps.
     const QuestionShortcut = useSyncExternalStore(ctx.panels?.subscribe ?? noSubscribe,
-      () => ctx.panels?.resolve?.("enrichlayer.coding:question-shortcut")?.component as ComponentType<QuestionShortcutProps> | undefined);
+      () => embeddedPanel<QuestionShortcutProps>(ctx, "enrichlayer.coding:question-shortcut"));
     const activity = session.agentActivity;
     const feed = useSyncExternalStore(activity?.subscribe ?? noSubscribe, activity?.snapshot ?? noSnapshot, noSnapshot);
     useEffect(() => activity?.activate?.(), [activity]);
@@ -97,8 +97,8 @@ export function createWorkThreads(rt: DeckRuntime, ui: DeckParts) {
             channelId ? null : ` · ${channel?.name || row.channelId.slice(0, 8)} · ${person}`),
           h("div", { className: "el-deck-meta" }, labels[row.state] ?? "Status unknown", row.tool ? ` · ${row.tool}` : "", " · ", h(Time, { value: row.at })),
           open && h("div", { className: "el-deck-session-actions" },
-            !channelId && readable && QuestionShortcut ? h(QuestionShortcut, { session, context: { channelId: row.channelId, rootId: row.threadId },
-              agent: row.agent, openQuestion: (messageId) => visit({ channelId: row.channelId, threadId: row.threadId, messageId }) }) : null,
+            !channelId && readable && QuestionShortcut ? h(Embedded, null, h(QuestionShortcut, { session, context: { channelId: row.channelId, rootId: row.threadId },
+              agent: row.agent, openQuestion: (messageId) => visit({ channelId: row.channelId, threadId: row.threadId, messageId }) })) : null,
             h("button", { type: "button", "data-open-thread": "", "aria-label": `Open thread ${row.threadId.slice(0, 8)} with ${person}`, onClick: () => visit({ channelId: row.channelId, threadId: row.threadId }) }, "Open thread")));
       })) : null,
       !channelId && lastPage ? h("nav", { className: "el-deck-toolbar", "aria-label": "Work thread pages" },

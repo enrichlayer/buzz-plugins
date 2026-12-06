@@ -81,6 +81,9 @@ export function apply(ctx: HostContext): void {
     id: "blocking-operator-question", title: "Blocking Operator questions", placement: "composer", component: ChannelQuestionShortcut,
   });
   ctx.conversation.registerAccessory({ id: "capture-reply", title: "Referenced capture", placement: "message", component: CaptureReplyAccessory });
+  // decision-feed and question-shortcut exist only for Deck 1.0.3, which draws them with its own props (scope, refresh and
+  // onSnapshot; session, agent and openQuestion). Opened by Buzz with its panel props they draw nothing
+  // (test/isolation.test.ts). Remove both, and those props from CodingPanelProps, once a Deck release stops drawing them.
   ctx.panels?.register({ id: "decision-feed", title: "Permission requests", matches: (target) => target === "enrichlayer.coding:decision-feed",
     component: PermissionDecisionFeed });
   ctx.panels?.register({ id: "discussed-capture", title: "Evidence", matches: (target) => typeof target === "string" &&
