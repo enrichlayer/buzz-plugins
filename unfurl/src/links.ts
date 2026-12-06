@@ -21,6 +21,11 @@ const ONE_TIME_PATH_WITH_QUERY = new Set(["login", "oauth", "oauth2", "callback"
 const TRACKING_PARAM = /^(?:utm_\w+|fbclid|gclid|dclid|gbraid|wbraid|msclkid|yclid|twclid|igshid|mc_cid|mc_eid|_hsenc|_hsmi|si|ref_src)$/i;
 /** Names that resolve only inside a network: the host refuses private addresses, but a name on a VPN can resolve publicly. */
 const LOCAL_NAME = /(?:^|\.)(?:localhost|local|internal|intranet|lan|home|corp|home\.arpa|test|example|invalid|onion)$/i;
+/**
+ * Sites another plugin owns, which get no page card: Linear's links are the Linear plugin's (its issue card and short
+ * name), so with Linear off a Linear link stays an ordinary link; its pages are behind a sign-in anyway.
+ */
+const OWNED_BY_A_PLUGIN = /(?:^|\.)linear\.app$/i;
 /** Links to files rather than pages: no head to read. */
 const FILE_PATH = /\.(?:png|jpe?g|gif|webp|avif|svg|ico|bmp|tiff?|heic|pdf|zip|gz|tgz|bz2|xz|7z|rar|dmg|pkg|exe|msi|deb|rpm|apk|mp[34]|m4[av]|mov|webm|mkv|avi|wav|ogg|flac|csv|json|xml|txt|wasm)$/i;
 
@@ -80,13 +85,13 @@ export function oneTimeLink(url: URL): boolean {
   });
 }
 
-/** Whether the generic card may preview `value`: an https page on a public name that is not an X post or a one-time link. */
+/** Whether the generic card may preview `value`: an https page on a public name that is not an X post, a one-time link or a site another plugin owns (Linear). */
 export function previewsPage(value: unknown): boolean {
   if (postId(value) !== null) return false;
   const key = normalisePageUrl(value);
   if (key === null) return false;
   const url = new URL(key);
-  return !FILE_PATH.test(url.pathname) && !oneTimeLink(url);
+  return !FILE_PATH.test(url.pathname) && !oneTimeLink(url) && !OWNED_BY_A_PLUGIN.test(url.hostname);
 }
 
 /** The key a site's icon is remembered under: `https://<host>/`, or null. */

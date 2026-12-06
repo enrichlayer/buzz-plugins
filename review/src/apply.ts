@@ -52,6 +52,7 @@ export function apply(ctx: Context) {
   });
   ctx.conversation?.registerAccessory?.({ id: "thread-activity", title: "Review activity", placement: "message", component: ReviewMessageActivity });
   ctx.conversation?.registerAccessory?.({ id: "thread-review", title: "Review in this thread", placement: "composer", component: ReviewComposerCard });
+  // Only Deck draws this panel (through ctx.panels.resolve, with DecisionFeedProps); opened by Buzz, it draws nothing.
   panels(ctx)?.register({ id: "decision-feed", title: "Requested reviews", matches: (target) => target === "enrichlayer.review:decision-feed",
     component: ReviewDecisionFeed });
   ctx.pages.register({

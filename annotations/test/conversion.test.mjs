@@ -30,7 +30,8 @@ const REVISION = "e".repeat(64);
 const CHANNEL = "fixture-channel";
 const PROSE = "Before text. The quick brown fox jumps over the lazy dog. After text.";
 const CODE_MESSAGE = "Here:\n\n```js\nconst a = 1;\nconst b = 2;\nreturn a + b;\n```\n";
-const SHARED_CSS = readFileSync(new URL("../../shared/buzz-components.css", import.meta.url), "utf8");
+// The plugin's own copy of the shared component styles, scoped to its root (src/standard.json, buzzComponentsRoot).
+const SHARED_CSS = readFileSync(new URL("../src/standard/buzz-components.css", import.meta.url), "utf8");
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const marker = (value) => `<!-- enrichlayer.annotation.v1 ${encodeURIComponent(JSON.stringify(value))} -->`;
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));

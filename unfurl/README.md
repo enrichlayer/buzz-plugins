@@ -21,7 +21,6 @@ none. The video plays on YouTube: Buzz lets plugins show no web player inside a 
 
 In every message, some long links read as short names after their site's mark, in the link's own colour:
 
-- a Linear issue link as its key, such as GRO-1476;
 - an Intercom conversation link (app.intercom.com, app.eu.intercom.com or app.au.intercom.com, inbox or
   conversations address) as Intercom #215467;
 - a gitlab.com merge request link as group/project!12 and an issue link as group/project#7. A project in subgroups
@@ -29,7 +28,9 @@ In every message, some long links read as short names after their site's mark, i
 
 The link still opens what it opened before, shows the full address on hover and copies as itself. A link written
 with its own label also reads as the short name, since Buzz does not give plugins the label. Nothing is fetched for
-it. GitHub links are left to Buzz, which already names repositories, pull requests, issues and commits.
+it. GitHub links are left to Buzz, which already names repositories, pull requests, issues and commits. Linear's links
+are left to the Linear plugin, which names its issues and draws their cards; without it a Linear link is an ordinary
+link with no card.
 
 You can turn the cards off in chosen channels (see Settings). The short names show everywhere.
 
@@ -115,8 +116,8 @@ It reads `enrichlayer.team-defaults.v1`, which EL Hub writes, for the team's qui
 repository:
 
 - `npm run build` builds `plugin.js`.
-- `npm run typecheck` checks the types.
-- `node --test unfurl/*.test.mjs` runs the tests.
+- `npm run typecheck` checks the types, of the tests in `test/` too.
+- `npm test -- unfurl` runs the tests in `test/`, which exercise the built `plugin.js`.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `npm run export -- unfurl <dir>` writes this folder as a repository of its own, which builds the same `plugin.js`.
@@ -124,5 +125,5 @@ repository:
 ## Standard files
 
 `src/standard/` is a copy of the repository's standard (`shared/standard/`), written by `npm run sync`: edit the
-source there, never the copy. This plugin carries the core files and the optional `linear-link-urls` module (Linear's
-issue link rule), listed in `src/standard.json`.
+source there, never the copy. This plugin carries the core files only; it has no `src/standard.json`, so it
+carries no optional modules.

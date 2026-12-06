@@ -16,7 +16,8 @@ comment.
 
 Before sending, the plugin reads the message again from the relay and checks that the selected text is still in it,
 in one place only. If the message has changed, it asks you to select the text again. A selection inside a code block is
-anchored to that block and its line numbers instead of the text around it.
+anchored to that block and its line numbers instead of the text around it. This works on Buzz's own code blocks and,
+when el-buzz-theme is on, on the theme's; Annotations needs no other plugin.
 
 In the thread, an annotation card shows the quote, the comment and an **Open source message** button that opens the
 message the text came from.
@@ -50,7 +51,7 @@ repository:
 
 - `npm run build` builds `plugin.js`.
 - `npm run typecheck` checks the types.
-- `node --test annotations/conversion.test.mjs` runs the tests.
+- `npm test -- annotations` runs the tests in `test/`, which exercise the built `plugin.js`.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `npm run export -- annotations <dir>` writes this folder as a repository of its own, which builds the same
@@ -60,4 +61,5 @@ repository:
 
 `src/standard/` is a copy of the repository's standard (`shared/standard/`), written by `npm run sync`: edit the
 source there, never the copy. This plugin carries the core files and the optional `buzz-components` module, listed
-in `src/standard.json`.
+in `src/standard.json`, which also scopes its copy of those styles to the plugin's own elements
+(`buzzComponentsRoot`: `[data-el-annotation]`).

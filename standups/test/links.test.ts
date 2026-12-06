@@ -1,0 +1,173 @@
+// Short link names in a standup card (src/short-links.ts), driven through the built plugin.js: Linear issue links read
+// as their key and Intercom conversation links as "Intercom #<id>", written as labelled links to the same URL in the
+// Markdown the card hands Buzz's renderer. The message, the Linear issues list and the check-in dialog are unchanged.
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { JSDOM } from "jsdom";
+import type { ReactElement } from "react";
+import type { Root } from "react-dom/client";
+import { host, present } from "./helpers.ts";
+import type { Registered } from "./helpers.ts";
+
+const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { url: "https://app.test/" });
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
+Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
+dom.window.HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
+dom.window.HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.removeAttribute("open"); };
+// Nothing may be fetched: a card only rewrites text.
+const fetched: unknown[][] = [];
+Object.assign(globalThis, { fetch: async (...args: unknown[]) => { fetched.push(args); throw new Error("no network in a card"); } });
+
+const React = (await import("react")).default;
+const { createRoot } = await import("react-dom/client");
+const { act } = React;
+const h = React.createElement;
+const plugin = await import("./plugin.ts");
+
+const DAILY = "chan-daily";
+const SCOPE = "https://community.test:" + "a".repeat(64);
+const nothing = () => () => {};
+const mounted = new Set<Root>();
+const cleanups: unknown[] = [];
+after(async () => {
+  for (const root of mounted) await act(async () => root.unmount());
+  for (const fn of cleanups) if (typeof fn === "function") fn();
+  assert.deepEqual(fetched, []);
+});
+
+const channels = { channels: [{ id: DAILY, name: "team-daily", members: ["a".repeat(64)], viewerMembership: { joined: true } }] };
+const sent: string[][] = [];
+const session = { viewer: "a".repeat(64), channels: { list: () => channels, subscribeList: nothing }, messages: { send: (channelId: string, content: string) => { sent.push([channelId, content]); return "id"; } } };
+const connection = { status: "ready", scope: SCOPE, session };
+const registered: Record<string, Registered> = {};
+/** Buzz's Markdown renderer as the card sees it: it shows the Markdown it is handed. */
+const Markdown = ({ content }: { content: string }) => h("div", { "data-md": "" }, content);
+plugin.apply(host({
+  react: React, effect: (fn: () => unknown) => cleanups.push(fn()),
+  conversation: { registerMessage: (c: Registered) => { registered[c.id] = c; }, registerAccessory: (c: Registered) => { registered[c.id] = c; }, ui: { Markdown, Workspace: () => null } },
+  pages: { register() {} }, relay: { subscribe: nothing, snapshot: () => connection }, navigation: { open() {} }, host: {},
+}));
+const Card = present(registered["daily-card"]).component;
+const Form = present(registered["daily-form"]).component;
+
+async function render(element: ReactElement) {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  mounted.add(root);
+  await act(async () => root.render(element));
+  return { container, unmount: async () => { mounted.delete(root); await act(async () => root.unmount()); container.remove(); } };
+}
+/** The Markdown a card hands Buzz for a standup whose Today section is today, and the card itself. */
+async function card(today: string) {
+  const message = Object.freeze({ id: "m", channelId: DAILY, content: "**Today**\n" + today + "\n\n**Blockers**\nNone" });
+  const view = await render(h(Card, { message }));
+  const markdown = present(view.container.querySelector("[data-md]")).textContent;
+  const issues = [...view.container.querySelectorAll(".el-ticket a")].map((a) => a.textContent);
+  await view.unmount();
+  return { markdown, issues, message };
+}
+const shows = async (today: string, expected: string) => assert.equal((await card(today)).markdown, expected, today);
+
+const ISSUE = "https://linear.app/acme/issue/GRO-2993/fix-the-export";
+
+test("a Linear issue link reads as its key, and opens the same URL", async () => {
+  await shows("Ship " + ISSUE, "Ship [GRO-2993](" + ISSUE + ")");
+  await shows("Ship https://linear.app/acme/issue/gro-2993", "Ship [GRO-2993](https://linear.app/acme/issue/gro-2993)");
+  await shows("Ship " + ISSUE + "?comment=1#c", "Ship [GRO-2993](" + ISSUE + "?comment=1#c)");
+});
+
+test("an Intercom conversation link reads as Intercom #<id>, on each app host and conversation path", async () => {
+  const shapes = [
+    "https://app.intercom.com/a/inbox/abc123/inbox/conversation/215467",
+    "https://app.intercom.com/a/inbox/abc123/inbox/shared/all/conversation/215467",
+    "https://app.intercom.com/a/inbox/abc123/inbox/shared/unassigned/conversation/215467?view=List",
+    "https://app.intercom.com/a/inbox/abc123/inbox/view/7012/conversation/215467#part_id=comment-215467-1",
+    "https://app.intercom.com/a/inbox/abc123/inbox/admin/5541/conversation/215467",
+    "https://app.intercom.com/a/apps/abc123/conversations/215467",
+    "https://app.intercom.com/a/apps/abc123/inbox/inbox/all/conversations/215467",
+    "https://app.eu.intercom.com/a/inbox/abc123/inbox/shared/all/conversation/215467",
+    "https://app.au.intercom.com/a/apps/abc123/conversations/215467",
+  ];
+  for (const url of shapes) await shows("Answer " + url, "Answer [Intercom #215467](" + url + ")");
+});
+
+test("other Linear and Intercom links, and other sites, keep their text", async () => {
+  for (const url of [
+    "https://linear.app/acme/project/export-revamp-1a2b3c",
+    "https://linear.app/acme/view/my-issues-9f8e",
+    "https://linear.app/acme/document/release-notes-77aa",
+    "https://app.intercom.com/a/apps/abc123/settings/channels/email",
+    "https://app.intercom.com/a/inbox/abc123/inbox/search?query=export",
+    "https://app.intercom.com/a/inbox/abc123/inbox/shared/all",
+    "https://intercom.help/acme/articles/123-export",
+    "https://app.intercom.io/a/apps/abc123/conversations/215467",
+    "http://app.intercom.com/a/apps/abc123/conversations/215467",
+    "https://example.com/linear.app/acme/issue/GRO-2993",
+  ]) await shows("See " + url, "See " + url);
+});
+
+test("a <url> link reads as its short name too, and still lists no issue (its preview stays off)", async () => {
+  const { markdown, issues } = await card("Ship <" + ISSUE + ">");
+  assert.equal(markdown, "Ship [GRO-2993](" + ISSUE + ")");
+  assert.deepEqual(issues, [], "the Linear issues list reads the message as written");
+  const bare = await card("Ship " + ISSUE);
+  assert.deepEqual(bare.issues, ["GRO-2993"], "a bare link is listed as before");
+  await shows("Reply <https://app.intercom.com/a/apps/abc123/conversations/215467>",
+    "Reply [Intercom #215467](https://app.intercom.com/a/apps/abc123/conversations/215467)");
+});
+
+test("a link labelled with its own URL reads as its short name; a link labelled otherwise is kept", async () => {
+  await shows("Ship [" + ISSUE + "](" + ISSUE + ")", "Ship [GRO-2993](" + ISSUE + ")");
+  await shows("Ship [the export fix](" + ISSUE + ")", "Ship [the export fix](" + ISSUE + ")");
+  await shows("Ship [GRO-1](" + ISSUE + ")", "Ship [GRO-1](" + ISSUE + ")");
+  await shows("Ship [fix][1]\n\n[1]: " + ISSUE, "Ship [fix][1]\n\n[1]: " + ISSUE);
+});
+
+test("the same link twice reads as its short name both times", async () => {
+  await shows(ISSUE + " and again " + ISSUE, "[GRO-2993](" + ISSUE + ") and again [GRO-2993](" + ISSUE + ")");
+});
+
+test("links in code spans and code blocks are kept, and a link outside them still reads short", async () => {
+  await shows("Run `curl " + ISSUE + "` then " + ISSUE, "Run `curl " + ISSUE + "` then [GRO-2993](" + ISSUE + ")");
+  await shows("```\n" + ISSUE + "\n```", "```\n" + ISSUE + "\n```");
+  await shows("Plan:\n\n    " + ISSUE, "Plan:\n\n    " + ISSUE);
+});
+
+test("trailing punctuation stays outside the link, as Buzz's autolinks leave it", async () => {
+  await shows("Shipped " + ISSUE + ".", "Shipped [GRO-2993](" + ISSUE + ").");
+  await shows("Shipped " + ISSUE + ", then lunch", "Shipped [GRO-2993](" + ISSUE + "), then lunch");
+  await shows("Shipped (" + ISSUE + ")", "Shipped ([GRO-2993](" + ISSUE + "))");
+  await shows("Shipped " + ISSUE + "!?", "Shipped [GRO-2993](" + ISSUE + ")!?");
+  await shows("Is it " + ISSUE + "?", "Is it [GRO-2993](" + ISSUE + ")?");
+  await shows("**" + ISSUE + "**", "**[GRO-2993](" + ISSUE + ")**");
+});
+
+test("a URL with parentheses is written as <url> inside the labelled link, keeping the ) that closes its (", async () => {
+  const url = "https://app.intercom.com/a/apps/abc(1)/conversations/215467";
+  await shows("Answer " + url, "Answer [Intercom #215467](<" + url + ">)");
+  await shows("Answer (" + url + ");", "Answer ([Intercom #215467](<" + url + ">));");
+});
+
+test("the message itself is not changed", async () => {
+  const { message } = await card("Ship " + ISSUE);
+  assert.equal(message.content, "**Today**\nShip " + ISSUE + "\n\n**Blockers**\nNone");
+});
+
+test("the check-in dialog posts what the person typed, links as written", async () => {
+  const view = await render(h(Form, { session, scope: SCOPE, channelId: DAILY }));
+  await act(async () => present(view.container.querySelector(".el-daily-tools > button")).dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
+  const [today, , blockers] = view.container.querySelectorAll("textarea");
+  const setValue = (element: HTMLTextAreaElement | undefined, value: string) => {
+    present(present(Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")).set).call(element, value);
+    present(element).dispatchEvent(new window.Event("input", { bubbles: true }));
+  };
+  const typed = "Answer https://app.intercom.com/a/apps/abc123/conversations/215467 and " + ISSUE;
+  await act(async () => setValue(today, typed));
+  await act(async () => setValue(blockers, "None"));
+  assert.equal(present(today).value, typed);
+  const post = [...view.container.querySelectorAll("footer button")].at(-1);
+  await act(async () => present(post).dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
+  assert.deepEqual(sent, [[DAILY, "**Today**\n" + typed + "\n\n**Blockers**\nNone"]]);
+  await view.unmount();
+});
