@@ -652,6 +652,12 @@ var ROOT_ATTRIBUTES = [
 ];
 var SAVE_FAILED = "The choice applies now but could not be saved for the next launch.";
 var SETTINGS_FAILED = "Buzz could not open Settings → Plugins. Open it from Settings.";
+/** Compatibility details' coverage list: one line per group of host tokens, in this order. */
+var COVERAGE_COUNTS = [
+	["direct", "direct host tokens"],
+	["inherited", "inherited roles"],
+	["intentional", "intentional stock artwork/status palettes"]
+];
 /** A copy of a color map with key set to color, or without key when color is null. */
 function withColor(colors, key, color) {
 	const next = { ...colors };
@@ -792,6 +798,9 @@ function apply(ctx) {
 		else root.setAttribute(name, previous);
 		listeners.clear();
 	});
+	function sectionTitle(text) {
+		return h("h3", { "data-el-section-title": "" }, text);
+	}
 	function AppearanceControls({ active = () => true }) {
 		const [current, setCurrent] = React.useState(snapshot);
 		React.useEffect(() => {
@@ -878,7 +887,7 @@ function apply(ctx) {
 				gap: "12px",
 				color: "var(--neutral-12)"
 			}
-		}, h("h3", { "data-el-section-title": "" }, "Palette"), h("div", {
+		}, sectionTitle("Palette"), h("div", {
 			role: "group",
 			"aria-label": "Theme accent",
 			className: "el-theme-segments"
@@ -894,10 +903,10 @@ function apply(ctx) {
 		}, h(SyntaxCode, {
 			language: "ts",
 			code: "const ready = true;"
-		})), h("h3", { "data-el-section-title": "" }, lightMode ? "Theme colors when Dark mode is on" : "Theme colors in Dark mode"), stock ? h("p", { style: { margin: 0 } }, "Defaults come from Buzz. A color you pick here overrides it in Dark mode.") : null, h("ul", {
+		})), sectionTitle(lightMode ? "Theme colors when Dark mode is on" : "Theme colors in Dark mode"), stock ? h("p", { style: { margin: 0 } }, "Defaults come from Buzz. A color you pick here overrides it in Dark mode.") : null, h("ul", {
 			className: "el-theme-color-list",
 			"aria-label": "Theme colors"
-		}, THEME_COLOR_OPTIONS.map((option) => colorRow(option.id, option.label, current.appearance.colors[option.id], stock ? null : option.color, (color) => setThemeColor(option.id, color)))), h("h3", { "data-el-section-title": "" }, "Sidebar entries"), h("p", { style: { margin: 0 } }, "Color an entry's icon in the sidebar's Plugins section, on this device, in Light and Dark mode. To turn a plugin and its entries on or off, use ", navigation?.open ? h("button", {
+		}, THEME_COLOR_OPTIONS.map((option) => colorRow(option.id, option.label, current.appearance.colors[option.id], stock ? null : option.color, (color) => setThemeColor(option.id, color)))), sectionTitle("Sidebar entries"), h("p", { style: { margin: 0 } }, "Color an entry's icon in the sidebar's Plugins section, on this device, in Light and Dark mode. To turn a plugin and its entries on or off, use ", navigation?.open ? h("button", {
 			type: "button",
 			className: "el-theme-link",
 			onClick: openPluginSettings
@@ -923,7 +932,7 @@ function apply(ctx) {
 		}, current.diagnostics.unclassified.map((name) => h("li", { key: name }, name)))) : null, current.status === "active" ? h("p", null, `Dark override verified · ${TOKEN_COUNT} direct declarations`) : null, current.diagnostics?.unavailable ? h("p", null, "Host token inventory is unavailable in this WebView; full coverage cannot be claimed.") : h("ul", {
 			className: "el-theme-coverage",
 			"aria-label": "Host token coverage"
-		}, h("li", null, `${current.diagnostics?.direct.length ?? 0} direct host tokens`), h("li", null, `${current.diagnostics?.inherited.length ?? 0} inherited roles`), h("li", null, `${current.diagnostics?.intentional.length ?? 0} intentional stock artwork/status palettes`)), current.missing.length ? h("p", { role: "alert" }, `Missing computed tokens: ${current.missing.join(", ")}`) : null, h("p", { className: "el-theme-advisory" }, "Status roles use Enrich Layer's muted colors. Categorical, chart, media and decorative palettes intentionally stay distinct. Host token names are not a versioned theme API, and the stock palette can still flash before plugins load. Disable the plugin to restore stock tokens.")));
+		}, ...COVERAGE_COUNTS.map(([group, text]) => h("li", null, `${current.diagnostics?.[group].length ?? 0} ${text}`))), current.missing.length ? h("p", { role: "alert" }, `Missing computed tokens: ${current.missing.join(", ")}`) : null, h("p", { className: "el-theme-advisory" }, "Status roles use Enrich Layer's muted colors. Categorical, chart, media and decorative palettes intentionally stay distinct. Host token names are not a versioned theme API, and the stock palette can still flash before plugins load. Disable the plugin to restore stock tokens.")));
 	}
 	function ThemeIcon({ size = 20, strokeWidth = 2, ...props }) {
 		return h("svg", {

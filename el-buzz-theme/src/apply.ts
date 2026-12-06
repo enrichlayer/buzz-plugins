@@ -39,6 +39,13 @@ const ROOT_ATTRIBUTES = [MARK, STATUS, UNCLASSIFIED];
 const SAVE_FAILED = "The choice applies now but could not be saved for the next launch.";
 const SETTINGS_FAILED = "Buzz could not open Settings → Plugins. Open it from Settings.";
 
+/** Compatibility details' coverage list: one line per group of host tokens, in this order. */
+const COVERAGE_COUNTS: readonly (readonly ["direct" | "inherited" | "intentional", string])[] = [
+  ["direct", "direct host tokens"],
+  ["inherited", "inherited roles"],
+  ["intentional", "intentional stock artwork/status palettes"],
+];
+
 /** A copy of a color map with key set to color, or without key when color is null. */
 function withColor<Key extends string>(colors: Readonly<Partial<Record<Key, string>>>, key: Key, color: string | null): Partial<Record<Key, string>> {
   const next: Partial<Record<Key, string>> = { ...colors };
@@ -175,6 +182,9 @@ export function apply(ctx: Context): void {
     listeners.clear();
   });
 
+  function sectionTitle(text: string): ReactNode {
+    return h("h3", { "data-el-section-title": "" }, text);
+  }
   // One implementation for both the Settings card and the Appearance page.
   function AppearanceControls({ active = () => true }: AppearanceControlsProps) {
     const [current, setCurrent] = React.useState(snapshot);
@@ -241,7 +251,7 @@ export function apply(ctx: Context): void {
     return h(
       "section",
       { "data-el-theme-settings": "", style: { display: "grid", gap: "12px", color: "var(--neutral-12)" } },
-      h("h3", { "data-el-section-title": "" }, "Palette"),
+      sectionTitle("Palette"),
       h("div", { role: "group", "aria-label": "Theme accent", className: "el-theme-segments" },
         // Buzz's own accent is hidden while Enrich Layer is active, so its chip is an empty ring.
         ...ACCENT_CHOICES.map((option) => accentChoice(option.label, option.value,
@@ -255,12 +265,12 @@ export function apply(ctx: Context): void {
           : "Dark mode uses Enrich Layer neutrals and a pink keyboard focus ring."),
       h("pre", { "aria-label": "Syntax preview", style: { margin: 0, background: "var(--neutral-2)" } },
         h(SyntaxCode, { language: "ts", code: "const ready = true;" })),
-      h("h3", { "data-el-section-title": "" }, lightMode ? "Theme colors when Dark mode is on" : "Theme colors in Dark mode"),
+      sectionTitle(lightMode ? "Theme colors when Dark mode is on" : "Theme colors in Dark mode"),
       stock ? h("p", { style: { margin: 0 } }, "Defaults come from Buzz. A color you pick here overrides it in Dark mode.") : null,
       h("ul", { className: "el-theme-color-list", "aria-label": "Theme colors" },
         THEME_COLOR_OPTIONS.map((option) => colorRow(option.id, option.label,
           current.appearance.colors[option.id], stock ? null : option.color, (color) => setThemeColor(option.id, color)))),
-      h("h3", { "data-el-section-title": "" }, "Sidebar entries"),
+      sectionTitle("Sidebar entries"),
       h("p", { style: { margin: 0 } },
         "Color an entry's icon in the sidebar's Plugins section, on this device, in Light and Dark mode. To turn a plugin and its entries on or off, use ",
         navigation?.open
@@ -289,9 +299,7 @@ export function apply(ctx: Context): void {
         current.diagnostics?.unavailable
           ? h("p", null, "Host token inventory is unavailable in this WebView; full coverage cannot be claimed.")
           : h("ul", { className: "el-theme-coverage", "aria-label": "Host token coverage" },
-            h("li", null, `${current.diagnostics?.direct.length ?? 0} direct host tokens`),
-            h("li", null, `${current.diagnostics?.inherited.length ?? 0} inherited roles`),
-            h("li", null, `${current.diagnostics?.intentional.length ?? 0} intentional stock artwork/status palettes`)),
+            ...COVERAGE_COUNTS.map(([group, text]) => h("li", null, `${current.diagnostics?.[group].length ?? 0} ${text}`))),
         current.missing.length ? h("p", { role: "alert" }, `Missing computed tokens: ${current.missing.join(", ")}`) : null,
         h("p", { className: "el-theme-advisory" }, "Status roles use Enrich Layer's muted colors. Categorical, chart, media and decorative palettes intentionally stay distinct. Host token names are not a versioned theme API, and the stock palette can still flash before plugins load. Disable the plugin to restore stock tokens."),
       ),
