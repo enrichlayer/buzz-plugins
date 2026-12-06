@@ -56,6 +56,16 @@ var ANIMATED_KEEP_BYTES = 1048576;
 var ENCODE_QUALITY = .82;
 /** How long a page refresh keeps bytes it could not cache, for the card it serves to take over. */
 var HANDOVER_MS = 2e3;
+/**
+* The channels a person chose for link preview cards, per community (Buzz's `origin:viewer` partition): quiet or
+* not, by channel id. At most MAX_QUIET_CHOICES channels per community and MAX_QUIET_COMMUNITIES communities, the
+* least recently changed leaving first, in at most MAX_QUIET_STORE_CHARS JSON characters.
+*/
+var QUIET_STORE_KEY = "enrichlayer.unfurl.quiet.v1";
+/** EL Hub's team defaults (docs/cross-plugin-contract.md): `unfurl.quietChannels` names channels with no cards. */
+var TEAM_DEFAULTS_KEY = "enrichlayer.team-defaults.v1";
+/** The same-document event EL Hub dispatches when it writes TEAM_DEFAULTS_KEY (`storage` covers other windows). */
+var TEAM_DEFAULTS_EVENT = "enrichlayer.team-defaults";
 // src/site-icons.ts
 /**
 * Marks for the most common sites, drawn in a 16 × 16 box: one path each, in the site's colour, or in Buzz's
@@ -131,6 +141,9 @@ function isInteger(value) {
 */
 function isFiniteNumber(value) {
 	return Number.isFinite(value);
+}
+function list(value) {
+	return Array.isArray(value) ? value : [];
 }
 /** `value?.[key]` for any value: an object's (or an array's) field, else undefined. */
 function fieldOf(value, key) {
@@ -1428,6 +1441,53 @@ function readsPages(host) {
 function linkPreviews(ctx) {
 	return ctx.conversation;
 }
+/** Whether ctx.conversation can register link renderers (absent on Buzz before 1.0.11). */
+function hasLinkRenderers(conversation) {
+	return typeof fieldOf(conversation, "registerLink") === "function";
+}
+/**
+* Buzz's service `name` from its registry (ctx.reflect.get), or undefined. An optional service: unfurl does not
+* inject it, so Buzz never waits for it before activating the plugin, and a build without it reads as none.
+*/
+function optionalService(ctx, name) {
+	try {
+		return ctx.reflect?.get?.(name);
+	} catch {
+		return;
+	}
+}
+/** Whether a registry value has snapshot() and subscribe(): their shapes are Buzz's, unchecked beyond that. */
+function isWatched(value) {
+	return typeof fieldOf(value, "snapshot") === "function" && typeof fieldOf(value, "subscribe") === "function";
+}
+/** ctx.reflect.get("navigation"), when this Buzz has it. */
+function navigationService(ctx) {
+	const service = optionalService(ctx, "navigation");
+	return isWatched(service) ? service : null;
+}
+/** ctx.reflect.get("relay"), when this Buzz has it. */
+function relayService(ctx) {
+	const service = optionalService(ctx, "relay");
+	return isWatched(service) ? service : null;
+}
+/** Whether a registry value is Buzz's Settings cards: register is checked, its contract is Buzz's. */
+function isSettingsCards(value) {
+	return typeof fieldOf(value, "register") === "function";
+}
+/** ctx.reflect.get("settingsCards"), when this Buzz has it. */
+function settingsCardsService(ctx) {
+	const service = optionalService(ctx, "settingsCards");
+	return isSettingsCards(service) ? service : null;
+}
+/** Whether a registry value has Buzz's Switch: its props are Buzz's, unchecked. */
+function hasSwitch(value) {
+	return typeof fieldOf(value, "Switch") === "function";
+}
+/** ctx.reflect.get("ui"), Buzz's own controls, when this Buzz has its Switch. */
+function switchUi(ctx) {
+	const service = optionalService(ctx, "ui");
+	return hasSwitch(service) ? service : null;
+}
 // src/runtime.ts
 function createRuntime({ ctx, now, imageCache, store, pages, siteIcons, owners }) {
 	/** Buzz's host as unfurl reads it, read when used as `ctx.host` was. */
@@ -1758,6 +1818,312 @@ function createRuntime({ ctx, now, imageCache, store, pages, siteIcons, owners }
 		holdImage
 	};
 }
+// src/intercom.ts
+/** Intercom's app hosts: app.intercom.com and its EU and Australian regions. */
+var INTERCOM_HOST = /^app(?:\.(?:eu|au))?\.intercom\.com$/;
+/**
+* The paths of an Intercom conversation, its id last: /a/inbox/<app>/inbox[/shared/all, /view/<n>, /admin/<n>, ...]/
+* conversation/<id>, /a/apps/<app>/conversations/<id>, and the older /a/apps/<app>/inbox/.../conversation(s)/<id>.
+*/
+var INTERCOM_CONVERSATION = /^\/a\/(?:inbox\/[^/]+\/inbox(?:\/[^/]+){0,2}\/conversation|apps\/[^/]+\/conversations|apps\/[^/]+\/inbox(?:\/[^/]+){0,3}\/conversations?)\/(\d+)\/?$/;
+/** The id of the Intercom conversation `value` links to (https, an Intercom app host, a conversation path), or null. */
+function intercomConversationId(value) {
+	if (typeof value !== "string") return null;
+	let url;
+	try {
+		url = new URL(value);
+	} catch {
+		return null;
+	}
+	if (url.protocol !== "https:" || !INTERCOM_HOST.test(url.hostname)) return null;
+	return INTERCOM_CONVERSATION.exec(url.pathname)?.[1] ?? null;
+}
+/** The text an Intercom conversation link reads as, or the link itself for any other URL. */
+function intercomLinkText(url) {
+	const id = intercomConversationId(url);
+	return id === null ? url : "Intercom #" + id;
+}
+// src/quiet.ts
+/** A stored community partition or channel id: a non-empty string of at most MAX_QUIET_KEY characters. */
+function isQuietKey(value) {
+	return typeof value === "string" && value.length > 0 && value.length <= 512;
+}
+/** The person's choices in `storage`; anything malformed is dropped, and at most the caps are kept (the newest). */
+function readQuietChoices(storage) {
+	const choices = /* @__PURE__ */ new Map();
+	const saved = readStoredJson(QUIET_STORE_KEY, storage);
+	if (!isObject(saved) || saved.v !== 1) return choices;
+	for (const community of list(saved.scopes).slice(-20)) {
+		if (!Array.isArray(community) || !isQuietKey(community[0])) continue;
+		const channels = /* @__PURE__ */ new Map();
+		for (const entry of list(community[1]).slice(-200)) {
+			if (!Array.isArray(entry) || !isQuietKey(entry[0]) || typeof entry[1] !== "boolean") continue;
+			channels.delete(entry[0]);
+			channels.set(entry[0], entry[1]);
+		}
+		if (!channels.size) continue;
+		choices.delete(community[0]);
+		choices.set(community[0], channels);
+	}
+	return choices;
+}
+/**
+* Writes `choices` to `storage`, least recently changed communities first, dropping the oldest communities until it
+* fits MAX_QUIET_STORE_CHARS. False when storage refused it (the choices then last for this session).
+*/
+function writeQuietChoices(storage, choices) {
+	for (;;) {
+		const value = JSON.stringify({
+			v: 1,
+			scopes: [...choices].map(([scope, channels]) => [scope, [...channels]])
+		});
+		const oldest = choices.keys().next();
+		if (value.length > 5e4 && choices.size > 1 && !oldest.done) {
+			choices.delete(oldest.value);
+			continue;
+		}
+		return storage ? writeStored(QUIET_STORE_KEY, value, storage) : false;
+	}
+}
+/** EL Hub's team default: the channel names in `unfurl.quietChannels`, or none when it is absent or malformed. */
+function readTeamQuietChannels(storage) {
+	const names = fieldOf(fieldOf(readStoredJson(TEAM_DEFAULTS_KEY, storage), "unfurl"), "quietChannels");
+	if (!Array.isArray(names)) return [];
+	return names.filter((name) => typeof name === "string" && name.length > 0 && name.length <= 200).slice(0, 100);
+}
+/** A relay snapshot's community partition (`origin:viewer`, as Buzz builds it), or undefined. */
+function relayScope(snapshot) {
+	if (snapshot.scope !== void 0) return snapshot.scope;
+	return snapshot.origin && snapshot.viewer ? snapshot.origin + ":" + snapshot.viewer : void 0;
+}
+/** Whether the settings card lists a channel: a channel or forum the person is in, not a DM, Solo chat or huddle. */
+function listedInSettings(channel) {
+	const type = channel.channelType;
+	return (type === void 0 || type === "stream" || type === "forum") && !channel.hidden && !channel.huddle && !channel.archived && channel.viewerMembership?.joined !== false && channel.name.length > 0;
+}
+function createQuietChannels({ storage, events, navigation, relay }) {
+	let choices = readQuietChoices(storage);
+	let team = readTeamQuietChannels(storage);
+	/** False once storage is missing or refused a choice: the choices in memory then hold for this session. */
+	let stored = storage !== null;
+	/** Reads the person's choices and the team default again from storage (choices only while it holds them). */
+	function reread() {
+		if (stored) choices = readQuietChoices(storage);
+		team = readTeamQuietChannels(storage);
+	}
+	const listeners = /* @__PURE__ */ new Set();
+	/** Set while anything listens: storage events keep `choices` and `team` current only then. */
+	let detach = null;
+	const notify = () => {
+		for (const listener of [...listeners]) listener();
+	};
+	/** With nothing listening, storage may have changed unseen: read it again before answering. */
+	function current() {
+		if (!detach) reread();
+	}
+	/** The conversation this window shows, or null for anything else (or a Buzz without navigation). */
+	function shown() {
+		try {
+			const target = navigation()?.snapshot().entry.target;
+			if (target?.kind !== "conversation") return null;
+			const scope = target.scope.communityOrigin + ":" + target.scope.viewer;
+			return isQuietKey(target.channelId) && isQuietKey(scope) ? {
+				scope,
+				channelId: target.channelId
+			} : null;
+		} catch {
+			return null;
+		}
+	}
+	/** The name of channel `channelId` of community `scope`, when Buzz's relay is connected to that community. */
+	function channelName(scope, channelId) {
+		try {
+			const snapshot = relay()?.snapshot();
+			if (!snapshot || relayScope(snapshot) !== scope) return void 0;
+			const channels = snapshot.session.channels;
+			return (channels.get?.(channelId) ?? channels.list().channels.find((channel) => channel.id === channelId))?.name;
+		} catch {
+			return;
+		}
+	}
+	/** Whether a channel is quiet: the person's choice, else whether the team default names it. */
+	function quiet(scope, channelId, name) {
+		const chosen = choices.get(scope)?.get(channelId);
+		if (chosen !== void 0) return chosen;
+		if (!team.length) return false;
+		const known = name();
+		return known !== void 0 && team.includes(known);
+	}
+	function here() {
+		const place = shown();
+		if (!place) return false;
+		current();
+		return quiet(place.scope, place.channelId, () => channelName(place.scope, place.channelId));
+	}
+	/** Listens to storage, EL Hub, navigation and the relay's channel list while anything listens here. */
+	function attach() {
+		reread();
+		const stops = [];
+		if (events) {
+			const onStorage = (event) => {
+				const key = fieldOf(event, "key");
+				if (key !== null && key !== "enrichlayer.unfurl.quiet.v1" && key !== "enrichlayer.team-defaults.v1") return;
+				if (key !== "enrichlayer.team-defaults.v1" && stored) choices = readQuietChoices(storage);
+				if (key !== "enrichlayer.unfurl.quiet.v1") team = readTeamQuietChannels(storage);
+				notify();
+			};
+			const onTeamDefaults = () => {
+				team = readTeamQuietChannels(storage);
+				notify();
+			};
+			events.addEventListener("storage", onStorage);
+			events.addEventListener(TEAM_DEFAULTS_EVENT, onTeamDefaults);
+			stops.push(() => {
+				events.removeEventListener("storage", onStorage);
+				events.removeEventListener(TEAM_DEFAULTS_EVENT, onTeamDefaults);
+			});
+		}
+		try {
+			const nav = navigation();
+			if (nav) stops.push(nav.subscribe(notify));
+		} catch {}
+		let session;
+		let stopList;
+		const followSession = (source) => {
+			try {
+				const next = source.snapshot().session;
+				if (next === session) return;
+				stopList?.();
+				session = next;
+				stopList = next.channels.subscribeList(notify);
+			} catch {
+				stopList = void 0;
+			}
+		};
+		try {
+			const source = relay();
+			if (source) {
+				followSession(source);
+				stops.push(source.subscribe(() => {
+					followSession(source);
+					notify();
+				}));
+			}
+		} catch {}
+		stops.push(() => stopList?.());
+		return () => {
+			for (const stop of stops) try {
+				stop();
+			} catch {}
+		};
+	}
+	function subscribe(listener) {
+		listeners.add(listener);
+		if (!detach) detach = attach();
+		return () => {
+			listeners.delete(listener);
+			if (listeners.size || !detach) return;
+			detach();
+			detach = null;
+		};
+	}
+	function settingsView() {
+		current();
+		try {
+			const snapshot = relay()?.snapshot();
+			const scope = snapshot ? relayScope(snapshot) : void 0;
+			if (!snapshot || !scope || !isQuietKey(scope)) return { kind: "offline" };
+			const listed = snapshot.session.channels.list();
+			const rows = listed.channels.filter(listedInSettings).map((channel) => ({
+				id: channel.id,
+				name: channel.name,
+				quiet: quiet(scope, channel.id, () => channel.name),
+				chosen: choices.get(scope)?.has(channel.id) === true,
+				teamDefault: team.includes(channel.name)
+			})).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+			if (!rows.length && listed.status !== "ready") return { kind: "loading" };
+			return {
+				kind: "ready",
+				scope,
+				rows
+			};
+		} catch {
+			return { kind: "offline" };
+		}
+	}
+	function choose(scope, channelId, isQuiet) {
+		if (!isQuietKey(scope) || !isQuietKey(channelId)) return;
+		if (stored) choices = readQuietChoices(storage);
+		const channels = choices.get(scope) ?? /* @__PURE__ */ new Map();
+		channels.delete(channelId);
+		channels.set(channelId, isQuiet);
+		for (const oldest of channels.keys()) {
+			if (channels.size <= 200) break;
+			channels.delete(oldest);
+		}
+		choices.delete(scope);
+		choices.set(scope, channels);
+		for (const oldest of choices.keys()) {
+			if (choices.size <= 20) break;
+			choices.delete(oldest);
+		}
+		if (!writeQuietChoices(storage, choices)) stored = false;
+		notify();
+	}
+	return {
+		here,
+		subscribe,
+		settingsView,
+		choose
+	};
+}
+// src/settings-card.ts
+/** What the card says first: what the switches do, and where they apply. */
+var QUIET_SETTINGS_INTRO = "No link preview cards in the channels switched on here, for you on this device. It applies to the channel you have open and its threads: where a channel's messages show elsewhere, such as on a plugin's page, cards still show.";
+/** The line under a channel the team default names. */
+function teamDefaultHint(row) {
+	if (!row.teamDefault) return null;
+	return row.chosen ? "Team default: no previews" : "Quiet by team default";
+}
+/** The Settings card's component: re-drawn whenever a choice, the team default or the channel list changes. */
+function createQuietSettings(react, quiet, ui, loadChannels) {
+	const { createElement: h, useEffect, useId, useState } = react;
+	const { Switch } = ui;
+	function ChannelRow({ row, scope, id }) {
+		const hint = teamDefaultHint(row);
+		return h("div", {
+			className: "el-unfurl-settings-row",
+			"data-channel": row.id
+		}, h("span", { className: "el-unfurl-settings-text" }, h("label", {
+			className: "el-unfurl-settings-name",
+			htmlFor: id,
+			dir: "auto"
+		}, row.name), hint && h("span", { className: "el-unfurl-settings-hint" }, hint)), h(Switch, {
+			id,
+			"aria-label": "No link previews in " + row.name,
+			checked: row.quiet,
+			onCheckedChange: (checked) => quiet.choose(scope, row.id, checked)
+		}));
+	}
+	function QuietChannelsSettings() {
+		const [, setVersion] = useState(0);
+		const prefix = useId();
+		useEffect(() => quiet.subscribe(() => setVersion((version) => version + 1)), []);
+		useEffect(loadChannels, []);
+		const view = quiet.settingsView();
+		const note = (text) => h("p", { className: "el-unfurl-settings-note" }, text);
+		return h("section", {
+			className: "el-unfurl-settings",
+			"aria-label": "Channels without link previews"
+		}, h("p", { className: "el-unfurl-settings-intro" }, QUIET_SETTINGS_INTRO), view.kind === "offline" ? note("Your channels show here once Buzz is connected to this community.") : view.kind === "loading" ? note("Loading channels…") : !view.rows.length ? note("No channels yet.") : h("div", { className: "el-unfurl-settings-group" }, view.rows.map((row) => h(ChannelRow, {
+			key: row.id,
+			row,
+			scope: view.scope,
+			id: prefix + "-" + row.id
+		}))));
+	}
+	return QuietChannelsSettings;
+}
 // src/styles.ts
 var CARD_CSS = `
 .el-unfurl-card {
@@ -1843,10 +2209,35 @@ var CARD_CSS = `
   .el-unfurl-line, .el-unfurl-pending, .el-unfurl-media > [data-placeholder] { animation: none; }
 }
 `;
+var SETTINGS_CSS = `
+.el-unfurl-settings { display: grid; gap: var(--space-4, 1rem); min-width: 0; }
+.el-unfurl-settings-intro, .el-unfurl-settings-note {
+  margin: 0; color: var(--text-subtle, #525252);
+  font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4285714285714286);
+}
+.el-unfurl-settings-group {
+  min-width: 0; overflow-wrap: anywhere; padding: 0 var(--space-4, 1rem);
+  border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem);
+}
+.el-unfurl-settings-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: var(--space-4, 1rem); min-width: 0; padding: var(--space-3, .75rem) 0;
+}
+.el-unfurl-settings-row + .el-unfurl-settings-row { border-top: 1px solid var(--border-standard, #e8e8e8); }
+.el-unfurl-settings-text { display: grid; gap: var(--space-half, .125rem); min-width: 0; }
+.el-unfurl-settings-name {
+  color: var(--text-standard, #0f0f0f); cursor: pointer;
+  font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4285714285714286);
+}
+.el-unfurl-settings-hint {
+  color: var(--text-subtle, #525252);
+  font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333);
+}
+`;
 // src/apply.ts
 function apply(ctx) {
 	announceVersion();
-	const { createElement, useEffect, useRef, useState } = ctx.react;
+	const { createElement, useEffect, useId, useRef, useState, useSyncExternalStore } = ctx.react;
 	const now = () => Date.now();
 	const storage = localStorageOrUndefined() ?? null;
 	const imageCache = storage ? openImageCache() : null;
@@ -1899,7 +2290,7 @@ function apply(ctx) {
 	store.reconcile().catch(() => {});
 	if (typeof document !== "undefined") {
 		const sheet = document.createElement("style");
-		sheet.textContent = CARD_CSS;
+		sheet.textContent = CARD_CSS + SETTINGS_CSS;
 		document.head.append(sheet);
 		ctx.effect?.(() => () => sheet.remove());
 	}
@@ -1910,14 +2301,24 @@ function apply(ctx) {
 		useState
 	}, runtime);
 	const h = createElement;
-	if (typeof ctx.host?.readPage === "function") linkPreviews(ctx).registerLinkPreview({
+	const host = ctx.host;
+	const quiet = createQuietChannels({
+		storage,
+		events: typeof globalThis.window?.addEventListener === "function" ? globalThis.window : null,
+		navigation: () => navigationService(ctx),
+		relay: () => relayService(ctx)
+	});
+	/** Whether cards are quiet in the conversation this window shows, read in the first render and kept current. */
+	const useQuiet = () => useSyncExternalStore(quiet.subscribe, quiet.here, quiet.here);
+	if (typeof host?.readPage === "function") linkPreviews(ctx).registerLinkPreview({
 		id: "pages",
 		title: "Web pages",
 		order: 100,
 		matches: previewsPage,
 		component({ url, open }) {
+			const quietHere = useQuiet();
 			const pageKey = previewsPage(url) ? normalisePageUrl(url) : null;
-			return pageKey ? h(PageCard, {
+			return pageKey && !quietHere ? h(PageCard, {
 				key: pageKey,
 				pageKey,
 				url,
@@ -1931,8 +2332,9 @@ function apply(ctx) {
 		order: -10,
 		matches: (url) => postId(url) !== null,
 		component({ url, open }) {
+			const quietHere = useQuiet();
 			const id = postId(url);
-			return id ? h(PostCard, {
+			return id && !quietHere ? h(PostCard, {
 				key: id,
 				id,
 				url,
@@ -1940,6 +2342,32 @@ function apply(ctx) {
 			}) : null;
 		}
 	});
+	const conversation = ctx.conversation;
+	if (hasLinkRenderers(conversation)) conversation.registerLink({
+		id: "intercom",
+		title: "Intercom conversations",
+		matches: (url) => intercomConversationId(url) !== null,
+		component: ({ url }) => intercomLinkText(url)
+	});
+	const cards = settingsCardsService(ctx);
+	const ui = switchUi(ctx);
+	if (cards && ui) {
+		const loadChannels = () => {
+			try {
+				relayService(ctx)?.snapshot().session.channels.ensureList();
+			} catch {}
+		};
+		cards.register({
+			id: "quiet-channels",
+			title: "el-unfurl link previews",
+			component: createQuietSettings({
+				createElement,
+				useEffect,
+				useId,
+				useState
+			}, quiet, ui, loadChannels)
+		});
+	}
 }
 // src/index.ts
 var inject = [
