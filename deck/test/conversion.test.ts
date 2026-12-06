@@ -4,37 +4,53 @@
 // original file (UPDATE_DECK_SNAPSHOTS=1 node --test deck/test/conversion.test.mjs rewrites them; never do that to make a
 // converted build pass).
 import test, { mock } from "node:test";
+import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
+import type { Context, Host } from "@buzz/author";
 import React from "react";
+import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
-import * as deck from "../plugin.js";
-import * as F from "./conversion-fixtures.mjs";
+import * as deck from "./plugin.ts";
+import * as F from "./conversion-fixtures.ts";
+
+/** value, failing the test when it is missing (where the test expects it present). */
+function present<T>(value: T | null | undefined): T {
+  assert.ok(value !== null && value !== undefined, "expected a value");
+  return value;
+}
+/** An Intl formatter's constructor as the test replaces it: called with new, with its prototype and supportedLocalesOf. */
+type PinnedFormat = { new (locales?: Intl.LocalesArgument, options?: object): object; prototype: object; supportedLocalesOf: (locales: Intl.LocalesArgument) => string[] };
 
 // One clock, time zone and locale for every run: rendered times and numbers must not depend on the machine.
 process.env.TZ = "UTC";
 mock.timers.enable({ apis: ["Date"], now: F.NOW });
-for (const name of ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]) {
+const dateMethods: ("toLocaleString" | "toLocaleDateString" | "toLocaleTimeString")[] = ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"];
+for (const name of dateMethods) {
   const original = Date.prototype[name];
-  Date.prototype[name] = function (locales, options) { return original.call(this, locales ?? "en-US", { timeZone: "UTC", ...options }); };
+  Date.prototype[name] = function (this: Date, locales?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions) { return original.call(this, locales ?? "en-US", { timeZone: "UTC", ...options }); };
 }
 {
   const original = Number.prototype.toLocaleString;
-  Number.prototype.toLocaleString = function (locales, options) { return original.call(this, locales ?? "en-US", options); };
-  for (const [name, defaults] of [["NumberFormat", {}], ["DateTimeFormat", { timeZone: "UTC" }]]) {
-    const Original = Intl[name];
-    const pinned = function (locales, options) { return new Original(locales ?? "en-US", { ...defaults, ...options }); };
+  Number.prototype.toLocaleString = function (this: number, locales?: Intl.LocalesArgument, options?: Intl.NumberFormatOptions) { return original.call(this, locales ?? "en-US", options); };
+  // Intl's constructors replaced by name: Intl declares no index, so the test reads and writes it as a record of them.
+  const intl = Intl as unknown as Record<string, PinnedFormat>;
+  const formats: [string, object][] = [["NumberFormat", {}], ["DateTimeFormat", { timeZone: "UTC" }]];
+  for (const [name, defaults] of formats) {
+    const Original = present(intl[name]);
+    // A function called with new: TypeScript types a plain function as callable only, so it is read as a constructor.
+    const pinned = function (locales?: Intl.LocalesArgument, options?: object) { return new Original(locales ?? "en-US", { ...defaults, ...options }); } as unknown as PinnedFormat;
     pinned.prototype = Original.prototype;
     pinned.supportedLocalesOf = Original.supportedLocalesOf.bind(Original);
-    Intl[name] = pinned;
+    intl[name] = pinned;
   }
 }
 
-const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const SNAPSHOTS = new URL("./conversion-snapshots/", import.meta.url);
-function matchSnapshot(name, html) {
+function matchSnapshot(name: string, html: string) {
   const text = `${html.replace(/></g, ">\n<")}\n`;
   const file = new URL(`${name}.html`, SNAPSHOTS);
   if (process.env.UPDATE_DECK_SNAPSHOTS) {
@@ -46,18 +62,18 @@ function matchSnapshot(name, html) {
   assert.equal(text, readFileSync(file, "utf8"), `${name}.html`);
 }
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function settle(rounds = 15) {
   for (let i = 0; i < rounds; i += 1) await React.act(async () => { await wait(1); });
 }
-async function click(element) {
+async function click(element: Element | null | undefined) {
   assert.ok(element, "element to click");
   await React.act(async () => { element.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); });
   await settle();
 }
-async function type(element, value) {
+async function type(element: Element | null | undefined, value: string) {
   assert.ok(element, "field to fill");
-  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value").set;
+  const setter = present(Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")?.set);
   await React.act(async () => {
     setter.call(element, value);
     element.dispatchEvent(new window.Event("input", { bubbles: true }));
@@ -65,29 +81,99 @@ async function type(element, value) {
   });
   await settle(3);
 }
-const byText = (root, selector, text) => [...root.querySelectorAll(selector)].find((element) => element.textContent.trim() === text);
+const byText = (root: ParentNode, selector: string, text: string) => [...root.querySelectorAll(selector)].find((element) => element.textContent?.trim() === text);
 
 /** Every host command and process the Buzz harness below was asked for, across all tests (checked by the last test). */
-const hostIdsUsed = new Set();
+const hostIdsUsed = new Set<string>();
+
+/** A relay event a test hands the fake session, which its read returns. */
+type FakeEvent = Readonly<{ id: string; kind: number; created_at: number; tags: readonly (readonly string[])[]; content: string }>;
+/** What the fake session is made of: its agent activity, channels and readable events. */
+type SessionOptions = Readonly<{ feed?: object | null; channelRows?: readonly Readonly<{ id: string }>[]; events?: readonly FakeEvent[] }>;
+/** A relay read's filter, as far as the fake session reads it. */
+type Filter = Readonly<{ ids?: readonly string[] }>;
+/** A request's payload as the tests read it: any field, and the fields of the nested objects they check. */
+type Payload = Readonly<{ [field: string]: unknown; review?: Readonly<{ [field: string]: unknown }>; session?: Readonly<{ [field: string]: unknown }> }>;
+/** A request line the plugin writes to a sidecar: refreshTopic, the one action whose payload the fake reads, has a topic. */
+type Request = Payload & Readonly<{ t: string; id: string; action: string; topic: string }>;
+/** A sidecar's reply to an action: its data or error, its message, and progress frames sent before it. */
+type Reply = Readonly<{ data?: unknown; error?: string; message?: string; lines?: readonly object[] }>;
+/** How a one-shot process ends: its exit code and output. */
+type ProcessResult = Readonly<{ code?: number | null; stdout?: string; stderr?: string }>;
+/** What host.spawn is given: arguments and the output listeners. */
+type SpawnOptions = Readonly<{ args?: readonly string[]; onStdout?: (chunk: string) => void; onStderr?: (chunk: string) => void }>;
+/** A call the fake Buzz recorded: runCommand, spawn, action, process or kill, the command or process id, and what came
+ * with it (an input, arguments, an action and its payload). */
+type Call = readonly [kind: string, id: string, detail?: unknown, payload?: Payload | string];
+/** What a test hands the fake Buzz. */
+type Scenario = Readonly<{
+  storage?: Readonly<Record<string, string>>;
+  topics?: Readonly<Record<string, unknown>>;
+  actions?: Readonly<Record<string, (payload: Payload) => Reply>>;
+  processes?: Readonly<Record<string, (args: readonly string[], input: string) => ProcessResult | Promise<ProcessResult>>>;
+  daemonStatus?: string | null;
+  readyFailure?: string;
+  session?: ReturnType<typeof fakeSession>;
+  sessionOptions?: SessionOptions;
+  relaySnapshot?: object;
+  relay?: false;
+  panels?: Readonly<Record<string, ComponentType<never>>>;
+  navigationStatus?: string;
+}>;
+/** What apply registers, as the tests read it. */
+type RegisteredPage = Readonly<{ id: string; title: string; icon: string; primary?: boolean; route: Readonly<{ version: number; validate: (params: unknown) => boolean }>; component: ComponentType<object> }>;
+type RegisteredPanel = Readonly<{ id: string; title: string; matches: (target: string) => boolean; component: ComponentType<object>; channelLauncher?: ComponentType<object>; channelPlacement?: string }>;
+type RegisteredMessage = Readonly<{ id: string; title: string; matches: (message: object) => boolean; component: ComponentType<object> }>;
+type Registered = { pages: RegisteredPage[]; panels: RegisteredPanel[]; messages: RegisteredMessage[]; effects: (() => void)[] };
+
+// The fakes hand apply only the services the plugin reads; Buzz's Context type is the whole host. (Named asContext:
+// the harness's fake host service is `host`.)
+const asContext = (services: object): Context => services as Context;
+/** A recorded request's payload, failing the test when it is not one (where the test reads its fields). */
+function payload(value: Payload | string | undefined): Payload {
+  assert.ok(typeof value === "object", "expected a request payload");
+  return value;
+}
+/** The props a decision feed panel gets in these tests: where it hands its snapshot, and whose decisions. */
+type FeedProps = Readonly<{ onSnapshot: (snapshot: object) => void; audience?: string }>;
+// A fixture as a function receives it from outside (el-deck's JSON, Buzz's relay and messages): it may break the
+// declared types on purpose, as such input can, and the function checks it itself.
+const fromOutside = <T>(value: unknown): T => value as T;
+/** A relay snapshot as these tests write one, valid or not. */
+type Connection = Readonly<{ status?: string; scope?: string; session?: Readonly<{ viewer?: string }> }> | undefined;
+// A fake Buzz host or Operator controller: only the members the plugin calls; Buzz's types describe the whole service.
+const asHost = (fake: object): Host => fake as Host;
+const asController = (fake: object): DeckController => fake as DeckController;
+/** The plugin's Operator controller, as createDeckController returns it. */
+type DeckController = ReturnType<typeof deck.createDeckController>;
+/** A thrown Error, failing the test when it is something else (where the test reads its fields). */
+function thrown(error: unknown): Error & Readonly<{ runtimeProblem?: unknown; frame?: Readonly<{ ok?: unknown }> }> {
+  assert.ok(error instanceof Error, "expected an Error");
+  return error;
+}
+/** A fake process's listeners, which a test's behaviour writes to. */
+type ProcessListeners = Readonly<{ onStdout: (chunk: string) => void; onStderr: (chunk: string) => void }>;
+// globalThis, whose jsdom globals each test sets and deletes by name.
+const globals: { [name: string]: unknown } = globalThis;
 
 /** A relay session with channels, agent activity, profiles, thread readers and event reads. */
-function fakeSession({ feed = F.agentFeed, channelRows = F.channels, events = [] } = {}) {
+function fakeSession({ feed = F.agentFeed, channelRows = F.channels, events = [] }: SessionOptions = {}) {
   const directory = { status: "ready", channels: channelRows };
-  const profiles = { get: (id) => (id === F.AGENT ? { name: "Coder" } : undefined) };
+  const profiles = { get: (id: string) => (id === F.AGENT ? { name: "Coder" } : undefined) };
   return {
     viewer: F.VIEWER,
     agentActivity: { subscribe: () => () => {}, snapshot: () => feed, activate: () => () => {} },
     channels: {
       list: () => directory, subscribeList: () => () => {}, ensureList: () => {},
       window: () => ({ rows: [{ id: F.THREAD, content: "\nCached thread title\nmore" }] }),
-      get: (id) => directory.channels.find((row) => row.id === id), resolve: async () => {},
+      get: (id: string) => directory.channels.find((row) => row.id === id), resolve: async () => {},
     },
     profiles: { subscribe: () => () => {}, snapshot: () => profiles, generation: () => 1, ensure: async () => {} },
-    thread: (channelId, id) => ({
+    thread: (channelId: string, id: string) => ({
       snapshot: () => ({ targetStatus: "ready", target: { id, content: `Thread in ${channelId}: ${id.slice(0, 4)}` } }),
       subscribe: () => () => {}, refresh: async () => {}, dispose() {},
     }),
-    read: async (filters) => events.filter((event) => !filters[0].ids || filters[0].ids.includes(event.id)),
+    read: async (filters: readonly Filter[]) => events.filter((event) => !filters[0].ids || filters[0].ids.includes(event.id)),
   };
 }
 
@@ -95,33 +181,34 @@ function fakeSession({ feed = F.agentFeed, channelRows = F.channels, events = []
  * Loads the plugin into a fresh window with a fake Buzz: the Operator sidecars answer from `topics` and `actions`,
  * one-shot processes from `processes`, `daemon-status` from `daemonStatus`. Every host call is recorded.
  */
-function harness(t, scenario = {}) {
+function harness(t: TestContext, scenario: Scenario = {}) {
   const dom = new JSDOM("<!doctype html><html><head></head><body><main></main></body></html>", { url: "https://buzz.test/" });
   const { window: win } = dom;
   Object.assign(globalThis, { window: win, document: win.document, localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   for (const [key, value] of Object.entries(scenario.storage ?? {})) win.localStorage.setItem(key, value);
-  const calls = [];
-  const registered = { pages: [], panels: [], messages: [], effects: [] };
+  const calls: Call[] = [];
+  const registered: Registered = { pages: [], panels: [], messages: [], effects: [] };
   const topics = scenario.topics ?? {};
-  const actions = { "dispatch.status": () => ({ data: { lines: ["circuit-breaker: clear"] } }), ...scenario.actions };
+  const actions: Readonly<Record<string, (payload: Payload) => Reply>> = { "dispatch.status": () => ({ data: { lines: ["circuit-breaker: clear"] } }), ...scenario.actions };
   const processes = scenario.processes ?? {};
   const host = {
-    async runCommand(id, input) {
+    async runCommand(id: string, input?: string) {
       calls.push(["runCommand", id, input]);
       hostIdsUsed.add(`command ${id}`);
       return id === "daemon-status" ? scenario.daemonStatus ?? JSON.stringify({ running: true, live: { ready: true } }) : null;
     },
-    async spawn(id, options = {}) {
+    async spawn(id: string, options: SpawnOptions = {}) {
       calls.push(["spawn", id, options.args ?? null]);
       hostIdsUsed.add(`process ${id}`);
-      let exit;
-      const exited = new Promise((resolve) => { exit = resolve; });
-      const emit = (frame) => setTimeout(() => options.onStdout(`${JSON.stringify(frame)}\n`), 0);
+      let exit: (code: number | null) => void;
+      const exited = new Promise<number | null>((resolve) => { exit = resolve; });
+      const emit = (frame: object) => setTimeout(() => present(options.onStdout)(`${JSON.stringify(frame)}\n`), 0);
       let first = true;
       return {
-        async write(data) {
+        async write(data: string) {
           for (const line of data.split("\n").filter(Boolean)) {
-            const request = JSON.parse(line);
+            // A request line the plugin wrote: its frame type, id and action, and the action's payload beside them.
+            const request = JSON.parse(line) as Request;
             const { t: kind, id: requestId, action, ...payload } = request;
             calls.push(["action", id, action, payload]);
             if (first && scenario.readyFailure) emit({ t: "ready", ok: false, error: scenario.readyFailure });
@@ -140,13 +227,13 @@ function harness(t, scenario = {}) {
             } else emit({ t: "result", id: requestId, ok: false, error: `Unsupported Operator action: ${action}` });
           }
         },
-        async end(input = "") {
+        async end(input: string = "") {
           calls.push(["process", id, options.args ?? null, input]);
           const run = processes[id] ?? (() => ({ code: 1, stderr: `${id} is not installed` }));
           const result = await run(options.args ?? [], input);
           setTimeout(() => {
-            if (result.stdout) options.onStdout(result.stdout);
-            if (result.stderr) options.onStderr(result.stderr);
+            if (result.stdout) present(options.onStdout)(result.stdout);
+            if (result.stderr) present(options.onStderr)(result.stderr);
             exit(result.code ?? 0);
           }, 0);
         },
@@ -160,39 +247,39 @@ function harness(t, scenario = {}) {
   const relaySnapshot = scenario.relaySnapshot ?? { status: "ready", generation: 1, scope: F.SCOPE, session };
   const relay = { snapshot: () => relaySnapshot, subscribe: () => () => {} };
   const panelComponents = scenario.panels ?? {};
-  const requestedPanels = [];
-  const opened = [];
-  const ctx = {
+  const requestedPanels: object[] = [];
+  const opened: Payload[] = [];
+  const ctx: { [service: string | symbol]: unknown } = {
     react: React,
     host,
     relay: scenario.relay === false ? undefined : relay,
-    effect: (fn) => { registered.effects.push(fn()); },
-    pages: { register: (page) => registered.pages.push(page) },
+    effect: (fn: () => () => void) => { registered.effects.push(fn()); },
+    pages: { register: (page: RegisteredPage) => registered.pages.push(page) },
     panels: {
-      register: (panel) => registered.panels.push(panel),
+      register: (panel: RegisteredPanel) => registered.panels.push(panel),
       subscribe: () => () => {},
-      resolve: (target) => (panelComponents[target] ? { component: panelComponents[target] } : undefined),
-      requestOpen: (request) => { requestedPanels.push(request); return true; },
+      resolve: (target: string) => (panelComponents[target] ? { component: panelComponents[target] } : undefined),
+      requestOpen: (request: object) => { requestedPanels.push(request); return true; },
     },
-    conversation: { registerMessage: (message) => registered.messages.push(message) },
-    navigation: { open: async (target) => { opened.push(target); return { status: scenario.navigationStatus ?? "opened" }; } },
+    conversation: { registerMessage: (message: RegisteredMessage) => registered.messages.push(message) },
+    navigation: { open: async (target: Payload) => { opened.push(target); return { status: scenario.navigationStatus ?? "opened" }; } },
   };
-  const read = new Set();
-  deck.apply(new Proxy(ctx, { get(target, key) { read.add(key); return target[key]; } }));
-  const root = createRoot(win.document.querySelector("main"));
+  const read = new Set<string | symbol>();
+  deck.apply(asContext(new Proxy(ctx, { get(target, key) { read.add(key); return target[key]; } })));
+  const root = createRoot(present(win.document.querySelector("main")));
   t.after(async () => {
     await React.act(async () => root.unmount());
     for (const cleanup of registered.effects) cleanup?.();
     win.close();
-    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[name];
+    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globals[name];
   });
-  async function render(component, props = {}) {
+  async function render(component: ComponentType<object>, props: object = {}) {
     await React.act(async () => root.render(React.createElement(component, props)));
     await settle();
-    return win.document.querySelector("main");
+    return present(win.document.querySelector("main"));
   }
-  const page = (id) => registered.pages.find((entry) => entry.id === id).component;
-  const panel = (id) => registered.panels.find((entry) => entry.id === id);
+  const page = (id: string) => present(registered.pages.find((entry) => entry.id === id)).component;
+  const panel = (id: string) => present(registered.panels.find((entry) => entry.id === id));
   return { calls, registered, read, render, page, panel, opened, requestedPanels, session, win };
 }
 
@@ -201,11 +288,11 @@ const TITLES = Object.fromEntries(["Work", "Work threads", "Usage & limits", "Fl
   "Team agents", "Visual evidence", "Local evidence sessions", "Catalog", "Setup wizard", "Utilities"].map((title) => [title, title]));
 
 /** Opens the Operator page on the view titled `title`. */
-async function operator(t, title, scenario = {}, props = {}) {
+async function operator(t: TestContext, title: string | null, scenario: Scenario = {}, props: object = {}) {
   const h = harness(t, scenario);
   const main = await h.render(h.page("operator"), props);
   if (title && !main.querySelector("h1")?.textContent.includes(title)) await click(byText(main, "nav button", TITLES[title]));
-  const content = () => main.querySelector(".el-deck-content");
+  const content = () => present(main.querySelector(".el-deck-content"));
   return { ...h, main, content };
 }
 
@@ -250,7 +337,7 @@ test("apply registers two pages, two panels, one message renderer and one styles
   assert.deepEqual([dashboard.id, dashboard.title, workbench.id, workbench.title, workbench.channelPlacement],
     ["task-dashboard", "Task dashboard", "workbench", "Workbench", "side"]);
   for (const [target, expected] of [["enrichlayer.deck:task-dashboard", [true, false]], ["enrichlayer.deck:workbench", [false, true]],
-    ["enrichlayer.deck:task-dashboard ", [false, false]], ["enrichlayer.coding:work-details", [false, false]]]) {
+    ["enrichlayer.deck:task-dashboard ", [false, false]], ["enrichlayer.coding:work-details", [false, false]]] satisfies [string, boolean[]][]) {
     assert.deepEqual([dashboard.matches(target), workbench.matches(target)], expected, target);
   }
   assert.deepEqual(h.registered.messages.map((message) => [Object.keys(message), message.id, message.title]),
@@ -311,16 +398,16 @@ test("Operator page: opens on Work with every topic in the navigation", async (t
 
 test("Operator page without a relay opens on Usage", async (t) => {
   const { content, calls } = await operator(t, null, { relay: false, topics: { usage: F.legacyUsage } });
-  assert.equal(content().querySelector("h1").textContent, "Usage & limits");
+  assert.equal(present(content().querySelector("h1")).textContent, "Usage & limits");
   assert.deepEqual(calls.filter(([kind]) => kind === "action").map((call) => call.slice(1)), [["operator-agent", "refreshTopic", { topic: "usage" }]]);
   matchSnapshot("usage-legacy", content().innerHTML);
 });
 
-const reviewFeed = (items, extra = {}) => function ReviewFeed({ onSnapshot, audience }) {
+const reviewFeed = (items: readonly object[], extra: object = {}) => function ReviewFeed({ onSnapshot, audience }: FeedProps) {
   React.useEffect(() => { onSnapshot({ status: "ready", items, ...extra }); }, [audience]);
   return React.createElement("span", { "data-feed": "review" });
 };
-const codingFeed = (items) => function CodingFeed({ onSnapshot }) {
+const codingFeed = (items: readonly object[]) => function CodingFeed({ onSnapshot }: FeedProps) {
   React.useEffect(() => { onSnapshot({ status: "ready", items }); }, []);
   return null;
 };
@@ -341,7 +428,7 @@ test("Work: review decisions, permission requests and recent threads; team view 
   await click(byText(main, "button", "Back to work"));
   await click(byText(main, "button", "Team work"));
   await click(byText(main, "button", "Deploy gate"));
-  assert.equal(content().querySelector("h1").textContent, "Workflows");
+  assert.equal(present(content().querySelector("h1")).textContent, "Workflows");
   matchSnapshot("work-to-workflow", content().innerHTML);
 });
 
@@ -362,9 +449,9 @@ test("Usage: canonical capacity, its filters and calendar", async (t) => {
   const { content, main } = await operator(t, "Usage & limits", { topics: { usage: F.capacityUsage } });
   matchSnapshot("usage-capacity", content().innerHTML);
   await click(main.querySelector('button[data-capacity="limit"]'));
-  matchSnapshot("usage-capacity-at-limit", content().querySelector(".el-cap-inventory").innerHTML);
+  matchSnapshot("usage-capacity-at-limit", present(content().querySelector(".el-cap-inventory")).innerHTML);
   await click(byText(main, "button", "Next week"));
-  matchSnapshot("usage-capacity-next-week", content().querySelector(".el-capacity-calendar").innerHTML);
+  matchSnapshot("usage-capacity-next-week", present(content().querySelector(".el-capacity-calendar")).innerHTML);
 });
 
 test("Usage: capacity unavailable, and legacy connect with progress", async (t) => {
@@ -377,11 +464,11 @@ test("Usage (legacy): connecting an account streams progress from the legacy sid
     connectAccount: () => ({ lines: [{ t: "connect", message: "Opening the browser" }], message: "Signed in." }),
   } });
   await click(byText(main, "button", "Connect account"));
-  assert.ok(calls.some((call) => call[0] === "action" && call[1] === "deck-agent" && call[2] === "connectAccount" && call[3].accountId === "codex-1"));
+  assert.ok(calls.some((call) => call[0] === "action" && call[1] === "deck-agent" && call[2] === "connectAccount" && payload(call[3]).accountId === "codex-1"));
   matchSnapshot("usage-legacy-connected", content().innerHTML);
 });
 
-const views = [
+const views: [string, string, string, object, object][] = [
   ["fleet", "Fleet", "fleet", F.fleet, { sessions: [] }],
   ["dispatch", "Dispatch", "dispatch", F.dispatch, { tasks: [] }],
   ["setup-health", "Setup health", "setupHealth", F.setupHealth, { findings: [] }],
@@ -398,7 +485,7 @@ const views = [
 ];
 for (const [id, title, topic, loaded, empty] of views) {
   test(`${title}: loaded, empty, unavailable and failed observations`, async (t) => {
-    const states = [
+    const states: [string, unknown][] = [
       ["loaded", loaded],
       ["empty", { generatedAt: F.iso(1), ...empty }],
       ["stale", { ...loaded, generatedAt: F.iso(30) }],
@@ -415,7 +502,7 @@ for (const [id, title, topic, loaded, empty] of views) {
 }
 
 test("Usage: unavailable and failed observations", async (t) => {
-  for (const [state, value] of [["unavailable", { generatedAt: F.iso(1), available: false, accounts: [] }], ["failed", new Error("Daemon exploded")]]) {
+  for (const [state, value] of [["unavailable", { generatedAt: F.iso(1), available: false, accounts: [] }], ["failed", new Error("Daemon exploded")]] satisfies [string, unknown][]) {
     await t.test(state, async (st) => {
       const { content } = await operator(st, "Usage & limits", { topics: { usage: value } });
       matchSnapshot(`usage-${state}`, content().innerHTML);
@@ -438,9 +525,9 @@ test("Runtime health: a stopped daemon on Setup health", async (t) => {
 test("Setup health opened from a readiness route filters to the finding and records machine readiness", async (t) => {
   const { content, win } = await operator(t, null, { topics: { setupHealth: F.setupHealth } },
     { navigation: { target: { route: { params: { topic: "setup-health", finding: "gitlab-token" } } }, entryId: "e1" } });
-  assert.equal(content().querySelector("h1").textContent, "Setup health");
+  assert.equal(present(content().querySelector("h1")).textContent, "Setup health");
   matchSnapshot("setup-health-route", content().innerHTML);
-  assert.deepEqual(JSON.parse(win.sessionStorage.getItem(`el.readiness.v1:machine:${F.SCOPE}`)),
+  assert.deepEqual(JSON.parse(present(win.sessionStorage.getItem(`el.readiness.v1:machine:${F.SCOPE}`))),
     { state: "attention", summary: "gitlab token · 4 setup checks need attention", checkedAt: F.NOW - 60_000, checkId: "gitlab-token" });
 });
 
@@ -482,7 +569,7 @@ test("Convergence: a partial inventory keeps its last runs", async (t) => {
 test("Notifications: a route button opens its view", async (t) => {
   const { content, main } = await operator(t, "Notifications", { topics: { notifications: F.notifications, hygiene: F.hygiene } });
   await click(byText(main, "button", "Open Hygiene"));
-  assert.equal(content().querySelector("h1").textContent, "Hygiene");
+  assert.equal(present(content().querySelector("h1")).textContent, "Hygiene");
 });
 
 test("Workflows: a decision's detail and the definitions list", async (t) => {
@@ -573,7 +660,7 @@ test("Checks: commits with their pipelines, expanded and filtered to failures", 
 
 test("Checks: empty, unavailable and failed reads", async (t) => {
   for (const [state, reply] of [["empty", { data: { available: true, commits: [] } }], ["unavailable", { data: { available: false, commits: [], error: "GitLab 503" } }],
-    ["invalid", { data: { available: true } }], ["unsupported", null]]) {
+    ["invalid", { data: { available: true } }], ["unsupported", null]] satisfies [string, Reply | null][]) {
     await t.test(state, async (st) => {
       const { content } = await operator(st, "Checks", { actions: reply ? { "ci.snapshot": () => reply } : {} });
       matchSnapshot(`checks-${state}`, content().innerHTML);
@@ -583,7 +670,7 @@ test("Checks: empty, unavailable and failed reads", async (t) => {
 
 test("Sync: the Tools mirror head from its helper, and a failed read", async (t) => {
   for (const [state, run] of [["loaded", () => ({ stdout: JSON.stringify({ data: { ref: "refs/remotes/mirror/main", commitSha: "c".repeat(40) } }) })],
-    ["invalid", () => ({ stdout: JSON.stringify({ data: { ref: "refs/heads/main", commitSha: "c".repeat(40) } }) })], ["failed", () => ({ code: 2, stderr: "boom" })]]) {
+    ["invalid", () => ({ stdout: JSON.stringify({ data: { ref: "refs/heads/main", commitSha: "c".repeat(40) } }) })], ["failed", () => ({ code: 2, stderr: "boom" })]] satisfies [string, () => ProcessResult][]) {
     await t.test(state, async (st) => {
       const { content, calls } = await operator(st, "Sync", { processes: { "tools-mirror-head": run } });
       assert.deepEqual(calls.filter((call) => call[0] === "spawn").map((call) => call[1]), ["tools-mirror-head"]);
@@ -607,11 +694,11 @@ test("Setup wizard: steps, credentials and the primer", async (t) => {
   matchSnapshot("setup-wizard-primer", content().innerHTML);
   await click(byText(main, "button", "Next step"));
   matchSnapshot("setup-wizard-finish", content().innerHTML);
-  assert.ok(calls.some((call) => call[2] === "runCredentialCeremony" && call[1] === "deck-agent" && call[3].key === "gitlab"));
+  assert.ok(calls.some((call) => call[2] === "runCredentialCeremony" && call[1] === "deck-agent" && payload(call[3]).key === "gitlab"));
 });
 
 test("Setup wizard: an empty flow and a failed read", async (t) => {
-  for (const [state, reply] of [["empty", { data: { needsSetup: false, steps: [] } }], ["none", { data: null }], ["failed", { error: "wizard crashed" }]]) {
+  for (const [state, reply] of [["empty", { data: { needsSetup: false, steps: [] } }], ["none", { data: null }], ["failed", { error: "wizard crashed" }]] satisfies [string, Reply][]) {
     await t.test(state, async (st) => {
       const { content } = await operator(st, "Setup wizard", { actions: { wizardFlow: () => reply } });
       matchSnapshot(`setup-wizard-${state}`, content().innerHTML);
@@ -634,7 +721,7 @@ test("Visual evidence: opening the review runs the legacy sidecar action", async
     openVisualEvidence: () => ({ message: "Opened in the browser." }),
   } });
   await click(byText(main, "button", "Open review"));
-  assert.ok(calls.some((call) => call[1] === "deck-agent" && call[2] === "openVisualEvidence" && call[3].review.mrIid === 55));
+  assert.ok(calls.some((call) => call[1] === "deck-agent" && call[2] === "openVisualEvidence" && present(payload(call[3]).review).mrIid === 55));
   matchSnapshot("visual-evidence-opened", content().innerHTML);
 });
 
@@ -680,8 +767,8 @@ test("Work-thread page: the index, a forwarded thread link, an unbound Workbench
     await settle();
     matchSnapshot("workbench-page-bind-threads", main.innerHTML);
     await click(byText(main, "button", "Planning thread"));
-    assert.deepEqual(JSON.parse(h.win.localStorage.getItem(`enrichlayer.deck.workbench.v1.${F.VIEWER}.${sessionId}`)), { communityOrigin: F.ORIGIN, channelId: "c1", threadId: F.THREAD });
-    assert.equal(h.opened.at(-1).threadRootId, F.THREAD);
+    assert.deepEqual(JSON.parse(present(h.win.localStorage.getItem(`enrichlayer.deck.workbench.v1.${F.VIEWER}.${sessionId}`))), { communityOrigin: F.ORIGIN, channelId: "c1", threadId: F.THREAD });
+    assert.equal(present(h.opened.at(-1)).threadRootId, F.THREAD);
     matchSnapshot("workbench-page-bound", main.innerHTML);
   });
 });
@@ -693,7 +780,7 @@ test("Task dashboard panel: needs a thread, then reads and renders the connected
     matchSnapshot("task-dashboard-no-thread", main.innerHTML);
   });
   await t.test("dashboard", async (st) => {
-    const inputs = [];
+    const inputs: unknown[] = [];
     const h = harness(st, { processes: { "task-dashboard": (args, input) => { inputs.push(JSON.parse(input)); return { stdout: JSON.stringify(F.dashboardModel) }; } } });
     const main = await h.render(h.panel("task-dashboard").component, { target: "enrichlayer.deck:task-dashboard", close() {}, context: { channelId: "c1", rootId: F.THREAD, canOpen: () => true, open: () => true } });
     assert.deepEqual(inputs, [{ op: "read", scope: { viewer: F.VIEWER, origin: F.ORIGIN, channelId: "c1", threadId: F.THREAD }, optional: true }]);
@@ -725,8 +812,8 @@ test("Workbench panel: work threads without a thread; the thread's workbench wit
   });
   await t.test("launcher", async (st) => {
     const h = harness(st);
-    const toggled = [];
-    const main = await h.render(h.panel("workbench").channelLauncher, { pressed: true, toggle: (target) => toggled.push(target), available: () => true });
+    const toggled: string[] = [];
+    const main = await h.render(present(h.panel("workbench").channelLauncher), { pressed: true, toggle: (target: string) => toggled.push(target), available: () => true });
     matchSnapshot("workbench-launcher", main.innerHTML);
     await click(main.querySelector("button"));
     assert.deepEqual(toggled, ["enrichlayer.deck:workbench"]);
@@ -743,7 +830,7 @@ test("Factory message renderer shows the message text in this build", async (t) 
 
 test("issueNavigationTarget and conversationNavigationTarget", () => {
   const ready = { status: "ready", scope: F.SCOPE, session: { viewer: F.VIEWER } };
-  const cases = [
+  const cases: [unknown, Connection, unknown][] = [
     ["DEV-1", ready, { version: 1, kind: "plugin", pluginId: "enrichlayer.linear", pageId: "issues", params: { issue: "DEV-1" }, scope: { communityOrigin: F.ORIGIN, viewer: F.VIEWER } }],
     ["dev-1", ready, null],
     [7, ready, null],
@@ -752,9 +839,9 @@ test("issueNavigationTarget and conversationNavigationTarget", () => {
     ["DEV-1", { status: "ready", scope: `${F.ORIGIN}:short` }, null],
     ["DEV-1", undefined, null],
   ];
-  for (const [issue, connection, expected] of cases) assert.deepEqual(deck.issueNavigationTarget(issue, connection), expected, JSON.stringify([issue, connection?.status]));
+  for (const [issue, connection, expected] of cases) assert.deepEqual(deck.issueNavigationTarget(issue, fromOutside(connection)), expected, JSON.stringify([issue, connection?.status]));
   const base = { version: 1, kind: "conversation", scope: { communityOrigin: F.ORIGIN, viewer: F.VIEWER }, channelId: "c1" };
-  const conversations = [
+  const conversations: [unknown, Connection, unknown][] = [
     [{ channelId: "c1" }, ready, base],
     [{ channelId: "c1", threadId: F.THREAD }, ready, { ...base, messageId: F.THREAD, threadRootId: F.THREAD, context: "channel" }],
     [{ channelId: "c1", threadId: F.THREAD, messageId: F.THREAD_2, detail: { target: "t", rootId: F.THREAD } }, ready,
@@ -766,25 +853,25 @@ test("issueNavigationTarget and conversationNavigationTarget", () => {
     [{ channelId: "c1" }, { ...ready, status: "error" }, null],
     [undefined, ready, null],
   ];
-  for (const [args, connection, expected] of conversations) assert.deepEqual(deck.conversationNavigationTarget(args, connection), expected, JSON.stringify(args));
+  for (const [args, connection, expected] of conversations) assert.deepEqual(deck.conversationNavigationTarget(fromOutside(args), fromOutside(connection)), expected, JSON.stringify(args));
 });
 
 test("parseFactoryNotice trusts no channel in this build", () => {
   for (const message of [undefined, null, {}, { channelId: null, signerId: null, content: "**Complete** — bot repair work finished for [DEV-1](https://linear.app/verticalint/issue/DEV-1)" },
     { channelId: "c", authorId: "a", content: "[jev] weekly calibration verdict: no Jev surface has any ledgered decision — see DEV-2" }]) {
-    assert.equal(deck.parseFactoryNotice(message), null);
+    assert.equal(deck.parseFactoryNotice(fromOutside(message)), null);
   }
 });
 
 test("workConversations keeps the latest state per thread and agent", () => {
-  assert.deepEqual(deck.workConversations(F.agentFeed), [
+  assert.deepEqual(deck.workConversations(fromOutside(F.agentFeed)), [
     { key: JSON.stringify(["c1", F.THREAD, F.AGENT]), channelId: "c1", threadId: F.THREAD, agent: F.AGENT, state: "working", at: F.NOW - 120_000, tool: "bash" },
     { key: JSON.stringify(["c2", F.THREAD_2, F.AGENT]), channelId: "c2", threadId: F.THREAD_2, agent: F.AGENT, state: "done", at: F.NOW - 3_600_000, tool: null },
   ]);
-  assert.deepEqual(deck.workConversations({ status: "connecting", turns: [{ channelId: "c3", agent: "x", state: "working", timestamp: 5, requests: [{ threadRootId: F.THREAD }] }] }),
+  assert.deepEqual(deck.workConversations(fromOutside({ status: "connecting", turns: [{ channelId: "c3", agent: "x", state: "working", timestamp: 5, requests: [{ threadRootId: F.THREAD }] }] })),
     [{ key: JSON.stringify(["c3", F.THREAD, "x"]), channelId: "c3", threadId: F.THREAD, agent: "x", state: "unknown", at: 5, tool: null }]);
-  assert.deepEqual(deck.workConversations({ local: [{ channelId: "c", agent: "x", thread: true, threadRootId: F.THREAD, state: "done", startedAt: 9 },
-    { channelId: "c", agent: "x", thread: true, syntheticMessage: true, threadRootId: F.THREAD_2, state: "done", startedAt: 9 }] }),
+  assert.deepEqual(deck.workConversations(fromOutside({ local: [{ channelId: "c", agent: "x", thread: true, threadRootId: F.THREAD, state: "done", startedAt: 9 },
+    { channelId: "c", agent: "x", thread: true, syntheticMessage: true, threadRootId: F.THREAD_2, state: "done", startedAt: 9 }] })),
   [{ key: JSON.stringify(["c", F.THREAD, "x"]), channelId: "c", threadId: F.THREAD, agent: "x", state: "done", at: 9, tool: null }]);
   assert.deepEqual(deck.workConversations(null), []);
 });
@@ -819,8 +906,8 @@ test("checkKind, checksSummary, commitHasFailure and breakerState", () => {
   assert.equal(deck.commitHasFailure(F.checks.commits[0]), true);
   assert.equal(deck.commitHasFailure(F.checks.commits[1]), false);
   assert.equal(deck.commitHasFailure(F.checks.commits[2]), false);
-  assert.equal(deck.commitHasFailure({ pipeline: { status: "success", downstream: [{ status: "failed" }] } }), true);
-  assert.equal(deck.commitHasFailure({ pipeline: { status: "success", downstream: [{ pipeline: { stages: [{ jobs: [{ status: "failed" }] }] } }] } }), true);
+  assert.equal(deck.commitHasFailure(fromOutside({ pipeline: { status: "success", downstream: [{ status: "failed" }] } })), true);
+  assert.equal(deck.commitHasFailure(fromOutside({ pipeline: { status: "success", downstream: [{ pipeline: { stages: [{ jobs: [{ status: "failed" }] }] } }] } })), true);
   assert.equal(deck.commitHasFailure(undefined), false);
   for (const [output, state] of [["circuit-breaker: TRIPPED", "paused"], ["x\ncircuit-breaker:   clear", "running"], ["", "unknown"], [null, "unknown"], [undefined, "unknown"]]) {
     assert.equal(deck.breakerState(output), state);
@@ -848,8 +935,8 @@ test("usageAccounts whitelists the credential-free projection", () => {
       windows: [], creditBalances: [{ currency: "USD", total: "5.00", granted: "5.00", purchased: null }],
       resetCredits: { available: 1, history: [{ id: "h1", usedAt: F.iso(100), summary: "Reset" }] }, ledger: null },
   ]);
-  assert.deepEqual(deck.usageAccounts({ accounts: [{ id: "x".repeat(300), provider: "p".repeat(50), state: "stale", windows: [null, { id: 1 }, { id: "w" }],
-    creditBalances: [{ currency: "USD" }], resetCredits: { available: "1" }, ledger: { today: null } }] }), [
+  assert.deepEqual(deck.usageAccounts(fromOutside({ accounts: [{ id: "x".repeat(300), provider: "p".repeat(50), state: "stale", windows: [null, { id: 1 }, { id: "w" }],
+    creditBalances: [{ currency: "USD" }], resetCredits: { available: "1" }, ledger: { today: null } }] })), [
     { id: "x".repeat(200), provider: "p".repeat(40), label: "x".repeat(200), plan: null, state: "stale", source: null, detail: null, registrySource: null,
       windows: [{ id: "w", label: "w", usedPercent: null, resetsAt: null }], creditBalances: [], resetCredits: null,
       ledger: { today: { calls: null, ctx: null, output: null }, d7: { calls: null, ctx: null, output: null }, lastAt: null, exhausted: null } },
@@ -858,7 +945,7 @@ test("usageAccounts whitelists the credential-free projection", () => {
 });
 
 test("capacityProjection displays only the canonical contract", () => {
-  const projection = deck.capacityProjection(F.capacityUsage.capacity);
+  const projection = present(deck.capacityProjection(F.capacityUsage.capacity));
   assert.deepEqual(projection.accounts.map((row) => [row.id, row.label, row.email, row.provider, row.plan, row.status, row.stale]), [
     ["acc-1", "Team Claude", "team@example.test", "anthropic", "max", "reporting", false],
     ["acc-2", "Codex Pro", "", "openai", "pro", "rate-limited", false],
@@ -874,10 +961,10 @@ test("capacityProjection displays only the canonical contract", () => {
   assert.deepEqual(projection.resetEvents[0], { id: "e2", accountId: "acc-2", label: "Primary", resetsAt: F.iso(-30), period: null, model: "gpt-5", scope: "model", stale: false });
   assert.deepEqual([projection.generatedAt, projection.rolloutPending, projection.canRegister], [F.iso(2), false, true]);
   for (const value of [null, {}, { schemaVersion: 2, accounts: [], resetEvents: [] }, { schemaVersion: 1, accounts: {}, resetEvents: [] }, { schemaVersion: 1, accounts: [] }]) {
-    assert.equal(deck.capacityProjection(value), null);
+    assert.equal(deck.capacityProjection(fromOutside(value)), null);
   }
-  assert.deepEqual(deck.capacityProjection({ schemaVersion: 1, accounts: [{ id: "a", provider: "p", windows: [{ id: "w", usedPercent: 101 }], creditBalances: [{ currency: "EUR", total: "" }],
-    resetCredits: { available: -1, history: [{ summary: "no id" }, { id: "r" }] } }], resetEvents: [], averages: "x" }), {
+  assert.deepEqual(deck.capacityProjection(fromOutside({ schemaVersion: 1, accounts: [{ id: "a", provider: "p", windows: [{ id: "w", usedPercent: 101 }], creditBalances: [{ currency: "EUR", total: "" }],
+    resetCredits: { available: -1, history: [{ summary: "no id" }, { id: "r" }] } }], resetEvents: [], averages: "x" })), {
     generatedAt: null, rolloutPending: false, canRegister: false, averages: [], resetEvents: [],
     accounts: [{ id: "a", label: "a", email: null, provider: "p", plan: null, status: "no-reading", stale: false, lastSuccessAt: null, lastAttemptAt: null,
       creditBalances: [{ currency: "EUR", total: null, granted: null, purchased: null }],
@@ -892,7 +979,7 @@ test("workflowArgs and workbenchArgs build reviewed argument lists", () => {
   assert.deepEqual(deck.workflowArgs("resume", "wf-1", "reject"), ["workflow", "resume", "wf-1", "--reject"]);
   for (const [args, message] of [[["run", "bad id"], "Enter an exact workflow ID."], [["run", undefined], "Enter an exact workflow ID."],
     [["resume", "wf", "maybe"], "Choose approve or reject."], [["delete", "wf"], "Unknown workflow action."]]) {
-    assert.throws(() => deck.workflowArgs(...args), { message });
+    assert.throws(() => deck.workflowArgs(...fromOutside<Parameters<typeof deck.workflowArgs>>(args)), { message });
   }
   assert.deepEqual(deck.workbenchArgs("gc"), ["workbench", "gc"]);
   assert.deepEqual(deck.workbenchArgs("create"), ["workbench", "create", "--ttl-hours", "24", "--max-bytes", "67108864", "--max-artifacts", "200"]);
@@ -915,13 +1002,13 @@ test("workflowArgs and workbenchArgs build reviewed argument lists", () => {
     [["finalize", { session: "s", submission: [] }], "A structured workbench submission is required."],
     [["finalize", { session: "s" }], "A structured workbench submission is required."],
     [["wipe", { session: "s" }], "Unknown workbench action."],
-  ]) assert.throws(() => deck.workbenchArgs(...args), { message }, JSON.stringify(args));
+  ]) assert.throws(() => deck.workbenchArgs(...fromOutside<Parameters<typeof deck.workbenchArgs>>(args)), { message }, JSON.stringify(args));
 });
 
 test("changeDispatchBreaker confirms the change through an independent status read", async () => {
-  const controller = (lines) => {
-    const requests = [];
-    return { requests, request: async (action) => { requests.push(action); return action === "dispatch.status" ? { data: { lines } } : {}; } };
+  const controller = (lines: string[]) => {
+    const requests: string[] = [];
+    return { requests, request: async (action: string) => { requests.push(action); return action === "dispatch.status" ? { data: { lines } } : {}; } };
   };
   const pausing = controller(["circuit-breaker: TRIPPED"]);
   assert.equal(await deck.changeDispatchBreaker(pausing, "abort"), "circuit-breaker: TRIPPED");
@@ -932,26 +1019,30 @@ test("changeDispatchBreaker confirms the change through an independent status re
   await assert.rejects(deck.changeDispatchBreaker(controller([]), "toggle"), { message: "Unknown dispatch breaker action." });
 });
 
+/** A fake Operator controller: its state, listeners and read. */
+type FakeFactory = { (state: object, read: () => Promise<object>): FakeController; current: FakeController };
+type FakeController = { state: object; listeners: Set<() => void>; read: () => Promise<object>; snapshot: () => object; subscribe: (listener: () => void) => () => boolean };
+
 test("readTopicSnapshot and readFleetSnapshot read the delivered observation", async () => {
-  const fake = (state, read) => {
-    const listeners = new Set();
-    return { state, listeners, read, snapshot: () => fake.current.state, subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); } };
+  const fake: FakeFactory = (state: object, read: () => Promise<object>): FakeController => {
+    const listeners = new Set<() => void>();
+    return { state, listeners, read, snapshot: () => fake.current.state, subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); } };
   };
   const delivered = { aggregate: { connected: true, topics: { fleet: { generatedAt: F.iso(1), sessions: [] } } } };
   fake.current = fake(delivered, async () => ({ ok: true }));
-  assert.deepEqual(await deck.readFleetSnapshot(fake.current, () => true), { data: delivered.aggregate.topics.fleet, warning: null });
-  assert.equal(await deck.readTopicSnapshot(fake.current, "fleet", () => false), null);
+  assert.deepEqual(await deck.readFleetSnapshot(asController(fake.current), () => true), { data: delivered.aggregate.topics.fleet, warning: null });
+  assert.equal(await deck.readTopicSnapshot(asController(fake.current), "fleet", () => false), null);
   fake.current = fake(delivered, async () => { throw new Error("request refresh timed out after 30000ms"); });
-  assert.deepEqual(await deck.readTopicSnapshot(fake.current, "fleet"), { data: delivered.aggregate.topics.fleet,
+  assert.deepEqual(await deck.readTopicSnapshot(asController(fake.current), "fleet"), { data: delivered.aggregate.topics.fleet,
     warning: "The refresh acknowledgement timed out. Showing the latest Fleet observation. Check the source time before acting." });
   fake.current = fake({ aggregate: { topics: { fleet: { generatedAt: F.iso(2) } } } }, async () => { throw new Error("request refresh timed out after 30000ms"); });
-  await assert.rejects(deck.readTopicSnapshot(fake.current, "fleet"), { message: "request refresh timed out after 30000ms" });
+  await assert.rejects(deck.readTopicSnapshot(asController(fake.current), "fleet"), { message: "request refresh timed out after 30000ms" });
   fake.current = fake({}, async () => ({ ok: true }));
-  await assert.rejects(deck.readTopicSnapshot(fake.current, "hygiene"), { message: "The Operator runtime has no hygiene observation. Refresh to check again." });
+  await assert.rejects(deck.readTopicSnapshot(asController(fake.current), "hygiene"), { message: "The Operator runtime has no hygiene observation. Refresh to check again." });
   fake.current = fake({ daemonStartupFailed: true, daemonHandshakeTimedOut: true }, async () => { throw new Error("not connected"); });
-  await assert.rejects(deck.readTopicSnapshot(fake.current, "usage"), (error) => {
-    assert.equal(error.message, "The Operator bridge timed out during the daemon handshake. Refresh to retry.");
-    assert.equal(error.runtimeProblem, "handshake-timeout");
+  await assert.rejects(deck.readTopicSnapshot(asController(fake.current), "usage"), (error) => {
+    assert.equal(thrown(error).message, "The Operator bridge timed out during the daemon handshake. Refresh to retry.");
+    assert.equal(thrown(error).runtimeProblem, "handshake-timeout");
     return true;
   });
   // A cold bridge: the first read is refused until the daemon connects, then retried once.
@@ -964,28 +1055,29 @@ test("readTopicSnapshot and readFleetSnapshot read the delivered observation", a
     }
     return { ok: true };
   });
-  assert.deepEqual(await deck.readTopicSnapshot(fake.current, "sync"), { data: { lastSeenSha: "x" }, warning: null });
+  assert.deepEqual(await deck.readTopicSnapshot(asController(fake.current), "sync"), { data: { lastSeenSha: "x" }, warning: null });
   assert.equal(reads, 2);
 });
 
 /** A host whose sidecars answer every action from `reply`. */
-function controllerHost(reply) {
-  const calls = [];
-  return { calls, host: {
-    async spawn(id, options) {
+function controllerHost(reply: (id: string, request: Request) => object[]) {
+  const calls: string[][] = [];
+  return { calls, host: asHost({
+    async spawn(id: string, options: ProcessListeners) {
       calls.push(["spawn", id]);
-      let exit;
-      const exited = new Promise((resolve) => { exit = resolve; });
+      let exit: (code: number | null) => void;
+      const exited = new Promise<number | null>((resolve) => { exit = resolve; });
       return {
-        async write(data) {
-          const request = JSON.parse(data);
+        async write(data: string) {
+          // A request line the plugin wrote: its frame type, id and action, and the action's payload beside them.
+          const request = JSON.parse(data) as Request;
           calls.push([id, request.action]);
           for (const frame of reply(id, request)) setTimeout(() => options.onStdout(`${JSON.stringify(frame)}\n`), 0);
         },
         async end() {}, async kill() { calls.push(["kill", id]); exit(null); }, exited,
       };
     },
-  } };
+  }) };
 }
 
 test("createDeckController routes standalone actions to the operator agent and the rest to the legacy sidecar", async () => {
@@ -999,11 +1091,11 @@ test("createDeckController routes standalone actions to the operator agent and t
   const controller = deck.createDeckController(host);
   assert.deepEqual(controller.snapshot(), { connected: false, topics: {}, summary: null, skew: null });
   assert.deepEqual(await controller.request("acceptDispatch", { issue: "DEV-1" }), { t: "result", id: "buzz-1", ok: true, data: { from: "operator-agent" } });
-  const lines = [];
+  const lines: string[] = [];
   assert.deepEqual(await controller.connect("acc", (line) => lines.push(line)), { t: "result", id: "buzz-1", ok: true, data: { from: "deck-agent" } });
   assert.deepEqual(lines, ["line one"]);
   assert.deepEqual(await controller.request("catalogDetail", { kind: "cli", name: "el-git" }), { t: "result", id: "buzz-2", ok: true, data: { kind: "cli", name: "el-git", body: "# Manual" } });
-  await assert.rejects(controller.request("healSetup"), (error) => { assert.equal(error.message, "heal failed"); assert.equal(error.frame.ok, false); return true; });
+  await assert.rejects(controller.request("healSetup"), (error) => { assert.equal(thrown(error).message, "heal failed"); assert.equal(present(thrown(error).frame).ok, false); return true; });
   await assert.rejects(controller.request("rm -rf"), { message: "That Operator sidecar action is not allowed." });
   await assert.rejects(controller.read("healSetup"), { message: "That Operator action is not a view read." });
   assert.deepEqual(await controller.read("refreshTopic", { topic: "fleet" }), { t: "result", id: "buzz-3", ok: true, data: { n: 1 } });
@@ -1015,24 +1107,24 @@ test("createDeckController routes standalone actions to the operator agent and t
 });
 
 test("createDeckController reports a missing spawn, a fatal frame and a sidecar exit", async () => {
-  await assert.rejects(deck.createDeckController({}).request("refreshTopic", { topic: "x" }), { message: "This Buzz build cannot start the reviewed el-deck sidecar." });
+  await assert.rejects(deck.createDeckController(asHost({})).request("refreshTopic", { topic: "x" }), { message: "This Buzz build cannot start the reviewed el-deck sidecar." });
   const fatal = deck.createDeckController(controllerHost(() => [{ t: "fatal", error: "disk full" }]).host);
   await assert.rejects(fatal.request("refreshAll"), { message: "disk full" });
-  const unreadable = deck.createDeckController({ async spawn(id, options) {
+  const unreadable = deck.createDeckController(asHost({ async spawn(id: string, options: ProcessListeners) {
     return { async write() { setTimeout(() => options.onStdout("not json\n"), 0); }, async kill() {}, exited: new Promise(() => {}) };
-  } });
+  } }));
   await assert.rejects(unreadable.request("refreshAll"), SyntaxError);
-  const exiting = deck.createDeckController({ async spawn() {
+  const exiting = deck.createDeckController(asHost({ async spawn() {
     return { async write() {}, async kill() {}, exited: Promise.resolve(3) };
-  } });
+  } }));
   await assert.rejects(exiting.request("refreshAll"), { message: "The Operator sidecar exited (3)." });
 });
 
 test("runDeckProcess runs a bounded one-shot command", async () => {
-  const host = (behaviour) => ({ async spawn(id, options) {
-    let exit;
-    const exited = new Promise((resolve) => { exit = resolve; });
-    return { async end(input) { behaviour(options, exit, input); }, async kill() { exit(null); }, exited };
+  const host = (behaviour: (listeners: ProcessListeners, exit: (code: number | null) => void, input: string) => void) => asHost({ async spawn(id: string, options: ProcessListeners) {
+    let exit: (code: number | null) => void = () => {};
+    const exited = new Promise<number | null>((resolve) => { exit = resolve; });
+    return { async end(input: string) { behaviour(options, exit, input); }, async kill() { exit(null); }, exited };
   } });
   assert.equal(await deck.runDeckProcess(host((o, exit, input) => { o.onStdout(`echo:${input}`); exit(0); }), ["a"], { input: "in" }), "echo:in");
   await assert.rejects(deck.runDeckProcess(host((o, exit) => { o.onStderr("  bad thing  "); exit(2); }), []), { message: "bad thing" });
@@ -1046,7 +1138,7 @@ test("runDeckProcess runs a bounded one-shot command", async () => {
   abort.abort();
   await assert.rejects(pending, { message: "The el-deck command was cancelled; inspect current state before retrying." });
   await assert.rejects(deck.runDeckProcess(host(() => {}), [], { signal: AbortSignal.abort() }), { message: "The el-deck command was cancelled." });
-  await assert.rejects(deck.runDeckProcess({}, []), { message: "This Buzz build cannot start the reviewed el-deck CLI process." });
+  await assert.rejects(deck.runDeckProcess(asHost({}), []), { message: "This Buzz build cannot start the reviewed el-deck CLI process." });
 });
 
 // ---------------------------------------------------------------- the actions each view runs, and the host processes behind them
@@ -1059,7 +1151,7 @@ test("Fleet: opening a session's folder and transcript runs openFleet on the leg
   await click(byText(main, "button", "Dismiss"));
   await click(main.querySelector('button[aria-label="Reveal transcript for 0123456789abcdef"]'));
   matchSnapshot("fleet-open", content().innerHTML);
-  assert.deepEqual(calls.filter((call) => call[2] === "openFleet").map((call) => [call[1], call[3].kind, call[3].session.sessionId]),
+  assert.deepEqual(calls.filter((call) => call[2] === "openFleet").map((call) => [call[1], payload(call[3]).kind, present(payload(call[3]).session).sessionId]),
     [["deck-agent", "open-cwd", "0123456789abcdef"], ["deck-agent", "reveal-transcript", "0123456789abcdef"]]);
 });
 
@@ -1150,15 +1242,16 @@ test("Visual evidence: importing review replies runs ingestVisualEvidence", asyn
     ingestVisualEvidence: () => ({ message: "Imported 2 replies." }),
   } });
   await click(byText(main, "button", "Import review replies"));
-  assert.ok(calls.some((call) => call[1] === "deck-agent" && call[2] === "ingestVisualEvidence" && call[3].review.replyCount === 2));
+  assert.ok(calls.some((call) => call[1] === "deck-agent" && call[2] === "ingestVisualEvidence" && present(payload(call[3]).review).replyCount === 2));
   matchSnapshot("visual-evidence-ingested", content().innerHTML);
 });
 
 test("Task dashboard panel: answering questions, choosing a dashboard and saving an offline copy", async (t) => {
-  const inputs = [];
+  const inputs: unknown[] = [];
   const choices = [{ id: "dash-2", source: "local", title: "Other dashboard", project: "tools", slug: "other" }];
   const h = harness(t, { processes: { "task-dashboard": (args, input) => {
-    const request = JSON.parse(input);
+    // The request line the plugin wrote to the task-dashboard helper.
+    const request = JSON.parse(input) as Readonly<{ op: string; answers: readonly Readonly<{ questionId: string; answer: string }>[] }>;
     inputs.push(request.op);
     if (request.op === "list") return { stdout: JSON.stringify({ items: choices }) };
     if (request.op === "export") return { stdout: JSON.stringify({ ...F.dashboardModel, exportFile: "/tmp/dash-1.html" }) };
@@ -1181,7 +1274,7 @@ test("Task dashboard panel: answering questions, choosing a dashboard and saving
 test("Utilities: a command that fails without output says how it exited", async (t) => {
   const { content, main } = await operator(t, "Utilities", { processes: { "deck-cli": () => ({ code: 3 }) } });
   await click(byText(main, "button", "Check research health"));
-  const panel = content().querySelector(".el-deck-operation");
+  const panel = present(content().querySelector(".el-deck-operation"));
   assert.equal(panel.querySelector('[role="alert"]')?.textContent, "el-deck exited with status 3.");
   assert.equal(byText(panel, "p", "Action running…"), undefined);
 });
@@ -1203,15 +1296,16 @@ test("Workbench panel: a session link leaves out the community when the relay sc
   const h = harness(t, { relaySnapshot: { status: "ready", generation: 1, scope: `${F.ORIGIN}:${"b".repeat(64)}`, session: fakeSession() } });
   const main = await h.render(h.panel("workbench").component, { target: deck.WORKBENCH_PANEL_TARGET, close() {}, channelContext: { channelId: "c1", threadId: F.THREAD } });
   await click(byText(main, "button", "Copy session link"));
-  const link = main.querySelector('input[aria-label="Workbench session link"]').value;
+  const link = present(main.querySelector<HTMLInputElement>('input[aria-label="Workbench session link"]')).value;
   assert.equal(link, `buzz://plugin?id=enrichlayer.deck&page=workbench&route.channelId=c1&route.threadId=${F.THREAD}`);
   // The link opens the thread: the work-thread page accepts it.
   const params = Object.fromEntries([...new URL(link).searchParams].filter(([key]) => key.startsWith("route.")).map(([key, value]) => [key.slice(6), value]));
-  assert.equal(h.registered.pages.find((page) => page.id === "workbench").route.validate(params), true);
+  assert.equal(present(h.registered.pages.find((page) => page.id === "workbench")).route.validate(params), true);
 });
 
 test("The host commands and processes the plugin uses are ones its manifest declares", () => {
-  const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
+  // The plugin's manifest.json: the host block's commands and processes.
+  const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8")) as Readonly<{ host: Readonly<{ commands: readonly Readonly<{ id: string }>[]; processes: readonly Readonly<{ id: string }>[] }> }>;
   const declared = new Set([...manifest.host.commands.map(({ id }) => `command ${id}`), ...manifest.host.processes.map(({ id }) => `process ${id}`)]);
   assert.deepEqual([...hostIdsUsed].sort(), ["command daemon-status", "process deck-agent", "process deck-cli", "process operator-agent",
     "process task-dashboard", "process tools-mirror-head", "process workbench-cli"]);
