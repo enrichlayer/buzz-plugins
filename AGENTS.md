@@ -10,7 +10,7 @@ Follow [VERSIONING.md](VERSIONING.md): bump a plugin with `npm run bump -- <fold
 [enrichlayer/EnrichLayer-Buzz-Plugin](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin) right after the team
 release, without asking the owner (standing instruction): on a clean `main` matching `origin/main`, run `npm run publish:enrich -- <path to its clone>` (`--dry-run`
 first to see what would change). It checks the files (no forbidden terms from its hashed list, no full owner email, Buzz's manifest
-limits), copies `manifest.json`, `plugin.js`, `LICENSE`, the tests and fixtures, and `src/` with its build setup (tsconfig, Vite config, `@buzz/author` types), sets the package version, checks that `npm run build` there rebuilds `plugin.js` byte for byte, runs that
+limits), copies `manifest.json`, `plugin.js`, `LICENSE`, `test/` (the tests and fixtures), and `src/` with its build setup (tsconfig, Vite config, `@buzz/author` types), sets the package version, checks that `npm run build` there rebuilds `plugin.js` byte for byte, runs that
 repository's `npm test` and Block's checker, commits `Enrich Layer <version>` and prints the push command. Its README,
 listing, assets, fonts and workflows are edited there by hand.
 
@@ -18,14 +18,14 @@ listing, assets, fonts and workflows are edited there by hand.
 
 Each: cause → rule → guard.
 
-- **Manifest too long.** A `description` over Buzz's 280-byte limit made Enrich Layer uninstallable ("no plugin at enrich") → keep manifests within Buzz's limits → `shared/manifest-limits.test.mjs`.
+- **Manifest too long.** A `description` over Buzz's 280-byte limit made Enrich Layer uninstallable ("no plugin at enrich") → keep manifests within Buzz's limits → `shared/test/manifest-limits.test.mjs`.
 - **Dark mode through Buzz's markers.** Our styles switched light and dark on `.dark` (only Buzz's design viewer), then on `html[data-color-mode="dark"]`, but Buzz's guide makes its classes and `data-*` attributes internal ("Rely only on the `core` roles in `src/shared/design-system/tokens/registry.ts`; other custom properties, classes and `data-*` attributes are internal", block/buzz-app `docs/plugin-authoring-guide.md:367`) → no host markers: light and dark come from core tokens alone, which switch with Buzz's theme ("Use host color tokens (`var(--...)`) so light and dark themes both work", same line) → `npm run standards` (rule `host-markers`).
-- **EL Hub showed a version nobody runs.** Its baked `LATEST_VERSIONS` goes stale whenever another plugin releases without an EL Hub release, and it once preferred that list and teammates' reports over the plugin's own announcement ("v1.10.2 · Up to date" with 1.11.0 running) → a row's version is the plugin's announcement (baked list only when none); "Up to date" / "Update available" come only from the updater under the signed policy, except that where the updater cannot run an announcement lower than the baked version is "Update available" → `hub/version-truth.test.mjs`, `hub/policy-pin.test.mjs`.
+- **EL Hub showed a version nobody runs.** Its baked `LATEST_VERSIONS` goes stale whenever another plugin releases without an EL Hub release, and it once preferred that list and teammates' reports over the plugin's own announcement ("v1.10.2 · Up to date" with 1.11.0 running) → a row's version is the plugin's announcement (baked list only when none); "Up to date" / "Update available" come only from the updater under the signed policy, except that where the updater cannot run an announcement lower than the baked version is "Update available" → `hub/test/version-truth.test.mjs`, `hub/test/policy-pin.test.mjs`.
 - **"Not updated yet" right after a release.** The published policy reaches people within about 5 minutes (EL Hub's policy check, `SILENT_POLL_MS`) → check the release time (`gh api "repos/enrichlayer/buzz-plugins/actions/runs?per_page=3"`) before calling it a bug → none (expected behaviour).
 - **Moving a plugin's repository strands everyone.** Buzz never migrates a plugin installed from another repository (`ManagedState::Other`: "installed from another source") → never change a plugin's repository → `policyProblems` (`scripts/managed-policy.mjs`) checks the policy against EL Hub's catalog, not against history: review any `source.repository` change by hand.
-- **The forbidden network name.** Never spell it anywhere (code, docs, commits, reports) → `npm run publish:enrich` refuses files containing any term from its hashed list → `scripts/publish-enrich.test.mjs`.
-- **Labeled links show their URL.** Buzz's `registerLink` gives a renderer `{ url, written, messageId, interactive, dismiss }`, never the author's label, and reading Buzz's DOM (`data-link-label`) is off limits for Block's directory → Enrich Layer's inline `[Enrich]` link draws `[text](url)` as its URL, like a bare link → `enrich/inline-link.test.mjs`.
-- **Drifting from Block's standards.** Plugins called Buzz's native IPC, read Buzz's DOM, used private tokens and drew their own controls until an audit counted the breaches → follow Block's rules for Buzz plugins (below) → `npm run standards` (`shared/buzz-standards.test.mjs`), also run by the managed-policy check before every release.
+- **The forbidden network name.** Never spell it anywhere (code, docs, commits, reports) → `npm run publish:enrich` refuses files containing any term from its hashed list → `scripts/test/publish-enrich.test.mjs`.
+- **Labeled links show their URL.** Buzz's `registerLink` gives a renderer `{ url, written, messageId, interactive, dismiss }`, never the author's label, and reading Buzz's DOM (`data-link-label`) is off limits for Block's directory → Enrich Layer's inline `[Enrich]` link draws `[text](url)` as its URL, like a bare link → `enrich/test/inline-link.test.mjs`.
+- **Drifting from Block's standards.** Plugins called Buzz's native IPC, read Buzz's DOM, used private tokens and drew their own controls until an audit counted the breaches → follow Block's rules for Buzz plugins (below) → `npm run standards` (`shared/test/buzz-standards.test.mjs`), also run by the managed-policy check before every release.
 - **Enrich Layer release order.** Release here first (push to `main`, managed-policy run green), then `npm run publish:enrich` to the public repository, without asking (see above) → none automated.
 
 ## Plugin source layout
@@ -34,7 +34,12 @@ A plugin with `<folder>/src/index.ts(x)` is written in TypeScript: `src/` is the
 built from it (`npm run build`, also run by `npm run sync`) and committed, since Buzz loads only `manifest.json` and
 `plugin.js`. Never edit a built `plugin.js` by hand. Check with `npm run typecheck` (full strict: no `any`, no
 `@ts-nocheck`, no per-plugin relaxations), `npm run build:check`, `npm run sync:check` and `npm run standards` (Block's
-standards, below). Enrich Layer is built this
+standards, below). Tests live in a `test/` folder beside what they test (`<folder>/test/` with their helpers and
+fixtures, `shared/test/`, `scripts/test/`, and `test/` at the root for tests across plugins) and exercise the built
+`plugin.js`; `npm test` runs them all (`npm test -- <folder>` one plugin's) and fails on a test file outside a `test/`
+folder. Tests in TypeScript (`*.test.ts`, run by Node's type stripping on Node 24) are typechecked by
+`npm run typecheck` as strictly as `src/`; each plugin's `.test.mjs` tests move to TypeScript one plugin per change
+([docs/converting-a-plugin.md](docs/converting-a-plugin.md), Tests in TypeScript; `alerts` is done). Enrich Layer is built this
 way; every other plugin moves the same way, one plugin per change, following
 [docs/converting-a-plugin.md](docs/converting-a-plugin.md), which needs no edit to root files. New plugins start
 from `npm run new-plugin` (same document, New plugins), and follow the Design rules below and the Pitfalls above.
@@ -42,7 +47,7 @@ from `npm run new-plugin` (same document, New plugins), and follow the Design ru
 ## One repository, independent plugins
 
 This is a monorepo of independent Buzz plugins. Each plugin folder holds everything specific to it (manifest, source
-with its copy of the standard in `src/standard/`, tests, README, built `plugin.js`) and can be exported to stand alone
+with its copy of the standard in `src/standard/`, tests in `test/`, README, built `plugin.js`) and can be exported to stand alone
 (`npm run export -- <folder> <dir>`); the root holds only tooling, the canonical standard (`shared/standard/`) and team
 policy. Never import from outside a plugin's folder: the standard is copied in by `npm run sync`, edited only in
 `shared/standard/`. A plugin that has adopted it widens no built-in typing (`npm run typecheck`), has a README.md with

@@ -1,7 +1,7 @@
 // Characterisation of deck/plugin.js, written against the hand-written JavaScript (e5699b6) before its conversion to
 // TypeScript and kept unchanged after it: the built plugin.js must register the same things, render the same markup
-// and compute the same values. Rendered views are compared with deck/conversion-snapshots/*.html, recorded from the
-// original file (UPDATE_DECK_SNAPSHOTS=1 node --test deck/conversion.test.mjs rewrites them; never do that to make a
+// and compute the same values. Rendered views are compared with deck/test/conversion-snapshots/*.html, recorded from the
+// original file (UPDATE_DECK_SNAPSHOTS=1 node --test deck/test/conversion.test.mjs rewrites them; never do that to make a
 // converted build pass).
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";

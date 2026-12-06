@@ -844,9 +844,11 @@ lanes** option was removed in v1.1.0; hide a lane you do not need instead.
 
 ## Checks and licenses
 
-Run `npm install`, then `node --test daily.test.mjs plugins.test.mjs alerts/*.test.mjs hub/*.test.mjs linear/*.test.mjs shared/*.test.mjs unfurl/*.test.mjs` with
-Node.js 22 or later to check the entry points, public access defaults, the
-team report and the shared styles. Every plugin embeds the same component
+Run `npm install`, then `npm test` with Node.js 24 or later to check the entry
+points, public access defaults, the team report and the shared styles. Each
+plugin's tests are in its `test/` folder (`npm test -- <folder>` runs one
+plugin's), tests across plugins in `test/` at the root, and the tools' tests in
+`shared/test/` and `scripts/test/`. Every plugin embeds the same component
 stylesheet from the el-lander design system. Run `npm run sync` after changing any plugin. It
 raises that plugin's version (and EL Hub's list of latest versions) in `shared/versions.json` and
 the `VERSION` stamps. `npm run sync:check` fails if a copy or a stamp is stale. Only the command-line report uses `nostr-tools`.
@@ -872,7 +874,7 @@ what its `src/` builds to. Enrich Layer is built this way; the other plugins mov
 ### One repository, independent plugins
 
 This is a monorepo of independent Buzz plugins. Each plugin folder holds everything specific to that plugin: its
-`manifest.json`, its source in `src/` with its own copy of the standard in `src/standard/`, its tests, its
+`manifest.json`, its source in `src/` with its own copy of the standard in `src/standard/`, its tests in `test/`, its
 `README.md` and its built `plugin.js`. A folder can be exported to stand alone (`npm run export -- <folder> <dir>`)
 and builds the same `plugin.js` there. The root holds only tooling, the canonical standard (`shared/standard/`) and
 team policy. The standard is copied into each plugin by `npm run sync`, never imported from the root;
@@ -883,7 +885,7 @@ it: [docs/adopting-the-standard.md](docs/adopting-the-standard.md).
 
 `npm run new-plugin -- <folder> <id> "<Name>"` starts one from `template/`: TypeScript source with one page drawn
 like Buzz (its core CSS variables, which carry light and dark, and its ui controls), its copy of the standard, a
-README to fill in, a test, and a manifest with a
+README to fill in, a test in TypeScript, and a manifest with a
 `discovery` category, no host access and updates off by default. It is not released until it is added on purpose (versions, EL Hub's
 catalog, the managed policy): [docs/converting-a-plugin.md](docs/converting-a-plugin.md#new-plugins). Read the
 Design rules and Pitfalls in [AGENTS.md](AGENTS.md) first.

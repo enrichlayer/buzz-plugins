@@ -5,7 +5,7 @@
 // agent tools against a fake agent client, and checks the exported helpers with table-driven cases.
 //
 // Rendered markup and tool output are compared with fixtures/conversion-snapshots.json, recorded from the original
-// file (UPDATE_CONVERSION_SNAPSHOTS=1 node --test coding/conversion.test.mjs rewrites it; never do that to make a
+// file (UPDATE_CONVERSION_SNAPSHOTS=1 node --test coding/test/conversion.test.mjs rewrites it; never do that to make a
 // converted build pass).
 process.env.TZ = "UTC";
 

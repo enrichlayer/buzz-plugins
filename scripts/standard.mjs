@@ -31,7 +31,7 @@ export const OPTIONAL = {
 };
 
 /**
- * The sections of every adopted plugin's README.md, in order (template/README.template.md; shared/plugin-readme.test.mjs).
+ * The sections of every adopted plugin's README.md, in order (template/README.template.md; shared/test/plugin-readme.test.mjs).
  * Buzz installs README.md with the plugin (block/buzz-app v1.0.12-preview.5 crates/plugin-manager/src/imports.rs:453, MAX_README_BYTES in lib.rs:27: at most 256 KB).
  */
 export const README_SECTIONS = ["What it does", "How to use it", "Settings", "Access it asks for", "What it stores and shares", "Development", "Standard files"];

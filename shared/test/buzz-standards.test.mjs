@@ -44,7 +44,7 @@ test("Buzz standards: the token fixture comes from Buzz's registry at a named co
   assert.match(tokens.commit, /^[0-9a-f]{40}$/);
   assert.ok(tokens.colour.includes("--text-standard") && tokens.space.includes("--space-panel-inset") && tokens.font.includes("--font-sans"));
   assert.ok(!tokens.colour.includes("--neutral-12") && !tokens.colour.includes("--affordance-row-hover"), "private palette steps and proposed roles stay out");
-  // enrich/fixtures/buzz-core-tokens.json predates the shared fixture; both come from the same registry.
+  // enrich/test/fixtures/buzz-core-tokens.json predates the shared fixture; both come from the same registry.
   const enrich = JSON.parse(readFileSync(new URL("../../enrich/test/fixtures/buzz-core-tokens.json", import.meta.url), "utf8"));
   assert.equal(enrich.commit, tokens.commit);
   for (const group of ["colour", "type", "space", "radius", "motion", "elevation"]) assert.deepEqual([...enrich[group]].sort(), [...tokens[group]].sort(), group);

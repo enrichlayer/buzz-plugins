@@ -5,7 +5,7 @@
 // what its Settings card and Appearance page render and do, its clean-up, and its pure helpers on fixed input tables.
 //
 // The expected values are fixtures/conversion.json, recorded from the original plugin.js (commit e5699b6's file):
-//   CONVERSION_SNAPSHOT=write node --test el-buzz-theme/conversion.test.mjs
+//   CONVERSION_SNAPSHOT=write node --test el-buzz-theme/test/conversion.test.mjs
 // Never re-record it to make a changed plugin.js pass: a difference is a behaviour change.
 import test from "node:test";
 import assert from "node:assert/strict";

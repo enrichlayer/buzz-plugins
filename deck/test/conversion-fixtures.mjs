@@ -1,4 +1,4 @@
-// Realistic Operator observations for deck/conversion.test.mjs. Every time is relative to NOW, which the test
+// Realistic Operator observations for deck/test/conversion.test.mjs. Every time is relative to NOW, which the test
 // freezes, so relative labels ("5m ago") and calendar placement never depend on when the test runs.
 export const NOW = Date.UTC(2026, 10, 18, 12, 0, 0); // Wednesday 18 November 2026, 12:00 UTC
 export const iso = (minutesAgo) => new Date(NOW - minutesAgo * 60_000).toISOString();

@@ -1,5 +1,5 @@
 // Block's standards for Buzz plugins, checked over every plugin folder (npm run standards; the test is
-// shared/buzz-standards.test.mjs). Each rule quotes the Block document it enforces, with the file and line at the
+// shared/test/buzz-standards.test.mjs). Each rule quotes the Block document it enforces, with the file and line at the
 // versions named in SOURCES, so a failure tells the author which rule they broke and how to fix it.
 //
 // The checks read what Buzz runs (<folder>/plugin.js, parsed with Rolldown's parser) and the manifest; the readable

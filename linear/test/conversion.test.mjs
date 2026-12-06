@@ -1,7 +1,7 @@
 // Characterisation of linear/plugin.js for its move to TypeScript: everything apply() registers with Buzz, and the
 // Linear page, a board, an issue panel, the link and message previews and the For you card drawn in fixed states,
 // against fixtures/conversion-snapshot.json, recorded from the hand-written plugin.js before the conversion.
-// UPDATE_CONVERSION_SNAPSHOT=1 node --test linear/conversion.test.mjs rewrites the snapshot (only ever from the
+// UPDATE_CONVERSION_SNAPSHOT=1 node --test linear/test/conversion.test.mjs rewrites the snapshot (only ever from the
 // plugin.js the conversion must match).
 import test from "node:test";
 import assert from "node:assert/strict";

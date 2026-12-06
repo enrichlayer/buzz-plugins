@@ -152,7 +152,7 @@ section in plain, short sentences a person would write: no marketing words, no e
    modules it lists in `src/standard.json`
 
 Buzz installs README.md with the plugin (UTF-8, at most 256 KB), so it is part of what the plugin ships:
-`shared/plugin-readme.test.mjs` checks it, and once the plugin has adopted the standard its README.md counts in its
+`shared/test/plugin-readme.test.mjs` checks it, and once the plugin has adopted the standard its README.md counts in its
 hash in `shared/versions.json`. Adding one, and any later edit to it, is an ordinary update that needs a version bump.
 
 ### 7. Bump
@@ -173,7 +173,7 @@ npm run build && git status --short        # after committing: a rebuild leaves 
 npm run typecheck
 npm run standards                          # baselines only shrink: npm run standards -- --update after a fix
 npm run sync:check                         # copies current, versions bumped, and the plugin stands alone
-perl -e 'alarm 280; exec @ARGV' node --test *.test.mjs */*.test.mjs
+npm test                                   # every test (stops after 5 minutes)
 npm run host:check                         # every plugin's host access unchanged
 ```
 
@@ -197,7 +197,7 @@ when a plugin's shipped files changed without one. A new optional module also ne
 - **linear, standups**: carry `markdown-parser`, `linear-link-urls`, `linear-links` and `shared-slots` and delete their own
   `markdown-parser.js`, `markdown-parser.d.ts`, `shared-slots.ts` and the shared part of `links.ts` (Linear keeps
   `linearIssueRoute` and its `ISSUE_URL` in its own files). `shared-slots.ts` holds the one description of both
-  slots: `IssuePreviewProps` and `ClaimedMessage`, the fields Standups' claim reads. `daily.test.mjs` keeps checking
+  slots: `IssuePreviewProps` and `ClaimedMessage`, the fields Standups' claim reads. `test/daily.test.mjs` keeps checking
   that both plugins read links alike.
 - **hub**: its `Window` declaration of Tauri's globals and its `declare module "@deepseek-ai/cordis"` augmentation
   are widenings: read them as unknown and narrow. Its `LATEST_VERSIONS` block is built into the export too.
