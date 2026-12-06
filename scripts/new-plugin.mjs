@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Starts a new plugin written in TypeScript from template/ (README, Creating a new plugin):
 //   npm run new-plugin -- <folder> <id> "<Name>"      e.g. npm run new-plugin -- notes enrichlayer.notes "Notes"
-// Writes <folder>/manifest.json, src/index.tsx, tsconfig.json, plugin.test.mjs and README.md (to fill in), and the
+// Writes <folder>/manifest.json, src/index.tsx, tsconfig.json, test/ (a test in TypeScript, test/plugin.ts typing the
+// built plugin.js, test/tsconfig.json) and README.md (to fill in), and the
 // plugin's copy of the standard, src/standard/ (scripts/standard.mjs), then builds plugin.js. The plugin
 // is not released until someone adds it on purpose: PLUGINS in scripts/sync-buzz-components.mjs (then npm run sync
 // gives it a version), EL Hub's catalog, and team/managed-plugins.json (docs/converting-a-plugin.md, New plugins).
@@ -17,7 +18,9 @@ export const TEMPLATE_FILES = {
   "manifest.template.json": "manifest.json",
   "src/index.tsx": "src/index.tsx",
   "tsconfig.json": "tsconfig.json",
-  "plugin.test.template.mjs": "plugin.test.mjs",
+  "test/plugin.test.template.ts": "test/plugin.test.ts",
+  "test/plugin.ts": "test/plugin.ts",
+  "test/tsconfig.json": "test/tsconfig.json",
   "README.template.md": "README.md",
 };
 const FOLDER = /^[a-z][a-z0-9-]{1,40}$/;

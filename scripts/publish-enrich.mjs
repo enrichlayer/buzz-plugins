@@ -4,7 +4,8 @@
 //   npm run publish:enrich -- <clone> [--dry-run]
 // Refuses unless this repository is clean, on main and at origin/main, and enrich/ passes the publication checks
 // (publicationProblems). Copies manifest.json (with Buzz's update notices on: publicManifestText), plugin.js, LICENSE,
-// the tests and fixtures (deleting tests and fixtures enrich/ no longer has), sets package.json and package-lock.json to
+// test/ (its tests and fixtures; deleting tests and fixtures enrich/ no longer has, and those from before they moved into
+// test/), sets package.json and package-lock.json to
 // plugin.js's VERSION. With enrich/src
 // (TypeScript), also copies src/ and the build setup (buildSetupFiles: tsconfig.json, vite.config.ts,
 // plugin-build-config.mjs, the @buzz/author types in vendor/), adds build and typecheck scripts and their dev
@@ -48,8 +49,12 @@ function filesUnder(dir, prefix = "") {
     : [`${prefix}${entry.name}`]).sort();
 }
 
-/** Whether a path (relative to the plugin folder or the clone) is one this command publishes and keeps in sync. */
-export const isPublished = (path) => ["manifest.json", "plugin.js", "LICENSE"].includes(path) || /^[^/]+\.test\.mjs$/.test(path) || path.startsWith("fixtures/") || path.startsWith("src/");
+/**
+ * Whether a path (relative to the plugin folder or the clone) is one this command publishes and keeps in sync. Tests
+ * and fixtures at the top level and in fixtures/ are where they were before test/, so a clone that still has them
+ * loses them.
+ */
+export const isPublished = (path) => ["manifest.json", "plugin.js", "LICENSE"].includes(path) || path.startsWith("test/") || path.startsWith("src/") || /^[^/]+\.test\.mjs$/.test(path) || path.startsWith("fixtures/");
 
 const rootPackage = () => JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 

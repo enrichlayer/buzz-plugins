@@ -2,7 +2,9 @@
 // Typechecks every plugin written in TypeScript (scripts/build-plugins.mjs finds them) with `tsc -p <folder>`, against
 // its tsconfig.json, which must extend ../tsconfig.base.json and loosen none of its checks, and refuses @ts-nocheck,
 // @ts-ignore, @ts-expect-error, `any` as a type and non-null assertions in src (docs/converting-a-plugin.md, Rules), and, in a plugin that
-// has adopted the standard, widened built-in typings (typingProblems). template/ too.
+// has adopted the standard, widened built-in typings (typingProblems). template/ too. A plugin's tests in TypeScript
+// (<folder>/test/*.ts) get the same checks with `tsc -p <folder>/test` (testProblems; docs/converting-a-plugin.md, Tests
+// in TypeScript); tests still in .mjs are not typechecked.
 //   node scripts/typecheck.mjs [folder ...]
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -79,6 +81,36 @@ export function typingProblems(folder, base = root) {
   return problems;
 }
 
+/** A plugin's test/tsconfig.json, exactly: tsconfig.test.json's settings, for its tests and the source they type from. */
+export const TEST_TSCONFIG = { extends: "../../tsconfig.test.json", include: [".", "../src"] };
+
+/**
+ * Problems with a plugin's tests in TypeScript (<folder>/test, fixtures included): each .ts file's escapes
+ * (escapeProblems), no typings of their own (no .d.ts, `declare global` or `declare module`: a test types what it reads
+ * where it reads it), no .tsx (Node cannot run JSX), and test/tsconfig.json exactly TEST_TSCONFIG when there is any.
+ */
+export function testProblems(folder, base = root) {
+  const dir = join(base, folder, "test");
+  if (!existsSync(dir)) return [];
+  const files = readdirSync(dir, { recursive: true }).map((f) => f.split("\\").join("/")).sort().filter((f) => /\.(?:[cm]?ts|tsx)$/.test(f));
+  const problems = [];
+  const config = join(dir, "tsconfig.json");
+  if (existsSync(config)) {
+    let parsed;
+    try { parsed = JSON.parse(readFileSync(config, "utf8")); } catch (e) { parsed = e.message; }
+    if (JSON.stringify(parsed) !== JSON.stringify(TEST_TSCONFIG)) problems.push(`${folder}/test/tsconfig.json: must be exactly ${JSON.stringify(TEST_TSCONFIG)}`);
+  } else if (files.length) problems.push(`${folder}/test/tsconfig.json is missing (its tests in TypeScript are not typechecked without it)`);
+  for (const file of files) {
+    const label = `${folder}/test/${file}`;
+    const text = readFileSync(join(dir, file), "utf8");
+    const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
+    problems.push(...escapeProblems(label, text));
+    if (file.endsWith(".tsx")) problems.push(`${label}: .tsx (Node runs tests by stripping types and cannot run JSX; use React.createElement)`);
+    if (file.endsWith(".d.ts") || /\bdeclare\s+(?:global\b|module\s+["'])/.test(code)) problems.push(`${label}: declares typings (a test widens no typing; type what it reads where it reads it)`);
+  }
+  return problems;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const named = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
   const folders = named.length ? named : [...sourcePlugins(), "template"];
@@ -86,11 +118,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   let failed = false;
   for (const folder of folders) {
     const file = join(root, folder, "tsconfig.json");
-    const problems = [...(existsSync(file) ? tsconfigProblems(folder, readFileSync(file, "utf8")) : [`${folder}/tsconfig.json is missing`]), ...sourceEscapes(folder), ...typingProblems(folder)];
+    const tests = join(root, folder, "test/tsconfig.json");
+    const problems = [...(existsSync(file) ? tsconfigProblems(folder, readFileSync(file, "utf8")) : [`${folder}/tsconfig.json is missing`]), ...sourceEscapes(folder), ...typingProblems(folder), ...testProblems(folder)];
     try { if (existsSync(file)) execFileSync(tsc, ["-p", file], { cwd: root, stdio: "inherit" }); }
     catch { problems.push(`${folder}: tsc found type errors`); }
+    try { if (existsSync(tests)) execFileSync(tsc, ["-p", tests], { cwd: root, stdio: "inherit" }); }
+    catch { problems.push(`${folder}/test: tsc found type errors`); }
     if (problems.length) { failed = true; console.error(problems.join("\n")); }
-    else console.log(`${folder}: types check.`);
+    else console.log(`${folder}: types check${existsSync(tests) ? ", tests included" : ""}.`);
   }
   if (failed) process.exit(1);
 }

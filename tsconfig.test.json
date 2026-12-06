@@ -1,0 +1,10 @@
+{
+  "//": "Every plugin's tests in TypeScript: tsconfig.base.json's strict settings, plus what Node runs them with (type stripping: erasable syntax, type-only imports marked, .ts extensions) and Node's types. A plugin's test/tsconfig.json extends this one (docs/converting-a-plugin.md, Tests in TypeScript).",
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true
+  }
+}
