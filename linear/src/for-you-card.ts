@@ -8,14 +8,15 @@ import type { Controls } from "./controls";
 import { useKey } from "./credentials";
 import type { CaughtUpStates, ForYouChange } from "./for-you";
 import { CAUGHT_UP_STATES_STORAGE, caughtUpStates, changedSince, FOR_YOU_LIMIT, FOR_YOU_REFRESH_MS, forYouAge, forYouChange, forYouChangeText, forYouSummary, isCaughtUpStates, LAST_SEEN_STORAGE, PAGE_ID, PLUGIN_ID } from "./for-you";
-import type { PluginTarget, SidebarCardBodyProps, SidebarSectionRow } from "./host-ui";
 import { hasRegister, hasRegisterCard } from "./host-ui";
 import { formatSpan } from "./journey";
 import { QUERIES } from "./queries";
 import type { LinearRuntime } from "./runtime";
-import { errorMessage } from "./runtime";
+import type { PluginTarget, SidebarCardBodyProps, SidebarSectionRow } from "./standard/host";
+import { readStored, readStoredJson, writeStored } from "./standard/storage";
 import { styles } from "./styles";
 import type { Issue } from "./types";
+import { errorText } from "./standard/errors";
 
 /** The For you store, shared by the sidebar card and the page: the assigned issues (null until read), when the person
  * last caught up and the states then, the last read's error, and a version for useSyncExternalStore. */
@@ -24,21 +25,15 @@ type ForYouStore = { issues: Issue[] | null; lastSeen: string; baseline: CaughtU
 type ForYouRow = SidebarSectionRow & { issue?: Issue };
 
 // "" when none is stored: its one caller replaces any empty value at once, as it replaced null.
-function readLastSeen(): string {
-  try { return localStorage.getItem(LAST_SEEN_STORAGE) ?? ""; } catch { return ""; }
-}
-function writeLastSeen(value: string) {
-  try { localStorage.setItem(LAST_SEEN_STORAGE, value); } catch { /* The summary works for this visit without storage. */ }
-}
+const readLastSeen = (): string => readStored(LAST_SEEN_STORAGE) ?? "";
+// Without storage the summary works for this visit.
+const writeLastSeen = (value: string) => { writeStored(LAST_SEEN_STORAGE, value); };
 function readCaughtUpStates() {
-  try {
-    const value = JSON.parse(localStorage.getItem(CAUGHT_UP_STATES_STORAGE) ?? "null");
-    return isCaughtUpStates(value) ? value : null;
-  } catch { return null; }
+  const value = readStoredJson(CAUGHT_UP_STATES_STORAGE);
+  return isCaughtUpStates(value) ? value : null;
 }
-function writeCaughtUpStates(value: CaughtUpStates) {
-  try { localStorage.setItem(CAUGHT_UP_STATES_STORAGE, JSON.stringify(value)); } catch { /* Changes then read "updated". */ }
-}
+// Without storage, changes then read "updated".
+const writeCaughtUpStates = (value: CaughtUpStates) => { writeStored(CAUGHT_UP_STATES_STORAGE, JSON.stringify(value)); };
 
 /** Opens the issue in the side panel beside the Linear page (see LinearPage). */
 const forYouDestination = (issue: Issue): PluginTarget => ({ version: 1, kind: "plugin", pluginId: PLUGIN_ID, pageId: PAGE_ID, params: { issue: issue.identifier, in: "panel" } });
@@ -113,7 +108,7 @@ export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls) {
     if (!key || forYouLoading) return forYouLoading;
     forYouLoading = linearQuery(rt.queryHost, key, QUERIES.assigned, { filter: { state: { type: { nin: ["completed", "canceled"] } } }, after: null })
       .then((data) => setForYou({ issues: data.viewer.assignedIssues.nodes ?? [], error: "" }))
-      .catch((error: unknown) => setForYou({ error: errorMessage(error) }))
+      .catch((error: unknown) => setForYou({ error: errorText(error) }))
       .finally(() => { forYouLoading = null; });
     return forYouLoading;
   }

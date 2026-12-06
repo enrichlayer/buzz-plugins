@@ -10,7 +10,7 @@ import type { Query } from "./queries";
 import { KEYCHAIN_CREDENTIAL } from "./queries";
 import type { SavedViews } from "./saved-views";
 import type { Issue, IssuePreviewData } from "./types";
-import { fieldOf } from "./types";
+import { fieldOf } from "./standard/json";
 
 /** Whether the native credential helper is there. */
 export type HelperStatus = "unknown" | "available" | "unavailable";
@@ -89,7 +89,5 @@ export function createRuntime(ctx: HostContext): LinearRuntime {
 /** A read with the current credential, for the agent tools and the link previews. */
 export const readLinear = <T>(rt: LinearRuntime, query: Query<T>, variables: object) => linearQuery(rt.queryHost, rt.auth.key, query, variables);
 
-/** An error's message for a person: an Error's own, any other value as text. */
-export const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 /** A failure's message field, or the failure itself, as text (for values that may not be Errors). */
 export const failureText = (failure: unknown) => String(fieldOf(failure, "message") ?? failure);

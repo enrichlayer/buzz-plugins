@@ -9,7 +9,7 @@ import { readyChannelList } from "./issue-work";
 import { agentBetaPerson, agentsSnapshot, navigationScope, readyScope, readySession } from "./relay";
 import type { LinearRuntime } from "./runtime";
 import { failureText } from "./runtime";
-import { fieldOf } from "./types";
+import { fieldOf } from "./standard/json";
 
 /** The Ask agent tab's props: the agents, the chosen one, the relay, what the page shows and whether it is shared, and the
  * agent's Linear thread. */

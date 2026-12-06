@@ -1,8 +1,10 @@
 // The board: its lanes from the teams' workflow states, the team switch, hidden lanes kept on this device, and where
 // a dropped card goes.
-import type { KeyValueStorage } from "./agent-prefs";
-import type { JsonObject, TeamSummary, WorkflowState } from "./types";
-import { isObject } from "./types";
+import type { JsonObject } from "./standard/json";
+import type { TeamSummary, WorkflowState } from "./types";
+import { isObject } from "./standard/json";
+import type { KeyValueStorage } from "./standard/storage";
+import { readStoredJson, writeStored } from "./standard/storage";
 
 /** One lane: a workflow state name across teams, with the lowest position any team gives it. */
 export interface BoardColumn {
@@ -65,8 +67,8 @@ export const BOARD_PREFS_STORAGE = "enrichlayer.linear.board-prefs.v1";
 export const boardScopeKey = (team: { id: string } | null | undefined): string => (team ? `team:${team.id}` : "mine");
 
 export function readBoardPrefs(storage: KeyValueStorage | null | undefined): BoardPrefs {
-  let value: unknown = null;
-  try { value = JSON.parse(storage?.getItem(BOARD_PREFS_STORAGE) ?? "null"); } catch { /* Defaults below. */ }
+  // `?? null`: no storage reads nothing (the standard's helpers take undefined as "this window's"). Defaults below.
+  const value = readStoredJson(BOARD_PREFS_STORAGE, storage ?? null);
   // Stored JSON that is not an object has no team and no hidden lanes, as before (its fields read as undefined).
   const stored: JsonObject = isObject(value) ? value : {};
   const team = isObject(stored.team) && typeof stored.team.id === "string"
@@ -79,7 +81,7 @@ export function readBoardPrefs(storage: KeyValueStorage | null | undefined): Boa
 }
 
 export function writeBoardPrefs(storage: KeyValueStorage | null | undefined, prefs: BoardPrefs): void {
-  try { storage?.setItem(BOARD_PREFS_STORAGE, JSON.stringify(prefs)); } catch { /* The choice holds for this visit without storage. */ }
+  writeStored(BOARD_PREFS_STORAGE, JSON.stringify(prefs), storage ?? null); // without storage the choice holds for this visit
 }
 
 /** Lane names hidden in a scope after hiding (hide true) or showing one lane, in the order they were hidden. */

@@ -22,12 +22,12 @@ import { QUERIES } from "./queries";
 import { rememberMorePages, useLinear, useServerSearch } from "./reads";
 import { useRelayConnection } from "./relay";
 import type { LinearRuntime } from "./runtime";
-import { errorMessage } from "./runtime";
 import { loadSaved, storeSaved, syncSavedViews, useSavedViews } from "./saved-sync";
 import { savedViewName, syncedLabel, VISIBLE_SYNC_MS } from "./saved-views";
 import { BROWSE_ISSUE_LIMIT, browseConnection, browseRequest, instantSearch, moreFromLinear, parseTeamToken } from "./search";
 import { pageStyle, styles } from "./styles";
 import type { BrowseData, Connection, Issue, TeamSummary, WorkflowState } from "./types";
+import { errorText } from "./standard/errors";
 
 /** What the Linear page reads of its props: the route of the visit that opened it (PageProps.navigation). */
 type LinearPageProps = { navigation?: { target?: { kind?: string; route?: { params?: unknown } } } };
@@ -203,7 +203,7 @@ export function createLinearPage(rt: LinearRuntime, { panelUi, canPanel }: Retur
           setPaging({ scope: pagingScope, nodes: loaded, status: "done", capped: Boolean(cursor) || nodes.length > room, error: "" });
         } catch (error) {
           // Every error here is an Error (linearQuery's or the code's), so this is its message, as before.
-          if (!cancelled) publish(nodes.slice(0, room), { status: "error", error: errorMessage(error) });
+          if (!cancelled) publish(nodes.slice(0, room), { status: "error", error: errorText(error) });
         }
       })();
       return () => { cancelled = true; };

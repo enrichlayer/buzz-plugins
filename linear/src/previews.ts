@@ -2,17 +2,18 @@
 // the issues a message names, and the preview component Standups borrows through its window slot.
 import type { ReactElement } from "react";
 import { addToGroup } from "./collections";
-import type { AccessoryProps, HostMessage, LinkPreviewProps } from "./host-ui";
-import { linearIssueReferenceFromUrl, linearMessageReferences } from "./links";
+import type { AccessoryProps, TaggedMessage } from "./host-ui";
 import { QUERIES } from "./queries";
 import type { LinearRuntime, PreviewEntry } from "./runtime";
 import { readLinear } from "./runtime";
-import type { IssuePreviewProps } from "./shared-slots";
-import { CLAIMS_KEY, PREVIEW_KEY } from "./shared-slots";
+import { linearIssueReferenceFromUrl, linearMessageReferences } from "./standard/linear-links";
+import type { LinkPreviewProps } from "./standard/host";
+import type { IssuePreviewProps } from "./standard/shared-slots";
+import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY } from "./standard/shared-slots";
 import type { IssuePreviewData } from "./types";
 
 /** A message accessory's props, its message with the fields Buzz sends that the SDK does not list. */
-type MessagePreviewProps = Omit<AccessoryProps, "message"> & { message?: HostMessage };
+type MessagePreviewProps = Omit<AccessoryProps, "message"> & { message?: TaggedMessage };
 
 // Visible messages often repeat one issue. Keep these reads local to this plugin
 // activation and credential, and avoid flooding Linear when a channel opens.
@@ -94,12 +95,11 @@ export function registerPreviews(rt: LinearRuntime): void {
 
   const conversation = ctx.conversation;
 
-  // Share only the React renderer and ownership predicate, never a credential (shared-slots.ts: PREVIEW_KEY, CLAIMS_KEY).
-  const changed = "enrichlayer.standups.integration.v1";
-  const notify = () => window.dispatchEvent(new window.Event(changed));
+  // Share only the React renderer and ownership predicate, never a credential (standard/shared-slots.ts: PREVIEW_KEY, CLAIMS_KEY).
+  const notify = () => window.dispatchEvent(new window.Event(INTEGRATION_CHANGED));
   const subscribe = (listener: () => void) => {
-    window.addEventListener(changed, listener);
-    return () => window.removeEventListener(changed, listener);
+    window.addEventListener(INTEGRATION_CHANGED, listener);
+    return () => window.removeEventListener(INTEGRATION_CHANGED, listener);
   };
 
   ctx.effect?.(() => {
@@ -112,7 +112,7 @@ export function registerPreviews(rt: LinearRuntime): void {
   });
   function LinearLinkPreview({ url, open }: LinkPreviewProps) {
     const reference = linearIssueReferenceFromUrl(url);
-    return reference && h(IssuePreview, { id: reference.id, workspaces: [reference.workspace], open: () => open?.() });
+    return reference && h(IssuePreview, { id: reference.id, workspaces: [reference.workspace], open: () => Boolean(open?.()) });
   }
   function LinearMessagePreview({ message, open }: MessagePreviewProps) {
     const [expandedMessage, setExpandedMessage] = useState<string | null>(null);

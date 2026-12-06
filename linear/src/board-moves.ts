@@ -7,8 +7,8 @@ import { linearQuery } from "./client";
 import { MUTATIONS, QUERIES } from "./queries";
 import { patchCachedIssue } from "./reads";
 import type { LinearRuntime } from "./runtime";
-import { errorMessage } from "./runtime";
 import type { Issue, PlacementRow, WorkflowState } from "./types";
+import { errorText } from "./standard/errors";
 
 /** A board move in flight or done, per issue; a neighbour's is read again before trusting its readback. */
 export type MoveOperation = { pending: boolean };
@@ -38,7 +38,7 @@ export async function moveBoardIssue(rt: LinearRuntime, page: BoardMovePage, iss
     placement = boardPlacement(cards, issue, index, issue.state?.id === targetState.id);
   } catch (error) {
     // boardPlacement throws Errors only, so this is its message, as before.
-    const message = errorMessage(error);
+    const message = errorText(error);
     setMoveErrors((current) => ({ ...current, [issue.id]: message }));
     return;
   }
@@ -98,7 +98,7 @@ export async function moveBoardIssue(rt: LinearRuntime, page: BoardMovePage, iss
       setOverrides((current) => new Map(current).set(issue.id, confirmed ?? issue));
       const correction = confirmed ? "Showing the position returned by Linear." : `The card was restored to ${issue.state.name} at its previous position.`;
       // Every error here is an Error (linearQuery's or this function's), so this is its message, as before.
-      const message = errorMessage(error);
+      const message = errorText(error);
       setMoveErrors((current) => ({ ...current, [issue.id]: `${message} ${correction}` }));
     }
   } finally {

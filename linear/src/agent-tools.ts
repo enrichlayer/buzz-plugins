@@ -1,21 +1,24 @@
 // The Ask agent tools: Linear reads for any local agent, and writes (move, create, comment) that ask the owner with
 // Buzz's notice first. Agent tools across the plugins: names are <plugin>_<verb_object>; a description says when to
 // use the tool, then its inputs, then "Read-only." or "Writes: …"; errors read "<Plugin name>: <sentence>.".
+import type { Agents } from "@buzz/author";
 import type { AskedChannel, Question, ToolArguments } from "./agent-input";
 import { askedInText, commentInput, commentQuestion, CONFIRM_TIMEOUT_MS, createIssueInput, createIssueQuestion, moveQuestion, UUID } from "./agent-input";
 import { readAgentBeta } from "./agent-prefs";
 import { linearQuery } from "./client";
-import type { AddedTool, ToolClient, ToolContext, ToolReply } from "./host-ui";
-import { isNotices } from "./host-ui";
-import { issueIdFromUrl } from "./links";
+import { issueIdFromUrl } from "./standard/linear-links";
 import { AGENT_QUERIES, MUTATIONS, QUERIES } from "./queries";
 import { patchCachedIssue } from "./reads";
 import { agentBetaPerson, agentsSnapshot, relaySnapshot } from "./relay";
 import type { LinearRuntime } from "./runtime";
 import { failureText, readLinear } from "./runtime";
 import type { LinearUser } from "./types";
-import { fieldOf } from "./types";
+import type { ToolClient, ToolContext, ToolReply } from "./standard/host";
+import { isNotices } from "./standard/host";
+import { fieldOf } from "./standard/json";
 
+/** An agent tool as Buzz takes it (ctx.agents.addTool). */
+type AddedTool = Parameters<Agents["addTool"]>[0];
 /** An agent tool's body, which toolCall wraps. */
 type ToolHandler = (client: ToolClient, context: ToolContext, args: ToolArguments) => Promise<ToolReply>;
 /** A tool as this plugin declares it: Buzz's, with the body toolCall wraps. */

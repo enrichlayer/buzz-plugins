@@ -1,15 +1,11 @@
 // The Buzz work on a Linear issue: reviews that link it and messages that mention it, read from the relay with
 // exact matches only.
-import type { RelaySnapshot } from "@buzz/author";
-import { issueIdFromUrl } from "./links";
+import type { RelaySession, VisibleEvent } from "./standard/host";
+import { issueIdFromUrl } from "./standard/linear-links";
 
-/** Buzz's relay session (ctx.relay.snapshot().session) and the parts readIssueWork reads. */
-export type RelaySession = RelaySnapshot["session"];
 type Channels = RelaySession["channels"];
 /** Buzz's channel list (session.channels.list()). */
 export type ChannelList = ReturnType<Channels["list"]>;
-/** A relay event as session.read returns it. */
-type RelayEvent = Awaited<ReturnType<RelaySession["read"]>>[number];
 
 /** The issue readIssueWork looks for: its exact identifier and canonical URL. */
 export interface WorkIssue {
@@ -40,8 +36,8 @@ export interface FoundWork {
   truncated: boolean;
 }
 
-const eventTags = (event: RelayEvent, name: string) => event.tags.filter((tag) => tag[0] === name);
-const eventTag = (event: RelayEvent, name: string) => eventTags(event, name)[0]?.[1] ?? null;
+const eventTags = (event: VisibleEvent, name: string) => event.tags.filter((tag) => tag[0] === name);
+const eventTag = (event: VisibleEvent, name: string) => eventTags(event, name)[0]?.[1] ?? null;
 
 function contentReferencesIssue(content: string, issue: WorkIssue) {
   if (content.includes(issue.url)) return true;

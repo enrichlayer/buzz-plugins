@@ -12,7 +12,7 @@ import type { SavedViews } from "./saved-views";
 import { applyIssueChanges, ARRIVAL_HIGHLIGHT_MS, FULL_REFRESH_MS, readSavedViews, SYNC_CHANGES_MAX, SYNC_INTERVAL_MS, writeSavedViews } from "./saved-views";
 import { BROWSE_ISSUE_LIMIT, browseConnection, browseRequest } from "./search";
 import type { BrowseData, Connection, Issue, QueryData } from "./types";
-import { fieldOf } from "./types";
+import { fieldOf } from "./standard/json";
 
 /** A timer handle: a number in a browser, an object with unref in Node (the tests). */
 type Interval = ReturnType<typeof setInterval> & { unref?(): void };

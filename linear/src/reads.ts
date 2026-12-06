@@ -7,8 +7,8 @@ import { rememberRecent } from "./collections";
 import type { LinearRuntime, ReadEntry } from "./runtime";
 import { loadSaved, storeSaved, syncSavedViews } from "./saved-sync";
 import { browseRequest, SEARCH_CACHE_MS, SEARCH_DEBOUNCE_MS } from "./search";
-import type { Issue, JsonObject } from "./types";
-import { isObject } from "./types";
+import type { Issue } from "./types";
+import { isObject } from "./standard/json";
 
 /** A useLinear read for a view: idle (no key or not asked), loading, ready (refreshing in the background or failing to), or failed. */
 export type LinearState<T> =
@@ -73,7 +73,7 @@ export function patchCachedIssue(rt: LinearRuntime, issue: IssuePatch | null | u
     if (Array.isArray(value)) { let changed = false; const out = value.map((v) => { const n = patch(v); changed ||= n !== v; return n; }); return changed ? out : value; }
     if (!isObject(value)) return value;
     let changed = false;
-    const out: JsonObject = {};
+    const out: Record<string, unknown> = {};
     for (const [name, v] of Object.entries(value)) { const n = patch(v); changed ||= n !== v; out[name] = n; }
     if (value.id === issue.id) return { ...out, ...issue, ...(issue.state && isObject(out.state) ? { state: { ...out.state, ...issue.state } } : {}) };
     return changed ? out : value;

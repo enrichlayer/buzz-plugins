@@ -2,7 +2,7 @@
 // and their confirmation notices, the saved views' sync, the credential helper's discovery, the link previews and
 // message accessory, the Linear page with its list, board and search, the issue panel, and the For you sidebar card.
 // The activation's shared state is one runtime (runtime.ts) every module takes.
-import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
+import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { createAgentPanel } from "./agent-panel";
 import { registerAgentTools } from "./agent-tools";
 import { PAGE_ICON } from "./constants";
@@ -15,10 +15,11 @@ import { createIssueDetail } from "./issue-detail";
 import { createIssueList } from "./issue-list";
 import { createKeyForm } from "./key-form";
 import { createLinearPage, readPanelUi } from "./linear-page";
-import { issueIdFromUrl, linearIssueRoute } from "./links";
+import { linearIssueRoute } from "./links";
 import { registerPreviews } from "./previews";
 import { createRuntime } from "./runtime";
 import { startSavedViewSync } from "./saved-sync";
+import { issueIdFromUrl } from "./standard/linear-links";
 import { AGENT_CSS, LINEAR_CSS, LINEAR_NATIVE_CSS } from "./styles";
 
 /** The generated version block (VERSIONING.md) defines it; apply calls it first. */

@@ -3,30 +3,86 @@ export const VERSION = "1.6.3";
 /** Tells EL Hub which version is running: one key in the app's shared storage. v is frozen for older EL Hubs (VERSIONING.md). Never throws. */
 function announceVersion() { try { globalThis.localStorage?.setItem("enrichlayer.plugin-version:enrichlayer.linear", JSON.stringify({ v: 11, semver: VERSION, at: Date.now() })); } catch {} }
 // END version
-// src/types.ts
-/** Whether a value is an object (arrays included), so its fields can be read. */
+// src/standard/json.ts
+/**
+* Whether a value is an object whose fields can be read: arrays included, as `typeof` says, null excluded.
+* (`Boolean(value) && typeof value === "object"` decides the same for every value.)
+*/
 function isObject(value) {
 	return typeof value === "object" && value !== null;
 }
-/** A field of a value that may be an object (an error, stored JSON): its value, or undefined, as `value?.[key]` reads it. */
-var fieldOf = (value, key) => isObject(value) ? value[key] : void 0;
+function list(value) {
+	return Array.isArray(value) ? value : [];
+}
+/** `value?.[key]` for any value: an object's (or an array's) field, else undefined. */
+function fieldOf(value, key) {
+	return isObject(value) ? value[key] : void 0;
+}
+// src/standard/storage.ts
+/** The window's localStorage, or undefined where there is none or reading it throws. */
+function localStorageOrUndefined() {
+	try {
+		return globalThis.localStorage ?? void 0;
+	} catch {
+		return;
+	}
+}
+/** The text saved under key, or null when there is none or storage cannot be read. */
+function readStored(key, storage = localStorageOrUndefined()) {
+	try {
+		return storage ? storage.getItem(key) : null;
+	} catch {
+		return null;
+	}
+}
+/** Saves text under key; false when there is no storage or it refused (full, blocked). */
+function writeStored(key, value, storage = localStorageOrUndefined()) {
+	try {
+		if (!storage) return false;
+		storage.setItem(key, value);
+		return true;
+	} catch {
+		return false;
+	}
+}
+/** Removes key; false when there is no storage or it refused. */
+function removeStored(key, storage = localStorageOrUndefined()) {
+	try {
+		if (!storage) return false;
+		storage.removeItem(key);
+		return true;
+	} catch {
+		return false;
+	}
+}
+/**
+* The JSON saved under key, typed unknown until checked; undefined when there is none, storage cannot be read or the
+* text is not JSON.
+*/
+function readStoredJson(key, storage = localStorageOrUndefined()) {
+	const text = readStored(key, storage);
+	if (text === null) return void 0;
+	try {
+		return JSON.parse(text);
+	} catch {
+		return;
+	}
+}
 // src/agent-prefs.ts
+/** Whether JSON this module parsed itself is an object, which it may then change before writing it back. */
+var isParsedObject = (value) => isObject(value);
 /** Ask agent, per person on this device: off until their first click on the Ask agent button, off again from View. */
 var AGENT_BETA_STORAGE = "enrichlayer.linear.agent-beta.v1";
 function readAgentBeta(storage, person) {
 	if (!person) return false;
-	try {
-		const people = JSON.parse(storage?.getItem("enrichlayer.linear.agent-beta.v1") ?? "null");
-		return isObject(people) && people[person] === true;
-	} catch {
-		return false;
-	}
+	const people = readStoredJson(AGENT_BETA_STORAGE, storage ?? null);
+	return isObject(people) && people[person] === true;
 }
 function writeAgentBeta(storage, person, on) {
 	if (!person) return;
 	try {
 		const people = JSON.parse(storage?.getItem("enrichlayer.linear.agent-beta.v1") ?? "null") ?? {};
-		if (isObject(people)) {
+		if (isParsedObject(people)) {
 			if (on) people[person] = true;
 			else delete people[person];
 		} else if (on) return;
@@ -41,7 +97,7 @@ var AGENT_STORAGE = "enrichlayer.linear.agent.v1";
 * Hosts without `running` fall back to the viewer's own agents.
 */
 function localAgents(snapshot, viewer) {
-	const agents = Array.isArray(snapshot?.agents) ? snapshot.agents : [];
+	const agents = list(snapshot?.agents);
 	const running = Array.isArray(snapshot?.running) ? new Set(snapshot.running.map((agent) => agent?.pubkey)) : null;
 	return agents.filter((agent) => typeof agent?.pubkey === "string" && !agent.deleting && !agent.unfinished && (running ? running.has(agent.pubkey) : agent.owner === viewer)).sort((a, b) => Number(b.owner === viewer) - Number(a.owner === viewer));
 }
@@ -51,25 +107,21 @@ function directMessageWith(channels, pubkey) {
 }
 /** The chosen agent per community and each agent's Linear thread ({ channelId, rootId }), on this device. */
 function readAgentPrefs(storage) {
-	try {
-		const value = JSON.parse(storage?.getItem("enrichlayer.linear.agent.v1") ?? "null");
-		if (value && typeof value === "object") {
-			const stored = value;
-			return {
-				choice: { ...stored.choice },
-				threads: { ...stored.threads }
-			};
-		}
-	} catch {}
+	const value = readStoredJson(AGENT_STORAGE, storage ?? null);
+	if (value && typeof value === "object") {
+		const stored = value;
+		return {
+			choice: { ...stored.choice },
+			threads: { ...stored.threads }
+		};
+	}
 	return {
 		choice: {},
 		threads: {}
 	};
 }
 function writeAgentPrefs(storage, prefs) {
-	try {
-		storage?.setItem(AGENT_STORAGE, JSON.stringify(prefs));
-	} catch {}
+	writeStored(AGENT_STORAGE, JSON.stringify(prefs), storage ?? null);
 }
 /** The context chip's words for what the page shows. */
 function viewLabel(view) {
@@ -178,9 +230,9 @@ function askedInText(channel, agents) {
 	if (channel.channelType === "dm") return `Asked in DM with ${noticeText((channel.participants ?? []).map((pubkey) => agents?.find((agent) => agent?.pubkey === pubkey)?.name).filter(Boolean).join(", ") || channel.name || "someone", 40)}`;
 	return `Asked in #${noticeText(channel.name || "unnamed channel", 40)}`;
 }
-// shared/buzz-components.css?raw
+// src/standard/buzz-components.css?raw
 var buzz_components_default = "/* Generated by el-lander scripts/export-buzz-components.mts. */\n/* Offline markup bindings for @el/ui Buttons, Inputs and Cards.\n * scripts/export-buzz-components.mts resolves --export-* from the design\n * tokens, Button utilities and Lucide. The host provides palette and fonts.\n * Legacy plugin roots coexist with the opt-in data-el-plugin root.\n */\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) {\n  --el-control-min-height: calc(0.25rem * 9);\n  --el-font-ui: var(--font-inter, \"EL Buzz Inter\", Inter, system-ui, sans-serif);\n  --el-font-label: var(--font-retron, \"EL Buzz Retron\", Retron2000, ui-monospace, monospace);\n  font-family: var(--el-font-ui);\n}\n\n/* Workspace pages follow the Control Panel's space-y-6 section layout.\n * Percentage padding follows the host pane even inside a wide window. */\n[data-el-page-stack] {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  align-content: start;\n  gap: 1.5rem;\n  box-sizing: border-box;\n  padding: clamp(1rem, 3%, 1.5rem);\n}\n:root:root:root [data-el-page-stack] > [data-el-page-header] { margin-block-end: 0; }\n\n/* Cards/PageHeader: the title and its metadata form one group, and actions\n * have their own trailing slot. Use the available pane width on desktop. */\n:root:root:root [data-el-page-header] {\n  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;\n  gap: .75rem 1rem; margin: 0 0 1.5rem; min-width: 0;\n}\n:root:root:root [data-el-page-header] > :first-child { min-width: 0; }\n:root:root:root [data-el-page-title] {\n  font-family: var(--el-font-ui); color: var(--neutral-12); font-size: 1.5rem;\n  line-height: 2rem; font-weight: 400; letter-spacing: normal; margin: 0; overflow-wrap: anywhere;\n}\n:root:root:root [data-el-page-description] {\n  font-family: var(--el-font-ui); color: var(--neutral-11); font-size: 0.875rem;\n  line-height: 1.25rem; font-weight: 400; margin: 0.25rem 0 0;\n}\n:root:root:root [data-el-page-actions] {\n  display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; min-width: 0;\n}\n@container (max-width:39.99rem) {\n  :root:root:root [data-el-page-actions] { flex-basis: 100%; }\n}\n/* Cards/SectionHeader: captions group records. Keep record titles and\n * decision prompts in sentence case using the surrounding content face. */\n:root:root:root [data-el-section-title] {\n  font-family: var(--el-font-label); font-size: .75rem; line-height: 1rem; font-weight: 400;\n  letter-spacing: .05em; text-transform: uppercase; color: var(--neutral-11); margin: 0 0 1rem;\n}\n[data-el-section-header] {\n  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;\n  gap:0.5rem 1rem; margin-block-end:1rem;\n}\n:root:root:root [data-el-section-header] > [data-el-section-title] { margin:0; }\n\n/* Cards/Badge, size sm. The status label provides the meaning in both palettes. */\n[data-el-badge] {\n  display:inline-flex; align-items:center; align-self:center; width:fit-content;\n  padding:.125rem 0.5rem; font:400 .75rem/1rem var(--el-font-ui);\n  color:var(--neutral-11); border:1px solid var(--border); white-space:nowrap;\n}\n[data-el-badge=\"success\"] { color:var(--text-success); }\n[data-el-badge=\"warning\"] { color:var(--text-warning); }\n[data-el-badge=\"info\"] { color:var(--text-categorical-blue,var(--neutral-11)); }\n:is([data-el-badge=\"success\"],[data-el-badge=\"warning\"],[data-el-badge=\"info\"]) {\n  background:color-mix(in srgb,currentColor 10%,transparent);\n  border-color:color-mix(in srgb,currentColor 20%,transparent);\n}\n:root:root:root :is([data-el-page-actions] :is(button,a),[data-el-button]):has(> svg[aria-hidden=\"true\"]) {\n  display: inline-flex; align-items: center; gap: 0.5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-setup],[data-el-provision],[data-el-choice],[data-el-annotation],[data-el-theme-settings]) :is(button,a) > svg[aria-hidden=\"true\"] {\n  vertical-align: middle; flex: none; align-self: center;\n}\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) :is(button,input,textarea,select,article),\n:root:root:root button[data-el-annotation], :root:root:root [data-el-annotation=\"editor\"] { border-radius:0 !important; }\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear]) :is(.el-file-picker summary,.el-file-menu,.el-review-notice,.el-notice,.el-connect,.el-credentials[open]) { border-radius:0 !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) { border-radius:0.5rem !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) button { border-radius:4px !important; }\n\n\n/* Button sm / primary / outline / destructive / link from @el/ui/Buttons/buttonStyles.ts. */\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button] { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; padding:0 calc(0.25rem * 3) !important; font-size:0.875rem !important; font-weight:500 !important; line-height:1.4 !important; background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important; transition:background-color 200ms,border-color 200ms,color 200ms; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:hover:not(:disabled) { background:var(--neutral-4) !important; border-color:var(--border) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) :is(.el-approve,.el-review-primary) { background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--accent-contrast) !important; border-color:color-mix(in srgb,var(--neutral-12) 15%,transparent) !important; box-shadow:none; }\n:root:root:root :is([data-el-review],[data-el-plugin]) :is(.el-approve,.el-review-primary):hover:not(:disabled) { background:var(--component-button-primary-hover,var(--main-hover,var(--accent-10))) !important; color:var(--accent-contrast) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-request { background:var(--destructive-soft,var(--affordance-danger)) !important; color:var(--destructive-soft-foreground,var(--text-danger)) !important; border-color:color-mix(in srgb,var(--destructive-soft-foreground,var(--text-danger)) 30%,transparent) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-request:hover:not(:disabled) { background:var(--destructive-soft-hover,var(--affordance-danger-hover)) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-review-quiet { background:transparent !important; border-color:transparent !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-review-quiet:hover:not(:disabled) { text-decoration:underline; text-underline-offset:4px; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:disabled { pointer-events:none; opacity:.5; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }\n@media (prefers-reduced-motion:reduce) { :root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button] { transition:none; } }\n\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] [data-el-button] { border:0 !important; background:transparent !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] [data-el-button][aria-pressed=true] { background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--accent-contrast) !important; }\n\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] { height:auto; min-height:40px; }\n\n/* @el/ui size=sm: align single-line fields and their actions at 36px. */\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(input:not([type=checkbox]):not([type=radio]),select) { box-sizing:border-box; height:calc(0.25rem * 9) !important; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; padding-block:0 !important; padding-inline:calc(0.25rem * 3) !important; font-size:0.875rem !important; line-height:1.4 !important; }\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) button:not(.el-review-line-action):not(.el-drag):not(.el-issue-row):not(.el-review-list-item):not(.el-card-title) { box-sizing:border-box; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; font-size:0.875rem !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-file-picker summary { box-sizing:border-box; min-height:calc(0.25rem * 9); padding-block:0; font-size:0.875rem; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options) { height:auto !important; min-height:40px; }\n/* Inputs/Select, size sm. Keep the native popup and keyboard behavior. */\n:root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]) {\n  appearance:none; -webkit-appearance:none;\n  padding-inline-end:40px !important;\n  background-image:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23888%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-chevron-down%22%3E%3Cpath%20d%3D%22m6%209%206%206%206-6%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\") !important;\n  background-repeat:no-repeat !important; background-position:right 1rem center !important;\n}\n:root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]):dir(rtl) { background-position:left 1rem center !important; }\n@media (forced-colors:active) {\n  :root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]) { appearance:auto; -webkit-appearance:auto; background-image:none !important; padding-inline-end:calc(0.25rem * 3) !important; }\n}\n@media (pointer:coarse) {\n  :root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) {\n    --el-control-min-height:calc(0.25rem * 11);\n  }\n  :root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(a[data-el-button],button:not(.el-review-line-action):not(.el-drag)) {\n    min-height:var(--el-control-min-height) !important;\n  }\n}\n\n/* @el/ui Cards/DataTable and Inputs/SegmentedControl. The container retains\n * overflow and narrow row layouts set by each view. */\n:root:root:root [data-el-data-table] { width:100%; border-collapse:collapse; font:400 0.875rem/1.25rem var(--el-font-ui); }\n:root:root:root [data-el-data-table] thead th { color:var(--neutral-12); font-weight:500; background:var(--neutral-3); border-block-end:1px solid var(--border); }\n:root:root:root [data-el-data-table] tbody tr:hover { background:var(--neutral-2); }\n:root:root:root [data-el-segmented-control] { display:inline-flex; align-items:center; flex-wrap:wrap; gap:0.25rem; padding:.125rem; border:1px solid var(--border); border-radius:0.5rem; background:var(--neutral-2); }\n:root:root:root [data-el-deck] [data-el-segmented-control] button { min-height:2rem; padding-inline:.75rem; margin:0; border:1px solid transparent; border-radius:0.25rem !important; background:transparent; }\n:root:root:root [data-el-segmented-control] button[aria-pressed=true] { color:var(--accent-12); background:var(--accent-4); border-color:var(--accent-7); }\n\n/* Shared UX rules for every plugin root (the EL Hub consistency rules):\n * one focus ring, one notice style, one outline style for secondary buttons, one chip height,\n * and busy buttons that keep their label and size (aria-busy only). */\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible {\n  outline:2px solid var(--border-focus,var(--accent-9)); outline-offset:2px;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice) {\n  box-sizing:border-box; padding:1rem; border:1px solid var(--border); border-radius:0;\n  background:var(--neutral-2); color:var(--neutral-12); font-size:0.875rem; line-height:1.45;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice):is([role=alert],[data-el-notice=alert]) {\n  border-color:color-mix(in srgb,var(--text-danger,#e5484d) 45%,var(--border));\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]) {\n  background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]):hover:not(:disabled) {\n  background:var(--neutral-4) !important; border-color:var(--border) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) [data-el-badge] {\n  box-sizing:border-box; min-height:1.5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) button[aria-busy=true] { cursor:progress; }\n\n/* Opt-in icons for labeled plugin controls. Masks inherit the foreground and\n   leave both the accessible name and the text-only fallback intact. */\n:root:root:root :is(a,button)[data-el-action] {\n  display:inline-flex; align-items:center; justify-content:center; gap:0.5rem;\n  max-width:100%; white-space:normal; overflow-wrap:anywhere;\n  min-height:var(--el-control-min-height,calc(0.25rem * 9)); border-radius:0;\n  cursor:pointer;\n  transition:background-color 200ms, border-color 200ms, color 200ms, box-shadow 200ms;\n}\n[data-el-action]::before {\n  content:var(--el-icon-content,none); display:inline-block; width:1rem; height:1rem; flex:none;\n  transition:transform 200ms;\n  background-color:currentColor;\n  -webkit-mask:var(--el-action-icon,linear-gradient(transparent,transparent)) center / contain no-repeat;\n  mask:var(--el-action-icon,linear-gradient(transparent,transparent)) center / contain no-repeat;\n}\n:root:root:root [data-el-action]:focus-visible { outline:2px solid var(--border-focus,var(--accent-11)); outline-offset:2px; }\n:root:root:root :is([data-el-action],[data-el-button])[data-el-emphasis=\"primary\"] {\n  background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--component-button-primary-fg,var(--accent-contrast,var(--neutral-1,#151715))) !important;\n  border:1px solid transparent; font-weight:500; text-decoration:none;\n}\n:root:root:root :is([data-el-action],[data-el-button])[data-el-emphasis=\"primary\"]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n  background:var(--component-button-primary-hover,var(--main-hover,var(--accent-10,var(--accent-9)))) !important;\n}\n/* Inset feedback preserves each plugin's action palette and hit area. */\n@media (hover:hover) {\n  :root:root:root [data-el-action]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n    box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 55%,transparent);\n  }\n  [data-el-action]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"])::before {\n    transform:scale(1.12);\n  }\n}\n:root:root:root [data-el-action]:active:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n  box-shadow:inset 0 0 0 2px currentColor;\n  transition:none;\n}\n[data-el-action]:active:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"])::before {\n  transform:scale(.9);\n  transition:none;\n}\n:root:root:root [data-el-action]:is(:disabled,[aria-disabled=\"true\"]) {\n  cursor:not-allowed; opacity:.65;\n}\n:root:root:root [data-el-action][aria-busy=\"true\"],\n:root:root:root [data-el-action][aria-busy=\"true\"]:disabled {\n  cursor:progress; opacity:1;\n}\n[data-el-action][aria-busy=\"true\"]::before {\n  content:\"\";\n  --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-loader-circle%22%3E%3Cpath%20d%3D%22M21%2012a9%209%200%201%201-6.219-8.56%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\");\n  animation:el-action-pending 1s linear infinite;\n}\n@keyframes el-action-pending { to { transform:rotate(1turn); } }\n@media (prefers-reduced-motion:reduce) {\n  :root:root:root :is(a,button)[data-el-action], :root:root:root [data-el-action]::before {\n    transition:none; animation:none; transform:none;\n  }\n}\n@media (pointer:coarse) { :root:root:root :is(a,button)[data-el-action] { min-height:calc(0.25rem * 11); } }\n@media (forced-colors:active) {\n  [data-el-action]::before { forced-color-adjust:none; background:ButtonText; }\n  [data-el-action]:disabled::before { background:GrayText; }\n  :root:root:root [data-el-action]:is(:hover,:active,:focus-visible):not(:disabled) {\n    outline:2px solid Highlight; outline-offset:2px;\n  }\n}\n[data-el-action=\"acknowledge\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-user-check%22%3E%3Cpath%20d%3D%22M16%2021v-2a4%204%200%200%200-4-4H6a4%204%200%200%200-4%204v2%22%3E%3C%2Fpath%3E%3Ccircle%20cx%3D%229%22%20cy%3D%227%22%20r%3D%224%22%3E%3C%2Fcircle%3E%3Cpolyline%20points%3D%2216%2011%2018%2013%2022%209%22%3E%3C%2Fpolyline%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"recover\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-activity%22%3E%3Cpath%20d%3D%22M22%2012h-2.48a2%202%200%200%200-1.93%201.46l-2.35%208.36a.25.25%200%200%201-.48%200L9.24%202.18a.25.25%200%200%200-.48%200l-2.35%208.36A2%202%200%200%201%204.49%2012H2%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"send\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-send%22%3E%3Cpath%20d%3D%22M14.536%2021.686a.5.5%200%200%200%20.937-.024l6.5-19a.496.496%200%200%200-.635-.635l-19%206.5a.5.5%200%200%200-.024.937l7.93%203.18a2%202%200%200%201%201.112%201.11z%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22m21.854%202.147-10.94%2010.939%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"dashboard\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-layout-dashboard%22%3E%3Crect%20width%3D%227%22%20height%3D%229%22%20x%3D%223%22%20y%3D%223%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%225%22%20x%3D%2214%22%20y%3D%223%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%229%22%20x%3D%2214%22%20y%3D%2212%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%225%22%20x%3D%223%22%20y%3D%2216%22%20rx%3D%221%22%3E%3C%2Frect%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"checklist\"],\n[data-el-action=\"set-me-up\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-list-checks%22%3E%3Cpath%20d%3D%22m3%2017%202%202%204-4%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22m3%207%202%202%204-4%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%206h8%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%2012h8%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%2018h8%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"copy\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-copy%22%3E%3Crect%20width%3D%2214%22%20height%3D%2214%22%20x%3D%228%22%20y%3D%228%22%20rx%3D%222%22%20ry%3D%222%22%3E%3C%2Frect%3E%3Cpath%20d%3D%22M4%2016c-1.1%200-2-.9-2-2V4c0-1.1.9-2%202-2h10c1.1%200%202%20.9%202%202%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"refresh\"],\n[data-el-action=\"check-updates\"],\n[data-el-action=\"check-again\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-refresh-cw%22%3E%3Cpath%20d%3D%22M3%2012a9%209%200%200%201%209-9%209.75%209.75%200%200%201%206.74%202.74L21%208%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M21%203v5h-5%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M21%2012a9%209%200%200%201-9%209%209.75%209.75%200%200%201-6.74-2.74L3%2016%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M8%2016H3v5%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"download\"],\n[data-el-action=\"install\"],\n[data-el-action=\"update\"],\n[data-el-action=\"update-all\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-download%22%3E%3Cpath%20d%3D%22M21%2015v4a2%202%200%200%201-2%202H5a2%202%200%200%201-2-2v-4%22%3E%3C%2Fpath%3E%3Cpolyline%20points%3D%227%2010%2012%2015%2017%2010%22%3E%3C%2Fpolyline%3E%3Cline%20x1%3D%2212%22%20x2%3D%2212%22%20y1%3D%2215%22%20y2%3D%223%22%3E%3C%2Fline%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"diff\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-diff%22%3E%3Cpath%20d%3D%22M12%203v14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M5%2010h14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M5%2021h14%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"image\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-image%22%3E%3Crect%20width%3D%2218%22%20height%3D%2218%22%20x%3D%223%22%20y%3D%223%22%20rx%3D%222%22%20ry%3D%222%22%3E%3C%2Frect%3E%3Ccircle%20cx%3D%229%22%20cy%3D%229%22%20r%3D%222%22%3E%3C%2Fcircle%3E%3Cpath%20d%3D%22m21%2015-3.086-3.086a2%202%200%200%200-2.828%200L6%2021%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"thread\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-message-square%22%3E%3Cpath%20d%3D%22M21%2015a2%202%200%200%201-2%202H7l-4%204V5a2%202%200%200%201%202-2h14a2%202%200%200%201%202%202z%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"forward\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-forward%22%3E%3Cpolyline%20points%3D%2215%2017%2020%2012%2015%207%22%3E%3C%2Fpolyline%3E%3Cpath%20d%3D%22M4%2018v-2a4%204%200%200%201%204-4h12%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"add\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-plus%22%3E%3Cpath%20d%3D%22M5%2012h14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M12%205v14%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"settings\"],\n[data-el-action=\"manage-plugins\"],\n[data-el-action=\"manage-agents\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-settings2%22%3E%3Cpath%20d%3D%22M20%207h-9%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M14%2017H5%22%3E%3C%2Fpath%3E%3Ccircle%20cx%3D%2217%22%20cy%3D%2217%22%20r%3D%223%22%3E%3C%2Fcircle%3E%3Ccircle%20cx%3D%227%22%20cy%3D%227%22%20r%3D%223%22%3E%3C%2Fcircle%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"reset\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-rotate-ccw%22%3E%3Cpath%20d%3D%22M3%2012a9%209%200%201%200%209-9%209.75%209.75%200%200%200-6.74%202.74L3%208%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M3%203v5h5%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n\n[data-el-action]:has(> svg)::before { content:none; }\n\n/* Hub reserves fixed slots. Give the longer pending labels the full width. */\n:root:root:root [data-el-row-action=\"plugin\"] button[data-el-action] {\n  padding-inline:4px !important; gap:4px;\n}\n[data-el-row-action=\"plugin\"] button[data-el-action][aria-busy=\"true\"]::before { content:none; }\n\n/*! Lucide icons\nISC License\n\nCopyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\nOR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.\n*/\n";
-// linear/src/markdown-parser.js
+// src/standard/markdown-parser.js
 /*! Bundled Markdown parser licenses
 (The MIT License)
 
@@ -4977,131 +5029,8 @@ var LinearMarkdown = (() => {
 	}
 	return ln(Rr);
 })();
-// src/queries.ts
-var API = "https://api.linear.app/graphql";
-var KEY_STORAGE = "enrichlayer.linear.api-key.v1";
-var KEYCHAIN_CREDENTIAL = "macos-keychain:v1";
+// src/standard/linear-links.ts
 var ISSUE_URL = /^https:\/\/linear\.app\/[^/]+\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:[/?#]|$)/;
-var ISSUE_FIELDS = "id identifier title url priorityLabel updatedAt sortOrder state { id name type position } team { id key name } project { name } assignee { id displayName } labels(first: 5) { nodes { name } }";
-var QUERIES = {
-	preview: `query IssuePreview($id: String!) {
-    issue(id: $id) { identifier title url state { name type } assignee { displayName } }
-  }`,
-	viewer: `query MirrorViewer { viewer { id } }`,
-	assigned: `query Assigned($filter: IssueFilter, $after: String) {
-    organization { name }
-    viewer {
-      id
-      displayName
-      assignedIssues(first: 100, after: $after, orderBy: updatedAt, filter: $filter) {
-        nodes { ${ISSUE_FIELDS} }
-        pageInfo { hasNextPage endCursor }
-      }
-    }
-  }`,
-	workflowStates: `query WorkflowStates {
-    viewer { teams(first: 100) { nodes { id } } }
-    teams(first: 50) {
-      nodes {
-        id
-        name
-        key
-        states(first: 50) { nodes { id name type position } }
-      }
-    }
-  }`,
-	/** One team's issues for its board: the assigned query's fields, page size and order. */
-	teamIssues: `query TeamIssues($filter: IssueFilter, $after: String) {
-    organization { name }
-    viewer { displayName }
-    issues(first: 100, after: $after, orderBy: updatedAt, filter: $filter) {
-      nodes { ${ISSUE_FIELDS} }
-      pageInfo { hasNextPage endCursor }
-    }
-  }`,
-	search: `query Search($term: String!, $filter: IssueFilter, $after: String) {
-    organization { name }
-    viewer { displayName }
-    searchIssues(term: $term, filter: $filter, first: 25, after: $after) {
-      nodes { ${ISSUE_FIELDS} }
-      pageInfo { hasNextPage endCursor }
-    }
-  }`,
-	/**
-	* Every issue in the workspace changed since the last sync, archived ones included, so a saved view
-	* can drop what was closed, moved to another team, unassigned or archived (see issueInView).
-	*/
-	syncChanges: `query SyncChanges($since: DateTimeOrDuration!, $after: String) {
-    viewer { id }
-    issues(first: 25, after: $after, orderBy: updatedAt, includeArchived: true, filter: { updatedAt: { gt: $since } }) {
-      nodes { ${ISSUE_FIELDS} archivedAt trashed }
-      pageInfo { hasNextPage endCursor }
-    }
-  }`,
-	boardPlacement: `query BoardPlacement($ids: [ID!]!) {
-    issues(first: 3, filter: { id: { in: $ids } }) { nodes { id sortOrder state { id name type position } } }
-  }`,
-	issueComments: `query IssueComments($id: String!, $after: String) {
-    issue(id: $id) {
-      id
-      comments(first: 20, after: $after) {
-        nodes { id body createdAt user { displayName } }
-        pageInfo { hasNextPage endCursor }
-      }
-    }
-  }`,
-	issue: `query Issue($id: String!) {
-    issue(id: $id) {
-      ${ISSUE_FIELDS}
-      description
-      assignee { displayName }
-      comments(first: 20) {
-        nodes { id body createdAt user { displayName } }
-        pageInfo { hasNextPage endCursor }
-      }
-      parent { id identifier url title }
-      projectMilestone { id name targetDate }
-      cycle { id number name startsAt endsAt }
-      relations { nodes { type relatedIssue { id identifier url title } } }
-      inverseRelations { nodes { type issue { id identifier url title } } }
-      createdAt
-      teamStates: team { states(first: 50) { nodes { id name type position } } }
-      history(first: 50) { # HISTORY_LIMIT
-        nodes {
-          id createdAt
-          actor { displayName }
-          fromState { id name type } toState { id name type }
-          fromAssignee { displayName } toAssignee { displayName }
-        }
-      }
-    }
-  }`
-};
-var MUTATIONS = {
-	moveCard: `mutation MoveBoardCard($id: String!, $input: IssueUpdateInput!) {
-    issueUpdate(id: $id, input: $input) { success issue { ${ISSUE_FIELDS} } }
-  }`,
-	updateState: `mutation UpdateIssueState($id: String!, $stateId: String!) {
-    issueUpdate(id: $id, input: { stateId: $stateId }) {
-      success
-      issue { ${ISSUE_FIELDS} }
-    }
-  }`,
-	createIssue: `mutation CreateIssue($input: IssueCreateInput!) {
-    issueCreate(input: $input) { success issue { ${ISSUE_FIELDS} } }
-  }`,
-	addComment: `mutation AddComment($issueId: String!, $body: String!) {
-    commentCreate(input: { issueId: $issueId, body: $body }) { success comment { id body url createdAt } }
-  }`
-};
-/** What the agent tools read before asking the person: an issue's team states, or one user's name. */
-var AGENT_QUERIES = {
-	issueTarget: `query IssueTarget($id: String!) {
-    issue(id: $id) { id identifier title state { id name } team { id key name states(first: 50) { nodes { id name } } } }
-  }`,
-	user: `query AssigneeName($id: String!) { user(id: $id) { id displayName active } }`
-};
-// src/links.ts
 /** The identifier in a linear.app issue link, or null. */
 function issueIdFromUrl(url) {
 	const match = ISSUE_URL.exec(String(url));
@@ -5182,17 +5111,6 @@ function linearMessageReferences(content) {
 	}
 	visit(tree, 0);
 	return [...references.values()];
-}
-/**
-* Plugin-owned deep links accept a single canonical issue identifier, and optionally in: "panel" (the
-* "For you" sidebar card) to open it in the side panel beside the issues rather than as a full page.
-*/
-function linearIssueRoute(params) {
-	if (!isObject(params) || Array.isArray(params) || Object.keys(params).some((key) => key !== "issue" && key !== "in") || params.in !== void 0 && params.in !== "panel" || typeof params.issue !== "string" || !/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(params.issue)) return null;
-	return {
-		issue: params.issue.toUpperCase(),
-		...params.in === "panel" ? { panel: true } : {}
-	};
 }
 // src/issue-work.ts
 var eventTags = (event, name) => event.tags.filter((tag) => tag[0] === name);
@@ -5324,13 +5242,132 @@ function useRelayConnection(rt) {
 	const { ctx } = rt;
 	return rt.React.useSyncExternalStore(ctx.relay?.subscribe ?? (() => () => {}), ctx.relay?.snapshot ?? (() => null), ctx.relay?.snapshot ?? (() => null));
 }
+// src/queries.ts
+var API = "https://api.linear.app/graphql";
+var KEY_STORAGE = "enrichlayer.linear.api-key.v1";
+var KEYCHAIN_CREDENTIAL = "macos-keychain:v1";
+var ISSUE_FIELDS = "id identifier title url priorityLabel updatedAt sortOrder state { id name type position } team { id key name } project { name } assignee { id displayName } labels(first: 5) { nodes { name } }";
+var QUERIES = {
+	preview: `query IssuePreview($id: String!) {
+    issue(id: $id) { identifier title url state { name type } assignee { displayName } }
+  }`,
+	viewer: `query MirrorViewer { viewer { id } }`,
+	assigned: `query Assigned($filter: IssueFilter, $after: String) {
+    organization { name }
+    viewer {
+      id
+      displayName
+      assignedIssues(first: 100, after: $after, orderBy: updatedAt, filter: $filter) {
+        nodes { ${ISSUE_FIELDS} }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }`,
+	workflowStates: `query WorkflowStates {
+    viewer { teams(first: 100) { nodes { id } } }
+    teams(first: 50) {
+      nodes {
+        id
+        name
+        key
+        states(first: 50) { nodes { id name type position } }
+      }
+    }
+  }`,
+	/** One team's issues for its board: the assigned query's fields, page size and order. */
+	teamIssues: `query TeamIssues($filter: IssueFilter, $after: String) {
+    organization { name }
+    viewer { displayName }
+    issues(first: 100, after: $after, orderBy: updatedAt, filter: $filter) {
+      nodes { ${ISSUE_FIELDS} }
+      pageInfo { hasNextPage endCursor }
+    }
+  }`,
+	search: `query Search($term: String!, $filter: IssueFilter, $after: String) {
+    organization { name }
+    viewer { displayName }
+    searchIssues(term: $term, filter: $filter, first: 25, after: $after) {
+      nodes { ${ISSUE_FIELDS} }
+      pageInfo { hasNextPage endCursor }
+    }
+  }`,
+	/**
+	* Every issue in the workspace changed since the last sync, archived ones included, so a saved view
+	* can drop what was closed, moved to another team, unassigned or archived (see issueInView).
+	*/
+	syncChanges: `query SyncChanges($since: DateTimeOrDuration!, $after: String) {
+    viewer { id }
+    issues(first: 25, after: $after, orderBy: updatedAt, includeArchived: true, filter: { updatedAt: { gt: $since } }) {
+      nodes { ${ISSUE_FIELDS} archivedAt trashed }
+      pageInfo { hasNextPage endCursor }
+    }
+  }`,
+	boardPlacement: `query BoardPlacement($ids: [ID!]!) {
+    issues(first: 3, filter: { id: { in: $ids } }) { nodes { id sortOrder state { id name type position } } }
+  }`,
+	issueComments: `query IssueComments($id: String!, $after: String) {
+    issue(id: $id) {
+      id
+      comments(first: 20, after: $after) {
+        nodes { id body createdAt user { displayName } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }`,
+	issue: `query Issue($id: String!) {
+    issue(id: $id) {
+      ${ISSUE_FIELDS}
+      description
+      assignee { displayName }
+      comments(first: 20) {
+        nodes { id body createdAt user { displayName } }
+        pageInfo { hasNextPage endCursor }
+      }
+      parent { id identifier url title }
+      projectMilestone { id name targetDate }
+      cycle { id number name startsAt endsAt }
+      relations { nodes { type relatedIssue { id identifier url title } } }
+      inverseRelations { nodes { type issue { id identifier url title } } }
+      createdAt
+      teamStates: team { states(first: 50) { nodes { id name type position } } }
+      history(first: 50) { # HISTORY_LIMIT
+        nodes {
+          id createdAt
+          actor { displayName }
+          fromState { id name type } toState { id name type }
+          fromAssignee { displayName } toAssignee { displayName }
+        }
+      }
+    }
+  }`
+};
+var MUTATIONS = {
+	moveCard: `mutation MoveBoardCard($id: String!, $input: IssueUpdateInput!) {
+    issueUpdate(id: $id, input: $input) { success issue { ${ISSUE_FIELDS} } }
+  }`,
+	updateState: `mutation UpdateIssueState($id: String!, $stateId: String!) {
+    issueUpdate(id: $id, input: { stateId: $stateId }) {
+      success
+      issue { ${ISSUE_FIELDS} }
+    }
+  }`,
+	createIssue: `mutation CreateIssue($input: IssueCreateInput!) {
+    issueCreate(input: $input) { success issue { ${ISSUE_FIELDS} } }
+  }`,
+	addComment: `mutation AddComment($issueId: String!, $body: String!) {
+    commentCreate(input: { issueId: $issueId, body: $body }) { success comment { id body url createdAt } }
+  }`
+};
+/** What the agent tools read before asking the person: an issue's team states, or one user's name. */
+var AGENT_QUERIES = {
+	issueTarget: `query IssueTarget($id: String!) {
+    issue(id: $id) { id identifier title state { id name } team { id key name states(first: 50) { nodes { id name } } } }
+  }`,
+	user: `query AssigneeName($id: String!) { user(id: $id) { id displayName active } }`
+};
 // src/client.ts
 function readKey() {
-	try {
-		return localStorage.getItem("enrichlayer.linear.api-key.v1") ?? "";
-	} catch {
-		return "";
-	}
+	return readStored("enrichlayer.linear.api-key.v1") ?? "";
 }
 function writeKey(value) {
 	if (value) localStorage.setItem(KEY_STORAGE, value);
@@ -5546,8 +5583,6 @@ function createRuntime(ctx) {
 }
 /** A read with the current credential, for the agent tools and the link previews. */
 var readLinear = (rt, query, variables) => linearQuery(rt.queryHost, rt.auth.key, query, variables);
-/** An error's message for a person: an Error's own, any other value as text. */
-var errorMessage = (error) => error instanceof Error ? error.message : String(error);
 /** A failure's message field, or the failure itself, as text (for values that may not be Errors). */
 var failureText = (failure) => String(fieldOf(failure, "message") ?? failure);
 // src/agent-panel.ts
@@ -5920,12 +5955,6 @@ function createAgentPanel(rt, canPanel) {
 	}
 	return { useAskAgent };
 }
-// src/host-ui.ts
-/** Whether a value from ctx.reflect.get("notices") has show: its signature is Buzz's, unchecked beyond that. */
-var isNotices = (value) => typeof fieldOf(value, "show") === "function";
-/** Whether a sidebar sections service has registerCard / register: their signatures are Buzz's, unchecked beyond that. */
-var hasRegisterCard = (value) => typeof fieldOf(value, "registerCard") === "function";
-var hasRegister = (value) => typeof fieldOf(value, "register") === "function";
 // src/collections.ts
 /** Puts `key` last in `map` (most recent) and drops the oldest entries over `max`. */
 function rememberRecent(map, key, value, max) {
@@ -5981,10 +6010,7 @@ var BOARD_PREFS_STORAGE = "enrichlayer.linear.board-prefs.v1";
 /** The key a scope's hidden lanes are stored under: "mine" or "team:<id>". */
 var boardScopeKey = (team) => team ? `team:${team.id}` : "mine";
 function readBoardPrefs(storage) {
-	let value = null;
-	try {
-		value = JSON.parse(storage?.getItem("enrichlayer.linear.board-prefs.v1") ?? "null");
-	} catch {}
+	const value = readStoredJson(BOARD_PREFS_STORAGE, storage ?? null);
 	const stored = isObject(value) ? value : {};
 	const team = isObject(stored.team) && typeof stored.team.id === "string" ? {
 		id: stored.team.id,
@@ -5999,9 +6025,7 @@ function readBoardPrefs(storage) {
 	};
 }
 function writeBoardPrefs(storage, prefs) {
-	try {
-		storage?.setItem(BOARD_PREFS_STORAGE, JSON.stringify(prefs));
-	} catch {}
+	writeStored(BOARD_PREFS_STORAGE, JSON.stringify(prefs), storage ?? null);
 }
 /** Lane names hidden in a scope after hiding (hide true) or showing one lane, in the order they were hidden. */
 function withLaneHidden(prefs, team, name, hide) {
@@ -6195,12 +6219,7 @@ function readSavedViews(storage, key) {
 		views: {}
 	};
 	if (!key) return empty;
-	let value = null;
-	try {
-		value = JSON.parse(storage?.getItem("enrichlayer.linear.saved-views.v1") ?? "null");
-	} catch {
-		return empty;
-	}
+	const value = readStoredJson(SAVED_VIEWS_STORAGE, storage ?? null);
 	if (!isObject(value) || value.v !== 1 || value.owner !== savedViewsOwner(key) || typeof value.views !== "object" || !value.views) return empty;
 	const views = {};
 	for (const [name, view] of Object.entries(value.views)) {
@@ -6250,9 +6269,7 @@ function writeSavedViews(storage, key, saved) {
 	}
 }
 function clearSavedViews(storage) {
-	try {
-		storage?.removeItem(SAVED_VIEWS_STORAGE);
-	} catch {}
+	removeStored(SAVED_VIEWS_STORAGE, storage ?? null);
 }
 /** "updated just now", "updated 2 min ago", "updated 3 h ago": a saved view's freshness. */
 function syncedLabel(at, now = Date.now()) {
@@ -6705,6 +6722,9 @@ function useServerSearch(rt, key, term, team, now) {
 		failed: false
 	};
 }
+// src/standard/host.ts
+/** Whether a value from ctx.reflect.get("notices") has show: its signature is Buzz's, unchecked beyond that. */
+var isNotices = (value) => typeof fieldOf(value, "show") === "function";
 // src/agent-tools.ts
 var AGENT_BETA_OFF = "Ask agent is off for this person";
 var AGENT_BETA_HINT = "They can turn it on with the Ask agent button on the Linear page.";
@@ -8082,32 +8102,27 @@ function forYouAge(updatedAt, now = Date.now()) {
 	const span = now - Date.parse(updatedAt);
 	return span < 6e4 ? "now" : formatSpan(span);
 }
+// src/host-ui.ts
+/** Whether a sidebar sections service has registerCard / register: their signatures are Buzz's, unchecked beyond that. */
+var hasRegisterCard = (value) => typeof fieldOf(value, "registerCard") === "function";
+var hasRegister = (value) => typeof fieldOf(value, "register") === "function";
+// src/standard/errors.ts
+/** An error's message as a page shows it: an Error's message, and any other thrown value as String(value). */
+function errorText(error) {
+	return error instanceof Error ? error.message : String(error);
+}
 // src/for-you-card.ts
-function readLastSeen() {
-	try {
-		return localStorage.getItem("enrichlayer.linear.last-seen.v1") ?? "";
-	} catch {
-		return "";
-	}
-}
-function writeLastSeen(value) {
-	try {
-		localStorage.setItem(LAST_SEEN_STORAGE, value);
-	} catch {}
-}
+var readLastSeen = () => readStored("enrichlayer.linear.last-seen.v1") ?? "";
+var writeLastSeen = (value) => {
+	writeStored(LAST_SEEN_STORAGE, value);
+};
 function readCaughtUpStates() {
-	try {
-		const value = JSON.parse(localStorage.getItem("enrichlayer.linear.caught-up-states.v1") ?? "null");
-		return isCaughtUpStates(value) ? value : null;
-	} catch {
-		return null;
-	}
+	const value = readStoredJson(CAUGHT_UP_STATES_STORAGE);
+	return isCaughtUpStates(value) ? value : null;
 }
-function writeCaughtUpStates(value) {
-	try {
-		localStorage.setItem(CAUGHT_UP_STATES_STORAGE, JSON.stringify(value));
-	} catch {}
-}
+var writeCaughtUpStates = (value) => {
+	writeStored(CAUGHT_UP_STATES_STORAGE, JSON.stringify(value));
+};
 /** Opens the issue in the side panel beside the Linear page (see LinearPage). */
 var forYouDestination = (issue) => ({
 	version: 1,
@@ -8205,7 +8220,7 @@ function createForYou(rt, { stateGlyph }) {
 		}).then((data) => setForYou({
 			issues: data.viewer.assignedIssues.nodes ?? [],
 			error: ""
-		})).catch((error) => setForYou({ error: errorMessage(error) })).finally(() => {
+		})).catch((error) => setForYou({ error: errorText(error) })).finally(() => {
 			forYouLoading = null;
 		});
 		return forYouLoading;
@@ -8999,7 +9014,7 @@ function createIssueDetail(rt, { RefreshNote, Status, State, icon }, { KeyForm }
 				if (generation === commentGeneration.current) setCommentPages((previous) => ({
 					...previous,
 					loading: false,
-					error: errorMessage(error)
+					error: errorText(error)
 				}));
 			}
 		}
@@ -9447,7 +9462,7 @@ async function moveBoardIssue(rt, page, issue, targetState, targetName, cards, i
 	try {
 		placement = boardPlacement(cards, issue, index, issue.state?.id === targetState.id);
 	} catch (error) {
-		const message = errorMessage(error);
+		const message = errorText(error);
 		setMoveErrors((current) => ({
 			...current,
 			[issue.id]: message
@@ -9522,7 +9537,7 @@ async function moveBoardIssue(rt, page, issue, targetState, targetName, cards, i
 		if (active()) {
 			setOverrides((current) => new Map(current).set(issue.id, confirmed ?? issue));
 			const correction = confirmed ? "Showing the position returned by Linear." : `The card was restored to ${issue.state.name} at its previous position.`;
-			const message = errorMessage(error);
+			const message = errorText(error);
 			setMoveErrors((current) => ({
 				...current,
 				[issue.id]: `${message} ${correction}`
@@ -9537,6 +9552,18 @@ async function moveBoardIssue(rt, page, issue, targetState, targetName, cards, i
 			}));
 		}
 	}
+}
+// src/links.ts
+/**
+* Plugin-owned deep links accept a single canonical issue identifier, and optionally in: "panel" (the
+* "For you" sidebar card) to open it in the side panel beside the issues rather than as a full page.
+*/
+function linearIssueRoute(params) {
+	if (!isObject(params) || Array.isArray(params) || Object.keys(params).some((key) => key !== "issue" && key !== "in") || params.in !== void 0 && params.in !== "panel" || typeof params.issue !== "string" || !/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(params.issue)) return null;
+	return {
+		issue: params.issue.toUpperCase(),
+		...params.in === "panel" ? { panel: true } : {}
+	};
 }
 // src/linear-page.ts
 var boardHelp = "Drag a card, or open its Move menu to reorder it or change its workflow state.";
@@ -9712,7 +9739,7 @@ function createLinearPage(rt, { panelUi, canPanel }, parts) {
 				} catch (error) {
 					if (!cancelled) publish(nodes.slice(0, room), {
 						status: "error",
-						error: errorMessage(error)
+						error: errorText(error)
 					});
 				}
 			})();
@@ -10207,11 +10234,13 @@ function createLinearPage(rt, { panelUi, canPanel }, parts) {
 	}
 	return LinearPage;
 }
-// src/shared-slots.ts
+// src/standard/shared-slots.ts
 /** Linear's IssuePreview component, for Standups. */
 var PREVIEW_KEY = Symbol.for("enrichlayer.linear.preview.v1");
 /** Whether Standups shows a message itself (Linear then adds no previews to it). */
 var CLAIMS_KEY = Symbol.for("enrichlayer.standups.claims.v1");
+/** The window event either plugin dispatches when it fills or empties its slot. */
+var INTEGRATION_CHANGED = "enrichlayer.standups.integration.v1";
 // src/previews.ts
 function acquirePreview(rt, id, revision) {
 	const previews = rt.previews;
@@ -10294,11 +10323,10 @@ function registerPreviews(rt) {
 		}, h("span", { className: "el-preview-heading" }, h("small", null, id), issue.state?.name && h("span", { "data-el-badge": issue.state.type === "completed" ? "success" : "outline" }, issue.state.name)), h("strong", null, issue.title), issue.assignee?.displayName && h("small", null, issue.assignee.displayName));
 	}
 	const conversation = ctx.conversation;
-	const changed = "enrichlayer.standups.integration.v1";
-	const notify = () => window.dispatchEvent(new window.Event(changed));
+	const notify = () => window.dispatchEvent(new window.Event(INTEGRATION_CHANGED));
 	const subscribe = (listener) => {
-		window.addEventListener(changed, listener);
-		return () => window.removeEventListener(changed, listener);
+		window.addEventListener(INTEGRATION_CHANGED, listener);
+		return () => window.removeEventListener(INTEGRATION_CHANGED, listener);
 	};
 	ctx.effect?.(() => {
 		window[PREVIEW_KEY] = IssuePreview;
@@ -10313,7 +10341,7 @@ function registerPreviews(rt) {
 		return reference && h(IssuePreview, {
 			id: reference.id,
 			workspaces: [reference.workspace],
-			open: () => open?.()
+			open: () => Boolean(open?.())
 		});
 	}
 	function LinearMessagePreview({ message, open }) {

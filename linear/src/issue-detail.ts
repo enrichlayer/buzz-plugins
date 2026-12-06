@@ -4,21 +4,21 @@ import type { RelaySnapshot } from "@buzz/author";
 import type { ReactElement, ReactNode } from "react";
 import type { Controls } from "./controls";
 import { useKey } from "./credentials";
-import type { HostTarget } from "./host-ui";
 import type { IssueMessage, IssueReview } from "./issue-work";
 import { readIssueWork } from "./issue-work";
 import type { JourneyStage } from "./journey";
 import { formatSpan, HISTORY_LIMIT, issueEvents, issueHandoffs, issueJourney } from "./journey";
 import type { createKeyForm } from "./key-form";
-import { issueIdFromUrl } from "./links";
 import { linearQuery } from "./client";
 import { QUERIES } from "./queries";
 import { useLinear } from "./reads";
 import { navigationScope, readySession, useRelayConnection } from "./relay";
 import type { LinearRuntime } from "./runtime";
-import { errorMessage } from "./runtime";
+import type { HostTarget } from "./standard/host";
+import { issueIdFromUrl } from "./standard/linear-links";
 import { relayMinWidth, styles } from "./styles";
 import type { IssueComment, IssueDetailData, IssueLink, PageInfo } from "./types";
+import { errorText } from "./standard/errors";
 
 /** What the Buzz work section found: the reviews and messages, and how far it searched. */
 type WorkState = { status: "idle" | "loading" | "ready" | "error"; reviews: IssueReview[]; messages: IssueMessage[]; message?: string; channelsSearched?: number; truncated?: boolean };
@@ -218,7 +218,7 @@ export function createIssueDetail(rt: LinearRuntime, { RefreshNote, Status, Stat
         }));
       } catch (error) {
         if (generation === commentGeneration.current) {
-          setCommentPages((previous) => ({ ...previous, loading: false, error: errorMessage(error) }));
+          setCommentPages((previous) => ({ ...previous, loading: false, error: errorText(error) }));
         }
       }
     }
