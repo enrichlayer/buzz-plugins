@@ -815,7 +815,7 @@
         "position: fixed": 1
       },
       "readable-source": {
-        "src/markdown-parser.js: minified line": 2
+        "src/standard/markdown-parser.js: minified line": 2
       },
       "scoped-styles": {
         ":root:root:root:root [role=tab] .el-agent-avatar": 1,

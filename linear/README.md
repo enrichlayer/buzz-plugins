@@ -1,0 +1,98 @@
+# Linear
+
+## What it does
+
+Linear brings your Linear issues into Buzz. It adds a Linear page with your issues or a team's as a list or a board,
+a search, and each issue in full. In conversations it previews Linear issue links and the issue keys a message
+mentions (such as `GRO-12`), and opens a Linear link in a panel beside the conversation. A "Linear · For you" card in
+Buzz's sidebar lists your assigned issues that changed since you last caught up.
+
+With Ask agent turned on, your own agent running in this Buzz can read Linear for you and, only after you allow each
+change, move an issue, create one or add a comment.
+
+## How to use it
+
+1. Open the Linear page from Buzz's sidebar and enter a personal Linear API key (it starts with `lin_api_`), which
+   you create in Linear's settings.
+2. The page shows the open issues assigned to you. Switch between List and Board, and pick My issues or a team with
+   the menu beside the page title.
+3. Type in the search field to filter what is already loaded; press Enter to ask Linear at once. Linear's own results
+   follow under "More from Linear". On My issues, typing a team key and a colon (`GRO:`) keeps the search to that team.
+4. On the board, drag a card to another lane or place, or use its menu to move it up, down or to another workflow
+   state. With a card focused, Alt+Shift+Up or Down moves it to the top or bottom of its lane. A lane's menu hides
+   the lane; View shows hidden lanes again.
+5. Open an issue to see its description, comments, journey through the workflow, planning, relationships and the Buzz
+   reviews and messages that link it. Where Buzz has a panel workspace, issues open as tabs beside the list.
+6. Ask agent, at the end of the toolbar, opens a chat with your agent in a Linear thread of your DM with it. Your first
+   click turns Ask agent on for you; View, Turn off Ask agent turns it off.
+
+## Settings
+
+None in Buzz's settings. The View menu holds the page's options: Include closed issues, the hidden lanes, Ask agent,
+and the Linear key (where it is stored, Move to Keychain, Remove key). The page remembers the board's scope and hidden
+lanes on this device.
+
+## Access it asks for
+
+- Network: `https://api.linear.app`, Linear's GraphQL API, which every read and change goes to, with your key.
+- Process: `enrichlayer-linear-credentials`, an optional native helper. When it is installed it keeps your key in macOS
+  Keychain (or Linux Secret Service) and sends the requests to Linear itself, so the key never reaches the page.
+
+The plugin uses these Buzz services (`inject` in `src/index.ts`):
+
+- `react`: to draw the page, the panels, the previews and the sidebar card.
+- `pages`: to add the Linear page.
+- `panels`: to open a Linear link beside a conversation, and issue tabs beside the list where Buzz has a panel
+  workspace.
+- `host`: to send requests to Linear, and to start the native helper.
+- `relay`: to find the Buzz reviews and messages that link an issue, and to find or start your DM with an agent for
+  Ask agent.
+- `agents`: to give your local agents the Linear tools and their instructions, and to list the agents running here.
+- `navigation`: to open a review or a message that links an issue, and your DM with an agent.
+- `conversation`: to preview Linear links and issue keys in messages, to show your DM thread in the Ask agent tab, and
+  to send your first message there.
+
+It also asks Buzz for two optional services when they are there: notices, to ask you to Allow each change an agent
+wants to make, and sidebar sections, for the For you card.
+
+## What it stores and shares
+
+On this device, in localStorage:
+
+- `enrichlayer.linear.api-key.v1`: your Linear key, only when the native helper is not installed. It is stored
+  unencrypted in Buzz's app storage until you remove it.
+- `enrichlayer.linear.saved-views.v1`: a copy of up to 5 recently used views (up to 1,000 issues each), so the page
+  shows them at once; removed when you remove or replace the key.
+- `enrichlayer.linear.board-prefs.v1`: the board's scope and each scope's hidden lanes.
+- `enrichlayer.linear.last-seen.v1` and `enrichlayer.linear.caught-up-states.v1`: when you last caught up on For you,
+  and your issues' states then.
+- `enrichlayer.linear.agent-beta.v1` and `enrichlayer.linear.agent.v1`: whether Ask agent is on for you, the agent
+  you chose and the ids of its Linear thread.
+- `enrichlayer.plugin-version:enrichlayer.linear`: this plugin's version, which EL Hub reads.
+
+For the browser session it records whether the live issue read succeeded under `el.readiness.v1:linear:<relay scope>`
+in sessionStorage, which EL Hub reads. Everything else it reads from Linear (issues, comments, previews, search
+results) stays in memory while the plugin runs.
+
+It sends your key and requests to Linear only. Ask agent sends the messages you write to your own agent, in your DM
+with it, and the Linear tools give your agent what they read from Linear. While the Ask agent tab is open and sharing is on, your agent can read what the page shows (the scope, list
+or board, search and selected issue), and only from that thread. The Standups plugin draws Linear previews with this
+plugin's preview component; the key is never shared with it.
+
+## Development
+
+`src/` is the source and `plugin.js` is built from it; never edit `plugin.js` by hand. From the root of this
+repository:
+
+- `npm run build` builds `plugin.js`.
+- `npm run typecheck` checks the types.
+- `node --test linear/*.test.mjs` runs the tests.
+- `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
+
+`npm run export -- linear <dir>` writes this folder as a repository of its own, which builds the same `plugin.js`.
+
+## Standard files
+
+`src/standard/` is a copy of the repository's standard (`shared/standard/`), written by `npm run sync`: edit the
+source there, never the copy. This plugin carries the core files and the optional `buzz-components`,
+`markdown-parser`, `linear-links` and `shared-slots` modules, listed in `src/standard.json`.
