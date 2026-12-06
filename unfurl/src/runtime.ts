@@ -9,7 +9,7 @@ import { readsBytes, readsPages, type UnfurlHost } from "./host";
 import { settleWithin } from "./image-cache";
 import { downscaleImage, imageFits, imageSize } from "./images";
 import { publicUrl, siteKey, youtubeId } from "./links";
-import { fetchPage } from "./pages";
+import { fetchPage, fetchVideoPage } from "./pages";
 import { builtInSiteIconHost } from "./site-icons";
 import type { HostByteResponse } from "./standard/host";
 import type {
@@ -181,12 +181,13 @@ export function createRuntime({ ctx, now, imageCache, store, pages, siteIcons, o
         const reader = host();
         // Only registered where the host reads pages; a host that lost it fails here, as calling it did.
         if (!readsPages(reader)) throw new TypeError("host.readPage is not a function");
-        const fields = await fetchPage(reader, key);
+        const videoId = youtubeId(key);
+        const fields = videoId === null ? await fetchPage(reader, key) : await fetchVideoPage(reader, videoId);
         if (!fields) {
           pages.set(key, { url: key, missing: true, checkedAt: now() });
           return stored && !stored.missing ? undefined : { missing: true };
         }
-        const video = youtubeId(key) !== null;
+        const video = videoId !== null;
         const canRead = typeof host().requestBytes === "function";
         const builtIn = builtInSiteIconHost(new URL(key).hostname) !== null;
         // Read before the record exists, then cached once it owns it, so no bytes are cached unowned.
