@@ -15,6 +15,11 @@ export function nativeInvoke(): NativeInvoke | undefined {
   return internals.invoke.bind(internals) as NativeInvoke;
 }
 
+/** A role reported as still to create. */
+function missingRow(role: TeamRole): ProvisionRow {
+  return { ...role, state: "missing" };
+}
+
 /**
  * Create the missing roles, one native call each.
  *
@@ -70,11 +75,11 @@ export async function provisionTeam({
     mismatch,
   }));
   if (inspectOnly) {
-    return { status: "checked", rows: [...rows, ...missing.map((role): ProvisionRow => ({ ...role, state: "missing" }))] };
+    return { status: "checked", rows: [...rows, ...missing.map(missingRow)] };
   }
   for (const role of missing) {
     if (approvedRoles && !approvedRoles.has(role.role)) {
-      rows.push({ ...role, state: "missing" });
+      rows.push(missingRow(role));
       continue;
     }
     try {

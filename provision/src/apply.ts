@@ -20,6 +20,9 @@ type Report = Partial<ProvisionResult> &
 /** A table row: a role from the last report, or a role not checked yet. */
 type TableRow = Omit<ProvisionRow, "state"> & Readonly<{ state: ProvisionRow["state"] | "Not checked" }>;
 
+/** The action running: a check, a create, or none. */
+type Busy = "" | "check" | "create";
+
 /** One agent's type repair, keyed by its public key. */
 type RepairState = Readonly<{ busy?: boolean; fixed?: boolean; error?: string }>;
 
@@ -55,7 +58,7 @@ export function apply(ctx: Context) {
       );
       const roleRow = React.useRef<HTMLTableRowElement>(null);
       const [report, setReport] = React.useState<Report | null>(null);
-      const [busy, setBusy] = React.useState("");
+      const [busy, setBusy] = React.useState<Busy>("");
       const [relay, setRelay] = React.useState("");
       const [repairs, setRepairs] = React.useState<Readonly<Record<string, RepairState | undefined>>>({});
       const [navigationError, setNavigationError] = React.useState("");
@@ -74,19 +77,23 @@ export function apply(ctx: Context) {
       const created = reportRows.filter((row) => row.state === "created").length;
       const present = reportRows.filter((row) => row.state === "present").length;
       const rows = TEAM_SPEC.map(
-        (role): TableRow => report?.rows?.find((row) => row.role === role.role) ?? { ...role, state: "Not checked" },
+        (role): TableRow => reportRows.find((row) => row.role === role.role) ?? { ...role, state: "Not checked" },
       );
 
       React.useEffect(() => {
         if (!report?.target?.owner || !report.target.relay || !report.observedAt) return;
         const unresolved = reportRows.filter(row => toCreate(row) || row.mismatch);
-        const unavailable = !report.rows?.length || !report.agentType;
+        const first: ProvisionRow | undefined = unresolved[0];
+        const unavailable = !reportRows.length || !report.agentType;
         const observation = {
-          state: unavailable ? "unavailable" : unresolved.length ? "attention" : "ready",
-          summary: unavailable ? "Role check unavailable" : unresolved.length
-            ? `${unresolved[0].name}${unresolved.length > 1 ? ` and ${unresolved.length - 1} more` : ""} · ${unresolved[0].mismatch ? "type needs repair" : unresolved[0].state}` : `All ${TEAM_SPEC.length} roles checked`,
+          state: unavailable ? "unavailable" : first ? "attention" : "ready",
+          summary: unavailable
+            ? "Role check unavailable"
+            : first
+              ? `${first.name}${unresolved.length > 1 ? ` and ${unresolved.length - 1} more` : ""} · ${first.mismatch ? "type needs repair" : first.state}`
+              : `All ${TEAM_SPEC.length} roles checked`,
           checkedAt: report.observedAt,
-          ...(unresolved.length ? { checkId: unresolved[0].role } : {}),
+          ...(first ? { checkId: first.role } : {}),
         };
         try {
           const origin = relayKey(report.target.relay).replace(/^wss:/, "https:");
@@ -95,7 +102,7 @@ export function apply(ctx: Context) {
         } catch { /* Displaying the local result does not require session storage. */ }
       }, [report]);
       React.useEffect(() => {
-        if (requestedRole && report?.rows?.length) roleRow.current?.focus();
+        if (requestedRole && reportRows.length) roleRow.current?.focus();
       }, [requestedRole, report]);
 
       async function run(inspectOnly: boolean) {
