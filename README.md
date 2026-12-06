@@ -950,7 +950,7 @@ gets each version right after the team release: `npm run publish:enrich -- <clon
 Choose **Install** next to **Enrich Layer** under **Optional** in EL Hub.
 
 Team defaults: on every start EL Hub stores the team's settings for other plugins under
-`enrichlayer.team-defaults.v1` (`{"enrich":{"share":true,"askAgent":false},"unfurl":{"quietChannels":["team-daily"]},"linear":{"quietChannels":["team-daily"]}}`, rewritten only when it differs) and
+`enrichlayer.team-defaults.v1` (`{"enrich":{"share":true,"askAgent":false,"skipSites":["verticalint.co"]},"unfurl":{"quietChannels":["team-daily"]},"linear":{"quietChannels":["team-daily"]}}`, rewritten only when it differs) and
 announces them with an `enrichlayer.team-defaults` window event. The team shares its lookup list (lookups only, no
 prompts or chats), and the team's agent lookups need no confirmation. Enrich Layer 1.8.0 and later applies them only
 while a person has not changed those settings themselves. For el-unfurl, `quietChannels` names the channels where it
