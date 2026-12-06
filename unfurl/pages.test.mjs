@@ -41,6 +41,8 @@ const SO_PAGE = {
   },
 };
 const YOUTUBE = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+/** Where a YouTube video's card is read from: its music.youtube.com watch page (pages.ts fetchVideoPage). */
+const YOUTUBE_READ = "https://music.youtube.com/watch?v=dQw4w9WgXcQ";
 const YOUTUBE_PAGE = {
   status: 200,
   preview: { title: "A video", siteName: "YouTube", image: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg" },
@@ -143,13 +145,13 @@ test("a Stack Overflow question with only an icon has no image box; a small squa
 });
 
 test("a YouTube link shows its still full width with the quiet play mark", async t => {
-  const { root, reads, element, settle } = setup(t, { pages: { [YOUTUBE]: YOUTUBE_PAGE } });
+  const { root, reads, element, settle } = setup(t, { pages: { [YOUTUBE_READ]: YOUTUBE_PAGE } });
   const first = renderToStaticMarkup(element(YOUTUBE + "&si=share"));
   assert.match(first, /data-layout="large"/, "the placeholder reserves the video's box");
   await React.act(() => root.render(element(YOUTUBE + "&si=share")));
   await settle();
   await settle();
-  assert.deepEqual(reads, [YOUTUBE]);
+  assert.deepEqual(reads, [YOUTUBE_READ]);
   const card = document.querySelector("a.el-unfurl-card");
   assert.equal(card.dataset.layout, "large");
   assert.equal(card.querySelector(".el-unfurl-frame").style.aspectRatio, "16 / 9");
@@ -676,7 +678,8 @@ test("built-in site icons: common hosts and their subdomains are drawn from the 
   }
   for (let i = 0; i < 4; i++) await settle();
   assert.equal(cards().filter(card => card.dataset.state === "ready").length, 7);
-  assert.deepEqual(bytes, [], "no icon is read for a built-in host, not even the one the page declares");
+  // A YouTube video's card reads its thumbnail (i.ytimg.com), which is not an icon.
+  assert.deepEqual(bytes.filter(url => !url.startsWith("https://i.ytimg.com/")), [], "no icon is read for a built-in host, not even the one the page declares");
   assert.equal(document.querySelector(".el-unfurl-icon img"), null);
   assert.equal(localStorage.getItem(SITE_ICON_STORE_KEY), null);
   const x = cards()[6].querySelector("[data-site-icon]");

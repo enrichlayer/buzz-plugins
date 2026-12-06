@@ -39,7 +39,9 @@ function pageFields(preview: unknown, url: string): PageFields | null {
  * One page's preview fields through `host.readPage`, checking every redirect's target before asking again.
  * Null when the page has no title, is gone, or leads somewhere not public. Throws when it could not be asked.
  */
-export async function fetchPage(host: PageReader, key: string): Promise<PageFields | null> {
+export async function fetchPage(
+  host: PageReader, key: string, stays: (url: URL) => boolean = () => true,
+): Promise<PageFields | null> {
   let url = key;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     // The host's answer is checked field by field: anything but an object has no status.
@@ -50,7 +52,7 @@ export async function fetchPage(host: PageReader, key: string): Promise<PageFiel
     if (status >= 300 && status < 400) {
       // A shortener or click-tracking link may lead to a one-time link: stop there too.
       const next = publicUrl(page.location, url);
-      if (!next || oneTimeLink(next)) return null;
+      if (!next || oneTimeLink(next) || !stays(next)) return null;
       url = next.href;
       continue;
     }
@@ -59,6 +61,34 @@ export async function fetchPage(host: PageReader, key: string): Promise<PageFiel
     return null;
   }
   return null;
+}
+
+/** YouTube's own hosts, which a video's read may be redirected between (not consent.youtube.com, whose page is a notice). */
+const YOUTUBE_READ_HOST = /^(?:music|www|m)\.youtube\.com$/;
+
+/**
+ * A YouTube video's card fields, read through host.readPage from the video's music.youtube.com watch page. Buzz reads
+ * at most 512 KB of a page's head (src-tauri/src/host_request/public_page.rs MAX_HEAD_BYTES), and www.youtube.com's
+ * watch page names its title about 860 KB in, so that read gives no title and the card folded away; the
+ * music.youtube.com page for the same video names the same title and description in its first few KB. Its site name
+ * ("YouTube Music") and image are replaced: the card names YouTube and shows the video's standard thumbnail
+ * (i.ytimg.com hqdefault.jpg, read like any page image through host.requestBytes). The channel's name is in neither
+ * head, so the card has none. Null when the page has no title, is gone, or leads off YouTube (a consent notice).
+ */
+export async function fetchVideoPage(host: PageReader, key: string, id: string): Promise<PageFields | null> {
+  // Both addresses are built on the video's own https link, which publicUrl checked, by changing its host and path:
+  // they are read through readPage and requestBytes, which take any public https address, not networkOrigins.
+  const page = new URL(key);
+  page.hostname = "music.youtube.com";
+  page.pathname = "/watch";
+  page.search = "?v=" + id;
+  page.hash = "";
+  const thumbnail = new URL(page.href);
+  thumbnail.hostname = "i.ytimg.com";
+  thumbnail.pathname = "/vi/" + id + "/hqdefault.jpg";
+  thumbnail.search = "";
+  const fields = await fetchPage(host, page.href, url => YOUTUBE_READ_HOST.test(url.hostname));
+  return fields && { ...fields, siteName: "YouTube", image: thumbnail.href };
 }
 
 /** What pageLayout reads of a page. */

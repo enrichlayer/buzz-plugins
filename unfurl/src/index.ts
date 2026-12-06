@@ -22,7 +22,7 @@ export { HIDDEN_STORE_KEY, MAX_HIDDEN_CARDS } from "./constants";
 export { readHiddenCards } from "./hidden";
 export { publicUrl, normalisePageUrl, youtubeId, oneTimeLink, previewsPage, siteKey } from "./links";
 export { imageFits, imageSize, animatedImage, downscaleImage } from "./images";
-export { fetchPage, pageLayout } from "./pages";
+export { fetchPage, fetchVideoPage, pageLayout } from "./pages";
 export { createPostStore, createPageStore, createSiteIconStore } from "./store";
 export { openImageCache } from "./image-cache";
 export { apply } from "./apply";

@@ -13,6 +13,12 @@ long host is cut from its start so its domain stays visible. Common sites (X, Yo
 Wikipedia and others) use icons built into the plugin and are never asked for one. Details are in
 [el-unfurl page cards](../README.md#el-unfurl-page-cards).
 
+A YouTube video (a watch, youtu.be, Shorts, live or embed link) gets a card with its title and description, YouTube as
+its site, and the video's thumbnail full width with a play mark; clicking it opens the video. Buzz reads only the first
+512 KB of a page's head and YouTube's own watch page names its title further in, so el-unfurl reads the same video's
+music.youtube.com page instead, and the thumbnail from i.ytimg.com. The channel's name is in neither, so the card has
+none. The video plays on YouTube: Buzz lets plugins show no web player inside a message.
+
 In every message, some long links read as short names after their site's mark, in the link's own colour:
 
 - a Linear issue link as its key, such as GRO-1476;
