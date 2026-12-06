@@ -13,7 +13,7 @@ import { FACTORY_ISSUE_URL, FACTORY_WORKSPACE, factoryTimeline, inFactoryCommuni
 import type { ChannelMessage, DeckPageNavigation, DeckPageProps, HostContext, HostTarget, PluginTarget, ReadFilter, RelaySession, RouteParams, WorkbenchBinding, WorkbenchEvent } from "./host";
 import type { ConversationRequest } from "./navigation";
 import type { WorkConversation } from "./work";
-import type { CapacityContract, CatalogManualDetail, DispatchSnapshot, DispatchTask, FleetSession, FactoryDurabilityDay, FactoryDurabilitySnapshot, FleetSnapshot, HygieneReport, HygieneSnapshot, MergeRequestsSnapshot, NotificationsSnapshot, VisualEvidenceSnapshot, WorkflowDefinition, WorkflowRun, WorkflowsSnapshot, PresenceSession, PresenceSnapshot, ConvergenceSnapshot, ChecksSnapshot, Commit, DownstreamPipeline, Pipeline, PipelineJob, PipelinesSnapshot, SyncSnapshot, AgentEdge, AgentGraphSnapshot, AgentNode, SetupFinding, SetupHealthSnapshot, TimingSample, UsageSnapshot, UsageWindowView } from "./types";
+import type { CapacityContract, CatalogEntry, CatalogManualDetail, CatalogSnapshot, DispatchSnapshot, DispatchTask, FleetSession, FactoryDurabilityDay, FactoryDurabilitySnapshot, FleetSnapshot, HygieneReport, HygieneSnapshot, MergeRequestsSnapshot, NotificationsSnapshot, VisualEvidenceSnapshot, WorkflowDefinition, WorkflowRun, WorkflowsSnapshot, PresenceSession, PresenceSnapshot, ConvergenceSnapshot, ChecksSnapshot, Commit, DownstreamPipeline, Pipeline, PipelineJob, PipelinesSnapshot, SyncSnapshot, AgentEdge, AgentGraphSnapshot, AgentNode, SetupFinding, SetupHealthSnapshot, TimingSample, UsageSnapshot, UsageWindowView, WizardFlow, OnboardingPlan, WorkbenchSession, WorkbenchSnapshot } from "./types";
 import type { CapacityAccount, CapacityWindow, UsageAccount } from "./usage";
 import type { ChooseTopic, DecisionFeedProps, Feedback, FeedSnapshot, Operation, PermissionItem, ReviewItem, RunCli, TeamBlockerRow, ViewState, WorkRow, WorkSaved } from "./view-types";
 import type { DistributionEntry } from "./operator-charts.js";
@@ -2295,15 +2295,24 @@ export function apply(ctx: HostContext): void {
       status === "Select link" && h("input", { "aria-label": "Workbench session link", readOnly: true, value: url,
         onFocus: (event: FocusEvent<HTMLInputElement>) => event.currentTarget.select() }));
   }
-  function Workbench({ data, viewState, inventoryNoticeShown, operation, onCli, feedback }) {
+  /** The local evidence sessions view: the workbench topic (absent while it loads) and el-deck workbench commands. */
+  type WorkbenchProps = {
+    data: WorkbenchSnapshot | null | undefined;
+    viewState: ViewState;
+    inventoryNoticeShown: boolean;
+    operation: Operation | null;
+    onCli: RunCli;
+    feedback: Feedback;
+  };
+  function Workbench({ data, viewState, inventoryNoticeShown, operation, onCli, feedback }: WorkbenchProps): ReactElement {
     const available = data?.available !== false && Array.isArray(data?.sessions);
-    const sessions = available ? data.sessions.filter((row) => typeof row?.id === "string" && OPERATION_ID.test(row.id)) : [];
-    const isActive = (row) => row.state === "live";
+    const sessions = available ? data.sessions.filter((row): row is WorkbenchSession => typeof row?.id === "string" && OPERATION_ID.test(row.id)) : [];
+    const isActive = (row: WorkbenchSession) => row.state === "live";
     const active = sessions.filter(isActive);
     const [filter, setFilter] = useState("active");
     const [issue, setIssue] = useState("");
     const [sessionId, setSessionId] = useState("");
-    const [lastState, setLastState] = useState(null);
+    const [lastState, setLastState] = useState<string | null>(null);
     const [command, setCommand] = useState("");
     const [submissionIssue, setSubmissionIssue] = useState("");
     const [summary, setSummary] = useState("");
@@ -2312,7 +2321,7 @@ export function apply(ctx: HostContext): void {
     const [postLinear, setPostLinear] = useState(false);
     const [exactId, setExactId] = useState("");
     const [showFinalize, setShowFinalize] = useState(false);
-    const actionsTitle = useRef(null);
+    const actionsTitle = useRef<HTMLHeadingElement>(null);
     useEffect(() => { if (sessionId) actionsTitle.current?.focus(); }, [sessionId]);
     const selected = sessions.find((row) => row.id === sessionId);
     useEffect(() => { if (selected?.state) setLastState(selected.state); }, [selected?.state]);
@@ -2323,30 +2332,30 @@ export function apply(ctx: HostContext): void {
     const empty = complete && sessions.length === 0;
     const metrics = available && sessions.length && sessions.every((row) => row.inventoryAvailable !== false) ? [
       number(data.bytes) !== null && number(data.maxBytes) !== null ? `${storage(data.bytes)} of ${storage(data.maxBytes)} used` : null,
-      number(data.quotaPressured) > 0 ? `${formatNumber(data.quotaPressured)} near quota` : null,
+      (number(data.quotaPressured) ?? 0) > 0 ? `${formatNumber(data.quotaPressured)} near quota` : null,
       number(data.artifacts) !== null ? `${formatNumber(data.artifacts)} artifacts` : null,
       number(data.promotedArtifacts) !== null ? `${formatNumber(data.promotedArtifacts)} promoted` : null,
     ].filter(Boolean).join(" · ") : "";
     const rows = filter === "active" ? active : [...active, ...sessions.filter((row) => !isActive(row))];
-    const shortId = (id) => id.length > 16 ? id.slice(0, 11) + "…" + id.slice(-4) : id;
-    function storage(value) {
-      if (number(value) === null) return "—";
-      const unit = value >= 1_048_576 ? ["MiB", 1_048_576] : value >= 1024 ? ["KiB", 1024] : ["B", 1];
+    const shortId = (id: string) => id.length > 16 ? id.slice(0, 11) + "…" + id.slice(-4) : id;
+    function storage(value: unknown) {
+      if (!isFiniteNumber(value)) return "—";
+      const unit: [string, number] = value >= 1_048_576 ? ["MiB", 1_048_576] : value >= 1024 ? ["KiB", 1024] : ["B", 1];
       return new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value / unit[1]) + " " + unit[0];
     }
-    function select(id, relatedIssue) {
+    function select(id: string, relatedIssue?: string) {
       if (id === sessionId) return;
       setSessionId(id);
       setLastState(sessions.find((row) => row.id === id)?.state ?? null);
       setCommand("");
-      setSubmissionIssue(ISSUE_ID.test(relatedIssue ?? "") ? relatedIssue : "");
+      setSubmissionIssue(ISSUE_ID.test(relatedIssue ?? "") ? relatedIssue ?? "" : "");
       setSummary("");
       setConclusion("");
       setArtifacts("");
       setPostLinear(false);
       setShowFinalize(false);
     }
-    function finalize(event) {
+    function finalize(event: FormEvent) {
       event.preventDefault();
       if (!sessionId || expired || sessionState === "locked" || !ISSUE_ID.test(submissionIssue) || !summary.trim() || !conclusion.trim()) return;
       const submission = { summary: summary.trim(), conclusion: conclusion.trim(), issue: submissionIssue,
@@ -2358,7 +2367,7 @@ export function apply(ctx: HostContext): void {
         h("p", null, "Refresh to retry the session list. You can still create a session or enter its exact ID.")) : null,
       available && !empty ? h("div", { className: "el-deck-toolbar" },
         h("div", { className: "el-deck-tabs", "data-el-segmented-control": "", role: "group", "aria-label": "Workbench sessions" },
-          [["active", "Active sessions", data.live], ["all", "All sessions", data.total]].map(([id, label, count]) =>
+          ([["active", "Active sessions", data.live], ["all", "All sessions", data.total]] satisfies [string, string, unknown][]).map(([id, label, count]) =>
             h("button", { type: "button", key: id, "aria-pressed": filter === id, onClick: () => setFilter(id) },
               number(count) !== null ? `${label} (${formatNumber(count)})` : label))),
         metrics ? h("details", null, h("summary", null, "Storage and promotion totals"), h("span", { className: "el-deck-meta" }, metrics)) : null) : null,
@@ -2387,19 +2396,19 @@ export function apply(ctx: HostContext): void {
           h("button", { type: "button", className: "el-deck-quiet", disabled: operation?.busy, onClick: () => select("") }, "Clear selection")),
         expired ? h("p", { className: "el-deck-meta" }, "This session has expired. Inspect its saved evidence.") :
         sessionState === "locked" ? h("p", { className: "el-deck-meta" }, "This session was locked at the last check. Refresh after the current operation finishes.") : h(React.Fragment, null,
-          h("textarea", { "aria-label": "Workbench command", rows: 3, value: command, onInput: (event) => setCommand(event.target.value), placeholder: "Enter a command for this session" }),
+          h("textarea", { "aria-label": "Workbench command", rows: 3, value: command, onInput: (event: FieldInputEvent<HTMLTextAreaElement>) => setCommand(event.target.value), placeholder: "Enter a command for this session" }),
           h("p", { className: "el-deck-meta" }, "Workbench commands use a constrained shell. Direct network, Python, and JavaScript evaluation are disabled."),
           h("button", { type: "button", disabled: operation?.busy || !command.trim(),
             onClick: () => onCli(`exec:${sessionId}`, `Execute in ${sessionId}`, workbenchArgs("exec", { session: sessionId, command })) }, "Run command"),
-          h("details", { open: showFinalize, onToggle: (event) => setShowFinalize(event.currentTarget.open) },
+          h("details", { open: showFinalize, onToggle: (event: ToggleEvent<HTMLDetailsElement>) => setShowFinalize(event.currentTarget.open) },
             h("summary", null, "Finalize evidence"),
             h("form", { onSubmit: finalize },
-              h("input", { "aria-label": "Finalization issue", required: true, "aria-invalid": Boolean(submissionIssue && !ISSUE_ID.test(submissionIssue)), placeholder: "DEV-123", value: submissionIssue, onInput: (event) => setSubmissionIssue(event.target.value) }),
+              h("input", { "aria-label": "Finalization issue", required: true, "aria-invalid": Boolean(submissionIssue && !ISSUE_ID.test(submissionIssue)), placeholder: "DEV-123", value: submissionIssue, onInput: (event: FieldInputEvent<HTMLInputElement>) => setSubmissionIssue(event.target.value) }),
               submissionIssue && !ISSUE_ID.test(submissionIssue) ? h("p", { role: "status" }, "Enter an issue ID such as DEV-123.") : null,
-              h("input", { "aria-label": "Workbench summary", required: true, value: summary, onInput: (event) => setSummary(event.target.value) }),
-              h("textarea", { "aria-label": "Workbench conclusion", required: true, rows: 4, value: conclusion, onInput: (event) => setConclusion(event.target.value) }),
-              h("input", { "aria-label": "Workbench artifact IDs", placeholder: "Comma-separated IDs", value: artifacts, onInput: (event) => setArtifacts(event.target.value) }),
-              h("label", null, h("input", { type: "checkbox", checked: postLinear, onChange: (event) => setPostLinear(event.target.checked) }), " Post the validated conclusion to Linear"),
+              h("input", { "aria-label": "Workbench summary", required: true, value: summary, onInput: (event: FieldInputEvent<HTMLInputElement>) => setSummary(event.target.value) }),
+              h("textarea", { "aria-label": "Workbench conclusion", required: true, rows: 4, value: conclusion, onInput: (event: FieldInputEvent<HTMLTextAreaElement>) => setConclusion(event.target.value) }),
+              h("input", { "aria-label": "Workbench artifact IDs", placeholder: "Comma-separated IDs", value: artifacts, onInput: (event: FieldInputEvent<HTMLInputElement>) => setArtifacts(event.target.value) }),
+              h("label", null, h("input", { type: "checkbox", checked: postLinear, onChange: (event: FieldChangeEvent<HTMLInputElement>) => setPostLinear(event.target.checked) }), " Post the validated conclusion to Linear"),
               h("div", { className: "el-deck-row-actions" }, h("button", { type: "submit",
                 disabled: operation?.busy || !summary.trim() || !conclusion.trim() || !ISSUE_ID.test(submissionIssue) }, "Finalize evidence")))))) : null,
       feedback?.("inspect:*", "exec:*", "finalize:*"),
@@ -2411,7 +2420,7 @@ export function apply(ctx: HostContext): void {
           const value = issue.trim();
           if (!value || ISSUE_ID.test(value)) void onCli("workbench-create", "Create workbench", workbenchArgs("create", { issue: value || undefined }));
         } },
-          h("input", { "aria-label": "Linear issue (optional)", placeholder: "DEV-123", value: issue, onInput: (event) => setIssue(event.target.value) }),
+          h("input", { "aria-label": "Linear issue (optional)", placeholder: "DEV-123", value: issue, onInput: (event: FieldInputEvent<HTMLInputElement>) => setIssue(event.target.value) }),
           h("button", { type: "submit", className: "el-deck-strong", disabled: operation?.busy || Boolean(issue.trim() && !ISSUE_ID.test(issue.trim())) }, "Create local session")),
         feedback?.("workbench-create")),
       h("details", null, h("summary", null, "Find by exact session ID"),
@@ -2420,7 +2429,7 @@ export function apply(ctx: HostContext): void {
           const id = exactId.trim();
           if (OPERATION_ID.test(id)) select(id, sessions.find((row) => row.id === id)?.issue);
         } },
-          h("input", { "aria-label": "Workbench session ID", value: exactId, onInput: (event) => setExactId(event.target.value) }),
+          h("input", { "aria-label": "Workbench session ID", value: exactId, onInput: (event: FieldInputEvent<HTMLInputElement>) => setExactId(event.target.value) }),
           h("button", { type: "submit", disabled: operation?.busy || !OPERATION_ID.test(exactId.trim()) }, "Select exact session"))),
       h("details", null, h("summary", null, "Session maintenance"),
         h("p", { className: "el-deck-meta" }, "Collect sessions that have expired according to Workbench retention."),
@@ -2428,37 +2437,48 @@ export function apply(ctx: HostContext): void {
       feedback?.("workbench-gc"));
   }
 
-  function Catalog({ data, operation, onDetail, feedback, initialKind = "cli" }) {
+  /** The Catalog view's props: the catalog topic, the manual reads, and the kind the setup tour asked for. */
+  type CatalogProps = {
+    data: CatalogSnapshot;
+    operation: Operation | null;
+    onDetail: (id: string, label: string, action: string, payload: ActionPayload) => Promise<SidecarFrame | null>;
+    feedback: Feedback;
+    initialKind?: string;
+  };
+  function Catalog({ data, operation, onDetail, feedback, initialKind = "cli" }: CatalogProps): ReactElement {
     const [kind, setKind] = useState(initialKind);
     const [query, setQuery] = useState("");
-    const [selection, setSelection] = useState(null);
+    const [selection, setSelection] = useState<{ name: string; manual: CatalogManualDetail | null; loading: boolean } | null>(null);
     const request = useRef(0);
-    const manualTitle = useRef(null);
-    const selectedEntry = useRef(null);
+    const manualTitle = useRef<HTMLHeadingElement>(null);
+    const selectedEntry = useRef<HTMLButtonElement>(null);
     useEffect(() => {
       const heading = manualTitle.current;
       const width = heading?.closest("[data-el-deck]")?.clientWidth;
-      if (selection?.name && width > 0 && width <= 720) heading.focus();
+      if (selection?.name && width !== undefined && width > 0 && width <= 720) heading?.focus();
     }, [selection?.name]);
-    const kinds = [["cli", "Tools"], ["skill", "Skills"], ["agent", "Agents"]];
+    const kinds: [string, string][] = [["cli", "Tools"], ["skill", "Skills"], ["agent", "Agents"]];
     const all = list(data.entries);
     const entries = all.filter((entry) => entry.kind === kind && matches(entry, query));
-    const kindLabel = kinds.find(([id]) => kind === id)[1];
-    const summary = (desc) => {
+    const kindLabel = kinds.find(([id]) => kind === id)?.[1];
+    // An unknown kind (a primer the setup tour names) fails here, as reading [1] of undefined always has.
+    if (kindLabel === undefined) throw new TypeError(`Cannot read the catalog kind ${kind}`);
+    const summary = (desc: unknown) => {
       const plain = inlineMarkdown(text(desc, 2000) ?? "", true).replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/)[0];
       if (plain.length <= 140) return plain;
       const prefix = plain.slice(0, 139);
       const end = prefix.lastIndexOf(" ");
       return `${prefix.slice(0, end > 80 ? end : prefix.length)}…`;
     };
-    async function open(entry) {
+    async function open(entry: CatalogEntry) {
       if (operation?.busy) return;
       const version = ++request.current;
       const id = `catalog:${entry.kind}:${entry.name}`;
       setSelection({ name: entry.name, manual: null, loading: true });
       const result = await onDetail(id, `Open ${entry.name}`, "catalogDetail", { kind: entry.kind, name: entry.name });
       if (request.current !== version) return;
-      const manual = result?.data?.kind === entry.kind && result.data.name === entry.name ? result.data : null;
+      // The catalogDetail reply's manual, checked against the entry asked for as it always was.
+      const manual = result?.data?.kind === entry.kind && result.data.name === entry.name ? result.data as CatalogManualDetail : null;
       setSelection({ name: entry.name, manual, loading: false });
     }
     const panel = selection && (selection.loading || !selection.manual) ? feedback?.(`catalog:${kind}:${selection.name}`) : null;
@@ -2498,7 +2518,19 @@ export function apply(ctx: HostContext): void {
             : h(React.Fragment, null, h("h2", null, "Manual"), h("p", { className: "el-deck-meta" }, "Select an entry to read its manual."), panel))));
   }
 
-  function SetupWizard({ data, operation, onAction, feedback, initialStep, onNavigate, catalog, health }) {
+  /** The Setup wizard's props: the wizard flow, its actions, the step to return to, and the streamed catalog and setup
+   * health observations it shows beside the steps. */
+  type SetupWizardProps = {
+    data: WizardFlow;
+    operation: Operation | null;
+    onAction: (action: string, label: string, payload: ActionPayload) => Promise<SidecarFrame | null>;
+    feedback: Feedback;
+    initialStep: string | null;
+    onNavigate: (id: string, step: string, kind?: string) => void;
+    catalog: CatalogSnapshot | null | undefined;
+    health: SetupHealthSnapshot | null | undefined;
+  };
+  function SetupWizard({ data, operation, onAction, feedback, initialStep, onNavigate, catalog, health }: SetupWizardProps): ReactElement {
     const steps = list(data.steps).filter((step) => (step.kind ?? step.id) !== "setup-heal");
     const blocked = [...new Set(list(data.steps).flatMap((step) => list(step.blockers))
       .filter((message) => typeof message === "string" && message.trim()).map((message) => message.trim()))];
@@ -2509,43 +2541,45 @@ export function apply(ctx: HostContext): void {
     const currentKind = current?.kind ?? current?.id;
     const position = current ? steps.indexOf(current) : -1;
     const credentials = list(current?.credentials);
-    const [catalogRead, setCatalogRead] = useState(null);
+    const [catalogRead, setCatalogRead] = useState<CatalogSnapshot | null>(null);
     const catalogData = catalog ?? catalogRead;
     const wantsCatalog = currentKind === "primer" && !catalogData;
     useEffect(() => {
       if (!wantsCatalog) return;
       let active = true;
       void readTopicSnapshot(controller, "catalog", () => active).then((result) => {
-        if (active && result?.data) setCatalogRead(result.data);
+        // The catalog topic's observation, read as the catalog as it always was.
+        if (active && result?.data) setCatalogRead(result.data as CatalogSnapshot);
       }).catch(() => {});
       return () => { active = false; };
     }, [wantsCatalog]);
     const [project, setProject] = useState("");
     const [roots, setRoots] = useState([""]);
     const rootFieldId = React.useId();
-    const lastRootField = useRef(null);
+    const lastRootField = useRef<HTMLTextAreaElement>(null);
     useEffect(() => { if (roots.length > 1) lastRootField.current?.focus(); }, [roots.length]);
     const [consent, setConsent] = useState(false);
-    const [plan, setPlan] = useState(null);
-    const [previewed, setPreviewed] = useState(null);
+    const [plan, setPlan] = useState<{ scopeKey: string; data: OnboardingPlan } | null>(null);
+    const [previewed, setPreviewed] = useState<string | null>(null);
     const scope = { project: project.trim() || undefined, reposRoots: roots.flatMap((value) => value.split(/[\n,]+/)).map((value) => value.trim()).filter(Boolean) };
     const scopeKey = JSON.stringify(scope);
     const visiblePlan = plan?.scopeKey === scopeKey ? plan.data : null;
     const readyToApply = visiblePlan?.ready === true && previewed === scopeKey;
-    function changeScope(set, value) {
+    function changeScope<Value>(set: (value: Value) => void, value: Value) {
       set(value);
       setPlan(null);
       setPreviewed(null);
       setConsent(false);
     }
-    async function onboarding(mode) {
+    async function onboarding(mode: string) {
       if (operation?.busy || (mode === "apply" && (!readyToApply || !consent))) return;
       setConsent(false);
       if (mode === "plan") {
         setPlan(null);
         setPreviewed(null);
         const result = await onAction("onboardingPlan", "Build onboarding plan", scope);
-        if (result?.data) setPlan({ scopeKey, data: result.data });
+        // The onboardingPlan reply's plan, read as it always was.
+        if (result?.data) setPlan({ scopeKey, data: result.data as OnboardingPlan });
         return;
       }
       setPreviewed(null);
@@ -2555,9 +2589,10 @@ export function apply(ctx: HostContext): void {
       if (mode === "apply" && result?.data?.ok === true) setPlan(null);
     }
     const showSetupBlockers = currentKind === "setup-check" && blocked.length > 0;
-    const primer = { cli: ["Tools", "Command-line tools perform tasks on this machine."], skill: ["Skills", "Skills describe repeatable procedures for an agent."], agent: ["Agents", "Agent manuals describe specialist roles. Provision manages team identities and access."] }[current?.primerKind];
+    const primers: Readonly<Record<string, [string, string]>> = { cli: ["Tools", "Command-line tools perform tasks on this machine."], skill: ["Skills", "Skills describe repeatable procedures for an agent."], agent: ["Agents", "Agent manuals describe specialist roles. Provision manages team identities and access."] };
+    const primer = primers[String(current?.primerKind)];
     const examples = list(catalogData?.entries).filter((entry) => entry.kind === current?.primerKind);
-    const primerCount = number(catalogData?.counts?.[current?.primerKind]);
+    const primerCount = number(catalogData?.counts?.[String(current?.primerKind)]);
     const openPrimer = current?.primerKind === "cli" ? (primerCount === null ? "Browse CLI tools" : `Browse ${primerCount} CLI tools`) : current?.primerKind === "skill" ? "Browse skill catalog" : "Browse agent catalog";
     const onboardingStep = ["welcome", "finish"].includes(currentKind) || !current;
     const healthFindings = list(health?.findings);
@@ -2614,14 +2649,14 @@ export function apply(ctx: HostContext): void {
         h("summary", null, "Repository onboarding"),
         h("p", { className: "el-deck-meta" }, "Build a plan for the project and repository roots you want to onboard, then preview the bootstrap for that scope."),
         h("input", { "aria-label": "Onboarding project", placeholder: "Project path (optional)", value: project, disabled: operation?.busy,
-          onInput: (event) => changeScope(setProject, event.target.value) }),
+          onInput: (event: FieldInputEvent<HTMLInputElement>) => changeScope(setProject, event.target.value) }),
         roots.map((value, index) => h("div", { key: index },
           h("div", { className: "el-deck-root-label" }, h("label", { htmlFor: `${rootFieldId}-${index}` }, `Repository root ${index + 1}`),
             index === 0 && h("button", { type: "button", className: "el-deck-quiet", disabled: operation?.busy,
               onClick: () => setRoots((fields) => [...fields, ""]) }, "Add another repository")),
           h("textarea", { id: `${rootFieldId}-${index}`, ref: index === roots.length - 1 ? lastRootField : undefined,
             rows: 1, placeholder: "Path or multiple paths separated by lines or commas", value, disabled: operation?.busy,
-            onInput: (event) => changeScope(setRoots, roots.map((old, i) => i === index ? event.target.value : old)) }))),
+            onInput: (event: FieldInputEvent<HTMLTextAreaElement>) => changeScope(setRoots, roots.map((old, i) => i === index ? event.target.value : old)) }))),
         h("div", { className: "el-deck-row-actions" },
           h("button", { type: "button", disabled: operation?.busy, onClick: () => onboarding("plan") }, "Build onboarding plan"),
           h("button", { type: "button", disabled: operation?.busy || !visiblePlan, onClick: () => onboarding("preview") }, "Run bootstrap dry run")),
@@ -2638,7 +2673,7 @@ export function apply(ctx: HostContext): void {
         h("div", { className: "el-deck-action-scope" },
           h("p", { className: "el-deck-meta" }, readyToApply ? "The dry run completed for the scope above." : "Build a ready plan and complete its dry run before applying the bootstrap."),
           h("label", null, h("input", { type: "checkbox", checked: consent, disabled: !readyToApply || operation?.busy,
-            onChange: (event) => setConsent(event.target.checked) }), " Allow the onboarding bootstrap to make the planned changes"),
+            onChange: (event: FieldChangeEvent<HTMLInputElement>) => setConsent(event.target.checked) }), " Allow the onboarding bootstrap to make the planned changes"),
           h("div", { className: "el-deck-row-actions" },
             h("button", { type: "button", disabled: !readyToApply || !consent || operation?.busy, onClick: () => onboarding("apply") }, "Apply onboarding"))),
         feedback?.("wizard:onboardingPlan", "wizard:onboardingRun")) : null);

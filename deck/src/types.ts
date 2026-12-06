@@ -191,13 +191,36 @@ export type SetupHealthSnapshot = { generatedAt?: string | number | null; availa
 
 // ---------------------------------------------------------------- workbench (the workbench topic)
 
-/** A local evidence session. */
-export type WorkbenchSession = { id: string };
-/** The workbench topic: its sessions and how many there are. */
-export type WorkbenchSnapshot = { sessions: WorkbenchSession[]; total?: number | null };
+/** A local evidence session: its state, issue and storage, when its inventory could be read. */
+export type WorkbenchSession = {
+  id: string;
+  state?: string;
+  issue?: string;
+  inventoryAvailable?: boolean;
+  bytes?: unknown;
+  maxBytes?: unknown;
+  artifactCount?: unknown;
+  promotedArtifactCount?: unknown;
+};
+/** The workbench topic: its sessions, how many there are (live and in total), and storage and promotion totals. */
+export type WorkbenchSnapshot = {
+  available?: boolean;
+  sessions: (WorkbenchSession | null)[];
+  total?: unknown;
+  live?: unknown;
+  bytes?: unknown;
+  maxBytes?: unknown;
+  quotaPressured?: unknown;
+  artifacts?: unknown;
+  promotedArtifacts?: unknown;
+};
 
 // ---------------------------------------------------------------- catalog (the catalog topic and catalogDetail)
 
+/** An entry of the catalog: a CLI tool, a skill or an agent, with its one-line description. */
+export type CatalogEntry = { kind: string; name: string; description?: unknown };
+/** The catalog topic: its entries and how many of each kind there are. */
+export type CatalogSnapshot = { entries?: CatalogEntry[] | null; counts?: Readonly<Record<string, unknown>> | null };
 /** A catalog manual (catalogDetail): which entry, and its Markdown. */
 export type CatalogManualDetail = { kind?: string; name: string; body?: unknown };
 
@@ -441,3 +464,25 @@ export type WorkflowRun = {
 export type WorkflowsSnapshot = { runs?: WorkflowRun[] | null; available?: boolean; error?: string };
 /** A workflow definition (el-deck workflow list --json). */
 export type WorkflowDefinition = { id: string; name?: string; description?: string; steps?: unknown };
+
+// ---------------------------------------------------------------- setup wizard (wizardFlow, onboardingPlan)
+
+/** A credential a setup step checks. */
+export type WizardCredential = { key: string; label?: string; severity?: string; text?: unknown };
+/** A step of an onboarding plan. */
+export type OnboardingStep = { id?: string; title?: string; status?: unknown; detail?: string };
+/** A step of the setup tour: its kind (welcome, setup-check, credentials, primer, finish...), what it shows, what blocks it. */
+export type WizardStep = {
+  id: string;
+  kind?: string;
+  title?: string;
+  body?: unknown;
+  blockers?: string[] | null;
+  credentials?: WizardCredential[] | null;
+  primerKind?: string;
+  plan?: { steps?: OnboardingStep[] | null } | null;
+};
+/** The wizardFlow read: the tour's steps, and whether setup still needs work. */
+export type WizardFlow = { steps?: WizardStep[] | null; needsSetup?: boolean };
+/** The onboardingPlan reply: its steps and blockers, and whether it is ready to run. */
+export type OnboardingPlan = { ready?: boolean; steps?: OnboardingStep[] | null; blockers?: unknown[] | null };
