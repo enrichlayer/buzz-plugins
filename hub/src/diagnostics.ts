@@ -1,14 +1,16 @@
 import type { Context, RelayData } from "@buzz/author";
-import type { PluginInstaller } from "./host-types";
+import type { HubInstaller } from "./host-types";
 import type { MobileReadRecord } from "./mobile";
-import type { Details, Fields, RelaySession } from "./types";
+import type { Details, RelaySession } from "./types";
+import type { JsonObject } from "./standard/json";
 import { API_VERSION, DIAGNOSTIC_KINDS } from "./catalog";
 import { yn } from "./format";
 import { MOBILE_LEASE_KIND, mobileDiagnostics } from "./mobile";
 import { REVISION_CHARS, readUpdateSnapshot } from "./update-state";
-import { isFields } from "./types";
+import { fieldOf } from "./standard/json";
 
-export const errText = (e: unknown) => String((isFields(e) ? e.message : undefined) ?? e).slice(0, 120);
+/** A thrown value as one short line: its message when it has one, else the value itself, cut to 120 characters. */
+export const errText = (e: unknown) => String(fieldOf(e, "message") ?? e).slice(0, 120);
 
 /** The team status report's last outcome, for Diagnostics (setReport in apply). */
 export interface ReportOutcome {
@@ -19,9 +21,9 @@ export interface ReportOutcome {
 
 /** What collectDiagnostics reads (see there). */
 export interface DiagnosticsInput {
-  installer: PluginInstaller | undefined;
+  installer: HubInstaller | undefined;
   relay: RelayData | undefined;
-  pageProps: Fields | null | undefined;
+  pageProps: JsonObject | null | undefined;
   owner: Context["pluginOwner"];
   ids?: readonly string[];
   report: ReportOutcome | null;

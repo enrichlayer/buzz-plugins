@@ -1,5 +1,5 @@
 import { SIGNATURE_KIND, SILENT_SIGNER } from "./silent-constants";
-import { isFields } from "./types";
+import { isObject } from "./standard/json";
 
 /** A detached signature's check (verifyDetached): the signed file's SHA-256, or why it failed. */
 export type SignatureCheck = { ok: true; sha256: string } | { ok: false; reason: string };
@@ -74,7 +74,7 @@ export async function verifyDetached(text: string, sigText: string, marker: stri
   const fail = (reason: string): SignatureCheck => ({ ok: false, reason });
   let event: unknown;
   try { event = JSON.parse(sigText); } catch { return fail("signature is not JSON"); }
-  if (!isFields(event)) return fail("signature is not an event");
+  if (!isObject(event)) return fail("signature is not an event");
   if (event.pubkey !== signer) return fail("signed by another key");
   if (event.kind !== SIGNATURE_KIND || event.content !== "" || !Array.isArray(event.tags) || !Number.isInteger(event.created_at)) return fail("not a signature event");
   const digest = bytesHex(await sha256(text));

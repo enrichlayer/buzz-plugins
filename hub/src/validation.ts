@@ -1,5 +1,6 @@
-import type { CatalogRow, Fields, InstallSource, InvalidRow } from "./types";
-import { isFields } from "./types";
+import type { CatalogRow, InstallSource, InvalidRow } from "./types";
+import type { JsonObject } from "./standard/json";
+import { isObject, isPlainObject } from "./standard/json";
 
 // ---- Validation: same grammar as Buzz src/plugins/installer.ts (git sources) ----
 
@@ -67,7 +68,7 @@ function relativePath(value: unknown) {
 
 /** The normalized git install source, or null when any field is outside the grammar Buzz accepts. */
 export function parseInstallSource(input: unknown): InstallSource | null {
-  if (!isFields(input) || Array.isArray(input)) return null;
+  if (!isPlainObject(input)) return null;
   // A catalog or policy entry is untyped JSON: each field is checked below.
   const { repository, reference, path, commit, ...rest } = input;
   if (Object.keys(rest).length) return null;
@@ -94,7 +95,7 @@ export function validateCatalog(catalog: unknown): CatalogRow[] {
   const seen = new Set<string>();
   return catalog.map((entry: unknown, i): CatalogRow => {
     // An entry is untyped (the catalog may come from anywhere): each field is checked below.
-    const e: Fields = isFields(entry) ? entry : {};
+    const e: JsonObject = isObject(entry) ? entry : {};
     const name = typeof e.name === "string" ? e.name.trim() : "";
     const label = name || (typeof e.id === "string" && e.id) || `Entry ${i + 1}`;
     const bad = (error: string): InvalidRow => ({ ok: false, label, error });

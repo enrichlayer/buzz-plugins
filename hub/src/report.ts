@@ -1,7 +1,6 @@
 import type { Agents } from "@buzz/author";
 import type { LoadedTeam, OptionalLists, PluginMarkKey, TeamCounts, TeamPlugin, TeamRow } from "./team-status";
 import type { RelayEvent, RelaySession } from "./types";
-import { isFields, isOneOf } from "./types";
 import { latestReports, parseArchived, parseRoster } from "./buzz-entry";
 import { CATALOG } from "./catalog";
 import { errText } from "./diagnostics";
@@ -9,8 +8,9 @@ import { ageText } from "./format";
 import { utcDate } from "./linear";
 import { AGENT_PROFILE_KIND, CHANNEL_MEMBERS_KIND, MANAGED_AGENT_KIND, NOT_PEOPLE_D, PROFILE_KIND, detectBots, parseProfiles, resolveNotPeople, rosterAdmins } from "./people";
 import { ARCHIVED_KIND, REPORT_CONFIRM_MS, ROSTER_KIND, STATUS_D, STATUS_KIND, isHex } from "./status-report";
-import { NO_PROFILE_LABEL, OLD_HUB_HINT, buildTeamRows, personDetails, statusCounts } from "./team-status";
+import { NO_PROFILE_LABEL, OLD_HUB_HINT, buildTeamRows, personDetails, profileIdentity, statusCounts } from "./team-status";
 import { validateCatalog } from "./validation";
+import { isObject, isOneOf } from "./standard/json";
 
 /** The relay outbox Buzz gives a session (its Outbox), and the event input it sends. */
 export type Outbox = NonNullable<RelaySession["outbox"]>;
@@ -232,6 +232,21 @@ export function confirmSend(outbox: Outbox, input: EventInput, timeoutMs = REPOR
   });
 }
 
+/**
+ * After confirmSend rejected: whether the event it sent landed anyway (a send whose confirmation was lost), looked up
+ * once by the id confirmSend attaches to its error (eventId). Never throws.
+ */
+export async function landedAnyway(session: RelaySession, viewer: string, error: unknown, content: string) {
+  const eventId = isObject(error) ? error.eventId : undefined;
+  if (!isHex(eventId)) return false;
+  try {
+    const found = await readConfirmed(session, [{ ids: [eventId], kinds: [STATUS_KIND], authors: [viewer], limit: 1 }]);
+    return (found ?? []).some((e) => e?.id === eventId && e.pubkey === viewer && e.content === content);
+  } catch {
+    return false;
+  }
+}
+
 /** Publishes a hidden-agents list through the same kind 30315 + confirmSend path as the status report. Resolves "" or an error sentence. */
 export async function publishNotPeople(session: RelaySession | undefined, input: EventInput) {
   const outbox = session?.outbox;
@@ -244,15 +259,7 @@ export async function publishNotPeople(session: RelaySession | undefined, input:
     await confirmSend(outbox, input);
     return "";
   } catch (error) {
-    // confirmSend rejects with the sent event's id attached (eventId).
-    const eventId = isFields(error) ? error.eventId : undefined;
-    if (isHex(eventId)) {
-      try {
-        const found = await readConfirmed(session, [{ ids: [eventId], kinds: [STATUS_KIND], authors: [viewer], limit: 1 }]);
-        if ((found ?? []).some((e) => e?.id === eventId && e.pubkey === viewer && e.content === input.content)) return "";
-      } catch {}
-    }
-    return `The relay did not take the change: ${errText(error)}`;
+    return (await landedAnyway(session, viewer, error, input.content)) ? "" : `The relay did not take the change: ${errText(error)}`;
   }
 }
 
@@ -319,8 +326,7 @@ export async function loadTeam(session: TeamReader | undefined, catalog: readonl
   const hiddenPeople = [...notPeople.hidden].map((pubkey) => {
     let p: ReturnType<typeof profile>;
     try { p = profile(pubkey); } catch {}
-    const name = typeof p?.name === "string" && p.name.trim() && !p.nameIsFallback ? p.name.trim() : `${pubkey.slice(0, 8)}…`;
-    const picture = typeof p?.picture === "string" && /^https:\/\//.test(p.picture) ? p.picture : undefined;
+    const { name, picture } = profileIdentity(pubkey, p);
     return { pubkey, name, ...(picture ? { picture } : {}) };
   }).sort((a, b) => a.name.localeCompare(b.name));
   return {
@@ -361,7 +367,7 @@ export const TEAM_TOOL = {
 /** "EL Hub: <sentence>." for an error from the tool; a cancellation reason passes through unchanged. */
 export function hubToolError(error: unknown, client: TeamToolClient | null | undefined) {
   if (client?.signal?.aborted && error === client.signal.reason) return error;
-  const fields = isFields(error) ? error : undefined;
+  const fields = isObject(error) ? error : undefined;
   if (fields?.name === "AbortError") return error;
   let message = String(fields?.message ?? error).trim().replace(/^EL Hub:\s*/, "");
   if (!/[.!?]$/.test(message)) message += ".";
