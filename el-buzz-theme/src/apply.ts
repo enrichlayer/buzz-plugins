@@ -2,13 +2,13 @@
 // theme's status on <html>, registers the Settings card and the Appearance page, and undoes it all on unload.
 import type { Context, Navigation, Page, SettingsCard } from "@buzz/author";
 import type { ChangeEvent, ComponentProps, ComponentPropsWithoutRef, ReactNode } from "react";
+import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { ACCENT_PREFERENCE, APPEARANCE_ICON, APPEARANCE_PAGE_ID, APPEARANCE_PREFERENCE, MARK, MAX_SIDEBAR_ENTRIES, STATUS, STYLE_ID, UNCLASSIFIED } from "./constants";
 import { auditThemeTokenCoverage, hostColorTokens } from "./coverage";
 import { THEME_FONT_CSS } from "./font";
 import { ACCENT_CHOICES, BUZZ_PALETTE, PAGE, THEME_COLOR_OPTIONS, TOKEN_COUNT, themeCss, themeTokens } from "./palette";
 import { parseAppearance, parseColor, readAccent, readAppearance } from "./preferences";
 import { markSidebarEntries, sidebarEntryCss, unmarkSidebarEntries } from "./sidebar";
-import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { writeStored } from "./standard/storage";
 import { GEOMETRY_CSS, SETTINGS_CSS, SYNTAX_CSS } from "./styles";
 import { LANGUAGES, syntaxTokens } from "./syntax";
@@ -76,13 +76,13 @@ export function apply(ctx: Context): void {
   });
   const root = document.documentElement;
   const listeners = new Set<(snapshot: ThemeSnapshot) => void>();
-  const previousAttributes = ROOT_ATTRIBUTES.map((name) => [name, root.getAttribute(name)] as const);
+  const previousAttributes = ROOT_ATTRIBUTES.map((name): [string, string | null] => [name, root.getAttribute(name)]);
   let accent = readAccent();
   let appearance = readAppearance();
   let sidebarEntries: string[] = [];
   let preferenceError = "";
   let status: ThemeStatus = "inactive";
-  let diagnostics: Coverage | null = null;
+  let diagnostics: Coverage | undefined;
   let missing: string[] = [];
   document.getElementById(STYLE_ID)?.remove();
   const hostTokens = hostColorTokens(document);
@@ -107,7 +107,7 @@ export function apply(ctx: Context): void {
     if (accent === BUZZ_PALETTE) {
       // No palette is applied, so there is no coverage to claim or check.
       status = "stock";
-      diagnostics = null;
+      diagnostics = undefined;
       missing = [];
     } else if (!dark) {
       status = "inactive";
@@ -207,7 +207,7 @@ export function apply(ctx: Context): void {
     }
     // A null fallback means Buzz supplies the color: show an empty swatch, not ours.
     function colorRow(key: string, label: string, value: string | undefined, fallback: string | null,
-      onChange: (color: string | null) => void, note?: string | null): ReactNode {
+      onChange: (color: string | null) => void, note?: string): ReactNode {
       const unset = !value && fallback === null;
       return h("li", { key },
         h("input", { type: "color", "aria-label": `${label} color`, value: value ?? fallback ?? "#808080",
@@ -271,7 +271,7 @@ export function apply(ctx: Context): void {
         ? h("ul", { className: "el-theme-color-list", "aria-label": "Sidebar entry colors" },
           entryLabels.map((label) => colorRow(`entry:${label}`, label, current.appearance.entries[label], "#c7c7c7",
             (color) => setEntryColor(label, color),
-            current.sidebarEntries.includes(label) ? null : "Not in the sidebar now")))
+            current.sidebarEntries.includes(label) ? undefined : "Not in the sidebar now")))
         : h("p", { role: "status", style: { margin: 0 } },
           "No sidebar entries were found. Buzz may have changed its sidebar, so entry colors are not applied."),
       current.preferenceError

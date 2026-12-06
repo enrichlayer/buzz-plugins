@@ -28,7 +28,7 @@ export function markSidebarEntries(document: ParentNode, entries: Readonly<Recor
     const label = entryLabel(row.querySelector(SIDEBAR_MARKUP.label)?.textContent);
     if (!label) continue;
     if (!found.includes(label)) found.push(label);
-    const color = Object.hasOwn(entries, label) ? entries[label] : null;
+    const color = Object.hasOwn(entries, label) ? entries[label] : undefined;
     if (color) {
       if (row.getAttribute(ENTRY_ATTRIBUTE) !== color) row.setAttribute(ENTRY_ATTRIBUTE, color);
     } else if (row.hasAttribute(ENTRY_ATTRIBUTE)) {
