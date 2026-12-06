@@ -6,7 +6,7 @@
 import type { ChannelLauncherProps } from "@buzz/author";
 import type { ComponentType, FocusEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { Roster, RosterRow } from "./roster";
-import { FALLBACK_NOTE, rootPosts, rosterNotice, rosterTime } from "./roster";
+import { clock, FALLBACK_NOTE, rootPosts, rosterNotice, rosterTime } from "./roster";
 import type { DayState, WeekDay } from "./week";
 import { personWeek, WEEK_READ_LIMIT, weekCount, weekDates, weekName, weekSince } from "./week";
 import type { HostPanel, HostPanels, PluginButtonProps } from "./standard/host";
@@ -255,8 +255,8 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
         h("li", { key: d.date, "data-el-state": d.state },
           h("h3", null, dayName(d.date)),
           d.standup ? h(React.Fragment, null,
-            h("p", null, "Checked in at " + rosterTime(new Date(d.standup.created_at * 1000), now, row.tz),
-              d.checkOut ? " · Out " + rosterTime(d.checkOut, now, row.tz) : null),
+            h("p", null, "Checked in at " + clock(new Date(d.standup.created_at * 1000), row.tz),
+              d.checkOut ? " · Out " + clock(d.checkOut, row.tz) : null),
             h(StandupCard, { message: { channelId: channel.id, content: d.standup.content } }),
             h("a", { className: "el-today-show", href: messageHref(channel.id, d.standup.id),
               onClick: async (event: MouseEvent<HTMLAnchorElement>) => {

@@ -172,7 +172,7 @@ export const TODAY_PANEL_CSS = `
 /* Today panel: Buzz's Pinned panel body and member list (pins-panel.tsx, ChannelMembersDialog.module.css). */
 .el-today { position: relative; box-sizing: border-box; display: flex; flex-direction: column; gap: var(--space-4, 1rem); height: 100%; min-height: 0; overflow-y: auto; padding: var(--space-3, .75rem) var(--space-1, .25rem) var(--space-6, 1.5rem); color: var(--text-standard, #0f0f0f); font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4285714285714286); }
 .el-today :is(h2,h3,p,ul) { margin: 0; }
-.el-today ul { padding: 0; list-style: none; }
+.el-today :is(ul, ol) { padding: 0; list-style: none; }
 .el-today-head { padding-inline: var(--space-control-inset, 1rem); }
 .el-today-head h2 { font-size: var(--text-label-sm, .875rem); line-height: var(--text-label-sm--line-height, 1.4285714285714286); font-weight: 500; }
 .el-today-head p, .el-today-time { font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); color: var(--text-subtle, #525252); font-variant-numeric: tabular-nums; }
@@ -221,7 +221,7 @@ export const TODAY_PANEL_CSS = `
 .el-today-person { display: flex; align-items: center; gap: var(--space-row-gap, .5rem); }
 .el-today-person h2 { font-size: var(--text-label-sm, .875rem); line-height: var(--text-label-sm--line-height, 1.4285714285714286); font-weight: 500; }
 .el-today-person-days { display: grid; gap: var(--space-2, .5rem); }
-.el-today-person-days > li { display: grid; gap: var(--space-2, .5rem); padding: var(--space-2, .5rem) var(--space-control-inset, 1rem) 0; }
+.el-today-person-days > li { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2, .5rem); padding: var(--space-2, .5rem) var(--space-control-inset, 1rem) 0; }
 .el-today-person-days > li + li { border-top: 1px solid var(--border-standard, #e8e8e8); }
 .el-today-person-days h3 { font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); font-weight: 400; color: var(--text-subtle, #525252); }
 .el-today-person-days > li > p { color: var(--text-subtle, #525252); }
