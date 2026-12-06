@@ -74,7 +74,7 @@ test("host ui: the search is Buzz's SearchField capsule drawn by the plugin (ui 
     assert.ok(menu.querySelector("svg"), "a gear icon, no text label");
     assert.equal(toolbar.querySelector("details.el-enrich-menu"), null, "no menu of our own");
     assert.deepEqual([...menu.querySelectorAll("button")].map((b) => [b.textContent, b.dataset.tone ?? ""]),
-      [["Replace API key…", ""], ["Agent and team…", ""], ["Clear history…", "destructive"], ["Remove API key…", "destructive"]]);
+      [["Replace API key…", ""], ["Agent and team…", ""], ["Skip these sites…", ""], ["Clear history…", "destructive"], ["Remove API key…", "destructive"]]);
     assert.deepEqual([...toolbar.querySelectorAll(".el-enrich-tools .el-enrich-segmented button")].map((b) => b.title), ["Your lookups and your team's", "Your lookups", "Team lookups"]);
   } finally { restore(); }
 });

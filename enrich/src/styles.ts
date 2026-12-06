@@ -312,6 +312,20 @@ ${R} .el-enrich-link .el-enrich-link-action { margin-inline-start: var(--space-h
 [data-el-enrich] .el-enrich-setting { display: grid; gap: var(--space-1, .25rem); }
 [data-el-enrich] .el-enrich-setting > p { margin: 0; }
 [data-el-enrich].el-enrich-dialog-body { display: grid; gap: var(--space-4, 1rem); }
+/* Skip these sites: the add field, then each site with its switch (or Remove) and where it comes from, scrolling past
+   a dozen rows. */
+[data-el-enrich] .el-enrich-sites { display: grid; gap: var(--space-2, .5rem); }
+[data-el-enrich] .el-enrich-sites > :is(form, p) { margin: 0; }
+[data-el-enrich] .el-enrich-site-list { display: grid; max-height: 18rem; margin: 0; padding: 0; overflow: auto; list-style: none; }
+[data-el-enrich] .el-enrich-site-list > li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2, .5rem); min-height: 2rem; padding: var(--space-1, .25rem) 0; }
+[data-el-enrich] .el-enrich-site-list > li + li { border-top: 1px solid var(--border-standard); }
+[data-el-enrich] .el-enrich-site-list > li > :first-child { flex: 1; min-width: 0; }
+[data-el-enrich] .el-enrich-site-list > li > .el-enrich-note { flex: none; }
+[data-el-enrich] .el-enrich-site-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-el-enrich] .el-enrich-site-list label.el-enrich-menu-switch { align-items: center; padding: 0; }
+[data-el-enrich] .el-enrich-site-list .el-enrich-menu-switch-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* In the plugin's own Settings menu, aligned with the menu's labels. */
+[data-el-enrich] .el-enrich-menu-popup > :is(.el-enrich-sites, div:has(> [data-show-skip-sites])) { padding: 0 var(--space-3, .75rem) var(--space-2, .5rem); }
 [data-el-enrich].el-enrich-dialog-body :is(form, p) { margin: 0; }
 [data-el-enrich] .el-enrich-menu-switch-label { display: block; font-weight: 500; }
 `;

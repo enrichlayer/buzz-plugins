@@ -14,7 +14,8 @@ and spends no credits.
 - Open the Enrich Layer page. Add your API key the first time. Type a profile URL, an email, a company name or a
   website in the search field and press Look up. The profile opens in a panel beside your lookups.
 - In a conversation, a profile or company website link gets an [Enrich] link after it, and a message with an email
-  gets one under it. Click [Enrich] to look the person or company up where you are; click [View] to open it.
+  gets one under it. Click [Enrich] to look the person or company up where you are; click [View] to open it. Links to
+  common platforms (YouTube, X, Meta's sites, GitHub, Slack and other work tools) and to your own sites get no [Enrich].
 - Ask your Buzz agent to "enrich this contact" or to look up a company. It answers from your history or your team's
   lookups when it can, and asks you before it spends credits unless you turned that off.
 
@@ -30,9 +31,12 @@ Settings is the gear beside the search field.
   People already in your history are answered without asking.
 - **Share lookups with my community** (on by default): your lookups are published to your Buzz community and you see
   theirs. Emails, phone numbers and posts are never shared.
+- **Skip these sites**: links to these sites and their subdomains get no [Enrich]. Built-in sites and your
+  organization's are listed; switch one off to get [Enrich] there again, or add your own.
 - **Clear history**: removes your lookups from this computer. It does not remove what was shared.
 
-Your organization can set the two switches' defaults; a switch you have not changed follows them. The Don't share
+Your organization can set the two switches' defaults, and add sites to skip; a switch you have not changed follows
+them. The Don't share
 button beside the search keeps your next lookup private.
 
 ## Access it asks for
@@ -66,6 +70,8 @@ It keeps these in this computer's Buzz storage:
   have them.
 - `enrichlayer.enrich.ask-agent.v1` and `enrichlayer.enrich.team-sharing.v1`: the two switches, once you change them.
 - `enrichlayer.enrich.view.v1`: which lookups the page lists.
+- `enrichlayer.enrich.skip-sites.v1`: the sites you added to Skip these sites, and those you switched off (at most
+  200 each).
 - `enrichlayer.plugin-version:enrichlayer.enrich`: its version, which EL Hub reads.
 
 It reads `enrichlayer.team-defaults.v1`, your organization's defaults, which EL Hub writes.
