@@ -6,8 +6,18 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { matchFilters } from "nostr-tools";
-import { apply } from "../plugin.js";
+import type { ComponentType } from "react";
+import { host, matches, present, type FakeEvent, type Filter } from "./fakes.ts";
+import { apply } from "./plugin.ts";
+
+/** An event the plugin sends, as the fake outbox reads it. */
+type Input = Readonly<{ kind: number; content: string; tags: string[][] }>;
+/** A read filter, as this fake reads it: the plugin gives every read a limit (the check below fails one without). */
+type ReadFilter = Filter & Readonly<{ ids?: readonly string[]; limit: number }>;
+/** What the plugin passes to host.spawn, as this fake reads it. */
+type SpawnOptions = Readonly<{ onStdout(text: string): void }>;
+/** A page apply registers, as the test draws it. */
+type Rendered = Readonly<{ component: ComponentType<{ navigation?: object }> }>;
 
 const VIEWER = "a".repeat(64);
 const CHANNEL = "reviews-channel";
@@ -18,13 +28,12 @@ const LINK = "https://gitlab.com/acme/tools/-/merge_requests/7";
 
 test("posting a provider link reads the posted message back with a limit and adds its row", async () => {
   const dom = new JSDOM("<!doctype html><html><head></head><body><main></main></body></html>", { url: RELAY + "/" });
-  globalThis.window = dom.window;
-  globalThis.document = dom.window.document;
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document });
   Object.defineProperty(globalThis, "localStorage", { value: dom.window.localStorage, configurable: true, writable: true });
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-  const events = [];
-  const reads = [];
-  const sent = [];
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const events: (FakeEvent & Readonly<{ sig: string }>)[] = [];
+  const reads: (readonly ReadFilter[])[] = [];
+  const sent: Input[] = [];
   const list = { status: "ready", channels: [{ id: CHANNEL, name: "reviews" }] };
   const session = {
     viewer: VIEWER,
@@ -32,18 +41,18 @@ test("posting a provider link reads the posted message back with a limit and add
     channels: { list: () => list, subscribeList: () => () => {}, ensureList: () => {} },
     outbox: {
       supports: () => true,
-      send: async (input) => {
+      send: async (input: Input) => {
         sent.push(input);
         events.push({ ...input, id: POSTED_ID, pubkey: VIEWER, created_at: 100, sig: "" });
         return POSTED_ID;
       },
     },
-    readRemote: async (filters) => {
+    readRemote: async (filters: readonly ReadFilter[]) => {
       reads.push(filters);
       for (const filter of filters)
         if (!Number.isInteger(filter.limit) || filter.limit < 1 || filter.limit > 500)
           throw new Error("Relay read limit must be between 1 and 500");
-      return events.filter((event) => matchFilters(filters, event));
+      return events.filter((event) => matches(filters, event));
     },
   };
   const inbox = {
@@ -51,38 +60,39 @@ test("posting a provider link reads the posted message back with a limit and add
       head: "d".repeat(40), requested: true, authored: false, reviewers: [] }],
     destination: { relay: RELAY, channel: CHANNEL },
   };
-  const host = {
-    spawn: async (id, options) => ({
+  const desktopHost = {
+    spawn: async (id: string, options: SpawnOptions) => ({
       exited: Promise.resolve(0),
       kill: async () => {},
       write: async () => {},
-      end: async (input) => {
+      end: async (input: string) => {
         assert.equal(id, "review-provider");
-        assert.equal(JSON.parse(input).action, "inbox");
+        // The plugin's request to the desktop helper, as JSON text.
+        assert.equal((JSON.parse(input) as Readonly<Record<string, unknown>>).action, "inbox");
         options.onStdout(JSON.stringify(inbox));
       },
     }),
   };
-  const pages = [];
+  const pages: Rendered[] = [];
   const connection = { status: "ready", generation: 1, scope: SCOPE, session };
-  apply({
+  apply(host({
     react: React,
     relay: { subscribe: () => () => {}, snapshot: () => connection },
-    host,
-    pages: { register: (page) => pages.push(page) },
+    host: desktopHost,
+    pages: { register: (page: Rendered) => pages.push(page) },
     panels: { register: () => {}, requestOpen: () => false },
     navigation: { open: async () => ({ status: "opened" }) },
     conversation: { registerMessage: () => {}, registerAccessory: () => {} },
-  });
+  }));
   const settle = async () => { for (let i = 0; i < 8; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 5))); };
-  const button = (text) => [...document.querySelectorAll("button")].find((b) => b.textContent === text);
-  const root = createRoot(document.querySelector("main"));
+  const button = (text: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === text);
+  const root = createRoot(present(document.querySelector("main")));
   try {
     await act(() => root.render(React.createElement(pages[0].component, { navigation: {} })));
     await settle();
-    await act(() => button("Show my provider inbox").click());
+    await act(() => present(button("Show my provider inbox")).click());
     await settle();
-    await act(() => button("Post link to #reviews").click());
+    await act(() => present(button("Post link to #reviews")).click());
     await settle();
 
     assert.equal(sent.length, 1);

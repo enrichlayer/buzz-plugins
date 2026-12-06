@@ -1,7 +1,9 @@
 // The panels Reviews adds to Buzz: a review beside its discussion thread, a provider's review, and the feed of
 // reviews requested from you.
 import { REVIEW_PANEL_ROUTE, isHex64 } from "./constants";
-import { channelTag, readReviewById, readReviewDecisionFeed, readTopLevelMessage, resolveReviewThread } from "./discovery";
+import {
+  channelTag, readReviewById, readReviewDecisionFeed, readTopLevelMessage, resolveReviewThread, type DecisionFeedSnapshot,
+} from "./discovery";
 import { tag } from "./events";
 import { navigation, type DecisionFeedProps, type PanelProps } from "./host";
 import { providerLinks, providerTarget, type ForgeLink } from "./provider";
@@ -99,18 +101,23 @@ export function createPanels(rt: ReviewRuntime, { Workspace, ProviderReview, use
     useEffect(() => {
       let live = true;
       if (typeof onSnapshot !== "function") return undefined;
+      const callback = onSnapshot;
+      // The embedding page's callback is its own code: if it throws, that stays its failure, not this panel's.
+      const send = (snapshot: DecisionFeedSnapshot) => {
+        try { callback(snapshot); } catch { /* The caller's error; the feed keeps going. */ }
+      };
       if (!session || !ready) {
         const waiting = connection.status === "connecting" || (session?.channels?.list && list.status !== "error");
-        onSnapshot({ status: waiting ? "loading" : "error", items: [] });
+        send({ status: waiting ? "loading" : "error", items: [] });
         return undefined;
       }
-      onSnapshot({ status: "loading", items: [] });
+      send({ status: "loading", items: [] });
       // ids is the JSON text of a list of channel ids (above), so every entry is a string.
       const channelIds = JSON.parse(ids);
       const readable = Array.isArray(channelIds) ? channelIds.filter((id): id is string => typeof id === "string") : [];
       readReviewDecisionFeed(session, readable, trust.servicePubkeys, audience).then(
-        (snapshot) => { if (live) onSnapshot(snapshot); },
-        () => { if (live) onSnapshot({ status: "error", items: [] }); });
+        (snapshot) => { if (live) send(snapshot); },
+        () => { if (live) send({ status: "error", items: [] }); });
       return () => { live = false; };
     }, [session, ready, scope, ids, refresh, audience, trust.servicePubkeys, connection.status, list.status, onSnapshot]);
     return null;
