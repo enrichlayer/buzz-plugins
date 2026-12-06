@@ -2,7 +2,10 @@
 // checkout, and its visual review.
 import type { ChangeEvent } from "react";
 import { newestBundleVerdicts, parseBundle, type BundleVerdict } from "./bundles";
+import type { DecisionViews } from "./decisions";
 import { computeDiffIdentity, parseDiff, searchDiff, sha256 } from "./diff";
+import type { Verification } from "./diff-view";
+import type { DiffView } from "./diff-view";
 import {
   type ScopedReviewFilter, readConfirmedReviews, readFeedMemberHistory, readReviewById, resolveReviewThread, reviewUpdateFilters,
   verifyReviewConversation,
@@ -10,17 +13,14 @@ import {
 import { tag } from "./events";
 import { inChannel, isActor, reviewActors, reviewEventInput, reviewModel, sameAnchor } from "./model";
 import { loadReviewDiff } from "./provider";
+import { errorMessage, type ReviewRuntime } from "./runtime";
 import { statusForReview } from "./service-keys";
 import { markFileViewed, readCheckouts, viewedFiles, writeCheckout } from "./storage";
 import { styles } from "./styles";
 import type { DiffFile, DiffIdentities, DiffIdentity, EventInput, Review, ReviewBundle, RelaySession, SignedEvent } from "./types";
-import type { FeedbackAction, FeedbackSubmission, VisualDrafts, VisualFeedback } from "./visual-review/types";
-import { field } from "./visual-review/protocol";
-import type { Verification } from "./diff-view";
-import type { DiffView } from "./diff-view";
-import type { DecisionViews } from "./decisions";
 import * as VisualReview from "./visual-review";
-import { errorMessage, type ReviewRuntime } from "./runtime";
+import { field } from "./visual-review/protocol";
+import type { FeedbackAction, FeedbackSubmission, VisualDrafts, VisualFeedback } from "./visual-review/types";
 
 /** A repository's remembered checkout directory (writeCheckout stores only strings). */
 const checkoutDirectory = (value: unknown) => typeof value === "string" ? value : "";
@@ -71,9 +71,14 @@ type DiffState = Readonly<{
   detail?: string | undefined;
 }>;
 
-export function createWorkspace(rt: ReviewRuntime, { Discussion, FileDiff, FilePicker }: DiffView, { Decision, ReviewRequest, BundleDecision, ChangeStatusPanel, DevelopmentKeysNotice }: DecisionViews) {
+export function createWorkspace(
+  rt: ReviewRuntime,
+  { Discussion, FileDiff, FilePicker }: DiffView,
+  { Decision, ReviewRequest, BundleDecision, ChangeStatusPanel, DevelopmentKeysNotice }: DecisionViews,
+) {
   const { ctx, React, h, useVisualReviewDocument, VisualReviewTab, decisionIcon, pageSection } = rt;
   const { useCallback, useEffect, useRef, useState } = React;
+
   function Workspace({ root, session, scope, onBack, onOpenMember, servicePubkeys, developmentKeys, statusEvents, initialView = "changes", threadId = null, backLabel = "All reviews", publishUnavailable = false }: WorkspaceProps) {
     const [snapshot, setSnapshot] = useState<WorkspaceSnapshot>({ status: "loading" });
     const generation = useRef(0);

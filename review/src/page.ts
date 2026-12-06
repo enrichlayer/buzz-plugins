@@ -1,27 +1,34 @@
 // The Reviews page: a channel's reviews, requested from you or authored by you, and the review opened from them.
 import type { ChangeEvent } from "react";
+import type { ChannelTools } from "./channel-tools";
 import { HEX64 } from "./constants";
+import type { DecisionViews } from "./decisions";
 import { ReviewUnavailable, type ReviewCursor, type ReviewRoute, discoverReviewPage, readReviewById, reviewRoute } from "./discovery";
 import { tags } from "./events";
 import { conversation, type ReviewChannel } from "./host";
 import { reviewModel } from "./model";
-import { CHANGE_STATUS_TYPE, statusForReview, type ReviewStatus } from "./service-keys";
-import { styles } from "./styles";
-import type { Review, RelaySession, SignedEvent } from "./types";
-import { isObject } from "./visual-review/protocol";
-import type { ChannelTools } from "./channel-tools";
-import type { DecisionViews } from "./decisions";
-import type { ThreadViews } from "./thread";
-import type { WorkspaceViews } from "./workspace";
 import type { RelayHooks } from "./relay-hooks";
 import { errorMessage, type ReviewRuntime } from "./runtime";
+import { CHANGE_STATUS_TYPE, statusForReview, type ReviewStatus } from "./service-keys";
+import { styles } from "./styles";
+import type { ThreadViews } from "./thread";
+import type { Review, RelaySession, SignedEvent } from "./types";
+import { isObject } from "./visual-review/protocol";
+import type { WorkspaceViews } from "./workspace";
 
 /** What this module draws with from the other modules. */
-type ReviewsPageParts = Pick<WorkspaceViews & ThreadViews & ChannelTools & DecisionViews & RelayHooks, "Workspace" | "ReviewThreadEntry" | "ReviewOpenForm" | "ChannelLinks" | "DevelopmentKeysNotice" | "useArtifactEvents" | "useServiceKeys">;
+type ReviewsPageParts = Pick<
+  WorkspaceViews & ThreadViews & ChannelTools & DecisionViews & RelayHooks,
+  "Workspace" | "ReviewThreadEntry" | "ReviewOpenForm" | "ChannelLinks" | "DevelopmentKeysNotice" | "useArtifactEvents" | "useServiceKeys"
+>;
 
-export function createReviewsPage(rt: ReviewRuntime, { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, DevelopmentKeysNotice, useArtifactEvents, useServiceKeys }: ReviewsPageParts) {
+export function createReviewsPage(
+  rt: ReviewRuntime,
+  { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, DevelopmentKeysNotice, useArtifactEvents, useServiceKeys }: ReviewsPageParts,
+) {
   const { ctx, React, h, useReviewStyles, useConnection, pageSection } = rt;
   const { useEffect, useRef, useState, useSyncExternalStore } = React;
+
   /** The page's props as it reads them: the route of the target it was opened for (a page target has one). */
   type ReviewPageProps = Readonly<{ navigation?: Readonly<{ target?: Readonly<{ version: 1; route?: Readonly<{ params: unknown }> }> }> | undefined }>;
   function ReviewPage({ navigation }: ReviewPageProps) {

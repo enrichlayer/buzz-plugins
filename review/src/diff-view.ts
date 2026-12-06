@@ -4,10 +4,10 @@ import type { ChangeEvent, FormEvent, ReactNode } from "react";
 import { splitDiffRows } from "./diff";
 import { canResolveThread, reviewEventInput, sameAnchor } from "./model";
 import { reviewFindings } from "./provider";
+import type { ReviewRuntime } from "./runtime";
 import { styles } from "./styles";
 import type { DiffFile, DiffLine, EventInput, LineAnchor, ReviewThread, ViewedReview } from "./types";
 import * as VisualReview from "./visual-review";
-import type { ReviewRuntime } from "./runtime";
 
 /** Queues a signed review event; resolves to its id, or null when it was not queued (the page shows why). */
 export type Publish = (input: EventInput, verification?: Verification) => Promise<string | null>;
@@ -34,6 +34,7 @@ const providerSide = (side: DiffSide): side is Extract<DiffSide, { model: Provid
 export function createDiffView(rt: ReviewRuntime) {
   const { React, h, useQueuedAction, plus, decisionIcon } = rt;
   const { useRef, useState } = React;
+
   type CommentFormProps = Readonly<{
     destination?: string | undefined;
     finding?: boolean;

@@ -34,6 +34,7 @@ export function apply(ctx: Context) {
   const { ProviderReview } = createProviderReview(rt, diffView);
   const { ThreadPanel, ProviderPanel, ReviewDecisionFeed } = createPanels(rt, { Workspace, ProviderReview, ...relayHooks });
   const { ReviewMessageActivity, ReviewComposerCard } = createConversationViews(rt, { OpenThreadButton, ...relayHooks });
+
   panels(ctx)?.register({ id: "provider-review", title: "Provider review", matches: target =>
     typeof target === "string" && target.startsWith("enrichlayer.review:provider:"), component: ProviderPanel });
   panels(ctx)?.register({ id: "thread-review", title: "Review details", matches: (target) => typeof target === "string" && REVIEW_PANEL_ROUTE.test(target),

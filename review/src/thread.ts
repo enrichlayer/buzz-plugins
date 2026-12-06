@@ -5,13 +5,14 @@ import { THREAD_PANEL, isHex64 } from "./constants";
 import { type ReviewThreadLink, readReviewById, resolveReviewThread, reviewThreadInput, threadAuthors } from "./discovery";
 import { conversation, navigation, type ConversationTarget } from "./host";
 import { isActor } from "./model";
+import { errorMessage, type ReviewRuntime } from "./runtime";
 import { styles } from "./styles";
 import type { RelaySession, SignedEvent } from "./types";
 import type { WorkspaceProps, WorkspaceViews } from "./workspace";
-import { errorMessage, type ReviewRuntime } from "./runtime";
 
 // Resolve through the host panel registry, keeping review discovery inside this plugin.
-export type ReviewView = "changes" | "visual";
+type ReviewView = "changes" | "visual";
+/** Buzz's target for a review thread in its channel; with a view, the review's panel opens beside the thread. */
 export function threadTarget(session: Pick<RelaySession, "viewer">, scope: string | undefined, channel: string, thread: string, reviewId?: string, view?: ReviewView): ConversationTarget {
   if (!isHex64(session.viewer) || !scope?.endsWith(":" + session.viewer)) throw new Error("Reconnect to this community to open its review thread.");
   const communityOrigin = scope.slice(0, -(session.viewer.length + 1));
@@ -19,6 +20,7 @@ export function threadTarget(session: Pick<RelaySession, "viewer">, scope: strin
     channelId: channel, threadRootId: thread, messageId: thread, context: "channel",
     ...(view ? { detail: { target: THREAD_PANEL + reviewId + (view === "visual" ? "/visual" : ""), rootId: thread } } : {}) };
 }
+
 type OpenThreadProps = Readonly<{
   session: RelaySession;
   scope: string | undefined;
@@ -39,6 +41,7 @@ type ThreadResolution = Readonly<{ intent: object }> & (
 export function createThreadViews(rt: ReviewRuntime, { Workspace }: WorkspaceViews) {
   const { ctx, React, h, WorkspaceRefresh, pageSection } = rt;
   const { useEffect, useRef, useState } = React;
+
   function OpenThreadButton({ session, scope, channel, thread, reviewId, view, open, children }: OpenThreadProps) {
     const [error, setError] = useState("");
     const href = "buzz://message/?" + new URLSearchParams({ channel, id: thread, thread }).toString();

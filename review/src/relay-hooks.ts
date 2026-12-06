@@ -1,12 +1,15 @@
 // What the pages read from the relay as it changes: a channel's current artifacts, and the service keys to trust.
 import { readConfirmedReviews } from "./discovery";
 import { tag } from "./events";
-import { SERVICE_CONFIG_TYPE, SERVICE_KEYS, SERVICE_KEY_CHANNEL, SERVICE_ROOT_KEYS, latestServiceKeyConfig, serviceKeyOverride, teamServiceTrust } from "./service-keys";
-import type { RelaySession, SignedEvent } from "./types";
 import type { ReviewRuntime } from "./runtime";
+import {
+  SERVICE_CONFIG_TYPE, SERVICE_KEYS, SERVICE_KEY_CHANNEL, SERVICE_ROOT_KEYS, latestServiceKeyConfig, serviceKeyOverride, teamServiceTrust,
+} from "./service-keys";
+import type { RelaySession, SignedEvent } from "./types";
 
 /** The service keys this page trusts, and whether they come from this device's development override. */
-export type ServiceTrust = Readonly<{ development: boolean; servicePubkeys: ReadonlySet<string> }>;
+type ServiceTrust = Readonly<{ development: boolean; servicePubkeys: ReadonlySet<string> }>;
+
 const EMPTY_ARTIFACT_EVENTS: readonly SignedEvent[] = Object.freeze([]);
 // Also stands in for a channel list where a session has none (ReviewDecisionFeed), so it says it has no channels.
 export const EMPTY_ARTIFACT_SNAPSHOT: Readonly<{ status: "unsupported"; events: readonly SignedEvent[]; channels?: undefined }> =
@@ -18,6 +21,7 @@ const EMPTY_SERVICE_KEYS: ServiceTrust = Object.freeze({ development: false, ser
 export function createRelayHooks(rt: ReviewRuntime) {
   const { React } = rt;
   const { useEffect, useState, useSyncExternalStore } = React;
+
   function useArtifactEvents(session: RelaySession | null, channelId: string | null | undefined, type: string) {
     const view = React.useMemo(() => {
       if (!session?.artifacts?.sync || !channelId) return null;

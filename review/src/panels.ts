@@ -5,13 +5,13 @@ import { channelTag, readReviewById, readReviewDecisionFeed, readTopLevelMessage
 import { tag } from "./events";
 import { navigation, type DecisionFeedProps, type PanelProps } from "./host";
 import { providerLinks, providerTarget, type ForgeLink } from "./provider";
-import { CHANGE_STATUS_TYPE } from "./service-keys";
-import type { RelaySession, SignedEvent } from "./types";
 import type { ProviderReviewViews } from "./provider-review";
 import { EMPTY_ARTIFACT_SNAPSHOT, emptyArtifactSnapshot, noopArtifactSubscribe, type RelayHooks } from "./relay-hooks";
-import { threadTarget } from "./thread";
-import type { WorkspaceViews } from "./workspace";
 import { errorMessage, type ReviewRuntime } from "./runtime";
+import { CHANGE_STATUS_TYPE } from "./service-keys";
+import { threadTarget } from "./thread";
+import type { RelaySession, SignedEvent } from "./types";
+import type { WorkspaceViews } from "./workspace";
 
 /** What this module draws with from the other modules. */
 type PanelParts = Pick<WorkspaceViews & ProviderReviewViews & RelayHooks, "Workspace" | "ProviderReview" | "useArtifactEvents" | "useServiceKeys">;
@@ -19,6 +19,7 @@ type PanelParts = Pick<WorkspaceViews & ProviderReviewViews & RelayHooks, "Works
 export function createPanels(rt: ReviewRuntime, { Workspace, ProviderReview, useArtifactEvents, useServiceKeys }: PanelParts) {
   const { ctx, React, h, useReviewStyles, useConnection } = rt;
   const { useEffect, useState, useSyncExternalStore } = React;
+
   function ThreadPanel(props: PanelProps) {
     return h("div", { "data-el-review-dock": "", style: { display: "contents" } }, h(ThreadPanelContents, props));
   }
@@ -103,8 +104,10 @@ export function createPanels(rt: ReviewRuntime, { Workspace, ProviderReview, use
         return undefined;
       }
       onSnapshot({ status: "loading", items: [] });
-      // Untyped boundary: ids is the JSON text of a list of channel ids (above).
-      readReviewDecisionFeed(session, JSON.parse(ids) as string[], trust.servicePubkeys, audience).then(
+      // ids is the JSON text of a list of channel ids (above), so every entry is a string.
+      const channelIds = JSON.parse(ids);
+      const readable = Array.isArray(channelIds) ? channelIds.filter((id): id is string => typeof id === "string") : [];
+      readReviewDecisionFeed(session, readable, trust.servicePubkeys, audience).then(
         (snapshot) => { if (live) onSnapshot(snapshot); },
         () => { if (live) onSnapshot({ status: "error", items: [] }); });
       return () => { live = false; };

@@ -6,10 +6,10 @@ import { readConfirmedReviews, readTopLevelMessage, topLevelMessage } from "./di
 import { byTime } from "./events";
 import { providerCall, providerLinks, type ForgeLink, type ProviderInbox, type ProviderInboxItem } from "./provider";
 import { reviewOpenInput } from "./review-open";
-import { styles } from "./styles";
-import type { RelaySession } from "./types";
-import type { ThreadViews } from "./thread";
 import type { ReviewRuntime } from "./runtime";
+import { styles } from "./styles";
+import type { ThreadViews } from "./thread";
+import type { RelaySession } from "./types";
 
 /** The session's outbox, for a send that has no other check: a session that cannot write does not accept messages. */
 const writableOutbox = (session: RelaySession) => {
@@ -25,6 +25,7 @@ type ChannelProps = Readonly<{ session: RelaySession; scope: string | undefined;
 export function createChannelTools(rt: ReviewRuntime, { OpenThreadButton }: Pick<ThreadViews, "OpenThreadButton">) {
   const { ctx, h, useQueuedAction } = rt;
   const { useEffect, useState } = rt.React;
+
   function ReviewOpenForm({ session, scope, channel, channelName }: ChannelProps & Readonly<{ channelName: string }>) {
     const [fields, setFields] = useState({
       repoAddress: "", subject: "", body: "", commit: "",

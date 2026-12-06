@@ -6,20 +6,21 @@ import { roles, tag } from "./events";
 import { navigation, panels, type AccessoryProps } from "./host";
 import { reviewModel } from "./model";
 import { providerLinks, providerTarget, type ForgeLink } from "./provider";
-import { parseReviewOpen } from "./review-open";
-import { styles } from "./styles";
-import type { ReadFilter, RelaySession, SignedEvent, ThreadReview } from "./types";
-import { isObject } from "./visual-review/protocol";
-import * as VisualReview from "./visual-review";
 import type { RelayHooks } from "./relay-hooks";
-import type { ThreadViews } from "./thread";
+import { parseReviewOpen } from "./review-open";
 import type { ReviewRuntime } from "./runtime";
+import { styles } from "./styles";
+import type { ThreadViews } from "./thread";
+import type { ReadFilter, RelaySession, SignedEvent, ThreadReview } from "./types";
+import * as VisualReview from "./visual-review";
+import { isObject } from "./visual-review/protocol";
 
 /** A visual feedback record as the conversation shows it: its summary and how many pins and responses it has. */
 type FeedbackRecord = Readonly<{ summary: string; pins: readonly unknown[]; findingResponses: readonly unknown[] }>;
 // Anything else is not a record (before, reading a field of null threw, and the catch answered null for it too).
 const isFeedbackRecord = (value: unknown): value is FeedbackRecord => isObject(value) &&
   typeof value.summary === "string" && Array.isArray(value.pins) && Array.isArray(value.findingResponses);
+/** A message's visual feedback record, or null when its body is not one. */
 export function messageFeedback(message: Readonly<{ sourceContent?: string; content?: string }> | null | undefined) {
   const body = message?.sourceContent ?? message?.content;
   if (typeof body !== "string" || body.length > 60000 || !body.startsWith('{"version":1,"kind":"enrichlayer.visual-feedback"')) return null;
@@ -36,6 +37,7 @@ type ConversationParts = Pick<ThreadViews & RelayHooks, "OpenThreadButton" | "us
 export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, useServiceKeys }: ConversationParts) {
   const { ctx, React, h, useReviewStyles, decisionIcon, WorkspaceRefresh } = rt;
   const { useEffect, useState, useSyncExternalStore } = React;
+
   // The host still owns message text, replying and composer state. Only the active
   // review thread reads protocol activity; ordinary messages don't start per-row reads.
   /** A message's review activity in a thread: the review it belongs to and how it is labelled. */

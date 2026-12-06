@@ -2,12 +2,12 @@
 // resolutions posted back to the provider.
 import type { ChangeEvent, FocusEvent } from "react";
 import { sha256 } from "./diff";
-import { displayBody, providerCall, reviewFindings, type ForgeLink, type ProviderReview as ProviderReviewData } from "./provider";
-import { styles } from "./styles";
-import { isObject } from "./visual-review/protocol";
 import type { ProviderAction } from "./diff-view";
 import type { DiffView } from "./diff-view";
+import { displayBody, providerCall, reviewFindings, type ForgeLink, type ProviderReview as ProviderReviewData } from "./provider";
 import { errorMessage, type ReviewRuntime } from "./runtime";
+import { styles } from "./styles";
+import { isObject } from "./visual-review/protocol";
 
 /** A review pass remembered on this device: the head it was at and each file patch's fingerprint, as stored. */
 type ReviewPass = Readonly<{ head?: unknown; hashes: readonly unknown[] }>;
@@ -18,6 +18,7 @@ const lineKey = (side: "old" | "new") => side === "old" ? "oldLine" : "newLine";
 export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff }: Pick<DiffView, "CommentForm" | "FileDiff">) {
   const { ctx, React, h } = rt;
   const { useEffect, useState } = React;
+
   function ProviderReview({ link, viewer, close }: Readonly<{ link: ForgeLink; viewer: string | undefined; close(): void }>) {
     const { name, url } = link;
     const [data, setData] = useState<ProviderReviewData | null>(null);

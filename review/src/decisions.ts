@@ -2,13 +2,13 @@
 import type { ChangeEvent, FormEvent } from "react";
 import { bundleVerdictInput } from "./bundles";
 import { computeDiffIdentity } from "./diff";
+import type { Publish } from "./diff-view";
 import { allowedActors, isActor, mergeRequestInput, reviewActors, reviewEventInput, reviewRequestInput } from "./model";
 import { loadReviewDiff } from "./provider";
+import type { ReviewRuntime } from "./runtime";
 import { type ReviewStatus } from "./service-keys";
 import { styles } from "./styles";
 import type { BundleDecisionKind, DiffIdentities, DiffIdentity, Review, ReviewBundle, ReviewDecisionKind, ViewedReview } from "./types";
-import type { Publish } from "./diff-view";
-import type { ReviewRuntime } from "./runtime";
 
 /** The CI summary's task counts: each count's label and the task states it counts. */
 const TASK_COUNTS: readonly (readonly [label: string, states: readonly string[]])[] = [
@@ -20,6 +20,7 @@ const TASK_COUNTS: readonly (readonly [label: string, states: readonly string[]]
 export function createDecisionViews(rt: ReviewRuntime) {
   const { ctx, React, h, useQueuedAction, decisionIcon } = rt;
   const { useState } = React;
+
   type DecisionProps = Readonly<{
     model: ViewedReview;
     publish: Publish;
