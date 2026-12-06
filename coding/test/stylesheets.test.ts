@@ -9,14 +9,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { h, plugin, ME, CH, SCOPE, id, THREAD, noop, note, rowOf, artifact, fakeSession, applyPlugin, documentSheets, styleInTreeOrder, mount, plan, suggestions } from "./test-dom.mjs";
+import { h, plugin, ME, CH, SCOPE, id, THREAD, noop, note, rowOf, artifact, fakeSession, applyPlugin, documentSheets, styleInTreeOrder, mount, plan, suggestions, present } from "./test-dom.ts";
+import type { Mounted } from "./test-dom.ts";
+import type { ChoicePrompt } from "../src/choice.ts";
 
-const read = (name) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
+// a fixture recorded by the conversion test: each snapshot's name and its text
+const read = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8")) as Record<string, string>;
 const perViewStyles = read("conversion-snapshots-per-view-styles.json");
 const snapshots = read("conversion-snapshots.json");
 /** A <style> element as the snapshots record it: its digest (escaped too, inside JSON), or its text (static markup). */
 const STYLE_ELEMENT = /<style(?: sha256=\\?"([0-9a-f]{16})\\?"\/>|>([\s\S]*?)<\/style>)/g;
-const digest = (css) => createHash("sha256").update(css).digest("hex").slice(0, 16);
+const digest = (css: string) => createHash("sha256").update(css).digest("hex").slice(0, 16);
 /** The stylesheets views drew in 1.0.2: CHOICE_CSS alone, CHOICE_CSS + BUZZ_COMPONENT_CSS, and the question card's. */
 const CHOICE = "427ad36e9df62acb";
 const CHOICE_AND_COMPONENTS = "c5cc778f7af6c48f";
@@ -32,7 +35,7 @@ test("the re-recorded snapshots are the 1.0.2 snapshots without their <style> el
     assert.doesNotMatch(snapshots[name], /<style/, `snapshot ${name}`);
   }
   assert.equal(removed, 75);
-  const digests = new Set();
+  const digests = new Set<string>();
   for (const recorded of Object.values(perViewStyles)) {
     for (const [, recordedDigest, css] of recorded.matchAll(STYLE_ELEMENT)) digests.add(recordedDigest ?? digest(css));
   }
@@ -40,8 +43,10 @@ test("the re-recorded snapshots are the 1.0.2 snapshots without their <style> el
 });
 
 test("the one snapshot a bug fix changed: a plan step whose status is a list is refused, as other bad input is", () => {
-  const before = JSON.parse(perViewStyles["codingPlanContent.schema-breaks"]);
-  const after = JSON.parse(snapshots["codingPlanContent.schema-breaks"]);
+  // a snapshot recorded by the conversion test: the outcome of each plan input, a JSON array
+  const before = JSON.parse(present(perViewStyles["codingPlanContent.schema-breaks"])) as unknown[];
+  // the same snapshot after the fix
+  const after = JSON.parse(present(snapshots["codingPlanContent.schema-breaks"])) as unknown[];
   assert.equal(after.length, before.length);
   // Item 9 is [{ text: "x", status: ["pending"] }], which 1.0.2 wrote out as a pending step.
   assert.equal(before[9], "**Work plan**\n\n- [ ] x\n\n<!-- enrichlayer.work-plan.v1 -->");
@@ -79,7 +84,7 @@ test("no view draws a <style>; messages, accessories and panels are styled by th
     assert.equal(documentSheets().length, 3, "one copy of each sheet however many views are mounted");
     // .el-work-plan { max-width:100% } and .el-work-details[data-el-choice] { max-width:none } (CHOICE_CSS) win over
     // [data-el-choice] { max-width: 640px } (the card's rules); the question card keeps 640px.
-    assert.deepEqual([[views[0], "[data-el-choice]"], [views[1], ".el-work-plan"], [views[3], ".el-work-details"]]
+    assert.deepEqual(([[views[0], "[data-el-choice]"], [views[1], ".el-work-plan"], [views[3], ".el-work-details"]] satisfies [Mounted, string][])
       .map(([view, selector]) => styleInTreeOrder(view, selector).maxWidth), ["640px", "100%", "none"]);
   } finally {
     dispose();
@@ -123,7 +128,7 @@ test("a view that drew CHOICE_CSS alone gets the shared stylesheet's container r
 });
 
 test("a coding question whose recorded answer cannot be read is styled like the other cards", async () => {
-  const prompt = { id: "00000000-0000-4000-8000-000000000077", kind: "question", title: "Which colour?", multiple: false, allowOther: false,
+  const prompt: ChoicePrompt = { id: "00000000-0000-4000-8000-000000000077", kind: "question", title: "Which colour?", multiple: false, allowOther: false,
     options: [{ id: "option1", label: "Red" }, { id: "option2", label: "Blue" }] };
   const question = note({ id: id(0x501), parent: THREAD, content: plugin.choiceContent(prompt) });
   const receipt = artifact({ id: id(0x502), d: prompt.id, root: question.id, type: "enrichlayer.coding_answer", title: "Coding answer",

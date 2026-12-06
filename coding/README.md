@@ -66,8 +66,8 @@ media address, and keeps what it read while the panel is open.
 repository:
 
 - `npm run build` builds `plugin.js`.
-- `npm run typecheck` checks the types.
-- `node --test coding/*.test.mjs` runs the tests.
+- `npm run typecheck` checks the types, of the tests in `test/` too.
+- `npm test -- coding` runs the tests in `test/`, which exercise the built `plugin.js`.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `npm run export -- coding <dir>` writes this folder as a repository of its own, which builds the same `plugin.js`.
