@@ -7,7 +7,7 @@ import { deliver } from "./delivery";
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { linearMessageReferences } from "./standard/linear-links";
 import { shortenLinks } from "./short-links";
-import { rosterHook, rosterNotice, rosterTime } from "./roster";
+import { FALLBACK_NOTE, rosterHook, rosterNotice, rosterTime } from "./roster";
 import type { RosterRow } from "./roster";
 import { CHECKED_OUT, fields, heading, isBlockersTitle, saysNoBlockers, standupSections } from "./sections";
 import type { ClaimedMessage } from "./standard/shared-slots";
@@ -182,7 +182,7 @@ export function apply(ctx: HostContext) {
   };
   function DailyRoster({ session, channel, scope, setChecked }: DailyRosterProps) {
     const roster = useRoster(session, channel, scope);
-    const { now, rows, mine, managed, panel, available, partial } = roster;
+    const { now, rows, mine, managed, fallback, panel, available, partial } = roster;
     useEffect(()=>{ setChecked(!!mine?.first); },[!!mine?.first,setChecked]);
     const [expanded, expand] = useState(false);
     const [filter, search] = useState("");
@@ -205,7 +205,7 @@ export function apply(ctx: HostContext) {
           disclosure(expanded,expand,expanded?"Hide team ▴":"View team ▾")),
         // panel?.: a managed roster is drawn only once its panel has loaded.
         h("small",null,managed ? "Control Panel · Required team · "+panel?.date+" UTC · Buzz + Slack" :
-          "Channel members · Local day · Buzz only", partial && " · Partial coverage"),
+          fallback ? FALLBACK_NOTE : "Channel members · Local day · Buzz only", partial && " · Partial coverage"),
         blockers.map(r=>h("div",{key:r.id,className:"el-alert"},h("strong",null,r.name+" · "),r.blocker)),
         expanded && h("div",null,
           h("input",{type:"search",placeholder:"Find a teammate","aria-label":"Find a teammate",value:filter,onChange:e=>search(e.target.value)}),
