@@ -167,6 +167,56 @@ test("verify private membership and all three identities before reading, renderi
     await render(card, { ...message, sourceContent: content("In progress", 2, 2) });
     assert.equal(button(), null);
     assert.match(document.body.textContent, /Owner You/);
+    const update = {
+      ...message, id: "4".repeat(64), threadRootId: id,
+      content: content("In progress", 2).replace("Test · Owner", "Acknowledged · Owner"),
+    };
+    assert.equal(present(card).matches(update), true);
+    assert.equal(present(card).matches({ ...update, content: "ack" }), false);
+    await render(card, update);
+    const row = () => document.querySelector(".el-grafana-update");
+    assert.match(present(row()).textContent, /You took ownership/);
+    for (const [status, count, detail, tone] of [
+      ["Needs an owner", 3, "docs-01 firing", "warning"],
+      ["In progress", 2, "docs-01 recovered", "warning"],
+      ["Recovered", 0, "docs-03 recovered", "done"],
+    ] as const) {
+      await render(card, { ...update, sourceContent: content(status, 3, count).replace("Test · Owner", detail + " · Owner") });
+      const node = present(row());
+      assert.equal(node.getAttribute("data-tone"), tone);
+      assert.ok(node.textContent.includes(detail));
+      assert.ok(node.textContent.includes(count + " of 3 firing"));
+      assert.equal(node.textContent.includes("Incident recovered"), count === 0);
+      assert.doesNotMatch(node.textContent, /Owner|abcdef|update|Test service|111111/);
+      assert.equal(button(), null);
+    }
+    for (const [content, title] of [
+      ["Ownership confirmed · 3 of 3 firing", "Ownership confirmed"],
+      ["docs-01 recovered · 2 of 3 firing", "docs-01 recovered"],
+      ["docs-02 recovered · 1 of 3 firing", "docs-02 recovered"],
+      ["docs-01 recovered, docs-02 firing … · 1 of 3 firing", "docs-01 recovered, docs-02 firing …"],
+      ["Incident recovered · docs-03 recovered · 0 of 3 firing", "Incident recovered"],
+    ]) {
+      assert.equal(present(card).matches({ ...message, content }), false);
+      assert.equal(present(card).matches({ ...update, content }), true);
+      await render(card, { ...update, content });
+      assert.ok(present(row()).textContent.startsWith(title));
+      assert.ok(present(row()).textContent.endsWith(present(content.split(" · ").at(-1))));
+      assert.equal(button(), null);
+      const old = queue([event, { ...event, content, id: update.id, tags: [...event.tags, ["e", id]] }], binding);
+      assert.equal(old[0].status, "Needs an owner");
+    }
+    for (const content of [
+      "Ownership confirmed · 0 of 3 firing",
+      "Incident recovered · docs-03 recovered · 1 of 3 firing",
+      "docs-01 recovered · 4 of 3 firing",
+      "docs-01 recovered · 1 of 0 firing",
+      "Incident recovered · Ownership confirmed · 0 of 3 firing",
+      "unrelated · 1 of 3 firing",
+    ]) assert.equal(present(card).matches({ ...update, content }), false);
+    await render(card, { ...update, authorId: viewer });
+    assert.equal(row(), null);
+    assert.ok(document.body.textContent.includes(update.content));
     await render(page);
     assert.equal(reads.length, 1);
     assert.deepEqual(reads[0][0].authors, [publisher]);

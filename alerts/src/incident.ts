@@ -13,15 +13,21 @@ const isStatus = (value: string): value is Status => isOneOfStrictly(statuses, v
 export const priority = (severity: Severity) =>
   severity === "critical" ? "P1 · Critical" : severity === "warning" ? "P2 · Warning" : "Unclassified";
 
+function validCount(count: string, recovered: boolean): boolean {
+  const match = /^(\d+) of (\d+) firing$/.exec(count);
+  if (!match) return false;
+  const active = Number(match[1]);
+  const total = Number(match[2]);
+  return Number.isSafeInteger(total) && total >= 1 && active <= total && (active === 0) === recovered;
+}
+
 export function parse(content: unknown): Incident | undefined {
   if (typeof content !== "string" || content.length > 8192) return;
   const lines = content.split("\n");
   const head = /^Grafana · (critical|warning|unknown) · (Needs an owner|In progress|Recovered)$/.exec(lines[0]);
-  const count = /^(\d+) of (\d+) firing$/.exec(lines[2]);
   const tail = /^Incident ([a-f0-9]{16}) · update (\d+)$/.exec(lines[lines.length - 1]);
   if (
     !head ||
-    !count ||
     !tail ||
     // Always true after the pattern above; they narrow the captures to their types.
     !isSeverity(head[1]) ||
@@ -29,10 +35,7 @@ export function parse(content: unknown): Incident | undefined {
     lines.length !== 6 ||
     !lines[1] ||
     !Number.isSafeInteger(+tail[2]) ||
-    !Number.isSafeInteger(+count[2]) ||
-    +count[2] < 1 ||
-    +count[1] > +count[2] ||
-    (+count[1] === 0) !== (head[2] === "Recovered")
+    !validCount(lines[2], head[2] === "Recovered")
   )
     return;
   return {
@@ -69,9 +72,38 @@ export function queue(
   return [...items.values()].filter((x) => !deleted.has(x.root)).sort((a, b) => a.at - b.at);
 }
 
-/** The incident a top-level message from a well-formed author carries, if any. */
-export function incident(message: ChannelMessage): Incident | undefined {
-  if (message && !message.threadRootId && hex.test(message.id) && hex.test(message.authorId)) {
-    return parse(message.sourceContent ?? message.content);
+export type Change = Pick<Incident, "detail" | "count" | "severity" | "status">;
+export type PublishedMessage =
+  | { kind: "root"; state: Incident }
+  | { kind: "reply"; state: Change };
+
+// Compact replies describe a change. Only full snapshots feed the queue or the claim action.
+function compactReply(content: string): Change | undefined {
+  if (content.length > 8192) return;
+  const match = /^(Incident recovered · )?(.+) · (\d+ of \d+ firing)$/.exec(content);
+  if (!match) return;
+  const [, final, detail, count] = match;
+  const claimed = detail === "Ownership confirmed";
+  if (!validCount(count, Boolean(final)) || (claimed && final)) return;
+  if (!claimed && !/ (?:firing|recovered)(?: …)?$/.test(detail)) return;
+  return {
+    status: final ? "Recovered" : "In progress",
+    detail: claimed ? "Acknowledged" : detail,
+    severity: "unknown",
+    count,
+  };
+}
+
+export function incident(message: ChannelMessage): PublishedMessage | undefined {
+  if (!message || !hex.test(message.id) || !hex.test(message.authorId)) return;
+  for (const ref of [message.threadRootId, message.replyParentId]) {
+    if (ref != null && (!hex.test(ref) || ref === message.id)) return;
   }
+  const content = message.sourceContent ?? message.content;
+  const snapshot = parse(content);
+  if (message.threadRootId || message.replyParentId) {
+    const state = snapshot ?? compactReply(content);
+    return state && { kind: "reply", state };
+  }
+  return snapshot && { kind: "root", state: snapshot };
 }

@@ -3,9 +3,10 @@
 ## What it does
 
 Grafana Alerts shows the team's Grafana incidents in Buzz and lets you claim one. A publisher posts each incident to a
-private `#alerts` channel as a six-line message and edits it or replies as the incident changes. The plugin draws
-each of those messages as an incident card, and adds a Grafana Alerts page that lists the newest version of each
-incident thread with the channel beside it.
+private `#alerts` channel as a six-line root and edits it as the incident changes. The plugin draws
+the current state on the incident card. Publisher replies show the change and the number still firing. Both one-line updates and earlier
+six-line replies render as compact rows. The owner appears on the root. The final reply marks the incident recovered. The Grafana
+Alerts page lists the newest version of each incident thread with the channel beside it.
 
 Nothing is shown or sent until the plugin has checked where the incident comes from: the community, the channel and
 the publisher must hash to the one pinned in the plugin, and you must be a member of that private channel. Any other

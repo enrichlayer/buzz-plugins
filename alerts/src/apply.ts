@@ -2,6 +2,7 @@
 import type { Context, Conversation, RelaySnapshot } from "@buzz/author";
 import type { ComponentType, CSSProperties } from "react";
 import { allowedIn, connected, isConnected, privateChannels, verified } from "./access";
+import type { Change, PublishedMessage } from "./incident";
 import { incident, limit, priority, queue, statuses } from "./incident";
 import type { ConversationWorkspaceProps } from "./standard/host";
 import { STYLES } from "./styles";
@@ -33,7 +34,7 @@ export function apply(ctx: Context) {
 
   type BoundProps = { connection: Connection } & (
     | { message?: undefined; item?: undefined }
-    | { message: ChannelMessage; item: Incident }
+    | { message: ChannelMessage; item: PublishedMessage }
   );
 
   function Bound(props: BoundProps) {
@@ -94,9 +95,10 @@ export function apply(ctx: Context) {
           : "No verified private incident channel. Check your membership or open a published alert first.",
       );
     }
-    return props.message
-      ? h(Claim, { key: props.message.id, item: props.item, root: props.message.id, binding })
-      : h(Queue, { binding });
+    if (!props.message) return h(Queue, { binding });
+    return props.item.kind === "reply"
+      ? h(Update, { item: props.item.state, binding })
+      : h(Claim, { key: props.message.id, item: props.item.state, root: props.message.id, binding });
   }
 
   function Card({ message }: { message: ChannelMessage }) {
@@ -107,7 +109,7 @@ export function apply(ctx: Context) {
     return h(Bound, { key: connection.scope + ":" + connection.generation, connection, message, item });
   }
 
-  function Detail({ session, channel, detail }: { session: RelaySession; channel: string; detail: string }) {
+  function useDetail(session: RelaySession, channel: string, detail: string) {
     const profiles = R.useSyncExternalStore(session.profiles.subscribe, session.profiles.snapshot);
     const match = / · Owner ([a-f0-9]{12})$/.exec(detail);
     const members = session.channels.list().channels?.find((c) => c.id === channel)?.members ?? [];
@@ -117,7 +119,41 @@ export function apply(ctx: Context) {
       if (owner) session.profiles.ensure([owner])?.catch?.(() => {});
     }, [session, owner]);
     const name = owner === session.viewer ? "You" : owner === null ? undefined : profiles.get(owner)?.name;
-    return owner && name && match ? detail.slice(0, match.index) + " · Owner " + name : detail;
+    return { change: match ? detail.slice(0, match.index) : detail, name: name?.trim() };
+  }
+
+  function Detail({ session, channel, detail }: { session: RelaySession; channel: string; detail: string }) {
+    const { change, name } = useDetail(session, channel, detail);
+    return name ? change + " · Owner " + name : detail;
+  }
+
+  function Update({ item, binding }: { item: Change; binding: Binding }) {
+    const { change, name } = useDetail(binding.session, binding.channel, item.detail);
+    const done = item.status === "Recovered";
+    const claimed = !done && change === "Acknowledged" && item.status === "In progress";
+    // The publisher may group several changes, including both firing and recovered instances.
+    // Only use a recovery icon when all listed changes explicitly report recovery.
+    const improving = change.split(", ").every((part) => part.endsWith(" recovered"));
+    let tone = item.severity;
+    let title = change || item.status;
+    let path = "M2 12h5l3-7 4 14 3-7h5";
+    if (done) {
+      title = "Incident recovered";
+      path = "M5 12l5 5 9-10";
+    } else if (claimed) {
+      title = name ? name + " took ownership" : "Ownership confirmed";
+      path = "M14 8a4 4 0 1 1-8 0a4 4 0 0 1 8 0M3 20v-1a6 6 0 0 1 8-5m3 2 2 2 5-6";
+    } else if (improving) {
+      tone = "warning";
+      path = "M4 6l6 7 4-3 6 7m-6 0h6v-6";
+    }
+    return h("div", { className: "el-grafana-update", "data-tone": done ? "done" : claimed ? "claim" : tone },
+      h("span", { className: "event-icon", "aria-hidden": true },
+        h("svg", { viewBox: "0 0 24 24", width: 16, height: 16, fill: "none", stroke: "currentColor",
+          strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" }, h("path", { d: path }))),
+      h("div", { className: "event-copy" }, h("span", null, title),
+        done && change && h("small", null, change)),
+      h("span", { className: "event-count" }, item.count));
   }
   function Claim({ item, root, binding }: { item: Incident; root: string; binding: Binding }) {
     const { session, channel, publisher } = binding;
