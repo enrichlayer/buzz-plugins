@@ -69,10 +69,11 @@ On this device (localStorage):
   for that plugin.
 - `enrichlayer.hub.updater-verdict:<plugin id>`: whether the last updater run left the plugin current or behind.
 - `enrichlayer.hub.version-since:<plugin id>`: since when a plugin has been at its current version.
-- `enrichlayer.team-defaults.v1`: the team's default settings for other plugins (Enrich Layer and el-unfurl read it).
+- `enrichlayer.team-defaults.v1`: the team's default settings for other plugins (Enrich Layer, el-unfurl and Linear read it).
 
 EL Hub reads the version every team plugin announces (`enrichlayer.plugin-version:<plugin id>`) and, in session
-storage, the readiness checks the other plugins record (`el.readiness.v1:<check>:<community>`).
+storage, the readiness checks the other plugins record (`el.readiness.v1:<check>:<community>`). EL Hub works
+without any of them: a value it cannot read counts as nothing recorded.
 
 On the relay, EL Hub publishes one team status report per person (kind 30315, `d` tag `enrichlayer.hub/status`):
 the plugin ids with their install states, short installed revisions and update flags, the Buzz version, the UTC day
@@ -92,7 +93,7 @@ repository:
 
 - `npm run build` builds `plugin.js`.
 - `npm run typecheck` checks the types.
-- `node --test hub/*.test.mjs` runs the tests.
+- `npm test -- hub` runs the tests in `test/`, which exercise the built `plugin.js`.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `npm run export -- hub <dir>` writes this folder as a repository of its own, which builds the same `plugin.js`.
@@ -101,4 +102,5 @@ repository:
 
 `src/standard/` is a copy of the repository's standard (`shared/standard/`), written by `npm run sync`: edit the
 source there, never the copy. This plugin carries the core files and the optional module listed in
-`src/standard.json`: `buzz-components`, the shared component styles its pages use.
+`src/standard.json`: `buzz-components`, the shared component styles its pages use, scoped to EL Hub's own
+elements (`buzzComponentsRoot`).
