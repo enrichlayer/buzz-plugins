@@ -13,7 +13,7 @@ export type OrNull<T> = { [K in keyof T]?: T[K] | null };
 export type ElementProps = OrNull<ClassAttributes<Element> & AllHTMLAttributes<Element> & SVGAttributes<Element> & DataAttributes>;
 /** h's calls: a component with its props, or an element by tag name. */
 export interface CreateElement {
-  <P extends {}>(type: Drawn<P>, props: (Attributes & P) | null, ...children: ReactNode[]): ReactElement;
+  <P extends {}>(type: Drawn<P>, props?: (Attributes & P) | null, ...children: ReactNode[]): ReactElement;
   (type: string, props?: ElementProps | null, ...children: ReactNode[]): ReactElement;
 }
 /** A block of the Markdown subset the deck draws (catalog manuals and rich text). A field another kind has is absent. */

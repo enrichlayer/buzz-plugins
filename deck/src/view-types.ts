@@ -1,5 +1,6 @@
 // What the Operator page hands its views: the operation in progress, where its feedback goes, how fresh the view is.
 import type { ReactNode } from "react";
+import type { Observation } from "./types";
 
 /** An operation the page runs for a view (a sidecar action, an el-deck command, a claim, a sign-in): what it is, its
  * progress lines, and how it ended. */
@@ -81,4 +82,17 @@ export type TeamBlockerRow = {
   stepName?: string;
   blockedReason?: string;
   who?: unknown;
+};
+
+/** A view's read as the page tracks it: for which topic and project, whether it is loading, ready or failed, its data and
+ * the warning or message with it, and when it was checked. */
+export type ViewObservation = {
+  status: string;
+  topic?: string;
+  project?: string | null;
+  data?: Observation | null;
+  warning?: string | null;
+  message?: string | null;
+  runtimeProblem?: string;
+  checkedAt?: number;
 };

@@ -37,6 +37,7 @@ interface ReadonlySet<T> {
 interface Map<K, V> {
   has(key: unknown): boolean;
   get(key: unknown): V | undefined;
+  delete(key: unknown): boolean;
 }
 interface ReadonlyMap<K, V> {
   has(key: unknown): boolean;

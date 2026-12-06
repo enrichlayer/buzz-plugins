@@ -14,8 +14,16 @@ export type LooseObject<T> = { [K in keyof T]?: Loose<T[K]> };
 
 /** A JSON object whose fields are read, and checked, where they are used. */
 export type JsonObject = { readonly [field: string]: unknown };
-/** A daemon topic's observation (or another view's snapshot): when the source made it, and its fields. */
-export type Observation = JsonObject & { readonly generatedAt?: string | number | null };
+/** A daemon topic's observation (or another read's snapshot) as the Operator page holds it: when the source made it,
+ * and the fields the page itself reads to judge its freshness. Each view reads it as its own topic's type. */
+export type Observation = JsonObject & {
+  readonly generatedAt?: string | number | null;
+  readonly capacity?: CapacityContract | null;
+  readonly capacityAccess?: { mode?: string; canSignIn?: boolean } | null;
+  readonly commits?: Commit[] | null;
+  readonly sources?: Readonly<Record<string, unknown>> | null;
+  readonly breaker?: string;
+};
 
 /** The daemon aggregate the Operator bridge streams: whether it is connected to el-deck's daemon, and each topic's latest
  * observation. */
@@ -486,3 +494,54 @@ export type WizardStep = {
 export type WizardFlow = { steps?: WizardStep[] | null; needsSetup?: boolean };
 /** The onboardingPlan reply: its steps and blockers, and whether it is ready to run. */
 export type OnboardingPlan = { ready?: boolean; steps?: OnboardingStep[] | null; blockers?: unknown[] | null };
+
+// ---------------------------------------------------------------- task dashboard (the task-dashboard helper)
+
+/** A step of a task dashboard, with the earlier values of its fields. */
+export type DashboardStep = {
+  id?: string;
+  title?: string;
+  status?: string;
+  detail?: string;
+  doneWhen?: string;
+  issue?: string;
+  startedAt?: string;
+  history?: { at?: string; field?: string; value?: string; by?: string }[] | null;
+};
+/** A question the dashboard's agent asks, with its default and the answer once given. */
+export type DashboardQuestion = { id: string; question?: string; default?: string; answer?: string };
+/** A blocker or a wait: what, until when, and whether it cleared. */
+export type DashboardBlocker = { id?: string; what?: string; clearedAt?: string; until?: string; note?: string; issue?: string };
+/** A task dashboard's state, as its agent keeps it. */
+export type DashboardState = {
+  title?: string;
+  context?: string;
+  note?: string;
+  overall?: string;
+  updatedAt?: string;
+  finishedAt?: string;
+  steps?: DashboardStep[] | null;
+  questions?: DashboardQuestion[] | null;
+  waits?: DashboardBlocker[] | null;
+  blockers?: DashboardBlocker[] | null;
+  deliverables?: { id?: string; url?: string; title?: string; note?: string }[] | null;
+  issues?: { id?: string; role?: unknown; title?: unknown }[] | null;
+  events?: { id?: string; at?: string; text?: string }[] | null;
+  agent?: { harness?: string; branch?: string; runtime?: { name?: string } | null; sessionId?: string } | null;
+};
+/** An answer to a dashboard question, sent back to its agent. */
+export type DashboardAnswer = { questionId: string; answer: string; question?: string; default?: string };
+/** A dashboard the thread can connect to (op list). */
+export type DashboardChoice = { id: string; source?: string; title?: string; project?: string; slug?: string };
+/** The task-dashboard helper's reply: the connected dashboard (its state, answers waiting for pickup, resume brief,
+ * hosted page and offline export), the dashboards to choose from, or an error. */
+export type DashboardModel = {
+  id?: string;
+  state?: DashboardState | null;
+  pending?: { questionId: string; answer: string }[] | null;
+  resume?: string;
+  hosted?: string;
+  exportFile?: string;
+  items?: DashboardChoice[];
+  error?: string;
+};

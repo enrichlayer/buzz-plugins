@@ -89,15 +89,15 @@ export type RouteParams = Readonly<{
 
 /** A target navigation.open takes: the SDK's, a plugin page, or a conversation with a thread's context. */
 export type HostTarget = OpenTarget | PluginTarget | ConversationTarget;
-/** ctx.navigation, opening the targets above. */
-export type HostNavigation = Omit<Navigation, "open"> & Readonly<{ open(target: HostTarget): ReturnType<Navigation["open"]> }>;
+/** ctx.navigation, opening the targets above; the deck checks open is there before using it, as older hosts lack it. */
+export type HostNavigation = Omit<Navigation, "open"> & Readonly<{ open?(target: HostTarget): ReturnType<Navigation["open"]> }>;
 /** The plugin Context with that navigation. */
 export type HostContext = Omit<Context, "navigation"> & Readonly<{ navigation: HostNavigation }>;
 /** A page visit (PageProps.navigation) as the deck's pages read it: its entry, its target's route data, whether
  * Back/Forward returned to it, and passThrough, which lets the next page opened from it take its place in history. */
 export type DeckPageNavigation = Readonly<{
   entryId?: string;
-  target?: Readonly<{ route?: Readonly<{ params?: JsonValue }> }>;
+  target?: Readonly<{ kind: string; route?: Readonly<{ params?: JsonValue }> }>;
   traversal?: true;
   passThrough?(passes: () => boolean): () => void;
 }>;

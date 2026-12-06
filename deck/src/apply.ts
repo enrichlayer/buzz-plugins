@@ -1,8 +1,8 @@
 // apply(ctx): everything the plugin adds to Buzz, in one closure over the activation's state (the Operator controller,
 // the host's React and services): the Operator page with its views, the work-thread page, the task dashboard and
 // Workbench panels with the channel launcher, and the Factory message renderer.
-import type { RelaySnapshot } from "@buzz/author";
-import type { ComponentType, FocusEvent, FormEvent, ReactElement, ReactNode, ToggleEvent } from "react";
+import type { ChannelLauncherProps, ChannelPanelContext, JsonValue, Panel, RelaySnapshot } from "@buzz/author";
+import type { ComponentProps, ComponentType, FocusEvent, FormEvent, MouseEvent, ReactElement, ReactNode, RefObject, ToggleEvent } from "react";
 import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
 import { breakerState, CHECK_KINDS, checkKind, checksSummary, commitHasFailure, downstreamFailed, downstreamOf } from "./checks";
 import type { ActionPayload, SidecarFrame } from "./controller";
@@ -13,17 +13,19 @@ import { FACTORY_ISSUE_URL, FACTORY_WORKSPACE, factoryTimeline, inFactoryCommuni
 import type { ChannelMessage, DeckPageNavigation, DeckPageProps, HostContext, HostTarget, PluginTarget, ReadFilter, RelaySession, RouteParams, WorkbenchBinding, WorkbenchEvent } from "./host";
 import type { ConversationRequest } from "./navigation";
 import type { WorkConversation } from "./work";
-import type { CapacityContract, CatalogEntry, CatalogManualDetail, CatalogSnapshot, DispatchSnapshot, DispatchTask, FleetSession, FactoryDurabilityDay, FactoryDurabilitySnapshot, FleetSnapshot, HygieneReport, HygieneSnapshot, MergeRequestsSnapshot, NotificationsSnapshot, VisualEvidenceSnapshot, WorkflowDefinition, WorkflowRun, WorkflowsSnapshot, PresenceSession, PresenceSnapshot, ConvergenceSnapshot, ChecksSnapshot, Commit, DownstreamPipeline, Pipeline, PipelineJob, PipelinesSnapshot, SyncSnapshot, AgentEdge, AgentGraphSnapshot, AgentNode, SetupFinding, SetupHealthSnapshot, TimingSample, UsageSnapshot, UsageWindowView, WizardFlow, OnboardingPlan, WorkbenchSession, WorkbenchSnapshot } from "./types";
+import type { CapacityContract, CatalogEntry, CatalogManualDetail, CatalogSnapshot, DispatchSnapshot, DispatchTask, FleetSession, FactoryDurabilityDay, FactoryDurabilitySnapshot, FleetSnapshot, HygieneReport, HygieneSnapshot, MergeRequestsSnapshot, NotificationsSnapshot, VisualEvidenceSnapshot, WorkflowDefinition, WorkflowRun, WorkflowsSnapshot, PresenceSession, PresenceSnapshot, ConvergenceSnapshot, ChecksSnapshot, Commit, DownstreamPipeline, Pipeline, PipelineJob, PipelinesSnapshot, SyncSnapshot, AgentEdge, AgentGraphSnapshot, AgentNode, SetupFinding, SetupHealthSnapshot, TimingSample, Observation, DashboardAnswer, DashboardChoice, DashboardModel, UsageSnapshot, UsageWindowView, WizardFlow, OnboardingPlan, WorkbenchSession, WorkbenchSnapshot } from "./types";
 import type { CapacityAccount, CapacityWindow, UsageAccount } from "./usage";
-import type { ChooseTopic, DecisionFeedProps, Feedback, FeedSnapshot, Operation, PermissionItem, ReviewItem, RunCli, TeamBlockerRow, ViewState, WorkRow, WorkSaved } from "./view-types";
+import type { ChooseTopic, DecisionFeedProps, ViewObservation, Feedback, FeedSnapshot, Operation, PermissionItem, ReviewItem, RunCli, TeamBlockerRow, ViewState, WorkRow, WorkSaved } from "./view-types";
 import type { DistributionEntry } from "./operator-charts.js";
 import { PAGE_ICON } from "./icon";
 import { conversationNavigationTarget, issueNavigationTarget, WORKBENCH_PANEL_TARGET } from "./navigation";
 import { changeDispatchBreaker, GITLAB_PROJECT_STORAGE_KEY, ISSUE_ID, OPERATION_ID, validatedGitLabProject, workbenchArgs, workflowArgs } from "./operations";
 import { createOperatorCharts } from "./operator-charts.js";
+import type { RuntimeStatus } from "./snapshots";
 import { BLOCKED_UPDATES, LAST_DAEMON_READ_KEY, readRuntimeStatus, readTopicSnapshot, UPDATE_PHASES } from "./snapshots";
 import { DECK_CSS } from "./styles";
 import { calendarDays, dayKey, relativeTime, resetCountdown, shiftDay } from "./time";
+import type { TopicDefinition } from "./topics";
 import { TOPIC_GROUPS, TOPICS, usesDaemonTopic } from "./topics";
 import { capacityProjection, usageAccounts } from "./usage";
 import { diagnosticSummary, fieldOf, isFiniteNumber, list, number, text } from "./values";
@@ -1081,7 +1083,9 @@ export function apply(ctx: HostContext): void {
   }
 
   const healthyConvergenceInput = (state: unknown) => ["available", "ready", "ok"].includes(state);
-  function convergenceCoverage(data: ConvergenceSnapshot | null | undefined) {
+  /** What convergenceCoverage reads: the convergence topic, or any view's data on the page. */
+  type ConvergenceCoverage = { sources?: Readonly<Record<string, unknown>> | null; available?: unknown; lanes?: unknown; observations?: unknown };
+  function convergenceCoverage(data: ConvergenceCoverage | null | undefined) {
     const inputs = data?.sources ?? {};
     const states = Object.values(inputs);
     if (data?.available !== false && healthyConvergenceInput(inputs.temporal) &&
@@ -1159,7 +1163,7 @@ export function apply(ctx: HostContext): void {
       feedback?.("graph-*"));
   }
 
-  function Sync({ data, bookmark, viewState }: { data: SyncSnapshot; bookmark: { lastSeenSha?: unknown } | null | undefined; viewState: ViewState }): ReactElement {
+  function Sync({ data, bookmark, viewState }: { data: SyncSnapshot; bookmark: Observation | null | undefined; viewState: ViewState }): ReactElement {
     const commit = data.commitSha;
     const seen = bookmark?.lastSeenSha;
     return h("section", { className: "el-deck-section el-operator-revision", "aria-label": "Tools source mirror" },
@@ -1752,7 +1756,7 @@ export function apply(ctx: HostContext): void {
 
   ctx.conversation?.registerMessage?.({ id: "factory-activity", title: "Factory activity",
     matches: message => inFactoryCommunity(ctx.relay?.snapshot?.()) && Boolean(parseFactoryNotice(message)), component: FactoryNotice });
-  function WorkThreadTitle({ session, row, fallback }: { session: RelaySession; row: WorkConversation; fallback: string }): ReactNode {
+  function WorkThreadTitle({ session, row, fallback }: { session: RelaySession; row: { channelId: string; threadId: string }; fallback: string }): ReactNode {
     const cached = session.channels?.window?.(row.channelId)?.rows?.find((m) => m.id === row.threadId);
     const [content, setContent] = useState(cached?.content);
     useEffect(() => {
@@ -2281,10 +2285,11 @@ export function apply(ctx: HostContext): void {
     return h("main", { "data-el-deck": "", "data-el-page-stack": "", className: "el-workbench-index" },
       h("header", { "data-el-page-header": "" }, h("h1", { "data-el-page-title": "" }, route || unboundWorkbenchId(params) ? "Work thread" : "Work threads")), body);
   }
-  function CopyWorkbenchLink({ route }: { route: WorkbenchBinding }): ReactElement {
+  function CopyWorkbenchLink({ route }: { route: { channelId: string | undefined; threadId: string; communityOrigin: string | undefined } }): ReactElement {
     const [status, setStatus] = useState("");
-    const params = new URLSearchParams({ id: "enrichlayer.deck", page: "workbench", "route.channelId": route.channelId,
-      "route.threadId": route.threadId, "route.communityOrigin": route.communityOrigin });
+    // URLSearchParams writes a missing value as "undefined", as String does.
+    const params = new URLSearchParams({ id: "enrichlayer.deck", page: "workbench", "route.channelId": String(route.channelId),
+      "route.threadId": route.threadId, "route.communityOrigin": String(route.communityOrigin) });
     const url = "buzz://plugin?" + params;
     async function copy() {
       try { await window.navigator.clipboard.writeText(url); setStatus("Copied"); }
@@ -2679,17 +2684,17 @@ export function apply(ctx: HostContext): void {
         feedback?.("wizard:onboardingPlan", "wizard:onboardingRun")) : null);
   }
 
-  function Utilities({ operation, onCli, feedback }) {
-    const [reports, setReports] = useState({});
+  function Utilities({ operation, onCli, feedback }: { operation: Operation | null; onCli: RunCli; feedback: Feedback }): ReactElement {
+    const [reports, setReports] = useState<Readonly<Record<string, string | null>>>({});
     const [allowBotHeal, setAllowBotHeal] = useState(false);
     const [allowStatuslineInstall, setAllowStatuslineInstall] = useState(false);
-    async function run(id, label, args) {
+    async function run(id: string, label: string, args: string[]) {
       if (operation?.busy) return;
       setReports((current) => ({ ...current, [id]: null }));
       const result = await onCli(id, label, args);
       if (typeof result === "string") setReports((current) => ({ ...current, [id]: result.trim().slice(0, 12_000) || `${label} completed successfully.` }));
     }
-    const result = (id, label) => operation?.id === id && (operation.busy || operation.error || !reports[id])
+    const result = (id: string, label: string) => operation?.id === id && (operation.busy || operation.error || !reports[id])
       ? feedback?.(id) : reports[id] ? h(Output, { value: reports[id], label }) : null;
     return h("div", { className: "el-operator-utilities" },
       h("section", { className: "el-deck-section el-deck-utility" }, h("h2", { "data-el-section-title": "" }, "Activity and research"),
@@ -2706,7 +2711,7 @@ export function apply(ctx: HostContext): void {
         result("bot-check", "Bot runtime result"), result("bot-digest", "Bot contract digest"),
         h("details", null, h("summary", null, "Bot repair options"),
           h("label", null, h("input", { type: "checkbox", checked: allowBotHeal, disabled: operation?.busy,
-            onChange: (event) => setAllowBotHeal(event.target.checked) }), " Allow repair of the local bot Tools projection"),
+            onChange: (event: FieldChangeEvent<HTMLInputElement>) => setAllowBotHeal(event.target.checked) }), " Allow repair of the local bot Tools projection"),
           h("div", { className: "el-deck-row-actions" }, h("button", { type: "button", disabled: operation?.busy || !allowBotHeal,
             onClick: () => { setAllowBotHeal(false); return run("bot-heal", "Repair bot projection", ["bot-setup", "heal", "--json"]); } }, "Repair bot projection"))),
         result("bot-heal", "Bot repair result")),
@@ -2716,13 +2721,13 @@ export function apply(ctx: HostContext): void {
         result("statusline-check", "Statusline result"),
         h("details", null, h("summary", null, "Statusline installation options"),
           h("label", null, h("input", { type: "checkbox", checked: allowStatuslineInstall, disabled: operation?.busy,
-            onChange: (event) => setAllowStatuslineInstall(event.target.checked) }), " Allow the reviewed statusline installer to update ~/.claude"),
+            onChange: (event: FieldChangeEvent<HTMLInputElement>) => setAllowStatuslineInstall(event.target.checked) }), " Allow the reviewed statusline installer to update ~/.claude"),
           h("div", { className: "el-deck-row-actions" }, h("button", { type: "button", disabled: operation?.busy || !allowStatuslineInstall,
             onClick: () => { setAllowStatuslineInstall(false); return run("statusline-install", "Install team statusline", ["statusline", "install"]); } }, "Install statusline"))),
         result("statusline-install", "Statusline installation result")));
   }
 
-  function OperationPanel({ operation, onCancel, onDismiss }) {
+  function OperationPanel({ operation, onCancel, onDismiss }: { operation: Operation | null; onCancel: () => void; onDismiss: () => void }): ReactElement | null {
     if (!operation) return null;
     return h("section", { className: "el-deck-operation", "aria-label": "Operator action" },
       h("strong", null, operation.label),
@@ -2735,7 +2740,7 @@ export function apply(ctx: HostContext): void {
         : h("button", { type: "button", onClick: onDismiss }, "Dismiss")));
   }
 
-  function viewFreshness(definition, current, now, project) {
+  function viewFreshness(definition: TopicDefinition, current: ViewObservation, now: number, project: string) {
     const { id } = definition;
     const { data } = current;
     const canonical = id === "usage" && data && Object.prototype.hasOwnProperty.call(data, "capacity");
@@ -2748,8 +2753,8 @@ export function apply(ctx: HostContext): void {
     const coverage = id === "convergence-graph" ? convergenceCoverage(data) : null;
     const partial = (id === "usage" && !canonical && data?.available === false && list(data.accounts).length > 0) ||
       (id === "setup-health" && data?.available === false && list(data.findings).length > 0) ||
-      (id === "checks" && list(data?.commits).length > 0 && (data.available === false || Boolean(data.error) ||
-        data.commits.some((commit) => commit?.pipeline?.error || downstreamOf(commit?.pipeline).some((entry) => entry?.error)))) ||
+      (id === "checks" && list(data?.commits).length > 0 && (data?.available === false || Boolean(data?.error) ||
+        data?.commits?.some((commit) => commit?.pipeline?.error || downstreamOf(commit?.pipeline).some((entry) => entry?.error)))) ||
       coverage === "partial";
     const unavailable = !data || coverage === "unavailable" || (id === "workbench" && !Array.isArray(data.sessions)) ||
       (canonical ? !capacity || capacity.rolloutPending : data.available === false && !partial) ||
@@ -2764,7 +2769,7 @@ export function apply(ctx: HostContext): void {
     return { state, source, timestamp, stale, usable: !unavailable };
   }
 
-  const sourceStatuses = {
+  const sourceStatuses: Readonly<Record<string, [label: string, tone: string]>> = {
     choose: ["Choose a project", "neutral"],
     refreshing: ["Refreshing", "neutral"],
     unavailable: ["Unavailable", "danger"],
@@ -2776,7 +2781,19 @@ export function apply(ctx: HostContext): void {
     current: ["Current", "positive"],
   };
 
-  function ViewHeader({ definition, freshness, current, now, onRefresh, titleId, titleRef }) {
+  /** How fresh a view is, from viewFreshness. */
+  type Freshness = ReturnType<typeof viewFreshness>;
+  /** A view's title, source, freshness and Refresh button. */
+  type ViewHeaderProps = {
+    definition: TopicDefinition;
+    freshness: Freshness;
+    current: ViewObservation;
+    now: number;
+    onRefresh: () => void;
+    titleId: string;
+    titleRef: RefObject<HTMLHeadingElement | null>;
+  };
+  function ViewHeader({ definition, freshness, current, now, onRefresh, titleId, titleRef }: ViewHeaderProps): ReactElement {
     const { state, source, timestamp, stale, usable } = freshness;
     const canRefresh = !definition.static && state !== "choose";
     const observation = canRefresh && h("details", { className: "el-deck-source" },
@@ -2802,7 +2819,7 @@ export function apply(ctx: HostContext): void {
           "Refresh")));
   }
 
-  const contextualOperations = {
+  const contextualOperations: Readonly<Record<string, readonly string[]>> = {
     usage: ["*"],
     fleet: ["fleet:*"],
     dispatch: ["*"],
@@ -2816,18 +2833,19 @@ export function apply(ctx: HostContext): void {
     "setup-wizard": ["heal-setup", "wizard:*"],
     utilities: ["analytics", "research-health", "bot-*", "statusline-*"],
   };
-  const matchesAction = (id, pattern) => pattern.endsWith("*") ? id.startsWith(pattern.slice(0, -1)) : id === pattern;
+  const matchesAction = (id: string, pattern: string) => pattern.endsWith("*") ? id.startsWith(pattern.slice(0, -1)) : id === pattern;
 
-  let mirrorRead = null;
-  function readMirrorHead() {
+  let mirrorRead: Promise<SyncSnapshot & { generatedAt: number }> | null = null;
+  function readMirrorHead(): Promise<SyncSnapshot & { generatedAt: number }> {
     if (!mirrorRead) {
       mirrorRead = runDeckProcess(host, [], { processId: "tools-mirror-head", timeoutMs: 90_000, maxOutputLength: 8192 })
         .then((output) => {
-          const record = JSON.parse(output)?.data;
+          // tools-mirror-head's { data: { ref, commitSha } }, checked below as it always was.
+          const record = (JSON.parse(output) as { data?: { ref?: string; commitSha?: string } | null } | null)?.data;
           if (record?.ref !== "refs/remotes/mirror/main" || !/^[a-f0-9]{40}$/.test(record.commitSha ?? "")) {
             throw new Error("Invalid Tools mirror response");
           }
-          return { commitSha: record.commitSha, generatedAt: Date.now() };
+          return { commitSha: record.commitSha ?? "", generatedAt: Date.now() };
         }).catch(() => {
           throw new Error("Couldn’t read the Tools mirror. Check the Operator mirror helper and your Artifacts connection, then refresh.");
         }).finally(() => { mirrorRead = null; });
@@ -2835,8 +2853,11 @@ export function apply(ctx: HostContext): void {
     return mirrorRead;
   }
 
-  function RuntimeHealth({ attempt, setup, problem, lastReadAt }) {
-    const [report, setReport] = useState(undefined);
+  /** The runtime health notice: which read attempt, whether Setup health is open, the read's runtime problem, and when the
+   * daemon last answered. */
+  type RuntimeHealthProps = { attempt: number; setup: boolean; problem: string | null | undefined; lastReadAt: number | null };
+  function RuntimeHealth({ attempt, setup, problem, lastReadAt }: RuntimeHealthProps): ReactElement | null {
+    const [report, setReport] = useState<RuntimeStatus | null | undefined>(undefined);
     useEffect(() => {
       let active = true;
       setReport(undefined);
@@ -2847,21 +2868,21 @@ export function apply(ctx: HostContext): void {
     const service = report?.service;
     const updateBlocked = BLOCKED_UPDATES.has(phase);
     if (!setup && !problem && !updateBlocked && (!service || service === "ready")) return null;
-    const serviceLabels = { ready: "Responding", stopped: "Stopped", unready: "Running, readiness unconfirmed", "handshake-timeout": "Handshake timed out" };
-    const bridgeIssues = {
+    const serviceLabels: Readonly<Record<string, string>> = { ready: "Responding", stopped: "Stopped", unready: "Running, readiness unconfirmed", "handshake-timeout": "Handshake timed out" };
+    const bridgeIssues: Readonly<Record<string, string>> = {
       "handshake-timeout": "Daemon handshake timed out",
       "bridge-missing": "Runtime missing from the Buzz executable path",
       disconnected: "Could not connect to the daemon",
     };
-    const facts = [
-      ["Daemon status", serviceLabels[service] ?? (report === undefined ? "Checking…" : "Status check unavailable")],
-      ["Operator bridge", service === "handshake-timeout" && problem === "handshake-timeout" ? null : bridgeIssues[problem]],
+    const facts: [string, ReactNode][] = [
+      ["Daemon status", serviceLabels[String(service)] ?? (report === undefined ? "Checking…" : "Status check unavailable")],
+      ["Operator bridge", service === "handshake-timeout" && problem === "handshake-timeout" ? null : bridgeIssues[String(problem)]],
       ["Last successful daemon read", lastReadAt ? formatTime(lastReadAt) : "None recorded on this device"],
       ["Managed Tools update", phase && h(Status, { label: UPDATE_PHASES[phase], tone: updateBlocked ? "warning" : "neutral" })],
       ["Installed revision", report?.installed && h("code", null, report.installed)],
       ["Reported target", report?.target && h("code", null, report.target)],
     ];
-    let recovery;
+    let recovery: string | undefined;
     if (problem === "bridge-missing") recovery = "Run the team Tools setup to install buzz-operator-agent, then reopen Buzz.";
     else if (service === "stopped") recovery = "Check el-deckd supervisor status --json. Run el-deckd supervisor install to restore the managed service, then refresh.";
     else if (service === "handshake-timeout" || problem === "handshake-timeout") recovery = "Refresh to retry. If the timeout recurs, run el-deckd status --json to inspect the live error.";
@@ -2877,11 +2898,11 @@ export function apply(ctx: HostContext): void {
         : "Inspect the latest el-sync update log, resolve the reported failure, then run el-sync up."));
   }
 
-  function ReadinessLink() {
+  function ReadinessLink(): ReactElement {
     const [unavailable, setUnavailable] = useState(false);
     async function open() {
       try {
-        const result = await ctx.navigation.open({ version: 1, kind: "page", pluginId: "enrichlayer.hub", pageId: "main" });
+        const result = await ctx.navigation.open?.({ version: 1, kind: "page", pluginId: "enrichlayer.hub", pageId: "main" });
         setUnavailable(result?.status !== "opened");
       } catch { setUnavailable(true); }
     }
@@ -2889,14 +2910,15 @@ export function apply(ctx: HostContext): void {
       unavailable && h("span", { role: "status" }, "Open EL Hub from the dock to check readiness."));
   }
 
-  function DeckPage({ navigation } = {}) {
-    const params = navigation?.target?.route?.params;
+  function DeckPage({ navigation }: DeckPageProps = {}): ReactElement {
+    // Buzz's route data (any JSON value): readinessRoute checks its fields one by one.
+    const params = navigation?.target?.route?.params as RouteParams | null | undefined;
     const routeTopic = readinessRoute(params) ? params.topic : null;
-    const routeFinding = routeTopic ? params.finding ?? "" : "";
+    const routeFinding = routeTopic ? params?.finding ?? "" : "";
     const [topic, setTopic] = useState(routeTopic ?? lastTopic);
     const [catalogKind, setCatalogKind] = useState("cli");
-    const [workSource, setWorkSource] = useState(null);
-    const [tourReturn, setTourReturn] = useState(null);
+    const [workSource, setWorkSource] = useState<{ topic: string; id: string } | null>(null);
+    const [tourReturn, setTourReturn] = useState<string | null>(null);
     const [healthFilter, setHealthFilter] = useState(routeFinding);
     useEffect(() => {
       if (routeTopic) {
@@ -2904,9 +2926,9 @@ export function apply(ctx: HostContext): void {
         setHealthFilter(routeFinding);
       }
     }, [routeTopic, routeFinding, navigation?.entryId]);
-    const page = useRef(null);
-    const navSummary = useRef(null);
-    const titleRef = useRef(null);
+    const page = useRef<HTMLElement>(null);
+    const navSummary = useRef<HTMLElement>(null);
+    const titleRef = useRef<HTMLHeadingElement>(null);
     const focusSelectedTitle = useRef(false);
     useEffect(() => {
       if (focusSelectedTitle.current) {
@@ -2917,7 +2939,7 @@ export function apply(ctx: HostContext): void {
     const titleId = React.useId();
     const activeTopic = useRef(topic);
     activeTopic.current = topic;
-    const [lastReadAt, setLastReadAt] = useState(() => {
+    const [lastReadAt, setLastReadAt] = useState<number | null>(() => {
       try {
         const at = Number(window.localStorage.getItem(LAST_DAEMON_READ_KEY));
         return at > 0 && at <= Date.now() ? at : null;
@@ -2947,32 +2969,35 @@ export function apply(ctx: HostContext): void {
       window.addEventListener("resize", resize);
       return () => window.removeEventListener("resize", resize);
     }, []);
-    const [operation, setOperation] = useState(null);
-    const cliAbort = useRef(null);
+    const [operation, setOperation] = useState<Operation | null>(null);
+    const cliAbort = useRef<AbortController | null>(null);
     useEffect(() => () => cliAbort.current?.abort(), []);
     const [attempt, setAttempt] = useState(0);
-    const [state, setState] = useState({ status: "loading", topic });
+    const [state, setState] = useState<ViewObservation>({ status: "loading", topic });
     const generation = useRef(0);
-    const retainedViews = useRef(new Map());
+    const retainedViews = useRef(new Map<string, ViewObservation>());
     const liveSnapshot = useSyncExternalStore(controller.subscribe, controller.snapshot, controller.snapshot);
     const definition = TOPICS.find((item) => item.id === topic);
-    const load = useCallback(async (selected, { quiet = false } = {}) => {
+    // Every topic the page opens is one of TOPICS; another fails here, as reading its definition always has.
+    if (!definition) throw new TypeError(`Cannot read the Operator view ${topic}`);
+    const load = useCallback(async (selected: string, { quiet = false }: { quiet?: boolean } = {}): Promise<Observation | null> => {
       if (activeTopic.current !== selected) return null;
       const selectedDefinition = TOPICS.find((item) => item.id === selected);
+      if (!selectedDefinition) throw new TypeError(`Cannot read the Operator view ${selected}`);
       const { projectAction } = selectedDefinition;
       if (selectedDefinition.static || (projectAction && !gitLabProject)) return null;
       const scope = { topic: selected, project: projectAction ? gitLabProject : null };
       const connection = ctx.relay?.snapshot?.();
       const cacheKey = JSON.stringify([scope.topic, scope.project]);
-      const retain = (previous) => previous.topic === scope.topic && previous.project === scope.project
+      const retain = (previous: ViewObservation) => previous.topic === scope.topic && previous.project === scope.project
         ? previous : retainedViews.current.get(cacheKey) ?? scope;
       const current = ++generation.current;
       const isCurrent = () => generation.current === current && activeTopic.current === selected;
       // A background poll keeps the current view on screen instead of marking it as refreshing.
       if (!quiet) setState((previous) => ({ ...retain(previous), status: "loading", message: null }));
       try {
-        let data;
-        let warning = null;
+        let data: Observation | null | undefined;
+        let warning: string | null = null;
         if (projectAction) {
           const result = await controller.read(projectAction, { project: scope.project }, isCurrent);
           if (!result) return null;
@@ -2995,7 +3020,7 @@ export function apply(ctx: HostContext): void {
           data = result.data;
           if (!data) throw new Error("The Operator runtime returned no setup wizard.");
         } else {
-          const result = await readTopicSnapshot(controller, selectedDefinition.topic, isCurrent);
+          const result = await readTopicSnapshot(controller, selectedDefinition.topic ?? "", isCurrent);
           if (!result) return null;
           ({ data, warning } = result);
         }
@@ -3010,7 +3035,7 @@ export function apply(ctx: HostContext): void {
         if (isCurrent()) {
           const checkedAt = Date.now();
           if (selected === "setup-health" && !warning && connection?.status === "ready" &&
-            ctx.relay?.snapshot?.()?.scope === connection.scope) rememberMachineReadiness(data, connection.scope);
+            ctx.relay?.snapshot?.()?.scope === connection.scope) rememberMachineReadiness(data as SetupHealthSnapshot | null | undefined, connection.scope);
           if (usesDaemonTopic(selectedDefinition) && !warning) {
             setLastReadAt(checkedAt);
             try { window.localStorage.setItem(LAST_DAEMON_READ_KEY, String(checkedAt)); } catch { /* Keep the timestamp for this session. */ }
@@ -3033,20 +3058,21 @@ export function apply(ctx: HostContext): void {
           ? "Update the managed CLI to a release that reads CI for main (DEV-16668), then refresh."
           : detail;
         const missingBridge = /^Could not start buzz-operator-agent:.*(?:no such file|os error 2\b|cannot find the file)/i.test(detail);
-        const runtimeProblem = missingBridge ? "bridge-missing" : error?.runtimeProblem;
+        // readTopicSnapshot's RuntimeError names its runtime problem; any other failure has none.
+        const runtimeProblem = missingBridge ? "bridge-missing" : fieldOf(error, "runtimeProblem") as string | undefined;
         if (isCurrent()) setState((previous) => ({ ...retain(previous), status: "error", message, runtimeProblem, warning: null, checkedAt: Date.now() }));
         return null;
       }
     }, [gitLabProject]);
-    function startOperation(kind, id, label) {
+    function startOperation(kind: string, id: string, label: string) {
       if (operation?.busy) return false;
       setOperation({ kind, id, label, topic, busy: true, lines: [], message: "", error: false, command: "" });
       return true;
     }
-    function finishOperation(id, message, error = false, command = "") {
+    function finishOperation(id: string, message: string, error = false, command = "") {
       setOperation((previous) => previous?.id === id ? { ...previous, busy: false, message, error, command } : previous);
     }
-    async function connect(account) {
+    async function connect(account: UsageAccount) {
       if (!startOperation("connect", account.id, `Connect ${account.label}`)) return;
       try {
         const result = await controller.connect(account.id, (line) => {
@@ -3060,13 +3086,14 @@ export function apply(ctx: HostContext): void {
         finishOperation(account.id, error instanceof Error ? error.message : String(error), true);
       }
     }
-    async function accept(issue) {
+    async function accept(issue: string) {
       if (!startOperation("accept", issue, `Claim ${issue}`)) return;
       try {
         const result = await controller.accept(issue);
         if (!result.data?.accepted) throw new Error(`${issue} is already taken or unavailable.`);
         const snapshot = await load("dispatch");
-        const row = list(snapshot?.tasks).find((task) => task.issue === issue);
+        // The dispatch topic's observation, read as dispatch tasks as it always was.
+        const row = list((snapshot as DispatchSnapshot | null)?.tasks).find((task) => task.issue === issue);
         const confirmation = row?.status && row.status !== "queued"
           ? `Claimed. Dispatch now reports ${row.status}.`
           : "The claim was accepted. The queue hasn’t confirmed the new state yet. Check Dispatch before starting work.";
@@ -3075,14 +3102,14 @@ export function apply(ctx: HostContext): void {
         finishOperation(issue, error instanceof Error ? error.message : String(error), true);
       }
     }
-    async function sidecar(id, label, action, payload = {}, refresh = true) {
+    async function sidecar(id: string, label: string, action: string, payload: ActionPayload = {}, refresh = true): Promise<SidecarFrame | null> {
       if (!startOperation(action, id, label)) return null;
       try {
         const result = await controller.request(action, payload, (line) => {
           if (!line) return;
           setOperation((previous) => previous?.id === id ? { ...previous, lines: [...previous.lines, line].slice(-12) } : previous);
         });
-        if ((action === "catalogDetail" && result.data?.name === payload.name && result.data.kind === payload.kind) ||
+        if ((action === "catalogDetail" && result.data?.name === payload.name && result.data?.kind === payload.kind) ||
             (action === "readAutoClean" && typeof result.data?.enabled === "boolean")) {
           setOperation((previous) => previous?.id === id ? null : previous);
         } else {
@@ -3095,7 +3122,7 @@ export function apply(ctx: HostContext): void {
         return null;
       }
     }
-    async function cli(id, label, args, input = "", processId = "deck-cli") {
+    async function cli(id: string, label: string, args: string[], input = "", processId = "deck-cli"): Promise<string | null> {
       if (!startOperation("cli", id, label)) return null;
       const abort = new AbortController();
       cliAbort.current = abort;
@@ -3111,7 +3138,7 @@ export function apply(ctx: HostContext): void {
         if (cliAbort.current === abort) cliAbort.current = null;
       }
     }
-    async function breaker(action) {
+    async function breaker(action: string) {
       const id = `dispatch-${action}`;
       if (!startOperation("breaker", id, action === "abort" ? "Pause all dispatch claims" : "Resume dispatch")) return;
       try {
@@ -3155,12 +3182,12 @@ export function apply(ctx: HostContext): void {
     const operationPanel = operation ? h(OperationPanel, { operation,
       onCancel: () => cliAbort.current ? cliAbort.current.abort() : controller.cancel(),
       onDismiss: () => setOperation(null) }) : null;
-    const feedback = (...actions) => operation?.topic === topic && actions.some((action) => matchesAction(operation.id, action)) ? operationPanel : null;
+    const feedback = (...actions: string[]) => operation?.topic === topic && actions.some((action) => matchesAction(operation.id, action)) ? operationPanel : null;
     const actionInView = operation?.topic === topic;
     const placedInView = (current.data || topic === "workbench") && actionInView &&
       contextualOperations[topic]?.some((action) => matchesAction(operation.id, action));
     const fallbackPanel = !placedInView && (actionInView || operation?.busy) ? operationPanel : null;
-    function chooseTopic(id, event, fromTour = false, finding = "", workId = null) {
+    function chooseTopic(id: string, event?: { detail: number } | null, fromTour = false, finding = "", workId: string | null = null) {
       setWorkSource(workId ? { topic: id, id: workId } : null);
       setHealthFilter(finding);
       if (!fromTour) setTourReturn(null);
@@ -3176,12 +3203,12 @@ export function apply(ctx: HostContext): void {
     return h("section", { ref: page, "data-el-deck": "", "aria-label": "Operator" },
       h("div", { className: "el-deck-layout", "data-work-home": topic === "work" ? "" : undefined },
       h("details", { className: "el-deck-nav-disclosure", open: (wide && topic !== "work") || navOpen,
-        onToggle: (event) => { if (!wide || topic === "work") setNavOpen(event.currentTarget.open); } },
+        onToggle: (event: ToggleEvent<HTMLDetailsElement>) => { if (!wide || topic === "work") setNavOpen(event.currentTarget.open); } },
       h("summary", { ref: navSummary }, `Operator views · ${definition.title}`),
       h("nav", { className: "el-deck-nav", "aria-label": "Operator topics" }, TOPIC_GROUPS.map((group) =>
         h("section", { key: group.title }, h("h2", { className: "el-deck-nav-label" }, group.title), group.ids.map((id) => {
           const item = TOPICS.find((entry) => entry.id === id);
-          return h("button", { key: id, type: "button", "aria-current": topic === id ? "page" : undefined, onClick: (event) => chooseTopic(id, event) }, item.title);
+          return h("button", { key: id, type: "button", "aria-current": topic === id ? "page" : undefined, onClick: (event: MouseEvent) => chooseTopic(id, event) }, item?.title);
         }))))),
       h("div", { className: "el-deck-content", "data-operator-view": topic, role: "region", "aria-labelledby": titleId,
         "data-narrow-content": ["hygiene", "notifications", "setup-wizard", "sync", "utilities", "visual-evidence"].includes(topic) ? "" : undefined },
@@ -3208,7 +3235,7 @@ export function apply(ctx: HostContext): void {
         setState({ status: "loading", topic, project });
         setGitLabProject(project);
       } },
-        h("input", { "aria-label": "GitLab project", value: gitLabProjectInput, placeholder: "namespace/project", "aria-invalid": Boolean(gitLabProjectError), onInput: (event) => {
+        h("input", { "aria-label": "GitLab project", value: gitLabProjectInput, placeholder: "namespace/project", "aria-invalid": Boolean(gitLabProjectError), onInput: (event: FieldInputEvent<HTMLInputElement>) => {
           setGitLabProjectInput(event.target.value);
           setGitLabProjectError("");
         } }),
@@ -3223,55 +3250,60 @@ export function apply(ctx: HostContext): void {
       current.warning ? h(Notice, { title: "Refresh could not be confirmed", tone: "warning" }, h("p", null, current.warning)) : null,
       !current.data && current.status === "ready" && topic !== "workbench" ? h(Notice, { title: "Observation unavailable", tone: "warning" },
         "The Operator runtime cleared this observation. Refresh to check again.") : null,
-      topic === "workbench" ? h(Workbench, { data: current.data, viewState,
+      // Each view reads the observation of its topic (or read) as that topic's type, checking it as it always did.
+      topic === "workbench" ? h(Workbench, { data: current.data as WorkbenchSnapshot | null | undefined, viewState,
         inventoryNoticeShown: current.status === "error" || Boolean(current.warning), operation, feedback, onCli: cli }) : null,
       current.data ? h(React.Fragment, null,
-        topic === "usage" ? h(Usage, { data: current.data, operation, feedback, onConnect: connect, onSignIn: () => sidecar("capacity-login", "Sign in to Control Panel", "capacity.login") }) : null,
-        topic === "fleet" ? h(Fleet, { data: current.data, operation, feedback, viewState, onOpen: (kind, session) => sidecar(`fleet:${kind}:${session.sessionId}`, "Open Fleet destination", "openFleet", { kind, session }) }) : null,
-        topic === "dispatch" ? h(Dispatch, { data: { ...current.data, breaker: viewState === "current" ? current.data.breaker : "unknown" }, operation, feedback, onAccept: accept, onBreaker: breaker, exactIssue: workSource?.id }) : null,
-        topic === "mrs" ? h(Mrs, { data: current.data, viewState }) : null,
-        topic === "setup-health" ? h(SetupHealth, { key: healthFilter, data: current.data, initialFilter: healthFilter, operation, feedback, onHeal: () => sidecar("heal-setup", "Repair setup", "healSetup") }) : null,
-        topic === "hygiene" ? h(Hygiene, { data: current.data, operation, feedback,
+        topic === "usage" ? h(Usage, { data: current.data as UsageSnapshot, operation, feedback, onConnect: connect, onSignIn: () => sidecar("capacity-login", "Sign in to Control Panel", "capacity.login") }) : null,
+        topic === "fleet" ? h(Fleet, { data: current.data as FleetSnapshot, operation, feedback, viewState, onOpen: (kind, session) => sidecar(`fleet:${kind}:${session.sessionId}`, "Open Fleet destination", "openFleet", { kind, session }) }) : null,
+        topic === "dispatch" ? h(Dispatch, { data: { ...current.data, breaker: viewState === "current" ? current.data.breaker : "unknown" } as DispatchSnapshot, operation, feedback, onAccept: accept, onBreaker: breaker, exactIssue: workSource?.id }) : null,
+        topic === "mrs" ? h(Mrs, { data: current.data as MergeRequestsSnapshot, viewState }) : null,
+        topic === "setup-health" ? h(SetupHealth, { key: healthFilter, data: current.data as SetupHealthSnapshot, initialFilter: healthFilter, operation, feedback, onHeal: () => sidecar("heal-setup", "Repair setup", "healSetup") }) : null,
+        topic === "hygiene" ? h(Hygiene, { data: current.data as HygieneSnapshot, operation, feedback,
           onReadAutoClean: () => sidecar("read-auto-clean", "Read automatic cleanup setting", "readAutoClean", {}, false), onToggle: async () => {
           const result = await sidecar("toggle-auto-clean", "Toggle automatic worktree cleanup", "toggleAutoClean");
           if (typeof result?.data?.enabled === "boolean") finishOperation("toggle-auto-clean", `Automatic cleanup ${result.data.enabled ? "enabled" : "disabled"}.`);
           return result;
         }, onCli: cli }) : null,
-        topic === "factory-durability" ? h(FactoryDurability, { data: current.data }) : null,
-        topic === "agent-graph" ? h(AgentGraph, { data: current.data, viewState }) : null,
-        topic === "convergence-graph" ? h(ConvergenceGraph, { data: current.data, operation, feedback, onCli: cli }) : null,
-        topic === "sync" ? h(Sync, { data: current.data, bookmark: liveSnapshot.aggregate?.topics?.sync, viewState }) : null,
-        topic === "pipelines" ? h(Pipelines, { data: current.data, viewState }) : null,
-        topic === "checks" ? h(Checks, { data: current.data }) : null,
-        topic === "notifications" ? h(Notifications, { data: current.data, viewState, onNavigate: chooseTopic }) : null,
-        topic === "workflows" ? h(Workflows, { data: current.data, operation, feedback, onCli: cli, exactRun: workSource?.id }) : null,
-        topic === "presence" ? h(Presence, { data: current.data }) : null,
-        topic === "visual-evidence" ? h(VisualEvidence, { data: current.data, viewState, operation, feedback, onAction: (action, label, payload) => sidecar(`visual:${action}`, label, action, payload) }) : null,
-        topic === "catalog" ? h(Catalog, { data: current.data, initialKind: catalogKind, operation, feedback, onDetail: (id, label, action, payload) => sidecar(id, label, action, payload, false) }) : null,
-        topic === "setup-wizard" ? h(SetupWizard, { data: current.data, operation, feedback, initialStep: tourReturn, catalog: liveSnapshot.aggregate?.topics?.catalog, health: liveSnapshot.aggregate?.topics?.setupHealth,
+        topic === "factory-durability" ? h(FactoryDurability, { data: current.data as FactoryDurabilitySnapshot }) : null,
+        topic === "agent-graph" ? h(AgentGraph, { data: current.data as AgentGraphSnapshot, viewState }) : null,
+        topic === "convergence-graph" ? h(ConvergenceGraph, { data: current.data as ConvergenceSnapshot, operation, feedback, onCli: cli }) : null,
+        topic === "sync" ? h(Sync, { data: current.data as SyncSnapshot, bookmark: liveSnapshot.aggregate?.topics?.sync, viewState }) : null,
+        topic === "pipelines" ? h(Pipelines, { data: current.data as PipelinesSnapshot, viewState }) : null,
+        topic === "checks" ? h(Checks, { data: current.data as ChecksSnapshot }) : null,
+        topic === "notifications" ? h(Notifications, { data: current.data as NotificationsSnapshot, viewState, onNavigate: chooseTopic }) : null,
+        topic === "workflows" ? h(Workflows, { data: current.data as WorkflowsSnapshot, operation, feedback, onCli: cli, exactRun: workSource?.id }) : null,
+        topic === "presence" ? h(Presence, { data: current.data as PresenceSnapshot }) : null,
+        topic === "visual-evidence" ? h(VisualEvidence, { data: current.data as VisualEvidenceSnapshot, viewState, operation, feedback, onAction: (action, label, payload) => sidecar(`visual:${action}`, label, action, payload) }) : null,
+        topic === "catalog" ? h(Catalog, { data: current.data as CatalogSnapshot, initialKind: catalogKind, operation, feedback, onDetail: (id, label, action, payload) => sidecar(id, label, action, payload, false) }) : null,
+        topic === "setup-wizard" ? h(SetupWizard, { data: current.data as WizardFlow, operation, feedback, initialStep: tourReturn, catalog: liveSnapshot.aggregate?.topics?.catalog as CatalogSnapshot | null | undefined, health: liveSnapshot.aggregate?.topics?.setupHealth as SetupHealthSnapshot | null | undefined,
           onNavigate: (id, step, kind) => { setTourReturn(step); if (kind) setCatalogKind(kind); chooseTopic(id, null, true); }, onAction: (action, label, payload) => sidecar(`wizard:${action}`, label, action, payload,
           action === "runCredentialCeremony" || (action === "onboardingRun" && payload.apply === true)) }) : null,
         topic === "utilities" ? h(Utilities, { operation, feedback, onCli: cli }) : null) : null)));
   }
 
-  function DashboardContents({ model, send, busy }) {
-    const state = model.state;
-    const [drafts, setDrafts] = useState({});
+  /** Who and where a task dashboard is for: the viewer, the community and the work thread. */
+  type TaskDashboardScope = { viewer: string | undefined; origin: string; channelId: string; threadId: string | undefined };
+  /** The panel props Buzz gives a panel (PanelProps). */
+  type PanelProps = ComponentProps<Panel["component"]>;
+  function DashboardContents({ model, send, busy }: { model: DashboardModel; send: (answers: DashboardAnswer[]) => Promise<boolean>; busy: boolean }): ReactElement {
+    const state = model.state ?? {};
+    const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
     const questions = list(state.questions);
     const pending = new Map(list(model.pending).map(item => [item.questionId, item.answer]));
     const steps = list(state.steps);
     const now = Date.now();
-    const elapsed = time => Number.isFinite(Date.parse(time)) ? relativeTime(time, now) : "Time unknown";
+    const elapsed = (time: string | undefined) => Number.isFinite(Date.parse(time)) ? relativeTime(time, now) : "Time unknown";
     const stale = !state.finishedAt && now - Date.parse(state.updatedAt) > 15 * 60_000;
     const waits = list(state.waits);
     const blockers = list(state.blockers);
     const slow = steps.some(step => step.status === "doing" && now - Date.parse(step.startedAt) > 30 * 60_000);
     const blocked = blockers.some(item => !item.clearedAt) || waits.some(item => !item.clearedAt && Date.parse(item.until) < now);
-    const section = (title, rows, render) => rows.length ? h("section", { className: "el-deck-section" }, h("h3", null, title), h("ul", null, ...rows.map((row, index) => h("li", { key: row.id ?? index }, render(row))))) : null;
-    const text = value => typeof value === "string" ? value : "";
-    const href = value => { try { const u = new URL(value); return u.protocol === "https:" && !u.username && !u.password ? u.href : null; } catch { return null; } };
-    const link = (value, label) => href(value) ? h("a", { href: href(value), target: "_blank", rel: "noopener noreferrer" }, label) : label;
-    const ago = (label, value) => value && h("span", null, label, " ", h("time", { dateTime: value, title: value }, elapsed(value)));
+    const section = <Row extends { id?: string }>(title: string, rows: readonly Row[], render: (row: Row) => ReactNode) => rows.length ? h("section", { className: "el-deck-section" }, h("h3", null, title), h("ul", null, ...rows.map((row, index) => h("li", { key: row.id ?? index }, render(row))))) : null;
+    const text = (value: unknown) => typeof value === "string" ? value : "";
+    const href = (value: unknown) => { try { const u = new URL(String(value)); return u.protocol === "https:" && !u.username && !u.password ? u.href : null; } catch { return null; } };
+    const link = (value: unknown, label: ReactNode) => href(value) ? h("a", { href: href(value), target: "_blank", rel: "noopener noreferrer" }, label) : label;
+    const ago = (label: string, value: string | undefined) => value && h("span", null, label, " ", h("time", { dateTime: value, title: value }, elapsed(value)));
     const open = questions.filter(q => !q.answer && !pending.has(q.id));
     return h(React.Fragment, null,
       h("header", null, h("h2", null, state.title), state.context && h("p", null, state.context),
@@ -3282,10 +3314,10 @@ export function apply(ctx: HostContext): void {
       slow && h("p", { role: "status" }, "A step has been running for more than 30 minutes."),
       section("Steps", steps, step => h(React.Fragment, null, h("strong", null, step.title), " · ", step.status, step.detail && h("p", null, step.detail),
         step.doneWhen && h("p", null, "Done when ", step.doneWhen), step.issue && h(IssueLink, { issue: step.issue }),
-        list(step.history).length > 0 && h("details", null, h("summary", null, "Previous values"), ...step.history.map((entry, i) => h("p", { key: i }, [entry.at, entry.field, entry.value, entry.by].filter(Boolean).join(" · ")))))),
+        list(step.history).length > 0 && h("details", null, h("summary", null, "Previous values"), ...list(step.history).map((entry, i) => h("p", { key: i }, [entry.at, entry.field, entry.value, entry.by].filter(Boolean).join(" · ")))))),
       section("Questions", questions, q => h(React.Fragment, null, h("strong", null, q.question), h("p", null, "Default: ", q.default),
         q.answer ? h("p", null, "Answered: ", q.answer) : pending.has(q.id) ? h("p", null, "Waiting for agent pickup: ", pending.get(q.id)) :
-          h("label", null, "Your answer", h("input", { value: drafts[q.id] ?? "", disabled: busy, maxLength: 2000, onChange: e => setDrafts({ ...drafts, [q.id]: e.target.value }) })))),
+          h("label", null, "Your answer", h("input", { value: drafts[q.id] ?? "", disabled: busy, maxLength: 2000, onChange: (e: FieldChangeEvent<HTMLInputElement>) => setDrafts({ ...drafts, [q.id]: e.target.value }) })))),
       open.length > 0 && h("form", { onSubmit: async event => { event.preventDefault(); if (await send(open.map(q => ({ questionId: q.id, answer: drafts[q.id]?.trim() || "default", question: q.question, default: q.default })))) setDrafts({}); } },
         h("p", null, "Blank answers keep the displayed defaults."), h("button", { disabled: busy, type: "submit", className: "el-deck-strong" }, "Send answers to dashboard agent")),
       section("Stuck and waiting", [...blockers, ...waits], item => h(React.Fragment, null, item.what, " · ", item.clearedAt ? "Cleared" : item.until ? (Date.parse(item.until) < now ? "Overdue" : "Waiting") : "Blocked",
@@ -3298,21 +3330,21 @@ export function apply(ctx: HostContext): void {
       model.hosted && link(model.hosted, "Open original hosted dashboard"));
   }
 
-  function TaskDashboardPanel({ context, channelContext }) {
+  function TaskDashboardPanel({ context, channelContext }: PanelProps): ReactElement {
     const conn = useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot, ctx.relay.snapshot);
     const channelId = context?.channelId ?? channelContext?.channelId;
     const threadId = context?.rootId ?? channelContext?.threadId;
     if (conn.status !== "ready" || !channelId || !/^[0-9a-f]{64}$/.test(threadId ?? "")) return h("p", null, "Open a work thread to connect its task dashboard.");
-    const scope = { viewer: conn.session.viewer, origin: conn.scope.slice(0, -(conn.session.viewer.length + 1)), channelId, threadId };
+    const scope = { viewer: conn.session.viewer, origin: (conn.scope ?? "").slice(0, -((conn.session.viewer ?? "").length + 1)), channelId, threadId };
     return h(TaskDashboardView, { key: JSON.stringify([scope,conn.generation]), scope, generation: conn.generation });
   }
 
-  function TaskDashboardView({ scope, generation }) {
-    const [model, setModel] = useState(null);
-    const [choices, setChoices] = useState(null);
+  function TaskDashboardView({ scope, generation }: { scope: TaskDashboardScope; generation: number }): ReactElement {
+    const [model, setModel] = useState<DashboardModel | null>(null);
+    const [choices, setChoices] = useState<DashboardChoice[] | null | undefined>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
-    const active = useRef(null);
+    const active = useRef<AbortController | null>(null);
     useEffect(() => {
       void perform("read", {optional: true});
       return () => { active.current?.abort(); active.current = null; };
@@ -3321,7 +3353,7 @@ export function apply(ctx: HostContext): void {
       const conn = ctx.relay.snapshot();
       return conn.status === "ready" && conn.generation === generation && conn.session.viewer === scope.viewer && conn.scope === scope.origin + ":" + scope.viewer;
     }
-    async function perform(op, body = {}) {
+    async function perform(op: string, body: Readonly<Record<string, unknown>> = {}): Promise<boolean> {
       if (active.current || !current()) return false;
       const abort = new AbortController();
       active.current = abort;
@@ -3329,12 +3361,13 @@ export function apply(ctx: HostContext): void {
       try {
         const output = await runDeckProcess(host, [], { processId: "task-dashboard", input: JSON.stringify({ op, scope, ...body }) + "\n", signal: abort.signal, timeoutMs: 40_000, maxOutputLength: 2_097_152 });
         if (!current() || abort.signal.aborted) return false;
-        const data = JSON.parse(output);
+        // The task-dashboard helper's reply: a model, its choices, or an error, read as it always was.
+        const data = JSON.parse(output) as DashboardModel;
         if (data.error) throw new Error(data.error);
         if (op === "list") setChoices(data.items);
         else { setChoices(null); setModel(data); }
         return true;
-      } catch (e) { if (!abort.signal.aborted && current()) setError(e.message); return false; }
+      } catch (e) { if (!abort.signal.aborted && current()) setError(text(fieldOf(e, "message")) ?? ""); return false; }
       finally { if (active.current === abort) { active.current = null; if (!abort.signal.aborted) setBusy(false); } }
     }
     const connectionControls = h(React.Fragment, null,
@@ -3354,16 +3387,16 @@ export function apply(ctx: HostContext): void {
       model?.exportFile && h("p", { role: "status" }, "Offline copy saved on this machine ", h("code", { style: { overflowWrap: "anywhere" } }, model.exportFile)));
   }
 
-  function WorkbenchPanel({ channelContext }) {
+  function WorkbenchPanel({ channelContext }: PanelProps): ReactElement {
     const connection = useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot, ctx.relay.snapshot);
-    const { channelId, threadId } = channelContext ?? {};
+    const { channelId, threadId }: Partial<ChannelPanelContext> = channelContext ?? {};
     const hasDetails = useSyncExternalStore(ctx.panels?.subscribe ?? noSubscribe, () => Boolean(ctx.panels?.resolve?.(WORK_DETAILS_TARGET)));
-    const [detailStatus, setDetailStatus] = useState({ key: null, text: "" });
+    const [detailStatus, setDetailStatus] = useState<{ key: string | null; text: string }>({ key: null, text: "" });
     if (connection.status !== "ready") return h("p", { role: "status" }, "Connect to Buzz to open Workbench.");
     const key = JSON.stringify([channelId, threadId]);
     // The plan, checklist and evidence open as a tab beside this thread; the page does not change.
     function showDetails() {
-      const opened = ctx.panels.requestOpen({ target: WORK_DETAILS_TARGET, channelId, rootId: threadId });
+      const opened = ctx.panels.requestOpen({ target: WORK_DETAILS_TARGET, channelId: channelId ?? "", rootId: threadId });
       setDetailStatus({ key, text: opened ? "" : "Buzz could not open work details beside this thread." });
     }
     const sessionKey = JSON.stringify([connection.scope, connection.generation, channelId, threadId]);
@@ -3374,24 +3407,25 @@ export function apply(ctx: HostContext): void {
     const communityOrigin = connection.scope?.endsWith(suffix) ? connection.scope.slice(0, -suffix.length) : undefined;
     const sessionLink = workbenchRoute({ channelId, threadId, communityOrigin }) && { channelId, threadId, communityOrigin };
     return h("section", { "data-el-deck": "", "data-el-deck-workbench-panel": "", "aria-label": "Workbench for this thread" },
-      h("h2", null, h(WorkThreadTitle, { key: sessionKey, session: connection.session, row: { channelId, threadId }, fallback: `Thread ${threadId.slice(0, 8)}` })),
+      h("h2", null, h(WorkThreadTitle, { key: sessionKey, session: connection.session, row: { channelId: channelId ?? "", threadId }, fallback: `Thread ${threadId.slice(0, 8)}` })),
       h(SessionConversations, { key: sessionKey, session: connection.session, channelId, threadId }),
       h("div", { className: "el-deck-workbench-actions" },
-        h("button", { type: "button", onClick: () => ctx.panels.requestOpen({ target: "enrichlayer.deck:task-dashboard", channelId, rootId: threadId }) }, "Open task dashboard"),
+        h("button", { type: "button", onClick: () => ctx.panels.requestOpen({ target: "enrichlayer.deck:task-dashboard", channelId: channelId ?? "", rootId: threadId }) }, "Open task dashboard"),
         hasDetails ? h("button", { type: "button", "data-show-work-details": "", onClick: showDetails }, "Open checklist and evidence") : null,
         sessionLink ? h(CopyWorkbenchLink, { key: sessionKey, route: sessionLink }) : null),
       detailStatus.key === key && detailStatus.text ? h("p", { role: "alert" }, detailStatus.text) : null);
   }
-  function WorkbenchLauncher({ pressed, toggle, available }) {
+  function WorkbenchLauncher({ pressed, toggle, available }: ChannelLauncherProps): ReactElement {
     return h("button", { type: "button", "aria-pressed": pressed === true, title: "Show the workbench for the open thread",
       onClick: () => { if (available?.() !== false) toggle(WORKBENCH_PANEL_TARGET); } }, "Workbench");
   }
 
-  ctx.pages.register({ id: "operator", title: "Operator", icon: PAGE_ICON, primary: true, route: { version: 1, validate: readinessRoute }, component: DeckPage });
+  // Buzz hands route data as any JSON value; readinessRoute, workbenchRoute and unboundWorkbenchId check its fields.
+  ctx.pages.register({ id: "operator", title: "Operator", icon: PAGE_ICON, primary: true, route: { version: 1, validate: readinessRoute as (params: JsonValue) => boolean }, component: DeckPage });
   // Not primary, so it has no navigation slot; Buzz page search can still list it, where it shows the
   // work-thread index. It exists so posted session links still open their thread.
   ctx.pages.register({ id: "workbench", title: "Work thread", icon: PAGE_ICON,
-    route: { version: 1, validate: (params) => Boolean(workbenchRoute(params) || unboundWorkbenchId(params)) }, component: WorkThreadLinkPage });
+    route: { version: 1, validate: (params) => Boolean(workbenchRoute(params as RouteParams) || unboundWorkbenchId(params as RouteParams)) }, component: WorkThreadLinkPage });
   // Older hosts have no panel service; the Operator page still works there.
   ctx.panels?.register({ id: "task-dashboard", title: "Task dashboard", matches: target => target === "enrichlayer.deck:task-dashboard", component: TaskDashboardPanel });
   ctx.panels?.register({ id: "workbench", title: "Workbench", matches: (target) => target === WORKBENCH_PANEL_TARGET,

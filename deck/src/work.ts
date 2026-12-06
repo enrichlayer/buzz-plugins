@@ -36,7 +36,7 @@ export function workConversations(snapshot: ActivitySnapshot | null | undefined)
   return [...byThread.values()].sort((a, b) => b.at - a.at);
 }
 /** Whether route data opens Setup health (with a finding) or the Setup wizard. */
-export function readinessRoute(params: RouteParams | null | undefined): boolean {
+export function readinessRoute(params: RouteParams | null | undefined): params is RouteParams {
   if (!params || !["setup-health", "setup-wizard"].includes(params.topic)) return false;
   return Object.keys(params).every(key => key === "topic" || key === "finding") &&
     (params.finding === undefined || (params.topic === "setup-health" && typeof params.finding === "string" && /^[\w.-]{1,200}$/.test(params.finding)));
