@@ -5224,17 +5224,24 @@ function rosterHook(ctx) {
 			}
 		}
 		const [panel, setPanel] = useState(null);
-		const managed = isManaged(channel, scope);
+		const managedChannel = isManaged(channel, scope);
 		useEffect(() => {
-			if (!managed) return;
-			let active = true;
+			if (!managedChannel) return;
+			let active = true, loading = false;
+			const slow = setTimeout(() => {
+				if (active) setPanel((current) => current ?? { error: true });
+			}, 1e4);
 			async function load() {
+				if (loading) return;
+				loading = true;
 				try {
 					const data = parseJson(await ctx.host.runCommand("standup-roster"));
 					if (!isObject(data) || data.channel !== dailyId || !Array.isArray(data.rows) || data.date !== utcDay(/* @__PURE__ */ new Date())) throw Error();
 					if (active) setPanel(data);
 				} catch {
 					if (active) setPanel({ error: true });
+				} finally {
+					loading = false;
 				}
 			}
 			load();
@@ -5242,13 +5249,20 @@ function rosterHook(ctx) {
 			return () => {
 				active = false;
 				clearInterval(timer);
+				clearTimeout(slow);
 			};
 		}, [
-			managed,
+			managedChannel,
 			scope,
 			dailyId
 		]);
-		const rows = (managed ? panel?.rows ?? [] : (members ?? []).filter((id) => !profiles.get(id)?.isAgent).map((id) => ({
+		/** Control Panel's roster is shown. */
+		const managed = managedChannel && !!panel?.rows;
+		/** The channel's members are shown because Control Panel's roster cannot be read. */
+		const fallback = managedChannel && !!panel?.error;
+		/** Control Panel has not answered yet. */
+		const pending = managedChannel && !panel;
+		const rows = (managed ? panel?.rows ?? [] : pending ? [] : (members ?? []).filter((id) => !profiles.get(id)?.isAgent).map((id) => ({
 			id,
 			keys: [id],
 			name: profiles.get(id)?.name ?? id.slice(0, 12)
@@ -5300,19 +5314,23 @@ function rosterHook(ctx) {
 			rows,
 			mine: rows.find((r) => listIncludes(r.keys, session.viewer)),
 			managed,
+			fallback,
+			pending,
 			panel,
 			history,
 			members,
-			available: managed ? panel?.rows : members && history && !history.unavailable,
+			available: managed ? panel?.rows : !pending && members && history && !history.unavailable,
 			partial: managed ? panel?.partial : history?.partial || history?.unavailable
 		};
 	};
 }
 /** What the roster says while it has no rows to show (loading, or unavailable), or undefined once it has. */
-function rosterNotice({ available, managed, panel, history, members }) {
+function rosterNotice({ available, pending, history, members }) {
 	if (available) return;
-	return managed ? panel?.error ? "Control Panel requirements unavailable. Posting is still enabled." : "Loading Control Panel…" : history?.unavailable || !members ? "Roster unavailable" : "Loading posts…";
+	return pending ? "Loading Control Panel…" : history?.unavailable || !members ? "Roster unavailable" : "Loading posts…";
 }
+/** The line that says the channel's members stand in for Control Panel's roster. */
+var FALLBACK_NOTE = "Channel members. The required roster from Control Panel is unavailable.";
 // src/standard/shared-slots.ts
 /** Linear's IssuePreview component, for Standups. */
 var PREVIEW_KEY = Symbol.for("enrichlayer.linear.preview.v1");
@@ -5765,7 +5783,7 @@ function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }) {
 			className: "el-today-group",
 			"aria-label": title
 		}, h("h3", null, title + " · " + people.length), h("ul", null, people.map(row)));
-		return frame(h("header", { className: "el-today-head" }, h("h2", null, dayHeading(roster)), h("p", null, checkedIn.length + " of " + rows.length + " checked in", partial && " · Partial coverage")), openError && h("p", {
+		return frame(h("header", { className: "el-today-head" }, h("h2", null, dayHeading(roster)), h("p", null, checkedIn.length + " of " + rows.length + " checked in", partial && " · Partial coverage"), roster.fallback ? h("p", null, FALLBACK_NOTE) : null), openError && h("p", {
 			role: "alert",
 			className: "el-today-status"
 		}, openError), !rows.length && h("p", {
@@ -5989,7 +6007,7 @@ function apply(ctx) {
 	});
 	function DailyRoster({ session, channel, scope, setChecked }) {
 		const roster = useRoster(session, channel, scope);
-		const { now, rows, mine, managed, panel, available, partial } = roster;
+		const { now, rows, mine, managed, fallback, panel, available, partial } = roster;
 		useEffect(() => {
 			setChecked(!!mine?.first);
 		}, [!!mine?.first, setChecked]);
@@ -6007,7 +6025,7 @@ function apply(ctx) {
 			"data-el-linear": "",
 			className: "el-roster",
 			"aria-label": "Team status"
-		}, !available ? h("strong", { role: "status" }, rosterNotice(roster)) : h(React.Fragment, null, h("div", { className: "el-summary" }, h("strong", null, rows.filter((r) => r.first).length + " / " + rows.length + " checked in"), h("span", null, rows.filter((r) => r.last).length + " checked out"), h("span", null, blockers.length + " reported blockers"), disclosure(expanded, expand, expanded ? "Hide team ▴" : "View team ▾")), h("small", null, managed ? "Control Panel · Required team · " + panel?.date + " UTC · Buzz + Slack" : "Channel members · Local day · Buzz only", partial && " · Partial coverage"), blockers.map((r) => h("div", {
+		}, !available ? h("strong", { role: "status" }, rosterNotice(roster)) : h(React.Fragment, null, h("div", { className: "el-summary" }, h("strong", null, rows.filter((r) => r.first).length + " / " + rows.length + " checked in"), h("span", null, rows.filter((r) => r.last).length + " checked out"), h("span", null, blockers.length + " reported blockers"), disclosure(expanded, expand, expanded ? "Hide team ▴" : "View team ▾")), h("small", null, managed ? "Control Panel · Required team · " + panel?.date + " UTC · Buzz + Slack" : fallback ? FALLBACK_NOTE : "Channel members · Local day · Buzz only", partial && " · Partial coverage"), blockers.map((r) => h("div", {
 			key: r.id,
 			className: "el-alert"
 		}, h("strong", null, r.name + " · "), r.blocker)), expanded && h("div", null, h("input", {

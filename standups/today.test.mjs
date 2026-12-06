@@ -2,7 +2,7 @@
 // Buzz host: the action opens the panel beside the standups channel or falls back to the Standups page, and the panel
 // draws the page's roster (src/roster.ts) as Checked in and Not yet, each checked-in row revealing that standup.
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { after, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { url: "https://app.test/" });
@@ -224,7 +224,9 @@ test("Today panel: Vertical Int's managed roster from Control Panel, including a
     { host: { runCommand: () => new Promise(() => {}) } });
   assert.equal(loading.view.container.querySelector("[role=status]").textContent, "Loading Control Panel…");
   const failed = await panel({ status: "ready", scope, session: makeSession() }, { host: { runCommand: async () => { throw new Error("no access"); } } });
-  assert.equal(failed.view.container.querySelector("[role=status]").textContent, "Control Panel requirements unavailable. Posting is still enabled.");
+  // Control Panel unavailable: the channel's members, with a note (the fallback tests are in this file's end).
+  assert.equal(failed.view.container.querySelector("[role=status]"), null);
+  assert.equal(failed.view.container.querySelector(".el-today-head p + p").textContent, "Channel members. The required roster from Control Panel is unavailable.");
   const { view } = await panel({ status: "ready", scope, session: makeSession({ read: async () => [post("e-ana", VIEWER, standup(), 40)] }) },
     { host: { runCommand: async () => JSON.stringify(roster) } });
   const root = view.container;
@@ -401,5 +403,149 @@ test("header button: a Buzz that refuses or lacks channel launchers still gets t
   const view = await render(h(run.contributions["daily-form"].component, { session: connection.session, scope: SCOPE, channelId: DAILY }));
   await click([...view.container.querySelectorAll(".el-daily-tools > button")].at(-1));
   assert.deepEqual(requests, [{ target: TARGET, channelId: DAILY }]);
+  await view.unmount();
+});
+
+// ---- Control Panel unavailable: the channel's members stand in, on the panel and on the page -------------------
+const MANAGED_SCOPE = MANAGED_ORIGIN + ":" + VIEWER;
+const NOTE = "Channel members. The required roster from Control Panel is unavailable.";
+const CONTROL_PANEL = { channel: DAILY, date: "2026-12-05", rows: [
+  { id: "ana", keys: [VIEWER], name: "Ana Ruiz", first: NOW - 40 * 60 },
+  { id: "dee", keys: ["pk-dee"], name: "Dee Park" },
+] };
+/** A Control Panel command that counts its runs and answers as told. */
+function command(answer) {
+  const run = { count: 0, answer };
+  run.runCommand = (id) => { assert.equal(id, "standup-roster"); run.count++; return run.answer(); };
+  return run;
+}
+const managedSession = () => makeSession({ read: async () => MIXED });
+/** The page's summary, its caption and its status, once its reads settle. */
+async function page(options) {
+  const run = activate({ connection: { status: "ready", scope: MANAGED_SCOPE, session: managedSession() }, ...options });
+  const view = await render(h(run.pages.daily.component));
+  await flush();
+  const read = () => ({
+    summary: view.container.querySelector(".el-summary strong")?.textContent,
+    caption: view.container.querySelector(".el-roster > small")?.textContent,
+    status: view.container.querySelector(".el-roster [role=status]")?.textContent,
+  });
+  return { view, read };
+}
+const FALLBACKS = {
+  "the helper is missing (Buzz answers null)": async () => null,
+  "the command fails": async () => { throw new Error("exit 1"); },
+  "the answer is not JSON": async () => "oops",
+  "the answer is another channel's roster": async () => JSON.stringify({ ...CONTROL_PANEL, channel: "other" }),
+  "the answer has no rows": async () => JSON.stringify({ ...CONTROL_PANEL, rows: null }),
+};
+
+test("Control Panel unavailable: the panel shows the channel's members, with a note under the count", async () => {
+  for (const [name, answer] of Object.entries(FALLBACKS)) {
+    const { view } = await panel({ status: "ready", scope: MANAGED_SCOPE, session: managedSession() }, { host: command(answer) });
+    const root = view.container;
+    assert.equal(root.querySelector("[role=status]"), null, name);
+    assert.deepEqual(text(root, ".el-today-head p"), ["2 of 3 checked in", NOTE], name);
+    assert.deepEqual(groups(root), [["Checked in · 2", "Bo Lind", "Ana Ruiz (you)"], ["Not yet · 1", "Cy Moss"]], name);
+    assert.equal(root.querySelector("a.el-today-row").getAttribute("href"), "buzz://message/?channel=chan-daily&id=e-bo", name);
+    assert.equal(root.querySelector("h2").textContent, new RealDate(FIXED).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }), name);
+    await view.unmount();
+  }
+});
+
+test("Control Panel unavailable: the page shows its member roster with the same note in place of its caption", async () => {
+  for (const [name, answer] of Object.entries(FALLBACKS)) {
+    const { view, read } = await page({ host: command(answer) });
+    assert.deepEqual(read(), { summary: "2 / 3 checked in", caption: NOTE, status: undefined }, name);
+    await view.unmount();
+  }
+});
+
+test("Control Panel slow: loading while the first answer is on its way, then its roster; past 10 s the members stand in", async () => {
+  let answer;
+  const slow = command(() => new Promise((resolve) => { answer = resolve; }));
+  const { view } = await panel({ status: "ready", scope: MANAGED_SCOPE, session: managedSession() }, { host: slow });
+  assert.equal(view.container.querySelector("[role=status]").textContent, "Loading Control Panel…");
+  await act(async () => answer(JSON.stringify(CONTROL_PANEL)));
+  await flush();
+  assert.deepEqual(groups(view.container), [["Checked in · 1", "Ana Ruiz (you)"], ["Not yet · 1", "Dee Park"]]);
+  await view.unmount();
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  try {
+    const hanging = command(() => new Promise(() => {}));
+    const stuck = await panel({ status: "ready", scope: MANAGED_SCOPE, session: managedSession() }, { host: hanging });
+    await act(async () => mock.timers.tick(9999));
+    await flush();
+    assert.equal(stuck.view.container.querySelector("[role=status]").textContent, "Loading Control Panel…");
+    await act(async () => mock.timers.tick(1));
+    await flush();
+    assert.deepEqual(text(stuck.view.container, ".el-today-head p"), ["2 of 3 checked in", NOTE]);
+    // A command still running a minute later is not started again.
+    await act(async () => mock.timers.tick(60000 * 3));
+    assert.equal(hanging.count, 1);
+    await stuck.view.unmount();
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("Control Panel recovers: its roster replaces the members at the next minute, with no loading in between", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  try {
+    const flaky = command(async () => null);
+    const { view } = await panel({ status: "ready", scope: MANAGED_SCOPE, session: managedSession() }, { host: flaky });
+    assert.deepEqual(text(view.container, ".el-today-head p"), ["2 of 3 checked in", NOTE]);
+    flaky.answer = async () => JSON.stringify(CONTROL_PANEL);
+    const seen = [];
+    const observer = new window.MutationObserver(() => { if (view.container.querySelector("[role=status]")) seen.push("loading"); });
+    observer.observe(view.container, { childList: true, subtree: true });
+    await act(async () => mock.timers.tick(60000));
+    await flush();
+    observer.disconnect();
+    assert.deepEqual(seen, [], "no loading state between the members and Control Panel's roster");
+    assert.deepEqual(text(view.container, ".el-today-head p"), ["1 of 2 checked in"]);
+    assert.deepEqual(groups(view.container), [["Checked in · 1", "Ana Ruiz (you)"], ["Not yet · 1", "Dee Park"]]);
+    assert.equal(flaky.count, 2);
+    await view.unmount();
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("Control Panel failing: the command runs once at first and once a minute, as before", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  try {
+    const failing = command(async () => { throw new Error("exit 1"); });
+    const { view } = await panel({ status: "ready", scope: MANAGED_SCOPE, session: managedSession() }, { host: failing });
+    assert.equal(failing.count, 1);
+    for (let minute = 1; minute <= 3; minute++) {
+      await act(async () => mock.timers.tick(60000));
+      await flush();
+      assert.equal(failing.count, 1 + minute);
+    }
+    await view.unmount();
+    await act(async () => mock.timers.tick(60000 * 2));
+    assert.equal(failing.count, 4, "none after the panel closes");
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("Control Panel unavailable and the members unavailable too: Roster unavailable", async () => {
+  const unread = makeSession({ read: async () => { throw new Error("offline"); } });
+  const failedRead = await panel({ status: "ready", scope: MANAGED_SCOPE, session: unread }, { host: command(async () => null) });
+  assert.equal(failedRead.view.container.querySelector("[role=status]").textContent, "Roster unavailable");
+  assert.equal(failedRead.view.container.querySelector(".el-today-head"), null);
+  await failedRead.view.unmount();
+  const noMembers = makeSession({ read: async () => MIXED });
+  const listed = { channels: [{ id: DAILY, name: "team-daily", viewerMembership: { joined: true } }] };
+  noMembers.channels.list = () => listed;
+  const empty = await panel({ status: "ready", scope: MANAGED_SCOPE, session: noMembers }, { host: command(async () => null) });
+  assert.equal(empty.view.container.querySelector("[role=status]").textContent, "Roster unavailable");
+  await empty.view.unmount();
+  const run = activate({ connection: { status: "ready", scope: MANAGED_SCOPE, session: makeSession({ read: async () => { throw new Error("offline"); } }) }, host: command(async () => null) });
+  const view = await render(h(run.pages.daily.component));
+  await flush();
+  assert.equal(view.container.querySelector(".el-roster [role=status]").textContent, "Roster unavailable");
   await view.unmount();
 });

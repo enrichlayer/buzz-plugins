@@ -734,8 +734,10 @@ test("page: Control Panel roster for the managed community", async () => {
     const failing = pageHost({ connection: { scope: MANAGED_SCOPE }, read: async () => [], runCommand: () => answer });
     const failed = await render(h(failing.Page));
     await flush();
-    assert.equal(failed.container.querySelector("[role=status]").textContent,
-      "Control Panel requirements unavailable. Posting is still enabled.", name);
+    // Control Panel unavailable: the channel's members stand in, and the caption says so.
+    assert.equal(failed.container.querySelector("[role=status]"), null, name);
+    assert.equal(failed.container.querySelector(".el-roster > small").textContent,
+      "Channel members. The required roster from Control Panel is unavailable.", name);
     if (name === "not JSON") snapshot("managed: unavailable", failed.html());
     await failed.unmount();
     failing.run.dispose();
