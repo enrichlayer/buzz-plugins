@@ -8,6 +8,11 @@ mentions (such as `GRO-12`), and opens a Linear link in a panel beside the conve
 Buzz's sidebar lists your assigned issues that changed since you last caught up. The el-unfurl plugin, not this one,
 shows a link to a Linear issue in a message as the issue's key (such as `GRO-1476`).
 
+Once you have added a Linear key, an issue key written in a message (such as `GRO-9399`) becomes a link to that issue
+when its prefix is one of your workspace's team keys; it opens beside the conversation like a Linear link, though a
+right click shows your system's link menu rather than Buzz's. Keys in code, inside links, or part of a longer word are
+left as they are.
+
 With Ask agent turned on, your own agent running in this Buzz can read Linear for you and, only after you allow each
 change, move an issue, create one or add a comment.
 
