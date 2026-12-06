@@ -6,7 +6,8 @@ import { manifestProblems } from "../scripts/manifest-limits.mjs";
 
 const root = new URL("../", import.meta.url);
 const folders = readdirSync(root, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory() && existsSync(new URL(`${entry.name}/manifest.json`, root)))
+  // Not dot-folders: scripts/new-plugin.test.mjs makes a short-lived one with a manifest while this file runs.
+  .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "node_modules" && existsSync(new URL(`${entry.name}/manifest.json`, root)))
   .map((entry) => entry.name);
 
 test("every plugin manifest is one Buzz will load", () => {
