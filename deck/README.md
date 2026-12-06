@@ -20,11 +20,8 @@ el-deck command line and a few helpers. It adds:
 Open Operator from the navigation. Choose a view in its list; each view says where its data comes from, when the
 source last observed it, and whether that is current, stale or unavailable. Use Refresh to read it again.
 
-- Work points you to your decisions: Open Reviews opens the Reviews page, and permission requests are answered in
-  their threads, beside which Coding controls shows them. Team work lists the team's paused workflows and blocked
-  dispatch tasks. Below are your recent work threads. Work threads lists the threads where agents are working; each
-  opens in its conversation. Operator draws no other plugin's components: without Reviews or Coding controls, Work
-  says so in a sentence.
+- Work lists the review decisions and permission requests waiting for you, the team's blockers, and the work to
+  continue. Work threads lists the threads where agents are working; each opens in its conversation.
 - Setup health and the Setup wizard offer Open readiness, which opens EL Hub's readiness page, when EL Hub is there.
   Without EL Hub, Operator works the same, without that button.
 - Merge requests and Pipelines need a GitLab project: enter it as namespace/project and choose Load project.
@@ -59,10 +56,11 @@ durability, agent graph, convergence) that this version does not run.
 The plugin uses these Buzz services (`inject` in `src/index.ts`):
 
 - `react`: to draw the page, the panels and the Factory notices.
-- `pages`: to add the Operator and Work thread pages, and to see whether the Reviews and EL Hub pages are there
-  before offering a button that opens them.
-- `panels`: to add the Workbench and Task dashboard panels, and to see whether Coding controls' Work panel is there,
-  so a work thread opens with it beside.
+- `pages`: to add the Operator and Work thread pages, and to see whether EL Hub's page is there before offering
+  Open readiness.
+- `panels`: to add the Workbench and Task dashboard panels, and to show other Enrich Layer plugins' panels (review
+  and coding decisions, work details) when they are installed. Each is drawn so that a failure in it leaves only
+  that part out.
 - `host`: to run the programs above.
 - `navigation`: to open threads, channels, Linear issues, reviews and EL Hub.
 - `relay`: to read your channels, threads, profiles and agent activity.
