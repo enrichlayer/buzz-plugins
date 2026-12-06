@@ -1,7 +1,9 @@
-// Characterisation of Provision as shipped in plain JavaScript (e5699b6), kept unchanged when plugin.js became the
-// build of provision/src: what apply() registers and touches, every exported helper (table-driven), and the page's
-// markup in each state (signed out, no agent type, ready to check, checked, created, failed, repaired, errors), and its
-// actions (check, create, repair, Configure agents) against a fake native store and a fake Buzz navigation.
+// Characterisation of Provision: what apply() registers and touches, every exported helper (table-driven), and the
+// page's markup in each state (signed out, no community, no agent type, ready to check, checked, created, failed,
+// repaired, errors), and its actions (check, create, repair, Configure agents) against a fake of Buzz's agents service
+// (typed as src/features/agents/service.ts types it), a fake relay snapshot and a fake Buzz navigation. The markup was
+// recorded from the JavaScript plugin at e5699b6; since 1.1.0 the page has no relay field (the agents service works
+// only in the selected community) and says so in one line under the header.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -21,57 +23,56 @@ const { createRoot } = await import("react-dom/client");
 
 const plugin = await import("./plugin.js");
 const {
-  TEAM_SPEC, apply, inject, normalizeName, nativeInvoke, planProvisioning, provisionTeam, repairType,
+  TEAM_SPEC, apply, inject, normalizeName, planProvisioning, provisionTeam, repairType,
   resolveAgentType, targetFromSnapshot, VERSION,
 } = plugin;
+const PLUGIN_SOURCE = readFileSync(new URL("./plugin.js", import.meta.url), "utf8");
 
 const SHARED_CSS = readFileSync(new URL("../shared/buzz-components.css", import.meta.url), "utf8");
 const VIEWER = "a".repeat(64);
 const OTHER = "b".repeat(64);
 const RELAY = "https://community.example.invalid";
 const TYPE = "buzz.claude-code/claude-code";
-// Markup recorded from the JavaScript plugin at e5699b6 (<style> emptied; its text is checked by hash).
+const NO_SERVICE = "Buzz's agents service is not available, so Provision cannot check or create agents.";
+const CHANGED = "The selected community changed. Check again to create agents there.";
+// Markup recorded from the JavaScript plugin at e5699b6, as changed in 1.1.0 (<style> emptied; its text is checked by hash).
 const GOLDEN = {
   signedOut:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Select your Buzz community to check its team agents.</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input type=\"url\" placeholder=\"https://community.example\" value=\"\"/></label></details><h2 role=\"status\" style=\"min-height:1.5em\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input type=\"text\" data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\"/></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Select your Buzz community to check its team agents.</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><h2 role=\"status\" style=\"min-height:1.5em\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input type=\"text\" data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\"/></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
   styleSha256:
     "3205d0484bc91a7cb5d5f483c5d928cbd9e19cb8ed3fe99d178495461dff5bf9",
-  aliasCommunity:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · Choose a relay</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input type=\"url\" placeholder=\"https://community.example\" value=\"\"/></label></details><h2 role=\"status\" style=\"min-height:1.5em\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input type=\"text\" data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\"/></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
+  noCommunity:
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · No community selected</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><h2 role=\"status\" style=\"min-height:1.5em\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input type=\"text\" data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\"/></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
   noAgentType:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">No agent type is registered for this harness. Enable its plugin before creating agents.</p><details><summary>Use a different relay</summary><label>Relay address<input type=\"url\" placeholder=\"https://community.example\" value=\"\"/></label></details><h2 role=\"status\" style=\"min-height:1.5em\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input type=\"text\" data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\"/></label><button type=\"button\" data-testid=\"repair-pubkey-run\" disabled=\"\">Repair type to registered type</button></div></details></section>",
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">No agent type is registered for this harness. Enable its plugin before creating agents.</p><h2 role=\"status\" style=\"min-height:1.5em\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input type=\"text\" data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\"/></label><button type=\"button\" data-testid=\"repair-pubkey-run\" disabled=\"\">Repair type to registered type</button></div></details></section>",
   ready:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input type=\"url\" placeholder=\"https://community.example\" value=\"\"/></label></details><h2 role=\"status\" style=\"min-height:1.5em\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input type=\"text\" data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\"/></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><h2 role=\"status\" style=\"min-height:1.5em\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input type=\"text\" data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\"/></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
   requestedRole:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input type=\"url\" placeholder=\"https://community.example\" value=\"\"/></label></details><p>Check team agents to inspect Tools Sales in this community.</p><h2 role=\"status\" style=\"min-height:1.5em\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr tabindex=\"-1\" aria-label=\"Tools Sales\"><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input type=\"text\" data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\"/></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><p>Check team agents to inspect Tools Sales in this community.</p><h2 role=\"status\" style=\"min-height:1.5em\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr tabindex=\"-1\" aria-label=\"Tools Sales\"><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input type=\"text\" data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\"/></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
   readyLive:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input placeholder=\"https://community.example\" type=\"url\" value=\"\"></label></details><h2 role=\"status\" style=\"min-height: 1.5em;\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><h2 role=\"status\" style=\"min-height: 1.5em;\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
   checked:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input placeholder=\"https://community.example\" type=\"url\" value=\"\"></label></details><h2 role=\"status\" style=\"min-height: 1.5em;\">2 present · 2 to create</h2><div class=\"actions\"><button type=\"button\" data-testid=\"provision-check\">Check again</button><button type=\"button\" data-primary=\"\" data-testid=\"provision-run\">Create 2 missing agents</button><button type=\"button\">Configure agents</button></div><p class=\"meta\">To create · Tools Marketing, Tools Sales</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>present</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>buzz.claude-code/claude-code</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>present</td><td><details><summary>22222222…</summary><code>2222222222222222222222222222222222222222222222222222222222222222</code></details></td><td>claude-code<button type=\"button\" class=\"type-repair\" aria-label=\"Fix type for Tools Engineering to buzz.claude-code/claude-code\" data-testid=\"fix-type-engineering\">Fix type</button></td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>missing</td><td>—</td><td>—</td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><h2 role=\"status\" style=\"min-height: 1.5em;\">2 present · 2 to create</h2><div class=\"actions\"><button type=\"button\" data-testid=\"provision-check\">Check again</button><button type=\"button\" data-primary=\"\" data-testid=\"provision-run\">Create 2 missing agents</button><button type=\"button\">Configure agents</button></div><p class=\"meta\">To create · Tools Marketing, Tools Sales</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>present</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>buzz.claude-code/claude-code</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>present</td><td><details><summary>22222222…</summary><code>2222222222222222222222222222222222222222222222222222222222222222</code></details></td><td>claude-code<button type=\"button\" class=\"type-repair\" aria-label=\"Fix type for Tools Engineering to buzz.claude-code/claude-code\" data-testid=\"fix-type-engineering\">Fix type</button></td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>missing</td><td>—</td><td>—</td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
   created:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input placeholder=\"https://community.example\" type=\"url\" value=\"\"></label></details><h2 role=\"status\" style=\"min-height: 1.5em;\">1 agent created · 2 already present</h2><div class=\"actions\"><button type=\"button\" data-testid=\"provision-check\">Check again</button><button type=\"button\" data-primary=\"\" data-testid=\"provision-run\">Create 1 missing agent</button><button type=\"button\">Configure agents</button></div><p class=\"meta\">To create · Tools Sales</p><p role=\"alert\">1 of 4 roles were refused: relay refused</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>present</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>buzz.claude-code/claude-code</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>present</td><td><details><summary>22222222…</summary><code>2222222222222222222222222222222222222222222222222222222222222222</code></details></td><td>claude-code<button type=\"button\" class=\"type-repair\" aria-label=\"Fix type for Tools Engineering to buzz.claude-code/claude-code\" data-testid=\"fix-type-engineering\">Fix type</button></td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>created</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>buzz.claude-code/claude-code</td></tr><tr><td>sales</td><td>Tools Sales</td><td>failed</td><td>—</td><td>—<p role=\"alert\">relay refused</p></td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><h2 role=\"status\" style=\"min-height: 1.5em;\">1 agent created · 2 already present</h2><div class=\"actions\"><button type=\"button\" data-testid=\"provision-check\">Check again</button><button type=\"button\" data-primary=\"\" data-testid=\"provision-run\">Create 1 missing agent</button><button type=\"button\">Configure agents</button></div><p class=\"meta\">To create · Tools Sales</p><p role=\"alert\">1 of 4 roles were refused: relay refused</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>present</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>buzz.claude-code/claude-code</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>present</td><td><details><summary>22222222…</summary><code>2222222222222222222222222222222222222222222222222222222222222222</code></details></td><td>claude-code<button type=\"button\" class=\"type-repair\" aria-label=\"Fix type for Tools Engineering to buzz.claude-code/claude-code\" data-testid=\"fix-type-engineering\">Fix type</button></td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>created</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>buzz.claude-code/claude-code</td></tr><tr><td>sales</td><td>Tools Sales</td><td>failed</td><td>—</td><td>—<p role=\"alert\">relay refused</p></td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
   repaired:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input placeholder=\"https://community.example\" type=\"url\" value=\"\"></label></details><h2 role=\"status\" style=\"min-height: 1.5em;\">1 agent created · 2 already present</h2><div class=\"actions\"><button type=\"button\" data-testid=\"provision-check\">Check again</button><button type=\"button\" data-primary=\"\" data-testid=\"provision-run\">Create 1 missing agent</button><button type=\"button\">Configure agents</button></div><p class=\"meta\">To create · Tools Sales</p><p role=\"alert\">1 of 4 roles were refused: relay refused</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>present</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>buzz.claude-code/claude-code</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>present</td><td><details><summary>22222222…</summary><code>2222222222222222222222222222222222222222222222222222222222222222</code></details></td><td>buzz.claude-code/claude-code<span role=\"status\">Type fixed</span></td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>created</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>buzz.claude-code/claude-code</td></tr><tr><td>sales</td><td>Tools Sales</td><td>failed</td><td>—</td><td>—<p role=\"alert\">relay refused</p></td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><h2 role=\"status\" style=\"min-height: 1.5em;\">1 agent created · 2 already present</h2><div class=\"actions\"><button type=\"button\" data-testid=\"provision-check\">Check again</button><button type=\"button\" data-primary=\"\" data-testid=\"provision-run\">Create 1 missing agent</button><button type=\"button\">Configure agents</button></div><p class=\"meta\">To create · Tools Sales</p><p role=\"alert\">1 of 4 roles were refused: relay refused</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>present</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>buzz.claude-code/claude-code</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>present</td><td><details><summary>22222222…</summary><code>2222222222222222222222222222222222222222222222222222222222222222</code></details></td><td>buzz.claude-code/claude-code<span role=\"status\">Type fixed</span></td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>created</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>buzz.claude-code/claude-code</td></tr><tr><td>sales</td><td>Tools Sales</td><td>failed</td><td>—</td><td>—<p role=\"alert\">relay refused</p></td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
   present:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input placeholder=\"https://community.example\" type=\"url\" value=\"\"></label></details><h2 role=\"status\" style=\"min-height: 1.5em;\">All 4 agents already present</h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check again</button><button type=\"button\">Configure agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>present</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>buzz.claude-code/claude-code</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>present</td><td><details><summary>22222222…</summary><code>2222222222222222222222222222222222222222222222222222222222222222</code></details></td><td>buzz.claude-code/claude-code</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>present</td><td><details><summary>33333333…</summary><code>3333333333333333333333333333333333333333333333333333333333333333</code></details></td><td>buzz.claude-code/claude-code</td></tr><tr><td>sales</td><td>Tools Sales</td><td>present</td><td><details><summary>44444444…</summary><code>4444444444444444444444444444444444444444444444444444444444444444</code></details></td><td>buzz.claude-code/claude-code</td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><h2 role=\"status\" style=\"min-height: 1.5em;\">All 4 agents already present</h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check again</button><button type=\"button\">Configure agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>present</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>buzz.claude-code/claude-code</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>present</td><td><details><summary>22222222…</summary><code>2222222222222222222222222222222222222222222222222222222222222222</code></details></td><td>buzz.claude-code/claude-code</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>present</td><td><details><summary>33333333…</summary><code>3333333333333333333333333333333333333333333333333333333333333333</code></details></td><td>buzz.claude-code/claude-code</td></tr><tr><td>sales</td><td>Tools Sales</td><td>present</td><td><details><summary>44444444…</summary><code>4444444444444444444444444444444444444444444444444444444444444444</code></details></td><td>buzz.claude-code/claude-code</td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
   unavailable:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input placeholder=\"https://community.example\" type=\"url\" value=\"\"></label></details><h2 role=\"status\" style=\"min-height: 1.5em;\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check again</button></div><p role=\"alert\">This plugin needs the Buzz desktop app. The browser build has no native agent store, so nothing can be minted here.</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><h2 role=\"status\" style=\"min-height: 1.5em;\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check again</button></div><p role=\"alert\">This plugin needs the Buzz desktop app. The browser build has no native agent store, so nothing can be minted here.</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
   listFailed:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input placeholder=\"https://community.example\" type=\"url\" value=\"\"></label></details><h2 role=\"status\" style=\"min-height: 1.5em;\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><p role=\"alert\">store locked</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
-  typedRelay:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://typed.example.invalid</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input placeholder=\"https://community.example\" type=\"url\" value=\"https://typed.example.invalid\"></label></details><h2 role=\"status\" style=\"min-height: 1.5em;\"></h2><div class=\"actions\"><button type=\"button\" data-testid=\"provision-check\" data-primary=\"true\">Check team agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><h2 role=\"status\" style=\"min-height: 1.5em;\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><p role=\"alert\">store locked</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
   signedOutClick:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Select your Buzz community to check its team agents.</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input placeholder=\"https://community.example\" type=\"url\" value=\"\"></label></details><h2 role=\"status\" style=\"min-height: 1.5em;\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><p role=\"alert\">Sign in to Buzz first: provisioning mints an agent for the signed-in owner.</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Select your Buzz community to check its team agents.</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><h2 role=\"status\" style=\"min-height: 1.5em;\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><p role=\"alert\">Sign in to Buzz first: provisioning mints an agent for the signed-in owner.</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
   matched:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input placeholder=\"https://community.example\" type=\"url\" value=\"\"></label></details><h2 role=\"status\" style=\"min-height: 1.5em;\">1 present · 3 to create</h2><div class=\"actions\"><button type=\"button\" data-testid=\"provision-check\">Check again</button><button type=\"button\" data-primary=\"\" data-testid=\"provision-run\">Create 3 missing agents</button><button type=\"button\">Configure agents</button></div><p class=\"meta\">To create · Tools Engineering, Tools Marketing, Tools Sales</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>present</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>claude-code<button type=\"button\" class=\"type-repair\" aria-label=\"Fix type for Tools Orchestrator to buzz.claude-code/claude-code\" data-testid=\"fix-type-orchestrator\">Fix type</button></td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>missing</td><td>—</td><td>—</td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><p>Tools Orchestrator · claude-code</p><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><h2 role=\"status\" style=\"min-height: 1.5em;\">1 present · 3 to create</h2><div class=\"actions\"><button type=\"button\" data-testid=\"provision-check\">Check again</button><button type=\"button\" data-primary=\"\" data-testid=\"provision-run\">Create 3 missing agents</button><button type=\"button\">Configure agents</button></div><p class=\"meta\">To create · Tools Engineering, Tools Marketing, Tools Sales</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>present</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>claude-code<button type=\"button\" class=\"type-repair\" aria-label=\"Fix type for Tools Orchestrator to buzz.claude-code/claude-code\" data-testid=\"fix-type-orchestrator\">Fix type</button></td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>missing</td><td>—</td><td>—</td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><p>Tools Orchestrator · claude-code</p><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
   fixed:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input placeholder=\"https://community.example\" type=\"url\" value=\"\"></label></details><h2 role=\"status\" style=\"min-height: 1.5em;\">1 present · 3 to create</h2><div class=\"actions\"><button type=\"button\" data-testid=\"provision-check\">Check again</button><button type=\"button\" data-primary=\"\" data-testid=\"provision-run\">Create 3 missing agents</button><button type=\"button\">Configure agents</button></div><p class=\"meta\">To create · Tools Engineering, Tools Marketing, Tools Sales</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>present</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>buzz.claude-code/claude-code<span role=\"status\">Type fixed</span></td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>missing</td><td>—</td><td>—</td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><p>Tools Orchestrator · claude-code</p><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button><span role=\"status\">Type fixed</span></div></details></section>",
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><h2 role=\"status\" style=\"min-height: 1.5em;\">1 present · 3 to create</h2><div class=\"actions\"><button type=\"button\" data-testid=\"provision-check\">Check again</button><button type=\"button\" data-primary=\"\" data-testid=\"provision-run\">Create 3 missing agents</button><button type=\"button\">Configure agents</button></div><p class=\"meta\">To create · Tools Engineering, Tools Marketing, Tools Sales</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>present</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>buzz.claude-code/claude-code<span role=\"status\">Type fixed</span></td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>missing</td><td>—</td><td>—</td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><p>Tools Orchestrator · claude-code</p><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button><span role=\"status\">Type fixed</span></div></details></section>",
   failed:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input placeholder=\"https://community.example\" type=\"url\" value=\"\"></label></details><h2 role=\"status\" style=\"min-height: 1.5em;\">1 present · 3 to create</h2><div class=\"actions\"><button type=\"button\" data-testid=\"provision-check\">Check again</button><button type=\"button\" data-primary=\"\" data-testid=\"provision-run\">Create 3 missing agents</button><button type=\"button\">Configure agents</button></div><p class=\"meta\">To create · Tools Engineering, Tools Marketing, Tools Sales</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>present</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>buzz.claude-code/claude-code<span role=\"status\">Type fixed</span></td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>missing</td><td>—</td><td>—</td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button><span role=\"alert\">no such agent</span></div></details></section>",
-  checking:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input placeholder=\"https://community.example\" type=\"url\" value=\"\" disabled=\"\"></label></details><h2 role=\"status\" style=\"min-height: 1.5em;\">Checking team…</h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\" disabled=\"\" aria-busy=\"true\">Check team agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><h2 role=\"status\" style=\"min-height: 1.5em;\">1 present · 3 to create</h2><div class=\"actions\"><button type=\"button\" data-testid=\"provision-check\">Check again</button><button type=\"button\" data-primary=\"\" data-testid=\"provision-run\">Create 3 missing agents</button><button type=\"button\">Configure agents</button></div><p class=\"meta\">To create · Tools Engineering, Tools Marketing, Tools Sales</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>present</td><td><details><summary>11111111…</summary><code>1111111111111111111111111111111111111111111111111111111111111111</code></details></td><td>buzz.claude-code/claude-code<span role=\"status\">Type fixed</span></td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>missing</td><td>—</td><td>—</td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button><span role=\"alert\">no such agent</span></div></details></section>",
   creating:
-    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input placeholder=\"https://community.example\" type=\"url\" value=\"\" disabled=\"\"></label></details><h2 role=\"status\" style=\"min-height: 1.5em;\">Creating agents…</h2><div class=\"actions\"><button type=\"button\" data-testid=\"provision-check\" disabled=\"\">Check again</button><button type=\"button\" data-primary=\"\" data-testid=\"provision-run\" disabled=\"\" aria-busy=\"true\">Create 4 missing agents</button></div><p class=\"meta\">To create · Tools Orchestrator, Tools Engineering, Tools Marketing, Tools Sales</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>missing</td><td>—</td><td>—</td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
+    "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · https://community.example.invalid</p></div></header><p class=\"meta\">Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.</p><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><h2 role=\"status\" style=\"min-height: 1.5em;\">Creating agents…</h2><div class=\"actions\"><button type=\"button\" data-testid=\"provision-check\" disabled=\"\">Check again</button><button type=\"button\" data-primary=\"\" data-testid=\"provision-run\" disabled=\"\" aria-busy=\"true\">Create 4 missing agents</button></div><p class=\"meta\">To create · Tools Orchestrator, Tools Engineering, Tools Marketing, Tools Sales</p><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>missing</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>missing</td><td>—</td><td>—</td></tr></tbody></table><small class=\"meta\">Last checked TIME.</small><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\" type=\"text\"></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
 };
 
 const key = (n) => String(n).repeat(64).slice(0, 64);
@@ -81,10 +82,10 @@ const key = (n) => String(n).repeat(64).slice(0, 64);
 
 test("exported names", () => {
   assert.deepEqual(Object.keys(plugin).sort(), [
-    "TEAM_SPEC", "VERSION", "apply", "inject", "nativeInvoke", "normalizeName", "planProvisioning", "provisionTeam",
+    "TEAM_SPEC", "VERSION", "apply", "inject", "normalizeName", "planProvisioning", "provisionTeam",
     "repairType", "resolveAgentType", "targetFromSnapshot",
   ]);
-  assert.deepEqual(inject, ["react", "pages", "navigation"]);
+  assert.deepEqual(inject, ["react", "pages", "navigation", "agents", "relay"]);
   assert.match(VERSION, /^\d+\.\d+\.\d+$/);
   assert.deepEqual(TEAM_SPEC, [
     { role: "orchestrator", name: "Tools Orchestrator", harness: "claude-code" },
@@ -95,16 +96,62 @@ test("exported names", () => {
 });
 
 /**
- * A Buzz ctx that records every property read on it and every page registered. `agents` is the agent service (types
- * only; `null` for none), offered as ctx.agents or only through ctx.reflect.get("agents"); `community` is the
- * communityReader.
+ * Buzz's agents service (`Agents`, src/features/agents/service.ts), the part Provision uses: `types()`, `snapshot()`
+ * (`{ status, agents, ... }`, the selected community's agents), `find(pubkey)`, `create({ type, name, community })`
+ * resolving with the new `Agent`, and `retype(key, type)` resolving with the settings that stayed behind. Every call
+ * is logged; `refuse` maps an agent name (create) or a membership key (retype) to what the call rejects with. A
+ * created agent joins the list, as the service's refresh does.
  */
-function fakeCtx({ types = [{ key: TYPE }], agentsOn = "ctx", community, open } = {}) {
+function fakeAgents({
+  agents = [],
+  types = [{ key: TYPE }],
+  status = "ready",
+  error,
+  refuse = {},
+  dropped = [],
+  created = (input, n) => ({
+    key: key(n), pubkey: key(n), name: input.name, type: input.type, owner: VIEWER,
+    relay: "wss://community.example.invalid", place: "here",
+  }),
+} = {}) {
+  const calls = [];
+  let n = 0;
+  const list = [...agents];
+  const service = {
+    calls,
+    types: () => types,
+    snapshot() {
+      calls.push(["snapshot"]);
+      return { status, agents: list, running: [], interrupted: [], teams: [], ...(error === undefined ? {} : { error }) };
+    },
+    find: (pubkey) => list.find((entry) => entry.pubkey === pubkey),
+    async create(input) {
+      calls.push(["create", input]);
+      if (refuse[input.name]) throw refuse[input.name];
+      n += 1;
+      const agent = created(input, n);
+      list.push(agent);
+      return agent;
+    },
+    async retype(agentKey, type) {
+      calls.push(["retype", agentKey, type]);
+      if (refuse[agentKey]) throw refuse[agentKey];
+      return dropped;
+    },
+  };
+  return service;
+}
+
+/**
+ * A Buzz ctx that records every property read on it and every page registered. `agents` is the agents service
+ * (`null` for none), `relay` the relay service (`null` for none) and `open` Buzz navigation's open (`null` for no
+ * navigation). `reflect` is offered so a test sees that the page never needs it.
+ */
+function fakeCtx({ agents = fakeAgents(), relay = signedIn(), open } = {}) {
   const accessed = [];
   const pages = [];
   const reflected = [];
   const opened = [];
-  const agents = types === null ? undefined : { types: () => types };
   const base = {
     react: React,
     pages: { register: (page) => pages.push(page) },
@@ -117,13 +164,12 @@ function fakeCtx({ types = [{ key: TYPE }], agentsOn = "ctx", community, open } 
     reflect: {
       get: (name) => {
         reflected.push(name);
-        if (name === "communityReader") return community;
-        if (name === "agents") return agentsOn === "reflect" ? agents : undefined;
         return undefined;
       },
     },
+    agents: agents ?? undefined,
+    relay: relay ?? undefined,
   };
-  if (agentsOn === "ctx") base.agents = agents;
   const ctx = new Proxy(base, {
     get(target, prop) {
       accessed.push(prop);
@@ -133,8 +179,9 @@ function fakeCtx({ types = [{ key: TYPE }], agentsOn = "ctx", community, open } 
   return { ctx, accessed, pages, reflected, opened };
 }
 
+/** Buzz's relay service (`RelayData`), whose snapshot names the signed-in viewer and the selected community. */
 const signedIn = (overrides = {}) => ({
-  snapshot: () => ({ viewer: VIEWER, selected: RELAY, memberships: [{ id: RELAY }], ...overrides }),
+  snapshot: () => ({ status: "ready", generation: 1, origin: RELAY, viewer: VIEWER, session: {}, ...overrides }),
 });
 
 test("apply announces its version, reads react and pages, and registers one page", () => {
@@ -376,113 +423,63 @@ test("planProvisioning: owner, relay, deletion, pubkey and name matching, type m
 
 test("targetFromSnapshot", () => {
   const signIn = "Sign in to Buzz first: provisioning mints an agent for the signed-in owner.";
-  const choose = "Choose a community whose address is a relay URL, or type the relay address.";
+  const select = "Select a community in Buzz to check its team agents.";
+  const connect = "Connect to this community in Buzz first.";
   const cases = [
-    [undefined, undefined, { error: signIn }],
-    [null, undefined, { error: signIn }],
-    [{}, undefined, { error: signIn }],
-    [{ viewer: VIEWER.toUpperCase(), selected: RELAY }, undefined, { error: signIn }],
-    [{ viewer: VIEWER.slice(1), selected: RELAY }, undefined, { error: signIn }],
-    [{ viewer: 7, selected: RELAY }, undefined, { error: signIn }],
-    [{ viewer: VIEWER, selected: RELAY }, undefined, { owner: VIEWER, relay: RELAY }],
-    [{ viewer: VIEWER, selected: "HTTP://Community.example.invalid/path" }, undefined, { owner: VIEWER, relay: "HTTP://Community.example.invalid/path" }],
-    [{ viewer: VIEWER, selected: null, memberships: [{ id: RELAY }] }, undefined, { owner: VIEWER, relay: RELAY }],
-    [{ viewer: VIEWER, memberships: [{ id: "local-alias" }] }, undefined, { owner: VIEWER, error: choose }],
-    [{ viewer: VIEWER, selected: "local-alias", memberships: [{ id: RELAY }] }, undefined, { owner: VIEWER, error: choose }],
-    [{ viewer: VIEWER, selected: "wss://community.example.invalid" }, undefined, { owner: VIEWER, error: choose }],
-    [{ viewer: VIEWER, selected: "https://has space.invalid" }, undefined, { owner: VIEWER, error: choose }],
-    [{ viewer: VIEWER }, undefined, { owner: VIEWER, error: choose }],
-    [{ viewer: VIEWER, memberships: [] }, undefined, { owner: VIEWER, error: choose }],
-    [{ viewer: VIEWER, selected: "local-alias" }, "https://typed.example.invalid", { owner: VIEWER, relay: "https://typed.example.invalid" }],
-    [{ viewer: VIEWER, selected: RELAY }, "https://typed.example.invalid", { owner: VIEWER, relay: "https://typed.example.invalid" }],
-    [{ viewer: VIEWER, selected: RELAY }, "", { owner: VIEWER, relay: RELAY }],
-    [{ viewer: VIEWER, selected: RELAY }, "typed.example.invalid", { owner: VIEWER, relay: RELAY }],
-    [{ viewer: VIEWER, selected: "local-alias" }, "ftp://typed.example.invalid", { owner: VIEWER, error: choose }],
+    [undefined, { error: signIn }],
+    [null, { error: signIn }],
+    [{}, { error: signIn }],
+    [{ status: "ready", viewer: VIEWER.toUpperCase(), origin: RELAY }, { error: signIn }],
+    [{ status: "ready", viewer: VIEWER.slice(1), origin: RELAY }, { error: signIn }],
+    [{ status: "ready", viewer: 7, origin: RELAY }, { error: signIn }],
+    [{ status: "disconnected" }, { error: signIn }],
+    [{ status: "ready", viewer: VIEWER, origin: RELAY }, { owner: VIEWER, relay: RELAY }],
+    [{ status: "connecting", viewer: VIEWER, origin: RELAY }, { owner: VIEWER, relay: RELAY }],
+    [{ status: "error", viewer: VIEWER, origin: RELAY }, { owner: VIEWER, relay: RELAY }],
+    [{ viewer: VIEWER, origin: "HTTP://Community.example.invalid:8443" }, { owner: VIEWER, relay: "HTTP://Community.example.invalid:8443" }],
+    [{ status: "disconnected", viewer: VIEWER, origin: RELAY }, { owner: VIEWER, relay: RELAY, error: connect }],
+    [{ status: "ready", viewer: VIEWER }, { owner: VIEWER, error: select }],
+    [{ status: "ready", viewer: VIEWER, origin: "" }, { owner: VIEWER, error: select }],
+    [{ status: "ready", viewer: VIEWER, origin: "local-alias" }, { owner: VIEWER, error: select }],
+    [{ status: "ready", viewer: VIEWER, origin: "wss://community.example.invalid" }, { owner: VIEWER, error: select }],
+    [{ status: "ready", viewer: VIEWER, origin: "https://has space.invalid" }, { owner: VIEWER, error: select }],
   ];
-  for (const [snapshot, override, expected] of cases) {
-    const result = targetFromSnapshot(snapshot, override);
-    assert.deepEqual(result, expected, JSON.stringify([snapshot, override]));
+  for (const [snapshot, expected] of cases) {
+    const result = targetFromSnapshot(snapshot);
+    assert.deepEqual(result, expected, JSON.stringify(snapshot));
     assert.deepEqual(Object.keys(result), Object.keys(expected), "key order");
   }
 });
 
-test("nativeInvoke: the Tauri internals' invoke, bound, or undefined", async () => {
-  delete window.__TAURI_INTERNALS__;
-  assert.equal(nativeInvoke(), undefined);
-  window.__TAURI_INTERNALS__ = {};
-  assert.equal(nativeInvoke(), undefined);
-  window.__TAURI_INTERNALS__ = { invoke: "not a function" };
-  assert.equal(nativeInvoke(), undefined);
-  const internals = {
-    calls: [],
-    invoke(command, args) {
-      this.calls.push([command, args]);
-      return Promise.resolve("done");
-    },
-  };
-  window.__TAURI_INTERNALS__ = internals;
-  const invoke = nativeInvoke();
-  assert.equal(typeof invoke, "function");
-  assert.notEqual(invoke, internals.invoke);
-  assert.equal(await invoke("app_agent_list", { a: 1 }), "done");
-  assert.deepEqual(internals.calls, [["app_agent_list", { a: 1 }]]);
-  delete window.__TAURI_INTERNALS__;
-  const savedWindow = globalThis.window;
-  delete globalThis.window;
-  try {
-    assert.equal(nativeInvoke(), undefined);
-  } finally {
-    globalThis.window = savedWindow;
-  }
-});
-
-/** A native agent store: app_agent_list, app_agent_create, app_agent_set_type, with a call log and refusals. */
-function fakeStore({ agents = [], refuse = {}, listError, created = (args, n) => ({ pubkey: key(n), name: args.name, type: args.agentType }) } = {}) {
-  const calls = [];
-  let n = 0;
-  const invoke = async (command, args) => {
-    calls.push(args === undefined ? [command] : [command, args]);
-    if (command === "app_agent_list" || command === "custom_list") {
-      if (listError) throw listError;
-      return agents;
-    }
-    if (command === "app_agent_create" || command === "custom_create") {
-      if (refuse[args.name]) throw refuse[args.name];
-      n += 1;
-      return created(args, n);
-    }
-    if (command === "app_agent_set_type" || command === "custom_set_type") {
-      if (refuse[args.pubkey]) throw refuse[args.pubkey];
-      return null;
-    }
-    throw new Error(`unexpected ${command}`);
-  };
-  return { invoke, calls };
-}
-
-test("provisionTeam: no desktop app, no agent type", async () => {
+test("provisionTeam: no agents service, no desktop app, no agent type", async () => {
   assert.deepEqual(await provisionTeam({ spec: TEAM_SPEC, owner: VIEWER, relay: RELAY, agentType: TYPE }), {
+    status: "unavailable",
+    error: NO_SERVICE,
+    rows: [],
+  });
+  const browser = fakeAgents({ status: "unavailable" });
+  assert.deepEqual(await provisionTeam({ spec: TEAM_SPEC, agents: browser, owner: VIEWER, relay: RELAY, agentType: TYPE }), {
     status: "unavailable",
     error: "This plugin needs the Buzz desktop app. The browser build has no native agent store, so nothing can be minted here.",
     rows: [],
   });
-  const { invoke, calls } = fakeStore();
+  const agents = fakeAgents();
   const blocked = {
     status: "blocked",
     error: "The app registered no agent type for this harness, so a new agent could not run. Enable the plugin that provides it in Settings, then press again.",
     rows: [],
   };
-  assert.deepEqual(await provisionTeam({ spec: TEAM_SPEC, invoke, owner: VIEWER, relay: RELAY, agentType: null }), blocked);
-  assert.deepEqual(await provisionTeam({ spec: TEAM_SPEC, invoke, owner: VIEWER, relay: RELAY, agentType: "" }), blocked);
-  assert.deepEqual(calls, []);
+  assert.deepEqual(await provisionTeam({ spec: TEAM_SPEC, agents, owner: VIEWER, relay: RELAY, agentType: null }), blocked);
+  assert.deepEqual(await provisionTeam({ spec: TEAM_SPEC, agents, owner: VIEWER, relay: RELAY, agentType: "" }), blocked);
+  assert.deepEqual(agents.calls, [["snapshot"], ["snapshot"]], "read, never written");
 });
 
 test("provisionTeam: inspect only reports present and missing rows, and creates nothing", async () => {
-  const { invoke, calls } = fakeStore({
+  const agents = fakeAgents({
     agents: [agent({ name: "Tools Orchestrator" }), agent({ name: "Tools Engineering", pubkey: key(2), type: "claude-code" })],
   });
-  const result = await provisionTeam({ spec: TEAM_SPEC, invoke, owner: VIEWER, relay: RELAY, agentType: TYPE, inspectOnly: true });
-  assert.deepEqual(calls, [["app_agent_list"]]);
+  const result = await provisionTeam({ spec: TEAM_SPEC, agents, owner: VIEWER, relay: RELAY, agentType: TYPE, inspectOnly: true });
+  assert.deepEqual(agents.calls, [["snapshot"]]);
   assert.deepEqual(result, {
     status: "checked",
     rows: [
@@ -492,26 +489,26 @@ test("provisionTeam: inspect only reports present and missing rows, and creates 
       { role: "sales", name: "Tools Sales", harness: "claude-code", state: "missing" },
     ],
   });
-  const noType = await provisionTeam({ spec: TEAM_SPEC, invoke, owner: VIEWER, relay: RELAY, agentType: null, inspectOnly: true });
+  const noType = await provisionTeam({ spec: TEAM_SPEC, agents, owner: VIEWER, relay: RELAY, agentType: null, inspectOnly: true });
   assert.equal(noType.status, "checked");
   assert.deepEqual(noType.rows.map((r) => [r.role, r.state, r.mismatch]), [
     ["orchestrator", "present", false], ["engineering", "present", false], ["marketing", "missing", undefined], ["sales", "missing", undefined],
   ]);
 });
 
-test("provisionTeam: creates approved missing roles, reports refusals, keeps unapproved ones missing", async () => {
-  const { invoke, calls } = fakeStore({
+test("provisionTeam: creates approved missing roles through agents.create, reports refusals, keeps unapproved ones missing", async () => {
+  const agents = fakeAgents({
     agents: [agent({ name: "Tools Orchestrator" })],
     refuse: { "Tools Sales": "relay refused" },
   });
   const result = await provisionTeam({
-    spec: TEAM_SPEC, invoke, owner: VIEWER, relay: RELAY, agentType: TYPE,
+    spec: TEAM_SPEC, agents, owner: VIEWER, relay: RELAY, agentType: TYPE,
     approvedRoles: new Set(["engineering", "sales"]),
   });
-  assert.deepEqual(calls, [
-    ["app_agent_list"],
-    ["app_agent_create", { destination: RELAY, owner: VIEWER, agentType: TYPE, name: "Tools Engineering" }],
-    ["app_agent_create", { destination: RELAY, owner: VIEWER, agentType: TYPE, name: "Tools Sales" }],
+  assert.deepEqual(agents.calls, [
+    ["snapshot"],
+    ["create", { type: TYPE, name: "Tools Engineering", community: RELAY }],
+    ["create", { type: TYPE, name: "Tools Sales", community: RELAY }],
   ]);
   assert.deepEqual(result, {
     status: "partial",
@@ -525,56 +522,70 @@ test("provisionTeam: creates approved missing roles, reports refusals, keeps una
   });
 });
 
-test("provisionTeam: every role created; fields the store leaves out fall back; custom command names", async () => {
-  const { invoke, calls } = fakeStore({ created: (args, n) => (n === 1 ? null : n === 2 ? {} : { pubkey: key(n), name: `Named ${n}`, type: "t" }) });
-  const result = await provisionTeam({
-    spec: TEAM_SPEC, invoke, owner: VIEWER, relay: RELAY, agentType: TYPE, create: "custom_create", list: "custom_list",
-  });
-  assert.deepEqual(calls.map((c) => c[0]), ["custom_list", "custom_create", "custom_create", "custom_create", "custom_create"]);
+test("provisionTeam: every role created; the rows show what the service made", async () => {
+  const agents = fakeAgents({ created: (input, n) => ({ key: key(n), pubkey: key(n), name: `Named ${n}`, type: "t", owner: VIEWER, relay: RELAY, place: "here" }) });
+  const result = await provisionTeam({ spec: TEAM_SPEC, agents, owner: VIEWER, relay: RELAY, agentType: TYPE });
+  assert.deepEqual(agents.calls.map((c) => c[0]), ["snapshot", "create", "create", "create", "create"]);
   assert.deepEqual(result, {
     status: "ok",
-    rows: [
-      { role: "orchestrator", name: "Tools Orchestrator", pubkey: undefined, type: TYPE, state: "created" },
-      { role: "engineering", name: "Tools Engineering", pubkey: undefined, type: TYPE, state: "created" },
-      { role: "marketing", name: "Named 3", pubkey: key(3), type: "t", state: "created" },
-      { role: "sales", name: "Named 4", pubkey: key(4), type: "t", state: "created" },
-    ],
+    rows: TEAM_SPEC.map((role, i) => ({ role: role.role, name: `Named ${i + 1}`, pubkey: key(i + 1), type: "t", state: "created" })),
     error: undefined,
   });
   assert.ok("error" in result, "error key present when undefined");
 });
 
-test("provisionTeam: several refusals count against the spec and quote the first; a list failure rejects", async () => {
-  const { invoke } = fakeStore({ refuse: { "Tools Orchestrator": new Error("no key"), "Tools Sales": "later" } });
-  const result = await provisionTeam({ spec: TEAM_SPEC, invoke, owner: VIEWER, relay: RELAY, agentType: TYPE });
+test("provisionTeam: a community switched mid-run refuses the remaining roles instead of creating them there", async () => {
+  const agents = fakeAgents();
+  let selected = 2;
+  const result = await provisionTeam({
+    spec: TEAM_SPEC, agents, owner: VIEWER, relay: RELAY, agentType: TYPE, stillSelected: () => selected-- > 0,
+  });
+  assert.deepEqual(agents.calls.map((c) => c[0]), ["snapshot", "create", "create"]);
+  assert.deepEqual(result.rows.map((r) => [r.role, r.state, r.error]), [
+    ["orchestrator", "created", undefined], ["engineering", "created", undefined],
+    ["marketing", "failed", CHANGED], ["sales", "failed", CHANGED],
+  ]);
+  assert.equal(result.error, `2 of 4 roles were refused: ${CHANGED}`);
+});
+
+test("provisionTeam: several refusals count against the spec and quote the first; a list that is loading or failed rejects", async () => {
+  const agents = fakeAgents({ refuse: { "Tools Orchestrator": new Error("no key"), "Tools Sales": "later" } });
+  const result = await provisionTeam({ spec: TEAM_SPEC, agents, owner: VIEWER, relay: RELAY, agentType: TYPE });
   assert.equal(result.status, "partial");
   assert.equal(result.error, "2 of 4 roles were refused: Error: no key");
   assert.deepEqual(result.rows.map((r) => [r.role, r.state]), [
     ["orchestrator", "failed"], ["engineering", "created"], ["marketing", "created"], ["sales", "failed"],
   ]);
-  const failing = fakeStore({ listError: new Error("store locked") });
-  await assert.rejects(provisionTeam({ spec: TEAM_SPEC, invoke: failing.invoke, owner: VIEWER, relay: RELAY, agentType: TYPE }), /store locked/);
-  // A store that answers nothing is an empty store.
-  const empty = await provisionTeam({ spec: TEAM_SPEC, invoke: async () => undefined, owner: VIEWER, relay: RELAY, agentType: TYPE, inspectOnly: true });
-  assert.deepEqual(empty.rows.map((r) => r.state), ["missing", "missing", "missing", "missing"]);
+  const failing = fakeAgents({ status: "error", error: "store locked" });
+  await assert.rejects(provisionTeam({ spec: TEAM_SPEC, agents: failing, owner: VIEWER, relay: RELAY, agentType: TYPE }), { message: "store locked" });
+  const unexplained = fakeAgents({ status: "error" });
+  await assert.rejects(provisionTeam({ spec: TEAM_SPEC, agents: unexplained, owner: VIEWER, relay: RELAY, agentType: TYPE, inspectOnly: true }), { message: "Buzz could not read its agent list." });
+  const loading = fakeAgents({ status: "loading" });
+  await assert.rejects(provisionTeam({ spec: TEAM_SPEC, agents: loading, owner: VIEWER, relay: RELAY, agentType: TYPE, inspectOnly: true }), { message: "Buzz is still loading its agents. Check again in a moment." });
+  assert.deepEqual([...failing.calls, ...loading.calls].map((c) => c[0]), ["snapshot", "snapshot"], "nothing created");
 });
 
-test("repairType", async () => {
-  await assert.rejects(repairType({ pubkey: key(1), agentType: TYPE }), { message: "This plugin needs the Buzz desktop app." });
-  const { invoke, calls } = fakeStore({ refuse: { [key(7)]: new Error("unknown agent") } });
-  await assert.rejects(repairType({ invoke, pubkey: key(1), agentType: null }), { message: "No agent type was resolved, so nothing was changed." });
-  await assert.rejects(repairType({ invoke, pubkey: key(1), agentType: "" }), { message: "No agent type was resolved, so nothing was changed." });
+test("repairType: through agents.retype, by the selected community's membership or the home key", async () => {
+  await assert.rejects(repairType({ pubkey: key(1), agentType: TYPE }), { message: NO_SERVICE });
+  const agents = fakeAgents({
+    agents: [agent({ pubkey: key(1), key: `${key(1)}@community.example.invalid` })],
+    refuse: { [key(7)]: new Error("Refused mid-turn") },
+    dropped: ["instructions"],
+  });
+  await assert.rejects(repairType({ agents, pubkey: key(1), agentType: null }), { message: "No agent type was resolved, so nothing was changed." });
+  await assert.rejects(repairType({ agents, pubkey: key(1), agentType: "" }), { message: "No agent type was resolved, so nothing was changed." });
   for (const bad of [undefined, null, "", "abc", key(1).slice(1), `${key(1)}0`, "g".repeat(64)]) {
-    await assert.rejects(repairType({ invoke, pubkey: bad, agentType: TYPE }), { message: "Enter the agent's full public key: 64 hex characters." }, String(bad));
+    await assert.rejects(repairType({ agents, pubkey: bad, agentType: TYPE }), { message: "Enter the agent's full public key: 64 hex characters." }, String(bad));
   }
-  assert.deepEqual(calls, []);
-  assert.deepEqual(await repairType({ invoke, pubkey: key(1), agentType: TYPE }), { pubkey: key(1), agentType: TYPE });
-  assert.deepEqual(await repairType({ invoke, pubkey: "ABCDEF".padEnd(64, "0"), agentType: TYPE, setType: "custom_set_type" }), { pubkey: "ABCDEF".padEnd(64, "0"), agentType: TYPE });
-  await assert.rejects(repairType({ invoke, pubkey: key(7), agentType: TYPE }), /unknown agent/);
-  assert.deepEqual(calls, [
-    ["app_agent_set_type", { pubkey: key(1), agentType: TYPE }],
-    ["custom_set_type", { pubkey: "ABCDEF".padEnd(64, "0"), agentType: TYPE }],
-    ["app_agent_set_type", { pubkey: key(7), agentType: TYPE }],
+  assert.deepEqual(agents.calls, []);
+  assert.deepEqual(await repairType({ agents, pubkey: key(1), agentType: TYPE }), { pubkey: key(1), agentType: TYPE, dropped: ["instructions"] });
+  const upper = "ABCDEF".padEnd(64, "0");
+  assert.deepEqual(await repairType({ agents, pubkey: upper, agentType: TYPE }), { pubkey: upper, agentType: TYPE, dropped: ["instructions"] });
+  await assert.rejects(repairType({ agents, pubkey: key(7), agentType: TYPE }), /Refused mid-turn/);
+  assert.deepEqual(agents.calls, [
+    ["retype", `${key(1)}@community.example.invalid`, TYPE],
+    ["retype", upper, TYPE],
+    ["retype", key(7), TYPE],
   ]);
 });
 
@@ -607,45 +618,43 @@ function staticPage(options = {}, props) {
 const unescapeCss = (css) => css.replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#x27;", "'").replaceAll("&amp;", "&").replaceAll("&lt;", "<");
 
 
-test("static page: signed out (no community reader, then no viewer)", () => {
-  const none = staticPage({ community: undefined });
+test("static page: signed out (no relay service, then no viewer)", () => {
+  const none = staticPage({ relay: null });
   assert.equal(none.html, GOLDEN.signedOut);
   checkStyle(unescapeCss(none.css));
-  assert.deepEqual(none.accessed, ["agents", "reflect"], "navigation is read only once an agent is present or created");
-  assert.deepEqual(none.reflected, ["communityReader"]);
-  const noViewer = staticPage({ community: { snapshot: () => ({ selected: RELAY, memberships: [] }) } });
+  assert.deepEqual(none.accessed, ["agents", "relay"], "navigation is read only once an agent is present or created");
+  assert.deepEqual(none.reflected, []);
+  const noViewer = staticPage({ relay: signedIn({ viewer: undefined }) });
   assert.equal(noViewer.html, GOLDEN.signedOut);
-  const noSnapshot = staticPage({ community: {} });
-  assert.equal(noSnapshot.html, GOLDEN.signedOut);
+  const disconnected = staticPage({ relay: { snapshot: () => ({ status: "disconnected", generation: 0, session: {} }) } });
+  assert.equal(disconnected.html, GOLDEN.signedOut);
 });
 
-test("static page: a community without a relay URL", () => {
-  assert.equal(staticPage({ community: signedIn({ selected: "local-alias", memberships: [{ id: "local-alias" }] }) }).html, GOLDEN.aliasCommunity);
+test("static page: signed in with no community selected", () => {
+  assert.equal(staticPage({ relay: signedIn({ origin: undefined }) }).html, GOLDEN.noCommunity);
 });
 
-test("static page: no agent type registered (none, or no agent service at all)", () => {
-  assert.equal(staticPage({ community: signedIn(), types: [] }).html, GOLDEN.noAgentType);
-  const none = staticPage({ community: signedIn(), types: null });
+test("static page: no agent type registered (none, or no agents service at all)", () => {
+  assert.equal(staticPage({ agents: fakeAgents({ types: [] }) }).html, GOLDEN.noAgentType);
+  const none = staticPage({ agents: null });
   assert.equal(none.html, GOLDEN.noAgentType);
-  assert.deepEqual(none.reflected, ["agents", "communityReader"]);
+  assert.deepEqual(none.reflected, []);
 });
 
-test("static page: ready to check; agents found through ctx.reflect when ctx.agents is absent", () => {
-  const direct = staticPage({ community: signedIn() });
+test("static page: ready to check, from the injected agents and relay services only", () => {
+  const direct = staticPage();
   assert.equal(direct.html, GOLDEN.ready);
-  assert.deepEqual(direct.reflected, ["communityReader"]);
-  const reflected = staticPage({ community: signedIn(), agentsOn: "reflect" });
-  assert.equal(reflected.html, GOLDEN.ready);
-  assert.deepEqual(reflected.reflected, ["agents", "communityReader"]);
-  assert.equal(staticPage({ community: signedIn(), open: null }).html, GOLDEN.ready, "no navigation: same first frame");
+  assert.deepEqual(direct.accessed, ["agents", "relay"]);
+  assert.deepEqual(direct.reflected, []);
+  assert.equal(staticPage({ open: null }).html, GOLDEN.ready, "no navigation: same first frame");
 });
 
 test("static page: a deep link to a role", () => {
   const navigation = { target: { version: 1, kind: "page", pluginId: "enrichlayer.provision", pageId: "provision", route: { version: 1, params: { role: "sales" } } } };
-  assert.equal(staticPage({ community: signedIn() }, { navigation }).html, GOLDEN.requestedRole);
+  assert.equal(staticPage({}, { navigation }).html, GOLDEN.requestedRole);
   const unknownRole = { target: { ...navigation.target, route: { version: 1, params: { role: "design" } } } };
-  assert.equal(staticPage({ community: signedIn() }, { navigation: unknownRole }).html, GOLDEN.ready);
-  assert.equal(staticPage({ community: signedIn() }, { navigation: { target: { version: 1, kind: "home" } } }).html, GOLDEN.ready);
+  assert.equal(staticPage({}, { navigation: unknownRole }).html, GOLDEN.ready);
+  assert.equal(staticPage({}, { navigation: { target: { version: 1, kind: "home" } } }).html, GOLDEN.ready);
 });
 
 // Interactive: the page mounted in jsdom with React, driven by clicks and typing.
@@ -683,8 +692,17 @@ async function mountPage(options = {}, props = {}) {
   return { ...fake, container, markup, byTestId, button, click, type, flush, unmount };
 }
 
-function useStore(store) {
-  window.__TAURI_INTERNALS__ = { invoke: store.invoke };
+/** An agents service whose answers a test swaps between clicks, as Buzz's own changes with the app's state. */
+function switchableAgents(first) {
+  let current = first;
+  const service = {
+    types: () => current.types(),
+    snapshot: () => current.snapshot(),
+    find: (pubkey) => current.find(pubkey),
+    create: (input) => current.create(input),
+    retype: (agentKey, type) => current.retype(agentKey, type),
+  };
+  return { service, use: (next) => { current = next; } };
 }
 
 const READINESS_KEY = `el.readiness.v1:roles:https://community.example.invalid:${VIEWER}`;
@@ -700,20 +718,18 @@ function readinessEvents() {
 test("live page: check, create the missing roles, report a refusal, record readiness", async (t) => {
   t.mock.method(Date, "now", () => 1_700_000_000_000);
   window.sessionStorage.clear();
-  const store = fakeStore({
+  const agents = fakeAgents({
     agents: [
       agent({ name: "Tools Orchestrator" }),
       agent({ name: "Tools Engineering", pubkey: key(2), type: "claude-code" }),
-      agent({ name: "Tools Marketing", pubkey: key(3), deleted: true }),
     ],
     refuse: { "Tools Sales": "relay refused" },
   });
-  useStore(store);
   const events = readinessEvents();
-  const page = await mountPage({ community: signedIn() });
+  const page = await mountPage({ agents });
   assert.equal(page.markup(), GOLDEN.readyLive);
   await page.click(page.byTestId("provision-check"));
-  assert.deepEqual(store.calls, [["app_agent_list"]]);
+  assert.deepEqual(agents.calls, [["snapshot"]]);
   assert.equal(page.markup(), GOLDEN.checked);
   assert.deepEqual(JSON.parse(window.sessionStorage.getItem(READINESS_KEY)), {
     state: "attention", summary: "Tools Engineering and 2 more · type needs repair", checkedAt: 1_700_000_000_000, checkId: "engineering",
@@ -721,10 +737,10 @@ test("live page: check, create the missing roles, report a refusal, record readi
   assert.deepEqual(events.seen, ["el-readiness-changed"]);
 
   await page.click(page.byTestId("provision-run"));
-  assert.deepEqual(store.calls.slice(1), [
-    ["app_agent_list"],
-    ["app_agent_create", { destination: RELAY, owner: VIEWER, agentType: TYPE, name: "Tools Marketing" }],
-    ["app_agent_create", { destination: RELAY, owner: VIEWER, agentType: TYPE, name: "Tools Sales" }],
+  assert.deepEqual(agents.calls.slice(1), [
+    ["snapshot"],
+    ["create", { type: TYPE, name: "Tools Marketing", community: RELAY }],
+    ["create", { type: TYPE, name: "Tools Sales", community: RELAY }],
   ]);
   assert.equal(page.markup(), GOLDEN.created);
   assert.deepEqual(JSON.parse(window.sessionStorage.getItem(READINESS_KEY)), {
@@ -733,7 +749,7 @@ test("live page: check, create the missing roles, report a refusal, record readi
   assert.deepEqual(events.seen, ["el-readiness-changed", "el-readiness-changed"]);
 
   await page.click(page.byTestId("fix-type-engineering"));
-  assert.deepEqual(store.calls.at(-1), ["app_agent_set_type", { pubkey: key(2), agentType: TYPE }]);
+  assert.deepEqual(agents.calls.at(-1), ["retype", key(2), TYPE]);
   assert.equal(page.markup(), GOLDEN.repaired);
   events.stop();
   await page.unmount();
@@ -742,12 +758,11 @@ test("live page: check, create the missing roles, report a refusal, record readi
 test("live page: everything present is ready; configure agents opens Buzz's Agents page", async (t) => {
   t.mock.method(Date, "now", () => 1_700_000_000_000);
   window.sessionStorage.clear();
-  const store = fakeStore({
+  const agents = fakeAgents({
     agents: TEAM_SPEC.map((role, i) => agent({ name: role.name, pubkey: key(i + 1) })),
   });
-  useStore(store);
   const results = [{ status: "opened" }, { status: "failed", reason: "denied" }, { status: "cancelled" }, undefined];
-  const page = await mountPage({ community: signedIn(), open: () => {
+  const page = await mountPage({ agents, open: () => {
     const next = results.shift();
     if (next === "throw") throw new Error("navigation broke");
     return next;
@@ -774,79 +789,113 @@ test("live page: everything present is ready; configure agents opens Buzz's Agen
 });
 
 
-test("live page: errors (no desktop app, list failure, create before check, signed out, relay override)", async (t) => {
+test("live page: errors (no desktop app, list failure, list still loading, signed out)", async (t) => {
   t.mock.method(Date, "now", () => 1_700_000_000_000);
   window.sessionStorage.clear();
-  delete window.__TAURI_INTERNALS__;
-  const page = await mountPage({ community: signedIn() });
+  const agents = switchableAgents(fakeAgents({ status: "unavailable" }));
+  const page = await mountPage({ agents: agents.service });
   await page.click(page.byTestId("provision-check"));
   assert.equal(page.markup(), GOLDEN.unavailable);
   assert.deepEqual(JSON.parse(window.sessionStorage.getItem(READINESS_KEY)), {
     state: "unavailable", summary: "Role check unavailable", checkedAt: 1_700_000_000_000,
   });
 
-  const failing = fakeStore({ listError: new Error("store locked") });
-  useStore(failing);
+  agents.use(fakeAgents({ status: "error", error: "store locked" }));
   await page.click(page.byTestId("provision-check"));
   assert.equal(page.markup(), GOLDEN.listFailed);
 
-  const thrown = fakeStore({ listError: "plain refusal" });
-  useStore(thrown);
+  agents.use(fakeAgents({ status: "loading" }));
   await page.click(page.byTestId("provision-check"));
-  assert.match(page.markup(), /<p role="alert">plain refusal<\/p>/);
+  assert.match(page.markup(), /<p role="alert">Buzz is still loading its agents\. Check again in a moment\.<\/p>/);
 
-  // Typing a relay forgets the last report; creating then needs a fresh check of that relay.
-  const store = fakeStore({ agents: [] });
-  useStore(store);
+  agents.use(fakeAgents());
   await page.click(page.byTestId("provision-check"));
-  assert.equal(store.calls.length, 1);
-  const input = page.container.querySelector('input[type="url"]');
-  await page.type(input, "https://typed.example.invalid");
-  assert.equal(page.markup(), GOLDEN.typedRelay);
-  await page.click(page.byTestId("provision-check"));
-  assert.deepEqual(store.calls.at(-1), ["app_agent_list"]);
-  assert.match(page.markup(), /Owner aaaaaaaa… · https:\/\/typed\.example\.invalid/);
-  assert.equal(window.sessionStorage.getItem(`el.readiness.v1:roles:https://typed.example.invalid:${VIEWER}`) !== null, true);
+  assert.match(page.markup(), /0 present · 4 to create/);
   await page.unmount();
 
-  const signedOut = await mountPage({ community: undefined });
+  const signedOut = await mountPage({ relay: null });
   await signedOut.click(signedOut.byTestId("provision-check"));
   assert.equal(signedOut.markup(), GOLDEN.signedOutClick);
   await signedOut.unmount();
+
+  const disconnected = await mountPage({ relay: signedIn({ status: "disconnected" }) });
+  await disconnected.click(disconnected.byTestId("provision-check"));
+  assert.match(disconnected.markup(), /<p role="alert">Connect to this community in Buzz first\.<\/p>/);
+  await disconnected.unmount();
 });
 
-
-test("live page: creating for another target than the last check is refused", async () => {
-  const store = fakeStore({ agents: [] });
-  useStore(store);
-  let viewer = VIEWER;
-  const community = { snapshot: () => ({ viewer, selected: RELAY, memberships: [] }) };
-  const page = await mountPage({ community });
+test("live page: without Buzz's agents service, every action says so and nothing else runs", async (t) => {
+  t.mock.method(Date, "now", () => 1_700_000_000_000);
+  window.sessionStorage.clear();
+  const page = await mountPage({ agents: null });
+  assert.match(page.markup(), /No agent type is registered for this harness/);
   await page.click(page.byTestId("provision-check"));
-  viewer = OTHER;
+  assert.equal(page.container.querySelector("div.actions ~ p[role=alert]")?.textContent, NO_SERVICE);
+  assert.deepEqual(JSON.parse(window.sessionStorage.getItem(READINESS_KEY)), {
+    state: "unavailable", summary: "Role check unavailable", checkedAt: 1_700_000_000_000,
+  });
+  assert.equal(page.byTestId("provision-run"), null, "nothing to create");
+  assert.equal(page.byTestId("repair-pubkey-run").disabled, true, "no type, so no repair");
+  await page.unmount();
+  await assert.rejects(repairType({ pubkey: key(1), agentType: TYPE }), { message: NO_SERVICE });
+});
+
+test("live page: creating for another owner or community than the last check is refused", async () => {
+  const agents = fakeAgents();
+  let snapshot = { status: "ready", generation: 1, origin: RELAY, viewer: VIEWER, session: {} };
+  const page = await mountPage({ agents, relay: { snapshot: () => snapshot } });
+  await page.click(page.byTestId("provision-check"));
+  snapshot = { ...snapshot, viewer: OTHER };
   await page.click(page.byTestId("provision-run"));
   assert.match(page.markup(), /<p role="alert">Check team agents for this community before creating identities\.<\/p>/);
-  assert.deepEqual(store.calls, [["app_agent_list"]]);
+  snapshot = { ...snapshot, viewer: VIEWER };
+  await page.click(page.byTestId("provision-check"));
+  snapshot = { ...snapshot, origin: "https://other.example.invalid" };
+  await page.click(page.byTestId("provision-run"));
+  assert.match(page.markup(), /<p role="alert">Check team agents for this community before creating identities\.<\/p>/);
+  assert.deepEqual(agents.calls, [["snapshot"], ["snapshot"]]);
+  await page.unmount();
+});
+
+test("live page: switching community while agents are being created refuses the rest", async () => {
+  const pending = [];
+  const agents = fakeAgents();
+  const create = agents.create;
+  agents.create = (input) => {
+    const made = create(input);
+    return new Promise((resolve) => pending.push(() => resolve(made)));
+  };
+  let snapshot = { status: "ready", generation: 1, origin: RELAY, viewer: VIEWER, session: {} };
+  const page = await mountPage({ agents, relay: { snapshot: () => snapshot } });
+  await page.click(page.byTestId("provision-check"));
+  await page.click(page.byTestId("provision-run"));
+  snapshot = { ...snapshot, origin: "https://other.example.invalid" };
+  await act(async () => pending.shift()());
+  await page.flush();
+  assert.equal(pending.length, 0, "no further create started");
+  assert.deepEqual(agents.calls.filter((c) => c[0] === "create").map((c) => c[1].name), ["Tools Orchestrator"]);
+  const states = [...page.container.querySelectorAll("tbody tr")].map((tr) => tr.children[2].textContent);
+  assert.deepEqual(states, ["created", "failed", "failed", "failed"]);
+  assert.match(page.markup(), new RegExp(`<p role="alert">3 of 4 roles were refused: ${CHANGED}</p>`));
   await page.unmount();
 });
 
 test("live page: repair a stranded agent by public key", async () => {
-  const store = fakeStore({
+  const agents = fakeAgents({
     agents: [agent({ name: "Tools Orchestrator", type: "claude-code" })],
     refuse: { [key(9)]: new Error("no such agent") },
   });
-  useStore(store);
-  const page = await mountPage({ community: signedIn() });
+  const page = await mountPage({ agents });
   await page.click(page.byTestId("provision-check"));
   const input = page.byTestId("repair-pubkey-input");
   await page.type(input, `  ${key(1).toUpperCase()} `);
   assert.equal(page.markup(), GOLDEN.matched);
   await page.click(page.byTestId("repair-pubkey-run"));
-  assert.deepEqual(store.calls.at(-1), ["app_agent_set_type", { pubkey: key(1), agentType: TYPE }]);
+  assert.deepEqual(agents.calls.at(-1), ["retype", key(1), TYPE]);
   assert.equal(page.markup(), GOLDEN.fixed);
   await page.type(input, key(9));
   await page.click(page.byTestId("repair-pubkey-run"));
-  assert.match(page.markup(), /<span role="alert">Error: no such agent<\/span>|<span role="alert">no such agent<\/span>/);
+  assert.deepEqual(agents.calls.at(-1), ["retype", key(9), TYPE]);
   assert.equal(page.markup(), GOLDEN.failed);
   await page.type(input, "short");
   await page.click(page.byTestId("repair-pubkey-run"));
@@ -854,12 +903,20 @@ test("live page: repair a stranded agent by public key", async () => {
   await page.unmount();
 });
 
+test("live page: a fixed type names the settings its new type did not keep", async () => {
+  const agents = fakeAgents({ agents: [agent({ name: "Tools Orchestrator", type: "buzz.codex/codex" })], dropped: ["instructions", "workspace"] });
+  const page = await mountPage({ agents });
+  await page.click(page.byTestId("provision-check"));
+  await page.click(page.byTestId("fix-type-orchestrator"));
+  const cell = page.container.querySelector("tbody tr td:last-child");
+  assert.equal(cell.querySelector('span[role="status"]').textContent, "Type fixed · instructions, workspace not carried over");
+  await page.unmount();
+});
+
 
 test("live page: a deep-linked role row takes focus once the check reports", async () => {
-  const store = fakeStore({ agents: [] });
-  useStore(store);
   const navigation = { target: { version: 1, kind: "page", pluginId: "enrichlayer.provision", pageId: "provision", route: { version: 1, params: { role: "marketing" } } } };
-  const page = await mountPage({ community: signedIn() }, { navigation });
+  const page = await mountPage({}, { navigation });
   assert.notEqual(document.activeElement?.getAttribute("aria-label"), "Tools Marketing");
   await page.click(page.byTestId("provision-check"));
   assert.equal(document.activeElement.tagName, "TR");
@@ -868,37 +925,34 @@ test("live page: a deep-linked role row takes focus once the check reports", asy
   await page.unmount();
 });
 
-test("live page: while a check or a create runs, the caption says so and the buttons hold their labels", async () => {
+// The agents service answers a check from its snapshot at once, so only a create keeps the page busy long enough to see.
+test("live page: while a create runs, the caption says so, the buttons hold their labels and start nothing", async () => {
   const pending = [];
-  const calls = [];
-  window.__TAURI_INTERNALS__ = {
-    invoke: (command, args) => {
-      calls.push(command);
-      return new Promise((resolve) => pending.push(() => resolve(command === "app_agent_list" ? [] : { pubkey: key(5), name: args.name, type: TYPE })));
-    },
+  const agents = fakeAgents();
+  const create = agents.create;
+  agents.create = (input) => {
+    const made = create(input);
+    return new Promise((resolve) => pending.push(() => resolve(made)));
   };
-  const page = await mountPage({ community: signedIn() });
+  const page = await mountPage({ agents });
   await page.click(page.byTestId("provision-check"));
-  assert.equal(page.markup(), GOLDEN.checking);
-  await page.click(page.byTestId("provision-check"));
-  assert.deepEqual(calls, ["app_agent_list"], "a disabled button starts nothing");
-  await act(async () => pending.shift()());
-  await page.flush();
   await page.click(page.byTestId("provision-run"));
   assert.equal(page.markup(), GOLDEN.creating);
+  await page.click(page.byTestId("provision-check"));
+  await page.click(page.byTestId("provision-run"));
+  assert.deepEqual(agents.calls.map((c) => c[0]), ["snapshot", "snapshot", "create"], "disabled buttons start nothing");
   while (pending.length) {
     await act(async () => pending.shift()());
     await page.flush();
   }
-  assert.deepEqual(calls, ["app_agent_list", "app_agent_list", "app_agent_create", "app_agent_create", "app_agent_create", "app_agent_create"]);
+  assert.deepEqual(agents.calls.map((c) => c[0]), ["snapshot", "snapshot", "create", "create", "create", "create"]);
   assert.match(page.markup(), /<h2 role="status" style="min-height: 1.5em;">4 agents created<\/h2>/);
   await page.unmount();
 });
 
 test("live page: without Buzz navigation there is no Configure agents button", async () => {
-  const store = fakeStore({ agents: TEAM_SPEC.map((role, i) => agent({ name: role.name, pubkey: key(i + 1) })) });
-  useStore(store);
-  const page = await mountPage({ community: signedIn(), open: null });
+  const agents = fakeAgents({ agents: TEAM_SPEC.map((role, i) => agent({ name: role.name, pubkey: key(i + 1) })) });
+  const page = await mountPage({ agents, open: null });
   await page.click(page.byTestId("provision-check"));
   assert.match(page.markup(), /All 4 agents already present/);
   assert.equal(page.button("Configure agents"), undefined);
@@ -907,10 +961,9 @@ test("live page: without Buzz navigation there is no Configure agents button", a
 });
 
 test("live page: Configure agents reports what Buzz's navigation rejects with", async () => {
-  const store = fakeStore({ agents: [agent({ name: "Tools Orchestrator" })] });
-  useStore(store);
+  const agents = fakeAgents({ agents: [agent({ name: "Tools Orchestrator" })] });
   const rejections = ["plain refusal", { message: "" }, { code: 7 }, null, Object.assign(() => {}, { message: "from a function" })];
-  const page = await mountPage({ community: signedIn(), open: () => { throw rejections.shift(); } });
+  const page = await mountPage({ agents, open: () => { throw rejections.shift(); } });
   await page.click(page.byTestId("provision-check"));
   const alerts = [];
   for (let i = 0; i < 5; i++) {
@@ -925,11 +978,10 @@ test("live page: Configure agents reports what Buzz's navigation rejects with", 
 test("live page: no agent type registered: a check reports roles, creating stays disabled, readiness is unavailable", async (t) => {
   t.mock.method(Date, "now", () => 1_700_000_000_000);
   window.sessionStorage.clear();
-  const store = fakeStore({ agents: [agent({ name: "Tools Orchestrator", type: "claude-code" })] });
-  useStore(store);
-  const page = await mountPage({ community: signedIn(), types: [] });
+  const agents = fakeAgents({ agents: [agent({ name: "Tools Orchestrator", type: "claude-code" })], types: [] });
+  const page = await mountPage({ agents });
   await page.click(page.byTestId("provision-check"));
-  assert.deepEqual(store.calls, [["app_agent_list"]]);
+  assert.deepEqual(agents.calls, [["snapshot"]]);
   const run = page.byTestId("provision-run");
   assert.equal(run.disabled, true);
   assert.equal(run.textContent, "Create 3 missing agents");
@@ -944,30 +996,26 @@ test("live page: no agent type registered: a check reports roles, creating stays
 
 test("live page: a row's Fix type is disabled while its repair runs, and a refusal shows in the row", async () => {
   let release;
-  const calls = [];
-  window.__TAURI_INTERNALS__ = {
-    invoke: (command, args) => {
-      calls.push(command);
-      if (command === "app_agent_list") return Promise.resolve([agent({ name: "Tools Orchestrator", type: "claude-code" })]);
-      return new Promise((resolve, reject) => { release = () => reject(new Error("store busy")); });
-    },
+  const agents = fakeAgents({ agents: [agent({ name: "Tools Orchestrator", type: "claude-code" })] });
+  agents.retype = (agentKey, type) => {
+    agents.calls.push(["retype", agentKey, type]);
+    return new Promise((resolve, reject) => { release = () => reject(new Error("Refused mid-turn")); });
   };
-  const page = await mountPage({ community: signedIn() });
+  const page = await mountPage({ agents });
   await page.click(page.byTestId("provision-check"));
   await page.click(page.byTestId("fix-type-orchestrator"));
   assert.equal(page.byTestId("fix-type-orchestrator").disabled, true);
-  assert.deepEqual(calls, ["app_agent_list", "app_agent_set_type"]);
+  assert.deepEqual(agents.calls.map((c) => c[0]), ["snapshot", "retype"]);
   await act(async () => release());
   await page.flush();
   const cell = page.byTestId("fix-type-orchestrator").parentElement;
   assert.equal(page.byTestId("fix-type-orchestrator").disabled, false);
-  assert.equal(cell.querySelector('span[role="alert"]').textContent, "store busy");
+  assert.equal(cell.querySelector('span[role="alert"]').textContent, "Refused mid-turn");
   await page.unmount();
 });
 
 test("live page: a repair typed as the key \"undefined\" shows its error on every row without a public key", async () => {
-  useStore(fakeStore({ agents: [agent({ name: "Tools Orchestrator" })] }));
-  const page = await mountPage({ community: signedIn() });
+  const page = await mountPage({ agents: fakeAgents({ agents: [agent({ name: "Tools Orchestrator" })] }) });
   await page.click(page.byTestId("provision-check"));
   await page.type(page.byTestId("repair-pubkey-input"), "undefined");
   await page.click(page.byTestId("repair-pubkey-run"));
@@ -978,4 +1026,39 @@ test("live page: a repair typed as the key \"undefined\" shows its error on ever
   const error = "Enter the agent's full public key: 64 hex characters.";
   assert.deepEqual(rows, [["orchestrator", null], ["engineering", error], ["marketing", error], ["sales", error]]);
   await page.unmount();
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Buzz's public API only
+
+test("the built plugin never names Buzz's native bridge or its agent commands", () => {
+  for (const name of ["__TAURI_INTERNALS__", "__TAURI__", "app_agent_", "communityReader", "invoke("]) {
+    assert.equal(PLUGIN_SOURCE.includes(name), false, name);
+  }
+});
+
+test("a full check, create and repair never reads window.__TAURI_INTERNALS__", async () => {
+  const reads = [];
+  Object.defineProperty(window, "__TAURI_INTERNALS__", {
+    configurable: true,
+    get() {
+      reads.push("__TAURI_INTERNALS__");
+      return { invoke: async () => { throw new Error("native bridge used"); } };
+    },
+  });
+  try {
+    const agents = fakeAgents({ agents: [agent({ name: "Tools Orchestrator", type: "claude-code" })] });
+    const page = await mountPage({ agents });
+    await page.click(page.byTestId("provision-check"));
+    await page.click(page.byTestId("provision-run"));
+    await page.click(page.byTestId("fix-type-orchestrator"));
+    await page.type(page.byTestId("repair-pubkey-input"), key(1));
+    await page.click(page.byTestId("repair-pubkey-run"));
+    assert.deepEqual(agents.calls.map((c) => c[0]), ["snapshot", "snapshot", "create", "create", "create", "retype", "retype"]);
+    assert.doesNotMatch(page.markup(), /native bridge used/);
+    await page.unmount();
+  } finally {
+    delete window.__TAURI_INTERNALS__;
+  }
+  assert.deepEqual(reads, []);
 });

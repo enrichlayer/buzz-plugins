@@ -1,4 +1,5 @@
-// Provision's own types: the team spec, the native agent store's records and calls, and what the page shows.
+// Provision's own types: the team spec, the agents Buzz's agents service lists, and what the page shows.
+import type { Agents, RelaySnapshot } from "@buzz/author";
 
 /** One role of the team: its display name and the harness family its agent runs (TEAM_SPEC). */
 export type TeamRole = Readonly<{
@@ -10,8 +11,8 @@ export type TeamRole = Readonly<{
 }>;
 
 /**
- * An agent as Buzz's `app_agent_list` and `app_agent_create` return it (src-tauri/src/app_agents.rs,
- * AppAgentSummary), with the fields Provision reads. Buzz always sends them; Provision reads each one as possibly absent.
+ * The fields Provision reads from an agent that Buzz's agents service lists (`Agents.snapshot().agents`, the
+ * service's `Agent`). Provision reads each one as possibly absent.
  */
 export type AgentSummary = Readonly<{
   pubkey?: string;
@@ -22,21 +23,18 @@ export type AgentSummary = Readonly<{
   deleted?: boolean;
 }>;
 
-/** An entry of the app's agent type registry (`ctx.agents.types()`): a registered type, or a bare key. */
-export type AgentTypeEntry = string | Readonly<{ key?: unknown }> | null | undefined;
+/** One of the viewer's agents as the agents service lists and creates it (`Agents["create"]` resolves with one). */
+export type ListedAgent = Awaited<ReturnType<Agents["create"]>>;
 
 /**
- * Tauri's invoke on the desktop app's `window.__TAURI_INTERNALS__`: resolves with the command's result, rejects with
- * its error. Results are untyped JSON.
+ * What `Agents.create` takes, with the selected community it was checked for. Buzz 1.0.12 (preview.5,
+ * src/features/agents/service.ts:1792-1805) refuses the create with `CommunityChanged` when another community is
+ * selected by then; Buzz 1.0.11 ignores the field.
  */
-export type NativeInvoke = (command: string, args?: Readonly<Record<string, unknown>>) => Promise<unknown>;
+export type NewAgentInCommunity = Parameters<Agents["create"]>[0] & Readonly<{ community?: string }>;
 
-declare global {
-  interface Window {
-    /** The desktop app's Tauri bridge; absent in the browser build. */
-    __TAURI_INTERNALS__?: Readonly<{ invoke?: NativeInvoke }>;
-  }
-}
+/** An entry of the app's agent type registry (`ctx.agents.types()`): a registered type, or a bare key. */
+export type AgentTypeEntry = string | Readonly<{ key?: unknown }> | null | undefined;
 
 /** A role that already has an identity: the agent found for it, and whether its stored type differs from the resolved one. */
 export type ReadyRole = Readonly<{ role: TeamRole; agent: AgentSummary; mismatch: boolean }>;
@@ -44,14 +42,10 @@ export type ReadyRole = Readonly<{ role: TeamRole; agent: AgentSummary; mismatch
 /** What `planProvisioning` reports: roles with an identity, and roles still to create. */
 export type ProvisioningPlan = { ready: ReadyRole[]; create: TeamRole[] };
 
-/** The part of Buzz's community snapshot (CommunityReader.snapshot()) that names the owner and the relay. */
-export type CommunitySnapshot = Readonly<{
-  viewer?: unknown;
-  selected?: unknown;
-  memberships?: readonly Readonly<{ id?: unknown }>[];
-}>;
+/** The part of Buzz's relay snapshot (`ctx.relay.snapshot()`) that names the owner and the selected community. */
+export type CommunitySnapshot = Partial<Pick<RelaySnapshot, "status" | "viewer" | "origin">>;
 
-/** The owner and relay a new agent belongs to, or why there is none (`targetFromSnapshot`). */
+/** The owner and community a new agent belongs to, or why there is none (`targetFromSnapshot`). */
 export type Target = Readonly<{ owner?: string; relay?: string; error?: string }>;
 
 /** A role's state in a report. */

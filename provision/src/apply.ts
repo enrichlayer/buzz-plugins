@@ -1,7 +1,7 @@
 // The Provision page: check the team's agents in the selected community, create the missing ones, repair stored types.
-import type { Context, JsonValue, Navigation, Page } from "@buzz/author";
+import type { Agents, Context, JsonValue, Navigation, Page, RelayData } from "@buzz/author";
 import type { ComponentProps } from "react";
-import { nativeInvoke, provisionTeam, repairType } from "./native";
+import { provisionTeam, repairType } from "./agents";
 import { BUZZ_COMPONENT_CSS, PROVISION_CSS } from "./styles";
 import { TEAM_SPEC, relayKey, resolveAgentType, targetFromSnapshot } from "./team";
 import type { ProvisionResult, ProvisionRow, Target, TeamRole } from "./types";
@@ -18,12 +18,17 @@ type Report = Partial<ProvisionResult> &
 /** A table row: a role from the last report, or a role not checked yet. */
 type TableRow = Omit<ProvisionRow, "state"> & Readonly<{ state: ProvisionRow["state"] | "Not checked" }>;
 
-/** One agent's type repair, keyed by its public key. */
-type RepairState = Readonly<{ busy?: boolean; fixed?: boolean; error?: string }>;
+/** One agent's type repair, keyed by its public key; `dropped` names the old settings its new type did not keep. */
+type RepairState = Readonly<{ busy?: boolean; fixed?: boolean; dropped?: readonly string[]; error?: string }>;
 
 /** `params?.role` for a page route's JSON params. */
 function routeRole(params: JsonValue | undefined): unknown {
   return typeof params === "object" && params !== null && "role" in params ? params.role : undefined;
+}
+
+/** What a fixed type's status adds when the new type did not keep some of the old settings (`agents.retype`). */
+function droppedNote(dropped: readonly string[] | undefined): string {
+  return dropped?.length ? ` · ${dropped.join(", ")} not carried over` : "";
 }
 
 /** `error?.message`: the message an Error (or any object with one) carries. */
@@ -51,18 +56,17 @@ export function apply(ctx: Context) {
       const roleRow = React.useRef<HTMLTableRowElement>(null);
       const [report, setReport] = React.useState<Report | null>(null);
       const [busy, setBusy] = React.useState("");
-      const [relay, setRelay] = React.useState("");
       const [repairs, setRepairs] = React.useState<Readonly<Record<string, RepairState | undefined>>>({});
       const [navigationError, setNavigationError] = React.useState("");
       const [repairKey, setRepairKey] = React.useState("");
       const keyInput = React.useRef<HTMLInputElement>(null);
       const action = React.useRef(false);
-      // Buzz's service registry is untyped (reflect.get returns any): each service has the SDK's type.
-      const agents = ctx.agents ?? (ctx.reflect.get?.("agents") as Context["agents"] | undefined);
-      const agentType = resolveAgentType(agents?.types?.());
-      // The same registry, read after the agents as before: the community reader has the SDK's type.
-      const community = ctx.reflect.get("communityReader") as Context["communityReader"] | undefined;
-      const getTarget = () => targetFromSnapshot(community?.snapshot?.(), relay);
+      // Widened, not narrowed: both are injected, so Buzz types them as always there; a host without them gets the
+      // page's own message instead of a crash.
+      const agents = ctx.agents as Agents | undefined;
+      const agentType = resolveAgentType(agents?.types());
+      const relay = ctx.relay as RelayData | undefined;
+      const getTarget = () => targetFromSnapshot(relay?.snapshot());
       const target = getTarget();
       const missing = (report?.rows ?? []).filter((row) => row.state === "missing" || row.state === "failed");
       const created = (report?.rows ?? []).filter((row) => row.state === "created").length;
@@ -113,10 +117,14 @@ export function apply(ctx: Context) {
           const result = await provisionTeam({
             spec: TEAM_SPEC,
             approvedRoles: new Set(missing.map(row => row.role)),
-            invoke: nativeInvoke(),
+            agents,
             ...selected,
             agentType,
             inspectOnly,
+            stillSelected: () => {
+              const now = getTarget();
+              return !now.error && now.owner === selected.owner && now.relay === selected.relay;
+            },
           });
           setReport({
             ...result,
@@ -136,8 +144,8 @@ export function apply(ctx: Context) {
       async function repair(pubkey: string | undefined) {
         setRepairs((current) => ({ ...current, [String(pubkey)]: { busy: true } }));
         try {
-          await repairType({ invoke: nativeInvoke(), pubkey, agentType });
-          setRepairs((current) => ({ ...current, [String(pubkey)]: { fixed: true } }));
+          const { dropped } = await repairType({ agents, pubkey, agentType });
+          setRepairs((current) => ({ ...current, [String(pubkey)]: { fixed: true, dropped } }));
         } catch (error) {
           setRepairs((current) => ({ ...current, [String(pubkey)]: { error: String(errorMessage(error) ?? error) } }));
         }
@@ -173,7 +181,7 @@ export function apply(ctx: Context) {
         repairs[String(key)]?.error
           ? h("span", { role: "alert" }, repairs[String(key)]?.error)
           : repairs[String(key)]?.fixed
-            ? h("span", { role: "status" }, "Type fixed")
+            ? h("span", { role: "status" }, `Type fixed${droppedNote(repairs[String(key)]?.dropped)}`)
             : null;
       return h(
         "section",
@@ -183,35 +191,19 @@ export function apply(ctx: Context) {
           h("h1", { "data-el-page-title": "" }, "Provision"),
           h("p", { "data-el-page-description": "" },
           target.owner
-            ? `Owner ${target.owner.slice(0, 8)}… · ${target.relay ?? "Choose a relay"}`
+            ? `Owner ${target.owner.slice(0, 8)}… · ${target.relay ?? "No community selected"}`
             : "Select your Buzz community to check its team agents."))),
+        h(
+          "p",
+          { className: "meta" },
+          "Agents are set up in the community selected in Buzz. To set up another community, switch to it in Buzz.",
+        ),
         h(
           "p",
           { className: "meta" },
           agentType
             ? `Agent type: ${agentType}`
             : "No agent type is registered for this harness. Enable its plugin before creating agents.",
-        ),
-        h(
-          "details",
-          null,
-          h("summary", null, "Use a different relay"),
-          h(
-            "label",
-            null,
-            "Relay address",
-            h("input", {
-              type: "url",
-              placeholder: "https://community.example",
-              value: relay,
-              disabled: Boolean(busy),
-              onChange: (e) => {
-                setRelay(e.target.value);
-                setReport(null);
-                setRepairs({});
-              },
-            }),
-          ),
         ),
         requestedRole && !report && h("p", null, `Check team agents to inspect ${requestedRole.name} in this community.`),
         // Always rendered: a reserved line, so the actions below never move when the status changes.

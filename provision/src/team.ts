@@ -17,8 +17,8 @@ import type {
  * registers plugin-contributed types namespaced by their plugin owner, so the
  * Claude Code harness is `buzz.claude-code/claude-code`, and an agent stored
  * under the bare string `claude-code` renders as "Type unavailable" and cannot
- * start. `app_agent_create` only rejects an empty or overlong key, so passing a
- * plausible-but-wrong key mints a dead agent instead of failing.
+ * start. The agents service's `create` refuses a key it has no type for, so the
+ * key is resolved before anything is created.
  */
 export const TEAM_SPEC: readonly TeamRole[] = [
   { role: "orchestrator", name: "Tools Orchestrator", harness: "claude-code" },
@@ -122,24 +122,23 @@ export function planProvisioning({
 }
 
 /**
- * The owner pubkey and relay a new agent belongs to.
+ * The owner pubkey and community a new agent belongs to.
  *
- * `communityReader.snapshot()` reports the viewer and the selected membership;
- * membership ids can be device-local aliases, so only a URL is accepted as a
- * relay (pass `relayOverride` when the id is an alias).
+ * `ctx.relay.snapshot()` reports the viewer and the selected community's
+ * origin. The agents service lists and creates agents only in that community,
+ * and only while it is connected.
  */
-export function targetFromSnapshot(snapshot: CommunitySnapshot | null | undefined, relayOverride?: string): Target {
+export function targetFromSnapshot(snapshot: CommunitySnapshot | null | undefined): Target {
   const viewer = snapshot?.viewer;
   if (typeof viewer !== "string" || !/^[0-9a-f]{64}$/.test(viewer)) {
     return { error: "Sign in to Buzz first: provisioning mints an agent for the signed-in owner." };
   }
-  const selected = snapshot?.selected ?? snapshot?.memberships?.[0]?.id;
-  const relay = isUrl(relayOverride) ? relayOverride : isUrl(selected) ? selected : undefined;
-  if (!relay) {
-    return {
-      owner: viewer,
-      error: "Choose a community whose address is a relay URL, or type the relay address.",
-    };
+  const relay = snapshot?.origin;
+  if (!isUrl(relay)) {
+    return { owner: viewer, error: "Select a community in Buzz to check its team agents." };
+  }
+  if (snapshot?.status === "disconnected") {
+    return { owner: viewer, relay, error: "Connect to this community in Buzz first." };
   }
   return { owner: viewer, relay };
 }
