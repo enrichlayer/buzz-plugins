@@ -11,7 +11,7 @@ import type { ComponentProps, ComponentType, ReactElement, ReactNode, RefObject 
 import { fieldOf } from "./types";
 
 /** An agent tool (ctx.agents.addTool) and what its call gets and answers. */
-type AddedTool = Parameters<Agents["addTool"]>[0];
+export type AddedTool = Parameters<Agents["addTool"]>[0];
 type ToolCall = AddedTool["call"];
 /** The call's client, with its lifetime signal (cancelled with the call), absent on older hosts. */
 export type ToolClient = Parameters<ToolCall>[0] & Readonly<{ signal?: AbortSignal | undefined }>;
