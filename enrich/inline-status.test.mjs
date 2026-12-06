@@ -346,13 +346,13 @@ test("inline status: the full-colour Enrich Layer logomark sits inside the brack
   }
 });
 
-test("inline status: the mark's stylesheet: 1em of the bracket's text, centred on its letters, a pulse only while enriching (none with reduced motion), cream faces dark green on light", async () => {
+test("inline status: the mark's stylesheet: 1em of the bracket's text, centred on its letters, a pulse only while enriching (none with reduced motion), cream faces in Buzz's standard text colour, light and dark", async () => {
   const { ENRICH_CSS } = await import("./plugin.js");
   assert.match(ENRICH_CSS, /\.el-enrich-mark \{ display: inline-block; width: 1em; height: 1em; margin-inline: \.0625em \.25em; vertical-align: -\.15em; \}/);
   assert.match(ENRICH_CSS, /\.el-enrich-link-action\[aria-busy=true\] > \.el-enrich-mark, [^{]+\{ animation: el-enrich-pulse/);
   assert.match(ENRICH_CSS, /@media \(prefers-reduced-motion: reduce\) \{\s*\S+ \.el-enrich-link-action\[aria-busy=true\] > \.el-enrich-mark, [^{]+\{ animation: none; \}/);
-  assert.match(ENRICH_CSS, /\S+ \.el-enrich-mark-face \{ fill: #597358; \}/);
-  assert.match(ENRICH_CSS, /\[data-color-mode="dark"\] \.el-enrich-mark-face, \S+\.dark \.el-enrich-mark-face \{ fill: #f3eee8; \}/);
+  // One core role carries light and dark: no rule reads Buzz's dark-mode marker.
+  assert.deepEqual(ENRICH_CSS.match(/[^\n]*\.el-enrich-mark-face \{[^}]*\}/g), [":root:root:root:root .el-enrich-mark-face { fill: var(--text-standard); }"]);
   assert.match(ENRICH_CSS, /\.el-enrich-link \.el-enrich-link-action \{ margin-inline-start: var\(--space-half, \.125rem\); \}/, "a little more room after the link");
 });
 
@@ -432,6 +432,6 @@ test("panel loader: a panel with nothing to show yet has the full-colour logomar
   assert.match(ENRICH_CSS, /@keyframes el-enrich-dots-move \{ from \{ transform: translate\(0, 0\); \} to \{ transform: translate\(7\.5px, 0\); \} \}/);
   assert.match(ENRICH_CSS, /@keyframes el-enrich-dots-out \{ from \{ transform: scale\(1\); \} to \{ transform: scale\(0\); \} \}/);
   // Reduced motion: every animation in a panel stops, the dots give way to a static ellipsis.
-  assert.match(ENRICH_CSS, /@media \(prefers-reduced-motion: reduce\) \{\s*\S+ \[data-el-enrich\] \.el-enrich-loader-dots \{ display: none; \}\s*\S+ \[data-el-enrich\] \.el-enrich-loader-static \{ display: inline; \}/);
-  assert.match(ENRICH_CSS, /@media \(prefers-reduced-motion: reduce\) \{\s*\S+ \[data-el-enrich\] \*, \S+ \[data-el-enrich\]\.el-enrich-fade \{ animation: none !important;/);
+  assert.match(ENRICH_CSS, /@media \(prefers-reduced-motion: reduce\) \{\s*\[data-el-enrich\] \.el-enrich-loader-dots \{ display: none; \}\s*\[data-el-enrich\] \.el-enrich-loader-static \{ display: inline; \}/);
+  assert.match(ENRICH_CSS, /@media \(prefers-reduced-motion: reduce\) \{\s*\[data-el-enrich\] \*, \[data-el-enrich\]\.el-enrich-fade \{ animation: none !important;/);
 });

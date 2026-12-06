@@ -4,7 +4,7 @@
 // PanelWorkspace.tsx, usePanelSplit.tsx), a link renderer's props and a message's fields
 // (src/features/conversation/contracts.ts, src/features/relay/contracts.ts). Older hosts may lack any of them, so
 // each is read as unknown or optional and checked before use.
-import type { Agents, MessageRenderer, Navigation, OpenTarget, Panel, Panels } from "@buzz/author";
+import type { Agents, Host, MessageRenderer, Navigation, OpenTarget, Panel, Panels } from "@buzz/author";
 import type { ComponentType, ReactElement, ReactNode, RefObject } from "react";
 import { fieldOf } from "./json";
 
@@ -112,6 +112,9 @@ export type LinkProps = Readonly<{ url: string; interactive?: boolean | undefine
 /** One message Buzz hands a message renderer or accessory. */
 type ChannelMessage = Parameters<MessageRenderer["matches"]>[0];
 export type HostMessage = ChannelMessage & Readonly<{ forward?: Readonly<{ note: string }>; pluginRequest?: Readonly<{ id: string }> }>;
+
+/** ctx.host with writeClipboardText (src/features/host/service.ts): copies plain text as Buzz does, natively on macOS. */
+export type HostClipboard = Host & Readonly<{ writeClipboardText?: ((text: string) => Promise<void>) | undefined }>;
 
 /** ctx.agents with addInstructions (src/features/agents/service.ts), absent on hosts that predate it. */
 export type HostAgents = Agents & Readonly<{ addInstructions?: ((instructions: Readonly<{ id: string; text: string }>) => void) | undefined }>;

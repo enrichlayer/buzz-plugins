@@ -471,6 +471,24 @@ test("link menu: profile and company website links offer Enrich profile; social,
   assert.ok(older.registered.panels.find((item) => item.id === "person").matches("https://acme.com"));
 });
 
+test("registrations: a register call Buzz rejects fails activation (shown in Settings and plugin_status); only the link menu field is retried without", () => {
+  const refusal = new Error("A panel needs an id, title, matcher, and component");
+  const panels = fakeBuzz();
+  panels.ctx.panels.register = () => { throw refusal; };
+  assert.throws(() => apply(panels.ctx), refusal, "a panel refused with and without its link menu");
+  const links = fakeBuzz();
+  links.ctx.conversation.registerLink = () => { throw new Error("A link renderer needs an id"); };
+  assert.throws(() => apply(links.ctx), /A link renderer needs an id/);
+  const accessories = fakeBuzz();
+  accessories.ctx.conversation.registerAccessory = () => { throw new Error("An accessory needs a placement"); };
+  assert.throws(() => apply(accessories.ctx), /An accessory needs a placement/);
+  // A Buzz without link renderers or panels is not an error: Enrich Layer works from its page there.
+  const bare = fakeBuzz();
+  delete bare.ctx.panels.register;
+  assert.doesNotThrow(() => apply(bare.ctx));
+  assert.equal(bare.registered.pages.length, 1);
+});
+
 test("link menu: a profile link opens the panel and runs the message button's lookup (once), looking from the first frame", async () => {
   const { dom, restore } = installDom();
   try {

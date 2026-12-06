@@ -44,7 +44,7 @@ function installDom() {
 }
 
 /** One Enrich Layer instance against a fake Buzz whose panels are drawn in #panel when opened. */
-function fakeBuzz({ respond, teamEvents = [] }) {
+function fakeBuzz({ respond, teamEvents = [], writeClipboardText }) {
   const registered = { panels: [], links: [], tools: [], pages: [] };
   const requests = [];
   const opened = [];
@@ -61,7 +61,7 @@ function fakeBuzz({ respond, teamEvents = [] }) {
   apply({
     react: React,
     effect: () => {},
-    host: { request: async (request) => { requests.push(request); return respond(request); } },
+    host: { request: async (request) => { requests.push(request); return respond(request); }, ...(writeClipboardText ? { writeClipboardText } : {}) },
     relay: { subscribe: () => () => {}, snapshot: () => connection },
     agents: { addTool: (tool) => registered.tools.push(tool), addInstructions: () => {} },
     pages: { register: (page) => registered.pages.push(page) },
@@ -213,6 +213,32 @@ test("company panel: Copy website and Copy name each show their own result (Copi
     assert.equal(button("name").textContent, "Couldn't copy");
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1600)); });
     assert.deepEqual(["website", "name"].map((what) => button(what).textContent), ["Copy website", "Copy name"], "back after a moment");
+  } finally {
+    restore();
+  }
+});
+
+test("company panel: Copy goes through Buzz's own clipboard (ctx.host.writeClipboardText) where the host has it, not the browser's", async () => {
+  const { dom, restore } = installDom();
+  try {
+    const viaBrowser = [];
+    Object.defineProperty(dom.window.navigator, "clipboard", { value: { writeText: async (text) => { viaBrowser.push(text); } }, configurable: true });
+    globalThis.navigator = dom.window.navigator;
+    const viaBuzz = [];
+    let fail = false;
+    const buzz = fakeBuzz({ respond: companyApi([NORTHWIND]), writeClipboardText: async (text) => { if (fail) throw new Error("denied"); viaBuzz.push(text); } });
+    const { panel } = await openCompanyPanel(buzz, dom, "company:northwind.example.com");
+    const button = (what) => panel().querySelector(`[data-copy="${what}"] button`) ?? panel().querySelector(`button[data-copy="${what}"]`) ?? panel().querySelector(`[data-copy="${what}"]`);
+    await act(async () => button("website").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+    await flush();
+    assert.deepEqual([viaBuzz, viaBrowser], [["northwind.example.com"], []]);
+    assert.equal(button("website").textContent, "Copied");
+    fail = true;
+    await act(async () => button("name").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+    await flush();
+    assert.equal(button("name").textContent, "Couldn't copy", "Buzz's refusal is shown, with no second try in the browser");
+    assert.deepEqual(viaBrowser, []);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1600)); });
   } finally {
     restore();
   }
