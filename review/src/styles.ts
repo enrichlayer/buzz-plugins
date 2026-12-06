@@ -1,6 +1,6 @@
 // The Reviews page's own styles, and its inline styles for rows, buttons, inputs and code.
 import type { CSSProperties } from "react";
-import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
+import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 
 export { BUZZ_COMPONENT_CSS };
 

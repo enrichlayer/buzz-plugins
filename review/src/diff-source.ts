@@ -1,5 +1,6 @@
 // A review's diff from a local Git or JJ checkout, read-only: the checkout is named explicitly and never changed.
 import { MAX_DIFF } from "./constants";
+import { truthy } from "./guards";
 import { spawns, type HostProcess, type ReviewHost } from "./host";
 
 /** The revisions a diff is read between: the merge base (when named) and the head. */
@@ -53,7 +54,7 @@ export async function loadLocalDiff(host: ReviewHost, adapter: string, directory
       } else if (adapter === "jj" && /there is no jj repo|not a jj repo/i.test(diagnostic)) {
         message = "Choose a JJ workspace containing this review’s commits. The selected directory is not a JJ workspace.";
       } else if (missingObjects) {
-        const range = [review.mergeBase, review.commit].filter(Boolean).map((value) => value.slice(0, 12)).join(" → ");
+        const range = [review.mergeBase, review.commit].filter(truthy).map((value) => value.slice(0, 12)).join(" → ");
         message = `This checkout could not resolve the review revisions (${range}). Fetch the missing revisions or choose a checkout that contains them.`;
       }
       const error: Error & { detail?: string } = new Error(message);

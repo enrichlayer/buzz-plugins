@@ -2,6 +2,7 @@
 // the canonical CLI or a review worker turns into the root.
 import { COMMIT, HEX64, REVIEW_PROTOCOL, isHex64 } from "./constants";
 import { SERVICE_KEYS } from "./service-keys";
+import { list } from "./standard/json";
 import type { EventInput, SignedEvent } from "./types";
 
 export const REVIEW_OPEN_LABEL = "review-open";
@@ -9,7 +10,6 @@ export const REVIEW_OPEN_LABEL = "review-open";
 const MAX_OPEN_BODY = 20_000;
 const MAX_OPEN_SUBJECT = 500;
 const MAX_CLONES = 5;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function repoAddressParts(value: string | null | undefined) {
   const parts = String(value ?? "").trim().split(":");
@@ -101,7 +101,7 @@ export type ReviewOpenRequest = Readonly<{
 
 export function parseReviewOpen(event: SignedEvent | null | undefined, channelId: string): ReviewOpenRequest | null {
   if (!event || event.kind !== 9 || !HEX64.test(String(event.id ?? ""))) return null;
-  const tags = Array.isArray(event.tags) ? event.tags : [];
+  const tags = list(event.tags);
   const roles = tags.filter((tag) => tag[0] === "t").map((tag) => tag[1]);
   if (!roles.includes(REVIEW_OPEN_LABEL) || !roles.includes(REVIEW_PROTOCOL)) return null;
   const h = tags.filter((tag) => tag[0] === "h").map((tag) => tag[1]);
@@ -137,7 +137,7 @@ export function reviewOpenSatisfied(requests: readonly ReviewOpenRequest[] | nul
   return (requests ?? []).filter((request) => !(events ?? []).some((event) => {
     const trusted = new Set([request.pubkey, request.owner, ...servicePubkeys]);
     if (!isHex64(event?.id) || !isHex64(event?.pubkey) || !trusted.has(event.pubkey)) return false;
-    const tags = Array.isArray(event.tags) ? event.tags : [];
+    const tags = list(event.tags);
     const exact = (name: string, value: string) => {
       const matches = tags.filter((tag) => tag[0] === name);
       return matches.length === 1 && matches[0][1] === value;
