@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // Starts a new plugin written in TypeScript from template/ (README, Creating a new plugin):
 //   npm run new-plugin -- <folder> <id> "<Name>"      e.g. npm run new-plugin -- notes enrichlayer.notes "Notes"
-// Writes <folder>/manifest.json, src/index.tsx, tsconfig.json and plugin.test.mjs, then builds plugin.js. The plugin
+// Writes <folder>/manifest.json, src/index.tsx, tsconfig.json, plugin.test.mjs and README.md (to fill in), and the
+// plugin's copy of the standard, src/standard/ (scripts/standard.mjs), then builds plugin.js. The plugin
 // is not released until someone adds it on purpose: PLUGINS in scripts/sync-buzz-components.mjs (then npm run sync
 // gives it a version), EL Hub's catalog, and team/managed-plugins.json (docs/converting-a-plugin.md, New plugins).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { syncStandard } from "./standard.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const TEMPLATE = join(root, "template");
@@ -16,6 +18,7 @@ export const TEMPLATE_FILES = {
   "src/index.tsx": "src/index.tsx",
   "tsconfig.json": "tsconfig.json",
   "plugin.test.template.mjs": "plugin.test.mjs",
+  "README.template.md": "README.md",
 };
 const FOLDER = /^[a-z][a-z0-9-]{1,40}$/;
 const ID = /^[a-z0-9][a-z0-9.-]{2,100}$/;
@@ -30,13 +33,14 @@ export function newPluginProblems(folder, id, name, base = root) {
   return problems;
 }
 
-/** Writes the plugin folder dir from template/, with {{id}} and {{name}} filled in. */
+/** Writes the plugin folder dir from template/, with {{id}} and {{name}} filled in, and its copy of the standard. */
 export function writePlugin(dir, id, name) {
   for (const [from, to] of Object.entries(TEMPLATE_FILES)) {
     const text = readFileSync(join(TEMPLATE, from), "utf8").replaceAll("{{id}}", id).replaceAll("{{name}}", name);
     mkdirSync(join(dir, to, ".."), { recursive: true });
     writeFileSync(join(dir, to), text);
   }
+  syncStandard(dir);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

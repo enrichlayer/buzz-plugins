@@ -1,5 +1,5 @@
 // The incident card and queue, over the shared component styles.
-import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
+import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 
 const css = `
 .el-grafana{color:var(--neutral-12);font:400 .875rem/1.5 var(--font-inter,system-ui);overflow-wrap:anywhere;min-width:0}
