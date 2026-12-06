@@ -2297,194 +2297,6 @@ function workMessageLink(ctx, { session, scope, channelId, root, messageId, clos
 		onClick: open
 	};
 }
-// src/questions-styles.ts
-var questionCardStyles = `
-[data-el-choice] { color: var(--neutral-12); font-size: 1rem; line-height: 1.6; font-family: inherit; max-width: 640px; min-width:0; overflow-wrap:anywhere; }
-[data-el-choice] button { box-sizing: border-box; min-height: 36px; padding: 5px 12px; border: 1px solid var(--border, var(--neutral-6)); border-radius: 0; background: var(--neutral-raised); color: var(--neutral-12); font-family: inherit; font-size: .8125rem; line-height: 20px; font-weight: 500; cursor: pointer; }
-[data-el-choice] button:hover:not(:disabled) { background: var(--neutral-4); }
-[data-el-choice] button:active:not(:disabled) { background: var(--neutral-5); }
-[data-el-choice] :is(button, textarea, summary):focus-visible { outline: 2px solid var(--border-focus, var(--accent-9)); outline-offset: 2px; }
-[data-el-choice] button:disabled { opacity: .55; cursor: default; }
-[data-el-choice] button[data-selected="true"], [data-el-choice] button[data-primary] { background: var(--accent-9); border-color: var(--accent-9); color: var(--accent-contrast); }
-[data-el-choice] button[data-primary]:hover:not(:disabled) { background: var(--accent-10); }
-[data-el-choice] textarea { width: 100%; box-sizing: border-box; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border, var(--neutral-6)); border-radius: 0; background: var(--neutral-1); color: var(--neutral-12); font: inherit; resize: vertical; caret-color: var(--accent-11); }
-[data-el-choice] textarea::placeholder { color: var(--neutral-11); }
-[data-el-choice] p { margin: 12px 0 0; font-size: .8125rem; }
-[data-el-choice] details { margin-top: 12px; color: var(--neutral-11); font-size: .8125rem; }
-[data-el-choice] summary { width: fit-content; cursor: pointer; padding: 4px 0; }
-[data-el-choice] details code { display: block; margin-top: 6px; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--neutral-11); }
-[data-el-choice] .el-choice-title { font-weight:600; max-width:65ch; }
-[data-el-choice] button[data-selected=true]:is(:hover,:active):not(:disabled) { background:var(--accent-10); color:var(--accent-contrast); }
-[data-el-choice] [role=alert] { color:var(--red-11,#e99aaa); }
-[data-el-choice] .el-choice-tabs { display:flex; flex-wrap:wrap; gap:2px; padding:2px; border:1px solid var(--border,var(--neutral-6)); border-radius:8px; background:var(--neutral-1); }
-[data-el-choice] .el-choice-tabs button { display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; border:0; border-radius:4px; background:transparent; }
-[data-el-choice] .el-choice-tabs button svg { flex:none; }
-[data-el-choice] .el-choice-tabs button[aria-selected=true] { background:var(--accent-9); color:var(--accent-contrast); }
-[data-el-choice] [role=tabpanel] { margin-top:12px; min-width:0; }
-[data-el-choice] .el-choice-question-options { display:grid; gap:12px; margin-top:12px; }
-[data-el-choice] .el-choice-option-wrap { min-width:0; }
-[data-el-choice] [data-question-option] { max-width:100%; text-align:left; white-space:normal; overflow-wrap:anywhere; }
-[data-el-choice] .el-choice-option-wrap p { margin:6px 0 0; color:var(--neutral-11); }
-[data-el-choice] .el-choice-option-wrap pre, [data-el-choice] details pre { max-height:256px; overflow:auto; margin:8px 0 0; padding:12px; background:var(--neutral-1); color:var(--neutral-12); white-space:pre-wrap; overflow-wrap:anywhere; }
-[data-operator-question] { border-inline-start:3px solid var(--amber-9,var(--accent-9)); padding-inline-start:14px; margin-block:10px; }
-[data-operator-question=closed] { border-color:var(--border,var(--neutral-6)); }
-[data-operator-question] .el-operator-status { color:var(--amber-11,var(--accent-11)); font-weight:600; font-size:.8125rem; margin:0 0 4px; }
-[data-operator-question=closed] .el-operator-status { color:var(--text-subtle,var(--neutral-11)); }
-[data-operator-question] :is(.el-choice-title,.el-operator-answer) { margin:0; font-size:1.0625rem; font-weight:600; line-height:1.4; white-space:pre-wrap; }
-[data-operator-question] .el-operator-answer:focus-visible { outline:2px solid var(--border-focus,var(--accent-9)); outline-offset:2px; }
-[data-operator-question] .el-operator-origin { margin:4px 0 0; color:var(--text-subtle,var(--neutral-11)); }
-[data-operator-question] :is(.el-operator-context,.el-operator-details p) { margin:6px 0 0; color:var(--neutral-12); font-size:.9375rem; line-height:1.5; white-space:pre-wrap; }
-[data-operator-question] .el-operator-details { margin-top:4px; }
-[data-operator-question] .el-operator-details summary { box-sizing:border-box; min-height:44px; padding-block:10px; color:var(--accent-11); }
-[data-operator-question] .el-choice-question-options { gap:6px; }
-[data-operator-question] [data-question-option] { display:flex; gap:8px; align-items:baseline; width:100%; min-height:44px; padding:12px; line-height:1.45; font-size:.9375rem; background:transparent; }
-[data-operator-question] button[data-question-option][aria-checked=true],
-[data-operator-question] button[data-question-option][aria-checked=true]:is(:hover,:active):not(:disabled) { border-color:var(--accent-8,var(--accent-9)); background:var(--accent-3); color:var(--neutral-12); }
-[data-operator-question] [data-question-option]::before { content:""; flex:none; box-sizing:border-box; align-self:baseline; width:.8em; height:.8em; border:1px solid var(--neutral-9); border-radius:50%; }
-[data-operator-question] [data-question-option][role=checkbox]::before { border-radius:2px; }
-[data-operator-question] [data-question-option][aria-checked=true]::before { border:.26em solid currentColor; }
-[data-operator-question] .el-operator-letter { flex:none; color:var(--neutral-11); font-weight:600; }
-[data-operator-question] .el-operator-option-text { min-width:0; }
-[data-operator-question] [data-question-option] small { display:block; margin-top:2px; font-size:.8125rem; color:var(--neutral-11); }
-[data-operator-question] .el-choice-option-wrap p { margin:3px 0 5px 12px; font-size:.8125rem; }
-[data-operator-question] textarea { min-height:80px; }
-[data-operator-question] .el-choice-actions button { min-height:44px; padding-block:12px; }
-[data-el-choice] .el-choice-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; margin-top:16px; }
-[data-el-choice] .el-choice-actions > span { flex:1 1 240px; color:var(--neutral-11); font-size:.75rem; }
-[data-operator-question] .el-choice-actions { justify-content:flex-start; }
-[data-operator-question] .el-choice-actions > span { flex-basis:100%; }
-[data-el-choice] .el-choice-answers { display:grid; gap:12px; margin:12px 0 0; }
-[data-el-choice] .el-choice-answers dt { color:var(--neutral-11); font-size:.8125rem; }
-[data-el-choice] .el-choice-answers dd { margin:4px 0 0; }
-[data-el-choice] .el-choice-answers dd span { display:block; }
-[data-el-choice] ::selection { background: var(--accent-overlay); }
-@media (pointer: coarse) { [data-el-choice] button { min-height: 44px; } }
-`;
-// src/styles.ts
-var CHOICE_CSS = questionCardStyles + `
-[data-el-choice] .el-choice-options { display: flex; width: fit-content; max-width: 100%; flex-wrap: wrap; align-items: stretch; gap: 2px; margin-top: 12px; padding: 2px; border: 1px solid var(--border, var(--neutral-6)); border-radius: 8px; background: var(--neutral-1); }
-[data-el-choice] .el-choice-options button { border: 0; border-radius: 4px; max-width: 100%; overflow-wrap: anywhere; font-size: .8125rem; padding-inline: 10px; }
-[data-el-choice] .el-choice-options button:not([data-selected="true"]) { background: transparent; }
-[data-el-choice] .el-choice-options button:hover:not(:disabled):not([data-selected="true"]) { background: var(--neutral-4); }
-[data-el-choice] .el-choice-options button:focus-visible { z-index: 1; outline-offset: 0; }
-.el-work-plan { min-width:0; max-width:100%; color:var(--neutral-12); font:inherit; }
-.el-work-plan summary { padding:6px 2px; cursor:pointer; overflow-wrap:anywhere; }
-.el-work-plan summary:focus-visible { outline:2px solid var(--border-focus); }
-.el-work-plan-current { display:block; margin-inline-start:1rem; color:var(--neutral-11); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.el-work-plan-steps { padding-inline-start:1.5rem; margin:2px 0 8px; max-height:min(28vh,13rem); overflow:auto; }
-.el-work-plan-steps li { padding:3px 0; overflow-wrap:anywhere; }
-.el-work-plan-steps small { margin-inline-start:.6rem; color:var(--neutral-11); }
-.el-work-plan-steps li[data-state=in_progress] { font-weight:600; }
-.el-work-plan-steps > li > details { margin:0; }
-.el-work-plan-steps > li > details > p { margin:2px 0 4px; color:var(--neutral-11); font-weight:400; }
-.el-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-.el-work-details[data-el-choice] { box-sizing:border-box; width:100%; max-width:none; height:100%; min-height:0; padding:12px 16px; overflow:auto; container-type:inline-size; }
-.el-work-details .el-choice-tabs { width:fit-content; margin-bottom:12px; }
-.el-work-details .el-choice-tabs button[aria-pressed=true] { background:var(--affordance-selected); color:var(--text-standard); font-weight:600; box-shadow:inset 0 -2px var(--border-prominent); }
-.el-work-details .el-work-plan { color:var(--text-standard); }
-.el-work-now { margin:0 0 14px; }
-.el-work-now h2 { margin:0 0 6px; font-size:1rem; font-weight:600; line-height:1.35; max-width:65ch; overflow-wrap:anywhere; text-wrap:balance; }
-.el-work-now p { margin:0; font-size:.875rem; color:var(--neutral-11); }
-.el-work-now .el-work-progress strong { color:var(--text-standard); font-weight:600; font-variant-numeric:tabular-nums; }
-.el-work-now progress { display:block; width:100%; height:4px; margin:8px 0; border:0; background:var(--neutral-4); appearance:none; }
-.el-work-now progress::-webkit-progress-bar { background:var(--neutral-4); }
-.el-work-now progress::-webkit-progress-value { background:var(--accent-9, var(--border-prominent)); }
-.el-work-now progress::-moz-progress-bar { background:var(--accent-9, var(--border-prominent)); }
-.el-work-now .el-work-focus { color:var(--text-standard); overflow-wrap:anywhere; }
-.el-work-now .el-work-focus span { font-weight:600; }
-.el-work-details .el-work-plan-steps { max-height:none; margin:0; padding:0; list-style:none; }
-.el-work-details .el-work-plan-steps > li { display:block; padding:10px 0; border-bottom:1px solid var(--border); font-size:.875rem; font-weight:400; line-height:1.45; }
-.el-work-details .el-step-head { display:grid; grid-template-columns:1.5rem minmax(0,1fr) auto; align-items:baseline; gap:8px; }
-.el-work-details .el-step-n { color:var(--neutral-11); font-variant-numeric:tabular-nums; text-align:end; }
-.el-work-details .el-step-title { overflow-wrap:anywhere; }
-.el-work-details .el-step-badge { padding:1px 6px; border:1px solid var(--border); font-size:.75rem; line-height:1.4; color:var(--neutral-11); white-space:nowrap; }
-.el-work-details li[data-state=in_progress] .el-step-title { font-weight:600; }
-.el-work-details li[data-state=in_progress] .el-step-badge { border-color:var(--border-prominent); color:var(--text-standard); font-weight:600; }
-.el-work-details li:is([data-state=done],[data-state=skipped]) .el-step-title { color:var(--neutral-11); }
-.el-work-details li[data-state=blocked] .el-step-badge { border-color:var(--text-danger, var(--border-prominent)); color:var(--text-danger, var(--text-standard)); font-weight:600; }
-.el-step-link { color:var(--accent-11); font:inherit; background:transparent; border:none; padding:0; text-decoration:underline; text-underline-offset:.16em; cursor:pointer; }
-.el-work-details :is(.el-step-blocker,.el-step-wait,.el-step-detail,.el-step-issue) { margin:0; font-size:.875rem; color:var(--text-standard); }
-.el-work-details :is(.el-step-wait,.el-step-issue) > span:first-child { color:var(--neutral-11); }
-.el-work-details .el-step-blocker > span:first-child, .el-work-details .el-step-wait[data-overdue] > span:first-child { color:var(--text-danger, var(--text-standard)); font-weight:600; }
-.el-work-details .el-step-key { font-variant-numeric:tabular-nums; white-space:nowrap; }
-.el-work-details .el-step-results { margin:0; padding:0; list-style:none; display:grid; gap:2px; font-size:.875rem; }
-.el-work-details .el-step-results a { color:var(--text-standard); text-decoration:underline; text-underline-offset:2px; overflow-wrap:anywhere; }
-.el-work-now .el-work-focus[data-blocked] span { color:var(--text-danger, var(--text-standard)); }
-.el-work-plan-steps li[data-state=blocked] small { color:var(--text-danger, var(--neutral-11)); }
-.el-work-details .el-step-body { margin:6px 0 0 calc(1.5rem + 8px); display:grid; gap:6px; font-weight:400; }
-.el-work-details .el-step-criterion { margin:0; font-size:.875rem; color:var(--text-standard); }
-.el-work-details .el-step-criterion > span { display:block; color:var(--neutral-11); }
-.el-work-details .el-step-evidence { display:flex; flex-wrap:wrap; gap:6px; }
-.el-work-details .el-step-evidence button { margin:0; padding:2px 8px; overflow-wrap:anywhere; }
-.el-work-details .el-step-question > [data-el-choice] { margin:0; }
-.el-work-details .el-step-question-link { display:inline-block; margin-top:4px; font-size:.8125rem; color:var(--text-standard); text-decoration:underline; text-underline-offset:2px; }
-.el-work-details details.el-step-fold { margin:0; color:inherit; font-size:inherit; }
-.el-work-details details.el-step-fold > summary { width:auto; padding:0; cursor:pointer; list-style:none; }
-.el-work-details details.el-step-fold > summary::-webkit-details-marker { display:none; }
-.el-work-details details.el-step-fold > summary .el-step-badge::after { content:" ▸" / ""; }
-.el-work-details details.el-step-fold[open] > summary .el-step-badge::after { content:" ▾" / ""; }
-.el-work-details details.el-step-fold > summary:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
-.el-work-details figure { display:grid; gap:8px; min-width:0; margin:12px 0; }
-.el-work-details figure figcaption, .el-work-details .el-work-thread-name { font-size:.9375rem; font-weight:600; overflow-wrap:anywhere; }
-.el-work-details .el-evidence-filename { display:block; font-weight:400; color:var(--neutral-11); }
-.el-work-details .el-evidence-actions { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; }
-.el-work-details :is(img,video) { display:block; width:100%; max-height:min(48vh,28rem); object-fit:contain; object-position:left center; background:var(--neutral-2); }
-.el-work-details :is(img,video):dir(rtl) { object-position:right center; }
-.el-work-details select { max-width:100%; font:inherit; }
-.el-evidence-filter { display:none; }
-.el-step-source { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px; margin:0 0 12px; }
-@container (max-width:32rem) {
-  .el-work-details .el-evidence-categories { display:none; }
-  .el-work-details .el-evidence-filter { display:grid; gap:4px; margin-bottom:12px; }
-}
-.el-evidence-categories { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin:0 0 12px; }
-.el-work-details .el-evidence-categories button { border:0; padding-inline:9px; background:transparent; color:var(--text-subtle); }
-.el-work-details .el-evidence-categories button[aria-pressed=true] { background:var(--affordance-selected); color:var(--text-standard); box-shadow:inset 0 -2px var(--border-prominent); }
-.el-work-details .el-evidence-picker { display:grid; gap:4px; font-size:.8125rem; }
-.el-work-details .el-evidence-picker select, .el-work-details audio { width:100%; }
-.el-work-details .el-capture-discussion { margin-block-start:8px; }
-.el-capture-discussion button + button { margin-inline-start:6px; }
-.el-work-details .el-evidence-link { display:inline-block; padding-block:8px; color:var(--text-standard); text-decoration:underline; }
-.el-work-details figcaption { margin-block:6px; color:var(--neutral-11); font-size:.8125rem; }
-.el-operator-questions { margin:8px 0 20px; }
-.el-operator-questions h2 { margin:0 0 6px; font-size:.9375rem; font-weight:600; }
-.el-operator-questions ul { list-style:none; padding:0; margin:0; }
-.el-operator-questions a { display:grid; grid-template-columns:1rem minmax(0,1fr) 1em; align-items:start; gap:10px; min-height:44px; box-sizing:border-box; padding:9px 2px; border-bottom:1px solid var(--border); color:var(--text-standard); text-decoration:none; line-height:1.4; }
-.el-operator-questions a:hover .el-question-label, .el-operator-questions a:focus-visible .el-question-label { text-decoration:underline; }
-.el-operator-questions a:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
-.el-question-check { box-sizing:border-box; display:grid; place-items:center; width:1rem; height:1rem; margin-top:2px; border:1px solid var(--border-prominent,currentColor); font-size:.75rem; }
-.el-question-check[data-complete=true] { background:var(--affordance-selected); }
-.el-operator-questions a small { display:block; margin-top:2px; color:var(--text-subtle); }
-@media(pointer:coarse){ .el-work-plan summary { min-height:44px; box-sizing:border-box; } }
-[data-el-choice] .el-choice-options button[data-intent=allow] { color:var(--accent-11); }
-[data-el-choice] .el-choice-options button[data-intent=deny] { color:var(--red-11,#e99aaa); }
-[data-el-choice] .el-choice-options button[data-selected=true] { background:var(--accent-9); color:var(--accent-contrast); }
-[data-el-choice] .el-choice-other-field { display:grid; gap:6px; margin-top:12px; font-size:.875rem; font-weight:500; }
-[data-el-choice] .el-choice-other-field textarea { margin-top:0; font-weight:400; }
-[data-el-choice] .el-choice-again { border-color:transparent; background:transparent; color:var(--accent-11); }
-.el-operator-shortcut { display:flex; flex-wrap:wrap; align-items:center; gap:0 14px; padding-inline-start:10px; border-inline-start:3px solid var(--border-focus,var(--accent-9)); }
-.el-operator-index { display:grid; gap:2px; min-width:0; }
-.el-operator-index strong { font-size:1rem; font-weight:600; color:var(--neutral-12); }
-.el-operator-index-line { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 12px; overflow-wrap:anywhere; }
-.el-operator-index details { color:var(--neutral-11); }
-.el-operator-index ol { margin:0; padding-inline-start:1.5rem; }
-.el-operator-index summary { cursor:pointer; }
-.el-operator-index a, .el-operator-shortcut a { display:inline-flex; align-items:center; min-height:44px; color:var(--accent-11); text-decoration:underline; }
-[data-operator-round] { min-width:0; }
-[data-operator-round] > strong { display:block; font-size:.9375rem; }
-[data-el-choice] .el-choice-badge { display:block; color:var(--neutral-11); font-size:.75rem; font-weight:600; }
-[data-el-choice] .el-choice-badge[data-state=open] { color:var(--accent-11); }
-[data-el-choice] .el-choice-body { margin:6px 0 0; max-width:65ch; color:var(--neutral-11); font-size:.875rem; white-space:pre-wrap; }
-[data-el-choice] .el-choice-letter { margin-inline-end:8px; font-weight:700; }
-[data-el-choice] .el-choice-recommended { margin-inline-start:8px; font-size:.75rem; font-weight:400; }
-[data-el-choice] .el-choice-states { display:grid; gap:4px; margin:12px 0 0; padding:0; list-style:none; font-size:.8125rem; color:var(--neutral-11); }
-[data-el-choice] .el-choice-states li:last-child { color:var(--neutral-12); }
-[data-el-choice] .el-choice-round { display:grid; gap:12px; margin:12px 0 0; padding:0; list-style:none; }
-[data-el-choice] .el-choice-round > li { padding-top:12px; border-top:1px solid var(--border, var(--neutral-6)); }
-[data-el-choice] .el-prompt-suggestions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; margin:0 0 8px; padding:0; border:0; }
-[data-el-choice] .el-prompt-suggestions > span { color:var(--neutral-11); font-size:.75rem; }
-[data-el-choice] .el-prompt-suggestions button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
-`;
 // src/plan-views.ts
 var STEP_LABELS = {
 	pending: "To do",
@@ -2709,7 +2521,7 @@ function createPlanViews({ ctx, React, h, useConnection, useThreadRead }, { Choi
 			className: "el-work-plan",
 			"data-el-choice": "",
 			"aria-label": "Work plan"
-		}, h("style", null, CHOICE_CSS), h(WorkNow, {
+		}, h(WorkNow, {
 			title,
 			items,
 			updated
@@ -2732,7 +2544,7 @@ function createPlanViews({ ctx, React, h, useConnection, useThreadRead }, { Choi
 			"data-compact-work-plan": expanded ? void 0 : "",
 			open,
 			onToggle: (event) => setOpen(event.currentTarget.open)
-		}, h("style", null, CHOICE_CSS), h("summary", null, h("strong", null, "Work plan"), " · ", counted ? `${done} of ${counted} done` : "all skipped", current && !open ? h("span", { className: "el-work-plan-current" }, "Now: ", current.text) : null), h(PlanSteps, { items }));
+		}, h("summary", null, h("strong", null, "Work plan"), " · ", counted ? `${done} of ${counted} done` : "all skipped", current && !open ? h("span", { className: "el-work-plan-current" }, "Now: ", current.text) : null), h(PlanSteps, { items }));
 	}
 	function PlanMessage({ message }) {
 		const items = parseCodingPlan(message.sourceContent ?? message.content);
@@ -3248,7 +3060,7 @@ function createEvidenceViews({ ctx, React, h, useConnection, useThreadRead }) {
 			className: "el-work-details",
 			"data-el-choice": "",
 			"aria-label": "Referenced capture"
-		}, h("style", null, CHOICE_CSS), h("blockquote", null, threadTitle(reply)), h("a", {
+		}, h("blockquote", null, threadTitle(reply)), h("a", {
 			className: "el-evidence-link",
 			...workMessageLink(ctx, {
 				session,
@@ -3278,8 +3090,6 @@ function createEvidenceViews({ ctx, React, h, useConnection, useThreadRead }) {
 		DiscussedCapture
 	};
 }
-// src/standard/buzz-components.css?raw
-var buzz_components_default = "/* Generated by el-lander scripts/export-buzz-components.mts. */\n/* Offline markup bindings for @el/ui Buttons, Inputs and Cards.\n * scripts/export-buzz-components.mts resolves --export-* from the design\n * tokens, Button utilities and Lucide. The host provides palette and fonts.\n * Legacy plugin roots coexist with the opt-in data-el-plugin root.\n */\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) {\n  --el-control-min-height: calc(0.25rem * 9);\n  --el-font-ui: var(--font-inter, \"EL Buzz Inter\", Inter, system-ui, sans-serif);\n  --el-font-label: var(--font-retron, \"EL Buzz Retron\", Retron2000, ui-monospace, monospace);\n  font-family: var(--el-font-ui);\n}\n\n/* Workspace pages follow the Control Panel's space-y-6 section layout.\n * Percentage padding follows the host pane even inside a wide window. */\n[data-el-page-stack] {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  align-content: start;\n  gap: 1.5rem;\n  box-sizing: border-box;\n  padding: clamp(1rem, 3%, 1.5rem);\n}\n:root:root:root [data-el-page-stack] > [data-el-page-header] { margin-block-end: 0; }\n\n/* Cards/PageHeader: the title and its metadata form one group, and actions\n * have their own trailing slot. Use the available pane width on desktop. */\n:root:root:root [data-el-page-header] {\n  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;\n  gap: .75rem 1rem; margin: 0 0 1.5rem; min-width: 0;\n}\n:root:root:root [data-el-page-header] > :first-child { min-width: 0; }\n:root:root:root [data-el-page-title] {\n  font-family: var(--el-font-ui); color: var(--neutral-12); font-size: 1.5rem;\n  line-height: 2rem; font-weight: 400; letter-spacing: normal; margin: 0; overflow-wrap: anywhere;\n}\n:root:root:root [data-el-page-description] {\n  font-family: var(--el-font-ui); color: var(--neutral-11); font-size: 0.875rem;\n  line-height: 1.25rem; font-weight: 400; margin: 0.25rem 0 0;\n}\n:root:root:root [data-el-page-actions] {\n  display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; min-width: 0;\n}\n@container (max-width:39.99rem) {\n  :root:root:root [data-el-page-actions] { flex-basis: 100%; }\n}\n/* Cards/SectionHeader: captions group records. Keep record titles and\n * decision prompts in sentence case using the surrounding content face. */\n:root:root:root [data-el-section-title] {\n  font-family: var(--el-font-label); font-size: .75rem; line-height: 1rem; font-weight: 400;\n  letter-spacing: .05em; text-transform: uppercase; color: var(--neutral-11); margin: 0 0 1rem;\n}\n[data-el-section-header] {\n  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;\n  gap:0.5rem 1rem; margin-block-end:1rem;\n}\n:root:root:root [data-el-section-header] > [data-el-section-title] { margin:0; }\n\n/* Cards/Badge, size sm. The status label provides the meaning in both palettes. */\n[data-el-badge] {\n  display:inline-flex; align-items:center; align-self:center; width:fit-content;\n  padding:.125rem 0.5rem; font:400 .75rem/1rem var(--el-font-ui);\n  color:var(--neutral-11); border:1px solid var(--border); white-space:nowrap;\n}\n[data-el-badge=\"success\"] { color:var(--text-success); }\n[data-el-badge=\"warning\"] { color:var(--text-warning); }\n[data-el-badge=\"info\"] { color:var(--text-categorical-blue,var(--neutral-11)); }\n:is([data-el-badge=\"success\"],[data-el-badge=\"warning\"],[data-el-badge=\"info\"]) {\n  background:color-mix(in srgb,currentColor 10%,transparent);\n  border-color:color-mix(in srgb,currentColor 20%,transparent);\n}\n:root:root:root :is([data-el-page-actions] :is(button,a),[data-el-button]):has(> svg[aria-hidden=\"true\"]) {\n  display: inline-flex; align-items: center; gap: 0.5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-setup],[data-el-provision],[data-el-choice],[data-el-annotation],[data-el-theme-settings]) :is(button,a) > svg[aria-hidden=\"true\"] {\n  vertical-align: middle; flex: none; align-self: center;\n}\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) :is(button,input,textarea,select,article),\n:root:root:root button[data-el-annotation], :root:root:root [data-el-annotation=\"editor\"] { border-radius:0 !important; }\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear]) :is(.el-file-picker summary,.el-file-menu,.el-review-notice,.el-notice,.el-connect,.el-credentials[open]) { border-radius:0 !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) { border-radius:0.5rem !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) button { border-radius:4px !important; }\n\n\n/* Button sm / primary / outline / destructive / link from @el/ui/Buttons/buttonStyles.ts. */\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button] { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; padding:0 calc(0.25rem * 3) !important; font-size:0.875rem !important; font-weight:500 !important; line-height:1.4 !important; background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important; transition:background-color 200ms,border-color 200ms,color 200ms; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:hover:not(:disabled) { background:var(--neutral-4) !important; border-color:var(--border) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) :is(.el-approve,.el-review-primary) { background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--accent-contrast) !important; border-color:color-mix(in srgb,var(--neutral-12) 15%,transparent) !important; box-shadow:none; }\n:root:root:root :is([data-el-review],[data-el-plugin]) :is(.el-approve,.el-review-primary):hover:not(:disabled) { background:var(--component-button-primary-hover,var(--main-hover,var(--accent-10))) !important; color:var(--accent-contrast) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-request { background:var(--destructive-soft,var(--affordance-danger)) !important; color:var(--destructive-soft-foreground,var(--text-danger)) !important; border-color:color-mix(in srgb,var(--destructive-soft-foreground,var(--text-danger)) 30%,transparent) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-request:hover:not(:disabled) { background:var(--destructive-soft-hover,var(--affordance-danger-hover)) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-review-quiet { background:transparent !important; border-color:transparent !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-review-quiet:hover:not(:disabled) { text-decoration:underline; text-underline-offset:4px; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:disabled { pointer-events:none; opacity:.5; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }\n@media (prefers-reduced-motion:reduce) { :root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button] { transition:none; } }\n\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] [data-el-button] { border:0 !important; background:transparent !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] [data-el-button][aria-pressed=true] { background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--accent-contrast) !important; }\n\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] { height:auto; min-height:40px; }\n\n/* @el/ui size=sm: align single-line fields and their actions at 36px. */\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(input:not([type=checkbox]):not([type=radio]),select) { box-sizing:border-box; height:calc(0.25rem * 9) !important; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; padding-block:0 !important; padding-inline:calc(0.25rem * 3) !important; font-size:0.875rem !important; line-height:1.4 !important; }\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) button:not(.el-review-line-action):not(.el-drag):not(.el-issue-row):not(.el-review-list-item):not(.el-card-title) { box-sizing:border-box; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; font-size:0.875rem !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-file-picker summary { box-sizing:border-box; min-height:calc(0.25rem * 9); padding-block:0; font-size:0.875rem; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options) { height:auto !important; min-height:40px; }\n/* Inputs/Select, size sm. Keep the native popup and keyboard behavior. */\n:root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]) {\n  appearance:none; -webkit-appearance:none;\n  padding-inline-end:40px !important;\n  background-image:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23888%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-chevron-down%22%3E%3Cpath%20d%3D%22m6%209%206%206%206-6%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\") !important;\n  background-repeat:no-repeat !important; background-position:right 1rem center !important;\n}\n:root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]):dir(rtl) { background-position:left 1rem center !important; }\n@media (forced-colors:active) {\n  :root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]) { appearance:auto; -webkit-appearance:auto; background-image:none !important; padding-inline-end:calc(0.25rem * 3) !important; }\n}\n@media (pointer:coarse) {\n  :root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) {\n    --el-control-min-height:calc(0.25rem * 11);\n  }\n  :root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(a[data-el-button],button:not(.el-review-line-action):not(.el-drag)) {\n    min-height:var(--el-control-min-height) !important;\n  }\n}\n\n/* @el/ui Cards/DataTable and Inputs/SegmentedControl. The container retains\n * overflow and narrow row layouts set by each view. */\n:root:root:root [data-el-data-table] { width:100%; border-collapse:collapse; font:400 0.875rem/1.25rem var(--el-font-ui); }\n:root:root:root [data-el-data-table] thead th { color:var(--neutral-12); font-weight:500; background:var(--neutral-3); border-block-end:1px solid var(--border); }\n:root:root:root [data-el-data-table] tbody tr:hover { background:var(--neutral-2); }\n:root:root:root [data-el-segmented-control] { display:inline-flex; align-items:center; flex-wrap:wrap; gap:0.25rem; padding:.125rem; border:1px solid var(--border); border-radius:0.5rem; background:var(--neutral-2); }\n:root:root:root [data-el-deck] [data-el-segmented-control] button { min-height:2rem; padding-inline:.75rem; margin:0; border:1px solid transparent; border-radius:0.25rem !important; background:transparent; }\n:root:root:root [data-el-segmented-control] button[aria-pressed=true] { color:var(--accent-12); background:var(--accent-4); border-color:var(--accent-7); }\n\n/* Shared UX rules for every plugin root (the EL Hub consistency rules):\n * one focus ring, one notice style, one outline style for secondary buttons, one chip height,\n * and busy buttons that keep their label and size (aria-busy only). */\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible {\n  outline:2px solid var(--border-focus,var(--accent-9)); outline-offset:2px;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice) {\n  box-sizing:border-box; padding:1rem; border:1px solid var(--border); border-radius:0;\n  background:var(--neutral-2); color:var(--neutral-12); font-size:0.875rem; line-height:1.45;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice):is([role=alert],[data-el-notice=alert]) {\n  border-color:color-mix(in srgb,var(--text-danger,#e5484d) 45%,var(--border));\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]) {\n  background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]):hover:not(:disabled) {\n  background:var(--neutral-4) !important; border-color:var(--border) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) [data-el-badge] {\n  box-sizing:border-box; min-height:1.5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) button[aria-busy=true] { cursor:progress; }\n\n/* Opt-in icons for labeled plugin controls. Masks inherit the foreground and\n   leave both the accessible name and the text-only fallback intact. */\n:root:root:root :is(a,button)[data-el-action] {\n  display:inline-flex; align-items:center; justify-content:center; gap:0.5rem;\n  max-width:100%; white-space:normal; overflow-wrap:anywhere;\n  min-height:var(--el-control-min-height,calc(0.25rem * 9)); border-radius:0;\n  cursor:pointer;\n  transition:background-color 200ms, border-color 200ms, color 200ms, box-shadow 200ms;\n}\n[data-el-action]::before {\n  content:var(--el-icon-content,none); display:inline-block; width:1rem; height:1rem; flex:none;\n  transition:transform 200ms;\n  background-color:currentColor;\n  -webkit-mask:var(--el-action-icon,linear-gradient(transparent,transparent)) center / contain no-repeat;\n  mask:var(--el-action-icon,linear-gradient(transparent,transparent)) center / contain no-repeat;\n}\n:root:root:root [data-el-action]:focus-visible { outline:2px solid var(--border-focus,var(--accent-11)); outline-offset:2px; }\n:root:root:root :is([data-el-action],[data-el-button])[data-el-emphasis=\"primary\"] {\n  background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--component-button-primary-fg,var(--accent-contrast,var(--neutral-1,#151715))) !important;\n  border:1px solid transparent; font-weight:500; text-decoration:none;\n}\n:root:root:root :is([data-el-action],[data-el-button])[data-el-emphasis=\"primary\"]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n  background:var(--component-button-primary-hover,var(--main-hover,var(--accent-10,var(--accent-9)))) !important;\n}\n/* Inset feedback preserves each plugin's action palette and hit area. */\n@media (hover:hover) {\n  :root:root:root [data-el-action]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n    box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 55%,transparent);\n  }\n  [data-el-action]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"])::before {\n    transform:scale(1.12);\n  }\n}\n:root:root:root [data-el-action]:active:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n  box-shadow:inset 0 0 0 2px currentColor;\n  transition:none;\n}\n[data-el-action]:active:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"])::before {\n  transform:scale(.9);\n  transition:none;\n}\n:root:root:root [data-el-action]:is(:disabled,[aria-disabled=\"true\"]) {\n  cursor:not-allowed; opacity:.65;\n}\n:root:root:root [data-el-action][aria-busy=\"true\"],\n:root:root:root [data-el-action][aria-busy=\"true\"]:disabled {\n  cursor:progress; opacity:1;\n}\n[data-el-action][aria-busy=\"true\"]::before {\n  content:\"\";\n  --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-loader-circle%22%3E%3Cpath%20d%3D%22M21%2012a9%209%200%201%201-6.219-8.56%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\");\n  animation:el-action-pending 1s linear infinite;\n}\n@keyframes el-action-pending { to { transform:rotate(1turn); } }\n@media (prefers-reduced-motion:reduce) {\n  :root:root:root :is(a,button)[data-el-action], :root:root:root [data-el-action]::before {\n    transition:none; animation:none; transform:none;\n  }\n}\n@media (pointer:coarse) { :root:root:root :is(a,button)[data-el-action] { min-height:calc(0.25rem * 11); } }\n@media (forced-colors:active) {\n  [data-el-action]::before { forced-color-adjust:none; background:ButtonText; }\n  [data-el-action]:disabled::before { background:GrayText; }\n  :root:root:root [data-el-action]:is(:hover,:active,:focus-visible):not(:disabled) {\n    outline:2px solid Highlight; outline-offset:2px;\n  }\n}\n[data-el-action=\"acknowledge\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-user-check%22%3E%3Cpath%20d%3D%22M16%2021v-2a4%204%200%200%200-4-4H6a4%204%200%200%200-4%204v2%22%3E%3C%2Fpath%3E%3Ccircle%20cx%3D%229%22%20cy%3D%227%22%20r%3D%224%22%3E%3C%2Fcircle%3E%3Cpolyline%20points%3D%2216%2011%2018%2013%2022%209%22%3E%3C%2Fpolyline%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"recover\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-activity%22%3E%3Cpath%20d%3D%22M22%2012h-2.48a2%202%200%200%200-1.93%201.46l-2.35%208.36a.25.25%200%200%201-.48%200L9.24%202.18a.25.25%200%200%200-.48%200l-2.35%208.36A2%202%200%200%201%204.49%2012H2%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"send\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-send%22%3E%3Cpath%20d%3D%22M14.536%2021.686a.5.5%200%200%200%20.937-.024l6.5-19a.496.496%200%200%200-.635-.635l-19%206.5a.5.5%200%200%200-.024.937l7.93%203.18a2%202%200%200%201%201.112%201.11z%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22m21.854%202.147-10.94%2010.939%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"dashboard\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-layout-dashboard%22%3E%3Crect%20width%3D%227%22%20height%3D%229%22%20x%3D%223%22%20y%3D%223%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%225%22%20x%3D%2214%22%20y%3D%223%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%229%22%20x%3D%2214%22%20y%3D%2212%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%225%22%20x%3D%223%22%20y%3D%2216%22%20rx%3D%221%22%3E%3C%2Frect%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"checklist\"],\n[data-el-action=\"set-me-up\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-list-checks%22%3E%3Cpath%20d%3D%22m3%2017%202%202%204-4%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22m3%207%202%202%204-4%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%206h8%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%2012h8%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%2018h8%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"copy\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-copy%22%3E%3Crect%20width%3D%2214%22%20height%3D%2214%22%20x%3D%228%22%20y%3D%228%22%20rx%3D%222%22%20ry%3D%222%22%3E%3C%2Frect%3E%3Cpath%20d%3D%22M4%2016c-1.1%200-2-.9-2-2V4c0-1.1.9-2%202-2h10c1.1%200%202%20.9%202%202%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"refresh\"],\n[data-el-action=\"check-updates\"],\n[data-el-action=\"check-again\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-refresh-cw%22%3E%3Cpath%20d%3D%22M3%2012a9%209%200%200%201%209-9%209.75%209.75%200%200%201%206.74%202.74L21%208%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M21%203v5h-5%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M21%2012a9%209%200%200%201-9%209%209.75%209.75%200%200%201-6.74-2.74L3%2016%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M8%2016H3v5%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"download\"],\n[data-el-action=\"install\"],\n[data-el-action=\"update\"],\n[data-el-action=\"update-all\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-download%22%3E%3Cpath%20d%3D%22M21%2015v4a2%202%200%200%201-2%202H5a2%202%200%200%201-2-2v-4%22%3E%3C%2Fpath%3E%3Cpolyline%20points%3D%227%2010%2012%2015%2017%2010%22%3E%3C%2Fpolyline%3E%3Cline%20x1%3D%2212%22%20x2%3D%2212%22%20y1%3D%2215%22%20y2%3D%223%22%3E%3C%2Fline%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"diff\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-diff%22%3E%3Cpath%20d%3D%22M12%203v14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M5%2010h14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M5%2021h14%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"image\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-image%22%3E%3Crect%20width%3D%2218%22%20height%3D%2218%22%20x%3D%223%22%20y%3D%223%22%20rx%3D%222%22%20ry%3D%222%22%3E%3C%2Frect%3E%3Ccircle%20cx%3D%229%22%20cy%3D%229%22%20r%3D%222%22%3E%3C%2Fcircle%3E%3Cpath%20d%3D%22m21%2015-3.086-3.086a2%202%200%200%200-2.828%200L6%2021%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"thread\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-message-square%22%3E%3Cpath%20d%3D%22M21%2015a2%202%200%200%201-2%202H7l-4%204V5a2%202%200%200%201%202-2h14a2%202%200%200%201%202%202z%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"forward\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-forward%22%3E%3Cpolyline%20points%3D%2215%2017%2020%2012%2015%207%22%3E%3C%2Fpolyline%3E%3Cpath%20d%3D%22M4%2018v-2a4%204%200%200%201%204-4h12%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"add\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-plus%22%3E%3Cpath%20d%3D%22M5%2012h14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M12%205v14%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"settings\"],\n[data-el-action=\"manage-plugins\"],\n[data-el-action=\"manage-agents\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-settings2%22%3E%3Cpath%20d%3D%22M20%207h-9%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M14%2017H5%22%3E%3C%2Fpath%3E%3Ccircle%20cx%3D%2217%22%20cy%3D%2217%22%20r%3D%223%22%3E%3C%2Fcircle%3E%3Ccircle%20cx%3D%227%22%20cy%3D%227%22%20r%3D%223%22%3E%3C%2Fcircle%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"reset\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-rotate-ccw%22%3E%3Cpath%20d%3D%22M3%2012a9%209%200%201%200%209-9%209.75%209.75%200%200%200-6.74%202.74L3%208%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M3%203v5h5%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n\n[data-el-action]:has(> svg)::before { content:none; }\n\n/* Hub reserves fixed slots. Give the longer pending labels the full width. */\n:root:root:root [data-el-row-action=\"plugin\"] button[data-el-action] {\n  padding-inline:4px !important; gap:4px;\n}\n[data-el-row-action=\"plugin\"] button[data-el-action][aria-busy=\"true\"]::before { content:none; }\n\n/*! Lucide icons\nISC License\n\nCopyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\nOR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.\n*/\n";
 // src/legacy-choice.ts
 function createLegacyChoice({ React, h, CodingIcon }) {
 	function LegacyChoice({ message, session, prompt, artifact, receipt, compact = false }) {
@@ -3412,7 +3222,7 @@ function createLegacyChoice({ React, h, CodingIcon }) {
 		const result = answer || candidate;
 		if (result) {
 			const who = result.respondent === session?.viewer ? "you" : `${result.respondent.slice(0, 8)}…`;
-			return h("article", { "data-el-choice": "" }, h("style", null, CHOICE_CSS + buzz_components_default), h("div", { className: "el-choice-title" }, h(CodingIcon), prompt.title), h("p", {
+			return h("article", { "data-el-choice": "" }, h("div", { className: "el-choice-title" }, h(CodingIcon), prompt.title), h("p", {
 				key: "queued",
 				role: "status",
 				tabIndex: -1,
@@ -3489,7 +3299,6 @@ function createLegacyChoice({ React, h, CodingIcon }) {
 		const bodyText = compact ? null : choiceQuestionText(prompt);
 		const shownLines = compact ? stateLines.slice(-1) : stateLines;
 		const children = [
-			h("style", { key: "styles" }, CHOICE_CSS + buzz_components_default),
 			final || waiting ? h("small", {
 				key: "needs-answer",
 				className: "el-choice-badge",
@@ -3691,7 +3500,7 @@ function createAnswerChoices(React) {
 function hasHead(artifact) {
 	return Boolean(artifact.head);
 }
-function createQuestionCard(React, { styles = questionCardStyles, icon } = {}) {
+function createQuestionCard(React, { icon } = {}) {
 	const h = React.createElement;
 	const AnswerChoices = createAnswerChoices(React);
 	function Progress({ lines }) {
@@ -3791,11 +3600,11 @@ function createQuestionCard(React, { styles = questionCardStyles, icon } = {}) {
 				setSending(false);
 			}
 		}
-		if (!prompt) return h("article", { "data-el-choice": "" }, h("style", null, styles), h("p", { role: "status" }, artifact.head?.title ?? "Question"), h("p", { role: "alert" }, "This question cannot be shown safely in this version of Buzz."));
+		if (!prompt) return h("article", { "data-el-choice": "" }, h("p", { role: "status" }, artifact.head?.title ?? "Question"), h("p", { role: "alert" }, "This question cannot be shown safely in this version of Buzz."));
 		if (prompt.state === "cancelled" || prompt.state === "open" && state !== "open") return h("article", {
 			"data-el-choice": "",
 			"data-operator-question": operator ? "closed" : void 0
-		}, h("style", null, styles), h("p", {
+		}, h("p", {
 			role: "status",
 			className: "el-choice-title"
 		}, icon ? h(icon) : null, permission ? "Permission cancelled" : state === "cancelled" ? "Question cancelled" : state === "answered" ? "Answer recorded" : "Question closed"), operator ? h("details", { className: "el-operator-details" }, h("summary", null, "View original question"), h("p", null, prompt.questions[0].question)) : h("p", null, artifact.head.title), operator && stateLines?.length ? h(Progress, { lines: stateLines }) : null);
@@ -3813,13 +3622,13 @@ function createQuestionCard(React, { styles = questionCardStyles, icon } = {}) {
 			return h("article", {
 				"data-el-choice": "",
 				"data-operator-question": "closed"
-			}, h("style", null, styles), h("p", { className: "el-operator-status" }, "Answer recorded"), h("h3", {
+			}, h("p", { className: "el-operator-status" }, "Answer recorded"), h("h3", {
 				className: "el-operator-answer",
 				tabIndex: -1,
 				ref: answeredRef
 			}, answers.join("\n")), h("p", { className: "el-operator-origin" }, origin, " · ", h("span", { role: "status" }, acknowledged ? "Acknowledged by the asking session" : "Session receipt unconfirmed")), h("details", { className: "el-operator-details" }, h("summary", null, "View original question"), h("p", null, q.question)), updates?.length ? h(Progress, { lines: updates }) : null, lostRace ? h("p", { role: "status" }, "Another answer was recorded first.") : null);
 		}
-		if (prompt.state === "answered") return h("article", { "data-el-choice": "" }, h("style", null, styles), h("p", {
+		if (prompt.state === "answered") return h("article", { "data-el-choice": "" }, h("p", {
 			role: "status",
 			tabIndex: -1,
 			ref: answeredRef,
@@ -3947,7 +3756,7 @@ function createQuestionCard(React, { styles = questionCardStyles, icon } = {}) {
 			"aria-label": permission ? "Permission request" : `Question: ${active.header}`,
 			onKeyDown,
 			ref: cardRef
-		}, h("style", null, styles), operator && stateLines?.length ? h(Progress, { lines: stateLines }) : null, prompt.questions.length > 1 ? h("div", {
+		}, operator && stateLines?.length ? h(Progress, { lines: stateLines }) : null, prompt.questions.length > 1 ? h("div", {
 			role: "tablist",
 			"aria-label": "Questions",
 			"data-segments": "",
@@ -4086,10 +3895,7 @@ function operatorAnchor(message) {
 	return null;
 }
 function createPromptViews({ React, h, CodingIcon, useConnection, usePromptChannel }, LegacyChoice) {
-	const QuestionCard = createQuestionCard(React, {
-		styles: questionCardStyles + buzz_components_default,
-		icon: CodingIcon
-	});
+	const QuestionCard = createQuestionCard(React, { icon: CodingIcon });
 	function ArtifactPromptMessage({ session, artifact, reload, inRound, onStateChange }) {
 		return h(QuestionCard, {
 			viewer: session.viewer,
@@ -4177,7 +3983,7 @@ function createPromptViews({ React, h, CodingIcon, useConnection, usePromptChann
 		}));
 		if (!prompt) return null;
 		if (session && channel.status === "restricted") return h("p", { role: "status" }, "Access to this question changed.");
-		if (session && channel.status === "loading") return h("article", { "data-el-choice": "" }, h("style", null, CHOICE_CSS + buzz_components_default), h("div", { className: "el-choice-title" }, h(CodingIcon), prompt.title), h("p", { role: "status" }, "Checking shared answer state…"));
+		if (session && channel.status === "loading") return h("article", { "data-el-choice": "" }, h("div", { className: "el-choice-title" }, h(CodingIcon), prompt.title), h("p", { role: "status" }, "Checking shared answer state…"));
 		const receipt = anchors?.find((head) => head.type === "enrichlayer.coding_answer" && head.d === prompt.id && head.pubkey === (message.signerId ?? message.authorId))?.event;
 		return h(LegacyChoice, {
 			message,
@@ -4586,7 +4392,7 @@ function createRoundViews({ ctx, React, h, useConnection, usePromptChannel }, { 
 			"data-operator-round": "",
 			className: "el-operator-index",
 			"aria-label": "Operator questions"
-		}, h("style", null, CHOICE_CSS), h("strong", { role: "status" }, heading), first ? h("div", { className: "el-operator-index-line" }, h("span", null, first.entry.subject || first.head.title || `Question ${first.index + 1}`), action(first)) : null, pending.length > 0 && unavailable ? h("small", null, "Some question statuses are unavailable.") : null, available.length > 1 ? h("details", null, h("summary", null, `All ${available.length} questions`), h("ol", null, available.map((q) => h("li", { key: q.entry.d }, q.entry.subject || q.head.title || `Question ${q.index + 1}`, " · ", action(q))))) : null, session && !isOneOf(["restricted", "error"], channel.status) ? questions.map(({ head, entry }) => head ? h(RoundQuestionState, {
+		}, h("strong", { role: "status" }, heading), first ? h("div", { className: "el-operator-index-line" }, h("span", null, first.entry.subject || first.head.title || `Question ${first.index + 1}`), action(first)) : null, pending.length > 0 && unavailable ? h("small", null, "Some question statuses are unavailable.") : null, available.length > 1 ? h("details", null, h("summary", null, `All ${available.length} questions`), h("ol", null, available.map((q) => h("li", { key: q.entry.d }, q.entry.subject || q.head.title || `Question ${q.index + 1}`, " · ", action(q))))) : null, session && !isOneOf(["restricted", "error"], channel.status) ? questions.map(({ head, entry }) => head ? h(RoundQuestionState, {
 			key: head.d,
 			session,
 			head,
@@ -4644,7 +4450,7 @@ function createRoundViews({ ctx, React, h, useConnection, usePromptChannel }, { 
 		return h("div", {
 			"data-el-choice": "",
 			className: "el-operator-shortcut"
-		}, h("style", null, CHOICE_CSS), h("strong", { role: "status" }, blockingQuestions(open.length)), h(QuestionLink, {
+		}, h("strong", { role: "status" }, blockingQuestions(open.length)), h(QuestionLink, {
 			session,
 			channelId,
 			root,
@@ -4732,7 +4538,7 @@ function createRoundViews({ ctx, React, h, useConnection, usePromptChannel }, { 
 			"data-el-choice": "",
 			className: "el-operator-index",
 			"aria-label": "Question round"
-		}, h("style", null, CHOICE_CSS), h("strong", { role: "status" }, pending.length ? blockingQuestions(pending.length) : showSummary ? "Question round" : "No questions waiting"), first ? h("div", { className: "el-operator-index-line" }, h("span", null, first.prompt.title), action(first)) : null, showSummary && round.text ? h("p", { className: "el-choice-body" }, round.text) : null, partial && records.length > 0 ? h("small", null, `Showing ${records.length} of ${round.total} questions.`) : null, records.length > 1 ? h("details", null, h("summary", null, `All ${records.length} questions`), h("ol", null, records.map((q) => h("li", { key: q.event.id }, q.prompt.title, " · ", action(q))))) : null);
+		}, h("strong", { role: "status" }, pending.length ? blockingQuestions(pending.length) : showSummary ? "Question round" : "No questions waiting"), first ? h("div", { className: "el-operator-index-line" }, h("span", null, first.prompt.title), action(first)) : null, showSummary && round.text ? h("p", { className: "el-choice-body" }, round.text) : null, partial && records.length > 0 ? h("small", null, `Showing ${records.length} of ${round.total} questions.`) : null, records.length > 1 ? h("details", null, h("summary", null, `All ${records.length} questions`), h("ol", null, records.map((q) => h("li", { key: q.event.id }, q.prompt.title, " · ", action(q))))) : null);
 	}
 	function ChoiceReply({ message }) {
 		const session = readySession(useConnection());
@@ -4763,6 +4569,222 @@ function createRoundViews({ ctx, React, h, useConnection, usePromptChannel }, { 
 		ChannelQuestionShortcut,
 		RoundMessage,
 		ChoiceReply
+	};
+}
+/**
+* The plugin's stylesheets in head order: the question card's, the plugin's own (whose rules win over the card's where
+* both match with the same specificity), then Buzz-style components. Every view is drawn against all three, so it looks
+* the same whatever else is on the page and in whatever order.
+*/
+var STYLESHEETS = [
+	`
+[data-el-choice] { color: var(--neutral-12); font-size: 1rem; line-height: 1.6; font-family: inherit; max-width: 640px; min-width:0; overflow-wrap:anywhere; }
+[data-el-choice] button { box-sizing: border-box; min-height: 36px; padding: 5px 12px; border: 1px solid var(--border, var(--neutral-6)); border-radius: 0; background: var(--neutral-raised); color: var(--neutral-12); font-family: inherit; font-size: .8125rem; line-height: 20px; font-weight: 500; cursor: pointer; }
+[data-el-choice] button:hover:not(:disabled) { background: var(--neutral-4); }
+[data-el-choice] button:active:not(:disabled) { background: var(--neutral-5); }
+[data-el-choice] :is(button, textarea, summary):focus-visible { outline: 2px solid var(--border-focus, var(--accent-9)); outline-offset: 2px; }
+[data-el-choice] button:disabled { opacity: .55; cursor: default; }
+[data-el-choice] button[data-selected="true"], [data-el-choice] button[data-primary] { background: var(--accent-9); border-color: var(--accent-9); color: var(--accent-contrast); }
+[data-el-choice] button[data-primary]:hover:not(:disabled) { background: var(--accent-10); }
+[data-el-choice] textarea { width: 100%; box-sizing: border-box; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border, var(--neutral-6)); border-radius: 0; background: var(--neutral-1); color: var(--neutral-12); font: inherit; resize: vertical; caret-color: var(--accent-11); }
+[data-el-choice] textarea::placeholder { color: var(--neutral-11); }
+[data-el-choice] p { margin: 12px 0 0; font-size: .8125rem; }
+[data-el-choice] details { margin-top: 12px; color: var(--neutral-11); font-size: .8125rem; }
+[data-el-choice] summary { width: fit-content; cursor: pointer; padding: 4px 0; }
+[data-el-choice] details code { display: block; margin-top: 6px; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--neutral-11); }
+[data-el-choice] .el-choice-title { font-weight:600; max-width:65ch; }
+[data-el-choice] button[data-selected=true]:is(:hover,:active):not(:disabled) { background:var(--accent-10); color:var(--accent-contrast); }
+[data-el-choice] [role=alert] { color:var(--red-11,#e99aaa); }
+[data-el-choice] .el-choice-tabs { display:flex; flex-wrap:wrap; gap:2px; padding:2px; border:1px solid var(--border,var(--neutral-6)); border-radius:8px; background:var(--neutral-1); }
+[data-el-choice] .el-choice-tabs button { display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; border:0; border-radius:4px; background:transparent; }
+[data-el-choice] .el-choice-tabs button svg { flex:none; }
+[data-el-choice] .el-choice-tabs button[aria-selected=true] { background:var(--accent-9); color:var(--accent-contrast); }
+[data-el-choice] [role=tabpanel] { margin-top:12px; min-width:0; }
+[data-el-choice] .el-choice-question-options { display:grid; gap:12px; margin-top:12px; }
+[data-el-choice] .el-choice-option-wrap { min-width:0; }
+[data-el-choice] [data-question-option] { max-width:100%; text-align:left; white-space:normal; overflow-wrap:anywhere; }
+[data-el-choice] .el-choice-option-wrap p { margin:6px 0 0; color:var(--neutral-11); }
+[data-el-choice] .el-choice-option-wrap pre, [data-el-choice] details pre { max-height:256px; overflow:auto; margin:8px 0 0; padding:12px; background:var(--neutral-1); color:var(--neutral-12); white-space:pre-wrap; overflow-wrap:anywhere; }
+[data-operator-question] { border-inline-start:3px solid var(--amber-9,var(--accent-9)); padding-inline-start:14px; margin-block:10px; }
+[data-operator-question=closed] { border-color:var(--border,var(--neutral-6)); }
+[data-operator-question] .el-operator-status { color:var(--amber-11,var(--accent-11)); font-weight:600; font-size:.8125rem; margin:0 0 4px; }
+[data-operator-question=closed] .el-operator-status { color:var(--text-subtle,var(--neutral-11)); }
+[data-operator-question] :is(.el-choice-title,.el-operator-answer) { margin:0; font-size:1.0625rem; font-weight:600; line-height:1.4; white-space:pre-wrap; }
+[data-operator-question] .el-operator-answer:focus-visible { outline:2px solid var(--border-focus,var(--accent-9)); outline-offset:2px; }
+[data-operator-question] .el-operator-origin { margin:4px 0 0; color:var(--text-subtle,var(--neutral-11)); }
+[data-operator-question] :is(.el-operator-context,.el-operator-details p) { margin:6px 0 0; color:var(--neutral-12); font-size:.9375rem; line-height:1.5; white-space:pre-wrap; }
+[data-operator-question] .el-operator-details { margin-top:4px; }
+[data-operator-question] .el-operator-details summary { box-sizing:border-box; min-height:44px; padding-block:10px; color:var(--accent-11); }
+[data-operator-question] .el-choice-question-options { gap:6px; }
+[data-operator-question] [data-question-option] { display:flex; gap:8px; align-items:baseline; width:100%; min-height:44px; padding:12px; line-height:1.45; font-size:.9375rem; background:transparent; }
+[data-operator-question] button[data-question-option][aria-checked=true],
+[data-operator-question] button[data-question-option][aria-checked=true]:is(:hover,:active):not(:disabled) { border-color:var(--accent-8,var(--accent-9)); background:var(--accent-3); color:var(--neutral-12); }
+[data-operator-question] [data-question-option]::before { content:""; flex:none; box-sizing:border-box; align-self:baseline; width:.8em; height:.8em; border:1px solid var(--neutral-9); border-radius:50%; }
+[data-operator-question] [data-question-option][role=checkbox]::before { border-radius:2px; }
+[data-operator-question] [data-question-option][aria-checked=true]::before { border:.26em solid currentColor; }
+[data-operator-question] .el-operator-letter { flex:none; color:var(--neutral-11); font-weight:600; }
+[data-operator-question] .el-operator-option-text { min-width:0; }
+[data-operator-question] [data-question-option] small { display:block; margin-top:2px; font-size:.8125rem; color:var(--neutral-11); }
+[data-operator-question] .el-choice-option-wrap p { margin:3px 0 5px 12px; font-size:.8125rem; }
+[data-operator-question] textarea { min-height:80px; }
+[data-operator-question] .el-choice-actions button { min-height:44px; padding-block:12px; }
+[data-el-choice] .el-choice-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; margin-top:16px; }
+[data-el-choice] .el-choice-actions > span { flex:1 1 240px; color:var(--neutral-11); font-size:.75rem; }
+[data-operator-question] .el-choice-actions { justify-content:flex-start; }
+[data-operator-question] .el-choice-actions > span { flex-basis:100%; }
+[data-el-choice] .el-choice-answers { display:grid; gap:12px; margin:12px 0 0; }
+[data-el-choice] .el-choice-answers dt { color:var(--neutral-11); font-size:.8125rem; }
+[data-el-choice] .el-choice-answers dd { margin:4px 0 0; }
+[data-el-choice] .el-choice-answers dd span { display:block; }
+[data-el-choice] ::selection { background: var(--accent-overlay); }
+@media (pointer: coarse) { [data-el-choice] button { min-height: 44px; } }
+`,
+	`
+[data-el-choice] .el-choice-options { display: flex; width: fit-content; max-width: 100%; flex-wrap: wrap; align-items: stretch; gap: 2px; margin-top: 12px; padding: 2px; border: 1px solid var(--border, var(--neutral-6)); border-radius: 8px; background: var(--neutral-1); }
+[data-el-choice] .el-choice-options button { border: 0; border-radius: 4px; max-width: 100%; overflow-wrap: anywhere; font-size: .8125rem; padding-inline: 10px; }
+[data-el-choice] .el-choice-options button:not([data-selected="true"]) { background: transparent; }
+[data-el-choice] .el-choice-options button:hover:not(:disabled):not([data-selected="true"]) { background: var(--neutral-4); }
+[data-el-choice] .el-choice-options button:focus-visible { z-index: 1; outline-offset: 0; }
+.el-work-plan { min-width:0; max-width:100%; color:var(--neutral-12); font:inherit; }
+.el-work-plan summary { padding:6px 2px; cursor:pointer; overflow-wrap:anywhere; }
+.el-work-plan summary:focus-visible { outline:2px solid var(--border-focus); }
+.el-work-plan-current { display:block; margin-inline-start:1rem; color:var(--neutral-11); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.el-work-plan-steps { padding-inline-start:1.5rem; margin:2px 0 8px; max-height:min(28vh,13rem); overflow:auto; }
+.el-work-plan-steps li { padding:3px 0; overflow-wrap:anywhere; }
+.el-work-plan-steps small { margin-inline-start:.6rem; color:var(--neutral-11); }
+.el-work-plan-steps li[data-state=in_progress] { font-weight:600; }
+.el-work-plan-steps > li > details { margin:0; }
+.el-work-plan-steps > li > details > p { margin:2px 0 4px; color:var(--neutral-11); font-weight:400; }
+.el-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.el-work-details[data-el-choice] { box-sizing:border-box; width:100%; max-width:none; height:100%; min-height:0; padding:12px 16px; overflow:auto; container-type:inline-size; }
+.el-work-details .el-choice-tabs { width:fit-content; margin-bottom:12px; }
+.el-work-details .el-choice-tabs button[aria-pressed=true] { background:var(--affordance-selected); color:var(--text-standard); font-weight:600; box-shadow:inset 0 -2px var(--border-prominent); }
+.el-work-details .el-work-plan { color:var(--text-standard); }
+.el-work-now { margin:0 0 14px; }
+.el-work-now h2 { margin:0 0 6px; font-size:1rem; font-weight:600; line-height:1.35; max-width:65ch; overflow-wrap:anywhere; text-wrap:balance; }
+.el-work-now p { margin:0; font-size:.875rem; color:var(--neutral-11); }
+.el-work-now .el-work-progress strong { color:var(--text-standard); font-weight:600; font-variant-numeric:tabular-nums; }
+.el-work-now progress { display:block; width:100%; height:4px; margin:8px 0; border:0; background:var(--neutral-4); appearance:none; }
+.el-work-now progress::-webkit-progress-bar { background:var(--neutral-4); }
+.el-work-now progress::-webkit-progress-value { background:var(--accent-9, var(--border-prominent)); }
+.el-work-now progress::-moz-progress-bar { background:var(--accent-9, var(--border-prominent)); }
+.el-work-now .el-work-focus { color:var(--text-standard); overflow-wrap:anywhere; }
+.el-work-now .el-work-focus span { font-weight:600; }
+.el-work-details .el-work-plan-steps { max-height:none; margin:0; padding:0; list-style:none; }
+.el-work-details .el-work-plan-steps > li { display:block; padding:10px 0; border-bottom:1px solid var(--border); font-size:.875rem; font-weight:400; line-height:1.45; }
+.el-work-details .el-step-head { display:grid; grid-template-columns:1.5rem minmax(0,1fr) auto; align-items:baseline; gap:8px; }
+.el-work-details .el-step-n { color:var(--neutral-11); font-variant-numeric:tabular-nums; text-align:end; }
+.el-work-details .el-step-title { overflow-wrap:anywhere; }
+.el-work-details .el-step-badge { padding:1px 6px; border:1px solid var(--border); font-size:.75rem; line-height:1.4; color:var(--neutral-11); white-space:nowrap; }
+.el-work-details li[data-state=in_progress] .el-step-title { font-weight:600; }
+.el-work-details li[data-state=in_progress] .el-step-badge { border-color:var(--border-prominent); color:var(--text-standard); font-weight:600; }
+.el-work-details li:is([data-state=done],[data-state=skipped]) .el-step-title { color:var(--neutral-11); }
+.el-work-details li[data-state=blocked] .el-step-badge { border-color:var(--text-danger, var(--border-prominent)); color:var(--text-danger, var(--text-standard)); font-weight:600; }
+.el-step-link { color:var(--accent-11); font:inherit; background:transparent; border:none; padding:0; text-decoration:underline; text-underline-offset:.16em; cursor:pointer; }
+.el-work-details :is(.el-step-blocker,.el-step-wait,.el-step-detail,.el-step-issue) { margin:0; font-size:.875rem; color:var(--text-standard); }
+.el-work-details :is(.el-step-wait,.el-step-issue) > span:first-child { color:var(--neutral-11); }
+.el-work-details .el-step-blocker > span:first-child, .el-work-details .el-step-wait[data-overdue] > span:first-child { color:var(--text-danger, var(--text-standard)); font-weight:600; }
+.el-work-details .el-step-key { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.el-work-details .el-step-results { margin:0; padding:0; list-style:none; display:grid; gap:2px; font-size:.875rem; }
+.el-work-details .el-step-results a { color:var(--text-standard); text-decoration:underline; text-underline-offset:2px; overflow-wrap:anywhere; }
+.el-work-now .el-work-focus[data-blocked] span { color:var(--text-danger, var(--text-standard)); }
+.el-work-plan-steps li[data-state=blocked] small { color:var(--text-danger, var(--neutral-11)); }
+.el-work-details .el-step-body { margin:6px 0 0 calc(1.5rem + 8px); display:grid; gap:6px; font-weight:400; }
+.el-work-details .el-step-criterion { margin:0; font-size:.875rem; color:var(--text-standard); }
+.el-work-details .el-step-criterion > span { display:block; color:var(--neutral-11); }
+.el-work-details .el-step-evidence { display:flex; flex-wrap:wrap; gap:6px; }
+.el-work-details .el-step-evidence button { margin:0; padding:2px 8px; overflow-wrap:anywhere; }
+.el-work-details .el-step-question > [data-el-choice] { margin:0; }
+.el-work-details .el-step-question-link { display:inline-block; margin-top:4px; font-size:.8125rem; color:var(--text-standard); text-decoration:underline; text-underline-offset:2px; }
+.el-work-details details.el-step-fold { margin:0; color:inherit; font-size:inherit; }
+.el-work-details details.el-step-fold > summary { width:auto; padding:0; cursor:pointer; list-style:none; }
+.el-work-details details.el-step-fold > summary::-webkit-details-marker { display:none; }
+.el-work-details details.el-step-fold > summary .el-step-badge::after { content:" ▸" / ""; }
+.el-work-details details.el-step-fold[open] > summary .el-step-badge::after { content:" ▾" / ""; }
+.el-work-details details.el-step-fold > summary:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
+.el-work-details figure { display:grid; gap:8px; min-width:0; margin:12px 0; }
+.el-work-details figure figcaption, .el-work-details .el-work-thread-name { font-size:.9375rem; font-weight:600; overflow-wrap:anywhere; }
+.el-work-details .el-evidence-filename { display:block; font-weight:400; color:var(--neutral-11); }
+.el-work-details .el-evidence-actions { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; }
+.el-work-details :is(img,video) { display:block; width:100%; max-height:min(48vh,28rem); object-fit:contain; object-position:left center; background:var(--neutral-2); }
+.el-work-details :is(img,video):dir(rtl) { object-position:right center; }
+.el-work-details select { max-width:100%; font:inherit; }
+.el-evidence-filter { display:none; }
+.el-step-source { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px; margin:0 0 12px; }
+@container (max-width:32rem) {
+  .el-work-details .el-evidence-categories { display:none; }
+  .el-work-details .el-evidence-filter { display:grid; gap:4px; margin-bottom:12px; }
+}
+.el-evidence-categories { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin:0 0 12px; }
+.el-work-details .el-evidence-categories button { border:0; padding-inline:9px; background:transparent; color:var(--text-subtle); }
+.el-work-details .el-evidence-categories button[aria-pressed=true] { background:var(--affordance-selected); color:var(--text-standard); box-shadow:inset 0 -2px var(--border-prominent); }
+.el-work-details .el-evidence-picker { display:grid; gap:4px; font-size:.8125rem; }
+.el-work-details .el-evidence-picker select, .el-work-details audio { width:100%; }
+.el-work-details .el-capture-discussion { margin-block-start:8px; }
+.el-capture-discussion button + button { margin-inline-start:6px; }
+.el-work-details .el-evidence-link { display:inline-block; padding-block:8px; color:var(--text-standard); text-decoration:underline; }
+.el-work-details figcaption { margin-block:6px; color:var(--neutral-11); font-size:.8125rem; }
+.el-operator-questions { margin:8px 0 20px; }
+.el-operator-questions h2 { margin:0 0 6px; font-size:.9375rem; font-weight:600; }
+.el-operator-questions ul { list-style:none; padding:0; margin:0; }
+.el-operator-questions a { display:grid; grid-template-columns:1rem minmax(0,1fr) 1em; align-items:start; gap:10px; min-height:44px; box-sizing:border-box; padding:9px 2px; border-bottom:1px solid var(--border); color:var(--text-standard); text-decoration:none; line-height:1.4; }
+.el-operator-questions a:hover .el-question-label, .el-operator-questions a:focus-visible .el-question-label { text-decoration:underline; }
+.el-operator-questions a:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
+.el-question-check { box-sizing:border-box; display:grid; place-items:center; width:1rem; height:1rem; margin-top:2px; border:1px solid var(--border-prominent,currentColor); font-size:.75rem; }
+.el-question-check[data-complete=true] { background:var(--affordance-selected); }
+.el-operator-questions a small { display:block; margin-top:2px; color:var(--text-subtle); }
+@media(pointer:coarse){ .el-work-plan summary { min-height:44px; box-sizing:border-box; } }
+[data-el-choice] .el-choice-options button[data-intent=allow] { color:var(--accent-11); }
+[data-el-choice] .el-choice-options button[data-intent=deny] { color:var(--red-11,#e99aaa); }
+[data-el-choice] .el-choice-options button[data-selected=true] { background:var(--accent-9); color:var(--accent-contrast); }
+[data-el-choice] .el-choice-other-field { display:grid; gap:6px; margin-top:12px; font-size:.875rem; font-weight:500; }
+[data-el-choice] .el-choice-other-field textarea { margin-top:0; font-weight:400; }
+[data-el-choice] .el-choice-again { border-color:transparent; background:transparent; color:var(--accent-11); }
+.el-operator-shortcut { display:flex; flex-wrap:wrap; align-items:center; gap:0 14px; padding-inline-start:10px; border-inline-start:3px solid var(--border-focus,var(--accent-9)); }
+.el-operator-index { display:grid; gap:2px; min-width:0; }
+.el-operator-index strong { font-size:1rem; font-weight:600; color:var(--neutral-12); }
+.el-operator-index-line { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 12px; overflow-wrap:anywhere; }
+.el-operator-index details { color:var(--neutral-11); }
+.el-operator-index ol { margin:0; padding-inline-start:1.5rem; }
+.el-operator-index summary { cursor:pointer; }
+.el-operator-index a, .el-operator-shortcut a { display:inline-flex; align-items:center; min-height:44px; color:var(--accent-11); text-decoration:underline; }
+[data-operator-round] { min-width:0; }
+[data-operator-round] > strong { display:block; font-size:.9375rem; }
+[data-el-choice] .el-choice-badge { display:block; color:var(--neutral-11); font-size:.75rem; font-weight:600; }
+[data-el-choice] .el-choice-badge[data-state=open] { color:var(--accent-11); }
+[data-el-choice] .el-choice-body { margin:6px 0 0; max-width:65ch; color:var(--neutral-11); font-size:.875rem; white-space:pre-wrap; }
+[data-el-choice] .el-choice-letter { margin-inline-end:8px; font-weight:700; }
+[data-el-choice] .el-choice-recommended { margin-inline-start:8px; font-size:.75rem; font-weight:400; }
+[data-el-choice] .el-choice-states { display:grid; gap:4px; margin:12px 0 0; padding:0; list-style:none; font-size:.8125rem; color:var(--neutral-11); }
+[data-el-choice] .el-choice-states li:last-child { color:var(--neutral-12); }
+[data-el-choice] .el-choice-round { display:grid; gap:12px; margin:12px 0 0; padding:0; list-style:none; }
+[data-el-choice] .el-choice-round > li { padding-top:12px; border-top:1px solid var(--border, var(--neutral-6)); }
+[data-el-choice] .el-prompt-suggestions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; margin:0 0 8px; padding:0; border:0; }
+[data-el-choice] .el-prompt-suggestions > span { color:var(--neutral-11); font-size:.75rem; }
+[data-el-choice] .el-prompt-suggestions button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+`,
+	"/* Generated by el-lander scripts/export-buzz-components.mts. */\n/* Offline markup bindings for @el/ui Buttons, Inputs and Cards.\n * scripts/export-buzz-components.mts resolves --export-* from the design\n * tokens, Button utilities and Lucide. The host provides palette and fonts.\n * Legacy plugin roots coexist with the opt-in data-el-plugin root.\n */\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) {\n  --el-control-min-height: calc(0.25rem * 9);\n  --el-font-ui: var(--font-inter, \"EL Buzz Inter\", Inter, system-ui, sans-serif);\n  --el-font-label: var(--font-retron, \"EL Buzz Retron\", Retron2000, ui-monospace, monospace);\n  font-family: var(--el-font-ui);\n}\n\n/* Workspace pages follow the Control Panel's space-y-6 section layout.\n * Percentage padding follows the host pane even inside a wide window. */\n[data-el-page-stack] {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  align-content: start;\n  gap: 1.5rem;\n  box-sizing: border-box;\n  padding: clamp(1rem, 3%, 1.5rem);\n}\n:root:root:root [data-el-page-stack] > [data-el-page-header] { margin-block-end: 0; }\n\n/* Cards/PageHeader: the title and its metadata form one group, and actions\n * have their own trailing slot. Use the available pane width on desktop. */\n:root:root:root [data-el-page-header] {\n  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;\n  gap: .75rem 1rem; margin: 0 0 1.5rem; min-width: 0;\n}\n:root:root:root [data-el-page-header] > :first-child { min-width: 0; }\n:root:root:root [data-el-page-title] {\n  font-family: var(--el-font-ui); color: var(--neutral-12); font-size: 1.5rem;\n  line-height: 2rem; font-weight: 400; letter-spacing: normal; margin: 0; overflow-wrap: anywhere;\n}\n:root:root:root [data-el-page-description] {\n  font-family: var(--el-font-ui); color: var(--neutral-11); font-size: 0.875rem;\n  line-height: 1.25rem; font-weight: 400; margin: 0.25rem 0 0;\n}\n:root:root:root [data-el-page-actions] {\n  display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; min-width: 0;\n}\n@container (max-width:39.99rem) {\n  :root:root:root [data-el-page-actions] { flex-basis: 100%; }\n}\n/* Cards/SectionHeader: captions group records. Keep record titles and\n * decision prompts in sentence case using the surrounding content face. */\n:root:root:root [data-el-section-title] {\n  font-family: var(--el-font-label); font-size: .75rem; line-height: 1rem; font-weight: 400;\n  letter-spacing: .05em; text-transform: uppercase; color: var(--neutral-11); margin: 0 0 1rem;\n}\n[data-el-section-header] {\n  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;\n  gap:0.5rem 1rem; margin-block-end:1rem;\n}\n:root:root:root [data-el-section-header] > [data-el-section-title] { margin:0; }\n\n/* Cards/Badge, size sm. The status label provides the meaning in both palettes. */\n[data-el-badge] {\n  display:inline-flex; align-items:center; align-self:center; width:fit-content;\n  padding:.125rem 0.5rem; font:400 .75rem/1rem var(--el-font-ui);\n  color:var(--neutral-11); border:1px solid var(--border); white-space:nowrap;\n}\n[data-el-badge=\"success\"] { color:var(--text-success); }\n[data-el-badge=\"warning\"] { color:var(--text-warning); }\n[data-el-badge=\"info\"] { color:var(--text-categorical-blue,var(--neutral-11)); }\n:is([data-el-badge=\"success\"],[data-el-badge=\"warning\"],[data-el-badge=\"info\"]) {\n  background:color-mix(in srgb,currentColor 10%,transparent);\n  border-color:color-mix(in srgb,currentColor 20%,transparent);\n}\n:root:root:root :is([data-el-page-actions] :is(button,a),[data-el-button]):has(> svg[aria-hidden=\"true\"]) {\n  display: inline-flex; align-items: center; gap: 0.5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-setup],[data-el-provision],[data-el-choice],[data-el-annotation],[data-el-theme-settings]) :is(button,a) > svg[aria-hidden=\"true\"] {\n  vertical-align: middle; flex: none; align-self: center;\n}\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) :is(button,input,textarea,select,article),\n:root:root:root button[data-el-annotation], :root:root:root [data-el-annotation=\"editor\"] { border-radius:0 !important; }\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear]) :is(.el-file-picker summary,.el-file-menu,.el-review-notice,.el-notice,.el-connect,.el-credentials[open]) { border-radius:0 !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) { border-radius:0.5rem !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) button { border-radius:4px !important; }\n\n\n/* Button sm / primary / outline / destructive / link from @el/ui/Buttons/buttonStyles.ts. */\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button] { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; padding:0 calc(0.25rem * 3) !important; font-size:0.875rem !important; font-weight:500 !important; line-height:1.4 !important; background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important; transition:background-color 200ms,border-color 200ms,color 200ms; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:hover:not(:disabled) { background:var(--neutral-4) !important; border-color:var(--border) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) :is(.el-approve,.el-review-primary) { background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--accent-contrast) !important; border-color:color-mix(in srgb,var(--neutral-12) 15%,transparent) !important; box-shadow:none; }\n:root:root:root :is([data-el-review],[data-el-plugin]) :is(.el-approve,.el-review-primary):hover:not(:disabled) { background:var(--component-button-primary-hover,var(--main-hover,var(--accent-10))) !important; color:var(--accent-contrast) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-request { background:var(--destructive-soft,var(--affordance-danger)) !important; color:var(--destructive-soft-foreground,var(--text-danger)) !important; border-color:color-mix(in srgb,var(--destructive-soft-foreground,var(--text-danger)) 30%,transparent) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-request:hover:not(:disabled) { background:var(--destructive-soft-hover,var(--affordance-danger-hover)) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-review-quiet { background:transparent !important; border-color:transparent !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-review-quiet:hover:not(:disabled) { text-decoration:underline; text-underline-offset:4px; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:disabled { pointer-events:none; opacity:.5; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }\n@media (prefers-reduced-motion:reduce) { :root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button] { transition:none; } }\n\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] [data-el-button] { border:0 !important; background:transparent !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] [data-el-button][aria-pressed=true] { background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--accent-contrast) !important; }\n\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] { height:auto; min-height:40px; }\n\n/* @el/ui size=sm: align single-line fields and their actions at 36px. */\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(input:not([type=checkbox]):not([type=radio]),select) { box-sizing:border-box; height:calc(0.25rem * 9) !important; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; padding-block:0 !important; padding-inline:calc(0.25rem * 3) !important; font-size:0.875rem !important; line-height:1.4 !important; }\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) button:not(.el-review-line-action):not(.el-drag):not(.el-issue-row):not(.el-review-list-item):not(.el-card-title) { box-sizing:border-box; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; font-size:0.875rem !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-file-picker summary { box-sizing:border-box; min-height:calc(0.25rem * 9); padding-block:0; font-size:0.875rem; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options) { height:auto !important; min-height:40px; }\n/* Inputs/Select, size sm. Keep the native popup and keyboard behavior. */\n:root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]) {\n  appearance:none; -webkit-appearance:none;\n  padding-inline-end:40px !important;\n  background-image:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23888%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-chevron-down%22%3E%3Cpath%20d%3D%22m6%209%206%206%206-6%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\") !important;\n  background-repeat:no-repeat !important; background-position:right 1rem center !important;\n}\n:root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]):dir(rtl) { background-position:left 1rem center !important; }\n@media (forced-colors:active) {\n  :root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]) { appearance:auto; -webkit-appearance:auto; background-image:none !important; padding-inline-end:calc(0.25rem * 3) !important; }\n}\n@media (pointer:coarse) {\n  :root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) {\n    --el-control-min-height:calc(0.25rem * 11);\n  }\n  :root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(a[data-el-button],button:not(.el-review-line-action):not(.el-drag)) {\n    min-height:var(--el-control-min-height) !important;\n  }\n}\n\n/* @el/ui Cards/DataTable and Inputs/SegmentedControl. The container retains\n * overflow and narrow row layouts set by each view. */\n:root:root:root [data-el-data-table] { width:100%; border-collapse:collapse; font:400 0.875rem/1.25rem var(--el-font-ui); }\n:root:root:root [data-el-data-table] thead th { color:var(--neutral-12); font-weight:500; background:var(--neutral-3); border-block-end:1px solid var(--border); }\n:root:root:root [data-el-data-table] tbody tr:hover { background:var(--neutral-2); }\n:root:root:root [data-el-segmented-control] { display:inline-flex; align-items:center; flex-wrap:wrap; gap:0.25rem; padding:.125rem; border:1px solid var(--border); border-radius:0.5rem; background:var(--neutral-2); }\n:root:root:root [data-el-deck] [data-el-segmented-control] button { min-height:2rem; padding-inline:.75rem; margin:0; border:1px solid transparent; border-radius:0.25rem !important; background:transparent; }\n:root:root:root [data-el-segmented-control] button[aria-pressed=true] { color:var(--accent-12); background:var(--accent-4); border-color:var(--accent-7); }\n\n/* Shared UX rules for every plugin root (the EL Hub consistency rules):\n * one focus ring, one notice style, one outline style for secondary buttons, one chip height,\n * and busy buttons that keep their label and size (aria-busy only). */\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible {\n  outline:2px solid var(--border-focus,var(--accent-9)); outline-offset:2px;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice) {\n  box-sizing:border-box; padding:1rem; border:1px solid var(--border); border-radius:0;\n  background:var(--neutral-2); color:var(--neutral-12); font-size:0.875rem; line-height:1.45;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice):is([role=alert],[data-el-notice=alert]) {\n  border-color:color-mix(in srgb,var(--text-danger,#e5484d) 45%,var(--border));\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]) {\n  background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]):hover:not(:disabled) {\n  background:var(--neutral-4) !important; border-color:var(--border) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) [data-el-badge] {\n  box-sizing:border-box; min-height:1.5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) button[aria-busy=true] { cursor:progress; }\n\n/* Opt-in icons for labeled plugin controls. Masks inherit the foreground and\n   leave both the accessible name and the text-only fallback intact. */\n:root:root:root :is(a,button)[data-el-action] {\n  display:inline-flex; align-items:center; justify-content:center; gap:0.5rem;\n  max-width:100%; white-space:normal; overflow-wrap:anywhere;\n  min-height:var(--el-control-min-height,calc(0.25rem * 9)); border-radius:0;\n  cursor:pointer;\n  transition:background-color 200ms, border-color 200ms, color 200ms, box-shadow 200ms;\n}\n[data-el-action]::before {\n  content:var(--el-icon-content,none); display:inline-block; width:1rem; height:1rem; flex:none;\n  transition:transform 200ms;\n  background-color:currentColor;\n  -webkit-mask:var(--el-action-icon,linear-gradient(transparent,transparent)) center / contain no-repeat;\n  mask:var(--el-action-icon,linear-gradient(transparent,transparent)) center / contain no-repeat;\n}\n:root:root:root [data-el-action]:focus-visible { outline:2px solid var(--border-focus,var(--accent-11)); outline-offset:2px; }\n:root:root:root :is([data-el-action],[data-el-button])[data-el-emphasis=\"primary\"] {\n  background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--component-button-primary-fg,var(--accent-contrast,var(--neutral-1,#151715))) !important;\n  border:1px solid transparent; font-weight:500; text-decoration:none;\n}\n:root:root:root :is([data-el-action],[data-el-button])[data-el-emphasis=\"primary\"]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n  background:var(--component-button-primary-hover,var(--main-hover,var(--accent-10,var(--accent-9)))) !important;\n}\n/* Inset feedback preserves each plugin's action palette and hit area. */\n@media (hover:hover) {\n  :root:root:root [data-el-action]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n    box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 55%,transparent);\n  }\n  [data-el-action]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"])::before {\n    transform:scale(1.12);\n  }\n}\n:root:root:root [data-el-action]:active:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n  box-shadow:inset 0 0 0 2px currentColor;\n  transition:none;\n}\n[data-el-action]:active:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"])::before {\n  transform:scale(.9);\n  transition:none;\n}\n:root:root:root [data-el-action]:is(:disabled,[aria-disabled=\"true\"]) {\n  cursor:not-allowed; opacity:.65;\n}\n:root:root:root [data-el-action][aria-busy=\"true\"],\n:root:root:root [data-el-action][aria-busy=\"true\"]:disabled {\n  cursor:progress; opacity:1;\n}\n[data-el-action][aria-busy=\"true\"]::before {\n  content:\"\";\n  --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-loader-circle%22%3E%3Cpath%20d%3D%22M21%2012a9%209%200%201%201-6.219-8.56%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\");\n  animation:el-action-pending 1s linear infinite;\n}\n@keyframes el-action-pending { to { transform:rotate(1turn); } }\n@media (prefers-reduced-motion:reduce) {\n  :root:root:root :is(a,button)[data-el-action], :root:root:root [data-el-action]::before {\n    transition:none; animation:none; transform:none;\n  }\n}\n@media (pointer:coarse) { :root:root:root :is(a,button)[data-el-action] { min-height:calc(0.25rem * 11); } }\n@media (forced-colors:active) {\n  [data-el-action]::before { forced-color-adjust:none; background:ButtonText; }\n  [data-el-action]:disabled::before { background:GrayText; }\n  :root:root:root [data-el-action]:is(:hover,:active,:focus-visible):not(:disabled) {\n    outline:2px solid Highlight; outline-offset:2px;\n  }\n}\n[data-el-action=\"acknowledge\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-user-check%22%3E%3Cpath%20d%3D%22M16%2021v-2a4%204%200%200%200-4-4H6a4%204%200%200%200-4%204v2%22%3E%3C%2Fpath%3E%3Ccircle%20cx%3D%229%22%20cy%3D%227%22%20r%3D%224%22%3E%3C%2Fcircle%3E%3Cpolyline%20points%3D%2216%2011%2018%2013%2022%209%22%3E%3C%2Fpolyline%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"recover\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-activity%22%3E%3Cpath%20d%3D%22M22%2012h-2.48a2%202%200%200%200-1.93%201.46l-2.35%208.36a.25.25%200%200%201-.48%200L9.24%202.18a.25.25%200%200%200-.48%200l-2.35%208.36A2%202%200%200%201%204.49%2012H2%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"send\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-send%22%3E%3Cpath%20d%3D%22M14.536%2021.686a.5.5%200%200%200%20.937-.024l6.5-19a.496.496%200%200%200-.635-.635l-19%206.5a.5.5%200%200%200-.024.937l7.93%203.18a2%202%200%200%201%201.112%201.11z%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22m21.854%202.147-10.94%2010.939%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"dashboard\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-layout-dashboard%22%3E%3Crect%20width%3D%227%22%20height%3D%229%22%20x%3D%223%22%20y%3D%223%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%225%22%20x%3D%2214%22%20y%3D%223%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%229%22%20x%3D%2214%22%20y%3D%2212%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%225%22%20x%3D%223%22%20y%3D%2216%22%20rx%3D%221%22%3E%3C%2Frect%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"checklist\"],\n[data-el-action=\"set-me-up\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-list-checks%22%3E%3Cpath%20d%3D%22m3%2017%202%202%204-4%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22m3%207%202%202%204-4%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%206h8%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%2012h8%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%2018h8%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"copy\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-copy%22%3E%3Crect%20width%3D%2214%22%20height%3D%2214%22%20x%3D%228%22%20y%3D%228%22%20rx%3D%222%22%20ry%3D%222%22%3E%3C%2Frect%3E%3Cpath%20d%3D%22M4%2016c-1.1%200-2-.9-2-2V4c0-1.1.9-2%202-2h10c1.1%200%202%20.9%202%202%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"refresh\"],\n[data-el-action=\"check-updates\"],\n[data-el-action=\"check-again\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-refresh-cw%22%3E%3Cpath%20d%3D%22M3%2012a9%209%200%200%201%209-9%209.75%209.75%200%200%201%206.74%202.74L21%208%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M21%203v5h-5%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M21%2012a9%209%200%200%201-9%209%209.75%209.75%200%200%201-6.74-2.74L3%2016%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M8%2016H3v5%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"download\"],\n[data-el-action=\"install\"],\n[data-el-action=\"update\"],\n[data-el-action=\"update-all\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-download%22%3E%3Cpath%20d%3D%22M21%2015v4a2%202%200%200%201-2%202H5a2%202%200%200%201-2-2v-4%22%3E%3C%2Fpath%3E%3Cpolyline%20points%3D%227%2010%2012%2015%2017%2010%22%3E%3C%2Fpolyline%3E%3Cline%20x1%3D%2212%22%20x2%3D%2212%22%20y1%3D%2215%22%20y2%3D%223%22%3E%3C%2Fline%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"diff\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-diff%22%3E%3Cpath%20d%3D%22M12%203v14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M5%2010h14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M5%2021h14%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"image\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-image%22%3E%3Crect%20width%3D%2218%22%20height%3D%2218%22%20x%3D%223%22%20y%3D%223%22%20rx%3D%222%22%20ry%3D%222%22%3E%3C%2Frect%3E%3Ccircle%20cx%3D%229%22%20cy%3D%229%22%20r%3D%222%22%3E%3C%2Fcircle%3E%3Cpath%20d%3D%22m21%2015-3.086-3.086a2%202%200%200%200-2.828%200L6%2021%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"thread\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-message-square%22%3E%3Cpath%20d%3D%22M21%2015a2%202%200%200%201-2%202H7l-4%204V5a2%202%200%200%201%202-2h14a2%202%200%200%201%202%202z%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"forward\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-forward%22%3E%3Cpolyline%20points%3D%2215%2017%2020%2012%2015%207%22%3E%3C%2Fpolyline%3E%3Cpath%20d%3D%22M4%2018v-2a4%204%200%200%201%204-4h12%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"add\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-plus%22%3E%3Cpath%20d%3D%22M5%2012h14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M12%205v14%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"settings\"],\n[data-el-action=\"manage-plugins\"],\n[data-el-action=\"manage-agents\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-settings2%22%3E%3Cpath%20d%3D%22M20%207h-9%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M14%2017H5%22%3E%3C%2Fpath%3E%3Ccircle%20cx%3D%2217%22%20cy%3D%2217%22%20r%3D%223%22%3E%3C%2Fcircle%3E%3Ccircle%20cx%3D%227%22%20cy%3D%227%22%20r%3D%223%22%3E%3C%2Fcircle%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"reset\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-rotate-ccw%22%3E%3Cpath%20d%3D%22M3%2012a9%209%200%201%200%209-9%209.75%209.75%200%200%200-6.74%202.74L3%208%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M3%203v5h5%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n\n[data-el-action]:has(> svg)::before { content:none; }\n\n/* Hub reserves fixed slots. Give the longer pending labels the full width. */\n:root:root:root [data-el-row-action=\"plugin\"] button[data-el-action] {\n  padding-inline:4px !important; gap:4px;\n}\n[data-el-row-action=\"plugin\"] button[data-el-action][aria-busy=\"true\"]::before { content:none; }\n\n/*! Lucide icons\nISC License\n\nCopyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\nOR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.\n*/\n"
+];
+var stylesheetUsers = 0;
+var stylesheetElements = [];
+/**
+* Adds one style element per stylesheet to the document's head, once however many times the plugin is applied, and
+* returns the release that removes them when the last application is disposed.
+*/
+function installStylesheets(doc) {
+	if (!stylesheetUsers++) stylesheetElements = STYLESHEETS.map((text) => {
+		const sheet = doc.createElement("style");
+		sheet.textContent = text;
+		doc.head.appendChild(sheet);
+		return sheet;
+	});
+	let released = false;
+	return () => {
+		if (released) return;
+		released = true;
+		if (--stylesheetUsers) return;
+		for (const sheet of stylesheetElements) sheet.remove();
+		stylesheetElements = [];
 	};
 }
 // src/suggestions.ts
@@ -4834,12 +4856,10 @@ function suggestionSource(session, messages) {
 function createSuggestionViews({ React, h, useConnection }) {
 	function SuggestionMessage({ message }) {
 		const session = readySession(useConnection());
-		const content = message.sourceContent ?? message.content;
-		const known = session ? knownAgent(session, message.authorId) : false;
-		return h("article", { "data-el-choice": "" }, h("style", null, CHOICE_CSS + buzz_components_default), h("div", {
+		return h("article", { "data-el-choice": "" }, h("div", {
 			className: "el-choice-title",
 			style: { whiteSpace: "pre-wrap" }
-		}, suggestionFooter(content, known)));
+		}, suggestionFooter(message.sourceContent ?? message.content, session ? knownAgent(session, message.authorId) : false)));
 	}
 	function SuggestionButtons({ source, disabled, insertText, focus }) {
 		const [dismissed, setDismissed] = React.useState(false);
@@ -4919,7 +4939,7 @@ function createSuggestionViews({ React, h, useConnection }) {
 		}) : null;
 	}
 	function SuggestionTool(props) {
-		return h("div", { "data-el-choice": "" }, h("style", null, CHOICE_CSS + buzz_components_default), props.threadRootId ? h(ThreadSuggestionTool, {
+		return h("div", { "data-el-choice": "" }, props.threadRootId ? h(ThreadSuggestionTool, {
 			...props,
 			threadRootId: props.threadRootId
 		}) : h(ChannelSuggestionTool, props));
@@ -5021,7 +5041,7 @@ function createWorkPanel({ ctx, React, h, useConnection, useThreadRead }, { Thre
 			"data-el-choice": "",
 			className: "el-work-details",
 			"aria-label": "Work details"
-		}, h("style", null, CHOICE_CSS + buzz_components_default), h("div", {
+		}, h("div", {
 			role: "group",
 			"aria-label": "Work panel view",
 			className: "el-choice-tabs"
@@ -5066,6 +5086,11 @@ function readsAs(parse) {
 function apply(ctx) {
 	announceVersion();
 	registerCodingAgentTools(ctx.agents);
+	const doc = globalThis.document;
+	if (doc?.head) {
+		const release = installStylesheets(doc);
+		ctx.effect?.(() => release);
+	}
 	const runtime = createRuntime(ctx);
 	const { h } = runtime;
 	const { ChoiceMessage, OperatorQuestionMessage, NativePromptAccessory, useSharedPrompt } = createPromptViews(runtime, createLegacyChoice(runtime));
