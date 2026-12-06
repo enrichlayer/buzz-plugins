@@ -2,6 +2,7 @@
 // `enrichlayer-review-provider`), and hosted diffs it reads from an Artifacts clone.
 import { MAX_DIFF } from "./constants";
 import { loadLocalDiff } from "./diff-source";
+import { truthy } from "./guards";
 import { spawns, type ReviewHost } from "./host";
 import type { DiffLine, SignedEvent } from "./types";
 
@@ -69,7 +70,7 @@ export async function loadReviewDiff(host: ReviewHost, review: DiffTarget, { hos
 
 export function providerTarget(link: ForgeLink) { return "enrichlayer.review:provider:" + link.url; }
 export function providerLinks(root: SignedEvent | null | undefined) {
-  return [...new Set((root?.content ?? "").split(/\s+/))].map(forgeLink).filter(Boolean).slice(0, 12);
+  return [...new Set((root?.content ?? "").split(/\s+/))].map(forgeLink).filter(truthy).slice(0, 12);
 }
 export function displayBody(body: string) { return body.replace(/\n\n<!-- buzz-review:[a-f0-9]{64}(?::[a-f0-9]{40})? -->$/, ""); }
 

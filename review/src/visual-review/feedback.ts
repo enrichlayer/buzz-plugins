@@ -1,6 +1,7 @@
 // Visual feedback: a reviewer's pins and finding responses on one capture run, saved as a signed message in the
 // review's channel (draft or submit) and accepted only from an authorized reviewer of that exact captured head.
-import { REVIEW_PROTOCOL, cleanFrame, field, frameKey, isObject } from "./protocol";
+import { isOneOfStrictly, isPlainObject, plainFieldOf } from "../standard/json";
+import { REVIEW_PROTOCOL, cleanFrame, frameKey } from "./protocol";
 import type {
   Disposition, EventInput, FeedbackAction, FeedbackContext, FeedbackSubmission, FeedbackVerdict, Frame, PinKind, Shot,
   SignedEvent, VisualFeedback, VisualReviewDocument,
@@ -23,18 +24,16 @@ const check: (ok: unknown, message: string) => asserts ok = (ok, message) => {
 };
 const shortText = (value: unknown, max: number): value is string => typeof value === "string" && value.length <= max;
 const unit = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1;
-/** Whether `value` is one of `list` (Array#includes, as a type guard). */
-const oneOf = <T>(list: readonly T[], value: unknown): value is T => list.some((entry) => entry === value);
 /** A disposition's name (a key of DISPOSITIONS). */
 export const isDisposition = (value: unknown): value is Disposition => typeof value === "string" && Object.hasOwn(DISPOSITIONS, value);
-export const isPinKind = (value: unknown): value is PinKind => oneOf(PIN_KINDS, value);
+export const isPinKind = (value: unknown): value is PinKind => isOneOfStrictly(PIN_KINDS, value);
 export const emptyVisualFeedback = (): VisualFeedback => ({ version: 1, kind: FEEDBACK_KIND, verdict: "comment", summary: "", pins: [], findingResponses: [] });
 export const findingKey = (frame: Frame, index: unknown) => JSON.stringify([frameKey(frame), index]);
 export function validDeferral(note: unknown): note is string {
   return shortText(note, 4e3) && /\b[A-Z][A-Z0-9]+-\d+\b/.test(note) && note.replace(/\b[A-Z][A-Z0-9]+-\d+\b/g, "").replace(/^[-—:\s]+/, "").trim().length >= 5;
 }
 function validateFeedback(value: unknown, document: VisualReviewDocument): VisualFeedback {
-  check(isObject(value) && value.version === 1 && value.kind === FEEDBACK_KIND && oneOf(VERDICTS2, value.verdict) && shortText(value.summary, 4e3), "Invalid feedback summary or verdict.");
+  check(isPlainObject(value) && value.version === 1 && value.kind === FEEDBACK_KIND && isOneOfStrictly(VERDICTS2, value.verdict) && shortText(value.summary, 4e3), "Invalid feedback summary or verdict.");
   check(Array.isArray(value.pins) && value.pins.length <= 200 && Array.isArray(value.findingResponses) && value.findingResponses.length <= 500, "Too many feedback entries.");
   const shots = new Map<string, Shot | null>();
   const shotIds = new Set<string>(), repeatedIds = new Set<string>();
@@ -45,19 +44,19 @@ function validateFeedback(value: unknown, document: VisualReviewDocument): Visua
     if (shot.shotId) shotIds.add(shot.shotId);
   }
   function anchor(entry: unknown) {
-    const frame = cleanFrame(field(entry, "frame"));
+    const frame = cleanFrame(plainFieldOf(entry, "frame"));
     const shot = frame && shots.get(frameKey(frame));
-    const shotId = field(entry, "shotId");
-    check(shot && !repeatedIds.has(shot.shotId) && (shotId === void 0 || shotId === shot.shotId), "Feedback does not match a unique captured frame.");
+    const shotId = plainFieldOf(entry, "shotId");
+    check(shot && !(shot.shotId !== undefined && repeatedIds.has(shot.shotId)) && (shotId === void 0 || shotId === shot.shotId), "Feedback does not match a unique captured frame.");
     return { shot, fields: { ...shot.shotId ? { shotId: shot.shotId } : {}, frame } };
   }
   const pinIds = new Set<string>();
   const pins = value.pins.map((pin) => {
     const { fields } = anchor(pin);
     // anchor read the pin's frame, so the pin is an object.
-    const x = field(field(pin, "region"), "x"), y = field(field(pin, "region"), "y");
+    const x = plainFieldOf(plainFieldOf(pin, "region"), "x"), y = plainFieldOf(plainFieldOf(pin, "region"), "y");
     check(
-      isObject(pin) && typeof pin.id === "string" && /^[\w.-]{1,128}$/.test(pin.id) && !pinIds.has(pin.id) && isPinKind(pin.kind) && shortText(pin.comment, 4e3) && pin.comment.trim() && unit(x) && unit(y),
+      isPlainObject(pin) && typeof pin.id === "string" && /^[\w.-]{1,128}$/.test(pin.id) && !pinIds.has(pin.id) && isPinKind(pin.kind) && shortText(pin.comment, 4e3) && pin.comment.trim() && unit(x) && unit(y),
       "A pin needs a unique ID, a position on the image, and a comment."
     );
     pinIds.add(pin.id);
@@ -66,10 +65,10 @@ function validateFeedback(value: unknown, document: VisualReviewDocument): Visua
   const answerIds = new Set<string>();
   const findingResponses = value.findingResponses.map((entry) => {
     const { shot, fields } = anchor(entry);
-    const findingIndex = field(entry, "findingIndex");
+    const findingIndex = plainFieldOf(entry, "findingIndex");
     const key = findingKey(shot.frame, findingIndex);
     // anchor read the entry's frame, so the entry is an object.
-    check(isObject(entry) && typeof findingIndex === "number" && Number.isInteger(findingIndex) && findingIndex >= 0 && findingIndex < shot.findings.length && !answerIds.has(key) && isDisposition(entry.disposition) && (entry.note === void 0 || shortText(entry.note, 4e3)), "Invalid or duplicate finding response.");
+    check(isPlainObject(entry) && typeof findingIndex === "number" && Number.isInteger(findingIndex) && findingIndex >= 0 && findingIndex < shot.findings.length && !answerIds.has(key) && isDisposition(entry.disposition) && (entry.note === void 0 || shortText(entry.note, 4e3)), "Invalid or duplicate finding response.");
     check(entry.disposition !== "override" || validDeferral(entry.note), "Deferral needs a Linear issue and rationale.");
     answerIds.add(key);
     return { ...fields, findingIndex, disposition: entry.disposition, ...entry.note?.trim() ? { note: entry.note.trim() } : {} };
@@ -78,7 +77,7 @@ function validateFeedback(value: unknown, document: VisualReviewDocument): Visua
 }
 export function visualFeedbackInput(context: FeedbackContext, signer: string | undefined, action: unknown, value: unknown): EventInput {
   const { review, run, document, actors } = context;
-  check(ID.test(review.id) && ID.test(run.id) && review.commit === run.commit && run.commit === document.change.commit && actors.has(signer) && oneOf(actions, action), "Only an authorized reviewer of this exact captured head can save feedback.");
+  check(ID.test(review.id) && ID.test(run.id) && review.commit === run.commit && run.commit === document.change.commit && signer !== undefined && actors.has(signer) && isOneOfStrictly(actions, action), "Only an authorized reviewer of this exact captured head can save feedback.");
   const feedback = validateFeedback(value, document);
   const content = JSON.stringify(feedback);
   check(new TextEncoder().encode(content).length <= 6e4, "Feedback exceeds the Buzz message size. Shorten the notes.");
@@ -102,7 +101,7 @@ export function parseVisualFeedbackEvent(event: SignedEvent | null | undefined, 
   const roles = tags(event, "t").map((t) => t[1]);
   const action = tags(event, "feedback-action")[0]?.[1];
   // Another action fails visualFeedbackInput's check below, which also answers null.
-  if (roles.length !== 2 || !roles.includes(REVIEW_PROTOCOL) || !roles.includes(VISUAL_FEEDBACK) || !exact(event, "feedback-action", action) || !oneOf(actions, action)) return null;
+  if (roles.length !== 2 || !roles.includes(REVIEW_PROTOCOL) || !roles.includes(VISUAL_FEEDBACK) || !exact(event, "feedback-action", action) || !isOneOfStrictly(actions, action)) return null;
   try {
     const input = visualFeedbackInput(context, event.pubkey, action, JSON.parse(event.content));
     // Untyped boundary: input.content is the JSON text of the VisualFeedback validateFeedback returned.

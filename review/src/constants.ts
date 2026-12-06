@@ -12,6 +12,8 @@ export const CHECKOUT_STORAGE = "enrichlayer.review.checkouts.v1";
 export const VIEWED_STORAGE = "enrichlayer.review.viewed.v1";
 export const MAX_DIFF = 16 * 1024 * 1024;
 export const REVIEW_THREAD = "review-thread";
+/** The events that update a review root (NIP-34): a new head, and its open, applied, closed and draft statuses. */
+export const REVIEW_UPDATE_KINDS = [1619, 1630, 1631, 1632, 1633];
 export const THREAD_PANEL = "enrichlayer.review:thread/";
 export const REVIEW_PANEL_ROUTE = /^enrichlayer\.review:thread\/([0-9a-f]{64})(\/visual)?$/;
 
