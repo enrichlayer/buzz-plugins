@@ -6,6 +6,7 @@ import { isObject, parseJson } from "./standard/json";
 import { CHECKED_OUT, eventTag, eventTags, heading, isBlockersTitle, saysNoBlockers, standupSections } from "./sections";
 import type { HostChannel, HostContext, HostProfile, PanelState, RelaySession, RosterHistory, RosterPanel, RosterPerson, VisibleEvent } from "./types";
 import { listIncludes } from "./types";
+import type { OwnPosts } from "./own-posts";
 
 /** A roster time (Unix seconds) as a Date, or the falsy time itself when there is none. */
 const fromSeconds = (seconds: number | null | undefined): Date | 0 | null | undefined => seconds && new Date(seconds*1000);
@@ -24,13 +25,15 @@ const isManaged = (channel: HostChannel, scope: string) => channel.name === "tea
   /^(?:https|wss):\/\/verticalint\.communities\.buzz\.xyz\/?(?::[a-f0-9]{64})?$/.test(scope);
 
 /** The hook that reads a channel's roster, on the host ctx gives (its host service read only when a roster needs it). */
-export function rosterHook(ctx: HostContext) {
+export function rosterHook(ctx: HostContext, ownPosts: OwnPosts) {
   const React = ctx.react;
   const { useEffect, useState } = React;
 
   /** The roster of one standups channel for the viewer of session, in the community scope names. */
   return function useRoster(session: RelaySession, channel: HostChannel, scope: string) {
     const profiles: ReadonlyMap<string, HostProfile> = React.useSyncExternalStore(session.profiles.subscribe, session.profiles.snapshot);
+    const ownKey = ownPosts.key(scope, channel.id);
+    React.useSyncExternalStore(ownPosts.subscribe, ownPosts.version);
     const [history, setHistory] = useState<RosterHistory>(null);
     const dailyId = channel.id;
     const members = channel.members;
@@ -140,12 +143,25 @@ export function rosterHook(ctx: HostContext) {
         }
       }
       // The picture of the person's first key with a Buzz profile that has one (none for a managed row without one).
+      // The viewer's own check-in and check-out count from the moment the relay accepted them, before a read has them.
+      if (listIncludes(person.keys, session.viewer)) {
+        const own = ownPosts.get(ownKey);
+        const onToday = (at: Date) => (managed ? utcDay(at) : day(at,tz)) === today;
+        if (own.checkIn && onToday(own.checkIn.at)) {
+          if (!first || own.checkIn.at < first) first = own.checkIn.at;
+          if (own.checkIn.id && (!checkIn || own.checkIn.at < checkIn.time)) checkIn = { id: own.checkIn.id, time: own.checkIn.at };
+        }
+        if (own.checkOut && onToday(own.checkOut.at) && (!last || own.checkOut.at > last)) last = own.checkOut.at;
+      }
       const picture = person.keys.map(k=>profiles.get(k)?.picture).find(Boolean);
       return {...person,tz,today,first,last,blocker,checkInId:checkIn?.id,picture};
     }).sort((a,b)=>Number(!!b.blocker)-Number(!!a.blocker) || a.name.localeCompare(b.name));
     const mine = rows.find(r=>listIncludes(r.keys, session.viewer));
     const available = managed ? panel?.rows : !pending && members && history && !history.unavailable;
     const partial = managed ? panel?.partial : history?.partial || history?.unavailable;
+    // The roster's word on the viewer's check-in, for the composer (own-posts.ts), once it has rows.
+    const ready = !!available, checkedIn = !!mine?.first, onDay = day(now);
+    useEffect(() => { if (ready) ownPosts.confirm(ownKey, onDay, checkedIn); }, [ownKey, ready, checkedIn, onDay]);
     return { now, rows, mine, managed, fallback, pending, panel, history, members, available, partial };
   };
 }

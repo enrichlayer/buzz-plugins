@@ -19,9 +19,10 @@ dom.window.HTMLDialogElement.prototype.close = function () { this.removeAttribut
 const RealDate = Date;
 const FIXED = RealDate.UTC(2026, 11, 5, 15, 30, 0);
 const NOW = FIXED / 1000;
+let clockMs = FIXED;
 globalThis.Date = class extends RealDate {
-  constructor(...args) { super(...(args.length ? args : [FIXED])); }
-  static now() { return FIXED; }
+  constructor(...args) { super(...(args.length ? args : [clockMs])); }
+  static now() { return clockMs; }
 };
 
 const React = (await import("react")).default;
@@ -548,4 +549,95 @@ test("Control Panel unavailable and the members unavailable too: Roster unavaila
   await flush();
   assert.equal(view.container.querySelector(".el-roster [role=status]").textContent, "Roster unavailable");
   await view.unmount();
+});
+
+test("Today panel styles: a red blocker mark (Buzz's danger text), and at the pane's narrowest the name truncates before the times", () => {
+  activate({ connection: { status: "ready", scope: SCOPE, session: makeSession() } });
+  const css = [...document.head.querySelectorAll("style")].map((s) => s.textContent).join("\n");
+  const rule = (selector) => css.split("\n").find((line) => line.startsWith(selector + " {"));
+  assert.match(rule(".el-today-blocker"), /color: var\(--text-danger, #a9252c\)/);
+  assert.match(rule(".el-today-name"), /min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;/);
+  assert.match(rule(".el-today-time"), /flex: none; max-width: 60%;/);
+  assert.match(rule(".el-today-time time"), /white-space: nowrap;/);
+});
+
+// ---- One "checked in today" for the composer, the panel and the page (src/own-posts.ts) -------------------------
+/** The channel's composer and the Today panel of one activation, the session's posts failing or answering with ids. */
+async function composerAndPanel({ fail = false, read = async () => [] } = {}) {
+  const session = makeSession({ read });
+  let sends = 0;
+  session.messages = { send: () => { if (fail) throw new Error("offline"); return "e-sent-" + ++sends; } };
+  const run = activate({ connection: { status: "ready", scope: SCOPE, session } });
+  const form = await render(h(run.contributions["daily-form"].component, { session, scope: SCOPE, channelId: DAILY }));
+  const side = await render(h(run.registered.today.component, { target: TARGET, close() {}, context: { channelId: DAILY } }));
+  await flush();
+  const actions = () => [...form.container.querySelectorAll(".el-daily-tools > button")].map((b) => [b.querySelector("strong").textContent, b.className]);
+  async function post(checkout) {
+    await click(form.container.querySelectorAll(".el-daily-tools > button")[checkout ? 1 : 0]);
+    if (!checkout) {
+      const [today, , blockers] = form.container.querySelectorAll("textarea");
+      const setValue = (element, value) => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value").set.call(element, value);
+        element.dispatchEvent(new window.Event("input", { bubbles: true }));
+      };
+      await act(async () => setValue(today, "Ship the roster"));
+      await act(async () => setValue(blockers, "None"));
+    }
+    await click([...form.container.querySelectorAll("footer button")].at(-1));
+    await flush();
+  }
+  return { run, session, form, side, actions, post, unmount: async () => { await form.unmount(); await side.unmount(); } };
+}
+const CHECK_IN = ["Check in", "el-action el-primary"], CHECK_OUT = ["Check out", "el-action"];
+const UPDATE = ["Update standup", "el-action"], CHECK_OUT_NOW = ["Check out", "el-action el-primary"];
+
+test("a delivered check-in shows at once in the channel's composer and the Today panel, before the roster reads it", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  try {
+    const views = await composerAndPanel();
+    assert.deepEqual(views.actions().slice(0, 2), [CHECK_IN, CHECK_OUT]);
+    await views.post(false);
+    assert.deepEqual(views.actions().slice(0, 2), [UPDATE, CHECK_OUT_NOW]);
+    assert.deepEqual(groups(views.side.container)[0], ["Checked in · 1", "Ana Ruiz (you)"]);
+    assert.equal(views.side.container.querySelector("a.el-today-row").getAttribute("href"), "buzz://message/?channel=chan-daily&id=e-sent-1");
+    // The next minute's read is still behind (no posts yet): nothing flips back.
+    await act(async () => mock.timers.tick(60000));
+    await flush();
+    assert.deepEqual(views.actions().slice(0, 2), [UPDATE, CHECK_OUT_NOW]);
+    assert.deepEqual(groups(views.side.container)[0], ["Checked in · 1", "Ana Ruiz (you)"]);
+    // A delivered check-out shows its time in the panel at once.
+    await views.post(true);
+    assert.match(views.side.container.querySelector("a.el-today-row .el-today-time").textContent, / · Out /);
+    await views.unmount();
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a failed post changes nothing, and a check-in from yesterday is not today's", async () => {
+  const failing = await composerAndPanel({ fail: true });
+  await failing.post(false);
+  assert.equal(failing.form.container.querySelector("[role=alert]").textContent, "Couldn’t confirm delivery. Check the channel before retrying.");
+  assert.deepEqual(failing.actions().slice(0, 2), [CHECK_IN, CHECK_OUT]);
+  assert.deepEqual(groups(failing.side.container).map((g) => g[0]), ["Not yet · 3"]);
+  await failing.unmount();
+  const views = await composerAndPanel();
+  await views.post(false);
+  assert.deepEqual(views.actions().slice(0, 2), [UPDATE, CHECK_OUT_NOW]);
+  await views.unmount();
+  // The next day, the same composer's check-in is yesterday's.
+  clockMs = FIXED + 24 * 3600 * 1000;
+  try {
+    const fresh = await render(h(views.run.contributions["daily-form"].component, { session: views.session, scope: SCOPE, channelId: DAILY }));
+    assert.equal(fresh.container.querySelector(".el-daily-tools > button strong").textContent, "Check in");
+    await fresh.unmount();
+  } finally {
+    clockMs = FIXED;
+  }
+});
+
+test("the composer reads the roster's word: a check-in the panel's read found shows as Update standup", async () => {
+  const views = await composerAndPanel({ read: async () => [post("e-ana", VIEWER, standup(), 20)] });
+  assert.deepEqual(views.actions().slice(0, 2), [UPDATE, CHECK_OUT_NOW]);
+  await views.unmount();
 });
