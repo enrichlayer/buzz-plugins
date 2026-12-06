@@ -61,24 +61,33 @@ function isQuietKey(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= MAX_QUIET_KEY;
 }
 
+/** `map` with only its `max` newest entries (the last set), the oldest leaving first. */
+function keepNewest<K, V>(map: Map<K, V>, max: number): Map<K, V> {
+  for (const oldest of map.keys()) {
+    if (map.size <= max) break;
+    map.delete(oldest);
+  }
+  return map;
+}
+
 /** The person's choices in `storage`; anything malformed is dropped, and at most the caps are kept (the newest). */
 export function readQuietChoices(storage: StoreStorage | null): QuietChoices {
   const choices: QuietChoices = new Map();
   const saved = readStoredJson(QUIET_STORE_KEY, storage);
   if (!isObject(saved) || saved.v !== 1) return choices;
-  for (const community of list(saved.scopes).slice(-MAX_QUIET_COMMUNITIES)) {
+  for (const community of list(saved.scopes)) {
     if (!Array.isArray(community) || !isQuietKey(community[0])) continue;
     const channels = new Map<string, boolean>();
-    for (const entry of list(community[1]).slice(-MAX_QUIET_CHOICES)) {
+    for (const entry of list(community[1])) {
       if (!Array.isArray(entry) || !isQuietKey(entry[0]) || typeof entry[1] !== "boolean") continue;
       channels.delete(entry[0]);
       channels.set(entry[0], entry[1]);
     }
     if (!channels.size) continue;
     choices.delete(community[0]);
-    choices.set(community[0], channels);
+    choices.set(community[0], keepNewest(channels, MAX_QUIET_CHOICES));
   }
-  return choices;
+  return keepNewest(choices, MAX_QUIET_COMMUNITIES);
 }
 
 /**
@@ -287,16 +296,9 @@ export function createQuietChannels({ storage, events, navigation, relay }: Quie
     const channels = choices.get(scope) ?? new Map<string, boolean>();
     channels.delete(channelId);
     channels.set(channelId, isQuiet);
-    for (const oldest of channels.keys()) {
-      if (channels.size <= MAX_QUIET_CHOICES) break;
-      channels.delete(oldest);
-    }
     choices.delete(scope);
-    choices.set(scope, channels);
-    for (const oldest of choices.keys()) {
-      if (choices.size <= MAX_QUIET_COMMUNITIES) break;
-      choices.delete(oldest);
-    }
+    choices.set(scope, keepNewest(channels, MAX_QUIET_CHOICES));
+    keepNewest(choices, MAX_QUIET_COMMUNITIES);
     if (!writeQuietChoices(storage, choices)) stored = false;
     notify();
   }
