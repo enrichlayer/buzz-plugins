@@ -96,6 +96,7 @@ function compactReply(content: string): Change | undefined {
 
 export function incident(message: ChannelMessage): PublishedMessage | undefined {
   if (!message || !hex.test(message.id) || !hex.test(message.authorId)) return;
+  if (message.signerId != null && message.signerId !== message.authorId) return;
   for (const ref of [message.threadRootId, message.replyParentId]) {
     if (ref != null && (!hex.test(ref) || ref === message.id)) return;
   }

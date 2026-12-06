@@ -96,6 +96,7 @@ function compactReply(content) {
 }
 function incident(message) {
 	if (!message || !hex.test(message.id) || !hex.test(message.authorId)) return;
+	if (message.signerId != null && message.signerId !== message.authorId) return;
 	for (const ref of [message.threadRootId, message.replyParentId]) if (ref != null && (!hex.test(ref) || ref === message.id)) return;
 	const content = message.sourceContent ?? message.content;
 	const snapshot = parse(content);

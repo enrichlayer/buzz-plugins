@@ -172,6 +172,8 @@ test("verify private membership and all three identities before reading, renderi
       content: content("In progress", 2).replace("Test · Owner", "Acknowledged · Owner"),
     };
     assert.equal(present(card).matches(update), true);
+    assert.equal(present(card).matches({ ...message, signerId: viewer }), false);
+    assert.equal(present(card).matches({ ...update, signerId: viewer }), false);
     assert.equal(present(card).matches({ ...update, content: "ack" }), false);
     await render(card, update);
     const row = () => document.querySelector(".el-grafana-update");
