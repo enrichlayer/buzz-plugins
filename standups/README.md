@@ -12,7 +12,9 @@ the team's status above the channel.
    otherwise pick one under **Standups channel**.
 2. In that channel, the composer has **Check in**, **Check out** and **Team status**.
 3. **Check in** opens a form with Today, Since last update (optional) and Blockers. **No blockers** fills in "None".
-   **Post to #channel** sends your answers as one Markdown message.
+   **Post to #channel** sends your answers as one Markdown message. The dialog closes once the relay has accepted it;
+   if the relay refuses it or does not answer, the dialog stays open with your answers and says it couldn't confirm
+   delivery.
 4. **Check out** asks you to confirm, then posts "Checked out" to the channel.
 5. **Team status** opens the Standups page: how many people checked in and out, the reported blockers, and
    **View team** for each person's check-in and check-out times, with a search box. The channel is shown below, and
@@ -28,8 +30,9 @@ the required team and its UTC day, refreshed every minute. Without the helper or
 the requirements are unavailable and posting still works.
 
 **Linear issues** on a standup card lists the Linear issues it links to. When Enrich Layer's Linear plugin is
-installed, each one shows its preview, and issue keys written without a link are listed too. Standups never needs a
-Linear key.
+installed, each one shows its preview, and issue keys written without a link are listed too. A link written as
+`<url>`, which is what Buzz writes when someone removes a link's preview, is left out. Standups never needs a Linear
+key.
 
 ## Settings
 
@@ -73,8 +76,9 @@ repository:
 
 - `npm run build` builds `plugin.js`.
 - `npm run typecheck` checks the types.
-- `node --test standups/conversion.test.mjs daily.test.mjs` runs the tests: the first pins what the plugin draws and
-  does, the second checks it with the Linear plugin.
+- `node --test standups/plugin.test.mjs standups/conversion.test.mjs daily.test.mjs` runs the tests: the first checks
+  the fixes since 1.1.3, the second pins what the plugin draws and does, and the third checks it with the Linear
+  plugin.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `npm run export -- standups <dir>` writes this folder as a repository of its own, which builds the same `plugin.js`.

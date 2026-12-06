@@ -383,8 +383,10 @@ test("daily-card views: plain text, host Markdown, Linear previews, hidden previ
   assert.equal(marked.container.querySelectorAll("[data-preview]").length, 0);
   await marked.unmount();
 
-  const hidden = await render(h(MdCard, { message: { channelId: DAILY, content: STANDUP, tags: [["link-preview", "none"]] }, open }));
-  snapshot("card: previews off", hidden.html());
+  // Buzz's own "no preview": a link written <url> (what removing a link's preview writes) lists no issue.
+  const ANGLED = "**Today**\nShip <https://linear.app/acme/issue/DEV-1/ship-it>\n\n**Blockers**\nWaiting on review";
+  const hidden = await render(h(MdCard, { message: { channelId: DAILY, content: ANGLED }, open }));
+  snapshot("card: angle link, no preview", hidden.html());
   assert.equal(hidden.container.querySelector("aside"), null);
   await hidden.unmount();
 

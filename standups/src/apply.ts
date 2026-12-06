@@ -3,6 +3,7 @@
 // ctx, as the plugin has always been: the views share the chosen channel, the integration event and the check-in
 // status through it.
 import type { ChangeEvent, Dispatch, KeyboardEvent, ReactNode, SetStateAction, SyntheticEvent } from "react";
+import { deliver } from "./delivery";
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { isObject, parseJson } from "./standard/json";
 import { linearIssueReferenceFromUrl, linearMessageReferences } from "./standard/linear-links";
@@ -86,8 +87,8 @@ export function apply(ctx: HostContext) {
     const IssuePreview = React.useSyncExternalStore(subscribe, () => window[PREVIEW_KEY]);
     const parts = sections(message);
     if (!parts) return message.content;
-    const refs = message.tags?.some(t => t[0] === "link-preview" && t[1] === "none")
-      ? [] : linearMessageReferences(message.content);
+    // A link written <url> (Buzz's own "no preview", what removing a link's preview writes) is no reference.
+    const refs = linearMessageReferences(message.content);
     const linked = new Set(refs.filter(r => r.workspace).map(r => r.id));
     const issues = refs.filter(r => r.workspace || (IssuePreview && !linked.has(r.id)));
     const title = "Linear issues";
@@ -152,8 +153,8 @@ export function apply(ctx: HostContext) {
       pending(true);
       try {
         if (dailyChannel(session)?.id !== dailyId) throw new Error("Channel changed");
-        await session.messages.send(dailyId, checkout ? CHECKED_OUT : fields.flatMap((title, i) => values[i].trim()
-          ? ["**" + title + "**\n" + values[i].trim()] : []).join("\n\n"));
+        await deliver(session.outbox, () => session.messages.send(dailyId, checkout ? CHECKED_OUT : fields.flatMap((title, i) =>
+          values[i].trim() ? ["**" + title + "**\n" + values[i].trim()] : []).join("\n\n")));
         dialog.current?.close();
         if (!checkout) set(["", "", ""]);
         fail("");
@@ -200,7 +201,7 @@ export function apply(ctx: HostContext) {
   type DailyRosterProps = {
     session: RelaySession;
     channel: HostChannel;
-    scope: string | undefined;
+    scope: string;
     setChecked: Dispatch<SetStateAction<boolean>>;
   };
   function DailyRoster({ session, channel, scope, setChecked }: DailyRosterProps) {
@@ -254,9 +255,8 @@ export function apply(ctx: HostContext) {
     const [expanded, expand] = useState(false);
     const [filter, search] = useState("");
     const [panel, setPanel] = useState<PanelState>(null);
-    // test(scope) reads an undefined scope as "undefined", which no community matches.
     const managed = channel.name === "team-daily" &&
-      /^(?:https|wss):\/\/verticalint\.communities\.buzz\.xyz\/?(?::[a-f0-9]{64})?$/.test(String(scope));
+      /^(?:https|wss):\/\/verticalint\.communities\.buzz\.xyz\/?(?::[a-f0-9]{64})?$/.test(scope);
     useEffect(() => {
       if (!managed) return;
       let active = true;
@@ -342,7 +342,7 @@ export function apply(ctx: HostContext) {
             h("small",null,r.tz?.replaceAll("_"," ") ?? "Zone unknown")),stamp(r,r.first),stamp(r,r.last))))));
   }
 
-  function DailyWorkspace({ session, scope }: { session: RelaySession; scope?: string | undefined }) {
+  function DailyWorkspace({ session, scope }: { session: RelaySession; scope: string }) {
     React.useSyncExternalStore(session.channels.subscribeList, session.channels.list);
     useEffect(() => { session.channels.ensureList?.(); }, [session]);
     const channel = dailyChannel(session);
@@ -367,7 +367,9 @@ export function apply(ctx: HostContext) {
   }
   function DailyPage() {
     const connection = React.useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot);
-    return connection.status === "ready" ? h(DailyWorkspace, {key:connection.scope, ...connection})
+    // A ready snapshot without a scope (the community and viewer Buzz keeps data under) is not connected either.
+    const { scope } = connection;
+    return connection.status === "ready" && scope !== undefined ? h(DailyWorkspace, {key:scope, ...connection, scope})
       : h("p", { className: "el-standups-empty" }, "Connect to your Buzz community to view Standups.");
   }
   if (conversation?.ui && ctx.relay) ctx.pages.register({
