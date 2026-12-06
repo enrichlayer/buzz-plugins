@@ -9,14 +9,24 @@ export interface BuzzVersions {
   fallbackFloor: string | null;
 }
 
+/** value[key] when value is an object or a function, else undefined: how Buzz's Tauri globals are read. */
+const member = (value: unknown, key: string): unknown =>
+  (typeof value === "object" && value !== null) || typeof value === "function" ? Reflect.get(value, key) : undefined;
+
 // Buzz uses @tauri-apps/api/app.getVersion(). Single-file plugins cannot import
 // that package, so use the global API or its exact read-only IPC command.
-export async function runningBuzzVersion(runtime: Window | undefined = globalThis.window) {
+export async function runningBuzzVersion(runtime: unknown = globalThis.window) {
   try {
-    const app = runtime?.__TAURI__?.app;
-    const value = typeof app?.getVersion === "function"
-      ? await app.getVersion()
-      : await runtime?.__TAURI_INTERNALS__?.invoke?.("plugin:app|version");
+    // Tauri's globals are untyped: each one is read as unknown, a call made only on a function.
+    const app = member(member(runtime, "__TAURI__"), "app");
+    const getVersion = member(app, "getVersion");
+    let value: unknown;
+    if (typeof getVersion === "function") value = await getVersion.call(app);
+    else {
+      const internals = member(runtime, "__TAURI_INTERNALS__");
+      const invoke = member(internals, "invoke");
+      value = await (typeof invoke === "function" ? invoke.call(internals, "plugin:app|version") : undefined);
+    }
     if (typeof value !== "string") return null;
     const version = value.trim();
     return /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(version) && !version.includes("..") ? version : null;

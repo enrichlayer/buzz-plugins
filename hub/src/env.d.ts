@@ -12,10 +12,3 @@ interface JSON {
 interface ArrayConstructor {
   isArray(arg: unknown): arg is unknown[];
 }
-
-// Tauri's globals in Buzz's window, as runningBuzzVersion reads them (Buzz itself uses @tauri-apps/api's getVersion,
-// which a single-file plugin cannot import): the app API when the window has it, else the internal IPC call.
-interface Window {
-  __TAURI__?: { app?: { getVersion?: () => Promise<unknown> } };
-  __TAURI_INTERNALS__?: { invoke?: (command: string) => Promise<unknown> };
-}

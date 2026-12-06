@@ -1,6 +1,6 @@
 import type { Host } from "@buzz/author";
 import type { InstallationSourceAnswer, PluginInstaller } from "./host-types";
-import type { ApplyRun, PolicyPin, SilentResult, SilentRun, TeamPolicy, Version } from "./types";
+import type { ApplyRun, PolicyPin, SilentResult, TeamPolicy, Version } from "./types";
 import { unsupportedBuzzWhy } from "./buzz-versions";
 import { SELF_ID } from "./catalog";
 import { errText } from "./diagnostics";
