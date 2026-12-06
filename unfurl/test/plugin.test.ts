@@ -1,16 +1,18 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { apply } from "../plugin.js";
+import { apply } from "./plugin.ts";
+import { host, present, storage as fakeStorage, type BytesReply, type Renderer } from "./fakes.ts";
 
 /** A JPEG header naming 800 x 600: enough for imageSize, so the image passes the decoded-size limit. */
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, 0x02, 0x58, 0x03, 0x20, 3]);
 
 test("equivalent status links share a text-only preview and disclose only the ID", async t => {
-  const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url)));
+  // the plugin's manifest, read as JSON: its host block
+  const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8")) as { host: unknown };
   assert.deepEqual(manifest.host, {
     networkOrigins: ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com"],
     publicPages: true,
@@ -18,47 +20,47 @@ test("equivalent status links share a text-only preview and disclose only the ID
   });
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
-  const root = createRoot(document.querySelector("main"));
+  const root = createRoot(present(document.querySelector("main")));
   t.after(async () => {
     await React.act(() => root.unmount());
     window.close();
-    delete globalThis.window;
-    delete globalThis.document;
-    delete globalThis.localStorage;
-    delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+    Reflect.deleteProperty(globalThis, "window");
+    Reflect.deleteProperty(globalThis, "document");
+    Reflect.deleteProperty(globalThis, "localStorage");
+    Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
   });
-  let renderer;
-  const requests = [];
-  apply({
+  let renderer: Renderer | undefined;
+  const requests: string[] = [];
+  apply(host({
     react: React,
-    conversation: { registerLinkPreview(value) { renderer = value; } },
-    host: { async request({ url }) {
+    conversation: { registerLinkPreview(value: Renderer) { renderer = value; } },
+    host: { async request({ url }: { url: string }) {
       requests.push(url);
       return { status: 200, body: JSON.stringify({
         url: "https://x.com/jack/status/20", author_name: "Jack",
         html: '<blockquote class="twitter-tweet"><p>A &amp; B<br><a>link</a><img src=x><script>bad</script></p></blockquote>',
       }) };
     } },
-  });
+  }));
   for (const url of ["https://x.com.evil.test/jack/status/20", "https://x.com/jack",
     "https://user@x.com/i/status/20", "https://x.com/jack/status/20abc"]) {
-    assert.equal(renderer.matches(url), false);
+    assert.equal(present(renderer).matches(url), false);
   }
   const urls = ["https://mobile.twitter.com/i/web/status/20?s=private", "https://x.com/jack/status/20/photo/1"];
-  let opened;
+  let opened: string | undefined;
   let handled = false;
-  function card(url) {
-    assert.ok(renderer.matches(url));
-    return React.createElement(renderer.component, { key: url, url, open: () => { opened = url; return handled; } });
+  function card(url: string) {
+    assert.ok(present(renderer).matches(url));
+    return React.createElement(present(renderer).component, { key: url, url, open: () => { opened = url; return handled; } });
   }
-  function click(element, init = {}) {
+  function click(element: Element, init: MouseEventInit = {}) {
     const event = new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init });
     element.dispatchEvent(event);
     return event;
   }
   await React.act(() => root.render(urls.map(card)));
   assert.deepEqual(requests, ["https://publish.x.com/oembed?url=https%3A%2F%2Fx.com%2Fi%2Fstatus%2F20&omit_script=true"]);
-  const cards = document.querySelectorAll("main > a");
+  const cards = document.querySelectorAll<HTMLElement>("main > a");
   assert.equal(cards.length, 2);
   assert.equal(document.querySelector("button"), null);
   for (const [index, link] of cards.entries()) {
@@ -69,8 +71,8 @@ test("equivalent status links share a text-only preview and disclose only the ID
     assert.equal(link.className, "el-unfurl-card");
   }
   assert.equal(cards[0].textContent, "𝕏x.com Jack @jackA & B\nlink");
-  assert.equal(cards[0].querySelector(".el-unfurl-author").textContent, "Jack");
-  assert.equal(cards[0].querySelector(".el-unfurl-handle").textContent, " @jack");
+  assert.equal(present(cards[0].querySelector(".el-unfurl-author")).textContent, "Jack");
+  assert.equal(present(cards[0].querySelector(".el-unfurl-handle")).textContent, " @jack");
   assert.equal(document.querySelector("img, script, a a, a button"), null);
   // The host declines (an external URL): the native link opens the browser.
   assert.equal(click(cards[1]).defaultPrevented, false);
@@ -86,17 +88,17 @@ test("equivalent status links share a text-only preview and disclose only the ID
   assert.equal(opened, undefined);
   handled = false;
   await React.act(() => root.render(card("https://x.com/i/status/21")));
-  assert.equal(document.querySelector("a").dataset.state, "collapsing");
+  assert.equal(present(document.querySelector<HTMLElement>("a")).dataset.state, "collapsing");
   await React.act(() => new Promise(resolve => setTimeout(resolve, 250)));
   assert.equal(document.querySelector("a"), null);
   localStorage.clear();
 
-  const images = [];
-  apply({
+  const images: string[] = [];
+  apply(host({
     react: React,
-    conversation: { registerLinkPreview(value) { renderer = value; } },
+    conversation: { registerLinkPreview(value: Renderer) { renderer = value; } },
     host: {
-      async request({ url }) {
+      async request({ url }: { url: string }) {
         const endpoint = new URL(url);
         const id = endpoint.searchParams.get("id");
         const data = id ? {
@@ -112,12 +114,12 @@ test("equivalent status links share a text-only preview and disclose only the ID
         };
         return { status: 200, body: JSON.stringify(data) };
       },
-      async requestBytes({ url }) {
+      async requestBytes({ url }: { url: string }) {
         images.push(url);
         return { status: 200, headers: { "content-type": "image/jpeg" }, body: JPEG };
       },
     },
-  });
+  }));
   await React.act(() => root.render(card(urls[0])));
   await React.act(() => new Promise(resolve => setTimeout(resolve, 0)));
   assert.deepEqual(Array.from(document.images, img => img.alt), ["Photo", "Video thumbnail"]);
@@ -126,7 +128,7 @@ test("equivalent status links share a text-only preview and disclose only the ID
   const sheet = Array.from(document.querySelectorAll("style"), style => style.textContent).join("\n");
   assert.match(sheet, /border-radius: var\(--radius-container, 1rem\)/);
   assert.doesNotMatch(sheet, /data-el-(?!unfurl)|border-radius: ?0[;\s]/);
-  assert.equal(document.querySelector("a").outerHTML.match(/data-el-(?!unfurl)/), null);
+  assert.equal(present(document.querySelector<HTMLElement>("a")).outerHTML.match(/data-el-(?!unfurl)/), null);
   assert.equal(document.querySelectorAll("a").length, 1);
   assert.ok(document.querySelector("a img"));
   assert.equal(document.querySelector("a a, a button"), null);
@@ -139,14 +141,14 @@ test("equivalent status links share a text-only preview and disclose only the ID
 });
 
 import { renderToStaticMarkup } from "react-dom/server";
-import { createPostStore, MAX_STORED_POSTS, POST_STORE_KEY, REFRESH_AFTER_MS } from "../plugin.js";
+import { createPostStore, MAX_STORED_POSTS, POST_STORE_KEY, REFRESH_AFTER_MS } from "./plugin.ts";
 
-function memoryStorage(initial = {}) {
+function memoryStorage(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
   return {
-    getItem: key => values.has(key) ? values.get(key) : null,
-    setItem: (key, value) => { values.set(key, String(value)); },
-    removeItem: key => { values.delete(key); },
+    getItem: (key: string) => values.has(key) ? values.get(key) ?? null : null,
+    setItem: (key: string, value: string) => { values.set(key, String(value)); },
+    removeItem: (key: string) => { values.delete(key); },
   };
 }
 
@@ -155,29 +157,34 @@ const STORED = {
   media: [{ src: "https://pbs.twimg.com/media/a.jpg?name=small", alt: "Photo", video: false, width: 1200, height: 675 }],
 };
 
-function setup(t, { stored, request, requestBytes } = {}) {
+/** What a fake host.request answers. */
+type Answer = { status: number; body: string };
+
+function setup(t: TestContext, { stored, request, requestBytes }: {
+  stored?: unknown[]; request?: (options: { url: string }) => Promise<Answer> | Answer; requestBytes?: (options: { url: string }) => Promise<BytesReply>;
+} = {}) {
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   if (stored) localStorage.setItem(POST_STORE_KEY, JSON.stringify({ v: 1, posts: stored }));
-  const root = createRoot(document.querySelector("main"));
+  const root = createRoot(present(document.querySelector("main")));
   t.after(async () => {
     await React.act(() => root.unmount());
     window.close();
-    for (const key of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[key];
+    for (const key of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, key);
   });
-  const requests = [];
-  let renderer;
+  const requests: string[] = [];
+  let renderer: Renderer | undefined;
   // Each call is a fresh plugin instance on the same storage: a Buzz restart.
-  const restart = () => apply({
+  const restart = () => apply(host({
     react: React,
-    conversation: { registerLinkPreview(value) { renderer = value; } },
+    conversation: { registerLinkPreview(value: Renderer) { renderer = value; } },
     host: {
-      async request(options) { requests.push(options.url); return request(options); },
+      async request(options: { url: string }) { requests.push(options.url); return present(request)(options); },
       requestBytes: requestBytes ?? (() => new Promise(() => {})),
     },
-  });
+  }));
   restart();
-  const element = url => React.createElement(renderer.component, { url, open: () => false });
+  const element = (url: string) => React.createElement(present(renderer).component, { url, open: () => false });
   return { root, requests, element, restart };
 }
 
@@ -194,43 +201,44 @@ test("a stored post paints its card in the first render, with the image box rese
   assert.doesNotMatch(first, /<img/);
   await React.act(() => root.render(element("https://x.com/jack/status/30")));
   assert.deepEqual(requests, [], "a post checked within a day is not fetched");
-  const frame = document.querySelector("[data-el-unfurl-frame]");
+  const frame = present(document.querySelector<HTMLElement>("[data-el-unfurl-frame]"));
   assert.equal(frame.style.aspectRatio, "1200 / 675");
   assert.equal(frame.querySelector("img"), null, "bytes are still pending, the box is already there");
   assert.doesNotMatch(document.body.textContent, /pic\.twitter/);
 });
 
 test("an unseen post paints a placeholder of the card's box, then the post in the same element", async t => {
-  let answer;
+  let answer: ((value: Answer) => void) | undefined;
   const { root, element } = setup(t, {
-    request: () => new Promise(resolve => { answer = resolve; }),
+    request: () => new Promise<Answer>(resolve => { answer = resolve; }),
   });
   const first = renderToStaticMarkup(element("https://x.com/jack/status/31"));
   assert.match(first, /class="el-unfurl-card"/);
   assert.match(first, /data-state="loading"/);
   assert.match(first, /aria-busy="true"/);
-  assert.equal(first.match(/el-unfurl-line/g).length, 4);
+  assert.equal(present(first.match(/el-unfurl-line/g)).length, 4);
   assert.match(first, /class="el-unfurl-source"/);
   assert.doesNotMatch(first, /spinner|progress/);
   await React.act(() => root.render(element("https://x.com/jack/status/31")));
-  const card = document.querySelector("a.el-unfurl-card");
+  const card = present(document.querySelector<HTMLElement>("a.el-unfurl-card"));
   assert.equal(card.dataset.state, "loading");
   assert.equal(card.getAttribute("href"), "https://x.com/jack/status/31");
-  await React.act(async () => answer({ status: 200, body: JSON.stringify({
+  await React.act(async () => present(answer)({ status: 200, body: JSON.stringify({
     url: "https://x.com/jack/status/31", author_name: "Jack",
     html: '<blockquote class="twitter-tweet"><p>Hello</p></blockquote>',
   }) }));
   assert.equal(document.querySelector("a.el-unfurl-card"), card, "the same box swaps its content");
   assert.equal(card.dataset.state, "ready");
   assert.equal(card.getAttribute("aria-busy"), null);
-  const saved = JSON.parse(localStorage.getItem(POST_STORE_KEY));
+  // the post store, read as JSON: its posts as [id, record] pairs
+  const saved = JSON.parse(present(localStorage.getItem(POST_STORE_KEY))) as { posts: [string, { text: string; media: unknown[] }][] };
   assert.deepEqual(saved.posts.map(([id, record]) => [id, record.text, record.media]), [["31", "Hello", []]]);
 });
 
 test("a post that does not exist collapses its placeholder and is not asked for again on reopen", async t => {
   const { root, requests, element } = setup(t, { request: async () => ({ status: 404, body: "" }) });
   await React.act(() => root.render(element("https://x.com/jack/status/32")));
-  assert.equal(document.querySelector("a").dataset.state, "collapsing");
+  assert.equal(present(document.querySelector<HTMLElement>("a")).dataset.state, "collapsing");
   await React.act(() => new Promise(resolve => setTimeout(resolve, 250)));
   assert.equal(document.querySelector("a"), null);
   await React.act(() => root.render(null));
@@ -248,9 +256,10 @@ test("a stale post refreshes in the background and keeps its card when the refre
   await React.act(() => root.render(element("https://x.com/jack/status/33")));
   await React.act(() => new Promise(resolve => setTimeout(resolve, 0)));
   assert.equal(requests.length, 1);
-  assert.equal(document.querySelector("a").dataset.state, "ready");
+  assert.equal(present(document.querySelector<HTMLElement>("a")).dataset.state, "ready");
   assert.match(document.body.textContent, /Old text/);
-  const [[, saved]] = JSON.parse(localStorage.getItem(POST_STORE_KEY)).posts;
+  // the post store, read as JSON: its posts as [id, record] pairs
+  const [[, saved]] = (JSON.parse(present(localStorage.getItem(POST_STORE_KEY))) as { posts: [string, { checkedAt: number }][] }).posts;
   assert.ok(saved.checkedAt > checkedAt, "the failed attempt counts as today's request");
   await React.act(() => root.render(null));
   await React.act(() => root.render(element("https://x.com/jack/status/33")));
@@ -277,7 +286,7 @@ test("the post store round-trips, evicts least recently used posts and ignores c
   const bounded = createPostStore({ storage: big, now });
   for (let id = 1; id <= 150; id++) bounded.set(String(id), { ...STORED, media: [], text: "x".repeat(3900), checkedAt: 1 });
   bounded.save();
-  const stored = big.getItem(POST_STORE_KEY);
+  const stored = present(big.getItem(POST_STORE_KEY));
   assert.ok(stored.length <= 400_000);
   assert.ok(createPostStore({ storage: big, now }).posts.has("150"));
 
@@ -292,24 +301,24 @@ test("the post store round-trips, evicts least recently used posts and ignores c
     "junk",
   ] }) }), now });
   assert.deepEqual([...mixed.posts.keys()], ["40"]);
-  assert.equal("token" in mixed.posts.get("40"), false);
-  assert.doesNotThrow(() => createPostStore({ storage: { getItem() { throw new Error("blocked"); } }, now }));
+  assert.equal("token" in present(mixed.posts.get("40")), false);
+  assert.doesNotThrow(() => createPostStore({ storage: fakeStorage({ getItem() { throw new Error("blocked"); } }), now }));
   const full = createPostStore({ storage: { getItem: () => null, setItem() { throw new Error("quota"); } }, now });
   full.set("1", { ...STORED, media: [], checkedAt: 1 });
   assert.doesNotThrow(() => full.save());
 });
 
 test("cached image bytes are reused across restarts and leave with their post", async t => {
-  const entries = new Map();
-  const deleted = [];
-  globalThis.caches = { async open() { return {
-    async match(key) { return entries.has(key) ? new Response(entries.get(key)) : undefined; },
-    async put(key, response) { entries.set(key, await response.blob()); },
-    async delete(key) { deleted.push(key); return entries.delete(key); },
-  }; } };
-  t.after(() => { delete globalThis.caches; });
-  const bytes = [];
-  const requestBytes = async ({ url }) => {
+  const entries = new Map<string, Blob>();
+  const deleted: string[] = [];
+  Object.assign(globalThis, { caches: { async open() { return {
+    async match(key: string) { return entries.has(key) ? new Response(entries.get(key)) : undefined; },
+    async put(key: string, response: Response) { entries.set(key, await response.blob()); },
+    async delete(key: string) { deleted.push(key); return entries.delete(key); },
+  }; } } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "caches"); });
+  const bytes: string[] = [];
+  const requestBytes = async ({ url }: { url: string }) => {
     bytes.push(url);
     return { status: 200, headers: { "content-type": "image/jpeg" }, body: JPEG };
   };
@@ -318,10 +327,11 @@ test("cached image bytes are reused across restarts and leave with their post", 
   });
   await React.act(() => root.render(element("https://x.com/jack/status/50")));
   await React.act(() => new Promise(resolve => setTimeout(resolve, 10)));
-  assert.equal(document.querySelector("[data-el-unfurl-frame] img").alt, "Photo");
+  assert.equal(present(document.querySelector<HTMLImageElement>("[data-el-unfurl-frame] img")).alt, "Photo");
   assert.equal(bytes.length, 1);
-  const saved = localStorage.getItem(POST_STORE_KEY);
-  assert.equal(JSON.parse(saved).posts[0][1].media[0].bytes, JPEG.length);
+  const saved = present(localStorage.getItem(POST_STORE_KEY));
+  // the post store, read as JSON: its first post's first image
+  assert.equal((JSON.parse(saved) as { posts: [string, { media: { bytes: number }[] }][] }).posts[0][1].media[0].bytes, JPEG.length);
 
   await React.act(() => root.render(null));
   restart();
@@ -331,7 +341,7 @@ test("cached image bytes are reused across restarts and leave with their post", 
   assert.equal(bytes.length, 1, "the image came from the cache, not pbs.twimg.com");
 
   const store = createPostStore({ storage: memoryStorage({ [POST_STORE_KEY]: saved }), now: Date.now,
-    imageCache: { delete: async key => { deleted.push(key); } } });
+    imageCache: { delete: async (key: string) => { deleted.push(key); } } });
   for (let id = 1; id <= MAX_STORED_POSTS; id++) store.set(String(100 + id), { ...STORED, media: [], checkedAt: 1 });
   assert.ok(deleted.includes(STORED.media[0].src), "evicting the post drops its image");
 });
