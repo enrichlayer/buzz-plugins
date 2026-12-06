@@ -320,21 +320,18 @@ test("branding: Enrich Layer is the name people see, with the logo in the sideba
   }
 });
 
-test("the wordmark turns white under Buzz's real dark-mode marker, data-color-mode=dark on <html>", async () => {
-  // Owner decision, 2026-12-06: Enrich Layer keeps its design; Block's rule on host markers and core-only colours is
-  // knowingly not followed here.
+test("the wordmark is drawn in Buzz's text colour: black on light themes, white on dark ones", async () => {
+  // Owner decision, 2026-12-06. One rule, a core token and no theme marker, so it follows every Buzz theme.
   const { ENRICH_CSS } = await import("./plugin.js");
   assert.deepEqual(ENRICH_CSS.match(/[^\n]*\.el-enrich-wordmark \{[^}]*\}/g), [
-    "[data-el-enrich] .el-enrich-wordmark { fill: #597358; }",
-    ":root:root:root:root[data-color-mode=\"dark\"] [data-el-enrich] .el-enrich-wordmark, :root:root:root:root.dark [data-el-enrich] .el-enrich-wordmark { fill: #fff; }",
+    "[data-el-enrich] .el-enrich-wordmark { fill: var(--text-standard); }",
   ]);
   assert.match(ENRICH_CSS, /^\[data-el-enrich\] h1\.el-enrich-brand \{ display: flex; align-items: center; margin: 0; line-height: 1; \}$/m);
-  // The marker is read only by the logo rules (and named in their comment); nothing in the script reads it.
+  // Buzz's dark-mode marker is read only by the logomark's rule (and named in its comment); nothing in the script reads it.
   const source = readFileSync(new URL("./plugin.js", import.meta.url), "utf8");
   const marked = source.split("\n").filter((line) => /data-color-mode|colorMode|\.dark\b/.test(line) && !line.startsWith("/* Buzz marks dark mode"));
   assert.deepEqual(marked.map((line) => line.replace(/ \{.*$/, "")), [
     "${R}[data-color-mode=\"dark\"] .el-enrich-mark-face, ${R}.dark .el-enrich-mark-face",
-    "${R}[data-color-mode=\"dark\"] [data-el-enrich] .el-enrich-wordmark, ${R}.dark [data-el-enrich] .el-enrich-wordmark",
   ]);
 });
 

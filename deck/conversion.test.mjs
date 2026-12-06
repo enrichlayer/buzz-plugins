@@ -1036,9 +1036,8 @@ test("runDeckProcess runs a bounded one-shot command", async () => {
   } });
   assert.equal(await deck.runDeckProcess(host((o, exit, input) => { o.onStdout(`echo:${input}`); exit(0); }), ["a"], { input: "in" }), "echo:in");
   await assert.rejects(deck.runDeckProcess(host((o, exit) => { o.onStderr("  bad thing  "); exit(2); }), []), { message: "bad thing" });
-  // With no output at all the message is empty: text("") is "", not null, so the `??` status fallback never applies.
-  await assert.rejects(deck.runDeckProcess(host((o, exit) => exit(4)), []), { message: "" });
-  await assert.rejects(deck.runDeckProcess(host((o, exit) => exit(null)), []), { message: "" });
+  await assert.rejects(deck.runDeckProcess(host((o, exit) => exit(4)), []), { message: "el-deck exited with status 4." });
+  await assert.rejects(deck.runDeckProcess(host((o, exit) => exit(null)), []), { message: "el-deck exited with status unknown." });
   await assert.rejects(deck.runDeckProcess(host((o, exit) => { o.onStdout("  only stdout "); exit(4); }), []), { message: "only stdout" });
   await assert.rejects(deck.runDeckProcess(host((o) => { o.onStdout("x".repeat(20)); }), [], { maxOutputLength: 10 }), { message: "The el-deck command exceeded its output bound." });
   await assert.rejects(deck.runDeckProcess(host(() => {}), [], { timeoutMs: 5 }), { message: "The el-deck command timed out; inspect current state before retrying." });
@@ -1175,6 +1174,40 @@ test("Task dashboard panel: answering questions, choosing a dashboard and saving
   await click(byText(main, "button", "Save offline dashboard, state and resume brief"));
   matchSnapshot("task-dashboard-exported", main.innerHTML);
   assert.deepEqual(inputs, ["read", "answer", "list", "bind", "export"]);
+});
+
+// ---------------------------------------------------------------- fixes after 1.0.2 (after every snapshot, so their ids stay)
+
+test("Utilities: a command that fails without output says how it exited", async (t) => {
+  const { content, main } = await operator(t, "Utilities", { processes: { "deck-cli": () => ({ code: 3 }) } });
+  await click(byText(main, "button", "Check research health"));
+  const panel = content().querySelector(".el-deck-operation");
+  assert.equal(panel.querySelector('[role="alert"]')?.textContent, "el-deck exited with status 3.");
+  assert.equal(byText(panel, "p", "Action running…"), undefined);
+});
+
+test("Catalog: a primer kind the catalog does not have opens Tools", async (t) => {
+  const { content, main } = await operator(t, "Setup wizard", { topics: { catalog: F.catalog }, actions: {
+    wizardFlow: () => ({ data: { needsSetup: false, steps: [{ id: "primer-other", kind: "primer", primerKind: "constructor", title: "Other" }] } }),
+  } });
+  await click(byText(main, "button", "Browse agent catalog"));
+  assert.equal(main.querySelector("h1")?.textContent, "Catalog");
+  assert.deepEqual([...content().querySelectorAll('[aria-label="Catalog types"] button')].map((button) => [button.textContent, button.getAttribute("aria-pressed")]),
+    [["Tools (2)", "true"], ["Skills (1)", "false"], ["Agents (1)", "false"]]);
+  assert.deepEqual([...content().querySelectorAll(".el-deck-catalog-list li button")].map((button) => button.textContent), ["el-git", "el-ask"]);
+  await click(byText(content(), "button", "Skills (1)"));
+  assert.deepEqual([...content().querySelectorAll(".el-deck-catalog-list li button")].map((button) => button.textContent), ["slack"]);
+});
+
+test("Workbench panel: a session link leaves out the community when the relay scope is not the viewer's", async (t) => {
+  const h = harness(t, { relaySnapshot: { status: "ready", generation: 1, scope: `${F.ORIGIN}:${"b".repeat(64)}`, session: fakeSession() } });
+  const main = await h.render(h.panel("workbench").component, { target: deck.WORKBENCH_PANEL_TARGET, close() {}, channelContext: { channelId: "c1", threadId: F.THREAD } });
+  await click(byText(main, "button", "Copy session link"));
+  const link = main.querySelector('input[aria-label="Workbench session link"]').value;
+  assert.equal(link, `buzz://plugin?id=enrichlayer.deck&page=workbench&route.channelId=c1&route.threadId=${F.THREAD}`);
+  // The link opens the thread: the work-thread page accepts it.
+  const params = Object.fromEntries([...new URL(link).searchParams].filter(([key]) => key.startsWith("route.")).map(([key, value]) => [key.slice(6), value]));
+  assert.equal(h.registered.pages.find((page) => page.id === "workbench").route.validate(params), true);
 });
 
 test("The host commands and processes the plugin uses are ones its manifest declares", () => {
