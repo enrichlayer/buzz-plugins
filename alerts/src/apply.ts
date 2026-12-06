@@ -220,9 +220,9 @@ export function apply(ctx: Context) {
       }
       refresh();
       const timer = setInterval(refresh, 30000);
-      // Buzz's IncomingListener receives a batch (an array), which has no channelId: kept as the plugin shipped it.
-      const stop = session.subscribeIncoming?.((m: unknown) => {
-        if (typeof m === "object" && m !== null && "channelId" in m && m.channelId === channel) refresh();
+      // Buzz calls an incoming listener with a batch (an array) of new messages.
+      const stop = session.subscribeIncoming?.((messages) => {
+        if (messages.some((m) => m.channelId === channel)) refresh();
       });
       return () => {
         stopped = true;

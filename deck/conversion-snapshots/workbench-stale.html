@@ -1,0 +1,96 @@
+<header class="el-deck-view-head" data-el-page-header="">
+<div>
+<h1 data-el-page-title="" id="_r_28_" tabindex="-1">Local evidence sessions</h1>
+<div class="el-deck-page-meta" data-el-page-description="">
+<span role="status" aria-live="polite">
+<span class="el-deck-status" data-tone="warning">Stale</span>
+</span>
+<details class="el-deck-source">
+<summary data-stale="true">Operator runtime · Last observed 30m ago</summary>
+<dl class="el-deck-meta el-deck-facts">
+<dt>Source observation</dt>
+<dd>11/18/2026, 11:30:00 AM</dd>
+<dt>Last check</dt>
+<dd>11/18/2026, 12:00:00 PM</dd>
+</dl>
+</details>
+</div>
+</div>
+<div data-el-page-actions="">
+<button type="button" aria-label="Refresh current view">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M3 12a9 9 0 0 1 15.4-6.4L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.4 6.4L3 16M3 21v-5h5">
+</path>
+</svg>Refresh</button>
+</div>
+</header>
+<p class="el-deck-meta">Local sessions store evidence on this machine. Use Work threads for Buzz conversations.</p>
+<div class="el-deck-toolbar">
+<div class="el-deck-tabs" data-el-segmented-control="" role="group" aria-label="Workbench sessions">
+<button type="button" aria-pressed="true">Active sessions (1)</button>
+<button type="button" aria-pressed="false">All sessions (3)</button>
+</div>
+<details>
+<summary>Storage and promotion totals</summary>
+<span class="el-deck-meta">2 MiB of 64 MiB used · 1 near quota · 5 artifacts · 2 promoted</span>
+</details>
+</div>
+<div class="el-deck-session-list">
+<div class="el-deck-table-wrap" role="region" aria-label="Workbench session inventory" tabindex="0">
+<table class="el-deck-table" data-el-data-table="" aria-label="Workbench session inventory">
+<thead>
+<tr>
+<th scope="col">Issue / session</th>
+<th scope="col">State</th>
+<th scope="col" data-numeric="">Storage</th>
+<th scope="col" data-numeric="">Artifacts promoted</th>
+<th scope="col">Action</th>
+</tr>
+</thead>
+<tbody>
+<tr data-selected="false">
+<td>
+<a href="https://linear.app/verticalint/issue/DEV-77" target="_blank" rel="noreferrer" data-issue="" title="Open issue in Linear">DEV-77</a>
+<div class="el-deck-meta el-deck-id" title="wb-1">wb-1</div>
+</td>
+<td>
+<span class="el-deck-status" data-tone="neutral">live</span>
+</td>
+<td data-numeric="">
+<span class="el-deck-session-cell-label" aria-hidden="true">Storage </span>2 MiB / 64 MiB</td>
+<td data-numeric="">
+<span class="el-deck-session-cell-label" aria-hidden="true">Artifacts promoted </span>2 of 5</td>
+<td>
+<button type="button" aria-pressed="false" aria-label="View session wb-1">View session</button>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<section class="el-deck-section">
+<h2>Create a workbench session</h2>
+<p class="el-deck-meta">Run commands and save evidence in a local session. Add a Linear issue to link it to the work.</p>
+<form class="el-deck-toolbar">
+<label class="el-deck-field">
+<span>Linear issue (optional)</span>
+<input aria-label="Linear issue (optional)" placeholder="DEV-123" value="">
+</label>
+<button type="submit" class="el-deck-strong">Create local session</button>
+</form>
+</section>
+<details>
+<summary>Find by exact session ID</summary>
+<form class="el-deck-toolbar">
+<label class="el-deck-field">
+<span>Workbench session ID</span>
+<input aria-label="Workbench session ID" value="">
+</label>
+<button type="submit" disabled="">Select exact session</button>
+</form>
+</details>
+<details>
+<summary>Session maintenance</summary>
+<p class="el-deck-meta">Collect sessions that have expired according to Workbench retention.</p>
+<button type="button">Collect expired sessions</button>
+</details>

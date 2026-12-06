@@ -1,0 +1,277 @@
+<header class="el-deck-view-head" data-el-page-header="">
+<div>
+<h1 data-el-page-title="" id="_r_2j_" tabindex="-1">Setup health</h1>
+<div class="el-deck-page-meta" data-el-page-description="">
+<span role="status" aria-live="polite">
+<span class="el-deck-status" data-tone="positive">Current</span>
+</span>
+<details class="el-deck-source">
+<summary>Operator runtime · Observed 1m ago</summary>
+<dl class="el-deck-meta el-deck-facts">
+<dt>Source observation</dt>
+<dd>11/18/2026, 11:59:00 AM</dd>
+<dt>Last check</dt>
+<dd>11/18/2026, 12:00:00 PM</dd>
+</dl>
+</details>
+</div>
+</div>
+<div data-el-page-actions="">
+<button type="button" aria-label="Refresh current view">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M3 12a9 9 0 0 1 15.4-6.4L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.4 6.4L3 16M3 21v-5h5">
+</path>
+</svg>Refresh</button>
+</div>
+</header>
+<section class="el-deck-section" aria-label="Operator runtime health">
+<h2 data-el-section-title="">Operator runtime</h2>
+<dl class="el-deck-meta el-deck-facts">
+<dt>Daemon status</dt>
+<dd>Stopped</dd>
+<dt>Last successful daemon read</dt>
+<dd>11/18/2026, 12:00:00 PM</dd>
+</dl>
+<p>Check el-deckd supervisor status --json. Run el-deckd supervisor install to restore the managed service, then refresh.</p>
+</section>
+<div class="el-deck-toolbar">
+<button type="button">Open readiness</button>
+</div>
+<figure class="el-operator-chart" aria-label="Observed check outcomes">
+<figcaption data-el-section-title="">Observed check outcomes</figcaption>
+<div class="el-chart-plot" aria-hidden="true">
+</div>
+<ul class="el-chart-key">
+<li>
+<i aria-hidden="true" style="background-color: rgb(232, 138, 138);">
+</i>
+<span>Broken</span> <strong>2</strong>
+</li>
+<li>
+<i aria-hidden="true" style="background-color: rgb(212, 183, 106);">
+</i>
+<span>Degraded</span> <strong>2</strong>
+</li>
+<li>
+<i aria-hidden="true" style="background-color: rgb(107, 155, 122);">
+</i>
+<span>Passed</span> <strong>1</strong>
+</li>
+<li>
+<i aria-hidden="true" style="background-color: var(--neutral-8);">
+</i>
+<span>Unreported</span> <strong>1</strong>
+</li>
+</ul>
+</figure>
+<div class="el-deck-toolbar">
+<label class="el-deck-field">
+<span>Filter health findings</span>
+<input aria-label="Filter health findings" placeholder="Search loaded results…" type="search" value="">
+</label>
+</div>
+<section class="el-deck-section">
+<h2 data-el-section-title="">Needs attention</h2>
+<section>
+<h3>Local setup</h3>
+<div class="el-deck-table-wrap el-deck-checks" role="region" aria-label="Local setup" tabindex="0">
+<table class="el-deck-table" data-el-data-table="" aria-label="Local setup">
+<thead>
+<tr>
+<th scope="col">Check</th>
+<th scope="col">Result</th>
+<th scope="col">Next step</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<strong class="el-deck-strong">GitLab token</strong>
+<div>Pushes fail</div>
+</td>
+<td>
+<span class="el-deck-status" data-tone="danger">Broken</span>
+</td>
+<td>
+<details>
+<summary>Check details</summary>
+<code>gitlab-token</code>
+<p>Pushes fail; renew the token</p>
+<p>Token expired at noon. More detail follows here.</p>
+</details>
+<details>
+<summary>Show repair steps</summary>
+<code>el-vault login gitlab</code>
+</details>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section>
+<h3>Shared infrastructure</h3>
+<div class="el-deck-table-wrap el-deck-checks" role="region" aria-label="Shared infrastructure" tabindex="0">
+<table class="el-deck-table" data-el-data-table="" aria-label="Shared infrastructure">
+<thead>
+<tr>
+<th scope="col">Check</th>
+<th scope="col">Result</th>
+<th scope="col">Next step</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<strong class="el-deck-strong">shared db</strong>
+<div>The shared database is down</div>
+</td>
+<td>
+<span class="el-deck-status" data-tone="danger">Broken</span>
+</td>
+<td>
+<details>
+<summary>Check details</summary>
+<code>shared-db</code>
+<p>The shared database is down</p>
+</details>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section>
+<h3>Retry on refresh</h3>
+<div class="el-deck-table-wrap el-deck-checks" role="region" aria-label="Retry on refresh" tabindex="0">
+<table class="el-deck-table" data-el-data-table="" aria-label="Retry on refresh">
+<thead>
+<tr>
+<th scope="col">Check</th>
+<th scope="col">Result</th>
+<th scope="col">Next step</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<strong class="el-deck-strong">disk space</strong>
+<div>Low disk</div>
+</td>
+<td>
+<span class="el-deck-status" data-tone="warning">Degraded</span>
+</td>
+<td>
+<details>
+<summary>Check details</summary>
+<code>disk-space</code>
+<p>Low disk — retry later</p>
+</details>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section>
+<h3>Interactive credential setup</h3>
+<div class="el-deck-table-wrap el-deck-checks" role="region" aria-label="Interactive credential setup" tabindex="0">
+<table class="el-deck-table" data-el-data-table="" aria-label="Interactive credential setup">
+<thead>
+<tr>
+<th scope="col">Check</th>
+<th scope="col">Result</th>
+<th scope="col">Next step</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<strong class="el-deck-strong">cf access</strong>
+<div>Needs a browser sign-in</div>
+</td>
+<td>
+<span class="el-deck-status" data-tone="warning">Degraded</span>
+</td>
+<td>
+<details>
+<summary>Check details</summary>
+<code>cf-access</code>
+<p>Needs a browser sign-in</p>
+</details>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section>
+<h3>Needs diagnosis</h3>
+<div class="el-deck-table-wrap el-deck-checks" role="region" aria-label="Needs diagnosis" tabindex="0">
+<table class="el-deck-table" data-el-data-table="" aria-label="Needs diagnosis">
+<thead>
+<tr>
+<th scope="col">Check</th>
+<th scope="col">Result</th>
+<th scope="col">Next step</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<strong class="el-deck-strong">mystery</strong>
+<div>
+</div>
+</td>
+<td>
+<span class="el-deck-status" data-tone="neutral">Unknown</span>
+</td>
+<td>
+<details>
+<summary>Check details</summary>
+<code>mystery</code>
+<p>No details reported.</p>
+</details>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+</section>
+<section class="el-deck-section">
+<h2 data-el-section-title="">Local repair</h2>
+<p class="el-deck-meta">Repair setup applies the eligible fixes on this machine and checks setup again. Eligible checks: gitlab-token.</p>
+<button type="button">Repair setup</button>
+</section>
+<details>
+<summary>Passing checks (1)</summary>
+<div class="el-deck-table-wrap el-deck-checks" role="region" aria-label="Passing checks" tabindex="0">
+<table class="el-deck-table" data-el-data-table="" aria-label="Passing checks">
+<thead>
+<tr>
+<th scope="col">Check</th>
+<th scope="col">Result</th>
+<th scope="col">Next step</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+<strong class="el-deck-strong">node</strong>
+</td>
+<td>
+<span class="el-deck-status" data-tone="positive">Passed</span>
+</td>
+<td>
+<details>
+<summary>Check details</summary>
+<code>node</code>
+<p>Node 22</p>
+</details>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</details>

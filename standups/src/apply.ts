@@ -207,9 +207,9 @@ export function apply(ctx: HostContext) {
       }
       refresh();
       const timer = setInterval(refresh, 60000);
-      // Buzz calls this with an array of messages, which has no channelId: only the timer refreshes (kept as is).
-      const unsubscribe = session.subscribeIncoming?.((message: unknown) => {
-        if (isRecord(message) && message.channelId === dailyId) refresh();
+      // Buzz calls an incoming listener with a batch (an array) of new messages.
+      const unsubscribe = session.subscribeIncoming?.((messages) => {
+        if (messages.some(message => message.channelId === dailyId)) refresh();
       });
       return () => { stopped = true; clearInterval(timer); unsubscribe?.(); };
     }, [session]);

@@ -647,17 +647,16 @@ test("page: team status loading, with posts, filtered and unavailable", async ()
   await click(byText(view.container, ".el-summary button", "Hide team"));
   assert.equal(view.container.querySelector("input[type=search]"), null);
 
-  // New posts in the channel refresh the roster; other channels do not.
+  // New posts in the channel refresh the roster at once, without waiting for the minute timer; other channels do
+  // not. Buzz calls the listener with a batch (an array) of messages.
   const reads = host.session.reads.length;
-  await act(async () => host.session.listeners[0]({ channelId: "other" }));
-  await act(async () => host.session.listeners[0]({ channelId: DAILY }));
+  await act(async () => host.session.listeners[0]([{ channelId: "other" }]));
+  await flush();
+  assert.equal(host.session.reads.length, reads);
+  await act(async () => host.session.listeners[0]([{ channelId: "other" }, { channelId: DAILY }]));
   await flush();
   assert.equal(host.session.reads.length, reads + 1);
-  // Quirk kept as is: Buzz calls the listener with an array of messages, which has no channelId, so only the
-  // minute timer refreshes the roster.
-  await act(async () => host.session.listeners[0]([{ channelId: DAILY }]));
-  await flush();
-  assert.equal(host.session.reads.length, reads + 1);
+  assert.deepEqual(host.session.reads.at(-1), host.session.reads[0]);
   await view.unmount();
   assert.equal(host.session.unsubscribed, true);
   host.run.dispose();
