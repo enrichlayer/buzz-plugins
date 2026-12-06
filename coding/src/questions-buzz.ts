@@ -187,16 +187,16 @@ export function waitForOutboxDelivery(outbox: DeliveryOutbox, send: () => string
 }
 export async function publishPromptArtifact(session: PublishingSession, head: ArtifactRevision | null | undefined, content: string, timeoutMs?: number): Promise<string | undefined> {
   if (!head || !session.viewer) throw new Error("A connected Buzz identity is required.");
-  // Read as the outbox, which a host without signing (no writer) does not have: there supports() throws a TypeError
-  // that the card shows as the answer's error. Kept as it was; see the conversion report.
-  const outbox = session.outbox as Outbox;
-  if (!outbox.supports(ARTIFACT_KIND)) {
+  // A session without signing (no writer) has no outbox: there this read throws a TypeError, whose message the card
+  // shows as the answer's error. Kept as the hand-written plugin had it, expression and all (the message quotes it on
+  // WebKit); a known bug, listed in the TypeScript conversion's report. Each read below is the same outbox.
+  if (!(session.outbox as Outbox).supports(ARTIFACT_KIND)) {
     throw new Error("This relay does not accept shared prompt artifacts.");
   }
   let id: string | undefined;
   try {
-    return await waitForOutboxDelivery(outbox, () => {
-      id = outbox.send({ kind: ARTIFACT_KIND, content, tags: buildArtifactUpdateTags(head) });
+    return await waitForOutboxDelivery(session.outbox as Outbox, () => {
+      id = (session.outbox as Outbox).send({ kind: ARTIFACT_KIND, content, tags: buildArtifactUpdateTags(head) });
       return id;
     }, timeoutMs);
   } catch (cause) {

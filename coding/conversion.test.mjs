@@ -181,7 +181,7 @@ function fakeRelay(session, status = "ready") {
 }
 
 /** apply() with fakes of every service it injects; returns what it registered, by kind and id. */
-function setup(session, { relayStatus = "ready", navigation = true } = {}) {
+function setup(session, { relayStatus = "ready", navigation = true, navigate = () => ({ status: "opened" }) } = {}) {
   const registered = { messages: {}, accessories: {}, tools: {}, panels: {}, agentTools: {}, instructions: [], order: [] };
   const opened = [];
   const ctx = {
@@ -197,7 +197,7 @@ function setup(session, { relayStatus = "ready", navigation = true } = {}) {
       addTool: (value) => { registered.order.push(["agent-tool", value.name]); registered.agentTools[value.name] = value; },
       addInstructions: (value) => { registered.order.push(["instructions", value.id]); registered.instructions.push(value); },
     },
-    ...(navigation ? { navigation: { open: async (target) => { opened.push(target); return { status: "opened" }; } } } : {}),
+    ...(navigation ? { navigation: { open: async (target) => { opened.push(target); return navigate(target); } } } : {}),
   };
   plugin.apply(ctx);
   return { registered, opened, ctx };
@@ -1219,6 +1219,144 @@ test("pending-questions panel and the permission decision feed panel", async (t)
   const silent = await mount(h(feed, { scope: SCOPE, target: "x", close: () => {} }));
   assert.equal(silent.html(), "");
   await silent.unmount();
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Answered, cancelled and failing paths (added while converting to TypeScript, recorded from the hand-written
+// plugin.js like every snapshot above)
+function operatorRoundFixture(D, QUESTION, CREATE, { detached = false } = {}) {
+  const roundMessage = note({ id: ROUND, at: T0 - 5, content: "Release questions\nQ1. Deploy\n\n<!-- enrichlayer.operator.round.v1 " + encodeURIComponent(JSON.stringify([{ d: D, title: PROMPT_OPERATOR.questions[0].question, subject: "Deploy" }])) + " -->" });
+  const anchor = note({ id: QUESTION, root: ROUND, ...(detached ? {} : { parent: ROUND }), content: "Should we deploy?\n<!-- enrichlayer.operator.question.v1 " + D + " -->" });
+  const create = artifact({ id: CREATE, d: D, root: QUESTION, content: PROMPT_OPERATOR, title: "Deploy" });
+  return { roundMessage, anchor, create };
+}
+
+test("Operator question cards once answered: terminal, typed, acknowledged, expired; a round with every answer in", async (t) => {
+  withDate(t);
+  const D = uuid(0x50);
+  const QUESTION = id(0x1901);
+  const { roundMessage, anchor, create } = operatorRoundFixture(D, QUESTION, id(0x1902));
+  const update = (content) => artifact({ id: id(0x1903), d: D, op: "update", prev: create.id, root: QUESTION, at: T0 + 10, content, title: "Deploy" });
+  const answered = (more) => ({ ...PROMPT_OPERATOR, state: "answered", answer: { deploy: ["B. Wait until Monday (recommended)"] }, answeredBy: AGENT, ...more });
+  const receiptLine = note({ id: id(0x1904), root: ROUND, parent: QUESTION, at: T0 + 20,
+    content: "Answer received\n<!-- enrichlayer.ask.state " + QUESTION + " answered -->", extra: [["operator-session-receipt", id(0x1903)]] });
+  const cases = {
+    terminal: [update(answered({ source: "terminal" }))],
+    "typed-by-you": [update(answered({ source: "typed", typedReply: { id: id(0x1905), pubkey: ME } })), receiptLine],
+    "typed-by-other": [update(answered({ source: "typed", typedReply: { id: id(0x1905), pubkey: OTHER } }))],
+    expired: [update({ ...PROMPT_OPERATOR, state: "cancelled", closure: "expired" })],
+  };
+  for (const [name, more] of Object.entries(cases)) {
+    const { session } = fakeSession({ events: [roundMessage, anchor, create, ...more] });
+    const { registered } = setup(session);
+    const view = await mount(h(registered.messages["operator-question"].component, { message: rowOf(anchor) }));
+    snap(`operator.answered.${name}`, view.html());
+    await view.unmount();
+    if (name === "terminal") {
+      const round = await mount(h(registered.messages["operator-round"].component, { message: rowOf(roundMessage) }));
+      snap("operator.round.answered", round.html());
+      await round.unmount();
+    }
+  }
+});
+
+test("question links: Buzz failing to open the question says so, and a detached anchor is tried as its own thread", async (t) => {
+  withDate(t);
+  for (const detached of [false, true]) {
+    const D = uuid(0x51);
+    const QUESTION = id(0x1911);
+    const { anchor, create } = operatorRoundFixture(D, QUESTION, id(0x1912), { detached });
+    const { session } = fakeSession({ events: [anchor, create] });
+    const { registered, opened } = setup(session, { navigate: () => ({ status: "failed", reason: "not-found" }) });
+    const shortcut = await mount(h(registered.accessories["blocking-operator-question"].component, { session, channelId: CH }));
+    await shortcut.click((el) => el.textContent === "Answer in thread");
+    snap(`operator.shortcut.failed${detached ? ".detached" : ""}`, { html: shortcut.html(), opened });
+    await shortcut.unmount();
+  }
+});
+
+test("shared prompt card: its creator cancels it", async (t) => {
+  withDate(t);
+  const ANCHOR = id(0x1a00);
+  const anchor = note({ id: ANCHOR, pubkey: ME, parent: THREAD, content: "My question" });
+  const events = [anchor, artifact({ id: id(0x1a01), pubkey: ME, d: uuid(0x1a), root: ANCHOR, content: PROMPT_OPEN })];
+  const outbox = acceptingOutbox(events, ME);
+  const { session } = fakeSession({ events, outbox });
+  const card = await mount(h(setup(session).registered.accessories["native-agent-prompt"].component, { message: rowOf(anchor), session }));
+  snap("shared.creator", card.html());
+  await card.click(byText("Cancel question"));
+  snap("shared.creator.cancelled", { html: card.html(), published: outbox.items.map((item) => item.event) });
+  await card.unmount();
+});
+
+test("publishPromptArtifact without an outbox; plan input outside the tool's schema", async () => {
+  const create = plugin.parseArtifactRevision(artifact({ id: id(0x1b01), d: uuid(0x1b), root: id(0x1b00), content: PROMPT_OPEN }));
+  const { session } = fakeSession();
+  snap("publishPromptArtifact.no-outbox", await plugin.publishPromptArtifact(session, create, "{}")
+    .then(() => null, (error) => ({ name: error.name, message: error.message })));
+  const now = new Date(NOW);
+  const outcome = (items) => {
+    try { return plugin.codingPlanContent(items, { now }); } catch (error) { return { name: error.name, message: error.message }; }
+  };
+  snap("codingPlanContent.schema-breaks", [
+    [{ text: "x", status: "pending", waits: "CI" }], [{ text: "x", status: "pending", waits: { what: "CI" } }],
+    [{ text: "x", status: "pending", waits: null }], [{ text: "x", status: "blocked", blocker: "freeze" }],
+    [{ text: "x", status: "blocked", blocker: ["freeze"] }], [{ text: "x", status: "done", waits: "CI" }],
+    [{ text: "x", status: "pending", results: [{ title: "y", url: 5 }] }], [{ text: "x", status: "pending", waits: [{ what: "CI", until: 5 }] }],
+    [{ text: "x", status: "pending", evidence: "none" }], [{ text: "x", status: ["pending"] }], [{ text: "x", status: "pending", waits: ["CI"] }],
+  ].map(outcome));
+});
+
+test("legacy choice card: an unconfirmed delivery offers Check delivery, which finds the answer", async (t) => {
+  withDate(t);
+  const { threadRoot, question } = choiceThread();
+  const events = [threadRoot, question];
+  const items = [];
+  const subs = new Set();
+  const outbox = {
+    supports: () => true,
+    track(eventId) {
+      items.push({ event: { id: eventId }, delivery: "sending" });
+      setTimeout(() => { items[0] = { ...items[0], delivery: "unknown" }; for (const fn of subs) fn(); }, 0);
+    },
+    snapshot: () => items,
+    subscribe: (fn) => { subs.add(fn); return () => subs.delete(fn); },
+    observeSend: () => () => {},
+  };
+  const { session, sent } = fakeSession({ events, outbox });
+  const card = await mount(h(setup(session).registered.messages["remote-coding-choice"].component, { message: rowOf(question) }));
+  await card.click((el) => el.textContent.includes("SQLite"));
+  snap("choice.unconfirmed", { html: card.html(), sent });
+  // The relay has it after all: Check delivery reads it back.
+  events.push(note({ id: id(0xfeed00 + sent.length), pubkey: ME, root: THREAD, parent: question.id, at: T0 + 30, content: sent[0][2] }));
+  await card.click(byText("Check delivery"));
+  snap("choice.unconfirmed.checked", card.html());
+  await card.unmount();
+});
+
+test("work panel evidence: a plain file links to its message (a failed open says why), audio plays in place", async (t) => {
+  withDate(t);
+  const threadRoot = note({ id: THREAD, pubkey: ME, at: T0, content: "Collect the logs" });
+  const files = note({ id: id(0x1c01), parent: THREAD, at: T0 + 5, content: "Logs and a voice note" });
+  const rows = [rowOf(threadRoot), rowOf(files, { attachments: [
+    { kind: "file", url: "https://media.example/server.log", name: "server.log" },
+    { kind: "audio", url: "https://media.example/note.m4a", name: "note.m4a" },
+  ] })];
+  const { session } = fakeSession({ events: [threadRoot, files], rows });
+  const { registered, opened } = setup(session, { navigate: () => ({ status: "failed", reason: "unavailable" }) });
+  const panel = await mount(h(registered.panels["work-details"].component, { target: "enrichlayer.coding:work-details", context: { channelId: CH, rootId: THREAD }, close: () => {} }));
+  await panel.click(byText("Evidence"));
+  snap("panel.work.evidence.file", panel.html());
+  await panel.click((el) => el.tagName === "A" && el.textContent === "View file in chat");
+  snap("panel.work.evidence.file.failed-open", { html: panel.html(), opened });
+  const picker = panel.container.querySelector(".el-evidence-picker select");
+  await act(async () => {
+    picker.value = picker.options[1].value;
+    picker.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  });
+  await settle();
+  snap("panel.work.evidence.audio", panel.html());
+  await panel.unmount();
 });
 
 test("every snapshot recorded from the original file was compared", () => {

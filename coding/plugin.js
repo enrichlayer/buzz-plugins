@@ -725,12 +725,11 @@ function waitForOutboxDelivery(outbox, send, timeoutMs = 12e3) {
 }
 async function publishPromptArtifact(session, head, content, timeoutMs) {
 	if (!head || !session.viewer) throw new Error("A connected Buzz identity is required.");
-	const outbox = session.outbox;
-	if (!outbox.supports(45010)) throw new Error("This relay does not accept shared prompt artifacts.");
+	if (!session.outbox.supports(45010)) throw new Error("This relay does not accept shared prompt artifacts.");
 	let id;
 	try {
-		return await waitForOutboxDelivery(outbox, () => {
-			id = outbox.send({
+		return await waitForOutboxDelivery(session.outbox, () => {
+			id = session.outbox.send({
 				kind: ARTIFACT_KIND,
 				content,
 				tags: buildArtifactUpdateTags(head)

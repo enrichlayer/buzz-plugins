@@ -66,14 +66,13 @@ import {
   parseOperatorRound,
   resolvedArtifactPrompt,
   UUID,
-  type ArtifactRevision,
   type OperatorPrompt,
   type PromptArtifact,
   type RoundEntry,
 } from "./questions-protocol";
 import { questionCardStyles } from "./questions-styles";
 import { CHOICE_CSS } from "./styles";
-import { latestPromptSuggestions, parsePromptSuggestions, suggestionFooter, type SuggestionMessage as SuggestionInput, type SuggestionSource } from "./suggestions";
+import { latestPromptSuggestions, parsePromptSuggestions, suggestionFooter, type SuggestionSource } from "./suggestions";
 import {
   CODING_ANSWER_TYPE,
   emptyThreadEvents,
