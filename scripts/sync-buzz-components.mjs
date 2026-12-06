@@ -5,8 +5,11 @@
 //   records the hash of its shipped files there. Sync never changes a version: `npm run bump` does (VERSIONING.md).
 // - EL Hub's LATEST_VERSIONS table is written only by `npm run bump -- hub ...`, so other plugins never change EL Hub;
 //   built from TypeScript, EL Hub keeps it in hub/src/latest-versions.json and its build writes the block too.
-// - first builds every plugin written in TypeScript (<folder>/src, scripts/build-plugins.mjs) into its plugin.js, whose
-//   version block the build writes the same way; --check fails when a built plugin.js is not what its src builds to.
+// - first copies the standard (shared/standard/) into every plugin that has adopted it (scripts/standard.mjs), then
+//   builds every plugin written in TypeScript (<folder>/src, scripts/build-plugins.mjs) into its plugin.js, whose
+//   version block the build writes the same way; --check fails when a copy of the standard is stale, when a built
+//   plugin.js is not what its src builds to, and when an adopted plugin's export does not build the same plugin.js by
+//   itself (scripts/export-plugin.mjs).
 //   node scripts/sync-buzz-components.mjs                    build, then rewrite the generated blocks and recorded hashes
 //   node scripts/sync-buzz-components.mjs --check [--base R] change nothing; exit 1 naming stale blocks or built files,
 //        and any plugin changed versus R (default origin/main) without a version bump, or bumped without a change
