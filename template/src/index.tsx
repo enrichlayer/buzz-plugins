@@ -15,8 +15,9 @@ interface HostUi { Button: ComponentType<HostButtonProps> }
 
 function hostUi(ctx: Context): HostUi | null {
   try {
-    // The host's ui registry is untyped in @buzz/author; read it as unknown and check what this page needs.
-    const ui: unknown = (ctx as unknown as { reflect?: { get?: (name: string) => unknown } }).reflect?.get?.("ui");
+    // ui is optional (guide: "read them with ctx.reflect.get"); its controls are untyped in @buzz/author, so read it as
+    // unknown and check what this page needs.
+    const ui: unknown = ctx.reflect?.get?.("ui");
     return typeof (ui as Partial<HostUi> | null)?.Button === "function" ? (ui as HostUi) : null;
   } catch { return null; }
 }
@@ -30,8 +31,8 @@ export function apply(ctx: Context) {
     const [count, setCount] = React.useState(0);
     const label = `Clicked ${count} ${count === 1 ? "time" : "times"}`;
     return (
-      <section style={{ padding: "var(--space-8, 32px)", display: "grid", gap: "var(--space-4, 16px)", color: "var(--text-standard, #1f2328)", font: "var(--text-body-sm, 14px/20px system-ui)" }}>
-        <h1 style={{ margin: 0, fontWeight: "var(--type-weight-semibold, 600)" }}>{"{{name}}"}</h1>
+      <section style={{ padding: "var(--space-8, 32px)", display: "grid", gap: "var(--space-4, 16px)", color: "var(--text-standard, #1f2328)", fontSize: "var(--text-body-sm, 14px)", lineHeight: "var(--text-body-sm--line-height, 20px)" }}>
+        <h1 style={{ margin: 0 }}>{"{{name}}"}</h1>
         <p style={{ margin: 0, color: "var(--text-subtle, #59636e)" }}>Edit src/index.tsx, then npm run sync.</p>
         <div>
           {ui
