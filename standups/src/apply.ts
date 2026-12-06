@@ -16,7 +16,7 @@ import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY } from "./standard/shared-
 import { readStored, writeStored } from "./standard/storage";
 import { CSS, STANDUPS_NATIVE_CSS, TODAY_PANEL_CSS, styles } from "./styles";
 import { openToday, peoplePath, registerTodayPanel } from "./today-panel";
-import type { CheckInStatus, HostChannel, HostContext, HostMessage, RelaySession } from "./types";
+import type { CheckInStatus, HostChannel, HostContext, RelaySession } from "./types";
 import { listIncludes } from "./types";
 
 /** Defined by plugin.js's generated version block (VERSIONING.md), which the build puts above this code. */
@@ -64,7 +64,7 @@ export function apply(ctx: HostContext) {
     h("button", { type: "button", style: styles.button, "aria-expanded": expanded, onClick: () => setExpanded(!expanded) },
       ...label);
 
-  function StandupCard({ message, open }: { message: HostMessage; open?: ((target: string) => boolean) | undefined }) {
+  function StandupCard({ message, open }: { message: ClaimedMessage; open?: ((target: string) => boolean) | undefined }) {
     const [expanded, toggle] = useState(false);
     const IssuePreview = React.useSyncExternalStore(subscribe, () => window[PREVIEW_KEY]);
     const parts = sections(message);
@@ -259,7 +259,7 @@ export function apply(ctx: HostContext) {
   if (conversation?.ui && ctx.relay) ctx.pages.register({
     id:"daily", title:"Standups", layout:"workspace", component:DailyPage,
   });
-  registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster });
+  registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, StandupCard });
 
   const claims = (message: ClaimedMessage) => !!conversation.registerMessage && !!sections(message);
 

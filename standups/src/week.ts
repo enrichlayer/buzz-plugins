@@ -1,0 +1,79 @@
+// A person's standups week, Monday to Friday: the days of the viewer's current week (the week that just ended on a
+// Saturday or Sunday), each classified for the person by the roster's day rule (their profile time zone, else this
+// device's) from the standups channel's posts since that Monday. Only posts count, so a check-in made outside Buzz
+// (Control Panel's Slack check-ins) is not seen here.
+import { CHECKED_OUT, heading, isBlockersTitle, saysNoBlockers, standupSections } from "./sections";
+import { day } from "./roster";
+import type { VisibleEvent } from "./types";
+
+/** The most posts one week read asks for (Buzz's read limit). */
+export const WEEK_READ_LIMIT = 500;
+
+/** A weekday's state for one person: checked in, missed, today and not yet, still to come, or before the read. */
+export type DayState = "in" | "missed" | "open" | "future" | "unknown";
+/** One weekday of a person's week. */
+export type WeekDay = Readonly<{
+  /** The date, YYYY-MM-DD. */
+  date: string;
+  state: DayState;
+  /** The latest blocker reported that day, "" for none. */
+  blocker: string;
+  /** The day's first standup (the check-in), and the day's last check-out. */
+  standup?: VisibleEvent | undefined;
+  checkOut?: Date | undefined;
+}>;
+
+/** The Monday to Friday dates (YYYY-MM-DD) of the week to show at now, on this device: this week, or on a weekend the one just ended. */
+export function weekDates(now: Date): string[] {
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7, 12);
+  return [0, 1, 2, 3, 4].map((offset) => day(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + offset, 12)));
+}
+
+/** Unix seconds to read the week's posts from: that Monday's start here, less 26 hours for people up to a day ahead. */
+export function weekSince(now: Date): number {
+  const [year, month, date] = weekDates(now)[0].split("-").map(Number);
+  return Math.floor(new Date(year, month - 1, date).getTime() / 1000) - 26 * 3600;
+}
+
+/** The week's name, for example "Dec 1 to 5", or "Nov 29 to Dec 3" across a month. */
+export function weekName(dates: readonly string[]): string {
+  const at = (date: string) => { const [y, m, d] = date.split("-").map(Number); return new Date(y, m - 1, d, 12); };
+  const first = at(dates[0]), last = at(dates[4]);
+  const end = first.getMonth() === last.getMonth() ? String(last.getDate()) : last.toLocaleDateString([], { month: "short", day: "numeric" });
+  return first.toLocaleDateString([], { month: "short", day: "numeric" }) + " to " + end;
+}
+
+/**
+ * One person's week from the channel's root posts (rootPosts): their keys, their time zone (undefined: this
+ * device's), now, and where a read that hit its limit starts (its oldest post), before which a day with no standup is
+ * unknown rather than missed. ownCheckIn is the viewer's own check-in delivered but not yet read (own-posts.ts).
+ */
+export function personWeek(roots: ReadonlyMap<string, VisibleEvent>, keys: readonly string[], tz: string | undefined,
+  dates: readonly string[], now: Date, dailyId: string, readFrom?: Date, ownCheckIn?: Date): WeekDay[] {
+  const today = day(now, tz);
+  const knownFrom = readFrom ? day(readFrom, tz) : undefined;
+  const mine = [...roots.values()].filter((event) => keys.includes(event.pubkey)).sort((a, b) => a.created_at - b.created_at);
+  return dates.map((date) => {
+    let standup: VisibleEvent | undefined, checkOut: Date | undefined, blocker = "";
+    for (const event of mine) {
+      const time = new Date(event.created_at * 1000);
+      if (day(time, tz) !== date) continue;
+      if (event.content.trim() === CHECKED_OUT) { checkOut = time; continue; }
+      if (!heading.test(event.content.trimStart().split("\n", 1)[0])) continue;
+      const parts = standupSections({ channelId: dailyId, content: event.content }, dailyId);
+      if (!parts) continue;
+      standup ??= event;
+      const answer = parts.find((p) => isBlockersTitle(p.title))?.lines.join(" ").trim();
+      if (answer) blocker = saysNoBlockers(answer) ? "" : answer.slice(0, 400);
+    }
+    const checked = !!standup || (!!ownCheckIn && day(ownCheckIn, tz) === date);
+    const state: DayState = checked ? "in" : date > today ? "future" : knownFrom && date <= knownFrom ? "unknown"
+      : date === today ? "open" : "missed";
+    return { date, state, blocker, standup, checkOut };
+  });
+}
+
+/** Days checked in, of the days so far that the read covers. */
+export function weekCount(days: readonly WeekDay[]): Readonly<{ checked: number; of: number }> {
+  return { checked: days.filter((d) => d.state === "in").length, of: days.filter((d) => d.state !== "future" && d.state !== "unknown").length };
+}

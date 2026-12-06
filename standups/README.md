@@ -24,6 +24,16 @@ channel shows who has checked in and who has not, and a Standups page shows the 
    the panel stays open. Pressing **Today** again while the panel is open brings it forward. Where Buzz cannot open a
    panel there, **Today** opens the Standups page instead.
 
+   Hover over a person, or move to them with the keyboard, to see their week, Monday to Friday: a check mark for a
+   day they checked in, a cross for a day they did not, a clock for today if they have not yet, a dot for days still to
+   come, and the red mark on a day they reported a blocker. On a weekend it shows the week that just ended. Click a
+   person to open their own tab beside Today (Today stays open): this week's days, newest first, each with its
+   check-in and check-out times and the standup itself, and **Show in channel** to find it in the channel. Where Buzz
+   cannot open a second tab, clicking someone who checked in shows their standup in the channel instead. The week
+   comes from the channel's posts since Monday (one read of at most 500 posts, refreshed every minute); in a very busy
+   week, earlier days the read does not reach say "unknown" rather than missed, and a check-in made outside Buzz (in
+   Vertical Int's Control Panel roster) is not counted. On touch screens there is no hover; tap a person for their tab.
+
    The standups channel's header also has a people button, as Buzz's Pinned button does: it opens and closes the
    same panel and looks pressed while the panel is open. It appears on that channel only.
 6. The Standups page (in Buzz search) shows how many people checked in and out, the reported blockers, and

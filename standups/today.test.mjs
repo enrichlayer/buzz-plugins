@@ -233,7 +233,7 @@ test("Today panel: Vertical Int's managed roster from Control Panel, including a
   const root = view.container;
   assert.equal(root.querySelector("h2").textContent, "Saturday, December 5 (UTC)");
   assert.deepEqual(groups(root), [["Checked in · 2", "Bo Lind", "Ana Ruiz (you)"], ["Not yet · 1", "Cy Moss"]]);
-  const [bo, ana] = root.querySelectorAll("section[aria-label=\"Checked in\"] li > *");
+  const [bo, ana] = root.querySelectorAll("section[aria-label=\"Checked in\"] li > .el-today-row");
   assert.equal(bo.tagName, "DIV", "a check-in with no standup in the channel opens nothing");
   assert.equal(bo.querySelector(".el-today-blocker").getAttribute("aria-label"), "Blocker: Needs access");
   assert.equal(ana.tagName, "A");
@@ -242,8 +242,8 @@ test("Today panel: Vertical Int's managed roster from Control Panel, including a
   await view.unmount();
 });
 
-test("Today panel: a checked-in row reveals that standup in the channel and keeps the panel beside it", async () => {
-  const run = await panel({ status: "ready", scope: SCOPE, session: makeSession({ read: async () => MIXED }) });
+test("Today panel: where Buzz cannot open a person's tab, a checked-in row reveals that standup and keeps the panel beside it", async () => {
+  const run = await panel({ status: "ready", scope: SCOPE, session: makeSession({ read: async () => MIXED }) }, { panels: NO_TABS });
   const [bo] = run.view.container.querySelectorAll("a.el-today-row");
   assert.equal(bo.getAttribute("href"), "buzz://message/?channel=chan-daily&id=e-bo");
   const event = new window.MouseEvent("click", { bubbles: true, cancelable: true });
@@ -261,13 +261,16 @@ test("Today panel: a checked-in row reveals that standup in the channel and keep
   await run.view.unmount();
 });
 
+/** A Buzz whose page shows no channel to open a person's tab beside. */
+const NO_TABS = { requestOpen: () => false };
+
 test("Today panel: a failed open says so in the panel", async () => {
   const failures = {
     "Buzz reports failure": async () => ({ status: "failed", reason: "not-found" }),
     "navigation throws": async () => { throw new Error("gone"); },
   };
   for (const [name, open] of Object.entries(failures)) {
-    const run = await panel({ status: "ready", scope: SCOPE, session: makeSession({ read: async () => MIXED }) }, { navigation: { open } });
+    const run = await panel({ status: "ready", scope: SCOPE, session: makeSession({ read: async () => MIXED }) }, { navigation: { open }, panels: NO_TABS });
     await click(run.view.container.querySelector("a.el-today-row"));
     await flush();
     assert.equal(run.view.container.querySelector("[role=alert]").textContent, "Couldn’t open Bo Lind’s standup. Find it in the channel.", name);
@@ -275,7 +278,7 @@ test("Today panel: a failed open says so in the panel", async () => {
   }
   // The session the panel drew is no longer the connected one.
   const connection = { status: "ready", scope: SCOPE, session: makeSession({ read: async () => MIXED }) };
-  const run = await panel(connection);
+  const run = await panel(connection, { panels: NO_TABS });
   connection.session = makeSession();
   await click(run.view.container.querySelector("a.el-today-row"));
   await flush();
