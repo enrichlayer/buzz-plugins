@@ -20,7 +20,7 @@ export type Event = Readonly<{ id: string; pubkey: string; created_at: number; k
 /** A relay filter as the fakes read it: its kinds, IDs and authors, and its tag filters (`#h`, `#e`, …). */
 export type Filter = Readonly<Record<string, unknown>> & Readonly<{ kinds?: readonly number[]; ids?: readonly string[]; authors?: readonly string[] }>;
 /** What apply registers, as the tests read it: an ID, a match and a component drawn with the props each test gives. */
-export type Registered = Readonly<{ id: string; title?: string; matches?: (value: never) => boolean;
+export type Registered = Readonly<{ id: string; title?: string; matches?: (value: unknown) => boolean;
   component: ComponentType<Readonly<Record<string, unknown>>> }>;
 /** A mounted view. */
 export type Mounted = Readonly<{ container: HTMLDivElement; unmount(): Promise<void> }>;
