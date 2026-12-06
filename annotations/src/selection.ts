@@ -1,7 +1,7 @@
 // Reading the reader's text selection in a rendered message: which message, which text, and its anchor.
 import { CONTEXT, HEX_64, MAX_CODE, MAX_CODE_LINES, MAX_LANGUAGE, MAX_SELECTION } from "./constants";
 import { newlines } from "./source";
-import type { CapturedSelection } from "./types";
+import type { CapturedSelection, CodeSelection } from "./types";
 
 /** Whether a node is an element (nodeType 1), as the selection's containers are checked. */
 function isElement(node: Node): node is Element {
@@ -66,6 +66,57 @@ function renderedCodeSelection(
   return { source, start, text: source.slice(start, end) };
 }
 
+/**
+ * el-buzz-theme's code element. With the theme on, it replaces Buzz's <pre> with its own code element marked this
+ * way, so a selection in it is still read as code (inline code, which has no such marker, is not); with the theme
+ * off, Buzz's <pre> is read. The marker is read only if present and never required.
+ */
+const THEME_CODE = "code[data-el-buzz-syntax]";
+
+/**
+ * The code anchor for a selection inside one rendered code block (Buzz's <pre>, or el-buzz-theme's code element),
+ * or null when the selection is not wholly inside one block of this row or does not resolve to lines.
+ */
+function codeSelection(
+  block: Element | null | undefined,
+  range: Range,
+  { messageId, channelId, row }: Readonly<{ messageId: string; channelId: string; row: HTMLElement }>,
+): CodeSelection | null {
+  if (!block || !row.contains(block) || !holds(block, range)) return null;
+  const codeElement = block.matches("code") ? block : block.querySelector("code") ?? block;
+  const captured = renderedCodeSelection(codeElement, range);
+  const source = captured?.source ?? "";
+  const selectionText = captured?.text.replace(/\n+$/, "") ?? "";
+  if (captured && source && selectionText && selectionText.trim().length <= MAX_SELECTION) {
+    const startLine = 1 + newlines(source.slice(0, captured.start));
+    const endLine = startLine + newlines(selectionText);
+    if (startLine >= 1 && endLine - startLine + 1 <= MAX_CODE_LINES) {
+      const language = (
+        codeElement.className.match(/language-(\S+)/)?.[1] ??
+        codeElement.getAttribute("data-el-buzz-syntax") ??
+        block.getAttribute("data-language") ??
+        ""
+      ).slice(0, MAX_LANGUAGE);
+      return {
+        messageId,
+        channelId,
+        row,
+        kind: "code",
+        language,
+        code: source.length <= MAX_CODE ? source : "",
+        codeLength: source.length,
+        startLine,
+        endLine,
+        selected: selectionText.trim(),
+        before: "",
+        after: "",
+        rect: range.getBoundingClientRect(),
+      };
+    }
+  }
+  return null;
+}
+
 export function captureSelection(): CapturedSelection | null {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
@@ -91,43 +142,20 @@ export function captureSelection(): CapturedSelection | null {
   // line numbers instead of prose context, which cannot distinguish repeated
   // snippets and is sensitive to renderer whitespace.
   const startElement = elementOf(range.startContainer);
-  // Theme code-block contributions replace the host's pre with their own
-  // code element. Recognize that explicit boundary without treating inline
-  // code as a fenced block.
-  const block = startElement?.closest("pre, code[data-el-buzz-syntax]");
-  if (block && row.contains(block) && holds(block, range)) {
-    const codeElement = block.matches("code") ? block : block.querySelector("code") ?? block;
-    const captured = renderedCodeSelection(codeElement, range);
-    const source = captured?.source ?? "";
-    const selectionText = captured?.text.replace(/\n+$/, "") ?? "";
-    if (captured && source && selectionText && selectionText.trim().length <= MAX_SELECTION) {
-      const startLine = 1 + newlines(source.slice(0, captured.start));
-      const endLine = startLine + newlines(selectionText);
-      if (startLine >= 1 && endLine - startLine + 1 <= MAX_CODE_LINES) {
-        const language = (
-          codeElement.className.match(/language-(\S+)/)?.[1] ??
-          codeElement.getAttribute("data-el-buzz-syntax") ??
-          block.getAttribute("data-language") ??
-          ""
-        ).slice(0, MAX_LANGUAGE);
-        return {
-          messageId,
-          channelId,
-          row,
-          kind: "code",
-          language,
-          code: source.length <= MAX_CODE ? source : "",
-          codeLength: source.length,
-          startLine,
-          endLine,
-          selected: selectionText.trim(),
-          before: "",
-          after: "",
-          rect: range.getBoundingClientRect(),
-        };
-      }
+  const fields = { messageId, channelId, row };
+  let code: CodeSelection | null;
+  try {
+    code = codeSelection(startElement?.closest(`pre, ${THEME_CODE}`), range, fields);
+  } catch {
+    // el-buzz-theme's element in a shape this code does not read (or one that throws): Buzz's own <pre>, if the
+    // selection is in one, else the selection is read as prose. Nothing here depends on the theme.
+    try {
+      code = codeSelection(startElement?.closest("pre"), range, fields);
+    } catch {
+      code = null;
     }
   }
+  if (code) return code;
 
   const following = range.cloneRange();
   following.selectNodeContents(body);
