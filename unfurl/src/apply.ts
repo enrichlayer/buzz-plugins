@@ -1,14 +1,19 @@
 import type { Context } from "@buzz/author";
 import { IMAGE_CACHE_NAME } from "./constants";
 import { createCards } from "./cards";
-import { linkPreviews, type UnfurlHost } from "./host";
+import {
+  hasLinkRenderers, linkPreviews, navigationService, relayService, settingsCardsService, switchUi, type UnfurlHost,
+} from "./host";
 import { openImageCache } from "./image-cache";
 import { normalisePageUrl, previewsPage, siteKey } from "./links";
 import { createRuntime } from "./runtime";
 import { builtInSiteIconHost } from "./site-icons";
 import { createPageStore, createPostStore, createSiteIconStore } from "./store";
 import { localStorageOrUndefined } from "./standard/storage";
-import { CARD_CSS } from "./styles";
+import { createQuietChannels } from "./quiet";
+import { createQuietSettings } from "./settings-card";
+import { createShortLinkText, shortLink } from "./short-links";
+import { CARD_CSS, LINK_CSS, SETTINGS_CSS } from "./styles";
 import type { ImageOwner, StoreStorage } from "./types";
 import { postId } from "./x";
 
@@ -17,7 +22,7 @@ declare function announceVersion(): void;
 
 export function apply(ctx: Context): void {
   announceVersion();
-  const { createElement, useEffect, useRef, useState } = ctx.react;
+  const { createElement, useEffect, useId, useRef, useState, useSyncExternalStore } = ctx.react;
   const now = () => Date.now();
   // Storage can be blocked; posts then last for this session.
   const storage: StoreStorage | null = localStorageOrUndefined() ?? null;
@@ -54,7 +59,7 @@ export function apply(ctx: Context): void {
 
   if (typeof document !== "undefined") {
     const sheet = document.createElement("style");
-    sheet.textContent = CARD_CSS;
+    sheet.textContent = CARD_CSS + SETTINGS_CSS + LINK_CSS;
     document.head.append(sheet);
     ctx.effect?.(() => () => sheet.remove());
   }
@@ -62,6 +67,16 @@ export function apply(ctx: Context): void {
   const { PostCard, PageCard } = createCards({ createElement, useEffect, useRef, useState }, runtime);
   const h = createElement;
   const host: UnfurlHost = ctx.host;
+
+  // Channels the person (or the team default) made quiet: no card there, so nothing is fetched for it either.
+  const quiet = createQuietChannels({
+    storage,
+    events: typeof globalThis.window?.addEventListener === "function" ? globalThis.window : null,
+    navigation: () => navigationService(ctx),
+    relay: () => relayService(ctx),
+  });
+  /** Whether cards are quiet in the conversation this window shows, read in the first render and kept current. */
+  const useQuiet = () => useSyncExternalStore(quiet.subscribe, quiet.here, quiet.here);
 
   // A catch-all behind every other preview: Buzz draws one card per link, the lowest order winning, so X
   // posts (-10) and any plugin at the default order (0), such as Linear issues, keep their own cards.
@@ -73,8 +88,9 @@ export function apply(ctx: Context): void {
       order: 100,
       matches: previewsPage,
       component({ url, open }) {
+        const quietHere = useQuiet();
         const pageKey = previewsPage(url) ? normalisePageUrl(url) : null;
-        return pageKey ? h(PageCard, { key: pageKey, pageKey, url, open }) : null;
+        return pageKey && !quietHere ? h(PageCard, { key: pageKey, pageKey, url, open }) : null;
       },
     });
   }
@@ -85,8 +101,41 @@ export function apply(ctx: Context): void {
     order: -10,
     matches: url => postId(url) !== null,
     component({ url, open }) {
+      const quietHere = useQuiet();
       const id = postId(url);
-      return id ? h(PostCard, { key: id, id, url, open }) : null;
+      return id && !quietHere ? h(PostCard, { key: id, id, url, open }) : null;
     },
   });
+
+  // Linear issue, Intercom conversation and GitLab merge request and issue links read as short names inside Buzz's
+  // own link (Buzz 1.0.11 and later; without registerLink they stay as Buzz draws them). Not affected by quiet channels.
+  const conversation: unknown = ctx.conversation;
+  if (hasLinkRenderers(conversation)) {
+    conversation.registerLink({
+      id: "short-links",
+      title: "Short link names",
+      matches: url => shortLink(url) !== null,
+      order: url => shortLink(url)?.order ?? 0,
+      className: "el-unfurl-link",
+      component: createShortLinkText({ createElement }),
+    });
+  }
+
+  // The person's quiet channels, in Buzz's Settings for the selected community, built from Buzz's own switch.
+  const cards = settingsCardsService(ctx);
+  const ui = switchUi(ctx);
+  if (cards && ui) {
+    const loadChannels = () => {
+      try {
+        relayService(ctx)?.snapshot().session.channels.ensureList();
+      } catch {
+        // The card says the channels are not there yet.
+      }
+    };
+    cards.register({
+      id: "quiet-channels",
+      title: "el-unfurl link previews",
+      component: createQuietSettings({ createElement, useEffect, useId, useState }, quiet, ui, loadChannels),
+    });
+  }
 }

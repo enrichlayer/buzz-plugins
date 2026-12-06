@@ -51,3 +51,21 @@ export const ANIMATED_KEEP_BYTES = 1024 * 1024;
 export const ENCODE_QUALITY = 0.82;
 /** How long a page refresh keeps bytes it could not cache, for the card it serves to take over. */
 export const HANDOVER_MS = 2000;
+/**
+ * The channels a person chose for link preview cards, per community (Buzz's `origin:viewer` partition): quiet or
+ * not, by channel id. At most MAX_QUIET_CHOICES channels per community and MAX_QUIET_COMMUNITIES communities, the
+ * least recently changed leaving first, in at most MAX_QUIET_STORE_CHARS JSON characters.
+ */
+export const QUIET_STORE_KEY = "enrichlayer.unfurl.quiet.v1";
+export const MAX_QUIET_CHOICES = 200;
+export const MAX_QUIET_COMMUNITIES = 20;
+export const MAX_QUIET_STORE_CHARS = 50_000;
+/** EL Hub's team defaults (docs/cross-plugin-contract.md): `unfurl.quietChannels` names channels with no cards. */
+export const TEAM_DEFAULTS_KEY = "enrichlayer.team-defaults.v1";
+/** The same-document event EL Hub dispatches when it writes TEAM_DEFAULTS_KEY (`storage` covers other windows). */
+export const TEAM_DEFAULTS_EVENT = "enrichlayer.team-defaults";
+/** At most this many team channel names are read, each at most MAX_CHANNEL_NAME characters. */
+export const MAX_TEAM_QUIET_CHANNELS = 100;
+export const MAX_CHANNEL_NAME = 200;
+/** A channel id or community partition longer than this is not stored. */
+export const MAX_QUIET_KEY = 512;

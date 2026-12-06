@@ -13,6 +13,20 @@ long host is cut from its start so its domain stays visible. Common sites (X, Yo
 Wikipedia and others) use icons built into the plugin and are never asked for one. Details are in
 [el-unfurl page cards](../README.md#el-unfurl-page-cards).
 
+In every message, some long links read as short names after their site's mark, in the link's own colour:
+
+- a Linear issue link as its key, such as GRO-1476;
+- an Intercom conversation link (app.intercom.com, app.eu.intercom.com or app.au.intercom.com, inbox or
+  conversations address) as Intercom #215467;
+- a gitlab.com merge request link as group/project!12 and an issue link as group/project#7. A project in subgroups
+  reads as its top-level group and its own name: gitlab.com/acme/platform/api reads as acme/api.
+
+The link still opens what it opened before, shows the full address on hover and copies as itself. A link written
+with its own label also reads as the short name, since Buzz does not give plugins the label. Nothing is fetched for
+it. GitHub links are left to Buzz, which already names repositories, pull requests, issues and commits.
+
+You can turn the cards off in chosen channels (see Settings). The short names show everywhere.
+
 ## How to use it
 
 In [EL Hub](../README.md#install-el-hub), choose **Optional → el-unfurl → Install**. To install directly from Git,
@@ -28,7 +42,14 @@ suppress a preview in Buzz.
 
 ## Settings
 
-None.
+In Buzz's Settings, under the community, **el-unfurl link previews** lists your channels, each with a switch. A channel
+switched on gets no link preview cards: its links stay ordinary links and el-unfurl fetches nothing for them. It
+applies to the channel you have open in a window and its threads. Where a channel's messages show elsewhere, such as
+the standups channel inside the Standups page, cards still show.
+
+Where you have not chosen, the team's default decides: EL Hub names the standups channel (team-daily), which is then
+quiet "by team default". Your own choice always wins, in either direction. Without EL Hub there is no default, and
+nothing changes for anyone until they switch a channel. A change applies at once, in every window.
 
 ## Access it asks for
 
@@ -42,9 +63,14 @@ None.
 
 The plugin uses these Buzz services (`inject` in `src/index.ts`):
 
-- `react`: to draw the cards.
-- `conversation`: to register the cards as link previews.
+- `react`: to draw the cards, the short links and the Settings card.
+- `conversation`: to register the cards as link previews and the short names as link renderers.
 - `host`: to make the requests above.
+- `navigation`: to know which channel a window has open, so its cards can stay quiet.
+- `relay`: to read your channels and their names, for the Settings list and the team default.
+- `settingsCards`: to add the Settings card.
+
+It also uses Buzz's own switch from its optional `ui` service, where Buzz has it.
 
 ## What it stores and shares
 
@@ -61,8 +87,12 @@ It stays on this device, even after the message is deleted:
   the least recently viewed.
 - `enrichlayer.unfurl.media.v1` in the Cache API: image bytes, 100 MB in total, the least recently viewed images
   removed first as new ones arrive.
+- `enrichlayer.unfurl.quiet.v1` in local storage: the channels you switched, per community and person, on this
+  device only, up to 200 channels in each of 20 communities.
 - `enrichlayer.plugin-version:enrichlayer.unfurl` in local storage: the plugin's version, recorded at start, which
   EL Hub reads.
+
+It reads `enrichlayer.team-defaults.v1`, which EL Hub writes, for the team's quiet channels, and never writes it.
 
 ## Development
 
@@ -79,5 +109,5 @@ repository:
 ## Standard files
 
 `src/standard/` is a copy of the repository's standard (`shared/standard/`), written by `npm run sync`: edit the
-source there, never the copy. This plugin carries the core files only; it has no `src/standard.json`, so it carries
-no optional modules.
+source there, never the copy. This plugin carries the core files and the optional `linear-link-urls` module (Linear's
+issue link rule), listed in `src/standard.json`.

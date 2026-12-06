@@ -2,7 +2,7 @@
   "id": "enrichlayer.unfurl",
   "name": "el-unfurl",
   "apiVersion": 1,
-  "description": "Preview links in conversations: X posts, and the title, description and image any public web page names. Opening a conversation with a link makes Buzz fetch that page's title and image from the site, without cookies; the site sees your IP address.",
+  "description": "Link preview cards for X posts and public web pages, off in channels you choose; Linear, Intercom and GitLab links read as short names. Buzz fetches a page’s title and image without cookies, so the site sees your IP address; X sees your IP address and the post IDs.",
   "host": {
     "networkOrigins": ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com"],
     "publicPages": true,

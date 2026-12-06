@@ -1,7 +1,9 @@
 // What unfurl reads of Buzz beyond the vendored @buzz/author: narrowed views of the standard's host types
 // (src/standard/host.ts, Buzz v1.0.12-preview.5), each holding only the members unfurl calls.
-import type { Context, Conversation, Host } from "@buzz/author";
-import type { HostServices, LinkPreviewRenderer } from "./standard/host";
+import type { Context, Conversation, Host, Navigation, RelayData, SettingsCard } from "@buzz/author";
+import type { HostServices, LinkPreviewRenderer, LinkProps, PluginSwitchProps } from "./standard/host";
+import { fieldOf } from "./standard/json";
+import type { ComponentType } from "react";
 
 /** Asks X: Buzz's host.request. */
 export type Requester = Pick<Host, "request">;
@@ -32,4 +34,89 @@ type LinkPreviews = Readonly<{ registerLinkPreview(renderer: LinkPreviewRenderer
 export function linkPreviews(ctx: Context): Conversation & LinkPreviews {
   // Untyped boundary: Buzz's conversation service has registerLinkPreview (service.tsx), the vendored SDK's type does not.
   return ctx.conversation as Conversation & LinkPreviews;
+}
+
+/** ctx.conversation's registerLink (Buzz 1.0.11 and later): draws a link's text inside Buzz's own anchor. */
+export type LinkRenderers = Readonly<{
+  registerLink(renderer: Readonly<{
+    id: string;
+    title: string;
+    matches(url: string): boolean;
+    /** Buzz's MatchOrder: a number, or one per URL (both at v1.0.11 and v1.0.12-preview.5). */
+    order?: number | ((url: string) => number);
+    className?: string;
+    component: ComponentType<Partial<LinkProps> & Readonly<{ url: string }>>;
+  }>): void;
+}>;
+
+/** Whether ctx.conversation can register link renderers (absent on Buzz before 1.0.11). */
+export function hasLinkRenderers(conversation: unknown): conversation is LinkRenderers {
+  return typeof fieldOf(conversation, "registerLink") === "function";
+}
+
+/** Buzz's ui registry entry (ctx.reflect.get("ui")), an optional service, or undefined on a Buzz without it. */
+function uiService(ctx: Context): unknown {
+  try {
+    const service: unknown = ctx.reflect?.get?.("ui");
+    return service;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A service unfurl injects, read as unknown until checked: a test (or a host that lost it) may lack it. */
+function injected(read: () => unknown): unknown {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Buzz's navigation as unfurl reads it: the place this window shows, and when it changes. */
+export type NavigationView = Pick<Navigation, "snapshot" | "subscribe">;
+/** Buzz's relay as unfurl reads it: the community's session, its channels, and when they change. */
+export type RelayView = Pick<RelayData, "snapshot" | "subscribe">;
+/** Buzz's Settings cards (ctx.settingsCards), as unfurl adds one. */
+export type SettingsCardsView = Readonly<{ register(card: SettingsCard): void }>;
+/** Buzz's switch (ctx.reflect.get("ui").Switch), the one control the settings card uses. */
+export type SwitchUi = Readonly<{ Switch: ComponentType<PluginSwitchProps> }>;
+
+/** Whether a registry value has snapshot() and subscribe(): their shapes are Buzz's, unchecked beyond that. */
+function isWatched(value: unknown): value is NavigationView & RelayView {
+  return typeof fieldOf(value, "snapshot") === "function" && typeof fieldOf(value, "subscribe") === "function";
+}
+
+/** ctx.navigation, when present. */
+export function navigationService(ctx: Context): NavigationView | null {
+  const service = injected(() => ctx.navigation);
+  return isWatched(service) ? service : null;
+}
+
+/** ctx.relay, when present. */
+export function relayService(ctx: Context): RelayView | null {
+  const service = injected(() => ctx.relay);
+  return isWatched(service) ? service : null;
+}
+
+/** Whether a registry value is Buzz's Settings cards: register is checked, its contract is Buzz's. */
+function isSettingsCards(value: unknown): value is SettingsCardsView {
+  return typeof fieldOf(value, "register") === "function";
+}
+
+/** ctx.settingsCards, when present. */
+export function settingsCardsService(ctx: Context): SettingsCardsView | null {
+  const service = injected(() => ctx.settingsCards);
+  return isSettingsCards(service) ? service : null;
+}
+
+/** Whether a registry value has Buzz's Switch: its props are Buzz's, unchecked. */
+function hasSwitch(value: unknown): value is SwitchUi {
+  return typeof fieldOf(value, "Switch") === "function";
+}
+
+/** ctx.reflect.get("ui"), Buzz's own controls, when this Buzz has its Switch. */
+export function switchUi(ctx: Context): SwitchUi | null {
+  const service = uiService(ctx);
+  return hasSwitch(service) ? service : null;
 }

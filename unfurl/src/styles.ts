@@ -87,3 +87,44 @@ export const CARD_CSS = `
   .el-unfurl-line, .el-unfurl-pending, .el-unfurl-media > [data-placeholder] { animation: none; }
 }
 `;
+
+// The Settings card's rows, modelled on Buzz's settings rows (src/shared/design-system/styles/settings-group.css,
+// .buzz-settings-group; components.css, .buzz-preference-row): a bordered group, a divider between rows, the name
+// and its hint on the leading side and Buzz's own switch on the trailing side.
+export const SETTINGS_CSS = `
+.el-unfurl-settings { display: grid; gap: var(--space-4, 1rem); min-width: 0; }
+.el-unfurl-settings-intro, .el-unfurl-settings-note {
+  margin: 0; color: var(--text-subtle, #525252);
+  font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4285714285714286);
+}
+.el-unfurl-settings-group {
+  min-width: 0; overflow-wrap: anywhere; padding: 0 var(--space-4, 1rem);
+  border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem);
+}
+.el-unfurl-settings-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: var(--space-4, 1rem); min-width: 0; padding: var(--space-3, .75rem) 0;
+}
+.el-unfurl-settings-row + .el-unfurl-settings-row { border-top: 1px solid var(--border-standard, #e8e8e8); }
+.el-unfurl-settings-text { display: grid; gap: var(--space-half, .125rem); min-width: 0; }
+.el-unfurl-settings-name {
+  color: var(--text-standard, #0f0f0f); cursor: pointer;
+  font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4285714285714286);
+}
+.el-unfurl-settings-hint {
+  color: var(--text-subtle, #525252);
+  font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333);
+}
+`;
+
+// A short link's text (short-links.ts) in Buzz's own inline link (InlineReference.module.css .link, .icon, .lead),
+// with core tokens, as Linear's issue links draw it. One unprefixed class on the anchor, so Buzz's message rules for
+// links (a bubble's own link colour, no hover fill: Messages.module.css .messageBubble .text a) outrank it as they
+// outrank Buzz's own link class.
+export const LINK_CSS = `
+.el-unfurl-link { padding:var(--space-half, .125rem); margin-inline:calc(-1 * var(--space-half, .125rem)); border-radius:var(--radius-chip, .75rem); color:var(--text-link, #0f0f0f); background:transparent; text-decoration:underline; overflow-wrap:anywhere; box-decoration-break:clone; -webkit-box-decoration-break:clone; }
+.el-unfurl-link:hover { background:var(--affordance-link-hover, #f1f1f2); }
+.el-unfurl-link:focus-visible { outline:2px solid var(--border-focus, #000); outline-offset:2px; }
+.el-unfurl-link .el-unfurl-link-icon { display:inline-block; width:1em; height:1em; margin-right:calc(var(--space-half, .125rem) * 1.5); vertical-align:-0.125em; }
+.el-unfurl-link .el-unfurl-link-lead { white-space:nowrap; }
+`;
