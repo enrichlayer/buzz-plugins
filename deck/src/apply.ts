@@ -15,7 +15,7 @@ import { createDeckPage } from "./page";
 import { createPanels } from "./panels";
 import { createParts } from "./parts";
 import type { DeckRuntime } from "./runtime";
-import { labelledCreateElement } from "./runtime";
+import { embeddedBoundary, labelledCreateElement } from "./runtime";
 import { DECK_CSS } from "./styles";
 import { createOperatorViews } from "./views";
 import { readinessRoute, unboundWorkbenchId, workbenchRoute } from "./work";
@@ -38,7 +38,7 @@ export function apply(ctx: HostContext): void {
   const host = ctx.host;
   const controller = createDeckController(host);
   ctx.effect?.(() => () => controller.close());
-  const rt: DeckRuntime = { ctx, host, controller, React, h, charts };
+  const rt: DeckRuntime = { ctx, host, controller, React, h, charts, Embedded: embeddedBoundary(React) };
   const ui = createParts(rt);
   const threads = createWorkThreads(rt, ui);
   const DeckPage = createDeckPage(rt, ui, createOperatorViews(rt, ui, createMarkdown(rt)), createWorkHome(rt, threads), threads);
