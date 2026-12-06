@@ -13,7 +13,7 @@
 // repository, pull request, issue and commit links (src/bundled/github/GitHubLink.tsx) at order -1.
 import type * as React from "react";
 import { LINK_MARKS, type LinkSite } from "./site-icons";
-import { linearIssueReferenceFromUrl } from "./standard/linear-links";
+import { linearIssueReferenceFromUrl } from "./standard/linear-link-urls";
 
 /** Intercom's app hosts: app.intercom.com and its EU and Australian regions. */
 const INTERCOM_HOST = /^app(?:\.(?:eu|au))?\.intercom\.com$/;
