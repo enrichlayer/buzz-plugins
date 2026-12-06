@@ -5413,13 +5413,6 @@ function createOwnPosts() {
 		}
 	};
 }
-// src/standard/shared-slots.ts
-/** Linear's IssuePreview component, for Standups. */
-var PREVIEW_KEY = Symbol.for("enrichlayer.linear.preview.v1");
-/** Whether Standups shows a message itself (Linear then adds no previews to it). */
-var CLAIMS_KEY = Symbol.for("enrichlayer.standups.claims.v1");
-/** The window event either plugin dispatches when it fills or empties its slot. */
-var INTEGRATION_CHANGED = "enrichlayer.standups.integration.v1";
 // src/standard/storage.ts
 /** The window's localStorage, or undefined where there is none or reading it throws. */
 function localStorageOrUndefined() {
@@ -5500,24 +5493,24 @@ dialog.el-checkin { box-sizing:border-box; position:fixed; inset:0; margin:auto;
 .el-checkin textarea { display:block; margin-top:.35rem; width:100%; box-sizing:border-box; resize:vertical; padding:.6rem; color:inherit; background:var(--neutral-1); border:1px solid var(--border); font:400 .9rem/1.45 system-ui; }
 .el-checkin footer { display:flex; justify-content:flex-end; gap:.5rem; margin-top:1rem; }
 
-.el-daily a[data-el-linear-preview] {
+.el-daily a[data-el-standups-issue] {
   display:grid; gap:.25rem; box-sizing:border-box; width:fit-content; max-width:min(100%,36rem);
   padding:.625rem .875rem; margin-block:.125rem; border:1px solid var(--border);
   border-inline-start:3px solid var(--accent-8,var(--border)); background:var(--neutral-raised,var(--neutral-2));
   color:var(--neutral-12); text-decoration:none; overflow-wrap:anywhere;
   font:400 .875rem/1.35 var(--font-inter,Inter,system-ui,sans-serif);
 }
-.el-daily a[data-el-linear-preview]:hover { background:var(--neutral-3); text-decoration:none; }
-.el-daily a[data-el-linear-preview]:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
-.el-daily a[data-el-linear-preview] small { font-size:.75rem; color:var(--neutral-11); }
-.el-daily a[data-el-linear-preview] strong { font-weight:600; }
-.el-daily a[data-el-linear-preview] .el-preview-heading { display:flex; align-items:center; flex-wrap:wrap; gap:.375rem .625rem; }
+.el-daily a[data-el-standups-issue]:hover { background:var(--neutral-3); text-decoration:none; }
+.el-daily a[data-el-standups-issue]:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
+.el-daily a[data-el-standups-issue] small { font-size:.75rem; color:var(--neutral-11); }
+.el-daily a[data-el-standups-issue] strong { font-weight:600; }
+.el-daily a[data-el-standups-issue] .el-preview-heading { display:flex; align-items:center; flex-wrap:wrap; gap:.375rem .625rem; }
 
-[data-el-linear] .el-primary { background:var(--accent-9) !important; color:var(--accent-contrast) !important; border-color:transparent !important; font-weight:600; }
+[data-el-standups] .el-primary { background:var(--accent-9) !important; color:var(--accent-contrast) !important; border-color:transparent !important; font-weight:600; }
 .el-daily article:not(:has(.el-ticket a)) { grid-template-columns:minmax(0,1fr); }
 .el-daily aside:not(:has(.el-ticket a)), .el-ticket:not(:has(a)) { display:none; }
-.el-daily .el-ticket > a[data-el-linear-preview] {width:100%;margin:.5rem 0 0;}
-.el-daily .el-ticket > a + a[data-el-linear-preview] {display:none;}
+.el-daily .el-ticket > a[data-el-standups-issue] {width:100%;margin:.5rem 0 0;}
+.el-daily .el-ticket > a + a[data-el-standups-issue] {display:none;}
 .el-daily-tools :focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
 .el-channel-picker { padding:8px 16px; font:500 .875rem system-ui; }
 .el-channel-picker select { margin-left:8px; max-width:65%; }
@@ -5578,7 +5571,7 @@ ${S} .el-daily .el-caption { font-size: var(--text-caption, .75rem); line-height
 ${S} .el-daily .el-blocked { padding: var(--space-2, .5rem) var(--space-3, .75rem); border: 0; border-radius: var(--radius-row, 1rem); background: var(--affordance-warning, #fff7c2); color: var(--text-warning, #4f3422); }
 ${S} .el-daily .el-blocked .el-caption { color: inherit; }
 ${S} .el-daily aside { padding: var(--space-3, .75rem); background: transparent; border-color: var(--border-standard, #e8e8e8); }
-${S} .el-daily .el-ticket > a[data-el-linear-preview] { width: 100%; margin: 0 0 var(--space-2, .5rem); }
+${S} .el-daily .el-ticket > a[data-el-standups-issue] { width: 100%; margin: 0 0 var(--space-2, .5rem); }
 /* Check-in dialog: .buzz-dialog. */
 ${S} dialog.el-checkin { padding: var(--space-6, 1.5rem); border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-panel, 1.5rem); background: var(--surface-popover, #fff); box-shadow: var(--shadow-overlay, 0 16px 48px rgba(0,0,0,.18)); font-size: var(--text-body-sm, .875rem); }
 ${S} .el-checkin::backdrop { background: rgb(0 0 0 / .32); }
@@ -5666,6 +5659,23 @@ var TODAY_PANEL_CSS = `
 .el-today-show:focus-visible { outline: 2px solid var(--border-focus, #000000); outline-offset: 2px; }
 @keyframes el-today-week-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .el-today-row[href], .el-today-avatar .el-today-picture { transition: none; } .el-today-week { animation: none; } }
+`;
+/** The rules of Linear 1.10.0's stylesheet that styled Standups' elements while Standups wore Linear's attributes
+* (data-el-linear on its card, form, roster and channel picker, data-el-linear-preview on its issue links), copied and
+* renamed to Standups' own attributes so that Standups looks as it did beside Linear, with or without it (the shared
+* component rules that reached Standups through Linear's attribute reach it through its data-el-plugin root): only the
+* rules that change a computed style of something Standups draws. They come first, where Linear's sheet came before
+* Standups' (found with the computed-style harness in .scratch/standups-iso). */
+var FROM_LINEAR_CSS = `
+[data-el-standups] :disabled { opacity: 0.5; cursor: default !important; }
+[data-el-standups] { container-type: inline-size; }
+[data-el-standups] h2:not([data-el-section-title]) { font-size: 1rem !important; font-weight: 600; }
+:root:root:root:root [data-el-standups] { --el-control-min-height: 2rem; color: var(--text-standard, #0f0f0f); }
+:root:root:root:root [data-el-standups] { scrollbar-color: var(--border-standard, #e8e8e8) transparent; }
+:root:root:root:root [data-el-standups] input { caret-color: var(--text-standard, #0f0f0f); }
+:root:root:root:root [data-el-standups] select:not([size]):not([multiple]) { padding-inline-end: calc(var(--space-control-inset, 1rem) + 1.5rem) !important; }
+a[data-el-standups-issue] { display: flex; flex-direction: column; }
+:root:root:root:root a[data-el-standups-issue] { gap: var(--space-half, .125rem); box-sizing: border-box; width: 32.5rem; max-width: 100%; min-width: 0px; margin-block: var(--space-half, .125rem); padding: var(--space-2, .5rem) var(--space-3, .75rem); border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-standard, #0f0f0f); text-decoration: none; overflow-wrap: anywhere; font-style: inherit; font-variant: inherit; font-weight: inherit; font-stretch: inherit; font-family: inherit; font-optical-sizing: inherit; font-size-adjust: inherit; font-kerning: inherit; font-feature-settings: inherit; font-variation-settings: inherit; font-language-override: inherit; font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4286); transition: background-color var(--duration-state, 150ms) var(--easing-state, ease); }
 `;
 // src/week.ts
 /** The Monday to Friday dates (YYYY-MM-DD) of the week to show at now, on this device: this week, or on a weekend the one just ended. */
@@ -6362,7 +6372,7 @@ function apply(ctx) {
 	const { createElement: h, useEffect, useState, useRef } = React;
 	const conversation = ctx.conversation;
 	const sheet = document.createElement("style");
-	sheet.textContent = CSS + buzz_components_default + STANDUPS_NATIVE_CSS + TODAY_PANEL_CSS;
+	sheet.textContent = FROM_LINEAR_CSS + CSS + buzz_components_default + STANDUPS_NATIVE_CSS + TODAY_PANEL_CSS;
 	document.head.appendChild(sheet);
 	ctx.effect?.(() => () => sheet.remove());
 	const ownPosts = createOwnPosts();
@@ -6381,10 +6391,15 @@ function apply(ctx) {
 		const channels = joined(session).filter((c) => choice ? c.id === choice : c.name === "team-daily");
 		return channels.length === 1 ? channels[0] : null;
 	}
-	const notify = () => window.dispatchEvent(new window.Event(INTEGRATION_CHANGED));
+	const channelListeners = /* @__PURE__ */ new Set();
+	const notify = () => {
+		for (const listener of [...channelListeners]) listener();
+	};
 	const subscribe = (listener) => {
-		window.addEventListener(INTEGRATION_CHANGED, listener);
-		return () => window.removeEventListener(INTEGRATION_CHANGED, listener);
+		channelListeners.add(listener);
+		return () => {
+			channelListeners.delete(listener);
+		};
 	};
 	function sections(message, dailyId = dailyChannel()?.id) {
 		return standupSections(message, dailyId);
@@ -6398,16 +6413,14 @@ function apply(ctx) {
 	}, ...label);
 	function StandupCard({ message, open }) {
 		const [expanded, toggle] = useState(false);
-		const IssuePreview = React.useSyncExternalStore(subscribe, () => window[PREVIEW_KEY]);
 		const parts = sections(message);
 		if (!parts) return message.content;
-		const refs = linearMessageReferences(message.content);
-		const linked = new Set(refs.filter((r) => r.workspace).map((r) => r.id));
-		const issues = refs.filter((r) => r.workspace || IssuePreview && !linked.has(r.id));
+		const issues = linearMessageReferences(message.content).filter((r) => r.workspace);
 		const title = "Linear issues";
 		return h("div", {
 			className: "el-daily",
-			"data-el-linear": ""
+			"data-el-standups": "",
+			"data-el-plugin": "standups"
 		}, h("article", { "aria-label": "Standup" }, h("section", null, parts.map(({ title, lines }, i) => {
 			const content = shortenLinks(lines.join("\n").trim().replace(/^• +/gm, "- "));
 			const blocked = isBlockersTitle(title) && content && !saysNoBlockers(content);
@@ -6423,13 +6436,9 @@ function apply(ctx) {
 			return h("div", {
 				key: workspace + "/" + id,
 				className: "el-ticket"
-			}, IssuePreview && h(IssuePreview, {
-				id,
-				workspaces: [workspace ?? null],
-				open
-			}), url ? h("a", {
+			}, url ? h("a", {
 				href: url,
-				"data-el-linear-preview": "",
+				"data-el-standups-issue": "",
 				target: "_blank",
 				rel: "noopener noreferrer",
 				onClick: (e) => {
@@ -6519,7 +6528,8 @@ function apply(ctx) {
 			dialog.current?.showModal();
 		}
 		return h("div", {
-			"data-el-linear": "",
+			"data-el-standups": "",
+			"data-el-plugin": "standups",
 			className: "el-daily-tools"
 		}, action(checked ? "Update standup" : "Check in", "Share your plan and blockers", "M4 20l1-5L17 3l4 4L9 19z M14 6l4 4", () => show(false), !checked), action("Check out", "Mark your day complete", "M2 19h20 M6 16a6 6 0 0112 0 M12 2v5 M9 5l3 3 3-3 M3 10l2 2 M21 10l-2 2", () => show(true), checked), !status && conversation.ui?.Workspace && ctx.navigation && action("Today", "See who has checked in", "M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2 M13 7a4 4 0 11-8 0 4 4 0 018 0z M22 21v-2a4 4 0 00-3-3.87 M16 3.13a4 4 0 010 7.75", () => openToday(ctx, dailyId)), h("dialog", {
 			ref: dialog,
@@ -6576,7 +6586,8 @@ function apply(ctx) {
 			return h("time", { dateTime: time.toISOString() }, r.tz ? local(r.tz) : viewer + " for you", r.tz && local(r.tz) !== viewer && h("small", null, viewer + " for you"));
 		}
 		return h("section", {
-			"data-el-linear": "",
+			"data-el-standups": "",
+			"data-el-plugin": "standups",
 			className: "el-roster",
 			"aria-label": "Team status"
 		}, !available ? h("strong", { role: "status" }, rosterNotice(roster)) : h(React.Fragment, null, h("div", { className: "el-summary" }, h("strong", null, rows.filter((r) => r.first).length + " / " + rows.length + " checked in"), h("span", null, rows.filter((r) => r.last).length + " checked out"), h("span", null, blockers.length + " reported blockers"), disclosure(expanded, expand, expanded ? "Hide team ▴" : "View team ▾")), h("small", null, managed ? "Control Panel · Required team · " + panel?.date + " UTC · Buzz + Slack" : fallback ? FALLBACK_NOTE : "Channel members · Local day · Buzz only", partial && " · Partial coverage"), blockers.map((r) => h("div", {
@@ -6607,7 +6618,8 @@ function apply(ctx) {
 		const [, refresh] = useState(0);
 		const picker = h("label", {
 			className: "el-channel-picker",
-			"data-el-linear": ""
+			"data-el-standups": "",
+			"data-el-plugin": "standups"
 		}, "Standups channel", h("select", {
 			value: dailyId || "",
 			onChange: (e) => {
@@ -6674,15 +6686,6 @@ function apply(ctx) {
 		subscribe,
 		useRoster,
 		StandupCard
-	});
-	const claims = (message) => !!conversation.registerMessage && !!sections(message);
-	ctx.effect?.(() => {
-		window[CLAIMS_KEY] = claims;
-		notify();
-		return () => {
-			if (window[CLAIMS_KEY] === claims) delete window[CLAIMS_KEY];
-			notify();
-		};
 	});
 }
 // src/index.ts

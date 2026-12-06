@@ -10,9 +10,8 @@ import { clock, FALLBACK_NOTE, rootPosts, rosterNotice, rosterTime } from "./ros
 import type { DayState, WeekDay } from "./week";
 import { personWeek, WEEK_READ_LIMIT, weekCount, weekDates, weekName, weekSince } from "./week";
 import type { HostPanel, HostPanels, PluginButtonProps } from "./standard/host";
-import type { ClaimedMessage } from "./standard/shared-slots";
 import { fieldOf } from "./standard/json";
-import type { HostChannel, HostContext, RelaySession, VisibleEvent } from "./types";
+import type { HostChannel, HostContext, RelaySession, SectionSource, VisibleEvent } from "./types";
 
 /** The Today panel's target: what the composer action and a row's message link open beside the channel. */
 export const TODAY_TARGET = "enrichlayer.standups:today";
@@ -110,7 +109,7 @@ type TodayPanelParts = Readonly<{
   subscribe: (listener: () => void) => () => void;
   useRoster: (session: RelaySession, channel: HostChannel, scope: string) => Roster;
   /** The channel's standup card, which a person's tab draws each standup with. */
-  StandupCard: ComponentType<{ message: ClaimedMessage }>;
+  StandupCard: ComponentType<{ message: SectionSource }>;
 }>;
 
 /** Registers the Today panel where Buzz has panels and a relay. */

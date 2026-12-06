@@ -267,6 +267,32 @@ test("card: a message's `tags` field is not read (Buzz gives a renderer none); i
   await tagged.unmount();
 });
 
+test("isolation: the card lists its own Linear key links without Linear, and a broken component in Linear's old slot changes nothing", async () => {
+  const session = { channels: { list: () => CHANNELS, subscribeList: subscribe }, viewer: "pk-ana" };
+  const connection = { status: "ready", scope: "scope-a", session };
+  const run = activate({ relay: { subscribe, snapshot: () => connection } });
+  const Card = run.contributions["daily-card"].component;
+  // A linked issue (listed as its key, linking to linear.app) and a bare key (no address: not listed).
+  const content = "**Today**\nShip https://linear.app/acme/issue/DEV-1/ship-it and DEV-2\n\n**Blockers**\nNone";
+  const alone = await render(h(Card, { message: { channelId: DAILY, content } }));
+  const listed = () => [...alone.container.querySelectorAll("aside .el-ticket a")].map((a) => [a.textContent, a.getAttribute("href"), a.hasAttribute("data-el-standups-issue")]);
+  assert.deepEqual(listed(), [["DEV-1", "https://linear.app/acme/issue/DEV-1", true]]);
+  const drawn = alone.container.innerHTML;
+  // Linear (any version) filling its old preview slot with a component that throws, and announcing it.
+  const PREVIEW = Symbol.for("enrichlayer.linear.preview.v1");
+  window[PREVIEW] = () => { throw new Error("Linear's preview broke"); };
+  await act(async () => window.dispatchEvent(new window.Event("enrichlayer.standups.integration.v1")));
+  const beside = await render(h(Card, { message: { channelId: DAILY, content } }));
+  assert.equal(beside.container.innerHTML, drawn);
+  assert.equal(alone.container.innerHTML, drawn);
+  delete window[PREVIEW];
+  // Nothing published for Linear to read.
+  assert.equal(window[Symbol.for("enrichlayer.standups.claims.v1")], undefined);
+  assert.equal(alone.container.querySelector("[data-el-linear], [data-el-linear-preview]"), null, "no Linear attributes");
+  await alone.unmount();
+  await beside.unmount();
+});
+
 test("page: a ready snapshot without a scope shows the connect state and never draws the workspace", async () => {
   const drawn = [];
   const Workspace = (props) => { drawn.push(props.scope); return null; };

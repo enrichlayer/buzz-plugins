@@ -11,12 +11,10 @@ import { createOwnPosts } from "./own-posts";
 import { FALLBACK_NOTE, rosterHook, rosterNotice, rosterTime } from "./roster";
 import type { RosterRow } from "./roster";
 import { CHECKED_OUT, fields, heading, isBlockersTitle, saysNoBlockers, standupSections } from "./sections";
-import type { ClaimedMessage } from "./standard/shared-slots";
-import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY } from "./standard/shared-slots";
 import { readStored, writeStored } from "./standard/storage";
-import { CSS, STANDUPS_NATIVE_CSS, TODAY_PANEL_CSS, styles } from "./styles";
+import { CSS, FROM_LINEAR_CSS, STANDUPS_NATIVE_CSS, TODAY_PANEL_CSS, styles } from "./styles";
 import { openToday, peoplePath, registerTodayPanel } from "./today-panel";
-import type { CheckInStatus, HostChannel, HostContext, RelaySession } from "./types";
+import type { CheckInStatus, HostChannel, HostContext, RelaySession, SectionSource } from "./types";
 import { listIncludes } from "./types";
 
 /** Defined by plugin.js's generated version block (VERSIONING.md), which the build puts above this code. */
@@ -28,7 +26,7 @@ export function apply(ctx: HostContext) {
   const {createElement:h,useEffect,useState,useRef} = React;
   const conversation = ctx.conversation;
   const sheet = document.createElement("style");
-  sheet.textContent = CSS + BUZZ_COMPONENT_CSS + STANDUPS_NATIVE_CSS + TODAY_PANEL_CSS;
+  sheet.textContent = FROM_LINEAR_CSS + CSS + BUZZ_COMPONENT_CSS + STANDUPS_NATIVE_CSS + TODAY_PANEL_CSS;
   document.head.appendChild(sheet);
   ctx.effect?.(() => () => sheet.remove());
   const ownPosts = createOwnPosts();
@@ -51,12 +49,15 @@ export function apply(ctx: HostContext) {
     return channels.length === 1 ? channels[0] : null;
   }
 
-  const notify = () => window.dispatchEvent(new window.Event(INTEGRATION_CHANGED));
+  // The chosen standups channel changed (the page's picker): the Today panel and the header button read it again.
+  // Standups' own listeners only: nothing is shared with another plugin.
+  const channelListeners = new Set<() => void>();
+  const notify = () => { for (const listener of [...channelListeners]) listener(); };
   const subscribe = (listener: () => void) => {
-    window.addEventListener(INTEGRATION_CHANGED, listener);
-    return () => window.removeEventListener(INTEGRATION_CHANGED, listener);
+    channelListeners.add(listener);
+    return () => { channelListeners.delete(listener); };
   };
-  function sections(message: ClaimedMessage, dailyId = dailyChannel()?.id) {
+  function sections(message: SectionSource, dailyId = dailyChannel()?.id) {
     return standupSections(message, dailyId);
   }
   /** The plain button that shows or hides a list (the card's Linear issues, the roster's team). */
@@ -64,17 +65,16 @@ export function apply(ctx: HostContext) {
     h("button", { type: "button", style: styles.button, "aria-expanded": expanded, onClick: () => setExpanded(!expanded) },
       ...label);
 
-  function StandupCard({ message, open }: { message: ClaimedMessage; open?: ((target: string) => boolean) | undefined }) {
+  function StandupCard({ message, open }: { message: SectionSource; open?: ((target: string) => boolean) | undefined }) {
     const [expanded, toggle] = useState(false);
-    const IssuePreview = React.useSyncExternalStore(subscribe, () => window[PREVIEW_KEY]);
     const parts = sections(message);
     if (!parts) return message.content;
-    // A link written <url> (Buzz's own "no preview", what removing a link's preview writes) is no reference.
-    const refs = linearMessageReferences(message.content);
-    const linked = new Set(refs.filter(r => r.workspace).map(r => r.id));
-    const issues = refs.filter(r => r.workspace || (IssuePreview && !linked.has(r.id)));
+    // The Linear issues the standup links to, each as its key linking to linear.app: a bare key has no address, so it is
+    // not listed. A link written <url> (Buzz's own "no preview", what removing a link's preview writes) is no reference.
+    // Standups draws these itself; it shares nothing with the Linear plugin.
+    const issues = linearMessageReferences(message.content).filter(r => r.workspace);
     const title = "Linear issues";
-    return h("div", { className: "el-daily", "data-el-linear": "" }, h("article", { "aria-label": "Standup" },
+    return h("div", { className: "el-daily", "data-el-standups": "", "data-el-plugin": "standups" }, h("article", { "aria-label": "Standup" },
       h("section", null, parts.map(({ title, lines }, i) => {
         // Linear issue and Intercom conversation links read as their short names (short-links.ts).
         const content = shortenLinks(lines.join("\n").trim().replace(/^• +/gm,"- "));
@@ -90,8 +90,7 @@ export function apply(ctx: HostContext) {
         h("div", null, issues.map(({ id, workspace }) => {
           const url = workspace && "https://linear.app/" + workspace + "/issue/" + id;
           return h("div", { key: workspace + "/" + id, className: "el-ticket" },
-            IssuePreview && h(IssuePreview, { id, workspaces: [workspace ?? null], open }),
-            url ? h("a", { href: url, "data-el-linear-preview": "", target: "_blank", rel: "noopener noreferrer",
+            url ? h("a", { href: url, "data-el-standups-issue": "", target: "_blank", rel: "noopener noreferrer",
               onClick: e => { if (!e.metaKey && !e.ctrlKey && open?.(url)) e.preventDefault(); } }, id)
               : null);
         })))));
@@ -151,7 +150,7 @@ export function apply(ctx: HostContext) {
       h("button", { type: "button", style: styles.button, className: primary ? "el-primary" : "", disabled, onClick }, label);
     // dialog.current?: the dialog is drawn with the buttons that call these, so it is always there.
     function show(out: boolean) { mode(out); fail(""); dialog.current?.showModal(); }
-    return h("div", { "data-el-linear": "", className:"el-daily-tools" },
+    return h("div", { "data-el-standups": "", "data-el-plugin": "standups", className:"el-daily-tools" },
       action(checked?"Update standup":"Check in","Share your plan and blockers",
         "M4 20l1-5L17 3l4 4L9 19z M14 6l4 4",()=>show(false),!checked),
       action("Check out","Mark your day complete",
@@ -203,7 +202,7 @@ export function apply(ctx: HostContext) {
       return h("time",{dateTime:time.toISOString()},r.tz ? local(r.tz) : viewer+" for you",
         r.tz && local(r.tz)!==viewer && h("small",null,viewer+" for you"));
     }
-    return h("section",{"data-el-linear":"",className:"el-roster","aria-label":"Team status"},
+    return h("section",{"data-el-standups":"","data-el-plugin":"standups",className:"el-roster","aria-label":"Team status"},
       !available ? h("strong",{role:"status"}, rosterNotice(roster)) :
       h(React.Fragment,null,
         h("div",{className:"el-summary"},
@@ -233,7 +232,7 @@ export function apply(ctx: HostContext) {
     const dailyId = channel?.id;
     const [checked,setChecked] = useState(false);
     const [, refresh] = useState(0);
-    const picker = h("label", {className:"el-channel-picker","data-el-linear":""}, "Standups channel",
+    const picker = h("label", {className:"el-channel-picker","data-el-standups":"","data-el-plugin":"standups"}, "Standups channel",
       h("select", {value:dailyId || "", onChange:(e: ChangeEvent<HTMLSelectElement>) => {
         choices.set(session, e.target.value);
         if (scope) writeStored(storageKey(scope), e.target.value);
@@ -261,14 +260,4 @@ export function apply(ctx: HostContext) {
   });
   registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, StandupCard });
 
-  const claims = (message: ClaimedMessage) => !!conversation.registerMessage && !!sections(message);
-
-  ctx.effect?.(() => {
-    window[CLAIMS_KEY] = claims;
-    notify();
-    return () => {
-      if (window[CLAIMS_KEY] === claims) delete window[CLAIMS_KEY];
-      notify();
-    };
-  });
 }

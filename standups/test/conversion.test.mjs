@@ -176,7 +176,6 @@ test("apply: registrations, host surface, version announcement, stylesheet and o
     ["conversation.registerMessage", "daily-card"],
     ["conversation.registerAccessory", "daily-form"],
     ["pages.register", "daily"],
-    ["effect"],
   ]);
   const card = run.contributions["daily-card"];
   assert.deepEqual(Object.keys(card).sort(), ["component", "id", "matches", "title"]);
@@ -196,44 +195,45 @@ test("apply: registrations, host surface, version announcement, stylesheet and o
   assert.deepEqual(Object.keys(announced).sort(), ["at", "semver", "v"]);
   assert.deepEqual([announced.v, announced.semver, announced.at], [6, plugin.VERSION, FIXED]);
 
-  // One stylesheet: Standups' base CSS, the pinned shared export, Standups' native layer, then the Today panel's.
+  // One stylesheet: Standups' copy of the rules that styled it through Linear's attributes, its base CSS, the pinned
+  // shared export (which reaches Standups through its data-el-plugin root), its native layer, then the Today panel's.
   assert.equal(document.head.children.length, headBefore + 1);
   const sheet = document.head.lastElementChild;
   assert.equal(sheet.tagName, "STYLE");
   const shared = readFileSync(new URL("../../shared/buzz-components.css", import.meta.url), "utf8");
   const at = sheet.textContent.indexOf(shared);
-  assert.ok(at > 0, "the shared stylesheet is embedded verbatim");
-  assert.match(sheet.textContent.slice(0, at), /^\n\.el-roster \{/);
-  assert.match(sheet.textContent.slice(at + shared.length), /^\n:root:root:root:root:root :is\(\.el-roster,/);
+  const base = sheet.textContent.indexOf("\n.el-roster {");
+  const native = sheet.textContent.indexOf("\n:root:root:root:root:root :is(.el-roster,");
   const today = sheet.textContent.indexOf("\n/* Today panel:");
-  assert.ok(today > at + shared.length, "the Today panel's layer comes last");
-  snapshot("stylesheet", sheet.textContent.slice(0, today));
+  assert.ok(base > 0 && at > base, "the shared stylesheet is embedded verbatim after the base CSS");
+  assert.ok(native >= at + shared.length && today > native, "the native layer, then the Today panel's, come last");
+  snapshot("stylesheet", sheet.textContent.slice(base, at + shared.length) + sheet.textContent.slice(native, today));
+  const copied = sheet.textContent.slice(0, base) + sheet.textContent.slice(at + shared.length, native);
+  assert.doesNotMatch(copied, /data-el-linear/, "Standups' own attributes only");
+  snapshot("stylesheet: rules copied from Linear", copied);
 
-  // The ownership predicate Linear reads, published with a change event.
-  assert.equal(typeof window[CLAIMS], "function");
-  assert.equal(changes, before + 1);
+  // Nothing is shared with another plugin: no window slot is written and no window event is sent.
+  assert.equal(window[CLAIMS], undefined);
+  assert.equal(changes, before);
   run.dispose();
   assert.equal(window[CLAIMS], undefined);
-  assert.equal(changes, before + 2);
+  assert.equal(changes, before);
   assert.equal(document.head.children.length, headBefore, "the stylesheet leaves with the plugin");
 });
 
 test("apply: partial hosts register only what they can draw", () => {
   const without = activate({ conversation: null });
-  assert.deepEqual(without.calls, [["effect"], ["effect"]]);
-  // Quirk kept as is: with no conversation service the published predicate throws when asked.
-  assert.throws(() => window[CLAIMS]({ channelId: "x", content: "Today\nx" }), TypeError);
+  assert.deepEqual(without.calls, [["effect"]]);
   without.dispose();
   const noUi = activate({ conversation: {}, relay: relayFor({ status: "ready" }) });
-  assert.deepEqual(noUi.calls.map((c) => c[0]), ["effect", "conversation.registerMessage", "conversation.registerAccessory", "effect"]);
+  assert.deepEqual(noUi.calls.map((c) => c[0]), ["effect", "conversation.registerMessage", "conversation.registerAccessory"]);
   noUi.dispose();
   const noRelay = activate({});
-  assert.deepEqual(noRelay.calls.map((c) => c[0]), ["effect", "conversation.registerMessage", "conversation.registerAccessory", "effect"]);
+  assert.deepEqual(noRelay.calls.map((c) => c[0]), ["effect", "conversation.registerMessage", "conversation.registerAccessory"]);
   noRelay.dispose();
   // A ctx without effect() still activates.
   assert.doesNotThrow(() => plugin.apply({ react: React, pages: { register() {} } }));
   document.head.lastElementChild.remove();
-  delete window[CLAIMS];
 });
 
 // ---- pure helpers ----------------------------------------------------------------------------------------------
@@ -338,8 +338,7 @@ test("daily-card matches only root standups in the standups channel", () => {
     [{ audience: "agents" }, false],
   ];
   for (const [override, expected] of cases) assert.equal(matches({ ...message, ...override }), expected, JSON.stringify(override).slice(0, 80));
-  assert.equal(window[CLAIMS]({ ...message }), true);
-  assert.equal(window[CLAIMS]({ ...message, channelId: "other" }), false);
+  assert.equal(window[CLAIMS], undefined, "no claim published for another plugin to read");
   run.dispose();
 });
 
@@ -377,13 +376,13 @@ test("daily-card views: plain text, host Markdown, Linear previews, hidden previ
   assert.match(marked.container.querySelector("[data-md]").textContent, /\[DEV-1\]\(https:\/\/linear\.app\/acme\/issue\/DEV-1\/ship-it\)/);
   assert.match(marked.container.querySelector("[data-md]").textContent, /^Ship DEV-1 .*\n- Pair on DEV-2$/);
 
-  // Linear installed: its preview component also draws bare keys.
+  // A preview component in Linear's old window slot is not read: the card draws only its own key links.
+  const drawn = marked.html();
   const IssuePreview = ({ id, workspaces }) => h("span", { "data-preview": id }, id + " in " + JSON.stringify(workspaces));
   await act(async () => { window[PREVIEW] = IssuePreview; window.dispatchEvent(new window.Event(CHANGED)); });
-  snapshot("card: with Linear preview", marked.html());
-  assert.deepEqual([...marked.container.querySelectorAll("[data-preview]")].map((el) => el.dataset.preview), ["DEV-1", "DEV-2", "DEV-3"]);
-  await act(async () => { delete window[PREVIEW]; window.dispatchEvent(new window.Event(CHANGED)); });
+  assert.equal(marked.html(), drawn);
   assert.equal(marked.container.querySelectorAll("[data-preview]").length, 0);
+  await act(async () => { delete window[PREVIEW]; window.dispatchEvent(new window.Event(CHANGED)); });
   await marked.unmount();
 
   // Buzz's own "no preview": a link written <url> (what removing a link's preview writes) lists no issue.
@@ -595,7 +594,7 @@ test("page: disconnected, and choosing a channel", async () => {
   await act(async () => setValue(view.container.querySelector("select"), "c-design"));
   await flush();
   assert.equal(localStorage.getItem("enrichlayer.standups.channel:wss://relay.example:pk-ana"), "c-design");
-  assert.equal(changes, before + 2);
+  assert.equal(changes, before, "no window event: the panel and the header button hear the choice from Standups itself");
   assert.equal(host.run.contributions["daily-card"].matches(message), true);
   snapshot("page: chosen channel", view.html());
   assert.equal(view.container.querySelector(".el-summary strong").textContent, "0 / 1 checked in");

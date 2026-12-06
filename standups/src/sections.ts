@@ -1,7 +1,6 @@
 // A standup is a root message in the standups channel whose text has a Today section with something in it; these
 // split one into its titled sections, and read a relay event's tags.
-import type { ClaimedMessage } from "./standard/shared-slots";
-import type { Section, VisibleEvent } from "./types";
+import type { Section, SectionSource, VisibleEvent } from "./types";
 
 /** The check-in form's questions, in the order a standup lists them. */
 export const fields = ["Today", "Since last update", "Blockers"];
@@ -17,7 +16,7 @@ export const saysNoBlockers = (answer: string) => /^(none|no blockers|n\/a)[.!]?
 /** The sections of a standup posted in dailyId (an untitled one first, empty ones left out), or undefined when the
  * message is not one: elsewhere, in a thread, forwarded, a diff, for agents, empty, over 100,000 characters, or
  * without a Today section with text. */
-export function standupSections(message: ClaimedMessage, dailyId: string | undefined): Section[] | undefined {
+export function standupSections(message: SectionSource, dailyId: string | undefined): Section[] | undefined {
   if (!dailyId) return;
   if (message.channelId !== dailyId || message.threadRootId || message.replyParentId ||
       message.forward || message.diff || message.agentEnvelope || message.pluginRequest ||
