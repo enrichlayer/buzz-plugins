@@ -2,7 +2,7 @@
 import type { ChangeEvent, FormEvent } from "react";
 import { HEX64 } from "./constants";
 import { sha256 } from "./diff";
-import { readConfirmedReviews, topLevelMessage } from "./discovery";
+import { readConfirmedReviews, readTopLevelMessage, topLevelMessage } from "./discovery";
 import { byTime } from "./events";
 import { providerCall, providerLinks, type ForgeLink, type ProviderInbox, type ProviderInboxItem } from "./provider";
 import { reviewOpenInput } from "./review-open";
@@ -116,8 +116,8 @@ export function createChannelTools(rt: ReviewRuntime, { OpenThreadButton }: Pick
         const prior = await readConfirmedReviews(session, [{ kinds: [9], "#h": [channel], "#t": [marker], limit: 50 }]);
         const previous = prior.find(e => topLevelMessage(e, channel) && providerLinks(e).some(l => l.url === item.url));
         const id = previous?.id ?? await writableOutbox(session).send({ kind: 9, tags: [["h",channel],["t",marker]], content: item.url });
-        const events = await readConfirmedReviews(session, [{ ids:[id], kinds:[9], "#h":[channel], limit: 1 }]);
-        if (events.some(e => e.id === id && topLevelMessage(e,channel) && providerLinks(e).some(l => l.url === item.url)))
+        const message = await readTopLevelMessage(session, channel, id);
+        if (message && providerLinks(message).some(l => l.url === item.url))
           setRows(rows => [{thread:id,link:item}, ...rows.filter(row => row.link.url !== item.url)]);
       } catch { setQueued(q => ({ ...q, [item.url]: "Check channel before retrying" })); }
     }

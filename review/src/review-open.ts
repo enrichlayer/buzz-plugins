@@ -9,7 +9,6 @@ export const REVIEW_OPEN_LABEL = "review-open";
 const MAX_OPEN_BODY = 20_000;
 const MAX_OPEN_SUBJECT = 500;
 const MAX_CLONES = 5;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function repoAddressParts(value: string | null | undefined) {
   const parts = String(value ?? "").trim().split(":");

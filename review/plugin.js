@@ -3152,6 +3152,15 @@ function publicConversationRoot(event, channel) {
 function topLevelMessage(event, channel) {
 	return event?.kind === 9 && publicConversationRoot(event, channel);
 }
+/** A channel's top-level message, read by its id; undefined when the relay has no such message. */
+async function readTopLevelMessage(session, channel, id) {
+	return (await readConfirmedReviews(session, [{
+		kinds: [9],
+		ids: [id],
+		"#h": [channel],
+		limit: 1
+	}])).find((event) => event.id === id && topLevelMessage(event, channel));
+}
 function threadAuthors(model) {
 	return new Set([
 		model.author,
@@ -3262,12 +3271,7 @@ async function resolveReviewThread(session, root, servicePubkeys = SERVICE_KEYS)
 	};
 }
 async function reviewsInThread(session, channel, threadId, servicePubkeys = SERVICE_KEYS, knownAnchor = null) {
-	const [anchor] = (knownAnchor ? [knownAnchor] : await readConfirmedReviews(session, [{
-		kinds: [9],
-		ids: [threadId],
-		"#h": [channel],
-		limit: 1
-	}])).filter((event) => event.id === threadId && topLevelMessage(event, channel));
+	const anchor = knownAnchor ? knownAnchor.id === threadId && topLevelMessage(knownAnchor, channel) ? knownAnchor : void 0 : await readTopLevelMessage(session, channel, threadId);
 	if (!anchor) return [];
 	let ids = [];
 	const reviewId = markedId(anchor, "review");
@@ -3668,12 +3672,8 @@ function createChannelTools(rt, { OpenThreadButton }) {
 					tags: [["h", channel], ["t", marker]],
 					content: item.url
 				});
-				if ((await readConfirmedReviews(session, [{
-					ids: [id],
-					kinds: [9],
-					"#h": [channel],
-					limit: 1
-				}])).some((e) => e.id === id && topLevelMessage(e, channel) && providerLinks(e).some((l) => l.url === item.url))) setRows((rows) => [{
+				const message = await readTopLevelMessage(session, channel, id);
+				if (message && providerLinks(message).some((l) => l.url === item.url)) setRows((rows) => [{
 					thread: id,
 					link: item
 				}, ...rows.filter((row) => row.link.url !== item.url)]);
@@ -3804,13 +3804,7 @@ function createConversationViews(rt, { OpenThreadButton, useServiceKeys }) {
 		useEffect(() => {
 			if (!session || !isHex64(threadRootId)) return;
 			let live = true;
-			readConfirmedReviews(session, [{
-				kinds: [9],
-				ids: [threadRootId],
-				"#h": [channelId],
-				limit: 1
-			}]).then((events) => {
-				const anchor = events.find((event) => event.id === threadRootId && topLevelMessage(event, channelId));
+			readTopLevelMessage(session, channelId, threadRootId).then((anchor) => {
 				if (live && anchor && (parseReviewOpen(anchor, channelId) || roles(anchor).includes("review-thread"))) setSeen({
 					intent,
 					anchor
@@ -5515,13 +5509,8 @@ function createPanels(rt, { Workspace, ProviderReview, useArtifactEvents, useSer
 		useReviewStyles();
 		useEffect(() => {
 			let live = true;
-			if (session && channel && isHex64(thread)) readConfirmedReviews(session, [{
-				kinds: [9],
-				ids: [thread],
-				"#h": [channel],
-				limit: 1
-			}]).then((events) => {
-				const link = providerLinks(events.find((event) => event.id === thread && topLevelMessage(event, channel))).find((l) => providerTarget(l) === target);
+			if (session && channel && isHex64(thread)) readTopLevelMessage(session, channel, thread).then((root) => {
+				const link = providerLinks(root).find((l) => providerTarget(l) === target);
 				if (live) setVerified({
 					intent,
 					link

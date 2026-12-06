@@ -1,7 +1,7 @@
 // Reviews in Buzz's conversations: the review activity beside a thread's messages, the review card above a review
 // thread's composer, and the readable rendition of a visual feedback message.
 import { REVIEW_PROTOCOL, REVIEW_THREAD, isHex64 } from "./constants";
-import { channelTag, markedId, readConfirmedReviews, reviewUpdateFilters, reviewsInThread, topLevelMessage } from "./discovery";
+import { channelTag, markedId, readConfirmedReviews, readTopLevelMessage, reviewUpdateFilters, reviewsInThread } from "./discovery";
 import { roles, tag } from "./events";
 import { navigation, panels, type AccessoryProps } from "./host";
 import { reviewModel } from "./model";
@@ -74,8 +74,7 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
     useEffect(() => {
       if (!session || !isHex64(threadRootId)) return;
       let live = true;
-      readConfirmedReviews(session, [{ kinds: [9], ids: [threadRootId], "#h": [channelId], limit: 1 }]).then((events) => {
-        const anchor = events.find((event) => event.id === threadRootId && topLevelMessage(event, channelId));
+      readTopLevelMessage(session, channelId, threadRootId).then((anchor) => {
         if (live && anchor && (parseReviewOpen(anchor, channelId) || roles(anchor).includes(REVIEW_THREAD))) setSeen({ intent, anchor });
         else if (live && anchor) setSeen({ intent, links: providerLinks(anchor) });
       }, () => {});

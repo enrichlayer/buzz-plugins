@@ -250,6 +250,11 @@ function publicConversationRoot(event: ChannelEvent | null | undefined, channel:
 export function topLevelMessage(event: ChannelEvent | null | undefined, channel: string | null) {
   return event?.kind === 9 && publicConversationRoot(event, channel);
 }
+/** A channel's top-level message, read by its id; undefined when the relay has no such message. */
+export async function readTopLevelMessage(session: ReviewReader, channel: string, id: string) {
+  return (await readConfirmedReviews(session, [{ kinds: [9], ids: [id], "#h": [channel], limit: 1 }]))
+    .find((event) => event.id === id && topLevelMessage(event, channel));
+}
 
 /** The review's fields that decide who may start its thread. */
 type ThreadStarters = Parameters<typeof reviewActors>[0] & Readonly<{ changeAuthor: string | null; owner: string | null }>;
@@ -350,8 +355,9 @@ export async function resolveReviewThread(session: ReviewReader, root: SignedEve
 
 // Resolve a native thread without matching user prose or claiming every ordinary message.
 export async function reviewsInThread(session: ReviewReader, channel: string, threadId: string, servicePubkeys: Iterable<string> = SERVICE_KEYS, knownAnchor: SignedEvent | null = null): Promise<ThreadReview[]> {
-  const [anchor] = (knownAnchor ? [knownAnchor] : await readConfirmedReviews(session, [{ kinds: [9], ids: [threadId], "#h": [channel], limit: 1 }]))
-    .filter((event) => event.id === threadId && topLevelMessage(event, channel));
+  const anchor = knownAnchor
+    ? knownAnchor.id === threadId && topLevelMessage(knownAnchor, channel) ? knownAnchor : undefined
+    : await readTopLevelMessage(session, channel, threadId);
   if (!anchor) return [];
   let ids: string[] = [];
   const reviewId = markedId(anchor, "review");

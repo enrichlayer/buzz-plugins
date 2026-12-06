@@ -1,7 +1,7 @@
 // The panels Reviews adds to Buzz: a review beside its discussion thread, a provider's review, and the feed of
 // reviews requested from you.
 import { REVIEW_PANEL_ROUTE, isHex64 } from "./constants";
-import { channelTag, readConfirmedReviews, readReviewById, readReviewDecisionFeed, resolveReviewThread, topLevelMessage } from "./discovery";
+import { channelTag, readReviewById, readReviewDecisionFeed, readTopLevelMessage, resolveReviewThread } from "./discovery";
 import { tag } from "./events";
 import { navigation, type DecisionFeedProps, type PanelProps } from "./host";
 import { providerLinks, providerTarget, type ForgeLink } from "./provider";
@@ -69,8 +69,7 @@ export function createPanels(rt: ReviewRuntime, { Workspace, ProviderReview, use
     useEffect(() => {
       let live = true;
       if (session && channel && isHex64(thread)) {
-        readConfirmedReviews(session, [{ kinds: [9], ids: [thread], "#h": [channel], limit: 1 }]).then(events => {
-          const root = events.find(event => event.id === thread && topLevelMessage(event, channel));
+        readTopLevelMessage(session, channel, thread).then(root => {
           const link = providerLinks(root).find(l => providerTarget(l) === target);
           if (live) setVerified({ intent, link });
         }, () => { if (live) setVerified({ intent }); });
