@@ -50,19 +50,20 @@ const post = (id, pubkey, content, minutesAgo) => ({ id, pubkey, kind: 9, create
 const standup = (blockers = "None") => "**Today**\nShip the roster\n\n**Blockers**\n" + blockers;
 
 /** A ready session in a community, with one standups channel (team-daily) and these members, profiles and posts. */
-function makeSession({ members = [VIEWER, "pk-bo", "pk-cy"], names = { [VIEWER]: "Ana Ruiz", "pk-bo": "Bo Lind", "pk-cy": "Cy Moss" }, read = async () => [], viewer = VIEWER } = {}) {
-  const profiles = new Map(Object.entries(names).map(([key, name]) => [key, { name }]));
+function makeSession({ members = [VIEWER, "pk-bo", "pk-cy"], names = { [VIEWER]: "Ana Ruiz", "pk-bo": "Bo Lind", "pk-cy": "Cy Moss" }, read = async () => [], viewer = VIEWER, pictures = {}, media } = {}) {
+  const profiles = new Map(Object.entries(names).map(([key, name]) => [key, pictures[key] ? { name, picture: pictures[key] } : { name }]));
   const channels = { channels: [{ id: DAILY, name: "team-daily", members, viewerMembership: { joined: true } }] };
   return {
     viewer,
     channels: { list: () => channels, subscribeList: nothing, ensureList() {} },
     profiles: { subscribe: nothing, snapshot: () => profiles, ensure: () => Promise.resolve() },
     read,
+    ...(media ? { media } : {}),
   };
 }
 
 /** Activates the plugin; returns its registrations and what it asked of navigation and panels. */
-function activate({ connection, panels = "default", host = {}, navigation } = {}) {
+function activate({ connection, panels = "default", host = {}, navigation, ui } = {}) {
   const cleanups = [];
   const contributions = {};
   const pages = {};
@@ -79,6 +80,7 @@ function activate({ connection, panels = "default", host = {}, navigation } = {}
     navigation: navigation ?? { open: async (target) => { opened.push(target); return { status: "opened" }; } },
     host,
   };
+  if (ui) ctx.reflect = { get: (name) => (name === "ui" ? ui : undefined) };
   if (panels === "default") ctx.panels = { register: (p) => { registered[p.id] = p; }, requestOpen: (request) => { requests.push(request); return true; } };
   else if (panels) ctx.panels = { ...panels, register: panels.register ?? ((p) => { registered[p.id] = p; }) };
   plugin.apply(ctx);
@@ -153,8 +155,8 @@ test("Today panel: registered once as a kept, addressable panel for its own targ
   const connection = { status: "ready", scope: SCOPE, session: makeSession() };
   const { registered } = activate({ connection });
   const today = registered.today;
-  assert.deepEqual(Object.keys(today).sort(), ["addressable", "component", "id", "keepOpen", "matches", "title"]);
-  assert.deepEqual([today.id, today.title, today.keepOpen, today.addressable], ["today", "Standups", true, true]);
+  assert.deepEqual(Object.keys(today).sort(), ["addressable", "channelLauncher", "channelPlacement", "component", "id", "keepOpen", "matches", "title"]);
+  assert.deepEqual([today.id, today.title, today.keepOpen, today.addressable, today.channelPlacement], ["today", "Standups", true, true, "tab"]);
   assert.equal(today.matches(TARGET), true);
   assert.equal(today.matches("enrichlayer.standups:other"), false);
   assert.deepEqual(Object.keys(activate({ connection: undefined }).registered), [], "no relay: no panel");
@@ -297,4 +299,107 @@ test("the Standups page and the Today panel show the same people from the same d
   assert.equal(side.container.querySelector(".el-today-head p").textContent, "2 of 3 checked in");
   await page.unmount();
   await side.unmount();
+});
+
+/** The avatars of a panel's rows: each one's initial (while shown) and its picture's source and state. */
+const avatars = (root) => [...root.querySelectorAll(".el-today-avatar")].map((avatar) => {
+  const img = avatar.querySelector("img");
+  return [avatar.textContent, img ? img.getAttribute("src") : null, img ? img.className : null];
+});
+const NOBODY_PICTURES = { [VIEWER]: "https://pics.test/ana.png", "pk-bo": "http://pics.test/bo.png" };
+
+test("Today panel: profile pictures from Buzz's media address, with the initial until they load", async () => {
+  const media = (url, size) => (url.startsWith("https://") && size === "small" ? url + "?small" : undefined);
+  const run = await panel({ status: "ready", scope: SCOPE, session: makeSession({ pictures: NOBODY_PICTURES, media }) });
+  const root = run.view.container;
+  // Ana's https picture through session.media; Bo's http picture is one Buzz cannot load; Cy has none.
+  assert.deepEqual(avatars(root), [["A", "https://pics.test/ana.png?small", "el-today-picture"], ["B", null, null], ["C", null, null]]);
+  const img = root.querySelector("img");
+  assert.deepEqual([img.getAttribute("alt"), img.getAttribute("referrerpolicy"), img.closest("[aria-hidden]") !== null], ["", "no-referrer", true]);
+  await act(async () => img.dispatchEvent(new window.Event("load")));
+  assert.deepEqual(avatars(root)[0], ["", "https://pics.test/ana.png?small", "el-today-picture el-today-loaded"]);
+  await run.view.unmount();
+});
+
+test("Today panel: the initial stays where a picture fails to load, Buzz refuses it, or there is no session.media and it is not https", async () => {
+  const failing = await panel({ status: "ready", scope: SCOPE, session: makeSession({ pictures: NOBODY_PICTURES, media: (url) => url }) });
+  await act(async () => failing.view.container.querySelector("img").dispatchEvent(new window.Event("error")));
+  assert.deepEqual(avatars(failing.view.container)[0], ["A", null, null]);
+  await failing.view.unmount();
+  const throwing = await panel({ status: "ready", scope: SCOPE, session: makeSession({ pictures: NOBODY_PICTURES, media: () => { throw new Error("closed"); } }) });
+  assert.deepEqual(avatars(throwing.view.container).map((a) => a[1]), [null, null, null]);
+  await throwing.view.unmount();
+  const older = await panel({ status: "ready", scope: SCOPE, session: makeSession({ pictures: NOBODY_PICTURES }) });
+  assert.deepEqual(avatars(older.view.container).map((a) => a[1]), ["https://pics.test/ana.png", null, null]);
+  await older.view.unmount();
+});
+
+test("Today panel: a managed row with no Buzz profile keeps its initial", async () => {
+  const scope = MANAGED_ORIGIN + ":" + VIEWER;
+  const roster = { channel: DAILY, date: "2026-12-05", rows: [
+    { id: "ana", keys: [VIEWER], name: "Ana Ruiz" },
+    { id: "zed", keys: ["pk-zed"], name: "Zed Quinn", picture: "https://pics.test/not-from-a-profile.png" },
+  ] };
+  const run = await panel({ status: "ready", scope, session: makeSession({ pictures: NOBODY_PICTURES, media: (url) => url }) },
+    { host: { runCommand: async () => JSON.stringify(roster) } });
+  assert.deepEqual(avatars(run.view.container), [["A", "https://pics.test/ana.png", "el-today-picture"], ["Z", null, null]]);
+  await run.view.unmount();
+});
+
+/** The header button drawn for a channel. */
+async function launcher(run, { channelId = DAILY, scope = SCOPE, pressed = false } = {}) {
+  const toggled = [];
+  const context = { scope, channelId, channelName: "team-daily", viewer: VIEWER, relayUrl: "wss://community.test" };
+  const view = await render(h(run.registered.today.channelLauncher, { context, pressed, toggle: (target) => toggled.push(target),
+    available: () => true, canOpen: () => true, open: () => true }));
+  return { view, toggled };
+}
+
+test("header button: on the standups channel only, pressed while the panel is open, toggling the panel", async () => {
+  const run = activate({ connection: { status: "ready", scope: SCOPE, session: makeSession() } });
+  const closed = await launcher(run);
+  const button = closed.view.container.querySelector("button");
+  assert.deepEqual([button.getAttribute("aria-label"), button.getAttribute("aria-expanded"), button.title], ["See who has checked in", "false", "See who has checked in"]);
+  assert.equal(button.className, "el-today-launcher");
+  await click(button);
+  assert.deepEqual(closed.toggled, [TARGET]);
+  const open = await launcher(run, { pressed: true });
+  const pressedButton = open.view.container.querySelector("button");
+  assert.deepEqual([pressedButton.getAttribute("aria-label"), pressedButton.getAttribute("aria-expanded")], ["Hide who has checked in", "true"]);
+  const other = await launcher(run, { channelId: "chan-random" });
+  assert.equal(other.view.container.innerHTML, "", "no button on another channel");
+  const elsewhere = await launcher(run, { scope: "https://other.test:" + VIEWER });
+  assert.equal(elsewhere.view.container.innerHTML, "", "no button for another community's header");
+  for (const shown of [closed, open, other, elsewhere]) await shown.view.unmount();
+});
+
+test("header button: Buzz's ui.Button where the host has one, ghost when closed and subtle when pressed", async () => {
+  const props = [];
+  const Button = (p) => { props.push(p); return h("button", { type: "button", "data-ui": "", onClick: p.onClick }, p.children); };
+  const run = activate({ connection: { status: "ready", scope: SCOPE, session: makeSession() }, ui: { Button } });
+  const closed = await launcher(run);
+  const open = await launcher(run, { pressed: true });
+  assert.deepEqual(props.map((p) => [p.variant, p.size, p["aria-label"], p.title]), [
+    ["ghost", "sm", "See who has checked in", "See who has checked in"],
+    ["subtle", "sm", "Hide who has checked in", "Hide who has checked in"]]);
+  await click(closed.view.container.querySelector("[data-ui]"));
+  assert.deepEqual(closed.toggled, [TARGET]);
+  await closed.view.unmount();
+  await open.view.unmount();
+});
+
+test("header button: a Buzz that refuses or lacks channel launchers still gets the panel, and Today still opens it", async () => {
+  const registered = {};
+  const requests = [];
+  const panels = {
+    register: (p) => { if (p.channelLauncher) throw new Error("unknown field"); registered[p.id] = p; },
+    requestOpen: (request) => { requests.push(request); return true; },
+  };
+  const connection = { status: "ready", scope: SCOPE, session: makeSession() };
+  const run = activate({ connection, panels });
+  assert.deepEqual(Object.keys(registered.today).sort(), ["addressable", "component", "id", "keepOpen", "matches", "title"]);
+  const view = await render(h(run.contributions["daily-form"].component, { session: connection.session, scope: SCOPE, channelId: DAILY }));
+  await click([...view.container.querySelectorAll(".el-daily-tools > button")].at(-1));
+  assert.deepEqual(requests, [{ target: TARGET, channelId: DAILY }]);
+  await view.unmount();
 });

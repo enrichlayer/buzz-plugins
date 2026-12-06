@@ -13,7 +13,7 @@ import type { ClaimedMessage } from "./standard/shared-slots";
 import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY } from "./standard/shared-slots";
 import { readStored, writeStored } from "./standard/storage";
 import { CSS, STANDUPS_NATIVE_CSS, TODAY_PANEL_CSS, styles } from "./styles";
-import { openToday, registerTodayPanel } from "./today-panel";
+import { openToday, peoplePath, registerTodayPanel } from "./today-panel";
 import type { CheckInStatus, HostChannel, HostContext, HostMessage, RelaySession } from "./types";
 import { listIncludes } from "./types";
 
@@ -154,8 +154,7 @@ export function apply(ctx: HostContext) {
         "M4 20l1-5L17 3l4 4L9 19z M14 6l4 4",()=>show(false),!checked),
       action("Check out","Mark your day complete",
         "M2 19h20 M6 16a6 6 0 0112 0 M12 2v5 M9 5l3 3 3-3 M3 10l2 2 M21 10l-2 2",()=>show(true),checked),
-      !status && conversation.ui?.Workspace && ctx.navigation && action("Today","See who has checked in",
-        "M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2 M13 7a4 4 0 11-8 0 4 4 0 018 0z M22 21v-2a4 4 0 00-3-3.87 M16 3.13a4 4 0 010 7.75",
+      !status && conversation.ui?.Workspace && ctx.navigation && action("Today","See who has checked in",peoplePath,
         () => openToday(ctx, dailyId)),
       h("dialog", { ref: dialog, className: "el-checkin", "aria-label": checkout ? "Check out" : "Daily standup",
         onCancel: (e: SyntheticEvent<HTMLDialogElement>) => { if (busy) e.preventDefault(); },

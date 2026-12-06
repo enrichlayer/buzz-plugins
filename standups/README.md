@@ -18,10 +18,14 @@ channel shows who has checked in and who has not, and a Standups page shows the 
 4. **Check out** asks you to confirm, then posts "Checked out" to the channel.
 5. **Today** opens the Today panel beside the channel, so you stay in the chat. It shows the day, how many people
    have checked in, and two lists: **Checked in**, in the order people checked in, with their check-in time (and
-   check-out time once they have checked out), and **Not yet**, by name. A warning mark next to a name means that
+   check-out time once they have checked out), and **Not yet**, by name. Each person shows their Buzz profile
+   picture, or their initial when they have none or it cannot be loaded. A warning mark next to a name means that
    person reported a blocker; hover it to read it. Click someone who checked in to see their standup in the channel;
    the panel stays open. Pressing **Today** again while the panel is open brings it forward. Where Buzz cannot open a
    panel there, **Today** opens the Standups page instead.
+
+   The standups channel's header also has a people button, as Buzz's Pinned button does: it opens and closes the
+   same panel and looks pressed while the panel is open. It appears on that channel only.
 6. The Standups page (in Buzz search) shows how many people checked in and out, the reported blockers, and
    **View team** for each person's check-in and check-out times, with a search box. The channel is shown below, and
    once you have checked in, its **Check in** reads **Update standup**.
@@ -63,7 +67,7 @@ The manifest asks for no network or file access. The plugin uses these Buzz serv
 - `navigation`: to open the Standups page from **Today** where the panel cannot open, and to show a standup in the
   channel when you click someone in the Today panel.
 - `host`: to run the `standup-roster` command.
-- `panels`: to add the Today panel and open it beside the standups channel.
+- `panels`: to add the Today panel, open it beside the standups channel, and add its button to that channel's header.
 
 ## What it stores and shares
 
@@ -73,6 +77,11 @@ which EL Hub reads.
 
 Your check-ins and check-outs are ordinary Buzz messages in the chosen channel, seen by its members. The helper reads
 Control Panel over your own cloudflared login; no token passes through Buzz.
+
+The Today panel shows people's profile pictures. Each one loads from the address Buzz gives for it (Buzz's own media
+address for pictures stored on the community's relay), or else straight from the https URL the person put in their
+Buzz profile, so that site sees the request, as it does when Buzz shows the picture itself. Nothing is sent with it
+(no referrer), and Standups keeps no copy.
 
 In Buzz's window, Standups and Enrich Layer's Linear plugin share two slots: Linear's issue preview, which Standups uses
 to draw issues, and Standups' check of whether a message is a standup, so Linear adds no previews of its own to it.
