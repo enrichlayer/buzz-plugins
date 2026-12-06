@@ -87,8 +87,8 @@ clear it and your key until you remove it; clearing does not remove what was sha
 repository:
 
 - `npm run build` builds `plugin.js`.
-- `npm run typecheck` checks the types.
-- `node --test enrich/*.test.mjs` runs the tests.
+- `npm run typecheck` checks the types, of the tests in `test/` too.
+- `npm test -- enrich` runs the tests in `test/`, which exercise the built `plugin.js`.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `src/api-types.ts` is generated from Enrich Layer's published API description (`npm run gen:api-types`); never edit

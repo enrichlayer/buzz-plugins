@@ -11,39 +11,68 @@ import {
   agentCompany, apply, ASK_AGENT_STORAGE, COMPANY_HISTORY_STORAGE, COMPANY_URL, companyLookupEvent, companyPageUrl, companyProfileRequest, companyProfileSections,
   companyProfileSummary, createCompanyHistory, fitCompanyHistory, KEY_STORAGE, lookupCompanyProfile, MAX_AGE_SECONDS, parseCompanyLookupEvent, pickCompany,
   HISTORY_STORAGE, TEAM_EVENT_MAX_BYTES, TEAM_KIND, TEAM_LOOKUP_D, TEAM_SHARING_STORAGE, createBackoff,
-} from "../plugin.js";
+} from "./plugin.ts";
+import { anchorElement, answered, host, htmlElement, listed, parsed, present, requestHost } from "./support.ts";
+import type { HostRequest } from "@buzz/author";
+import type { CompanyEntry, CompanyProfile, OutboxInput } from "../src/types.ts";
+import type { NoticeContent } from "../src/standard/host.ts";
+import type { Accessory, FakeEvent, ReadFilters, Registered, RegisteredPanel, Reply, SavedCompany, Tool } from "./support.ts";
+/** What enrich_company answers, as far as these tests read it. */
+type CompanyAnswer = Readonly<{ source: string; profile?: Readonly<{ name: string }>; companies: readonly object[]; note?: string; profileMessage?: string }>;
+
+/** Why a lookup failed, as the tests read an EnrichError. */
+type Failure = Readonly<{ kind: string; message: string; creditCost?: number; retryAt?: number }>;
+/** A company shared with the team (a relay event's content), as far as these tests read it. */
+type SharedCompany = Readonly<{
+  kind: string; summarized?: boolean;
+  profile: Readonly<{
+    name: string; description: string; activities?: object; similarCompanies?: object;
+    contactInformation: Readonly<{ emails?: object; phoneNumbers?: object }>;
+    companySize: Readonly<{ employeeCount: number }>;
+    funding: Readonly<{ rounds: readonly object[]; summary: Readonly<{ roundsCount: number }> }>;
+  }>;
+}>;
+/** What agentCompany gives the agent, as far as these tests read it. */
+type AgentCompany = Readonly<{
+  name: string; website: string; size: string; postsOmitted?: number;
+  profile: Readonly<{
+    activities: Readonly<{ posts: readonly object[] }>;
+    companySize: Readonly<{ employeeCount: number; employeeCountOverTime: readonly object[] }>;
+    socialPresence: Readonly<{ followerCountOverTime: readonly object[] }>;
+  }>;
+}>;
 
 {
   const boot = new JSDOM("<!doctype html><html><body></body></html>");
-  globalThis.window = boot.window;
-  globalThis.document = boot.window.document;
+  Object.assign(globalThis, { window: boot.window, document: boot.window.document });
   globalThis.navigator ??= boot.window.navigator;
 }
 const { createRoot } = await import("react-dom/client");
-delete globalThis.window;
-delete globalThis.document;
+Reflect.deleteProperty(globalThis, "window");
+Reflect.deleteProperty(globalThis, "document");
 
 const h = React.createElement;
-const PROFILE = JSON.parse(readFileSync(new URL("./fixtures/company-full.json", import.meta.url), "utf8"));
+// a fixture recorded from the API: a CompanyProfile
+const PROFILE = JSON.parse(readFileSync(new URL("./fixtures/company-full.json", import.meta.url), "utf8")) as CompanyProfile;
 const PAGE = "https://www.example.com/company/brightline-robotics";
 const ME = "a".repeat(64);
 const ALICE = "b".repeat(64);
 /** A logo endpoint result: the company page URL under a key of the response's own (any key; found by its shape). */
-const RESULT = { companyName: "Brightline Robotics", logoUrl: "https://logos.example.com/brightline.png", domain: { resolved: "brightline.example", original: "brightline.example", alternatives: [] },
+const RESULT: Readonly<Record<string, unknown>> = { companyName: "Brightline Robotics", logoUrl: "https://logos.example.com/brightline.png", domain: { resolved: "brightline.example", original: "brightline.example", alternatives: [] },
   industry: "Robotics", employeeCount: 140, location: "Pittsburgh", networkPageUrl: PAGE };
 const COMPANY = pickCompany(RESULT);
-const dOf = (event) => event.tags.find((tag) => tag[0] === "d")?.[1];
+const dOf = (event: FakeEvent) => present(event.tags).find((tag) => tag[0] === "d")?.[1];
 
 function memoryStorage() {
-  const data = new Map();
-  return { getItem: (key) => (data.has(key) ? data.get(key) : null), setItem: (key, value) => { data.set(key, String(value)); }, removeItem: (key) => { data.delete(key); } };
+  const data = new Map<string, string>();
+  return { getItem: (key: string) => (data.has(key) ? data.get(key) ?? null : null), setItem: (key: string, value: unknown) => { data.set(key, String(value)); }, removeItem: (key: string) => { data.delete(key); } };
 }
-const fakeHost = (respond) => {
-  const requests = [];
-  return { requests, request: async (req) => { requests.push(req); return respond(req); } };
+const fakeHost = (respond: (req: HostRequest) => unknown) => {
+  const requests: HostRequest[] = [];
+  return { requests, request: async (req: HostRequest) => { requests.push(req); return respond(req); } };
 };
 /** The logo endpoint finds the company; the Company API answers `company` (a status and body) with 1 credit. */
-const api = (company = () => ({ status: 200, body: JSON.stringify(PROFILE) })) => (req) => {
+const api = (company: (req: HostRequest) => Reply = () => ({ status: 200, body: JSON.stringify(PROFILE) })) => (req: HostRequest) => {
   const url = new URL(req.url);
   if (url.pathname === "/v3/company/logo") return { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "0" }, body: JSON.stringify(url.searchParams.get("q") === "brightline.example" ? [RESULT] : []) };
   if (url.pathname === "/v3/company/search") return { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "0" }, body: "[]" };
@@ -67,27 +96,27 @@ test("request: GET /v3/company?url=<page> with every optional section, any cache
   for (const section of ["fundingData", "exitData", "acquisitions", "extra", "activities"]) assert.equal(url.searchParams.get(section), "include", section);
   assert.equal(url.searchParams.get("maxAgeSeconds"), String(MAX_AGE_SECONDS));
   assert.equal(new URL(companyProfileRequest("sk_test", PAGE, { fresh: true }).url).searchParams.get("maxAgeSeconds"), "0");
-  assert.equal(request.headers.Authorization, "Bearer sk_test");
+  assert.equal(present(request.headers).Authorization, "Bearer sk_test");
 });
 
 test("lookupCompanyProfile: the profile with its credits and time; 400, 404, 409 and 429 as for a person", async () => {
   let t = 1_000;
   const now = () => (t += 900);
-  const found = await lookupCompanyProfile(fakeHost(api()), "sk_test", PAGE, { now });
+  const found = await lookupCompanyProfile(requestHost(fakeHost(api())), "sk_test", PAGE, { now });
   assert.equal(found.profile.name, "Brightline Robotics");
   assert.equal(found.creditCost, 1);
   assert.equal(found.durationMs, 900);
-  const fail = (status, description) => lookupCompanyProfile(fakeHost(api(() => ({ status, body: JSON.stringify({ description }) }))), "sk_test", PAGE);
-  await assert.rejects(fail(400, "Must be company or showcase URL"), (error) => error.kind === "bad-input" && /Must be company/.test(error.message));
-  await assert.rejects(fail(404), (error) => error.kind === "not-found" && error.message === "Company not found." && error.creditCost === 1);
-  await assert.rejects(fail(409), (error) => error.kind === "stale");
-  await assert.rejects(fail(403, "Insufficient credits"), (error) => error.kind === "credits");
+  const fail = (status: number, description?: string) => lookupCompanyProfile(requestHost(fakeHost(api(() => ({ status, body: JSON.stringify({ description }) })))), "sk_test", PAGE);
+  await assert.rejects(fail(400, "Must be company or showcase URL"), (error: Failure) => error.kind === "bad-input" && /Must be company/.test(error.message));
+  await assert.rejects(fail(404), (error: Failure) => error.kind === "not-found" && error.message === "Company not found." && error.creditCost === 1);
+  await assert.rejects(fail(409), (error: Failure) => error.kind === "stale");
+  await assert.rejects(fail(403, "Insufficient credits"), (error: Failure) => error.kind === "credits");
   const backoff = createBackoff();
-  await assert.rejects(lookupCompanyProfile(fakeHost(api(() => ({ status: 429, body: "{}" }))), "sk_test", PAGE, { backoff }), (error) => error.kind === "rate-limit" && Number.isFinite(error.retryAt));
+  await assert.rejects(lookupCompanyProfile(requestHost(fakeHost(api(() => ({ status: 429, body: "{}" })))), "sk_test", PAGE, { backoff }), (error: Failure) => error.kind === "rate-limit" && Number.isFinite(error.retryAt));
   const host = fakeHost(api());
-  await assert.rejects(lookupCompanyProfile(host, "sk_test", PAGE, { backoff }), (error) => error.kind === "rate-limit");
+  await assert.rejects(lookupCompanyProfile(requestHost(host), "sk_test", PAGE, { backoff }), (error: Failure) => error.kind === "rate-limit");
   assert.equal(host.requests.length, 0, "nothing goes out during the backoff");
-  await assert.rejects(lookupCompanyProfile(host, "", PAGE), (error) => error.kind === "no-key");
+  await assert.rejects(lookupCompanyProfile(requestHost(host), "", PAGE), (error: Failure) => error.kind === "no-key");
 });
 
 test("company history: a full profile is kept with its credits and time; a later search keeps it; over the cap older profiles give way first", () => {
@@ -97,45 +126,45 @@ test("company history: a full profile is kept with its credits and time; a later
   const entry = companies.putProfile(COMPANY, PROFILE, 2, { creditCost: 1, durationMs: 1_100 });
   assert.deepEqual([entry.profileAt, entry.creditCost, entry.profileDurationMs, entry.durationMs], [2, 1, 1_100, 300]);
   companies.put(COMPANY, 3);
-  const reread = createCompanyHistory(storage).get("company:brightline.example");
-  assert.equal(reread.profile.name, "Brightline Robotics", "a search after the profile keeps it");
+  const reread = present(createCompanyHistory(storage).get("company:brightline.example"));
+  assert.equal(present(reread.profile).name, "Brightline Robotics", "a search after the profile keeps it");
   assert.equal(reread.creditCost, 1);
 
-  const other = (i) => ({ key: `company:c${i}.example`, at: 10 - i, company: { ...COMPANY, name: `C${i}`, domain: { resolved: `c${i}.example`, original: "", alternatives: [] } }, profile: PROFILE, profileAt: 10 - i });
+  const other = (i: number): CompanyEntry => ({ key: `company:c${i}.example`, at: 10 - i, company: { ...COMPANY, name: `C${i}`, domain: { resolved: `c${i}.example`, original: "", alternatives: [] } }, profile: PROFILE, profileAt: 10 - i });
   const entries = [other(0), other(1), other(2)];
   const size = JSON.stringify(entries).length;
   const trimmed = fitCompanyHistory(entries, size - 3_000);
   assert.equal(trimmed.length, 3);
-  assert.ok(trimmed[0].profile.activities, "the newest keeps its posts");
+  assert.ok(present(trimmed[0].profile).activities, "the newest keeps its posts");
   assert.equal(trimmed[2].activitiesTrimmed, true, "the oldest gives up its posts first");
   const tight = fitCompanyHistory(entries, JSON.stringify(other(0)).length + 1_000);
-  assert.equal(tight[0].profile.name, "Brightline Robotics");
+  assert.equal(present(tight[0].profile).name, "Brightline Robotics");
   assert.ok(tight.slice(1).every((item) => !item.profile && item.profileTrimmed), "older ones keep only the free summary");
   assert.deepEqual(fitCompanyHistory([other(0)], 100), []);
 });
 
 test("sharing: the team copy has no emails, phone numbers or posts; too big for the relay, only the summary fields", () => {
-  const entry = { key: "company:brightline.example", at: 5, company: COMPANY, profile: PROFILE, profileAt: 5, profileDurationMs: 900 };
-  const input = companyLookupEvent(entry, "page");
+  const entry: CompanyEntry = { key: "company:brightline.example", at: 5, company: COMPANY, profile: PROFILE, profileAt: 5, profileDurationMs: 900 };
+  const input = present(companyLookupEvent(entry, "page"));
   assert.equal(input.kind, TEAM_KIND);
   assert.equal(dOf(input), `${TEAM_LOOKUP_D}company:brightline.example`);
-  const body = JSON.parse(input.content);
+  const body = parsed<SharedCompany>(input.content);
   assert.equal(body.kind, "company");
   assert.equal(body.profile.activities, undefined);
   assert.equal(body.profile.contactInformation.emails, undefined);
   assert.equal(body.profile.contactInformation.phoneNumbers, undefined);
   assert.equal(body.profile.funding.rounds.length, 2);
-  const parsed = parseCompanyLookupEvent({ ...input, pubkey: ALICE, created_at: 1 });
-  assert.deepEqual([parsed.key, parsed.company.name, parsed.summarized, parsed.durationMs, parsed.pubkey], ["company:brightline.example", "Brightline Robotics", false, 900, ALICE]);
+  const parsedEvent = present(parseCompanyLookupEvent({ ...input, pubkey: ALICE, created_at: 1 }));
+  assert.deepEqual([parsedEvent.key, parsedEvent.company.name, parsedEvent.summarized, parsedEvent.durationMs, parsedEvent.pubkey], ["company:brightline.example", "Brightline Robotics", false, 900, ALICE]);
 
   const huge = { ...PROFILE, similarCompanies: Array.from({ length: 400 }, (_, i) => ({ name: `Similar ${i}`, industries: [{ value: "Robotics", primary: true }], location: { city: "Somewhere far away" } })) };
-  const trimmed = companyLookupEvent({ ...entry, profile: huge }, "page");
+  const trimmed = present(companyLookupEvent({ ...entry, profile: huge }, "page"));
   assert.ok(new TextEncoder().encode(JSON.stringify(trimmed)).byteLength <= TEAM_EVENT_MAX_BYTES);
-  const short = JSON.parse(trimmed.content);
+  const short = parsed<SharedCompany>(trimmed.content);
   assert.equal(short.summarized, true);
   assert.equal(short.profile.similarCompanies, undefined);
   assert.deepEqual([short.profile.name, short.profile.description, short.profile.companySize.employeeCount, short.profile.funding.summary.roundsCount], ["Brightline Robotics", PROFILE.description, 140, 3]);
-  assert.equal(parseCompanyLookupEvent({ ...trimmed, pubkey: ALICE }).summarized, true);
+  assert.equal(present(parseCompanyLookupEvent({ ...trimmed, pubkey: ALICE })).summarized, true);
   assert.equal(parseCompanyLookupEvent({ ...input, pubkey: "nope" }), null);
 });
 
@@ -147,18 +176,18 @@ test("panel content: header and sections in order; empty sections hidden; never 
   const sections = companyProfileSections(PROFILE);
   assert.deepEqual(sections.map((section) => section.title), ["About", "Details", "Headcount", "Offices", "Funding", "Acquisitions", "Exits", "Similar companies", "Affiliated companies", "Posts", "Followers"]);
   const by = Object.fromEntries(sections.map((section) => [section.title, section]));
-  assert.match(by.Headcount.text, /140 employees · \+21% in a year/);
-  assert.equal(by.Headcount.series.length, 24);
-  assert.equal(by.Posts.collapsed, true);
-  assert.equal(by.Followers.text, "5,400 followers");
-  assert.deepEqual(by["Similar companies"].items.map((item) => item.open), ["company:shelfwise", "company:gridpick"]);
+  assert.match(present(present(by.Headcount).text), /140 employees · \+21% in a year/);
+  assert.equal(present(present(by.Headcount).series).length, 24);
+  assert.equal(present(by.Posts).collapsed, true);
+  assert.equal(present(by.Followers).text, "5,400 followers");
+  assert.deepEqual(present(present(by["Similar companies"]).items).map((item) => item.open), ["company:shelfwise", "company:gridpick"]);
   assert.doesNotMatch(JSON.stringify([s, sections]), /\/company\/|examplenet/i);
   assert.deepEqual(companyProfileSections({ name: "Bare" }), [], "nothing beyond the header: no sections");
   assert.deepEqual(companyProfileSections({ name: "Thin", description: "Makes things.", funding: { rounds: [] }, locations: [] }).map((section) => section.title), ["About"]);
 });
 
 test("agentCompany: compact, posts and series cut, no images, page links or network-named fields", () => {
-  const out = agentCompany(PROFILE, COMPANY);
+  const out = answered<AgentCompany>(agentCompany(PROFILE, COMPANY));
   assert.deepEqual([out.name, out.website, out.size], ["Brightline Robotics", "https://brightline.example/", "140 employees"]);
   assert.equal(out.profile.activities.posts.length, 20);
   assert.equal(out.postsOmitted, 10);
@@ -171,65 +200,68 @@ test("agentCompany: compact, posts and series cut, no images, page links or netw
 
 // ---- The plugin, against fakes of Buzz's APIs ----
 
-function fakeRelay(events = []) {
+function fakeRelay(events: readonly FakeEvent[] = []) {
   let clock = 1_800_000_000;
-  const store = events.slice();
-  const sent = [];
-  const read = async (filters) => store.filter((event) => filters.some((filter) => (!filter.kinds || filter.kinds.includes(event.kind)) && (!filter.authors || filter.authors.includes(event.pubkey))
-    && (!filter["#d"] || filter["#d"].includes(dOf(event)))));
+  const store: FakeEvent[] = events.slice();
+  const sent: OutboxInput[] = [];
+  const read = async (filters: ReadFilters) => store.filter((event) => filters.some((filter) => (!filter.kinds || listed(filter.kinds, event.kind)) && (!filter.authors || listed(filter.authors, event.pubkey))
+    && (!filter["#d"] || listed(filter["#d"], dOf(event)))));
   return { sent, session: { viewer: ME, read, readRemote: read,
-    outbox: { supports: (kind) => kind === TEAM_KIND, send: async (input) => { sent.push(input); store.push({ ...input, pubkey: ME, created_at: ++clock }); return "ok"; } } } };
+    outbox: { supports: (kind: number) => kind === TEAM_KIND, send: async (input: OutboxInput) => { sent.push(input); store.push({ ...input, pubkey: ME, created_at: ++clock }); return "ok"; } } } };
 }
-function fakeBuzz({ relay = fakeRelay(), respond = api(), notice = async () => "lookup" } = {}) {
-  const registered = { panels: [], accessories: [], tools: {} };
-  const requests = [];
-  const opened = [];
-  const notices = [];
-  const navigated = [];
+/** How a test sets up the fake Buzz: its relay, how the host answers, and how the owner answers a notice. */
+type FakeOptions = Readonly<{ relay?: ReturnType<typeof fakeRelay>; respond?: (req: HostRequest) => unknown; notice?: (content: NoticeContent) => Promise<string | undefined> }>;
+function fakeBuzz({ relay = fakeRelay(), respond = api(), notice = async () => "lookup" }: FakeOptions = {}) {
+  const registered: Pick<Registered, "panels" | "accessories" | "tools"> = { panels: [], accessories: [], tools: {} };
+  const requests: HostRequest[] = [];
+  const opened: Readonly<{ target: string }>[] = [];
+  const notices: NoticeContent[] = [];
+  const navigated: Readonly<{ params?: Readonly<Record<string, string>> }>[] = [];
   const ctx = {
     react: React,
     effect: () => {},
-    host: { request: async (req) => { requests.push(req); return respond(req); } },
+    host: { request: async (req: HostRequest) => { requests.push(req); return respond(req); } },
     relay: { subscribe: () => () => {}, snapshot: () => ({ status: "ready", scope: "community:me", session: relay.session }) },
-    agents: { addTool: (tool) => { registered.tools[tool.name] = tool; }, addInstructions: () => {} },
+    agents: { addTool: (tool: Tool) => { registered.tools[tool.name] = tool; }, addInstructions: () => {} },
     pages: { register: () => {} },
-    panels: { register: (panel) => registered.panels.push(panel), requestOpen: (request) => { opened.push(request); return true; }, useTabTitle: () => {} },
-    conversation: { registerAccessory: (accessory) => registered.accessories.push(accessory) },
-    navigation: { open: async (target) => { navigated.push(target); return { ok: true }; } },
-    reflect: { get: (name) => (name === "notices" ? { show: async (content) => { notices.push(content); return notice(content); } } : undefined) },
+    panels: { register: (panel: RegisteredPanel) => registered.panels.push(panel), requestOpen: (request: Readonly<{ target: string }>) => { opened.push(request); return true; }, useTabTitle: () => {} },
+    conversation: { registerAccessory: (accessory: Accessory) => registered.accessories.push(accessory) },
+    navigation: { open: async (target: Readonly<{ params?: Readonly<Record<string, string>> }>) => { navigated.push(target); return { ok: true }; } },
+    reflect: { get: (name: string) => (name === "notices" ? { show: async (content: NoticeContent) => { notices.push(content); return notice(content); } } : undefined) },
   };
   return { ctx, registered, requests, opened, relay, notices, navigated };
 }
 function installDom() {
   const dom = new JSDOM("<!doctype html><html><head></head><body><div id=root></div><div id=panel></div></body></html>", { url: "https://buzz.test/" });
-  const names = ["window", "document", "navigator", "HTMLElement", "Node", "Event", "MouseEvent", "KeyboardEvent", "getComputedStyle", "localStorage"];
+  const names = ["window", "document", "navigator", "HTMLElement", "Node", "Event", "MouseEvent", "KeyboardEvent", "getComputedStyle", "localStorage"] as const;
   const previous = Object.fromEntries(names.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
   for (const k of names) Object.defineProperty(globalThis, k, { value: k === "window" ? dom.window : dom.window[k], configurable: true, writable: true });
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   dom.window.localStorage.setItem(ASK_AGENT_STORAGE, "off");
   dom.window.localStorage.setItem(TEAM_SHARING_STORAGE, "on");
   dom.window.localStorage.setItem(KEY_STORAGE, "sk_test");
-  return { dom, restore() { for (const k of names) { if (previous[k]) Object.defineProperty(globalThis, k, previous[k]); else delete globalThis[k]; } dom.window.close(); } };
+  return { dom, restore() { for (const k of names) { if (previous[k]) Object.defineProperty(globalThis, k, previous[k]); else Reflect.deleteProperty(globalThis, k); } dom.window.close(); } };
 }
 const flush = () => act(async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0)); });
-const paths = (requests) => requests.map((r) => new URL(r.url).pathname);
-async function openPanel(buzz, dom, key) {
-  const panel = buzz.registered.panels.find((item) => item.matches(`enrichlayer.enrich.person:${key}`)) ?? buzz.registered.panels[0];
-  const root = createRoot(dom.window.document.getElementById("panel"));
+const paths = (requests: readonly HostRequest[]) => requests.map((r) => new URL(r.url).pathname);
+type Buzz = ReturnType<typeof fakeBuzz>;
+async function openPanel(buzz: Buzz, dom: JSDOM, key: string) {
+  const panel = present(buzz.registered.panels.find((item) => item.matches(`enrichlayer.enrich.person:${key}`)) ?? buzz.registered.panels[0]);
+  const root = createRoot(present(dom.window.document.getElementById("panel")));
   await act(async () => root.render(h(panel.component, { target: buzz.opened.at(-1)?.target ?? key, close: () => {} })));
   await flush();
-  const el = dom.window.document.getElementById("panel");
-  const click = async (selector) => { await act(async () => el.querySelector(selector).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }))); await flush(); };
+  const el = present(dom.window.document.getElementById("panel"));
+  const click = async (selector: string) => { await act(async () => present(el.querySelector(selector)).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }))); await flush(); };
   return { root, el, click };
 }
 /** Clicks [Enrich] after the company's link in a message (the inline link renderer, else the line under it). */
-async function clickEnrich(buzz, dom) {
-  apply(buzz.ctx);
-  const accessory = buzz.registered.accessories.find((item) => item.placement === "message");
-  const root = createRoot(dom.window.document.getElementById("root"));
+async function clickEnrich(buzz: Buzz, dom: JSDOM) {
+  apply(host(buzz.ctx));
+  const accessory = present(buzz.registered.accessories.find((item) => item.placement === "message"));
+  const root = createRoot(present(dom.window.document.getElementById("root")));
   await act(async () => root.render(h(accessory.component, { channelId: "chan-1", message: { id: "m1", content: "See https://brightline.example" }, canOpen: () => true, open: () => false })));
   await flush();
-  const button = dom.window.document.querySelector("[data-el-enrich-message] [data-company-button], [data-el-enrich-message] button");
+  const button = present(dom.window.document.querySelector("[data-el-enrich-message] [data-company-button], [data-el-enrich-message] button"));
   await act(async () => button.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
   await flush();
   return root;
@@ -246,16 +278,16 @@ test("flow: [Enrich] on a company link searches free, then gets the full profile
     assert.deepEqual(paths(buzz.requests), ["/v3/company/logo", "/v3/company"], "the panel asks nothing more");
     assert.equal(new URL(buzz.requests[1].url).searchParams.get("url"), PAGE);
     assert.ok(el.querySelector("[data-company-profile]"), "the full profile is shown");
-    assert.equal(el.querySelector("h1").textContent, "Brightline Robotics");
-    assert.equal(el.querySelector("[data-credits]").textContent, "Used 1 credit");
-    assert.match(el.querySelector("[data-duration]").textContent, /^Took \d/);
-    assert.deepEqual([...el.querySelectorAll("[data-section]")].map((s) => s.dataset.section),
+    assert.equal(present(el.querySelector("h1")).textContent, "Brightline Robotics");
+    assert.equal(present(el.querySelector("[data-credits]")).textContent, "Used 1 credit");
+    assert.match(present(el.querySelector("[data-duration]")).textContent, /^Took \d/);
+    assert.deepEqual([...el.querySelectorAll("[data-section]")].map((s) => htmlElement(s).dataset.section),
       ["About", "Details", "Headcount", "Offices", "Funding", "Acquisitions", "Exits", "Similar companies", "Affiliated companies", "Posts", "Followers"]);
     assert.equal(el.querySelector("[data-section=Posts] .el-enrich-entry"), null, "posts start collapsed");
     assert.ok(el.querySelector("[data-section=Headcount] svg[data-series='24']"), "the headcount line");
-    assert.equal([...el.querySelectorAll("a")].some((a) => /\/company\//.test(a.href)), false, "never a company page link");
-    const saved = JSON.parse(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE));
-    assert.equal(saved[0].profile.name, "Brightline Robotics");
+    assert.equal([...el.querySelectorAll("a")].map(anchorElement).some((a) => /\/company\//.test(a.href)), false, "never a company page link");
+    const saved = parsed<readonly SavedCompany[]>(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE));
+    assert.equal(present(saved[0].profile).name, "Brightline Robotics");
     assert.equal(saved[0].creditCost, 1);
     assert.equal(buzz.relay.sent.length, 1, "shared with the team");
     assert.equal(dOf(buzz.relay.sent[0]), `${TEAM_LOOKUP_D}company:brightline.example`);
@@ -287,7 +319,7 @@ test("errors: a failed profile says why with Retry and keeps the free summary; R
     const buzz = fakeBuzz({ respond: api(() => (status === 200 ? { status: 200, body: JSON.stringify(PROFILE) } : { status, body: "{}" })) });
     const root = await clickEnrich(buzz, dom);
     const { root: panelRoot, el, click } = await openPanel(buzz, dom, "company:brightline.example");
-    assert.equal(el.querySelector("[data-company-profile-error] strong").textContent, "No company profile found");
+    assert.equal(present(el.querySelector("[data-company-profile-error] strong")).textContent, "No company profile found");
     assert.ok(el.querySelector("[data-company]"), "the free summary stays");
     status = 200;
     await click("[data-retry]");
@@ -299,7 +331,7 @@ test("errors: a failed profile says why with Retry and keeps the free summary; R
   }
   const second = installDom();
   try {
-    const { [Object.keys(RESULT).at(-1)]: _page, ...withoutPage } = RESULT;
+    const { [present(Object.keys(RESULT).at(-1))]: _page, ...withoutPage } = RESULT;
     const buzz = fakeBuzz({ respond: (req) => (new URL(req.url).pathname === "/v3/company/logo" ? { status: 200, body: JSON.stringify([withoutPage]) } : { status: 500, body: "{}" }) });
     const root = await clickEnrich(buzz, second.dom);
     const { root: panelRoot, el } = await openPanel(buzz, second.dom, "company:brightline.example");
@@ -322,10 +354,10 @@ test("panel content: a repeated Details label (NAICS) is shown once, its values 
     dom.window.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([{ key: "company:brightline.example", at: Date.UTC(2026, 11, 1), company: { ...COMPANY, pageUrl: PAGE },
       profile: { ...PROFILE, ...naics }, profileAt: Date.UTC(2026, 11, 1), sections: "all" }]));
     const buzz = fakeBuzz();
-    apply(buzz.ctx);
+    apply(host(buzz.ctx));
     const { root, el } = await openPanel(buzz, dom, "company:brightline.example");
     const entries = [...el.querySelectorAll("[data-section=Details] .el-enrich-entry")];
-    assert.deepEqual(entries.map((entry) => entry.querySelector(".el-enrich-entry-title").textContent), ["Founded", "Type", "NAICS"], "one NAICS label");
+    assert.deepEqual(entries.map((entry) => present(entry.querySelector(".el-enrich-entry-title")).textContent), ["Founded", "Type", "NAICS"], "one NAICS label");
     assert.deepEqual([...entries[2].querySelectorAll(".el-enrich-entry-subtitle")].map((line) => line.textContent),
       ["322120 · Paper Mills", "322121 · Paper (except Newsprint) Mills", "322130"]);
     assert.equal(buzz.requests.length, 0);
@@ -340,9 +372,9 @@ const OLD_SUMMARY = { key: "company:brightline.example", at: Date.UTC(2026, 10, 
   company: { name: "Brightline Robotics", logoUrl: "", domain: { resolved: "brightline.example", original: "brightline.example", alternatives: [] },
     industry: "Robotics", employeeCount: 140, location: { city: "Pittsburgh", state: "Pennsylvania", country: "US" } } };
 /** The message line under "See https://brightline.example", drawn without clicking: its [Enrich] / [View] button. */
-async function companyLink(buzz, dom) {
-  const accessory = buzz.registered.accessories.find((item) => item.placement === "message");
-  const root = createRoot(dom.window.document.getElementById("root"));
+async function companyLink(buzz: Buzz, dom: JSDOM) {
+  const accessory = present(buzz.registered.accessories.find((item) => item.placement === "message"));
+  const root = createRoot(present(dom.window.document.getElementById("root")));
   await act(async () => root.render(h(accessory.component, { channelId: "chan-1", message: { id: "m1", content: "See https://brightline.example" }, canOpen: () => true, open: () => false })));
   await flush();
   return { root, button: () => dom.window.document.querySelector("[data-el-enrich-message] [data-company-button]") };
@@ -352,31 +384,31 @@ test("upgrade: a summary saved before 1.17.0 reads [Enrich]; its panel finds its
   const { dom, restore } = installDom();
   try {
     dom.window.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([OLD_SUMMARY]));
-    let release;
-    const held = new Promise((resolve) => { release = resolve; });
+    let release: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
     const answer = api();
-    const buzz = fakeBuzz({ respond: async (req) => { if (new URL(req.url).pathname === "/v3/company") await held; return answer(req); } });
-    apply(buzz.ctx);
+    const buzz = fakeBuzz({ respond: async (req: HostRequest) => { if (new URL(req.url).pathname === "/v3/company") await held; return answer(req); } });
+    apply(host(buzz.ctx));
     const link = await companyLink(buzz, dom);
-    assert.deepEqual([link.button().textContent, link.button().dataset.state], ["[Enrich]", "idle"], "a summary alone is not enriched");
+    assert.deepEqual([present(link.button()).textContent, htmlElement(link.button()).dataset.state], ["[Enrich]", "idle"], "a summary alone is not enriched");
 
     // Opened from the history row (no [Enrich] click): the summary at once, its location formatted, the profile loading.
     const { root, el } = await openPanel(buzz, dom, "company:brightline.example");
     assert.deepEqual(paths(buzz.requests), ["/v3/company/logo", "/v3/company"], "the free search for its company page, then the Company API");
     assert.equal(new URL(buzz.requests[1].url).searchParams.get("url"), PAGE);
-    assert.deepEqual([el.querySelector("[data-company-enriching]").getAttribute("role"), el.querySelector("[data-company-enriching]").getAttribute("aria-label")],
+    assert.deepEqual([present(el.querySelector("[data-company-enriching]")).getAttribute("role"), present(el.querySelector("[data-company-enriching]")).getAttribute("aria-label")],
       ["status", "Enriching Brightline Robotics"], "the brand loader under the summary");
-    assert.equal(el.querySelector("[data-company-location]").textContent, "Pittsburgh, Pennsylvania, US");
+    assert.equal(present(el.querySelector("[data-company-location]")).textContent, "Pittsburgh, Pennsylvania, US");
     assert.equal(el.querySelector("[data-empty-detail]"), null, "never No more company data while the full profile loads");
-    assert.equal(link.button().textContent, "[Enriching…]");
+    assert.equal(present(link.button()).textContent, "[Enriching…]");
 
-    release();
+    present(release)();
     await flush();
     assert.ok(el.querySelector("[data-company-profile]"), "the full profile replaces the summary");
-    assert.deepEqual([...el.querySelectorAll("[data-section]")].map((s) => s.dataset.section).slice(0, 4), ["About", "Details", "Headcount", "Offices"]);
-    const saved = JSON.parse(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE));
-    assert.deepEqual([saved.length, saved[0].key, saved[0].sections, saved[0].profile.name, saved[0].company.pageUrl], [1, "company:brightline.example", "all", "Brightline Robotics", PAGE]);
-    assert.equal(link.button().textContent, "[View]");
+    assert.deepEqual([...el.querySelectorAll("[data-section]")].map((s) => htmlElement(s).dataset.section).slice(0, 4), ["About", "Details", "Headcount", "Offices"]);
+    const saved = parsed<readonly SavedCompany[]>(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE));
+    assert.deepEqual([saved.length, saved[0].key, saved[0].sections, present(saved[0].profile).name, saved[0].company.pageUrl], [1, "company:brightline.example", "all", "Brightline Robotics", PAGE]);
+    assert.equal(present(link.button()).textContent, "[View]");
     await act(async () => root.unmount());
 
     // The full entry is reused: reopening asks nothing.
@@ -396,7 +428,7 @@ test("upgrade: a saved summary with its company page asks the Company API alone;
     dom.window.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([{ ...OLD_SUMMARY, company: { ...OLD_SUMMARY.company, pageUrl: PAGE } }]));
     let status = 500;
     const buzz = fakeBuzz({ respond: api(() => (status === 200 ? { status: 200, body: JSON.stringify(PROFILE) } : { status, body: "{}" })) });
-    apply(buzz.ctx);
+    apply(host(buzz.ctx));
     let shown = await openPanel(buzz, dom, "company:brightline.example");
     assert.deepEqual(paths(buzz.requests), ["/v3/company"], "the page URL kept with the summary: no search");
     assert.ok(shown.el.querySelector("[data-company-profile-error]"), "says why");
@@ -411,7 +443,7 @@ test("upgrade: a saved summary with its company page asks the Company API alone;
     status = 200;
     await shown.click("[data-retry]");
     assert.ok(shown.el.querySelector("[data-company-profile]"));
-    assert.equal(JSON.parse(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE))[0].sections, "all");
+    assert.equal(parsed<readonly SavedCompany[]>(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE))[0].sections, "all");
     await act(async () => shown.root.unmount());
   } finally {
     restore();
@@ -421,12 +453,12 @@ test("upgrade: a saved summary with its company page asks the Company API alone;
 test("reuse: a teammate's shared company profile opens with no Company API request; Private keeps a new one off the team", async () => {
   const { dom, restore } = installDom();
   try {
-    const shared = companyLookupEvent({ key: "company:brightline.example", at: Date.UTC(2026, 11, 1), company: COMPANY, profile: PROFILE, profileAt: Date.UTC(2026, 11, 1) });
+    const shared = present(companyLookupEvent({ key: "company:brightline.example", at: Date.UTC(2026, 11, 1), company: COMPANY, profile: PROFILE, profileAt: Date.UTC(2026, 11, 1) }));
     const buzz = fakeBuzz({ relay: fakeRelay([{ ...shared, pubkey: ALICE, created_at: 1 }]) });
     const root = await clickEnrich(buzz, dom);
     const { root: panelRoot, el } = await openPanel(buzz, dom, "company:brightline.example");
     assert.deepEqual(paths(buzz.requests), ["/v3/company/logo"]);
-    assert.equal(el.querySelector("[data-source]").dataset.source, "team");
+    assert.equal(htmlElement(el.querySelector("[data-source]")).dataset.source, "team");
     assert.ok(el.querySelector("[data-shared-note]"));
     assert.equal(buzz.relay.sent.length, 0);
     await act(async () => { panelRoot.unmount(); root.unmount(); });
@@ -439,23 +471,23 @@ test("agent tool enrich_company: full profile for one exact website match (1 cre
   const { dom, restore } = installDom();
   try {
     const buzz = fakeBuzz();
-    apply(buzz.ctx);
-    const tool = buzz.registered.tools.enrich_company;
+    apply(host(buzz.ctx));
+    const tool = present(buzz.registered.tools.enrich_company);
     assert.ok(tool.inputSchema.properties.full && tool.inputSchema.properties.refresh && tool.inputSchema.properties.private);
-    const first = JSON.parse(await tool.call({}, {}, { query: "brightline.example" }));
-    assert.equal(first.profile.name, "Brightline Robotics");
+    const first = parsed<CompanyAnswer>(await tool.call({}, {}, { query: "brightline.example" }));
+    assert.equal(present(first.profile).name, "Brightline Robotics");
     assert.match(first.source, /a new lookup; saved to the owner's history and shared/);
     assert.equal("pageUrl" in first.companies[0], false);
     assert.doesNotMatch(JSON.stringify(first), /\/company\/|examplenet/i);
     assert.deepEqual(paths(buzz.requests), ["/v3/company/logo", "/v3/company"]);
-    const second = JSON.parse(await tool.call({}, {}, { query: "brightline.example" }));
+    const second = parsed<CompanyAnswer>(await tool.call({}, {}, { query: "brightline.example" }));
     assert.match(second.source, /history/);
     assert.equal(paths(buzz.requests).filter((p) => p === "/v3/company").length, 1, "reused, no second credit");
-    const free = JSON.parse(await tool.call({}, {}, { query: "brightline.example", full: false }));
+    const free = parsed<CompanyAnswer>(await tool.call({}, {}, { query: "brightline.example", full: false }));
     assert.equal(free.profile, undefined);
-    const fresh = JSON.parse(await tool.call({}, {}, { query: "brightline.example", refresh: true, private: true }));
+    const fresh = parsed<CompanyAnswer>(await tool.call({}, {}, { query: "brightline.example", refresh: true, private: true }));
     assert.match(fresh.source, /freshly fetched.*private/);
-    assert.equal(new URL(buzz.requests.at(-1).url).searchParams.get("maxAgeSeconds"), "0");
+    assert.equal(new URL(present(buzz.requests.at(-1)).url).searchParams.get("maxAgeSeconds"), "0");
     assert.equal(buzz.relay.sent.length, 1, "the private refresh is not shared");
   } finally {
     restore();
@@ -464,9 +496,9 @@ test("agent tool enrich_company: full profile for one exact website match (1 cre
   try {
     second.dom.window.localStorage.setItem(ASK_AGENT_STORAGE, "on");
     const buzz = fakeBuzz({ notice: async () => "cancel" });
-    apply(buzz.ctx);
-    const out = JSON.parse(await buzz.registered.tools.enrich_company.call({}, {}, { query: "brightline.example" }));
-    assert.equal(out.profile.name, "Brightline Robotics");
+    apply(host(buzz.ctx));
+    const out = parsed<CompanyAnswer>(await present(buzz.registered.tools.enrich_company).call({}, {}, { query: "brightline.example" }));
+    assert.equal(present(out.profile).name, "Brightline Robotics");
     assert.equal(buzz.notices.length, 0, "company profiles never ask first, even with Ask before my agent looks someone up on");
   } finally {
     second.restore();
@@ -481,12 +513,12 @@ test("panel: People at the company sit after the companies around it, before pos
     storage.setItem(HISTORY_STORAGE, JSON.stringify([{ key: "email:sam@brightline.example", kind: "email", value: "sam@brightline.example", label: "sam@brightline.example", at: Date.now(),
       sections: "all", profile: { fullName: "Sam Rivera", currentCompanies: ["Brightline Robotics"], experience: [{ title: "Engineer", company: { name: "Brightline Robotics", websiteUrl: "https://brightline.example" } }] } }]));
     const buzz = fakeBuzz();
-    apply(buzz.ctx);
+    apply(host(buzz.ctx));
     const { root, el } = await openPanel(buzz, dom, "company:brightline.example");
     assert.deepEqual(buzz.requests, [], "from the history: nothing asked");
-    const order = [...el.querySelectorAll("[data-section]")].map((s) => s.dataset.section);
+    const order = [...el.querySelectorAll("[data-section]")].map((s) => htmlElement(s).dataset.section);
     assert.deepEqual(order.slice(order.indexOf("Affiliated companies")), ["Affiliated companies", "People", "Posts", "Followers", "Other websites"]);
-    assert.match(el.querySelector("[data-company-people]").textContent, /People at Brightline Robotics.*Sam Rivera/);
+    assert.match(present(el.querySelector("[data-company-people]")).textContent, /People at Brightline Robotics.*Sam Rivera/);
     assert.ok(el.querySelector("[data-company-copy]"));
     assert.equal(el.querySelector("[data-empty-detail]"), null);
     await act(async () => root.unmount());
@@ -496,10 +528,11 @@ test("panel: People at the company sit after the companies around it, before pos
 });
 
 test("funding: investor counts come from investorsCount, the field the v3 Company API returns (summary and each round)", () => {
-  const funding = companyProfileSections(PROFILE).find((section) => section.title === "Funding");
-  assert.match(funding.text, /\b7 investors\b/);
-  assert.deepEqual(funding.items.map((item) => /\b(\d+) investors?\b/.exec(item.subtitle)?.[1]), ["4", "3"]);
+  const funding = present(companyProfileSections(PROFILE).find((section) => section.title === "Funding"));
+  assert.match(present(funding.text), /\b7 investors\b/);
+  assert.deepEqual(present(funding.items).map((item) => /\b(\d+) investors?\b/.exec(present(item.subtitle))?.[1]), ["4", "3"]);
   // The older name the plugin used to read is not in the API: a profile carrying only it shows no investor count.
-  const old = JSON.parse(JSON.stringify(PROFILE).replaceAll('"investorsCount"', '"numberOfInvestors"'));
-  assert.doesNotMatch(companyProfileSections(old).find((section) => section.title === "Funding").text, /investor/);
+  // the fixture recorded from the API, with one field renamed: a CompanyProfile
+  const old = JSON.parse(JSON.stringify(PROFILE).replaceAll('"investorsCount"', '"numberOfInvestors"')) as CompanyProfile;
+  assert.doesNotMatch(present(present(companyProfileSections(old).find((section) => section.title === "Funding")).text), /investor/);
 });

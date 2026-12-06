@@ -5,8 +5,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
-const bytes = (text) => Buffer.byteLength(text, "utf8");
+/** The manifest fields these tests check. */
+type Manifest = Readonly<{ apiVersion: number; name: string; description: string; discovery?: Readonly<{ tags?: readonly string[] }> }>;
+// the plugin's own manifest.json, read as JSON: Manifest
+const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8")) as Manifest;
+const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 
 test("manifest stays within Buzz's validation limits", () => {
   assert.equal(manifest.apiVersion, 1);

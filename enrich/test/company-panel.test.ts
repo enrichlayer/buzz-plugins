@@ -7,19 +7,24 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { act } from "react";
-import { apply, companyLocation, pickCompany, companyNameKey, KEY_STORAGE, ASK_AGENT_STORAGE, TEAM_SHARING_STORAGE, HISTORY_STORAGE, COMPANY_HISTORY_STORAGE, TEAM_KIND, lookupEvent, indexEvent, personPanelTarget } from "../plugin.js";
+import { apply, companyLocation, pickCompany, companyNameKey, KEY_STORAGE, ASK_AGENT_STORAGE, TEAM_SHARING_STORAGE, HISTORY_STORAGE, COMPANY_HISTORY_STORAGE, TEAM_KIND, lookupEvent, indexEvent, personPanelTarget } from "./plugin.ts";
+import { host, htmlElement, htmlOrNull, present } from "./support.ts";
+import type { Root } from "react-dom/client";
+import type { PersonEntry, PersonProfile } from "../src/types.ts";
+import type { HostRequest } from "@buzz/author";
+import type { FakeEvent, LinkRenderer, ReadFilters, RegisteredPage, RegisteredPanel, Reply, Tool } from "./support.ts";
 
 {
   const boot = new JSDOM("<!doctype html><html><body></body></html>");
-  globalThis.window = boot.window;
-  globalThis.document = boot.window.document;
+  Object.assign(globalThis, { window: boot.window, document: boot.window.document });
   globalThis.navigator ??= boot.window.navigator;
 }
 const { createRoot } = await import("react-dom/client");
-delete globalThis.window;
-delete globalThis.document;
+Reflect.deleteProperty(globalThis, "window");
+Reflect.deleteProperty(globalThis, "document");
 
-const fixture = JSON.parse(readFileSync(new URL("./fixtures/person.json", import.meta.url), "utf8"));
+// a fixture recorded from the API: a PersonProfile
+const fixture = JSON.parse(readFileSync(new URL("./fixtures/person.json", import.meta.url), "utf8")) as PersonProfile;
 const h = React.createElement;
 const ME = "a".repeat(64);
 const MATE = "b".repeat(64);
@@ -27,86 +32,89 @@ const PARADIGM = "https://www.paradigm.xyz/";
 const PROFILE = "https://www.example.com/in/dana-whitfield-demo/";
 const PROFILE_KEY = "profile:dana-whitfield-demo";
 const PARADIGM_CO = { companyName: "Paradigm", domain: { resolved: "paradigm.xyz", original: "paradigm.xyz", alternatives: [] }, industry: "Venture Capital" };
-const ok = (body) => ({ status: 200, body: JSON.stringify(body) });
-const companyApi = (found = [PARADIGM_CO]) => (request) => (request.url.includes("/company/logo") ? ok(found) : ok([]));
+const ok = (body: unknown): Reply => ({ status: 200, body: JSON.stringify(body) });
+const companyApi = (found: readonly object[] = [PARADIGM_CO]) => (request: HostRequest) => (request.url.includes("/company/logo") ? ok(found) : ok([]));
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
 function installDom() {
   const dom = new JSDOM("<!doctype html><html><head></head><body><div id=a></div><div id=b></div><div id=panel></div><div id=page></div></body></html>", { url: "https://buzz.test/" });
-  const names = ["window", "document", "navigator", "HTMLElement", "Node", "Event", "MouseEvent", "KeyboardEvent", "CustomEvent", "getComputedStyle", "localStorage"];
+  const names = ["window", "document", "navigator", "HTMLElement", "Node", "Event", "MouseEvent", "KeyboardEvent", "CustomEvent", "getComputedStyle", "localStorage"] as const;
   const previous = Object.fromEntries(names.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
   for (const k of names) Object.defineProperty(globalThis, k, { value: k === "window" ? dom.window : dom.window[k], configurable: true, writable: true });
-  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   dom.window.localStorage.setItem(ASK_AGENT_STORAGE, "off");
   dom.window.localStorage.setItem(TEAM_SHARING_STORAGE, "off");
   dom.window.localStorage.setItem(KEY_STORAGE, "sk_test");
-  return { dom, restore() { for (const k of names) { if (previous[k]) Object.defineProperty(globalThis, k, previous[k]); else delete globalThis[k]; } dom.window.close(); } };
+  return { dom, restore() { for (const k of names) { if (previous[k]) Object.defineProperty(globalThis, k, previous[k]); else Reflect.deleteProperty(globalThis, k); } dom.window.close(); } };
 }
 
 /** One Enrich Layer instance against a fake Buzz whose panels are drawn in #panel when opened. */
-function fakeBuzz({ respond, teamEvents = [], writeClipboardText }) {
-  const registered = { panels: [], links: [], tools: [], pages: [] };
-  const requests = [];
-  const opened = [];
-  const read = async (filters) => (filters.some((filter) => filter.kinds?.includes(TEAM_KIND))
-    ? teamEvents.filter((event) => filters.some((filter) => !filter["#d"] || filter["#d"].includes(event.tags.find((tag) => tag[0] === "d")[1]))) : []);
+/** How a test sets up the fake Buzz: how the host answers, the team's shared events, and Buzz's own copy. */
+type FakeOptions = Readonly<{ respond: (request: HostRequest) => unknown; teamEvents?: readonly FakeEvent[]; writeClipboardText?: (text: string) => Promise<void> }>;
+function fakeBuzz({ respond, teamEvents = [], writeClipboardText }: FakeOptions) {
+  const registered: { panels: RegisteredPanel[]; links: LinkRenderer[]; tools: Tool[]; pages: RegisteredPage[] } = { panels: [], links: [], tools: [], pages: [] };
+  const requests: HostRequest[] = [];
+  const opened: object[] = [];
+  const read = async (filters: ReadFilters) => (filters.some((filter) => filter.kinds?.includes(TEAM_KIND))
+    ? teamEvents.filter((event) => filters.some((filter) => !filter["#d"] || filter["#d"].includes(present(present(event.tags).find((tag) => tag[0] === "d"))[1] ?? ""))) : []);
   const session = { viewer: ME, outbox: { supports: () => true, send: async () => "ok" }, read, readRemote: read };
   const connection = { status: "ready", scope: "community:me", session };
-  let panelRoot = null;
-  const showPanel = (target) => {
-    const panel = registered.panels.find((item) => item.id === "person");
-    panelRoot ??= createRoot(globalThis.document.getElementById("panel"));
-    act(() => panelRoot.render(h(panel.component, { key: target, target, close: () => {}, context: { channelId: "chan-9" } })));
+  let panelRoot: Root | null = null;
+  const showPanel = (target: string) => {
+    const panel = present(registered.panels.find((item) => item.id === "person"));
+    panelRoot ??= createRoot(present(globalThis.document.getElementById("panel")));
+    act(() => present(panelRoot).render(h(panel.component, { key: target, target, close: () => {}, context: { channelId: "chan-9" } })));
   };
-  apply({
+  apply(host({
     react: React,
     effect: () => {},
-    host: { request: async (request) => { requests.push(request); return respond(request); }, ...(writeClipboardText ? { writeClipboardText } : {}) },
+    host: { request: async (request: HostRequest) => { requests.push(request); return respond(request); }, ...(writeClipboardText ? { writeClipboardText } : {}) },
     relay: { subscribe: () => () => {}, snapshot: () => connection },
-    agents: { addTool: (tool) => registered.tools.push(tool), addInstructions: () => {} },
-    pages: { register: (page) => registered.pages.push(page) },
-    panels: { register: (panel) => registered.panels.push(panel), requestOpen: (request) => { opened.push(request); queueMicrotask(() => showPanel(request.target)); return true; }, useTabTitle: () => {} },
-    conversation: { registerAccessory: () => {}, registerLink: (renderer) => registered.links.push(renderer) },
+    agents: { addTool: (tool: Tool) => registered.tools.push(tool), addInstructions: () => {} },
+    pages: { register: (page: RegisteredPage) => registered.pages.push(page) },
+    panels: { register: (panel: RegisteredPanel) => registered.panels.push(panel), requestOpen: (request: Readonly<{ target: string }>) => { opened.push(request); queueMicrotask(() => showPanel(request.target)); return true; }, useTabTitle: () => {} },
+    conversation: { registerAccessory: () => {}, registerLink: (renderer: LinkRenderer) => registered.links.push(renderer) },
     navigation: { snapshot: () => ({ entry: { id: "e1", target: { version: 1, kind: "conversation", channelId: "chan-9" } } }), open: async () => ({ status: "opened" }) },
-  });
-  return { registered, requests, opened, tool: (name) => registered.tools.find((tool) => tool.name === name) };
+  }));
+  return { registered, requests, opened, tool: (name: string) => registered.tools.find((tool) => tool.name === name) };
 }
 
 /** Draws one link in message `where` as Buzz's MessageLink does: Buzz's anchor around the renderer's component. */
-async function drawLink(buzz, dom, url, where = "a") {
-  const renderer = buzz.registered.links[0];
-  const root = createRoot(dom.window.document.getElementById(where));
+type Buzz = ReturnType<typeof fakeBuzz>;
+async function drawLink(buzz: Buzz, dom: JSDOM, url: string, where = "a") {
+  const renderer = present(buzz.registered.links[0]);
+  const root = createRoot(present(dom.window.document.getElementById(where)));
   await act(async () => root.render(h("a", { href: url, className: renderer.className }, h(renderer.component, { url, written: "bare", messageId: where, interactive: true }))));
   await flush();
   const bracket = () => dom.window.document.querySelector(`#${where} .el-enrich-link-action`);
   return {
     root,
     text: () => bracket()?.textContent ?? null,
-    state: () => bracket()?.dataset.state ?? null,
+    state: () => htmlOrNull(bracket())?.dataset.state ?? null,
     async click() {
-      await act(async () => bracket().dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true })));
+      await act(async () => present(bracket()).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true })));
       await flush();
       await flush();
     },
   };
 }
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
+function deferred<T = void>() {
+  let resolve: ((value: T) => void) | undefined;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve: present(resolve) };
 }
 
 
 const NORTHWIND = { companyName: "Northwind Analytics", domain: { resolved: "northwind.example.com", original: "northwind.example.com", alternatives: [] },
   industry: "Software", location: { city: "Austin", state: "Texas", country: "US" } };
-async function openCompanyPanel(buzz, dom, key) {
-  const panel = buzz.registered.panels.find((item) => item.id === "person");
-  const pushed = [];
-  const root = createRoot(dom.window.document.getElementById("panel"));
-  await act(async () => root.render(h(panel.component, { target: personPanelTarget(key), close: () => {}, context: { channelId: "chan-9", push: (target) => { pushed.push(target); return true; } } })));
+async function openCompanyPanel(buzz: Buzz, dom: JSDOM, key: string) {
+  const panel = present(buzz.registered.panels.find((item) => item.id === "person"));
+  const pushed: string[] = [];
+  const root = createRoot(present(dom.window.document.getElementById("panel")));
+  await act(async () => root.render(h(panel.component, { target: personPanelTarget(key), close: () => {}, context: { channelId: "chan-9", push: (target: string) => { pushed.push(target); return true; } } })));
   await flush();
   await flush();
-  return { root, pushed, panel: () => dom.window.document.getElementById("panel") };
+  return { root, pushed, panel: () => present(dom.window.document.getElementById("panel")) };
 }
 
 test("company location: Enrich Layer's { city, state, country } reads San Francisco, California, US, missing parts skipped; text stays text", () => {
@@ -124,7 +132,7 @@ test("company panel: the location from the search shows under the name", async (
     const paradigm = { companyName: "Paradigm", domain: { resolved: "paradigm.xyz", original: "paradigm.xyz", alternatives: [] }, location: { city: "San Francisco", state: "California", country: "US" } };
     const buzz = fakeBuzz({ respond: companyApi([paradigm]) });
     const { panel } = await openCompanyPanel(buzz, dom, "company:paradigm.xyz");
-    assert.equal(panel().querySelector("[data-company-location]").textContent, "San Francisco, California, US");
+    assert.equal(present(panel().querySelector("[data-company-location]")).textContent, "San Francisco, California, US");
   } finally {
     restore();
   }
@@ -138,23 +146,23 @@ test("company panel: People at <Company> lists people from the history (by their
     // Dana works at Northwind Analytics (website northwind.example.com); Sam's profile names the company only; Lee works elsewhere.
     const sam = { fullName: "Sam Ortiz", headline: "Engineer", currentCompanies: ["Northwind Analytics, Inc."] };
     const lee = { fullName: "Lee Park", experience: [{ endDate: null, company: { name: "Northwind Analytics", websiteUrl: "https://other.example" } }] };
-    const entry = (handle, profile) => ({ key: `profile:${handle}`, kind: "profile", value: handle, label: handle, at, profile, sections: "all" });
+    const entry = (handle: string, profile: object) => ({ key: `profile:${handle}`, kind: "profile", value: handle, label: handle, at, profile, sections: "all" });
     dom.window.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([entry("dana-whitfield-demo", fixture), entry("sam-ortiz", sam), entry("lee-park", lee)]));
-    const mate = { key: "profile:kim-lee", kind: "profile", value: "kim-lee", label: "kim-lee", at, profile: { fullName: "Kim Lee", headline: "Sales", currentCompanies: ["northwind analytics"] }, sections: "all" };
+    const mate: PersonEntry = { key: "profile:kim-lee", kind: "profile", value: "kim-lee", label: "kim-lee", at, profile: { fullName: "Kim Lee", headline: "Sales", currentCompanies: ["northwind analytics"] }, sections: "all" };
     const teamEvents = [{ ...indexEvent([mate]), pubkey: MATE, created_at: at / 1000 }];
     const buzz = fakeBuzz({ respond: companyApi([NORTHWIND]), teamEvents });
     // The team's list as the page reads it.
-    const page = createRoot(dom.window.document.getElementById("page"));
+    const page = createRoot(present(dom.window.document.getElementById("page")));
     await act(async () => page.render(h(buzz.registered.pages[0].component, {})));
     await flush();
     const { pushed, panel } = await openCompanyPanel(buzz, dom, "company:northwind.example.com");
-    const section = panel().querySelector("[data-company-people]");
-    assert.equal(section.querySelector("h2").textContent, "People at Northwind Analytics");
-    assert.deepEqual([...section.querySelectorAll("[data-person]")].map((row) => row.dataset.person), ["profile:dana-whitfield-demo", "profile:sam-ortiz", "profile:kim-lee"]);
-    assert.equal(section.querySelector("[data-person]").title, "Open Dana Whitfield in Enrich Layer");
-    await act(async () => section.querySelector("[data-person]").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+    const section = present(panel().querySelector("[data-company-people]"));
+    assert.equal(present(section.querySelector("h2")).textContent, "People at Northwind Analytics");
+    assert.deepEqual([...section.querySelectorAll("[data-person]")].map((row) => htmlElement(row).dataset.person), ["profile:dana-whitfield-demo", "profile:sam-ortiz", "profile:kim-lee"]);
+    assert.equal(htmlElement(section.querySelector("[data-person]")).title, "Open Dana Whitfield in Enrich Layer");
+    await act(async () => present(section.querySelector("[data-person]")).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
     assert.deepEqual(pushed, [personPanelTarget("profile:dana-whitfield-demo")]);
-    assert.equal(panel().querySelector("[data-empty-detail]"), null, "no empty state with people to show");
+    assert.equal(present(panel()).querySelector("[data-empty-detail]"), null, "no empty state with people to show");
     assert.equal(companyNameKey("Northwind Analytics, Inc."), companyNameKey("northwind analytics"));
   } finally {
     restore();
@@ -167,7 +175,7 @@ test("company panel: Other websites only when the company has alternatives; a fr
     const withAlternatives = { ...NORTHWIND, domain: { resolved: "northwind.example.com", original: "northwind.example.com", alternatives: ["northwind.io"] } };
     const buzz = fakeBuzz({ respond: companyApi([withAlternatives]) });
     let shown = await openCompanyPanel(buzz, dom, "company:northwind.example.com");
-    const other = shown.panel().querySelector('[data-section="Other websites"]');
+    const other = present(shown.panel().querySelector('[data-section="Other websites"]'));
     assert.deepEqual([...other.querySelectorAll("li")].map((li) => li.textContent), ["northwind.io"]);
     assert.equal(shown.panel().querySelector("[data-empty-detail]"), null);
     await act(async () => shown.root.unmount());
@@ -183,9 +191,9 @@ test("company panel: Other websites only when the company has alternatives; a fr
     dom.window.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([{ key: "company:northwind.example.com", at: Date.UTC(2026, 11, 3),
       company: { name: "Northwind Analytics", domain: { resolved: "northwind.example.com", original: "northwind.example.com", alternatives: [] } }, profile: { name: "Northwind Analytics" } }]));
     shown = await openCompanyPanel(fakeBuzz({ respond: companyApi([]) }), dom, "company:northwind.example.com");
-    const empty = shown.panel().querySelector("[data-empty-detail]");
+    const empty = present(shown.panel().querySelector("[data-empty-detail]"));
     assert.equal(empty.textContent, "No more company data");
-    assert.equal(empty.querySelector("svg.el-enrich-detail-empty-mark").getAttribute("aria-hidden"), "true");
+    assert.equal(present(empty.querySelector("svg.el-enrich-detail-empty-mark")).getAttribute("aria-hidden"), "true");
     assert.equal(empty.querySelectorAll("svg polygon").length, 12, "the full-colour logomark");
   } finally {
     restore();
@@ -195,24 +203,24 @@ test("company panel: Other websites only when the company has alternatives; a fr
 test("company panel: Copy website and Copy name each show their own result (Copied, or Couldn't copy) for a moment", async () => {
   const { dom, restore } = installDom();
   try {
-    const copied = [];
+    const copied: string[] = [];
     let fail = false;
-    Object.defineProperty(dom.window.navigator, "clipboard", { value: { writeText: async (text) => { if (fail) throw new Error("denied"); copied.push(text); } }, configurable: true });
+    Object.defineProperty(dom.window.navigator, "clipboard", { value: { writeText: async (text: string) => { if (fail) throw new Error("denied"); copied.push(text); } }, configurable: true });
     globalThis.navigator = dom.window.navigator;
     const buzz = fakeBuzz({ respond: companyApi([NORTHWIND]) });
     const { panel } = await openCompanyPanel(buzz, dom, "company:northwind.example.com");
-    const button = (what) => panel().querySelector(`[data-copy="${what}"] button`) ?? panel().querySelector(`button[data-copy="${what}"]`) ?? panel().querySelector(`[data-copy="${what}"]`);
-    assert.deepEqual(["website", "name"].map((what) => button(what).textContent), ["Copy website", "Copy name"]);
-    await act(async () => button("website").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+    const button = (what: string) => present(panel()).querySelector(`[data-copy="${what}"] button`) ?? present(panel()).querySelector(`button[data-copy="${what}"]`) ?? present(panel()).querySelector(`[data-copy="${what}"]`);
+    assert.deepEqual(["website", "name"].map((what) => present(button(what)).textContent), ["Copy website", "Copy name"]);
+    await act(async () => present(button("website")).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
     await flush();
     assert.deepEqual(copied, ["northwind.example.com"]);
-    assert.deepEqual(["website", "name"].map((what) => button(what).textContent), ["Copied", "Copy name"], "only the button used shows a result");
+    assert.deepEqual(["website", "name"].map((what) => present(button(what)).textContent), ["Copied", "Copy name"], "only the button used shows a result");
     fail = true;
-    await act(async () => button("name").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+    await act(async () => present(button("name")).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
     await flush();
-    assert.equal(button("name").textContent, "Couldn't copy");
+    assert.equal(present(button("name")).textContent, "Couldn't copy");
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1600)); });
-    assert.deepEqual(["website", "name"].map((what) => button(what).textContent), ["Copy website", "Copy name"], "back after a moment");
+    assert.deepEqual(["website", "name"].map((what) => present(button(what)).textContent), ["Copy website", "Copy name"], "back after a moment");
   } finally {
     restore();
   }
@@ -221,22 +229,22 @@ test("company panel: Copy website and Copy name each show their own result (Copi
 test("company panel: Copy goes through Buzz's own clipboard (ctx.host.writeClipboardText) where the host has it, not the browser's", async () => {
   const { dom, restore } = installDom();
   try {
-    const viaBrowser = [];
-    Object.defineProperty(dom.window.navigator, "clipboard", { value: { writeText: async (text) => { viaBrowser.push(text); } }, configurable: true });
+    const viaBrowser: string[] = [];
+    Object.defineProperty(dom.window.navigator, "clipboard", { value: { writeText: async (text: string) => { viaBrowser.push(text); } }, configurable: true });
     globalThis.navigator = dom.window.navigator;
-    const viaBuzz = [];
+    const viaBuzz: string[] = [];
     let fail = false;
     const buzz = fakeBuzz({ respond: companyApi([NORTHWIND]), writeClipboardText: async (text) => { if (fail) throw new Error("denied"); viaBuzz.push(text); } });
     const { panel } = await openCompanyPanel(buzz, dom, "company:northwind.example.com");
-    const button = (what) => panel().querySelector(`[data-copy="${what}"] button`) ?? panel().querySelector(`button[data-copy="${what}"]`) ?? panel().querySelector(`[data-copy="${what}"]`);
-    await act(async () => button("website").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+    const button = (what: string) => present(panel()).querySelector(`[data-copy="${what}"] button`) ?? present(panel()).querySelector(`button[data-copy="${what}"]`) ?? present(panel()).querySelector(`[data-copy="${what}"]`);
+    await act(async () => present(button("website")).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
     await flush();
     assert.deepEqual([viaBuzz, viaBrowser], [["northwind.example.com"], []]);
-    assert.equal(button("website").textContent, "Copied");
+    assert.equal(present(button("website")).textContent, "Copied");
     fail = true;
-    await act(async () => button("name").dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+    await act(async () => present(button("name")).dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
     await flush();
-    assert.equal(button("name").textContent, "Couldn't copy", "Buzz's refusal is shown, with no second try in the browser");
+    assert.equal(present(button("name")).textContent, "Couldn't copy", "Buzz's refusal is shown, with no second try in the browser");
     assert.deepEqual(viaBrowser, []);
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1600)); });
   } finally {
@@ -251,7 +259,7 @@ test("person panel: a profile with no optional sections ends with the logomark a
     dom.window.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ key: "profile:sam-ortiz", kind: "profile", value: "sam-ortiz", label: "sam-ortiz", at, profile: { fullName: "Sam Ortiz" }, sections: "all" }]));
     const buzz = fakeBuzz({ respond: () => ok(fixture) });
     const { panel } = await openCompanyPanel(buzz, dom, "profile:sam-ortiz");
-    assert.equal(panel().querySelector("[data-empty-detail]").textContent, "No more profile data");
+    assert.equal(present(panel().querySelector("[data-empty-detail]")).textContent, "No more profile data");
     dom.window.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ key: "profile:dana-whitfield-demo", kind: "profile", value: "dana-whitfield-demo", label: "dana-whitfield-demo", at, profile: fixture, sections: "all" }]));
     const full = await openCompanyPanel(fakeBuzz({ respond: () => ok(fixture) }), dom, "profile:dana-whitfield-demo");
     assert.equal(full.panel().querySelector("[data-empty-detail]"), null, "a profile with sections has none");

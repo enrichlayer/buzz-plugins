@@ -6,7 +6,9 @@ import assert from "node:assert/strict";
 import React from "react";
 import {
   apply, KEY_STORAGE, messageIdentifiers, messageWebsites, parseCompanyQuery, parseIdentifier, registrableDomain, searchCompanies, unwrapInput, websiteDomain,
-} from "../plugin.js";
+} from "./plugin.ts";
+import { host, parsed, present, valid } from "./support.ts";
+import type { Tool } from "./support.ts";
 
 test("unwrapInput: spaces, brackets, quotes and trailing punctuation around what was pasted", () => {
   for (const [input, expected] of [
@@ -51,7 +53,7 @@ test("parseCompanyQuery: a website however it is typed is the same company; a na
     ["mailto:jane@paradigm.xyz", /That is a person/],
     ["https://www.example.com/in/jane", /That is a person/],
     ["x".repeat(201), /too long/],
-  ]) assert.match(parseCompanyQuery(input).error ?? "", error, JSON.stringify(input));
+  ] satisfies [string, RegExp][]) assert.match(parseCompanyQuery(input).error ?? "", error, JSON.stringify(input));
 });
 
 test("parseIdentifier: emails and profile URLs however they are typed; anything else a clear hint", () => {
@@ -82,7 +84,7 @@ test("parseIdentifier: emails and profile URLs however they are typed; anything 
     ["https://www.example.com/company/acme", /profile URL \(one whose path is \/in\/<name>\)/],
     ["https://www.example.com/in/%E0%A4%A", /profile name is not valid/],
     ["Paradigm", /Enter a work email or a profile URL/],
-  ]) assert.match(parseIdentifier(input).error ?? "", error, JSON.stringify(input));
+  ] satisfies [string, RegExp][]) assert.match(parseIdentifier(input).error ?? "", error, JSON.stringify(input));
 });
 
 test("websiteDomain and registrableDomain: hosts as typed, subdomains to the company's own domain", () => {
@@ -106,7 +108,7 @@ test("messages: links however they are written, an email's company (not free mai
     ["(www.example.com/in/Dana-Whitfield/), uk.example.com/in/dana-whitfield", ["profile:dana-whitfield"], []],
     ["Colleague bob@acme.com", ["email:bob@acme.com"], []],
     ["acme.com, with no scheme or www, is prose", [], []],
-  ]) {
+  ] satisfies [string, string[], string[]][]) {
     const ownEmails = new Set(["me@acme.com"]);
     assert.deepEqual(messageIdentifiers(text, { ownEmails }).map((item) => item.key), people, text);
     assert.deepEqual(messageWebsites(text, { ownEmails }).map((item) => item.key), companies, text);
@@ -115,35 +117,35 @@ test("messages: links however they are written, an email's company (not free mai
 
 test("searchCompanies: a subdomain the logo endpoint does not know is looked up as its registrable domain", async () => {
   const PARADIGM = { companyName: "Paradigm", domain: { resolved: "paradigm.xyz", original: "paradigm.xyz", alternatives: [] }, industry: "Venture Capital" };
-  const asked = [];
-  const host = { request: async (req) => {
+  const asked: [string, string | null][] = [];
+  const host = { request: async (req: Readonly<{ url: string }>) => {
     const url = new URL(req.url);
     asked.push([url.pathname, url.searchParams.get("q")]);
     const body = url.pathname.endsWith("/company/logo") && url.searchParams.get("q") === "paradigm.xyz" ? [PARADIGM] : [];
     return { status: 200, headers: {}, body: JSON.stringify(body) };
   } };
-  const found = await searchCompanies(host, "sk_test", parseCompanyQuery("https://app.paradigm.xyz/login"));
+  const found = await searchCompanies(host, "sk_test", valid(parseCompanyQuery("https://app.paradigm.xyz/login")));
   assert.deepEqual(found.companies.map((company) => company.name), ["Paradigm"]);
   assert.deepEqual(asked, [["/v3/company/logo", "app.paradigm.xyz"], ["/v3/company/logo", "paradigm.xyz"]]);
 });
 
 test("agent tool enrich_company: a website pasted with brackets, scheme and slash is the same search; nonsense gets a hint", async () => {
   const data = new Map([[KEY_STORAGE, "sk_test"]]);
-  const storage = { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, String(value)), removeItem: (key) => data.delete(key) };
+  const storage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: unknown) => data.set(key, String(value)), removeItem: (key: string) => data.delete(key) };
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true, writable: true });
   try {
-    const asked = [];
-    const host = { request: async (req) => { asked.push(new URL(req.url).searchParams.get("q")); return { status: 200, headers: {}, body: "[]" }; } };
-    const tools = {};
-    apply({ react: React, effect: () => {}, host, agents: { addTool: (tool) => { tools[tool.name] = tool; }, addInstructions: () => {} }, pages: { register: () => {} } });
-    const out = JSON.parse(await tools.enrich_company.call({}, {}, { query: " <https://www.Paradigm.xyz/> " }));
+    const asked: (string | null)[] = [];
+    const fake = { request: async (req: Readonly<{ url: string }>) => { asked.push(new URL(req.url).searchParams.get("q")); return { status: 200, headers: {}, body: "[]" }; } };
+    const tools: Record<string, Tool> = {};
+    apply(host({ react: React, effect: () => {}, host: fake, agents: { addTool: (tool: Tool) => { tools[tool.name] = tool; }, addInstructions: () => {} }, pages: { register: () => {} } }));
+    const out = parsed<Readonly<{ query: string }>>(await present(tools.enrich_company).call({}, {}, { query: " <https://www.Paradigm.xyz/> " }));
     assert.equal(out.query, "paradigm.xyz");
     assert.deepEqual(asked, ["paradigm.xyz", "paradigm"]);
-    await assert.rejects(tools.enrich_company.call({}, {}, { query: "https://" }), /no website address/);
-    await assert.rejects(tools.enrich_contact.call({}, {}, { identifier: "jane@" }), /does not look like an email/);
+    await assert.rejects(present(tools.enrich_company).call({}, {}, { query: "https://" }), /no website address/);
+    await assert.rejects(present(tools.enrich_contact).call({}, {}, { identifier: "jane@" }), /does not look like an email/);
   } finally {
     if (previous) Object.defineProperty(globalThis, "localStorage", previous);
-    else delete globalThis.localStorage;
+    else Reflect.deleteProperty(globalThis, "localStorage");
   }
 });
