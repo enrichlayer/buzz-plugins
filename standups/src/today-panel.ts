@@ -6,7 +6,7 @@
 import type { ChannelLauncherProps } from "@buzz/author";
 import type { ComponentType, MouseEvent, ReactNode } from "react";
 import type { Roster, RosterRow } from "./roster";
-import { rosterNotice, rosterTime } from "./roster";
+import { FALLBACK_NOTE, rosterNotice, rosterTime } from "./roster";
 import type { HostPanel, PluginButtonProps } from "./standard/host";
 import { fieldOf } from "./standard/json";
 import type { HostChannel, HostContext, RelaySession } from "./types";
@@ -181,7 +181,8 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }: 
 
     return frame(
       h("header", { className: "el-today-head" }, h("h2", null, dayHeading(roster)),
-        h("p", null, checkedIn.length + " of " + rows.length + " checked in", partial && " · Partial coverage")),
+        h("p", null, checkedIn.length + " of " + rows.length + " checked in", partial && " · Partial coverage"),
+        roster.fallback ? h("p", null, FALLBACK_NOTE) : null),
       openError && h("p", { role: "alert", className: "el-today-status" }, openError),
       !rows.length && h("p", { role: "status", className: "el-today-status" }, "No one required today"),
       group("Checked in", checkedIn),
