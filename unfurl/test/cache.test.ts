@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { setFlagsFromString } from "node:v8";
@@ -7,53 +7,71 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import {
   apply, createPageStore, createPostStore, createSiteIconStore, MAX_IMAGE_CACHE_BYTES, MAX_POST_AGE_MS, MAX_STORE_CHARS, openImageCache, POST_STORE_KEY,
-} from "../plugin.js";
+} from "./plugin.ts";
+import { host, present, storage as fakeStorage, type BytesReply, type Renderer } from "./fakes.ts";
+
+/** What a fake host.request answers. */
+type Answer = { status: number; body: string };
+/** The fake Cache API's entries, by URL. */
+type Entries = Map<string, Blob>;
+/** One cache of the fake Cache API. */
+type FakeCache = {
+  match(key: string): Promise<Pick<Response, "blob"> | undefined>;
+  put(key: string, response: Response): Promise<void>;
+  delete(key: string): Promise<boolean>;
+  keys(): Promise<{ url: string }[]>;
+};
 
 /** A JPEG header naming 800 x 600: enough for imageSize, so the image passes the decoded-size limit. */
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, 0x02, 0x58, 0x03, 0x20, 3]);
 
 const SRC = "https://pbs.twimg.com/media/a.jpg?name=small";
-const post = (src = SRC, extra = {}) => ({
+const post = (src = SRC, extra: object = {}) => ({
   author: "Jack", handle: "@jack", text: "Post pic.twitter.com/abc",
   media: [{ src, alt: "Photo", video: false, width: 1200, height: 675 }], checkedAt: Date.now(), ...extra,
 });
 const settle = (ms = 0) => React.act(() => new Promise(resolve => setTimeout(resolve, ms)));
 
 /** A Cache API double: entries by URL, with every put and delete recorded. */
-function fakeCaches({ match, open } = {}) {
-  const entries = new Map();
-  const log = { puts: [], deletes: [], dropped: [] };
-  const cache = {
-    async match(key) { return match ? match(key, entries) : entries.has(key) ? new Response(entries.get(key)) : undefined; },
-    async put(key, response) { log.puts.push(key); entries.set(key, await response.blob()); },
-    async delete(key) { log.deletes.push(key); return entries.delete(key); },
+function fakeCaches({ match, open }: {
+  match?: (key: string, entries: Entries) => Pick<Response, "blob"> | undefined | Promise<Pick<Response, "blob"> | undefined>; open?: () => Promise<FakeCache>;
+} = {}) {
+  const entries: Entries = new Map();
+  const log: { puts: string[]; deletes: string[]; dropped: string[] } = { puts: [], deletes: [], dropped: [] };
+  const cache: FakeCache = {
+    async match(key: string) { return match ? match(key, entries) : entries.has(key) ? new Response(entries.get(key)) : undefined; },
+    async put(key: string, response: Response) { log.puts.push(key); entries.set(key, await response.blob()); },
+    async delete(key: string) { log.deletes.push(key); return entries.delete(key); },
     async keys() { return [...entries.keys()].map(url => ({ url })); },
   };
   return {
     entries, log, cache,
-    api: { open: open ?? (async () => cache), async delete(name) { log.dropped.push(name); entries.clear(); return true; } },
+    api: { open: open ?? (async () => cache), async delete(name: string) { log.dropped.push(name); entries.clear(); return true; } },
   };
 }
 
-function memoryStorage(initial = {}, { failWrites = false } = {}) {
+function memoryStorage(initial: Record<string, string> = {}, { failWrites = false }: { failWrites?: boolean } = {}) {
   const values = new Map(Object.entries(initial));
-  const writes = [];
+  const writes: string[] = [];
   return {
     writes,
-    getItem: key => values.has(key) ? values.get(key) : null,
-    setItem(key, value) {
+    getItem: (key: string) => values.has(key) ? values.get(key) ?? null : null,
+    setItem(key: string, value: string) {
       if (failWrites) throw new Error("QuotaExceededError");
       writes.push(key);
       values.set(key, String(value));
     },
-    removeItem: key => { values.delete(key); },
+    removeItem: (key: string) => { values.delete(key); },
   };
 }
 
-function setup(t, { storage, caches, request, requestBytes }) {
+function setup(t: TestContext, { storage, caches, request, requestBytes }: {
+  storage?: object | null; caches?: object; request?: (options: { url: string }) => Promise<Answer>;
+  requestBytes?: (options: { url: string }) => BytesReply | Promise<BytesReply>;
+}) {
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: storage, caches, IS_REACT_ACT_ENVIRONMENT: true });
-  const root = createRoot(document.querySelector("main"));
+  const root = createRoot(present(document.querySelector("main")));
   const urls = { made: 0, revoked: 0 };
   const { createObjectURL, revokeObjectURL } = URL;
   URL.createObjectURL = () => { urls.made++; return "blob:test/" + urls.made; };
@@ -62,27 +80,27 @@ function setup(t, { storage, caches, request, requestBytes }) {
     await React.act(() => root.unmount());
     window.close();
     Object.assign(URL, { createObjectURL, revokeObjectURL });
-    for (const key of ["window", "document", "localStorage", "caches", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[key];
+    for (const key of ["window", "document", "localStorage", "caches", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, key);
   });
-  const bytes = [];
-  let renderer;
-  const restart = () => apply({
+  const bytes: string[] = [];
+  let renderer: Renderer | undefined;
+  const restart = () => apply(host({
     react: React,
-    conversation: { registerLinkPreview(value) { renderer = value; } },
+    conversation: { registerLinkPreview(value: Renderer) { renderer = value; } },
     host: {
-      request: request ?? (async ({ url }) => {
+      request: request ?? (async ({ url }: { url: string }) => {
         const id = new URL(url).searchParams.get("id");
         if (id) return { status: 200, body: JSON.stringify({ id_str: id, mediaDetails: [{ type: "photo", media_url_https: "https://pbs.twimg.com/media/" + id + ".jpg", original_info: { width: 1200, height: 675 } }] }) };
         return { status: 200, body: JSON.stringify({ url: new URL(url).searchParams.get("url"), author_name: "Jack", html: '<blockquote class="twitter-tweet"><p>Post pic.twitter.com/abc</p></blockquote>' }) };
       }),
-      async requestBytes(options) {
+      async requestBytes(options: { url: string }) {
         bytes.push(options.url);
         return requestBytes ? requestBytes(options) : { status: 200, headers: { "content-type": "image/jpeg" }, body: JPEG };
       },
     },
-  });
+  }));
   restart();
-  const element = (id, key = id) => React.createElement(renderer.component, { key, url: "https://x.com/jack/status/" + id, open: () => false });
+  const element = (id: string, key: string | number = id) => React.createElement(present(renderer).component, { key, url: "https://x.com/jack/status/" + id, open: () => false });
   return { root, bytes, element, restart, urls };
 }
 
@@ -98,7 +116,7 @@ test("when local storage refuses every write, posts stay in memory and no image 
   assert.equal(caches.entries.size, 0, "nothing is cached that no saved post could own");
 
   // The store itself: posts survive a failing save, and images recorded later are deleted.
-  const cache = { deleted: [], async delete(src) { this.deleted.push(src); } };
+  const cache: { deleted: string[]; delete(src: string): Promise<void> } = { deleted: [], async delete(src) { this.deleted.push(src); } };
   const store = createPostStore({ storage: memoryStorage({}, { failWrites: true }), imageCache: cache, now: Date.now });
   for (let id = 1; id <= 5; id++) store.set(String(id), post("https://pbs.twimg.com/media/" + id + ".jpg?name=small"));
   store.save();
@@ -106,14 +124,14 @@ test("when local storage refuses every write, posts stay in memory and no image 
   assert.equal(store.cachesImages(), false);
   store.imageStored("https://pbs.twimg.com/media/1.jpg?name=small", 100);
   assert.deepEqual(cache.deleted, ["https://pbs.twimg.com/media/1.jpg?name=small"]);
-  assert.equal(store.posts.get("1").media[0].bytes, undefined);
+  assert.equal(present(present(store.posts.get("1")).media)[0].bytes, undefined);
 });
 
 test("images saved before local storage filled up leave unless the saved store still owns them", () => {
   let fail = false;
-  const values = new Map();
-  const storage = { getItem: key => values.get(key) ?? null, setItem(key, value) { if (fail) throw new Error("quota"); values.set(key, value); } };
-  const deleted = [];
+  const values = new Map<string, string>();
+  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem(key: string, value: string) { if (fail) throw new Error("quota"); values.set(key, value); } };
+  const deleted: string[] = [];
   const store = createPostStore({ storage, imageCache: { async delete(src) { deleted.push(src); } }, now: Date.now });
   const a = "https://pbs.twimg.com/media/a.jpg?name=small";
   const b = "https://pbs.twimg.com/media/b.jpg?name=small";
@@ -126,7 +144,7 @@ test("images saved before local storage filled up leave unless the saved store s
   fail = true;
   store.save();
   assert.deepEqual(deleted, [b], "a is in the saved store, b never reached it");
-  assert.equal(store.posts.get("1").media[0].bytes, 10);
+  assert.equal(present(present(store.posts.get("1")).media)[0].bytes, 10);
 });
 
 test("without local storage no image bytes are cached and the old cache is removed", async t => {
@@ -142,7 +160,7 @@ test("without local storage no image bytes are cached and the old cache is remov
 });
 
 test("an image recorded after its post left, or never stored, is deleted; start-up removes leftovers", async () => {
-  const deleted = [];
+  const deleted: string[] = [];
   const store = createPostStore({ storage: memoryStorage(), imageCache: { async delete(src) { deleted.push(src); } }, now: Date.now });
   store.set("1", post());
   store.set("1", { missing: true, checkedAt: Date.now() });
@@ -166,12 +184,12 @@ test("an image recorded after its post left, or never stored, is deleted; start-
 
 test("one 100 MB image cap holds whenever a size is recorded: the least recently viewed image leaves, its post stays", () => {
   assert.equal(MAX_IMAGE_CACHE_BYTES, 100 * 1024 * 1024);
-  const deleted = [];
+  const deleted: string[] = [];
   let at = 1000;
   const store = createPostStore({ storage: memoryStorage(), imageCache: { async delete(src) { deleted.push(src); } }, now: () => at++ });
   const size = 1024 * 1024;
   const count = MAX_IMAGE_CACHE_BYTES / size + 3;
-  const src = id => "https://pbs.twimg.com/media/" + id + ".jpg?name=small";
+  const src = (id: string | number) => "https://pbs.twimg.com/media/" + id + ".jpg?name=small";
   for (let id = 1; id <= count; id++) {
     store.set(String(id), post(src(id)));
     store.imageStored(src(id), size);
@@ -179,21 +197,21 @@ test("one 100 MB image cap holds whenever a size is recorded: the least recently
     if (id > 1) store.imageStored(src(1), size);
   }
   let total = 0;
-  for (const record of store.posts.values()) for (const item of record.media) total += item.bytes ?? 0;
+  for (const record of store.posts.values()) for (const item of present(record.media)) total += item.bytes ?? 0;
   assert.ok(total <= MAX_IMAGE_CACHE_BYTES);
   assert.deepEqual(deleted, [src(2), src(3), src(4)], "the least recently viewed leave first");
   assert.equal(store.posts.size, count, "every post keeps its text");
-  assert.equal(store.posts.get("2").media[0].bytes, undefined, "an evicted image is read again when next shown");
-  assert.equal(store.posts.get("1").media[0].bytes, size);
+  assert.equal(present(present(store.posts.get("2")).media)[0].bytes, undefined, "an evicted image is read again when next shown");
+  assert.equal(present(present(store.posts.get("1")).media)[0].bytes, size);
 });
 
 test("the cap is one budget across X media, page images and icons, persisted with view times", () => {
   const storage = memoryStorage();
-  const deleted = [];
-  const imageCache = { async delete(src) { deleted.push(src); } };
+  const deleted: string[] = [];
+  const imageCache = { async delete(src: string) { deleted.push(src); } };
   let at = 1;
   const now = () => at++;
-  const owners = [];
+  const owners: NonNullable<Parameters<typeof createPostStore>[0]["peers"]> = [];
   const posts = createPostStore({ storage, imageCache, now, peers: owners });
   const pages = createPageStore({ storage, imageCache, now, peers: owners });
   const icons = createSiteIconStore({ storage, imageCache, now, peers: owners });
@@ -228,11 +246,11 @@ test("the cap is one budget across X media, page images and icons, persisted wit
   posts.save();
   icons.save();
   const reread = createPageStore({ storage, imageCache, now });
-  assert.equal(reread.posts.get(page).icon.bytes, undefined);
-  assert.equal(reread.posts.get(page).media[0].bytes, third);
-  assert.ok(Number.isFinite(reread.posts.get(page).media[0].viewedAt), "view times survive a restart");
+  assert.equal(present(present(reread.posts.get(page)).icon).bytes, undefined);
+  assert.equal(present(present(reread.posts.get(page)).media)[0].bytes, third);
+  assert.ok(Number.isFinite(present(present(reread.posts.get(page)).media)[0].viewedAt), "view times survive a restart");
   const iconsAgain = createSiteIconStore({ storage, imageCache, now });
-  assert.equal(iconsAgain.posts.get("https://news.example.org/").icon.bytes, undefined);
+  assert.equal(present(present(iconsAgain.posts.get("https://news.example.org/")).icon).bytes, undefined);
 });
 
 test("at start, a cache recorded over the budget is trimmed, least recently viewed first, until all fit in 100 MB", async t => {
@@ -247,11 +265,12 @@ test("at start, a cache recorded over the budget is trimmed, least recently view
   const storage = memoryStorage({ [POST_STORE_KEY]: JSON.stringify({ v: 1, posts: stored }) });
   setup(t, { storage, caches: caches.api });
   await settle(10);
-  const kept = JSON.parse(storage.getItem(POST_STORE_KEY)).posts;
+  // the post store, read as JSON: its posts as [id, record] pairs
+  const kept = (JSON.parse(present(storage.getItem(POST_STORE_KEY))) as { posts: [string, { media: { bytes?: number }[] }][] }).posts;
   assert.equal(kept.length, 110, "every post keeps its text");
   assert.equal(kept.filter(([, record]) => record.media[0].bytes).length, 100);
-  assert.equal(kept.find(([id]) => id === "10")[1].media[0].bytes, undefined, "the ten viewed longest ago lost their bytes");
-  assert.equal(kept.find(([id]) => id === "11")[1].media[0].bytes, size);
+  assert.equal(present(kept.find(([id]) => id === "10"))[1].media[0].bytes, undefined, "the ten viewed longest ago lost their bytes");
+  assert.equal(present(kept.find(([id]) => id === "11"))[1].media[0].bytes, size);
 });
 
 test("posts expire after a month, a future check date counts as stale, and reading does not rewrite the store", () => {
@@ -263,7 +282,7 @@ test("posts expire after a month, a future check date counts as stale, and readi
   ] }) });
   const store = createPostStore({ storage, now: () => now });
   assert.deepEqual([...store.posts.keys()], ["2", "3"]);
-  assert.equal(store.stale(store.posts.get("3")), true, "a clock gone wrong or a planted date cannot pin a post");
+  assert.equal(store.stale(present(store.posts.get("3"))), true, "a clock gone wrong or a planted date cannot pin a post");
   store.get("2");
   store.get("3");
   return Promise.resolve().then(() => {
@@ -276,11 +295,11 @@ test("a failed image leaves the card instead of a grey box and is asked for agai
   let fail = true;
   const { root, bytes, element } = setup(t, {
     storage: memoryStorage(), caches: undefined,
-    requestBytes: () => fail ? { status: 404, headers: {}, body: new Uint8Array() } : { status: 200, headers: { "content-type": "image/jpeg" }, body: JPEG },
+    requestBytes: (): BytesReply => fail ? { status: 404, headers: {}, body: new Uint8Array() } : { status: 200, headers: { "content-type": "image/jpeg" }, body: JPEG },
   });
   await React.act(() => root.render(element("63")));
   await settle(20);
-  assert.equal(document.querySelector("a").dataset.state, "ready");
+  assert.equal(present(document.querySelector<HTMLElement>("a")).dataset.state, "ready");
   assert.equal(document.querySelector("[data-el-unfurl-frame]"), null);
   assert.equal(bytes.length, 1);
   fail = false;
@@ -288,12 +307,12 @@ test("a failed image leaves the card instead of a grey box and is asked for agai
   await React.act(() => root.render(element("63")));
   await settle(20);
   assert.equal(bytes.length, 2);
-  assert.equal(document.querySelector("[data-el-unfurl-frame] img").alt, "Post photo");
+  assert.equal(present(document.querySelector<HTMLImageElement>("[data-el-unfurl-frame] img")).alt, "Post photo");
 });
 
 test("a Cache API that does not answer within a second is turned off; its late answer is ignored", async t => {
-  let late;
-  const caches = fakeCaches({ match: () => new Promise(resolve => { late = resolve; }) });
+  let late: ((value: Pick<Response, "blob">) => void) | undefined;
+  const caches = fakeCaches({ match: () => new Promise<Pick<Response, "blob">>(resolve => { late = resolve; }) });
   const { root, bytes, element } = setup(t, { storage: memoryStorage(), caches: caches.api });
   await React.act(() => root.render(element("64")));
   await settle(50);
@@ -301,7 +320,7 @@ test("a Cache API that does not answer within a second is turned off; its late a
   await settle(1000);
   assert.equal(bytes.length, 1);
   assert.ok(document.querySelector("[data-el-unfurl-frame] img"));
-  late(new Response(new Blob([JPEG], { type: "image/jpeg" })));
+  present(late)(new Response(new Blob([JPEG], { type: "image/jpeg" })));
   await React.act(() => root.render([element("64"), element("65")]));
   await settle(50);
   assert.equal(bytes.length, 2, "the next image does not wait on the cache");
@@ -322,21 +341,21 @@ test("a planted cache entry of the wrong type or size is not shown and is delete
 });
 
 test("unmounting while a post or image is loading leaves no state update and no object URL", async t => {
-  let answerImage;
+  let answerImage: ((value: BytesReply) => void) | undefined;
   const { root, element, urls } = setup(t, {
     storage: memoryStorage(), caches: undefined,
-    requestBytes: () => new Promise(resolve => { answerImage = resolve; }),
+    requestBytes: () => new Promise<BytesReply>(resolve => { answerImage = resolve; }),
   });
   await React.act(() => root.render(element("68")));
   await settle(20);
   await React.act(() => root.render(null));
-  answerImage({ status: 200, headers: { "content-type": "image/jpeg" }, body: JPEG });
+  present(answerImage)({ status: 200, headers: { "content-type": "image/jpeg" }, body: JPEG });
   await settle(10);
   assert.equal(urls.made, 0, "the late image is not turned into an object URL");
   await React.act(() => root.render(element("68")));
   await settle(10);
   assert.equal(urls.made, 0, "nothing kept the late bytes: the next mount asks again");
-  answerImage({ status: 200, headers: { "content-type": "image/jpeg" }, body: JPEG });
+  present(answerImage)({ status: 200, headers: { "content-type": "image/jpeg" }, body: JPEG });
   await settle(10);
   assert.equal(urls.made, 1);
   await React.act(() => root.render(null));
@@ -347,10 +366,10 @@ test("a cached response whose body never arrives is given one second, like the c
   const caches = fakeCaches({ match: () => ({ blob: () => new Promise(() => {}) }) });
   const imageCache = openImageCache(caches.api);
   const started = Date.now();
-  assert.equal(await imageCache.match(SRC), null);
+  assert.equal(await present(imageCache).match(SRC), null);
   const waited = Date.now() - started;
   assert.ok(waited >= 900 && waited < 3000, `waited ${waited} ms`);
-  await assert.rejects(imageCache.put(SRC, new Blob([JPEG], { type: "image/jpeg" })), /off/);
+  await assert.rejects(present(imageCache).put(SRC, new Blob([JPEG], { type: "image/jpeg" })), /off/);
 });
 
 test("a cached image that fails to decode leaves the card and its cache entry is deleted", async t => {
@@ -396,7 +415,7 @@ test("images live on disk: cards mounted together share one read, and unmounting
   let matches = 0;
   const caches = fakeCaches({ match: (key, entries) => { matches++; return entries.has(key) ? new Response(entries.get(key)) : undefined; } });
   const { root, bytes, element, urls } = setup(t, { storage: memoryStorage(), caches: caches.api });
-  const blobs = [];
+  const blobs: WeakRef<Blob | MediaSource>[] = [];
   const made = URL.createObjectURL;
   URL.createObjectURL = blob => { blobs.push(new WeakRef(blob)); return made(blob); };
   await React.act(() => root.render([element("71", "a"), element("71", "b")]));

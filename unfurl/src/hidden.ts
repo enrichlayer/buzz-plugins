@@ -20,7 +20,7 @@ const cardKey = (scope: string, messageId: string, url: string) => JSON.stringif
 const isPart = (value: unknown): value is string => typeof value === "string" && value.length <= MAX_QUIET_KEY;
 
 /** The hidden cards in `storage`, oldest first; anything malformed is dropped, and at most MAX_HIDDEN_CARDS kept. */
-export function readHiddenCards(storage: StoreStorage | null): Set<string> {
+export function readHiddenCards(storage: Pick<Storage, "getItem"> | null): Set<string> {
   const saved = readStoredJson(HIDDEN_STORE_KEY, storage);
   const keys = new Set<string>();
   if (fieldOf(saved, "v") !== 1) return keys;

@@ -1,16 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
 import { JSDOM } from "jsdom";
 import React from "react";
+import type { ComponentType, ReactElement, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { apply, boardScopeKey, browseRequest, caughtUpStates, forYouAge, forYouChange, forYouChangeText, forYouSummary, FOR_YOU_LIMIT, BROWSE_ISSUE_LIMIT, readBoardPrefs, teamChoices, teamLabel, withLaneHidden } from "../plugin.js";
+import { graphqlRequest, host, present } from "./helpers.ts";
+import type { Variables } from "./helpers.ts";
+import { apply, boardScopeKey, browseRequest, caughtUpStates, forYouAge, forYouChange, forYouChangeText, forYouSummary, FOR_YOU_LIMIT, BROWSE_ISSUE_LIMIT, readBoardPrefs, teamChoices, teamLabel, withLaneHidden } from "./plugin.ts";
 
 const minute = 60_000;
-const at = (ago) => new Date(Date.now() - ago).toISOString();
-const issue = (n, title, [name, type], ago) => ({
+const at = (ago: number) => new Date(Date.now() - ago).toISOString();
+/** What changed on an issue since the person caught up (the plugin's ForYouChange). */
+type Change = Parameters<typeof forYouChangeText>[1];
+const issue = (n: number, title: string, [name, type]: readonly string[], ago: number) => ({
   id: `id-${n}`, identifier: `GRO-${n}`, title, url: `https://linear.app/el/issue/GRO-${n}`, updatedAt: at(ago),
   state: { id: name, name, type, position: 0 }, team: { id: "t", key: "GRO", name: "Growth" },
 });
+// A change as the test writes it: the fields forYouSummary and forYouChangeText read.
+const change = (value: object): Change => value as Change;
 const started = ["In Progress", "started"];
 const todo = ["Todo", "unstarted"];
 const backlog = ["Backlog", "backlog"];
@@ -27,7 +35,7 @@ test("For you: what changed since the person caught up", () => {
   assert.deepEqual(forYouChange(moved, null, "T"), { kind: "updated" });
   assert.equal(forYouSummary([{ kind: "moved" }, { kind: "new" }, { kind: "updated" }, { kind: "moved" }]), "1 new · 2 moved · 1 updated");
   assert.equal(forYouSummary([{ kind: "updated" }]), "1 updated");
-  assert.equal(forYouChangeText(moved, { kind: "moved", from: "Todo" }), "Moved Todo → In Progress");
+  assert.equal(forYouChangeText(moved, change({ kind: "moved", from: "Todo" })), "Moved Todo → In Progress");
   assert.equal(forYouChangeText(moved, { kind: "new" }), "Newly assigned · In Progress");
   // A row's trailing text stays a few characters: it never wraps in a narrow card.
   const now = Date.now();
@@ -37,41 +45,63 @@ test("For you: what changed since the person caught up", () => {
   assert.equal(forYouAge(new Date(now - 72 * 60 * minute).toISOString(), now), "3d");
 });
 
-function harness(t, { key = "lin_api_test", response, relay, legacy = false } = {}) {
+/** What the test registers and draws: the page, the sidebar card and the older sections shorthand. */
+type Drawn = Readonly<{ component: ComponentType<Readonly<Record<string, unknown>>> }>;
+/** A title icon, as React's element: its type and props, with the one child the test reads. */
+type Icon = Readonly<{ type: unknown; props: Readonly<Record<string, unknown>> & Readonly<{ children: Readonly<{ type: unknown }> }> }>;
+type Action = Readonly<{ id: string; label: string; onSelect(): void }>;
+type Card = Drawn & Readonly<{ id: string; title: string; icon: Icon; actions: readonly Action[] }>;
+/** A row of the older sections shorthand. */
+type SectionRow = Readonly<{ id: string; label: string; status?: string; icon?: Icon }>;
+type Section = Readonly<{
+  version: number;
+  id: string;
+  title: string;
+  icon: Icon;
+  actions: readonly Action[];
+  rows: Readonly<{ snapshot(): readonly SectionRow[]; subscribe(listener: () => void): () => void }>;
+  select(row: SectionRow | undefined): Readonly<{ params: Readonly<Record<string, string>> }>;
+}>;
+type Registered = { page?: Drawn; card?: Card; section?: Section };
+/** A response the fake host answers every request with. */
+type Response = Readonly<{ status: number; body: string }>;
+function harness(t: TestContext, { key = "lin_api_test", response, relay, legacy = false }: { key?: string | null; response?: Response | null; relay?: object; legacy?: boolean } = {}) {
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   const lastSeen = at(6 * 60 * minute);
   if (key) localStorage.setItem("enrichlayer.linear.api-key.v1", key);
   localStorage.setItem("enrichlayer.linear.last-seen.v1", lastSeen);
   localStorage.setItem("enrichlayer.linear.caught-up-states.v1", JSON.stringify({ at: lastSeen, states: { "id-1": "Todo", "id-2": "Backlog", "id-4": "Todo", "id-5": "Todo", "id-6": "Todo", "id-7": "Todo", "id-9": "Backlog" } }));
-  const registered = {};
-  const sections = legacy ? { register: (value) => { registered.section = value; } } : { registerCard: (value) => { registered.card = value; } };
-  const root = createRoot(document.querySelector("main"));
+  const registered: Registered = {};
+  const sections = legacy ? { register: (value: Section) => { registered.section = value; } } : { registerCard: (value: Card) => { registered.card = value; } };
+  const root = createRoot(present(document.querySelector("main")));
   t.after(async () => {
     await React.act(() => root.unmount());
     window.close();
-    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[name];
+    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, name);
   });
-  apply({
+  apply(host({
     react: React,
-    reflect: { get: (name) => (name === "sidebarSections" ? sections : undefined) },
+    reflect: { get: (name: string) => (name === "sidebarSections" ? sections : undefined) },
     relay,
-    pages: { register(value) { registered.page = value; } },
+    pages: { register(value: Drawn) { registered.page = value; } },
     panels: { register() {} },
-    host: { request: async () => response ?? new Promise(() => {}) },
-  });
+    host: { request: async () => response ?? new Promise<Response>(() => {}) },
+  }));
   return { root, registered };
 }
 
 /** Buzz's Row, recorded: the card must give it a one-line label and short trailing text. */
-function recordingRow(rows) {
-  return function Row(props) {
+/** A Row's props, as the card gives them. */
+type RowProps = Readonly<{ label: string; icon?: ReactNode; trailing?: string; destination: Readonly<Record<string, unknown>> }>;
+function recordingRow(rows: RowProps[]) {
+  return function Row(props: RowProps) {
     rows.push(props);
     return React.createElement("div", { "data-row": props.label }, props.icon, props.label, props.trailing);
   };
 }
 
-const assigned = (nodes) => ({ status: 200, body: JSON.stringify({ data: { organization: { name: "EL" }, viewer: { displayName: "Me", assignedIssues: { nodes, pageInfo: { hasNextPage: false } } } } }) });
+const assigned = (nodes: readonly unknown[]) => ({ status: 200, body: JSON.stringify({ data: { organization: { name: "EL" }, viewer: { displayName: "Me", assignedIssues: { nodes, pageInfo: { hasNextPage: false } } } } }) });
 const changedIssues = [
   issue(1, "Confirm the company page sitemap split with Rae", started, 58 * minute),
   issue(2, "Add the pricing comparison table to the lander", backlog, 64 * minute),
@@ -85,7 +115,7 @@ const changedIssues = [
 
 test("For you card: status icon, title, short age, tooltip, a capped list and Mark all as seen", async (t) => {
   const { root, registered } = harness(t, { response: assigned(changedIssues) });
-  const { card } = registered;
+  const card = present(registered.card);
   assert.equal(card.id, "linear-for-you");
   assert.equal(card.title, "Linear · For you");
   // The title icon is marked up like Buzz's own section icons, so Buzz's header gives it its slot and gap.
@@ -94,7 +124,7 @@ test("For you card: status icon, title, short age, tooltip, a capped list and Ma
   assert.equal(card.icon.props.children.type, "svg");
   assert.deepEqual(card.actions.map((action) => action.label), ["Mark all as seen"]);
 
-  let rows = [];
+  let rows: RowProps[] = [];
   await React.act(async () => root.render(React.createElement(card.component, { Row: recordingRow(rows) })));
   await React.act(async () => {});
   rows = [];
@@ -104,24 +134,25 @@ test("For you card: status icon, title, short age, tooltip, a capped list and Ma
   assert.deepEqual(issueRows.map((row) => row.label), changedIssues.slice(0, FOR_YOU_LIMIT).map((item) => item.title));
   assert.deepEqual(issueRows.map((row) => row.trailing), ["58m", "1h", "2h", "3h", "4h"]);
   assert.deepEqual(issueRows[0].destination, { version: 1, kind: "plugin", pluginId: "enrichlayer.linear", pageId: "issues", params: { issue: "GRO-1", in: "panel" } });
-  const more = rows.at(-1);
+  const more = present(rows.at(-1));
   assert.equal(more.label, "2 more in Linear");
   assert.deepEqual(more.destination, { version: 1, kind: "plugin", pluginId: "enrichlayer.linear", pageId: "issues" });
 
-  const main = document.querySelector("main");
-  assert.equal(main.querySelector("p").textContent, "1 new · 2 moved · 4 updated");
-  const icon = main.querySelector('[data-row="Confirm the company page sitemap split with Rae"] [role="img"]');
+  const main = present(document.querySelector("main"));
+  assert.equal(present(main.querySelector("p")).textContent, "1 new · 2 moved · 4 updated");
+  const icon = present(main.querySelector('[data-row="Confirm the company page sitemap split with Rae"] [role="img"]'));
   assert.equal(icon.getAttribute("aria-label"), "In Progress");
-  assert.equal(icon.querySelector("svg").getAttribute("aria-hidden"), "true");
-  const tooltips = [...main.querySelectorAll("[title]")].map((element) => element.title);
+  assert.equal(present(icon.querySelector("svg")).getAttribute("aria-hidden"), "true");
+  const tooltips = [...main.querySelectorAll<HTMLElement>("[title]")].map((element) => element.title);
   assert.ok(tooltips.includes("GRO-1 Confirm the company page sitemap split with Rae\nMoved Todo → In Progress · 58m ago"), tooltips.join("|"));
   assert.ok(tooltips.includes("GRO-3 Investigate duplicate Slack mentions\nNewly assigned · Triage · 2h ago"));
   assert.ok(tooltips.includes("GRO-2 Add the pricing comparison table to the lander\nUpdated · Backlog · 1h ago"));
 
-  await React.act(async () => card.actions[0].onSelect());
+  await React.act(async () => present(card.actions[0]).onSelect());
   assert.equal(main.textContent, "You’re all caught up.");
-  assert.equal(main.querySelector("p").getAttribute("role"), "status");
-  const saved = JSON.parse(localStorage.getItem("enrichlayer.linear.caught-up-states.v1"));
+  assert.equal(present(main.querySelector("p")).getAttribute("role"), "status");
+  // The stored states: JSON, read for the fields checked below.
+  const saved = JSON.parse(present(localStorage.getItem("enrichlayer.linear.caught-up-states.v1"))) as Readonly<{ at: string; states: Readonly<Record<string, string>> }>;
   assert.equal(saved.at, localStorage.getItem("enrichlayer.linear.last-seen.v1"));
   assert.equal(saved.states["id-1"], "In Progress");
   assert.equal(saved.states["id-3"], "Triage");
@@ -129,32 +160,32 @@ test("For you card: status icon, title, short age, tooltip, a capped list and Ma
 
 test("For you card: without a key it offers to add one on the Linear page", async (t) => {
   const { root, registered } = harness(t, { key: "" });
-  const rows = [];
-  await React.act(async () => root.render(React.createElement(registered.card.component, { Row: recordingRow(rows) })));
-  assert.match(document.querySelector("main p").textContent, /^Connect Linear/);
-  assert.equal(rows.at(-1).label, "Add your Linear key");
-  assert.deepEqual(rows.at(-1).destination, { version: 1, kind: "plugin", pluginId: "enrichlayer.linear", pageId: "issues" });
+  const rows: RowProps[] = [];
+  await React.act(async () => root.render(React.createElement(present(registered.card).component, { Row: recordingRow(rows) })));
+  assert.match(present(document.querySelector("main p")).textContent, /^Connect Linear/);
+  assert.equal(present(rows.at(-1)).label, "Add your Linear key");
+  assert.deepEqual(present(rows.at(-1)).destination, { version: 1, kind: "plugin", pluginId: "enrichlayer.linear", pageId: "issues" });
 });
 
 test("For you card: a failed load says why and opens Linear", async (t) => {
   const failed = harness(t, { response: { status: 401, body: "" } });
-  const rows = [];
-  await React.act(async () => failed.root.render(React.createElement(failed.registered.card.component, { Row: recordingRow(rows) })));
-  assert.equal(document.querySelector("main p").textContent, "Linear refused this API key. Check it and save it again.");
-  assert.equal(document.querySelector("main p").getAttribute("role"), "alert");
-  assert.equal(rows.at(-1).label, "Open Linear");
+  const rows: RowProps[] = [];
+  await React.act(async () => failed.root.render(React.createElement(present(failed.registered.card).component, { Row: recordingRow(rows) })));
+  assert.equal(present(document.querySelector("main p")).textContent, "Linear refused this API key. Check it and save it again.");
+  assert.equal(present(document.querySelector("main p")).getAttribute("role"), "alert");
+  assert.equal(present(rows.at(-1)).label, "Open Linear");
 });
 
 test("For you card: loading is a status line", async (t) => {
   const { root, registered } = harness(t);
-  await React.act(async () => root.render(React.createElement(registered.card.component, { Row: recordingRow([]) })));
-  assert.equal(document.querySelector("main p").textContent, "Loading your issues…");
-  assert.equal(document.querySelector("main p").getAttribute("role"), "status");
+  await React.act(async () => root.render(React.createElement(present(registered.card).component, { Row: recordingRow([]) })));
+  assert.equal(present(document.querySelector("main p")).textContent, "Loading your issues…");
+  assert.equal(present(document.querySelector("main p")).getAttribute("role"), "status");
 });
 
 test("For you on older hosts: rows shorthand with the same labels, ages and cap", async (t) => {
   const { registered } = harness(t, { legacy: true, response: assigned(changedIssues) });
-  const { section } = registered;
+  const section = present(registered.section);
   assert.equal(section.version, 1);
   assert.equal(section.icon.props["data-sidebar-group-icon"], "");
   const off = section.rows.subscribe(() => {});
@@ -164,7 +195,7 @@ test("For you on older hosts: rows shorthand with the same labels, ages and cap"
   assert.equal(rows.length, FOR_YOU_LIMIT + 1);
   assert.deepEqual(rows.map((row) => row.status), ["58m", "1h", "2h", "3h", "4h", undefined]);
   assert.equal(rows[0].label, changedIssues[0].title);
-  assert.equal(rows.at(-1).label, "2 more in Linear");
+  assert.equal(present(rows.at(-1)).label, "2 more in Linear");
   assert.deepEqual(section.select(rows.at(-1)), { version: 1, kind: "plugin", pluginId: "enrichlayer.linear", pageId: "issues" });
   assert.equal(section.select(rows[0]).params.issue, "GRO-1");
   assert.equal(new Set(rows.map((row) => row.id)).size, rows.length);
@@ -173,47 +204,50 @@ test("For you on older hosts: rows shorthand with the same labels, ages and cap"
 test("For you without sidebar cards: the Linear page shows what changed on top of the list", async (t) => {
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
-  const root = createRoot(document.querySelector("main"));
+  const root = createRoot(present(document.querySelector("main")));
   t.after(async () => {
     await React.act(() => root.unmount());
     window.close();
-    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[name];
+    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, name);
   });
   const lastSeen = at(6 * 60 * minute);
   localStorage.setItem("enrichlayer.linear.api-key.v1", "lin_api_test");
   localStorage.setItem("enrichlayer.linear.last-seen.v1", lastSeen);
   localStorage.setItem("enrichlayer.linear.caught-up-states.v1", JSON.stringify({ at: lastSeen, states: { "id-1": "Todo", "id-2": "Backlog" } }));
-  let page;
-  apply({
+  let page: Drawn | undefined;
+  apply(host({
     react: React,
-    pages: { register: (value) => { page = value; } },
+    pages: { register: (value: Drawn) => { page = value; } },
     panels: { register() {} },
     host: { request: async () => assigned(changedIssues.slice(0, 2)) },
-  });
-  await React.act(async () => root.render(React.createElement(page.component, {})));
+  }));
+  await React.act(async () => root.render(React.createElement(present(page).component, {})));
   for (let i = 0; i < 5 && !document.querySelector(".el-since"); i += 1) await React.act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   const since = document.querySelector(".el-since");
-  assert.ok(since, document.querySelector("main").textContent.slice(0, 300));
+  assert.ok(since, present(document.querySelector("main")).textContent.slice(0, 300));
   assert.match(since.textContent, /1 moved · 1 updated/);
   assert.match(since.textContent, /Moved Todo → In Progress · 58m ago/);
   const markSeen = [...since.querySelectorAll("button")].find((button) => button.textContent === "Mark all as seen");
-  await React.act(async () => markSeen.click());
-  assert.equal(document.querySelector(".el-since").textContent, "You’re all caught up.");
+  await React.act(async () => present(markSeen).click());
+  assert.equal(present(document.querySelector(".el-since")).textContent, "You’re all caught up.");
 });
 
-for (const [label, key, response, expected] of [
+/** Each readiness case: its name, the stored key, Linear's answer and the state EL Hub is told. */
+const readinessCases: readonly (readonly [string, string, Response | null, string])[] = [
   ["authenticated read", "fixture", assigned([]), "ready"],
   ["rejected credential", "fixture", { status: 401, body: "" }, "attention"],
   ["missing credential", "", null, "attention"],
-]) {
+];
+for (const [label, key, response, expected] of readinessCases) {
   test(`Linear page reports ${label} to EL Hub in the active window`, async (t) => {
     const connection = { status: "ready", scope: "community:viewer" };
     const relay = { snapshot: () => connection, subscribe: () => () => {} };
     const { root, registered } = harness(t, { key, response, relay });
     let notified = false;
     window.addEventListener("el-readiness-changed", () => { notified = true; });
-    await React.act(async () => root.render(React.createElement(registered.page.component)));
-    const result = JSON.parse(window.sessionStorage.getItem("el.readiness.v1:linear:community:viewer"));
+    await React.act(async () => root.render(React.createElement(present(registered.page).component)));
+    // What EL Hub reads: JSON, read for the fields checked below.
+    const result = JSON.parse(present(window.sessionStorage.getItem("el.readiness.v1:linear:community:viewer"))) as Readonly<{ state: string; checkedAt: number }>;
     assert.equal(result.state, expected);
     assert.ok(result.checkedAt > 0);
     assert.deepEqual(Object.keys(result).sort(), ["checkedAt", "state", "summary"]);
@@ -222,11 +256,11 @@ for (const [label, key, response, expected] of [
 }
 
 /** Specificity [ids, classes, types] of one selector, enough for the selectors in these sheets. */
-function specificity(selector) {
+function specificity(selector: string): number[] {
   const total = [0, 0, 0];
-  const add = (s) => s.forEach((n, k) => { total[k] += n; });
-  const identEnd = (i) => { while (i < selector.length && /[\w-]/.test(selector[i])) i++; return i; };
-  const closeParen = (i) => { for (let depth = 0; ; i++) { if (selector[i] === "(") depth++; else if (selector[i] === ")" && --depth === 0) return i; } };
+  const add = (s: number[]) => s.forEach((n, k) => { total[k] += n; });
+  const identEnd = (i: number) => { while (i < selector.length && /[\w-]/.test(selector[i])) i++; return i; };
+  const closeParen = (i: number) => { for (let depth = 0; ; i++) { if (selector[i] === "(") depth++; else if (selector[i] === ")" && --depth === 0) return i; } };
   for (let i = 0; i < selector.length;) {
     const ch = selector[i];
     if (ch === "#") { total[0]++; i = identEnd(i + 1); }
@@ -246,9 +280,9 @@ function specificity(selector) {
   }
   return total;
 }
-const compareSpecificity = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-function selectorList(text) {
-  const parts = [];
+const compareSpecificity = (a: number[], b: number[]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+function selectorList(text: string) {
+  const parts: string[] = [];
   let depth = 0, start = 0;
   for (let i = 0; i < text.length; i++) {
     if ("([".includes(text[i])) depth++;
@@ -258,13 +292,15 @@ function selectorList(text) {
   return [...parts, text.slice(start)].map((part) => part.trim());
 }
 /** The display a browser gives `element`: the matching declaration with the highest specificity, later winning ties. */
-function cascadedDisplay(element) {
-  let winner = null;
+function cascadedDisplay(element: Element) {
+  let winner: { weight: number[]; display: string; selector: string } | null = null;
   for (const sheet of element.ownerDocument.styleSheets) {
-    for (const rule of sheet.cssRules) {
+    for (const cssRule of sheet.cssRules) {
+      // A style rule has a style and a selector; any other rule has neither.
+      const rule: Readonly<{ cssText: string; style?: CSSStyleDeclaration; selectorText?: string }> = cssRule;
       const display = rule.style?.getPropertyValue("display");
       if (!display) continue;
-      for (const selector of selectorList(rule.selectorText)) {
+      for (const selector of selectorList(present(rule.selectorText))) {
         if (selector.includes("::") || !element.matches(selector)) continue;
         const weight = specificity(selector);
         if (!winner || compareSpecificity(weight, winner.weight) >= 0) winner = { weight, display, selector };
@@ -281,16 +317,16 @@ test("Preview styles: a plugin's hide rule keeps a reused preview link hidden (S
   const host = document.createElement("style");
   host.textContent = ".el-daily a[data-el-linear-preview] { display:grid; }\n.el-daily .el-ticket > a + a[data-el-linear-preview] { display:none; }";
   document.head.prepend(host);
-  document.querySelector("main").innerHTML = `<div class="el-daily"><div class="el-ticket">
+  present(document.querySelector("main")).innerHTML = `<div class="el-daily"><div class="el-ticket">
     <a data-el-linear-preview href="https://linear.app/el/issue/GRO-1442"><span class="el-preview-heading"><small>GRO-1442</small></span><strong>Title</strong></a>
     <a data-el-linear-preview href="https://linear.app/el/issue/GRO-1442">GRO-1442</a></div></div>
     <p><a data-el-linear-preview href="https://linear.app/el/issue/GRO-7">card</a></p>`;
   const [preview, bareId, elsewhere] = document.querySelectorAll("a");
-  assert.equal(cascadedDisplay(bareId).display, "none");
-  assert.equal(cascadedDisplay(preview).display, "grid");
+  assert.equal(present(cascadedDisplay(bareId)).display, "none");
+  assert.equal(present(cascadedDisplay(preview)).display, "grid");
   // Without a host rule, Linear's own card layout applies.
-  assert.equal(cascadedDisplay(elsewhere).display, "flex");
-  assert.equal(cascadedDisplay(preview.querySelector(".el-preview-heading")).display, "flex");
+  assert.equal(present(cascadedDisplay(elsewhere)).display, "flex");
+  assert.equal(present(cascadedDisplay(present(preview.querySelector(".el-preview-heading")))).display, "flex");
 });
 
 test("Board scope: My issues and a team build the right read and filter", () => {
@@ -307,7 +343,8 @@ test("Board scope: My issues and a team build the right read and filter", () => 
 test("Board switch: teams read as name and key, the viewer's own teams first", () => {
   const teams = [{ id: "f", name: "Frontend", key: "FE" }, { id: "a", name: "All", key: "ALL" }, { id: "g", name: "Growth", key: "GRO" }];
   assert.equal(teamLabel(teams[2]), "Growth · GRO");
-  assert.equal(teamLabel({ id: "x", name: "Remembered" }), "Remembered");
+  const remembered = { id: "x", name: "Remembered" };
+  assert.equal(teamLabel(remembered), "Remembered");
   const { yours, others } = teamChoices(teams, ["g", "f"]);
   assert.deepEqual(yours.map(teamLabel), ["Frontend · FE", "Growth · GRO"]);
   assert.deepEqual(others.map(teamLabel), ["All · ALL"]);
@@ -316,7 +353,7 @@ test("Board switch: teams read as name and key, the viewer's own teams first", (
 
 test("Hidden lanes: kept per scope, in hiding order, and unreadable storage falls back to none", () => {
   const growth = { id: "team-g", name: "Growth" };
-  let prefs = { team: null, hidden: {} };
+  let prefs: Parameters<typeof withLaneHidden>[0] = { team: null, hidden: {} };
   prefs = withLaneHidden(prefs, null, "Draft", true);
   prefs = withLaneHidden(prefs, null, "Draft", true);
   prefs = withLaneHidden(prefs, growth, "Todo", true);
@@ -324,7 +361,8 @@ test("Hidden lanes: kept per scope, in hiding order, and unreadable storage fall
   prefs = withLaneHidden(prefs, growth, "Todo", false);
   assert.deepEqual(prefs.hidden, { mine: ["Draft"] });
   assert.equal(boardScopeKey(growth), "team:team-g");
-  const storage = (value) => ({ getItem: () => value });
+  // A storage that only reads: readBoardPrefs reads getItem alone.
+  const storage = (value: unknown) => ({ getItem: () => value }) as unknown as Parameters<typeof readBoardPrefs>[0];
   assert.deepEqual(readBoardPrefs(storage("not json")), { team: null, hidden: {} });
   assert.deepEqual(readBoardPrefs(storage(JSON.stringify({ team: { id: "team-g", name: "Growth" }, hidden: { mine: ["Draft", 3], bad: "x" } }))),
     { team: { id: "team-g", name: "Growth", key: "" }, hidden: { mine: ["Draft"] } });
@@ -339,70 +377,72 @@ function linearApi() {
     { id: "team-e", name: "Engineering", key: "ENG", states: { nodes: [
       { id: "e-draft", name: "Draft", type: "backlog", position: 1 }, { id: "e-todo", name: "Todo", type: "unstarted", position: 2 }] } },
   ];
-  const card = (n, team, stateId, sortOrder) => {
-    const state = teams.find((item) => item.id === team).states.nodes.find((item) => item.id === stateId);
+  const card = (n: number, team: string, stateId: string, sortOrder: number) => {
+    const state = present(present(teams.find((item) => item.id === team)).states.nodes.find((item) => item.id === stateId));
     return { id: `id-${n}`, identifier: `${team === "team-g" ? "GRO" : "ENG"}-${n}`, title: `Issue ${n}`, url: `https://linear.app/el/issue/X-${n}`,
       updatedAt: at(n * minute), sortOrder, priorityLabel: "No priority", state, team: { id: team, key: "K", name: team === "team-g" ? "Growth" : "Engineering" } };
   };
   const mine = [card(1, "team-e", "e-draft", 1), card(2, "team-e", "e-todo", 1)];
   const growth = [card(3, "team-g", "g-draft", 1), card(4, "team-g", "g-todo", 1), card(5, "team-g", "g-todo", 2)];
-  const requests = [];
-  const reply = (data) => ({ status: 200, body: JSON.stringify({ data }) });
-  async function request({ body }) {
-    const { query, variables } = JSON.parse(body);
-    const name = /^\s*(?:query|mutation) (\w+)/.exec(query)[1];
+  const requests: Readonly<{ name: string; variables: Variables }>[] = [];
+  const reply = (data: unknown) => ({ status: 200, body: JSON.stringify({ data }) });
+  async function request({ body }: { body: string }) {
+    const { query, variables } = graphqlRequest(body);
+    const name = present(/^\s*(?:query|mutation) (\w+)/.exec(query))[1];
     requests.push({ name, variables });
-    const page = (nodes) => ({ nodes, pageInfo: { hasNextPage: false, endCursor: null } });
+    const page = (nodes: readonly unknown[]) => ({ nodes, pageInfo: { hasNextPage: false, endCursor: null } });
     switch (name) {
       case "WorkflowStates": return reply({ viewer: { teams: { nodes: [{ id: "team-e" }] } }, teams: { nodes: teams } });
       case "Assigned": return reply({ organization: { name: "EL" }, viewer: { displayName: "Me", assignedIssues: page(mine) } });
       case "TeamIssues": return reply({ organization: { name: "EL" }, viewer: { displayName: "Me" }, issues: page(growth) });
       case "MoveBoardCard": {
-        const moved = growth.find((item) => item.id === variables.id);
-        const state = teams[0].states.nodes.find((item) => item.id === (variables.input.stateId ?? moved.state.id));
-        Object.assign(moved, { state, sortOrder: variables.input.sortOrder });
+        const moved = present(growth.find((item) => item.id === variables.id));
+        const input = present(variables.input);
+        const state = present(teams[0]).states.nodes.find((item) => item.id === (input.stateId ?? moved.state.id));
+        Object.assign(moved, { state, sortOrder: input.sortOrder });
         return reply({ issueUpdate: { success: true, issue: moved } });
       }
-      case "BoardPlacement": return reply({ issues: { nodes: growth.filter((item) => variables.ids.includes(item.id)).map(({ id, sortOrder, state }) => ({ id, sortOrder, state })) } });
+      case "BoardPlacement": return reply({ issues: { nodes: growth.filter((item) => present(variables.ids).includes(item.id)).map(({ id, sortOrder, state }) => ({ id, sortOrder, state })) } });
       default: return reply({});
     }
   }
   return { request, requests };
 }
 
-async function settle(condition, label, tries = 20) {
+async function settle(condition: () => unknown, label: string, tries = 20) {
   for (let i = 0; i < tries && !condition(); i += 1) await React.act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  assert.ok(condition(), `${label}: ${document.querySelector("main").textContent.slice(0, 400)}`);
+  assert.ok(condition(), `${label}: ${present(document.querySelector("main")).textContent.slice(0, 400)}`);
 }
-const lanes = () => [...document.querySelectorAll("[data-linear-state]")].map((lane) => lane.dataset.linearState);
-const jumpOptions = () => [...document.querySelectorAll(".el-board-nav .el-jump .el-menu-item")].map((button) => button.value);
-const viewButton = () => document.querySelector(".el-view-menu > summary");
-const scopeItems = () => [...document.querySelectorAll(".el-scope .el-menu-item")];
-const buttonNamed = (text, root = document) => [...root.querySelectorAll("button")].find((button) => button.textContent === text || button.getAttribute("aria-label") === text);
-function choose(select, value) {
+const lanes = () => [...document.querySelectorAll<HTMLElement>("[data-linear-state]")].map((lane) => lane.dataset.linearState);
+const jumpOptions = () => [...document.querySelectorAll<HTMLButtonElement>(".el-board-nav .el-jump .el-menu-item")].map((button) => button.value);
+const viewButton = () => document.querySelector<HTMLElement>(".el-view-menu > summary");
+const scopeItems = () => [...document.querySelectorAll<HTMLElement>(".el-scope .el-menu-item")];
+const buttonNamed = (text: string, root: ParentNode = document) => [...root.querySelectorAll("button")].find((button) => button.textContent === text || button.getAttribute("aria-label") === text);
+function choose(select: HTMLSelectElement, value: string) {
   select.value = value;
   select.dispatchEvent(new window.Event("change", { bubbles: true }));
 }
-const savedPrefs = () => JSON.parse(localStorage.getItem("enrichlayer.linear.board-prefs.v1"));
+// The stored board choices: JSON, read for the fields the tests check.
+const savedPrefs = () => JSON.parse(present(localStorage.getItem("enrichlayer.linear.board-prefs.v1"))) as Readonly<{ team: unknown; hidden: Readonly<Record<string, readonly string[]>> }>;
 
-function pageHarness(t, api) {
+function pageHarness(t: TestContext, api: Readonly<{ request(input: { body: string }): Promise<Response> }>) {
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   localStorage.setItem("enrichlayer.linear.api-key.v1", "lin_api_test");
-  let root = createRoot(document.querySelector("main"));
+  let root = createRoot(present(document.querySelector("main")));
   t.after(async () => {
     await React.act(() => root.unmount());
     window.close();
-    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[name];
+    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, name);
   });
   async function open() {
-    let page;
-    apply({ react: React, pages: { register: (value) => { page = value; } }, panels: { register() {} }, host: { request: api.request } });
-    await React.act(async () => root.render(React.createElement(page.component, {})));
+    let page: Drawn | undefined;
+    apply(host({ react: React, pages: { register: (value: Drawn) => { page = value; } }, panels: { register() {} }, host: { request: api.request } }));
+    await React.act(async () => root.render(React.createElement(present(page).component, {})));
   }
   async function reopen() {
     await React.act(() => root.unmount());
-    root = createRoot(document.querySelector("main"));
+    root = createRoot(present(document.querySelector("main")));
     await open();
   }
   return { open, reopen };
@@ -412,43 +452,43 @@ test("Board: hide a lane from its ⋯ menu, the View menu restores it, and the c
   const api = linearApi();
   const { open, reopen } = pageHarness(t, api);
   await open();
-  await React.act(async () => buttonNamed("Board").click());
+  await React.act(async () => present(buttonNamed("Board")).click());
   await settle(() => lanes().includes("Draft"), "board lanes");
   assert.deepEqual(lanes(), ["Draft", "Todo"]);
   assert.equal(document.querySelector(".el-hidden-lanes"), null);
 
-  const draft = document.querySelector('[data-linear-state="Draft"]');
-  const options = draft.querySelector(".el-lane-actions summary");
+  const draft = present(document.querySelector('[data-linear-state="Draft"]'));
+  const options = present(draft.querySelector<HTMLElement>(".el-lane-actions summary"));
   assert.equal(options.getAttribute("aria-label"), "Draft lane options");
   await React.act(async () => options.click());
-  await React.act(async () => buttonNamed("Hide lane", draft).click());
+  await React.act(async () => present(buttonNamed("Hide lane", draft)).click());
   assert.deepEqual(lanes(), ["Todo"]);
   assert.deepEqual(jumpOptions(), ["Todo"]);
   // The View button counts hidden lanes and holds them; focus moves there after hiding.
-  assert.equal(viewButton().getAttribute("aria-label"), "View options, 1 hidden lane");
-  assert.equal(viewButton().querySelector(".el-count").textContent, "1");
+  assert.equal(present(viewButton()).getAttribute("aria-label"), "View options, 1 hidden lane");
+  assert.equal(present(present(viewButton()).querySelector(".el-count")).textContent, "1");
   assert.ok(document.querySelector(".el-view-menu .el-hidden-lanes"), "the View menu lists hidden lanes");
   assert.equal(document.activeElement, viewButton(), "focus moves to the View button");
   assert.deepEqual(savedPrefs().hidden, { mine: ["Draft"] });
   assert.ok(!api.requests.some((request) => /Move|Update/.test(request.name)), "hiding never writes to Linear");
 
   // List view hides the same lane's group and shows the same View menu.
-  await React.act(async () => buttonNamed("List").click());
+  await React.act(async () => present(buttonNamed("List")).click());
   assert.deepEqual([...document.querySelectorAll(".el-assignment-group .el-group-head .el-state")].map((node) => node.textContent), ["Todo"]);
-  assert.equal(viewButton().getAttribute("aria-label"), "View options, 1 hidden lane");
+  assert.equal(present(viewButton()).getAttribute("aria-label"), "View options, 1 hidden lane");
   assert.ok(document.querySelector(".el-view-menu .el-hidden-lanes"));
 
   await reopen();
-  await React.act(async () => buttonNamed("Board").click());
+  await React.act(async () => present(buttonNamed("Board")).click());
   await settle(() => lanes().length > 0, "board after reload");
   assert.deepEqual(lanes(), ["Todo"]);
-  const menu = document.querySelector(".el-hidden-lanes");
+  const menu = present(document.querySelector(".el-hidden-lanes"));
   assert.deepEqual([...menu.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent), ["Show Draft", "Show all"]);
-  await React.act(async () => buttonNamed("Show Draft", menu).click());
+  await React.act(async () => present(buttonNamed("Show Draft", menu)).click());
   assert.deepEqual(lanes(), ["Draft", "Todo"]);
   assert.deepEqual(jumpOptions(), ["Draft", "Todo"]);
   assert.equal(document.querySelector(".el-hidden-lanes"), null);
-  assert.equal(viewButton().getAttribute("aria-label"), "View options");
+  assert.equal(present(viewButton()).getAttribute("aria-label"), "View options");
   assert.equal(document.activeElement, viewButton(), "showing the last lane returns focus to the View button");
   assert.deepEqual(savedPrefs().hidden, {});
 });
@@ -459,21 +499,21 @@ test("View menu: Include closed, then hidden lanes past four behind Show N more 
   const nine = ["Draft", "Todo", "One", "Two", "Three", "Four", "Five", "Six", "Seven"];
   localStorage.setItem("enrichlayer.linear.board-prefs.v1", JSON.stringify({ team: null, hidden: { mine: nine } }));
   await open();
-  await React.act(async () => buttonNamed("Board").click());
+  await React.act(async () => present(buttonNamed("Board")).click());
   await settle(() => document.querySelector(".el-hidden-lanes"), "hidden lanes");
   assert.equal(document.querySelector(".el-agent-button"), null, "no Ask agent button where Buzz has no agents");
-  const popup = document.querySelector(".el-view-menu .el-menu-popup");
+  const popup = present(document.querySelector(".el-view-menu .el-menu-popup"));
   const parts = [...popup.querySelectorAll(".el-menu-check, .el-hidden-lanes, :scope > .el-menu-note, .el-key-menu")].map((node) =>
     node.classList.contains("el-menu-check") ? node.textContent : node.classList.contains("el-hidden-lanes") ? "hidden" : node.classList.contains("el-key-menu") ? "key" : "help");
   assert.deepEqual(parts, ["Include closed", "hidden", "help", "key"]);
   assert.doesNotMatch(popup.textContent, /Ask agent/);
   const menu = () => document.querySelector(".el-hidden-lanes");
-  const items = () => [...menu().querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent);
+  const items = () => [...present(menu()).querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent);
   assert.deepEqual(items(), ["Show Draft", "Show Todo", "Show One", "Show Two", "Show 5 more", "Show all"]);
-  await React.act(async () => buttonNamed("Show 5 more", menu()).click());
+  await React.act(async () => present(buttonNamed("Show 5 more", present(menu()))).click());
   assert.deepEqual(items(), [...nine.map((name) => `Show ${name}`), "Show all"]);
   assert.deepEqual(savedPrefs().hidden, { mine: nine }, "expanding the list shows no lane");
-  await React.act(async () => buttonNamed("Show all", menu()).click());
+  await React.act(async () => present(buttonNamed("Show all", present(menu()))).click());
   assert.equal(document.querySelector(".el-hidden-lanes"), null);
 });
 
@@ -482,50 +522,50 @@ test("Team board: the switch reads one team's issues, keeps its own hidden lanes
   const { open, reopen } = pageHarness(t, api);
   localStorage.setItem("enrichlayer.linear.board-prefs.v1", JSON.stringify({ team: null, hidden: { mine: ["Draft"] } }));
   await open();
-  await React.act(async () => buttonNamed("Board").click());
+  await React.act(async () => present(buttonNamed("Board")).click());
   await settle(() => lanes().length > 0, "my board");
-  const scope = document.querySelector("[data-el-page-header] .el-scope");
-  assert.equal(scope.querySelector("summary").textContent, "My issues");
+  const scope = present(document.querySelector<HTMLDetailsElement>("[data-el-page-header] .el-scope"));
+  assert.equal(present(scope.querySelector("summary")).textContent, "My issues");
   // Teams by name and issue-ID prefix; the viewer's own teams first.
   assert.deepEqual(scopeItems().map((item) => item.textContent), ["My issues", "Engineering · ENG", "Growth · GRO"]);
   assert.deepEqual([...scope.querySelectorAll(".el-menu-group-label")].map((group) => group.textContent), ["Your teams", "Other teams"]);
   assert.deepEqual(scopeItems().map((item) => item.getAttribute("aria-current")), ["true", null, null]);
 
-  await React.act(async () => scope.querySelector("summary").click());
-  await React.act(async () => buttonNamed("Growth · GRO", scope).click());
+  await React.act(async () => present(scope.querySelector<HTMLElement>("summary")).click());
+  await React.act(async () => present(buttonNamed("Growth · GRO", scope)).click());
   assert.equal(scope.open, false, "picking a scope closes the menu");
-  assert.equal(document.querySelector(".el-scope summary").textContent, "Growth · GRO");
+  assert.equal(present(document.querySelector(".el-scope summary")).textContent, "Growth · GRO");
   await settle(() => /Growth · 3 issues/.test(document.querySelector(".el-board-nav h2")?.textContent ?? ""), "team caption");
-  const read = api.requests.find((request) => request.name === "TeamIssues");
+  const read = present(api.requests.find((request) => request.name === "TeamIssues"));
   assert.deepEqual(read.variables, { filter: { team: { id: { eq: "team-g" } }, state: { type: { nin: ["completed", "canceled"] } } } });
   // Growth's own lanes; My issues' hidden Draft lane is not hidden here.
   assert.deepEqual(lanes(), ["Triage", "Draft", "Todo", "In Progress"]);
   assert.equal(document.querySelector(".el-hidden-lanes"), null);
   assert.deepEqual(savedPrefs().team, { id: "team-g", name: "Growth", key: "GRO" });
 
-  const triage = document.querySelector('[data-linear-state="Triage"]');
-  await React.act(async () => triage.querySelector(".el-lane-actions summary").click());
-  await React.act(async () => buttonNamed("Hide lane", triage).click());
+  const triage = present(document.querySelector('[data-linear-state="Triage"]'));
+  await React.act(async () => present(triage.querySelector<HTMLElement>(".el-lane-actions summary")).click());
+  await React.act(async () => present(buttonNamed("Hide lane", triage)).click());
   assert.deepEqual(lanes(), ["Draft", "Todo", "In Progress"]);
   assert.deepEqual(savedPrefs().hidden, { mine: ["Draft"], "team:team-g": ["Triage"] });
 
   // Moving a card on the team board: the same issueUpdate mutation as My issues.
-  const card = document.querySelector('[data-linear-card="id-3"]');
-  await React.act(async () => choose(card.querySelector("select"), "g-doing"));
+  const card = present(document.querySelector('[data-linear-card="id-3"]'));
+  await React.act(async () => choose(present(card.querySelector("select")), "g-doing"));
   await settle(() => api.requests.some((request) => request.name === "BoardPlacement"), "move readback");
-  const move = api.requests.find((request) => request.name === "MoveBoardCard");
+  const move = present(api.requests.find((request) => request.name === "MoveBoardCard"));
   assert.equal(move.variables.id, "id-3");
-  assert.equal(move.variables.input.stateId, "g-doing");
+  assert.equal(present(move.variables.input).stateId, "g-doing");
   await settle(() => document.querySelector('[data-linear-state="In Progress"] [data-linear-card="id-3"]'), "card in its new lane");
 
   // The scope is remembered; switching back brings back My issues' own hidden lanes.
   await reopen();
   await settle(() => /Growth · 3 issues/.test(document.querySelector(".el-section-bar h2")?.textContent ?? ""), "remembered team scope");
-  await React.act(async () => buttonNamed("My issues", document.querySelector(".el-scope")).click());
-  await React.act(async () => buttonNamed("Board").click());
+  await React.act(async () => present(buttonNamed("My issues", present(document.querySelector(".el-scope")))).click());
+  await React.act(async () => present(buttonNamed("Board")).click());
   await settle(() => /Assigned to me/.test(document.querySelector(".el-board-nav h2")?.textContent ?? "") && lanes().length > 0, "back to my issues");
   assert.deepEqual(lanes(), ["Todo"]);
-  assert.equal(viewButton().getAttribute("aria-label"), "View options, 1 hidden lane");
+  assert.equal(present(viewButton()).getAttribute("aria-label"), "View options, 1 hidden lane");
   assert.equal(savedPrefs().team, null);
 });
 
@@ -533,47 +573,47 @@ test("Toolbar: the View menu holds Include closed and the drag help, and × clea
   const api = linearApi();
   const { open } = pageHarness(t, api);
   await open();
-  await React.act(async () => buttonNamed("Board").click());
+  await React.act(async () => present(buttonNamed("Board")).click());
   await settle(() => lanes().length > 0, "board lanes");
-  const check = (name) => document.querySelector(`.el-view-menu input[aria-label="${name}"]`);
-  assert.equal(document.querySelector(".el-view-menu .el-menu-note").textContent, "Drag a card, or open its Move menu to reorder it or change its workflow state.");
+  const check = (name: string) => document.querySelector<HTMLInputElement>(`.el-view-menu input[aria-label="${name}"]`);
+  assert.equal(present(document.querySelector(".el-view-menu .el-menu-note")).textContent, "Drag a card, or open its Move menu to reorder it or change its workflow state.");
   // Compact empty lanes is gone: empty lanes keep their full width and say so.
   assert.equal(check("Compact empty lanes"), null);
   assert.equal(document.querySelector("[data-compact]"), null);
   assert.ok([...document.querySelectorAll(".el-column-empty")].every((note) => note.textContent === "No issues"));
-  await React.act(async () => check("Include closed issues (completed and canceled)").click());
-  assert.equal(check("Include closed issues (completed and canceled)").checked, true);
+  await React.act(async () => present(check("Include closed issues (completed and canceled)")).click());
+  assert.equal(present(check("Include closed issues (completed and canceled)")).checked, true);
 
   // Search: Enter submits the field; × clears it and returns to My issues.
-  const input = document.querySelector('input[aria-label="Search Linear issues"]');
+  const input = present(document.querySelector<HTMLInputElement>('input[aria-label="Search Linear issues"]'));
   assert.equal(document.querySelector(".el-search-clear"), null);
   assert.equal(buttonNamed("Search"), undefined, "no separate Search button");
   // React was loaded before this jsdom window existed, so it notices typed text through its keyup polyfill.
-  const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+  const setValue = present(present(Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")).set);
   await React.act(async () => { input.focus(); setValue.call(input, "drag"); input.dispatchEvent(new window.Event("input", { bubbles: true })); input.dispatchEvent(new window.Event("keyup", { bubbles: true })); });
   assert.ok(document.querySelector(".el-search-clear"), "× shows once the field has text");
-  await React.act(async () => input.form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+  await React.act(async () => present(input.form).dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
   await settle(() => /Results for “drag”/.test(document.querySelector("[data-el-section-title]")?.textContent ?? ""), "search results");
-  await React.act(async () => buttonNamed("Clear search and show my issues").click());
+  await React.act(async () => present(buttonNamed("Clear search and show my issues")).click());
   await settle(() => /Assigned to me/.test(document.querySelector("[data-el-section-title]")?.textContent ?? ""), "back to my issues");
   assert.equal(input.value, "");
   assert.equal(document.activeElement, input, "focus stays in the search field");
 });
 
 /** The Linear page with a saved key (or none) and a stand-in for Linear's API. */
-async function openPage(t, { key = "lin_api_test", request }) {
+async function openPage(t: TestContext, { key = "lin_api_test", request }: { key?: string; request(input: { body: string }): Promise<Response> }) {
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   if (key) localStorage.setItem("enrichlayer.linear.api-key.v1", key);
-  const root = createRoot(document.querySelector("main"));
+  const root = createRoot(present(document.querySelector("main")));
   t.after(async () => {
     await React.act(() => root.unmount());
     window.close();
-    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[name];
+    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, name);
   });
-  let page;
-  apply({ react: React, pages: { register: (value) => { page = value; } }, panels: { register() {} }, host: { request } });
-  await React.act(async () => root.render(React.createElement(page.component, {})));
+  let page: Drawn | undefined;
+  apply(host({ react: React, pages: { register: (value: Drawn) => { page = value; } }, panels: { register() {} }, host: { request } }));
+  await React.act(async () => root.render(React.createElement(present(page).component, {})));
 }
 const header = () => document.querySelector("[data-el-page-header]");
 const notice = () => document.querySelector(".el-connection-notice");
@@ -581,18 +621,18 @@ const notice = () => document.querySelector(".el-connection-notice");
 test("Connection: once connected the header shows no connection line and the key controls sit last in the View menu", async (t) => {
   await openPage(t, { request: linearApi().request });
   await settle(() => /2 issues/.test(document.querySelector("[data-el-section-title]")?.textContent ?? ""), "issues");
-  assert.equal(header().querySelector("details:not(.el-scope)"), null, "no connection details under the title");
-  assert.doesNotMatch(header().textContent, /Connected|Linear key|Remove key/);
+  assert.equal(present(header()).querySelector("details:not(.el-scope)"), null, "no connection details under the title");
+  assert.doesNotMatch(present(header()).textContent, /Connected|Linear key|Remove key/);
   assert.equal(notice(), null);
-  const section = document.querySelector(".el-view-menu .el-menu-popup > :last-child");
+  const section = present(document.querySelector(".el-view-menu .el-menu-popup > :last-child"));
   assert.ok(section.matches(".el-key-menu"), "the key group is the View menu's last section");
   assert.equal(section.getAttribute("role"), "group");
   assert.equal(section.getAttribute("aria-label"), "Linear key · EL · Me");
-  assert.equal(section.querySelector(".el-menu-group-label").textContent, "Linear key · EL · Me");
-  assert.equal(section.querySelector(".el-menu-note").textContent, "Saved in WebView storage on this device.");
+  assert.equal(present(section.querySelector(".el-menu-group-label")).textContent, "Linear key · EL · Me");
+  assert.equal(present(section.querySelector(".el-menu-note")).textContent, "Saved in WebView storage on this device.");
   // Without the native helper there is nothing to move the key to.
   assert.deepEqual([...section.querySelectorAll("button")].map((button) => button.textContent), ["Remove key"]);
-  await React.act(async () => buttonNamed("Remove key", section).click());
+  await React.act(async () => present(buttonNamed("Remove key", section)).click());
   await settle(() => document.getElementById("enrichlayer-linear-key"), "key form after removing the key");
   assert.equal(localStorage.getItem("enrichlayer.linear.api-key.v1"), null);
   assert.equal(document.querySelector(".el-view-menu"), null);
@@ -602,11 +642,11 @@ test("Connection: once connected the header shows no connection line and the key
 test("Connection: a refused key shows a notice offering a new key, and the key form replaces it", async (t) => {
   await openPage(t, { request: async () => ({ status: 401, body: "" }) });
   await settle(() => notice(), "connection notice");
-  assert.equal(notice().getAttribute("role"), "alert");
-  assert.match(notice().textContent, /Linear did not accept your saved API key\. It may have been revoked or mistyped\./);
-  assert.deepEqual([...notice().querySelectorAll("button")].map((button) => button.textContent), ["Enter a new key", "Try again"]);
+  assert.equal(present(notice()).getAttribute("role"), "alert");
+  assert.match(present(notice()).textContent, /Linear did not accept your saved API key\. It may have been revoked or mistyped\./);
+  assert.deepEqual([...present(notice()).querySelectorAll("button")].map((button) => button.textContent), ["Enter a new key", "Try again"]);
   assert.equal(document.querySelectorAll("[role=alert]").length, 1, "one notice, not a second error line");
-  await React.act(async () => buttonNamed("Enter a new key", notice()).click());
+  await React.act(async () => present(buttonNamed("Enter a new key", present(notice()))).click());
   await settle(() => document.getElementById("enrichlayer-linear-key"), "key form");
   assert.equal(notice(), null);
 });
@@ -616,10 +656,10 @@ test("Connection: when Linear cannot be reached the notice says so and Try again
   const api = linearApi();
   await openPage(t, { request: async (input) => { if (!online) throw new Error("offline"); return api.request(input); } });
   await settle(() => notice(), "connection notice");
-  assert.match(notice().textContent, /Linear cannot be reached\. Check your internet connection\./);
-  assert.deepEqual([...notice().querySelectorAll("button")].map((button) => button.textContent), ["Try again"]);
+  assert.match(present(notice()).textContent, /Linear cannot be reached\. Check your internet connection\./);
+  assert.deepEqual([...present(notice()).querySelectorAll("button")].map((button) => button.textContent), ["Try again"]);
   online = true;
-  await React.act(async () => buttonNamed("Try again", notice()).click());
+  await React.act(async () => present(buttonNamed("Try again", present(notice()))).click());
   await settle(() => !notice() && /2 issues/.test(document.querySelector("[data-el-section-title]")?.textContent ?? ""), "reconnected");
 });
 
@@ -641,25 +681,25 @@ function pagedApi({ mine = 2, growth = 0 } = {}) {
     { id: "team-g", name: "Growth", key: "GRO", states: { nodes: [draft, todo] } },
     { id: "team-e", name: "Engineering", key: "ENG", states: { nodes: [draft, todo] } },
   ];
-  const make = (key, teamId, name, count) => Array.from({ length: count }, (_, n) => ({
+  const make = (key: string, teamId: string, name: string, count: number) => Array.from({ length: count }, (_, n) => ({
     id: `${key}-${n}`, identifier: `${key}-${n}`, title: `Issue ${key} ${n}`, url: `https://linear.app/el/issue/${key}-${n}`,
     updatedAt: at(n * minute), sortOrder: n, priorityLabel: "No priority", state: n % 3 === 0 ? draft : todo, team: { id: teamId, key, name } }));
-  const issues = { Assigned: make("ENG", "team-e", "Engineering", mine), TeamIssues: make("GRO", "team-g", "Growth", growth) };
-  const requests = [];
-  const held = [];
-  const failing = new Set();
+  const issues: Record<string, ReturnType<typeof make>> = { Assigned: make("ENG", "team-e", "Engineering", mine), TeamIssues: make("GRO", "team-g", "Growth", growth) };
+  const requests: Readonly<{ name: string; variables: Variables }>[] = [];
+  const held: (() => void)[] = [];
+  const failing = new Set<string | null | undefined>();
   let hold = false;
   let inflight = 0;
   let maxInflight = 0;
-  const reply = (data) => ({ status: 200, body: JSON.stringify({ data }) });
-  async function request({ body }) {
-    const { query, variables } = JSON.parse(body);
-    const name = /^\s*(?:query|mutation) (\w+)/.exec(query)[1];
+  const reply = (data: unknown) => ({ status: 200, body: JSON.stringify({ data }) });
+  async function request({ body }: { body: string }) {
+    const { query, variables } = graphqlRequest(body);
+    const name = present(/^\s*(?:query|mutation) (\w+)/.exec(query))[1];
     requests.push({ name, variables });
     inflight += 1;
     maxInflight = Math.max(maxInflight, inflight);
     try {
-      if (hold && variables.after) await new Promise((resolve) => held.push(resolve));
+      if (hold && variables.after) await new Promise<void>((resolve) => held.push(resolve));
       await new Promise((resolve) => setTimeout(resolve, 0));
       if (failing.has(variables.after)) throw new Error("offline");
       const start = Number(variables.after ?? 0);
@@ -677,10 +717,10 @@ function pagedApi({ mine = 2, growth = 0 } = {}) {
   }
   return {
     request, requests, maxInflight: () => maxInflight,
-    pages: (name) => requests.filter((item) => item.name === name).map((item) => item.variables.after ?? null),
-    hold: (value) => { hold = value; },
+    pages: (name: string) => requests.filter((item) => item.name === name).map((item) => item.variables.after ?? null),
+    hold: (value: boolean) => { hold = value; },
     release: () => { for (const resolve of held.splice(0)) resolve(); },
-    fail: (after, value = true) => { if (value) failing.add(after); else failing.delete(after); },
+    fail: (after: string, value = true) => { if (value) failing.add(after); else failing.delete(after); },
   };
 }
 const caption = () => document.querySelector("[data-el-section-title]")?.textContent ?? "";
@@ -700,11 +740,11 @@ test("Paging: every page loads one after another without a Load more button, and
   assert.equal(buttonNamed("Load more"), undefined);
   assert.equal(buttonNamed("Load more issues"), undefined);
   assert.equal(document.querySelector(".el-limit-note"), null);
-  await React.act(async () => buttonNamed("Board").click());
+  await React.act(async () => present(buttonNamed("Board")).click());
   await settle(() => lanes().length === 2, "board lanes");
-  const laneCount = (name) => document.querySelector(`[data-linear-state="${name}"] h3 .el-count`).textContent;
+  const laneCount = (name: string) => present(document.querySelector(`[data-linear-state="${name}"] h3 .el-count`)).textContent;
   assert.deepEqual([laneCount("Draft"), laneCount("Todo")], ["71", "142"]);
-  assert.match(document.querySelector(".el-board-nav h2").textContent, /Growth · 213 issues/);
+  assert.match(present(document.querySelector(".el-board-nav h2")).textContent, /Growth · 213 issues/);
 });
 
 test("Paging: a view stops at the limit and says so in the caption", async (t) => {
@@ -713,7 +753,7 @@ test("Paging: a view stops at the limit and says so in the caption", async (t) =
   growthPrefs();
   await open();
   await settle(() => /Growth · 1,000 issues/.test(caption()) && document.querySelector(".el-limit-note"), "capped view", 200);
-  assert.equal(document.querySelector(".el-limit-note").textContent, "First 1,000 issues; search to find others.");
+  assert.equal(present(document.querySelector(".el-limit-note")).textContent, "First 1,000 issues; search to find others.");
   assert.equal(api.pages("TeamIssues").length, 10, "no page past the limit is read");
   assert.equal(refreshSlot(), "");
 });
@@ -726,9 +766,9 @@ test("Paging: switching team stops the old paging and none of its late pages sho
   await open();
   await settle(() => /Growth · 100 issues/.test(caption()) && api.pages("TeamIssues").includes("100"), "first page, second waiting");
   assert.equal(refreshSlot(), "Loading…", "the caption says pages are still arriving");
-  const scope = document.querySelector("[data-el-page-header] .el-scope");
-  await React.act(async () => scope.querySelector("summary").click());
-  await React.act(async () => buttonNamed("My issues", scope).click());
+  const scope = present(document.querySelector<HTMLDetailsElement>("[data-el-page-header] .el-scope"));
+  await React.act(async () => present(scope.querySelector<HTMLElement>("summary")).click());
+  await React.act(async () => present(buttonNamed("My issues", scope)).click());
   api.hold(false);
   api.release();
   await settle(() => /Assigned to me · 2 issues/.test(caption()), "my issues");
@@ -736,7 +776,7 @@ test("Paging: switching team stops the old paging and none of its late pages sho
   assert.deepEqual(api.pages("TeamIssues"), [null, "100"], "the Growth paging stopped at the page in flight");
   assert.match(caption(), /Assigned to me · 2 issues/);
   assert.equal(document.querySelector('[data-open-issue^="GRO-"], [data-open-issue="GRO-100"]'), null);
-  assert.ok(!document.querySelector("main").textContent.includes("Issue GRO"), "no Growth issue was applied late");
+  assert.ok(!present(document.querySelector("main")).textContent.includes("Issue GRO"), "no Growth issue was applied late");
   assert.equal(refreshSlot(), "");
 });
 
@@ -748,9 +788,9 @@ test("Paging: a failed page keeps what loaded, shows the connection notice, and 
   await open();
   await settle(() => notice(), "connection notice", 100);
   assert.match(caption(), /Growth · 200 issues/);
-  assert.match(notice().textContent, /Linear cannot be reached/);
+  assert.match(present(notice()).textContent, /Linear cannot be reached/);
   assert.equal(refreshSlot(), "");
   api.fail("200", false);
-  await React.act(async () => buttonNamed("Try again", notice()).click());
+  await React.act(async () => present(buttonNamed("Try again", present(notice()))).click());
   await settle(() => !notice() && /Growth · 250 issues/.test(caption()), "after Try again", 100);
 });

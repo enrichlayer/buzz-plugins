@@ -118,8 +118,8 @@ export interface RecordStore<R extends StoreRecord> extends ImageOwner {
 
 /** What the stores are made from. `peers` are every store sharing the image cache, this one among them. */
 export interface StoreOptions {
-  storage: StoreStorage | null | undefined;
-  imageCache: StoreImageCache | null | undefined;
+  storage?: StoreStorage | null | undefined;
+  imageCache?: StoreImageCache | null | undefined;
   now: () => number;
   peers?: ImageOwner[];
 }
