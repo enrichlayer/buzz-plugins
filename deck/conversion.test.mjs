@@ -1186,6 +1186,19 @@ test("Utilities: a command that fails without output says how it exited", async 
   assert.equal(byText(panel, "p", "Action running…"), undefined);
 });
 
+test("Catalog: a primer kind the catalog does not have opens Tools", async (t) => {
+  const { content, main } = await operator(t, "Setup wizard", { topics: { catalog: F.catalog }, actions: {
+    wizardFlow: () => ({ data: { needsSetup: false, steps: [{ id: "primer-other", kind: "primer", primerKind: "constructor", title: "Other" }] } }),
+  } });
+  await click(byText(main, "button", "Browse agent catalog"));
+  assert.equal(main.querySelector("h1")?.textContent, "Catalog");
+  assert.deepEqual([...content().querySelectorAll('[aria-label="Catalog types"] button')].map((button) => [button.textContent, button.getAttribute("aria-pressed")]),
+    [["Tools (2)", "true"], ["Skills (1)", "false"], ["Agents (1)", "false"]]);
+  assert.deepEqual([...content().querySelectorAll(".el-deck-catalog-list li button")].map((button) => button.textContent), ["el-git", "el-ask"]);
+  await click(byText(content(), "button", "Skills (1)"));
+  assert.deepEqual([...content().querySelectorAll(".el-deck-catalog-list li button")].map((button) => button.textContent), ["slack"]);
+});
+
 test("The host commands and processes the plugin uses are ones its manifest declares", () => {
   const manifest = JSON.parse(readFileSync(new URL("./manifest.json", import.meta.url), "utf8"));
   const declared = new Set([...manifest.host.commands.map(({ id }) => `command ${id}`), ...manifest.host.processes.map(({ id }) => `process ${id}`)]);

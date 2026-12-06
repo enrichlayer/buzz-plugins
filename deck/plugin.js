@@ -17201,7 +17201,7 @@ function createSetupViews(rt, ui, markdown) {
 		}, enabled ? "Disable automatic cleanup" : "Enable automatic cleanup") : null), h("p", { className: "el-deck-meta" }, "This preference controls the local el-deck reaper."), feedback?.("read-auto-clean", "toggle-auto-clean")));
 	}
 	function Catalog({ data, operation, onDetail, feedback, initialKind = "cli" }) {
-		const [kind, setKind] = useState(initialKind);
+		const [chosenKind, setKind] = useState(initialKind);
 		const [query, setQuery] = useState("");
 		const [selection, setSelection] = useState(null);
 		const request = useRef(0);
@@ -17217,10 +17217,9 @@ function createSetupViews(rt, ui, markdown) {
 			["skill", "Skills"],
 			["agent", "Agents"]
 		];
+		const [kind, kindLabel] = kinds.find(([id]) => chosenKind === id) ?? kinds[0];
 		const all = list(data.entries);
 		const entries = all.filter((entry) => entry.kind === kind && matches(entry, query));
-		const kindLabel = kinds.find(([id]) => kind === id)?.[1];
-		if (kindLabel === void 0) throw new TypeError(`Cannot read the catalog kind ${kind}`);
 		const summary = (desc) => {
 			const plain = inlineMarkdown(text(desc, 2e3) ?? "", true).replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/)[0];
 			if (plain.length <= 140) return plain;
