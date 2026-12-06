@@ -74,6 +74,7 @@ var TEAM_DEFAULTS_EVENT = "enrichlayer.team-defaults";
 * oldest leaving first, in at most MAX_HIDDEN_STORE_CHARS JSON characters.
 */
 var HIDDEN_STORE_KEY = "enrichlayer.unfurl.hidden.v1";
+var MAX_HIDDEN_CARDS = 500;
 // src/site-icons.ts
 /**
 * Marks for the most common sites, drawn in a 16 × 16 box: one path each, in the site's colour, or in Buzz's
@@ -552,6 +553,85 @@ function createQuietChannels({ storage, events, navigation, relay }) {
 		subscribe,
 		settingsView,
 		choose
+	};
+}
+// src/hidden.ts
+/** One hidden card's key: community, message and link, each a string of at most MAX_QUIET_KEY characters. */
+var cardKey = (scope, messageId, url) => JSON.stringify([
+	scope,
+	messageId,
+	url
+]);
+var isPart = (value) => typeof value === "string" && value.length <= 512;
+/** The hidden cards in `storage`, oldest first; anything malformed is dropped, and at most MAX_HIDDEN_CARDS kept. */
+function readHiddenCards(storage) {
+	const saved = readStoredJson(HIDDEN_STORE_KEY, storage);
+	const keys = /* @__PURE__ */ new Set();
+	if (fieldOf(saved, "v") !== 1) return keys;
+	for (const entry of list(fieldOf(saved, "cards"))) {
+		if (!Array.isArray(entry) || entry.length !== 3 || !entry.every(isPart) || !entry[1] || !entry[2]) continue;
+		const key = cardKey(entry[0], entry[1], entry[2]);
+		keys.delete(key);
+		keys.add(key);
+	}
+	for (const oldest of keys) {
+		if (keys.size <= 500) break;
+		keys.delete(oldest);
+	}
+	return keys;
+}
+/** Writes the hidden cards, dropping the oldest until they fit MAX_HIDDEN_STORE_CHARS. False when storage refused. */
+function writeHiddenCards(storage, keys) {
+	for (;;) {
+		const value = "{\"v\":1,\"cards\":[" + [...keys].join(",") + "]}";
+		const oldest = keys.values().next();
+		if (value.length > 1e5 && !oldest.done) {
+			keys.delete(oldest.value);
+			continue;
+		}
+		return storage ? writeStored(HIDDEN_STORE_KEY, value, storage) : false;
+	}
+}
+function createHiddenCards({ storage, events, scope }) {
+	let keys = readHiddenCards(storage);
+	/** False once storage is missing or refused: the cards hidden in memory then hold for this session. */
+	let stored = storage !== null;
+	const listeners = /* @__PURE__ */ new Set();
+	const notify = () => {
+		for (const listener of [...listeners]) listener();
+	};
+	const onStorage = (event) => {
+		const key = fieldOf(event, "key");
+		if (key !== null && key !== "enrichlayer.unfurl.hidden.v1") return;
+		if (stored) keys = readHiddenCards(storage);
+		notify();
+	};
+	return {
+		has(messageId, url) {
+			if (!listeners.size && stored) keys = readHiddenCards(storage);
+			return keys.has(cardKey(scope(), messageId, url));
+		},
+		hide(messageId, url) {
+			if (!isPart(messageId) || !isPart(url) || !messageId || !url) return;
+			if (stored) keys = readHiddenCards(storage);
+			const key = cardKey(scope(), messageId, url);
+			keys.delete(key);
+			keys.add(key);
+			for (const oldest of keys) {
+				if (keys.size <= 500) break;
+				keys.delete(oldest);
+			}
+			if (!writeHiddenCards(storage, keys)) stored = false;
+			notify();
+		},
+		subscribe(listener) {
+			listeners.add(listener);
+			if (listeners.size === 1) events?.addEventListener("storage", onStorage);
+			return () => {
+				listeners.delete(listener);
+				if (!listeners.size) events?.removeEventListener("storage", onStorage);
+			};
+		}
 	};
 }
 // src/images.ts
@@ -1827,85 +1907,6 @@ function createCards(react, runtime, ui) {
 		PageCard
 	};
 }
-// src/hidden.ts
-/** One hidden card's key: community, message and link, each a string of at most MAX_QUIET_KEY characters. */
-var cardKey = (scope, messageId, url) => JSON.stringify([
-	scope,
-	messageId,
-	url
-]);
-var isPart = (value) => typeof value === "string" && value.length <= 512;
-/** The hidden cards in `storage`, oldest first; anything malformed is dropped, and at most MAX_HIDDEN_CARDS kept. */
-function readHiddenCards(storage) {
-	const saved = readStoredJson(HIDDEN_STORE_KEY, storage);
-	const keys = /* @__PURE__ */ new Set();
-	if (fieldOf(saved, "v") !== 1) return keys;
-	for (const entry of list(fieldOf(saved, "cards"))) {
-		if (!Array.isArray(entry) || entry.length !== 3 || !entry.every(isPart) || !entry[1] || !entry[2]) continue;
-		const key = cardKey(entry[0], entry[1], entry[2]);
-		keys.delete(key);
-		keys.add(key);
-	}
-	for (const oldest of keys) {
-		if (keys.size <= 500) break;
-		keys.delete(oldest);
-	}
-	return keys;
-}
-/** Writes the hidden cards, dropping the oldest until they fit MAX_HIDDEN_STORE_CHARS. False when storage refused. */
-function writeHiddenCards(storage, keys) {
-	for (;;) {
-		const value = "{\"v\":1,\"cards\":[" + [...keys].join(",") + "]}";
-		const oldest = keys.values().next();
-		if (value.length > 1e5 && !oldest.done) {
-			keys.delete(oldest.value);
-			continue;
-		}
-		return storage ? writeStored(HIDDEN_STORE_KEY, value, storage) : false;
-	}
-}
-function createHiddenCards({ storage, events, scope }) {
-	let keys = readHiddenCards(storage);
-	/** False once storage is missing or refused: the cards hidden in memory then hold for this session. */
-	let stored = storage !== null;
-	const listeners = /* @__PURE__ */ new Set();
-	const notify = () => {
-		for (const listener of [...listeners]) listener();
-	};
-	const onStorage = (event) => {
-		const key = fieldOf(event, "key");
-		if (key !== null && key !== "enrichlayer.unfurl.hidden.v1") return;
-		if (stored) keys = readHiddenCards(storage);
-		notify();
-	};
-	return {
-		has(messageId, url) {
-			if (!listeners.size && stored) keys = readHiddenCards(storage);
-			return keys.has(cardKey(scope(), messageId, url));
-		},
-		hide(messageId, url) {
-			if (!isPart(messageId) || !isPart(url) || !messageId || !url) return;
-			if (stored) keys = readHiddenCards(storage);
-			const key = cardKey(scope(), messageId, url);
-			keys.delete(key);
-			keys.add(key);
-			for (const oldest of keys) {
-				if (keys.size <= 500) break;
-				keys.delete(oldest);
-			}
-			if (!writeHiddenCards(storage, keys)) stored = false;
-			notify();
-		},
-		subscribe(listener) {
-			listeners.add(listener);
-			if (listeners.size === 1) events?.addEventListener("storage", onStorage);
-			return () => {
-				listeners.delete(listener);
-				if (!listeners.size) events?.removeEventListener("storage", onStorage);
-			};
-		}
-	};
-}
 // src/host.ts
 /** Whether this host can read image bytes. */
 function readsBytes(host) {
@@ -2679,4 +2680,4 @@ var inject = [
 	"relay",
 	"settingsCards"
 ];
-export { ANIMATED_KEEP_BYTES, BUILT_IN_SITE_ICONS, ICON_SIDE, IMAGE_SIDE, LINK_MARKS, MAX_ICON_PIXELS, MAX_IMAGE_CACHE_BYTES, MAX_IMAGE_PIXELS, MAX_POST_AGE_MS, MAX_QUIET_CHOICES, MAX_QUIET_COMMUNITIES, MAX_QUIET_STORE_CHARS, MAX_SITE_ICONS, MAX_SITE_ICON_BYTES, MAX_STORED_POSTS, MAX_STORE_CHARS, MISSING_PAGE_REFRESH_MS, PAGE_STORE_KEY, POST_STORE_KEY, QUIET_STORE_KEY, REFRESH_AFTER_MS, SITE_ICON_REFRESH_MS, SITE_ICON_STORE_KEY, TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_KEY, animatedImage, apply, builtInSiteIconHost, createPageStore, createPostStore, createSiteIconStore, downscaleImage, fetchPage, imageFits, imageSize, inject, normalisePageUrl, oneTimeLink, openImageCache, pageLayout, previewsPage, publicUrl, readQuietChoices, readTeamQuietChannels, shortLinkName, siteKey, youtubeId };
+export { ANIMATED_KEEP_BYTES, BUILT_IN_SITE_ICONS, HIDDEN_STORE_KEY, ICON_SIDE, IMAGE_SIDE, LINK_MARKS, MAX_HIDDEN_CARDS, MAX_ICON_PIXELS, MAX_IMAGE_CACHE_BYTES, MAX_IMAGE_PIXELS, MAX_POST_AGE_MS, MAX_QUIET_CHOICES, MAX_QUIET_COMMUNITIES, MAX_QUIET_STORE_CHARS, MAX_SITE_ICONS, MAX_SITE_ICON_BYTES, MAX_STORED_POSTS, MAX_STORE_CHARS, MISSING_PAGE_REFRESH_MS, PAGE_STORE_KEY, POST_STORE_KEY, QUIET_STORE_KEY, REFRESH_AFTER_MS, SITE_ICON_REFRESH_MS, SITE_ICON_STORE_KEY, TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_KEY, animatedImage, apply, builtInSiteIconHost, createPageStore, createPostStore, createSiteIconStore, downscaleImage, fetchPage, imageFits, imageSize, inject, normalisePageUrl, oneTimeLink, openImageCache, pageLayout, previewsPage, publicUrl, readHiddenCards, readQuietChoices, readTeamQuietChannels, shortLinkName, siteKey, youtubeId };
