@@ -68,6 +68,11 @@ Build every plugin to work on its own at runtime too:
 - **Disabling or updating a plugin never changes another's look or behaviour.** Styles are scoped to the plugin's own
   elements (el-buzz-theme is global by design and nothing may depend on it), and dispose removes only what the
   plugin added.
+- **Shared stylesheets are fine, shipped as copies.** A stylesheet several plugins use lives once in the standard
+  (`shared/standard/`, an optional module such as `buzz-components`), is edited only there, and `npm run sync` ships
+  a copy into each plugin that lists it. Each plugin embeds its own copy, scoped to its own root
+  (`buzzComponentsRoot`), so it still stands alone. Never rely on a stylesheet another plugin injects at runtime, and
+  never wear another plugin's attributes or class names to pick up its styles.
 
 ## Block's standards: `npm run standards`
 
