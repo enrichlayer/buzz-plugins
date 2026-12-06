@@ -869,10 +869,21 @@ TypeScript against Block's plugin SDK (`vendor/`), and `npm run build:check` fai
 what its `src/` builds to. Enrich Layer is built this way; the other plugins move the same way, one at a time
 ([docs/converting-a-plugin.md](docs/converting-a-plugin.md)). Plugins still in plain JavaScript need no build.
 
+### One repository, independent plugins
+
+This is a monorepo of independent Buzz plugins. Each plugin folder holds everything specific to that plugin: its
+`manifest.json`, its source in `src/` with its own copy of the standard in `src/standard/`, its tests, its
+`README.md` and its built `plugin.js`. A folder can be exported to stand alone (`npm run export -- <folder> <dir>`)
+and builds the same `plugin.js` there. The root holds only tooling, the canonical standard (`shared/standard/`) and
+team policy. The standard is copied into each plugin by `npm run sync`, never imported from the root;
+`npm run sync:check` fails when a copy is stale or an adopted plugin no longer stands on its own. How a plugin adopts
+it: [docs/adopting-the-standard.md](docs/adopting-the-standard.md).
+
 ### Creating a new plugin
 
 `npm run new-plugin -- <folder> <id> "<Name>"` starts one from `template/`: TypeScript source with one page drawn
-like Buzz (its core CSS variables, which carry light and dark, and its ui controls), a test, and a manifest with a
+like Buzz (its core CSS variables, which carry light and dark, and its ui controls), its copy of the standard, a
+README to fill in, a test, and a manifest with a
 `discovery` category, no host access and updates off by default. It is not released until it is added on purpose (versions, EL Hub's
 catalog, the managed policy): [docs/converting-a-plugin.md](docs/converting-a-plugin.md#new-plugins). Read the
 Design rules and Pitfalls in [AGENTS.md](AGENTS.md) first.

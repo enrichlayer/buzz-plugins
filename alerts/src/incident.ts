@@ -1,4 +1,5 @@
 // Reading the publisher's incident messages: one message, and the queue of incident threads.
+import { isOneOfStrictly } from "./standard/json";
 import type { ChannelMessage, Incident, QueueEvent, QueueItem, Severity, Status } from "./types";
 
 export const hex = /^[a-f0-9]{64}$/;
@@ -6,8 +7,8 @@ export const statuses: readonly Status[] = ["Needs an owner", "In progress", "Re
 export const limit = 200;
 const severities: readonly Severity[] = ["critical", "warning", "unknown"];
 
-const isSeverity = (value: string): value is Severity => severities.some((s) => s === value);
-const isStatus = (value: string): value is Status => statuses.some((s) => s === value);
+const isSeverity = (value: string): value is Severity => isOneOfStrictly(severities, value);
+const isStatus = (value: string): value is Status => isOneOfStrictly(statuses, value);
 
 export const priority = (severity: Severity) =>
   severity === "critical" ? "P1 · Critical" : severity === "warning" ? "P2 · Warning" : "Unclassified";

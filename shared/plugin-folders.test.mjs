@@ -8,15 +8,19 @@ import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { PLUGINS } from "../scripts/sync-buzz-components.mjs";
+import { adopted } from "../scripts/standard.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
 /** The files Buzz's Git import reads from a plugin folder. */
 export const BUZZ_READS = ["manifest.json", "plugin.js", "plugin.artifact.json", "plugin.signature.json", "README.md", "icon.png", "icon.jpg"];
-/** What Buzz reads from each plugin folder: the same before and after the move to TypeScript (only plugin.js's text changes). */
-const SHIPPED = Object.fromEntries(PLUGINS.map((folder) => [folder, folder === "unfurl" ? ["README.md", "manifest.json", "plugin.js"] : ["manifest.json", "plugin.js"]]));
+/**
+ * What Buzz reads from each plugin folder: the same before and after the move to TypeScript (only plugin.js's text
+ * changes), and a README.md once the plugin has adopted the standard (shared/plugin-readme.test.mjs).
+ */
+const SHIPPED = Object.fromEntries(PLUGINS.map((folder) => [folder, folder === "unfurl" || adopted(`${root}${folder}`) ? ["README.md", "manifest.json", "plugin.js"] : ["manifest.json", "plugin.js"]]));
 
-test("each plugin folder ships to Buzz exactly the files it did before TypeScript (manifest.json, plugin.js, unfurl's README.md)", () => {
+test("each plugin folder ships to Buzz exactly the files it did before TypeScript (manifest.json, plugin.js, unfurl's README.md), and README.md once it has adopted the standard", () => {
   for (const folder of PLUGINS) {
     const read = tracked.filter((path) => path.startsWith(`${folder}/`) && BUZZ_READS.includes(path.slice(folder.length + 1))).map((path) => path.slice(folder.length + 1)).sort();
     assert.deepEqual(read, SHIPPED[folder], `${folder}/: Buzz would read ${read.join(", ")}`);
