@@ -14,6 +14,9 @@ import { TEAM_KEYS } from "./queries";
 import type { LinearRuntime } from "./runtime";
 import { linearIssueReferenceFromUrl } from "./standard/linear-links";
 
+/** Linear's mark (24 by 24, even-odd), as el-unfurl draws it before a short Linear link: copied, not imported. */
+const LINEAR_MARK = "M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z";
+
 /** The workspace and team keys read for one Linear key, and when. */
 type TeamKeys = { credential: string; workspace: string; keys: ReadonlySet<string>; at: number };
 
@@ -76,7 +79,11 @@ export function registerIssueKeys(rt: LinearRuntime): void {
     return known;
   }
 
-  /** An issue key as a link to its issue, opened beside the conversation; a modified click is the browser's. */
+  /**
+   * An issue key as a link to its issue, opened beside the conversation; a modified click is the browser's. Drawn as
+   * Buzz draws a link with an icon (bundled/links LinkLabel): Linear's mark, decorative, kept with the key's first
+   * character, then the rest.
+   */
   function IssueKeyLink({ text, open }: { text: string; open(target: string): boolean }) {
     const teams = current();
     if (!teams) return text;
@@ -85,7 +92,13 @@ export function registerIssueKeys(rt: LinearRuntime): void {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       if (open(url)) event.preventDefault();
     };
-    return h("a", { href: url, title: url, target: "_blank", rel: "noopener noreferrer", className: "el-linear-key-link", onClick: activate }, text);
+    const lead = text.slice(0, 1);
+    return h("a", { href: url, title: url, target: "_blank", rel: "noopener noreferrer", className: "el-linear-key-link", onClick: activate },
+      h("span", { className: "el-linear-key-lead" },
+        h("svg", { className: "el-linear-key-icon", viewBox: "0 0 24 24", width: "1em", height: "1em", fill: "currentColor", "aria-hidden": "true", focusable: "false" },
+          h("path", { d: LINEAR_MARK, fillRule: "evenodd" })),
+        lead),
+      text.slice(lead.length));
   }
 
   function register() {

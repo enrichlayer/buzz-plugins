@@ -9,9 +9,13 @@ Buzz's sidebar lists your assigned issues that changed since you last caught up.
 shows a link to a Linear issue in a message as the issue's key (such as `GRO-1476`).
 
 Once you have added a Linear key, an issue key written in a message (such as `GRO-9399`) becomes a link to that issue
-when its prefix is one of your workspace's team keys; it opens beside the conversation like a Linear link, though a
-right click shows your system's link menu rather than Buzz's. Keys in code, inside links, or part of a longer word are
+when its prefix is one of your workspace's team keys, with Linear's mark before it; it opens beside the conversation
+like a Linear link, though a right click shows your system's link menu rather than Buzz's. Keys in code, inside links, or part of a longer word are
 left as they are.
+
+In the channels your team's defaults name (EL Hub, `linear.quietChannels`, such as a daily channel where people
+already discuss the issues), Linear draws no issue preview cards under messages. Key links, the panel and the Linear
+page are unchanged there.
 
 With Ask agent turned on, your own agent running in this Buzz can read Linear for you and, only after you allow each
 change, move an issue, create one or add a comment.
@@ -85,6 +89,8 @@ On this device, in localStorage:
 - `enrichlayer.linear.agent-beta.v1` and `enrichlayer.linear.agent.v1`: whether Ask agent is on for you, the agent
   you chose and the ids of its Linear thread.
 - `enrichlayer.plugin-version:enrichlayer.linear`: this plugin's version, which EL Hub reads.
+
+It reads, and never writes, EL Hub's `enrichlayer.team-defaults.v1` for the channels where it draws no preview cards.
 
 For the browser session it records whether the live issue read succeeded under `el.readiness.v1:linear:<relay scope>`
 in sessionStorage, which EL Hub reads. Everything else it reads from Linear (issues, comments, previews, search

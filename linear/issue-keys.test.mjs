@@ -98,6 +98,11 @@ test("the link: the full key, the issue's address as its target and title, opene
   const anchor = document.querySelector("a");
   assert.equal(document.querySelector("p").textContent, "Picked up GRO-9399 today.");
   assert.deepEqual([anchor.textContent, anchor.getAttribute("href"), anchor.title, anchor.className], ["GRO-9399", URL_OF("GRO-9399"), URL_OF("GRO-9399"), "el-linear-key-link"]);
+  // Linear's mark before the key, decorative, in the link's colour and kept with the key's first character.
+  const mark = anchor.querySelector(".el-linear-key-lead > svg.el-linear-key-icon");
+  assert.deepEqual([mark.getAttribute("aria-hidden"), mark.getAttribute("focusable"), mark.getAttribute("fill"), mark.getAttribute("viewBox")], ["true", "false", "currentColor", "0 0 24 24"]);
+  assert.equal(anchor.querySelector(".el-linear-key-lead").textContent, "G");
+  assert.match(mark.querySelector("path").getAttribute("d"), /^M2\.886 4\.18A11\.982/);
   const click = (init, target = anchor) => { const event = new window.MouseEvent("click", { bubbles: true, cancelable: true, ...init }); target.dispatchEvent(event); return event.defaultPrevented; };
   // A plain click (and Enter, which a link turns into a click) opens it through Buzz; a modified click is the browser's.
   assert.equal(click({}), true);

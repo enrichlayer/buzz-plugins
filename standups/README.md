@@ -26,9 +26,12 @@ channel shows who has checked in and who has not, and a Standups page shows the 
 
    Hover over a person, or move to them with the keyboard, to see their week, Monday to Friday: a check mark for a
    day they checked in, a cross for a day they did not, a clock for today if they have not yet, a dot for days still to
-   come, and the red mark on a day they reported a blocker. On a weekend it shows the week that just ended. Click a
+   come, and the red mark on a day they reported a blocker; under each day, a door mark if they checked out and a dash if
+   not. Click a day's check-in or check-out mark (or Tab to it from the person's row) to see that message in the
+   channel; the card stays open while you move into it, and Escape closes it. On a weekend it shows the week that just ended. Click a
    person to open their own tab beside Today (Today stays open): this week's days, newest first, each with its
-   check-in and check-out times and the standup itself, and **Show in channel** to find it in the channel. Where Buzz
+   check-in and check-out times and the standup itself, **Show in channel** to find it in the channel, and **Show
+   check-out in channel** on a day they checked out. Where Buzz
    cannot open a second tab, clicking someone who checked in shows their standup in the channel instead. The week
    comes from the channel's posts since Monday (one read of at most 500 posts, refreshed every minute); in a very busy
    week, earlier days the read does not reach say "unknown" rather than missed, and a check-in made outside Buzz (in
