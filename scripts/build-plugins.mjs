@@ -9,7 +9,8 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ENTRIES, pluginViteConfig, versionBlock } from "./plugin-build-config.mjs";
-import { adopted } from "./standard.mjs";
+import { scopeCss } from "./scope-css.mjs";
+import { adopted, optionalModules } from "./standard.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
@@ -76,15 +77,21 @@ export async function buildPlugin(dir, banner, { write = false } = {}) {
 /**
  * A plugin that embeds Buzz components' shared styles imports "../../shared/buzz-components.css?raw", or, once it has
  * adopted the standard, its own copy "./standard/buzz-components.css?raw"; the build refuses a stylesheet that differs
- * from its pinned el-lander export (shared/components-source.json), as sync does.
+ * from its pinned el-lander export (shared/components-source.json), as sync does, or, for a copy scoped to the
+ * plugin's root (src/standard.json "buzzComponentsRoot"), from that export scoped to it.
  */
 export function checkSharedStyles(dir) {
   const files = readdirSync(join(dir, "src"), { recursive: true }).filter((file) => /\.tsx?$/.test(file));
   if (!files.some((file) => /(?:shared|standard)\/buzz-components\.css/.test(readFileSync(join(dir, "src", file), "utf8")))) return;
   const pin = JSON.parse(readFileSync(join(root, "shared/components-source.json"), "utf8"));
   const copy = join(dir, "src/standard/buzz-components.css");
-  for (const file of [join(root, "shared/buzz-components.css"), ...(existsSync(copy) ? [copy] : [])])
-    if (createHash("sha256").update(readFileSync(file)).digest("hex") !== pin.sha256) throw new Error(`${file}: shared styles differ from the pinned el-lander export. See Updating shared styles in README.md.`);
+  const source = join(root, "shared/buzz-components.css");
+  const differs = (file) => new Error(`${file}: shared styles differ from the pinned el-lander export. See Updating shared styles in README.md.`);
+  if (createHash("sha256").update(readFileSync(source)).digest("hex") !== pin.sha256) throw differs(source);
+  if (!existsSync(copy)) return;
+  const { componentsRoot } = optionalModules(dir);
+  if (componentsRoot === undefined ? createHash("sha256").update(readFileSync(copy)).digest("hex") !== pin.sha256
+    : readFileSync(copy, "utf8") !== scopeCss(readFileSync(source, "utf8"), componentsRoot)) throw differs(copy);
 }
 
 /** Builds each folder; with check, writes nothing and returns "<folder>/plugin.js: ..." for each one that differs. */

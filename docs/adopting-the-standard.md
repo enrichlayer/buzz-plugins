@@ -63,6 +63,27 @@ Otherwise only its module headings change: once adopted, the build writes every 
 plugin folder (`// src/visual-review/view.ts`, `// src/markdown-parser.js`, not `// review/src/visual-review/view.ts`),
 so that the folder exported by itself builds the same file.
 
+#### Scoping the stylesheet to the plugin's root
+
+The shared stylesheet's rules are global (`[data-el-action]`, `[data-el-page-*]`, `[data-el-badge]` …), so every
+plugin's copy also styles every other plugin's elements (AGENTS.md: styles are scoped to the plugin's own elements). A
+plugin that carries `buzz-components` scopes its copy by naming its root selector in `src/standard.json`:
+
+```json
+{ "optional": ["buzz-components"], "buzzComponentsRoot": "[data-el-plugin=\"notes\"]" }
+```
+
+`npm run sync` then writes `src/standard/buzz-components.css` scoped to that root (`scripts/scope-css.mjs`): each rule
+matches only the root and what is inside it (`:root:root:root :is(<selector>):where(<root>, <root> *)`, the same
+specificity as before), a `:root` rule's custom properties are set on the root, `@media` and other group rules are
+scoped inside, `@keyframes` get a name of the plugin's own (and its animations use it), and `@font-face` is kept as it
+is. The build accepts that copy in place of the pinned export, and `npm run sync:check` refuses one that is stale.
+
+Before turning it on, give every element the plugin draws with these styles the root attribute, including dialogs,
+menus and popovers it renders outside its root (portals into `document.body`): each portal's own top element carries
+the root selector too, or it loses the shared styles. Then compare the plugin's pages, panels and dialogs in light
+and dark before and after. It changes `plugin.js` (a PATCH release). No plugin has it on yet.
+
 ### 3. Replace the plugin's own helpers
 
 Import from `./standard/json`, `./standard/errors` and `./standard/storage` (relative to the importing file) and
