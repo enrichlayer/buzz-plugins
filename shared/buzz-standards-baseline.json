@@ -118,7 +118,7 @@
         "font-family: \"EL Buzz Retron\", Retron2000, ui-monospace, monospace": 1
       },
       "host-controls": {
-        "<button>": 31,
+        "<button>": 29,
         "<select>": 2,
         "<textarea>": 3
       },
@@ -156,9 +156,6 @@
         "[data-operator-question] textarea": 1,
         "[data-operator-round]": 1,
         "[data-operator-round] > strong": 1
-      },
-      "style-in-render": {
-        "<style> rendered by a component": 17
       },
       "tokens": {
         "--accent-10": 4,

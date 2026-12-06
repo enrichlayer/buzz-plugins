@@ -10,7 +10,6 @@ import { parseCodingPlan, PLAN_TAG, type PlanEvidence, type PlanItem } from "./p
 import type { createPromptViews } from "./prompt-views";
 import { deliveredEvent } from "./questions-buzz";
 import type { CodingRuntime } from "./runtime";
-import { CHOICE_CSS } from "./styles";
 
 /** Opens a step's evidence in the work panel's Evidence view. */
 export type OpenStepEvidence = (ref: PlanEvidence, step: { index: number; title: string }) => void;
@@ -173,13 +172,11 @@ export function createPlanViews({ ctx, React, h, useConnection, useThreadRead }:
     const { done, counted } = planCounts(items);
     const [open, setOpen] = React.useState(expanded);
     if (panel) return h("section", { className: "el-work-plan", "data-el-choice": "", "aria-label": "Work plan" },
-      h("style", null, CHOICE_CSS),
       h(WorkNow, { title, items, updated }),
       h("ol", { className: "el-work-plan-steps", role: "list" }, items.map((item, index) => h(PanelStep, { key: item.text + ":" + index, item, index,
         session: panel.session, channelId: panel.channelId, root: panel.root, onEvidence, messageLink }))));
     return h("details", { className: "el-work-plan", "data-el-choice": "", "data-compact-work-plan": expanded ? undefined : "", open,
       onToggle: (event: SyntheticEvent<HTMLDetailsElement>) => setOpen(event.currentTarget.open) },
-      h("style", null, CHOICE_CSS),
       h("summary", null, h("strong", null, "Work plan"), " · ", counted ? `${done} of ${counted} done` : "all skipped",
         current && !open ? h("span", { className: "el-work-plan-current" }, "Now: ", current.text) : null),
       h(PlanSteps, { items }));

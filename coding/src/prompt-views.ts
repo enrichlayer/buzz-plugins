@@ -1,7 +1,6 @@
 // A question in a message: a shared prompt's card (its artifact), a marked !choose question (LegacyChoice), or an
 // Operator anchor that only its verified artifact may replace.
 import type { ReactNode } from "react";
-import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
 import { parseChoice, type ParsedChoice } from "./choice";
 import { HEX_64 } from "./constants";
 import type { AccessoryProps, ChannelRow, CodingSession, MessageProps } from "./host";
@@ -10,9 +9,7 @@ import type { createLegacyChoice } from "./legacy-choice";
 import { publishPromptArtifact, readPromptArtifact } from "./questions-buzz";
 import { createQuestionCard, hasHead, type HeadedArtifact } from "./questions-card";
 import { AGENT_PROMPT_TYPE, operatorRound, resolvedArtifactPrompt, type PromptArtifact } from "./questions-protocol";
-import { questionCardStyles } from "./questions-styles";
 import { connectionKey, readySession, type CodingRuntime } from "./runtime";
-import { CHOICE_CSS } from "./styles";
 import { CODING_ANSWER_TYPE, type ChannelHead } from "./watch";
 
 /** The question an Operator anchor message carries: its artifact `d` (when marked) and the text to show without it. */
@@ -36,9 +33,7 @@ export function operatorAnchor(message: ChannelRow | null | undefined): Operator
 
 export function createPromptViews({ React, h, CodingIcon, useConnection, usePromptChannel }: CodingRuntime,
   LegacyChoice: ReturnType<typeof createLegacyChoice>) {
-  const QuestionCard = createQuestionCard(React, {
-    styles: questionCardStyles + BUZZ_COMPONENT_CSS, icon: CodingIcon,
-  });
+  const QuestionCard = createQuestionCard(React, { icon: CodingIcon });
 
   function ArtifactPromptMessage({ session, artifact, reload, inRound, onStateChange }: {
     session: CodingSession; artifact: HeadedArtifact; reload(d: string): Promise<PromptArtifact>;
@@ -111,7 +106,6 @@ export function createPromptViews({ React, h, CodingIcon, useConnection, useProm
     if (session && channel.status === "restricted") return h("p", { role: "status" }, "Access to this question changed.");
     if (session && channel.status === "loading") {
       return h("article", { "data-el-choice": "" },
-        h("style", null, CHOICE_CSS + BUZZ_COMPONENT_CSS),
         h("div", { className: "el-choice-title" }, h(CodingIcon), prompt.title),
         h("p", { role: "status" }, "Checking shared answer state…"));
     }

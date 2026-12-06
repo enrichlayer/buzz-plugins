@@ -18,7 +18,6 @@ import {
   type PromptArtifact,
   type PromptQuestion,
 } from "./questions-protocol";
-import { questionCardStyles } from "./questions-styles";
 
 /** An artifact the card can show: one with a current head. */
 export type HeadedArtifact = PromptArtifact & { head: ArtifactRevision };
@@ -26,7 +25,7 @@ export type HeadedArtifact = PromptArtifact & { head: ArtifactRevision };
 export function hasHead(artifact: PromptArtifact): artifact is HeadedArtifact {
   return Boolean(artifact.head);
 }
-export type QuestionCardOptions = { styles?: string; icon?: ComponentType };
+export type QuestionCardOptions = { icon?: ComponentType };
 export type QuestionCardProps = {
   viewer: string | undefined;
   artifact: HeadedArtifact;
@@ -38,7 +37,7 @@ export type QuestionCardProps = {
   onStateChange?: ((state: string | undefined) => void) | undefined;
 };
 
-export function createQuestionCard(React: typeof ReactNamespace, { styles = questionCardStyles, icon }: QuestionCardOptions = {}): (props: QuestionCardProps) => ReactElement {
+export function createQuestionCard(React: typeof ReactNamespace, { icon }: QuestionCardOptions = {}): (props: QuestionCardProps) => ReactElement {
   const h = React.createElement;
   const AnswerChoices = createAnswerChoices(React);
   function Progress({ lines }: { lines: readonly OperatorStateLine[] }) {
@@ -160,7 +159,6 @@ export function createQuestionCard(React: typeof ReactNamespace, { styles = ques
       return h(
         "article",
         { "data-el-choice": "" },
-        h("style", null, styles),
         h("p", { role: "status" }, artifact.head?.title ?? "Question"),
         h("p", { role: "alert" }, "This question cannot be shown safely in this version of Buzz.")
       );
@@ -169,7 +167,6 @@ export function createQuestionCard(React: typeof ReactNamespace, { styles = ques
       return h(
         "article",
         { "data-el-choice": "", "data-operator-question": operator ? "closed" : void 0 },
-        h("style", null, styles),
         h("p", { role: "status", className: "el-choice-title" }, icon ? h(icon) : null, permission ? "Permission cancelled" : state === "cancelled" ? "Question cancelled" : state === "answered" ? "Answer recorded" : "Question closed"),
         operator ? h("details", { className: "el-operator-details" }, h("summary", null, "View original question"), h("p", null, prompt.questions[0].question)) : h("p", null, artifact.head.title),
         operator && stateLines?.length ? h(Progress, { lines: stateLines }) : null
@@ -190,7 +187,6 @@ export function createQuestionCard(React: typeof ReactNamespace, { styles = ques
       return h(
         "article",
         { "data-el-choice": "", "data-operator-question": "closed" },
-        h("style", null, styles),
         h("p", { className: "el-operator-status" }, "Answer recorded"),
         h("h3", { className: "el-operator-answer", tabIndex: -1, ref: answeredRef }, answers.join("\n")),
         h(
@@ -209,7 +205,6 @@ export function createQuestionCard(React: typeof ReactNamespace, { styles = ques
       return h(
         "article",
         { "data-el-choice": "" },
-        h("style", null, styles),
         h(
           "p",
           { role: "status", tabIndex: -1, ref: answeredRef, className: "el-choice-title" },
@@ -328,7 +323,6 @@ export function createQuestionCard(React: typeof ReactNamespace, { styles = ques
         onKeyDown,
         ref: cardRef
       },
-      h("style", null, styles),
       operator && stateLines?.length ? h(Progress, { lines: stateLines }) : null,
       prompt.questions.length > 1 ? h(
         "div",

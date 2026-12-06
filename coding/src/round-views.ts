@@ -33,7 +33,6 @@ import {
   type RoundEntry,
 } from "./questions-protocol";
 import { connectionKey, readySession, type CodingRuntime } from "./runtime";
-import { CHOICE_CSS } from "./styles";
 import { emptyThreadEvents, loadingPrompts, watchChoiceThread, watchPromptChannel, type ChannelHead } from "./watch";
 
 /** One question of an Operator round with the state read from its head. */
@@ -136,7 +135,6 @@ export function createRoundViews({ ctx, React, h, useConnection, usePromptChanne
     const action = (q: RoundQuestion) => h(QuestionLink, { session, channelId: message.channelId, root: message.id, anchor: q.head.root, operatorAuthor: message.signerId ?? message.authorId },
       q.state === "open" ? "Answer in thread" : q.state === "answered" ? "View answer" : "View question");
     return h("section", { "data-el-choice": "", "data-operator-round": "", className: "el-operator-index", "aria-label": "Operator questions" },
-      h("style", null, CHOICE_CSS),
       h("strong", { role: "status" }, heading),
       first ? h("div", { className: "el-operator-index-line" },
         h("span", null, first.entry.subject || first.head.title || `Question ${first.index + 1}`), action(first)) : null,
@@ -185,7 +183,6 @@ export function createRoundViews({ ctx, React, h, useConnection, usePromptChanne
     const oldest = open[0];
     const root = oldest.prompt.raw.operator.round;
     return h("div", { "data-el-choice": "", className: "el-operator-shortcut" },
-      h("style", null, CHOICE_CSS),
       h("strong", { role: "status" }, blockingQuestions(open.length)),
       h(QuestionLink, { session, channelId, root, anchor: oldest.head.root, operatorAuthor: oldest.head.pubkey }, "Answer in thread"));
   }
@@ -240,7 +237,6 @@ export function createRoundViews({ ctx, React, h, useConnection, usePromptChanne
     const action = (q: { event: VisibleEvent; prompt: ParsedChoice; waiting: boolean }) => h(QuestionLink, { session, channelId: message.channelId, root: message.id, anchor: q.event.id },
       q.waiting ? "Answer in thread" : "View question");
     return h("article", { "data-el-choice": "", className: "el-operator-index", "aria-label": "Question round" },
-      h("style", null, CHOICE_CSS),
       h("strong", { role: "status" }, pending.length ? blockingQuestions(pending.length) :
         showSummary ? "Question round" : "No questions waiting"),
       first ? h("div", { className: "el-operator-index-line" }, h("span", null, first.prompt.title), action(first)) : null,

@@ -1,5 +1,6 @@
 // Coding controls' own styles, after the shared question card's: legacy choice cards, the work plan, the work panel
 // (checklist and evidence), Operator questions and suggested prompts.
+import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
 import { questionCardStyles } from "./questions-styles";
 
 export const CHOICE_CSS = questionCardStyles + `
@@ -126,3 +127,35 @@ export const CHOICE_CSS = questionCardStyles + `
 [data-el-choice] .el-prompt-suggestions > span { color:var(--neutral-11); font-size:.75rem; }
 [data-el-choice] .el-prompt-suggestions button { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 `;
+
+/**
+ * The plugin's stylesheets in cascade order, as every view concatenated them: CHOICE_CSS (which starts with the question
+ * card's questionCardStyles) and then Buzz-style components (BUZZ_COMPONENT_CSS).
+ */
+export const STYLESHEETS: readonly string[] = [CHOICE_CSS, BUZZ_COMPONENT_CSS];
+
+let stylesheetUsers = 0;
+let stylesheetElements: HTMLStyleElement[] = [];
+
+/**
+ * Adds one style element per stylesheet to the document's head, once however many times the plugin is applied, and
+ * returns the release that removes them when the last application is disposed.
+ */
+export function installStylesheets(doc: Document): () => void {
+  if (!stylesheetUsers++) {
+    stylesheetElements = STYLESHEETS.map((text) => {
+      const sheet = doc.createElement("style");
+      sheet.textContent = text;
+      doc.head.appendChild(sheet);
+      return sheet;
+    });
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (--stylesheetUsers) return;
+    for (const sheet of stylesheetElements) sheet.remove();
+    stylesheetElements = [];
+  };
+}
