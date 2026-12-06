@@ -693,6 +693,7 @@ function createFactoryNotice(rt) {
 // src/icon.ts
 var PAGE_ICON = "data:image/svg+xml," + encodeURIComponent("<svg id=\"a\" xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"60\" viewBox=\"0 0 60 60\"><path d=\"M55.2903,12.8387v9.0323l-16.2581-5.4194,5.4194-14.4516,10.8387,10.8387ZM30,39.4839l25.2903.9032v-9.9355l-19.871-7.2258-5.4194,16.2581ZM39.0323,58h16.2581v-9.0323l-10.8387-4.4729-5.4194,13.5052Z\" fill=\"#f3eee8\"/><g opacity=\".5\"><polygon points=\"44.4516 2 44.4514 2.0001 4.7098 12.8387 4.7097 12.8387 4.7097 21.8709 39.0322 16.4516 44.4516 2\" fill=\"#f3eee8\"/><polygon points=\"35.4193 23.2258 35.4191 23.226 4.7098 30.4516 4.7097 30.4516 4.7097 40.3871 30 39.4839 35.4193 23.2258\" fill=\"#f3eee8\"/><path d=\"M4.7097,58h34.3226l5.4194-13.5051-39.7419,4.4729v9.0322Z\" fill=\"#f3eee8\"/></g></svg>");
 // src/markdown.ts
+/** A Markdown source's blocks: fenced code, headings, lists and paragraphs. */
 function markdownBlocks(source) {
 	const lines = source.replace(/\r\n?/g, "\n").split("\n");
 	const fence = /^ {0,3}(`{3,}|~{3,})/;

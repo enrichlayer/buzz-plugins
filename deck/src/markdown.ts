@@ -1,10 +1,11 @@
 // The Markdown subset the Operator draws (catalog manuals and rich text): inline code, links and emphasis, headings,
-// lists, fenced code and paragraphs. Links are opt-in HTTP(S); source HTML stays inert.
+// lists, fenced code and paragraphs.
 import type { ReactElement, ReactNode, ToggleEvent } from "react";
 import type { ElementProps, ManualSection, MarkdownBlock } from "./elements";
 import type { DeckRuntime } from "./runtime";
 import type { CatalogManualDetail } from "./types";
 
+/** A Markdown source's blocks: fenced code, headings, lists and paragraphs. */
 function markdownBlocks(source: string): MarkdownBlock[] {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const fence = /^ {0,3}(`{3,}|~{3,})/;
