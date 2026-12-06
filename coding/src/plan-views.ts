@@ -63,6 +63,8 @@ export function createPlanViews({ ctx, React, h, useConnection, useThreadRead }:
         setError("Return to this community to open the issue.");
         return;
       }
+      // A plan step names its issue only by key (PLAN_ISSUE), so Linear's page is the one place to open it; without Linear
+      // (disabled, missing or failing) the link says so in a sentence (test/isolation.test.ts).
       try {
         const result = await ctx.navigation.open({
           version: 1, kind: "plugin", pluginId: "enrichlayer.linear", pageId: "issues",

@@ -10,28 +10,47 @@
 process.env.TZ = "UTC";
 
 import test, { after, mock } from "node:test";
+import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
+import type { ComponentType, ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import * as plugin from "../plugin.js";
+import * as plugin from "./plugin.ts";
+import type { Plugin } from "./plugin.ts";
+import type { ChoicePrompt } from "../src/choice.ts";
+
+// The fakes hand apply only the services the plugin reads; the plugin's Context type is the whole host.
+const host = (services: object): Parameters<Plugin["apply"]>[0] => services as Parameters<Plugin["apply"]>[0];
+// A fake of part of the host (a relay session, an outbox, an agent tool's client or context) handed straight to a plugin
+// function: it has what the function reads, and the function's parameter type is Buzz's whole service.
+const hostPart = <T,>(fake: object): T => fake as T;
+
+// An input from outside the plugin (an agent's tool arguments, a relay event's JSON, a stored value) that the plugin's
+// functions check at run time: these tests hand them malformed ones on purpose.
+const untyped = <T,>(value: unknown): T => value as T;
+
+/** value, failing the test when it is missing (where the test expects it present). */
+function present<T>(value: T | null | undefined): T {
+  assert.ok(value !== null && value !== undefined, "expected a value");
+  return value;
+}
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://buzz.example/app" });
-globalThis.window = dom.window;
-globalThis.document = dom.window.document;
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
 globalThis.navigator ??= dom.window.navigator;
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const { createRoot } = await import("react-dom/client");
 
 const h = React.createElement;
 const SNAPSHOTS = new URL("./fixtures/conversion-snapshots.json", import.meta.url);
 const UPDATE = process.env.UPDATE_CONVERSION_SNAPSHOTS === "1";
-const recorded = !UPDATE && existsSync(SNAPSHOTS) ? JSON.parse(readFileSync(SNAPSHOTS, "utf8")) : {};
-const seen = {};
+// a fixture this test recorded: each snapshot's name and its text
+const recorded = (!UPDATE && existsSync(SNAPSHOTS) ? JSON.parse(readFileSync(SNAPSHOTS, "utf8")) : {}) as Record<string, string>;
+const seen: Record<string, string> = {};
 /** Compares value (a string, or JSON-able) with the snapshot recorded from the original plugin.js. */
-function snap(name, value) {
+function snap(name: string, value: unknown) {
   const text = typeof value === "string" ? value : JSON.stringify(value, null, 1);
   assert.ok(!Object.hasOwn(seen, name), `snapshot ${name} taken twice`);
   seen[name] = text;
@@ -50,27 +69,52 @@ const CH = "chan-1";
 const NOW = Date.UTC(2026, 11, 5, 12, 0, 0);
 const T0 = Math.floor(NOW / 1000) - 3600;
 const SIG = "0".repeat(128);
-const id = (n) => n.toString(16).padStart(64, "0");
-const uuid = (n) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
+const id = (n: number) => n.toString(16).padStart(64, "0");
+const uuid = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
 const SCOPE = "https://community.example:" + ME;
 
-function note({ id: eventId, pubkey = AGENT, at = T0, content, root, parent, channel = CH, extra = [], delivery }) {
+/** A relay event as the fakes hold it; delivery marks this device's own intent not yet confirmed. */
+type Event = { id: string; pubkey: string; created_at: number; kind: number; content: string; sig: string; tags: string[][];
+  delivery?: string; error?: string };
+/** A relay filter as the fakes read it. */
+type Filter = Readonly<Record<string, unknown>> & Readonly<{ kinds?: readonly number[]; ids?: readonly string[];
+  authors?: readonly string[]; since?: number; until?: number; artifact?: string; before_id?: string; offset?: number; limit?: number }>;
+/** A message row as rowOf builds it. */
+type Row = ReturnType<typeof rowOf>;
+/** What apply registers, as the tests read it: its fields, a match and a component drawn with the props each test gives. */
+type Registered = Readonly<{ id: string; title?: string; placement?: string; keepOpen?: boolean; addressable?: boolean;
+  matches: (value: unknown) => boolean; component: ComponentType<Readonly<Record<string, unknown>>> }>;
+/** An agent tool apply adds, as the tests call it. */
+type AgentTool = Readonly<{ name: string; description: string; inputSchema: unknown; call(client: object, context: object, args: object): Promise<string> }>;
+/** What an outbox fake sends: the event the plugin hands it to sign. */
+type OutboxInput = Readonly<{ kind: number; content: string; tags: string[][] }>;
+/** One entry of an outbox fake: the event and its delivery. */
+type OutboxItem = { event: Readonly<{ id: string }> & Readonly<Record<string, unknown>>; delivery: string; refused?: boolean; error?: string };
+/** A fake event view or thread reader: its snapshot, and update() to read it again after a test changes its events. */
+type FakeView = { snapshot(): unknown; subscribe(fn: () => void): () => boolean; refresh(): Promise<void>; dispose(): void; disposed?: boolean;
+  loadMore(): Promise<void>; retarget(): Promise<object>; update(): void };
+
+function note({ id: eventId, pubkey = AGENT, at = T0, content, root, parent, channel = CH, extra = [], delivery }: {
+  id: string; pubkey?: string; at?: number; content: string; root?: string; parent?: string; channel?: string; extra?: string[][]; delivery?: string;
+}): Event {
   return {
     id: eventId, pubkey, created_at: at, kind: 9, content, sig: SIG,
     tags: [["h", channel], ...(root ? [["e", root, "", "root"]] : []), ...(parent ? [["e", parent, "", "reply"]] : []), ...extra],
     ...(delivery ? { delivery } : {}),
   };
 }
-function rowOf(event, more = {}) {
+function rowOf(event: Event, more: object = {}) {
   const root = event.tags.find((t) => t[0] === "e" && t[3] === "root")?.[1];
   const parent = event.tags.find((t) => t[0] === "e" && t[3] === "reply")?.[1];
   return {
-    id: event.id, channelId: event.tags.find((t) => t[0] === "h")[1], authorId: event.pubkey, createdAt: event.created_at,
+    id: event.id, channelId: present(event.tags.find((t) => t[0] === "h"))[1], authorId: event.pubkey, createdAt: event.created_at,
     content: event.content, mentions: [], attachments: [], reactions: [], replyCount: 0, participants: [],
     ...(root ?? parent ? { threadRootId: root ?? parent } : {}), ...(parent ? { replyParentId: parent } : {}), ...more,
   };
 }
-function artifact({ id: eventId, pubkey = AGENT, at = T0, d, op = "create", prev, root, type = "buzz.agent_prompt", title = "Question", content, channel = CH }) {
+function artifact({ id: eventId, pubkey = AGENT, at = T0, d, op = "create", prev, root, type = "buzz.agent_prompt", title = "Question", content, channel = CH }: {
+  id: string; pubkey?: string; at?: number; d: string; op?: string; prev?: string; root?: string; type?: string; title?: string; content: unknown; channel?: string;
+}): Event {
   return {
     id: eventId, pubkey, created_at: at, kind: 45010, sig: SIG, content: typeof content === "string" ? content : JSON.stringify(content),
     tags: [["ar", "1"], ["d", d], ["h", channel], ["type", type], ["op", op], ["title", title],
@@ -78,7 +122,7 @@ function artifact({ id: eventId, pubkey = AGENT, at = T0, d, op = "create", prev
   };
 }
 
-function matchesFilter(event, filter) {
+function matchesFilter(event: Event, filter: Filter) {
   if (filter.kinds && !filter.kinds.includes(event.kind)) return false;
   if (filter.ids && !filter.ids.includes(event.id)) return false;
   if (filter.authors && !filter.authors.includes(event.pubkey)) return false;
@@ -86,13 +130,13 @@ function matchesFilter(event, filter) {
   if (filter.until !== undefined && event.created_at > filter.until) return false;
   for (const [key, values] of Object.entries(filter)) {
     if (!key.startsWith("#") || !values) continue;
-    if (!event.tags.some((tag) => tag[0] === key.slice(1) && values.includes(tag[1]))) return false;
+    if (!event.tags.some((tag) => tag[0] === key.slice(1) && Array.isArray(values) && values.includes(tag[1]))) return false;
   }
   return true;
 }
 /** A relay read over events: artifact "current" keeps heads only (no later revision names them as prev). */
-function readEvents(events, filters) {
-  const out = [];
+function readEvents(events: readonly Event[], filters: readonly Filter[]) {
+  const out: Event[] = [];
   for (const filter of filters) {
     let rows = events.filter((event) => matchesFilter(event, filter));
     if (filter.artifact === "current") {
@@ -114,16 +158,19 @@ function readEvents(events, filters) {
  * A fake of Buzz's relay session with what Coding controls reads: event views, finite reads, artifact sync, thread
  * readers over message rows, the channel window and list, profiles, agent choices, media, messages and an outbox.
  */
-function fakeSession({ events = [], rows = [], syncStatus = "live", syncError, profiles = new Map(), identities = [], outbox, channels = [CH], sync = true, threadStatus = "ready", failRead = false } = {}) {
-  const sent = [];
-  const views = [];
+function fakeSession({ events = [], rows = [], syncStatus = "live", syncError, profiles = new Map(), identities = [], outbox, channels = [CH], sync = true, threadStatus = "ready", failRead = false }: {
+  events?: Event[]; rows?: Row[]; syncStatus?: string; syncError?: string; profiles?: Map<string, object>; identities?: object[];
+  outbox?: Readonly<{ track?: (id: string) => void }>; channels?: string[]; sync?: boolean; threadStatus?: string; failRead?: boolean;
+} = {}) {
+  const sent: [string, string, string, ...unknown[]][] = [];
+  const views: FakeView[] = [];
   const byId = new Map(rows.map((row) => [row.id, row]));
-  const listeners = new Set();
-  const windows = new Map();
-  const view = (compute) => {
+  const listeners = new Set<() => void>();
+  const windows = new Map<string, object>();
+  const view = (compute: () => object) => {
     let snapshot = compute();
-    const subs = new Set();
-    const result = { snapshot: () => snapshot, subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
+    const subs = new Set<() => void>();
+    const result: FakeView = { snapshot: () => snapshot, subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
       refresh: async () => {}, dispose() { result.disposed = true; }, loadMore: async () => {}, retarget: async () => ({}),
       update() { snapshot = compute(); for (const fn of subs) fn(); } };
     views.push(result);
@@ -131,16 +178,16 @@ function fakeSession({ events = [], rows = [], syncStatus = "live", syncError, p
   };
   const session = {
     viewer: ME,
-    observe: (filters) => view(() => ({ status: "ready", events: readEvents(events, filters) })),
-    read: async (filters) => {
+    observe: (filters: readonly Filter[]) => view(() => ({ status: "ready", events: readEvents(events, filters) })),
+    read: async (filters: readonly Filter[]) => {
       if (failRead) throw new Error("relay read refused");
       return readEvents(events, filters).filter((e) => !e.delivery || e.delivery === "accepted" || e.delivery === "seen");
     },
     artifacts: {
-      ...(sync ? { sync: (filter) => view(() => ({ status: syncStatus, error: syncError, events: syncStatus === "live" ? readEvents(events, [{ ...filter, limit: 500 }]) : [] })) } : {}),
+      ...(sync ? { sync: (filter: Filter) => view(() => ({ status: syncStatus, error: syncError, events: syncStatus === "live" ? readEvents(events, [{ ...filter, limit: 500 }]) : [] })) } : {}),
       follow: () => () => {},
     },
-    thread(channelId, messageId, options = {}) {
+    thread(_channelId: string, messageId: string, options: { exact?: boolean } = {}) {
       return view(() => {
         if (threadStatus !== "ready") return { status: threadStatus, root: undefined, replies: [], error: "thread failed", canLoadMore: false, limited: false, targetStatus: threadStatus === "error" ? "error" : "loading" };
         if (options.exact) {
@@ -153,7 +200,7 @@ function fakeSession({ events = [], rows = [], syncStatus = "live", syncError, p
       });
     },
     channels: {
-      window: (channelId) => {
+      window: (channelId: string) => {
         if (!windows.has(channelId)) windows.set(channelId, { channelId, status: "ready", rows: rows.filter((row) => row.channelId === channelId && !row.threadRootId), hasMore: false, loadingOlder: false, error: undefined });
         return windows.get(channelId);
       },
@@ -161,12 +208,12 @@ function fakeSession({ events = [], rows = [], syncStatus = "live", syncError, p
       ensure: () => {},
       ensureList: () => {},
       list: () => listSnapshot,
-      subscribeList: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+      subscribeList: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
     },
     profiles: { snapshot: () => profiles, subscribe: () => () => {} },
     agentChoices: { snapshot: () => agentSnapshot, subscribe: () => () => {} },
-    media: (url) => `http://buzz-media.localhost/media?url=${encodeURIComponent(url)}`,
-    messages: { reply: (...args) => { sent.push(args); const replyId = id(0xfeed00 + sent.length); outbox?.track?.(replyId); return replyId; } },
+    media: (url: string) => `http://buzz-media.localhost/media?url=${encodeURIComponent(url)}`,
+    messages: { reply: (...args: [string, string, string, ...unknown[]]) => { sent.push(args); const replyId = id(0xfeed00 + sent.length); outbox?.track?.(replyId); return replyId; } },
     ...(outbox ? { outbox } : {}),
   };
   const listSnapshot = { status: "ready", channels: channels.map((channel) => ({ id: channel })) };
@@ -174,39 +221,43 @@ function fakeSession({ events = [], rows = [], syncStatus = "live", syncError, p
   return { session, sent, views };
 }
 
-function fakeRelay(session, status = "ready") {
+function fakeRelay(session: object, status = "ready") {
   const snapshot = status === "ready" ? { status, generation: 1, scope: SCOPE, origin: "https://community.example", session, viewer: ME }
     : { status, generation: 1, session };
   return { snapshot: () => snapshot, subscribe: () => () => {}, retry() {}, disconnect() {}, clearCache: async () => {} };
 }
 
 /** apply() with fakes of every service it injects; returns what it registered, by kind and id. */
-function setup(session, { relayStatus = "ready", navigation = true, navigate = () => ({ status: "opened" }) } = {}) {
-  const registered = { messages: {}, accessories: {}, tools: {}, panels: {}, agentTools: {}, instructions: [], order: [] };
-  const opened = [];
+function setup(session: object, { relayStatus = "ready", navigation = true, navigate = (_target: unknown): unknown => ({ status: "opened" }) }: {
+  relayStatus?: string; navigation?: boolean; navigate?: (target: unknown) => unknown;
+} = {}) {
+  const registered: { messages: Record<string, Registered>; accessories: Record<string, Registered>; tools: Record<string, Registered>;
+    panels: Record<string, Registered>; agentTools: Record<string, AgentTool>; instructions: Readonly<{ id: string }>[]; order: string[][] } =
+    { messages: {}, accessories: {}, tools: {}, panels: {}, agentTools: {}, instructions: [], order: [] };
+  const opened: unknown[] = [];
   const ctx = {
     react: React,
     relay: fakeRelay(session, relayStatus),
     conversation: {
-      registerMessage: (value) => { registered.order.push(["message", value.id]); registered.messages[value.id] = value; },
-      registerAccessory: (value) => { registered.order.push(["accessory", value.id]); registered.accessories[value.id] = value; },
-      registerTool: (value) => { registered.order.push(["tool", value.id]); registered.tools[value.id] = value; },
+      registerMessage: (value: Registered) => { registered.order.push(["message", value.id]); registered.messages[value.id] = value; },
+      registerAccessory: (value: Registered) => { registered.order.push(["accessory", value.id]); registered.accessories[value.id] = value; },
+      registerTool: (value: Registered) => { registered.order.push(["tool", value.id]); registered.tools[value.id] = value; },
     },
-    panels: { register: (value) => { registered.order.push(["panel", value.id]); registered.panels[value.id] = value; } },
+    panels: { register: (value: Registered) => { registered.order.push(["panel", value.id]); registered.panels[value.id] = value; } },
     agents: {
-      addTool: (value) => { registered.order.push(["agent-tool", value.name]); registered.agentTools[value.name] = value; },
-      addInstructions: (value) => { registered.order.push(["instructions", value.id]); registered.instructions.push(value); },
+      addTool: (value: AgentTool) => { registered.order.push(["agent-tool", value.name]); registered.agentTools[value.name] = value; },
+      addInstructions: (value: Readonly<{ id: string }>) => { registered.order.push(["instructions", value.id]); registered.instructions.push(value); },
     },
-    ...(navigation ? { navigation: { open: async (target) => { opened.push(target); return navigate(target); } } } : {}),
+    ...(navigation ? { navigation: { open: async (target: unknown) => { opened.push(target); return navigate(target); } } } : {}),
   };
-  plugin.apply(ctx);
+  plugin.apply(host(ctx));
   return { registered, opened, ctx };
 }
 
 async function settle(rounds = 6) {
   for (let i = 0; i < rounds; i++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 }
-async function mount(element) {
+async function mount(element: ReactElement) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -216,7 +267,7 @@ async function mount(element) {
     container,
     // Each stylesheet as its digest: the CSS text and its concatenation order are part of the behaviour.
     html: () => container.innerHTML.replace(/<style>([\s\S]*?)<\/style>/g, (_, css) => `<style sha256="${createHash("sha256").update(css).digest("hex").slice(0, 16)}"/>`),
-    async click(predicate) {
+    async click(predicate: (element: Element) => boolean) {
       const target = [...container.querySelectorAll("button, a, summary")].find(predicate);
       assert.ok(target, `click target in ${container.innerHTML.replace(/<style>[\s\S]*?<\/style>/g, "")}`);
       await act(async () => { target.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 })); });
@@ -225,8 +276,8 @@ async function mount(element) {
     async unmount() { await act(async () => root.unmount()); container.remove(); },
   };
 }
-const byText = (text) => (element) => element.textContent.trim() === text;
-const withDate = (t) => t.mock.timers.enable({ apis: ["Date"], now: NOW });
+const byText = (text: string) => (element: Element) => present(element.textContent).trim() === text;
+const withDate = (t: TestContext) => t.mock.timers.enable({ apis: ["Date"], now: NOW });
 
 // ---------------------------------------------------------------------------------------------------------------
 // The module's surface
@@ -248,12 +299,13 @@ test("plugin.js exports the same names, inject list and version", () => {
 });
 
 test("apply announces the version first and registers every renderer, accessory, tool, panel and agent tool", () => {
-  const store = new Map();
-  globalThis.localStorage = { setItem: (key, value) => store.set(key, value), getItem: (key) => store.get(key) ?? null };
+  const store = new Map<string, string>();
+  Object.assign(globalThis, { localStorage: { setItem: (key: string, value: string) => store.set(key, value), getItem: (key: string) => store.get(key) ?? null } });
   try {
     const { session } = fakeSession();
     const { registered } = setup(session);
-    const announced = JSON.parse(store.get("enrichlayer.plugin-version:enrichlayer.coding"));
+    // the value the plugin stored: its version announcement, a JSON object
+    const announced = JSON.parse(present(store.get("enrichlayer.plugin-version:enrichlayer.coding"))) as Readonly<Record<string, unknown>>;
     assert.deepEqual(Object.keys(announced), ["v", "semver", "at"]);
     assert.equal(announced.v, 3);
     assert.equal(announced.semver, plugin.VERSION);
@@ -265,7 +317,7 @@ test("apply announces the version first and registers every renderer, accessory,
       ["accessory", "capture-reply"], ["panel", "decision-feed"], ["panel", "discussed-capture"], ["panel", "question-shortcut"],
       ["panel", "work-details"], ["tool", "next-prompt-suggestions"],
     ]);
-    const describe = (value) => Object.fromEntries(Object.entries(value).map(([key, entry]) =>
+    const describe = (value: object) => Object.fromEntries(Object.entries(value).map(([key, entry]) =>
       [key, typeof entry === "function" ? `function:${key === "component" ? "component" : entry.length}` : entry]));
     snap("registrations", {
       messages: Object.values(registered.messages).map(describe),
@@ -283,16 +335,16 @@ test("apply announces the version first and registers every renderer, accessory,
       ["native-agent-prompt", "Agent question", "message"], ["thread-work-plan", "Work plan", "composer"],
       ["blocking-operator-question", "Blocking Operator questions", "composer"], ["capture-reply", "Referenced capture", "message"],
     ]);
-  } finally { delete globalThis.localStorage; }
+  } finally { Reflect.deleteProperty(globalThis, "localStorage"); }
 });
 
 test("apply without agents, panels or navigation still registers the conversation contributions", () => {
-  const registered = [];
+  const registered: string[] = [];
   const ctx = {
     react: React, relay: fakeRelay(fakeSession().session),
-    conversation: { registerMessage: (v) => registered.push(v.id), registerAccessory: (v) => registered.push(v.id), registerTool: (v) => registered.push(v.id) },
+    conversation: { registerMessage: (v: Registered) => registered.push(v.id), registerAccessory: (v: Registered) => registered.push(v.id), registerTool: (v: Registered) => registered.push(v.id) },
   };
-  plugin.apply(ctx);
+  plugin.apply(host(ctx));
   assert.equal(registered.length, 12);
   plugin.registerCodingAgentTools(undefined);
   plugin.registerCodingAgentTools({});
@@ -324,11 +376,11 @@ test("renderer, accessory and panel matchers", () => {
 
 // ---------------------------------------------------------------------------------------------------------------
 // Pure helpers, table-driven
-const LETTERED = { id: "q-1", kind: "question", title: "Which database?", multiple: false, allowOther: true,
+const LETTERED: ChoicePrompt = { id: "q-1", kind: "question", title: "Which database?", multiple: false, allowOther: true,
   options: [{ id: "a", label: "Postgres", recommended: true }, { id: "b", label: "SQLite" }] };
-const NUMBERED = { id: "perm-1", kind: "permission", title: "Allow running npm test?", multiple: false, allowOther: false,
+const NUMBERED: ChoicePrompt = { id: "perm-1", kind: "permission", title: "Allow running npm test?", multiple: false, allowOther: false,
   options: [{ id: "allow", label: "Allow" }, { id: "deny", label: "Deny" }] };
-const MULTIPLE = { id: "plan-1", kind: "plan", title: "Which steps?", multiple: true, allowOther: true,
+const MULTIPLE: ChoicePrompt = { id: "plan-1", kind: "plan", title: "Which steps?", multiple: true, allowOther: true,
   options: [{ id: "lint", label: "Lint" }, { id: "test", label: "Test" }, { id: "ship", label: "Ship" }] };
 
 test("navigationFailure", () => {
@@ -337,10 +389,10 @@ test("navigationFailure", () => {
 });
 
 test("choiceContent and parseChoice round trip; invalid prompts are refused", () => {
-  for (const [name, prompt] of [["lettered", LETTERED], ["numbered", NUMBERED], ["multiple", MULTIPLE]]) {
+  for (const [name, prompt] of [["lettered", LETTERED], ["numbered", NUMBERED], ["multiple", MULTIPLE]] satisfies [string, ChoicePrompt][]) {
     const content = plugin.choiceContent(prompt);
     snap(`choiceContent.${name}`, content);
-    const parsed = plugin.parseChoice(content);
+    const parsed = present(plugin.parseChoice(content));
     const { body, ...rest } = parsed;
     assert.deepEqual(rest, prompt);
     assert.equal(body, content.slice(0, content.lastIndexOf("\n\n<!--")));
@@ -354,7 +406,7 @@ test("choiceContent and parseChoice round trip; invalid prompts are refused", ()
     { ...LETTERED, options: [{ id: "A", label: "x" }] }, { ...MULTIPLE, options: [{ id: "lint", label: "Lint" }] },
     { ...LETTERED, options: [{ id: "a", label: "x".repeat(81) }] },
   ];
-  for (const prompt of bad) assert.throws(() => plugin.choiceContent(prompt), /Invalid coding choice prompt/);
+  for (const prompt of bad) assert.throws(() => plugin.choiceContent(untyped(prompt)), /Invalid coding choice prompt/);
   for (const content of [null, 42, "", "no marker", "x\n<!-- enrichlayer.choice.v1 %zz -->",
     "no command\n\n<!-- enrichlayer.choice.v1 " + encodeURIComponent(JSON.stringify(LETTERED)) + " -->"]) {
     assert.equal(plugin.parseChoice(content), null, String(content));
@@ -364,9 +416,9 @@ test("choiceContent and parseChoice round trip; invalid prompts are refused", ()
 test("letteredChoice, choiceQuestionText edge cases", () => {
   const table = [[LETTERED, true], [NUMBERED, false], [{ options: [] }, false], [null, false], [{ options: [{ id: "i" }] }, false],
     [{ options: [{ id: "h" }, { id: "a" }] }, true]];
-  for (const [prompt, expected] of table) assert.equal(plugin.letteredChoice(prompt), expected, JSON.stringify(prompt));
+  for (const [prompt, expected] of table) assert.equal(plugin.letteredChoice(untyped(prompt)), expected, JSON.stringify(prompt));
   assert.equal(plugin.choiceQuestionText(null), null);
-  assert.equal(plugin.choiceQuestionText({ body: 5, title: "x", options: [] }), null);
+  assert.equal(plugin.choiceQuestionText(untyped({ body: 5, title: "x", options: [] })), null);
   assert.equal(plugin.choiceQuestionText({ id: "q", body: "Title\n\nLong ".repeat(1) + "x".repeat(4001), title: "Title", options: [] }), null);
 });
 
@@ -385,19 +437,19 @@ test("parseAskState, askStateLabel, askStateLines, askFinalState", () => {
     "plain", 5,
   ];
   snap("parseAskState", cases.map((content) => plugin.parseAskState(content)));
-  assert.deepEqual(["answered", "withdrawn", "expired", "closed", "passed-on", "not-passed-on", "done", "blocked", "open", undefined].map(plugin.askStateLabel),
+  assert.deepEqual(untyped<string[]>(["answered", "withdrawn", "expired", "closed", "passed-on", "not-passed-on", "done", "blocked", "open", undefined]).map(plugin.askStateLabel),
     ["Answered", "Withdrawn", "Expired", "Closed", "Passed on", "Not passed on", "Done", "Blocked", "Needs an answer", "Needs an answer"]);
-  const entries = [
+  const entries = untyped<Parameters<typeof plugin.askStateLines>[2]>([
     { id: id(3), author: AGENT, content: cases[1], at: 30 },
     { id: id(2), author: AGENT, content: cases[0], at: 20 },
     { id: id(4), author: OTHER, content: cases[0], at: 10 },
     { id: Q, author: AGENT, content: cases[0], at: 5 },
     null,
     { id: id(5), author: AGENT, content: cases[3], at: 20 },
-  ];
+  ]);
   const lines = plugin.askStateLines(Q, AGENT, entries);
   snap("askStateLines", lines);
-  assert.equal(plugin.askFinalState(lines).id, id(2));
+  assert.equal(present(plugin.askFinalState(lines)).id, id(2));
   assert.equal(plugin.askFinalState(lines.filter((line) => !line.final)), null);
   assert.deepEqual(plugin.askStateLines("bad", AGENT, entries), []);
   assert.deepEqual(plugin.askStateLines(Q, "", entries), []);
@@ -419,14 +471,14 @@ test("parseAskRound, choiceAckText, choiceResponse, parseChoiceResponse", (t) =>
   ]);
   const responses = [
     [LETTERED, ["a"], ""], [LETTERED, ["other"], " my own "], [MULTIPLE, ["lint", "test", "lint"], ""], [MULTIPLE, ["ship", "other"], "and docs"],
-  ];
+  ] satisfies [ChoicePrompt, string[], string][];
   assert.deepEqual(responses.map(([p, s, o]) => plugin.choiceResponse(p, s, o)),
     ["!choose q-1 a", "!choose q-1 other:my own", "!choose plan-1 lint,test", "!choose plan-1 ship,other:and docs"]);
   const errors = [
     [LETTERED, [], "", /Choose at least one option/], [LETTERED, ["a", "b"], "", /Choose one option/],
     [LETTERED, ["other"], "  ", /Write an answer for Other/], [LETTERED, ["other"], "x".repeat(4001), /too long/],
     [LETTERED, ["z"], "", /Unknown choice option/], [NUMBERED, ["other"], "x", /Unknown choice option/],
-  ];
+  ] satisfies [ChoicePrompt, string[], string, RegExp][];
   for (const [p, s, o, message] of errors) assert.throws(() => plugin.choiceResponse(p, s, o), message);
   assert.deepEqual(plugin.parseChoiceResponse("  !choose q-1 a,b  "), { promptId: "q-1", answer: "a,b" });
   assert.deepEqual(plugin.parseChoiceResponse("!choose q-1 other:multi\nline"), { promptId: "q-1", answer: "other:multi\nline" });
@@ -434,7 +486,7 @@ test("parseAskRound, choiceAckText, choiceResponse, parseChoiceResponse", (t) =>
 });
 
 test("parsePromptSuggestions, latestPromptSuggestions, suggestionFooter", () => {
-  const fence = (value) => "Body text\n\n```suggested-prompts\n" + JSON.stringify(value) + "\n```";
+  const fence = (value: unknown) => "Body text\n\n```suggested-prompts\n" + JSON.stringify(value) + "\n```";
   const ok = fence({ version: 1, suggestions: [{ label: " Ship ", prompt: " Ship it " }, { label: "Docs", prompt: "Write\tthe docs\nplease" }] });
   assert.deepEqual(plugin.parsePromptSuggestions(ok), { body: "Body text", suggestions: [{ label: "Ship", prompt: "Ship it" }, { label: "Docs", prompt: "Write\tthe docs\nplease" }] });
   const refused = [
@@ -449,16 +501,16 @@ test("parsePromptSuggestions, latestPromptSuggestions, suggestionFooter", () => 
     refused.map((_, i) => [i, i === 3 ? 1 : null]));
   assert.equal(plugin.parsePromptSuggestions("no fence"), null);
   assert.equal(plugin.parsePromptSuggestions("```suggested-prompts\nnot json\n```"), null);
-  const known = (pubkey) => pubkey === AGENT;
+  const known = (pubkey: string | undefined) => pubkey === AGENT;
   const messages = [
     { id: id(1), createdAt: 1, authorId: AGENT, content: ok },
     { id: id(2), createdAt: 2, authorId: AGENT, content: ok, author: "Builder" },
   ];
-  assert.deepEqual(plugin.latestPromptSuggestions(messages, known), { messageId: id(2), authorId: AGENT, author: "Builder", suggestions: plugin.parsePromptSuggestions(ok).suggestions });
+  assert.deepEqual(plugin.latestPromptSuggestions(messages, known), { messageId: id(2), authorId: AGENT, author: "Builder", suggestions: present(plugin.parsePromptSuggestions(ok)).suggestions });
   assert.equal(plugin.latestPromptSuggestions([...messages, { id: id(3), createdAt: 3, authorId: ME, content: "hi" }], known), null);
   assert.equal(plugin.latestPromptSuggestions([{ ...messages[1], pending: true }], known), null);
   assert.equal(plugin.latestPromptSuggestions([{ ...messages[1], delivery: "sending" }], known), null);
-  assert.equal(plugin.latestPromptSuggestions([{ ...messages[1], authorId: undefined, pubkey: AGENT }], known).authorId, AGENT);
+  assert.equal(present(plugin.latestPromptSuggestions([{ ...messages[1], authorId: undefined, pubkey: AGENT }], known)).authorId, AGENT);
   assert.equal(plugin.latestPromptSuggestions([], known), null);
   assert.equal(plugin.suggestionFooter(ok, true), "Body text");
   assert.equal(plugin.suggestionFooter(ok, false), ok);
@@ -476,14 +528,14 @@ test("parseCodingPlan and codingPlanContent: states, details, stamps and refusal
   ];
   const content = plugin.codingPlanContent(items, { now });
   snap("codingPlanContent", content);
-  const parsed = plugin.parseCodingPlan(content);
+  const parsed = present(plugin.parseCodingPlan(content));
   snap("parseCodingPlan", parsed);
   const later = plugin.codingPlanContent(items, { previous: parsed, now: new Date(NOW + 3_600_000) });
   assert.equal(later, content, "blocker and wait start times stay while they stay on the step");
   const moved = plugin.codingPlanContent([{ ...items[2], blocker: { what: "Another freeze" } }], { previous: parsed, now: new Date(NOW + 60_000) });
-  assert.equal(plugin.parseCodingPlan(moved)[0].blocker.since, new Date(NOW + 60_000).toISOString());
+  assert.equal(present(present(plugin.parseCodingPlan(moved))[0].blocker).since, new Date(NOW + 60_000).toISOString());
   assert.equal(plugin.codingPlanContent([{ text: "Only", status: "pending" }], { now }), "**Work plan**\n\n- [ ] Only\n\n<!-- enrichlayer.work-plan.v1 -->");
-  const refusals = [
+  const refusals: [unknown, RegExp][] = [
     [[], /Give one to 32 single-line tasks/], [[{ text: "x", status: "later" }], /Give one to 32/], [[{ text: " x", status: "done" }], /Give one to 32/],
     [[{ text: "x", status: "done", blocker: { what: "y" } }], /Only a blocked step names a blocker/],
     [[{ text: "x", status: "done", waits: [{ what: "y" }] }], /A finished or skipped step has nothing to wait on/],
@@ -497,7 +549,7 @@ test("parseCodingPlan and codingPlanContent: states, details, stamps and refusal
     [Array.from({ length: 33 }, (_, i) => ({ text: "t" + i, status: "pending" })), /Give one to 32/],
     ["nope", /Give one to 32/],
   ];
-  for (const [input, message] of refusals) assert.throws(() => plugin.codingPlanContent(input, { now }), message, JSON.stringify(input).slice(0, 80));
+  for (const [input, message] of refusals) assert.throws(() => plugin.codingPlanContent(untyped(input), { now }), message, JSON.stringify(input).slice(0, 80));
   const legacy = "**Work plan**\n\n- [ ] **Blocked** — **In progress** — Old step\n- [x] Done step\n\n<!-- enrichlayer.work-plan.v1 -->";
   assert.deepEqual(plugin.parseCodingPlan(legacy), [{ text: "Old step", status: "blocked" }, { text: "Done step", status: "done" }]);
   const renamed = content.replace("Deploy", "Deploy now");
@@ -509,7 +561,7 @@ test("parseCodingPlan and codingPlanContent: states, details, stamps and refusal
 });
 
 test("captureEvidenceMetadata: by URL, digest and unique name; ambiguity refused", () => {
-  const sha = (c) => c.repeat(64);
+  const sha = (c: string) => c.repeat(64);
   const raw = { data: {
     captured: [
       { viewport: "desktop-1440", component: "Home", state: "empty", r2Url: "https://media.example/media/" + sha("1") + ".png", sha256: sha("1") },
@@ -555,10 +607,10 @@ const PROMPT_OPERATOR = { version: 1, kind: "question", state: "open", operator:
     options: [{ label: "A. Yes, today" }, { label: "B. Wait until Monday (recommended)" }] }] };
 
 test("parseAgentPrompt, buildAnsweredContent, isValidQuestionAnswer, parsePermissionRequest", () => {
-  const parsed = plugin.parseAgentPrompt(JSON.stringify(PROMPT_TWO), AGENT);
+  const parsed = present(plugin.parseAgentPrompt(JSON.stringify(PROMPT_TWO), AGENT));
   snap("parseAgentPrompt.two", { ...parsed, raw: undefined });
   const answered = plugin.buildAnsweredContent(parsed, { db: ["Postgres"], region: ["EU", "US"] }, ME);
-  assert.deepEqual(plugin.parseAgentPrompt(answered, ME).answer, { db: ["Postgres"], region: ["EU", "US"] });
+  assert.deepEqual(present(plugin.parseAgentPrompt(answered, ME)).answer, { db: ["Postgres"], region: ["EU", "US"] });
   assert.equal(plugin.parseAgentPrompt(answered, AGENT), null, "answeredBy must sign");
   assert.throws(() => plugin.buildAnsweredContent(parsed, { db: ["Postgres"] }, ME), /Answer every question before submitting\./);
   assert.throws(() => plugin.buildAnsweredContent(parsed, { db: ["Postgres"], region: ["Mars"] }, ME), /\(Region\)/);
@@ -566,7 +618,7 @@ test("parseAgentPrompt, buildAnsweredContent, isValidQuestionAnswer, parsePermis
   const question = parsed.questions[0];
   assert.deepEqual([[["Postgres"]], [["My own"]], [["Postgres", "SQLite"]], [[]], [["x".repeat(2001)]], ["x"]].map(([c]) => plugin.isValidQuestionAnswer(question, c)),
     [true, true, false, false, false, false]);
-  assert.equal(plugin.parseAgentPrompt(JSON.stringify(PROMPT_PERMISSION), AGENT).questions.length, 1);
+  assert.equal(present(plugin.parseAgentPrompt(JSON.stringify(PROMPT_PERMISSION), AGENT)).questions.length, 1);
   assert.equal(plugin.parseAgentPrompt(JSON.stringify(PROMPT_PERMISSION), ME), null, "the agent signs an open permission");
   for (const bad of ["{", JSON.stringify({ ...PROMPT_OPEN, version: 2 }), JSON.stringify({ ...PROMPT_OPEN, questions: [] }),
     JSON.stringify({ ...PROMPT_OPEN, questions: [PROMPT_OPEN.questions[0], PROMPT_OPEN.questions[0]] })]) {
@@ -582,14 +634,14 @@ test("artifact revisions: parse, head, update tags, permission and operator reso
   const D = uuid(1);
   const create = artifact({ id: id(0x10), d: D, root: id(0x1), content: PROMPT_PERMISSION, at: T0 });
   const answer = artifact({ id: id(0x11), pubkey: ME, d: D, op: "update", prev: create.id, root: id(0x1), at: T0 + 5,
-    content: plugin.buildAnsweredContent(plugin.parseAgentPrompt(create.content, AGENT), { permission: ["Allow once"] }, ME) });
+    content: plugin.buildAnsweredContent(present(plugin.parseAgentPrompt(create.content, AGENT)), { permission: ["Allow once"] }, ME) });
   const stray = artifact({ id: id(0x12), pubkey: OTHER, d: D, op: "update", prev: answer.id, root: id(0x1), at: T0 + 9,
     content: JSON.stringify({ ...PROMPT_PERMISSION, state: "cancelled" }) });
-  const revisions = [create, answer, stray].map(plugin.parseArtifactRevision);
+  const revisions = [create, answer, stray].map(plugin.parseArtifactRevision).map(present);
   snap("parseArtifactRevision", revisions[0]);
-  assert.equal(plugin.selectArtifactHead(revisions, D).id, stray.id);
-  assert.equal(plugin.resolvePermissionRevision(revisions[2], revisions).id, answer.id, "only the owner's answer or the agent's cancel counts");
-  assert.equal(plugin.resolvePermissionRevision(revisions[0], revisions).id, create.id);
+  assert.equal(present(plugin.selectArtifactHead(revisions, D)).id, stray.id);
+  assert.equal(present(plugin.resolvePermissionRevision(revisions[2], revisions)).id, answer.id, "only the owner's answer or the agent's cancel counts");
+  assert.equal(present(plugin.resolvePermissionRevision(revisions[0], revisions)).id, create.id);
   snap("buildArtifactUpdateTags", plugin.buildArtifactUpdateTags({ ...revisions[1], tags: [...answer.tags, ["client-id", "x"], ["extra", "1", "2"]] }));
   for (const bad of [{ ...create, kind: 1 }, { ...create, id: "x" }, { ...create, tags: [...create.tags, ["d", D]] },
     { ...create, tags: create.tags.map((t) => t[0] === "op" ? ["op", "update"] : t) }, { ...create, tags: create.tags.map((t) => t[0] === "d" ? ["d", "00000000-0000-0000-0000-000000000000"] : t) }]) {
@@ -600,15 +652,15 @@ test("artifact revisions: parse, head, update tags, permission and operator reso
   assert.equal(plugin.isArtifactConflict("conflict:"), false);
   // Operator answers: typed and terminal sources, expiry.
   const OD = uuid(2);
-  const opCreate = plugin.parseArtifactRevision(artifact({ id: id(0x20), d: OD, root: id(0x2), content: PROMPT_OPERATOR }));
+  const opCreate = present(plugin.parseArtifactRevision(artifact({ id: id(0x20), d: OD, root: id(0x2), content: PROMPT_OPERATOR })));
   const original = plugin.parseAgentPrompt(opCreate.content, AGENT);
-  const update = (content, pubkey = AGENT, extra = {}) => plugin.parseArtifactRevision(artifact({ id: id(0x21), pubkey, d: OD, op: "update", prev: opCreate.id, root: id(0x2), content, ...extra }));
+  const update = (content: unknown, pubkey = AGENT, extra = {}) => plugin.parseArtifactRevision(artifact({ id: id(0x21), pubkey, d: OD, op: "update", prev: opCreate.id, root: id(0x2), content, ...extra }));
   const terminal = JSON.stringify({ ...PROMPT_OPERATOR, state: "answered", answer: { deploy: ["A. Yes, today"] }, answeredBy: AGENT, source: "terminal" });
   const typed = JSON.stringify({ ...PROMPT_OPERATOR, state: "answered", answer: { deploy: ["A. Yes, today"] }, answeredBy: AGENT, source: "typed", typedReply: { id: id(9), pubkey: ME } });
   const expired = JSON.stringify({ ...PROMPT_OPERATOR, state: "cancelled", closure: "expired" });
-  assert.equal(plugin.resolvedOperatorUpdate(original, opCreate, update(terminal)).state, "answered");
-  assert.equal(plugin.resolvedOperatorUpdate(original, opCreate, update(typed)).raw.source, "typed");
-  assert.equal(plugin.resolvedOperatorUpdate(original, opCreate, update(expired)).state, "cancelled");
+  assert.equal(present(plugin.resolvedOperatorUpdate(original, opCreate, update(terminal))).state, "answered");
+  assert.equal(present(plugin.resolvedOperatorUpdate(original, opCreate, update(typed))).raw.source, "typed");
+  assert.equal(present(plugin.resolvedOperatorUpdate(original, opCreate, update(expired))).state, "cancelled");
   assert.equal(plugin.resolvedOperatorUpdate(original, opCreate, update(expired, ME)), null);
   assert.equal(plugin.resolvedOperatorUpdate(original, opCreate, update(JSON.stringify({ ...PROMPT_OPERATOR, state: "answered", answer: { deploy: ["A. Yes, today"] }, answeredBy: AGENT, source: "typed" }))), null);
   assert.equal(plugin.resolvedOperatorUpdate(null, opCreate, update(terminal)), null);
@@ -622,31 +674,31 @@ test("readPromptArtifact and publishPromptArtifact over a session and its outbox
   const ANCHOR = id(0x30);
   const create = artifact({ id: id(0x31), d: D, root: ANCHOR, content: PROMPT_OPEN });
   const { session } = fakeSession({ events: [create] });
-  const read = await plugin.readPromptArtifact(session, CH, ANCHOR);
-  assert.equal(read.head.id, create.id);
+  const read = await plugin.readPromptArtifact(hostPart(session), CH, ANCHOR);
+  assert.equal(present(read.head).id, create.id);
   assert.equal(read.revisions.length, 1);
   assert.equal(read.subscribeProgress, undefined);
-  assert.deepEqual(await plugin.readPromptArtifact(session, CH, id(0x99)), { head: null, revisions: [] });
+  assert.deepEqual(await plugin.readPromptArtifact(hostPart(session), CH, id(0x99)), { head: null, revisions: [] });
   const { session: twice } = fakeSession({ events: [create, artifact({ id: id(0x32), d: uuid(4), root: ANCHOR, content: PROMPT_OPEN })] });
-  await assert.rejects(plugin.readPromptArtifact(twice, CH, ANCHOR), /ambiguous prompt artifacts/);
+  await assert.rejects(plugin.readPromptArtifact(hostPart(twice), CH, ANCHOR), /ambiguous prompt artifacts/);
   // The outbox: send, observe and accept.
-  const items = [];
-  const subs = new Set();
+  const items: OutboxItem[] = [];
+  const subs = new Set<() => void>();
   const outbox = {
-    supports: (kind) => kind === 45010,
-    send(input) { const eventId = id(0x40 + items.length); items.push({ event: { id: eventId, ...input }, delivery: "sending" }); queueMicrotask(() => { items[items.length - 1] = { ...items.at(-1), delivery: "accepted" }; for (const fn of subs) fn(); }); return eventId; },
+    supports: (kind: number) => kind === 45010,
+    send(input: OutboxInput) { const eventId = id(0x40 + items.length); items.push({ event: { id: eventId, ...input }, delivery: "sending" }); queueMicrotask(() => { items[items.length - 1] = { ...present(items.at(-1)), delivery: "accepted" }; for (const fn of subs) fn(); }); return eventId; },
     snapshot: () => items,
-    subscribe: (fn) => { subs.add(fn); return () => subs.delete(fn); },
+    subscribe: (fn: () => void) => { subs.add(fn); return () => subs.delete(fn); },
     observeSend: () => () => {},
   };
-  const published = await plugin.publishPromptArtifact({ ...session, outbox }, plugin.parseArtifactRevision(create), "{}", 1000);
+  const published = await plugin.publishPromptArtifact(hostPart({ ...session, outbox }), plugin.parseArtifactRevision(create), "{}", 1000);
   assert.equal(published, id(0x40));
   snap("publishPromptArtifact.sent", items.map((item) => item.event));
-  await assert.rejects(plugin.publishPromptArtifact({ ...session, outbox: { ...outbox, supports: () => false } }, read.head, "{}"), /does not accept shared prompt artifacts/);
-  await assert.rejects(plugin.publishPromptArtifact({ ...session, viewer: undefined, outbox }, read.head, "{}"), /connected Buzz identity/);
+  await assert.rejects(plugin.publishPromptArtifact(hostPart({ ...session, outbox: { ...outbox, supports: () => false } }), read.head, "{}"), /does not accept shared prompt artifacts/);
+  await assert.rejects(plugin.publishPromptArtifact(hostPart({ ...session, viewer: undefined, outbox }), read.head, "{}"), /connected Buzz identity/);
   const refusing = { ...outbox, send() { items.push({ event: { id: id(0x50) }, delivery: "failed", refused: true, error: "relay said no" }); queueMicrotask(() => { for (const fn of subs) fn(); }); return id(0x50); } };
-  await assert.rejects(plugin.waitForOutboxDelivery(refusing, () => refusing.send()), (error) => error.message === "relay said no" && error.delivery === "failed");
-  await assert.rejects(plugin.waitForOutboxDelivery({ ...outbox, send: () => id(0x51) }, () => id(0x51), 20), /Timed out while saving the shared answer/);
+  await assert.rejects(plugin.waitForOutboxDelivery(hostPart(refusing), () => refusing.send()), (error: { message?: unknown; delivery?: unknown }) => error.message === "relay said no" && error.delivery === "failed");
+  await assert.rejects(plugin.waitForOutboxDelivery(hostPart({ ...outbox, send: () => id(0x51) }), () => id(0x51), 20), /Timed out while saving the shared answer/);
 });
 
 test("readPermissionDecisionFeed lists the viewer's open permission requests", async (t) => {
@@ -657,22 +709,22 @@ test("readPermissionDecisionFeed lists the viewer's open permission requests", a
   const anchor = note({ id: ANCHOR, root: THREAD, parent: THREAD, content: "Permission needed" });
   const create = artifact({ id: id(0x62), d: D, root: ANCHOR, content: PROMPT_PERMISSION, title: "Run npm test" });
   const { session } = fakeSession({ events: [anchor, create] });
-  snap("readPermissionDecisionFeed.open", await plugin.readPermissionDecisionFeed(session, [CH, CH]));
-  assert.deepEqual(await plugin.readPermissionDecisionFeed(session, []), { status: "ready", items: [], limited: false });
-  await assert.rejects(plugin.readPermissionDecisionFeed({ ...session, viewer: undefined }, [CH]), /connected identity/);
+  snap("readPermissionDecisionFeed.open", await plugin.readPermissionDecisionFeed(hostPart(session), [CH, CH]));
+  assert.deepEqual(await plugin.readPermissionDecisionFeed(hostPart(session), []), { status: "ready", items: [], limited: false });
+  await assert.rejects(plugin.readPermissionDecisionFeed(hostPart({ ...session, viewer: undefined }), [CH]), /connected identity/);
   const answered = artifact({ id: id(0x63), pubkey: ME, d: D, op: "update", prev: create.id, root: ANCHOR, at: T0 + 1,
-    content: plugin.buildAnsweredContent(plugin.parseAgentPrompt(create.content, AGENT), { permission: ["Deny"] }, ME) });
+    content: plugin.buildAnsweredContent(present(plugin.parseAgentPrompt(create.content, AGENT)), { permission: ["Deny"] }, ME) });
   const { session: done } = fakeSession({ events: [anchor, create, answered] });
-  assert.deepEqual(await plugin.readPermissionDecisionFeed(done, [CH]), { status: "ready", items: [], limited: false });
+  assert.deepEqual(await plugin.readPermissionDecisionFeed(hostPart(done), [CH]), { status: "ready", items: [], limited: false });
   const { session: agentsOnly } = fakeSession({ events: [{ ...anchor, tags: [...anchor.tags, ["audience", "agents"]] }, create] });
-  assert.deepEqual((await plugin.readPermissionDecisionFeed(agentsOnly, [CH])).items, []);
+  assert.deepEqual((await plugin.readPermissionDecisionFeed(hostPart(agentsOnly), [CH])).items, []);
 });
 
 test("codingAnswerFromEvent and acceptedCodingAnswerId", () => {
   const THREAD = id(0x80);
-  const prompt = { id: uuid(8), kind: "question", title: "Pick one", multiple: false, allowOther: true, options: [{ id: "option1", label: "Red" }, { id: "option2", label: "Blue" }] };
+  const prompt: ChoicePrompt = { id: uuid(8), kind: "question", title: "Pick one", multiple: false, allowOther: true, options: [{ id: "option1", label: "Red" }, { id: "option2", label: "Blue" }] };
   const anchor = note({ id: id(0x81), parent: THREAD, content: plugin.choiceContent(prompt), extra: [["d", "coding-question:k"]] });
-  const reply = (n, content, extra = {}) => note({ id: id(n), pubkey: ME, at: T0 + 10, parent: anchor.id, root: THREAD, content, ...extra });
+  const reply = (n: number, content: string, extra: { pubkey?: string; at?: number; channel?: string } = {}) => note({ id: id(n), pubkey: ME, at: T0 + 10, parent: anchor.id, root: THREAD, content, ...extra });
   const table = [
     reply(0x82, `!choose ${prompt.id} option2`), reply(0x83, `!choose ${prompt.id} other: something else `),
     reply(0x84, `!choose ${prompt.id} option9`), reply(0x85, "!choose other-id option1"),
@@ -691,22 +743,22 @@ test("codingAnswerFromEvent and acceptedCodingAnswerId", () => {
 
 // ---------------------------------------------------------------------------------------------------------------
 // Agent tools against a fake agent client
-function fakeClient({ events = [], signal, effectiveEdit = true, failPublish } = {}) {
+function fakeClient({ events = [], signal, effectiveEdit = true, failPublish }: { events?: Event[]; signal?: AbortSignal; effectiveEdit?: boolean; failPublish?: unknown } = {}) {
   let clock = T0 + 100;
   let counter = 0x9000;
-  const published = [];
+  const published: Event[] = [];
   const client = {
     pubkey: AGENT, key: "member-key",
     ...(signal ? { signal } : {}),
-    query: async (filters) => readEvents(events, filters),
-    publish: async (template) => {
+    query: async (filters: readonly Filter[]) => readEvents(events, filters),
+    publish: async (template: OutboxInput) => {
       if (failPublish) throw failPublish;
       const event = { ...template, id: id(++counter), pubkey: AGENT, created_at: ++clock, sig: SIG };
       events.push(event);
       published.push(event);
       return event;
     },
-    ...(effectiveEdit ? { effectiveEdit: async (original) => {
+    ...(effectiveEdit ? { effectiveEdit: async (original: string): Promise<Event | undefined> => {
       const edits = events.filter((e) => e.kind === 40003 && e.tags.some((t) => t[0] === "e" && t[1] === original));
       return edits.sort((a, b) => b.created_at - a.created_at)[0] ?? events.find((e) => e.id === original);
     } } : {}),
@@ -715,14 +767,14 @@ function fakeClient({ events = [], signal, effectiveEdit = true, failPublish } =
 }
 const THREAD_CONTEXT = { channel: CH, root: id(0xa0) };
 /** An outbox that signs as `pubkey`, adds the event to `events` (what the session reads) and accepts it. */
-function acceptingOutbox(events, pubkey) {
-  const items = [];
-  const subs = new Set();
+function acceptingOutbox(events: Event[], pubkey: string) {
+  const items: OutboxItem[] = [];
+  const subs = new Set<() => void>();
   let counter = 0xe000;
   return {
     items,
     supports: () => true,
-    send(input) {
+    send(input: OutboxInput) {
       const event = { ...input, id: id(++counter), pubkey, created_at: T0 + 500 + counter - 0xe000, sig: SIG };
       items.push({ event, delivery: "sending" });
       setTimeout(() => {
@@ -733,7 +785,7 @@ function acceptingOutbox(events, pubkey) {
       return event.id;
     },
     /** A message the session sent through this outbox (messages.reply): accepted on the next turn. */
-    track(eventId) {
+    track(eventId: string) {
       const event = { id: eventId };
       items.push({ event, delivery: "sending" });
       setTimeout(() => {
@@ -742,13 +794,13 @@ function acceptingOutbox(events, pubkey) {
       }, 0);
     },
     snapshot: () => items,
-    subscribe: (fn) => { subs.add(fn); return () => subs.delete(fn); },
+    subscribe: (fn: () => void) => { subs.add(fn); return () => subs.delete(fn); },
     observeSend: () => () => {},
   };
 }
 const toolsOf = () => {
-  const tools = {};
-  plugin.registerCodingAgentTools({ addTool: (tool) => { tools[tool.name] = tool; }, addInstructions: () => {} });
+  const tools: Record<string, AgentTool> = {};
+  plugin.registerCodingAgentTools(hostPart({ addTool: (tool: AgentTool) => { tools[tool.name] = tool; }, addInstructions: () => {} }));
   return tools;
 };
 
@@ -756,13 +808,15 @@ test("coding_update_plan: create, read, update in place and refusals", async (t)
   withDate(t);
   const tools = toolsOf();
   const { client, published } = fakeClient();
-  const call = (args, context = THREAD_CONTEXT) => tools.coding_update_plan.call(client, context, args);
+  const call = (args: object, context: object = THREAD_CONTEXT) => present(tools.coding_update_plan).call(client, context, args);
   assert.equal(await call({}), JSON.stringify({ planEvent: null, revision: null, items: [] }));
   const items = [{ text: "Write tests", status: "in_progress", criterion: "Tests pass" }, { text: "Ship", status: "pending" }];
-  const created = JSON.parse(await call({ items }));
+  // the tool's reply to the agent: a JSON object
+  const created = JSON.parse(await call({ items })) as Readonly<Record<string, unknown>>;
   assert.equal(created.planEvent, published[0].id);
   snap("tool.plan.created", published[0]);
-  const read = JSON.parse(await call({}));
+  // the tool's reply to the agent: a JSON object
+  const read = JSON.parse(await call({})) as Readonly<Record<string, unknown>>;
   snap("tool.plan.read", read);
   assert.equal(await call({ items }), JSON.stringify({ planEvent: created.planEvent, revision: created.planEvent, items: read.items }));
   const next = [{ text: "Write tests", status: "done", criterion: "Tests pass" }, { text: "Ship", status: "blocked", blocker: { what: "Freeze" } }];
@@ -813,15 +867,15 @@ test("codingToolCall passes cancellations through and words other errors", async
   const controller = new AbortController();
   const reason = new Error("stop");
   controller.abort(reason);
-  await assert.rejects(plugin.codingToolCall(() => { throw reason; })({ signal: controller.signal }, {}, {}), (error) => error === reason);
+  await assert.rejects(plugin.codingToolCall(() => { throw reason; })(hostPart({ signal: controller.signal }), {}, {}), (error) => error === reason);
   const abort = Object.assign(new Error("aborted"), { name: "AbortError" });
-  await assert.rejects(plugin.codingToolCall(() => { throw abort; })({}, {}, {}), (error) => error === abort);
+  await assert.rejects(plugin.codingToolCall(() => { throw abort; })(hostPart({}), {}, {}), (error) => error === abort);
   const table = [[new Error("Coding controls: already prefixed"), "Coding controls: already prefixed."], [new Error("Ends with a question?"), "Coding controls: Ends with a question?"],
     ["plain string", "Coding controls: plain string."], [{ message: "  object  " }, "Coding controls: object."]];
   for (const [thrown, message] of table) {
-    await assert.rejects(plugin.codingToolCall(async () => { throw thrown; })({}, {}, {}), (error) => error.message === message && error.cause === thrown);
+    await assert.rejects(plugin.codingToolCall(async () => { throw thrown; })(hostPart({}), {}, {}), (error: { message?: unknown; cause?: unknown }) => error.message === message && error.cause === thrown);
   }
-  assert.equal(await plugin.codingToolCall(async (c, x, a) => a.v)({}, {}, { v: "ok" }), "ok");
+  assert.equal(await plugin.codingToolCall(async (c, x, a) => untyped<string>(a.v))(hostPart({}), {}, { v: "ok" }), "ok");
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -845,7 +899,7 @@ test("legacy choice card: offline, checking, ready with state lines, restricted 
   await view.unmount();
   snap("choice.static", renderToStaticMarkup(h(setup(fakeSession().session).registered.messages["remote-coding-choice"].component, { message })));
   for (const [name, options] of [["loading", { syncStatus: "loading" }], ["restricted", { syncStatus: "restricted" }], ["error", { syncStatus: "error", syncError: "relay offline" }],
-    ["ready", { events: [threadRoot, question, state] }], ["fallback", { sync: false, events: [threadRoot, question] }]]) {
+    ["ready", { events: [threadRoot, question, state] }], ["fallback", { sync: false, events: [threadRoot, question] }]] satisfies [string, Parameters<typeof fakeSession>[0]][]) {
     const { session } = fakeSession(options);
     const { registered } = setup(session);
     const card = await mount(h(registered.messages["remote-coding-choice"].component, { message }));
@@ -880,7 +934,7 @@ test("legacy choice card: answering sends a !choose reply, Other asks for text, 
   await delivered.click((el) => el.textContent.includes("Postgres"));
   snap("choice.delivered", delivered.html());
   await delivered.unmount();
-  for (const [name, prompt] of [["permission", NUMBERED], ["multiple", MULTIPLE]]) {
+  for (const [name, prompt] of [["permission", NUMBERED], ["multiple", MULTIPLE]] satisfies [string, ChoicePrompt][]) {
     const event = note({ id: id(0x1010), parent: THREAD, at: T0, content: plugin.choiceContent(prompt) });
     const { session: s } = fakeSession({ events: [threadRoot, event] });
     const view = await mount(h(setup(s).registered.messages["remote-coding-choice"].component, { message: rowOf(event) }));
@@ -892,12 +946,12 @@ test("legacy choice card: answering sends a !choose reply, Other asks for text, 
 
 test("coding question card: answered through a receipt, candidate answer, and the selected-answer reply", async (t) => {
   withDate(t);
-  const prompt = { id: uuid(0x77), kind: "question", title: "Which colour?", multiple: false, allowOther: true, options: [{ id: "option1", label: "Red" }, { id: "option2", label: "Blue" }] };
+  const prompt: ChoicePrompt = { id: uuid(0x77), kind: "question", title: "Which colour?", multiple: false, allowOther: true, options: [{ id: "option1", label: "Red" }, { id: "option2", label: "Blue" }] };
   const question = note({ id: id(0x1101), parent: THREAD, at: T0, content: plugin.choiceContent(prompt), extra: [["d", "coding-question:c"]] });
   const reply = note({ id: id(0x1102), pubkey: ME, root: THREAD, parent: question.id, at: T0 + 30, content: `!choose ${prompt.id} option2` });
   const receipt = artifact({ id: id(0x1103), d: prompt.id, root: question.id, type: "enrichlayer.coding_answer", title: "Coding answer", content: { version: 1, answerEvent: reply.id } });
   const threadRoot = note({ id: THREAD, pubkey: ME, at: T0 - 50, content: "Thread" });
-  for (const [name, events] of [["receipt", [threadRoot, question, reply, receipt]], ["candidate", [threadRoot, question, reply]], ["unanswered", [threadRoot, question]]]) {
+  for (const [name, events] of [["receipt", [threadRoot, question, reply, receipt]], ["candidate", [threadRoot, question, reply]], ["unanswered", [threadRoot, question]]] satisfies [string, Event[]][]) {
     const { session } = fakeSession({ events });
     const { registered } = setup(session);
     const view = await mount(h(registered.messages["remote-coding-choice"].component, { message: rowOf(question) }));
@@ -915,13 +969,13 @@ test("shared prompt cards: open, multi-question tabs, permission, answered and c
   withDate(t);
   const ANCHOR = id(0x1200);
   const anchor = note({ id: ANCHOR, parent: THREAD, content: "Question for you" });
-  const create = (content, d = uuid(0x12), extra = {}) => artifact({ id: id(0x1201), d, root: ANCHOR, content, ...extra });
+  const create = (content: unknown, d = uuid(0x12), extra = {}) => artifact({ id: id(0x1201), d, root: ANCHOR, content, ...extra });
   const cases = {
     open: [create(PROMPT_OPEN)],
     tabs: [create(PROMPT_TWO)],
     permission: [create(PROMPT_PERMISSION, uuid(0x13), { title: "Run npm test" })],
     answered: [create(PROMPT_OPEN), artifact({ id: id(0x1202), pubkey: OTHER, d: uuid(0x12), op: "update", prev: id(0x1201), root: ANCHOR, at: T0 + 3,
-      content: plugin.buildAnsweredContent(plugin.parseAgentPrompt(JSON.stringify(PROMPT_OPEN), AGENT), { db: ["Use DuckDB"] }, OTHER) })],
+      content: plugin.buildAnsweredContent(present(plugin.parseAgentPrompt(JSON.stringify(PROMPT_OPEN), AGENT)), { db: ["Use DuckDB"] }, OTHER) })],
     cancelled: [create(PROMPT_OPEN), artifact({ id: id(0x1203), d: uuid(0x12), op: "update", prev: id(0x1201), root: ANCHOR, at: T0 + 3,
       content: { ...PROMPT_OPEN, state: "cancelled" } })],
     unsafe: [create({ ...PROMPT_OPEN, version: 9 })],
@@ -965,8 +1019,8 @@ test("shared prompt card keyboard: number keys pick, Tab changes question, Ctrl+
   const outbox = acceptingOutbox(events, ME);
   const { session } = fakeSession({ events, outbox });
   const card = await mount(h(setup(session).registered.accessories["native-agent-prompt"].component, { message: rowOf(anchor), session }));
-  const key = async (init) => {
-    const target = card.container.ownerDocument.activeElement?.closest("article") ? card.container.ownerDocument.activeElement : card.container.querySelector("[data-question-option]");
+  const key = async (init: KeyboardEventInit) => {
+    const target = present(card.container.ownerDocument.activeElement?.closest("article") ? card.container.ownerDocument.activeElement : card.container.querySelector("[data-question-option]"));
     await act(async () => { target.dispatchEvent(new dom.window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); });
     await settle();
   };
@@ -1048,9 +1102,9 @@ test("suggestion message and composer tool", async (t) => {
   const unknown = await mount(h(setup(stranger).registered.messages["agent-prompt-suggestions"].component, { message: rowOf(latest) }));
   snap("suggestions.message.unknown", unknown.html());
   await unknown.unmount();
-  const inserted = [];
+  const inserted: string[] = [];
   let focused = 0;
-  const toolProps = { session, scope: SCOPE, channelId: CH, disabled: false, recipients: [], insertText: (text) => { inserted.push(text); return true; }, focus: () => { focused++; } };
+  const toolProps = { session, scope: SCOPE, channelId: CH, disabled: false, recipients: [], insertText: (text: string) => { inserted.push(text); return true; }, focus: () => { focused++; } };
   const tool = await mount(h(registered.tools["next-prompt-suggestions"].component, toolProps));
   snap("suggestions.tool.channel", tool.html());
   await tool.click(byText("Ship it"));
@@ -1091,7 +1145,7 @@ function workThread() {
 }
 const CAPTURE_JSON = { data: { captured: [{ viewport: "desktop", title: "Home page", r2Url: "https://media.example/media/" + "1".repeat(64) + ".png" }],
   motion: [{ viewport: "mobile", title: "Checkout walkthrough", webmR2Url: "https://media.example/walk.webm" }] } };
-function stubFetch(t, body = CAPTURE_JSON) {
+function stubFetch(t: TestContext, body: unknown = CAPTURE_JSON) {
   t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }));
 }
 
@@ -1107,8 +1161,8 @@ test("work plan: the chat card, the composer accessory and the work panel (check
   snap("plan.accessory", accessory.html());
   await accessory.unmount();
   assert.equal(renderToStaticMarkup(h(registered.accessories["thread-work-plan"].component, { session, channelId: CH })), "");
-  const openMedia = [];
-  const context = { channelId: CH, rootId: THREAD, openMedia: (...args) => openMedia.push(args), canOpen: () => true, open: () => true };
+  const openMedia: unknown[][] = [];
+  const context = { channelId: CH, rootId: THREAD, openMedia: (...args: unknown[]) => openMedia.push(args), canOpen: () => true, open: () => true };
   const panel = await mount(h(registered.panels["work-details"].component, { target: "enrichlayer.coding:work-details", context, close: () => {} }));
   snap("panel.work.checklist", panel.html());
   await panel.click((el) => el.tagName === "SUMMARY" && el.textContent.includes("Build the page"));
@@ -1126,7 +1180,7 @@ test("work plan: the chat card, the composer accessory and the work panel (check
   snap("panel.work.discuss", panel.html());
   await panel.click(byText("Cancel"));
   await panel.click(byText("Discuss this capture"));
-  const field = panel.container.querySelector("form textarea");
+  const field = present(panel.container.querySelector<HTMLTextAreaElement>("form textarea"));
   await act(async () => { field.value = "The video stutters here"; field.dispatchEvent(new dom.window.Event("input", { bubbles: true })); });
   await panel.click(byText("Send reply"));
   snap("panel.work.discuss.sent", { html: panel.html(), sent });
@@ -1165,8 +1219,8 @@ test("capture replies: the message accessory and the discussed-capture panel", a
   const { rows, events, captureReply } = workThread();
   const { session } = fakeSession({ events, rows });
   const { registered } = setup(session);
-  const targets = [];
-  const accessory = await mount(h(registered.accessories["capture-reply"].component, { message: captureReply, session, open: (target) => { targets.push(target); return false; } }));
+  const targets: string[] = [];
+  const accessory = await mount(h(registered.accessories["capture-reply"].component, { message: captureReply, session, open: (target: string) => { targets.push(target); return false; } }));
   snap("capture.accessory", accessory.html());
   await accessory.click((el) => el.textContent.startsWith("Open capture"));
   assert.deepEqual(targets, ["enrichlayer.coding:capture/" + captureReply.id]);
@@ -1191,8 +1245,8 @@ test("pending-questions panel and the permission decision feed panel", async (t)
   const shared = artifact({ id: id(0x1701), d: D, root: sharedAnchor.id, content: PROMPT_TWO });
   const { session } = fakeSession({ events: [...events, sharedAnchor, shared], rows: [...rows, rowOf(sharedAnchor)] });
   const { registered } = setup(session);
-  const openQuestion = [];
-  const panel = await mount(h(registered.panels["question-shortcut"].component, { session, context: { channelId: CH, rootId: THREAD }, openQuestion: (target) => openQuestion.push(target), target: "x", close: () => {} }));
+  const openQuestion: string[] = [];
+  const panel = await mount(h(registered.panels["question-shortcut"].component, { session, context: { channelId: CH, rootId: THREAD }, openQuestion: (target: string) => openQuestion.push(target), target: "x", close: () => {} }));
   snap("panel.questions.compact", panel.html());
   await panel.click((el) => el.hasAttribute("data-question-shortcut"));
   assert.deepEqual(openQuestion, [question.id]);
@@ -1206,14 +1260,14 @@ test("pending-questions panel and the permission decision feed panel", async (t)
   const permission = artifact({ id: id(0x1801), d: uuid(0x41), root: anchor.id, content: PROMPT_PERMISSION, title: "Run npm test" });
   const { session: feedSession } = fakeSession({ events: [anchor, permission] });
   const feed = setup(feedSession).registered.panels["decision-feed"].component;
-  const snapshots = [];
-  const onSnapshot = (value) => snapshots.push(value);
+  const snapshots: unknown[] = [];
+  const onSnapshot = (value: unknown) => snapshots.push(value);
   const view = await mount(h(feed, { scope: SCOPE, onSnapshot, refresh: 0, target: "enrichlayer.coding:decision-feed", close: () => {} }));
   assert.equal(view.html(), "");
   snap("panel.decision-feed", snapshots);
   await view.unmount();
-  const wrong = [];
-  const other = await mount(h(feed, { scope: "https://elsewhere:" + ME, onSnapshot: (value) => wrong.push(value), target: "x", close: () => {} }));
+  const wrong: unknown[] = [];
+  const other = await mount(h(feed, { scope: "https://elsewhere:" + ME, onSnapshot: (value: unknown) => wrong.push(value), target: "x", close: () => {} }));
   snap("panel.decision-feed.other-scope", wrong);
   await other.unmount();
   const silent = await mount(h(feed, { scope: SCOPE, target: "x", close: () => {} }));
@@ -1224,7 +1278,7 @@ test("pending-questions panel and the permission decision feed panel", async (t)
 // ---------------------------------------------------------------------------------------------------------------
 // Answered, cancelled and failing paths (added while converting to TypeScript, recorded from the hand-written
 // plugin.js like every snapshot above)
-function operatorRoundFixture(D, QUESTION, CREATE, { detached = false } = {}) {
+function operatorRoundFixture(D: string, QUESTION: string, CREATE: string, { detached = false } = {}) {
   const roundMessage = note({ id: ROUND, at: T0 - 5, content: "Release questions\nQ1. Deploy\n\n<!-- enrichlayer.operator.round.v1 " + encodeURIComponent(JSON.stringify([{ d: D, title: PROMPT_OPERATOR.questions[0].question, subject: "Deploy" }])) + " -->" });
   const anchor = note({ id: QUESTION, root: ROUND, ...(detached ? {} : { parent: ROUND }), content: "Should we deploy?\n<!-- enrichlayer.operator.question.v1 " + D + " -->" });
   const create = artifact({ id: CREATE, d: D, root: QUESTION, content: PROMPT_OPERATOR, title: "Deploy" });
@@ -1236,8 +1290,8 @@ test("Operator question cards once answered: terminal, typed, acknowledged, expi
   const D = uuid(0x50);
   const QUESTION = id(0x1901);
   const { roundMessage, anchor, create } = operatorRoundFixture(D, QUESTION, id(0x1902));
-  const update = (content) => artifact({ id: id(0x1903), d: D, op: "update", prev: create.id, root: QUESTION, at: T0 + 10, content, title: "Deploy" });
-  const answered = (more) => ({ ...PROMPT_OPERATOR, state: "answered", answer: { deploy: ["B. Wait until Monday (recommended)"] }, answeredBy: AGENT, ...more });
+  const update = (content: unknown) => artifact({ id: id(0x1903), d: D, op: "update", prev: create.id, root: QUESTION, at: T0 + 10, content, title: "Deploy" });
+  const answered = (more: object) => ({ ...PROMPT_OPERATOR, state: "answered", answer: { deploy: ["B. Wait until Monday (recommended)"] }, answeredBy: AGENT, ...more });
   const receiptLine = note({ id: id(0x1904), root: ROUND, parent: QUESTION, at: T0 + 20,
     content: "Answer received\n<!-- enrichlayer.ask.state " + QUESTION + " answered -->", extra: [["operator-session-receipt", id(0x1903)]] });
   const cases = {
@@ -1309,11 +1363,11 @@ test("publishPromptArtifact without an outbox; plan input outside the tool's sch
   const create = plugin.parseArtifactRevision(artifact({ id: id(0x1b01), d: uuid(0x1b), root: id(0x1b00), content: PROMPT_OPEN }));
   const { session } = fakeSession();
   // Recorded from the build: the hand-written plugin threw the engine's TypeError here (see "shared.no-outbox").
-  snap("publishPromptArtifact.no-outbox", await plugin.publishPromptArtifact(session, create, "{}")
+  snap("publishPromptArtifact.no-outbox", await plugin.publishPromptArtifact(hostPart(session), create, "{}")
     .then(() => null, (error) => ({ name: error.name, message: error.message })));
   const now = new Date(NOW);
-  const outcome = (items) => {
-    try { return plugin.codingPlanContent(items, { now }); } catch (error) { return { name: error.name, message: error.message }; }
+  const outcome = (items: unknown) => {
+    try { return plugin.codingPlanContent(items, { now }); } catch (error) { return { name: untyped<Error>(error).name, message: untyped<Error>(error).message }; }
   };
   snap("codingPlanContent.schema-breaks", [
     [{ text: "x", status: "pending", waits: "CI" }], [{ text: "x", status: "pending", waits: { what: "CI" } }],
@@ -1328,16 +1382,16 @@ test("legacy choice card: an unconfirmed delivery offers Check delivery, which f
   withDate(t);
   const { threadRoot, question } = choiceThread();
   const events = [threadRoot, question];
-  const items = [];
-  const subs = new Set();
+  const items: OutboxItem[] = [];
+  const subs = new Set<() => void>();
   const outbox = {
     supports: () => true,
-    track(eventId) {
+    track(eventId: string) {
       items.push({ event: { id: eventId }, delivery: "sending" });
       setTimeout(() => { items[0] = { ...items[0], delivery: "unknown" }; for (const fn of subs) fn(); }, 0);
     },
     snapshot: () => items,
-    subscribe: (fn) => { subs.add(fn); return () => subs.delete(fn); },
+    subscribe: (fn: () => void) => { subs.add(fn); return () => subs.delete(fn); },
     observeSend: () => () => {},
   };
   const { session, sent } = fakeSession({ events, outbox });
@@ -1366,7 +1420,7 @@ test("work panel evidence: a plain file links to its message (a failed open says
   snap("panel.work.evidence.file", panel.html());
   await panel.click((el) => el.tagName === "A" && el.textContent === "View file in chat");
   snap("panel.work.evidence.file.failed-open", { html: panel.html(), opened });
-  const picker = panel.container.querySelector(".el-evidence-picker select");
+  const picker = present(panel.container.querySelector<HTMLSelectElement>(".el-evidence-picker select"));
   await act(async () => {
     picker.value = picker.options[1].value;
     picker.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
