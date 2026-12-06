@@ -15,7 +15,8 @@ import { JSDOM } from "jsdom";
 
 const SNAPSHOT_URL = new URL("./fixtures/conversion.json", import.meta.url);
 const WRITE = process.env.CONVERSION_SNAPSHOT === "write";
-const SHARED_CSS = readFileSync(new URL("../../shared/buzz-components.css", import.meta.url), "utf8");
+// The theme's own copy of the shared component styles, scoped to its Settings controls (src/standard.json).
+const SHARED_CSS = readFileSync(new URL("../src/standard/buzz-components.css", import.meta.url), "utf8");
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
 // React and react-dom read `window` when first loaded: give them a document before importing them.
