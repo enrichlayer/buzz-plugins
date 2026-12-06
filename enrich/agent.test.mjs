@@ -182,9 +182,9 @@ test("page: search adds to the top of the history and opens the profile in the p
       [[null, "Your lookups and your team's", "All"], [null, "Your lookups", "Mine"], [null, "Team lookups", "Team"]], "All | Mine | Team are spelled out, with tooltips");
     assert.equal(doc.querySelector(".el-enrich-caption h2"), null, "no History heading");
     assert.deepEqual([...doc.querySelector("section > .el-enrich-caption").children].map((n) => n.className || n.tagName), ["el-enrich-segmented", "el-enrich-hint"], "the kind filter, then the status");
-    assert.deepEqual([...doc.querySelectorAll(".el-enrich-list-head span")].map((n) => n.textContent), ["", "Name", "Title or website", "Company or size", "Looked up by", "Looked up"]);
+    assert.deepEqual([...doc.querySelectorAll(".el-enrich-list-head span")].map((n) => n.textContent), ["", "Name", "Type", "Title", "Looked up by", "Date"]);
     assert.deepEqual([...doc.querySelector(".el-enrich-item").children].map((n) => n.className.split(" ")[0]),
-      ["el-enrich-avatar", "el-enrich-name", "el-enrich-headline", "el-enrich-company", "el-enrich-by", "el-enrich-time"]);
+      ["el-enrich-avatar", "el-enrich-name", "el-enrich-type", "el-enrich-headline", "el-enrich-by", "el-enrich-time"]);
     assert.equal(doc.querySelector(".el-enrich-item .el-enrich-by").textContent, "You", "your own lookup, in All");
     const input = doc.querySelector('input[type="search"]');
     const type = async (value) => act(async () => {
@@ -329,19 +329,19 @@ test("page: the kind filter is All (people and companies by time, each marked), 
     };
     const doc = dom.window.document;
     const filter = () => [...doc.querySelectorAll("[data-kind-filter] button")].map((b) => `${b.textContent}:${b.getAttribute("aria-pressed")}`);
-    const rows = () => [...doc.querySelectorAll(".el-enrich-list .el-enrich-name")].map((n) => `${n.getAttribute("data-kind-marker") ?? "-"} ${n.textContent}`);
+    const rows = () => [...doc.querySelectorAll(".el-enrich-list .el-enrich-item")].map((n) => `${n.querySelector(".el-enrich-type").textContent} ${n.querySelector(".el-enrich-name").textContent}`);
     const choose = (kind) => act(async () => doc.querySelector(`[data-kind-filter] button[data-kind="${kind}"]`).click());
     let root = await render();
     assert.deepEqual(filter(), ["All:true", "People:false", "Companies:false"]);
     assert.equal(doc.querySelector(".el-enrich-caption h2"), null, "no History heading");
     assert.deepEqual(rows(), ["Person Newest Person", "Company Northwind", "Person Oldest Person"], "one list, newest first, each row marked");
-    assert.match(ENRICH_CSS, /\.el-enrich-name\[data-kind-marker\]::before \{ content: attr\(data-kind-marker\)/);
+    assert.match(ENRICH_CSS, /\.el-enrich-kind \{ display: inline-block; padding: 0 var\(--space-1h, \.375rem\); border-radius: var\(--radius-pill, 9999px\); background: var\(--affordance-subtle\)/);
     await choose("people");
     assert.deepEqual(filter(), ["All:false", "People:true", "Companies:false"]);
-    assert.deepEqual(rows(), ["- Newest Person", "- Oldest Person"]);
+    assert.deepEqual(rows(), ["Person Newest Person", "Person Oldest Person"]);
     assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(VIEW_STORAGE)), { view: "all", kind: "people" });
     await choose("companies");
-    assert.deepEqual(rows(), ["- Northwind"]);
+    assert.deepEqual(rows(), ["Company Northwind"]);
     assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(VIEW_STORAGE)), { view: "all", kind: "companies" });
     await act(async () => doc.querySelector('.el-enrich-segmented button[data-view="team"]').click());
     assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(VIEW_STORAGE)), { view: "team", kind: "companies" });

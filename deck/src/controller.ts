@@ -3,6 +3,7 @@
 // el-deck commands.
 import type { Host } from "@buzz/author";
 import type { DeckState, Observation } from "./types";
+import { isOneOf } from "./standard/json";
 import { text } from "./values";
 
 /** A process host.spawn started (Buzz names it HostProcess; the SDK does not export the name). */
@@ -72,6 +73,9 @@ const STANDALONE_ACTIONS = new Set([
   "dispatch.abort", "dispatch.resume", "dispatch.status", "capacity.login",
 ]);
 
+/** A caught error, or the thrown value as an Error's message. */
+const asError = (error: unknown): Error => error instanceof Error ? error : new Error(String(error));
+
 function createSidecarController(host: Host, processId: string, allowedActions: ReadonlySet<string>): SidecarController {
   let child: HostProcess | null = null;
   let starting: Promise<HostProcess> | null = null;
@@ -101,6 +105,14 @@ function createSidecarController(host: Host, processId: string, allowedActions: 
     clearTimeout(current.timer);
     current.reject(error);
   }
+  /** Gives up the running process (a timeout, cancel or close): its later output is ignored, and the action fails. */
+  function abandon(message: string): void {
+    const process = child;
+    lifecycle += 1;
+    starting = null;
+    buffer = "";
+    failActive(new Error(message), process);
+  }
   function updateState(data: DeckState): void {
     state = { ...state, ...data,
       ...(data.aggregate && typeof data.aggregate === "object" ? { aggregate: {
@@ -122,7 +134,7 @@ function createSidecarController(host: Host, processId: string, allowedActions: 
       updateState(value.data);
       return;
     }
-    if (active && ["connect", "heal", "ceremony"].includes(value.t)) {
+    if (active && isOneOf(["connect", "heal", "ceremony"], value.t)) {
       active.onLine(text(value.message, 4000) ?? "");
       return;
     }
@@ -168,7 +180,7 @@ function createSidecarController(host: Host, processId: string, allowedActions: 
       if (!line) continue;
       // The sidecar's protocol: one frame per line, read field by field below as it always was.
       try { frame(JSON.parse(line) as SidecarFrame); }
-      catch (error) { failActive(error instanceof Error ? error : new Error(String(error))); }
+      catch (error) { failActive(asError(error)); }
     }
   }
   async function ensure(): Promise<HostProcess> {
@@ -191,7 +203,7 @@ function createSidecarController(host: Host, processId: string, allowedActions: 
         if (child !== started) return;
         failActive(new Error(`The Operator sidecar exited (${code ?? "signal"}).`), started);
       }, (error) => {
-        if (child === started) failActive(error instanceof Error ? error : new Error(String(error)), started);
+        if (child === started) failActive(asError(error), started);
       });
       return started;
     })();
@@ -212,24 +224,20 @@ function createSidecarController(host: Host, processId: string, allowedActions: 
     return new Promise<SidecarFrame>((resolve, reject) => {
       const longRunning = new Set(["connectAccount", "healSetup", "runCredentialCeremony", "onboardingRun", "capacity.login"]);
       // Fleet scans and setup checks have a 90-second daemon request budget, plus bridge startup.
-      const providerSweep = action === "refreshTopic" && ["fleet", "setupHealth"].includes(payload.topic);
+      const providerSweep = action === "refreshTopic" && isOneOf(["fleet", "setupHealth"], payload.topic);
       const timeoutMs = providerSweep ? 120_000 : longRunning.has(action) ? 15 * 60_000 : action === "catalogDetail" ? 60_000 : 30_000;
       const timer = setTimeout(() => {
         if (active?.id !== id) return;
-        const process = child;
-        lifecycle += 1;
-        starting = null;
-        buffer = "";
-        failActive(new Error("The Operator action timed out; inspect the current state before retrying."), process);
+        abandon("The Operator action timed out; inspect the current state before retrying.");
       }, timeoutMs);
       // Reserve the request before asynchronous startup so a second caller cannot overwrite it.
       active = { id, action, topic: payload.topic, onLine, resolve, reject, timer };
       void ensure().then(async (process) => {
         if (active?.id !== id) return;
         try { await process.write(`${JSON.stringify({ t: "action", id, action, ...payload })}\n`); }
-        catch (error) { if (active?.id === id) failActive(error instanceof Error ? error : new Error(String(error)), process); }
+        catch (error) { if (active?.id === id) failActive(asError(error), process); }
       }, (error) => {
-        if (active?.id === id) failActive(error instanceof Error ? error : new Error(String(error)));
+        if (active?.id === id) failActive(asError(error));
       });
     });
   }
@@ -247,20 +255,10 @@ function createSidecarController(host: Host, processId: string, allowedActions: 
     start: ensure,
     snapshot: () => state,
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
-    cancel() {
-      lifecycle += 1;
-      starting = null;
-      buffer = "";
-      const process = child;
-      failActive(new Error("The Operator action was cancelled."), process);
-    },
+    cancel() { abandon("The Operator action was cancelled."); },
     close() {
       closed = true;
-      lifecycle += 1;
-      starting = null;
-      buffer = "";
-      const process = child;
-      failActive(new Error("The Operator controller closed."), process);
+      abandon("The Operator controller closed.");
     },
   };
 }

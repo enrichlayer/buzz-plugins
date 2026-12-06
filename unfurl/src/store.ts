@@ -4,8 +4,9 @@ import {
   MAX_IMAGE_CACHE_BYTES, MAX_POST_AGE_MS, MAX_SITE_ICON_BYTES, MAX_SITE_ICONS, MAX_STORE_CHARS, MAX_STORED_POSTS,
   MISSING_PAGE_REFRESH_MS, PAGE_STORE_KEY, POST_STORE_KEY, REFRESH_AFTER_MS, SITE_ICON_REFRESH_MS, SITE_ICON_STORE_KEY,
 } from "./constants";
-import { isObject } from "./json";
 import { normalisePageUrl, siteKey } from "./links";
+import { isObject } from "./standard/json";
+import { readStoredJson, writeStored } from "./standard/storage";
 import { cachedFields, storedPage, storedRecord, storedSiteIcon } from "./stored";
 import type {
   CachedImage, ImageItem, ImageOwner, PageEntry, PostEntry, RecordStore, SiteIconEntry, StoreOptions, StoreRecord,
@@ -14,6 +15,12 @@ import type {
 /** The images a stored record keeps in the Cache API: a post's media, a page's image and icon. */
 function recordImages(record: StoreRecord | undefined): ImageItem[] {
   return [...record?.media ?? [], ...record?.icon ? [record.icon] : []];
+}
+
+/** Forgets that `item` is in the image cache: its card reads it again when next shown. */
+function forgetCached(item: ImageItem): void {
+  delete item.bytes;
+  delete item.viewedAt;
 }
 
 /** Whether a record counts `item` as being in the image cache. */
@@ -51,7 +58,8 @@ function createRecordStore<R extends StoreRecord>({
 }: RecordStoreOptions<R>): RecordStore<R> {
   const posts = new Map<string, R>();
   try {
-    const saved: unknown = JSON.parse(storage?.getItem(storeKey) ?? "null");
+    // `storage ?? null`: with no storage nothing is read, never the window's.
+    const saved = readStoredJson(storeKey, storage ?? null);
     if (isObject(saved) && saved.v === 1 && Array.isArray(saved.posts)) {
       for (const pair of saved.posts.slice(-maxRecords)) {
         if (!Array.isArray(pair) || typeof pair[0] !== "string" || !validKey(pair[0])) continue;
@@ -69,13 +77,15 @@ function createRecordStore<R extends StoreRecord>({
   /** False once local storage cannot hold the store: images are then not cached for this session. */
   let imagesPersist = !!storage && !!imageCache;
 
+  /** Every image the stored records show, record by record: an image two records show comes once for each. */
+  function* storedImages(): Generator<ImageItem> {
+    for (const record of posts.values()) yield* recordImages(record);
+  }
   function imageUrls(): string[] {
-    const urls = [];
-    for (const record of posts.values()) for (const item of recordImages(record)) urls.push(item.src);
-    return urls;
+    return Array.from(storedImages(), item => item.src);
   }
   function ownsImage(src: string): boolean {
-    for (const record of posts.values()) if (recordImages(record).some(item => item.src === src)) return true;
+    for (const item of storedImages()) if (item.src === src) return true;
     return false;
   }
   function owned(src: string): boolean {
@@ -157,13 +167,10 @@ function createRecordStore<R extends StoreRecord>({
   /** Local storage is full or refusing: keep every post in memory, and drop the images a restart could not own. */
   function stopCachingImages(): void {
     imagesPersist = false;
-    for (const record of posts.values()) {
-      for (const item of recordImages(record)) {
-        if (item.bytes && !persisted.has(item.src)) {
-          delete item.bytes;
-          delete item.viewedAt;
-          drop(item.src);
-        }
+    for (const item of storedImages()) {
+      if (item.bytes && !persisted.has(item.src)) {
+        forgetCached(item);
+        drop(item.src);
       }
     }
   }
@@ -178,12 +185,8 @@ function createRecordStore<R extends StoreRecord>({
         forget(first);
         continue;
       }
-      try {
-        storage.setItem(storeKey, value);
-        persisted = new Set(imageUrls());
-      } catch {
-        stopCachingImages();
-      }
+      if (writeStored(storeKey, value, storage)) persisted = new Set(imageUrls());
+      else stopCachingImages();
       return;
     }
   }
@@ -199,18 +202,15 @@ function createRecordStore<R extends StoreRecord>({
     enforceImageCap,
     /** The image items this store records as cached, with their sizes. */
     *cachedImages() {
-      for (const record of posts.values()) for (const item of recordImages(record)) if (isCached(item)) yield item;
+      for (const item of storedImages()) if (isCached(item)) yield item;
     },
     /** Forgets that `src` is cached; the records keep showing it and read it again when next shown. */
     uncache(src) {
       let changed = false;
-      for (const record of posts.values()) {
-        for (const item of recordImages(record)) {
-          if (item.src === src && item.bytes) {
-            delete item.bytes;
-            delete item.viewedAt;
-            changed = true;
-          }
+      for (const item of storedImages()) {
+        if (item.src === src && item.bytes) {
+          forgetCached(item);
+          changed = true;
         }
       }
       if (changed) scheduleSave();
@@ -249,9 +249,7 @@ function createRecordStore<R extends StoreRecord>({
         drop(src);
         return;
       }
-      for (const record of posts.values()) {
-        for (const item of recordImages(record)) if (item.src === src) Object.assign(item, { bytes, viewedAt: now() });
-      }
+      for (const item of storedImages()) if (item.src === src) Object.assign(item, { bytes, viewedAt: now() });
       enforceCaps();
       scheduleSave();
     },

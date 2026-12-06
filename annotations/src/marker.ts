@@ -1,6 +1,7 @@
 // The annotation reply: a visible Markdown body, then an HTML comment marker carrying the anchor as JSON.
 import { CONTEXT, HEX_64, MAX_CODE, MAX_CODE_LINES, MAX_COMMENT, MAX_LANGUAGE, MAX_LINE, MAX_SELECTION } from "./constants";
-import { isInteger, isObject, isOptionalInteger, isOptionalString } from "./json";
+import { isOptionalInteger, isOptionalString } from "./json";
+import { isInteger, isObject } from "./standard/json";
 import { isCode } from "./source";
 import type { Anchor, HexId, ParsedAnnotation } from "./types";
 
@@ -18,10 +19,11 @@ function encoded(value: unknown): string {
 
 export function annotationContent(anchor: Anchor, comment: string): string {
   const selected = anchor.selected.trim();
+  const note = comment.trim();
   const fence = "`".repeat(Math.max(3, ...(selected.match(/`+/g) ?? []).map((run) => run.length + 1)));
   const body = isCode(anchor)
-    ? `Selection · ${anchor.language || "code"} lines ${anchor.startLine}–${anchor.endLine}\n\n${fence}\n${selected}\n${fence}\n\n${comment.trim()}`
-    : `Selection · “${selected}”\n\n${comment.trim()}`;
+    ? `Selection · ${anchor.language || "code"} lines ${anchor.startLine}–${anchor.endLine}\n\n${fence}\n${selected}\n${fence}\n\n${note}`
+    : `Selection · “${selected}”\n\n${note}`;
   const metadata = encoded(
     isCode(anchor)
       ? {
@@ -34,7 +36,7 @@ export function annotationContent(anchor: Anchor, comment: string): string {
           startLine: anchor.startLine,
           endLine: anchor.endLine,
           ...(anchor.revision ? { revision: anchor.revision } : {}),
-          comment: comment.trim(),
+          comment: note,
         }
       : {
           messageId: anchor.messageId,
@@ -42,7 +44,7 @@ export function annotationContent(anchor: Anchor, comment: string): string {
           selected,
           before: anchor.before,
           after: anchor.after,
-          comment: comment.trim(),
+          comment: note,
         },
   );
   return `${body}\n\n<!-- ${MARKER} ${metadata} -->`;

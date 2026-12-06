@@ -103,27 +103,29 @@ export const ENRICH_CSS = `
 [data-el-enrich] .el-enrich-list > li[data-failed] { position: relative; }
 [data-el-enrich] .el-enrich-list .el-enrich-retry { position: absolute; inset-inline-end: var(--space-3, .75rem); top: 50%; transform: translateY(-50%); min-height: 1.75rem; padding: 0 var(--space-3, .75rem); font-size: var(--text-caption, .75rem); }
 [data-el-enrich] :is(.el-enrich-list-head, .el-enrich-item) > :not(.el-enrich-avatar) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[data-el-enrich] :is(.el-enrich-list-head, .el-enrich-item) > .el-enrich-col-wide { display: none; }
+[data-el-enrich] :is(.el-enrich-list-head, .el-enrich-item) > :is(.el-enrich-type, .el-enrich-by) { display: none; }
 [data-el-enrich] .el-enrich-name { font-weight: 500; }
-[data-el-enrich] .el-enrich-item > :is(.el-enrich-headline, .el-enrich-company, .el-enrich-id) { color: var(--text-subtle); }
+[data-el-enrich] .el-enrich-item > .el-enrich-headline { color: var(--text-subtle); }
 [data-el-enrich] .el-enrich-meta { color: var(--text-subtle); font-size: var(--text-caption, .75rem); }
 [data-el-enrich] .el-enrich-time { color: var(--text-subtle); font-size: var(--text-caption, .75rem); text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
-@container el-enrich-list (min-width: 48rem) {
-  [data-el-enrich] :is(.el-enrich-list-head, .el-enrich-item) { grid-template-columns: 1.5rem minmax(0, 1.1fr) minmax(0, 1.8fr) minmax(0, 1fr) minmax(0, 1.2fr) 6.5rem; }
-  [data-el-enrich] :is(.el-enrich-list-head, .el-enrich-item) > .el-enrich-col-wide { display: block; }
-}
 [data-el-enrich] .el-enrich-item[data-state=error] .el-enrich-headline { color: var(--text-danger); }
-/* The lookups table (All, Mine, Team): name, title, company where wide, Looked up by (All and Team; it stays visible
-   when narrow) and the time. Mine has no Looked up by column. */
-[data-el-enrich] .el-enrich-table:is([data-view=all], [data-view=team]) :is(.el-enrich-list-head, .el-enrich-item) { grid-template-columns: 1.5rem minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(0, 1.1fr) 5.5rem; }
-@container el-enrich-list (min-width: 48rem) {
-  [data-el-enrich] .el-enrich-table:is([data-view=all], [data-view=team]) :is(.el-enrich-list-head, .el-enrich-item) { grid-template-columns: 1.5rem minmax(0, 1.1fr) minmax(0, 1.8fr) minmax(0, 1fr) minmax(0, 1.2fr) 6.5rem; }
-  [data-el-enrich] .el-enrich-table[data-view=mine] :is(.el-enrich-list-head, .el-enrich-item) { grid-template-columns: 1.5rem minmax(0, 1.1fr) minmax(0, 1.8fr) minmax(0, 1fr) 6.5rem; }
+/* The lookups table, the same columns in every view and filter: icon, name, Type, title, Looked up by (All and Team;
+   Mine leaves it out: every row is yours) and the date. Narrow lists keep the name, title and date: Type goes first
+   (under 40rem), then Looked up by (under 30rem). */
+@container el-enrich-list (min-width: 30rem) {
+  [data-el-enrich] .el-enrich-table:is([data-view=all], [data-view=team]) :is(.el-enrich-list-head, .el-enrich-item) { grid-template-columns: 1.5rem minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(0, 1.1fr) 5.5rem; }
+  [data-el-enrich] .el-enrich-table:is([data-view=all], [data-view=team]) .el-enrich-list-head > .el-enrich-by { display: block; }
+  [data-el-enrich] .el-enrich-table:is([data-view=all], [data-view=team]) .el-enrich-item > .el-enrich-by { display: flex; }
 }
-[data-el-enrich] .el-enrich-item > .el-enrich-by { display: flex; align-items: center; gap: var(--space-1h, .375rem); color: var(--text-subtle); }
+@container el-enrich-list (min-width: 40rem) {
+  [data-el-enrich] .el-enrich-table:is([data-view=all], [data-view=team]) :is(.el-enrich-list-head, .el-enrich-item) { grid-template-columns: 1.5rem minmax(0, 1.2fr) 5.5rem minmax(0, 1.8fr) minmax(0, 1.1fr) 6.5rem; }
+  [data-el-enrich] .el-enrich-table[data-view=mine] :is(.el-enrich-list-head, .el-enrich-item) { grid-template-columns: 1.5rem minmax(0, 1.2fr) 5.5rem minmax(0, 2fr) 6.5rem; }
+  [data-el-enrich] :is(.el-enrich-list-head, .el-enrich-item) > .el-enrich-type { display: block; }
+}
+[data-el-enrich] .el-enrich-item > .el-enrich-by { align-items: center; gap: var(--space-1h, .375rem); color: var(--text-subtle); }
 [data-el-enrich] .el-enrich-by > span:not(.el-enrich-avatar) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 [data-el-enrich] .el-enrich-by .el-enrich-avatar[data-size=xs] { width: 1.25rem; height: 1.25rem; font-size: calc(var(--text-caption, .75rem) * .7); }
-/* All's You on your own rows without a picture: a plain chip like the kind marker. */
+/* All's You on your own rows without a picture: a plain chip like the type pill. */
 [data-el-enrich] .el-enrich-by > .el-enrich-you { padding: 0 var(--space-1h, .375rem); border-radius: var(--radius-pill, 9999px); background: var(--affordance-subtle); color: var(--text-subtle); font-size: var(--text-caption, .75rem); }
 [data-el-enrich] .el-enrich-more { flex: none; color: var(--text-subtle); font-size: var(--text-caption, .75rem); }
 /* All | Mine | Team and the kind filter: Buzz's segmented tabs (components.css .buzz-tabs[data-variant=segmented], size sm). */
@@ -143,8 +145,8 @@ export const ENRICH_CSS = `
 [data-el-enrich] .el-enrich-detail-head { display: flex; gap: var(--space-3, .75rem); align-items: center; margin-bottom: var(--space-4, 1rem); }
 [data-el-enrich] .el-enrich-detail-head h1 { font-size: var(--text-body-lg, 1rem); }
 [data-el-enrich] .el-enrich-private { display: inline-grid; place-items: center; vertical-align: -.125em; margin-inline-end: var(--space-1, .25rem); color: var(--text-subtle); }
-/* All: a Person or Company marker before the row's name (data-kind-marker), like the chips' pill. */
-[data-el-enrich] .el-enrich-name[data-kind-marker]::before { content: attr(data-kind-marker); display: inline-block; margin-inline-end: var(--space-1h, .375rem); padding: 0 var(--space-1h, .375rem); border-radius: var(--radius-pill, 9999px); background: var(--affordance-subtle); color: var(--text-subtle); font-size: var(--text-caption, .75rem); font-weight: 400; }
+/* A row's type, Person or Company, a quiet pill like the chips'. */
+[data-el-enrich] .el-enrich-kind { display: inline-block; padding: 0 var(--space-1h, .375rem); border-radius: var(--radius-pill, 9999px); background: var(--affordance-subtle); color: var(--text-subtle); font-size: var(--text-caption, .75rem); font-weight: 400; }
 [data-el-enrich] .el-enrich-private svg { width: .875rem; height: .875rem; }
 /* Private switch: Buzz's switch (components.css .buzz-switch, .buzz-switch-control, .buzz-switch-thumb), label then track,
    the whole control one button as tall as Look up. On takes the Enrich Layer theme's accent when it is applied. */

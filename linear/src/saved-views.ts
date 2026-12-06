@@ -1,10 +1,11 @@
 // Saved issue views on this device: which issues belong in a view, a sync's changes applied to it, and the views
 // kept in localStorage for one Linear credential.
-import type { KeyValueStorage } from "./agent-prefs";
 import { boardScopeKey } from "./board";
 import { BROWSE_ISSUE_LIMIT } from "./search";
 import type { Issue, QueryData } from "./types";
-import { isObject } from "./types";
+import { isObject } from "./standard/json";
+import type { KeyValueStorage } from "./standard/storage";
+import { readStoredJson, removeStored } from "./standard/storage";
 
 /** One saved view: its issues and when it was last synced, read in full and used. */
 export interface SavedView {
@@ -72,8 +73,8 @@ const isSavedTeams = (teams: unknown): teams is QueryData["workflowStates"] => i
 export function readSavedViews(storage: KeyValueStorage | null | undefined, key: string): SavedViews {
   const empty: SavedViews = { viewerId: "", teams: null, views: {} };
   if (!key) return empty;
-  let value: unknown = null;
-  try { value = JSON.parse(storage?.getItem(SAVED_VIEWS_STORAGE) ?? "null"); } catch { return empty; }
+  // `?? null`: no storage reads nothing (the standard's helpers take undefined as "this window's").
+  const value = readStoredJson(SAVED_VIEWS_STORAGE, storage ?? null);
   if (!isObject(value) || value.v !== 1 || value.owner !== savedViewsOwner(key) || typeof value.views !== "object" || !value.views) return empty;
   const views: Record<string, SavedView> = {};
   for (const [name, view] of Object.entries(value.views)) {
@@ -98,6 +99,7 @@ export function writeSavedViews(storage: KeyValueStorage | null | undefined, key
     const views = Object.fromEntries(names.map((name) => [name, { ...saved.views[name], issues: saved.views[name].issues.slice(0, BROWSE_ISSUE_LIMIT) }]));
     const kept = { ...saved, views };
     const text = JSON.stringify({ v: 1, owner: savedViewsOwner(key), ...kept });
+    // Its own try rather than writeStored: without storage this keeps every view, where writeStored's false would drop them.
     if (text.length <= SAVED_VIEWS_MAX_CHARS || !names.length) {
       try { storage?.setItem(SAVED_VIEWS_STORAGE, text); return kept; } catch { if (!names.length) return kept; }
     }
@@ -106,7 +108,7 @@ export function writeSavedViews(storage: KeyValueStorage | null | undefined, key
 }
 
 export function clearSavedViews(storage: KeyValueStorage | null | undefined): void {
-  try { storage?.removeItem(SAVED_VIEWS_STORAGE); } catch { /* Nothing was saved. */ }
+  removeStored(SAVED_VIEWS_STORAGE, storage ?? null);
 }
 
 /** "updated just now", "updated 2 min ago", "updated 3 h ago": a saved view's freshness. */

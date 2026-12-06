@@ -1,8 +1,10 @@
 // Work threads: the agent work the relay reports per thread, readiness routes and the machine readiness record, and the
 // Workbench thread links (which channels and messages a session can bind to).
-import type { ActivitySnapshot, ChannelDirectory, RelaySession, RouteParams, WorkbenchChannel, WorkbenchEvent } from "./host";
+import type { ActivitySnapshot, ChannelDirectory, RelaySession, RouteParams } from "./host";
+import type { HostChannel, HostEvent } from "./standard/host";
 import type { SetupHealthSnapshot, WorkbenchSnapshot } from "./types";
-import { isEventId, list, number, text } from "./values";
+import { isOneOf, list } from "./standard/json";
+import { isEventId, number, text } from "./values";
 
 /** The latest state of one agent's work in one thread. */
 export type WorkConversation = { key: string; channelId: string; threadId: string; agent: string; state: string; at: number; tool: string | null };
@@ -37,7 +39,7 @@ export function workConversations(snapshot: ActivitySnapshot | null | undefined)
 }
 /** Whether route data opens Setup health (with a finding) or the Setup wizard. */
 export function readinessRoute(params: RouteParams | null | undefined): params is RouteParams {
-  if (!params || !["setup-health", "setup-wizard"].includes(params.topic)) return false;
+  if (!params || !isOneOf(["setup-health", "setup-wizard"], params.topic)) return false;
   return Object.keys(params).every(key => key === "topic" || key === "finding") &&
     (params.finding === undefined || (params.topic === "setup-health" && typeof params.finding === "string" && /^[\w.-]{1,200}$/.test(params.finding)));
 }
@@ -67,12 +69,12 @@ export function unboundWorkbenchId(params: RouteParams | null | undefined): stri
   return /^(?:[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(params.sessionId) ? params.sessionId : null;
 }
 /** Whether a channel can hold a Workbench thread: a joined, settled stream or forum. */
-export function isWorkbenchChannel(row: WorkbenchChannel | null | undefined): boolean {
+export function isWorkbenchChannel(row: HostChannel | null | undefined): boolean {
   return Boolean(row?.id && row.name && row.viewerMembership?.joined !== false &&
     !row.hidden && !row.cached && !row.archived && !row.pending && !row.metadataPending && !row.huddle &&
     ["stream", "forum"].includes(row.channelType ?? "stream"));
 }
-export function joinedWorkbenchChannels(directory: ChannelDirectory | null | undefined): WorkbenchChannel[] {
+export function joinedWorkbenchChannels(directory: ChannelDirectory | null | undefined): HostChannel[] {
   if (!directory || (directory.status && directory.status !== "ready")) return [];
   return list(directory.channels).filter(isWorkbenchChannel);
 }
@@ -83,12 +85,12 @@ export function workbenchMembership(channels: RelaySession["channels"], id: stri
   const listed = list(roster.channels).find(row => row.id === id);
   if (listed) return isWorkbenchChannel(listed);
   if (roster.coverage !== "partial") return false;
-  const exact: WorkbenchChannel | undefined = channels.get?.(id);
+  const exact: HostChannel | undefined = channels.get?.(id);
   if (!exact || exact.cached || exact.metadataPending || exact.pending) return null;
   return exact.id === id && exact.viewerMembership?.joined === true && isWorkbenchChannel(exact);
 }
 /** Whether an event is a top-level message of the channel that a Workbench thread can bind to. */
-export function nativeWorkbenchRoot(event: WorkbenchEvent | null | undefined, channelId: string): boolean {
+export function nativeWorkbenchRoot(event: HostEvent | null | undefined, channelId: string): boolean {
   if (!event || ![9, 40002, 40008].includes(event.kind) || !/^[0-9a-f]{64}$/.test(event.id) ||
     event.pending || (event.delivery && !["seen", "accepted"].includes(event.delivery)) || !Array.isArray(event.tags)) return false;
   const channels = event.tags.filter(t => t[0] === "h");

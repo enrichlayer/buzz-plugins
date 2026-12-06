@@ -1,8 +1,8 @@
 // Web pages: the fields a card shows, read through host.readPage with every redirect checked, and the card's layout.
 import { MAX_REDIRECTS } from "./constants";
 import type { PageReader } from "./host";
-import { isInteger, isObject } from "./json";
 import { oneTimeLink, publicUrl } from "./links";
+import { isInteger, isObject } from "./standard/json";
 import type { MediaItem } from "./types";
 
 /** The fields a card shows from a page's preview, every one checked. */

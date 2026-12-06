@@ -1,13 +1,10 @@
-// The review's own types: the review model built from signed events, the diff it shows and the relay session it reads.
-import type { RelaySnapshot } from "@buzz/author";
+// The review's own types: the review model built from signed events, the diff it shows and the relay session it reads
+// (Buzz's relay session and its read filter are the standard's, src/standard/host.ts).
+import type { RelaySession } from "./standard/host";
 import type { DiffIdentity, EventInput, Frame, FrameDecision, FrameDecisionMap, SignedEvent } from "./visual-review/types";
 
+export type { ReadFilter, RelaySession } from "./standard/host";
 export type { DiffIdentity, EventInput, SignedEvent };
-
-/** Buzz's relay session (the SDK names it only through RelaySnapshot). */
-export type RelaySession = RelaySnapshot["session"];
-/** One relay filter, as Buzz's session reads it. */
-export type ReadFilter = Parameters<RelaySession["readRemote"]>[0][number];
 /** What reads confirmed events: readRemote, or read where a host predates it (readConfirmedReviews). */
 export type ReviewReader = Partial<Pick<RelaySession, "readRemote">> & Pick<RelaySession, "read">;
 /** A reader that also knows the connected identity. */

@@ -1,7 +1,8 @@
-import type { Fields, RelayEvent } from "./types";
+import type { RelayEvent } from "./types";
+import type { JsonObject } from "./standard/json";
 import { newer } from "./buzz-entry";
 import { STATUS_KIND, isHex } from "./status-report";
-import { isFields } from "./types";
+import { isObject, isPlainObject, list } from "./standard/json";
 
 /** One identity in the relay-signed member list (parseRoster). */
 export interface RosterMember {
@@ -58,7 +59,7 @@ export const NOT_PEOPLE_D = "enrichlayer.hub/not-people";
 const NOT_PEOPLE_MAX = 500;
 const ADMIN_ROLES = new Set(["owner", "admin"]);
 
-const hexSet = (list: unknown) => [...new Set((Array.isArray(list) ? list : []).filter(isHex))];
+const hexSet = (value: unknown) => [...new Set(list(value).filter(isHex))];
 
 /** The list content: { v: 1, pubkeys, shown? }, sorted, deduplicated, an identity in one of the two only. */
 export function buildNotPeoplePayload({ pubkeys = [], shown = [] }: Readonly<{ pubkeys?: unknown; shown?: unknown }> = {}): NotPeoplePayload {
@@ -81,7 +82,7 @@ export function parseNotPeopleEvent(event: RelayEvent | null | undefined): NotPe
   if (typeof event.content !== "string" || event.content.length > 65536) return null;
   let body: unknown;
   try { body = JSON.parse(event.content); } catch { return null; }
-  if (!isFields(body) || body.v !== 1 || !Array.isArray(body.pubkeys)) return null;
+  if (!isObject(body) || body.v !== 1 || !Array.isArray(body.pubkeys)) return null;
   const { pubkeys, shown = [] } = buildNotPeoplePayload(body);
   return { pubkey: event.pubkey, id: typeof event.id === "string" ? event.id : "", createdAt: event.created_at, pubkeys, shown };
 }
@@ -99,7 +100,7 @@ export function resolveNotPeople(events: readonly RelayEvent[], { roster = null,
   if (!roster) return { hidden: new Set(), lists: new Map(), applied: false };
   const trusted = new Set([...rosterAdmins(roster), ...hexSet(authorities)]);
   const latest = new Map<string, { event: RelayEvent; list: NotPeopleList }>();
-  for (const e of Array.isArray(events) ? events : []) {
+  for (const e of list(events)) {
     if (!trusted.has(e?.pubkey)) continue;
     const list = parseNotPeopleEvent(e);
     if (list && newer(e, latest.get(e.pubkey)?.event)) latest.set(e.pubkey, { event: e, list });
@@ -178,14 +179,14 @@ function cleanName(value: unknown) {
 /** Latest kind 0 per author: Map pubkey -> { name?, picture?, isAgent?, bot? }. display_name wins, as in Buzz. */
 export function parseProfiles(events: readonly RelayEvent[]) {
   const latest = new Map<string, RelayEvent>();
-  for (const e of Array.isArray(events) ? events : []) {
+  for (const e of list(events)) {
     if (e?.kind !== PROFILE_KIND || !isHex(e.pubkey) || !Number.isInteger(e.created_at) || !Array.isArray(e.tags)) continue;
     if (newer(e, latest.get(e.pubkey))) latest.set(e.pubkey, e);
   }
   const out = new Map<string, ProfileInfo>();
   for (const [pubkey, e] of latest) {
-    let body: Fields = {};
-    try { const b = JSON.parse(e.content); if (isFields(b) && !Array.isArray(b)) body = b; } catch {}
+    let body: JsonObject = {};
+    try { const b = JSON.parse(e.content); if (isPlainObject(b)) body = b; } catch {}
     const name = cleanName(body.display_name) ?? cleanName(body.name);
     const picture = typeof body.picture === "string" && /^https:\/\//.test(body.picture) ? body.picture : undefined;
     const flagged = body.is_agent === true || body.isAgent === true;
@@ -211,9 +212,9 @@ export function detectBots({ pubkeys = [], roster = null, events = [], authoriti
     signals.get(pk)?.add(signal);
   };
   for (const m of roster ?? []) if (typeof m.role === "string" && BOT_ROLES.has(m.role.toLowerCase())) add(m.pubkey, "member-role");
-  const list = Array.isArray(events) ? events : [];
-  for (const [pk, p] of parseProfiles(list)) if (p.isAgent || p.bot) add(pk, "profile-flag");
-  for (const e of list) {
+  const found = list(events);
+  for (const [pk, p] of parseProfiles(found)) if (p.isAgent || p.bot) add(pk, "profile-flag");
+  for (const e of found) {
     if (!e || !Array.isArray(e.tags)) continue;
     if (isHex(e.pubkey) && hasOwnerAttestation(e)) add(e.pubkey, "owner-attestation");
     if (e.kind === AGENT_PROFILE_KIND && isHex(e.pubkey)) add(e.pubkey, "agent-profile");

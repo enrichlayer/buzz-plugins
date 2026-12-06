@@ -1,5 +1,6 @@
 import type { Observation } from "./readiness";
-import { isFields, isOneOf } from "./types";
+import { parseScopeMap, scopeMapText } from "./scope-map";
+import { isObject, isPlainObject, isOneOf } from "./standard/json";
 
 // ---- Linear: whether this person's Linear plugin has a working API key ----
 //
@@ -18,14 +19,14 @@ export interface LinearSeen {
   checkedAt: number;
 }
 /** A kept or reported Linear result, read from storage or a report: LINEAR_STATES and a finite checkedAt. */
-const isLinearSeen = (v: unknown): v is LinearSeen => isFields(v) && isOneOf(LINEAR_STATES, v.state) && typeof v.checkedAt === "number" && Number.isFinite(v.checkedAt);
+const isLinearSeen = (v: unknown): v is LinearSeen => isObject(v) && isOneOf(LINEAR_STATES, v.state) && typeof v.checkedAt === "number" && Number.isFinite(v.checkedAt);
 /** The summary linear/plugin.js records when no key is saved. */
 export const LINEAR_NO_KEY_SUMMARY = "Connect your Linear account.";
 export const LINEAR_KEY = "enrichlayer.hub:linearSeen";
 
 /** A report's `linear` entry as { state, checkedAt } (checkedAt unix seconds), or null. */
 export function parseLinearEntry(value: unknown): LinearSeen | null {
-  if (!isFields(value) || Array.isArray(value) || !isOneOf(LINEAR_STATES, value.state)) return null;
+  if (!isPlainObject(value) || !isOneOf(LINEAR_STATES, value.state)) return null;
   const c = value.checkedAt;
   return typeof c === "number" && Number.isInteger(c) && c > 0 && c < 1e11 ? { state: value.state, checkedAt: c } : null;
 }
@@ -39,14 +40,9 @@ export function linearStateOf(observation: Observation | null | undefined): Line
 
 /** The kept Linear result for one relay scope as { state, checkedAt } (ms), or null; one dated after now counts as absent. */
 export function readLinearSeen(raw: string | null, scope: string, now: number): LinearSeen | null {
-  try {
-    const all = JSON.parse(raw ?? "null");
-    const entry = isFields(all) && !Array.isArray(all) ? all[scope] : null;
-    return isLinearSeen(entry) && entry.checkedAt > 0 && entry.checkedAt <= now
-      ? { state: entry.state, checkedAt: entry.checkedAt } : null;
-  } catch {
-    return null;
-  }
+  const entry = parseScopeMap(raw)[scope];
+  return isLinearSeen(entry) && entry.checkedAt > 0 && entry.checkedAt <= now
+    ? { state: entry.state, checkedAt: entry.checkedAt } : null;
 }
 
 /** The later of the kept result and this window's observation (parseObservation), as { state, checkedAt } (ms), or null. */
@@ -57,15 +53,9 @@ export function nextLinearSeen(kept: LinearSeen | null, observation: Observation
 
 /** The stored map with this scope's result set; keeps the 8 most recently checked scopes. */
 export function writeLinearSeen(raw: string | null, scope: string, seen: LinearSeen) {
-  let all: Record<string, unknown> = {};
-  try {
-    const parsed = JSON.parse(raw ?? "null");
-    if (isFields(parsed) && !Array.isArray(parsed)) all = parsed;
-  } catch {}
+  const all = parseScopeMap(raw);
   all[scope] = { state: seen.state, checkedAt: seen.checkedAt };
-  const kept = Object.entries(all).filter((entry): entry is [string, LinearSeen] => isLinearSeen(entry[1]))
-    .sort(([, a], [, b]) => b.checkedAt - a.checkedAt).slice(0, 8);
-  return JSON.stringify(Object.fromEntries(kept));
+  return scopeMapText(all, isLinearSeen, (entry) => entry.checkedAt);
 }
 
 export const utcDate = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0, 10);

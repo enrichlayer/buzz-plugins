@@ -5,12 +5,13 @@ import {
   FAILURE_RETRY_MS, HANDOVER_MS, ICON_BYTES, ICON_SIDE, IMAGE_SIDE, IMAGE_TYPES, MAX_ICON_PIXELS, MAX_IMAGE_BYTES,
   MAX_IMAGE_PIXELS, MAX_REDIRECTS, MAX_SITE_ICONS, PAGE_IMAGE_BYTES, SITE_ICON_PATHS,
 } from "./constants";
-import { readsBytes, readsPages, type HostByteResponse, type UnfurlHost } from "./host";
+import { readsBytes, readsPages, type UnfurlHost } from "./host";
 import { settleWithin } from "./image-cache";
 import { downscaleImage, imageFits, imageSize } from "./images";
 import { publicUrl, siteKey, youtubeId } from "./links";
 import { fetchPage } from "./pages";
 import { builtInSiteIconHost } from "./site-icons";
+import type { HostByteResponse } from "./standard/host";
 import type {
   ImageBox, ImageCache, ImageOwner, MediaItem, Missing, PageEntry, PageRecord, PostEntry, PostRecord, RecordStore, SiteIconEntry,
 } from "./types";
@@ -26,6 +27,16 @@ type Held = { pending: Promise<Blob | null>; holders: number };
 export type PostView = PostEntry | Missing | undefined;
 /** What a page card can paint: a stored page, that it is missing, or nothing yet. */
 export type PageView = PageEntry | Missing | undefined;
+
+/**
+ * One kind of card's state: its stored records, its recent failures (retried after the time kept, in ms, and only
+ * in memory) and its refreshes in flight, each by key.
+ */
+type CardRecords<R extends PostEntry | PageEntry> = {
+  records: RecordStore<R>;
+  failures: Map<string, number>;
+  inflight: Map<string, Promise<R | Missing | undefined>>;
+};
 
 /** The apply() state the runtime is made from. */
 export interface RuntimeOptions {
@@ -63,10 +74,8 @@ export function createRuntime({ ctx, now, imageCache, store, pages, siteIcons, o
    * first frame. Icons are at most 128 px; at most MAX_SITE_ICONS are kept, the oldest revoked first.
    */
   const sessionIcons = new Map<string, string>();
-  const pageInflight = new Map<string, Promise<PageView>>();
-  const pageFailures = new Map<string, number>();
-  const inflight = new Map<string, Promise<PostView>>();
-  const failures = new Map<string, number>();
+  const postCards: CardRecords<PostEntry> = { records: store, failures: new Map(), inflight: new Map() };
+  const pageCards: CardRecords<PageEntry> = { records: pages, failures: new Map(), inflight: new Map() };
   /**
    * Image bytes are held only by what uses them now: a mounted card, or a page refresh reading them. Cards
    * mounted at the same time share one read; once the last one lets go, nothing in memory keeps the Blob, and
@@ -76,23 +85,55 @@ export function createRuntime({ ctx, now, imageCache, store, pages, siteIcons, o
   /** Cache writes in progress by URL, so a card mounting meanwhile reads the bytes once they are on disk. */
   const puts = new Map<string, Promise<void>>();
 
-  /** What the first render can paint: a stored record, a recent failure, or undefined. */
-  function readPost(id: string): PostView {
-    const record = store.get(id);
+  /** What a card's first render can paint: a stored record (marked most recently used), a recent failure, or undefined. */
+  function readCard<R extends PostEntry | PageEntry>({ records, failures }: CardRecords<R>, key: string): R | Missing | undefined {
+    const record = records.get(key);
     if (record) return record;
-    const until = failures.get(id);
+    const until = failures.get(key);
     if (until !== undefined && until > now()) return { missing: true };
-    failures.delete(id);
+    failures.delete(key);
     return undefined;
+  }
+
+  /**
+   * Null when no refresh of `key` is due (its stored record is fresh, or with none stored it failed a moment ago),
+   * else the refresh in flight, or undefined when there is none.
+   */
+  function runningRefresh<R extends PostEntry | PageEntry>(
+    { records, failures, inflight }: CardRecords<R>, key: string,
+  ): Promise<R | Missing | undefined> | null | undefined {
+    const stored = records.posts.get(key);
+    if (stored && !records.stale(stored)) return null;
+    const until = failures.get(key);
+    if (!stored && until !== undefined && until > now()) return null;
+    return inflight.get(key);
+  }
+
+  /**
+   * A refresh that could not reach its site: the stored record stays shown and waits another day before asking
+   * again (undefined: keep the current card); with none stored, the card is missing until FAILURE_RETRY_MS passes.
+   */
+  function refreshFailed<R extends PostEntry | PageEntry>(
+    { records, failures }: CardRecords<R>, key: string, stored: R | undefined,
+  ): Missing | undefined {
+    if (stored) {
+      records.set(key, { ...stored, checkedAt: now() });
+      return undefined;
+    }
+    failures.set(key, now() + FAILURE_RETRY_MS);
+    return { missing: true };
+  }
+
+  /** What the first render of a post card can paint (see readCard). */
+  function readPost(id: string): PostView {
+    return readCard(postCards, id);
   }
 
   /** Fetches a post at most once a day. Resolves to the record to show, or undefined to keep the current one. */
   function refreshPost(id: string): Promise<PostView> | null | undefined {
+    const running = runningRefresh(postCards, id);
+    if (running !== undefined) return running;
     const stored = store.posts.get(id);
-    if (stored && !store.stale(stored)) return null;
-    const until = failures.get(id);
-    if (!stored && until !== undefined && until > now()) return null;
-    if (inflight.has(id)) return inflight.get(id);
     const request = (async (): Promise<PostView> => {
       try {
         const post = await fetchPost(host(), id);
@@ -108,38 +149,25 @@ export function createRuntime({ ctx, now, imageCache, store, pages, siteIcons, o
         store.set(id, record);
         return record;
       } catch {
-        if (stored) {
-          // Keep the old card, and wait another day before asking again.
-          store.set(id, { ...stored, checkedAt: now() });
-          return undefined;
-        }
-        failures.set(id, now() + FAILURE_RETRY_MS);
-        return { missing: true };
+        return refreshFailed(postCards, id, stored);
       } finally {
-        inflight.delete(id);
+        postCards.inflight.delete(id);
       }
     })();
-    inflight.set(id, request);
+    postCards.inflight.set(id, request);
     return request;
   }
 
-  /** What a page card's first render can paint: a stored page, a recent failure, or undefined. */
+  /** What the first render of a page card can paint (see readCard). */
   function readStoredPage(key: string): PageView {
-    const record = pages.get(key);
-    if (record) return record;
-    const until = pageFailures.get(key);
-    if (until !== undefined && until > now()) return { missing: true };
-    pageFailures.delete(key);
-    return undefined;
+    return readCard(pageCards, key);
   }
 
   /** Reads a page's fields at most once a day, then its image and icon so the card knows their size before it shows. */
   function refreshPage(key: string): Promise<PageView> | null | undefined {
+    const running = runningRefresh(pageCards, key);
+    if (running !== undefined) return running;
     const stored = pages.posts.get(key);
-    if (stored && !pages.stale(stored)) return null;
-    const until = pageFailures.get(key);
-    if (!stored && until !== undefined && until > now()) return null;
-    if (pageInflight.has(key)) return pageInflight.get(key);
     // The bytes this refresh reads stay held until the card can take them over (see handOver).
     const holds: Hold[] = [];
     let handedOver = false;
@@ -181,19 +209,13 @@ export function createRuntime({ ctx, now, imageCache, store, pages, siteIcons, o
         handedOver = true;
         return record;
       } catch {
-        if (stored) {
-          // Keep the old card, and wait another day before asking again.
-          pages.set(key, { ...stored, checkedAt: now() });
-          return undefined;
-        }
-        pageFailures.set(key, now() + FAILURE_RETRY_MS);
-        return { missing: true };
+        return refreshFailed(pageCards, key, stored);
       } finally {
-        pageInflight.delete(key);
+        pageCards.inflight.delete(key);
         if (!handedOver) for (const hold of holds) hold.release();
       }
     })();
-    pageInflight.set(key, request);
+    pageCards.inflight.set(key, request);
     return request;
   }
 

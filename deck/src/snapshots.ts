@@ -4,12 +4,17 @@ import type { Host } from "@buzz/author";
 import type { DeckController } from "./controller";
 import { TOPICS } from "./topics";
 import type { Observation } from "./types";
-import { fieldOf } from "./values";
+import { fieldOf, parseJson } from "./standard/json";
 
 /** A topic's observation and, when the refresh was not acknowledged, the warning shown with it. */
 export type TopicSnapshot = { data: Observation; warning: string | null };
 /** A failed read that names the runtime problem behind it (the daemon disconnected, or its handshake timed out). */
 export type RuntimeError = Error & { runtimeProblem?: string };
+/** The runtime problem a failed read names (readTopicSnapshot's RuntimeError); any other failure names none. */
+export function runtimeProblemOf(error: unknown): string | undefined {
+  const problem = fieldOf(error, "runtimeProblem");
+  return typeof problem === "string" ? problem : undefined;
+}
 /** el-deckd's status: whether it runs, its live connection's readiness or error, and its self-update. */
 type DaemonStatus = {
   running?: boolean;
@@ -78,7 +83,7 @@ export async function readTopicSnapshot(controller: DeckController, topic: strin
     }
     const delivered = controller.snapshot().aggregate?.topics?.[topic];
     const generatedAt = delivered?.generatedAt == null ? NaN : new Date(delivered.generatedAt).getTime();
-    if (!/^request refresh timed out after \d+ms$/.test(fieldOf(error, "message") ?? "") || !delivered ||
+    if (!/^request refresh timed out after \d+ms$/.test(String(fieldOf(error, "message") ?? "")) || !delivered ||
       !Number.isFinite(generatedAt) || (topic === "fleet" && generatedAt < Date.now() - 60000) || generatedAt > Date.now() + 5000) throw error;
     warning = `The refresh acknowledgement timed out. Showing the latest ${title} observation. Check the source time before acting.`;
   }
@@ -104,7 +109,7 @@ export async function readRuntimeStatus(host: Host): Promise<RuntimeStatus | nul
   // Only a successful status response can establish that the daemon is stopped.
   try {
     // el-deckd status --json: checked field by field below, as it always was.
-    const status = JSON.parse(await host.runCommand("daemon-status")) as DaemonStatus | null;
+    const status = parseJson(await host.runCommand("daemon-status")) as DaemonStatus | null;
     if (typeof status?.running !== "boolean") return null;
     let service = "stopped";
     if (status.running) {
@@ -114,7 +119,8 @@ export async function readRuntimeStatus(host: Host): Promise<RuntimeStatus | nul
     }
     const update = status.live?.selfUpdate;
     const revision = (value: unknown): string | null => typeof value === "string" && /^[a-f0-9]{40}$/i.test(value) ? value.slice(0, 12) : null;
-    return { service, phase: Object.hasOwn(UPDATE_PHASES, update?.phase) ? update?.phase : null,
+    const phase = update?.phase;
+    return { service, phase: phase !== undefined && Object.hasOwn(UPDATE_PHASES, phase) ? phase : null,
       installed: revision(update?.installedSha), target: revision(update?.targetSha) };
   } catch { return null; }
 }

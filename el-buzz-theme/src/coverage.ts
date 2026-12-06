@@ -59,7 +59,7 @@ export function auditThemeTokenCoverage(host: Readonly<Record<string, string>>, 
     if (Object.hasOwn(directTokens, name)) { result.direct.push(name); continue; }
     if (INTENTIONAL_STOCK.test(name)) { result.intentional.push(name); continue; }
     const seen = new Set<string>();
-    let classification: "inherited" | "intentional" | null = null;
+    let classification: "inherited" | "intentional" | undefined;
     function walk(current: string): void {
       if (classification || seen.has(current)) return;
       seen.add(current);

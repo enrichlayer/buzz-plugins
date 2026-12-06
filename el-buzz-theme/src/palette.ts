@@ -32,6 +32,15 @@ export function parseAccent(value: unknown): string {
   return ACCENT_CHOICES.some((option) => option.value === choice) ? choice : SAGE;
 }
 
+// The two mixes every ramp and status role is made of: a color over a base (transparent by default), and a color
+// lifted toward white.
+function mix(color: string, percent: number, base = "transparent"): string {
+  return `color-mix(in srgb, ${color} ${percent}%, ${base})`;
+}
+function lift(color: string, percent: number): string {
+  return `color-mix(in srgb, ${color}, white ${percent}%)`;
+}
+
 // Text on a filled accent stays readable: dark ink on light accents, white on dark ones.
 function contrastInk(color: string): string {
   const [r, g, b] = [1, 3, 5].map((i) => {
@@ -75,8 +84,7 @@ const NEUTRAL_TOKENS: Tokens = {
 
 // One accent ramp from one color, mixed toward the page and toward white.
 function accentTokens(color: string): Tokens {
-  const on = (percent: number) => `color-mix(in srgb, ${color} ${percent}%, ${PAGE})`;
-  const lift = (percent: number) => `color-mix(in srgb, ${color}, white ${percent}%)`;
+  const on = (percent: number) => mix(color, percent, PAGE);
   const ink = contrastInk(color);
   return {
     "--accent-1": on(6),
@@ -88,19 +96,19 @@ function accentTokens(color: string): Tokens {
     "--accent-7": on(56),
     "--accent-8": on(72),
     "--accent-9": color,
-    "--accent-10": lift(12),
-    "--accent-11": lift(35),
-    "--accent-12": lift(80),
+    "--accent-10": lift(color, 12),
+    "--accent-11": lift(color, 35),
+    "--accent-12": lift(color, 80),
     "--accent-contrast": ink,
     "--accent-ink": ink,
     "--accent-pressed": on(84),
-    "--accent-link": lift(35),
-    "--accent-link-hover": lift(55),
-    "--accent-overlay": `color-mix(in srgb, ${color} 24%, transparent)`,
-    "--accent-overlay-hover": `color-mix(in srgb, ${color} 32%, transparent)`,
-    "--accent-overlay-soft": `color-mix(in srgb, ${color} 16%, transparent)`,
-    "--accent-overlay-quiet": `color-mix(in srgb, ${color} 10%, transparent)`,
-    "--accent-overlay-highlight": `color-mix(in srgb, ${PINK} 22%, transparent)`,
+    "--accent-link": lift(color, 35),
+    "--accent-link-hover": lift(color, 55),
+    "--accent-overlay": mix(color, 24),
+    "--accent-overlay-hover": mix(color, 32),
+    "--accent-overlay-soft": mix(color, 16),
+    "--accent-overlay-quiet": mix(color, 10),
+    "--accent-overlay-highlight": mix(PINK, 22),
   };
 }
 
@@ -165,8 +173,6 @@ export const THEME_COLOR_OPTIONS: readonly Readonly<{ id: ThemeColorId; label: s
 // so the declaration count and the coverage audit are unchanged.
 export function themeColorTokens(colors: ThemeColors = {}): Tokens {
   const tokens: Tokens = {};
-  const mix = (color: string, percent: number, base = "transparent") => `color-mix(in srgb, ${color} ${percent}%, ${base})`;
-  const lift = (color: string, percent: number) => `color-mix(in srgb, ${color}, white ${percent}%)`;
   if (colors.focus) tokens["--border-focus"] = colors.focus;
   const success = colors.success;
   if (success) Object.assign(tokens, {
@@ -181,13 +187,16 @@ export function themeColorTokens(colors: ThemeColors = {}): Tokens {
     "--affordance-call-join": success, "--affordance-call-join-hover": lift(success, 15),
   });
   const warning = colors.warning;
-  if (warning) Object.assign(tokens, {
-    "--text-warning": warning, "--border-warning": warning,
-    "--affordance-warning": mix(warning, 20),
-    "--icon-status-progress": warning, "--status-away": warning,
-    "--surface-find-match": warning, "--surface-search-match": warning,
-    "--text-search-match": contrastInk(warning), "--text-on-find-match": contrastInk(warning),
-  });
+  if (warning) {
+    const ink = contrastInk(warning);
+    Object.assign(tokens, {
+      "--text-warning": warning, "--border-warning": warning,
+      "--affordance-warning": mix(warning, 20),
+      "--icon-status-progress": warning, "--status-away": warning,
+      "--surface-find-match": warning, "--surface-search-match": warning,
+      "--text-search-match": ink, "--text-on-find-match": ink,
+    });
+  }
   const danger = colors.danger;
   if (danger) Object.assign(tokens, {
     "--text-danger": lift(danger, 15), "--text-call-leave": lift(danger, 15),

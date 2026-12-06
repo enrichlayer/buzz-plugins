@@ -19,7 +19,7 @@ const KEYWORDS = new Set((
 
 export function syntaxTokens(code: string, language: string): SyntaxToken[] {
   const normalized = String(language).toLowerCase();
-  const grammar = Object.hasOwn(LANGUAGES, normalized) ? LANGUAGES[normalized] : null;
+  const grammar = Object.hasOwn(LANGUAGES, normalized) ? LANGUAGES[normalized] : undefined;
   // A long pasted/generated block remains readable without expensive token DOM.
   if (!grammar || code.length > 50_000) return [{ text: code, kind: "plain" }];
   if (grammar === "diff") return code.match(/[^\n]*\n|[^\n]+$/g)?.map((text): SyntaxToken => ({

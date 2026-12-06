@@ -1,7 +1,7 @@
 // "For you": what changed on the person's assigned issues since they last caught up.
 import { formatSpan } from "./journey";
 import type { Issue } from "./types";
-import { isObject } from "./types";
+import { isObject } from "./standard/json";
 
 /** Each assigned issue's state name when the person caught up `at` (CAUGHT_UP_STATES_STORAGE); stored, so unchecked. */
 export interface CaughtUpStates {

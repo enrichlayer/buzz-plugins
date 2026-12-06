@@ -38,7 +38,8 @@ export function inFactoryCommunity<Connection extends RelayScope>(connection: Co
 }
 
 export function parseFactoryNotice(message: FactoryMessage): FactoryNotice | null {
-  if (!FACTORY_CHANNELS.has(message?.channelId) || (message.signerId ?? message.authorId) !== FACTORY_SIGNER) return null;
+  const channelId = message?.channelId;
+  if (channelId === undefined || !FACTORY_CHANNELS.has(channelId) || (message.signerId ?? message.authorId) !== FACTORY_SIGNER) return null;
   const raw = message.sourceContent ?? message.content;
   if (typeof raw !== "string" || raw.length > 24000) return null;
   const lines = raw.trim().split(/\r?\n/);

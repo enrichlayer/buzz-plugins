@@ -407,9 +407,7 @@
         "[data-factory-notice] time": 1
       },
       "storage-keys": {
-        "el.readiness.v1:machine:*": 1,
-        "enrichlayer.operator.last-daemon-read": 2,
-        "enrichlayer.operator.mr-project": 2
+        "el.readiness.v1:machine:*": 1
       },
       "style-in-render": {
         "<style> rendered by a component": 1
@@ -693,7 +691,7 @@
         "font-family: \"Enrich Layer Work Sans\", ui-sans-serif, system-ui, sans-serif": 2
       },
       "host-controls": {
-        "<button>": 13,
+        "<button>": 12,
         "<input>": 1
       },
       "host-markers": {
@@ -802,7 +800,7 @@
         "font: Inter,system-ui,sans-serif": 1
       },
       "host-controls": {
-        "<button>": 40,
+        "<button>": 38,
         "<input>": 3,
         "<select>": 2,
         "<textarea>": 1
@@ -815,7 +813,7 @@
         "position: fixed": 1
       },
       "readable-source": {
-        "src/markdown-parser.js: minified line": 2
+        "src/standard/markdown-parser.js: minified line": 2
       },
       "scoped-styles": {
         ":root:root:root:root [role=tab] .el-agent-avatar": 1,
@@ -1016,7 +1014,7 @@
         "font: system-ui": 6
       },
       "host-controls": {
-        "<button>": 4,
+        "<button>": 3,
         "<input>": 1,
         "<select>": 1,
         "<textarea>": 1
@@ -1026,7 +1024,7 @@
         "showModal()": 1
       },
       "readable-source": {
-        "src/markdown-parser.js: minified line": 2
+        "src/standard/markdown-parser.js: minified line": 2
       },
       "tokens": {
         "--accent-10": 2,

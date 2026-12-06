@@ -12,7 +12,6 @@ type Queries<Name extends keyof QueryData> = { [K in Name]: Query<QueryData[K]> 
 export const API = "https://api.linear.app/graphql";
 export const KEY_STORAGE = "enrichlayer.linear.api-key.v1";
 export const KEYCHAIN_CREDENTIAL = "macos-keychain:v1";
-export const ISSUE_URL = /^https:\/\/linear\.app\/[^/]+\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:[/?#]|$)/;
 
 export const ISSUE_FIELDS =
   "id identifier title url priorityLabel updatedAt sortOrder state { id name type position } team { id key name } project { name } assignee { id displayName } labels(first: 5) { nodes { name } }";

@@ -162,14 +162,3 @@ export interface QueryData {
 export type BrowseQuery = "assigned" | "teamIssues" | "search";
 /** A browse read's data, any of the three. */
 export type BrowseData = QueryData[BrowseQuery];
-
-/** A plain object read from JSON (storage, the network, a native helper): its fields still unknown. */
-export type JsonObject = Record<string, unknown>;
-
-/** Whether a value is an object (arrays included), so its fields can be read. */
-export function isObject(value: unknown): value is JsonObject {
-  return typeof value === "object" && value !== null;
-}
-
-/** A field of a value that may be an object (an error, stored JSON): its value, or undefined, as `value?.[key]` reads it. */
-export const fieldOf = (value: unknown, key: string): unknown => (isObject(value) ? value[key] : undefined);

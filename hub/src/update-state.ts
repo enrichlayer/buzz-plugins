@@ -1,4 +1,5 @@
-import type { GitSourceAnswer, PluginInstaller, UpdateSnapshot } from "./host-types";
+import type { HubInstaller } from "./host-types";
+import type { GitSourceAnswer, UpdateSnapshot } from "./standard/host";
 import type { InstallOrigin, SourceInfo, UpdateVerdict } from "./types";
 import { TEAM_REPOSITORY } from "./catalog";
 import { scpRepositoryRe } from "./validation";
@@ -92,7 +93,7 @@ const REVISION_RE = /^[0-9a-f]{7,64}$/;
 export const shortRevision = (v: unknown) => (typeof v === "string" && REVISION_RE.test(v.toLowerCase()) ? v.toLowerCase().slice(0, REVISION_CHARS) : undefined);
 
 /** The update snapshot, or null when this Buzz has no update checker for plugins. Never throws. */
-export function readUpdateSnapshot(installer: PluginInstaller | null | undefined): UpdateSnapshot | null {
+export function readUpdateSnapshot(installer: HubInstaller | null | undefined): UpdateSnapshot | null {
   try {
     const s = installer?.updates?.getSnapshot?.();
     return s && typeof s === "object" ? s : null;
@@ -109,7 +110,7 @@ export function sameRevision(a: unknown, b: unknown) {
 }
 
 /** Installed revision digest from getInstallationArtifactHash, or undefined. Never throws. */
-export function readRevision(installer: PluginInstaller | null | undefined, id: string) {
+export function readRevision(installer: HubInstaller | null | undefined, id: string) {
   try {
     const r = installer?.getInstallationArtifactHash?.(id);
     return r?.status === "available" && typeof r.sha256 === "string" && /^[0-9a-f]{64}$/.test(r.sha256) ? r.sha256 : undefined;
@@ -119,13 +120,13 @@ export function readRevision(installer: PluginInstaller | null | undefined, id: 
 }
 
 /** Saved source kind ("git" | "url" | "folder" | "bundled" | ...) or undefined. Never throws. */
-export function readSource(installer: PluginInstaller | null | undefined, id: string) {
+export function readSource(installer: HubInstaller | null | undefined, id: string) {
   const s = readSourceInfo(installer, id);
   return s.kind;
 }
 
 /** { kind?, details? }: details only when the host returns the saved git source object. Never throws. */
-export function readSourceInfo(installer: PluginInstaller | null | undefined, id: string): SourceInfo {
+export function readSourceInfo(installer: HubInstaller | null | undefined, id: string): SourceInfo {
   try {
     const s = installer?.getInstallationSource?.(id);
     if (typeof s === "string") return { kind: s };

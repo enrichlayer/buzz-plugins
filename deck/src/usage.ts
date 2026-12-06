@@ -1,11 +1,14 @@
 // The usage topic's accounts, whitelisted for display: the legacy projection and the canonical capacity contract.
-import type { CapacityContract, LegacyUsage } from "./types";
-import { list, number, text } from "./values";
+import type { CapacityContract, LedgerPeriod, LegacyUsage } from "./types";
+import { list } from "./standard/json";
+import { number, text } from "./values";
 
 export const ACCOUNT_STATES = new Set([
   "available", "auth-required", "auth-expired", "stale", "credits-exhausted",
   "rate-limited", "unreachable", "unsupported",
 ]);
+/** A ledger period's calls and tokens, each a finite number or null. */
+const ledgerPeriod = (period: LedgerPeriod | null | undefined) => ({ calls: number(period?.calls), ctx: number(period?.ctx), output: number(period?.output) });
 /** Whitelist the credential-free account projection; never render raw rows. */
 export function usageAccounts(snapshot: LegacyUsage | null | undefined) {
   return list(snapshot?.accounts).flatMap((account) => {
@@ -41,8 +44,8 @@ export function usageAccounts(snapshot: LegacyUsage | null | undefined) {
         })),
       } : null,
       ledger: account.ledger ? {
-        today: { calls: number(account.ledger.today?.calls), ctx: number(account.ledger.today?.ctx), output: number(account.ledger.today?.output) },
-        d7: { calls: number(account.ledger.d7?.calls), ctx: number(account.ledger.d7?.ctx), output: number(account.ledger.d7?.output) },
+        today: ledgerPeriod(account.ledger.today),
+        d7: ledgerPeriod(account.ledger.d7),
         lastAt: text(account.ledger.lastAt, 100),
         exhausted: account.ledger.exhausted ? { at: text(account.ledger.exhausted.at, 100), trigger: text(account.ledger.exhausted.trigger, 200) } : null,
       } : null,

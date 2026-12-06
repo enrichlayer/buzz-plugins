@@ -2,7 +2,7 @@ import type { Company, CompanyProfile, JsonRecord, ProfileSection, SectionItem, 
 import { companyDomain, companySize } from "./api";
 import { AGENT_MAX_POSTS, AGENT_MAX_SERIES } from "./constants";
 import { parseCompanyQuery } from "./identifiers";
-import { finite, isRecord, list } from "./json";
+import { isFiniteNumber, isObject, list } from "./standard/json";
 import { AGENT_NOISE, agentSafeRecord, arr, capital, count, formatDate, join, locationText, postsNewestFirst, prune, str, truthy, withText, withUrl, words } from "./profile";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -16,24 +16,24 @@ export const COMPANY_SOCIAL_LINKS: ReadonlyArray<readonly [string, "twitterUrl" 
 type CompanySize = CompanyProfile["companySize"];
 /** The employee count in companySize, read by its key's shape (employeeCount…, not a series), or null. */
 export function companyEmployeeCount(size: unknown): number | null {
-  if (!isRecord(size)) return null;
-  const found = Object.entries(size).find((field): field is [string, number] => /^employeeCount/i.test(field[0]) && !/OverTime$/i.test(field[0]) && finite(field[1]));
+  if (!isObject(size)) return null;
+  const found = Object.entries(size).find((field): field is [string, number] => /^employeeCount/i.test(field[0]) && !/OverTime$/i.test(field[0]) && isFiniteNumber(field[1]));
   return found ? found[1] : null;
 }
 /** "11–50 employees", "10,001+ employees" from companySize.range; "" when absent. */
 function sizeRangeText(size: CompanySize) {
   const [low, high] = arr(size?.range);
-  if (!finite(low)) return "";
-  return finite(high) ? `${low.toLocaleString("en-US")}–${high.toLocaleString("en-US")} employees` : `${low.toLocaleString("en-US")}+ employees`;
+  if (!isFiniteNumber(low)) return "";
+  return isFiniteNumber(high) ? `${low.toLocaleString("en-US")}–${high.toLocaleString("en-US")} employees` : `${low.toLocaleString("en-US")}+ employees`;
 }
 /** A dated series ({ date, value }), oldest first, numbers only. */
 export function seriesPoints(items: unknown): SeriesPoint[] {
-  return list(items).map((x) => { const point: JsonRecord = isRecord(x) ? x : {}; return { date: str(point.date), value: typeof point.value === "string" ? Number(point.value) : point.value }; })
-    .filter((x): x is SeriesPoint => Boolean(x.date) && finite(x.value)).sort((a, b) => a.date.localeCompare(b.date));
+  return list(items).map((x) => { const point: JsonRecord = isObject(x) ? x : {}; return { date: str(point.date), value: typeof point.value === "string" ? Number(point.value) : point.value }; })
+    .filter((x): x is SeriesPoint => Boolean(x.date) && isFiniteNumber(x.value)).sort((a, b) => a.date.localeCompare(b.date));
 }
-const percent = (rate: unknown) => (finite(rate) ? `${rate > 0 ? "+" : ""}${(Math.abs(rate) <= 1 ? rate * 100 : rate).toFixed(1).replace(/\.0$/, "")}%` : "");
-const usd = (n: unknown) => (finite(n) ? `$${n >= 1e9 ? `${(n / 1e9).toFixed(1).replace(/\.0$/, "")}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M` : Math.round(n).toLocaleString("en-US")}` : "");
-const money = (n: unknown, currency: unknown) => (!finite(n) ? "" : !str(currency) || /^usd$/i.test(str(currency)) ? usd(n) : `${Math.round(n).toLocaleString("en-US")} ${str(currency)}`);
+const percent = (rate: unknown) => (isFiniteNumber(rate) ? `${rate > 0 ? "+" : ""}${(Math.abs(rate) <= 1 ? rate * 100 : rate).toFixed(1).replace(/\.0$/, "")}%` : "");
+const usd = (n: unknown) => (isFiniteNumber(n) ? `$${n >= 1e9 ? `${(n / 1e9).toFixed(1).replace(/\.0$/, "")}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M` : Math.round(n).toLocaleString("en-US")}` : "");
+const money = (n: unknown, currency: unknown) => (!isFiniteNumber(n) ? "" : !str(currency) || /^usd$/i.test(str(currency)) ? usd(n) : `${Math.round(n).toLocaleString("en-US")} ${str(currency)}`);
 /** "SERIES_B" → "Series B", "SEED" → "Seed". */
 const roundName = (type: unknown) => capital(str(type).replace(/_/g, " ").toLowerCase().replace(/\b([a-z])\b/g, (letter) => letter.toUpperCase()));
 /** An industry as a company or a related company lists it. */
@@ -78,7 +78,7 @@ export function companyProfileSections(profile: CompanyProfile | null | undefine
   if (str(p.description)) sections.push({ title: "About", text: str(p.description) });
 
   const details = [
-    finite(p.foundedYear) || str(p.foundedYear) ? { title: "Founded", subtitle: String(p.foundedYear).trim() } : null,
+    isFiniteNumber(p.foundedYear) || str(p.foundedYear) ? { title: "Founded", subtitle: String(p.foundedYear).trim() } : null,
     str(p.companyType) ? { title: "Type", subtitle: capital(words([p.companyType]).join("").toLowerCase()) } : null,
     p.stock && str(p.stock.tickerSymbol) ? { title: "Stock", subtitle: join(str(p.stock.exchange) ? `${str(p.stock.exchange)}: ${str(p.stock.tickerSymbol)}` : str(p.stock.tickerSymbol), formatDate(p.stock.ipoDate) ? `IPO ${formatDate(p.stock.ipoDate)}` : "") } : null,
     ...arr(p.naicsCodes).filter(truthy).filter((x) => str(x.code) || str(x.title)).map((x) => ({ title: "NAICS", subtitle: join(str(x.code), str(x.title)) })),
@@ -97,7 +97,7 @@ export function companyProfileSections(profile: CompanyProfile | null | undefine
   const employees = companyEmployeeCount(p.companySize);
   const headcount = seriesPoints(p.companySize?.employeeCountOverTime);
   const growth: NonNullable<CompanyProfile["headcountGrowthMetrics"]> = p.headcountGrowthMetrics ?? {};
-  const headline = join(finite(employees) ? count(employees, "employee") : sizeRangeText(p.companySize),
+  const headline = join(isFiniteNumber(employees) ? count(employees, "employee") : sizeRangeText(p.companySize),
     percent(growth.annualGrowthRate) ? `${percent(growth.annualGrowthRate)} in a year` : "", percent(growth.quarterlyGrowthRate) ? `${percent(growth.quarterlyGrowthRate)} in a quarter` : "",
     capital(str(growth.trend).replace(/_/g, " ").toLowerCase()));
   if (headline || headcount.length > 1) sections.push({ title: "Headcount", ...(headline ? { text: headline } : {}), ...(headcount.length > 1 ? { series: headcount } : {}) });
@@ -113,7 +113,7 @@ export function companyProfileSections(profile: CompanyProfile | null | undefine
   if (fundingLine || rounds.length) sections.push({ title: "Funding", ...(fundingLine ? { text: fundingLine } : {}), ...(rounds.length ? { items: rounds, limit: 5 } : {}) });
 
   type Deal = Readonly<{ company?: Readonly<{ name?: unknown }> | null; announcedDate?: unknown; priceUsd?: unknown; price?: unknown; currency?: unknown }>;
-  const deal = (d: Deal | null | undefined, verb: string): SectionItem | null => (d && str(d.company?.name) ? { title: str(d.company?.name), subtitle: verb, meta: join(formatDate(d.announcedDate), money(d.priceUsd ?? d.price, finite(d.priceUsd) ? "USD" : d.currency)) } : null);
+  const deal = (d: Deal | null | undefined, verb: string): SectionItem | null => (d && str(d.company?.name) ? { title: str(d.company?.name), subtitle: verb, meta: join(formatDate(d.announcedDate), money(d.priceUsd ?? d.price, isFiniteNumber(d.priceUsd) ? "USD" : d.currency)) } : null);
   add("Acquisitions", [deal(p.acquisitions?.acquiredBy, "Acquired this company"), ...arr(p.acquisitions?.acquired).map((d) => deal(d, "Acquired"))], { limit: 5 });
   add("Exits", arr(p.exits).map((x) => ({ title: str(x?.company?.name) })), { limit: 5 });
 
@@ -128,10 +128,10 @@ export function companyProfileSections(profile: CompanyProfile | null | undefine
   add("Posts", postsNewestFirst(p.activities?.posts).map((x) => ({ title: str(x.title), meta: join(formatDate(x.publishedDate), count(x.likes, "like"), count(x.comments, "comment")) })), { collapsed: true });
 
   const followers: NonNullable<NonNullable<CompanyProfile["socialPresence"]>["followers"]> = p.socialPresence?.followers ?? {};
-  const followerTotal = finite(followers.total) ? followers.total : Object.values(followers).find(finite);
+  const followerTotal = isFiniteNumber(followers.total) ? followers.total : Object.values(followers).find(isFiniteNumber);
   const followerSeries = seriesPoints(p.socialPresence?.followerCountOverTime);
-  if (finite(followerTotal) || followerSeries.length > 1) {
-    sections.push({ title: "Followers", ...(finite(followerTotal) ? { text: count(followerTotal, "follower") } : {}), ...(followerSeries.length > 1 ? { series: followerSeries } : {}) });
+  if (isFiniteNumber(followerTotal) || followerSeries.length > 1) {
+    sections.push({ title: "Followers", ...(isFiniteNumber(followerTotal) ? { text: count(followerTotal, "follower") } : {}), ...(followerSeries.length > 1 ? { series: followerSeries } : {}) });
   }
   return sections;
 }
@@ -152,18 +152,18 @@ export function agentCompany(profile: CompanyProfile | null | undefined, company
   const s = companyProfileSummary(profile, company);
   const dropPages = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(dropPages);
-    if (isRecord(value)) return dropPagesIn(value);
+    if (isObject(value)) return dropPagesIn(value);
     return typeof value === "string" && /^(?:https?:\/\/)?[^/\s]+\/(?:in|company|school|showcase)\//i.test(value.trim()) ? undefined : value;
   };
   const dropPagesIn = (record: JsonRecord): JsonRecord => Object.fromEntries(Object.entries(record).map(([key, child]) => [key, dropPages(child)]));
   const p = dropPagesIn(agentSafeRecord(profile ?? {}));
   const activities = p.activities;
-  const posts = postsNewestFirst(isRecord(activities) ? activities.posts : undefined);
+  const posts = postsNewestFirst(isObject(activities) ? activities.posts : undefined);
   if (activities) p.activities = { ...activities, posts: posts.slice(0, AGENT_MAX_POSTS) };
   // p has a companySize only when the profile has one.
   if (p.companySize) p.companySize = agentCompanySize(profile?.companySize);
   if (p.socialPresence) {
-    const presence: JsonRecord = isRecord(p.socialPresence) ? p.socialPresence : {};
+    const presence: JsonRecord = isObject(p.socialPresence) ? p.socialPresence : {};
     p.socialPresence = { followers: presence.followers, followerCountOverTime: newestPoints(presence.followerCountOverTime, AGENT_MAX_SERIES) };
   }
   return prune({ name: s.name, website: s.website, industry: s.industry, location: s.location, size: s.size, profile: p,

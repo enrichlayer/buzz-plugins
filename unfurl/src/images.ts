@@ -1,6 +1,6 @@
 // Image bytes: decoded size from the header alone, animation, and the smaller copy that is kept and shown.
 import { ANIMATED_KEEP_BYTES, ENCODE_QUALITY, ICON_SIDE } from "./constants";
-import { isInteger } from "./json";
+import { isInteger } from "./standard/json";
 
 /** An image's decoded size. */
 export type ImageDimensions = { width: number; height: number };
@@ -8,6 +8,13 @@ export type ImageDimensions = { width: number; height: number };
 /** A side length in pixels: a positive integer up to 20,000, or null. */
 export function dimension(value: unknown): number | null {
   return isInteger(value) && value > 0 && value <= 20_000 ? value : null;
+}
+
+/** A size whose two sides are each a dimension, or null. */
+export function knownSize(width: unknown, height: unknown): ImageDimensions | null {
+  const side = dimension(width);
+  const otherSide = dimension(height);
+  return side && otherSide ? { width: side, height: otherSide } : null;
 }
 
 /** Whether image bytes name a size within `maxPixels`: an unknown size never passes. */
@@ -23,17 +30,16 @@ export function imageSize(bytes: Uint8Array): ImageDimensions | null {
   const le16 = (i: number) => bytes[i] | bytes[i + 1] << 8;
   const le24 = (i: number) => bytes[i] | bytes[i + 1] << 8 | bytes[i + 2] << 16;
   const be32 = (i: number) => (bytes[i] << 24 >>> 0) + (bytes[i + 1] << 16) + (bytes[i + 2] << 8) + bytes[i + 3];
-  const size = (width: number, height: number) => dimension(width) && dimension(height) ? { width, height } : null;
-  if (at(0, 24) && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return size(be32(16), be32(20));
+  if (at(0, 24) && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return knownSize(be32(16), be32(20));
   if (at(0, 10) && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return gifSize(bytes, le16);
   if (at(0, 30) && String.fromCharCode(...bytes.subarray(0, 4)) === "RIFF" && String.fromCharCode(...bytes.subarray(8, 12)) === "WEBP") {
     const chunk = String.fromCharCode(...bytes.subarray(12, 16));
-    if (chunk === "VP8X") return size(le24(24) + 1, le24(27) + 1);
+    if (chunk === "VP8X") return knownSize(le24(24) + 1, le24(27) + 1);
     if (chunk === "VP8L") {
       const bits = bytes[21] | bytes[22] << 8 | bytes[23] << 16 | bytes[24] << 24;
-      return size((bits & 0x3fff) + 1, (bits >> 14 & 0x3fff) + 1);
+      return knownSize((bits & 0x3fff) + 1, (bits >> 14 & 0x3fff) + 1);
     }
-    if (chunk === "VP8 ") return size(le16(26) & 0x3fff, le16(28) & 0x3fff);
+    if (chunk === "VP8 ") return knownSize(le16(26) & 0x3fff, le16(28) & 0x3fff);
     return null;
   }
   if (at(0, 4) && bytes[0] === 0xff && bytes[1] === 0xd8) {
@@ -42,7 +48,7 @@ export function imageSize(bytes: Uint8Array): ImageDimensions | null {
       if (bytes[i] !== 0xff) return null;
       const marker = bytes[i + 1];
       if (marker === 0xff) { i++; continue; }
-      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return size(be16(i + 7), be16(i + 5));
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return knownSize(be16(i + 7), be16(i + 5));
       if (marker === 0xd8 || marker >= 0xd0 && marker <= 0xd7 || marker === 0x01) { i += 2; continue; }
       i += 2 + be16(i + 2);
     }
@@ -75,7 +81,7 @@ function gifSize(bytes: Uint8Array, le16: (i: number) => number): ImageDimension
       break;
     }
   }
-  return dimension(width) && dimension(height) ? { width, height } : null;
+  return knownSize(width, height);
 }
 
 /** Whether image bytes are an animated GIF (a looping-extension block) or an animated WebP (VP8X animation flag). */

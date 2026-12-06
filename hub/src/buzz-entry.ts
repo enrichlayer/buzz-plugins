@@ -1,15 +1,16 @@
-import type { BuzzEntry, Fields, LastReport, RelayEvent, ReportPluginEntry, SilentResult, StatusPayload, StatusReport } from "./types";
+import type { BuzzEntry, LastReport, RelayEvent, ReportPluginEntry, SilentResult, StatusPayload, StatusReport } from "./types";
 import { parseLinearEntry } from "./linear";
 import { MOBILE_CLOCK_SKEW_SECONDS, mobileDay, parseMobileEntry } from "./mobile";
+import { parseScopeMap, scopeMapText } from "./scope-map";
 import { ARCHIVED_KIND, REPORT_REFRESH_MS, ROSTER_KIND, STATUS_D, STATUS_KIND, isHex, isReportState } from "./status-report";
 import { isUpdateVerdict, shortRevision } from "./update-state";
-import { isFields } from "./types";
 import { isValidPluginId } from "./validation";
 import { noteSeenVersion, validSemver, validVersion } from "./versions";
+import { isObject, isPlainObject, list } from "./standard/json";
 
 /** A report's `buzz` entry as { version, silent }, or null. */
 export function parseBuzzEntry(value: unknown): BuzzEntry | null {
-  if (!isFields(value) || Array.isArray(value)) return null;
+  if (!isPlainObject(value)) return null;
   const version = typeof value.version === "string" && value.version.length <= 40 && /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(value.version) ? value.version : null;
   if (!version || (value.silent !== "ok" && value.silent !== "unsupported")) return null;
   return { version, silent: value.silent };
@@ -49,31 +50,21 @@ export function publishDue(last: LastReport | null, key: string, now: number) {
 
 /** Last publish for one community and identity, from the stored map; null when absent or unreadable. */
 export function readLastReport(raw: string | null, scope: string): LastReport | null {
-  try {
-    const all = JSON.parse(raw ?? "null");
-    const entry = isFields(all) && !Array.isArray(all) ? all[scope] : null;
-    return isFields(entry) && typeof entry.key === "string" ? { key: entry.key, at: Number(entry.at) } : null;
-  } catch {
-    return null;
-  }
+  const entry = parseScopeMap(raw)[scope];
+  return isObject(entry) && typeof entry.key === "string" ? { key: entry.key, at: Number(entry.at) } : null;
 }
 
 /** The stored map with this scope's last publish set; keeps the 8 most recent scopes. */
 export function writeLastReport(raw: string | null, scope: string, key: string, at: number) {
-  let all: Record<string, unknown> = {};
-  try {
-    const parsed = JSON.parse(raw ?? "null");
-    if (isFields(parsed) && !Array.isArray(parsed)) all = parsed;
-  } catch {}
+  const all = parseScopeMap(raw);
   all[scope] = { key, at };
-  const kept = Object.entries(all).filter((entry): entry is [string, Fields] => isFields(entry[1])).sort(([, a], [, b]) => Number(b.at) - Number(a.at)).slice(0, 8);
-  return JSON.stringify(Object.fromEntries(kept));
+  return scopeMapText(all, isObject, (entry) => Number(entry.at));
 }
 
 /** One reported plugin entry (v1 string or v2 object) as { state, revision?, update?, latest? }, or null. */
 export function parsePluginEntry(value: unknown, version: unknown): ReportPluginEntry | null {
   if (version === 1) return isReportState(value) ? { state: value, ...(value === "installed" ? { update: "unknown" } : {}) } : null;
-  if (!isFields(value) || Array.isArray(value) || !isReportState(value.state)) return null;
+  if (!isPlainObject(value) || !isReportState(value.state)) return null;
   const entry: ReportPluginEntry = { state: value.state };
   if (value.state !== "installed") return entry;
   const revision = shortRevision(value.revision);
@@ -100,7 +91,7 @@ export function parseStatusEvent(event: RelayEvent | null | undefined): StatusRe
   if (typeof event.content !== "string" || event.content.length > 16384) return null;
   let body: unknown;
   try { body = JSON.parse(event.content); } catch { return null; }
-  if (!isFields(body) || (body.v !== 1 && body.v !== 2) || !isFields(body.plugins) || Array.isArray(body.plugins)) return null;
+  if (!isObject(body) || (body.v !== 1 && body.v !== 2) || !isPlainObject(body.plugins)) return null;
   const plugins: Record<string, ReportPluginEntry> = {};
   for (const [id, value] of Object.entries(body.plugins)) {
     const entry = isValidPluginId(id) ? parsePluginEntry(value, body.v) : null;
@@ -129,7 +120,7 @@ export function newer(a: RelayEvent, b: RelayEvent | undefined) {
 /** Latest valid report per author: Map pubkey -> report. */
 export function latestReports(events: readonly RelayEvent[]) {
   const best = new Map<string, { event: RelayEvent; report: StatusReport }>();
-  for (const event of Array.isArray(events) ? events : []) {
+  for (const event of list(events)) {
     const report = parseStatusEvent(event);
     if (!report) continue;
     const held = best.get(report.pubkey);
@@ -140,7 +131,7 @@ export function latestReports(events: readonly RelayEvent[]) {
 
 function newestFrom(events: readonly RelayEvent[], kind: number, authorities: readonly string[]) {
   let found: RelayEvent | undefined;
-  for (const e of Array.isArray(events) ? events : []) {
+  for (const e of list(events)) {
     if (e?.kind === kind && authorities.includes(e.pubkey) && Array.isArray(e.tags) && Number.isInteger(e.created_at) && newer(e, found)) found = e;
   }
   return found;
