@@ -46,7 +46,7 @@ export function createOperationsViews(rt: DeckRuntime, ui: DeckParts) {
   const { React, h } = rt;
   const { Distribution } = rt.charts;
   const { useEffect, useRef, useState } = React;
-  const { IssueLink, Status, Notice, Table, Filter, Time } = ui;
+  const { IssueLink, Status, Notice, Table, Filter, Time, unavailableNotice, emptyListStatus } = ui;
 
   function Fleet({ data, operation, onOpen, feedback, viewState }: { data: FleetSnapshot; operation: Operation | null; onOpen: (kind: string, session: FleetSession) => void; feedback: Feedback; viewState: ViewState }): ReactElement {
     const [query, setQuery] = useState("");
@@ -91,7 +91,7 @@ export function createOperationsViews(rt: DeckRuntime, ui: DeckParts) {
     ];
     if (idle.length) groups.push({ id: "idle", label: `Idle sessions (${formatNumber(idle.length)})`, rows: sessionRows(groupUnnamed(idle)) });
     return h(React.Fragment, null,
-      unavailable ? h(Notice, { title: "Fleet snapshot unavailable", tone: "danger" }, text(data.error, 1000)) : null,
+      unavailable ? unavailableNotice("Fleet snapshot unavailable", data.error) : null,
       loaded.length > 0 && h(Distribution, { title: "Activity in loaded sessions", entries: [
         { label: "Active", value: loaded.filter(s => s.active === true).length, tone: "primary" },
         { label: "Idle", value: loaded.filter(s => s.active === false).length, tone: "neutral" },
@@ -105,7 +105,7 @@ export function createOperationsViews(rt: DeckRuntime, ui: DeckParts) {
             : `${formatNumber(activeCount)} active · ${formatNumber(total)} sessions`,
           viewState !== "current" && data.generatedAt ? h(React.Fragment, null, " · Last observed ", h(Time, { value: data.generatedAt })) : null)) : null,
       feedback?.("fleet:*"),
-      !sessions.length && (!unavailable || loaded.length) ? h("p", { role: "status" }, loaded.length ? "No sessions match this filter." : "No agent sessions are reported.") : null,
+      emptyListStatus(sessions.length, loaded.length, unavailable, "No sessions match this filter.", "No agent sessions are reported."),
       sessions.length ? h(Table, { label: "Fleet sessions", className: "el-deck-fleet", columns: ["Session", "Working folder", "Last activity", "Actions"], groups }) : null);
   }
 
@@ -157,7 +157,7 @@ export function createOperationsViews(rt: DeckRuntime, ui: DeckParts) {
     ];
     if (current.length) groups.push(queueGroup("Other current tasks", current));
     return h(React.Fragment, null,
-      unavailable ? h(Notice, { title: "Dispatch queue unavailable", tone: "danger" }, text(data.error, 1000)) : null,
+      unavailable ? unavailableNotice("Dispatch queue unavailable", data.error) : null,
       tasks.length > 0 && h(Distribution, { title: query.trim() ? "Matching tasks" : "Loaded dispatch tasks", entries: [
         { label: "Ready", value: ready.length, tone: "primary" }, { label: "Blocked", value: blocked.length, tone: "warning" },
         { label: "Other current", value: current.length, tone: "info" }, { label: "History", value: history.length, tone: "neutral" },
@@ -257,7 +257,7 @@ export function createOperationsViews(rt: DeckRuntime, ui: DeckParts) {
       worktreeCollisions ? `${formatNumber(worktreeCollisions)} ${worktreeCollisions === 1 ? "session" : "sessions"} with worktree collisions` : null,
     ].filter(Boolean).join(" · ");
     return h(React.Fragment, null,
-      unavailable ? h(Notice, { title: "Team presence unavailable", tone: "danger" }, text(data.error, 1000)) : null,
+      unavailable ? unavailableNotice("Team presence unavailable", data.error) : null,
       grouped.length > 0 && h(Distribution, { title: query.trim() ? "Matching team sessions" : "Loaded team sessions", entries: [
         { label: "Need coordination", value: conflicts.reduce((sum, group) => sum + group.rows.length, 0), tone: "warning" },
         { label: "Active", value: other.reduce((sum, group) => sum + group.rows.length, 0), tone: "primary" },
@@ -273,7 +273,7 @@ export function createOperationsViews(rt: DeckRuntime, ui: DeckParts) {
         sessionTable("Active team sessions", other)) : null,
       idleGroups.length ? h("details", { open: query.trim() ? true : undefined }, h("summary", null, `Idle sessions (${idleGroups.reduce((total, group) => total + group.rows.length, 0)})`),
         sessionTable("Idle team sessions", idleGroups)) : null,
-      !sessions.length && (!unavailable || loaded.length) ? h("p", { role: "status" }, loaded.length ? "No sessions match this filter." : "No active team sessions.") : null);
+      emptyListStatus(sessions.length, loaded.length, unavailable, "No sessions match this filter.", "No active team sessions."));
   }
   function Workbench({ data, viewState, inventoryNoticeShown, operation, onCli, feedback }: WorkbenchProps): ReactElement {
     const available = data?.available !== false && Array.isArray(data?.sessions);

@@ -19,6 +19,8 @@ function diagnosticSummary(value) {
 	if (first.length <= 120) return first;
 	return (first.slice(0, 117).replace(/\s+\S*$/, "") || first.slice(0, 117)) + "…";
 }
+/** A caught error's message, or the thrown value as text. */
+var errorMessage = (error) => error instanceof Error ? error.message : String(error);
 /** Whether a value is an object (arrays included), so its fields can be read. */
 function isObject(value) {
 	return typeof value === "object" && value !== null;
@@ -76,6 +78,8 @@ var STANDALONE_ACTIONS = /* @__PURE__ */ new Set([
 	"dispatch.status",
 	"capacity.login"
 ]);
+/** A caught error, or the thrown value as an Error's message. */
+var asError = (error) => error instanceof Error ? error : new Error(String(error));
 function createSidecarController(host, processId, allowedActions) {
 	let child = null;
 	let starting = null;
@@ -106,6 +110,14 @@ function createSidecarController(host, processId, allowedActions) {
 		notifyIdle();
 		clearTimeout(current.timer);
 		current.reject(error);
+	}
+	/** Gives up the running process (a timeout, cancel or close): its later output is ignored, and the action fails. */
+	function abandon(message) {
+		const process = child;
+		lifecycle += 1;
+		starting = null;
+		buffer = "";
+		failActive(new Error(message), process);
 	}
 	function updateState(data) {
 		state = {
@@ -182,7 +194,7 @@ function createSidecarController(host, processId, allowedActions) {
 			try {
 				frame(JSON.parse(line));
 			} catch (error) {
-				failActive(error instanceof Error ? error : new Error(String(error)));
+				failActive(asError(error));
 			}
 		}
 	}
@@ -208,7 +220,7 @@ function createSidecarController(host, processId, allowedActions) {
 				if (child !== started) return;
 				failActive(/* @__PURE__ */ new Error(`The Operator sidecar exited (${code ?? "signal"}).`), started);
 			}, (error) => {
-				if (child === started) failActive(error instanceof Error ? error : new Error(String(error)), started);
+				if (child === started) failActive(asError(error), started);
 			});
 			return started;
 		})();
@@ -241,11 +253,7 @@ function createSidecarController(host, processId, allowedActions) {
 			const timeoutMs = action === "refreshTopic" && isOneOf(["fleet", "setupHealth"], payload.topic) ? 12e4 : longRunning.has(action) ? 9e5 : action === "catalogDetail" ? 6e4 : 3e4;
 			const timer = setTimeout(() => {
 				if (active?.id !== id) return;
-				const process = child;
-				lifecycle += 1;
-				starting = null;
-				buffer = "";
-				failActive(/* @__PURE__ */ new Error("The Operator action timed out; inspect the current state before retrying."), process);
+				abandon("The Operator action timed out; inspect the current state before retrying.");
 			}, timeoutMs);
 			active = {
 				id,
@@ -266,10 +274,10 @@ function createSidecarController(host, processId, allowedActions) {
 						...payload
 					})}\n`);
 				} catch (error) {
-					if (active?.id === id) failActive(error instanceof Error ? error : new Error(String(error)), process);
+					if (active?.id === id) failActive(asError(error), process);
 				}
 			}, (error) => {
-				if (active?.id === id) failActive(error instanceof Error ? error : new Error(String(error)));
+				if (active?.id === id) failActive(asError(error));
 			});
 		});
 	}
@@ -296,17 +304,11 @@ function createSidecarController(host, processId, allowedActions) {
 			return () => listeners.delete(listener);
 		},
 		cancel() {
-			lifecycle += 1;
-			starting = null;
-			buffer = "";
-			failActive(/* @__PURE__ */ new Error("The Operator action was cancelled."), child);
+			abandon("The Operator action was cancelled.");
 		},
 		close() {
 			closed = true;
-			lifecycle += 1;
-			starting = null;
-			buffer = "";
-			failActive(/* @__PURE__ */ new Error("The Operator controller closed."), child);
+			abandon("The Operator controller closed.");
 		}
 	};
 }
@@ -13390,6 +13392,11 @@ function usesDaemonTopic(definition) {
 	return Boolean(definition.topic) && definition.topic !== "usage" && definition.topic !== "sync";
 }
 // src/snapshots.ts
+/** The runtime problem a failed read names (readTopicSnapshot's RuntimeError); any other failure names none. */
+function runtimeProblemOf(error) {
+	const problem = fieldOf(error, "runtimeProblem");
+	return typeof problem === "string" ? problem : void 0;
+}
 /** The snapshot an el-deck CLI read wraps in { data }, or null when it reports none. */
 function parseDeckEnvelope(output) {
 	if (typeof output !== "string" || !output.trim()) throw new Error("el-deck is unavailable. No snapshot was returned. Check the connection and try Refresh.");
@@ -13670,6 +13677,15 @@ function distributionByState(rows, pick) {
 		tone: tones[label] ?? "neutral"
 	}));
 }
+/** Whether a view shows an earlier observation (stale, unconfirmed, partial, refreshing, or of unknown time) rather
+* than a current one. */
+var showsRetained = (viewState) => [
+	"stale",
+	"unconfirmed",
+	"partial",
+	"refreshing",
+	"unknown"
+].includes(viewState);
 /** The shared parts, drawn with the runtime's React. */
 function createParts(rt) {
 	const { ctx, React, h } = rt;
@@ -13769,6 +13785,18 @@ function createParts(rt) {
 		} catch {}
 		return h("details", { open: expanded }, h("summary", null, label), h("pre", null, h("code", null, formatted)));
 	}
+	/** A source's unavailable notice: its title, and the source's error (its first 1,000 characters), or the fallback
+	* without one. */
+	const unavailableNotice = (title, error, tone = "danger", fallback = null) => h(Notice, {
+		title,
+		tone
+	}, text(error, 1e3) ?? fallback);
+	/** The status line of a filtered list that shows no rows: none match the filter, or none were reported (no line while
+	* its source is unavailable and it loaded none). */
+	const emptyListStatus = (shown, loaded, unavailable, noMatch, none) => !shown && (!unavailable || loaded) ? h("p", { role: "status" }, loaded ? noMatch : none) : null;
+	/** The status line of a project's list that shows no rows: none match the filter, the last observation had none (when
+	* stale), or the project has none (when current, or of unknown time). */
+	const projectListStatus = (loaded, viewState, noMatch, staleNone, none) => loaded ? h("p", { role: "status" }, noMatch) : viewState === "stale" ? h("p", { role: "status" }, staleNone) : ["current", "unknown"].includes(viewState) ? h("p", { role: "status" }, none) : null;
 	return {
 		IssueLink,
 		Status,
@@ -13776,7 +13804,10 @@ function createParts(rt) {
 		Table,
 		Filter,
 		Time,
-		Output
+		Output,
+		unavailableNotice,
+		emptyListStatus,
+		projectListStatus
 	};
 }
 // src/view-diagnostics.ts
@@ -13796,7 +13827,7 @@ function createDiagnosticsViews(rt, ui, markdown) {
 	const { React, h } = rt;
 	const { Distribution, DailyBars } = rt.charts;
 	const { useState } = React;
-	const { IssueLink, Status, Notice, Table, Filter, Time } = ui;
+	const { IssueLink, Status, Notice, Table, Filter, Time, unavailableNotice } = ui;
 	const { RichText } = markdown;
 	function FactoryDurability({ data }) {
 		const [selectedDate, setSelectedDate] = useState("");
@@ -13887,10 +13918,7 @@ function createDiagnosticsViews(rt, ui, markdown) {
 			label,
 			numeric: true
 		}))];
-		return h(React.Fragment, null, data.available === false ? h(Notice, {
-			title: "Factory durability report unavailable",
-			tone: "warning"
-		}, text(data.error, 1e3) ?? "Refresh to retry the Factory report.") : null, selected ? h("section", {
+		return h(React.Fragment, null, data.available === false ? unavailableNotice("Factory durability report unavailable", data.error, "warning", "Refresh to retry the Factory report.") : null, selected ? h("section", {
 			className: "el-deck-section",
 			"aria-label": "Daily measurements"
 		}, h("h2", { "data-el-section-title": "" }, "Daily measurements"), h("label", { className: "el-deck-filter" }, "Day (UTC)", h("select", {
@@ -13971,10 +13999,7 @@ function createDiagnosticsViews(rt, ui, markdown) {
 			"partial",
 			"unknown"
 		].includes(viewState);
-		return h(React.Fragment, null, unavailable ? h(Notice, {
-			title: "Agent graph unavailable",
-			tone: "warning"
-		}, text(data.error, 1e3) ?? "Refresh to retry the Fleet and Team agents sources.") : null, nodes.length > 1 && h(Distribution, {
+		return h(React.Fragment, null, unavailable ? unavailableNotice("Agent graph unavailable", data.error, "warning", "Refresh to retry the Fleet and Team agents sources.") : null, nodes.length > 1 && h(Distribution, {
 			title: "Loaded agent entities",
 			entries: [{
 				label: "With relationships",
@@ -14240,13 +14265,7 @@ function createDiagnosticsViews(rt, ui, markdown) {
 			byAction.get(notice.title)?.push(notice);
 		}
 		const unavailable = data.available === false || viewState === "unavailable";
-		const retained = [
-			"stale",
-			"unconfirmed",
-			"partial",
-			"refreshing",
-			"unknown"
-		].includes(viewState);
+		const retained = showsRetained(viewState);
 		const total = number(data.count) ?? alerts.length;
 		return h(React.Fragment, null, unavailable ? h(Notice, {
 			title: "Notification source unavailable",
@@ -14410,6 +14429,8 @@ function completeWorkbenchList(data, count) {
 	return data.sessions.length === count && (number(data.total) === null || data.total === count);
 }
 // src/page.ts
+/** How fresh a view's read is: its state (a key of sourceStatuses), its source, the source's observation time, whether
+* that is stale, and whether the data can be used. */
 function viewFreshness(definition, current, now, project) {
 	const { id } = definition;
 	const { data } = current;
@@ -14431,6 +14452,7 @@ function viewFreshness(definition, current, now, project) {
 		usable: !unavailable
 	};
 }
+/** Each freshness state's label and tone. */
 var sourceStatuses = {
 	choose: ["Choose a project", "neutral"],
 	refreshing: ["Refreshing", "neutral"],
@@ -14442,6 +14464,7 @@ var sourceStatuses = {
 	loaded: ["Loaded", "neutral"],
 	current: ["Current", "positive"]
 };
+/** Whether an operation id matches an action pattern (a trailing * matches the rest). */
 var matchesAction = (id, pattern) => pattern.endsWith("*") ? id.startsWith(pattern.slice(0, -1)) : id === pattern;
 /** The Operator page. */
 function createDeckPage(rt, ui, views, WorkHome, threads) {
@@ -14739,7 +14762,7 @@ function createDeckPage(rt, ui, views, WorkHome, threads) {
 				}
 				if (isCurrent()) {
 					const checkedAt = Date.now();
-					if (selected === "setup-health" && !warning && connection?.status === "ready" && ctx.relay?.snapshot?.()?.scope === connection.scope) rememberMachineReadiness(data, connection.scope);
+					if (selected === "setup-health" && !warning && connection?.status === "ready" && ctx.relay?.snapshot?.()?.scope === connection.scope) rememberMachineReadiness(viewData("setup-health", data), connection.scope);
 					if (usesDaemonTopic(selectedDefinition) && !warning) {
 						setLastReadAt(checkedAt);
 						try {
@@ -14761,9 +14784,9 @@ function createDeckPage(rt, ui, views, WorkHome, threads) {
 				}
 				return warning ? null : data;
 			} catch (error) {
-				const detail = error instanceof Error ? error.message : String(error);
+				const detail = errorMessage(error);
 				const message = projectAction && detail.includes(`Unsupported Operator action: ${projectAction}`) ? selected === "mrs" ? "Update the managed CLI to load this project, then refresh. Project-scoped merge requests require the release containing DEV-16280." : "Update the managed CLI to a release with project-scoped pipeline support, then refresh." : selectedDefinition.readAction && detail.includes(`Unsupported Operator action: ${selectedDefinition.readAction}`) ? "Update the managed CLI to a release that reads CI for main (DEV-16668), then refresh." : detail;
-				const runtimeProblem = /^Could not start buzz-operator-agent:.*(?:no such file|os error 2\b|cannot find the file)/i.test(detail) ? "bridge-missing" : fieldOf(error, "runtimeProblem");
+				const runtimeProblem = /^Could not start buzz-operator-agent:.*(?:no such file|os error 2\b|cannot find the file)/i.test(detail) ? "bridge-missing" : runtimeProblemOf(error);
 				if (isCurrent()) setState((previous) => ({
 					...retain(previous),
 					status: "error",
@@ -14799,20 +14822,25 @@ function createDeckPage(rt, ui, views, WorkHome, threads) {
 				command
 			} : previous);
 		}
+		function failOperation(id, error) {
+			finishOperation(id, errorMessage(error), true);
+		}
+		/** An operation's progress listener: each line it reports, keeping the last 12. */
+		const progressLines = (id) => (line) => {
+			if (!line) return;
+			setOperation((previous) => previous?.id === id ? {
+				...previous,
+				lines: [...previous.lines, line].slice(-12)
+			} : previous);
+		};
 		async function connect(account) {
 			if (!startOperation("connect", account.id, `Connect ${account.label}`)) return;
 			try {
-				const result = await controller.connect(account.id, (line) => {
-					if (!line) return;
-					setOperation((previous) => previous?.id === account.id ? {
-						...previous,
-						lines: [...previous.lines, line].slice(-12)
-					} : previous);
-				});
+				const result = await controller.connect(account.id, progressLines(account.id));
 				finishOperation(account.id, result.message ?? "The provider login finished; refreshing account state.");
 				await load("usage");
 			} catch (error) {
-				finishOperation(account.id, error instanceof Error ? error.message : String(error), true);
+				failOperation(account.id, error);
 			}
 		}
 		async function accept(issue) {
@@ -14820,28 +14848,22 @@ function createDeckPage(rt, ui, views, WorkHome, threads) {
 			try {
 				const result = await controller.accept(issue);
 				if (!result.data?.accepted) throw new Error(`${issue} is already taken or unavailable.`);
-				const row = list((await load("dispatch"))?.tasks).find((task) => task.issue === issue);
+				const row = list(viewData("dispatch", await load("dispatch"))?.tasks).find((task) => task.issue === issue);
 				finishOperation(issue, `${row?.status && row.status !== "queued" ? `Claimed. Dispatch now reports ${row.status}.` : "The claim was accepted. The queue hasn’t confirmed the new state yet. Check Dispatch before starting work."} Run the task in your supervised terminal:`, false, text(result.data.command, 4e3) ?? "");
 			} catch (error) {
-				finishOperation(issue, error instanceof Error ? error.message : String(error), true);
+				failOperation(issue, error);
 			}
 		}
 		async function sidecar(id, label, action, payload = {}, refresh = true) {
 			if (!startOperation(action, id, label)) return null;
 			try {
-				const result = await controller.request(action, payload, (line) => {
-					if (!line) return;
-					setOperation((previous) => previous?.id === id ? {
-						...previous,
-						lines: [...previous.lines, line].slice(-12)
-					} : previous);
-				});
+				const result = await controller.request(action, payload, progressLines(id));
 				if (action === "catalogDetail" && result.data?.name === payload.name && result.data?.kind === payload.kind || action === "readAutoClean" && typeof result.data?.enabled === "boolean") setOperation((previous) => previous?.id === id ? null : previous);
 				else finishOperation(id, result.message ?? `${label} completed.`);
 				if (refresh) await load(topic);
 				return result;
 			} catch (error) {
-				finishOperation(id, error instanceof Error ? error.message : String(error), true);
+				failOperation(id, error);
 				return null;
 			}
 		}
@@ -14860,7 +14882,7 @@ function createDeckPage(rt, ui, views, WorkHome, threads) {
 				await load(topic);
 				return output;
 			} catch (error) {
-				finishOperation(id, error instanceof Error ? error.message : String(error), true);
+				failOperation(id, error);
 				return null;
 			} finally {
 				if (cliAbort.current === abort) cliAbort.current = null;
@@ -14874,7 +14896,7 @@ function createDeckPage(rt, ui, views, WorkHome, threads) {
 				await load("dispatch");
 				finishOperation(id, action === "abort" ? "Dispatch halt confirmed by status readback." : "Dispatch resume confirmed by status readback.");
 			} catch (error) {
-				finishOperation(id, error instanceof Error ? error.message : String(error), true);
+				failOperation(id, error);
 			}
 		}
 		useEffect(() => {
@@ -15813,7 +15835,7 @@ function createDeliveryViews(rt, ui) {
 	const { React, h } = rt;
 	const { Distribution } = rt.charts;
 	const { useRef, useState } = React;
-	const { Status, Notice, Table, Filter, Time } = ui;
+	const { Status, Notice, Table, Filter, Time, unavailableNotice, emptyListStatus, projectListStatus } = ui;
 	function Mrs({ data, viewState }) {
 		const [query, setQuery] = useState("");
 		const loaded = list(data.mrs);
@@ -15855,7 +15877,7 @@ function createDeliveryViews(rt, ui) {
 				target: "_blank",
 				rel: "noreferrer"
 			}, title) : h("span", { className: "el-deck-strong" }, title), mr.author || mr.sourceBranch ? h("details", null, h("summary", null, "Author and source branch"), mr.author ? h("div", null, text(mr.author, 200)) : null, mr.sourceBranch ? h("code", null, text(mr.sourceBranch, 300)) : null) : null), showReview ? h("td", null, mr.draft ? h(Status, { label: "Draft" }) : text(mr.reviewState, 100) ?? "Not reported") : null, h("td", null, h(Time, { value: mr.updatedAt })));
-		})) : loaded.length ? h("p", { role: "status" }, "No merge requests match this filter.") : viewState === "stale" ? h("p", { role: "status" }, "The last observation contained no open merge requests.") : ["current", "unknown"].includes(viewState) ? h("p", { role: "status" }, "This project has no open merge requests.") : null);
+		})) : projectListStatus(loaded.length, viewState, "No merge requests match this filter.", "The last observation contained no open merge requests.", "This project has no open merge requests."));
 	}
 	function Pipelines({ data, viewState }) {
 		const [query, setQuery] = useState("");
@@ -15903,7 +15925,7 @@ function createDeliveryViews(rt, ui) {
 				label: text(pipeline.status, 100) ?? "Unknown",
 				tone
 			}), text(pipeline.failedJob ?? pipeline.runningJob, 300) ? h("div", null, text(pipeline.failedJob ?? pipeline.runningJob, 300)) : null), h("td", null, mr ? h(React.Fragment, null, `Merge request !${mr[1]}`, h("details", { className: "el-deck-ref" }, h("summary", null, "Raw ref"), h("code", null, ref))) : ref ?? "—"), showDuration ? h("td", null, pipeline.stuck ? `Stuck · ${formatDuration(pipeline.stuckMs)}` : number(pipeline.durationMs) !== null ? formatDuration(pipeline.durationMs) : "—") : null);
-		})) : loaded.length ? h("p", { role: "status" }, "No pipelines match this filter.") : viewState === "stale" ? h("p", { role: "status" }, "The last observation contained no pipelines.") : ["current", "unknown"].includes(viewState) ? h("p", { role: "status" }, "No pipelines were reported for this project.") : null);
+		})) : projectListStatus(loaded.length, viewState, "No pipelines match this filter.", "The last observation contained no pipelines.", "No pipelines were reported for this project."));
 	}
 	const checkShapes = {
 		success: () => [h("circle", {
@@ -16147,20 +16169,11 @@ function createDeliveryViews(rt, ui) {
 		const review = data.review;
 		const upload = data.uploadProgress;
 		const unavailable = data.available === false || viewState === "unavailable";
-		const retained = [
-			"stale",
-			"unconfirmed",
-			"partial",
-			"refreshing",
-			"unknown"
-		].includes(viewState);
+		const retained = showsRetained(viewState);
 		const uploading = upload && !upload.done;
 		const total = number(upload?.total);
 		const uploaded = number(upload?.uploaded);
-		return h(React.Fragment, null, unavailable ? h(Notice, {
-			title: "Visual evidence source unavailable",
-			tone: "warning"
-		}, text(data.error, 1e3) ?? "Refresh to check the capture and review queue.") : null, review ? h("section", {
+		return h(React.Fragment, null, unavailable ? unavailableNotice("Visual evidence source unavailable", data.error, "warning", "Refresh to check the capture and review queue.") : null, review ? h("section", {
 			className: "el-deck-section",
 			"aria-label": "Visual review"
 		}, h("div", { className: "el-deck-account-head el-operator-review-head" }, h("div", null, h("h2", null, text(review.title, 500) ?? "Visual evidence review"), h("p", { className: "el-deck-meta" }, [
@@ -16324,10 +16337,7 @@ function createDeliveryViews(rt, ui) {
 			className: definitions?.length ? "el-deck-quiet" : void 0,
 			disabled: operation?.busy,
 			onClick: loadDefinitions
-		}, definitions ? "Reload definitions" : "Load definitions")), chosen ? h("p", { className: "el-deck-meta" }, text(chosen.description, 800) ?? "Starts a new workflow run.", number(chosen.steps) !== null ? ` · ${chosen.steps} steps` : null, " · ", h("code", null, chosen.id)) : null, definitions === null || operation?.busy || operation?.error ? feedback?.("workflow-definitions") : null, chosen ? feedback?.(`run:${chosen.id}`) : null, definitionsError ? h("p", { role: "alert" }, definitionsError) : definitions?.length === 0 ? h("p", { role: "status" }, "No workflow definitions are available.") : null) : h(React.Fragment, null, unavailable ? h(Notice, {
-			title: "Workflow runs unavailable",
-			tone: "danger"
-		}, text(data.error, 1e3)) : null, runs.length > 0 && h(Distribution, {
+		}, definitions ? "Reload definitions" : "Load definitions")), chosen ? h("p", { className: "el-deck-meta" }, text(chosen.description, 800) ?? "Starts a new workflow run.", number(chosen.steps) !== null ? ` · ${chosen.steps} steps` : null, " · ", h("code", null, chosen.id)) : null, definitions === null || operation?.busy || operation?.error ? feedback?.("workflow-definitions") : null, chosen ? feedback?.(`run:${chosen.id}`) : null, definitionsError ? h("p", { role: "alert" }, definitionsError) : definitions?.length === 0 ? h("p", { role: "status" }, "No workflow definitions are available.") : null) : h(React.Fragment, null, unavailable ? unavailableNotice("Workflow runs unavailable", data.error) : null, runs.length > 0 && h(Distribution, {
 			title: query.trim() ? "Matching runs" : "Loaded workflow runs",
 			entries: [
 				{
@@ -16365,7 +16375,7 @@ function createDeliveryViews(rt, ui) {
 		}, "Failed runs"), runTable("Failed workflow runs", failures)) : null, other.length ? h("section", { className: "el-deck-section" }, h("h3", {
 			ref: otherHeading,
 			tabIndex: -1
-		}, "Other runs"), runTable("Other workflow runs", other)) : null, !runs.length && (!unavailable || loaded.length) ? h("p", { role: "status" }, loaded.length ? "No workflow runs match this filter." : "No workflow runs are reported.") : null));
+		}, "Other runs"), runTable("Other workflow runs", other)) : null, emptyListStatus(runs.length, loaded.length, unavailable, "No workflow runs match this filter.", "No workflow runs are reported.")));
 	}
 	return {
 		Mrs,
@@ -16381,7 +16391,7 @@ function createOperationsViews(rt, ui) {
 	const { React, h } = rt;
 	const { Distribution } = rt.charts;
 	const { useEffect, useRef, useState } = React;
-	const { IssueLink, Status, Notice, Table, Filter, Time } = ui;
+	const { IssueLink, Status, Notice, Table, Filter, Time, unavailableNotice, emptyListStatus } = ui;
 	function Fleet({ data, operation, onOpen, feedback, viewState }) {
 		const [query, setQuery] = useState("");
 		const loaded = list(data.sessions);
@@ -16435,10 +16445,7 @@ function createOperationsViews(rt, ui) {
 			label: `Idle sessions (${formatNumber(idle.length)})`,
 			rows: sessionRows(groupUnnamed(idle))
 		});
-		return h(React.Fragment, null, unavailable ? h(Notice, {
-			title: "Fleet snapshot unavailable",
-			tone: "danger"
-		}, text(data.error, 1e3)) : null, loaded.length > 0 && h(Distribution, {
+		return h(React.Fragment, null, unavailable ? unavailableNotice("Fleet snapshot unavailable", data.error) : null, loaded.length > 0 && h(Distribution, {
 			title: "Activity in loaded sessions",
 			entries: [
 				{
@@ -16462,7 +16469,7 @@ function createOperationsViews(rt, ui) {
 			onChange: setQuery,
 			label: "Filter sessions",
 			placeholder: "Session, issue, branch, or folder…"
-		}) : null, h("p", { className: "el-deck-meta" }, data.sessionWindow?.truncated ? `${formatNumber(activeCount)} active · ${formatNumber(windowCount)} of ${formatNumber(total)} sessions loaded. Search covers the loaded sessions.` : `${formatNumber(activeCount)} active · ${formatNumber(total)} sessions`, viewState !== "current" && data.generatedAt ? h(React.Fragment, null, " · Last observed ", h(Time, { value: data.generatedAt })) : null)) : null, feedback?.("fleet:*"), !sessions.length && (!unavailable || loaded.length) ? h("p", { role: "status" }, loaded.length ? "No sessions match this filter." : "No agent sessions are reported.") : null, sessions.length ? h(Table, {
+		}) : null, h("p", { className: "el-deck-meta" }, data.sessionWindow?.truncated ? `${formatNumber(activeCount)} active · ${formatNumber(windowCount)} of ${formatNumber(total)} sessions loaded. Search covers the loaded sessions.` : `${formatNumber(activeCount)} active · ${formatNumber(total)} sessions`, viewState !== "current" && data.generatedAt ? h(React.Fragment, null, " · Last observed ", h(Time, { value: data.generatedAt })) : null)) : null, feedback?.("fleet:*"), emptyListStatus(sessions.length, loaded.length, unavailable, "No sessions match this filter.", "No agent sessions are reported."), sessions.length ? h(Table, {
 			label: "Fleet sessions",
 			className: "el-deck-fleet",
 			columns: [
@@ -16524,10 +16531,7 @@ function createOperationsViews(rt, ui) {
 		}
 		const groups = [queueGroup("Ready to claim", ready, query.trim() ? "No claimable tasks match this filter." : "No tasks are ready to claim.", true), queueGroup("Blocked", blocked, query.trim() ? "No blocked tasks match this filter." : "No tasks are blocked.", false, blocked.some((task) => task.status === "blocked" && ISSUE_ID.test(task.issue ?? "") && !text(task.blockedReason ?? task.reason ?? task.detail, 600)) ? "Open the issue when no blocker detail is shown." : null)];
 		if (current.length) groups.push(queueGroup("Other current tasks", current));
-		return h(React.Fragment, null, unavailable ? h(Notice, {
-			title: "Dispatch queue unavailable",
-			tone: "danger"
-		}, text(data.error, 1e3)) : null, tasks.length > 0 && h(Distribution, {
+		return h(React.Fragment, null, unavailable ? unavailableNotice("Dispatch queue unavailable", data.error) : null, tasks.length > 0 && h(Distribution, {
 			title: query.trim() ? "Matching tasks" : "Loaded dispatch tasks",
 			entries: [
 				{
@@ -16679,10 +16683,7 @@ function createOperationsViews(rt, ui) {
 			issueOverlaps ? `${formatNumber(issueOverlaps)} issue ${issueOverlaps === 1 ? "overlap" : "overlaps"}` : null,
 			worktreeCollisions ? `${formatNumber(worktreeCollisions)} ${worktreeCollisions === 1 ? "session" : "sessions"} with worktree collisions` : null
 		].filter(Boolean).join(" · ");
-		return h(React.Fragment, null, unavailable ? h(Notice, {
-			title: "Team presence unavailable",
-			tone: "danger"
-		}, text(data.error, 1e3)) : null, grouped.length > 0 && h(Distribution, {
+		return h(React.Fragment, null, unavailable ? unavailableNotice("Team presence unavailable", data.error) : null, grouped.length > 0 && h(Distribution, {
 			title: query.trim() ? "Matching team sessions" : "Loaded team sessions",
 			entries: [
 				{
@@ -16709,7 +16710,7 @@ function createOperationsViews(rt, ui) {
 			onChange: setQuery,
 			label: "Filter team agents",
 			placeholder: "Teammate, issue, or branch…"
-		}), h("p", { className: "el-deck-meta" }, `${activeTeammates} active ${activeTeammates === 1 ? "teammate" : "teammates"} · ${formatNumber(loaded.length)} loaded ${loaded.length === 1 ? "session" : "sessions"}`)) : null, conflicts.length ? h("section", { className: "el-deck-section" }, h("h2", null, "Needs coordination"), sessionTable("Team sessions needing coordination", conflicts)) : null, other.length ? h("section", { className: "el-deck-section" }, h("h2", null, conflicts.length ? "Other active sessions" : "Active sessions"), sessionTable("Active team sessions", other)) : null, idleGroups.length ? h("details", { open: query.trim() ? true : void 0 }, h("summary", null, `Idle sessions (${idleGroups.reduce((total, group) => total + group.rows.length, 0)})`), sessionTable("Idle team sessions", idleGroups)) : null, !sessions.length && (!unavailable || loaded.length) ? h("p", { role: "status" }, loaded.length ? "No sessions match this filter." : "No active team sessions.") : null);
+		}), h("p", { className: "el-deck-meta" }, `${activeTeammates} active ${activeTeammates === 1 ? "teammate" : "teammates"} · ${formatNumber(loaded.length)} loaded ${loaded.length === 1 ? "session" : "sessions"}`)) : null, conflicts.length ? h("section", { className: "el-deck-section" }, h("h2", null, "Needs coordination"), sessionTable("Team sessions needing coordination", conflicts)) : null, other.length ? h("section", { className: "el-deck-section" }, h("h2", null, conflicts.length ? "Other active sessions" : "Active sessions"), sessionTable("Active team sessions", other)) : null, idleGroups.length ? h("details", { open: query.trim() ? true : void 0 }, h("summary", null, `Idle sessions (${idleGroups.reduce((total, group) => total + group.rows.length, 0)})`), sessionTable("Idle team sessions", idleGroups)) : null, emptyListStatus(sessions.length, loaded.length, unavailable, "No sessions match this filter.", "No active team sessions."));
 	}
 	function Workbench({ data, viewState, inventoryNoticeShown, operation, onCli, feedback }) {
 		const available = data?.available !== false && Array.isArray(data?.sessions);
@@ -17275,7 +17276,7 @@ function createSetupViews(rt, ui, markdown) {
 			if (!wantsCatalog) return;
 			let active = true;
 			readTopicSnapshot(controller, "catalog", () => active).then((result) => {
-				if (active && result?.data) setCatalogRead(result.data);
+				if (active && result?.data) setCatalogRead(viewData("catalog", result.data));
 			}).catch(() => {});
 			return () => {
 				active = false;
@@ -17982,7 +17983,7 @@ function createWorkHome(rt, threads) {
 			}));
 			readTopicSnapshot(controller, topic, () => active).then((result) => {
 				if (!active || !result) return;
-				const rows = workflow ? result.data.runs : result.data.tasks;
+				const rows = workflow ? viewData("workflows", result.data).runs : viewData("dispatch", result.data).tasks;
 				const valid = result.data.available !== false && Array.isArray(rows);
 				setState({
 					status: valid && !result.warning ? "ready" : "unconfirmed",

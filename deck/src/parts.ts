@@ -8,6 +8,7 @@ import type { DistributionEntry } from "./operator-charts.js";
 import type { DeckRuntime } from "./runtime";
 import { formatTime, relativeTime } from "./time";
 import { text } from "./values";
+import type { ViewState } from "./view-types";
 
 export const matches = (value: unknown, query: string): boolean => JSON.stringify(value).toLowerCase().includes(query.trim().toLowerCase());
 
@@ -25,6 +26,9 @@ export function distributionByState<Row>(rows: readonly Row[], pick: (row: Row) 
     Failed: "danger", Blocked: "warning", Waiting: "warning", "Safety hold": "warning", Pending: "warning" };
   return [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([label, value]) => ({ label, value, tone: tones[label] ?? "neutral" }));
 }
+/** Whether a view shows an earlier observation (stale, unconfirmed, partial, refreshing, or of unknown time) rather
+ * than a current one. */
+export const showsRetained = (viewState: ViewState): boolean => ["stale", "unconfirmed", "partial", "refreshing", "unknown"].includes(viewState);
 
 /** The shared parts, drawn with the runtime's React. */
 export function createParts(rt: DeckRuntime) {
@@ -90,7 +94,21 @@ export function createParts(rt: DeckRuntime) {
     return h("details", { open: expanded }, h("summary", null, label), h("pre", null, h("code", null, formatted)));
   }
 
-  return { IssueLink, Status, Notice, Table, Filter, Time, Output };
+  /** A source's unavailable notice: its title, and the source's error (its first 1,000 characters), or the fallback
+   * without one. */
+  const unavailableNotice = (title: string, error: unknown, tone = "danger", fallback: string | null = null): ReactElement =>
+    h(Notice, { title, tone }, text(error, 1000) ?? fallback);
+  /** The status line of a filtered list that shows no rows: none match the filter, or none were reported (no line while
+   * its source is unavailable and it loaded none). */
+  const emptyListStatus = (shown: number, loaded: number, unavailable: boolean, noMatch: string, none: string): ReactElement | null =>
+    !shown && (!unavailable || loaded) ? h("p", { role: "status" }, loaded ? noMatch : none) : null;
+  /** The status line of a project's list that shows no rows: none match the filter, the last observation had none (when
+   * stale), or the project has none (when current, or of unknown time). */
+  const projectListStatus = (loaded: number, viewState: ViewState, noMatch: string, staleNone: string, none: string): ReactElement | null =>
+    loaded ? h("p", { role: "status" }, noMatch)
+    : viewState === "stale" ? h("p", { role: "status" }, staleNone)
+    : ["current", "unknown"].includes(viewState) ? h("p", { role: "status" }, none) : null;
+  return { IssueLink, Status, Notice, Table, Filter, Time, Output, unavailableNotice, emptyListStatus, projectListStatus };
 }
 /** The shared parts (createParts). */
 export type DeckParts = ReturnType<typeof createParts>;

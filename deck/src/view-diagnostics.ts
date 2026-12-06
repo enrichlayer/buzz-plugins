@@ -3,7 +3,7 @@ import type { ReactElement } from "react";
 import type { FieldChangeEvent, FieldInputEvent, TableColumn } from "./elements";
 import type { DeckMarkdown } from "./markdown";
 import type { DeckParts } from "./parts";
-import { distributionByState, matches } from "./parts";
+import { distributionByState, matches, showsRetained } from "./parts";
 import type { DeckRuntime } from "./runtime";
 import { parseTime } from "./time";
 import type { AgentEdge, AgentGraphSnapshot, AgentNode, ConvergenceSnapshot, FactoryDurabilityDay, FactoryDurabilitySnapshot, NotificationsSnapshot, Observation, SyncSnapshot, TimingSample } from "./types";
@@ -32,7 +32,7 @@ export function createDiagnosticsViews(rt: DeckRuntime, ui: DeckParts, markdown:
   const { React, h } = rt;
   const { Distribution, DailyBars } = rt.charts;
   const { useState } = React;
-  const { IssueLink, Status, Notice, Table, Filter, Time } = ui;
+  const { IssueLink, Status, Notice, Table, Filter, Time, unavailableNotice } = ui;
   const { RichText } = markdown;
   function FactoryDurability({ data }: { data: FactoryDurabilitySnapshot }): ReactElement {
     const [selectedDate, setSelectedDate] = useState("");
@@ -88,7 +88,7 @@ export function createDiagnosticsViews(rt: DeckRuntime, ui: DeckParts, markdown:
     const quantity = (n: number, unit: string) => unit === "ms" ? `${minutes(n)} min` : unit === "rate" ? `${Math.round(n * 100)}%` : `${formatNumber(n)} ${unit}`;
     const numericColumns = (labels: string[]): TableColumn[] => ["Day (UTC)", ...labels.map((label) => ({ label, numeric: true }))];
     return h(React.Fragment, null,
-      data.available === false ? h(Notice, { title: "Factory durability report unavailable", tone: "warning" }, text(data.error, 1000) ?? "Refresh to retry the Factory report.") : null,
+      data.available === false ? unavailableNotice("Factory durability report unavailable", data.error, "warning", "Refresh to retry the Factory report.") : null,
       selected ? h("section", { className: "el-deck-section", "aria-label": "Daily measurements" },
         h("h2", { "data-el-section-title": "" }, "Daily measurements"),
         h("label", { className: "el-deck-filter" }, "Day (UTC)",
@@ -150,8 +150,7 @@ export function createDiagnosticsViews(rt: DeckRuntime, ui: DeckParts, markdown:
     const unavailable = data.available === false || !Array.isArray(data.nodes) || viewState === "unavailable";
     const unconfirmed = ["stale", "unconfirmed", "partial", "unknown"].includes(viewState);
     return h(React.Fragment, null,
-      unavailable ? h(Notice, { title: "Agent graph unavailable", tone: "warning" },
-        text(data.error, 1000) ?? "Refresh to retry the Fleet and Team agents sources.") : null,
+      unavailable ? unavailableNotice("Agent graph unavailable", data.error, "warning", "Refresh to retry the Fleet and Team agents sources.") : null,
       nodes.length > 1 && h(Distribution, { title: "Loaded agent entities", entries: [
         { label: "With relationships", value: nodes.filter(node => node.id !== undefined && connections.has(node.id)).length, tone: "info" },
         { label: "Without a loaded relationship", value: nodes.filter(node => node.id === undefined || !connections.has(node.id)).length, tone: "neutral" },
@@ -331,7 +330,7 @@ export function createDiagnosticsViews(rt: DeckRuntime, ui: DeckParts, markdown:
       byAction.get(notice.title)?.push(notice);
     }
     const unavailable = data.available === false || viewState === "unavailable";
-    const retained = ["stale", "unconfirmed", "partial", "refreshing", "unknown"].includes(viewState);
+    const retained = showsRetained(viewState);
     const total = number(data.count) ?? alerts.length;
     return h(React.Fragment, null,
       unavailable ? h(Notice, { title: "Notification source unavailable", tone: "warning" }, "Refresh to check for current alerts.") : null,

@@ -16,6 +16,8 @@ export function diagnosticSummary(value: string): string {
   if (first.length <= 120) return first;
   return (first.slice(0, 117).replace(/\s+\S*$/, "") || first.slice(0, 117)) + "…";
 }
+/** A caught error's message, or the thrown value as text. */
+export const errorMessage = (error: unknown): string => error instanceof Error ? error.message : String(error);
 /** Whether a value is an object (arrays included), so its fields can be read. */
 export function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null;

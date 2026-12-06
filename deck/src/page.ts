@@ -10,14 +10,14 @@ import { changeDispatchBreaker, GITLAB_PROJECT_STORAGE_KEY, validatedGitLabProje
 import type { DeckParts } from "./parts";
 import type { DeckRuntime } from "./runtime";
 import type { RuntimeStatus } from "./snapshots";
-import { BLOCKED_UPDATES, LAST_DAEMON_READ_KEY, readRuntimeStatus, readTopicSnapshot, UPDATE_PHASES } from "./snapshots";
+import { BLOCKED_UPDATES, LAST_DAEMON_READ_KEY, readRuntimeStatus, readTopicSnapshot, runtimeProblemOf, UPDATE_PHASES } from "./snapshots";
 import { formatTime, relativeTime } from "./time";
 import type { TopicDefinition } from "./topics";
-import { TOPIC_GROUPS, TOPICS, usesDaemonTopic } from "./topics";
-import type { DispatchSnapshot, Observation, SetupHealthSnapshot, SyncSnapshot } from "./types";
+import { TOPIC_GROUPS, TOPICS, usesDaemonTopic, viewData } from "./topics";
+import type { Observation, SyncSnapshot } from "./types";
 import type { UsageAccount } from "./usage";
 import { capacityProjection } from "./usage";
-import { fieldOf, list, text } from "./values";
+import { errorMessage, list, text } from "./values";
 import { convergenceCoverage } from "./view-diagnostics";
 import type { Operation, ViewObservation } from "./view-types";
 import type { OperatorViews } from "./views";
@@ -25,6 +25,8 @@ import { readinessRoute, rememberMachineReadiness } from "./work";
 import type { WorkHomeView } from "./work-home";
 import type { WorkThreads } from "./work-threads";
 
+/** How fresh a view's read is: its state (a key of sourceStatuses), its source, the source's observation time, whether
+ * that is stale, and whether the data can be used. */
 function viewFreshness(definition: TopicDefinition, current: ViewObservation, now: number, project: string) {
   const { id } = definition;
   const { data } = current;
@@ -54,6 +56,7 @@ function viewFreshness(definition: TopicDefinition, current: ViewObservation, no
   return { state, source, timestamp, stale, usable: !unavailable };
 }
 
+/** Each freshness state's label and tone. */
 const sourceStatuses: Readonly<Record<string, [label: string, tone: string]>> = {
   choose: ["Choose a project", "neutral"],
   refreshing: ["Refreshing", "neutral"],
@@ -79,6 +82,7 @@ type ViewHeaderProps = {
   titleRef: RefObject<HTMLHeadingElement | null>;
 };
 
+/** Whether an operation id matches an action pattern (a trailing * matches the rest). */
 const matchesAction = (id: string, pattern: string) => pattern.endsWith("*") ? id.startsWith(pattern.slice(0, -1)) : id === pattern;
 
 /** The runtime health notice: which read attempt, whether Setup health is open, the read's runtime problem, and when the
@@ -91,6 +95,7 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
   const { useCallback, useEffect, useRef, useState, useSyncExternalStore } = React;
   const { Status, Notice, Output } = ui;
   const { WorkThreadIndex } = threads;
+  // The view opened last in this activation: the next visit to the page starts there.
   let lastTopic = ctx.relay ? "work" : "usage";
 
   function OperationPanel({ operation, onCancel, onDismiss }: { operation: Operation | null; onCancel: () => void; onDismiss: () => void }): ReactElement | null {
@@ -327,7 +332,7 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
         if (isCurrent()) {
           const checkedAt = Date.now();
           if (selected === "setup-health" && !warning && connection?.status === "ready" &&
-            ctx.relay?.snapshot?.()?.scope === connection.scope) rememberMachineReadiness(data as SetupHealthSnapshot | null | undefined, connection.scope);
+            ctx.relay?.snapshot?.()?.scope === connection.scope) rememberMachineReadiness(viewData("setup-health", data), connection.scope);
           if (usesDaemonTopic(selectedDefinition) && !warning) {
             setLastReadAt(checkedAt);
             try { window.localStorage.setItem(LAST_DAEMON_READ_KEY, String(checkedAt)); } catch { /* Keep the timestamp for this session. */ }
@@ -342,7 +347,7 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
         }
         return warning ? null : data;
       } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
+        const detail = errorMessage(error);
         const message = projectAction && detail.includes(`Unsupported Operator action: ${projectAction}`)
           ? selected === "mrs"
             ? "Update the managed CLI to load this project, then refresh. Project-scoped merge requests require the release containing DEV-16280."
@@ -351,8 +356,7 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
           ? "Update the managed CLI to a release that reads CI for main (DEV-16668), then refresh."
           : detail;
         const missingBridge = /^Could not start buzz-operator-agent:.*(?:no such file|os error 2\b|cannot find the file)/i.test(detail);
-        // readTopicSnapshot's RuntimeError names its runtime problem; any other failure has none.
-        const runtimeProblem = missingBridge ? "bridge-missing" : fieldOf(error, "runtimeProblem") as string | undefined;
+        const runtimeProblem = missingBridge ? "bridge-missing" : runtimeProblemOf(error);
         if (isCurrent()) setState((previous) => ({ ...retain(previous), status: "error", message, runtimeProblem, warning: null, checkedAt: Date.now() }));
         return null;
       }
@@ -365,18 +369,22 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
     function finishOperation(id: string, message: string, error = false, command = "") {
       setOperation((previous) => previous?.id === id ? { ...previous, busy: false, message, error, command } : previous);
     }
+    function failOperation(id: string, error: unknown) {
+      finishOperation(id, errorMessage(error), true);
+    }
+    /** An operation's progress listener: each line it reports, keeping the last 12. */
+    const progressLines = (id: string) => (line: string) => {
+      if (!line) return;
+      setOperation((previous) => previous?.id === id ? { ...previous, lines: [...previous.lines, line].slice(-12) } : previous);
+    };
     async function connect(account: UsageAccount) {
       if (!startOperation("connect", account.id, `Connect ${account.label}`)) return;
       try {
-        const result = await controller.connect(account.id, (line) => {
-          if (!line) return;
-          setOperation((previous) => previous?.id === account.id
-            ? { ...previous, lines: [...previous.lines, line].slice(-12) } : previous);
-        });
+        const result = await controller.connect(account.id, progressLines(account.id));
         finishOperation(account.id, result.message ?? "The provider login finished; refreshing account state.");
         await load("usage");
       } catch (error) {
-        finishOperation(account.id, error instanceof Error ? error.message : String(error), true);
+        failOperation(account.id, error);
       }
     }
     async function accept(issue: string) {
@@ -385,23 +393,19 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
         const result = await controller.accept(issue);
         if (!result.data?.accepted) throw new Error(`${issue} is already taken or unavailable.`);
         const snapshot = await load("dispatch");
-        // The dispatch topic's observation, read as dispatch tasks as it always was.
-        const row = list((snapshot as DispatchSnapshot | null)?.tasks).find((task) => task.issue === issue);
+        const row = list(viewData("dispatch", snapshot)?.tasks).find((task) => task.issue === issue);
         const confirmation = row?.status && row.status !== "queued"
           ? `Claimed. Dispatch now reports ${row.status}.`
           : "The claim was accepted. The queue hasn’t confirmed the new state yet. Check Dispatch before starting work.";
         finishOperation(issue, `${confirmation} Run the task in your supervised terminal:`, false, text(result.data.command, 4000) ?? "");
       } catch (error) {
-        finishOperation(issue, error instanceof Error ? error.message : String(error), true);
+        failOperation(issue, error);
       }
     }
     async function sidecar(id: string, label: string, action: string, payload: ActionPayload = {}, refresh = true): Promise<SidecarFrame | null> {
       if (!startOperation(action, id, label)) return null;
       try {
-        const result = await controller.request(action, payload, (line) => {
-          if (!line) return;
-          setOperation((previous) => previous?.id === id ? { ...previous, lines: [...previous.lines, line].slice(-12) } : previous);
-        });
+        const result = await controller.request(action, payload, progressLines(id));
         if ((action === "catalogDetail" && result.data?.name === payload.name && result.data?.kind === payload.kind) ||
             (action === "readAutoClean" && typeof result.data?.enabled === "boolean")) {
           setOperation((previous) => previous?.id === id ? null : previous);
@@ -411,7 +415,7 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
         if (refresh) await load(topic);
         return result;
       } catch (error) {
-        finishOperation(id, error instanceof Error ? error.message : String(error), true);
+        failOperation(id, error);
         return null;
       }
     }
@@ -425,7 +429,7 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
         await load(topic);
         return output;
       } catch (error) {
-        finishOperation(id, error instanceof Error ? error.message : String(error), true);
+        failOperation(id, error);
         return null;
       } finally {
         if (cliAbort.current === abort) cliAbort.current = null;
@@ -439,7 +443,7 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
         await load("dispatch");
         finishOperation(id, action === "abort" ? "Dispatch halt confirmed by status readback." : "Dispatch resume confirmed by status readback.");
       } catch (error) {
-        finishOperation(id, error instanceof Error ? error.message : String(error), true);
+        failOperation(id, error);
       }
     }
     useEffect(() => {

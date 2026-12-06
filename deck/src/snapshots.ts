@@ -10,6 +10,11 @@ import { fieldOf } from "./values";
 export type TopicSnapshot = { data: Observation; warning: string | null };
 /** A failed read that names the runtime problem behind it (the daemon disconnected, or its handshake timed out). */
 export type RuntimeError = Error & { runtimeProblem?: string };
+/** The runtime problem a failed read names (readTopicSnapshot's RuntimeError); any other failure names none. */
+export function runtimeProblemOf(error: unknown): string | undefined {
+  const problem = fieldOf(error, "runtimeProblem");
+  return typeof problem === "string" ? problem : undefined;
+}
 /** el-deckd's status: whether it runs, its live connection's readiness or error, and its self-update. */
 type DaemonStatus = {
   running?: boolean;

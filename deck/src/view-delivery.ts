@@ -6,7 +6,7 @@ import type { ActionPayload, SidecarFrame } from "./controller";
 import type { FieldChangeEvent } from "./elements";
 import { OPERATION_ID, workflowArgs } from "./operations";
 import type { DeckParts } from "./parts";
-import { distributionByState, matches, stateLabel } from "./parts";
+import { distributionByState, matches, showsRetained, stateLabel } from "./parts";
 import type { DeckRuntime } from "./runtime";
 import { formatDuration, formatSeconds, formatTime } from "./time";
 import type { ChecksSnapshot, Commit, DownstreamPipeline, MergeRequestsSnapshot, Pipeline, PipelineJob, PipelinesSnapshot, VisualEvidenceSnapshot, WorkflowDefinition, WorkflowRun, WorkflowsSnapshot } from "./types";
@@ -33,7 +33,7 @@ export function createDeliveryViews(rt: DeckRuntime, ui: DeckParts) {
   const { React, h } = rt;
   const { Distribution } = rt.charts;
   const { useRef, useState } = React;
-  const { Status, Notice, Table, Filter, Time } = ui;
+  const { Status, Notice, Table, Filter, Time, unavailableNotice, emptyListStatus, projectListStatus } = ui;
 
   function Mrs({ data, viewState }: { data: MergeRequestsSnapshot; viewState: ViewState }): ReactElement | null {
     const [query, setQuery] = useState("");
@@ -64,9 +64,8 @@ export function createDeliveryViews(rt: DeckRuntime, ui: DeckParts) {
                 mr.author ? h("div", null, text(mr.author, 200)) : null, mr.sourceBranch ? h("code", null, text(mr.sourceBranch, 300)) : null) : null),
             showReview ? h("td", null, mr.draft ? h(Status, { label: "Draft" }) : text(mr.reviewState, 100) ?? "Not reported") : null,
             h("td", null, h(Time, { value: mr.updatedAt })));
-        })) : loaded.length ? h("p", { role: "status" }, "No merge requests match this filter.")
-        : viewState === "stale" ? h("p", { role: "status" }, "The last observation contained no open merge requests.")
-        : ["current", "unknown"].includes(viewState) ? h("p", { role: "status" }, "This project has no open merge requests.") : null);
+        })) : projectListStatus(loaded.length, viewState, "No merge requests match this filter.", "The last observation contained no open merge requests.",
+          "This project has no open merge requests."));
   }
 
   function Pipelines({ data, viewState }: { data: PipelinesSnapshot; viewState: ViewState }): ReactElement {
@@ -97,9 +96,8 @@ export function createDeliveryViews(rt: DeckRuntime, ui: DeckParts) {
             h("td", null, h(Status, { label: text(pipeline.status, 100) ?? "Unknown", tone }), text(pipeline.failedJob ?? pipeline.runningJob, 300) ? h("div", null, text(pipeline.failedJob ?? pipeline.runningJob, 300)) : null),
             h("td", null, mr ? h(React.Fragment, null, `Merge request !${mr[1]}`, h("details", { className: "el-deck-ref" }, h("summary", null, "Raw ref"), h("code", null, ref))) : ref ?? "—"),
             showDuration ? h("td", null, pipeline.stuck ? `Stuck · ${formatDuration(pipeline.stuckMs)}` : number(pipeline.durationMs) !== null ? formatDuration(pipeline.durationMs) : "—") : null);
-        })) : loaded.length ? h("p", { role: "status" }, "No pipelines match this filter.")
-        : viewState === "stale" ? h("p", { role: "status" }, "The last observation contained no pipelines.")
-        : ["current", "unknown"].includes(viewState) ? h("p", { role: "status" }, "No pipelines were reported for this project.") : null);
+        })) : projectListStatus(loaded.length, viewState, "No pipelines match this filter.", "The last observation contained no pipelines.",
+          "No pipelines were reported for this project."));
   }
   // Each status has its own outline as well as its own colour.
   const checkShapes: Readonly<Record<string, () => ReactElement[]>> = {
@@ -228,13 +226,12 @@ export function createDeliveryViews(rt: DeckRuntime, ui: DeckParts) {
     const review = data.review;
     const upload = data.uploadProgress;
     const unavailable = data.available === false || viewState === "unavailable";
-    const retained = ["stale", "unconfirmed", "partial", "refreshing", "unknown"].includes(viewState);
+    const retained = showsRetained(viewState);
     const uploading = upload && !upload.done;
     const total = number(upload?.total);
     const uploaded = number(upload?.uploaded);
     return h(React.Fragment, null,
-      unavailable ? h(Notice, { title: "Visual evidence source unavailable", tone: "warning" },
-        text(data.error, 1000) ?? "Refresh to check the capture and review queue.") : null,
+      unavailable ? unavailableNotice("Visual evidence source unavailable", data.error, "warning", "Refresh to check the capture and review queue.") : null,
       review ? h("section", { className: "el-deck-section", "aria-label": "Visual review" },
         h("div", { className: "el-deck-account-head el-operator-review-head" },
           h("div", null,
@@ -351,7 +348,7 @@ export function createDeliveryViews(rt: DeckRuntime, ui: DeckParts) {
         chosen ? feedback?.(`run:${chosen.id}`) : null,
         definitionsError ? h("p", { role: "alert" }, definitionsError) : definitions?.length === 0 ? h("p", { role: "status" }, "No workflow definitions are available.") : null)
         : h(React.Fragment, null,
-          unavailable ? h(Notice, { title: "Workflow runs unavailable", tone: "danger" }, text(data.error, 1000)) : null,
+          unavailable ? unavailableNotice("Workflow runs unavailable", data.error) : null,
           runs.length > 0 && h(Distribution, { title: query.trim() ? "Matching runs" : "Loaded workflow runs", entries: [
             { label: "Need a decision", value: gates.length, tone: "warning" }, { label: "Failed", value: failures.length, tone: "danger" },
             { label: "Other runs", value: other.length, tone: "primary" },
@@ -365,7 +362,7 @@ export function createDeliveryViews(rt: DeckRuntime, ui: DeckParts) {
           "Needs a decision", h("span", { className: "el-deck-count" }, formatNumber(gates.length))), runTable("Workflow runs awaiting a decision", gates, true)) : null,
           failures.length ? h("section", { className: "el-deck-section" }, h("h3", { ref: failedHeading, tabIndex: -1 }, "Failed runs"), runTable("Failed workflow runs", failures)) : null,
           other.length ? h("section", { className: "el-deck-section" }, h("h3", { ref: otherHeading, tabIndex: -1 }, "Other runs"), runTable("Other workflow runs", other)) : null,
-          !runs.length && (!unavailable || loaded.length) ? h("p", { role: "status" }, loaded.length ? "No workflow runs match this filter." : "No workflow runs are reported.") : null));
+          emptyListStatus(runs.length, loaded.length, unavailable, "No workflow runs match this filter.", "No workflow runs are reported.")));
   }
 
   return { Mrs, Pipelines, Checks, Workflows, VisualEvidence };

@@ -8,6 +8,7 @@ import type { DeckParts } from "./parts";
 import { matches } from "./parts";
 import type { DeckRuntime } from "./runtime";
 import { readTopicSnapshot } from "./snapshots";
+import { viewData } from "./topics";
 import type { CatalogEntry, CatalogManualDetail, CatalogSnapshot, HygieneReport, HygieneSnapshot, OnboardingPlan, SetupFinding, SetupHealthSnapshot, WizardFlow } from "./types";
 import { diagnosticSummary, formatNumber, list, number, text } from "./values";
 import type { Feedback, Operation, RunCli } from "./view-types";
@@ -288,8 +289,7 @@ export function createSetupViews(rt: DeckRuntime, ui: DeckParts, markdown: DeckM
       if (!wantsCatalog) return;
       let active = true;
       void readTopicSnapshot(controller, "catalog", () => active).then((result) => {
-        // The catalog topic's observation, read as the catalog as it always was.
-        if (active && result?.data) setCatalogRead(result.data as CatalogSnapshot);
+        if (active && result?.data) setCatalogRead(viewData("catalog", result.data));
       }).catch(() => {});
       return () => { active = false; };
     }, [wantsCatalog]);

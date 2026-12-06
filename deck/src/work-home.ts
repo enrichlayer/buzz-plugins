@@ -9,7 +9,7 @@ import type { DeckRuntime } from "./runtime";
 import { noSnapshot, noSubscribe } from "./runtime";
 import { readTopicSnapshot } from "./snapshots";
 import { relativeTime } from "./time";
-import type { DispatchSnapshot, WorkflowsSnapshot } from "./types";
+import { viewData } from "./topics";
 import { list } from "./values";
 import type { DecisionFeedProps, FeedSnapshot, PermissionItem, ReviewItem, TeamBlockerRow, WorkRow, WorkSaved } from "./view-types";
 import type { WorkConversation } from "./work";
@@ -68,8 +68,7 @@ export function createWorkHome(rt: DeckRuntime, threads: WorkThreads) {
       setState(previous => ({ ...previous, status: "loading" }));
       readTopicSnapshot(controller, topic, () => active).then(result => {
         if (!active || !result) return;
-        // The workflows or dispatch topic's observation, read as that topic's rows as it always was.
-        const rows = workflow ? (result.data as WorkflowsSnapshot).runs : (result.data as DispatchSnapshot).tasks;
+        const rows = workflow ? viewData("workflows", result.data).runs : viewData("dispatch", result.data).tasks;
         const valid = result.data.available !== false && Array.isArray(rows);
         setState({ status: valid && !result.warning ? "ready" : "unconfirmed", rows: Array.isArray(rows) ? rows : [],
           generatedAt: result.data.generatedAt });
