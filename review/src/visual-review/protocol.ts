@@ -410,7 +410,7 @@ export function frameDecisions<C extends FrameComment>(comments: readonly C[] | 
   const byFrame: FrameDecisionMap<C> = new Map();
   for (const comment of comments ?? []) {
     const frame = comment.anchor?.frame;
-    if (!frame || !FRAME_DECISIONS.includes(comment.frameDecision) || comment.replyTo || comment.action) continue;
+    if (!frame || comment.frameDecision === null || !FRAME_DECISIONS.includes(comment.frameDecision) || comment.replyTo || comment.action) continue;
     const author = String(comment.author ?? "").toLowerCase();
     if (!actors.has(author)) continue;
     const at = comment.commit ?? initialCommit;

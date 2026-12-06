@@ -30,6 +30,9 @@ var roles = (event) => tags$1(event, "t").map((value) => value[1]);
 var byTime = (a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id);
 var isStockReview = (event) => event?.kind === 9 && roles(event).includes("enrichlayer.review.v2");
 var referencesReview = (event, id) => tags$1(event, "e").some((value) => value[1] === id && value[3] === (event.kind === 1 ? "root" : "review"));
+// src/guards.ts
+/** What `filter(Boolean)` keeps: a truthy value, which is never null or undefined. */
+var truthy = (value) => Boolean(value);
 // src/host.ts
 /** Whether this host runs processes. */
 var spawns = (host) => typeof host?.spawn === "function";
@@ -383,7 +386,7 @@ async function loadLocalDiff(host, adapter, directory, review, signal) {
 			let message = `${adapter === "git" ? "Git" : "JJ"} could not load this diff. Check the checkout and try again.`;
 			if (adapter === "git" && /not a git repository/i.test(diagnostic)) message = "Choose a Git checkout containing this review’s commits. The selected directory is not a Git repository.";
 			else if (adapter === "jj" && /there is no jj repo|not a jj repo/i.test(diagnostic)) message = "Choose a JJ workspace containing this review’s commits. The selected directory is not a JJ workspace.";
-			else if (missingObjects) message = `This checkout could not resolve the review revisions (${[review.mergeBase, review.commit].filter(Boolean).map((value) => value.slice(0, 12)).join(" → ")}). Fetch the missing revisions or choose a checkout that contains them.`;
+			else if (missingObjects) message = `This checkout could not resolve the review revisions (${[review.mergeBase, review.commit].filter(truthy).map((value) => value.slice(0, 12)).join(" → ")}). Fetch the missing revisions or choose a checkout that contains them.`;
 			const error = new Error(message);
 			error.detail = diagnostic.trim();
 			throw error;
@@ -464,7 +467,7 @@ function providerTarget(link) {
 	return "enrichlayer.review:provider:" + link.url;
 }
 function providerLinks(root) {
-	return [...new Set((root?.content ?? "").split(/\s+/))].map(forgeLink).filter(Boolean).slice(0, 12);
+	return [...new Set((root?.content ?? "").split(/\s+/))].map(forgeLink).filter(truthy).slice(0, 12);
 }
 function displayBody(body) {
 	return body.replace(/\n\n<!-- buzz-review:[a-f0-9]{64}(?::[a-f0-9]{40})? -->$/, "");
@@ -992,7 +995,7 @@ function frameDecisions(comments, { actors, commit, initialCommit = null, diffId
 	const byFrame = /* @__PURE__ */ new Map();
 	for (const comment of comments ?? []) {
 		const frame = comment.anchor?.frame;
-		if (!frame || !FRAME_DECISIONS.includes(comment.frameDecision) || comment.replyTo || comment.action) continue;
+		if (!frame || comment.frameDecision === null || !FRAME_DECISIONS.includes(comment.frameDecision) || comment.replyTo || comment.action) continue;
 		const author = String(comment.author ?? "").toLowerCase();
 		if (!actors.has(author)) continue;
 		const at = comment.commit ?? initialCommit;
@@ -1125,10 +1128,14 @@ function directServiceKeys(value) {
 	const keys = value.filter((key) => typeof key === "string" && HEX64$1.test(key)).map((key) => key.toLowerCase());
 	return [...new Set(keys)];
 }
+/** The newest service-key configuration among these events that one of the root keys signed, if any. */
+function latestServiceKeyConfig(events, rootPubkeys) {
+	return events.map((event) => serviceKeyConfig(event, rootPubkeys)).filter(truthy).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+}
 function teamServiceTrust(events, rootPubkeys, directKeys = []) {
 	const direct = directServiceKeys(directKeys);
 	if (!Array.isArray(rootPubkeys) || rootPubkeys.length === 0) return direct.length > 0 ? new Set(direct) : null;
-	const current = (events ?? []).map((event) => serviceKeyConfig(event, rootPubkeys)).filter(Boolean).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+	const current = latestServiceKeyConfig(events ?? [], rootPubkeys);
 	const keys = new Set(current?.servicePubkeys ?? []);
 	for (const key of direct) keys.add(key);
 	return keys;
@@ -1284,7 +1291,7 @@ function validateFeedback(value, document) {
 		const frame = cleanFrame(field(entry, "frame"));
 		const shot = frame && shots.get(frameKey(frame));
 		const shotId = field(entry, "shotId");
-		check(shot && !repeatedIds.has(shot.shotId) && (shotId === void 0 || shotId === shot.shotId), "Feedback does not match a unique captured frame.");
+		check(shot && !(shot.shotId !== void 0 && repeatedIds.has(shot.shotId)) && (shotId === void 0 || shotId === shot.shotId), "Feedback does not match a unique captured frame.");
 		return {
 			shot,
 			fields: {
@@ -1336,7 +1343,7 @@ function validateFeedback(value, document) {
 }
 function visualFeedbackInput(context, signer, action, value) {
 	const { review, run, document, actors } = context;
-	check(ID.test(review.id) && ID.test(run.id) && review.commit === run.commit && run.commit === document.change.commit && actors.has(signer) && oneOf(actions, action), "Only an authorized reviewer of this exact captured head can save feedback.");
+	check(ID.test(review.id) && ID.test(run.id) && review.commit === run.commit && run.commit === document.change.commit && signer !== void 0 && actors.has(signer) && oneOf(actions, action), "Only an authorized reviewer of this exact captured head can save feedback.");
 	const feedback = validateFeedback(value, document);
 	const content = JSON.stringify(feedback);
 	check(new TextEncoder().encode(content).length <= 6e4, "Feedback exceeds the Buzz message size. Shorten the notes.");
@@ -2355,8 +2362,10 @@ function canResolveThread(viewer, review, root) {
 	].some((actor) => actor?.toLowerCase() === viewer.toLowerCase()));
 }
 function allowedActors(review) {
-	return new Set([review.author.toLowerCase(), review.owner].filter(Boolean));
+	return new Set([review.author.toLowerCase(), review.owner].filter(truthy));
 }
+/** Whether the viewer is one of these actors (lowercase keys, as the sets above hold them); no viewer never is. */
+var isActor = (actors, viewer) => viewer !== null && viewer !== void 0 && actors.has(viewer.toLowerCase());
 function reviewActors(review) {
 	const actors = new Set(review.reviewers);
 	for (const actor of allowedActors(review)) if (actor !== review.author.toLowerCase()) actors.add(actor);
@@ -2471,13 +2480,13 @@ function reviewModel(root, related = [], evidence = null) {
 }
 function reviewEventInput(review, viewer, { thread, content, action, decision, anchor, frameDecision, diffIdentity = null }) {
 	if (frameDecision && (!FRAME_DECISIONS.includes(frameDecision) || thread || action || decision || !anchor?.frame)) throw new Error("A frame decision starts its own discussion on one frame.");
-	if (frameDecision && !reviewActors(review).has(viewer?.toLowerCase())) throw new Error("Only a requested reviewer or repository owner can accept or reject a frame.");
+	if (frameDecision && !isActor(reviewActors(review), viewer)) throw new Error("Only a requested reviewer or repository owner can accept or reject a frame.");
 	const body = action ? action === "resolve" ? "Resolved this discussion." : "Reopened this discussion." : frameDecision && anchor?.frame ? frameDecisionContent(anchor.frame, frameDecision, content) : String(content ?? "").trim();
 	if (!body) throw new Error("Comment cannot be empty.");
 	if (body.length > 6e4) throw new Error("Comment is too long.");
 	if (action && !["resolve", "reopen"].includes(action)) throw new Error("Unknown discussion action.");
 	if (decision && !["approval", "changes-requested"].includes(decision)) throw new Error("Unknown review decision.");
-	if (decision && !reviewActors(review).has(viewer?.toLowerCase())) throw new Error("Only a requested reviewer or repository owner can submit a verdict.");
+	if (decision && !isActor(reviewActors(review), viewer)) throw new Error("Only a requested reviewer or repository owner can submit a verdict.");
 	if (diffIdentity && !/^(?:[0-9a-f]{64}|empty)$/.test(diffIdentity.diffHash ?? "")) throw new Error("The current diff identity is invalid.");
 	if (decision === "approval" && diffIdentity?.opaqueBinary) throw new Error("Review the opaque binary change at the current head before approving.");
 	if (action && (!thread || !canResolveThread(viewer, review, thread.root))) throw new Error("Only the discussion starter, review author or repository owner can change resolution.");
@@ -2489,7 +2498,7 @@ function reviewEventInput(review, viewer, { thread, content, action, decision, a
 		review.owner,
 		review.author,
 		target?.author
-	].filter(Boolean))];
+	].filter(truthy))];
 	const conversation = review.conversationId;
 	if (conversation && !HEX64$1.test(conversation)) throw new Error("The review's channel conversation is invalid.");
 	const channelParent = conversation ?? (target?.event?.kind === 9 ? target.id : null);
@@ -2534,7 +2543,7 @@ function reviewEventInput(review, viewer, { thread, content, action, decision, a
 	};
 }
 function reviewRequestInput(review, viewer, reviewers) {
-	if (!allowedActors(review).has(viewer?.toLowerCase())) throw new Error("Only the review author or repository owner can request reviewers.");
+	if (!isActor(allowedActors(review), viewer)) throw new Error("Only the review author or repository owner can request reviewers.");
 	const requested = [...new Set((Array.isArray(reviewers) ? reviewers : [reviewers]).map((value) => String(value).trim().toLowerCase()))];
 	if (!requested.length || requested.length > 16 || requested.some((value) => !HEX64$1.test(value))) throw new Error("Enter 1–16 exact reviewer public keys.");
 	if (requested.includes(review.author.toLowerCase())) throw new Error("The review author cannot review their own change.");
@@ -2592,7 +2601,7 @@ function mergeRequestInput(review, viewer) {
 			"reply"
 		]);
 	}
-	tags.push(["a", review.repoAddress], ["c", review.commit], ...[...new Set([review.owner, review.author].filter(Boolean))].map((pubkey) => ["p", pubkey]), ["t", REVIEW_PROTOCOL], ["t", "merge-requested"]);
+	tags.push(["a", review.repoAddress], ["c", review.commit], ...[...new Set([review.owner, review.author].filter(truthy))].map((pubkey) => ["p", pubkey]), ["t", REVIEW_PROTOCOL], ["t", "merge-requested"]);
 	return {
 		kind: 9,
 		content: `Merge requested for ${review.title} at ${review.commit}.`,
@@ -2620,7 +2629,7 @@ function bundleVerdictInput(bundle, members, viewer, decision, content, diffIden
 	if (!["bundle-approval", "bundle-changes-requested"].includes(decision)) throw new Error("Unknown bundle decision.");
 	const body = String(content ?? "").trim();
 	if (!body || body.length > 6e4) throw new Error("Write a bundle verdict summary.");
-	if (members.length < 2 || !members.every((member) => reviewActors(member).has(viewer?.toLowerCase()))) throw new Error("Only a reviewer of every bundle member can submit a bundle verdict.");
+	if (members.length < 2 || !members.every((member) => isActor(reviewActors(member), viewer))) throw new Error("Only a reviewer of every bundle member can submit a bundle verdict.");
 	const repository = bundle.repository;
 	const channelId = members[0].channelId;
 	if (!channelId || !members.every((member) => member.repoAddress === repository && member.channelId === channelId && COMMIT$1.test(member.commit ?? ""))) throw new Error("Bundle members must share one repository and channel with valid current heads.");
@@ -2701,6 +2710,10 @@ function bundleVerdict(event, bundle, members, diffIdentities = null) {
 		memberVerdicts: tags$1(event, "e").filter((value) => value[3] === "member-verdict").map((value) => value[1]),
 		createdAt: event.created_at
 	};
+}
+/** The bundle verdicts among these events, newest first. */
+function newestBundleVerdicts(events, bundle, members, diffIdentities) {
+	return events.map((event) => bundleVerdict(event, bundle, members, diffIdentities)).filter(truthy).sort((a, b) => b.createdAt - a.createdAt);
 }
 // src/review-open.ts
 var REVIEW_OPEN_LABEL = "review-open";
@@ -2934,6 +2947,12 @@ async function readFeedMemberHistory(read, ids, channels) {
 		events.filter((e) => updates.includes(e.kind))
 	].some((rows) => rows.length >= limit) ? null : events;
 }
+/** Whether an event names exactly one channel and that channel is one of these. */
+function inOneChannelOf(event, channels) {
+	if (tags$1(event, "h").length !== 1) return false;
+	const channel = tag(event, "h");
+	return channel !== null && channels.has(channel);
+}
 async function readFeedBundleDecisions(read, candidates, history, channels) {
 	const decisions = /* @__PURE__ */ new Map();
 	const bundles = history.map(parseBundle).filter((bundle) => bundle !== null && HEX64$1.test(bundle.id) && bundle.memberIds.some((id) => candidates.has(id)));
@@ -2947,7 +2966,7 @@ async function readFeedBundleDecisions(read, candidates, history, channels) {
 			kinds: [1618],
 			ids: missing,
 			limit: missing.length
-		}])).filter((event) => event.kind === 1618 && missing.includes(event.id) && tags$1(event, "h").length === 1 && channels.has(tag(event, "h")));
+		}])).filter((event) => event.kind === 1618 && missing.includes(event.id) && inOneChannelOf(event, channels));
 		if (roots.length) {
 			const changes = await readFeedMemberHistory(read, roots.map((root) => root.id), [...channels]);
 			if (!changes) return null;
@@ -3022,7 +3041,7 @@ async function readReviewDecisionFeed(session, channelIds, servicePubkeys = [], 
 			limit: ids.length
 		}])) if (event.kind === 1618 && ids.includes(event.id)) roots.set(event.id, event);
 	}
-	const eligible = [...roots.values()].filter((event) => tags$1(event, "h").length === 1 && channels.has(tag(event, "h")));
+	const eligible = [...roots.values()].filter((event) => inOneChannelOf(event, channels));
 	const ids = eligible.map((event) => event.id);
 	if (!ids.length) return {
 		status: "ready",
@@ -3085,7 +3104,7 @@ async function readReviewDecisionFeed(session, channelIds, servicePubkeys = [], 
 	}
 	const threaded = items.filter((item) => item.threadId);
 	if (threaded.length) {
-		const ids = [...new Set(threaded.map((item) => item.threadId).filter(Boolean))];
+		const ids = [...new Set(threaded.map((item) => item.threadId).filter(truthy))];
 		let origins = [];
 		try {
 			origins = await read([{
@@ -3095,7 +3114,7 @@ async function readReviewDecisionFeed(session, channelIds, servicePubkeys = [], 
 					40008
 				],
 				ids,
-				"#h": [...new Set(threaded.map((item) => item.channelId).filter(Boolean))],
+				"#h": [...new Set(threaded.map((item) => item.channelId).filter(truthy))],
 				limit: ids.length
 			}]);
 		} catch {}
@@ -3128,11 +3147,11 @@ function markedId(event, role) {
 	return links.length === 1 && HEX64$1.test(links[0][1]) ? links[0][1].toLowerCase() : null;
 }
 function publicConversationRoot(event, channel) {
-	return [
+	return event !== null && event !== void 0 && [
 		9,
 		40002,
 		40008
-	].includes(event?.kind) && isHex64(event?.id) && HEX64$1.test(event.pubkey ?? "") && channelTag(event, channel) && !event.threadRootId && !event.replyParentId && !tags$1(event, "e").some((entry) => ["reply", "root"].includes(entry[3])) && event.audience !== "agents" && !tags$1(event, "audience").some((entry) => entry[1] === "agents");
+	].includes(event.kind) && isHex64(event.id) && HEX64$1.test(event.pubkey ?? "") && channelTag(event, channel) && !event.threadRootId && !event.replyParentId && !tags$1(event, "e").some((entry) => ["reply", "root"].includes(entry[3])) && event.audience !== "agents" && !tags$1(event, "audience").some((entry) => entry[1] === "agents");
 }
 function topLevelMessage(event, channel) {
 	return event?.kind === 9 && publicConversationRoot(event, channel);
@@ -3143,10 +3162,10 @@ function threadAuthors(model) {
 		model.changeAuthor,
 		model.owner,
 		...reviewActors(model)
-	].filter(Boolean));
+	].filter(truthy));
 }
 function reviewThreadInput(model, viewer) {
-	if (!threadAuthors(model).has(viewer?.toLowerCase())) throw new Error("Only a change author, repository owner or reviewer can start this review thread.");
+	if (!isActor(threadAuthors(model), viewer)) throw new Error("Only a change author, repository owner or reviewer can start this review thread.");
 	return {
 		kind: 9,
 		content: `Review: ${model.title}\n\n[Open review](buzz://plugin?id=enrichlayer.review&page=reviews&route.channel=${encodeURIComponent(model.channelId)}&route.review=${model.id})`,
@@ -3240,7 +3259,7 @@ async function resolveReviewThread(session, root, servicePubkeys = SERVICE_KEYS)
 		...servicePubkeys
 	]);
 	const receipts = related.filter((event) => issuers.has(event.pubkey) && event.kind === 9 && markedId(event, "review-root") === model.id && roles(event).includes("review-open-result"));
-	const requestIds = [...new Set([direct, ...receipts.map((event) => markedId(event, "review-request"))].filter(Boolean))];
+	const requestIds = [...new Set([direct, ...receipts.map((event) => markedId(event, "review-request"))].filter(truthy))];
 	if (requestIds.length) {
 		const verified = (await readConfirmedReviews(session, [{
 			kinds: [9],
@@ -3290,7 +3309,7 @@ async function reviewsInThread(session, channel, threadId, servicePubkeys = SERV
 			"#t": ["review-open-result"],
 			limit: 50
 		}]);
-		ids = [...new Set(candidates.map((e) => e.kind === 1618 && markedId(e, "review-request") === threadId ? e.id : markedId(e, "review-request") === threadId ? markedId(e, "review-root") : null).filter(Boolean))];
+		ids = [...new Set(candidates.map((e) => e.kind === 1618 && markedId(e, "review-request") === threadId ? e.id : markedId(e, "review-request") === threadId ? markedId(e, "review-root") : null).filter(truthy))];
 	}
 	if (!ids.length || ids.length > 50) return [];
 	const roots = await readConfirmedReviews(session, [{
@@ -3902,7 +3921,7 @@ function apply(ctx) {
 		const [draft, setDraft] = useState("");
 		const [error, setError] = useState("");
 		const [busy, setBusy] = useState(false);
-		if (!reviewActors(model).has(model.viewer?.toLowerCase())) return h("p", { style: styles.meta }, "You are not a requested reviewer for this change. You can comment, but cannot submit a trusted verdict.");
+		if (!isActor(reviewActors(model), model.viewer)) return h("p", { style: styles.meta }, "You are not a requested reviewer for this change. You can comment, but cannot submit a trusted verdict.");
 		async function decide(decision) {
 			if (busy) return;
 			if (decision === "changes-requested" && !draft.trim()) {
@@ -3981,7 +4000,7 @@ function apply(ctx) {
 		const [value, setValue] = useState("");
 		const [busy, setBusy] = useState(false);
 		const [error, setError] = useState("");
-		if (!allowedActors(model).has(model.viewer?.toLowerCase())) return null;
+		if (!isActor(allowedActors(model), model.viewer)) return null;
 		async function submit(event) {
 			event.preventDefault();
 			if (busy) return;
@@ -4022,7 +4041,7 @@ function apply(ctx) {
 		const [draft, setDraft] = useState("");
 		const [busy, setBusy] = useState(false);
 		const [error, setError] = useState("");
-		if (!members.every((member) => reviewActors(member).has(model.viewer?.toLowerCase()))) return h("p", { style: styles.meta }, "A bundle verdict requires a reviewer of every member.");
+		if (!members.every((member) => isActor(reviewActors(member), model.viewer))) return h("p", { style: styles.meta }, "A bundle verdict requires a reviewer of every member.");
 		async function decide(decision) {
 			if (busy || !draft.trim()) {
 				if (!draft.trim()) setError("Write a bundle verdict summary first.");
@@ -4185,7 +4204,7 @@ function apply(ctx) {
 		const events = override?.channelId ? channelEvents : authoredEvents;
 		return React.useMemo(() => {
 			if (override) {
-				const current = events.map((event) => serviceKeyConfig(event, override.rootPubkeys)).filter(Boolean).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+				const current = latestServiceKeyConfig(events, override.rootPubkeys);
 				return {
 					development: true,
 					servicePubkeys: new Set(current?.servicePubkeys ?? override.servicePubkeys)
@@ -4396,7 +4415,7 @@ function apply(ctx) {
 						if (!memberRoot) throw new Error(`Bundle member ${id.slice(0, 8)} is unavailable.`);
 						return reviewModel(memberRoot, memberEvents);
 					});
-					verdicts = extra.map((event) => bundleVerdict(event, bundle, members)).filter(Boolean).sort((a, b) => b.createdAt - a.createdAt);
+					verdicts = newestBundleVerdicts(extra, bundle, members);
 					allRelated = memberEvents;
 					verdictEvents = extra;
 				}
@@ -4754,7 +4773,7 @@ function apply(ctx) {
 			index
 		})).filter(({ shot }) => visualRollup.byFrame.get(frameKey(shot.frame))?.state === "rejected") : [];
 		const ciLabel = !servicePubkeys.size ? "CI unavailable" : !status ? "No CI reported" : status.stale ? "CI for earlier head" : `CI ${status.ci.state}`;
-		const latestVerdict = snapshot.bundle ? snapshot.verdictEvents.map((event) => bundleVerdict(event, snapshot.bundle, members, bundleIdentities)).filter(Boolean).sort((a, b) => b.createdAt - a.createdAt)[0] : null;
+		const latestVerdict = snapshot.bundle ? newestBundleVerdicts(snapshot.verdictEvents, snapshot.bundle, members, bundleIdentities)[0] : null;
 		const jumpButton = (label, selector, visualView) => h("button", {
 			type: "button",
 			"data-el-button": "link",
@@ -4779,7 +4798,7 @@ function apply(ctx) {
 		}, decisionIcon("M10 3L5 8l5 5M5 8h9"), backLabel), h("header", { "data-el-page-header": "" }, h("div", null, h("h1", { "data-el-page-title": "" }, model.title), h("p", { "data-el-page-description": "" }, `${model.branchName ?? model.id.slice(0, 12)} · ${model.commit.slice(0, 12)} · ${model.approvals.length} approvals · ${model.changeRequests.length} change requests`))), h("nav", {
 			className: "el-review-overview",
 			"aria-label": "Current revision and decisions"
-		}, h("strong", { title: model.commit }, `Head ${model.commit.slice(0, 12)}`), model.changeRequests.length ? jumpButton(`${model.changeRequests.length} change request${model.changeRequests.length === 1 ? "" : "s"}`, "[data-change-requests]") : null, jumpButton(ciLabel, "[data-review-checks]"), freshFrames && visualRollup.frames > 0 ? jumpButton(`${visualRollup.rejected ? visualRollup.rejected + " rejected" : visualRollup.pending + " pending"} of ${visualRollup.frames} frames`, rejectedShots.length ? `[aria-labelledby="el-visual-shot-${rejectedShots[0].index}"]` : ".el-visual", true) : null, snapshot.bundle ? jumpButton(`Bundle · ${members.length} revisions`, "[data-review-bundle]") : null, reviewActors(model).has(session.viewer?.toLowerCase()) ? jumpButton("Review this head", "[data-head-decision]") : null), rejectedShots.length > 1 && h("details", null, h("summary", null, "Rejected frames"), rejectedShots.map(({ shot, index }) => h("div", { key: frameKey(shot.frame) }, jumpButton(frameTitle(shot.frame), `[aria-labelledby="el-visual-shot-${index}"]`, true)))), visualMessages.length ? h("div", {
+		}, h("strong", { title: model.commit }, `Head ${model.commit.slice(0, 12)}`), model.changeRequests.length ? jumpButton(`${model.changeRequests.length} change request${model.changeRequests.length === 1 ? "" : "s"}`, "[data-change-requests]") : null, jumpButton(ciLabel, "[data-review-checks]"), freshFrames && visualRollup.frames > 0 ? jumpButton(`${visualRollup.rejected ? visualRollup.rejected + " rejected" : visualRollup.pending + " pending"} of ${visualRollup.frames} frames`, rejectedShots.length ? `[aria-labelledby="el-visual-shot-${rejectedShots[0].index}"]` : ".el-visual", true) : null, snapshot.bundle ? jumpButton(`Bundle · ${members.length} revisions`, "[data-review-bundle]") : null, isActor(reviewActors(model), session.viewer) ? jumpButton("Review this head", "[data-head-decision]") : null), rejectedShots.length > 1 && h("details", null, h("summary", null, "Rejected frames"), rejectedShots.map(({ shot, index }) => h("div", { key: frameKey(shot.frame) }, jumpButton(frameTitle(shot.frame), `[aria-labelledby="el-visual-shot-${index}"]`, true)))), visualMessages.length ? h("div", {
 			role: "group",
 			"aria-label": "Review view",
 			"data-segments": ""
@@ -4837,7 +4856,7 @@ function apply(ctx) {
 			viewer: session.viewer,
 			drafts: frameDrafts,
 			media: (url) => session.media?.(url) ?? null,
-			canDecide: reviewActors(model).has(session.viewer?.toLowerCase()),
+			canDecide: isActor(reviewActors(model), session.viewer),
 			decideHint: "Only a requested reviewer or the repository owner can accept or reject frames.",
 			threadsFor: (frame) => model.threads.filter((thread) => thread.root.commit === model.commit && sameAnchor(thread.root.anchor, { frame })),
 			renderThread: (thread) => h(Discussion, {
@@ -5795,7 +5814,7 @@ function apply(ctx) {
 		if (!anchor || !model || legacy) return h(React.Fragment, null, h("section", {
 			"data-el-review": "",
 			className: "el-review-thread-entry"
-		}, resolution.error ? h("p", { role: "alert" }, resolution.error) : null, !resolution.error && model && !anchor ? h("p", null, "This review has no discussion thread yet.") : null, model && !anchor && threadAuthors(model).has(session.viewer?.toLowerCase()) && session.outbox?.supports?.(9) && h("button", {
+		}, resolution.error ? h("p", { role: "alert" }, resolution.error) : null, !resolution.error && model && !anchor ? h("p", null, "This review has no discussion thread yet.") : null, model && !anchor && isActor(threadAuthors(model), session.viewer) && session.outbox?.supports?.(9) && h("button", {
 			type: "button",
 			"data-el-button": "outline",
 			disabled: busy,
@@ -5975,7 +5994,10 @@ function apply(ctx) {
 	};
 	function ReviewMessageActivity({ session, scope, channelId, threadRootId, message, open }) {
 		const thread = threadRootId || message?.threadRootId || message?.id;
-		const read = () => visibleActivity.get(session)?.get(channelId + "/" + thread)?.get(message?.id) ?? null;
+		const read = () => {
+			const id = message?.id;
+			return id === void 0 ? null : visibleActivity.get(session)?.get(channelId + "/" + thread)?.get(id) ?? null;
+		};
 		const row = useSyncExternalStore(subscribeActivity, read, read);
 		if (!row || message?.channelId !== channelId) return null;
 		return h("span", {

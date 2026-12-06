@@ -2,6 +2,7 @@
 // from this device's development override.
 import { COMMIT, HEX64 } from "./constants";
 import { tag } from "./events";
+import { truthy } from "./guards";
 import type { SignedEvent } from "./types";
 import { field, isObject } from "./visual-review/protocol";
 
@@ -71,15 +72,20 @@ function directServiceKeys(value: unknown) {
   return [...new Set(keys)];
 }
 
+/** The newest service-key configuration among these events that one of the root keys signed, if any. */
+export function latestServiceKeyConfig(events: readonly SignedEvent[], rootPubkeys: readonly string[] | null | undefined) {
+  return events
+    .map((event) => serviceKeyConfig(event, rootPubkeys))
+    .filter(truthy)
+    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+}
+
 export function teamServiceTrust(events: readonly SignedEvent[] | null | undefined, rootPubkeys: readonly string[] | null | undefined, directKeys: readonly string[] = []) {
   const direct = directServiceKeys(directKeys);
   if (!Array.isArray(rootPubkeys) || rootPubkeys.length === 0) {
     return direct.length > 0 ? new Set(direct) : null;
   }
-  const current = (events ?? [])
-    .map((event) => serviceKeyConfig(event, rootPubkeys))
-    .filter(Boolean)
-    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  const current = latestServiceKeyConfig(events ?? [], rootPubkeys);
   const keys = new Set(current?.servicePubkeys ?? []);
   for (const key of direct) keys.add(key);
   return keys;

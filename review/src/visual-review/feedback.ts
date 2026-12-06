@@ -48,7 +48,7 @@ function validateFeedback(value: unknown, document: VisualReviewDocument): Visua
     const frame = cleanFrame(field(entry, "frame"));
     const shot = frame && shots.get(frameKey(frame));
     const shotId = field(entry, "shotId");
-    check(shot && !repeatedIds.has(shot.shotId) && (shotId === void 0 || shotId === shot.shotId), "Feedback does not match a unique captured frame.");
+    check(shot && !(shot.shotId !== undefined && repeatedIds.has(shot.shotId)) && (shotId === void 0 || shotId === shot.shotId), "Feedback does not match a unique captured frame.");
     return { shot, fields: { ...shot.shotId ? { shotId: shot.shotId } : {}, frame } };
   }
   const pinIds = new Set<string>();
@@ -78,7 +78,7 @@ function validateFeedback(value: unknown, document: VisualReviewDocument): Visua
 }
 export function visualFeedbackInput(context: FeedbackContext, signer: string | undefined, action: unknown, value: unknown): EventInput {
   const { review, run, document, actors } = context;
-  check(ID.test(review.id) && ID.test(run.id) && review.commit === run.commit && run.commit === document.change.commit && actors.has(signer) && oneOf(actions, action), "Only an authorized reviewer of this exact captured head can save feedback.");
+  check(ID.test(review.id) && ID.test(run.id) && review.commit === run.commit && run.commit === document.change.commit && signer !== undefined && actors.has(signer) && oneOf(actions, action), "Only an authorized reviewer of this exact captured head can save feedback.");
   const feedback = validateFeedback(value, document);
   const content = JSON.stringify(feedback);
   check(new TextEncoder().encode(content).length <= 6e4, "Feedback exceeds the Buzz message size. Shorten the notes.");

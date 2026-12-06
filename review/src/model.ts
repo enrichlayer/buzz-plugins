@@ -3,6 +3,7 @@
 import { COMMIT, HEX64, REVIEW_PROTOCOL, REVIEW_THREAD, ROLES, isCommit, isHex64 } from "./constants";
 import { cleanPath } from "./diff";
 import { byTime, isStockReview, referencesReview, roles, tag, tags } from "./events";
+import { truthy } from "./guards";
 import { hostedCloneUrls } from "./provider";
 import { SERVICE_KEYS } from "./service-keys";
 import type {
@@ -83,8 +84,12 @@ export function canResolveThread(viewer: string | null | undefined, review: Thre
 }
 
 export function allowedActors(review: ThreadActors) {
-  return new Set([review.author.toLowerCase(), review.owner].filter(Boolean));
+  return new Set([review.author.toLowerCase(), review.owner].filter(truthy));
 }
+
+/** Whether the viewer is one of these actors (lowercase keys, as the sets above hold them); no viewer never is. */
+export const isActor = (actors: ReadonlySet<string>, viewer: string | null | undefined) =>
+  viewer !== null && viewer !== undefined && actors.has(viewer.toLowerCase());
 
 /** The review's fields that decide who gives a verdict. */
 type VerdictActors = ThreadActors & Readonly<{ reviewers: readonly string[]; changeAuthor: string | null }>;
@@ -237,7 +242,7 @@ export function reviewEventInput(review: ReviewBase, viewer: string | null | und
   if (frameDecision && (!VisualReview.FRAME_DECISIONS.includes(frameDecision) || thread || action || decision || !anchor?.frame)) {
     throw new Error("A frame decision starts its own discussion on one frame.");
   }
-  if (frameDecision && !reviewActors(review).has(viewer?.toLowerCase())) {
+  if (frameDecision && !isActor(reviewActors(review), viewer)) {
     throw new Error("Only a requested reviewer or repository owner can accept or reject a frame.");
   }
   // A frame decision has a frame: the check above throws otherwise.
@@ -251,7 +256,7 @@ export function reviewEventInput(review: ReviewBase, viewer: string | null | und
   if (decision && !["approval", "changes-requested"].includes(decision)) {
     throw new Error("Unknown review decision.");
   }
-  if (decision && !reviewActors(review).has(viewer?.toLowerCase())) {
+  if (decision && !isActor(reviewActors(review), viewer)) {
     throw new Error("Only a requested reviewer or repository owner can submit a verdict.");
   }
   if (diffIdentity && !/^(?:[0-9a-f]{64}|empty)$/.test(diffIdentity.diffHash ?? "")) {
@@ -267,7 +272,7 @@ export function reviewEventInput(review: ReviewBase, viewer: string | null | und
   const target = thread?.root;
   const commit = target?.commit ?? review.commit;
   const line = target?.anchor ?? anchor ?? null;
-  const recipients = [...new Set([review.owner, review.author, target?.author].filter(Boolean))];
+  const recipients = [...new Set([review.owner, review.author, target?.author].filter(truthy))];
   const conversation = review.conversationId;
   if (conversation && !HEX64.test(conversation)) throw new Error("The review's channel conversation is invalid.");
   // NIP-10 parents must be channel events. A global kind-1618 root or legacy
@@ -304,7 +309,7 @@ export function reviewEventInput(review: ReviewBase, viewer: string | null | und
 }
 
 export function reviewRequestInput(review: ReviewBase, viewer: string | null | undefined, reviewers: string[] | string): EventInput {
-  if (!allowedActors(review).has(viewer?.toLowerCase())) {
+  if (!isActor(allowedActors(review), viewer)) {
     throw new Error("Only the review author or repository owner can request reviewers.");
   }
   const requested = [...new Set((Array.isArray(reviewers) ? reviewers : [reviewers])
@@ -341,7 +346,7 @@ export function mergeRequestInput(review: ReviewBase, viewer: string | null | un
     tags.push(["e", review.conversationId, "", "root"], ["e", review.conversationId, "", "reply"]);
   }
   tags.push(["a", review.repoAddress], ["c", review.commit],
-    ...[...new Set([review.owner, review.author].filter(Boolean))].map((pubkey) => ["p", pubkey]),
+    ...[...new Set([review.owner, review.author].filter(truthy))].map((pubkey) => ["p", pubkey]),
     ["t", REVIEW_PROTOCOL], ["t", "merge-requested"]);
   return { kind: 9, content: `Merge requested for ${review.title} at ${review.commit}.`, tags };
 }

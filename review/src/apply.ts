@@ -2,7 +2,7 @@
 // components share the plugin's context, its React hooks and the review state they read.
 import type { Context } from "@buzz/author";
 import type { ChangeEvent, FocusEvent, FormEvent, MouseEvent, ReactNode } from "react";
-import { bundleVerdict, bundleVerdictInput, parseBundle, type BundleVerdict } from "./bundles";
+import { bundleVerdictInput, newestBundleVerdicts, parseBundle, type BundleVerdict } from "./bundles";
 import { HEX64, REVIEW_PANEL_ROUTE, REVIEW_PROTOCOL, REVIEW_THREAD, THREAD_PANEL, isHex64 } from "./constants";
 import { computeDiffIdentity, parseDiff, searchDiff, sha256, splitDiffRows } from "./diff";
 import {
@@ -12,7 +12,7 @@ import {
 } from "./discovery";
 import { byTime, roles, tag, tags } from "./events";
 import {
-  allowedActors, canResolveThread, inChannel, mergeRequestInput, reviewActors, reviewEventInput, reviewModel, reviewRequestInput, sameAnchor,
+  allowedActors, canResolveThread, inChannel, isActor, mergeRequestInput, reviewActors, reviewEventInput, reviewModel, reviewRequestInput, sameAnchor,
 } from "./model";
 import {
   displayBody, loadReviewDiff, providerCall, providerLinks, providerTarget, reviewFindings,
@@ -20,7 +20,7 @@ import {
 } from "./provider";
 import { parseReviewOpen, reviewOpenInput } from "./review-open";
 import {
-  CHANGE_STATUS_TYPE, SERVICE_CONFIG_TYPE, SERVICE_KEYS, SERVICE_KEY_CHANNEL, SERVICE_ROOT_KEYS, serviceKeyConfig,
+  CHANGE_STATUS_TYPE, SERVICE_CONFIG_TYPE, SERVICE_KEYS, SERVICE_KEY_CHANNEL, SERVICE_ROOT_KEYS, latestServiceKeyConfig,
   serviceKeyOverride, statusForReview, teamServiceTrust, type ReviewStatus,
 } from "./service-keys";
 import { markFileViewed, readCheckouts, viewedFiles, writeCheckout } from "./storage";
@@ -302,7 +302,7 @@ export function apply(ctx: Context) {
     const [draft, setDraft] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
-    const trusted = reviewActors(model).has(model.viewer?.toLowerCase());
+    const trusted = isActor(reviewActors(model), model.viewer);
     if (!trusted) return h("p", { style: styles.meta }, "You are not a requested reviewer for this change. You can comment, but cannot submit a trusted verdict.");
     async function decide(decision: ReviewDecisionKind) {
       if (busy) return;
@@ -359,7 +359,7 @@ export function apply(ctx: Context) {
     const [value, setValue] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
-    if (!allowedActors(model).has(model.viewer?.toLowerCase())) return null;
+    if (!isActor(allowedActors(model), model.viewer)) return null;
     async function submit(event: FormEvent) {
       event.preventDefault();
       if (busy) return;
@@ -399,7 +399,7 @@ export function apply(ctx: Context) {
     const [draft, setDraft] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
-    const trusted = members.every((member) => reviewActors(member).has(model.viewer?.toLowerCase()));
+    const trusted = members.every((member) => isActor(reviewActors(member), model.viewer));
     if (!trusted) return h("p", { style: styles.meta }, "A bundle verdict requires a reviewer of every member.");
     async function decide(decision: BundleDecisionKind) {
       if (busy || !draft.trim()) {
@@ -515,8 +515,7 @@ export function apply(ctx: Context) {
       // A development override names keys directly; an artifact, when present,
       // is still checked against the roots that override declares.
       if (override) {
-        const current = events.map((event) => serviceKeyConfig(event, override.rootPubkeys))
-          .filter(Boolean).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+        const current = latestServiceKeyConfig(events, override.rootPubkeys);
         return { development: true, servicePubkeys: new Set(current?.servicePubkeys ?? override.servicePubkeys) };
       }
       const team = teamServiceTrust(events, SERVICE_ROOT_KEYS, SERVICE_KEYS);
@@ -669,7 +668,7 @@ export function apply(ctx: Context) {
             if (!memberRoot) throw new Error(`Bundle member ${id.slice(0, 8)} is unavailable.`);
             return reviewModel(memberRoot, memberEvents);
           });
-          verdicts = extra.map((event) => bundleVerdict(event, bundle, members)).filter(Boolean).sort((a, b) => b.createdAt - a.createdAt);
+          verdicts = newestBundleVerdicts(extra, bundle, members);
           allRelated = memberEvents;
           verdictEvents = extra;
         }
@@ -899,9 +898,7 @@ export function apply(ctx: Context) {
     const rejectedShots = freshFrames ? visualShots.map((shot, index) => ({ shot, index }))
       .filter(({ shot }) => visualRollup.byFrame.get(VisualReview.frameKey(shot.frame))?.state === "rejected") : [];
     const ciLabel = !servicePubkeys.size ? "CI unavailable" : !status ? "No CI reported" : status.stale ? "CI for earlier head" : `CI ${status.ci.state}`;
-    const latestVerdict = snapshot.bundle ? snapshot.verdictEvents
-      .map((event) => bundleVerdict(event, snapshot.bundle, members, bundleIdentities))
-      .filter(Boolean).sort((a, b) => b.createdAt - a.createdAt)[0] : null;
+    const latestVerdict = snapshot.bundle ? newestBundleVerdicts(snapshot.verdictEvents, snapshot.bundle, members, bundleIdentities)[0] : null;
     const jumpButton = (label: string, selector: string, visualView?: boolean) => h("button", { type: "button", "data-el-button": "link", onClick: () => {
       if (visualView) setView("visual");
       if (selector === "[data-review-checks]") { const checks = workspaceRef.current?.querySelector<HTMLDetailsElement>(selector); if (checks) checks.open = true; }
@@ -921,7 +918,7 @@ export function apply(ctx: Context) {
         freshFrames && visualRollup.frames > 0 ? jumpButton(`${visualRollup.rejected ? visualRollup.rejected + " rejected" : visualRollup.pending + " pending"} of ${visualRollup.frames} frames`,
           rejectedShots.length ? `[aria-labelledby="el-visual-shot-${rejectedShots[0].index}"]` : ".el-visual", true) : null,
         snapshot.bundle ? jumpButton(`Bundle · ${members.length} revisions`, "[data-review-bundle]") : null,
-        reviewActors(model).has(session.viewer?.toLowerCase()) ? jumpButton("Review this head", "[data-head-decision]") : null),
+        isActor(reviewActors(model), session.viewer) ? jumpButton("Review this head", "[data-head-decision]") : null),
       rejectedShots.length > 1 && h("details", null, h("summary", null, "Rejected frames"),
         rejectedShots.map(({ shot, index }) => h("div", { key: VisualReview.frameKey(shot.frame) },
           jumpButton(VisualReview.frameTitle(shot.frame), `[aria-labelledby="el-visual-shot-${index}"]`, true)))),
@@ -945,7 +942,7 @@ export function apply(ctx: Context) {
       snapshot.status === "error" ? h("p", { role: "alert" }, snapshot.message) : null,
       showVisual ? h(VisualReviewTab, {
         state: visual, rollup: visualRollup, submissions, onFeedback: saveVisualFeedback, viewer: session.viewer, drafts: frameDrafts, media: (url) => session.media?.(url) ?? null,
-        canDecide: reviewActors(model).has(session.viewer?.toLowerCase()),
+        canDecide: isActor(reviewActors(model), session.viewer),
         decideHint: "Only a requested reviewer or the repository owner can accept or reject frames.",
         threadsFor: (frame) => model.threads.filter((thread) => thread.root.commit === model.commit && sameAnchor(thread.root.anchor, { frame })),
         renderThread: (thread) => h(Discussion, { key: thread.root.id, thread, model, publish }),
@@ -1550,7 +1547,7 @@ export function apply(ctx: Context) {
       h("section", { "data-el-review": "", className: "el-review-thread-entry" },
         resolution.error ? h("p", { role: "alert" }, resolution.error) : null,
         !resolution.error && model && !anchor ? h("p", null, "This review has no discussion thread yet.") : null,
-        model && !anchor && threadAuthors(model).has(session.viewer?.toLowerCase()) && session.outbox?.supports?.(9) &&
+        model && !anchor && isActor(threadAuthors(model), session.viewer) && session.outbox?.supports?.(9) &&
           h("button", { type: "button", "data-el-button": "outline", disabled: busy, onClick: startThread }, busy ? "Checking…" : "Start review thread"),
         anchor && h("button", { type: "button", "data-el-button": "outline", onClick: () => setLegacy(false) }, "Return to thread"),
         !anchor && h("button", { type: "button", "data-el-button": "link", onClick: refreshAnchor }, "Check for thread"),
@@ -1637,7 +1634,10 @@ export function apply(ctx: Context) {
   const subscribeActivity = (notify: () => void) => { activityListeners.add(notify); return () => activityListeners.delete(notify); };
   function ReviewMessageActivity({ session, scope, channelId, threadRootId, message, open }: AccessoryProps) {
     const thread = threadRootId || message?.threadRootId || message?.id;
-    const read = () => visibleActivity.get(session)?.get(channelId + "/" + thread)?.get(message?.id) ?? null;
+    const read = () => {
+      const id = message?.id;
+      return id === undefined ? null : visibleActivity.get(session)?.get(channelId + "/" + thread)?.get(id) ?? null;
+    };
     const row = useSyncExternalStore(subscribeActivity, read, read);
     if (!row || message?.channelId !== channelId) return null;
     return h("span", { "data-el-review": "", className: "el-review-thread-activity" },

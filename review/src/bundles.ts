@@ -1,7 +1,8 @@
 // JJ review bundles: several reviews of one repository, decided by one signed bundle verdict.
 import { COMMIT, HEX64, REVIEW_PROTOCOL } from "./constants";
 import { isStockReview, roles, tag, tags } from "./events";
-import { ownerFromAddress, reviewActors } from "./model";
+import { truthy } from "./guards";
+import { isActor, ownerFromAddress, reviewActors } from "./model";
 import type { BundleDecisionKind, DiffIdentities, EventInput, Review, ReviewBundle, SignedEvent } from "./types";
 
 export function parseBundle(event: SignedEvent | null | undefined): ReviewBundle | null {
@@ -32,7 +33,7 @@ export function bundleVerdictInput(bundle: ReviewBundle, members: readonly Revie
   }
   const body = String(content ?? "").trim();
   if (!body || body.length > 60_000) throw new Error("Write a bundle verdict summary.");
-  if (members.length < 2 || !members.every((member) => reviewActors(member).has(viewer?.toLowerCase()))) {
+  if (members.length < 2 || !members.every((member) => isActor(reviewActors(member), viewer))) {
     throw new Error("Only a reviewer of every bundle member can submit a bundle verdict.");
   }
   const repository = bundle.repository;
@@ -120,4 +121,9 @@ export function bundleVerdict(event: SignedEvent | null | undefined, bundle: Rev
       .map((value) => value[1]),
     createdAt: event.created_at,
   };
+}
+
+/** The bundle verdicts among these events, newest first. */
+export function newestBundleVerdicts(events: readonly SignedEvent[], bundle: ReviewBundle, members: readonly Review[], diffIdentities?: DiffIdentities) {
+  return events.map((event) => bundleVerdict(event, bundle, members, diffIdentities)).filter(truthy).sort((a, b) => b.createdAt - a.createdAt);
 }
