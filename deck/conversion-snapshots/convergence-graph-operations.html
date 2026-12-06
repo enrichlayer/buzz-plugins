@@ -1,0 +1,183 @@
+<header class="el-deck-view-head" data-el-page-header="">
+<div>
+<h1 data-el-page-title="" id="_r_3t_" tabindex="-1">Convergence</h1>
+<div class="el-deck-page-meta" data-el-page-description="">
+<span role="status" aria-live="polite">
+<span class="el-deck-status" data-tone="positive">Current</span>
+</span>
+<details class="el-deck-source">
+<summary>Operator runtime · Observed 1m ago</summary>
+<dl class="el-deck-meta el-deck-facts">
+<dt>Source observation</dt>
+<dd>11/18/2026, 11:59:00 AM</dd>
+<dt>Last check</dt>
+<dd>11/18/2026, 12:00:00 PM</dd>
+</dl>
+</details>
+</div>
+</div>
+<div data-el-page-actions="">
+<button type="button" aria-label="Refresh current view">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M3 12a9 9 0 0 1 15.4-6.4L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.4 6.4L3 16M3 21v-5h5">
+</path>
+</svg>Refresh</button>
+</div>
+</header>
+<div class="el-deck-notice" data-tone="warning" role="status">
+<strong>Convergence diagnostics</strong>
+<div class="el-deck-notice-body">
+<ul>
+<li>One lane was malformed</li>
+</ul>
+</div>
+</div>
+<section class="el-deck-section">
+<h2 data-el-section-title="">Inputs</h2>
+<ul class="el-deck-compact-list el-deck-input-states">
+<li>
+<strong>Temporal workflows</strong>
+<span class="el-deck-status" data-tone="positive">Available</span>
+</li>
+<li>
+<strong>Observation store</strong>
+<span class="el-deck-status" data-tone="positive">Available</span>
+</li>
+</ul>
+<details>
+<summary>Source diagnostics</summary>
+<p class="el-deck-meta">temporal: available · observations: ok</p>
+</details>
+</section>
+<section class="el-deck-section">
+<h2 data-el-section-title="">Runs and observations</h2>
+<figure class="el-operator-chart" aria-label="States of loaded runs">
+<figcaption data-el-section-title="">States of loaded runs</figcaption>
+<div class="el-chart-plot" aria-hidden="true">
+</div>
+<ul class="el-chart-key">
+<li>
+<i aria-hidden="true" style="background-color: rgb(232, 138, 138);">
+</i>
+<span>Failed</span> <strong>1</strong>
+</li>
+<li>
+<i aria-hidden="true" style="background-color: rgb(122, 156, 191);">
+</i>
+<span>Running</span> <strong>1</strong>
+</li>
+<li>
+<i aria-hidden="true" style="background-color: rgb(212, 183, 106);">
+</i>
+<span>Safety hold</span> <strong>1</strong>
+</li>
+</ul>
+</figure>
+<div class="el-deck-summary">
+<div class="el-deck-metric">
+<span>Loaded lanes</span>
+<strong>3 runs shown</strong>
+</div>
+<div class="el-deck-metric">
+<span>Loaded observations</span>
+<strong>2</strong>
+</div>
+<div class="el-deck-metric">
+<span>Malformed records in sample</span>
+<strong>1</strong>
+</div>
+</div>
+<p class="el-deck-meta">Source checked <time title="11/18/2026, 11:59:00 AM">1m ago</time>
+</p>
+<div class="el-deck-table-wrap el-deck-holds" role="region" aria-label="Observed convergence runs" tabindex="0">
+<table class="el-deck-table" data-el-data-table="" aria-label="Observed convergence runs">
+<thead>
+<tr>
+<th scope="col">Run</th>
+<th scope="col">Repository</th>
+<th scope="col">Phase</th>
+<th scope="col">State</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th scope="row">
+<a href="https://linear.app/verticalint/issue/DEV-5" target="_blank" rel="noreferrer" data-issue="" title="Open issue in Linear">DEV-5</a>
+</th>
+<td>tools</td>
+<td>review</td>
+<td>
+<span class="el-deck-status" data-tone="warning">safety hold</span>
+<details>
+<summary>The author refused the rebase because the branch moved.</summary>
+<pre>Factory MR repair parked after non-retryable author refusal in tools: The author refused the rebase because the branch moved. Retrying will not help.</pre>
+</details>
+</td>
+</tr>
+<tr>
+<th scope="row">MR !44</th>
+<td>—</td>
+<td>ci</td>
+<td>
+<span class="el-deck-status" data-tone="neutral">running</span>
+</td>
+</tr>
+<tr>
+<th scope="row">
+<span title="a-very-long-run-identifier-that-is-truncated">a-very-long-run-identifi…</span>
+</th>
+<td>—</td>
+<td>—</td>
+<td>
+<span class="el-deck-status" data-tone="warning">failed</span>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<details>
+<summary>Advanced event-log operations</summary>
+<p class="el-deck-meta">Choose the event log that these actions will read or modify.</p>
+<label class="el-deck-field">
+<span>Convergence event log</span>
+<input aria-label="Convergence event log" placeholder="Absolute events.jsonl path" value="/tmp/events.jsonl">
+</label>
+<div class="el-deck-row-actions">
+<button type="button">Project snapshot</button>
+</div>
+<h3>Update the selected event log</h3>
+<div class="el-deck-row-actions">
+<button type="button">Reconcile dispatch</button>
+</div>
+<div class="el-deck-toolbar">
+<label class="el-deck-field">
+<span>Convergence event JSON file</span>
+<input aria-label="Convergence event JSON file" placeholder="Path to the event JSON" value="/tmp/event.json">
+</label>
+<button type="button">Append event</button>
+</div>
+<div class="el-deck-toolbar">
+<label class="el-deck-field">
+<span>Convergence run ID</span>
+<input aria-label="Convergence run ID" placeholder="Telemetry run ID" value="run-1">
+</label>
+<button type="button">Pull and reconcile</button>
+</div>
+</details>
+<section class="el-deck-operation" aria-label="Operator action">
+<strong>Pull convergence run</strong>
+<p role="status">Pull convergence run completed.</p>
+<details>
+<summary>Command result</summary>
+<pre>
+<code>{
+  "ok": true,
+  "command": "pull"
+}</code>
+</pre>
+</details>
+<div class="el-deck-row-actions">
+<button type="button">Dismiss</button>
+</div>
+</section>

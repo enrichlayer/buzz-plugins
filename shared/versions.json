@@ -11,14 +11,14 @@
       "hash": "788787ef736b2e44"
     },
     "enrichlayer.coding": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "legacy": 3,
-      "hash": "a6252f6a355eb88e"
+      "hash": "21bc37cff5748a1f"
     },
     "enrichlayer.deck": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "legacy": 3,
-      "hash": "f37e189335bf35f6"
+      "hash": "987ee1683e8385fb"
     },
     "enrichlayer.el-buzz-theme": {
       "version": "1.0.1",

@@ -1,0 +1,223 @@
+<header class="el-deck-view-head" data-el-page-header="">
+<div>
+<h1 data-el-page-title="" id="_r_g_" tabindex="-1">Dispatch</h1>
+<div class="el-deck-page-meta" data-el-page-description="">
+<span role="status" aria-live="polite">
+<span class="el-deck-status" data-tone="positive">Current</span>
+</span>
+<details class="el-deck-source">
+<summary>Operator runtime · Observed 1m ago</summary>
+<dl class="el-deck-meta el-deck-facts">
+<dt>Source observation</dt>
+<dd>11/18/2026, 11:59:00 AM</dd>
+<dt>Last check</dt>
+<dd>11/18/2026, 12:00:00 PM</dd>
+</dl>
+</details>
+</div>
+</div>
+<div data-el-page-actions="">
+<button type="button" aria-label="Refresh current view">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M3 12a9 9 0 0 1 15.4-6.4L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.4 6.4L3 16M3 21v-5h5">
+</path>
+</svg>Refresh</button>
+</div>
+</header>
+<figure class="el-operator-chart" aria-label="Loaded dispatch tasks">
+<figcaption data-el-section-title="">Loaded dispatch tasks</figcaption>
+<div class="el-chart-plot" aria-hidden="true">
+</div>
+<ul class="el-chart-key">
+<li>
+<i aria-hidden="true" style="background-color: rgb(152, 166, 140);">
+</i>
+<span>Ready</span> <strong>1</strong>
+</li>
+<li>
+<i aria-hidden="true" style="background-color: rgb(212, 183, 106);">
+</i>
+<span>Blocked</span> <strong>3</strong>
+</li>
+<li>
+<i aria-hidden="true" style="background-color: rgb(122, 156, 191);">
+</i>
+<span>Other current</span> <strong>1</strong>
+</li>
+<li>
+<i aria-hidden="true" style="background-color: var(--neutral-8);">
+</i>
+<span>History</span> <strong>2</strong>
+</li>
+</ul>
+</figure>
+<div class="el-deck-toolbar">
+<label class="el-deck-field">
+<span>Filter dispatch tasks</span>
+<input aria-label="Filter dispatch tasks" placeholder="Issue, repository, or harness…" type="search" value="">
+</label>
+<span class="el-deck-status" data-tone="positive">Queue running</span>
+</div>
+<div class="el-deck-table-wrap el-deck-dispatch" data-record-rows="" role="region" aria-label="Dispatch queue" tabindex="0">
+<table class="el-deck-table" data-el-data-table="" aria-label="Dispatch queue">
+<thead>
+<tr>
+<th scope="col">Issue</th>
+<th scope="col">Status</th>
+<th scope="col">Harness</th>
+<th scope="col">Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th class="el-deck-group-label" scope="rowgroup" colspan="4">Ready to claim <span class="el-deck-count">1</span>
+</th>
+</tr>
+<tr>
+<th scope="row">
+<a href="https://linear.app/verticalint/issue/DEV-201" target="_blank" rel="noreferrer" data-issue="" title="Open issue in Linear">DEV-201</a>
+<div>Ready task</div>
+<div class="el-deck-meta">vertical-int/tools</div>
+</th>
+<td>
+<span class="el-cell-caption" aria-hidden="true" data-label="Status">
+</span>
+<span class="el-deck-status" data-tone="neutral">Queued</span>
+</td>
+<td>
+<span class="el-cell-caption" aria-hidden="true" data-label="Harness">
+</span>claude</td>
+<td>
+<span class="el-cell-caption" aria-hidden="true" data-label="Action">
+</span>
+<button type="button" aria-label="Claim task DEV-201">Claim task</button>
+</td>
+</tr>
+</tbody>
+<tbody>
+<tr>
+<th class="el-deck-group-label" scope="rowgroup" colspan="4">Blocked <span class="el-deck-count">3</span>
+<span class="el-deck-meta">Open the issue when no blocker detail is shown.</span>
+</th>
+</tr>
+<tr>
+<th scope="row">queued-without-id</th>
+<td>
+<span class="el-cell-caption" aria-hidden="true" data-label="Status">
+</span>
+<span class="el-deck-status" data-tone="warning">Issue ID required</span>
+</td>
+<td>
+<span class="el-cell-caption" aria-hidden="true" data-label="Harness">
+</span>—</td>
+<td>
+</td>
+</tr>
+<tr>
+<th scope="row">
+<a href="https://linear.app/verticalint/issue/DEV-202" target="_blank" rel="noreferrer" data-issue="" title="Open issue in Linear">DEV-202</a>
+</th>
+<td>
+<span class="el-cell-caption" aria-hidden="true" data-label="Status">
+</span>
+<span class="el-deck-status" data-tone="warning">Blocked</span>
+<div class="el-deck-meta">Waiting on review</div>
+</td>
+<td>
+<span class="el-cell-caption" aria-hidden="true" data-label="Harness">
+</span>—</td>
+<td>
+</td>
+</tr>
+<tr>
+<th scope="row">
+<a href="https://linear.app/verticalint/issue/DEV-206" target="_blank" rel="noreferrer" data-issue="" title="Open issue in Linear">DEV-206</a>
+</th>
+<td>
+<span class="el-cell-caption" aria-hidden="true" data-label="Status">
+</span>
+<span class="el-deck-status" data-tone="warning">Blocked</span>
+<div class="el-deck-meta">
+</div>
+</td>
+<td>
+<span class="el-cell-caption" aria-hidden="true" data-label="Harness">
+</span>—</td>
+<td>
+</td>
+</tr>
+</tbody>
+<tbody>
+<tr>
+<th class="el-deck-group-label" scope="rowgroup" colspan="4">Other current tasks <span class="el-deck-count">1</span>
+</th>
+</tr>
+<tr>
+<th scope="row">
+<a href="https://linear.app/verticalint/issue/DEV-203" target="_blank" rel="noreferrer" data-issue="" title="Open issue in Linear">DEV-203</a>
+</th>
+<td>
+<span class="el-cell-caption" aria-hidden="true" data-label="Status">
+</span>
+<span class="el-deck-status" data-tone="neutral">Running</span>
+</td>
+<td>
+<span class="el-cell-caption" aria-hidden="true" data-label="Harness">
+</span>codex<div class="el-deck-meta">alex</div>
+</td>
+<td>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<section class="el-deck-section">
+<h2 data-el-section-title="">Global dispatch controls</h2>
+<p class="el-deck-meta">Pausing prevents new claims across the entire queue.</p>
+<div class="el-deck-row-actions">
+<button type="button" class="el-deck-danger">Pause all dispatch claims</button>
+</div>
+</section>
+<details>
+<summary>Task history (2)</summary>
+<div class="el-deck-toolbar">
+<label>Outcome <select>
+<option value="">All outcomes</option>
+<option value="done">Done</option>
+<option value="failed">Failed</option>
+</select>
+</label>
+<span class="el-deck-meta">2 of 2 matching tasks</span>
+</div>
+<div class="el-deck-table-wrap el-deck-dispatch el-deck-dispatch-history" role="region" aria-label="Task history" tabindex="0">
+<table class="el-deck-table" data-el-data-table="" aria-label="Task history">
+<thead>
+<tr>
+<th scope="col">Issue</th>
+<th scope="col">Status</th>
+<th scope="col">Harness</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th scope="row">
+<a href="https://linear.app/verticalint/issue/DEV-204" target="_blank" rel="noreferrer" data-issue="" title="Open issue in Linear">DEV-204</a>
+</th>
+<td>
+<span class="el-deck-status" data-tone="neutral">Done</span>
+</td>
+<td>—</td>
+</tr>
+<tr>
+<th scope="row">
+<a href="https://linear.app/verticalint/issue/DEV-205" target="_blank" rel="noreferrer" data-issue="" title="Open issue in Linear">DEV-205</a>
+</th>
+<td>
+<span class="el-deck-status" data-tone="danger">Failed</span>
+</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+</div>
+</details>

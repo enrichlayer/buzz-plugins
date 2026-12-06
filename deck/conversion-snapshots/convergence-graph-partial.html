@@ -1,0 +1,133 @@
+<header class="el-deck-view-head" data-el-page-header="">
+<div>
+<h1 data-el-page-title="" id="_r_2n_" tabindex="-1">Convergence</h1>
+<div class="el-deck-page-meta" data-el-page-description="">
+<span role="status" aria-live="polite">
+<span class="el-deck-status" data-tone="warning">Partial data</span>
+</span>
+<details class="el-deck-source">
+<summary>Operator runtime · Last observed 1m ago</summary>
+<dl class="el-deck-meta el-deck-facts">
+<dt>Source observation</dt>
+<dd>11/18/2026, 11:59:00 AM</dd>
+<dt>Last check</dt>
+<dd>11/18/2026, 12:00:00 PM</dd>
+</dl>
+</details>
+</div>
+</div>
+<div data-el-page-actions="">
+<button type="button" aria-label="Refresh current view">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M3 12a9 9 0 0 1 15.4-6.4L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.4 6.4L3 16M3 21v-5h5">
+</path>
+</svg>Refresh</button>
+</div>
+</header>
+<div class="el-deck-notice" data-tone="warning" role="status">
+<strong>Convergence inventory is incomplete</strong>
+<div class="el-deck-notice-body">
+<p>Temporal could not refresh. Showing the last observed runs from <time title="11/18/2026, 11:50:00 AM">10m ago</time>.</p>
+</div>
+</div>
+<section class="el-deck-section">
+<h2 data-el-section-title="">Inputs</h2>
+<ul class="el-deck-compact-list el-deck-input-states">
+<li>
+<strong>Temporal workflows</strong>
+<span class="el-deck-status" data-tone="warning">Unavailable</span>
+</li>
+<li>
+<strong>Observation store</strong>
+<span class="el-deck-status" data-tone="positive">Available</span>
+</li>
+</ul>
+<details>
+<summary>Source diagnostics</summary>
+<p class="el-deck-meta">temporal: unavailable · observations: ok</p>
+</details>
+</section>
+<section class="el-deck-section">
+<h2 data-el-section-title="">Runs and observations</h2>
+<figure class="el-operator-chart" aria-label="Last observed run states">
+<figcaption data-el-section-title="">Last observed run states</figcaption>
+<div class="el-chart-plot" aria-hidden="true">
+</div>
+<ul class="el-chart-key">
+<li>
+<i aria-hidden="true" style="background-color: rgb(212, 183, 106);">
+</i>
+<span>Waiting</span> <strong>1</strong>
+</li>
+</ul>
+</figure>
+<div class="el-deck-summary">
+<div class="el-deck-metric">
+<span>Loaded lanes</span>
+<strong>1 runs shown · total unknown</strong>
+</div>
+<div class="el-deck-metric">
+<span>Loaded observations</span>
+<strong>Unknown</strong>
+</div>
+<div class="el-deck-metric">
+<span>Malformed records in sample</span>
+<strong>Unknown</strong>
+</div>
+</div>
+<p class="el-deck-meta">Source checked <time title="11/18/2026, 11:59:00 AM">1m ago</time>
+</p>
+<div class="el-deck-table-wrap el-deck-holds" role="region" aria-label="Observed convergence runs" tabindex="0">
+<table class="el-deck-table" data-el-data-table="" aria-label="Observed convergence runs">
+<thead>
+<tr>
+<th scope="col">Run</th>
+<th scope="col">Repository</th>
+<th scope="col">Phase</th>
+<th scope="col">State</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th scope="row">
+<span title="run-9">run-9</span>
+</th>
+<td>—</td>
+<td>—</td>
+<td>
+<span class="el-deck-status" data-tone="warning">waiting</span>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<details>
+<summary>Advanced event-log operations</summary>
+<p class="el-deck-meta">Choose the event log that these actions will read or modify.</p>
+<label class="el-deck-field">
+<span>Convergence event log</span>
+<input aria-label="Convergence event log" placeholder="Absolute events.jsonl path" value="">
+</label>
+<div class="el-deck-row-actions">
+<button type="button" disabled="">Project snapshot</button>
+</div>
+<h3>Update the selected event log</h3>
+<div class="el-deck-row-actions">
+<button type="button" disabled="">Reconcile dispatch</button>
+</div>
+<div class="el-deck-toolbar">
+<label class="el-deck-field">
+<span>Convergence event JSON file</span>
+<input aria-label="Convergence event JSON file" placeholder="Path to the event JSON" value="">
+</label>
+<button type="button" disabled="">Append event</button>
+</div>
+<div class="el-deck-toolbar">
+<label class="el-deck-field">
+<span>Convergence run ID</span>
+<input aria-label="Convergence run ID" placeholder="Telemetry run ID" value="">
+</label>
+<button type="button" disabled="">Pull and reconcile</button>
+</div>
+</details>
