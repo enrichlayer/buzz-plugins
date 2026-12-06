@@ -43,8 +43,10 @@ The manifest asks for no network, files or other host access. The plugin uses th
 - `agents`: to give agents two tools, `coding_update_plan` (the thread's work plan) and `coding_ask_question` (a
   question for a person in the thread), and instructions for using them.
 - `panels`: to add the work panel, the evidence panel a capture reply opens, and the permission requests and pending
-  questions panels Deck shows.
-- `navigation`: to open a message in its thread, and a Linear issue a plan step names.
+  questions panels Deck 1.0.3 draws inside its own page (opened by Buzz itself they show nothing; they go once Deck
+  stops drawing them).
+- `navigation`: to open a message in its thread, and a Linear issue a plan step names on Linear's page. Without the
+  Linear plugin the link says "Buzz could not open the issue."
 
 ## What it stores and shares
 
