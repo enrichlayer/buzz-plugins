@@ -5,11 +5,13 @@
 // Refuses unless this repository is clean, on main and at origin/main, and enrich/ passes the publication checks
 // (publicationProblems). Copies manifest.json (with Buzz's update notices on: publicManifestText), plugin.js, LICENSE,
 // test/ (its tests and fixtures; deleting tests and fixtures enrich/ no longer has, and those from before they moved into
-// test/), sets package.json and package-lock.json to
+// test/), never the standard's README (src/standard/README.md, which describes this repository's other plugins), sets
+// package.json and package-lock.json to
 // plugin.js's VERSION. With enrich/src
 // (TypeScript), also copies src/ and the build setup (buildSetupFiles: tsconfig.json, vite.config.ts,
-// plugin-build-config.mjs, the @buzz/author types in vendor/), adds build and typecheck scripts and their dev
-// dependencies, runs `npm install` and `npm run build` there and refuses unless that rebuilds plugin.js byte for byte.
+// plugin-build-config.mjs, the @buzz/author types in vendor/, and for tests in TypeScript a stand-alone
+// test/tsconfig.json), adds build, typecheck and test scripts (a test script that fails with no test file), Node
+// engines and their dev dependencies, runs `npm install` and `npm run build` there and refuses unless that rebuilds plugin.js byte for byte.
 // Then runs the clone's `npm test`, commits "Enrich Layer <version>" with the clone's own git identity, runs Block's checker on that commit
 // (undoing it on a FAIL other than "not pushed") and prints the push command. Never touches the clone's README, listing, assets, fonts or workflows, and never pushes.
 // --dry-run: only lists what would change.
@@ -50,11 +52,28 @@ function filesUnder(dir, prefix = "") {
 }
 
 /**
+ * Files of enrich/ never copied: the standard's README.md (it describes this repository's other plugins), which a clone
+ * that has one loses, and test/tsconfig.json, which points at this repository's root and is written stand-alone instead
+ * (testSetupFiles).
+ */
+export const NOT_COPIED = new Set(["src/standard/README.md", "test/tsconfig.json"]);
+/** Files a clone loses when it has them, though enrich/ has them too. */
+export const WITHDRAWN = new Set(["src/standard/README.md"]);
+
+/**
  * Whether a path (relative to the plugin folder or the clone) is one this command publishes and keeps in sync. Tests
  * and fixtures at the top level and in fixtures/ are where they were before test/, so a clone that still has them
  * loses them.
  */
-export const isPublished = (path) => ["manifest.json", "plugin.js", "LICENSE"].includes(path) || path.startsWith("test/") || path.startsWith("src/") || /^[^/]+\.test\.mjs$/.test(path) || path.startsWith("fixtures/");
+export const isPublished = (path) => !NOT_COPIED.has(path) && (["manifest.json", "plugin.js", "LICENSE"].includes(path) || path.startsWith("test/") || path.startsWith("src/") || /^[^/]+\.test\.mjs$/.test(path) || path.startsWith("fixtures/"));
+
+/**
+ * The clone's test script: fails when test/ holds no test file (`node --test` alone passes with none), then runs
+ * test/*.test.mjs and test/*.test.ts (Node's type stripping), never a helper or fixture in test/.
+ */
+export const PUBLIC_TEST_SCRIPT = `node -e "if (!require('fs').readdirSync('test').some((f) => /\\.test\\.(mjs|ts)$/.test(f))) { console.error('No test files in test/.'); process.exit(1); }" && node --test "test/*.test.mjs" "test/*.test.ts"`;
+/** Dev dependencies a clone needs to typecheck tests in TypeScript (this repository's, by name). */
+const TEST_TYPES = ["@types/jsdom", "@types/node", "@types/react-dom"];
 
 const rootPackage = () => JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 
@@ -77,14 +96,33 @@ export default defineConfig(pluginViteConfig({ root, entry: "src/index.ts", bann
  */
 export const buildSetupFiles = () => exportSetupFiles(VITE_CONFIG);
 
-/** package.json for a clone that builds src/: build and typecheck scripts, and their pinned dev dependencies. */
-export function withBuild(pkg) {
-  const dev = rootPackage().devDependencies;
+/** Whether the plugin folder dir has tests in TypeScript (its test/tsconfig.json; docs/converting-a-plugin.md). */
+export const hasTypedTests = (dir) => existsSync(join(dir, "test/tsconfig.json"));
+
+/**
+ * { path: text }: for a plugin folder with tests in TypeScript, test/tsconfig.json stand-alone: tsconfig.base.json's and
+ * tsconfig.test.json's options in one file, as its own test/tsconfig.json gets them from this repository's root.
+ */
+export function testSetupFiles(dir) {
+  if (!hasTypedTests(dir)) return {};
+  const options = (file) => JSON.parse(readFileSync(join(root, file), "utf8")).compilerOptions;
+  const config = JSON.parse(readFileSync(join(dir, "test/tsconfig.json"), "utf8"));
+  return { "test/tsconfig.json": `${JSON.stringify({ compilerOptions: { ...options("tsconfig.base.json"), ...options("tsconfig.test.json") }, include: config.include }, null, 2)}\n` };
+}
+
+/**
+ * package.json for a clone that builds src/: build, typecheck and test scripts (PUBLIC_TEST_SCRIPT), this repository's
+ * Node engines (type stripping), and their pinned dev dependencies; with typedTests, the tests' typecheck and types too.
+ */
+export function withBuild(pkg, typedTests = false) {
+  const { devDependencies: dev, engines } = rootPackage();
+  const types = typedTests ? Object.fromEntries(TEST_TYPES.map((name) => [name, dev[name]])) : {};
   return {
     ...pkg,
     description: "Enrich Layer for Buzz. src/ is the source; npm run build writes plugin.js (committed), which Buzz loads.",
-    scripts: { ...pkg.scripts, build: "tsc && vite build", typecheck: "tsc", test: "node --test" },
-    devDependencies: Object.fromEntries(Object.entries({ ...pkg.devDependencies, "@buzz/author": dev["@buzz/author"], typescript: dev.typescript, vite: dev.vite }).sort(([a], [b]) => (a < b ? -1 : 1))),
+    engines,
+    scripts: { ...pkg.scripts, build: "tsc && vite build", typecheck: typedTests ? "tsc && tsc -p test" : "tsc", test: PUBLIC_TEST_SCRIPT },
+    devDependencies: Object.fromEntries(Object.entries({ ...pkg.devDependencies, ...types, "@buzz/author": dev["@buzz/author"], typescript: dev.typescript, vite: dev.vite }).sort(([a], [b]) => (a < b ? -1 : 1))),
   };
 }
 
@@ -112,8 +150,8 @@ export function publicationProblems(dir, terms = FORBIDDEN_TERMS) {
 export const declaredVersion = (source) => /^export const VERSION = "(\d+\.\d+\.\d+)";$/m.exec(source)?.[1];
 
 /** package.json and package-lock.json texts with their own version set to version (and build setup, with build). */
-export function versionedPackageFiles(packageText, lockText, version, build = false) {
-  const pkg = build ? withBuild(JSON.parse(packageText)) : JSON.parse(packageText);
+export function versionedPackageFiles(packageText, lockText, version, build = false, typedTests = false) {
+  const pkg = build ? withBuild(JSON.parse(packageText), typedTests) : JSON.parse(packageText);
   const lock = JSON.parse(lockText);
   pkg.version = version;
   lock.version = version;
@@ -142,13 +180,13 @@ export function publicationPlan(dir, clone, version) {
   }
   const build = existsSync(join(dir, "src"));
   if (build) {
-    for (const [file, content] of Object.entries(buildSetupFiles())) {
+    for (const [file, content] of Object.entries({ ...buildSetupFiles(), ...testSetupFiles(dir) })) {
       const same = existsSync(join(clone, file)) && Buffer.compare(readFileSync(join(clone, file)), Buffer.from(content)) === 0;
       if (!same) write[file] = content;
     }
   }
-  const remove = filesUnder(clone).filter((file) => isPublished(file) && !existsSync(join(dir, file)));
-  const packages = versionedPackageFiles(readFileSync(join(clone, "package.json"), "utf8"), readFileSync(join(clone, "package-lock.json"), "utf8"), version, build);
+  const remove = filesUnder(clone).filter((file) => (isPublished(file) && !existsSync(join(dir, file))) || WITHDRAWN.has(file));
+  const packages = versionedPackageFiles(readFileSync(join(clone, "package.json"), "utf8"), readFileSync(join(clone, "package-lock.json"), "utf8"), version, build, hasTypedTests(dir));
   for (const [file, text] of Object.entries(packages)) if (readFileSync(join(clone, file), "utf8") !== text) write[file] = text;
   return { write, remove };
 }

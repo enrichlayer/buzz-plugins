@@ -24,7 +24,7 @@ reaches its `plugin.js`: the build keeps only what is used, and the types are er
 
 | Module | Files | Carried by |
 | --- | --- | --- |
-| `buzz-components` | `buzz-components.css`, the pinned el-lander export (`shared/buzz-components.css`), copied byte for byte with no header | plugins whose pages use the shared component styles: alerts, annotations, coding, deck, el-buzz-theme, hub, linear, provision, review, standups (not enrich or unfurl, which draw their own) |
+| `buzz-components` | `buzz-components.css`, the pinned el-lander export (`shared/buzz-components.css`), copied byte for byte with no header, or scoped to the plugin's root when `src/standard.json` names one (`"buzzComponentsRoot"`, below) | plugins whose pages use the shared component styles: alerts, annotations, coding, deck, el-buzz-theme, hub, linear, provision, review, standups (not enrich or unfurl, which draw their own) |
 | `markdown-parser` | `markdown-parser.js` (a bundle of mdast-util-from-markdown, its license at its top) and `markdown-parser.d.ts` | linear, standups |
 | `linear-link-urls` | `linear-link-urls.ts`: the issue a single linear.app link names (needs nothing) | linear, standups, unfurl |
 | `linear-links` | `linear-links.ts`: the issues a whole message mentions (needs `markdown-parser` and `linear-link-urls`) | linear, standups |
@@ -57,3 +57,17 @@ narrowed to those fields. A plugin that also runs on older Buzz versions reads e
 (`Partial<...>`, or a check before use), as it always has. A field Buzz does not declare (for example `tags` on a
 message, which some plugins read in case a message is event-shaped) and a plugin's own narrowed view of a Buzz type
 stay in that plugin's types, with the reason.
+
+## Scoped component styles
+
+The shared component styles are global, so each plugin's copy styles every other plugin's elements too. A plugin that
+carries `buzz-components` can scope its copy to its own root by naming the root selector in `src/standard.json`:
+
+```json
+{ "optional": ["buzz-components"], "buzzComponentsRoot": "[data-el-plugin=\"notes\"]" }
+```
+
+`npm run sync` then writes `buzz-components.css` with every rule limited to that root and what is inside it, the
+`@keyframes` renamed for the plugin, and `@font-face` kept (`scripts/scope-css.mjs`). Elements the plugin renders
+outside its root (dialogs, menus and popovers in `document.body`) need the root selector on their own top element.
+How to turn it on: docs/adopting-the-standard.md, Scoping the stylesheet to the plugin's root.

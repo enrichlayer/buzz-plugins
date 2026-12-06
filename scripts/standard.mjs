@@ -3,10 +3,14 @@
 // adopts it by having src/standard/; it lists the optional modules it carries in src/standard.json
 // ({ "optional": ["markdown-parser"] }; no file: none). `npm run sync` writes the copies and `npm run sync:check`
 // refuses a copy that differs from its source, a file in src/standard/ the standard no longer has, and an optional
-// module that is unknown or misses a module it needs.
+// module that is unknown or misses a module it needs. A plugin carrying buzz-components can name its root selector
+// ({ "optional": ["buzz-components"], "buzzComponentsRoot": "[data-el-plugin=\"notes\"]" }): its copy of the
+// stylesheet is then scoped to that root (scripts/scope-css.mjs), so the shared rules style none of another plugin's
+// elements.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { rootProblems, scopeCss } from "./scope-css.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 /** The canonical standard, from the repository root. */
@@ -49,7 +53,13 @@ export function header(name, source) {
   return `// ${note}\n`;
 }
 
-/** { modules, problems }: the optional modules dir's src/standard.json lists, and what is wrong with the list. */
+/** The key of src/standard.json naming the root selector a plugin's copy of buzz-components.css is scoped to. */
+export const COMPONENTS_ROOT = "buzzComponentsRoot";
+
+/**
+ * { modules, componentsRoot, problems }: the optional modules dir's src/standard.json lists, the root selector it
+ * scopes buzz-components.css to (undefined: not scoped), and what is wrong with the file.
+ */
 export function optionalModules(dir, label = dir) {
   const file = join(dir, OPTIONS_FILE);
   if (!existsSync(file)) return { modules: [], problems: [] };
@@ -57,20 +67,30 @@ export function optionalModules(dir, label = dir) {
   try { options = JSON.parse(readFileSync(file, "utf8")); } catch (e) { return { modules: [], problems: [`${label}/${OPTIONS_FILE}: ${e.message}`] }; }
   const modules = Array.isArray(options?.optional) ? options.optional : [];
   const problems = [];
-  if (!Array.isArray(options?.optional) || Object.keys(options).some((key) => key !== "optional")) problems.push(`${label}/${OPTIONS_FILE}: must be { "optional": [module, ...] }`);
+  if (!Array.isArray(options?.optional) || Object.keys(options).some((key) => key !== "optional" && key !== COMPONENTS_ROOT)) problems.push(`${label}/${OPTIONS_FILE}: must be { "optional": [module, ...] }, with "${COMPONENTS_ROOT}": "<root selector>" when it carries buzz-components`);
+  const componentsRoot = options?.[COMPONENTS_ROOT];
+  if (componentsRoot !== undefined) {
+    if (!modules.includes("buzz-components")) problems.push(`${label}/${OPTIONS_FILE}: "${COMPONENTS_ROOT}" scopes buzz-components, which it does not list`);
+    for (const problem of rootProblems(componentsRoot)) problems.push(`${label}/${OPTIONS_FILE}: "${COMPONENTS_ROOT}" ${problem}`);
+  }
   for (const module of modules) {
     if (!Object.hasOwn(OPTIONAL, module)) problems.push(`${label}/${OPTIONS_FILE}: no optional module "${module}" (there are ${Object.keys(OPTIONAL).join(", ")})`);
     else for (const need of OPTIONAL[module].needs) if (!modules.includes(need)) problems.push(`${label}/${OPTIONS_FILE}: "${module}" needs "${need}" too`);
   }
-  return { modules: modules.filter((module) => Object.hasOwn(OPTIONAL, module)), problems };
+  const scoped = componentsRoot !== undefined && modules.includes("buzz-components") && !rootProblems(componentsRoot).length;
+  return { modules: modules.filter((module) => Object.hasOwn(OPTIONAL, module)), componentsRoot: scoped ? componentsRoot : undefined, problems };
 }
+
+/** A copy's text from its source's: buzz-components.css scoped to componentsRoot when the plugin names one. */
+export const copyText = (name, source, text, componentsRoot) =>
+  header(name, source) + (name === "buzz-components.css" && componentsRoot !== undefined ? scopeCss(text, componentsRoot) : text);
 
 /** { copies: { name: text }, problems }: what dir's src/standard/ must hold, each copy with its header. */
 export function expectedCopies(dir, label = dir, base = root) {
-  const { modules, problems } = optionalModules(dir, label);
+  const { modules, componentsRoot, problems } = optionalModules(dir, label);
   const sources = Object.fromEntries(CORE.map((name) => [name, `${STANDARD}/${name}`]));
   for (const module of modules) Object.assign(sources, OPTIONAL[module].files);
-  const copies = Object.fromEntries(Object.entries(sources).map(([name, source]) => [name, header(name, source) + readFileSync(join(base, source), "utf8")]));
+  const copies = Object.fromEntries(Object.entries(sources).map(([name, source]) => [name, copyText(name, source, readFileSync(join(base, source), "utf8"), componentsRoot)]));
   return { copies, problems };
 }
 

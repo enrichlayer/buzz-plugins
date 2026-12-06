@@ -5,9 +5,10 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { modulePathsFromFolder } from "../build-plugins.mjs";
+import { checkSharedStyles, modulePathsFromFolder } from "../build-plugins.mjs";
+import { scopeCss } from "../scope-css.mjs";
 import { exportFiles, importsOf, importProblems } from "../export-plugin.mjs";
-import { CORE, COPY_DIR, OPTIONAL, OPTIONS_FILE, STANDARD, header, standardProblems, syncStandard } from "../standard.mjs";
+import { CORE, COMPONENTS_ROOT, COPY_DIR, OPTIONAL, OPTIONS_FILE, STANDARD, header, optionalModules, standardProblems, syncStandard } from "../standard.mjs";
 import { escapeProblems, typingProblems } from "../typecheck.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -54,6 +55,26 @@ test("src/standard.json names only known modules, each with the modules it needs
     `${label}/${OPTIONS_FILE}: "linear-links" needs "markdown-parser" too`,
     `${label}/${OPTIONS_FILE}: "linear-links" needs "linear-link-urls" too`,
     `${label}/${OPTIONS_FILE}: no optional module "markdown" (there are ${Object.keys(OPTIONAL).join(", ")})`,
+  ]);
+}));
+
+test("buzzComponentsRoot scopes a plugin's copy of buzz-components.css to its root, which the build accepts", () => withFolder((dir, label) => {
+  const scope = '[data-el-plugin="notes"]';
+  const source = readFileSync(join(root, "shared/buzz-components.css"), "utf8");
+  mkdirSync(join(dir, "src"), { recursive: true });
+  writeFileSync(join(dir, "src/index.ts"), 'import css from "./standard/buzz-components.css?raw";\nexport { css };\n');
+  writeFileSync(join(dir, OPTIONS_FILE), JSON.stringify({ optional: ["buzz-components"], [COMPONENTS_ROOT]: scope }));
+  assert.deepEqual(syncStandard(dir, label), []);
+  assert.equal(readFileSync(join(dir, COPY_DIR, "buzz-components.css"), "utf8"), scopeCss(source, scope));
+  assert.deepEqual(standardProblems(dir, label), []);
+  assert.doesNotThrow(() => checkSharedStyles(dir));
+  writeFileSync(join(dir, COPY_DIR, "buzz-components.css"), source);
+  assert.ok(standardProblems(dir, label).some((p) => p.endsWith("buzz-components.css: differs from its source (edit the source, then run npm run sync)")));
+  assert.throws(() => checkSharedStyles(dir), /differ from the pinned el-lander export/);
+  writeFileSync(join(dir, OPTIONS_FILE), JSON.stringify({ optional: [], [COMPONENTS_ROOT]: "a, b" }));
+  assert.deepEqual(optionalModules(dir, label).problems, [
+    `${label}/${OPTIONS_FILE}: "${COMPONENTS_ROOT}" scopes buzz-components, which it does not list`,
+    `${label}/${OPTIONS_FILE}: "${COMPONENTS_ROOT}" "a, b" must be one selector, without a comma, braces, semicolon or comment`,
   ]);
 }));
 

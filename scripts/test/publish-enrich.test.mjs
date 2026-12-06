@@ -1,12 +1,14 @@
 // npm run publish:enrich: what stops a publication of enrich/, and what it copies, versions and deletes in the clone.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { declaredVersion, isPublished, publicManifestText, publicationPlan, publicationProblems, publishedFiles } from "../publish-enrich.mjs";
+import { declaredVersion, isPublished, PUBLIC_TEST_SCRIPT, publicManifestText, publicationPlan, publicationProblems, publishedFiles } from "../publish-enrich.mjs";
+import { testFiles } from "../test.mjs";
 
 const enrich = fileURLToPath(new URL("../../enrich/", import.meta.url));
 const manifest = { apiVersion: 1, id: "enrichlayer.enrich", name: "Enrich Layer", description: "Look up a person." };
@@ -22,6 +24,13 @@ test("enrich/ as it is now can be published", () => {
   assert.deepEqual(publicationProblems(enrich), []);
   assert.ok(publishedFiles(enrich).includes("test/fixtures/person.json"));
   assert.ok(publishedFiles(enrich).every(isPublished));
+});
+
+test("enrich/'s tests are all published, and nothing describing this repository's other plugins", () => {
+  const tests = testFiles(enrich);
+  assert.ok(tests.length > 0 && tests.every((file) => file.startsWith("test/")), "enrich/ has its tests in test/");
+  assert.deepEqual(tests.filter((file) => !publishedFiles(enrich).includes(file)), []);
+  assert.ok(!publishedFiles(enrich).includes("src/standard/README.md"), "the standard's README names the other plugins");
 });
 
 test("publicationProblems: a forbidden term in any case, the owner's full address, and a manifest Buzz refuses", () => {
@@ -63,6 +72,43 @@ test("publicationPlan: copies what changed, deletes tests and fixtures gone from
   } finally {
     rmSync(source, { recursive: true, force: true });
     rmSync(clone, { recursive: true, force: true });
+  }
+});
+
+test("publicationPlan: tests in TypeScript get a stand-alone test/tsconfig.json, their types and typecheck; the standard's README leaves the clone", () => {
+  const source = plugin({ "src/index.ts": "export function apply() {}\n", "src/standard/README.md": "# The standard", "test/b.test.ts": "", "test/tsconfig.json": JSON.stringify({ extends: "../../tsconfig.test.json", include: [".", "../src"] }) });
+  const lock = { name: "p", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "p", version: "1.0.0" } } };
+  const clone = folder({ "manifest.json": JSON.stringify(manifest), "src/standard/README.md": "# The standard", "package.json": JSON.stringify({ name: "p", version: "1.0.0" }, null, 2) + "\n", "package-lock.json": JSON.stringify(lock, null, 2) + "\n" });
+  try {
+    const { write, remove } = publicationPlan(source, clone, "2.0.0");
+    assert.deepEqual(remove, ["src/standard/README.md"]);
+    assert.ok("test/b.test.ts" in write && !("src/standard/README.md" in write));
+    const config = JSON.parse(write["test/tsconfig.json"]);
+    assert.deepEqual([config.extends, config.include, config.compilerOptions.strict, config.compilerOptions.erasableSyntaxOnly, config.compilerOptions.types], [undefined, [".", "../src"], true, true, ["node"]]);
+    const pkg = JSON.parse(write["package.json"]);
+    assert.equal(pkg.scripts.typecheck, "tsc && tsc -p test");
+    assert.deepEqual(Object.keys(pkg.devDependencies), ["@buzz/author", "@types/jsdom", "@types/node", "@types/react-dom", "typescript", "vite"]);
+  } finally {
+    rmSync(source, { recursive: true, force: true });
+    rmSync(clone, { recursive: true, force: true });
+  }
+});
+
+test("the clone's npm test fails with no test file in test/, and runs .test.mjs and .test.ts there", () => {
+  const dir = folder({ "package.json": JSON.stringify({ type: "module", scripts: { test: PUBLIC_TEST_SCRIPT } }), "test/plugin.ts": "export const x = 1;\n" });
+  // Outside this run's test context, so the clone's node --test reports as it would on its own.
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const npmTest = () => spawnSync("npm", ["test"], { cwd: dir, encoding: "utf8", env });
+  try {
+    assert.notEqual(npmTest().status, 0, "a helper alone is no test");
+    writeFileSync(join(dir, "test/a.test.mjs"), 'import test from "node:test";\ntest("a", () => {});\n');
+    writeFileSync(join(dir, "test/b.test.ts"), 'import test from "node:test";\nconst name: string = "b";\ntest(name, () => {});\n');
+    const run = npmTest();
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.match(run.stdout, /^ℹ tests 2$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -113,7 +159,8 @@ test("publicationPlan: a plugin folder with src/ also publishes its source and t
     assert.ok(Object.keys(write).some((file) => /^vendor\/buzz-author-.*\.tgz$/.test(file)), "the @buzz/author types");
     assert.deepEqual(remove, ["src/gone.ts"]);
     const pkg = JSON.parse(write["package.json"]);
-    assert.deepEqual([pkg.version, pkg.scripts.build, pkg.scripts.test], ["2.0.0", "tsc && vite build", "node --test"]);
+    assert.deepEqual([pkg.version, pkg.scripts.build, pkg.scripts.typecheck, pkg.scripts.test], ["2.0.0", "tsc && vite build", "tsc", PUBLIC_TEST_SCRIPT]);
+    assert.deepEqual(pkg.engines, JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).engines, "Node with type stripping");
     assert.deepEqual(Object.keys(pkg.devDependencies), ["@buzz/author", "typescript", "vite"]);
     assert.deepEqual(JSON.parse(write["tsconfig.json"]).include, ["src"]);
     assert.ok(isPublished("src/api.ts") && !isPublished("vite.config.ts"), "the build setup is generated, never deleted as unpublished");
