@@ -6428,9 +6428,9 @@
     }
    ],
    {
-    "mark": "earlier",
-    "status": null,
-    "unclassified": null,
+    "mark": "",
+    "status": "stock",
+    "unclassified": "0",
     "styles": 1,
     "rows": [
      null,
@@ -6485,9 +6485,9 @@
     }
    ],
    {
-    "mark": "earlier",
-    "status": null,
-    "unclassified": null,
+    "mark": "",
+    "status": "stock",
+    "unclassified": "0",
     "styles": 1,
     "rows": [
      null,
@@ -6542,14 +6542,14 @@
     }
    ],
    {
-    "mark": "earlier",
-    "status": null,
-    "unclassified": null,
+    "mark": "",
+    "status": "stock",
+    "unclassified": "0",
     "styles": 1,
     "rows": [
      null,
-     null,
-     null,
+     "#0000ff",
+     "#0000ff",
      null,
      null
     ]
@@ -6599,14 +6599,14 @@
     }
    ],
    {
-    "mark": "earlier",
-    "status": null,
-    "unclassified": null,
+    "mark": "",
+    "status": "stock",
+    "unclassified": "0",
     "styles": 1,
     "rows": [
      null,
-     null,
-     null,
+     "#0000ff",
+     "#0000ff",
      null,
      null
     ]
@@ -6656,14 +6656,14 @@
     }
    ],
    {
-    "mark": "earlier",
-    "status": null,
-    "unclassified": null,
+    "mark": "",
+    "status": "inactive",
+    "unclassified": "0",
     "styles": 1,
     "rows": [
-     null,
-     null,
-     null,
+     "#ff0000",
+     "#00ff00",
+     "#00ff00",
      null,
      null
     ]
@@ -6713,14 +6713,14 @@
     }
    ],
    {
-    "mark": "earlier",
-    "status": null,
-    "unclassified": null,
+    "mark": "",
+    "status": "active",
+    "unclassified": "4",
     "styles": 1,
     "rows": [
-     null,
-     null,
-     null,
+     "#ff0000",
+     "#00ff00",
+     "#00ff00",
      null,
      null
     ]
@@ -6770,9 +6770,9 @@
     }
    ],
    {
-    "mark": "earlier",
-    "status": null,
-    "unclassified": null,
+    "mark": "",
+    "status": "inactive",
+    "unclassified": "0",
     "styles": 1,
     "rows": [
      null,
@@ -6827,9 +6827,9 @@
     }
    ],
    {
-    "mark": "earlier",
-    "status": null,
-    "unclassified": null,
+    "mark": "",
+    "status": "active",
+    "unclassified": "4",
     "styles": 1,
     "rows": [
      null,

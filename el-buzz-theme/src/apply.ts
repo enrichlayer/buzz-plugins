@@ -9,6 +9,7 @@ import { THEME_FONT_CSS } from "./font";
 import { ACCENT_CHOICES, BUZZ_PALETTE, PAGE, THEME_COLOR_OPTIONS, TOKEN_COUNT, themeCss, themeTokens } from "./palette";
 import { parseAppearance, parseColor, readAccent, readAppearance } from "./preferences";
 import { markSidebarEntries, sidebarEntryCss, unmarkSidebarEntries } from "./sidebar";
+import { fieldOf } from "./standard/json";
 import { writeStored } from "./standard/storage";
 import { GEOMETRY_CSS, SETTINGS_CSS, SYNTAX_CSS } from "./styles";
 import { LANGUAGES, syntaxTokens } from "./syntax";
@@ -35,6 +36,27 @@ type OptionalNavigation = Readonly<{ open?: Navigation["open"] }> | undefined;
 
 /** The attributes the theme writes on <html>, restored to what they were when the plugin unloads. */
 const ROOT_ATTRIBUTES = [MARK, STATUS, UNCLASSIFIED];
+
+/** One <html> attribute and its value before the theme ran (null: absent). */
+type RootAttribute = [string, string | null];
+
+// An update can start the new theme before Buzz stops the old one. The <html> attributes as they were before either
+// ran are kept on the theme's <style> (a property, not markup), so the instance that takes over restores those, not
+// the old instance's own, when it stops.
+const ORIGINAL_ATTRIBUTES = "elBuzzThemeOriginalAttributes";
+
+function isRootAttribute(value: unknown): value is RootAttribute {
+  return Array.isArray(value) && value.length === 2 && typeof value[0] === "string" &&
+    (value[1] === null || typeof value[1] === "string");
+}
+
+/** The originals an earlier theme's <style> carries; null for each when it carries none (a theme from before 1.0.3:
+ * the attributes on <html> are then its own, which nothing else sets). */
+function inheritedAttributes(earlier: HTMLElement): RootAttribute[] {
+  const saved = fieldOf(earlier, ORIGINAL_ATTRIBUTES);
+  if (Array.isArray(saved) && saved.every(isRootAttribute)) return saved;
+  return ROOT_ATTRIBUTES.map((name): RootAttribute => [name, null]);
+}
 
 const SAVE_FAILED = "The choice applies now but could not be saved for the next launch.";
 const SETTINGS_FAILED = "Buzz could not open Settings → Plugins. Open it from Settings.";
@@ -83,7 +105,10 @@ export function apply(ctx: Context): void {
   });
   const root = document.documentElement;
   const listeners = new Set<(snapshot: ThemeSnapshot) => void>();
-  const previousAttributes = ROOT_ATTRIBUTES.map((name): [string, string | null] => [name, root.getAttribute(name)]);
+  const earlier = document.getElementById(STYLE_ID);
+  const previousAttributes = earlier
+    ? inheritedAttributes(earlier)
+    : ROOT_ATTRIBUTES.map((name): RootAttribute => [name, root.getAttribute(name)]);
   let accent = readAccent();
   let appearance = readAppearance();
   let sidebarEntries: string[] = [];
@@ -91,11 +116,12 @@ export function apply(ctx: Context): void {
   let status: ThemeStatus = "inactive";
   let diagnostics: Coverage | undefined;
   let missing: string[] = [];
-  document.getElementById(STYLE_ID)?.remove();
+  earlier?.remove();
   const hostTokens = hostColorTokens(document);
 
   const style = document.createElement("style");
   style.id = STYLE_ID;
+  Object.defineProperty(style, ORIGINAL_ATTRIBUTES, { value: previousAttributes });
   const stylesheet = () => themeCss(accent, appearance.colors) + sidebarEntryCss(appearance.entries) +
     SYNTAX_CSS + SETTINGS_CSS + GEOMETRY_CSS + THEME_FONT_CSS + BUZZ_COMPONENT_CSS;
   style.textContent = stylesheet();
@@ -137,9 +163,18 @@ export function apply(ctx: Context): void {
   // changes are not observed, so marking cannot trigger itself.
   let markPending = false;
   let disposed = false;
+  /** Whether a newer theme (an update) has replaced this one's stylesheet: it owns <html> and the sidebar now. */
+  function superseded(): boolean {
+    const current = document.getElementById(STYLE_ID);
+    return current !== null && current !== style;
+  }
+  /** Whether this instance may write to the page: it is running and no newer theme has taken over. */
+  function owns(): boolean {
+    return !disposed && !superseded();
+  }
   function markSidebar(): void {
     markPending = false;
-    if (disposed) return;
+    if (!owns()) return;
     let found: string[] = [];
     try { found = markSidebarEntries(document, appearance.entries); } catch { found = []; }
     // Remember entries seen this session so Settings lists them even when the
@@ -158,6 +193,8 @@ export function apply(ctx: Context): void {
   const sidebarObserver = new MutationObserver(scheduleMark);
   if (document.body) sidebarObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
   function update(): void {
+    // A Settings card still on screen after unload, or an old instance during an update, writes nothing.
+    if (!owns()) return;
     style.textContent = stylesheet();
     audit();
     markSidebar();
@@ -173,11 +210,15 @@ export function apply(ctx: Context): void {
     observer.disconnect();
     disposed = true;
     sidebarObserver.disconnect();
-    unmarkSidebarEntries(document);
-    style.remove();
-    for (const [name, previous] of previousAttributes) {
-      if (previous === null) root.removeAttribute(name);
-      else root.setAttribute(name, previous);
+    // A newer theme that replaced this one keeps its stylesheet, marks and attributes, and restores the originals
+    // when it stops.
+    if (!superseded()) {
+      unmarkSidebarEntries(document);
+      style.remove();
+      for (const [name, previous] of previousAttributes) {
+        if (previous === null) root.removeAttribute(name);
+        else root.setAttribute(name, previous);
+      }
     }
     listeners.clear();
   });
