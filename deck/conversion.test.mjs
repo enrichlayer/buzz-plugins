@@ -1199,6 +1199,17 @@ test("Catalog: a primer kind the catalog does not have opens Tools", async (t) =
   assert.deepEqual([...content().querySelectorAll(".el-deck-catalog-list li button")].map((button) => button.textContent), ["slack"]);
 });
 
+test("Workbench panel: a session link leaves out the community when the relay scope is not the viewer's", async (t) => {
+  const h = harness(t, { relaySnapshot: { status: "ready", generation: 1, scope: `${F.ORIGIN}:${"b".repeat(64)}`, session: fakeSession() } });
+  const main = await h.render(h.panel("workbench").component, { target: deck.WORKBENCH_PANEL_TARGET, close() {}, channelContext: { channelId: "c1", threadId: F.THREAD } });
+  await click(byText(main, "button", "Copy session link"));
+  const link = main.querySelector('input[aria-label="Workbench session link"]').value;
+  assert.equal(link, `buzz://plugin?id=enrichlayer.deck&page=workbench&route.channelId=c1&route.threadId=${F.THREAD}`);
+  // The link opens the thread: the work-thread page accepts it.
+  const params = Object.fromEntries([...new URL(link).searchParams].filter(([key]) => key.startsWith("route.")).map(([key, value]) => [key.slice(6), value]));
+  assert.equal(h.registered.pages.find((page) => page.id === "workbench").route.validate(params), true);
+});
+
 test("The host commands and processes the plugin uses are ones its manifest declares", () => {
   const manifest = JSON.parse(readFileSync(new URL("./manifest.json", import.meta.url), "utf8"));
   const declared = new Set([...manifest.host.commands.map(({ id }) => `command ${id}`), ...manifest.host.processes.map(({ id }) => `process ${id}`)]);

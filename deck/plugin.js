@@ -18763,13 +18763,14 @@ function createWorkThreads(rt, ui) {
 	}
 	function CopyWorkbenchLink({ route }) {
 		const [status, setStatus] = useState("");
-		const url = "buzz://plugin?" + new URLSearchParams({
+		const params = new URLSearchParams({
 			id: "enrichlayer.deck",
 			page: "workbench",
 			"route.channelId": String(route.channelId),
-			"route.threadId": route.threadId,
-			"route.communityOrigin": String(route.communityOrigin)
+			"route.threadId": route.threadId
 		});
+		if (route.communityOrigin !== void 0) params.set("route.communityOrigin", route.communityOrigin);
+		const url = "buzz://plugin?" + params;
 		async function copy() {
 			try {
 				await window.navigator.clipboard.writeText(url);

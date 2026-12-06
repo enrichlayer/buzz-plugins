@@ -300,9 +300,11 @@ export function createWorkThreads(rt: DeckRuntime, ui: DeckParts) {
   }
   function CopyWorkbenchLink({ route }: { route: { channelId: string | undefined; threadId: string; communityOrigin: string | undefined } }): ReactElement {
     const [status, setStatus] = useState("");
-    // URLSearchParams writes a missing value as "undefined", as String does.
+    // URLSearchParams writes a missing value as "undefined", as String does; a link without its community has no
+    // route.communityOrigin, and opens the thread in the community it is opened in.
     const params = new URLSearchParams({ id: "enrichlayer.deck", page: "workbench", "route.channelId": String(route.channelId),
-      "route.threadId": route.threadId, "route.communityOrigin": String(route.communityOrigin) });
+      "route.threadId": route.threadId });
+    if (route.communityOrigin !== undefined) params.set("route.communityOrigin", route.communityOrigin);
     const url = "buzz://plugin?" + params;
     async function copy() {
       try { await window.navigator.clipboard.writeText(url); setStatus("Copied"); }
