@@ -134,6 +134,12 @@ export const MUTATIONS: Queries<"moveCard" | "updateState" | "createIssue" | "ad
  * What the agent tools read before asking the person: an issue's team states, one user's name, a team's labels (its own
  * and the workspace's, which every team may use) and projects, and the active users. Lists stop at one page.
  */
+/** The workspace's URL key and every team's key, which decide whether a bare key in a message is a Linear issue. */
+export const TEAM_KEYS: Query<QueryData["teamKeys"]> = `query TeamKeys {
+    organization { urlKey }
+    teams(first: 250) { nodes { key } }
+  }`;
+
 export const AGENT_QUERIES: Queries<"issueTarget" | "user" | "teamLabels" | "teamProjects" | "activeUsers"> = {
   issueTarget: `query IssueTarget($id: String!) {
     issue(id: $id) { id identifier title state { id name } team { id key name states(first: 50) { nodes { id name } } } }

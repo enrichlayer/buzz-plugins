@@ -776,6 +776,9 @@
       "agent-instructions": {
         "addInstructions over 600 characters": 1
       },
+      "block-undeclared-origin": {
+        "https://linear.app": 1
+      },
       "clipboard": {
         "navigator.clipboard": 1
       },

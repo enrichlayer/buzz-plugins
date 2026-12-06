@@ -172,6 +172,7 @@ export interface QueryData {
   teamLabels: { team: { id: string; name: string; labels: CappedList<TeamLabel> } | null; issueLabels: CappedList<TeamLabel> };
   teamProjects: { team: { id: string; name: string; projects: CappedList<{ id: string; name: string; state: string }> } | null };
   activeUsers: { users: CappedList<{ id: string; name: string; displayName: string }> };
+  teamKeys: { organization: { urlKey: string }; teams: { nodes: { key: string }[] } };
 }
 
 /** A browse read: the viewer's assigned issues, one team's issues or a search (QUERIES' names). */
