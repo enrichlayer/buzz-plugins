@@ -3,7 +3,7 @@
 // does (src/features/relay/direct-messages.ts:348, `delivered`): accepted or seen is delivered, failed or unknown is
 // not. The outbox turns an unanswered attempt into failed or unknown after its 10-second deadline (outbox.ts:258,
 // :697-708, :671-689), but two cases never answer: an outbox that is disposed (the session closed) drops its listeners
-// without a status (:1539-1556), and a send held for a channel that is still starting pauses the deadline (:769-778).
+// without a status (:1536-1553), and a send held for a channel that is still starting pauses the deadline (:769-778).
 // So the wait also ends on its own, as the coding plugin's waitForOutboxDelivery does.
 import type { DeliveryOutbox } from "./types";
 
