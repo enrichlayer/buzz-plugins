@@ -4,10 +4,10 @@
   "enrichlayer.coding": "1.1.0",
   "enrichlayer.deck": "1.0.3",
   "enrichlayer.el-buzz-theme": "1.0.2",
-  "enrichlayer.enrich": "1.21.0",
-  "enrichlayer.linear": "1.9.0",
+  "enrichlayer.enrich": "1.22.0",
+  "enrichlayer.linear": "1.10.0",
   "enrichlayer.provision": "1.0.2",
   "enrichlayer.review": "1.0.3",
-  "enrichlayer.standups": "1.5.0",
-  "enrichlayer.unfurl": "1.5.0"
+  "enrichlayer.standups": "1.6.0",
+  "enrichlayer.unfurl": "1.5.1"
 }

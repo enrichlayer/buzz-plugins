@@ -16,7 +16,7 @@ plugin's manifest id (`enrichlayer.<folder>.` or `enrichlayer.<folder>:`) or is 
 | Key | Storage | Written by | Read by | Value | Check |
 |---|---|---|---|---|---|
 | `enrichlayer.plugin-version:<manifest id>` | `localStorage` | every plugin, on activation: the `announceVersion()` that `scripts/plugin-build-config.mjs` puts in each TypeScript plugin's `plugin.js`, and the same code by hand in coding and deck | EL Hub (`hub/src/versions.ts`), for the version a row shows | `{ semver, at }` (JSON) | allowed |
-| `enrichlayer.team-defaults.v1` | `localStorage` | EL Hub (`hub/src/team-defaults.ts`) | Enrich Layer (`enrich/src/settings.ts`), el-unfurl (`unfurl/src/quiet.ts`), Linear | the team's defaults for other plugins (JSON): Enrich Layer's sharing and agent settings, el-unfurl's and Linear's quiet channels | allowed |
+| `enrichlayer.team-defaults.v1` | `localStorage` | EL Hub (`hub/src/team-defaults.ts`) | Enrich Layer (`enrich/src/settings.ts`), el-unfurl (`unfurl/src/quiet.ts`), Linear | the team's defaults for other plugins (JSON): Enrich Layer's sharing and agent settings and its skipped sites (`enrich.skipSites`), el-unfurl's and Linear's quiet channels | allowed |
 | `el.readiness.v1:<id>:<scope>` | `sessionStorage` | deck (`el.readiness.v1:machine:<scope>`), Linear (`el.readiness.v1:linear:<revision>`), Provision (`el.readiness.v1:roles:<origin>:<owner>`) | EL Hub (`hub/src/readiness.ts`, `hub/src/linear.ts`), for its readiness rows | the last check's result | baseline: not under `enrichlayer.`; move it to `enrichlayer.readiness.v1:…` in every writer and EL Hub together |
 
 ## Window events
