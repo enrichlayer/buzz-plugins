@@ -32,7 +32,7 @@
     "enrichlayer.hub": {
       "version": "1.9.3",
       "legacy": 51,
-      "hash": "3b9770a9cb977db7"
+      "hash": "629a86cc249c93ad"
     },
     "enrichlayer.linear": {
       "version": "1.10.0",
