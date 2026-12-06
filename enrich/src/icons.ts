@@ -12,8 +12,8 @@ export const LOGOMARK_PATHS: ReadonlyArray<readonly [string, { readonly d: strin
 ];
 /**
  * The full-colour Enrich Layer logomark (brand file enrich-layer-logomark.svg, 60×60): green slabs and cream faces.
- * The faces carry el-enrich-mark-face, which turns them the brand's dark green on a light background, where the cream
- * would vanish.
+ * The faces carry el-enrich-mark-face, which draws them in Buzz's standard text colour, so the cream never vanishes
+ * on a light background.
  */
 export const LOGOMARK_COLOUR_PATHS: readonly SvgShape[] = [
   ["polygon", { points: "4.7097 21.871 4.7097 21.871 39.0322 16.4516 39.0322 16.4516 15.442 13.5335 4.7097 21.871", fill: "#688466" }],

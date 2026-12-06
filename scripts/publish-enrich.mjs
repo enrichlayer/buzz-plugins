@@ -3,8 +3,9 @@
 // (AGENTS.md, Release Enrich Layer to its public repository):
 //   npm run publish:enrich -- <clone> [--dry-run]
 // Refuses unless this repository is clean, on main and at origin/main, and enrich/ passes the publication checks
-// (publicationProblems). Copies manifest.json, plugin.js, LICENSE, the tests and fixtures (deleting tests and
-// fixtures enrich/ no longer has), sets package.json and package-lock.json to plugin.js's VERSION. With enrich/src
+// (publicationProblems). Copies manifest.json (with Buzz's update notices on: publicManifestText), plugin.js, LICENSE,
+// the tests and fixtures (deleting tests and fixtures enrich/ no longer has), sets package.json and package-lock.json to
+// plugin.js's VERSION. With enrich/src
 // (TypeScript), also copies src/ and the build setup (buildSetupFiles: tsconfig.json, vite.config.ts,
 // plugin-build-config.mjs, the @buzz/author types in vendor/), adds build and typecheck scripts and their dev
 // dependencies, runs `npm install` and `npm run build` there and refuses unless that rebuilds plugin.js byte for byte.
@@ -123,11 +124,22 @@ export function versionedPackageFiles(packageText, lockText, version, build = fa
   return { "package.json": text(pkg), "package-lock.json": text(lock) };
 }
 
+/**
+ * The public manifest.json text: the team's, with Buzz's own update notices on (updates.defaultEnabled true). The team
+ * keeps them off because EL Hub updates its plugins; people who install from the public repository have no EL Hub.
+ */
+export function publicManifestText(text) {
+  const manifest = JSON.parse(text);
+  manifest.updates = { ...manifest.updates, defaultEnabled: true };
+  return `${JSON.stringify(manifest, null, 2)}\n`;
+}
+
 /** { write: { path: text }, remove: [path] }: what makes the clone match the plugin folder dir at version. */
 export function publicationPlan(dir, clone, version) {
   const write = {};
   for (const file of publishedFiles(dir)) {
-    const text = readFileSync(join(dir, file), "utf8");
+    const source = readFileSync(join(dir, file), "utf8");
+    const text = file === "manifest.json" ? publicManifestText(source) : source;
     if (!existsSync(join(clone, file)) || readFileSync(join(clone, file), "utf8") !== text) write[file] = text;
   }
   const build = existsSync(join(dir, "src"));

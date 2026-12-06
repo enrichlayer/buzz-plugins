@@ -320,10 +320,13 @@ test("branding: Enrich Layer is the name people see, with the logo in the sideba
   }
 });
 
-test("the wordmark turns white under Buzz's real dark-mode marker, data-color-mode=dark on <html>", async () => {
-  const { readFileSync } = await import("node:fs");
+test("the wordmark takes Buzz's standard text colour, which carries light and dark, and nothing reads Buzz's dark-mode marker", async () => {
+  const { ENRICH_CSS } = await import("./plugin.js");
+  assert.match(ENRICH_CSS, /^\[data-el-enrich\] h1\.el-enrich-brand \{[^}]* color: var\(--text-standard\); \}$/m);
+  assert.match(ENRICH_CSS, /^\[data-el-enrich\] \.el-enrich-wordmark \{ fill: currentColor; \}$/m);
+  // Buzz's guide makes its data-* attributes and classes internal (plugin-authoring-guide.md, UI): tokens alone switch the theme.
   const source = readFileSync(new URL("./plugin.js", import.meta.url), "utf8");
-  assert.match(source, /\$\{R\}\[data-color-mode="dark"\] \[data-el-enrich\] \.el-enrich-wordmark, .* \{ fill: #fff; \}/);
+  assert.doesNotMatch(source, /data-color-mode|colorMode|\.dark\b/);
 });
 
 test("a profile lookup saved with its whole URL as the label is shown by its handle", async () => {

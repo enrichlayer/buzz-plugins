@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { declaredVersion, isPublished, publicationPlan, publicationProblems, publishedFiles } from "./publish-enrich.mjs";
+import { declaredVersion, isPublished, publicManifestText, publicationPlan, publicationProblems, publishedFiles } from "./publish-enrich.mjs";
 
 const enrich = fileURLToPath(new URL("../enrich/", import.meta.url));
 const manifest = { apiVersion: 1, id: "enrichlayer.enrich", name: "Enrich Layer", description: "Look up a person." };
@@ -47,7 +47,7 @@ test("publicationProblems: a forbidden term in any case, the owner's full addres
 test("publicationPlan: copies what changed, deletes tests and fixtures gone from enrich/, sets both package versions, leaves the rest", () => {
   const source = plugin();
   const lock = { name: "p", version: "1.0.0", lockfileVersion: 3, packages: { "": { name: "p", version: "1.0.0" } } };
-  const clone = folder({ "manifest.json": JSON.stringify(manifest), "plugin.js": "old", LICENSE: "PolyForm", "a.test.mjs": "", "gone.test.mjs": "", "fixtures/person.json": "{}", "fixtures/old.json": "{}",
+  const clone = folder({ "manifest.json": publicManifestText(JSON.stringify(manifest)), "plugin.js": "old", LICENSE: "PolyForm", "a.test.mjs": "", "gone.test.mjs": "", "fixtures/person.json": "{}", "fixtures/old.json": "{}",
     "README.md": "readme", "assets/logo.svg": "<svg/>", "package.json": JSON.stringify({ name: "p", version: "1.0.0" }, null, 2) + "\n", "package-lock.json": JSON.stringify(lock, null, 2) + "\n" });
   try {
     assert.equal(declaredVersion(readFileSync(join(source, "plugin.js"), "utf8")), "2.0.0");
@@ -60,6 +60,28 @@ test("publicationPlan: copies what changed, deletes tests and fixtures gone from
     for (const file of remove) rmSync(join(clone, file));
     assert.deepEqual(publicationPlan(source, clone, "2.0.0"), { write: {}, remove: [] }, "then nothing to change");
     assert.equal(readFileSync(join(clone, "README.md"), "utf8"), "readme");
+  } finally {
+    rmSync(source, { recursive: true, force: true });
+    rmSync(clone, { recursive: true, force: true });
+  }
+});
+
+test("publicationPlan: the public manifest turns Buzz's update notices on (no EL Hub there); the team's stays off and nothing else changes", () => {
+  const team = readFileSync(join(enrich, "manifest.json"), "utf8");
+  assert.equal(JSON.parse(team).updates.defaultEnabled, false, "the team copy: EL Hub updates its plugins");
+  const pub = publicManifestText(team);
+  assert.deepEqual(JSON.parse(pub), { ...JSON.parse(team), updates: { ...JSON.parse(team).updates, defaultEnabled: true } });
+  assert.deepEqual(team.split("\n").filter((line, i) => line !== pub.split("\n")[i]), ['    "defaultEnabled": false'], "only that line differs");
+  assert.equal(publicManifestText(pub), pub, "already public: unchanged");
+  assert.deepEqual(JSON.parse(publicManifestText(JSON.stringify(manifest))).updates, { defaultEnabled: true }, "a manifest without updates gets it");
+  const source = plugin();
+  const clone = folder({ "manifest.json": JSON.stringify(manifest), "package.json": "{}\n", "package-lock.json": "{}\n" });
+  try {
+    const { write } = publicationPlan(source, clone, "2.0.0");
+    assert.equal(write["manifest.json"], publicManifestText(JSON.stringify(manifest)));
+    assert.equal(readFileSync(join(source, "manifest.json"), "utf8"), JSON.stringify(manifest), "the team's file is left as it is");
+    writeFileSync(join(clone, "manifest.json"), write["manifest.json"]);
+    assert.equal(publicationPlan(source, clone, "2.0.0").write["manifest.json"], undefined, "then nothing to change");
   } finally {
     rmSync(source, { recursive: true, force: true });
     rmSync(clone, { recursive: true, force: true });

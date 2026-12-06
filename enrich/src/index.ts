@@ -1,4 +1,4 @@
-// Enrich Layer for Buzz (plugin API v1, no build step).
+// Enrich Layer for Buzz (plugin API v1): this TypeScript source is built into plugin.js, the one file Buzz loads.
 //
 // Looks up a person with the Enrich Layer v3 Person API (GET https://api.enrichlayer.com/v3/person), and a company
 // with the v3 Company Search API (GET https://api.enrichlayer.com/v3/company/search, no credits), using the person's
