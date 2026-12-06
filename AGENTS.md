@@ -39,6 +39,16 @@ way; every other plugin moves the same way, one plugin per change, following
 [docs/converting-a-plugin.md](docs/converting-a-plugin.md), which needs no edit to root files. New plugins start
 from `npm run new-plugin` (same document, New plugins), and follow the Design rules below and the Pitfalls above.
 
+## One repository, independent plugins
+
+This is a monorepo of independent Buzz plugins. Each plugin folder holds everything specific to it (manifest, source
+with its copy of the standard in `src/standard/`, tests, README, built `plugin.js`) and can be exported to stand alone
+(`npm run export -- <folder> <dir>`); the root holds only tooling, the canonical standard (`shared/standard/`) and team
+policy. Never import from outside a plugin's folder: the standard is copied in by `npm run sync`, edited only in
+`shared/standard/`. A plugin that has adopted it widens no built-in typing (`npm run typecheck`), has a README.md with
+the template's sections, and its export builds the same `plugin.js` (`npm run sync:check`). Each plugin adopts it with
+[docs/adopting-the-standard.md](docs/adopting-the-standard.md).
+
 ## Block's standards: `npm run standards`
 
 `scripts/buzz-standards.mjs` checks every plugin folder against Block's own rules for Buzz plugins (the plugin
