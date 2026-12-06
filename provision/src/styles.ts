@@ -1,5 +1,5 @@
 // Provision's page styles; the page puts the shared component styles after them, in the same <style>.
-import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
+import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 
 export { BUZZ_COMPONENT_CSS };
 
