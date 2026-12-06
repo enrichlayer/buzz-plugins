@@ -4,7 +4,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
-import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import React from "react";
 import type { ComponentType, ReactElement } from "react";
@@ -117,26 +116,27 @@ test("Linear's stylesheet styles only Linear's elements, and dispose removes onl
   foreign.textContent = ".el-other { color: red; }";
   document.head.append(foreign);
   const linearSheet = present([...document.head.querySelectorAll("style")].find((style) => style !== foreign));
-  // Linear's own rules: the shared component styles are left out here (a copy every plugin carries).
-  const sharedRules = new Set<string>();
-  const sharedSheet = new JSDOM(`<style>${readFileSync(new URL("../src/standard/buzz-components.css", import.meta.url), "utf8")}</style>`).window.document.styleSheets[0];
-  const collect = (rules: CSSRuleList) => { for (const rule of rules) { sharedRules.add(rule.cssText); const group: Readonly<{ cssText: string; cssRules?: CSSRuleList }> = rule; if (group.cssRules) collect(group.cssRules); } };
-  collect(present(sharedSheet).cssRules);
-  const shared = (rule: CSSRule) => sharedRules.has(rule.cssText);
   const matched: string[] = [];
+  // A selector jsdom cannot read would match nothing here without saying so: there must be none.
+  const unparsed: string[] = [];
+  // Every rule, the shared component styles included (scoped to [data-el-linear] by buzzComponentsRoot).
   const walk = (rules: CSSRuleList) => {
     for (const cssRule of rules) {
       // A style rule has a selector; a group rule (@media) holds rules.
       const rule: Readonly<{ cssText: string; selectorText?: string; cssRules?: CSSRuleList }> = cssRule;
       if (rule.cssRules) { walk(rule.cssRules); continue; }
-      if (!rule.selectorText || shared(cssRule)) continue;
-      for (const element of other.querySelectorAll("*")) {
-        try { if (element.matches(rule.selectorText)) matched.push(rule.selectorText); } catch { /* A selector jsdom cannot parse matches nothing here. */ }
+      if (!rule.selectorText) continue;
+      // A rule for a pseudo-element (::marker) styles the element its selector matches without it.
+      const selector = rule.selectorText.replace(/::[\w-]+$/, "");
+      try {
+        for (const element of [other, ...other.querySelectorAll("*")]) if (element.matches(selector)) matched.push(rule.selectorText);
+      } catch {
+        unparsed.push(rule.selectorText);
       }
-      try { if (other.matches(rule.selectorText)) matched.push(rule.selectorText); } catch { /* As above. */ }
     }
   };
   walk(present(linearSheet.sheet).cssRules);
+  assert.deepEqual(unparsed, []);
   assert.deepEqual(matched, []);
   p.dispose();
   assert.deepEqual([...document.head.querySelectorAll("style")], [foreign], "Linear removes its own stylesheet, and only it");

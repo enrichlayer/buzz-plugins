@@ -1,1 +1,1 @@
-{ "optional": ["buzz-components", "markdown-parser", "linear-link-urls", "linear-links"] }
+{ "optional": ["buzz-components", "markdown-parser", "linear-link-urls", "linear-links"], "buzzComponentsRoot": "[data-el-linear]" }
