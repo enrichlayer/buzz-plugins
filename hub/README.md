@@ -69,7 +69,7 @@ On this device (localStorage):
   for that plugin.
 - `enrichlayer.hub.updater-verdict:<plugin id>`: whether the last updater run left the plugin current or behind.
 - `enrichlayer.hub.version-since:<plugin id>`: since when a plugin has been at its current version.
-- `enrichlayer.team-defaults.v1`: the team's default settings for other plugins (Enrich Layer reads it).
+- `enrichlayer.team-defaults.v1`: the team's default settings for other plugins (Enrich Layer and el-unfurl read it).
 
 EL Hub reads the version every team plugin announces (`enrichlayer.plugin-version:<plugin id>`) and, in session
 storage, the readiness checks the other plugins record (`el.readiness.v1:<check>:<community>`).
