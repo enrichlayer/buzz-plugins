@@ -4,8 +4,8 @@
 // every other plugin's previews. One-time and signed links get no card, since every viewer's client would fetch
 // them. Posts, pages and site icons are remembered in local storage and their images, downscaled, in the Cache API,
 // so a card seen before paints in its first frame. A person can make channels quiet (no cards while that channel is
-// open, the team default from EL Hub applying where they have not chosen), and Linear issue, Intercom conversation
-// and GitLab merge request and issue links read as short names in every message.
+// open, the team default from EL Hub applying where they have not chosen), and Intercom conversation and GitLab merge
+// request and issue links read as short names in every message (Linear's links are the Linear plugin's).
 
 export {
   POST_STORE_KEY, MAX_STORED_POSTS, MAX_STORE_CHARS, MAX_IMAGE_CACHE_BYTES, REFRESH_AFTER_MS, MAX_POST_AGE_MS,
