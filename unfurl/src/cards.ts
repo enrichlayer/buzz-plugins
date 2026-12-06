@@ -1,7 +1,7 @@
 // The cards Buzz draws below a message: an X post's, and any public page's. Each paints what is stored in its
 // first frame, reserves its images' boxes before their bytes arrive, and fades them in (AGENTS.md, Design).
 import type * as React from "react";
-import type { LinkPreviewProps } from "./host";
+import type { LinkPreviewProps } from "./standard/host";
 import { ICON_BYTES, PAGE_IMAGE_BYTES } from "./constants";
 import { builtInSiteIconHost, BUILT_IN_SITE_ICONS } from "./site-icons";
 import { pageLayout } from "./pages";
@@ -147,12 +147,46 @@ export function createCards(react: CardReact, runtime: Runtime): {
     return { ratio: "16 / 9", span: false };
   }
 
+  /** The images (and icon) that failed in a card, which leave it and are asked for again next time, and how one is added. */
+  function useFailedImages(): [string[], (src: string) => void] {
+    const [failed, setFailed] = useState<string[]>([]);
+    return [failed, (src: string) => setFailed(list => list.includes(src) ? list : [...list, src])];
+  }
+
+  /** Ends a card's collapse once it has shrunk away: after 240 ms, at once with reduced motion. */
+  function useCollapseEnd(collapsing: boolean, setGone: (gone: boolean) => void): void {
+    useEffect(() => {
+      if (!collapsing) return undefined;
+      const timer = setTimeout(() => setGone(true), reducedMotion() ? 0 : 240);
+      return () => clearTimeout(timer);
+    }, [collapsing]);
+  }
+
+  /**
+   * A card's click. A card is a real link, like Buzz's own message links: the host's open() only handles in-app
+   * targets, so when it declines (or a modifier key is held) the native click lets Buzz open the link in the
+   * default browser.
+   */
+  function openThroughHost(open: LinkPreviewProps["open"]) {
+    return (event: React.MouseEvent<HTMLAnchorElement>) => {
+      if (event.defaultPrevented || event.button !== 0 ||
+          event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (open?.() === true) event.preventDefault();
+    };
+  }
+
+  /** A loading card's text lines, one of each width. */
+  function placeholderLines(widths: readonly string[]): React.ReactElement[] {
+    return widths.map((width, index) => h("span", {
+      key: index, className: "el-unfurl-line", "aria-hidden": "true", style: { width },
+    }));
+  }
+
   function PostCard({ id, url, open }: PostCardProps) {
     const [post, setPost] = useState(() => readPost(id));
     const placeholderShown = useRef(post === undefined);
     const [gone, setGone] = useState(false);
-    const [failed, setFailed] = useState<string[]>([]);
-    const onFail = (src: string) => setFailed(list => list.includes(src) ? list : [...list, src]);
+    const [failed, onFail] = useFailedImages();
     useEffect(() => {
       let active = true;
       refreshPost(id)?.then(next => {
@@ -163,11 +197,7 @@ export function createCards(react: CardReact, runtime: Runtime): {
       };
     }, [id]);
     const collapsing = post?.missing === true && placeholderShown.current && !gone;
-    useEffect(() => {
-      if (!collapsing) return undefined;
-      const timer = setTimeout(() => setGone(true), reducedMotion() ? 0 : 240);
-      return () => clearTimeout(timer);
-    }, [collapsing]);
+    useCollapseEnd(collapsing, setGone);
     if (post?.missing && !collapsing) return null;
 
     const ready = post && !post.missing ? post : null;
@@ -175,9 +205,6 @@ export function createCards(react: CardReact, runtime: Runtime): {
     const media = ready ? ready.media.filter(item => !failed.includes(item.src)) : [];
     const source = h("span", { key: "source", className: "el-unfurl-source" },
       h("span", { "aria-hidden": "true" }, "𝕏"), "x.com ");
-    // A real link, like Buzz's own message links: the host's open() only handles in-app
-    // targets, so when it declines (or a modifier key is held) the native click lets Buzz
-    // open the post in the default browser.
     return h("a", {
       href: url,
       target: "_blank",
@@ -185,11 +212,7 @@ export function createCards(react: CardReact, runtime: Runtime): {
       className: "el-unfurl-card",
       "data-state": ready ? "ready" : collapsing ? "collapsing" : "loading",
       "aria-busy": ready ? undefined : "true",
-      onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
-        if (event.defaultPrevented || event.button !== 0 ||
-            event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        if (open?.() === true) event.preventDefault();
-      },
+      onClick: openThroughHost(open),
       title: "Open post on X",
     },
     h("span", { className: "el-unfurl-body" }, ready ? [
@@ -201,9 +224,7 @@ export function createCards(react: CardReact, runtime: Runtime): {
         media.length ? ready.text.replace(/\s*pic\.(?:twitter|x)\.com\/\w+$/i, "") : ready.text),
     ] : [
       source,
-      ...["40%", "100%", "92%", "60%"].map((width, index) => h("span", {
-        key: index, className: "el-unfurl-line", "aria-hidden": "true", style: { width },
-      })),
+      ...placeholderLines(["40%", "100%", "92%", "60%"]),
     ]),
     media.length > 0 && h("span", {
       className: "el-unfurl-media",
@@ -239,8 +260,7 @@ export function createCards(react: CardReact, runtime: Runtime): {
     const [page, setPage] = useState(() => readStoredPage(pageKey));
     const placeholderShown = useRef(page === undefined);
     const [gone, setGone] = useState(false);
-    const [failed, setFailed] = useState<string[]>([]);
-    const onFail = (src: string) => setFailed(list => list.includes(src) ? list : [...list, src]);
+    const [failed, onFail] = useFailedImages();
     const card = useRef<HTMLAnchorElement>(null);
     useEffect(() => {
       let active = true;
@@ -268,11 +288,7 @@ export function createCards(react: CardReact, runtime: Runtime): {
       };
     }, [pageKey]);
     const collapsing = page?.missing === true && placeholderShown.current && !gone;
-    useEffect(() => {
-      if (!collapsing) return undefined;
-      const timer = setTimeout(() => setGone(true), reducedMotion() ? 0 : 240);
-      return () => clearTimeout(timer);
-    }, [collapsing]);
+    useCollapseEnd(collapsing, setGone);
     if (page?.missing && !collapsing) return null;
 
     const ready = page && !page.missing ? page : null;
@@ -304,11 +320,7 @@ export function createCards(react: CardReact, runtime: Runtime): {
       "data-layout": layout,
       "data-state": ready ? "ready" : collapsing ? "collapsing" : "loading",
       "aria-busy": ready ? undefined : "true",
-      onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
-        if (event.defaultPrevented || event.button !== 0 ||
-            event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        if (open?.() === true) event.preventDefault();
-      },
+      onClick: openThroughHost(open),
       title: "Open " + hostName,
     },
     h("span", { className: "el-unfurl-page" },
@@ -318,9 +330,7 @@ export function createCards(react: CardReact, runtime: Runtime): {
         ready.description && h("span", { key: "description", className: "el-unfurl-description", dir: "auto" }, ready.description),
       ] : [
         source,
-        ...["100%", "70%", "100%", "55%"].map((width, index) => h("span", {
-          key: index, className: "el-unfurl-line", "aria-hidden": "true", style: { width },
-        })),
+        ...placeholderLines(["100%", "70%", "100%", "55%"]),
       ]),
       layout === "thumb" && h("span", { className: "el-unfurl-thumb" },
         image ? h(MediaFrame, { key: image.src, item: image, ratio: "1 / 1", maxBytes: PAGE_IMAGE_BYTES, onFail })

@@ -7,6 +7,7 @@ import { normalisePageUrl, previewsPage, siteKey } from "./links";
 import { createRuntime } from "./runtime";
 import { builtInSiteIconHost } from "./site-icons";
 import { createPageStore, createPostStore, createSiteIconStore } from "./store";
+import { localStorageOrUndefined } from "./standard/storage";
 import { CARD_CSS } from "./styles";
 import type { ImageOwner, StoreStorage } from "./types";
 import { postId } from "./x";
@@ -18,12 +19,8 @@ export function apply(ctx: Context): void {
   announceVersion();
   const { createElement, useEffect, useRef, useState } = ctx.react;
   const now = () => Date.now();
-  let storage: StoreStorage | null = null;
-  try {
-    storage = globalThis.localStorage ?? null;
-  } catch {
-    // Storage can be blocked; posts then last for this session.
-  }
+  // Storage can be blocked; posts then last for this session.
+  const storage: StoreStorage | null = localStorageOrUndefined() ?? null;
   // Image bytes are cached only beside a stored post that owns them: with no storage, none are kept.
   const imageCache = storage ? openImageCache() : null;
   if (!storage) {

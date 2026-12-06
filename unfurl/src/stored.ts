@@ -1,9 +1,9 @@
 // Records read back from local storage, which anything may have written: each keeps only what its card shows,
 // every field checked again, and anything else in storage is dropped.
-import { dimension } from "./images";
-import { isFiniteNumber, isInteger, isObject } from "./json";
+import { knownSize } from "./images";
 import { publicUrl } from "./links";
 import { cleanText } from "./pages";
+import { isFiniteNumber, isInteger, isObject } from "./standard/json";
 import type { CachedFields, ImageBox, ImageItem, MediaItem, PageEntry, PostEntry, SiteIconEntry } from "./types";
 import { mediaSrc } from "./x";
 
@@ -13,6 +13,14 @@ export function cachedFields(item: ImageItem | { readonly [key: string]: unknown
   const viewedAt = item.viewedAt;
   if (!isInteger(bytes) || bytes <= 0) return {};
   return { bytes, ...(isFiniteNumber(viewedAt) ? { viewedAt } : {}) };
+}
+
+/** A stored icon (`{ src }` and its cache fields) with its URL checked again, or null. */
+function storedIcon(value: unknown): ImageItem | null {
+  if (!isObject(value)) return null;
+  const src = value.src;
+  if (typeof src !== "string" || publicUrl(src)?.href !== src) return null;
+  return { src, ...cachedFields(value) };
 }
 
 /** Keeps only what the card shows; anything else in storage is dropped. */
@@ -32,9 +40,7 @@ export function storedRecord(value: unknown): PostEntry | null {
     const { src, alt, video } = item;
     if (typeof src !== "string" || mediaSrc(src) !== src || typeof alt !== "string" || alt.length > 1000 ||
         typeof video !== "boolean") return null;
-    const width = dimension(item.width);
-    const height = dimension(item.height);
-    const box: ImageBox = width && height ? { width, height } : {};
+    const box: ImageBox = knownSize(item.width, item.height) ?? {};
     media.push({ src, alt, video,
       ...box, ...cachedFields(item) });
   }
@@ -57,17 +63,13 @@ export function storedPage(value: unknown, key: string): PageEntry | null {
     if (!isObject(item)) return null;
     const src = item.src;
     if (typeof src !== "string" || publicUrl(src)?.href !== src) return null;
-    const width = dimension(item.width);
-    const height = dimension(item.height);
-    const box: ImageBox = width && height ? { width, height } : {};
+    const box: ImageBox = knownSize(item.width, item.height) ?? {};
     media.push({ src, alt: "", video, ...box, ...cachedFields(item) });
   }
-  let icon: ImageItem | undefined;
-  const storedIcon = value.icon;
-  if (storedIcon !== undefined) {
-    const src = isObject(storedIcon) ? storedIcon.src : undefined;
-    if (!isObject(storedIcon) || typeof src !== "string" || publicUrl(src)?.href !== src) return null;
-    icon = { src, ...cachedFields(storedIcon) };
+  let icon: ImageItem | null = null;
+  if (value.icon !== undefined) {
+    icon = storedIcon(value.icon);
+    if (!icon) return null;
   }
   return { url: key, title, description, siteName,
     video, media, ...(icon ? { icon } : {}), checkedAt };
@@ -79,9 +81,7 @@ export function storedSiteIcon(value: unknown, key: string): SiteIconEntry | nul
   const checkedAt = value.checkedAt;
   if (!isFiniteNumber(checkedAt)) return null;
   if (value.missing === true) return { url: key, missing: true, checkedAt };
-  const storedIcon = value.icon;
-  // `value.icon?.src`: a missing or non-object icon has no src.
-  const src = isObject(storedIcon) ? storedIcon.src : undefined;
-  if (!isObject(storedIcon) || typeof src !== "string" || publicUrl(src)?.href !== src) return null;
-  return { url: key, icon: { src, ...cachedFields(storedIcon) }, checkedAt };
+  const icon = storedIcon(value.icon);
+  if (!icon) return null;
+  return { url: key, icon, checkedAt };
 }

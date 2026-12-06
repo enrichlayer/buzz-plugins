@@ -1,10 +1,20 @@
 // X posts: which links are posts, the post's text from X's oEmbed answer, and its images from X's embed widget.
 import type { Requester } from "./host";
-import { dimension } from "./images";
-import { isObject, jsonObject } from "./json";
+import { knownSize } from "./images";
+import { fieldOf, isObject, type JsonObject } from "./standard/json";
 import type { ImageBox, MediaItem } from "./types";
 
 const MEDIA_PATH = /^\/(?:media|amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\/[\w/-]+\.(?:jpe?g|png|webp)$/i;
+
+/**
+ * A parsed JSON answer read field by field the way `answer.field` reads it: an object as it is, any other value as
+ * an object with none of the fields asked for (a string or number has none of them), and null, like reading a
+ * field of null, a TypeError.
+ */
+function jsonObject(value: unknown): JsonObject {
+  if (value === null || value === undefined) throw new TypeError("Cannot read fields of " + value);
+  return isObject(value) ? value : {};
+}
 
 /** A post's text as X's oEmbed answer gives it. */
 export type FetchedPost = { author: string; handle: string; text: string };
@@ -88,10 +98,8 @@ export async function fetchMedia(host: Requester, id: string): Promise<MediaItem
     const src = mediaSrc(entry.media_url_https);
     if (!src) return [];
     const info = entry.original_info;
-    const width = dimension(isObject(info) ? info.width : undefined);
-    const height = dimension(isObject(info) ? info.height : undefined);
+    const box: ImageBox = knownSize(fieldOf(info, "width"), fieldOf(info, "height")) ?? {};
     const alt = entry.ext_alt_text;
-    const box: ImageBox = width && height ? { width, height } : {};
     return [{
       src,
       alt: typeof alt === "string" && alt ? alt.slice(0, 1000)

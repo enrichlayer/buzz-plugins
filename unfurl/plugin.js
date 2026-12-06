@@ -113,8 +113,11 @@ function builtInSiteIconHost(hostname) {
 		host = host.slice(dot + 1);
 	}
 }
-// src/json.ts
-/** Whether `value` is an object whose fields can be read (arrays included, as `typeof` says). */
+// src/standard/json.ts
+/**
+* Whether a value is an object whose fields can be read: arrays included, as `typeof` says, null excluded.
+* (`Boolean(value) && typeof value === "object"` decides the same for every value.)
+*/
 function isObject(value) {
 	return typeof value === "object" && value !== null;
 }
@@ -122,23 +125,30 @@ function isObject(value) {
 function isInteger(value) {
 	return Number.isInteger(value);
 }
-/** Number.isFinite, as a type guard. */
+/**
+* Number.isFinite, as a type guard: true only for a finite number. Its false branch also excludes NaN and the
+* infinities, which are numbers: use it where the false branch does not read the value as a number.
+*/
 function isFiniteNumber(value) {
 	return Number.isFinite(value);
 }
-/**
-* A parsed JSON answer read field by field the way `answer.field` reads it: an object as it is, any other value as
-* an object with none of the fields asked for (a string or number has none of them), and null, like reading a
-* field of null, a TypeError.
-*/
-function jsonObject(value) {
-	if (value === null || value === void 0) throw new TypeError("Cannot read fields of " + value);
-	return isObject(value) ? value : {};
+/** `value?.[key]` for any value: an object's (or an array's) field, else undefined. */
+function fieldOf(value, key) {
+	return isObject(value) ? value[key] : void 0;
 }
 // src/images.ts
 /** A side length in pixels: a positive integer up to 20,000, or null. */
 function dimension(value) {
 	return isInteger(value) && value > 0 && value <= 2e4 ? value : null;
+}
+/** A size whose two sides are each a dimension, or null. */
+function knownSize(width, height) {
+	const side = dimension(width);
+	const otherSide = dimension(height);
+	return side && otherSide ? {
+		width: side,
+		height: otherSide
+	} : null;
 }
 /** Whether image bytes name a size within `maxPixels`: an unknown size never passes. */
 function imageFits(bytes, maxPixels) {
@@ -152,20 +162,16 @@ function imageSize(bytes) {
 	const le16 = (i) => bytes[i] | bytes[i + 1] << 8;
 	const le24 = (i) => bytes[i] | bytes[i + 1] << 8 | bytes[i + 2] << 16;
 	const be32 = (i) => (bytes[i] << 24 >>> 0) + (bytes[i + 1] << 16) + (bytes[i + 2] << 8) + bytes[i + 3];
-	const size = (width, height) => dimension(width) && dimension(height) ? {
-		width,
-		height
-	} : null;
-	if (at(0, 24) && bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) return size(be32(16), be32(20));
+	if (at(0, 24) && bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) return knownSize(be32(16), be32(20));
 	if (at(0, 10) && bytes[0] === 71 && bytes[1] === 73 && bytes[2] === 70) return gifSize(bytes, le16);
 	if (at(0, 30) && String.fromCharCode(...bytes.subarray(0, 4)) === "RIFF" && String.fromCharCode(...bytes.subarray(8, 12)) === "WEBP") {
 		const chunk = String.fromCharCode(...bytes.subarray(12, 16));
-		if (chunk === "VP8X") return size(le24(24) + 1, le24(27) + 1);
+		if (chunk === "VP8X") return knownSize(le24(24) + 1, le24(27) + 1);
 		if (chunk === "VP8L") {
 			const bits = bytes[21] | bytes[22] << 8 | bytes[23] << 16 | bytes[24] << 24;
-			return size((bits & 16383) + 1, (bits >> 14 & 16383) + 1);
+			return knownSize((bits & 16383) + 1, (bits >> 14 & 16383) + 1);
 		}
-		if (chunk === "VP8 ") return size(le16(26) & 16383, le16(28) & 16383);
+		if (chunk === "VP8 ") return knownSize(le16(26) & 16383, le16(28) & 16383);
 		return null;
 	}
 	if (at(0, 4) && bytes[0] === 255 && bytes[1] === 216) {
@@ -181,7 +187,7 @@ function imageSize(bytes) {
 				196,
 				200,
 				204
-			].includes(marker)) return size(be16(i + 7), be16(i + 5));
+			].includes(marker)) return knownSize(be16(i + 7), be16(i + 5));
 			if (marker === 216 || marker >= 208 && marker <= 215 || marker === 1) {
 				i += 2;
 				continue;
@@ -211,10 +217,7 @@ function gifSize(bytes, le16) {
 		height = Math.max(height, le16(i + 3) + le16(i + 7));
 		i = skipBlocks(i + 11 + colourTable(bytes[i + 9]));
 	} else break;
-	return dimension(width) && dimension(height) ? {
-		width,
-		height
-	} : null;
+	return knownSize(width, height);
 }
 /** Whether image bytes are an animated GIF (a looping-extension block) or an animated WebP (VP8X animation flag). */
 function animatedImage(bytes) {
@@ -301,6 +304,15 @@ function downscaleDone() {
 }
 // src/x.ts
 var MEDIA_PATH = /^\/(?:media|amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\/[\w/-]+\.(?:jpe?g|png|webp)$/i;
+/**
+* A parsed JSON answer read field by field the way `answer.field` reads it: an object as it is, any other value as
+* an object with none of the fields asked for (a string or number has none of them), and null, like reading a
+* field of null, a TypeError.
+*/
+function jsonObject(value) {
+	if (value === null || value === void 0) throw new TypeError("Cannot read fields of " + value);
+	return isObject(value) ? value : {};
+}
 /** The numeric ID of an X (or Twitter) status link, or null. */
 function postId(value) {
 	let url;
@@ -382,13 +394,8 @@ async function fetchMedia(host, id) {
 		const src = mediaSrc(entry.media_url_https);
 		if (!src) return [];
 		const info = entry.original_info;
-		const width = dimension(isObject(info) ? info.width : void 0);
-		const height = dimension(isObject(info) ? info.height : void 0);
+		const box = knownSize(fieldOf(info, "width"), fieldOf(info, "height")) ?? {};
 		const alt = entry.ext_alt_text;
-		const box = width && height ? {
-			width,
-			height
-		} : {};
 		return [{
 			src,
 			alt: typeof alt === "string" && alt ? alt.slice(0, 1e3) : type === "photo" ? "Post photo" : "Video thumbnail",
@@ -554,6 +561,46 @@ function pageLayout(page) {
 	if (page.video) return "large";
 	return image.width !== void 0 && image.width >= 400 && image.width / image.height >= 1.3 ? "large" : "thumb";
 }
+// src/standard/storage.ts
+/** The window's localStorage, or undefined where there is none or reading it throws. */
+function localStorageOrUndefined() {
+	try {
+		return globalThis.localStorage ?? void 0;
+	} catch {
+		return;
+	}
+}
+/** The text saved under key, or null when there is none or storage cannot be read. */
+function readStored(key, storage = localStorageOrUndefined()) {
+	try {
+		return storage ? storage.getItem(key) : null;
+	} catch {
+		return null;
+	}
+}
+/** Saves text under key; false when there is no storage or it refused (full, blocked). */
+function writeStored(key, value, storage = localStorageOrUndefined()) {
+	try {
+		if (!storage) return false;
+		storage.setItem(key, value);
+		return true;
+	} catch {
+		return false;
+	}
+}
+/**
+* The JSON saved under key, typed unknown until checked; undefined when there is none, storage cannot be read or the
+* text is not JSON.
+*/
+function readStoredJson(key, storage = localStorageOrUndefined()) {
+	const text = readStored(key, storage);
+	if (text === null) return void 0;
+	try {
+		return JSON.parse(text);
+	} catch {
+		return;
+	}
+}
 // src/stored.ts
 /** A stored image's cache fields: its byte size and when a card last showed it (ms), or none. */
 function cachedFields(item) {
@@ -563,6 +610,16 @@ function cachedFields(item) {
 	return {
 		bytes,
 		...isFiniteNumber(viewedAt) ? { viewedAt } : {}
+	};
+}
+/** A stored icon (`{ src }` and its cache fields) with its URL checked again, or null. */
+function storedIcon(value) {
+	if (!isObject(value)) return null;
+	const src = value.src;
+	if (typeof src !== "string" || publicUrl(src)?.href !== src) return null;
+	return {
+		src,
+		...cachedFields(value)
 	};
 }
 /** Keeps only what the card shows; anything else in storage is dropped. */
@@ -581,12 +638,7 @@ function storedRecord(value) {
 		if (!isObject(item)) return null;
 		const { src, alt, video } = item;
 		if (typeof src !== "string" || mediaSrc(src) !== src || typeof alt !== "string" || alt.length > 1e3 || typeof video !== "boolean") return null;
-		const width = dimension(item.width);
-		const height = dimension(item.height);
-		const box = width && height ? {
-			width,
-			height
-		} : {};
+		const box = knownSize(item.width, item.height) ?? {};
 		media.push({
 			src,
 			alt,
@@ -621,12 +673,7 @@ function storedPage(value, key) {
 		if (!isObject(item)) return null;
 		const src = item.src;
 		if (typeof src !== "string" || publicUrl(src)?.href !== src) return null;
-		const width = dimension(item.width);
-		const height = dimension(item.height);
-		const box = width && height ? {
-			width,
-			height
-		} : {};
+		const box = knownSize(item.width, item.height) ?? {};
 		media.push({
 			src,
 			alt: "",
@@ -635,15 +682,10 @@ function storedPage(value, key) {
 			...cachedFields(item)
 		});
 	}
-	let icon;
-	const storedIcon = value.icon;
-	if (storedIcon !== void 0) {
-		const src = isObject(storedIcon) ? storedIcon.src : void 0;
-		if (!isObject(storedIcon) || typeof src !== "string" || publicUrl(src)?.href !== src) return null;
-		icon = {
-			src,
-			...cachedFields(storedIcon)
-		};
+	let icon = null;
+	if (value.icon !== void 0) {
+		icon = storedIcon(value.icon);
+		if (!icon) return null;
 	}
 	return {
 		url: key,
@@ -666,15 +708,11 @@ function storedSiteIcon(value, key) {
 		missing: true,
 		checkedAt
 	};
-	const storedIcon = value.icon;
-	const src = isObject(storedIcon) ? storedIcon.src : void 0;
-	if (!isObject(storedIcon) || typeof src !== "string" || publicUrl(src)?.href !== src) return null;
+	const icon = storedIcon(value.icon);
+	if (!icon) return null;
 	return {
 		url: key,
-		icon: {
-			src,
-			...cachedFields(storedIcon)
-		},
+		icon,
 		checkedAt
 	};
 }
@@ -682,6 +720,11 @@ function storedSiteIcon(value, key) {
 /** The images a stored record keeps in the Cache API: a post's media, a page's image and icon. */
 function recordImages(record) {
 	return [...record?.media ?? [], ...record?.icon ? [record.icon] : []];
+}
+/** Forgets that `item` is in the image cache: its card reads it again when next shown. */
+function forgetCached(item) {
+	delete item.bytes;
+	delete item.viewedAt;
 }
 /** Whether a record counts `item` as being in the image cache. */
 function isCached(item) {
@@ -696,7 +739,7 @@ function isCached(item) {
 function createRecordStore({ storage, imageCache, now, storeKey, validKey, readRecord, peers = [], missingRefreshMs = REFRESH_AFTER_MS, refreshMs = REFRESH_AFTER_MS, maxAgeMs = MAX_POST_AGE_MS, maxRecords = 200, maxStoreChars = MAX_STORE_CHARS, maxImageBytes = Infinity, evictsLast = false }) {
 	const posts = /* @__PURE__ */ new Map();
 	try {
-		const saved = JSON.parse(storage?.getItem(storeKey) ?? "null");
+		const saved = readStoredJson(storeKey, storage ?? null);
 		if (isObject(saved) && saved.v === 1 && Array.isArray(saved.posts)) for (const pair of saved.posts.slice(-maxRecords)) {
 			if (!Array.isArray(pair) || typeof pair[0] !== "string" || !validKey(pair[0])) continue;
 			const record = readRecord(pair[1], pair[0]);
@@ -708,13 +751,15 @@ function createRecordStore({ storage, imageCache, now, storeKey, validKey, readR
 	let persisted = new Set(imageUrls());
 	/** False once local storage cannot hold the store: images are then not cached for this session. */
 	let imagesPersist = !!storage && !!imageCache;
+	/** Every image the stored records show, record by record: an image two records show comes once for each. */
+	function* storedImages() {
+		for (const record of posts.values()) yield* recordImages(record);
+	}
 	function imageUrls() {
-		const urls = [];
-		for (const record of posts.values()) for (const item of recordImages(record)) urls.push(item.src);
-		return urls;
+		return Array.from(storedImages(), (item) => item.src);
 	}
 	function ownsImage(src) {
-		for (const record of posts.values()) if (recordImages(record).some((item) => item.src === src)) return true;
+		for (const item of storedImages()) if (item.src === src) return true;
 		return false;
 	}
 	function owned(src) {
@@ -798,9 +843,8 @@ function createRecordStore({ storage, imageCache, now, storeKey, validKey, readR
 	/** Local storage is full or refusing: keep every post in memory, and drop the images a restart could not own. */
 	function stopCachingImages() {
 		imagesPersist = false;
-		for (const record of posts.values()) for (const item of recordImages(record)) if (item.bytes && !persisted.has(item.src)) {
-			delete item.bytes;
-			delete item.viewedAt;
+		for (const item of storedImages()) if (item.bytes && !persisted.has(item.src)) {
+			forgetCached(item);
 			drop(item.src);
 		}
 	}
@@ -818,12 +862,8 @@ function createRecordStore({ storage, imageCache, now, storeKey, validKey, readR
 				forget(first);
 				continue;
 			}
-			try {
-				storage.setItem(storeKey, value);
-				persisted = new Set(imageUrls());
-			} catch {
-				stopCachingImages();
-			}
+			if (writeStored(storeKey, value, storage)) persisted = new Set(imageUrls());
+			else stopCachingImages();
 			return;
 		}
 	}
@@ -839,14 +879,13 @@ function createRecordStore({ storage, imageCache, now, storeKey, validKey, readR
 		enforceImageCap,
 		/** The image items this store records as cached, with their sizes. */
 		*cachedImages() {
-			for (const record of posts.values()) for (const item of recordImages(record)) if (isCached(item)) yield item;
+			for (const item of storedImages()) if (isCached(item)) yield item;
 		},
 		/** Forgets that `src` is cached; the records keep showing it and read it again when next shown. */
 		uncache(src) {
 			let changed = false;
-			for (const record of posts.values()) for (const item of recordImages(record)) if (item.src === src && item.bytes) {
-				delete item.bytes;
-				delete item.viewedAt;
+			for (const item of storedImages()) if (item.src === src && item.bytes) {
+				forgetCached(item);
 				changed = true;
 			}
 			if (changed) scheduleSave();
@@ -884,7 +923,7 @@ function createRecordStore({ storage, imageCache, now, storeKey, validKey, readR
 				drop(src);
 				return;
 			}
-			for (const record of posts.values()) for (const item of recordImages(record)) if (item.src === src) Object.assign(item, {
+			for (const item of storedImages()) if (item.src === src) Object.assign(item, {
 				bytes,
 				viewedAt: now()
 			});
@@ -1143,12 +1182,44 @@ function createCards(react, runtime) {
 			span: false
 		};
 	}
+	/** The images (and icon) that failed in a card, which leave it and are asked for again next time, and how one is added. */
+	function useFailedImages() {
+		const [failed, setFailed] = useState([]);
+		return [failed, (src) => setFailed((list) => list.includes(src) ? list : [...list, src])];
+	}
+	/** Ends a card's collapse once it has shrunk away: after 240 ms, at once with reduced motion. */
+	function useCollapseEnd(collapsing, setGone) {
+		useEffect(() => {
+			if (!collapsing) return void 0;
+			const timer = setTimeout(() => setGone(true), reducedMotion() ? 0 : 240);
+			return () => clearTimeout(timer);
+		}, [collapsing]);
+	}
+	/**
+	* A card's click. A card is a real link, like Buzz's own message links: the host's open() only handles in-app
+	* targets, so when it declines (or a modifier key is held) the native click lets Buzz open the link in the
+	* default browser.
+	*/
+	function openThroughHost(open) {
+		return (event) => {
+			if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+			if (open?.() === true) event.preventDefault();
+		};
+	}
+	/** A loading card's text lines, one of each width. */
+	function placeholderLines(widths) {
+		return widths.map((width, index) => h("span", {
+			key: index,
+			className: "el-unfurl-line",
+			"aria-hidden": "true",
+			style: { width }
+		}));
+	}
 	function PostCard({ id, url, open }) {
 		const [post, setPost] = useState(() => readPost(id));
 		const placeholderShown = useRef(post === void 0);
 		const [gone, setGone] = useState(false);
-		const [failed, setFailed] = useState([]);
-		const onFail = (src) => setFailed((list) => list.includes(src) ? list : [...list, src]);
+		const [failed, onFail] = useFailedImages();
 		useEffect(() => {
 			let active = true;
 			refreshPost(id)?.then((next) => {
@@ -1159,11 +1230,7 @@ function createCards(react, runtime) {
 			};
 		}, [id]);
 		const collapsing = post?.missing === true && placeholderShown.current && !gone;
-		useEffect(() => {
-			if (!collapsing) return void 0;
-			const timer = setTimeout(() => setGone(true), reducedMotion() ? 0 : 240);
-			return () => clearTimeout(timer);
-		}, [collapsing]);
+		useCollapseEnd(collapsing, setGone);
 		if (post?.missing && !collapsing) return null;
 		const ready = post && !post.missing ? post : null;
 		const media = ready ? ready.media.filter((item) => !failed.includes(item.src)) : [];
@@ -1178,10 +1245,7 @@ function createCards(react, runtime) {
 			className: "el-unfurl-card",
 			"data-state": ready ? "ready" : collapsing ? "collapsing" : "loading",
 			"aria-busy": ready ? void 0 : "true",
-			onClick: (event) => {
-				if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-				if (open?.() === true) event.preventDefault();
-			},
+			onClick: openThroughHost(open),
 			title: "Open post on X"
 		}, h("span", { className: "el-unfurl-body" }, ready ? [
 			source,
@@ -1195,17 +1259,12 @@ function createCards(react, runtime) {
 				className: "el-unfurl-text",
 				dir: "auto"
 			}, media.length ? ready.text.replace(/\s*pic\.(?:twitter|x)\.com\/\w+$/i, "") : ready.text)
-		] : [source, ...[
+		] : [source, ...placeholderLines([
 			"40%",
 			"100%",
 			"92%",
 			"60%"
-		].map((width, index) => h("span", {
-			key: index,
-			className: "el-unfurl-line",
-			"aria-hidden": "true",
-			style: { width }
-		}))]), media.length > 0 && h("span", {
+		])]), media.length > 0 && h("span", {
 			className: "el-unfurl-media",
 			style: { gridTemplateColumns: media.length > 1 ? "repeat(2,minmax(0,1fr))" : "minmax(0,1fr)" }
 		}, media.map((item, index) => h(MediaFrame, {
@@ -1255,8 +1314,7 @@ function createCards(react, runtime) {
 		const [page, setPage] = useState(() => readStoredPage(pageKey));
 		const placeholderShown = useRef(page === void 0);
 		const [gone, setGone] = useState(false);
-		const [failed, setFailed] = useState([]);
-		const onFail = (src) => setFailed((list) => list.includes(src) ? list : [...list, src]);
+		const [failed, onFail] = useFailedImages();
 		const card = useRef(null);
 		useEffect(() => {
 			let active = true;
@@ -1281,11 +1339,7 @@ function createCards(react, runtime) {
 			};
 		}, [pageKey]);
 		const collapsing = page?.missing === true && placeholderShown.current && !gone;
-		useEffect(() => {
-			if (!collapsing) return void 0;
-			const timer = setTimeout(() => setGone(true), reducedMotion() ? 0 : 240);
-			return () => clearTimeout(timer);
-		}, [collapsing]);
+		useCollapseEnd(collapsing, setGone);
 		if (page?.missing && !collapsing) return null;
 		const ready = page && !page.missing ? page : null;
 		const hostName = new URL(pageKey).hostname.replace(/^www\./, "");
@@ -1322,10 +1376,7 @@ function createCards(react, runtime) {
 			"data-layout": layout,
 			"data-state": ready ? "ready" : collapsing ? "collapsing" : "loading",
 			"aria-busy": ready ? void 0 : "true",
-			onClick: (event) => {
-				if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-				if (open?.() === true) event.preventDefault();
-			},
+			onClick: openThroughHost(open),
 			title: "Open " + hostName
 		}, h("span", { className: "el-unfurl-page" }, h("span", { className: "el-unfurl-body" }, ready ? [
 			source,
@@ -1339,17 +1390,12 @@ function createCards(react, runtime) {
 				className: "el-unfurl-description",
 				dir: "auto"
 			}, ready.description)
-		] : [source, ...[
+		] : [source, ...placeholderLines([
 			"100%",
 			"70%",
 			"100%",
 			"55%"
-		].map((width, index) => h("span", {
-			key: index,
-			className: "el-unfurl-line",
-			"aria-hidden": "true",
-			style: { width }
-		}))]), layout === "thumb" && h("span", { className: "el-unfurl-thumb" }, image ? h(MediaFrame, {
+		])]), layout === "thumb" && h("span", { className: "el-unfurl-thumb" }, image ? h(MediaFrame, {
 			key: image.src,
 			item: image,
 			ratio: "1 / 1",
@@ -1391,10 +1437,16 @@ function createRuntime({ ctx, now, imageCache, store, pages, siteIcons, owners }
 	* first frame. Icons are at most 128 px; at most MAX_SITE_ICONS are kept, the oldest revoked first.
 	*/
 	const sessionIcons = /* @__PURE__ */ new Map();
-	const pageInflight = /* @__PURE__ */ new Map();
-	const pageFailures = /* @__PURE__ */ new Map();
-	const inflight = /* @__PURE__ */ new Map();
-	const failures = /* @__PURE__ */ new Map();
+	const postCards = {
+		records: store,
+		failures: /* @__PURE__ */ new Map(),
+		inflight: /* @__PURE__ */ new Map()
+	};
+	const pageCards = {
+		records: pages,
+		failures: /* @__PURE__ */ new Map(),
+		inflight: /* @__PURE__ */ new Map()
+	};
 	/**
 	* Image bytes are held only by what uses them now: a mounted card, or a page refresh reading them. Cards
 	* mounted at the same time share one read; once the last one lets go, nothing in memory keeps the Blob, and
@@ -1403,21 +1455,49 @@ function createRuntime({ ctx, now, imageCache, store, pages, siteIcons, owners }
 	const held = /* @__PURE__ */ new Map();
 	/** Cache writes in progress by URL, so a card mounting meanwhile reads the bytes once they are on disk. */
 	const puts = /* @__PURE__ */ new Map();
-	/** What the first render can paint: a stored record, a recent failure, or undefined. */
-	function readPost(id) {
-		const record = store.get(id);
+	/** What a card's first render can paint: a stored record (marked most recently used), a recent failure, or undefined. */
+	function readCard({ records, failures }, key) {
+		const record = records.get(key);
 		if (record) return record;
-		const until = failures.get(id);
+		const until = failures.get(key);
 		if (until !== void 0 && until > now()) return { missing: true };
-		failures.delete(id);
+		failures.delete(key);
+	}
+	/**
+	* Null when no refresh of `key` is due (its stored record is fresh, or with none stored it failed a moment ago),
+	* else the refresh in flight, or undefined when there is none.
+	*/
+	function runningRefresh({ records, failures, inflight }, key) {
+		const stored = records.posts.get(key);
+		if (stored && !records.stale(stored)) return null;
+		const until = failures.get(key);
+		if (!stored && until !== void 0 && until > now()) return null;
+		return inflight.get(key);
+	}
+	/**
+	* A refresh that could not reach its site: the stored record stays shown and waits another day before asking
+	* again (undefined: keep the current card); with none stored, the card is missing until FAILURE_RETRY_MS passes.
+	*/
+	function refreshFailed({ records, failures }, key, stored) {
+		if (stored) {
+			records.set(key, {
+				...stored,
+				checkedAt: now()
+			});
+			return;
+		}
+		failures.set(key, now() + FAILURE_RETRY_MS);
+		return { missing: true };
+	}
+	/** What the first render of a post card can paint (see readCard). */
+	function readPost(id) {
+		return readCard(postCards, id);
 	}
 	/** Fetches a post at most once a day. Resolves to the record to show, or undefined to keep the current one. */
 	function refreshPost(id) {
+		const running = runningRefresh(postCards, id);
+		if (running !== void 0) return running;
 		const stored = store.posts.get(id);
-		if (stored && !store.stale(stored)) return null;
-		const until = failures.get(id);
-		if (!stored && until !== void 0 && until > now()) return null;
-		if (inflight.has(id)) return inflight.get(id);
 		const request = (async () => {
 			try {
 				const post = await fetchPost(host(), id);
@@ -1437,37 +1517,23 @@ function createRuntime({ ctx, now, imageCache, store, pages, siteIcons, owners }
 				store.set(id, record);
 				return record;
 			} catch {
-				if (stored) {
-					store.set(id, {
-						...stored,
-						checkedAt: now()
-					});
-					return;
-				}
-				failures.set(id, now() + FAILURE_RETRY_MS);
-				return { missing: true };
+				return refreshFailed(postCards, id, stored);
 			} finally {
-				inflight.delete(id);
+				postCards.inflight.delete(id);
 			}
 		})();
-		inflight.set(id, request);
+		postCards.inflight.set(id, request);
 		return request;
 	}
-	/** What a page card's first render can paint: a stored page, a recent failure, or undefined. */
+	/** What the first render of a page card can paint (see readCard). */
 	function readStoredPage(key) {
-		const record = pages.get(key);
-		if (record) return record;
-		const until = pageFailures.get(key);
-		if (until !== void 0 && until > now()) return { missing: true };
-		pageFailures.delete(key);
+		return readCard(pageCards, key);
 	}
 	/** Reads a page's fields at most once a day, then its image and icon so the card knows their size before it shows. */
 	function refreshPage(key) {
+		const running = runningRefresh(pageCards, key);
+		if (running !== void 0) return running;
 		const stored = pages.posts.get(key);
-		if (stored && !pages.stale(stored)) return null;
-		const until = pageFailures.get(key);
-		if (!stored && until !== void 0 && until > now()) return null;
-		if (pageInflight.has(key)) return pageInflight.get(key);
 		const holds = [];
 		let handedOver = false;
 		const read = (src, maxBytes) => {
@@ -1517,21 +1583,13 @@ function createRuntime({ ctx, now, imageCache, store, pages, siteIcons, owners }
 				handedOver = true;
 				return record;
 			} catch {
-				if (stored) {
-					pages.set(key, {
-						...stored,
-						checkedAt: now()
-					});
-					return;
-				}
-				pageFailures.set(key, now() + FAILURE_RETRY_MS);
-				return { missing: true };
+				return refreshFailed(pageCards, key, stored);
 			} finally {
-				pageInflight.delete(key);
+				pageCards.inflight.delete(key);
 				if (!handedOver) for (const hold of holds) hold.release();
 			}
 		})();
-		pageInflight.set(key, request);
+		pageCards.inflight.set(key, request);
 		return request;
 	}
 	/**
@@ -1789,10 +1847,7 @@ function apply(ctx) {
 	announceVersion();
 	const { createElement, useEffect, useRef, useState } = ctx.react;
 	const now = () => Date.now();
-	let storage = null;
-	try {
-		storage = globalThis.localStorage ?? null;
-	} catch {}
+	const storage = localStorageOrUndefined() ?? null;
 	const imageCache = storage ? openImageCache() : null;
 	if (!storage) try {
 		globalThis.caches?.delete?.(IMAGE_CACHE_NAME)?.catch?.(() => {});
