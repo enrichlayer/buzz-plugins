@@ -1,6 +1,6 @@
 import type { Observation } from "./readiness";
 import { parseScopeMap, scopeMapText } from "./scope-map";
-import { isFields, isOneOf } from "./types";
+import { isObject, isPlainObject, isOneOf } from "./standard/json";
 
 // ---- Linear: whether this person's Linear plugin has a working API key ----
 //
@@ -19,14 +19,14 @@ export interface LinearSeen {
   checkedAt: number;
 }
 /** A kept or reported Linear result, read from storage or a report: LINEAR_STATES and a finite checkedAt. */
-const isLinearSeen = (v: unknown): v is LinearSeen => isFields(v) && isOneOf(LINEAR_STATES, v.state) && typeof v.checkedAt === "number" && Number.isFinite(v.checkedAt);
+const isLinearSeen = (v: unknown): v is LinearSeen => isObject(v) && isOneOf(LINEAR_STATES, v.state) && typeof v.checkedAt === "number" && Number.isFinite(v.checkedAt);
 /** The summary linear/plugin.js records when no key is saved. */
 export const LINEAR_NO_KEY_SUMMARY = "Connect your Linear account.";
 export const LINEAR_KEY = "enrichlayer.hub:linearSeen";
 
 /** A report's `linear` entry as { state, checkedAt } (checkedAt unix seconds), or null. */
 export function parseLinearEntry(value: unknown): LinearSeen | null {
-  if (!isFields(value) || Array.isArray(value) || !isOneOf(LINEAR_STATES, value.state)) return null;
+  if (!isPlainObject(value) || !isOneOf(LINEAR_STATES, value.state)) return null;
   const c = value.checkedAt;
   return typeof c === "number" && Number.isInteger(c) && c > 0 && c < 1e11 ? { state: value.state, checkedAt: c } : null;
 }

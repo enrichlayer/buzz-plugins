@@ -1,12 +1,12 @@
 // What EL Hub reads from Buzz's relay (the session, its scope, the readiness observations kept for it) and the
 // places it opens with Buzz's navigation (settings, pages, conversations, Manage plugins to uninstall).
 import type { OpenTarget } from "@buzz/author";
-import type { PluginTarget } from "./host-types";
 import type { ReadinessTarget } from "./readiness";
 import type { HubRuntime } from "./runtime";
+import type { PluginTarget } from "./standard/host";
 import { errText } from "./diagnostics";
 import { READINESS_KEY, parseObservation } from "./readiness";
-import { service } from "./runtime";
+import { service, untypedService } from "./runtime";
 import { removeSteps } from "./status";
 import { isHex } from "./status-report";
 
@@ -79,7 +79,7 @@ export function createBuzzServices({ ctx }: HubRuntime) {
     return failed ? `${failed} ${removeSteps(name)}` : `Opened ${name} in Settings. Choose ⋯ → Delete, then Delete plugin.`;
   }
   /** Buzz's own action menu (ui.Menu, newer hosts), or null. */
-  const hostMenu = () => { try { const m = service(ctx, "ui")?.Menu; return typeof m === "function" ? m : null; } catch { return null; } };
+  const hostMenu = () => { try { const m = untypedService(ctx, "ui")?.Menu; return typeof m === "function" ? m : null; } catch { return null; } };
   return { getNavigation, getRelay, getSession, openTarget, relayScope, checkDestination, readObservations, openUninstall, hostMenu };
 }
 

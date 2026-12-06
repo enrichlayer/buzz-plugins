@@ -1,6 +1,8 @@
-import type { PluginInstaller, UpdateQueue, UpdateSnapshot } from "./host-types";
+import type { HubInstaller } from "./host-types";
+import type { UpdateQueue, UpdateSnapshot } from "./standard/host";
 import type { CatalogRow, Details, InstallStatus, RetiredPlugin, SetupStep, SnapshotSummary, StatusCounts, UpdateAttempt, ValidRow } from "./types";
 import { REMINDER_GAP_MS, RETIRED, SELF_ID } from "./catalog";
+import { list } from "./standard/json";
 
 // ---- Status helpers ----
 
@@ -18,7 +20,7 @@ export interface CandidateToken {
 }
 
 /** Maps the host answer to "installed" | "absent" | "unknown". A missing method is unknown, not absent. */
-export function readStatus(installer: PluginInstaller | null | undefined, id: string): InstallStatus {
+export function readStatus(installer: HubInstaller | null | undefined, id: string): InstallStatus {
   try {
     if (typeof installer?.getInstallationStatus !== "function") return "unknown";
     const s = installer.getInstallationStatus(id);
@@ -121,7 +123,7 @@ export function queueOutcome(queue: UpdateQueue | null | undefined) {
 
 /** [{ id, token? }] for each id from this snapshot's candidates. Read at the moment of use, never kept. */
 export function candidateTokens(snapshot: UpdateSnapshot | null | undefined, ids: readonly string[]): CandidateToken[] {
-  const candidates = Array.isArray(snapshot?.candidates) ? snapshot.candidates : [];
+  const candidates = list(snapshot?.candidates);
   return ids.map((id) => {
     const c = candidates.find((x) => x && x.id === id && typeof x.token === "string");
     return c ? { id, token: c.token } : { id };

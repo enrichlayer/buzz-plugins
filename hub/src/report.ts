@@ -1,7 +1,6 @@
 import type { Agents } from "@buzz/author";
 import type { LoadedTeam, OptionalLists, PluginMarkKey, TeamCounts, TeamPlugin, TeamRow } from "./team-status";
 import type { RelayEvent, RelaySession } from "./types";
-import { isFields, isOneOf } from "./types";
 import { latestReports, parseArchived, parseRoster } from "./buzz-entry";
 import { CATALOG } from "./catalog";
 import { errText } from "./diagnostics";
@@ -11,6 +10,7 @@ import { AGENT_PROFILE_KIND, CHANNEL_MEMBERS_KIND, MANAGED_AGENT_KIND, NOT_PEOPL
 import { ARCHIVED_KIND, REPORT_CONFIRM_MS, ROSTER_KIND, STATUS_D, STATUS_KIND, isHex } from "./status-report";
 import { NO_PROFILE_LABEL, OLD_HUB_HINT, buildTeamRows, personDetails, profileIdentity, statusCounts } from "./team-status";
 import { validateCatalog } from "./validation";
+import { isObject, isOneOf } from "./standard/json";
 
 /** The relay outbox Buzz gives a session (its Outbox), and the event input it sends. */
 export type Outbox = NonNullable<RelaySession["outbox"]>;
@@ -237,7 +237,7 @@ export function confirmSend(outbox: Outbox, input: EventInput, timeoutMs = REPOR
  * once by the id confirmSend attaches to its error (eventId). Never throws.
  */
 export async function landedAnyway(session: RelaySession, viewer: string, error: unknown, content: string) {
-  const eventId = isFields(error) ? error.eventId : undefined;
+  const eventId = isObject(error) ? error.eventId : undefined;
   if (!isHex(eventId)) return false;
   try {
     const found = await readConfirmed(session, [{ ids: [eventId], kinds: [STATUS_KIND], authors: [viewer], limit: 1 }]);
@@ -367,7 +367,7 @@ export const TEAM_TOOL = {
 /** "EL Hub: <sentence>." for an error from the tool; a cancellation reason passes through unchanged. */
 export function hubToolError(error: unknown, client: TeamToolClient | null | undefined) {
   if (client?.signal?.aborted && error === client.signal.reason) return error;
-  const fields = isFields(error) ? error : undefined;
+  const fields = isObject(error) ? error : undefined;
   if (fields?.name === "AbortError") return error;
   let message = String(fields?.message ?? error).trim().replace(/^EL Hub:\s*/, "");
   if (!/[.!?]$/.test(message)) message += ".";

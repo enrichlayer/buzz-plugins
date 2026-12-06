@@ -9,12 +9,13 @@ import type { PinRevisions, SilentCache, SilentRetry } from "./silent-updates";
 import type { BuzzEntry, SilentResult, SilentRun } from "./types";
 import { UPDATER_APPLIED_KEY, parseApplyOutput, readApproveSettled, settledIds, updateOffer } from "./approve";
 import { silentBuzz } from "./buzz-entry";
-import { createSignal, service, sleep, storage, writeStored } from "./runtime";
+import { createSignal, service, sleep } from "./runtime";
+import { localStorageOrUndefined, writeStored } from "./standard/storage";
 import { OTHER_COPY_MIN_MS, SILENT_FIRST_MS, SILENT_POLL_MS } from "./silent-constants";
 import { NEEDS_OK_KEY, runSilentUpdate, saveUpdaterVerdicts, silentRetry, silentUnchanged, silentUpdater, updateNotifications, updaterCannotRun, updaterVerdicts } from "./silent-updates";
-import { isFields } from "./types";
 import { readRevision, readSource, sameRevision } from "./update-state";
 import { readAnnouncedVersion } from "./versions";
+import { isObject } from "./standard/json";
 
 /** After an applied silent run: what it left, for the next 5-minute check (silentUnchanged) and the copy check. */
 interface SilentApplied {
@@ -109,7 +110,7 @@ export function createSilentUpdates(hub: HubRuntime, store: PageStore): SilentUp
     // Unchanged: the last applied run's state stands again (a failure in between, e.g. offline, is over).
     else if (silentApplied?.result) silentLast = silentApplied.result;
     if (result.outcome === "applied") {
-      writeStored(UPDATER_APPLIED_KEY, () => "1");
+      writeStored(UPDATER_APPLIED_KEY, "1");
       // Candidates for "another Buzz copy": the updater printed a revision that differs from the one installed
       // before the run (a new pin with the same files prints the same one). Decided at the next run (above).
       await sleep(2000); // Buzz re-reads its plugin list about once a second
@@ -121,7 +122,7 @@ export function createSilentUpdates(hub: HubRuntime, store: PageStore): SilentUp
       silentApplied = { policySha: result.policySha, revisions, result: silentLast, retry,
         copyCheck: Object.keys(printed).length ? { at: Date.now(), printed, result: silentLast } : null };
       hub.updaterRun = updaterVerdicts(result, teamIds, revisions);
-      saveUpdaterVerdicts({ verdicts: hub.updaterRun, ids: teamIds, revisions, policySha: result.policySha, versionOf: readAnnouncedVersion, storage: storage() });
+      saveUpdaterVerdicts({ verdicts: hub.updaterRun, ids: teamIds, revisions, policySha: result.policySha, versionOf: readAnnouncedVersion, storage: localStorageOrUndefined() });
     }
     // Saved verdicts for another policy no longer stand; an updater that cannot run leaves the versions to say who is behind.
     if (result.outcome === "applied" || result.policySha || updaterCannotRun(result)) refresh();
@@ -139,10 +140,10 @@ export function createSilentUpdates(hub: HubRuntime, store: PageStore): SilentUp
   async function notifyUpdates(result: SilentResult) {
     const submit = hub.submit;
     if (typeof submit !== "function") return;
-    const local = storage();
+    const local = localStorageOrUndefined();
     let lastNeedsOk: Readonly<Record<string, unknown>> = {};
     // EL Hub's own record (id → time); anything but an object reads as none.
-    try { const kept = JSON.parse(local?.getItem(NEEDS_OK_KEY) ?? "{}"); lastNeedsOk = isFields(kept) ? kept : {}; } catch {}
+    try { const kept = JSON.parse(local?.getItem(NEEDS_OK_KEY) ?? "{}"); lastNeedsOk = isObject(kept) ? kept : {}; } catch {}
     const now = Date.now();
     const quiet = settledIds(teamIds, result?.policySha, readApproveSettled(local));
     const silentOutdated = () => { refresh(); return outdatedIds(); };

@@ -1,5 +1,6 @@
 import type { Host } from "@buzz/author";
-import type { InstallationSourceAnswer, PluginInstaller } from "./host-types";
+import type { HubInstaller } from "./host-types";
+import type { InstallationSourceAnswer } from "./standard/host";
 import type { ApplyRun, PolicyPin, SilentResult, TeamPolicy, Version } from "./types";
 import { unsupportedBuzzWhy } from "./buzz-versions";
 import { SELF_ID } from "./catalog";
@@ -8,7 +9,7 @@ import { bytesHex, sha256, verifyDetached } from "./signatures";
 import { BUZZ_DOWNLOAD, POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_ORIGINS, SILENT_RUN_LIMIT_MS, SILENT_SETTLE_MS, SILENT_SIGNER, SILENT_SOURCE } from "./silent-constants";
 import { REVISION_CHARS, sameRepository } from "./update-state";
 import { isValidPluginId } from "./validation";
-import { isFields } from "./types";
+import { isObject } from "./standard/json";
 
 /** What a failed silent run means for the person (SILENT_PROBLEMS). act: the person has something to do. */
 export interface SilentProblemNote {
@@ -55,7 +56,7 @@ export interface ApproveResult {
 
 /** What approveInBuzz reads (see there). */
 export interface ApproveInput {
-  installer: PluginInstaller | undefined;
+  installer: HubInstaller | undefined;
   policy: TeamPolicy | null | undefined;
   ids: readonly string[];
   names?: Readonly<Record<string, string>>;
@@ -159,7 +160,7 @@ export function approveBothRefusedText(name: string, self: boolean, held = false
 /** (id → policy sha) where Buzz's review left the plugin as it was: no review or notification until the policy changes. */
 export const APPROVE_SETTLED_KEY = "enrichlayer.hub:approveSettled";
 export function readApproveSettled(storage: Storage | undefined): Record<string, unknown> {
-  try { const v = JSON.parse(storage?.getItem(APPROVE_SETTLED_KEY) ?? "{}"); return isFields(v) ? v : {}; } catch { return {}; }
+  try { const v = JSON.parse(storage?.getItem(APPROVE_SETTLED_KEY) ?? "{}"); return isObject(v) ? v : {}; } catch { return {}; }
 }
 /** Ids whose remembered settled policy sha is policySha. */
 export function settledIds(ids: readonly string[], policySha: string | undefined, settled: Readonly<Record<string, unknown>> | undefined) {
@@ -264,10 +265,10 @@ export async function fetchTeamPolicy({ host, signer = SILENT_SIGNER }: { host: 
     const checked = await verifyDetached(text, sig, POLICY_MARKER, signer);
     if (!checked.ok) return { ok: false, reason: `signature: ${checked.reason}` };
     const parsed = JSON.parse(text);
-    if (!isFields(parsed) || parsed.version !== 2 || parsed.source !== SILENT_SOURCE || !Array.isArray(parsed.plugins)) return { ok: false, reason: "not Enrich Layer's version 2 policy" };
+    if (!isObject(parsed) || parsed.version !== 2 || parsed.source !== SILENT_SOURCE || !Array.isArray(parsed.plugins)) return { ok: false, reason: "not Enrich Layer's version 2 policy" };
     const pins = new Map<string, PolicyPin>();
     for (const e of parsed.plugins) {
-      if (!isFields(e) || !isValidPluginId(e.id) || typeof e.repository !== "string" || typeof e.path !== "string" || typeof e.commit !== "string" || !/^[0-9a-f]{40}$/.test(e.commit)) continue;
+      if (!isObject(e) || !isValidPluginId(e.id) || typeof e.repository !== "string" || typeof e.path !== "string" || typeof e.commit !== "string" || !/^[0-9a-f]{40}$/.test(e.commit)) continue;
       pins.set(e.id, { repository: e.repository, reference: typeof e.reference === "string" && e.reference ? e.reference : "main", path: e.path, commit: e.commit });
     }
     return { ok: true, sha: bytesHex(await sha256(text)), pins };
@@ -313,7 +314,7 @@ export function readApproveForm(id: string, { updaterApplied = false, storage }:
   let parsed: unknown = null;
   try { parsed = JSON.parse(storage?.getItem(APPROVE_FORM_KEY_PREFIX + id) ?? "null"); } catch {}
   // A kept form is an object; anything else (a primitive) has none of its fields.
-  const kept = isFields(parsed) ? parsed : null;
+  const kept = isObject(parsed) ? parsed : null;
   const valid = kept?.form === "git" || kept?.form === "bare";
   const form = kept?.form === "git" || kept?.form === "bare" ? kept.form : id === SELF_ID && !updaterApplied ? "bare" : "git";
   return { form, missAt: typeof kept?.missAt === "number" && Number.isFinite(kept.missAt) ? kept.missAt : null, good: valid && kept?.good === true };

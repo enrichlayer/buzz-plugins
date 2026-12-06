@@ -1,6 +1,6 @@
 // Diagnostics: technical details for troubleshooting, at the bottom of EL Hub's page.
 import type { HubApp } from "./runtime";
-import type { Fields } from "./types";
+import type { JsonObject } from "./standard/json";
 import { runningBuzzVersion } from "./buzz-versions";
 import { RETIRED } from "./catalog";
 import { button } from "./controls";
@@ -10,7 +10,7 @@ import { updateRequestLines } from "./status";
 
 export function createDiagnosticsPanel({ hub, store, silent, updates, reporter, buzz }: HubApp) {
   const { React, h, ctx, validRows, getInstaller } = hub;
-  return function Diagnostics({ pageProps }: { pageProps: Fields }) {
+  return function Diagnostics({ pageProps }: { pageProps: JsonObject }) {
     const [version, setVersion] = React.useState("checking…");
     const [revision, retry] = React.useState(0);
     React.useEffect(() => {

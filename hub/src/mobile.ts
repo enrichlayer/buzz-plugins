@@ -1,7 +1,7 @@
-import type { Fields } from "./types";
+import type { JsonObject } from "./standard/json";
 import { yn } from "./format";
 import { parseScopeMap, scopeMapText } from "./scope-map";
-import { isFields } from "./types";
+import { isObject, isPlainObject, list } from "./standard/json";
 
 // ---- Mobile: whether this person's Buzz mobile app ever registered for notifications here ----
 //
@@ -43,7 +43,7 @@ export const mobileDay = (seconds: number) => Math.floor(seconds / DAY_SECONDS) 
 
 /** A report's `mobile` entry as { seenAt } (unix seconds), or null. */
 export function parseMobileEntry(value: unknown): { seenAt: number } | null {
-  if (!isFields(value) || Array.isArray(value)) return null;
+  if (!isPlainObject(value)) return null;
   const s = value.seenAt;
   return typeof s === "number" && Number.isInteger(s) && s > 0 && s < 1e11 ? { seenAt: s } : null;
 }
@@ -59,8 +59,8 @@ export function mobileLeaseSummary(events: unknown, viewer: string, now: number)
   let newest: number | null = null;
   let active = false;
   let ahead = 0;
-  for (const e of Array.isArray(events) ? events : []) {
-    if (!isFields(e) || e.kind !== MOBILE_LEASE_KIND || e.pubkey !== viewer || typeof e.created_at !== "number" || !Number.isInteger(e.created_at) || e.created_at <= 0) continue;
+  for (const e of list(events)) {
+    if (!isObject(e) || e.kind !== MOBILE_LEASE_KIND || e.pubkey !== viewer || typeof e.created_at !== "number" || !Number.isInteger(e.created_at) || e.created_at <= 0) continue;
     if (e.created_at > nowSeconds + MOBILE_CLOCK_SKEW_SECONDS) { ahead++; continue; }
     count++;
     const at = Math.min(e.created_at, nowSeconds);
@@ -95,8 +95,8 @@ export function writeMobileSeen(raw: string | null, scope: string, seenAt: numbe
   const all = parseScopeMap(raw);
   if (seenAt === null) delete all[scope];
   else all[scope] = { seenAt, at: now };
-  const isMobileEntry = (v: unknown): v is Fields => parseMobileEntry(v) !== null;
-  const lastUse = (v: Fields) => (typeof v.at === "number" && Number.isFinite(v.at) ? v.at : 0);
+  const isMobileEntry = (v: unknown): v is JsonObject => parseMobileEntry(v) !== null;
+  const lastUse = (v: JsonObject) => (typeof v.at === "number" && Number.isFinite(v.at) ? v.at : 0);
   return scopeMapText(all, isMobileEntry, lastUse);
 }
 

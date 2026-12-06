@@ -1,8 +1,16 @@
-import type { UpdateSnapshot } from "./host-types";
+import type { UpdateSnapshot } from "./standard/host";
 import type { InstallOrigin, KeptVerdict, PluginDetail, Version, VersionSeen } from "./types";
 import { SELF_ID } from "./catalog";
 import { UPDATE_REFRESH_MS, UPDATE_VERDICT_MS, shortRevision } from "./update-state";
-import { isFields } from "./types";
+import { isObject, list } from "./standard/json";
+
+/** This EL Hub's version, from the version block the build puts first in plugin.js (scripts/build-plugins.mjs bannerFor). */
+declare const VERSION: string;
+/**
+ * Every other team plugin's latest version, by plugin id, as of this EL Hub's release: the block the build puts after
+ * the version block, from src/latest-versions.json (npm run bump -- hub writes it).
+ */
+declare const LATEST_VERSIONS: Readonly<Record<string, string>>;
 
 // ---- Plugin versions (VERSIONING.md; npm run sync stamps VERSION, npm run bump -- hub stamps LATEST_VERSIONS) ----
 // Each plugin's apply() first writes { v: <its LEGACY_VERSIONS integer>, semver: VERSION, at } to localStorage under
@@ -41,7 +49,7 @@ export function readAnnouncedVersion(id: string, storage: Storage | undefined = 
   if (id === SELF_ID) return VERSION;
   try {
     const parsed: unknown = JSON.parse(storage?.getItem(VERSION_KEY_PREFIX + id) ?? "null");
-    const record = isFields(parsed) ? parsed : null;
+    const record = isObject(parsed) ? parsed : null;
     return validSemver(record?.semver) ?? validVersion(record?.v);
   } catch { return undefined; }
 }
@@ -59,7 +67,7 @@ export function trackVersionSince(id: string, version: unknown, now: number, sto
   let old: unknown = null;
   try { old = JSON.parse(storage?.getItem(VERSION_SINCE_KEY_PREFIX + id) ?? "null"); } catch {}
   // A stored record is an object; anything else (a primitive, from another writer) has none of its fields.
-  const record = isFields(old) ? old : null;
+  const record = isObject(old) ? old : null;
   const oldSince = typeof record?.since === "number" && Number.isFinite(record.since) ? record.since : null;
   if (old && validAnyVersion(record?.v) === v) return { version: v, since: oldSince };
   const next = { version: v, since: old && validAnyVersion(record?.v) ? now : null };
@@ -147,8 +155,8 @@ export function pluginUpdateState({ id, status, source, origin = "unknown", revi
   const known = validAnyVersion(latestVersion);
   const announced = validAnyVersion(version);
   const versions = known ? { version: announced ?? known, latestVersion: known } : {};
-  const candidates = Array.isArray(snapshot?.candidates) ? snapshot.candidates : [];
-  const errors = Array.isArray(snapshot?.errors) ? snapshot.errors : [];
+  const candidates = list(snapshot?.candidates);
+  const errors = list(snapshot?.errors);
   const candidate = candidates.find((c) => c && c.id === id);
   const rev = revision ?? (candidate && /^[0-9a-f]{64}$/.test(candidate.installedRevision) ? candidate.installedRevision : undefined);
   const base = rev ? { revision: rev } : {};

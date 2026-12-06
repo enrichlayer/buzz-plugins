@@ -109,12 +109,32 @@ var DIAGNOSTIC_KINDS = [
 		label: "user status (team status reports use this)"
 	}
 ];
-// src/types.ts
-/** True for any object (arrays too): its fields can be read, each unknown. The same test as `v && typeof v === "object"`. */
-var isFields = (value) => typeof value === "object" && value !== null;
-/** Whether value is one of list's items (Array#includes, kept as a type guard). */
-function isOneOf(list, value) {
-	return list.includes(value);
+// src/standard/json.ts
+/**
+* Whether a value is an object whose fields can be read: arrays included, as `typeof` says, null excluded.
+* (`Boolean(value) && typeof value === "object"` decides the same for every value.)
+*/
+function isObject(value) {
+	return typeof value === "object" && value !== null;
+}
+/** Whether a value is an object and not an array: the shape of a JSON object, a profile, an entry or an event's body. */
+function isPlainObject(value) {
+	return isObject(value) && !Array.isArray(value);
+}
+/** Whether `value?.[key]` can read a field of a value: an object (arrays included) or a function. */
+function hasFields(value) {
+	return isObject(value) || typeof value === "function";
+}
+function list(value) {
+	return Array.isArray(value) ? value : [];
+}
+/** Whether value is one of the items, as `items.includes(value)` decides (SameValueZero: NaN is one of [NaN]). */
+function isOneOf(items, value) {
+	return items.includes(value);
+}
+/** `value?.[key]` for any value: an object's (or an array's) field, else undefined. */
+function fieldOf(value, key) {
+	return isObject(value) ? value[key] : void 0;
 }
 // src/validation.ts
 var pluginIdRe = /^[a-z][a-z0-9.-]{0,127}$/;
@@ -155,7 +175,7 @@ function relativePath(value) {
 }
 /** The normalized git install source, or null when any field is outside the grammar Buzz accepts. */
 function parseInstallSource(input) {
-	if (!isFields(input) || Array.isArray(input)) return null;
+	if (!isPlainObject(input)) return null;
 	const { repository, reference, path, commit, ...rest } = input;
 	if (Object.keys(rest).length) return null;
 	const repo = gitRepository(repository);
@@ -188,7 +208,7 @@ function validateCatalog(catalog) {
 	}];
 	const seen = /* @__PURE__ */ new Set();
 	return catalog.map((entry, i) => {
-		const e = isFields(entry) ? entry : {};
+		const e = isObject(entry) ? entry : {};
 		const name = typeof e.name === "string" ? e.name.trim() : "";
 		const label = name || typeof e.id === "string" && e.id || `Entry ${i + 1}`;
 		const bad = (error) => ({
@@ -345,7 +365,7 @@ function queueOutcome(queue) {
 }
 /** [{ id, token? }] for each id from this snapshot's candidates. Read at the moment of use, never kept. */
 function candidateTokens(snapshot, ids) {
-	const candidates = Array.isArray(snapshot?.candidates) ? snapshot.candidates : [];
+	const candidates = list(snapshot?.candidates);
 	return ids.map((id) => {
 		const c = candidates.find((x) => x && x.id === id && typeof x.token === "string");
 		return c ? {
@@ -630,7 +650,7 @@ function readAnnouncedVersion(id, storage = globalThis.localStorage) {
 	if (id === "enrichlayer.hub") return VERSION;
 	try {
 		const parsed = JSON.parse(storage?.getItem("enrichlayer.plugin-version:" + id) ?? "null");
-		const record = isFields(parsed) ? parsed : null;
+		const record = isObject(parsed) ? parsed : null;
 		return validSemver(record?.semver) ?? validVersion(record?.v);
 	} catch {
 		return;
@@ -645,7 +665,7 @@ function trackVersionSince(id, version, now, storage = globalThis.localStorage) 
 	try {
 		old = JSON.parse(storage?.getItem("enrichlayer.hub.version-since:" + id) ?? "null");
 	} catch {}
-	const record = isFields(old) ? old : null;
+	const record = isObject(old) ? old : null;
 	const oldSince = typeof record?.since === "number" && Number.isFinite(record.since) ? record.since : null;
 	if (old && validAnyVersion(record?.v) === v) return {
 		version: v,
@@ -739,8 +759,8 @@ function pluginUpdateState({ id, status, source, origin = "unknown", revision, s
 		version: announced ?? known,
 		latestVersion: known
 	} : {};
-	const candidates = Array.isArray(snapshot?.candidates) ? snapshot.candidates : [];
-	const errors = Array.isArray(snapshot?.errors) ? snapshot.errors : [];
+	const candidates = list(snapshot?.candidates);
+	const errors = list(snapshot?.errors);
 	const candidate = candidates.find((c) => c && c.id === id);
 	const rev = revision ?? (candidate && /^[0-9a-f]{64}$/.test(candidate.installedRevision) ? candidate.installedRevision : void 0);
 	const base = rev ? { revision: rev } : {};
@@ -813,7 +833,7 @@ function updateRefreshDue(snapshot, lastAttempt, now) {
 function parseScopeMap(raw) {
 	try {
 		const parsed = JSON.parse(raw ?? "null");
-		if (isFields(parsed) && !Array.isArray(parsed)) return parsed;
+		if (isPlainObject(parsed)) return parsed;
 	} catch {}
 	return {};
 }
@@ -829,13 +849,13 @@ var LINEAR_STATES = [
 	"no-key"
 ];
 /** A kept or reported Linear result, read from storage or a report: LINEAR_STATES and a finite checkedAt. */
-var isLinearSeen = (v) => isFields(v) && isOneOf(LINEAR_STATES, v.state) && typeof v.checkedAt === "number" && Number.isFinite(v.checkedAt);
+var isLinearSeen = (v) => isObject(v) && isOneOf(LINEAR_STATES, v.state) && typeof v.checkedAt === "number" && Number.isFinite(v.checkedAt);
 /** The summary linear/plugin.js records when no key is saved. */
 var LINEAR_NO_KEY_SUMMARY = "Connect your Linear account.";
 var LINEAR_KEY = "enrichlayer.hub:linearSeen";
 /** A report's `linear` entry as { state, checkedAt } (checkedAt unix seconds), or null. */
 function parseLinearEntry(value) {
-	if (!isFields(value) || Array.isArray(value) || !isOneOf(LINEAR_STATES, value.state)) return null;
+	if (!isPlainObject(value) || !isOneOf(LINEAR_STATES, value.state)) return null;
 	const c = value.checkedAt;
 	return typeof c === "number" && Number.isInteger(c) && c > 0 && c < 1e11 ? {
 		state: value.state,
@@ -934,7 +954,7 @@ var DAY_SECONDS = 86400;
 var mobileDay = (seconds) => Math.floor(seconds / DAY_SECONDS) * DAY_SECONDS;
 /** A report's `mobile` entry as { seenAt } (unix seconds), or null. */
 function parseMobileEntry(value) {
-	if (!isFields(value) || Array.isArray(value)) return null;
+	if (!isPlainObject(value)) return null;
 	const s = value.seenAt;
 	return typeof s === "number" && Number.isInteger(s) && s > 0 && s < 1e11 ? { seenAt: s } : null;
 }
@@ -949,8 +969,8 @@ function mobileLeaseSummary(events, viewer, now) {
 	let newest = null;
 	let active = false;
 	let ahead = 0;
-	for (const e of Array.isArray(events) ? events : []) {
-		if (!isFields(e) || e.kind !== 30350 || e.pubkey !== viewer || typeof e.created_at !== "number" || !Number.isInteger(e.created_at) || e.created_at <= 0) continue;
+	for (const e of list(events)) {
+		if (!isObject(e) || e.kind !== 30350 || e.pubkey !== viewer || typeof e.created_at !== "number" || !Number.isInteger(e.created_at) || e.created_at <= 0) continue;
 		if (e.created_at > nowSeconds + 600) {
 			ahead++;
 			continue;
@@ -1029,7 +1049,7 @@ function mobileDiagnostics(read) {
 // src/buzz-entry.ts
 /** A report's `buzz` entry as { version, silent }, or null. */
 function parseBuzzEntry(value) {
-	if (!isFields(value) || Array.isArray(value)) return null;
+	if (!isPlainObject(value)) return null;
 	const version = typeof value.version === "string" && value.version.length <= 40 && /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(value.version) ? value.version : null;
 	if (!version || value.silent !== "ok" && value.silent !== "unsupported") return null;
 	return {
@@ -1088,7 +1108,7 @@ function publishDue(last, key, now) {
 /** Last publish for one community and identity, from the stored map; null when absent or unreadable. */
 function readLastReport(raw, scope) {
 	const entry = parseScopeMap(raw)[scope];
-	return isFields(entry) && typeof entry.key === "string" ? {
+	return isObject(entry) && typeof entry.key === "string" ? {
 		key: entry.key,
 		at: Number(entry.at)
 	} : null;
@@ -1100,7 +1120,7 @@ function writeLastReport(raw, scope, key, at) {
 		key,
 		at
 	};
-	return scopeMapText(all, isFields, (entry) => Number(entry.at));
+	return scopeMapText(all, isObject, (entry) => Number(entry.at));
 }
 /** One reported plugin entry (v1 string or v2 object) as { state, revision?, update?, latest? }, or null. */
 function parsePluginEntry(value, version) {
@@ -1108,7 +1128,7 @@ function parsePluginEntry(value, version) {
 		state: value,
 		...value === "installed" ? { update: "unknown" } : {}
 	} : null;
-	if (!isFields(value) || Array.isArray(value) || !isReportState(value.state)) return null;
+	if (!isPlainObject(value) || !isReportState(value.state)) return null;
 	const entry = { state: value.state };
 	if (value.state !== "installed") return entry;
 	const revision = shortRevision(value.revision);
@@ -1138,7 +1158,7 @@ function parseStatusEvent(event) {
 	} catch {
 		return null;
 	}
-	if (!isFields(body) || body.v !== 1 && body.v !== 2 || !isFields(body.plugins) || Array.isArray(body.plugins)) return null;
+	if (!isObject(body) || body.v !== 1 && body.v !== 2 || !isPlainObject(body.plugins)) return null;
 	const plugins = {};
 	for (const [id, value] of Object.entries(body.plugins)) {
 		const entry = isValidPluginId(id) ? parsePluginEntry(value, body.v) : null;
@@ -1177,7 +1197,7 @@ function newer(a, b) {
 /** Latest valid report per author: Map pubkey -> report. */
 function latestReports(events) {
 	const best = /* @__PURE__ */ new Map();
-	for (const event of Array.isArray(events) ? events : []) {
+	for (const event of list(events)) {
 		const report = parseStatusEvent(event);
 		if (!report) continue;
 		const held = best.get(report.pubkey);
@@ -1190,7 +1210,7 @@ function latestReports(events) {
 }
 function newestFrom(events, kind, authorities) {
 	let found;
-	for (const e of Array.isArray(events) ? events : []) if (e?.kind === kind && authorities.includes(e.pubkey) && Array.isArray(e.tags) && Number.isInteger(e.created_at) && newer(e, found)) found = e;
+	for (const e of list(events)) if (e?.kind === kind && authorities.includes(e.pubkey) && Array.isArray(e.tags) && Number.isInteger(e.created_at) && newer(e, found)) found = e;
 	return found;
 }
 /** Members from the newest relay-signed 13534 list: [{ pubkey, role }], or null when there is none. */
@@ -1233,8 +1253,8 @@ var REPORT_VERSION = 2;
 * published with the start of its UTC day; left out when Linear is not installed or never checked, ignored by older Hubs.
 */
 function buildStatusPayload(statuses, ids, now, details, retired = [], buzz = null, mobile = null, linear = null) {
-	const catalog = [...new Set((Array.isArray(ids) ? ids : []).filter(isValidPluginId))];
-	const old = [...new Set((Array.isArray(retired) ? retired : []).filter((id) => isValidPluginId(id) && !catalog.includes(id)))].sort();
+	const catalog = [...new Set(list(ids).filter(isValidPluginId))];
+	const old = [...new Set(list(retired).filter((id) => isValidPluginId(id) && !catalog.includes(id)))].sort();
 	const plugins = {};
 	for (const id of catalog) {
 		const state = reportState(statuses?.[id]);
@@ -1276,7 +1296,7 @@ function buildStatusPayload(statuses, ids, now, details, retired = [], buzz = nu
 var NOT_PEOPLE_D = "enrichlayer.hub/not-people";
 var NOT_PEOPLE_MAX = 500;
 var ADMIN_ROLES = /* @__PURE__ */ new Set(["owner", "admin"]);
-var hexSet = (list) => [...new Set((Array.isArray(list) ? list : []).filter(isHex))];
+var hexSet = (value) => [...new Set(list(value).filter(isHex))];
 /** The list content: { v: 1, pubkeys, shown? }, sorted, deduplicated, an identity in one of the two only. */
 function buildNotPeoplePayload({ pubkeys = [], shown = [] } = {}) {
 	const hide = hexSet(pubkeys).sort().slice(0, NOT_PEOPLE_MAX);
@@ -1308,7 +1328,7 @@ function parseNotPeopleEvent(event) {
 	} catch {
 		return null;
 	}
-	if (!isFields(body) || body.v !== 1 || !Array.isArray(body.pubkeys)) return null;
+	if (!isObject(body) || body.v !== 1 || !Array.isArray(body.pubkeys)) return null;
 	const { pubkeys, shown = [] } = buildNotPeoplePayload(body);
 	return {
 		pubkey: event.pubkey,
@@ -1334,7 +1354,7 @@ function resolveNotPeople(events, { roster = null, authorities = [] } = {}) {
 	};
 	const trusted = /* @__PURE__ */ new Set([...rosterAdmins(roster), ...hexSet(authorities)]);
 	const latest = /* @__PURE__ */ new Map();
-	for (const e of Array.isArray(events) ? events : []) {
+	for (const e of list(events)) {
 		if (!trusted.has(e?.pubkey)) continue;
 		const list = parseNotPeopleEvent(e);
 		if (list && newer(e, latest.get(e.pubkey)?.event)) latest.set(e.pubkey, {
@@ -1390,7 +1410,7 @@ function cleanName(value) {
 /** Latest kind 0 per author: Map pubkey -> { name?, picture?, isAgent?, bot? }. display_name wins, as in Buzz. */
 function parseProfiles(events) {
 	const latest = /* @__PURE__ */ new Map();
-	for (const e of Array.isArray(events) ? events : []) {
+	for (const e of list(events)) {
 		if (e?.kind !== 0 || !isHex(e.pubkey) || !Number.isInteger(e.created_at) || !Array.isArray(e.tags)) continue;
 		if (newer(e, latest.get(e.pubkey))) latest.set(e.pubkey, e);
 	}
@@ -1399,7 +1419,7 @@ function parseProfiles(events) {
 		let body = {};
 		try {
 			const b = JSON.parse(e.content);
-			if (isFields(b) && !Array.isArray(b)) body = b;
+			if (isPlainObject(b)) body = b;
 		} catch {}
 		const name = cleanName(body.display_name) ?? cleanName(body.name);
 		const picture = typeof body.picture === "string" && /^https:\/\//.test(body.picture) ? body.picture : void 0;
@@ -1430,9 +1450,9 @@ function detectBots({ pubkeys = [], roster = null, events = [], authorities = []
 		signals.get(pk)?.add(signal);
 	};
 	for (const m of roster ?? []) if (typeof m.role === "string" && BOT_ROLES.has(m.role.toLowerCase())) add(m.pubkey, "member-role");
-	const list = Array.isArray(events) ? events : [];
-	for (const [pk, p] of parseProfiles(list)) if (p.isAgent || p.bot) add(pk, "profile-flag");
-	for (const e of list) {
+	const found = list(events);
+	for (const [pk, p] of parseProfiles(found)) if (p.isAgent || p.bot) add(pk, "profile-flag");
+	for (const e of found) {
 		if (!e || !Array.isArray(e.tags)) continue;
 		if (isHex(e.pubkey) && hasOwnerAttestation(e)) add(e.pubkey, "owner-attestation");
 		if (e.kind === 10100 && isHex(e.pubkey)) add(e.pubkey, "agent-profile");
@@ -2021,7 +2041,8 @@ function notPeopleChange(team, viewer, { hide = [], show = [] } = {}) {
 	}));
 }
 // src/diagnostics.ts
-var errText = (e) => String((isFields(e) ? e.message : void 0) ?? e).slice(0, 120);
+/** A thrown value as one short line: its message when it has one, else the value itself, cut to 120 characters. */
+var errText = (e) => String(fieldOf(e, "message") ?? e).slice(0, 120);
 /** Plain text lines describing what this Buzz and relay offer. Reads only; never throws. */
 function collectDiagnostics({ installer, relay, pageProps, owner, ids = [], report, mobile, details }) {
 	const lines = [];
@@ -2296,7 +2317,7 @@ function confirmSend(outbox, input, timeoutMs = REPORT_CONFIRM_MS) {
 * once by the id confirmSend attaches to its error (eventId). Never throws.
 */
 async function landedAnyway(session, viewer, error, content) {
-	const eventId = isFields(error) ? error.eventId : void 0;
+	const eventId = isObject(error) ? error.eventId : void 0;
 	if (!isHex(eventId)) return false;
 	try {
 		return (await readConfirmed(session, [{
@@ -2488,7 +2509,7 @@ var TEAM_TOOL = {
 /** "EL Hub: <sentence>." for an error from the tool; a cancellation reason passes through unchanged. */
 function hubToolError(error, client) {
 	if (client?.signal?.aborted && error === client.signal.reason) return error;
-	const fields = isFields(error) ? error : void 0;
+	const fields = isObject(error) ? error : void 0;
 	if (fields?.name === "AbortError") return error;
 	let message = String(fields?.message ?? error).trim().replace(/^EL Hub:\s*/, "");
 	if (!/[.!?]$/.test(message)) message += ".";
@@ -2557,7 +2578,7 @@ function observationAge(checkedAt, now) {
 function parseObservation(raw, now) {
 	try {
 		const data = JSON.parse(raw ?? "null");
-		if (!isFields(data) || !isReadinessState(data.state) || typeof data.checkedAt !== "number" || !Number.isFinite(data.checkedAt) || data.checkedAt <= 0 || data.checkedAt > now || typeof data.summary !== "string") return null;
+		if (!isObject(data) || !isReadinessState(data.state) || typeof data.checkedAt !== "number" || !Number.isFinite(data.checkedAt) || data.checkedAt <= 0 || data.checkedAt > now || typeof data.summary !== "string") return null;
 		return {
 			state: data.state,
 			summary: data.summary.slice(0, 180),
@@ -2874,7 +2895,7 @@ async function verifyDetached(text, sigText, marker, signer = SILENT_SIGNER) {
 	} catch {
 		return fail("signature is not JSON");
 	}
-	if (!isFields(event)) return fail("signature is not an event");
+	if (!isObject(event)) return fail("signature is not an event");
 	if (event.pubkey !== signer) return fail("signed by another key");
 	if (event.kind !== 1064 || event.content !== "" || !Array.isArray(event.tags) || !Number.isInteger(event.created_at)) return fail("not a signature event");
 	const digest = bytesHex(await sha256(text));
@@ -2899,7 +2920,7 @@ async function verifyDetached(text, sigText, marker, signer = SILENT_SIGNER) {
 }
 // src/buzz-versions.ts
 /** value[key] when value is an object or a function, else undefined: how Buzz's Tauri globals are read. */
-var member = (value, key) => typeof value === "object" && value !== null || typeof value === "function" ? Reflect.get(value, key) : void 0;
+var member = (value, key) => hasFields(value) ? value[key] : void 0;
 async function runningBuzzVersion(runtime = globalThis.window) {
 	try {
 		const app = member(member(runtime, "__TAURI__"), "app");
@@ -2970,7 +2991,7 @@ function parseBuzzVersions(text) {
 	} catch {
 		return null;
 	}
-	if (!isFields(body)) return null;
+	if (!isObject(body)) return null;
 	const ok = (v) => typeof v === "string" && v.length <= 40 && /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(v);
 	const supported = Array.isArray(body.supported) ? body.supported.filter(ok).slice(0, 32) : [];
 	return {
@@ -3107,7 +3128,7 @@ var APPROVE_SETTLED_KEY = "enrichlayer.hub:approveSettled";
 function readApproveSettled(storage) {
 	try {
 		const v = JSON.parse(storage?.getItem("enrichlayer.hub:approveSettled") ?? "{}");
-		return isFields(v) ? v : {};
+		return isObject(v) ? v : {};
 	} catch {
 		return {};
 	}
@@ -3230,13 +3251,13 @@ async function fetchTeamPolicy({ host, signer = SILENT_SIGNER }) {
 			reason: `signature: ${checked.reason}`
 		};
 		const parsed = JSON.parse(text);
-		if (!isFields(parsed) || parsed.version !== 2 || parsed.source !== "Enrich Layer" || !Array.isArray(parsed.plugins)) return {
+		if (!isObject(parsed) || parsed.version !== 2 || parsed.source !== "Enrich Layer" || !Array.isArray(parsed.plugins)) return {
 			ok: false,
 			reason: "not Enrich Layer's version 2 policy"
 		};
 		const pins = /* @__PURE__ */ new Map();
 		for (const e of parsed.plugins) {
-			if (!isFields(e) || !isValidPluginId(e.id) || typeof e.repository !== "string" || typeof e.path !== "string" || typeof e.commit !== "string" || !/^[0-9a-f]{40}$/.test(e.commit)) continue;
+			if (!isObject(e) || !isValidPluginId(e.id) || typeof e.repository !== "string" || typeof e.path !== "string" || typeof e.commit !== "string" || !/^[0-9a-f]{40}$/.test(e.commit)) continue;
 			pins.set(e.id, {
 				repository: e.repository,
 				reference: typeof e.reference === "string" && e.reference ? e.reference : "main",
@@ -3305,7 +3326,7 @@ function readApproveForm(id, { updaterApplied = false, storage } = {}) {
 	try {
 		parsed = JSON.parse(storage?.getItem(APPROVE_FORM_KEY_PREFIX + id) ?? "null");
 	} catch {}
-	const kept = isFields(parsed) ? parsed : null;
+	const kept = isObject(parsed) ? parsed : null;
 	const valid = kept?.form === "git" || kept?.form === "bare";
 	return {
 		form: kept?.form === "git" || kept?.form === "bare" ? kept.form : id === "enrichlayer.hub" && !updaterApplied ? "bare" : "git",
@@ -3582,7 +3603,7 @@ async function runSilentUpdate({ host, runtime = globalThis.window, nav = global
 			} catch {
 				return fail("policy is not JSON", "failed", "signature");
 			}
-			if (!isFields(parsed) || parsed.version !== 2 || parsed.source !== "Enrich Layer") return fail("policy is not Enrich Layer's version 2 policy", "failed", "signature");
+			if (!isObject(parsed) || parsed.version !== 2 || parsed.source !== "Enrich Layer") return fail("policy is not Enrich Layer's version 2 policy", "failed", "signature");
 			sigSha = bytesHex(await sha256(policySig));
 			cache.policy = {
 				sha256: policySha,
@@ -3689,7 +3710,7 @@ async function runSilentUpdate({ host, runtime = globalThis.window, nav = global
 			policyInstalled: code === 0
 		};
 	} catch (e) {
-		return fail(errText(e), "failed", (isFields(e) ? e.problem : void 0) ?? "updater");
+		return fail(errText(e), "failed", (isObject(e) ? e.problem : void 0) ?? "updater");
 	}
 }
 /**
@@ -3749,7 +3770,7 @@ function saveUpdaterVerdicts({ verdicts, ids, revisions, policySha, versionOf, s
 function readSavedVerdict(id, { version, policySha }, storage = globalThis.localStorage) {
 	try {
 		const parsed = JSON.parse(storage?.getItem("enrichlayer.hub.updater-verdict:" + id) ?? "null");
-		const saved = isFields(parsed) ? parsed : null;
+		const saved = isObject(parsed) ? parsed : null;
 		if (saved?.update !== "current" && saved?.update !== "available") return void 0;
 		if ((saved.version ?? null) !== (validAnyVersion(version) ?? null)) return void 0;
 		if (policySha && saved.policySha !== policySha) return void 0;
@@ -4042,17 +4063,28 @@ function silentUpdateLines(last) {
 	return [`silent updates: ${last.outcome}${last.reason ? ` (${last.reason})` : ""} at ${new Date(last.at).toISOString()}${last.trigger ? ` (${last.trigger})` : ""}${Number.isFinite(last.ms) ? `, took ${(last.ms / 1e3).toFixed(1)}s` : ""}`, ...last.log.map((l) => `  ${l}`)];
 }
 // src/runtime.ts
-/** Optional or core service without listing it in inject, so a host lacking it cannot block activation. */
-function service(ctx, name) {
+/**
+* A service read without listing it in inject, so a host lacking it cannot block activation: Buzz's registry
+* (ctx.reflect.get) when it has one, else ctx's own field. Unknown until checked.
+*/
+function lookupService(ctx, name) {
 	try {
 		const s = ctx.reflect?.get?.(name);
 		if (s) return s;
 	} catch {}
 	try {
-		return ctx[name] ?? void 0;
+		return fieldOf(ctx, name) ?? void 0;
 	} catch {
 		return;
 	}
+}
+/** Optional or core service without listing it in inject, so a host lacking it cannot block activation. */
+function service(ctx, name) {
+	return lookupService(ctx, name);
+}
+function untypedService(ctx, name) {
+	const s = lookupService(ctx, name);
+	return hasFields(s) ? s : void 0;
 }
 function createSignal() {
 	const listeners = /* @__PURE__ */ new Set();
@@ -4075,28 +4107,6 @@ function stopAll(stops) {
 		stop();
 	} catch {}
 }
-/** localStorage, or undefined where it cannot be read. */
-var storage = () => {
-	try {
-		return globalThis.localStorage ?? void 0;
-	} catch {
-		return;
-	}
-};
-/** The text localStorage holds at key, or null when it holds none or cannot be read. */
-var readStored = (key) => {
-	try {
-		return storage()?.getItem(key) ?? null;
-	} catch {
-		return null;
-	}
-};
-/** Writes text() at key when localStorage can be read (text is not computed otherwise); ignores errors. */
-var writeStored = (key, text) => {
-	try {
-		storage()?.setItem(key, text());
-	} catch {}
-};
 var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function createRuntime(ctx) {
 	const React = ctx.react;
@@ -4118,7 +4128,7 @@ function createRuntime(ctx) {
 			pluginId: PLUGIN_ID,
 			pageId: PAGE_ID
 		},
-		getInstaller: () => service(ctx, "pluginInstaller"),
+		getInstaller: () => untypedService(ctx, "pluginInstaller"),
 		updaterRun: null,
 		updaterPolicySha: null,
 		updaterless: !isMac(),
@@ -4223,7 +4233,7 @@ function createBuzzServices({ ctx }) {
 	/** Buzz's own action menu (ui.Menu, newer hosts), or null. */
 	const hostMenu = () => {
 		try {
-			const m = service(ctx, "ui")?.Menu;
+			const m = untypedService(ctx, "ui")?.Menu;
 			return typeof m === "function" ? m : null;
 		} catch {
 			return null;
@@ -4265,7 +4275,7 @@ var actionIcon = ({ h }, path) => h("svg", {
 	strokeLinecap: "round",
 	strokeLinejoin: "round"
 }, h("path", { d: path }));
-// shared/buzz-components.css?raw
+// src/standard/buzz-components.css?raw
 var buzz_components_default = "/* Generated by el-lander scripts/export-buzz-components.mts. */\n/* Offline markup bindings for @el/ui Buttons, Inputs and Cards.\n * scripts/export-buzz-components.mts resolves --export-* from the design\n * tokens, Button utilities and Lucide. The host provides palette and fonts.\n * Legacy plugin roots coexist with the opt-in data-el-plugin root.\n */\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) {\n  --el-control-min-height: calc(0.25rem * 9);\n  --el-font-ui: var(--font-inter, \"EL Buzz Inter\", Inter, system-ui, sans-serif);\n  --el-font-label: var(--font-retron, \"EL Buzz Retron\", Retron2000, ui-monospace, monospace);\n  font-family: var(--el-font-ui);\n}\n\n/* Workspace pages follow the Control Panel's space-y-6 section layout.\n * Percentage padding follows the host pane even inside a wide window. */\n[data-el-page-stack] {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr);\n  align-content: start;\n  gap: 1.5rem;\n  box-sizing: border-box;\n  padding: clamp(1rem, 3%, 1.5rem);\n}\n:root:root:root [data-el-page-stack] > [data-el-page-header] { margin-block-end: 0; }\n\n/* Cards/PageHeader: the title and its metadata form one group, and actions\n * have their own trailing slot. Use the available pane width on desktop. */\n:root:root:root [data-el-page-header] {\n  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;\n  gap: .75rem 1rem; margin: 0 0 1.5rem; min-width: 0;\n}\n:root:root:root [data-el-page-header] > :first-child { min-width: 0; }\n:root:root:root [data-el-page-title] {\n  font-family: var(--el-font-ui); color: var(--neutral-12); font-size: 1.5rem;\n  line-height: 2rem; font-weight: 400; letter-spacing: normal; margin: 0; overflow-wrap: anywhere;\n}\n:root:root:root [data-el-page-description] {\n  font-family: var(--el-font-ui); color: var(--neutral-11); font-size: 0.875rem;\n  line-height: 1.25rem; font-weight: 400; margin: 0.25rem 0 0;\n}\n:root:root:root [data-el-page-actions] {\n  display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; min-width: 0;\n}\n@container (max-width:39.99rem) {\n  :root:root:root [data-el-page-actions] { flex-basis: 100%; }\n}\n/* Cards/SectionHeader: captions group records. Keep record titles and\n * decision prompts in sentence case using the surrounding content face. */\n:root:root:root [data-el-section-title] {\n  font-family: var(--el-font-label); font-size: .75rem; line-height: 1rem; font-weight: 400;\n  letter-spacing: .05em; text-transform: uppercase; color: var(--neutral-11); margin: 0 0 1rem;\n}\n[data-el-section-header] {\n  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;\n  gap:0.5rem 1rem; margin-block-end:1rem;\n}\n:root:root:root [data-el-section-header] > [data-el-section-title] { margin:0; }\n\n/* Cards/Badge, size sm. The status label provides the meaning in both palettes. */\n[data-el-badge] {\n  display:inline-flex; align-items:center; align-self:center; width:fit-content;\n  padding:.125rem 0.5rem; font:400 .75rem/1rem var(--el-font-ui);\n  color:var(--neutral-11); border:1px solid var(--border); white-space:nowrap;\n}\n[data-el-badge=\"success\"] { color:var(--text-success); }\n[data-el-badge=\"warning\"] { color:var(--text-warning); }\n[data-el-badge=\"info\"] { color:var(--text-categorical-blue,var(--neutral-11)); }\n:is([data-el-badge=\"success\"],[data-el-badge=\"warning\"],[data-el-badge=\"info\"]) {\n  background:color-mix(in srgb,currentColor 10%,transparent);\n  border-color:color-mix(in srgb,currentColor 20%,transparent);\n}\n:root:root:root :is([data-el-page-actions] :is(button,a),[data-el-button]):has(> svg[aria-hidden=\"true\"]) {\n  display: inline-flex; align-items: center; gap: 0.5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-setup],[data-el-provision],[data-el-choice],[data-el-annotation],[data-el-theme-settings]) :is(button,a) > svg[aria-hidden=\"true\"] {\n  vertical-align: middle; flex: none; align-self: center;\n}\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-theme-settings],[data-el-deck],[data-el-setup]) :is(button,input,textarea,select,article),\n:root:root:root button[data-el-annotation], :root:root:root [data-el-annotation=\"editor\"] { border-radius:0 !important; }\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear]) :is(.el-file-picker summary,.el-file-menu,.el-review-notice,.el-notice,.el-connect,.el-credentials[open]) { border-radius:0 !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) { border-radius:0.5rem !important; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options,.el-theme-segments) button { border-radius:4px !important; }\n\n\n/* Button sm / primary / outline / destructive / link from @el/ui/Buttons/buttonStyles.ts. */\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button] { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; padding:0 calc(0.25rem * 3) !important; font-size:0.875rem !important; font-weight:500 !important; line-height:1.4 !important; background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important; transition:background-color 200ms,border-color 200ms,color 200ms; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:hover:not(:disabled) { background:var(--neutral-4) !important; border-color:var(--border) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) :is(.el-approve,.el-review-primary) { background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--accent-contrast) !important; border-color:color-mix(in srgb,var(--neutral-12) 15%,transparent) !important; box-shadow:none; }\n:root:root:root :is([data-el-review],[data-el-plugin]) :is(.el-approve,.el-review-primary):hover:not(:disabled) { background:var(--component-button-primary-hover,var(--main-hover,var(--accent-10))) !important; color:var(--accent-contrast) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-request { background:var(--destructive-soft,var(--affordance-danger)) !important; color:var(--destructive-soft-foreground,var(--text-danger)) !important; border-color:color-mix(in srgb,var(--destructive-soft-foreground,var(--text-danger)) 30%,transparent) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-request:hover:not(:disabled) { background:var(--destructive-soft-hover,var(--affordance-danger-hover)) !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-review-quiet { background:transparent !important; border-color:transparent !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-review-quiet:hover:not(:disabled) { text-decoration:underline; text-underline-offset:4px; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:disabled { pointer-events:none; opacity:.5; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button]:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }\n@media (prefers-reduced-motion:reduce) { :root:root:root :is([data-el-review],[data-el-plugin]) [data-el-button] { transition:none; } }\n\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] [data-el-button] { border:0 !important; background:transparent !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] [data-el-button][aria-pressed=true] { background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--accent-contrast) !important; }\n\n:root:root:root :is([data-el-review],[data-el-plugin]) [data-segments] { height:auto; min-height:40px; }\n\n/* @el/ui size=sm: align single-line fields and their actions at 36px. */\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(input:not([type=checkbox]):not([type=radio]),select) { box-sizing:border-box; height:calc(0.25rem * 9) !important; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; padding-block:0 !important; padding-inline:calc(0.25rem * 3) !important; font-size:0.875rem !important; line-height:1.4 !important; }\n:root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) button:not(.el-review-line-action):not(.el-drag):not(.el-issue-row):not(.el-review-list-item):not(.el-card-title) { box-sizing:border-box; min-height:var(--el-control-min-height,calc(0.25rem * 9)) !important; font-size:0.875rem !important; }\n:root:root:root :is([data-el-review],[data-el-plugin]) .el-file-picker summary { box-sizing:border-box; min-height:calc(0.25rem * 9); padding-block:0; font-size:0.875rem; }\n:root:root:root :is([data-segments],.el-segments,.el-choice-options) { height:auto !important; min-height:40px; }\n/* Inputs/Select, size sm. Keep the native popup and keyboard behavior. */\n:root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]) {\n  appearance:none; -webkit-appearance:none;\n  padding-inline-end:40px !important;\n  background-image:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23888%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-chevron-down%22%3E%3Cpath%20d%3D%22m6%209%206%206%206-6%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\") !important;\n  background-repeat:no-repeat !important; background-position:right 1rem center !important;\n}\n:root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]):dir(rtl) { background-position:left 1rem center !important; }\n@media (forced-colors:active) {\n  :root:root:root :is([data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-deck]) select:not([size]):not([multiple]) { appearance:auto; -webkit-appearance:auto; background-image:none !important; padding-inline-end:calc(0.25rem * 3) !important; }\n}\n@media (pointer:coarse) {\n  :root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) {\n    --el-control-min-height:calc(0.25rem * 11);\n  }\n  :root:root:root :is(:is([data-el-review],[data-el-plugin]),[data-el-linear],[data-el-choice],[data-el-annotation],[data-el-deck],[data-el-setup]) :is(a[data-el-button],button:not(.el-review-line-action):not(.el-drag)) {\n    min-height:var(--el-control-min-height) !important;\n  }\n}\n\n/* @el/ui Cards/DataTable and Inputs/SegmentedControl. The container retains\n * overflow and narrow row layouts set by each view. */\n:root:root:root [data-el-data-table] { width:100%; border-collapse:collapse; font:400 0.875rem/1.25rem var(--el-font-ui); }\n:root:root:root [data-el-data-table] thead th { color:var(--neutral-12); font-weight:500; background:var(--neutral-3); border-block-end:1px solid var(--border); }\n:root:root:root [data-el-data-table] tbody tr:hover { background:var(--neutral-2); }\n:root:root:root [data-el-segmented-control] { display:inline-flex; align-items:center; flex-wrap:wrap; gap:0.25rem; padding:.125rem; border:1px solid var(--border); border-radius:0.5rem; background:var(--neutral-2); }\n:root:root:root [data-el-deck] [data-el-segmented-control] button { min-height:2rem; padding-inline:.75rem; margin:0; border:1px solid transparent; border-radius:0.25rem !important; background:transparent; }\n:root:root:root [data-el-segmented-control] button[aria-pressed=true] { color:var(--accent-12); background:var(--accent-4); border-color:var(--accent-7); }\n\n/* Shared UX rules for every plugin root (the EL Hub consistency rules):\n * one focus ring, one notice style, one outline style for secondary buttons, one chip height,\n * and busy buttons that keep their label and size (aria-busy only). */\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible {\n  outline:2px solid var(--border-focus,var(--accent-9)); outline-offset:2px;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice) {\n  box-sizing:border-box; padding:1rem; border:1px solid var(--border); border-radius:0;\n  background:var(--neutral-2); color:var(--neutral-12); font-size:0.875rem; line-height:1.45;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-notice],.el-notice,.el-review-notice,.el-deck-notice,.el-visual-notice):is([role=alert],[data-el-notice=alert]) {\n  border-color:color-mix(in srgb,var(--text-danger,#e5484d) 45%,var(--border));\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]) {\n  background:transparent !important; border:1px solid color-mix(in srgb,var(--border) 60%,transparent) !important; color:var(--neutral-12) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) :is([data-el-button=\"outline\"],[data-el-button=\"secondary\"],[data-variant=\"outline\"]):hover:not(:disabled) {\n  background:var(--neutral-4) !important; border-color:var(--border) !important;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) [data-el-badge] {\n  box-sizing:border-box; min-height:1.5rem;\n}\n:root:root:root :is([data-el-deck],[data-el-linear],:is([data-el-review],[data-el-plugin]),[data-el-hub],[data-el-setup],[data-el-provision],[data-el-choice],[data-el-theme-settings],[data-el-annotation]) button[aria-busy=true] { cursor:progress; }\n\n/* Opt-in icons for labeled plugin controls. Masks inherit the foreground and\n   leave both the accessible name and the text-only fallback intact. */\n:root:root:root :is(a,button)[data-el-action] {\n  display:inline-flex; align-items:center; justify-content:center; gap:0.5rem;\n  max-width:100%; white-space:normal; overflow-wrap:anywhere;\n  min-height:var(--el-control-min-height,calc(0.25rem * 9)); border-radius:0;\n  cursor:pointer;\n  transition:background-color 200ms, border-color 200ms, color 200ms, box-shadow 200ms;\n}\n[data-el-action]::before {\n  content:var(--el-icon-content,none); display:inline-block; width:1rem; height:1rem; flex:none;\n  transition:transform 200ms;\n  background-color:currentColor;\n  -webkit-mask:var(--el-action-icon,linear-gradient(transparent,transparent)) center / contain no-repeat;\n  mask:var(--el-action-icon,linear-gradient(transparent,transparent)) center / contain no-repeat;\n}\n:root:root:root [data-el-action]:focus-visible { outline:2px solid var(--border-focus,var(--accent-11)); outline-offset:2px; }\n:root:root:root :is([data-el-action],[data-el-button])[data-el-emphasis=\"primary\"] {\n  background:var(--component-button-primary-bg,var(--main,var(--accent-9))) !important; color:var(--component-button-primary-fg,var(--accent-contrast,var(--neutral-1,#151715))) !important;\n  border:1px solid transparent; font-weight:500; text-decoration:none;\n}\n:root:root:root :is([data-el-action],[data-el-button])[data-el-emphasis=\"primary\"]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n  background:var(--component-button-primary-hover,var(--main-hover,var(--accent-10,var(--accent-9)))) !important;\n}\n/* Inset feedback preserves each plugin's action palette and hit area. */\n@media (hover:hover) {\n  :root:root:root [data-el-action]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n    box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 55%,transparent);\n  }\n  [data-el-action]:hover:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"])::before {\n    transform:scale(1.12);\n  }\n}\n:root:root:root [data-el-action]:active:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"]) {\n  box-shadow:inset 0 0 0 2px currentColor;\n  transition:none;\n}\n[data-el-action]:active:not(:disabled,[aria-disabled=\"true\"],[aria-busy=\"true\"])::before {\n  transform:scale(.9);\n  transition:none;\n}\n:root:root:root [data-el-action]:is(:disabled,[aria-disabled=\"true\"]) {\n  cursor:not-allowed; opacity:.65;\n}\n:root:root:root [data-el-action][aria-busy=\"true\"],\n:root:root:root [data-el-action][aria-busy=\"true\"]:disabled {\n  cursor:progress; opacity:1;\n}\n[data-el-action][aria-busy=\"true\"]::before {\n  content:\"\";\n  --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-loader-circle%22%3E%3Cpath%20d%3D%22M21%2012a9%209%200%201%201-6.219-8.56%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\");\n  animation:el-action-pending 1s linear infinite;\n}\n@keyframes el-action-pending { to { transform:rotate(1turn); } }\n@media (prefers-reduced-motion:reduce) {\n  :root:root:root :is(a,button)[data-el-action], :root:root:root [data-el-action]::before {\n    transition:none; animation:none; transform:none;\n  }\n}\n@media (pointer:coarse) { :root:root:root :is(a,button)[data-el-action] { min-height:calc(0.25rem * 11); } }\n@media (forced-colors:active) {\n  [data-el-action]::before { forced-color-adjust:none; background:ButtonText; }\n  [data-el-action]:disabled::before { background:GrayText; }\n  :root:root:root [data-el-action]:is(:hover,:active,:focus-visible):not(:disabled) {\n    outline:2px solid Highlight; outline-offset:2px;\n  }\n}\n[data-el-action=\"acknowledge\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-user-check%22%3E%3Cpath%20d%3D%22M16%2021v-2a4%204%200%200%200-4-4H6a4%204%200%200%200-4%204v2%22%3E%3C%2Fpath%3E%3Ccircle%20cx%3D%229%22%20cy%3D%227%22%20r%3D%224%22%3E%3C%2Fcircle%3E%3Cpolyline%20points%3D%2216%2011%2018%2013%2022%209%22%3E%3C%2Fpolyline%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"recover\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-activity%22%3E%3Cpath%20d%3D%22M22%2012h-2.48a2%202%200%200%200-1.93%201.46l-2.35%208.36a.25.25%200%200%201-.48%200L9.24%202.18a.25.25%200%200%200-.48%200l-2.35%208.36A2%202%200%200%201%204.49%2012H2%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"send\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-send%22%3E%3Cpath%20d%3D%22M14.536%2021.686a.5.5%200%200%200%20.937-.024l6.5-19a.496.496%200%200%200-.635-.635l-19%206.5a.5.5%200%200%200-.024.937l7.93%203.18a2%202%200%200%201%201.112%201.11z%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22m21.854%202.147-10.94%2010.939%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"dashboard\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-layout-dashboard%22%3E%3Crect%20width%3D%227%22%20height%3D%229%22%20x%3D%223%22%20y%3D%223%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%225%22%20x%3D%2214%22%20y%3D%223%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%229%22%20x%3D%2214%22%20y%3D%2212%22%20rx%3D%221%22%3E%3C%2Frect%3E%3Crect%20width%3D%227%22%20height%3D%225%22%20x%3D%223%22%20y%3D%2216%22%20rx%3D%221%22%3E%3C%2Frect%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"checklist\"],\n[data-el-action=\"set-me-up\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-list-checks%22%3E%3Cpath%20d%3D%22m3%2017%202%202%204-4%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22m3%207%202%202%204-4%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%206h8%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%2012h8%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M13%2018h8%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"copy\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-copy%22%3E%3Crect%20width%3D%2214%22%20height%3D%2214%22%20x%3D%228%22%20y%3D%228%22%20rx%3D%222%22%20ry%3D%222%22%3E%3C%2Frect%3E%3Cpath%20d%3D%22M4%2016c-1.1%200-2-.9-2-2V4c0-1.1.9-2%202-2h10c1.1%200%202%20.9%202%202%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"refresh\"],\n[data-el-action=\"check-updates\"],\n[data-el-action=\"check-again\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-refresh-cw%22%3E%3Cpath%20d%3D%22M3%2012a9%209%200%200%201%209-9%209.75%209.75%200%200%201%206.74%202.74L21%208%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M21%203v5h-5%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M21%2012a9%209%200%200%201-9%209%209.75%209.75%200%200%201-6.74-2.74L3%2016%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M8%2016H3v5%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"download\"],\n[data-el-action=\"install\"],\n[data-el-action=\"update\"],\n[data-el-action=\"update-all\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-download%22%3E%3Cpath%20d%3D%22M21%2015v4a2%202%200%200%201-2%202H5a2%202%200%200%201-2-2v-4%22%3E%3C%2Fpath%3E%3Cpolyline%20points%3D%227%2010%2012%2015%2017%2010%22%3E%3C%2Fpolyline%3E%3Cline%20x1%3D%2212%22%20x2%3D%2212%22%20y1%3D%2215%22%20y2%3D%223%22%3E%3C%2Fline%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"diff\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-diff%22%3E%3Cpath%20d%3D%22M12%203v14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M5%2010h14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M5%2021h14%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"image\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-image%22%3E%3Crect%20width%3D%2218%22%20height%3D%2218%22%20x%3D%223%22%20y%3D%223%22%20rx%3D%222%22%20ry%3D%222%22%3E%3C%2Frect%3E%3Ccircle%20cx%3D%229%22%20cy%3D%229%22%20r%3D%222%22%3E%3C%2Fcircle%3E%3Cpath%20d%3D%22m21%2015-3.086-3.086a2%202%200%200%200-2.828%200L6%2021%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"thread\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-message-square%22%3E%3Cpath%20d%3D%22M21%2015a2%202%200%200%201-2%202H7l-4%204V5a2%202%200%200%201%202-2h14a2%202%200%200%201%202%202z%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"forward\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-forward%22%3E%3Cpolyline%20points%3D%2215%2017%2020%2012%2015%207%22%3E%3C%2Fpolyline%3E%3Cpath%20d%3D%22M4%2018v-2a4%204%200%200%201%204-4h12%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"add\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-plus%22%3E%3Cpath%20d%3D%22M5%2012h14%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M12%205v14%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"settings\"],\n[data-el-action=\"manage-plugins\"],\n[data-el-action=\"manage-agents\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-settings2%22%3E%3Cpath%20d%3D%22M20%207h-9%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M14%2017H5%22%3E%3C%2Fpath%3E%3Ccircle%20cx%3D%2217%22%20cy%3D%2217%22%20r%3D%223%22%3E%3C%2Fcircle%3E%3Ccircle%20cx%3D%227%22%20cy%3D%227%22%20r%3D%223%22%3E%3C%2Fcircle%3E%3C%2Fsvg%3E\"); }\n[data-el-action=\"reset\"] { --el-icon-content:\"\"; --el-action-icon:url(\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2216%22%20height%3D%2216%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20class%3D%22lucide%20lucide-rotate-ccw%22%3E%3Cpath%20d%3D%22M3%2012a9%209%200%201%200%209-9%209.75%209.75%200%200%200-6.74%202.74L3%208%22%3E%3C%2Fpath%3E%3Cpath%20d%3D%22M3%203v5h5%22%3E%3C%2Fpath%3E%3C%2Fsvg%3E\"); }\n\n[data-el-action]:has(> svg)::before { content:none; }\n\n/* Hub reserves fixed slots. Give the longer pending labels the full width. */\n:root:root:root [data-el-row-action=\"plugin\"] button[data-el-action] {\n  padding-inline:4px !important; gap:4px;\n}\n[data-el-row-action=\"plugin\"] button[data-el-action][aria-busy=\"true\"]::before { content:none; }\n\n/*! Lucide icons\nISC License\n\nCopyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\nOR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.\n*/\n";
 // src/styles.ts
 var N = ":root:root:root:root [data-el-hub]";
@@ -4642,7 +4652,7 @@ function createChannelsPage({ hub, buzz }) {
 					text: `Joined ${row.name}.`
 				});
 			} catch (error) {
-				setNotice(isFields(error) && error.name === "ChannelLifecycleUnconfirmed" ? {
+				setNotice(isObject(error) && error.name === "ChannelLifecycleUnconfirmed" ? {
 					kind: "status",
 					text: `Buzz sent the request to join ${row.name} but has not confirmed it yet. Check the sidebar in a moment before trying again.`
 				} : {
@@ -6004,6 +6014,33 @@ function createHubPage(app) {
 		Badge
 	};
 }
+// src/standard/storage.ts
+/** The window's localStorage, or undefined where there is none or reading it throws. */
+function localStorageOrUndefined() {
+	try {
+		return globalThis.localStorage ?? void 0;
+	} catch {
+		return;
+	}
+}
+/** The text saved under key, or null when there is none or storage cannot be read. */
+function readStored(key, storage = localStorageOrUndefined()) {
+	try {
+		return storage ? storage.getItem(key) : null;
+	} catch {
+		return null;
+	}
+}
+/** Saves text under key; false when there is no storage or it refused (full, blocked). */
+function writeStored(key, value, storage = localStorageOrUndefined()) {
+	try {
+		if (!storage) return false;
+		storage.setItem(key, value);
+		return true;
+	} catch {
+		return false;
+	}
+}
 // src/reminders.ts
 /** Registers EL Hub's notifications (hub.submit) and checks for a due reminder now, on every change and every REMINDER_CHECK_MS. */
 function startReminders(hub, store) {
@@ -6030,7 +6067,7 @@ function startReminders(hub, store) {
 				title: "EL Hub",
 				body: reminderText(missing)
 			})) return;
-			writeStored(REMINDER_KEY, () => String(now));
+			writeStored(REMINDER_KEY, String(now));
 		} catch {} finally {
 			sending = false;
 		}
@@ -6131,7 +6168,7 @@ function createSilentUpdates(hub, store) {
 		};
 		else if (silentApplied?.result) silentLast = silentApplied.result;
 		if (result.outcome === "applied") {
-			writeStored(UPDATER_APPLIED_KEY, () => "1");
+			writeStored(UPDATER_APPLIED_KEY, "1");
 			await sleep(2e3);
 			const { revisions: printedAll } = parseApplyOutput(result.output, teamIds);
 			const printed = Object.fromEntries(Object.entries(printedAll).filter(([id, rev]) => before[id] && !sameRevision(before[id], rev)));
@@ -6161,7 +6198,7 @@ function createSilentUpdates(hub, store) {
 				revisions,
 				policySha: result.policySha,
 				versionOf: readAnnouncedVersion,
-				storage: storage()
+				storage: localStorageOrUndefined()
 			});
 		}
 		if (result.outcome === "applied" || result.policySha || updaterCannotRun(result)) refresh();
@@ -6182,11 +6219,11 @@ function createSilentUpdates(hub, store) {
 	async function notifyUpdates(result) {
 		const submit = hub.submit;
 		if (typeof submit !== "function") return;
-		const local = storage();
+		const local = localStorageOrUndefined();
 		let lastNeedsOk = {};
 		try {
 			const kept = JSON.parse(local?.getItem("enrichlayer.hub:needsOk") ?? "{}");
-			lastNeedsOk = isFields(kept) ? kept : {};
+			lastNeedsOk = isObject(kept) ? kept : {};
 		} catch {}
 		const now = Date.now();
 		const quiet = settledIds(teamIds, result?.policySha, readApproveSettled(local));
@@ -6292,7 +6329,7 @@ function startStatusReporter(hub, store, silent, buzz) {
 		} catch (error) {
 			if (!await landedAnyway(session, viewer, error, input.content)) return setReport("failed", now, errText(error));
 		}
-		writeStored(REPORT_KEY, () => writeLastReport(raw, scope, key, now));
+		writeStored(REPORT_KEY, writeLastReport(raw, scope, key, now));
 		setReport("sent", now);
 	}
 	function readLinear(now) {
@@ -6301,7 +6338,7 @@ function startStatusReporter(hub, store, silent, buzz) {
 		const raw = readStored(LINEAR_KEY);
 		const kept = readLinearSeen(raw, scope, now);
 		const seen = nextLinearSeen(kept, readObservations(scope, now).linear);
-		if (seen && seen !== kept) writeStored(LINEAR_KEY, () => writeLinearSeen(raw, scope, seen));
+		if (seen && seen !== kept) writeStored(LINEAR_KEY, writeLinearSeen(raw, scope, seen));
 		return seen;
 	}
 	let mobileRead = null;
@@ -6341,7 +6378,7 @@ function startStatusReporter(hub, store, silent, buzz) {
 			clearTimeout(timer);
 		}
 		const seenAt = nextMobileSeen(kept, read);
-		writeStored(MOBILE_KEY, () => writeMobileSeen(raw, scope, seenAt, Date.now()));
+		writeStored(MOBILE_KEY, writeMobileSeen(raw, scope, seenAt, Date.now()));
 		mobileRead = {
 			...read,
 			scope,
@@ -6447,7 +6484,7 @@ function createUpdateRequests(hub, store, silent) {
 		}
 	};
 	const writeCheckRecord = (record) => {
-		writeStored(CHECK_RESULT_KEY, () => JSON.stringify(record));
+		writeStored(CHECK_RESULT_KEY, JSON.stringify(record));
 		silent.changed.notify();
 	};
 	let updateCheck;
@@ -6768,7 +6805,7 @@ function createUpdateRequests(hub, store, silent) {
 			log: (l) => log.push(l),
 			updaterApplied: silent.applied,
 			held,
-			storage: storage()
+			storage: localStorageOrUndefined()
 		});
 		attempt.fallback = `Buzz review (requestInstall): policy ${policy.ok ? `verified ${policy.sha.slice(0, 12)}` : `not used (${policy.reason})`}${log.length ? `; ${log.join("; ")}` : ""}${rest.length ? `; not sent: ${rest.map((o) => o.id).join(", ")}` : ""}`;
 		attempt.result = approved.result;

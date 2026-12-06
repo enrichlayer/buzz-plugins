@@ -3,7 +3,8 @@ import type { HubNotification } from "./host-types";
 import type { PageStore } from "./page-state";
 import type { HubRuntime } from "./runtime";
 import { REMINDER_CHECK_MS, REMINDER_KEY } from "./catalog";
-import { readStored, service, writeStored } from "./runtime";
+import { service } from "./runtime";
+import { readStored, writeStored } from "./standard/storage";
 import { reminderDue, reminderText } from "./status";
 
 /** Registers EL Hub's notifications (hub.submit) and checks for a due reminder now, on every change and every REMINDER_CHECK_MS. */
@@ -25,7 +26,7 @@ export function startReminders(hub: HubRuntime, store: PageStore) {
     try {
       const accepted = await submit({ sourceKey: `missing:${now}`, target: hub.target, title: "EL Hub", body: reminderText(missing) });
       if (!accepted) return;
-      writeStored(REMINDER_KEY, () => String(now));
+      writeStored(REMINDER_KEY, String(now));
     } catch {} finally { sending = false; }
   }
   ctx.effect(() => {

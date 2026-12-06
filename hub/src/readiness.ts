@@ -3,7 +3,7 @@ import type { CatalogRow, CheckerSummary, Details } from "./types";
 import { countStatuses, requiredRows, statusChip } from "./status";
 import { isHex } from "./status-report";
 import { REVISION_CHARS } from "./update-state";
-import { isFields } from "./types";
+import { isObject } from "./standard/json";
 
 // ---- Readiness: credential and local-service checks the other plugins record (moved from Setup) ----
 //
@@ -69,7 +69,7 @@ export function observationAge(checkedAt: number, now: number): ObservationAge {
 export function parseObservation(raw: string | null, now: number): Observation | null {
   try {
     const data = JSON.parse(raw ?? "null");
-    if (!isFields(data) || !isReadinessState(data.state) || typeof data.checkedAt !== "number" || !Number.isFinite(data.checkedAt) || data.checkedAt <= 0 ||
+    if (!isObject(data) || !isReadinessState(data.state) || typeof data.checkedAt !== "number" || !Number.isFinite(data.checkedAt) || data.checkedAt <= 0 ||
         data.checkedAt > now || typeof data.summary !== "string") return null;
     return {
       state: data.state, summary: data.summary.slice(0, 180), checkedAt: data.checkedAt, age: observationAge(data.checkedAt, now),

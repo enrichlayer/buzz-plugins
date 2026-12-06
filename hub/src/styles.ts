@@ -1,6 +1,6 @@
 // The page stylesheet of EL Hub and Browse channels: the shared component styles bound to [data-el-hub], with
 // EL Hub's Buzz-native layer after them.
-import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
+import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 
 /*
  * Buzz-native look for EL Hub, layered after the pinned export (which stays untouched for its action

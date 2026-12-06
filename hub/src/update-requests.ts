@@ -1,9 +1,9 @@
 // Updates: one routine behind Update and Update all (requestUpdates), Check for updates, and the run record the
 // toolbar reads. The silent updater goes first; Buzz's update queue and then Buzz's review at the team's pin follow.
-import type { UpdateChecker, UpdateQueue, UpdateSnapshot } from "./host-types";
 import type { PageStore } from "./page-state";
 import type { HubRuntime } from "./runtime";
 import type { SilentUpdates } from "./silent-run";
+import type { UpdateChecker, UpdateQueue, UpdateSnapshot } from "./standard/host";
 import type { CheckRecord } from "./silent-updates";
 import type { CandidateToken } from "./status";
 import type { SnapshotSummary, UpdateAttempt } from "./types";
@@ -11,11 +11,15 @@ import { APPROVE_SELF, approveInBuzz, fetchTeamPolicy, parseApplyOutput } from "
 import { SELF_ID, UPDATE_FAILED, UPDATE_OPENED, UPDATE_SETTLE_MS, UPDATE_THROTTLE_MS } from "./catalog";
 import { errText } from "./diagnostics";
 import { isBehind } from "./page-state";
-import { createSignal, readStored, service, sleep, storage, writeStored } from "./runtime";
+import { createSignal, service, sleep } from "./runtime";
+import { localStorageOrUndefined, readStored, writeStored } from "./standard/storage";
 import { CHECK_RESULT_KEY, checkRecordResult, silentThenSettled } from "./silent-updates";
 import { candidateTokens, queueOutcome, secondsText } from "./status";
 import { REVISION_CHARS, readRevision, readUpdateSnapshot } from "./update-state";
 import { readAnnouncedVersion } from "./versions";
+
+/** This EL Hub's version, from the version block the build puts first in plugin.js (scripts/build-plugins.mjs bannerFor). */
+declare const VERSION: string;
 
 /** Update and Update all (requestUpdates): the plugins being updated, the scope ("all" or a plugin id) and the notes. */
 export interface UpdateState {
@@ -66,7 +70,7 @@ export function createUpdateRequests(hub: HubRuntime, store: PageStore, silent: 
     try { return JSON.parse(readStored(CHECK_RESULT_KEY) ?? "null") as CheckRecord | null; } catch { return null; }
   };
   const writeCheckRecord = (record: Readonly<{ at: number; version: string; endedAt?: number; result?: object | null }>) => {
-    writeStored(CHECK_RESULT_KEY, () => JSON.stringify(record));
+    writeStored(CHECK_RESULT_KEY, JSON.stringify(record));
     silent.changed.notify();
   };
   // Ask Buzz's own checker to look again when its result is stale and nobody checked for 12h, so the
@@ -307,7 +311,7 @@ export function createUpdateRequests(hub: HubRuntime, store: PageStore, silent: 
       installer, policy, ids: toReview, names: Object.fromEntries(toReview.map((id): [string, string] => [id, nameOf(id)])),
       opened: (id, name) => setUpdateNote(scope, id === SELF_ID ? APPROVE_SELF : `Buzz opened its review for ${name}. Approve it there.`),
       revision: (id) => readRevision(getInstaller(), id), version: (id) => readAnnouncedVersion(id),
-      sleep, log: (l) => log.push(l), updaterApplied: silent.applied, held, storage: storage(),
+      sleep, log: (l) => log.push(l), updaterApplied: silent.applied, held, storage: localStorageOrUndefined(),
     });
     attempt.fallback = `Buzz review (requestInstall): policy ${policy.ok ? `verified ${policy.sha.slice(0, REVISION_CHARS)}` : `not used (${policy.reason})`}${log.length ? `; ${log.join("; ")}` : ""}${rest.length ? `; not sent: ${rest.map((o) => o.id).join(", ")}` : ""}`;
     attempt.result = approved.result;

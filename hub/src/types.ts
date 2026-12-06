@@ -1,19 +1,7 @@
 import type { LinearState } from "./linear";
 import type { RelaySnapshot } from "@buzz/author";
-import type { GitSourceAnswer } from "./host-types";
+import type { GitSourceAnswer } from "./standard/host";
 // EL Hub's own types: the catalog, installer answers, team status reports and the shapes passed between modules.
-
-/** The fields of an object that came from outside (JSON, localStorage, a relay event, the host), each still unknown. */
-export type Fields = Readonly<Record<string, unknown>>;
-
-/** True for any object (arrays too): its fields can be read, each unknown. The same test as `v && typeof v === "object"`. */
-export const isFields = (value: unknown): value is Fields => typeof value === "object" && value !== null;
-
-/** Whether value is one of list's items (Array#includes, kept as a type guard). */
-export function isOneOf<T>(list: readonly T[], value: unknown): value is T {
-  const items: readonly unknown[] = list;
-  return items.includes(value);
-}
 
 /** A plugin's version: a semantic version ("1.2.3"), or the integer an older plugin announced. */
 export type Version = string | number;

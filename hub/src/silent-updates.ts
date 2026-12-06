@@ -10,7 +10,10 @@ import { bytesHex, sha256, verifyDetached } from "./signatures";
 import { BUZZ_VERSIONS_ASSET, POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_EXIT, SILENT_POLL_MS, SILENT_RUN_LIMIT_MS, SILENT_SETTLE_MS, SILENT_SIGNER, SILENT_SOURCE, SUMS_MARKER } from "./silent-constants";
 import { sameRevision } from "./update-state";
 import { compareVersions, validAnyVersion, validSemver } from "./versions";
-import { isFields } from "./types";
+import { isObject } from "./standard/json";
+
+/** This EL Hub's version, from the version block the build puts first in plugin.js (scripts/build-plugins.mjs bannerFor). */
+declare const VERSION: string;
 
 /** What runSilentUpdate keeps for EL Hub's lifetime (see there); cleared when the signer changes. */
 export interface SilentCache {
@@ -130,7 +133,7 @@ export async function runSilentUpdate({ host, runtime = globalThis.window, nav =
       if (!policyOk.ok) return fail(`policy: ${policyOk.reason}`, "failed", "signature");
       let parsed: unknown;
       try { parsed = JSON.parse(policy); } catch { return fail("policy is not JSON", "failed", "signature"); }
-      if (!isFields(parsed) || parsed.version !== 2 || parsed.source !== SILENT_SOURCE) return fail("policy is not Enrich Layer's version 2 policy", "failed", "signature");
+      if (!isObject(parsed) || parsed.version !== 2 || parsed.source !== SILENT_SOURCE) return fail("policy is not Enrich Layer's version 2 policy", "failed", "signature");
       sigSha = bytesHex(await sha256(policySig));
       cache.policy = { sha256: policySha, sigSha };
     }
@@ -213,7 +216,7 @@ export async function runSilentUpdate({ host, runtime = globalThis.window, nav =
     // whatever it held back. Not after 66 (another organization's policy stays in place).
     return { outcome: "applied", output: text, policySha, buzzVersion, ...(via ? { via } : {}), policyInstalled: code === 0 };
   } catch (e) {
-    return fail(errText(e), "failed", (isFields(e) ? e.problem : undefined) ?? "updater");
+    return fail(errText(e), "failed", (isObject(e) ? e.problem : undefined) ?? "updater");
   }
 }
 
@@ -278,7 +281,7 @@ export function readSavedVerdict(id: string, { version, policySha }: { version: 
   try {
     const parsed = JSON.parse(storage?.getItem(UPDATER_VERDICT_KEY_PREFIX + id) ?? "null");
     // A saved verdict is an object; anything else (a primitive) has none of its fields.
-    const saved = isFields(parsed) ? parsed : null;
+    const saved = isObject(parsed) ? parsed : null;
     if (saved?.update !== "current" && saved?.update !== "available") return undefined;
     if ((saved.version ?? null) !== (validAnyVersion(version) ?? null)) return undefined;
     if (policySha && saved.policySha !== policySha) return undefined;

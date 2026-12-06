@@ -3,7 +3,8 @@ import type { FunctionComponent, ComponentType, ReactNode } from "react";
 import type { ReadFilter, RelayFilter } from "./report";
 import type { HubApp } from "./runtime";
 import type { DecoratedRow, LoadedTeam } from "./team-status";
-import type { Fields, RelayEvent, RelaySession } from "./types";
+import type { RelayEvent, RelaySession } from "./types";
+import type { JsonObject } from "./standard/json";
 import { button } from "./controls";
 import { errText } from "./diagnostics";
 import { ageText } from "./format";
@@ -91,7 +92,7 @@ export function createTeamStatus({ hub, buzz }: HubApp) {
    */
   // Pubkeys of the people expanded in the narrow layout, kept for this app session only.
   let teamExpandedPeople = new Set<string>();
-  function TeamStatus({ pageProps }: { pageProps: Fields }) {
+  function TeamStatus({ pageProps }: { pageProps: JsonObject }) {
     const [expanded, setExpanded] = React.useState(() => teamExpandedPeople);
     const setExpandedPeople = (update: (cur: Set<string>) => Set<string>) => setExpanded((cur) => (teamExpandedPeople = update(cur)));
     const toggleRow = React.useCallback((pubkey: string) => setExpandedPeople((cur) => {

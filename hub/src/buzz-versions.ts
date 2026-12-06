@@ -1,5 +1,5 @@
 import { BUZZ_DOWNLOAD, BUZZ_PREVIEWS } from "./silent-constants";
-import { isFields } from "./types";
+import { hasFields, isObject } from "./standard/json";
 
 /** The catalog of Buzz versions EL Hub's updater supports (parseBuzzVersions). */
 export interface BuzzVersions {
@@ -10,8 +10,7 @@ export interface BuzzVersions {
 }
 
 /** value[key] when value is an object or a function, else undefined: how Buzz's Tauri globals are read. */
-const member = (value: unknown, key: string): unknown =>
-  (typeof value === "object" && value !== null) || typeof value === "function" ? Reflect.get(value, key) : undefined;
+const member = (value: unknown, key: string): unknown => (hasFields(value) ? value[key] : undefined);
 
 // Buzz uses @tauri-apps/api/app.getVersion(). Single-file plugins cannot import
 // that package, so use the global API or its exact read-only IPC command.
@@ -75,7 +74,7 @@ export function compareBuzzVersions(a: string, b: string) {
 export function parseBuzzVersions(text: string): BuzzVersions | null {
   let body: unknown;
   try { body = JSON.parse(text); } catch { return null; }
-  if (!isFields(body)) return null;
+  if (!isObject(body)) return null;
   const ok = (v: unknown): v is string => typeof v === "string" && v.length <= 40 && /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(v);
   const supported = Array.isArray(body.supported) ? body.supported.filter(ok).slice(0, 32) : [];
   const stable = isStableVersion(body.stable) && supported.includes(body.stable) ? body.stable : null;

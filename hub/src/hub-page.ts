@@ -1,7 +1,8 @@
 // EL Hub's page: header, toolbar (summary, Set me up, Update all, Check for updates), the plugin lists, Team status,
 // then Readiness, the setup report, Diagnostics and the links to Manage plugins and Browse channels; and its badge.
 import type { HubApp } from "./runtime";
-import type { CatalogRow, Fields, ValidRow } from "./types";
+import type { CatalogRow, ValidRow } from "./types";
+import type { JsonObject } from "./standard/json";
 import { CHANNELS_PAGE_ID, PLUGIN_ID, RETIRED } from "./catalog";
 import { button, muted } from "./controls";
 import { createDiagnosticsPanel } from "./diagnostics-panel";
@@ -33,7 +34,7 @@ export function createHubPage(app: HubApp) {
       notice && h("p", { role: "alert" }, notice));
   }
 
-  function HubPage(props: Fields) {
+  function HubPage(props: JsonObject) {
     const { statuses, details } = useStore();
     const { installed, missing, unknown, outdated, pinned, remove } = counts();
     // Set me up is the prominent action; a row's own button is prominent only when Set me up has no step for it.

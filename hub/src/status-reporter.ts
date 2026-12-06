@@ -14,7 +14,8 @@ import { LINEAR_KEY, nextLinearSeen, readLinearSeen, writeLinearSeen } from "./l
 import { MOBILE_KEY, MOBILE_LEASE_KIND, MOBILE_READ_GAP_MS, MOBILE_READ_LIMIT, MOBILE_READ_TIMEOUT_MS, mobileLeaseSummary, nextMobileSeen, readMobileSeen, writeMobileSeen } from "./mobile";
 import { buildStatusPayload } from "./payload";
 import { confirmSend, landedAnyway, readConfirmed } from "./report";
-import { readStored, service, writeStored } from "./runtime";
+import { service } from "./runtime";
+import { readStored, writeStored } from "./standard/storage";
 import { REPORT_DEBOUNCE_MS, REPORT_KEY, STATUS_D, STATUS_KIND, isHex } from "./status-report";
 
 /** The reporter's last outcome and mobile read, for Diagnostics. */
@@ -58,7 +59,7 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
       // As coding/plugin.js does: a send whose confirmation was lost may still have landed. Look it up once.
       if (!(await landedAnyway(session, viewer, error, input.content))) return setReport("failed", now, errText(error));
     }
-    writeStored(REPORT_KEY, () => writeLastReport(raw, scope, key, now));
+    writeStored(REPORT_KEY, writeLastReport(raw, scope, key, now));
     setReport("sent", now);
   }
   // Mobile (mobile.ts): reads this person's own push leases at most every MOBILE_READ_GAP_MS and returns
@@ -73,7 +74,7 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
     const raw = readStored(LINEAR_KEY);
     const kept = readLinearSeen(raw, scope, now);
     const seen = nextLinearSeen(kept, readObservations(scope, now).linear);
-    if (seen && seen !== kept) writeStored(LINEAR_KEY, () => writeLinearSeen(raw, scope, seen));
+    if (seen && seen !== kept) writeStored(LINEAR_KEY, writeLinearSeen(raw, scope, seen));
     return seen;
   }
   let mobileRead: MobileReadRecord | null = null;
@@ -102,7 +103,7 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
     }
     const seenAt = nextMobileSeen(kept, read);
     // Always written: it records this scope's last use, and drops a kept value that was in the future.
-    writeStored(MOBILE_KEY, () => writeMobileSeen(raw, scope, seenAt, Date.now()));
+    writeStored(MOBILE_KEY, writeMobileSeen(raw, scope, seenAt, Date.now()));
     mobileRead = { ...read, scope, at: started, seenAt };
     return seenAt;
   }

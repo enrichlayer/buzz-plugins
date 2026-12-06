@@ -9,7 +9,7 @@ import { directoryRows, joinedChannelIds } from "./channels";
 import { button, muted } from "./controls";
 import { errText } from "./diagnostics";
 import { HUB_STYLES } from "./styles";
-import { isFields } from "./types";
+import { isObject } from "./standard/json";
 
 /** The channel reads Browse channels uses: Buzz's session.channels, with the directory reads of newer hosts. */
 interface ChannelQueries {
@@ -112,7 +112,7 @@ export function createChannelsPage({ hub, buzz }: HubApp) {
         queries?.ensureList?.();
         setNotice({ kind: "status", text: `Joined ${row.name}.` });
       } catch (error) {
-        setNotice(isFields(error) && error.name === "ChannelLifecycleUnconfirmed"
+        setNotice(isObject(error) && error.name === "ChannelLifecycleUnconfirmed"
           ? { kind: "status", text: `Buzz sent the request to join ${row.name} but has not confirmed it yet. Check the sidebar in a moment before trying again.` }
           : { kind: "alert", text: `Could not join ${row.name}: ${errText(error)}` });
       } finally {

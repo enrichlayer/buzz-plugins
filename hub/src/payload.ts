@@ -6,6 +6,7 @@ import { reportState } from "./status-report";
 import { UPDATE_STATES, shortRevision } from "./update-state";
 import { isValidPluginId } from "./validation";
 import { LEGACY_VERSIONS, validAnyVersion, validSemver } from "./versions";
+import { list } from "./standard/json";
 
 /**
  * The current status report version. A person whose latest report has a lower `v` runs an old EL Hub
@@ -32,8 +33,8 @@ export const REPORT_VERSION = 2;
  */
 export function buildStatusPayload(statuses: Readonly<Record<string, string>> | undefined, ids: readonly string[], now: number, details: Details | undefined,
   retired: readonly string[] = [], buzz: unknown = null, mobile: unknown = null, linear: unknown = null): StatusPayload {
-  const catalog = [...new Set((Array.isArray(ids) ? ids : []).filter(isValidPluginId))];
-  const old = [...new Set((Array.isArray(retired) ? retired : []).filter((id) => isValidPluginId(id) && !catalog.includes(id)))].sort();
+  const catalog = [...new Set(list(ids).filter(isValidPluginId))];
+  const old = [...new Set(list(retired).filter((id) => isValidPluginId(id) && !catalog.includes(id)))].sort();
   const plugins: Record<string, ReportPluginEntry> = {};
   for (const id of catalog) {
     const state = reportState(statuses?.[id]);
