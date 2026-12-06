@@ -130,10 +130,23 @@ export const MUTATIONS: Queries<"moveCard" | "updateState" | "createIssue" | "ad
   }`,
 };
 
-/** What the agent tools read before asking the person: an issue's team states, or one user's name. */
-export const AGENT_QUERIES: Queries<"issueTarget" | "user"> = {
+/**
+ * What the agent tools read before asking the person: an issue's team states, one user's name, a team's labels (its own
+ * and the workspace's, which every team may use) and projects, and the active users. Lists stop at one page.
+ */
+export const AGENT_QUERIES: Queries<"issueTarget" | "user" | "teamLabels" | "teamProjects" | "activeUsers"> = {
   issueTarget: `query IssueTarget($id: String!) {
     issue(id: $id) { id identifier title state { id name } team { id key name states(first: 50) { nodes { id name } } } }
   }`,
   user: `query AssigneeName($id: String!) { user(id: $id) { id displayName active } }`,
+  teamLabels: `query TeamLabels($teamId: String!) {
+    team(id: $teamId) { id name labels(first: 250) { nodes { id name isGroup parent { name } } pageInfo { hasNextPage } } }
+    issueLabels(first: 250, filter: { team: { null: true } }) { nodes { id name isGroup parent { name } } pageInfo { hasNextPage } }
+  }`,
+  teamProjects: `query TeamProjects($teamId: String!) {
+    team(id: $teamId) { id name projects(first: 100) { nodes { id name state } pageInfo { hasNextPage } } }
+  }`,
+  activeUsers: `query ActiveUsers {
+    users(first: 250, filter: { active: { eq: true } }) { nodes { id name displayName } pageInfo { hasNextPage } }
+  }`,
 };

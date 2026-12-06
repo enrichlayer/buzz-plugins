@@ -1,6 +1,6 @@
 // apply(ctx): everything the plugin adds to Buzz, in this order: its stylesheet (inserted once), the Ask agent tools
 // and their confirmation notices, the saved views' sync, the credential helper's discovery, the link previews and
-// message accessory, issue links drawn as their keys, the Linear page with its list, board and search, the issue panel, and the For you sidebar card.
+// message accessory, the Linear page with its list, board and search, the issue panel, and the For you sidebar card.
 // The activation's shared state is one runtime (runtime.ts) every module takes.
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { createAgentPanel } from "./agent-panel";
@@ -12,7 +12,6 @@ import { createForYou } from "./for-you-card";
 import type { HostContext } from "./host-ui";
 import { createIssueBoard } from "./issue-board";
 import { createIssueDetail } from "./issue-detail";
-import { registerIssueLinks } from "./issue-links";
 import { createIssueList } from "./issue-list";
 import { createKeyForm } from "./key-form";
 import { createLinearPage, readPanelUi } from "./linear-page";
@@ -21,7 +20,7 @@ import { registerPreviews } from "./previews";
 import { createRuntime } from "./runtime";
 import { startSavedViewSync } from "./saved-sync";
 import { issueIdFromUrl } from "./standard/linear-links";
-import { AGENT_CSS, LINEAR_CSS, LINEAR_NATIVE_CSS, LINK_CSS } from "./styles";
+import { AGENT_CSS, LINEAR_CSS, LINEAR_NATIVE_CSS } from "./styles";
 
 /** The generated version block (VERSIONING.md) defines it; apply calls it first. */
 declare function announceVersion(): void;
@@ -29,7 +28,7 @@ declare function announceVersion(): void;
 export function apply(ctx: HostContext): void {
   announceVersion(); // first, so EL Hub sees this version even if activation fails later
   const sheet = document.createElement("style");
-  sheet.textContent = LINEAR_CSS + BUZZ_COMPONENT_CSS + LINEAR_NATIVE_CSS + AGENT_CSS + LINK_CSS;
+  sheet.textContent = LINEAR_CSS + BUZZ_COMPONENT_CSS + LINEAR_NATIVE_CSS + AGENT_CSS;
   document.head.appendChild(sheet);
   ctx.effect?.(() => () => sheet.remove());
   const rt = createRuntime(ctx);
@@ -50,7 +49,6 @@ export function apply(ctx: HostContext): void {
   const LinearPage = createLinearPage(rt, panels, { controls, keyForm, issueDetail, issueList, issueBoard, forYou, askAgent });
 
   registerPreviews(rt);
-  registerIssueLinks(rt);
   ctx.pages.register({
     id: "issues",
     title: "Linear",
