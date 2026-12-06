@@ -2,18 +2,18 @@
 // the issues a message names, and the preview component Standups borrows through its window slot.
 import type { ReactElement } from "react";
 import { addToGroup } from "./collections";
-import type { AccessoryProps, TaggedMessage } from "./host-ui";
+import type { AccessoryProps } from "./host-ui";
 import { QUERIES } from "./queries";
 import type { LinearRuntime, PreviewEntry } from "./runtime";
 import { readLinear } from "./runtime";
 import { linearIssueReferenceFromUrl, linearMessageReferences } from "./standard/linear-links";
-import type { LinkPreviewProps } from "./standard/host";
+import type { HostMessage, LinkPreviewProps } from "./standard/host";
 import type { IssuePreviewProps } from "./standard/shared-slots";
 import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY } from "./standard/shared-slots";
 import type { IssuePreviewData } from "./types";
 
 /** A message accessory's props, its message with the fields Buzz sends that the SDK does not list. */
-type MessagePreviewProps = Omit<AccessoryProps, "message"> & { message?: TaggedMessage };
+type MessagePreviewProps = Omit<AccessoryProps, "message"> & { message?: HostMessage };
 
 // Visible messages often repeat one issue. Keep these reads local to this plugin
 // activation and credential, and avoid flooding Linear when a channel opens.
@@ -118,8 +118,8 @@ export function registerPreviews(rt: LinearRuntime): void {
     const [expandedMessage, setExpandedMessage] = useState<string | null>(null);
     React.useSyncExternalStore(subscribePreviewKey, () => auth.revision);
     const owned = React.useSyncExternalStore(subscribe, () => !!(message && window[CLAIMS_KEY]?.(message)));
-    if (owned || !auth.key || !message || message.diff || message.agentEnvelope || message.audience === "agents" || message.pluginRequest ||
-        message.tags?.some(tag => tag.length === 2 && tag[0] === "link-preview" && tag[1] === "none")) return null;
+    // A link written <url> (no preview asked for) is skipped by linearMessageReferences; Buzz hands an accessory no tags.
+    if (owned || !auth.key || !message || message.diff || message.agentEnvelope || message.audience === "agents" || message.pluginRequest) return null;
     const refs = linearMessageReferences(message.forward?.note ?? message.content);
     const groups = new Map<string, (string | null)[]>();
     for (const { id, workspace } of refs) addToGroup(groups, id, workspace);
