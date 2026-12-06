@@ -1,0 +1,70 @@
+<header class="el-deck-view-head" data-el-page-header="">
+<div>
+<h1 data-el-page-title="" id="_r_r_" tabindex="-1">Hygiene</h1>
+<div class="el-deck-page-meta" data-el-page-description="">
+<span role="status" aria-live="polite">
+<span class="el-deck-status" data-tone="positive">Current</span>
+</span>
+<details class="el-deck-source">
+<summary>Operator runtime · Observed 1m ago</summary>
+<dl class="el-deck-meta el-deck-facts">
+<dt>Source observation</dt>
+<dd>11/18/2026, 11:59:00 AM</dd>
+<dt>Last check</dt>
+<dd>11/18/2026, 12:00:00 PM</dd>
+</dl>
+</details>
+</div>
+</div>
+<div data-el-page-actions="">
+<button type="button" aria-label="Refresh current view">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M3 12a9 9 0 0 1 15.4-6.4L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.4 6.4L3 16M3 21v-5h5">
+</path>
+</svg>Refresh</button>
+</div>
+</header>
+<div class="el-operator-stats" aria-label="Disk and worktree health">
+<div class="flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
+<div class="flex items-center gap-2">
+<span class="text-foreground tabular-nums text-base font-inter">Unknown</span>
+<span class="text-foreground/70 text-[11px] font-retron uppercase tracking-wider">Free space</span>
+</div>
+<div class="flex items-center gap-2">
+<span class="text-foreground tabular-nums text-base font-inter">Unknown</span>
+<span class="text-foreground/70 text-[11px] font-retron uppercase tracking-wider">Headroom above threshold</span>
+</div>
+<div class="flex items-center gap-2">
+<span class="text-foreground tabular-nums text-base font-inter">—</span>
+<span class="text-foreground/70 text-[11px] font-retron uppercase tracking-wider">Worktrees</span>
+</div>
+<div class="flex items-center gap-2">
+<span class="text-foreground tabular-nums text-base font-inter">Unknown</span>
+<span class="text-foreground/70 text-[11px] font-retron uppercase tracking-wider">Reaper cycles without reclaim</span>
+</div>
+</div>
+</div>
+<section class="el-deck-section">
+<h2 data-el-section-title="">Worktree and cache cleanup</h2>
+<p class="el-deck-meta">Scan checked-out repositories, then preview what the cleanup would consider. Apply checks eligibility and active processes again.</p>
+<div class="el-deck-row-actions">
+<button type="button">Scan worktrees</button>
+<button type="button">Preview cleanup</button>
+</div>
+<div class="el-deck-action-scope">
+<p class="el-deck-meta">Run a cleanup preview to review the scope before applying it.</p>
+<label>
+<input disabled="" type="checkbox"> Allow protected cleanup of eligible worktrees and caches</label>
+<div class="el-deck-row-actions">
+<button type="button" class="el-deck-danger" disabled="">Apply cleanup</button>
+</div>
+</div>
+</section>
+<section class="el-deck-section">
+<h2 data-el-section-title="">Automatic worktree cleanup</h2>
+<div class="el-deck-toolbar">
+<span class="el-deck-status" data-tone="neutral">Automatic cleanup hasn’t been checked</span>
+<button type="button">Read current setting</button>
+</div>
+<p class="el-deck-meta">This preference controls the local el-deck reaper.</p>
+</section>

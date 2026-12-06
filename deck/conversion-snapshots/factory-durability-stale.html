@@ -1,0 +1,141 @@
+<header class="el-deck-view-head" data-el-page-header="">
+<div>
+<h1 data-el-page-title="" id="_r_11_" tabindex="-1">Factory durability</h1>
+<div class="el-deck-page-meta" data-el-page-description="">
+<span role="status" aria-live="polite">
+<span class="el-deck-status" data-tone="warning">Stale</span>
+</span>
+<details class="el-deck-source">
+<summary data-stale="true">Operator runtime · Last observed 30m ago</summary>
+<dl class="el-deck-meta el-deck-facts">
+<dt>Source observation</dt>
+<dd>11/18/2026, 11:30:00 AM</dd>
+<dt>Last check</dt>
+<dd>11/18/2026, 12:00:00 PM</dd>
+</dl>
+</details>
+</div>
+</div>
+<div data-el-page-actions="">
+<button type="button" aria-label="Refresh current view">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M3 12a9 9 0 0 1 15.4-6.4L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.4 6.4L3 16M3 21v-5h5">
+</path>
+</svg>Refresh</button>
+</div>
+</header>
+<section class="el-deck-section" aria-label="Daily measurements">
+<h2 data-el-section-title="">Daily measurements</h2>
+<label class="el-deck-filter">Day (UTC)<select>
+<option value="2026-11-17">2026-11-17</option>
+<option value="2026-11-16">2026-11-16</option>
+</select>
+</label>
+<dl class="el-deck-facts">
+<dt>Fences opened</dt>
+<dd>2</dd>
+<dt>Admission held (min)</dt>
+<dd>30</dd>
+<dt>Setup failure rate</dt>
+<dd>10%</dd>
+<dt>Lease budget lapses</dt>
+<dd>1</dd>
+<dt>Setup median (min)</dt>
+<dd>2</dd>
+<dt>Setup p95 (min)</dt>
+<dd>6.67</dd>
+<dt>First command median (min)</dt>
+<dd>1</dd>
+<dt>First command p95 (min)</dt>
+<dd>&lt;0.01</dd>
+</dl>
+<details>
+<summary>Compare days</summary>
+<p class="el-deck-meta">Fences pause workspace admission. First command measures the time from workspace creation to its first successful command. A dash means no measurement.</p>
+<div class="el-deck-table-wrap el-deck-daily" role="region" aria-label="Daily Factory reliability" tabindex="0">
+<table class="el-deck-table" data-el-data-table="" aria-label="Daily Factory reliability">
+<thead>
+<tr>
+<th scope="col">Day (UTC)</th>
+<th scope="col" data-numeric="">Fences opened</th>
+<th scope="col" data-numeric="">Admission held (min)</th>
+<th scope="col" data-numeric="">Setup failure rate</th>
+<th scope="col" data-numeric="">Lease budget lapses</th>
+</tr>
+</thead>
+<tbody>
+<tr data-selected="true">
+<th scope="row">2026-11-17</th>
+<td data-numeric="">2</td>
+<td data-numeric="">30</td>
+<td data-numeric="">10%</td>
+<td data-numeric="">1</td>
+</tr>
+<tr data-selected="false">
+<th scope="row">2026-11-16</th>
+<td data-numeric="">1</td>
+<td data-numeric="">10</td>
+<td data-numeric="">0%</td>
+<td data-numeric="">0</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="el-deck-table-wrap el-deck-daily" role="region" aria-label="Daily Factory latency" tabindex="0">
+<table class="el-deck-table" data-el-data-table="" aria-label="Daily Factory latency">
+<thead>
+<tr>
+<th scope="col">Day (UTC)</th>
+<th scope="col" data-numeric="">Setup median (min)</th>
+<th scope="col" data-numeric="">Setup p95 (min)</th>
+<th scope="col" data-numeric="">First command median (min)</th>
+<th scope="col" data-numeric="">First command p95 (min)</th>
+</tr>
+</thead>
+<tbody>
+<tr data-selected="true">
+<th scope="row">2026-11-17</th>
+<td data-numeric="">2</td>
+<td data-numeric="">6.67</td>
+<td data-numeric="">1</td>
+<td data-numeric="">&lt;0.01</td>
+</tr>
+<tr data-selected="false">
+<th scope="row">2026-11-16</th>
+<td data-numeric="">1.67</td>
+<td data-numeric="">5</td>
+<td data-numeric="">—</td>
+<td data-numeric="">—</td>
+</tr>
+</tbody>
+</table>
+</div>
+</details>
+</section>
+<div class="el-chart-pair">
+<figure class="el-operator-chart el-chart-history" aria-label="Setup failure rate by day">
+<figcaption data-el-section-title="">Setup failure rate by day</figcaption>
+<div class="el-chart-reading">
+<strong>10%</strong>
+<span>2026-11-17 UTC</span>
+</div>
+<div class="el-chart-plot" aria-hidden="true">
+</div>
+<div class="el-chart-range">
+<span>2026-11-16</span>
+<span>2026-11-17</span>
+</div>
+</figure>
+</div>
+<div class="el-deck-notice" data-tone="warning" role="status">
+<strong>Latest measurements · 2026-11-17</strong>
+<div class="el-deck-notice-body">
+<p>
+<strong>Blocked admission · 30 min</strong> on 2026-11-17 UTC, compared with 10 min on 2026-11-16. Largest relative daily change.</p>
+<ul class="el-deck-compact-list">
+<li>10% of setup attempts failed</li>
+<li>1 lease budget lapses</li>
+<li>95th percentile setup time rose to 6.67 min from 5 min</li>
+</ul>
+</div>
+</div>
