@@ -4,52 +4,53 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { JSDOM } from "jsdom";
+import type { ReactElement } from "react";
+import type { Root } from "react-dom/client";
+import { host, present } from "./helpers.ts";
+import type { Registered } from "./helpers.ts";
 
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { url: "https://app.test/" });
-globalThis.window = dom.window;
-globalThis.document = dom.window.document;
-globalThis.localStorage = dom.window.localStorage;
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
 Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-dom.window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
-dom.window.HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
+dom.window.HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
+dom.window.HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.removeAttribute("open"); };
 // Nothing may be fetched: a card only rewrites text.
-const fetched = [];
-globalThis.fetch = async (...args) => { fetched.push(args); throw new Error("no network in a card"); };
+const fetched: unknown[][] = [];
+Object.assign(globalThis, { fetch: async (...args: unknown[]) => { fetched.push(args); throw new Error("no network in a card"); } });
 
 const React = (await import("react")).default;
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
 const h = React.createElement;
-const plugin = await import("../plugin.js");
+const plugin = await import("./plugin.ts");
 
 const DAILY = "chan-daily";
 const SCOPE = "https://community.test:" + "a".repeat(64);
 const nothing = () => () => {};
-const mounted = new Set();
-const cleanups = [];
+const mounted = new Set<Root>();
+const cleanups: unknown[] = [];
 after(async () => {
   for (const root of mounted) await act(async () => root.unmount());
-  for (const fn of cleanups) fn?.();
+  for (const fn of cleanups) if (typeof fn === "function") fn();
   assert.deepEqual(fetched, []);
 });
 
 const channels = { channels: [{ id: DAILY, name: "team-daily", members: ["a".repeat(64)], viewerMembership: { joined: true } }] };
-const sent = [];
-const session = { viewer: "a".repeat(64), channels: { list: () => channels, subscribeList: nothing }, messages: { send: (channelId, content) => { sent.push([channelId, content]); return "id"; } } };
+const sent: string[][] = [];
+const session = { viewer: "a".repeat(64), channels: { list: () => channels, subscribeList: nothing }, messages: { send: (channelId: string, content: string) => { sent.push([channelId, content]); return "id"; } } };
 const connection = { status: "ready", scope: SCOPE, session };
-const registered = {};
+const registered: Record<string, Registered> = {};
 /** Buzz's Markdown renderer as the card sees it: it shows the Markdown it is handed. */
-const Markdown = ({ content }) => h("div", { "data-md": "" }, content);
-plugin.apply({
-  react: React, effect: (fn) => cleanups.push(fn()),
-  conversation: { registerMessage: (c) => { registered[c.id] = c; }, registerAccessory: (c) => { registered[c.id] = c; }, ui: { Markdown, Workspace: () => null } },
+const Markdown = ({ content }: { content: string }) => h("div", { "data-md": "" }, content);
+plugin.apply(host({
+  react: React, effect: (fn: () => unknown) => cleanups.push(fn()),
+  conversation: { registerMessage: (c: Registered) => { registered[c.id] = c; }, registerAccessory: (c: Registered) => { registered[c.id] = c; }, ui: { Markdown, Workspace: () => null } },
   pages: { register() {} }, relay: { subscribe: nothing, snapshot: () => connection }, navigation: { open() {} }, host: {},
-});
-const Card = registered["daily-card"].component;
-const Form = registered["daily-form"].component;
+}));
+const Card = present(registered["daily-card"]).component;
+const Form = present(registered["daily-form"]).component;
 
-async function render(element) {
+async function render(element: ReactElement) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -58,15 +59,15 @@ async function render(element) {
   return { container, unmount: async () => { mounted.delete(root); await act(async () => root.unmount()); container.remove(); } };
 }
 /** The Markdown a card hands Buzz for a standup whose Today section is today, and the card itself. */
-async function card(today) {
+async function card(today: string) {
   const message = Object.freeze({ id: "m", channelId: DAILY, content: "**Today**\n" + today + "\n\n**Blockers**\nNone" });
   const view = await render(h(Card, { message }));
-  const markdown = view.container.querySelector("[data-md]").textContent;
+  const markdown = present(view.container.querySelector("[data-md]")).textContent;
   const issues = [...view.container.querySelectorAll(".el-ticket a")].map((a) => a.textContent);
   await view.unmount();
   return { markdown, issues, message };
 }
-const shows = async (today, expected) => assert.equal((await card(today)).markdown, expected, today);
+const shows = async (today: string, expected: string) => assert.equal((await card(today)).markdown, expected, today);
 
 const ISSUE = "https://linear.app/acme/issue/GRO-2993/fix-the-export";
 
@@ -155,18 +156,18 @@ test("the message itself is not changed", async () => {
 
 test("the check-in dialog posts what the person typed, links as written", async () => {
   const view = await render(h(Form, { session, scope: SCOPE, channelId: DAILY }));
-  await act(async () => view.container.querySelector(".el-daily-tools > button").dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
+  await act(async () => present(view.container.querySelector(".el-daily-tools > button")).dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
   const [today, , blockers] = view.container.querySelectorAll("textarea");
-  const setValue = (element, value) => {
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value").set.call(element, value);
-    element.dispatchEvent(new window.Event("input", { bubbles: true }));
+  const setValue = (element: HTMLTextAreaElement | undefined, value: string) => {
+    present(present(Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")).set).call(element, value);
+    present(element).dispatchEvent(new window.Event("input", { bubbles: true }));
   };
   const typed = "Answer https://app.intercom.com/a/apps/abc123/conversations/215467 and " + ISSUE;
   await act(async () => setValue(today, typed));
   await act(async () => setValue(blockers, "None"));
-  assert.equal(today.value, typed);
+  assert.equal(present(today).value, typed);
   const post = [...view.container.querySelectorAll("footer button")].at(-1);
-  await act(async () => post.dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
+  await act(async () => present(post).dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
   assert.deepEqual(sent, [[DAILY, "**Today**\n" + typed + "\n\n**Blockers**\nNone"]]);
   await view.unmount();
 });

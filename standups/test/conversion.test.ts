@@ -9,41 +9,54 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
+import type { ReactElement } from "react";
+import type { Root } from "react-dom/client";
+import { button, host, html, invoke, present } from "./helpers.ts";
+import type { Props, Registered } from "./helpers.ts";
 
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { url: "https://app.test/" });
-globalThis.window = dom.window;
-globalThis.document = dom.window.document;
-globalThis.localStorage = dom.window.localStorage;
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
 Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 // jsdom has no modal dialogs: model the two calls the check-in dialog makes.
-dom.window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
-dom.window.HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
+dom.window.HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
+dom.window.HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.removeAttribute("open"); };
 
 // One fixed clock (2026-12-05 15:30 UTC) for every "now" the roster reads.
 const RealDate = Date;
 const FIXED = RealDate.UTC(2026, 11, 5, 15, 30, 0);
 const NOW = FIXED / 1000;
-globalThis.Date = class extends RealDate {
-  constructor(...args) { super(...(args.length ? args : [FIXED])); }
-  static now() { return FIXED; }
-};
+// The fixed clock: Date with no arguments is FIXED; with any, the real Date.
+class FixedDate extends RealDate {
+  constructor();
+  constructor(value: number | string | Date);
+  constructor(year: number, monthIndex: number, date?: number, hours?: number, minutes?: number, seconds?: number, ms?: number);
+  constructor(...args: [] | [number | string | Date] | [number, number, number?, number?, number?, number?, number?]) {
+    if (args.length === 0) super(FIXED);
+    else if (args.length === 1) super(args[0]);
+    else super(...args);
+  }
+  static override now() { return FIXED; }
+}
+Object.assign(globalThis, { Date: FixedDate });
 
 const React = (await import("react")).default;
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
 const h = React.createElement;
-const plugin = await import("../plugin.js");
+const plugin = await import("./plugin.ts");
 
 // ---- snapshots -------------------------------------------------------------------------------------------------
 const SNAPSHOTS = new URL("./fixtures/conversion-snapshots.json", import.meta.url);
 const UPDATE = process.env.UPDATE_CONVERSION_SNAPSHOTS === "1";
 const LOCALE = new Intl.DateTimeFormat().resolvedOptions().locale;
-const stored = existsSync(SNAPSHOTS) ? JSON.parse(readFileSync(SNAPSHOTS, "utf8")) : { locale: LOCALE, entries: {} };
-const recorded = {};
-const compared = new Set();
+/** The stored snapshots: the locale they were recorded in, and each named snapshot's markup or text. */
+type Snapshots = { locale: string; entries: Record<string, string> };
+// a fixture recorded from the plugin (UPDATE_CONVERSION_SNAPSHOTS=1): Snapshots
+const stored: Snapshots = existsSync(SNAPSHOTS) ? JSON.parse(readFileSync(SNAPSHOTS, "utf8")) as Snapshots : { locale: LOCALE, entries: {} };
+const recorded: Record<string, unknown> = {};
+const compared = new Set<string>();
 /** Compares value with the stored snapshot `name`. Clock-formatted markup is compared only in the recorded locale. */
-function snapshot(name, value, { clock = false } = {}) {
+function snapshot(name: string, value: unknown, { clock = false } = {}) {
   assert.equal(typeof value, "string");
   if (UPDATE) { recorded[name] = value; return; }
   compared.add(name);
@@ -69,46 +82,48 @@ let changes = 0;
 window.addEventListener(CHANGED, () => changes++);
 
 /** obj, recording into `keys` the name of every property read on it. */
-function watched(obj, keys) {
-  return new Proxy(obj, { get(target, key) { if (typeof key === "string") keys.add(key); return target[key]; } });
+function watched<T extends object>(obj: T, keys: Set<string>): T {
+  return new Proxy(obj, { get(target, key) { if (typeof key === "string") keys.add(key); return Reflect.get(target, key); } });
 }
 
 /**
  * Activates the plugin with a fake ctx. Returns the registrations, the ctx and conversation keys read (at activation
  * and by any view rendered since), every registration call in order, and dispose() running the effects' cleanups.
  */
-function activate(services = {}) {
-  const cleanups = [];
-  const keys = new Set();
-  const conversationKeys = new Set();
-  const calls = [];
-  const contributions = {};
-  const pages = {};
+/** What a test hands activate: the services it fakes, and Buzz's Workspace and Markdown to draw with. */
+type Services = { conversation?: object | null; Workspace?: unknown; Markdown?: unknown; relay?: object; navigation?: object | null; host?: object };
+function activate(services: Services = {}) {
+  const cleanups: unknown[] = [];
+  const keys = new Set<string>();
+  const conversationKeys = new Set<string>();
+  const calls: string[][] = [];
+  const contributions: Record<string, Registered> = {};
+  const pages: Record<string, Registered> = {};
   const conversation = "conversation" in services ? services.conversation : {
     ui: { Workspace: services.Workspace ?? (() => null), ...(services.Markdown ? { Markdown: services.Markdown } : {}) },
   };
-  const register = (kind) => (c) => { calls.push([kind, c.id]); contributions[c.id] = c; };
+  const register = (kind: string) => (c: Registered) => { calls.push([kind, c.id]); contributions[c.id] = c; };
   const base = {
     react: React,
-    effect: (fn) => { calls.push(["effect"]); cleanups.push(fn()); },
+    effect: (fn: () => unknown) => { calls.push(["effect"]); cleanups.push(fn()); },
     conversation: conversation && watched({
       registerMessage: register("conversation.registerMessage"),
       registerAccessory: register("conversation.registerAccessory"),
       ...conversation,
     }, conversationKeys),
-    pages: { register: (p) => { calls.push(["pages.register", p.id]); pages[p.id] = p; } },
+    pages: { register: (p: Registered) => { calls.push(["pages.register", p.id]); pages[p.id] = p; } },
     panels: {}, agents: {}, settingsCards: {},
     relay: services.relay, navigation: services.navigation, host: services.host,
   };
-  plugin.apply(watched(base, keys));
+  plugin.apply(host(watched(base, keys)));
   return {
     contributions, pages, keys, conversationKeys, calls,
-    dispose: () => cleanups.reverse().forEach((fn) => fn?.()),
+    dispose: () => cleanups.reverse().forEach((fn) => { if (typeof fn === "function") fn(); }),
   };
 }
 
-const mounted = new Set();
-async function render(element) {
+const mounted = new Set<Root>();
+async function render(element: ReactElement) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -117,48 +132,61 @@ async function render(element) {
   return {
     container,
     html: () => container.innerHTML,
-    rerender: (next) => act(async () => root.render(next)),
+    rerender: (next: ReactElement) => act(async () => root.render(next)),
     unmount: async () => { mounted.delete(root); await act(async () => root.unmount()); container.remove(); },
   };
 }
 
 const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
 
-function setValue(element, value) {
+function setValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null | undefined, value: string) {
   const proto = Object.getPrototypeOf(element);
-  Object.getOwnPropertyDescriptor(proto, "value").set.call(element, value);
-  element.dispatchEvent(new window.Event(element.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+  present(present(Object.getOwnPropertyDescriptor(proto, "value")).set).call(element, value);
+  present(element).dispatchEvent(new window.Event(present(element).tagName === "SELECT" ? "change" : "input", { bubbles: true }));
 }
-const byText = (root, selector, text) => [...root.querySelectorAll(selector)].find((el) => el.textContent.includes(text));
-const click = (el) => act(async () => el.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true })));
+const byText = (root: ParentNode, selector: string, text: string) => [...root.querySelectorAll(selector)].find((el) => present(el.textContent).includes(text));
+const click = (el: Element | null | undefined) => act(async () => present(el).dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true })));
 
 const DAILY = "chan-daily";
 const subscribe = () => () => {};
-function makeSession({ channels, profiles = new Map(), read = async () => [], viewer = "pk-ana", scope } = {}) {
-  const sent = [];
-  const reads = [];
-  const listeners = [];
+/** A relay event as the fake reads answer them, and a channel as the fake lists them. */
+type Event = Readonly<{ id: string; pubkey: string; kind: number; created_at: number; content: string; tags: readonly (readonly string[])[] }>;
+type Channel = Readonly<Record<string, unknown>>;
+type Listener = (messages: readonly Readonly<{ channelId: string }>[]) => void;
+/** A session as the tests build one: its fields the plugin reads, and what the tests record on it. */
+type Session = {
+  viewer: string; scope?: string | undefined; ensured?: number; ensuredProfiles?: unknown; unsubscribed?: boolean; fail?: boolean;
+  channels: { list: () => object; subscribeList: () => () => void; ensureList: () => void }; profiles: object; read: (filters: unknown, options: unknown) => Promise<readonly Event[]>; messages: { send: (...args: string[]) => unknown };
+  subscribeIncoming: (listener: Listener) => () => void;
+  sent: string[][]; reads: unknown[][]; listeners: Listener[];
+};
+function makeSession({ channels, profiles = new Map<string, unknown>(), read = async (): Promise<readonly Event[]> => [], viewer = "pk-ana", scope }:
+  { channels: readonly Channel[]; profiles?: ReadonlyMap<string, unknown>; read?: (filters: unknown, options: unknown) => Promise<readonly Event[]>; viewer?: string; scope?: string }) {
+  const sent: string[][] = [];
+  const reads: unknown[][] = [];
+  const listeners: Listener[] = [];
   const list = { channels };
-  const session = {
+  const session: Session = {
     viewer, scope,
     channels: { list: () => list, subscribeList: subscribe, ensureList: () => { session.ensured = (session.ensured ?? 0) + 1; } },
-    profiles: { subscribe, snapshot: () => profiles, ensure: (ids) => { session.ensuredProfiles = ids; return Promise.resolve(); } },
-    read: async (filters, options) => { reads.push([filters, options]); return read(filters, options); },
-    messages: { send: async (channelId, content) => { sent.push([channelId, content]); if (session.fail) throw new Error("offline"); return "id"; } },
-    subscribeIncoming: (listener) => { listeners.push(listener); return () => { session.unsubscribed = true; }; },
+    profiles: { subscribe, snapshot: () => profiles, ensure: (ids: unknown) => { session.ensuredProfiles = ids; return Promise.resolve(); } },
+    read: async (filters: unknown, options: unknown) => { reads.push([filters, options]); return read(filters, options); },
+    messages: { send: async (...[channelId, content]: string[]) => { sent.push([channelId, content]); if (session.fail) throw new Error("offline"); return "id"; } },
+    subscribeIncoming: (listener: Listener) => { listeners.push(listener); return () => { session.unsubscribed = true; }; },
     sent, reads, listeners,
   };
   return session;
 }
-const relayFor = (connection) => ({ subscribe, snapshot: () => connection });
+const relayFor = (connection: object) => ({ subscribe, snapshot: () => connection });
 
 // ---- module surface --------------------------------------------------------------------------------------------
 test("exports: the same names, inject list and a VERSION matching shared/versions.json", () => {
   assert.deepEqual(Object.keys(plugin).sort(),
     ["VERSION", "apply", "inject", "issueIdFromUrl", "linearIssueReferenceFromUrl", "linearMessageReferences"]);
   assert.deepEqual(plugin.inject, ["react", "conversation", "pages", "relay", "navigation", "host", "panels"]);
-  const versions = JSON.parse(readFileSync(new URL("../../shared/versions.json", import.meta.url), "utf8"));
-  assert.equal(plugin.VERSION, versions.plugins["enrichlayer.standups"].version);
+  // the repository's version list (shared/versions.json): each plugin's version
+  const versions = JSON.parse(readFileSync(new URL("../../shared/versions.json", import.meta.url), "utf8")) as { plugins: Record<string, { version: string }> };
+  assert.equal(plugin.VERSION, present(versions.plugins["enrichlayer.standups"]).version);
   assert.match(plugin.VERSION, /^\d+\.\d+\.\d+$/);
 });
 
@@ -192,28 +220,34 @@ test("apply: registrations, host surface, version announcement, stylesheet and o
   assert.deepEqual([...run.conversationKeys].sort(), ["registerAccessory", "registerMessage", "ui"]);
 
   // Version announcement (VERSIONING.md).
-  const announced = JSON.parse(localStorage.getItem("enrichlayer.plugin-version:enrichlayer.standups"));
+  // what the plugin wrote to localStorage: its version announcement (VERSIONING.md)
+  const announced = JSON.parse(present(localStorage.getItem("enrichlayer.plugin-version:enrichlayer.standups"))) as Record<string, unknown>;
   assert.deepEqual(Object.keys(announced).sort(), ["at", "semver", "v"]);
   assert.deepEqual([announced.v, announced.semver, announced.at], [6, plugin.VERSION, FIXED]);
 
-  // One stylesheet: Standups' base CSS, the pinned shared export, Standups' native layer, then the Today panel's.
+  // One stylesheet: Standups' copy of the rules that styled it through Linear's attributes, its base CSS, the pinned
+  // shared export (which reaches Standups through its data-el-plugin root), its native layer, then the Today panel's.
   assert.equal(document.head.children.length, headBefore + 1);
-  const sheet = document.head.lastElementChild;
+  const sheet = present(document.head.lastElementChild);
   assert.equal(sheet.tagName, "STYLE");
-  const shared = readFileSync(new URL("../../shared/buzz-components.css", import.meta.url), "utf8");
+  // Standups' copy of the shared component styles, scoped to its root (src/standard.json, buzzComponentsRoot).
+  const shared = readFileSync(new URL("../src/standard/buzz-components.css", import.meta.url), "utf8");
   const at = sheet.textContent.indexOf(shared);
-  assert.ok(at > 0, "the shared stylesheet is embedded verbatim");
-  assert.match(sheet.textContent.slice(0, at), /^\n\.el-roster \{/);
-  assert.match(sheet.textContent.slice(at + shared.length), /^\n:root:root:root:root:root :is\(\.el-roster,/);
+  const base = sheet.textContent.indexOf("\n.el-roster {");
+  const native = sheet.textContent.indexOf("\n:root:root:root:root:root :is(.el-roster,");
   const today = sheet.textContent.indexOf("\n/* Today panel:");
-  assert.ok(today > at + shared.length, "the Today panel's layer comes last");
-  snapshot("stylesheet", sheet.textContent.slice(0, today));
+  assert.ok(base > 0 && at > base, "the shared stylesheet is embedded verbatim after the base CSS");
+  assert.ok(native >= at + shared.length && today > native, "the native layer, then the Today panel's, come last");
+  snapshot("stylesheet", sheet.textContent.slice(base, at + shared.length) + sheet.textContent.slice(native, today));
+  const copied = sheet.textContent.slice(0, base);
+  assert.doesNotMatch(copied, /data-el-linear/, "Standups' own attributes only");
+  snapshot("stylesheet: rules copied from Linear", copied);
 
   // The ownership predicate Linear reads, published with a change event.
-  assert.equal(typeof window[CLAIMS], "function");
+  assert.equal(typeof Reflect.get(window, CLAIMS), "function");
   assert.equal(changes, before + 1);
   run.dispose();
-  assert.equal(window[CLAIMS], undefined);
+  assert.equal(Reflect.get(window, CLAIMS), undefined);
   assert.equal(changes, before + 2);
   assert.equal(document.head.children.length, headBefore, "the stylesheet leaves with the plugin");
 });
@@ -221,8 +255,8 @@ test("apply: registrations, host surface, version announcement, stylesheet and o
 test("apply: partial hosts register only what they can draw", () => {
   const without = activate({ conversation: null });
   assert.deepEqual(without.calls, [["effect"], ["effect"]]);
-  // Quirk kept as is: with no conversation service the published predicate throws when asked.
-  assert.throws(() => window[CLAIMS]({ channelId: "x", content: "Today\nx" }), TypeError);
+  // With no conversation service the published predicate answers false: it never throws into Linear.
+  assert.equal(invoke(Reflect.get(window, CLAIMS), { channelId: "x", content: "Today\nx" }), false);
   without.dispose();
   const noUi = activate({ conversation: {}, relay: relayFor({ status: "ready" }) });
   assert.deepEqual(noUi.calls.map((c) => c[0]), ["effect", "conversation.registerMessage", "conversation.registerAccessory", "effect"]);
@@ -231,9 +265,9 @@ test("apply: partial hosts register only what they can draw", () => {
   assert.deepEqual(noRelay.calls.map((c) => c[0]), ["effect", "conversation.registerMessage", "conversation.registerAccessory", "effect"]);
   noRelay.dispose();
   // A ctx without effect() still activates.
-  assert.doesNotThrow(() => plugin.apply({ react: React, pages: { register() {} } }));
-  document.head.lastElementChild.remove();
-  delete window[CLAIMS];
+  assert.doesNotThrow(() => plugin.apply(host({ react: React, pages: { register() {} } })));
+  present(document.head.lastElementChild).remove();
+  Reflect.deleteProperty(window, CLAIMS);
 });
 
 // ---- pure helpers ----------------------------------------------------------------------------------------------
@@ -273,7 +307,7 @@ test("linearIssueReferenceFromUrl", () => {
 });
 
 test("linearMessageReferences", () => {
-  const ref = (id, workspace = null) => ({ id, workspace });
+  const ref = (id: string, workspace: string | null = null) => ({ id, workspace });
   const cases = [
     ["", []],
     [42, []],
@@ -300,7 +334,8 @@ test("linearMessageReferences", () => {
     ["![DEV-27](https://linear.app/acme/issue/DEV-28)", []],
   ];
   for (const [input, expected] of cases)
-    assert.deepEqual(plugin.linearMessageReferences(input), expected, String(input).slice(0, 60));
+    // Robustness cases call the helper with values outside its type, as a caller without types can.
+    assert.deepEqual(Reflect.apply(plugin.linearMessageReferences, undefined, [input]), expected, String(input).slice(0, 60));
 });
 
 // ---- message renderer ------------------------------------------------------------------------------------------
@@ -315,10 +350,10 @@ function cardHost(extra = {}) {
 
 test("daily-card matches only root standups in the standups channel", () => {
   const { run } = cardHost();
-  const { matches } = run.contributions["daily-card"];
+  const matches = present(present(run.contributions["daily-card"]).matches);
   const message = { channelId: DAILY, content: STANDUP };
   assert.equal(matches(message), true);
-  const cases = [
+  const cases: [object, boolean][] = [
     [{}, true],
     [{ content: "Today\nx" }, true],
     [{ content: "## Today:\nx" }, true],
@@ -338,28 +373,28 @@ test("daily-card matches only root standups in the standups channel", () => {
     [{ audience: "agents" }, false],
   ];
   for (const [override, expected] of cases) assert.equal(matches({ ...message, ...override }), expected, JSON.stringify(override).slice(0, 80));
-  assert.equal(window[CLAIMS]({ ...message }), true);
-  assert.equal(window[CLAIMS]({ ...message, channelId: "other" }), false);
+  assert.equal(invoke(Reflect.get(window, CLAIMS), { ...message }), true);
+  assert.equal(invoke(Reflect.get(window, CLAIMS), { ...message, channelId: "other" }), false);
   run.dispose();
 });
 
 test("daily-card views: plain text, host Markdown, Linear previews, hidden previews and non-standups", async () => {
-  const opened = [];
-  const Markdown = ({ content, openLink }) => h("div", { "data-md": "", onClick: () => openLink?.("x") }, content);
+  const opened: string[] = [];
+  const Markdown = ({ content, openLink }: { content: string; openLink?: (url: string) => boolean }) => h("div", { "data-md": "", onClick: () => openLink?.("x") }, content);
   const { run } = cardHost();
   const Card = run.contributions["daily-card"].component;
-  const open = (url) => { opened.push(url); return true; };
+  const open = (url: string) => { opened.push(url); return true; };
 
   const plain = await render(h(Card, { message: { channelId: DAILY, content: STANDUP }, open }));
   snapshot("card: plain text", plain.html());
   assert.equal(plain.container.querySelectorAll(".el-ticket").length, 2, "linked issues only, without Linear");
-  assert.equal(plain.container.querySelector(".el-blocked strong").textContent, "Blockers");
-  const toggle = plain.container.querySelector("aside button");
+  assert.equal(present(plain.container.querySelector(".el-blocked strong")).textContent, "Blockers");
+  const toggle = present(plain.container.querySelector("aside button"));
   assert.equal(toggle.getAttribute("aria-expanded"), "false");
   await click(toggle);
   assert.equal(toggle.getAttribute("aria-expanded"), "true");
   snapshot("card: plain text, expanded", plain.html());
-  const anchor = plain.container.querySelector(".el-ticket a");
+  const anchor = present(plain.container.querySelector(".el-ticket a"));
   const event = new window.MouseEvent("click", { bubbles: true, cancelable: true });
   await act(async () => anchor.dispatchEvent(event));
   assert.deepEqual(opened, ["https://linear.app/acme/issue/DEV-1"]);
@@ -374,15 +409,15 @@ test("daily-card views: plain text, host Markdown, Linear previews, hidden previ
   const MdCard = md.run.contributions["daily-card"].component;
   const marked = await render(h(MdCard, { message: { channelId: DAILY, content: STANDUP }, open }));
   snapshot("card: host Markdown", marked.html());
-  assert.match(marked.container.querySelector("[data-md]").textContent, /\[DEV-1\]\(https:\/\/linear\.app\/acme\/issue\/DEV-1\/ship-it\)/);
-  assert.match(marked.container.querySelector("[data-md]").textContent, /^Ship DEV-1 .*\n- Pair on DEV-2$/);
+  assert.match(present(marked.container.querySelector("[data-md]")).textContent, /\[DEV-1\]\(https:\/\/linear\.app\/acme\/issue\/DEV-1\/ship-it\)/);
+  assert.match(present(marked.container.querySelector("[data-md]")).textContent, /^Ship DEV-1 .*\n- Pair on DEV-2$/);
 
   // Linear installed: its preview component also draws bare keys.
-  const IssuePreview = ({ id, workspaces }) => h("span", { "data-preview": id }, id + " in " + JSON.stringify(workspaces));
-  await act(async () => { window[PREVIEW] = IssuePreview; window.dispatchEvent(new window.Event(CHANGED)); });
+  const IssuePreview = ({ id, workspaces }: { id: string; workspaces: unknown }) => h("span", { "data-preview": id }, id + " in " + JSON.stringify(workspaces));
+  await act(async () => { Reflect.set(window, PREVIEW, IssuePreview); window.dispatchEvent(new window.Event(CHANGED)); });
   snapshot("card: with Linear preview", marked.html());
-  assert.deepEqual([...marked.container.querySelectorAll("[data-preview]")].map((el) => el.dataset.preview), ["DEV-1", "DEV-2", "DEV-3"]);
-  await act(async () => { delete window[PREVIEW]; window.dispatchEvent(new window.Event(CHANGED)); });
+  assert.deepEqual([...marked.container.querySelectorAll("[data-preview]")].map(html).map((el) => el.dataset.preview), ["DEV-1", "DEV-2", "DEV-3"]);
+  await act(async () => { Reflect.deleteProperty(window, PREVIEW); window.dispatchEvent(new window.Event(CHANGED)); });
   assert.equal(marked.container.querySelectorAll("[data-preview]").length, 0);
   await marked.unmount();
 
@@ -405,7 +440,9 @@ test("daily-card views: plain text, host Markdown, Linear previews, hidden previ
 });
 
 // ---- composer accessory ----------------------------------------------------------------------------------------
-function formHost({ navigation = { open(target) { navigation.opened = target; } }, Workspace } = {}) {
+/** Buzz's navigation as the composer tests fake it: open records its target. */
+type Navigation = { open(target: unknown): void; opened?: unknown };
+function formHost({ navigation = { open(target: unknown) { present(navigation).opened = target; } }, Workspace }: { navigation?: Navigation | null; Workspace?: unknown } = {}) {
   const session = makeSession({ channels: [{ id: DAILY, name: "team-daily", members: ["pk-ana"] }, { id: "c2", name: "random", members: ["pk-ana"] }] });
   const connection = { status: "ready", scope: "scope-a", session };
   const run = activate({ relay: relayFor(connection), navigation, Workspace });
@@ -418,7 +455,7 @@ test("daily-form: only in the standups channel's composer", async () => {
   assert.equal(Form({ session, scope: "scope-a", channelId: "c2" }), null);
   assert.equal(Form({ session, scope: "scope-a", channelId: DAILY, threadRootId: "root" }), null);
   assert.equal(Form({ session, scope: "scope-a", channelId: "" }), null);
-  const el = Form({ session, scope: "scope-a", channelId: DAILY });
+  const el = present(Form({ session, scope: "scope-a", channelId: DAILY }));
   assert.equal(el.key, "scope-a" + DAILY);
   run.dispose();
 });
@@ -427,30 +464,30 @@ test("daily-form: Check in, Check out and Today buttons; the check-in form posts
   const { session, run, Form, navigation } = formHost();
   const view = await render(h(Form, { session, scope: "scope-a", channelId: DAILY }));
   snapshot("form: buttons", view.html());
-  const buttons = [...view.container.querySelectorAll(".el-daily-tools > button")];
-  assert.deepEqual(buttons.map((b) => b.querySelector("strong").textContent), ["Check in", "Check out", "Today"]);
+  const buttons = [...view.container.querySelectorAll(".el-daily-tools > button")].map(button);
+  assert.deepEqual(buttons.map((b) => present(b.querySelector("strong")).textContent), ["Check in", "Check out", "Today"]);
   assert.deepEqual(buttons.map((b) => b.className), ["el-action el-primary", "el-action", "el-action"]);
   assert.deepEqual(buttons.map((b) => b.title), ["Share your plan and blockers", "Mark your day complete", "See who has checked in"]);
 
   await click(buttons[2]);
-  assert.deepEqual(navigation.opened, { version: 1, kind: "page", pluginId: "enrichlayer.standups", pageId: "daily" });
+  assert.deepEqual(present(navigation).opened, { version: 1, kind: "page", pluginId: "enrichlayer.standups", pageId: "daily" });
 
   await click(buttons[0]);
-  const dialog = view.container.querySelector("dialog");
+  const dialog = present(view.container.querySelector("dialog"));
   assert.equal(dialog.hasAttribute("open"), true);
   snapshot("form: check-in dialog", view.html());
-  const post = byText(view.container, "footer button", "Post to");
+  const post = button(byText(view.container, "footer button", "Post to"));
   assert.equal(post.disabled, true);
-  const [today, since, blockers] = view.container.querySelectorAll("textarea");
+  const [today, since, blockers] = [...view.container.querySelectorAll("textarea")];
   await act(async () => setValue(today, "  Ship the roster\n## Today"));
   await act(async () => setValue(blockers, "x"));
   await click(post);
-  assert.equal(view.container.querySelector("[role=alert]").textContent, "Remove repeated section headings from your answers.");
+  assert.equal(present(view.container.querySelector("[role=alert]")).textContent, "Remove repeated section headings from your answers.");
   snapshot("form: heading error", view.html());
   await act(async () => setValue(today, "  Ship the roster  "));
   assert.equal(view.container.querySelector("[role=alert]"), null, "typing clears the error");
   await act(async () => setValue(blockers, ""));
-  const none = byText(view.container, "dialog button", "No blockers");
+  const none = button(byText(view.container, "dialog button", "No blockers"));
   await click(none);
   assert.equal(blockers.value, "None");
   assert.equal(none.disabled, true);
@@ -469,7 +506,7 @@ test("daily-form: Check in, Check out and Today buttons; the check-in form posts
   await click(post);
   await flush();
   assert.deepEqual(session.sent.at(-1), [DAILY, "**Today**\nPlan\n\n**Blockers**\nNone"]);
-  assert.equal(view.container.querySelector("[role=alert]").textContent, "Couldn’t confirm delivery. Check the channel before retrying.");
+  assert.equal(present(view.container.querySelector("[role=alert]")).textContent, "Couldn’t confirm delivery. Check the channel before retrying.");
   snapshot("form: delivery error", view.html());
   assert.equal(dialog.hasAttribute("open"), true);
   session.fail = false;
@@ -481,11 +518,11 @@ test("daily-form: Check in, Check out and Today buttons; the check-in form posts
   snapshot("form: check-out dialog", view.html());
   assert.equal(view.container.querySelector("textarea"), null);
   const send = session.messages.send;
-  let delivered;
-  session.messages.send = (...args) => new Promise((resolve) => { delivered = () => resolve(send(...args)); });
+  let delivered: () => void = () => {};
+  session.messages.send = (...args: string[]) => new Promise((resolve) => { delivered = () => resolve(send(...args)); });
   await click(byText(view.container, "footer button", "Post to"));
   snapshot("form: posting", view.html());
-  assert.equal(byText(view.container, "footer button", "Posting…").disabled, true);
+  assert.equal(button(byText(view.container, "footer button", "Posting…")).disabled, true);
   assert.deepEqual(buttons.map((b) => b.disabled), [true, true, true]);
   const cancel = new window.Event("cancel", { cancelable: true });
   await act(async () => dialog.dispatchEvent(cancel));
@@ -519,14 +556,14 @@ test("daily-form: refuses to post after the channel changes, and hides Today wit
   await click(byText(view.container, "footer button", "Post to"));
   await flush();
   assert.deepEqual(session.sent, []);
-  assert.equal(view.container.querySelector("[role=alert]").textContent, "Couldn’t confirm delivery. Check the channel before retrying.");
+  assert.equal(present(view.container.querySelector("[role=alert]")).textContent, "Couldn’t confirm delivery. Check the channel before retrying.");
   await view.unmount();
   run.dispose();
 });
 
 // ---- page --------------------------------------------------------------------------------------------------------
-const at = (minutesAgo) => NOW - minutesAgo * 60;
-const ev = (id, pubkey, content, created_at, { kind = 9, tags = [], channel = DAILY } = {}) =>
+const at = (minutesAgo: number) => NOW - minutesAgo * 60;
+const ev = (id: string, pubkey: string, content: string, created_at: number, { kind = 9, tags = [], channel = DAILY }: { kind?: number; tags?: readonly (readonly string[])[]; channel?: string } = {}) =>
   ({ id, pubkey, content, kind, created_at, tags: [["h", channel], ...tags] });
 const TEAM_EVENTS = [
   ev("e1", "pk-ana", "**Today**\nShip the roster\n\n**Blockers**\nNone", at(180)),
@@ -557,10 +594,11 @@ const PROFILES = new Map([
   ["pk-bot", { name: "Standup Bot", isAgent: true }],
 ]);
 
-function pageHost({ channels, read, connection: overrides = {}, runCommand, Workspace } = {}) {
+function pageHost({ channels, read, connection: overrides = {}, runCommand, Workspace }:
+  { channels?: readonly Channel[]; read?: (filters: unknown, options: unknown) => Promise<readonly Event[]>; connection?: object; runCommand?: (id: string) => unknown; Workspace?: unknown } = {}) {
   const session = makeSession({ channels: channels ?? [{ id: DAILY, name: "team-daily", members: MEMBERS }], profiles: PROFILES, read });
   const connection = { status: "ready", scope: "wss://relay.example:pk-ana", session, ...overrides };
-  const host = { runCommand: async (id) => { host.ran = id; return runCommand ? runCommand(id) : null; } };
+  const host: { runCommand: (id: string) => Promise<unknown>; ran?: string } = { runCommand: async (id: string) => { host.ran = id; return runCommand ? runCommand(id) : null; } };
   const run = activate({ relay: relayFor(connection), navigation: { open() {} }, host, Workspace });
   return { session, connection, run, Page: run.pages.daily.component, host };
 }
@@ -585,65 +623,65 @@ test("page: disconnected, and choosing a channel", async () => {
     { id: "c-outside", name: "outside", members: ["pk-zed"] },
   ];
   const before = changes;
-  const host = pageHost({ channels, Workspace: (props) => h("div", { "data-workspace": JSON.stringify({ ...props, session: undefined }) }) });
+  const host = pageHost({ channels, Workspace: (props: Props) => h("div", { "data-workspace": JSON.stringify({ ...props, session: undefined }) }) });
   const view = await render(h(host.Page));
   snapshot("page: channel picker", view.html());
   assert.deepEqual([...view.container.querySelectorAll("option")].map((o) => o.value), ["", "c-design", "c-joined", "c-stream"]);
   assert.equal(host.session.ensured, 1);
   const message = { channelId: "c-design", content: "Today\nx" };
-  assert.equal(host.run.contributions["daily-card"].matches(message), false);
+  assert.equal(present(present(host.run.contributions["daily-card"]).matches)(message), false);
   await act(async () => setValue(view.container.querySelector("select"), "c-design"));
   await flush();
   assert.equal(localStorage.getItem("enrichlayer.standups.channel:wss://relay.example:pk-ana"), "c-design");
   assert.equal(changes, before + 2);
-  assert.equal(host.run.contributions["daily-card"].matches(message), true);
+  assert.equal(present(present(host.run.contributions["daily-card"]).matches)(message), true);
   snapshot("page: chosen channel", view.html());
-  assert.equal(view.container.querySelector(".el-summary strong").textContent, "0 / 1 checked in");
+  assert.equal(present(view.container.querySelector(".el-summary strong")).textContent, "0 / 1 checked in");
   await act(async () => setValue(view.container.querySelector("select"), "c-joined"));
   await flush();
   snapshot("page: chosen channel, members unknown", view.html());
-  assert.equal(view.container.querySelector("[role=status]").textContent, "Roster unavailable");
+  assert.equal(present(view.container.querySelector("[role=status]")).textContent, "Roster unavailable");
   await view.unmount();
   host.run.dispose();
   localStorage.clear();
 });
 
 test("page: team status loading, with posts, filtered and unavailable", async () => {
-  let release;
-  const gate = new Promise((resolve) => { release = resolve; });
-  const workspaces = [];
-  let Form;
-  const Workspace = (props) => { workspaces.push(props); return Form ? h(Form, { session: props.session, scope: props.scope, channelId: props.target.channelId }) : null; };
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const workspaces: Props[] = [];
+  let Form: Registered["component"] | undefined;
+  const Workspace = (props: Props & { session?: unknown; scope?: unknown; target: { channelId: string } }) => { workspaces.push(props); return Form ? h(Form, { session: props.session, scope: props.scope, channelId: props.target.channelId }) : null; };
   const host = pageHost({ read: async () => { await gate; return TEAM_EVENTS; }, Workspace });
-  Form = host.run.contributions["daily-form"].component;
+  Form = present(host.run.contributions["daily-form"]).component;
   const view = await render(h(host.Page));
   snapshot("page: loading posts", view.html());
-  assert.equal(view.container.querySelector("[role=status]").textContent, "Loading posts…");
+  assert.equal(present(view.container.querySelector("[role=status]")).textContent, "Loading posts…");
   assert.deepEqual(host.session.ensuredProfiles, MEMBERS);
   assert.deepEqual(host.session.reads[0], [[{ kinds: [9, 40002, 40003, 5], "#h": [DAILY], since: NOW - 27 * 3600, limit: 200 }], { fresh: true }]);
   release();
   await flush();
   snapshot("page: team status", view.html(), { clock: true });
-  assert.equal(view.container.querySelector(".el-summary strong").textContent, "3 / 4 checked in");
+  assert.equal(present(view.container.querySelector(".el-summary strong")).textContent, "3 / 4 checked in");
   assert.deepEqual([...view.container.querySelectorAll(".el-summary span")].map((s) => s.textContent), ["1 checked out", "2 reported blockers"]);
   assert.deepEqual([...view.container.querySelectorAll(".el-alert")].map((a) => a.textContent),
     ["Ben Okafor · Waiting on staging access", "Dev Patel · Need design sign-off"]);
-  assert.equal(view.container.querySelector(".el-roster > small").textContent, "Channel members · Local day · Buzz only");
+  assert.equal(present(view.container.querySelector(".el-roster > small")).textContent, "Channel members · Local day · Buzz only");
   // The viewer has checked in: the composer offers an update and no Today button.
   assert.deepEqual([...view.container.querySelectorAll(".el-daily-tools > button strong")].map((s) => s.textContent), ["Update standup", "Check out"]);
-  assert.deepEqual(workspaces.at(-1).target, { channelId: DAILY });
-  assert.equal(workspaces.at(-1).id, "el-standups-" + DAILY);
-  assert.equal(workspaces.at(-1).label, "team-daily");
+  assert.deepEqual(present(workspaces.at(-1)).target, { channelId: DAILY });
+  assert.equal(present(workspaces.at(-1)).id, "el-standups-" + DAILY);
+  assert.equal(present(workspaces.at(-1)).label, "team-daily");
 
   await click(byText(view.container, ".el-summary button", "View team"));
   snapshot("page: team status expanded", view.html(), { clock: true });
-  const rows = [...view.container.querySelectorAll(".el-roster article")];
-  assert.deepEqual(rows.map((r) => [r.dataset.elState, r.querySelector("strong").textContent]),
+  const rows = [...view.container.querySelectorAll(".el-roster article")].map(html);
+  assert.deepEqual(rows.map((r) => [r.dataset.elState, present(r.querySelector("strong")).textContent]),
     [["blocked", "Ben Okafor"], ["blocked", "Dev Patel"], ["in", "Ana Reyes (you)"], ["missing", "Cleo"]]);
-  assert.deepEqual(rows.map((r) => r.querySelector(".el-avatar").textContent), ["BO", "DP", "AR", "C"]);
-  assert.deepEqual(rows.map((r) => r.querySelector("small").textContent), ["Europe/London", "Asia/Kolkata", "America/New York", "Zone unknown"]);
+  assert.deepEqual(rows.map((r) => present(r.querySelector(".el-avatar")).textContent), ["BO", "DP", "AR", "C"]);
+  assert.deepEqual(rows.map((r) => present(r.querySelector("small")).textContent), ["Europe/London", "Asia/Kolkata", "America/New York", "Zone unknown"]);
   assert.deepEqual(rows.map((r) => r.querySelectorAll("time").length), [2, 1, 1, 0]);
-  assert.equal(rows[0].querySelector("time").getAttribute("datetime"), new Date((at(120)) * 1000).toISOString());
+  assert.equal(present(rows[0].querySelector("time")).getAttribute("datetime"), new Date((at(120)) * 1000).toISOString());
 
   await act(async () => setValue(view.container.querySelector("input[type=search]"), "  DEV "));
   assert.deepEqual([...view.container.querySelectorAll(".el-roster article strong")].map((s) => s.textContent), ["Dev Patel"]);
@@ -670,14 +708,14 @@ test("page: team status loading, with posts, filtered and unavailable", async ()
   const failed = await render(h(broken.Page));
   await flush();
   snapshot("page: roster unavailable", failed.html());
-  assert.equal(failed.container.querySelector("[role=status]").textContent, "Roster unavailable");
+  assert.equal(present(failed.container.querySelector("[role=status]")).textContent, "Roster unavailable");
   await failed.unmount();
   broken.run.dispose();
 
   const full = pageHost({ read: async () => Array.from({ length: 200 }, (_, i) => ev("p" + i, "pk-zed", "hi", at(1))) });
   const partial = await render(h(full.Page));
   await flush();
-  assert.equal(partial.container.querySelector(".el-roster > small").textContent, "Channel members · Local day · Buzz only · Partial coverage");
+  assert.equal(present(partial.container.querySelector(".el-roster > small")).textContent, "Channel members · Local day · Buzz only · Partial coverage");
   await click(byText(partial.container, ".el-summary button", "View team"));
   snapshot("page: partial coverage expanded", partial.html());
   await partial.unmount();
@@ -702,41 +740,42 @@ test("page: Control Panel roster for the managed community", async () => {
     ev("m2", "pk-ben", "**Today**\nMore\n\n**Blockers**\nNone", at(150)),
     ev("m3", "pk-zed", "**Checked out**", at(2)),
   ];
-  let answer = JSON.stringify(PANEL);
-  let release;
-  const gate = new Promise((resolve) => { release = resolve; });
+  let answer: string | null = JSON.stringify(PANEL);
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
   const host = pageHost({ connection: { scope: MANAGED_SCOPE }, read: async () => events, runCommand: async () => { await gate; return answer; } });
   const view = await render(h(host.Page));
   snapshot("managed: loading", view.html());
-  assert.equal(view.container.querySelector("[role=status]").textContent, "Loading Control Panel…");
+  assert.equal(present(view.container.querySelector("[role=status]")).textContent, "Loading Control Panel…");
   assert.equal(host.host.ran, "standup-roster");
   assert.ok(host.run.keys.has("host"));
   release();
   await flush();
   snapshot("managed: roster", view.html(), { clock: true });
   // The Control Panel's rows decide check-in and check-out; Buzz posts only add a newer blocker.
-  assert.equal(view.container.querySelector(".el-summary strong").textContent, "2 / 3 checked in");
+  assert.equal(present(view.container.querySelector(".el-summary strong")).textContent, "2 / 3 checked in");
   assert.deepEqual([...view.container.querySelectorAll(".el-summary span")].map((s) => s.textContent), ["1 checked out", "2 reported blockers"]);
-  assert.equal(view.container.querySelector(".el-roster > small").textContent, "Control Panel · Required team · 2026-12-05 UTC · Buzz + Slack · Partial coverage");
+  assert.equal(present(view.container.querySelector(".el-roster > small")).textContent, "Control Panel · Required team · 2026-12-05 UTC · Buzz + Slack · Partial coverage");
   await click(byText(view.container, ".el-summary button", "View team"));
   snapshot("managed: roster expanded", view.html(), { clock: true });
   await view.unmount();
   host.run.dispose();
 
-  for (const [name, reply] of [
+  const failures: [string, string | null][] = [
     ["wrong channel", JSON.stringify({ ...PANEL, channel: "other" })],
     ["stale date", JSON.stringify({ ...PANEL, date: "2026-12-04" })],
     ["no rows", JSON.stringify({ ...PANEL, rows: null })],
     ["not JSON", "oops"],
     ["no output", null],
-  ]) {
+  ];
+  for (const [name, reply] of failures) {
     answer = reply;
     const failing = pageHost({ connection: { scope: MANAGED_SCOPE }, read: async () => [], runCommand: () => answer });
     const failed = await render(h(failing.Page));
     await flush();
     // Control Panel unavailable: the channel's members stand in, and the caption says so.
     assert.equal(failed.container.querySelector("[role=status]"), null, name);
-    assert.equal(failed.container.querySelector(".el-roster > small").textContent,
+    assert.equal(present(failed.container.querySelector(".el-roster > small")).textContent,
       "Channel members. The required roster from Control Panel is unavailable.", name);
     if (name === "not JSON") snapshot("managed: unavailable", failed.html());
     await failed.unmount();
@@ -759,7 +798,7 @@ test("page: Control Panel roster for the managed community", async () => {
   const plain = await render(h(ordinary.Page));
   await flush();
   assert.equal(ordinary.host.ran, undefined);
-  assert.equal(plain.container.querySelector(".el-roster > small").textContent, "Channel members · Local day · Buzz only");
+  assert.equal(present(plain.container.querySelector(".el-roster > small")).textContent, "Channel members · Local day · Buzz only");
   await plain.unmount();
   ordinary.run.dispose();
   localStorage.clear();
