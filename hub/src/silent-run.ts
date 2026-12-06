@@ -1,4 +1,4 @@
-// Silent updates (macOS, see "Silent updates" in index.ts). Buzz's own update checker is off by default for team
+// Silent updates (macOS, see silent-constants.ts). Buzz's own update checker is off by default for team
 // plugins (manifest updates.defaultEnabled false; a person can turn it back on per plugin), so Buzz rarely offers
 // these updates; EL Hub does, through its own notifications. A full run 15 s after EL Hub starts and on Check for
 // updates, Update and Update all; every 5 minutes a policy check that runs buzzodz only when the policy or an

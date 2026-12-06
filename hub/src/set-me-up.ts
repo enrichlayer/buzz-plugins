@@ -6,7 +6,7 @@ import { settledText } from "./approve";
 import { INSTALL_HINT } from "./catalog";
 import { actionIcon, button } from "./controls";
 import { errText } from "./diagnostics";
-import { createSignal } from "./runtime";
+import { createSignal, stopAll } from "./runtime";
 import { updateStepOutcome } from "./silent-updates";
 import { progressText, readStatus, setupQueue, stepLabel } from "./status";
 
@@ -49,7 +49,7 @@ export function createSetMeUp({ hub, store, silent, updates, buzz }: HubApp) {
   function waitForRemoval(id: string) {
     return new Promise<RemovalEnd>((resolve) => {
       const stops: (() => void)[] = [];
-      const done = (value: RemovalEnd) => { for (const s of stops.splice(0)) { try { s(); } catch {} } removeChoice = undefined; resolve(value); };
+      const done = (value: RemovalEnd) => { stopAll(stops.splice(0)); removeChoice = undefined; resolve(value); };
       removeChoice = done;
       const check = () => { if (readStatus(getInstaller(), id) === "absent") done("removed"); };
       try { const off = getInstaller()?.subscribeInstallationStatus?.(id, check); if (typeof off === "function") stops.push(off); } catch {}

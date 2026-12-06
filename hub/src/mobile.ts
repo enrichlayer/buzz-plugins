@@ -1,4 +1,6 @@
+import type { Fields } from "./types";
 import { yn } from "./format";
+import { parseScopeMap, scopeMapText } from "./scope-map";
 import { isFields } from "./types";
 
 // ---- Mobile: whether this person's Buzz mobile app ever registered for notifications here ----
@@ -81,14 +83,8 @@ export function nextMobileSeen(kept: number | null, read: MobileRead | null | un
  * MOBILE_CLOCK_SKEW_SECONDS after now (kept while the desktop clock ran ahead) counts as absent.
  */
 export function readMobileSeen(raw: string | null, scope: string, now: number) {
-  try {
-    const all = JSON.parse(raw ?? "null");
-    const entry = isFields(all) && !Array.isArray(all) ? all[scope] : null;
-    const seenAt = parseMobileEntry(entry)?.seenAt ?? null;
-    return seenAt !== null && seenAt <= Math.floor(now / 1000) + MOBILE_CLOCK_SKEW_SECONDS ? seenAt : null;
-  } catch {
-    return null;
-  }
+  const seenAt = parseMobileEntry(parseScopeMap(raw)[scope])?.seenAt ?? null;
+  return seenAt !== null && seenAt <= Math.floor(now / 1000) + MOBILE_CLOCK_SKEW_SECONDS ? seenAt : null;
 }
 
 /**
@@ -96,16 +92,12 @@ export function readMobileSeen(raw: string | null, scope: string, now: number) {
  * keeps the 8 most recently used scopes.
  */
 export function writeMobileSeen(raw: string | null, scope: string, seenAt: number | null, now: number) {
-  let all: Record<string, unknown> = {};
-  try {
-    const parsed = JSON.parse(raw ?? "null");
-    if (isFields(parsed) && !Array.isArray(parsed)) all = parsed;
-  } catch {}
+  const all = parseScopeMap(raw);
   if (seenAt === null) delete all[scope];
   else all[scope] = { seenAt, at: now };
-  const lastUse = (v: unknown) => (isFields(v) && typeof v.at === "number" && Number.isFinite(v.at) ? v.at : 0);
-  const kept = Object.entries(all).filter(([, v]) => parseMobileEntry(v)).sort(([, a], [, b]) => lastUse(b) - lastUse(a)).slice(0, 8);
-  return JSON.stringify(Object.fromEntries(kept));
+  const isMobileEntry = (v: unknown): v is Fields => parseMobileEntry(v) !== null;
+  const lastUse = (v: Fields) => (typeof v.at === "number" && Number.isFinite(v.at) ? v.at : 0);
+  return scopeMapText(all, isMobileEntry, lastUse);
 }
 
 // Teammates see only whether someone has ever used the mobile app, never when: the report still carries

@@ -1,4 +1,4 @@
-// Team status: who on the team is set up, from the reports every EL Hub publishes (see "Team status" in index.ts).
+// Team status: who on the team is set up, from the reports every EL Hub publishes (see status-report.ts).
 import type { FunctionComponent, ComponentType, ReactNode } from "react";
 import type { ReadFilter, RelayFilter } from "./report";
 import type { HubApp } from "./runtime";

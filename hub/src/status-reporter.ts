@@ -1,5 +1,5 @@
-// Team status reporter: publishes this person's install states to the relay (see "Team status" in index.ts), with
-// the UTC day their mobile app last registered for notifications (see "Mobile") and their last Linear check (see "Linear").
+// Team status reporter: publishes this person's install states to the relay (see status-report.ts), with
+// the UTC day their mobile app last registered for notifications (mobile.ts) and their last Linear check (linear.ts).
 import type { BuzzServices } from "./buzz-services";
 import type { ReportOutcome } from "./diagnostics";
 import type { MobileRead, MobileReadRecord } from "./mobile";
@@ -13,10 +13,9 @@ import { errText } from "./diagnostics";
 import { LINEAR_KEY, nextLinearSeen, readLinearSeen, writeLinearSeen } from "./linear";
 import { MOBILE_KEY, MOBILE_LEASE_KIND, MOBILE_READ_GAP_MS, MOBILE_READ_LIMIT, MOBILE_READ_TIMEOUT_MS, mobileLeaseSummary, nextMobileSeen, readMobileSeen, writeMobileSeen } from "./mobile";
 import { buildStatusPayload } from "./payload";
-import { confirmSend, readConfirmed } from "./report";
+import { confirmSend, landedAnyway, readConfirmed } from "./report";
 import { readStored, service, writeStored } from "./runtime";
 import { REPORT_DEBOUNCE_MS, REPORT_KEY, STATUS_D, STATUS_KIND, isHex } from "./status-report";
-import { isFields } from "./types";
 
 /** The reporter's last outcome and mobile read, for Diagnostics. */
 export interface StatusReporter {
@@ -57,25 +56,16 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
       await confirmSend(outbox, input);
     } catch (error) {
       // As coding/plugin.js does: a send whose confirmation was lost may still have landed. Look it up once.
-      let landed = false;
-      // confirmSend rejects with the sent event's id attached (eventId).
-      const eventId = isFields(error) ? error.eventId : undefined;
-      if (isHex(eventId)) {
-        try {
-          const found = await readConfirmed(session, [{ ids: [eventId], kinds: [STATUS_KIND], authors: [viewer], limit: 1 }]);
-          landed = (found ?? []).some((e) => e?.id === eventId && e.pubkey === viewer && e.content === input.content);
-        } catch {}
-      }
-      if (!landed) return setReport("failed", now, errText(error));
+      if (!(await landedAnyway(session, viewer, error, input.content))) return setReport("failed", now, errText(error));
     }
     writeStored(REPORT_KEY, () => writeLastReport(raw, scope, key, now));
     setReport("sent", now);
   }
-  // Mobile (see "Mobile"): reads this person's own push leases at most every MOBILE_READ_GAP_MS and returns
+  // Mobile (mobile.ts): reads this person's own push leases at most every MOBILE_READ_GAP_MS and returns
   // the kept time (unix seconds) or null. mobileRead is the last read, for Diagnostics. Never throws.
   // Kept per community key and identity only: without a community key nothing is read or kept, so two
   // communities can never share a value.
-  // Linear (see "Linear"): the later of the kept result and this window's readiness observation, kept per relay
+  // Linear (linear.ts): the later of the kept result and this window's readiness observation, kept per relay
   // scope (`origin:viewer`, the one the Linear plugin records under). Never throws.
   function readLinear(now: number) {
     const scope = relayScope()?.scope;
@@ -148,7 +138,7 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
       });
     } catch {}
     const t = setInterval(() => scheduleReport(0), REMINDER_CHECK_MS); // re-send once the 24h mark passes
-    // A Linear check finished (see "Linear"); the report goes out only when its state changed.
+    // A Linear check finished (linear.ts); the report goes out only when its state changed.
     const readinessChanged = () => scheduleReport();
     try { globalThis.addEventListener?.("el-readiness-changed", readinessChanged); } catch {}
     return () => {

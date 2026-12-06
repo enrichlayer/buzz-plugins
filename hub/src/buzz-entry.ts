@@ -1,6 +1,7 @@
-import type { BuzzEntry, Fields, LastReport, RelayEvent, ReportPluginEntry, SilentResult, StatusPayload, StatusReport } from "./types";
+import type { BuzzEntry, LastReport, RelayEvent, ReportPluginEntry, SilentResult, StatusPayload, StatusReport } from "./types";
 import { parseLinearEntry } from "./linear";
 import { MOBILE_CLOCK_SKEW_SECONDS, mobileDay, parseMobileEntry } from "./mobile";
+import { parseScopeMap, scopeMapText } from "./scope-map";
 import { ARCHIVED_KIND, REPORT_REFRESH_MS, ROSTER_KIND, STATUS_D, STATUS_KIND, isHex, isReportState } from "./status-report";
 import { isUpdateVerdict, shortRevision } from "./update-state";
 import { isFields } from "./types";
@@ -49,25 +50,15 @@ export function publishDue(last: LastReport | null, key: string, now: number) {
 
 /** Last publish for one community and identity, from the stored map; null when absent or unreadable. */
 export function readLastReport(raw: string | null, scope: string): LastReport | null {
-  try {
-    const all = JSON.parse(raw ?? "null");
-    const entry = isFields(all) && !Array.isArray(all) ? all[scope] : null;
-    return isFields(entry) && typeof entry.key === "string" ? { key: entry.key, at: Number(entry.at) } : null;
-  } catch {
-    return null;
-  }
+  const entry = parseScopeMap(raw)[scope];
+  return isFields(entry) && typeof entry.key === "string" ? { key: entry.key, at: Number(entry.at) } : null;
 }
 
 /** The stored map with this scope's last publish set; keeps the 8 most recent scopes. */
 export function writeLastReport(raw: string | null, scope: string, key: string, at: number) {
-  let all: Record<string, unknown> = {};
-  try {
-    const parsed = JSON.parse(raw ?? "null");
-    if (isFields(parsed) && !Array.isArray(parsed)) all = parsed;
-  } catch {}
+  const all = parseScopeMap(raw);
   all[scope] = { key, at };
-  const kept = Object.entries(all).filter((entry): entry is [string, Fields] => isFields(entry[1])).sort(([, a], [, b]) => Number(b.at) - Number(a.at)).slice(0, 8);
-  return JSON.stringify(Object.fromEntries(kept));
+  return scopeMapText(all, isFields, (entry) => Number(entry.at));
 }
 
 /** One reported plugin entry (v1 string or v2 object) as { state, revision?, update?, latest? }, or null. */

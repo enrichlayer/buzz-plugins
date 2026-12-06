@@ -75,7 +75,7 @@ var REMINDER_CHECK_MS = 36e5;
 /** Dock icon: the Enrich Layer logomark on a dark tile, as an SVG data URL (the pages API takes data:image URLs only). */
 var DOCK_ICON = "data:image/svg+xml," + encodeURIComponent("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect width=\"64\" height=\"64\" rx=\"14\" fill=\"#282828\"/><svg x=\"12\" y=\"10\" width=\"40\" height=\"44\" viewBox=\"6 3 40 44\"><polygon points=\"7.261 18.9527 32.827 14.916 15.2552 12.7424 7.261 18.9527\" fill=\"#688466\"/><polygon points=\"7.2611 12.2248 7.261 18.9527 15.2552 12.7424 7.2611 12.2248\" fill=\"#597358\"/><polygon points=\"15.2552 12.7424 32.827 14.916 36.8637 4.1514 15.2552 12.7424\" fill=\"#8eaa8c\"/><polygon points=\"7.261 32.7449 26.0991 32.0721 13.1011 27.2819 7.261 32.7449\" fill=\"#688466\"/><polygon points=\"7.2611 25.3442 7.261 32.7449 13.1011 27.2819 7.2611 25.3442\" fill=\"#597358\"/><polygon points=\"13.1011 27.2819 26.0991 32.0721 30.1358 19.9619 13.1011 27.2819\" fill=\"#8eaa8c\"/><polygon points=\"30.1357 19.9621 7.2611 25.3442 13.1011 27.2819 30.1357 19.9621\" fill=\"#769174\"/><polygon points=\"7.2611 12.2248 15.2552 12.7424 36.8635 4.1514 7.2611 12.2248\" fill=\"#769174\"/><polygon points=\"7.261 45.8643 32.827 45.8643 15.2552 41.4196 7.261 45.8643\" fill=\"#688466\"/><polygon points=\"7.2612 39.1364 7.261 45.8643 15.2552 41.4196 7.2612 39.1364\" fill=\"#597358\"/><polygon points=\"15.2552 41.4196 32.827 45.8643 36.8637 35.8046 15.2552 41.4196\" fill=\"#8eaa8c\"/><polygon points=\"7.2612 39.1364 15.2552 41.4195 36.8637 35.8046 7.2612 39.1364\" fill=\"#769174\"/><path d=\"M44.9372,12.2248v6.7279l-12.1102-4.0367,4.0367-10.7646,8.0735,8.0735ZM26.0991,32.0721l18.8381.6728v-7.4007l-14.8014-5.3823-4.0367,12.1102ZM32.827,45.8643h12.1102v-6.7279l-8.0735-3.3317-4.0367,10.0596Z\" fill=\"#f3eee8\"/></svg></svg>");
 /**
-* Update and Update all go through requestUpdates (see "Updates" in apply). Buzz's queueUpdates refuses
+* Update and Update all go through requestUpdates (update-requests.ts). Buzz's queueUpdates refuses
 * tokens it still lists in its snapshot while a check runs, once a plugin's own check is over an hour
 * old, and after its provider is replaced, so requestUpdates reads fresh tokens, waits out a running
 * check, refreshes and retries once. Still behind: Buzz's own review at the team's freshly verified pin
@@ -808,6 +808,20 @@ function updateRefreshDue(snapshot, lastAttempt, now) {
 	const tried = Number(lastAttempt) || 0;
 	return now - Math.max(checked, tried > now ? 0 : tried) >= UPDATE_REFRESH_MS;
 }
+// src/scope-map.ts
+/** The stored map (raw JSON text) as an object; empty when raw is missing, unreadable or not a JSON object. */
+function parseScopeMap(raw) {
+	try {
+		const parsed = JSON.parse(raw ?? "null");
+		if (isFields(parsed) && !Array.isArray(parsed)) return parsed;
+	} catch {}
+	return {};
+}
+/** The map as JSON text, with only its entries that pass valid: the 8 with the highest time, highest first. */
+function scopeMapText(all, valid, time) {
+	const kept = Object.entries(all).filter((entry) => valid(entry[1])).sort(([, a], [, b]) => time(b) - time(a)).slice(0, 8);
+	return JSON.stringify(Object.fromEntries(kept));
+}
 // src/linear.ts
 var LINEAR_STATES = [
 	"connected",
@@ -836,16 +850,11 @@ function linearStateOf(observation) {
 }
 /** The kept Linear result for one relay scope as { state, checkedAt } (ms), or null; one dated after now counts as absent. */
 function readLinearSeen(raw, scope, now) {
-	try {
-		const all = JSON.parse(raw ?? "null");
-		const entry = isFields(all) && !Array.isArray(all) ? all[scope] : null;
-		return isLinearSeen(entry) && entry.checkedAt > 0 && entry.checkedAt <= now ? {
-			state: entry.state,
-			checkedAt: entry.checkedAt
-		} : null;
-	} catch {
-		return null;
-	}
+	const entry = parseScopeMap(raw)[scope];
+	return isLinearSeen(entry) && entry.checkedAt > 0 && entry.checkedAt <= now ? {
+		state: entry.state,
+		checkedAt: entry.checkedAt
+	} : null;
 }
 /** The later of the kept result and this window's observation (parseObservation), as { state, checkedAt } (ms), or null. */
 function nextLinearSeen(kept, observation) {
@@ -857,17 +866,12 @@ function nextLinearSeen(kept, observation) {
 }
 /** The stored map with this scope's result set; keeps the 8 most recently checked scopes. */
 function writeLinearSeen(raw, scope, seen) {
-	let all = {};
-	try {
-		const parsed = JSON.parse(raw ?? "null");
-		if (isFields(parsed) && !Array.isArray(parsed)) all = parsed;
-	} catch {}
+	const all = parseScopeMap(raw);
 	all[scope] = {
 		state: seen.state,
 		checkedAt: seen.checkedAt
 	};
-	const kept = Object.entries(all).filter((entry) => isLinearSeen(entry[1])).sort(([, a], [, b]) => b.checkedAt - a.checkedAt).slice(0, 8);
-	return JSON.stringify(Object.fromEntries(kept));
+	return scopeMapText(all, isLinearSeen, (entry) => entry.checkedAt);
 }
 var utcDate = (seconds) => (/* @__PURE__ */ new Date(seconds * 1e3)).toISOString().slice(0, 10);
 var LINEAR_UNKNOWN_TITLE = "Nothing reported about Linear. This is not a no: the person has not opened Linear's issue list since updating EL Hub, or their EL Hub is not installed or is older than 1.1.0.";
@@ -975,32 +979,23 @@ function nextMobileSeen(kept, read) {
 * MOBILE_CLOCK_SKEW_SECONDS after now (kept while the desktop clock ran ahead) counts as absent.
 */
 function readMobileSeen(raw, scope, now) {
-	try {
-		const all = JSON.parse(raw ?? "null");
-		const seenAt = parseMobileEntry(isFields(all) && !Array.isArray(all) ? all[scope] : null)?.seenAt ?? null;
-		return seenAt !== null && seenAt <= Math.floor(now / 1e3) + 600 ? seenAt : null;
-	} catch {
-		return null;
-	}
+	const seenAt = parseMobileEntry(parseScopeMap(raw)[scope])?.seenAt ?? null;
+	return seenAt !== null && seenAt <= Math.floor(now / 1e3) + 600 ? seenAt : null;
 }
 /**
 * The stored map with this scope's mobile time set (seenAt null: removed) and its last use (at, ms) set to now;
 * keeps the 8 most recently used scopes.
 */
 function writeMobileSeen(raw, scope, seenAt, now) {
-	let all = {};
-	try {
-		const parsed = JSON.parse(raw ?? "null");
-		if (isFields(parsed) && !Array.isArray(parsed)) all = parsed;
-	} catch {}
+	const all = parseScopeMap(raw);
 	if (seenAt === null) delete all[scope];
 	else all[scope] = {
 		seenAt,
 		at: now
 	};
-	const lastUse = (v) => isFields(v) && typeof v.at === "number" && Number.isFinite(v.at) ? v.at : 0;
-	const kept = Object.entries(all).filter(([, v]) => parseMobileEntry(v)).sort(([, a], [, b]) => lastUse(b) - lastUse(a)).slice(0, 8);
-	return JSON.stringify(Object.fromEntries(kept));
+	const isMobileEntry = (v) => parseMobileEntry(v) !== null;
+	const lastUse = (v) => typeof v.at === "number" && Number.isFinite(v.at) ? v.at : 0;
+	return scopeMapText(all, isMobileEntry, lastUse);
 }
 /** Text-only Details line (hub_get_team_status, the CLI) for a person whose report says their mobile app registered. */
 var MOBILE_DETAIL = "Mobile: yes (has used the Buzz mobile app with notifications on)";
@@ -1092,30 +1087,20 @@ function publishDue(last, key, now) {
 }
 /** Last publish for one community and identity, from the stored map; null when absent or unreadable. */
 function readLastReport(raw, scope) {
-	try {
-		const all = JSON.parse(raw ?? "null");
-		const entry = isFields(all) && !Array.isArray(all) ? all[scope] : null;
-		return isFields(entry) && typeof entry.key === "string" ? {
-			key: entry.key,
-			at: Number(entry.at)
-		} : null;
-	} catch {
-		return null;
-	}
+	const entry = parseScopeMap(raw)[scope];
+	return isFields(entry) && typeof entry.key === "string" ? {
+		key: entry.key,
+		at: Number(entry.at)
+	} : null;
 }
 /** The stored map with this scope's last publish set; keeps the 8 most recent scopes. */
 function writeLastReport(raw, scope, key, at) {
-	let all = {};
-	try {
-		const parsed = JSON.parse(raw ?? "null");
-		if (isFields(parsed) && !Array.isArray(parsed)) all = parsed;
-	} catch {}
+	const all = parseScopeMap(raw);
 	all[scope] = {
 		key,
 		at
 	};
-	const kept = Object.entries(all).filter((entry) => isFields(entry[1])).sort(([, a], [, b]) => Number(b.at) - Number(a.at)).slice(0, 8);
-	return JSON.stringify(Object.fromEntries(kept));
+	return scopeMapText(all, isFields, (entry) => Number(entry.at));
 }
 /** One reported plugin entry (v1 string or v2 object) as { state, revision?, update?, latest? }, or null. */
 function parsePluginEntry(value, version) {
@@ -1469,6 +1454,13 @@ function detectBots({ pubkeys = [], roster = null, events = [], authorities = []
 	return new Map([...signals].map(([pk, s]) => [pk, [...s].sort()]));
 }
 // src/team-status.ts
+/** A person's shown name (their profile's, else the start of their key) and their profile's https picture. */
+function profileIdentity(pubkey, p) {
+	return {
+		name: typeof p?.name === "string" && p.name.trim() && !p.nameIsFallback ? p.name.trim() : `${pubkey.slice(0, 8)}…`,
+		picture: typeof p?.picture === "string" && /^https:\/\//.test(p.picture) ? p.picture : void 0
+	};
+}
 var STATE_ORDER = {
 	"old-hub": -1,
 	missing: 0,
@@ -1790,8 +1782,7 @@ function buildTeamRows({ roster, reports, catalog, profile = () => void 0, archi
 			counts.hidden++;
 			continue;
 		}
-		const name = (typeof p?.name === "string" && p.name.trim() && !p.nameIsFallback ? p.name.trim() : void 0) ?? `${pubkey.slice(0, 8)}…`;
-		const picture = typeof p?.picture === "string" && /^https:\/\//.test(p.picture) ? p.picture : void 0;
+		const { name, picture } = profileIdentity(pubkey, p);
 		const report = reportsMap.get(pubkey);
 		const row = {
 			pubkey,
@@ -2300,6 +2291,24 @@ function confirmSend(outbox, input, timeoutMs = REPORT_CONFIRM_MS) {
 		}
 	});
 }
+/**
+* After confirmSend rejected: whether the event it sent landed anyway (a send whose confirmation was lost), looked up
+* once by the id confirmSend attaches to its error (eventId). Never throws.
+*/
+async function landedAnyway(session, viewer, error, content) {
+	const eventId = isFields(error) ? error.eventId : void 0;
+	if (!isHex(eventId)) return false;
+	try {
+		return (await readConfirmed(session, [{
+			ids: [eventId],
+			kinds: [30315],
+			authors: [viewer],
+			limit: 1
+		}]) ?? []).some((e) => e?.id === eventId && e.pubkey === viewer && e.content === content);
+	} catch {
+		return false;
+	}
+}
 /** Publishes a hidden-agents list through the same kind 30315 + confirmSend path as the status report. Resolves "" or an error sentence. */
 async function publishNotPeople(session, input) {
 	const outbox = session?.outbox;
@@ -2314,16 +2323,7 @@ async function publishNotPeople(session, input) {
 		await confirmSend(outbox, input);
 		return "";
 	} catch (error) {
-		const eventId = isFields(error) ? error.eventId : void 0;
-		if (isHex(eventId)) try {
-			if ((await readConfirmed(session, [{
-				ids: [eventId],
-				kinds: [30315],
-				authors: [viewer],
-				limit: 1
-			}]) ?? []).some((e) => e?.id === eventId && e.pubkey === viewer && e.content === input.content)) return "";
-		} catch {}
-		return `The relay did not take the change: ${errText(error)}`;
+		return await landedAnyway(session, viewer, error, input.content) ? "" : `The relay did not take the change: ${errText(error)}`;
 	}
 }
 /** Reads reports, the member list, bot signals and profiles; returns buildTeamRows output plus notes. Rejects only on a programming error. */
@@ -2451,8 +2451,7 @@ async function loadTeam(session, catalog, now = Date.now()) {
 		try {
 			p = profile(pubkey);
 		} catch {}
-		const name = typeof p?.name === "string" && p.name.trim() && !p.nameIsFallback ? p.name.trim() : `${pubkey.slice(0, 8)}…`;
-		const picture = typeof p?.picture === "string" && /^https:\/\//.test(p.picture) ? p.picture : void 0;
+		const { name, picture } = profileIdentity(pubkey, p);
 		return {
 			pubkey,
 			name,
@@ -5312,9 +5311,7 @@ function createSetMeUp({ hub, store, silent, updates, buzz }) {
 		return new Promise((resolve) => {
 			const stops = [];
 			const done = (value) => {
-				for (const s of stops.splice(0)) try {
-					s();
-				} catch {}
+				stopAll(stops.splice(0));
 				removeChoice = void 0;
 				resolve(value);
 			};
@@ -6293,17 +6290,7 @@ function startStatusReporter(hub, store, silent, buzz) {
 		try {
 			await confirmSend(outbox, input);
 		} catch (error) {
-			let landed = false;
-			const eventId = isFields(error) ? error.eventId : void 0;
-			if (isHex(eventId)) try {
-				landed = (await readConfirmed(session, [{
-					ids: [eventId],
-					kinds: [30315],
-					authors: [viewer],
-					limit: 1
-				}]) ?? []).some((e) => e?.id === eventId && e.pubkey === viewer && e.content === input.content);
-			} catch {}
-			if (!landed) return setReport("failed", now, errText(error));
+			if (!await landedAnyway(session, viewer, error, input.content)) return setReport("failed", now, errText(error));
 		}
 		writeStored(REPORT_KEY, () => writeLastReport(raw, scope, key, now));
 		setReport("sent", now);

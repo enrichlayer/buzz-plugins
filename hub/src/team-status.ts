@@ -60,6 +60,13 @@ export interface TeamColumn {
 /** What a profile says of a person, from a report reader (loadTeam) or a loaded row (applyStatusEvents). */
 export type TeamProfile = Readonly<{ name?: unknown; picture?: unknown; isAgent?: unknown; bot?: unknown; nameIsFallback?: unknown }> | undefined;
 
+/** A person's shown name (their profile's, else the start of their key) and their profile's https picture. */
+export function profileIdentity(pubkey: string, p: TeamProfile) {
+  const name = typeof p?.name === "string" && p.name.trim() && !p.nameIsFallback ? p.name.trim() : `${pubkey.slice(0, 8)}…`;
+  const picture = typeof p?.picture === "string" && /^https:\/\//.test(p.picture) ? p.picture : undefined;
+  return { name, picture };
+}
+
 /** One person in Team status (buildTeamRows); the report's lists and personStatus are assigned onto it. */
 export interface TeamRow extends Omit<ReportRowLists, "optional"> {
   pubkey: string;
@@ -363,9 +370,7 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
     try { p = profile(pubkey); } catch {}
     if (p?.isAgent || p?.bot === true || (typeof role === "string" && BOT_ROLES.has(role.toLowerCase())) || bots.get(pubkey)?.length) { counts.bots++; continue; }
     if (hidden.has(pubkey)) { counts.hidden++; continue; }
-    const named = typeof p?.name === "string" && p.name.trim() && !p.nameIsFallback ? p.name.trim() : undefined;
-    const name = named ?? `${pubkey.slice(0, 8)}…`;
-    const picture = typeof p?.picture === "string" && /^https:\/\//.test(p.picture) ? p.picture : undefined;
+    const { name, picture } = profileIdentity(pubkey, p);
     const report = reportsMap.get(pubkey);
     const row: TeamRow = { pubkey, name, picture, role, reportedAt: report ? report.createdAt : null, stale: !!report && now - report.createdAt > REPORT_STALE_MS, version: report?.version, missing: [], outdated: [], pinned: [], unclear: [], unchecked: [], remove: [] };
     if (report?.mobile) row.mobileUsed = true;

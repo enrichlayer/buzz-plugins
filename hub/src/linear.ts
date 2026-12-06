@@ -1,4 +1,5 @@
 import type { Observation } from "./readiness";
+import { parseScopeMap, scopeMapText } from "./scope-map";
 import { isFields, isOneOf } from "./types";
 
 // ---- Linear: whether this person's Linear plugin has a working API key ----
@@ -39,14 +40,9 @@ export function linearStateOf(observation: Observation | null | undefined): Line
 
 /** The kept Linear result for one relay scope as { state, checkedAt } (ms), or null; one dated after now counts as absent. */
 export function readLinearSeen(raw: string | null, scope: string, now: number): LinearSeen | null {
-  try {
-    const all = JSON.parse(raw ?? "null");
-    const entry = isFields(all) && !Array.isArray(all) ? all[scope] : null;
-    return isLinearSeen(entry) && entry.checkedAt > 0 && entry.checkedAt <= now
-      ? { state: entry.state, checkedAt: entry.checkedAt } : null;
-  } catch {
-    return null;
-  }
+  const entry = parseScopeMap(raw)[scope];
+  return isLinearSeen(entry) && entry.checkedAt > 0 && entry.checkedAt <= now
+    ? { state: entry.state, checkedAt: entry.checkedAt } : null;
 }
 
 /** The later of the kept result and this window's observation (parseObservation), as { state, checkedAt } (ms), or null. */
@@ -57,15 +53,9 @@ export function nextLinearSeen(kept: LinearSeen | null, observation: Observation
 
 /** The stored map with this scope's result set; keeps the 8 most recently checked scopes. */
 export function writeLinearSeen(raw: string | null, scope: string, seen: LinearSeen) {
-  let all: Record<string, unknown> = {};
-  try {
-    const parsed = JSON.parse(raw ?? "null");
-    if (isFields(parsed) && !Array.isArray(parsed)) all = parsed;
-  } catch {}
+  const all = parseScopeMap(raw);
   all[scope] = { state: seen.state, checkedAt: seen.checkedAt };
-  const kept = Object.entries(all).filter((entry): entry is [string, LinearSeen] => isLinearSeen(entry[1]))
-    .sort(([, a], [, b]) => b.checkedAt - a.checkedAt).slice(0, 8);
-  return JSON.stringify(Object.fromEntries(kept));
+  return scopeMapText(all, isLinearSeen, (entry) => entry.checkedAt);
 }
 
 export const utcDate = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0, 10);
