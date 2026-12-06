@@ -7,6 +7,8 @@ export const APPEARANCE_ICON = "data:image/svg+xml," + encodeURIComponent('<svg 
 
 export const MARK = "data-el-buzz-theme";
 export const STATUS = "data-el-buzz-theme-status";
+// How many host color tokens the coverage audit could not classify.
+export const UNCLASSIFIED = "data-el-buzz-theme-unclassified";
 export const STYLE_ID = "enrichlayer-el-buzz-theme";
 // Enrich Layer sage or "buzz"; absent or anything else means Enrich Layer. Device-local.
 export const ACCENT_PREFERENCE = "enrichlayer.el-buzz-theme.accent.v1";

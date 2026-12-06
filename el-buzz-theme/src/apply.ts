@@ -2,13 +2,14 @@
 // theme's status on <html>, registers the Settings card and the Appearance page, and undoes it all on unload.
 import type { Context, Navigation, Page, SettingsCard } from "@buzz/author";
 import type { ChangeEvent, ComponentProps, ComponentPropsWithoutRef, ReactNode } from "react";
-import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
-import { ACCENT_PREFERENCE, APPEARANCE_ICON, APPEARANCE_PAGE_ID, APPEARANCE_PREFERENCE, MARK, MAX_SIDEBAR_ENTRIES, STATUS, STYLE_ID } from "./constants";
+import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
+import { ACCENT_PREFERENCE, APPEARANCE_ICON, APPEARANCE_PAGE_ID, APPEARANCE_PREFERENCE, MARK, MAX_SIDEBAR_ENTRIES, STATUS, STYLE_ID, UNCLASSIFIED } from "./constants";
 import { auditThemeTokenCoverage, hostColorTokens } from "./coverage";
 import { THEME_FONT_CSS } from "./font";
 import { ACCENT_CHOICES, BUZZ_PALETTE, PAGE, THEME_COLOR_OPTIONS, TOKEN_COUNT, themeCss, themeTokens } from "./palette";
 import { parseAppearance, parseColor, readAccent, readAppearance } from "./preferences";
 import { markSidebarEntries, sidebarEntryCss, unmarkSidebarEntries } from "./sidebar";
+import { writeStored } from "./standard/storage";
 import { GEOMETRY_CSS, SETTINGS_CSS, SYNTAX_CSS } from "./styles";
 import { LANGUAGES, syntaxTokens } from "./syntax";
 import type { Appearance, Coverage, ThemeColorId, ThemeSnapshot, ThemeStatus } from "./types";
@@ -30,7 +31,27 @@ type ThemeIconProps = ComponentPropsWithoutRef<"svg"> & { size?: number | string
 
 /** ctx.navigation as a host may give it: the SDK types it as always there, but a host without plugin navigation
  * has no `open`, and the controls then name Settings → Plugins instead of linking to it. */
-type HostNavigation = Readonly<{ open?: Navigation["open"] }> | undefined;
+type OptionalNavigation = Readonly<{ open?: Navigation["open"] }> | undefined;
+
+/** The attributes the theme writes on <html>, restored to what they were when the plugin unloads. */
+const ROOT_ATTRIBUTES = [MARK, STATUS, UNCLASSIFIED];
+
+const SAVE_FAILED = "The choice applies now but could not be saved for the next launch.";
+const SETTINGS_FAILED = "Buzz could not open Settings → Plugins. Open it from Settings.";
+
+/** Compatibility details' coverage list: one line per group of host tokens, in this order. */
+const COVERAGE_COUNTS: readonly (readonly ["direct" | "inherited" | "intentional", string])[] = [
+  ["direct", "direct host tokens"],
+  ["inherited", "inherited roles"],
+  ["intentional", "intentional stock artwork/status palettes"],
+];
+
+/** A copy of a color map with key set to color, or without key when color is null. */
+function withColor<Key extends string>(colors: Readonly<Partial<Record<Key, string>>>, key: Key, color: string | null): Partial<Record<Key, string>> {
+  const next: Partial<Record<Key, string>> = { ...colors };
+  if (color) next[key] = color; else delete next[key];
+  return next;
+}
 
 /** Boundary: a host-supplied page prop `active`, untyped by the SDK; the page uses it only when it is a function and
  * the controls call it with no arguments for a truthy answer, as they always have. */
@@ -62,15 +83,13 @@ export function apply(ctx: Context): void {
   });
   const root = document.documentElement;
   const listeners = new Set<(snapshot: ThemeSnapshot) => void>();
-  const previousMark = root.getAttribute(MARK);
-  const previousStatus = root.getAttribute(STATUS);
-  const previousUnclassified = root.getAttribute("data-el-buzz-theme-unclassified");
+  const previousAttributes = ROOT_ATTRIBUTES.map((name): [string, string | null] => [name, root.getAttribute(name)]);
   let accent = readAccent();
   let appearance = readAppearance();
   let sidebarEntries: string[] = [];
   let preferenceError = "";
   let status: ThemeStatus = "inactive";
-  let diagnostics: Coverage | null = null;
+  let diagnostics: Coverage | undefined;
   let missing: string[] = [];
   document.getElementById(STYLE_ID)?.remove();
   const hostTokens = hostColorTokens(document);
@@ -95,7 +114,7 @@ export function apply(ctx: Context): void {
     if (accent === BUZZ_PALETTE) {
       // No palette is applied, so there is no coverage to claim or check.
       status = "stock";
-      diagnostics = null;
+      diagnostics = undefined;
       missing = [];
     } else if (!dark) {
       status = "inactive";
@@ -111,7 +130,7 @@ export function apply(ctx: Context): void {
           : "check";
     }
     root.setAttribute(STATUS, status);
-    root.setAttribute("data-el-buzz-theme-unclassified", String(diagnostics?.unclassified.length ?? 0));
+    root.setAttribute(UNCLASSIFIED, String(diagnostics?.unclassified.length ?? 0));
   }
   // Sidebar rows remount as Buzz navigates; re-mark them after DOM changes,
   // coalesced to one scan per task. Only attributes are written, and attribute
@@ -156,15 +175,16 @@ export function apply(ctx: Context): void {
     sidebarObserver.disconnect();
     unmarkSidebarEntries(document);
     style.remove();
-    if (previousMark === null) root.removeAttribute(MARK);
-    else root.setAttribute(MARK, previousMark);
-    if (previousStatus === null) root.removeAttribute(STATUS);
-    else root.setAttribute(STATUS, previousStatus);
-    if (previousUnclassified === null) root.removeAttribute("data-el-buzz-theme-unclassified");
-    else root.setAttribute("data-el-buzz-theme-unclassified", previousUnclassified);
+    for (const [name, previous] of previousAttributes) {
+      if (previous === null) root.removeAttribute(name);
+      else root.setAttribute(name, previous);
+    }
     listeners.clear();
   });
 
+  function sectionTitle(text: string): ReactNode {
+    return h("h3", { "data-el-section-title": "" }, text);
+  }
   // One implementation for both the Settings card and the Appearance page.
   function AppearanceControls({ active = () => true }: AppearanceControlsProps) {
     const [current, setCurrent] = React.useState(snapshot);
@@ -174,41 +194,30 @@ export function apply(ctx: Context): void {
       // React's effect clean-up type takes no return value; Set#delete's boolean was never read.
       return () => { listeners.delete(setCurrent); };
     }, []);
+    // The choice applies at once; saving it for the next launch may fail (storage full or blocked).
+    function save(key: string, text: string): void {
+      preferenceError = writeStored(key, text) ? "" : SAVE_FAILED;
+      update();
+    }
     function choose(next: string): void {
       if (!active()) return;
       accent = next;
-      preferenceError = "";
-      try {
-        localStorage.setItem(ACCENT_PREFERENCE, next);
-      } catch {
-        preferenceError = "The choice applies now but could not be saved for the next launch.";
-      }
-      update();
+      save(ACCENT_PREFERENCE, next);
     }
     function saveAppearance(next: Appearance): void {
       if (!active()) return;
       appearance = next;
-      preferenceError = "";
-      try {
-        localStorage.setItem(APPEARANCE_PREFERENCE, JSON.stringify(next));
-      } catch {
-        preferenceError = "The choice applies now but could not be saved for the next launch.";
-      }
-      update();
+      save(APPEARANCE_PREFERENCE, JSON.stringify(next));
     }
     function setThemeColor(id: ThemeColorId, color: string | null): void {
-      const colors = { ...appearance.colors };
-      if (color) colors[id] = color; else delete colors[id];
-      saveAppearance({ ...appearance, colors });
+      saveAppearance({ ...appearance, colors: withColor(appearance.colors, id, color) });
     }
     function setEntryColor(label: string, color: string | null): void {
-      const entries = { ...appearance.entries };
-      if (color) entries[label] = color; else delete entries[label];
-      saveAppearance(parseAppearance({ ...appearance, entries }));
+      saveAppearance(parseAppearance({ ...appearance, entries: withColor(appearance.entries, label, color) }));
     }
     // A null fallback means Buzz supplies the color: show an empty swatch, not ours.
     function colorRow(key: string, label: string, value: string | undefined, fallback: string | null,
-      onChange: (color: string | null) => void, note?: string | null): ReactNode {
+      onChange: (color: string | null) => void, note?: string): ReactNode {
       const unset = !value && fallback === null;
       return h("li", { key },
         h("input", { type: "color", "aria-label": `${label} color`, value: value ?? fallback ?? "#808080",
@@ -222,28 +231,27 @@ export function apply(ctx: Context): void {
     function openPluginSettings(): void {
       Promise.resolve(ctx.navigation.open({ version: 1, kind: "settings", section: "plugins" }))
         .then((result) => {
-          if (result?.status === "opened") return;
-          preferenceError = "Buzz could not open Settings → Plugins. Open it from Settings.";
-          emit();
-        }, () => {
-          preferenceError = "Buzz could not open Settings → Plugins. Open it from Settings.";
-          emit();
-        });
+          if (result?.status !== "opened") settingsFailed();
+        }, settingsFailed);
+    }
+    function settingsFailed(): void {
+      preferenceError = SETTINGS_FAILED;
+      emit();
     }
     const entryLabels = [...new Set([...current.sidebarEntries, ...Object.keys(current.appearance.entries)])];
     function accentChoice(label: string, value: string, swatch: string): ReactNode {
       const selected = current.accent === value;
       return h("button", { key: label, type: "button", "aria-pressed": selected, onClick: () => choose(value) },
-        h("span", { "aria-hidden": true, className: "el-theme-swatch", style: { background: swatch ?? value } }),
+        h("span", { "aria-hidden": true, className: "el-theme-swatch", style: { background: swatch } }),
         label, selected ? h("span", { "aria-hidden": true }, " ✓") : null);
     }
-    const navigation: HostNavigation = ctx.navigation;
+    const navigation: OptionalNavigation = ctx.navigation;
     const lightMode = current.status === "inactive";
     const stock = current.accent === BUZZ_PALETTE;
     return h(
       "section",
       { "data-el-theme-settings": "", style: { display: "grid", gap: "12px", color: "var(--neutral-12)" } },
-      h("h3", { "data-el-section-title": "" }, "Palette"),
+      sectionTitle("Palette"),
       h("div", { role: "group", "aria-label": "Theme accent", className: "el-theme-segments" },
         // Buzz's own accent is hidden while Enrich Layer is active, so its chip is an empty ring.
         ...ACCENT_CHOICES.map((option) => accentChoice(option.label, option.value,
@@ -257,12 +265,12 @@ export function apply(ctx: Context): void {
           : "Dark mode uses Enrich Layer neutrals and a pink keyboard focus ring."),
       h("pre", { "aria-label": "Syntax preview", style: { margin: 0, background: "var(--neutral-2)" } },
         h(SyntaxCode, { language: "ts", code: "const ready = true;" })),
-      h("h3", { "data-el-section-title": "" }, lightMode ? "Theme colors when Dark mode is on" : "Theme colors in Dark mode"),
+      sectionTitle(lightMode ? "Theme colors when Dark mode is on" : "Theme colors in Dark mode"),
       stock ? h("p", { style: { margin: 0 } }, "Defaults come from Buzz. A color you pick here overrides it in Dark mode.") : null,
       h("ul", { className: "el-theme-color-list", "aria-label": "Theme colors" },
         THEME_COLOR_OPTIONS.map((option) => colorRow(option.id, option.label,
           current.appearance.colors[option.id], stock ? null : option.color, (color) => setThemeColor(option.id, color)))),
-      h("h3", { "data-el-section-title": "" }, "Sidebar entries"),
+      sectionTitle("Sidebar entries"),
       h("p", { style: { margin: 0 } },
         "Color an entry's icon in the sidebar's Plugins section, on this device, in Light and Dark mode. To turn a plugin and its entries on or off, use ",
         navigation?.open
@@ -273,7 +281,7 @@ export function apply(ctx: Context): void {
         ? h("ul", { className: "el-theme-color-list", "aria-label": "Sidebar entry colors" },
           entryLabels.map((label) => colorRow(`entry:${label}`, label, current.appearance.entries[label], "#c7c7c7",
             (color) => setEntryColor(label, color),
-            current.sidebarEntries.includes(label) ? null : "Not in the sidebar now")))
+            current.sidebarEntries.includes(label) ? undefined : "Not in the sidebar now")))
         : h("p", { role: "status", style: { margin: 0 } },
           "No sidebar entries were found. Buzz may have changed its sidebar, so entry colors are not applied."),
       current.preferenceError
@@ -291,9 +299,7 @@ export function apply(ctx: Context): void {
         current.diagnostics?.unavailable
           ? h("p", null, "Host token inventory is unavailable in this WebView; full coverage cannot be claimed.")
           : h("ul", { className: "el-theme-coverage", "aria-label": "Host token coverage" },
-            h("li", null, `${current.diagnostics?.direct.length ?? 0} direct host tokens`),
-            h("li", null, `${current.diagnostics?.inherited.length ?? 0} inherited roles`),
-            h("li", null, `${current.diagnostics?.intentional.length ?? 0} intentional stock artwork/status palettes`)),
+            ...COVERAGE_COUNTS.map(([group, text]) => h("li", null, `${current.diagnostics?.[group].length ?? 0} ${text}`))),
         current.missing.length ? h("p", { role: "alert" }, `Missing computed tokens: ${current.missing.join(", ")}`) : null,
         h("p", { className: "el-theme-advisory" }, "Status roles use Enrich Layer's muted colors. Categorical, chart, media and decorative palettes intentionally stay distinct. Host token names are not a versioned theme API, and the stock palette can still flash before plugins load. Disable the plugin to restore stock tokens."),
       ),

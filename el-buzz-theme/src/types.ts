@@ -37,7 +37,7 @@ export type ThemeSnapshot = {
   sidebarEntries: string[];
   preferenceError: string;
   status: ThemeStatus;
-  diagnostics: Coverage | null;
+  diagnostics: Coverage | undefined;
   missing: string[];
 };
 

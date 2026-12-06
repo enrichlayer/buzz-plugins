@@ -28,7 +28,7 @@ export function markSidebarEntries(document: ParentNode, entries: Readonly<Recor
     const label = entryLabel(row.querySelector(SIDEBAR_MARKUP.label)?.textContent);
     if (!label) continue;
     if (!found.includes(label)) found.push(label);
-    const color = Object.hasOwn(entries, label) ? entries[label] : null;
+    const color = Object.hasOwn(entries, label) ? entries[label] : undefined;
     if (color) {
       if (row.getAttribute(ENTRY_ATTRIBUTE) !== color) row.setAttribute(ENTRY_ATTRIBUTE, color);
     } else if (row.hasAttribute(ENTRY_ATTRIBUTE)) {
@@ -44,7 +44,7 @@ export function unmarkSidebarEntries(document: ParentNode): void {
 
 /** One icon rule per distinct saved color; colors are validated #rrggbb only. */
 export function sidebarEntryCss(entries: Readonly<Record<string, unknown>>): string {
-  const colors = [...new Set(Object.values(entries).map(parseColor).filter(Boolean))];
+  const colors = [...new Set(Object.values(entries).map(parseColor).filter((color): color is string => Boolean(color)))];
   return colors.map((color) =>
     `:root[${MARK}] ${SIDEBAR_MARKUP.row}[${ENTRY_ATTRIBUTE}="${color}"] ${SIDEBAR_MARKUP.icon} { color: ${color}; }\n`).join("");
 }
