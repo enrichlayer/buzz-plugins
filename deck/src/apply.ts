@@ -3367,7 +3367,7 @@ export function apply(ctx: HostContext): void {
         if (op === "list") setChoices(data.items);
         else { setChoices(null); setModel(data); }
         return true;
-      } catch (e) { if (!abort.signal.aborted && current()) setError(text(fieldOf(e, "message")) ?? ""); return false; }
+      } catch (e) { if (!abort.signal.aborted && current()) setError(String(fieldOf(e, "message") ?? "")); return false; }
       finally { if (active.current === abort) { active.current = null; if (!abort.signal.aborted) setBusy(false); } }
     }
     const connectionControls = h(React.Fragment, null,

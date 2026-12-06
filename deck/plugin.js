@@ -18419,7 +18419,7 @@ function apply(ctx) {
 				}
 				return true;
 			} catch (e) {
-				if (!abort.signal.aborted && current()) setError(text(fieldOf(e, "message")) ?? "");
+				if (!abort.signal.aborted && current()) setError(String(fieldOf(e, "message") ?? ""));
 				return false;
 			} finally {
 				if (active.current === abort) {
