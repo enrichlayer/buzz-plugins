@@ -50,9 +50,18 @@ export const API_VERSION = 1;
 export const REMINDER_KEY = "enrichlayer.hub:lastReminder";
 export const REMINDER_GAP_MS = 20 * 60 * 60 * 1000;
 export const REMINDER_CHECK_MS = 60 * 60 * 1000;
-/** Dock icon: the Enrich Layer logomark on a dark tile, as an SVG data URL (the pages API takes data:image URLs only). */
-export const DOCK_ICON = "data:image/svg+xml," + encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#282828"/><svg x="12" y="10" width="40" height="44" viewBox="6 3 40 44"><polygon points="7.261 18.9527 32.827 14.916 15.2552 12.7424 7.261 18.9527" fill="#688466"/><polygon points="7.2611 12.2248 7.261 18.9527 15.2552 12.7424 7.2611 12.2248" fill="#597358"/><polygon points="15.2552 12.7424 32.827 14.916 36.8637 4.1514 15.2552 12.7424" fill="#8eaa8c"/><polygon points="7.261 32.7449 26.0991 32.0721 13.1011 27.2819 7.261 32.7449" fill="#688466"/><polygon points="7.2611 25.3442 7.261 32.7449 13.1011 27.2819 7.2611 25.3442" fill="#597358"/><polygon points="13.1011 27.2819 26.0991 32.0721 30.1358 19.9619 13.1011 27.2819" fill="#8eaa8c"/><polygon points="30.1357 19.9621 7.2611 25.3442 13.1011 27.2819 30.1357 19.9621" fill="#769174"/><polygon points="7.2611 12.2248 15.2552 12.7424 36.8635 4.1514 7.2611 12.2248" fill="#769174"/><polygon points="7.261 45.8643 32.827 45.8643 15.2552 41.4196 7.261 45.8643" fill="#688466"/><polygon points="7.2612 39.1364 7.261 45.8643 15.2552 41.4196 7.2612 39.1364" fill="#597358"/><polygon points="15.2552 41.4196 32.827 45.8643 36.8637 35.8046 15.2552 41.4196" fill="#8eaa8c"/><polygon points="7.2612 39.1364 15.2552 41.4195 36.8637 35.8046 7.2612 39.1364" fill="#769174"/><path d="M44.9372,12.2248v6.7279l-12.1102-4.0367,4.0367-10.7646,8.0735,8.0735ZM26.0991,32.0721l18.8381.6728v-7.4007l-14.8014-5.3823-4.0367,12.1102ZM32.827,45.8643h12.1102v-6.7279l-8.0735-3.3317-4.0367,10.0596Z" fill="#f3eee8"/></svg></svg>');
+/** The Enrich Layer logomark's faces and slabs (brand file enrich-layer-logomark.svg, 60×60), as two paths. */
+const LOGOMARK_FACES = "M55.2903,12.8387v9.0323l-16.2581-5.4194,5.4194-14.4516,10.8387,10.8387ZM30,39.4839l25.2903.9032v-9.9355l-19.871-7.2258-5.4194,16.2581ZM39.0323,58h16.2581v-9.0323l-10.8387-4.4729-5.4194,13.5052Z";
+const LOGOMARK_SLABS = "M44.4516,2L4.7097,12.8387v9.0322l34.3225-5.4193ZM35.4193,23.2258L4.7097,30.4516v9.9355L30,39.4839ZM4.7097,58h34.3226l5.4194-13.5051-39.7419,4.4729Z";
+/**
+ * EL Hub's page icon: a rounded tile with the Enrich Layer logomark cut out of it, the slabs half cut. It paints only
+ * with currentColor, so Buzz draws it in the row's text colour (src/app/shell/PageIcon.tsx): black on light themes,
+ * white on dark ones, and inverted on a selected row. The pages API takes data:image URLs only.
+ */
+export const PAGE_ICON = "data:image/svg+xml," + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-14 -14 88 88" fill="currentColor">' +
+  `<path fill-rule="evenodd" d="M5-14H55A19,19 0 0 1 74,5V55A19,19 0 0 1 55,74H5A19,19 0 0 1-14,55V5A19,19 0 0 1 5-14Z${LOGOMARK_FACES}${LOGOMARK_SLABS}"/>` +
+  `<path opacity=".5" d="${LOGOMARK_SLABS}"/></svg>`);
 /**
  * Update and Update all go through requestUpdates (update-requests.ts). Buzz's queueUpdates refuses
  * tokens it still lists in its snapshot while a check runs, once a plugin's own check is over an hour

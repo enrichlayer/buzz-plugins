@@ -12,7 +12,7 @@
 // Add it once (Settings > Plugins > Add a plugin, this repository, folder `hub`), then install the
 // rest from its page. It never installs silently: every Install button opens Buzz's review.
 
-export { SELF_ID, CATALOG, RETIRED, DOCK_ICON, UPDATE_OPENED, UPDATE_FAILED, UPDATE_SETTLE_MS, UPDATE_THROTTLE_MS, DIAGNOSTIC_KINDS } from "./catalog";
+export { SELF_ID, CATALOG, RETIRED, PAGE_ICON, UPDATE_OPENED, UPDATE_FAILED, UPDATE_SETTLE_MS, UPDATE_THROTTLE_MS, DIAGNOSTIC_KINDS } from "./catalog";
 export { isValidPluginId, parseInstallSource, validateCatalog } from "./validation";
 export { readStatus, installedRetired, removeSteps, countStatuses, requiredRows, optionalRows, summary, statusChip, rowChip, lastCheckedAt, queueOutcome, candidateTokens, snapshotText, updateRequestLines, setupQueue, stepLabel, progressText, reminderText, reminderDue } from "./status";
 export { STATUS_KIND, STATUS_D, ROSTER_KIND, ARCHIVED_KIND, REPORT_REFRESH_MS, REPORT_STALE_MS, reportState } from "./status-report";

@@ -8,13 +8,6 @@
         "classes": ["el-enrich-mark-face"]
       }
     },
-    "hub": {
-      "artwork": {
-        "reason": "EL Hub's Dock icon: the Enrich Layer logomark in its brand colours on its dark tile, drawn as an SVG data URL for the operating system.",
-        "names": ["DOCK_ICON"],
-        "classes": []
-      }
-    },
     "unfurl": {
       "artwork": {
         "reason": "The marks of common sites (YouTube, Stack Overflow, Google Docs and Drive, Linear, Reddit …), each in that site's own colour, as the site draws it.",

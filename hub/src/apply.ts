@@ -2,7 +2,7 @@
 // registers its agent tool and its two pages.
 import type { Context, Page } from "@buzz/author";
 import { createBuzzServices } from "./buzz-services";
-import { CHANNELS_PAGE_ID, DOCK_ICON, PAGE_ID } from "./catalog";
+import { CHANNELS_PAGE_ID, PAGE_ICON, PAGE_ID } from "./catalog";
 import { createChannelsPage } from "./channels-page";
 import { createHubPage } from "./hub-page";
 import { createPageStore } from "./page-state";
@@ -37,9 +37,9 @@ export function apply(ctx: Context) {
   try { registerHubAgentTools(service(ctx, "agents")); } catch {}
 
   const page = { id: PAGE_ID, title: "EL Hub", component: HubPage, primary: true };
-  // Preferred: an icon in the dock (the icon rail). Fall back for hosts that reject a field.
+  // Preferred: with its icon and badge (placement "dock" is the icon rail of older Buzz builds). Fall back for hosts that reject a field.
   const attempts = [
-    { ...page, placement: "dock", icon: DOCK_ICON, badge: Badge },
+    { ...page, placement: "dock", icon: PAGE_ICON, badge: Badge },
     { ...page, badge: Badge },
     page,
   ];
