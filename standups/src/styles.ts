@@ -217,6 +217,16 @@ export const TODAY_PANEL_CSS = `
 .el-today-days [data-el-state=future] .el-today-day-icon { color: var(--text-unavailable, #959595); }
 .el-today-days .el-today-day-blocker { width: var(--space-3, .75rem); height: var(--space-3, .75rem); color: var(--text-danger, #a9252c); }
 .el-today-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* A person's tab: their picture and name over the week, each day under a caption heading, as the Today panel's groups. */
+.el-today-person { display: flex; align-items: center; gap: var(--space-row-gap, .5rem); }
+.el-today-person h2 { font-size: var(--text-label-sm, .875rem); line-height: var(--text-label-sm--line-height, 1.4285714285714286); font-weight: 500; }
+.el-today-person-days { display: grid; gap: var(--space-2, .5rem); }
+.el-today-person-days > li { display: grid; gap: var(--space-2, .5rem); padding: var(--space-2, .5rem) var(--space-control-inset, 1rem) 0; }
+.el-today-person-days > li + li { border-top: 1px solid var(--border-standard, #e8e8e8); }
+.el-today-person-days h3 { font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); font-weight: 400; color: var(--text-subtle, #525252); }
+.el-today-person-days > li > p { color: var(--text-subtle, #525252); }
+.el-today-show { justify-self: start; color: var(--text-link, #0f0f0f); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.el-today-show:focus-visible { outline: 2px solid var(--border-focus, #000000); outline-offset: 2px; }
 @keyframes el-today-week-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .el-today-row[href], .el-today-avatar .el-today-picture { transition: none; } .el-today-week { animation: none; } }
 `;

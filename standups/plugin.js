@@ -5646,6 +5646,16 @@ var TODAY_PANEL_CSS = `
 .el-today-days [data-el-state=future] .el-today-day-icon { color: var(--text-unavailable, #959595); }
 .el-today-days .el-today-day-blocker { width: var(--space-3, .75rem); height: var(--space-3, .75rem); color: var(--text-danger, #a9252c); }
 .el-today-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* A person's tab: their picture and name over the week, each day under a caption heading, as the Today panel's groups. */
+.el-today-person { display: flex; align-items: center; gap: var(--space-row-gap, .5rem); }
+.el-today-person h2 { font-size: var(--text-label-sm, .875rem); line-height: var(--text-label-sm--line-height, 1.4285714285714286); font-weight: 500; }
+.el-today-person-days { display: grid; gap: var(--space-2, .5rem); }
+.el-today-person-days > li { display: grid; gap: var(--space-2, .5rem); padding: var(--space-2, .5rem) var(--space-control-inset, 1rem) 0; }
+.el-today-person-days > li + li { border-top: 1px solid var(--border-standard, #e8e8e8); }
+.el-today-person-days h3 { font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); font-weight: 400; color: var(--text-subtle, #525252); }
+.el-today-person-days > li > p { color: var(--text-subtle, #525252); }
+.el-today-show { justify-self: start; color: var(--text-link, #0f0f0f); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.el-today-show:focus-visible { outline: 2px solid var(--border-focus, #000000); outline-offset: 2px; }
 @keyframes el-today-week-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .el-today-row[href], .el-today-avatar .el-today-picture { transition: none; } .el-today-week { animation: none; } }
 `;
@@ -5729,6 +5739,8 @@ function weekCount(days) {
 // src/today-panel.ts
 /** The Today panel's target: what the composer action and a row's message link open beside the channel. */
 var TODAY_TARGET = "enrichlayer.standups:today";
+/** A person's tab beside Today: this prefix and their first key. */
+var PERSON_PREFIX = "enrichlayer.standups:person:";
 /** Opens the Today panel beside the standups channel; where Buzz cannot (no panels, or no page showing that channel
 * now), opens the Standups page as the action always did. */
 function openToday(ctx, channelId) {
@@ -5820,7 +5832,7 @@ function weekWords(dates, days) {
 	return "This week, " + weekName(dates) + ": " + checked + " of " + of + " days. " + days.map((d) => weekday(d.date) + " " + DAY_WORDS[d.state] + (d.blocker ? ", reported a blocker" : "")).join(", ") + "." + (days.some((d) => d.state === "unknown") ? " Earlier days unknown." : "");
 }
 /** Registers the Today panel where Buzz has panels and a relay. */
-function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }) {
+function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, StandupCard }) {
 	const panels = ctx.panels;
 	if (!ctx.relay || typeof panels?.register !== "function") return;
 	const React = ctx.react;
@@ -5959,6 +5971,110 @@ function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }) {
 		role: "status",
 		className: "el-today-status"
 	}, text));
+	/** Reveals a standup in the channel, keeping a panel tab beside it; false when it could not. */
+	async function reveal(session, scope, channelId, messageId, keep) {
+		try {
+			const viewer = session.viewer;
+			const current = ctx.relay.snapshot();
+			if (current.status !== "ready" || current.session !== session || current.scope !== scope || !viewer || !scope.endsWith(":" + viewer)) return false;
+			return (await ctx.navigation.open({
+				version: 1,
+				kind: "conversation",
+				scope: {
+					communityOrigin: scope.slice(0, -(viewer.length + 1)),
+					viewer
+				},
+				channelId,
+				messageId,
+				detail: { target: keep }
+			})).status !== "failed";
+		} catch {
+			return false;
+		}
+	}
+	/** Opens a person's tab beside Today (Buzz adds a tab, or selects theirs if open); false where it cannot. */
+	function openPerson(channelId, row) {
+		try {
+			return !!ctx.panels?.requestOpen?.({
+				target: PERSON_PREFIX + row.keys[0],
+				channelId
+			});
+		} catch {
+			return false;
+		}
+	}
+	const hostPanels = panels;
+	const useTabTitle = typeof hostPanels.useTabTitle === "function" ? hostPanels.useTabTitle : () => {};
+	function PersonPanel({ target }) {
+		const connection = React.useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot);
+		const { scope } = connection;
+		return connection.status === "ready" && scope !== void 0 ? h(PersonSession, {
+			key: scope,
+			session: connection.session,
+			scope,
+			personKey: target.slice(28)
+		}) : status("Connect to your Buzz community to view Standups.");
+	}
+	function PersonSession({ session, scope, personKey }) {
+		React.useSyncExternalStore(session.channels.subscribeList, session.channels.list);
+		React.useSyncExternalStore(subscribe, () => dailyChannel(session)?.id);
+		const channel = dailyChannel(session);
+		return channel ? h(PersonWeek, {
+			key: channel.id,
+			session,
+			channel,
+			scope,
+			personKey
+		}) : status("Choose a standups channel on the Standups page.");
+	}
+	function PersonWeek({ session, channel, scope, personKey }) {
+		const roster = useRoster(session, channel, scope);
+		const weekRead = useWeekRead(session, channel.id);
+		const [openError, setOpenError] = useState("");
+		const row = roster.rows.find((r) => r.keys.includes(personKey));
+		useTabTitle(row?.name ?? "Standups");
+		const notice = rosterNotice(roster);
+		if (notice !== void 0) return status(notice);
+		if (!row) return status("This person is not on today's roster.");
+		if (weekRead === null) return status("Loading this week…");
+		if (weekRead === "unavailable") return status("This week's posts are unavailable.");
+		const { now } = roster;
+		const dates = weekDates(now);
+		const days = personWeek(rootPosts(weekRead.events, channel.id, now), row.keys, row.tz, dates, now, channel.id, weekRead.readFrom, !roster.managed && row === roster.mine && row.first ? row.first : void 0);
+		const { checked, of } = weekCount(days);
+		const picture = pictureSource(session, row.picture);
+		const dayName = (date) => {
+			const [y, m, d] = date.split("-").map(Number);
+			return new Date(y, m - 1, d, 12).toLocaleDateString([], {
+				weekday: "long",
+				month: "short",
+				day: "numeric"
+			});
+		};
+		return frame(h("header", { className: "el-today-head el-today-person" }, h(Avatar, {
+			key: "avatar:" + (picture ?? ""),
+			name: row.name,
+			src: picture
+		}), h("div", null, h("h2", null, row.name, row === roster.mine && " (you)"), h("p", null, weekName(dates) + " · " + checked + " of " + of + " days"))), openError && h("p", {
+			role: "alert",
+			className: "el-today-status"
+		}, openError), h("ol", { className: "el-today-person-days" }, [...days].reverse().filter((d) => d.state !== "future").map((d) => h("li", {
+			key: d.date,
+			"data-el-state": d.state
+		}, h("h3", null, dayName(d.date)), d.standup ? h(React.Fragment, null, h("p", null, "Checked in at " + rosterTime(/* @__PURE__ */ new Date(d.standup.created_at * 1e3), now, row.tz), d.checkOut ? " · Out " + rosterTime(d.checkOut, now, row.tz) : null), h(StandupCard, { message: {
+			channelId: channel.id,
+			content: d.standup.content
+		} }), h("a", {
+			className: "el-today-show",
+			href: messageHref(channel.id, d.standup.id),
+			onClick: async (event) => {
+				if (!isPlainClick(event)) return;
+				event.preventDefault();
+				setOpenError("");
+				if (d.standup && !await reveal(session, scope, channel.id, d.standup.id, PERSON_PREFIX + personKey)) setOpenError("Couldn’t open this standup. Find it in the channel.");
+			}
+		}, "Show in channel")) : h("p", null, d.state === "open" ? "Not checked in yet today." : d.state === "unknown" ? "Unknown: earlier posts are past what one read gives." : "No standup.")))), h("p", { className: "el-today-status" }, "This week only, from the channel's posts" + (roster.managed ? "; a check-in made outside Buzz is not shown" : "") + "."));
+	}
 	function TodayPanel() {
 		const connection = React.useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot);
 		const { scope } = connection;
@@ -5996,28 +6112,17 @@ function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }) {
 		const checkedIn = rows.filter((row) => row.first).sort(byTime);
 		const notYet = rows.filter((row) => !row.first).sort(byName);
 		/** Reveals a checked-in person's standup in the channel, keeping this panel beside it. */
+		/** A row's plain click: the person's tab beside Today, else (no second tab here) their standup in the channel. */
 		async function open(event, row, messageId) {
-			if (!isPlainClick(event)) return;
+			if (event.currentTarget.tagName === "A" && !isPlainClick(event)) return;
+			if (openPerson(channel.id, row)) {
+				event.preventDefault();
+				return;
+			}
+			if (!messageId) return;
 			event.preventDefault();
 			setOpenError("");
-			try {
-				const viewer = session.viewer;
-				const current = ctx.relay.snapshot();
-				if (current.status !== "ready" || current.session !== session || current.scope !== scope || !viewer || !scope.endsWith(":" + viewer)) throw new Error("Not connected");
-				if ((await ctx.navigation.open({
-					version: 1,
-					kind: "conversation",
-					scope: {
-						communityOrigin: scope.slice(0, -(viewer.length + 1)),
-						viewer
-					},
-					channelId: channel.id,
-					messageId,
-					detail: { target: "enrichlayer.standups:today" }
-				})).status === "failed") throw new Error("Buzz could not open the message");
-			} catch {
-				setOpenError("Couldn’t open " + row.name + "’s standup. Find it in the channel.");
-			}
+			if (!await reveal(session, scope, channel.id, messageId, "enrichlayer.standups:today")) setOpenError("Couldn’t open " + row.name + "’s standup. Find it in the channel.");
 		}
 		function person(row) {
 			const first = row.first, last = row.last;
@@ -6096,6 +6201,7 @@ function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }) {
 					}
 				}
 			};
+			const tabs = typeof ctx.panels?.requestOpen === "function";
 			return h("li", { key: r.id }, messageId ? h("a", {
 				className: "el-today-row",
 				href: messageHref(channel.id, messageId),
@@ -6106,7 +6212,19 @@ function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }) {
 			}, ...person(r)) : h("div", {
 				className: "el-today-row",
 				tabIndex: 0,
-				...hover
+				...hover,
+				...tabs ? {
+					role: "button",
+					onClick: (event) => {
+						open(event, r, void 0);
+					},
+					onKeyDown: (event) => {
+						if (event.key === "Enter" || event.key === " ") {
+							event.preventDefault();
+							openPerson(channel.id, r);
+						} else hover.onKeyDown(event);
+					}
+				} : {}
 			}, ...person(r)), week ? h("span", {
 				id: describedBy,
 				className: "el-today-sr"
@@ -6147,6 +6265,15 @@ function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }) {
 	} catch {
 		panels.register(todayPanel);
 	}
+	const personPanel = {
+		id: "person",
+		title: "Standups",
+		matches: (target) => target.startsWith(PERSON_PREFIX) && target.length > 28,
+		keepOpen: true,
+		addressable: true,
+		component: PersonPanel
+	};
+	panels.register(personPanel);
 }
 // src/apply.ts
 function apply(ctx) {
@@ -6465,7 +6592,8 @@ function apply(ctx) {
 		ctx,
 		dailyChannel,
 		subscribe,
-		useRoster
+		useRoster,
+		StandupCard
 	});
 	const claims = (message) => !!conversation.registerMessage && !!sections(message);
 	ctx.effect?.(() => {

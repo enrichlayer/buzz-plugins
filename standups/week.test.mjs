@@ -37,8 +37,8 @@ const post = (id, pubkey, created_at, content = "**Today**\nShip\n\n**Blockers**
 const people = { [VIEWER]: { name: "Ana Ruiz" }, "pk-bo": { name: "Bo Lind" }, "pk-cy": { name: "Cy Moss" } };
 
 /** The Today panel for a session whose reads answer `posts` (both the roster's and the week's), once settled. */
-async function panel(posts, { profiles = people, scope = SCOPE, host = {} } = {}) {
-  const reads = [];
+async function panel(posts, { profiles = people, scope = SCOPE, host = {}, tabs = true, component = "today", target = "enrichlayer.standups:today" } = {}) {
+  const reads = [], requests = [], opened = [];
   const profileMap = new Map(Object.entries(profiles));
   const channels = { channels: [{ id: DAILY, name: "team-daily", members: Object.keys(profiles), viewerMembership: { joined: true } }] };
   const session = { viewer: VIEWER, channels: { list: () => channels, subscribeList: nothing, ensureList() {} },
@@ -48,14 +48,15 @@ async function panel(posts, { profiles = people, scope = SCOPE, host = {} } = {}
   const registered = {};
   plugin.apply({ react: React, effect: () => {}, host, relay: { subscribe: nothing, snapshot: () => connection },
     conversation: { registerMessage() {}, registerAccessory() {}, ui: { Workspace: () => null } }, pages: { register() {} },
-    panels: { register: (p) => { registered[p.id] = p; }, requestOpen: () => true }, navigation: { open: async () => ({ status: "opened" }) } });
+    panels: { register: (p) => { registered[p.id] = p; }, ...(tabs ? { requestOpen: (request) => { requests.push(request); return true; } } : {}) },
+    navigation: { open: async (t) => { opened.push(t); return { status: "opened" }; } } });
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
   mounted.add(root);
-  await act(async () => root.render(h(registered.today.component, { target: "enrichlayer.standups:today", close() {} })));
+  await act(async () => root.render(h(registered[component].component, { target, close() {} })));
   await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
-  return { container, reads, unmount: async () => { mounted.delete(root); await act(async () => root.unmount()); container.remove(); } };
+  return { container, reads, requests, opened, registered, unmount: async () => { mounted.delete(root); await act(async () => root.unmount()); container.remove(); } };
 }
 /** Each person's week as screen readers hear it (the row's aria-describedby). */
 const described = (container) => Object.fromEntries([...container.querySelectorAll(".el-today-row")].map((row) =>
@@ -176,4 +177,62 @@ test("in Vertical Int's roster, the card says check-ins outside Buzz are not cou
   } finally {
     mock.timers.reset();
   }
+});
+
+// ---- A person's tab beside Today ----------------------------------------------------------------------------------
+const WEEK = [post("1", "pk-bo", at(7, 9)), post("2", "pk-bo", at(9, 9), "**Today**\nShip the export\n\n**Blockers**\nWaiting on review"),
+  post("3", "pk-bo", at(9, 14), "**Checked out**")];
+const click = (el, init = {}) => act(async () => el.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, ...init })));
+
+test("a row's click opens the person's tab beside Today (both groups), and the same person again asks for the same tab", async () => {
+  const view = await panel(WEEK);
+  const [bo, ana] = view.container.querySelectorAll(".el-today-row");
+  await click(bo);
+  await click(bo);
+  assert.equal(ana.getAttribute("role"), "button");
+  await click(ana);
+  await act(async () => ana.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  const bo1 = { target: "enrichlayer.standups:person:pk-bo", channelId: DAILY };
+  const ana1 = { target: "enrichlayer.standups:person:" + VIEWER, channelId: DAILY };
+  assert.deepEqual(view.requests, [bo1, bo1, ana1, ana1]);
+  assert.deepEqual(view.opened, [], "no standup is revealed");
+  assert.notEqual(view.container.querySelector(".el-today-group"), null, "Today stays as it was");
+  const person = view.registered.person;
+  assert.deepEqual([person.id, person.keepOpen, person.addressable, person.matches(bo1.target), person.matches("enrichlayer.standups:person:")],
+    ["person", true, true, true, false]);
+  await view.unmount();
+});
+
+test("where Buzz cannot open a person's tab, a Not yet row is no button and a checked-in row reveals its standup", async () => {
+  const view = await panel(WEEK, { tabs: false });
+  const [bo, ana] = view.container.querySelectorAll(".el-today-row");
+  assert.equal(ana.getAttribute("role"), null);
+  await click(bo);
+  await act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
+  assert.deepEqual(view.opened.map((t) => [t.messageId, t.detail.target]), [["2", "enrichlayer.standups:today"]]);
+  await view.unmount();
+});
+
+test("a person's tab: name, the week's count, each day newest first with its standup, and Show in channel", async () => {
+  const view = await panel(WEEK, { component: "person", target: "enrichlayer.standups:person:pk-bo" });
+  const root = view.container;
+  assert.equal(root.querySelector("h2").textContent, "Bo Lind");
+  assert.equal(root.querySelector(".el-today-person p").textContent, "Dec 7 to 11 · 2 of 3 days");
+  const days = [...root.querySelectorAll(".el-today-person-days > li")];
+  assert.deepEqual(days.map((d) => [d.querySelector("h3").textContent, d.dataset.elState]),
+    [["Wednesday, Dec 9", "in"], ["Tuesday, Dec 8", "missed"], ["Monday, Dec 7", "in"]], "Thursday and Friday are not listed yet");
+  assert.match(days[0].querySelector("p").textContent, /^Checked in at .+ · Out .+$/);
+  assert.match(days[0].querySelector(".el-daily").textContent, /Ship the export.*Waiting on review/s, "drawn with the channel's card");
+  assert.equal(days[1].querySelector("p").textContent, "No standup.");
+  await click(days[0].querySelector("a.el-today-show"));
+  await act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
+  assert.deepEqual(view.opened.map((t) => [t.kind, t.messageId, t.detail.target]), [["conversation", "2", "enrichlayer.standups:person:pk-bo"]]);
+  await view.unmount();
+  const ana = await panel(WEEK, { component: "person", target: "enrichlayer.standups:person:" + VIEWER });
+  assert.deepEqual([...ana.container.querySelectorAll(".el-today-person-days > li p:first-of-type")].map((p) => p.textContent)[0], "Not checked in yet today.");
+  await ana.unmount();
+  const busy = Array.from({ length: 500 }, (_, i) => post("x" + i, "pk-cy", at(8, 12) + i * 60, "chat"));
+  const partial = await panel([...busy, post("1", "pk-bo", at(9, 9))], { component: "person", target: "enrichlayer.standups:person:pk-bo" });
+  assert.deepEqual([...partial.container.querySelectorAll(".el-today-person-days > li")].map((d) => d.dataset.elState), ["in", "unknown", "unknown"]);
+  await partial.unmount();
 });

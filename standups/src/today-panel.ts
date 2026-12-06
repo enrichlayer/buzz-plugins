@@ -9,12 +9,15 @@ import type { Roster, RosterRow } from "./roster";
 import { FALLBACK_NOTE, rootPosts, rosterNotice, rosterTime } from "./roster";
 import type { DayState, WeekDay } from "./week";
 import { personWeek, WEEK_READ_LIMIT, weekCount, weekDates, weekName, weekSince } from "./week";
-import type { HostPanel, PluginButtonProps } from "./standard/host";
+import type { HostPanel, HostPanels, PluginButtonProps } from "./standard/host";
+import type { ClaimedMessage } from "./standard/shared-slots";
 import { fieldOf } from "./standard/json";
 import type { HostChannel, HostContext, RelaySession, VisibleEvent } from "./types";
 
 /** The Today panel's target: what the composer action and a row's message link open beside the channel. */
 export const TODAY_TARGET = "enrichlayer.standups:today";
+/** A person's tab beside Today: this prefix and their first key. */
+const PERSON_PREFIX = "enrichlayer.standups:person:";
 
 /** Opens the Today panel beside the standups channel; where Buzz cannot (no panels, or no page showing that channel
  * now), opens the Standups page as the action always did. */
@@ -26,7 +29,7 @@ export function openToday(ctx: HostContext, channelId: string) {
 }
 
 /** A primary-button click with no modifier key; any other click keeps the link's own behaviour. */
-const isPlainClick = (event: MouseEvent<HTMLAnchorElement>) =>
+const isPlainClick = (event: MouseEvent<HTMLElement>) =>
   !(event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
 /** The fallback href of a link to a message in a channel (Buzz's buzz://message link). */
 const messageHref = (channelId: string, messageId: string) =>
@@ -96,10 +99,12 @@ type TodayPanelParts = Readonly<{
   /** The standups page's integration event: the chosen channel changed. */
   subscribe: (listener: () => void) => () => void;
   useRoster: (session: RelaySession, channel: HostChannel, scope: string) => Roster;
+  /** The channel's standup card, which a person's tab draws each standup with. */
+  StandupCard: ComponentType<{ message: ClaimedMessage }>;
 }>;
 
 /** Registers the Today panel where Buzz has panels and a relay. */
-export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }: TodayPanelParts) {
+export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, StandupCard }: TodayPanelParts) {
   const panels = ctx.panels;
   if (!ctx.relay || typeof panels?.register !== "function") return;
   const React = ctx.react;
@@ -180,6 +185,93 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }: 
   }
   const status = (text: string) => frame(h("p", { role: "status", className: "el-today-status" }, text));
 
+  /** Reveals a standup in the channel, keeping a panel tab beside it; false when it could not. */
+  async function reveal(session: RelaySession, scope: string, channelId: string, messageId: string, keep: string) {
+    try {
+      const viewer = session.viewer;
+      const current = ctx.relay.snapshot();
+      // A scope is the community's origin and the viewer (origin:viewer), as coding's message links read it.
+      if (current.status !== "ready" || current.session !== session || current.scope !== scope || !viewer ||
+          !scope.endsWith(":" + viewer)) return false;
+      const result = await ctx.navigation.open({ version: 1, kind: "conversation",
+        scope: { communityOrigin: scope.slice(0, -(viewer.length + 1)), viewer },
+        channelId, messageId, detail: { target: keep } });
+      return result.status !== "failed";
+    } catch {
+      return false;
+    }
+  }
+  /** Opens a person's tab beside Today (Buzz adds a tab, or selects theirs if open); false where it cannot. */
+  function openPerson(channelId: string, row: RosterRow) {
+    try {
+      return !!ctx.panels?.requestOpen?.({ target: PERSON_PREFIX + row.keys[0], channelId });
+    } catch {
+      return false;
+    }
+  }
+
+  // A person's tab: their week, newest day first, each standup drawn as the channel draws it.
+  const hostPanels: HostPanels = panels;
+  const useTabTitle = typeof hostPanels.useTabTitle === "function" ? hostPanels.useTabTitle : () => {};
+  function PersonPanel({ target }: { target: string }) {
+    const connection = React.useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot);
+    const { scope } = connection;
+    return connection.status === "ready" && scope !== undefined
+      ? h(PersonSession, { key: scope, session: connection.session, scope, personKey: target.slice(PERSON_PREFIX.length) })
+      : status("Connect to your Buzz community to view Standups.");
+  }
+  function PersonSession({ session, scope, personKey }: { session: RelaySession; scope: string; personKey: string }) {
+    React.useSyncExternalStore(session.channels.subscribeList, session.channels.list);
+    React.useSyncExternalStore(subscribe, () => dailyChannel(session)?.id);
+    const channel = dailyChannel(session);
+    return channel ? h(PersonWeek, { key: channel.id, session, channel, scope, personKey })
+      : status("Choose a standups channel on the Standups page.");
+  }
+  function PersonWeek({ session, channel, scope, personKey }: { session: RelaySession; channel: HostChannel; scope: string; personKey: string }) {
+    const roster = useRoster(session, channel, scope);
+    const weekRead = useWeekRead(session, channel.id);
+    const [openError, setOpenError] = useState("");
+    const row = roster.rows.find((r) => r.keys.includes(personKey));
+    useTabTitle(row?.name ?? "Standups");
+    const notice = rosterNotice(roster);
+    if (notice !== undefined) return status(notice);
+    if (!row) return status("This person is not on today's roster.");
+    if (weekRead === null) return status("Loading this week…");
+    if (weekRead === "unavailable") return status("This week's posts are unavailable.");
+    const { now } = roster;
+    const dates = weekDates(now);
+    const days = personWeek(rootPosts(weekRead.events, channel.id, now), row.keys, row.tz, dates, now, channel.id, weekRead.readFrom,
+      !roster.managed && row === roster.mine && row.first ? row.first : undefined);
+    const { checked, of } = weekCount(days);
+    const picture = pictureSource(session, row.picture);
+    const dayName = (date: string) => { const [y, m, d] = date.split("-").map(Number); return new Date(y, m - 1, d, 12).toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" }); };
+    return frame(
+      h("header", { className: "el-today-head el-today-person" },
+        h(Avatar, { key: "avatar:" + (picture ?? ""), name: row.name, src: picture }),
+        h("div", null, h("h2", null, row.name, row === roster.mine && " (you)"),
+          h("p", null, weekName(dates) + " · " + checked + " of " + of + " days"))),
+      openError && h("p", { role: "alert", className: "el-today-status" }, openError),
+      h("ol", { className: "el-today-person-days" }, [...days].reverse().filter((d) => d.state !== "future").map((d) =>
+        h("li", { key: d.date, "data-el-state": d.state },
+          h("h3", null, dayName(d.date)),
+          d.standup ? h(React.Fragment, null,
+            h("p", null, "Checked in at " + rosterTime(new Date(d.standup.created_at * 1000), now, row.tz),
+              d.checkOut ? " · Out " + rosterTime(d.checkOut, now, row.tz) : null),
+            h(StandupCard, { message: { channelId: channel.id, content: d.standup.content } }),
+            h("a", { className: "el-today-show", href: messageHref(channel.id, d.standup.id),
+              onClick: async (event: MouseEvent<HTMLAnchorElement>) => {
+                if (!isPlainClick(event)) return;
+                event.preventDefault();
+                setOpenError("");
+                if (d.standup && !await reveal(session, scope, channel.id, d.standup.id, PERSON_PREFIX + personKey))
+                  setOpenError("Couldn’t open this standup. Find it in the channel.");
+              } }, "Show in channel"))
+            : h("p", null, d.state === "open" ? "Not checked in yet today." : d.state === "unknown" ? "Unknown: earlier posts are past what one read gives."
+              : "No standup.")))),
+      h("p", { className: "el-today-status" }, "This week only, from the channel's posts" +
+        (roster.managed ? "; a check-in made outside Buzz is not shown" : "") + "."));
+  }
+
   function TodayPanel() {
     const connection = React.useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot);
     const { scope } = connection;
@@ -212,23 +304,14 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }: 
     const notYet = rows.filter((row) => !row.first).sort(byName);
 
     /** Reveals a checked-in person's standup in the channel, keeping this panel beside it. */
-    async function open(event: MouseEvent<HTMLAnchorElement>, row: RosterRow, messageId: string) {
-      if (!isPlainClick(event)) return;
+    /** A row's plain click: the person's tab beside Today, else (no second tab here) their standup in the channel. */
+    async function open(event: MouseEvent<HTMLElement>, row: RosterRow, messageId: string | undefined) {
+      if (event.currentTarget.tagName === "A" && !isPlainClick(event)) return;
+      if (openPerson(channel.id, row)) { event.preventDefault(); return; }
+      if (!messageId) return;
       event.preventDefault();
       setOpenError("");
-      try {
-        const viewer = session.viewer;
-        const current = ctx.relay.snapshot();
-        // A scope is the community's origin and the viewer (origin:viewer), as coding's message links read it.
-        if (current.status !== "ready" || current.session !== session || current.scope !== scope || !viewer ||
-            !scope.endsWith(":" + viewer)) throw new Error("Not connected");
-        const result = await ctx.navigation.open({ version: 1, kind: "conversation",
-          scope: { communityOrigin: scope.slice(0, -(viewer.length + 1)), viewer },
-          channelId: channel.id, messageId, detail: { target: TODAY_TARGET } });
-        if (result.status === "failed") throw new Error("Buzz could not open the message");
-      } catch {
-        setOpenError("Couldn’t open " + row.name + "’s standup. Find it in the channel.");
-      }
+      if (!await reveal(session, scope, channel.id, messageId, TODAY_TARGET)) setOpenError("Couldn’t open " + row.name + "’s standup. Find it in the channel.");
     }
 
     function person(row: RosterRow): ReactNode[] {
@@ -280,11 +363,17 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }: 
         onBlur: () => hideCard(0),
         onKeyDown: (event: KeyboardEvent<HTMLElement>) => { if (event.key === "Escape" && card) { event.stopPropagation(); hideCard(0); } },
       };
+      const tabs = typeof ctx.panels?.requestOpen === "function";
       return h("li", { key: r.id }, messageId
         ? h("a", { className: "el-today-row", href: messageHref(channel.id, messageId), ...hover,
           onClick: (event: MouseEvent<HTMLAnchorElement>) => { void open(event, r, messageId); } }, ...person(r))
-        // A Not yet row takes focus only to show its week.
-        : h("div", { className: "el-today-row", tabIndex: 0, ...hover }, ...person(r)),
+        // A Not yet row opens the person's tab where Buzz has one, and takes focus for its week either way.
+        : h("div", { className: "el-today-row", tabIndex: 0, ...hover, ...(tabs ? { role: "button",
+          onClick: (event: MouseEvent<HTMLElement>) => { void open(event, r, undefined); },
+          onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+            if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPerson(channel.id, r); }
+            else hover.onKeyDown(event);
+          } } : {}) }, ...person(r)),
         week ? h("span", { id: describedBy, className: "el-today-sr" }, weekWords(dates, week)) : null,
         card?.id === r.id ? h(WeekCard, { dates, days: week, outsideNote, place: card }) : null);
     }
@@ -309,4 +398,7 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }: 
   // gets the panel.
   const withLauncher: HostPanel = { ...todayPanel, channelLauncher: TodayLauncher, channelPlacement: "tab" };
   try { panels.register(withLauncher); } catch { panels.register(todayPanel); }
+  const personPanel: HostPanel = { id: "person", title: "Standups", matches: (target) => target.startsWith(PERSON_PREFIX) && target.length > PERSON_PREFIX.length,
+    keepOpen: true, addressable: true, component: PersonPanel };
+  panels.register(personPanel);
 }
