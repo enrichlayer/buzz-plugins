@@ -24,11 +24,11 @@ import { createOperatorCharts } from "./operator-charts.js";
 import type { RuntimeStatus } from "./snapshots";
 import { BLOCKED_UPDATES, LAST_DAEMON_READ_KEY, readRuntimeStatus, readTopicSnapshot, UPDATE_PHASES } from "./snapshots";
 import { DECK_CSS } from "./styles";
-import { calendarDays, dayKey, relativeTime, resetCountdown, shiftDay } from "./time";
+import { calendarDays, dayKey, parseTime, relativeTime, resetCountdown, shiftDay } from "./time";
 import type { TopicDefinition } from "./topics";
 import { TOPIC_GROUPS, TOPICS, usesDaemonTopic } from "./topics";
 import { capacityProjection, usageAccounts } from "./usage";
-import { diagnosticSummary, fieldOf, isFiniteNumber, list, number, text } from "./values";
+import { diagnosticSummary, fieldOf, isFiniteNumber, isOneOf, list, number, text, truthy } from "./values";
 import { completeWorkbenchList, joinedWorkbenchChannels, nativeWorkbenchRoot, readinessRoute, rememberMachineReadiness, unboundWorkbenchId, WORK_DETAILS_TARGET, workbenchMembership, workbenchRoute, workConversations } from "./work";
 
 /** The generated version block (VERSIONING.md) defines it; apply calls it first. */
@@ -40,7 +40,7 @@ export function apply(ctx: HostContext): void {
   const React = ctx.react;
   const h: CreateElement = (type: string | Drawn<FieldProps>, props?: FieldProps | null, ...children: ReactNode[]): ReactElement => {
     const element = React.createElement(type, props, ...children);
-    if (["input", "textarea", "select"].includes(type) && props?.["aria-label"] && props.type !== "checkbox") {
+    if (typeof type === "string" && ["input", "textarea", "select"].includes(type) && props?.["aria-label"] && props.type !== "checkbox") {
       return React.createElement("label", { className: "el-deck-field", key: props.key }, React.createElement("span", null, props["aria-label"], props.required ? " (required)" : ""), element);
     }
     return element;
@@ -327,7 +327,7 @@ export function apply(ctx: HostContext): void {
     feedback: Feedback;
   };
   function capacityReading(account: CapacityAccount, now: number) {
-    const lastRead = Date.parse(account.lastSuccessAt);
+    const lastRead = parseTime(account.lastSuccessAt);
     const hasReading = Number.isFinite(lastRead);
     const stale = account.stale || account.status === "stale" || (hasReading && now - lastRead > 7200000);
     const accountWindows = account.windows.filter((window) => window.scope === "account" && !window.model);
@@ -419,7 +419,7 @@ export function apply(ctx: HostContext): void {
     const counts = Object.fromEntries(capacityBuckets.map(({ key }) => [key, readings.filter((row) => row.bucket === key).length]));
     const queryText = query.trim().toLowerCase();
     const bucketOrder = { capacity: 0, limit: 1, other: 2 };
-    const nextReset = (row: CapacityReading) => Date.parse(row.limiting?.resetsAt) || Number.MAX_SAFE_INTEGER;
+    const nextReset = (row: CapacityReading) => parseTime(row.limiting?.resetsAt) || Number.MAX_SAFE_INTEGER;
     const accounts = readings.filter(({ account, bucket }) => (!filterBucket || filterBucket === bucket) &&
       `${account.label} ${account.email || ""} ${account.provider} ${account.plan || ""} ${account.status}`.toLowerCase().includes(queryText))
       .sort((a, b) => {
@@ -559,7 +559,7 @@ export function apply(ctx: HostContext): void {
       feedback?.("*"),
       h("details", null, h("summary", null, "Provider session totals"),
       claude ? h("section", { "aria-label": "Claude subscription limits" }, h("h2", null, `Claude subscription${claude.plan ? ` · ${claude.plan}` : ""}`),
-        claude.available ? [claude.fiveHour, claude.weekly, claude.weeklyOpus, claude.weeklySonnet].filter(Boolean).map((window, index) => h(Window, { key: index, window: { ...window, id: String(index), label: window.label ?? ["Five hours", "Weekly", "Weekly Opus", "Weekly Sonnet"][index] } })) : h("p", { className: "el-deck-meta" }, "Claude subscription usage is unavailable; this is not zero usage.")) : null,
+        claude.available ? [claude.fiveHour, claude.weekly, claude.weeklyOpus, claude.weeklySonnet].filter(truthy).map((window, index) => h(Window, { key: index, window: { ...window, id: String(index), label: window.label ?? ["Five hours", "Weekly", "Weekly Opus", "Weekly Sonnet"][index] } })) : h("p", { className: "el-deck-meta" }, "Claude subscription usage is unavailable; this is not zero usage.")) : null,
       codex ? h("section", { "aria-label": "Codex session usage" }, h("h2", null, `Codex session${codex.planType ? ` · ${codex.planType}` : ""}`),
         h("p", null, `${formatNumber(codex.total?.totalTokens)} total tokens · ${formatNumber(codex.total?.outputTokens)} output`),
         codex.primary ? h(Window, { window: { ...codex.primary, label: "Primary rate limit" } }) : null,
@@ -639,8 +639,8 @@ export function apply(ctx: HostContext): void {
     const ready: DispatchTask[] = [], blocked: DispatchTask[] = [], current: DispatchTask[] = [], history: DispatchTask[] = [];
     for (const task of tasks) {
       if (task.status === "queued" && ISSUE_ID.test(task.issue ?? "")) ready.push(task);
-      else if (["blocked", "queued"].includes(task.status)) blocked.push(task);
-      else if (["done", "completed", "cancelled", "failed"].includes(task.status)) history.push(task);
+      else if (isOneOf(["blocked", "queued"], task.status)) blocked.push(task);
+      else if (isOneOf(["done", "completed", "cancelled", "failed"], task.status)) history.push(task);
       else current.push(task);
     }
     const historyRows = history.filter((task) => !outcome || task.status === outcome);
@@ -656,7 +656,7 @@ export function apply(ctx: HostContext): void {
           task.repo ? h("div", { className: "el-deck-meta" }, text(task.repo, 300)) : null),
         h("td", null, h(Status, {
           label: task.status === "queued" && !claim ? "Issue ID required" : stateLabel(task.status),
-          tone: task.status === "failed" ? "danger" : ["blocked", "needs-feedback"].includes(task.status) || !claim && task.status === "queued" ? "warning" : "neutral",
+          tone: task.status === "failed" ? "danger" : isOneOf(["blocked", "needs-feedback"], task.status) || !claim && task.status === "queued" ? "warning" : "neutral",
         }), task.status === "blocked" ? h("div", { className: "el-deck-meta" }, text(task.blockedReason ?? task.reason ?? task.detail, 600) || (ISSUE_ID.test(task.issue ?? "") ? null : "No reason reported.")) : null),
         h("td", null, text(task.harness, 50) ?? "—",
           task.who ? h("div", { className: "el-deck-meta" }, text(task.who, 200)) : null),
@@ -910,10 +910,10 @@ export function apply(ctx: HostContext): void {
     const [selectedDate, setSelectedDate] = useState("");
     function timings(sample: TimingSample | null | undefined): Timings | null {
       if (!sample || sample.count === 0) return null;
-      const duration = (value: unknown) => Number.isFinite(value) && value >= 0 ? value : null;
+      const duration = (value: unknown) => isFiniteNumber(value) && value >= 0 ? value : null;
       const rate = sample.failureRate;
       return { p50Ms: duration(sample.p50Ms), p95Ms: duration(sample.p95Ms),
-        failureRate: Number.isFinite(rate) && rate >= 0 && rate <= 1 ? rate : null };
+        failureRate: isFiniteNumber(rate) && rate >= 0 && rate <= 1 ? rate : null };
     }
     const days = list(data.report?.days).map(day => ({ ...day, setup: timings(day.setup), createToFirstExec: timings(day.createToFirstExec) }))
       .sort((a, b) => String(b.date ?? "").localeCompare(String(a.date ?? "")));
@@ -944,8 +944,8 @@ export function apply(ctx: HostContext): void {
         ? ["Setup p95", `95th percentile setup time rose to ${minutes(latest.setup?.p95Ms)} min from ${minutes(previous.setup.p95Ms)} min`] : null,
       isFiniteNumber(previous?.createToFirstExec?.p95Ms) && (number(latest.createToFirstExec?.p95Ms) ?? 0) > previous.createToFirstExec.p95Ms
         ? ["First command p95", `95th percentile time to first successful command rose to ${minutes(latest.createToFirstExec?.p95Ms)} min from ${minutes(previous.createToFirstExec.p95Ms)} min`] : null,
-    ].filter(Boolean) : [];
-    const dayDelta = latest && previous && Date.parse(latest.date) - Date.parse(previous.date) === 86_400_000
+    ].filter(truthy) : [];
+    const dayDelta = latest && previous && parseTime(latest.date) - parseTime(previous.date) === 86_400_000
       ? ([
           ["Blocked admission", number(latest.fenceMinutes), number(previous.fenceMinutes), "min"],
           ["Lease budget lapses", number(latest.leaseBudgetLapses), number(previous.leaseBudgetLapses), "lapses"],
@@ -992,7 +992,7 @@ export function apply(ctx: HostContext): void {
     const [query, setQuery] = useState("");
     const [chosenParent, setChosenParent] = useState("");
     const [showAllChildren, setShowAllChildren] = useState(false);
-    const nodes = list(data.nodes).filter(Boolean);
+    const nodes = list(data.nodes).filter(truthy);
     const edges = list(data.edges).filter((edge): edge is AgentEdge => typeof edge?.from === "string" && typeof edge?.to === "string");
     const nodeById = new Map(nodes.map((node) => [node.id, node]));
     const connections = new Map<string, AgentEdge[]>();
@@ -1025,8 +1025,8 @@ export function apply(ctx: HostContext): void {
       unavailable ? h(Notice, { title: "Agent graph unavailable", tone: "warning" },
         text(data.error, 1000) ?? "Refresh to retry the Fleet and Team agents sources.") : null,
       nodes.length > 1 && h(Distribution, { title: "Loaded agent entities", entries: [
-        { label: "With relationships", value: nodes.filter(node => connections.has(node.id)).length, tone: "info" },
-        { label: "Without a loaded relationship", value: nodes.filter(node => !connections.has(node.id)).length, tone: "neutral" },
+        { label: "With relationships", value: nodes.filter(node => node.id !== undefined && connections.has(node.id)).length, tone: "info" },
+        { label: "Without a loaded relationship", value: nodes.filter(node => node.id === undefined || !connections.has(node.id)).length, tone: "neutral" },
       ] }),
       children.length > 0 && h("figure", { "aria-label": "Agent relationships", className: "el-operator-chart el-agent-family" },
         h("figcaption", { "data-el-section-title": "" }, "Agent relationships"),
@@ -1050,7 +1050,7 @@ export function apply(ctx: HostContext): void {
       data.truncated ? h("p", { className: "el-deck-meta" }, "The source limits this view. Counts and relationships cover the loaded graph.") : null,
       visible.length ? h(Table, { label: "Agent graph entities", className: "el-deck-graph", columns: edges.length ? ["Entity", "Work", "State", "Relationships"] : ["Entity", "Work", "State"] },
         visible.map((node, index) => {
-          const related = connections.get(node.id) ?? [];
+          const related = (node.id === undefined ? undefined : connections.get(node.id)) ?? [];
           const name = entityLabel(node);
           const branch = name === node.branch ? null : text(node.branch, 300);
           return h("tr", { key: node.id ?? index },
@@ -1082,7 +1082,7 @@ export function apply(ctx: HostContext): void {
         })), null, 2)))) : null);
   }
 
-  const healthyConvergenceInput = (state: unknown) => ["available", "ready", "ok"].includes(state);
+  const healthyConvergenceInput = (state: unknown) => isOneOf(["available", "ready", "ok"], state);
   /** What convergenceCoverage reads: the convergence topic, or any view's data on the page. */
   type ConvergenceCoverage = { sources?: Readonly<Record<string, unknown>> | null; available?: unknown; lanes?: unknown; observations?: unknown };
   function convergenceCoverage(data: ConvergenceCoverage | null | undefined) {
@@ -1100,7 +1100,7 @@ export function apply(ctx: HostContext): void {
     const sources = data.sources && typeof data.sources === "object" ? Object.entries(data.sources) : [];
     const measured = convergenceCoverage(data) === "complete";
     const attention = new Set(["safety_hold", "failed", "blocked", "waiting"]);
-    const observedLanes = list(data.lanes).slice().sort((a, b) => Number(attention.has(b.state)) - Number(attention.has(a.state)));
+    const observedLanes = list(data.lanes).slice().sort((a, b) => Number(typeof b.state === "string" && attention.has(b.state)) - Number(typeof a.state === "string" && attention.has(a.state)));
     const retainedRuns = observedLanes.length > 0 && data.sources?.temporal === "unavailable";
     const observedAt = number(data.temporalObservedAt);
     const errors = list(data.errors).map((error) => text(error, 1000)).filter(Boolean);
@@ -1199,7 +1199,7 @@ export function apply(ctx: HostContext): void {
           const label = id == null ? "Open pipeline" : `#${id}`;
           const ref = text(pipeline.ref, 500);
           const mr = /^refs\/merge-requests\/(\d+)\/(?:head|merge)$/.exec(ref ?? "");
-          const tone = ["failed", "canceled"].includes(pipeline.status) ? "danger" : pipeline.status === "success" ? "positive" : "neutral";
+          const tone = isOneOf(["failed", "canceled"], pipeline.status) ? "danger" : pipeline.status === "success" ? "positive" : "neutral";
           return h("tr", { key: pipeline.id ?? index },
             h("td", { className: "el-deck-id" }, /^https:\/\//.test(pipeline.webUrl ?? "") ? h("a", { href: pipeline.webUrl, target: "_blank", rel: "noreferrer" }, label) : id == null ? "—" : label),
             h("td", null, h(Status, { label: text(pipeline.status, 100) ?? "Unknown", tone }), text(pipeline.failedJob ?? pipeline.runningJob, 300) ? h("div", null, text(pipeline.failedJob ?? pipeline.runningJob, 300)) : null),
@@ -1290,7 +1290,7 @@ export function apply(ctx: HostContext): void {
     const error = text(pipeline?.error, 1000);
     const partial = Boolean(error) || downstreamOf(pipeline).some((entry) => entry?.error);
     const url = httpsUrl(pipeline?.webUrl);
-    const downstream = downstreamOf(pipeline).filter(Boolean);
+    const downstream = downstreamOf(pipeline).filter(truthy);
     return h("li", { className: "el-checks-commit" },
       h("button", { type: "button", className: "el-checks-toggle", "aria-expanded": open, "aria-controls": regionId, onClick: onToggle },
         h("svg", { className: "el-checks-chevron", viewBox: "0 0 12 12", fill: "none", stroke: "currentColor", strokeWidth: 1.6, "aria-hidden": true }, h("path", { d: "M4.5 2.5L8 6l-3.5 3.5" })),
@@ -1344,7 +1344,7 @@ export function apply(ctx: HostContext): void {
 
   function Notifications({ data, viewState, onNavigate }: { data: NotificationsSnapshot; viewState: ViewState; onNavigate: ChooseTopic }): ReactElement {
     const [query, setQuery] = useState("");
-    const alerts = list(data.alerts).filter(Boolean);
+    const alerts = list(data.alerts).filter(truthy);
     const kinds: Readonly<Record<string, { title: string; next: string }>> = {
       "pipeline-failed": { title: "Pipeline failed", next: "Open the pipeline and check the first failed job." },
       "mr-stalled": { title: "Merge request needs a follow-up", next: "Open the merge request and check what is waiting." },
@@ -1364,12 +1364,12 @@ export function apply(ctx: HostContext): void {
       const command = commandMarker ? raw.slice(commandMarker.index + commandMarker[0].length).trim() : "";
       const impact = commandMarker ? raw.slice(0, commandMarker.index).trim() : raw;
       const releases = kind === "release-backlog" && /^managed-release estate backlogged: (\d+) release\(s\) on disk$/i.exec(impact);
-      const copy = Object.hasOwn(kinds, kind) ? kinds[kind ?? ""] : null;
+      const copy = kind !== null && Object.hasOwn(kinds, kind) ? kinds[kind] : null;
       return {
         key: `${alert.webUrl ?? kind}:${index}`,
         title: copy?.title ?? (kind?.split(/[-_]/).filter(Boolean).map((part, i) => i === 0 ? part[0].toUpperCase() + part.slice(1) : part).join(" ") || "Notification"),
         kind, releaseSummary: Boolean(releases), impact: releases ? `${releases[1]} managed ${releases[1] === "1" ? "release" : "releases"} on disk` : impact, command, next: copy?.next ?? null,
-        route: routes.get(kind),
+        route: kind === null ? undefined : routes.get(kind),
         link: typeof alert.webUrl === "string" && /^https:\/\//.test(alert.webUrl) ? alert.webUrl : null,
       };
     });
@@ -1430,7 +1430,7 @@ export function apply(ctx: HostContext): void {
         session.collision ? "Identity collision" : null,
         session.issueOverlap ? "Issue overlap" : null,
         session.worktreeCollision ? "Worktree collision" : null,
-      ].filter(Boolean);
+      ].filter(truthy);
     }
     for (const session of sessions) {
       const issue = text(session.linearIssue, 100)?.trim();
@@ -1554,7 +1554,7 @@ export function apply(ctx: HostContext): void {
     const runs = loaded.filter((run) => (!exactRun || run.workflowId === exactRun) && matches(run, query)).sort((a, b) => lastUpdate(b) - lastUpdate(a));
     const gates = runs.filter((run) => run.status === "paused");
     const failures = runs.filter((run) => run.status === "failed");
-    const other = runs.filter((run) => !["paused", "failed"].includes(run.status));
+    const other = runs.filter((run) => !isOneOf(["paused", "failed"], run.status));
     const unavailable = data.available === false;
     const [definitions, setDefinitions] = useState<WorkflowDefinition[] | null>(null);
     const [selected, setSelected] = useState("");
@@ -1693,7 +1693,7 @@ export function apply(ctx: HostContext): void {
     const decision = rows.find(row => row.kind === "decision" && row.id === notice.decision);
     const event = rows.find(row => row.kind === "event" && decision?.mailboxIds?.includes(row.id) &&
       row.thresholdMinutes !== undefined && Object.hasOwn(row, "lastReceiptAt"));
-    const elapsedMinutes = event?.lastReceiptAt ? Math.floor((Date.parse(decision?.at) - Date.parse(event.lastReceiptAt)) / 60_000) : null;
+    const elapsedMinutes = event?.lastReceiptAt ? Math.floor((parseTime(decision?.at) - Date.parse(event.lastReceiptAt)) / 60_000) : null;
     const elapsed = elapsedMinutes === 0 ? "less than a minute" : elapsedMinutes === 1 ? "1 minute" : `${elapsedMinutes} minutes`;
     function history(items: FactoryTimelineEntry[]): ReactElement {
       return h("ol", { className: "factory-history" }, items.map(row => h("li", { key: row.kind + row.id },
@@ -2126,7 +2126,8 @@ export function apply(ctx: HostContext): void {
     const [saved, setSaved] = useState(() => {
       try {
         // This device's saved binding: checked below as it always was.
-        const value = JSON.parse(window.localStorage.getItem(key)) as WorkbenchBinding | null;
+        const stored = window.localStorage.getItem(key);
+        const value = stored === null ? null : JSON.parse(stored) as WorkbenchBinding | null;
         return typeof value?.communityOrigin === "string" && value.threadId && workbenchRoute(value) ? value : null;
       } catch { return null; }
     });
@@ -2866,7 +2867,7 @@ export function apply(ctx: HostContext): void {
     }, [attempt, setup, problem]);
     const phase = report?.phase;
     const service = report?.service;
-    const updateBlocked = BLOCKED_UPDATES.has(phase);
+    const updateBlocked = typeof phase === "string" && BLOCKED_UPDATES.has(phase);
     if (!setup && !problem && !updateBlocked && (!service || service === "ready")) return null;
     const serviceLabels: Readonly<Record<string, string>> = { ready: "Responding", stopped: "Stopped", unready: "Running, readiness unconfirmed", "handshake-timeout": "Handshake timed out" };
     const bridgeIssues: Readonly<Record<string, string>> = {
@@ -3044,7 +3045,8 @@ export function apply(ctx: HostContext): void {
           // Bound project-specific retained views for the life of this page.
           retainedViews.current.delete(cacheKey);
           retainedViews.current.set(cacheKey, observation);
-          if (retainedViews.current.size > 40) retainedViews.current.delete(retainedViews.current.keys().next().value);
+          const oldest = retainedViews.current.keys().next().value;
+          if (retainedViews.current.size > 40 && oldest !== undefined) retainedViews.current.delete(oldest);
           setState(observation);
         }
         return warning ? null : data;
@@ -3293,12 +3295,12 @@ export function apply(ctx: HostContext): void {
     const pending = new Map(list(model.pending).map(item => [item.questionId, item.answer]));
     const steps = list(state.steps);
     const now = Date.now();
-    const elapsed = (time: string | undefined) => Number.isFinite(Date.parse(time)) ? relativeTime(time, now) : "Time unknown";
-    const stale = !state.finishedAt && now - Date.parse(state.updatedAt) > 15 * 60_000;
+    const elapsed = (time: string | undefined) => Number.isFinite(parseTime(time)) ? relativeTime(time, now) : "Time unknown";
+    const stale = !state.finishedAt && now - parseTime(state.updatedAt) > 15 * 60_000;
     const waits = list(state.waits);
     const blockers = list(state.blockers);
-    const slow = steps.some(step => step.status === "doing" && now - Date.parse(step.startedAt) > 30 * 60_000);
-    const blocked = blockers.some(item => !item.clearedAt) || waits.some(item => !item.clearedAt && Date.parse(item.until) < now);
+    const slow = steps.some(step => step.status === "doing" && now - parseTime(step.startedAt) > 30 * 60_000);
+    const blocked = blockers.some(item => !item.clearedAt) || waits.some(item => !item.clearedAt && parseTime(item.until) < now);
     const section = <Row extends { id?: string }>(title: string, rows: readonly Row[], render: (row: Row) => ReactNode) => rows.length ? h("section", { className: "el-deck-section" }, h("h3", null, title), h("ul", null, ...rows.map((row, index) => h("li", { key: row.id ?? index }, render(row))))) : null;
     const text = (value: unknown) => typeof value === "string" ? value : "";
     const href = (value: unknown) => { try { const u = new URL(String(value)); return u.protocol === "https:" && !u.username && !u.password ? u.href : null; } catch { return null; } };
@@ -3308,7 +3310,7 @@ export function apply(ctx: HostContext): void {
     return h(React.Fragment, null,
       h("header", null, h("h2", null, state.title), state.context && h("p", null, state.context),
         h("p", null, state.finishedAt ? "Finished" : blocked ? "Blocked" : stale || slow ? "At risk" : state.overall === "auto" ? "On track" : state.overall,
-          " · ", steps.filter(step => ["done", "skipped"].includes(step.status)).length, " of ", steps.length, " steps complete"),
+          " · ", steps.filter(step => isOneOf(["done", "skipped"], step.status)).length, " of ", steps.length, " steps complete"),
         ago("Updated", state.updatedAt), state.note && h("p", null, state.note)),
       stale && h("p", { role: "status" }, "No dashboard update in more than 15 minutes."),
       slow && h("p", { role: "status" }, "A step has been running for more than 30 minutes."),

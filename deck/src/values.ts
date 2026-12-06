@@ -25,5 +25,11 @@ export function list<T>(value: T[] | null | undefined): T[];
 export function list<T>(value: readonly T[] | null | undefined): readonly T[];
 export function list(value: unknown): unknown[];
 export function list(value: unknown): unknown[] { return Array.isArray(value) ? value : []; }
+/** Whether a value is one of the given strings: includes, asked about a value not yet known to be a string. */
+export function isOneOf(values: readonly string[], value: unknown): value is string {
+  return typeof value === "string" && values.includes(value);
+}
+/** Whether a value is truthy, as filter(Boolean) keeps it, as a check TypeScript can follow (no null or undefined). */
+export const truthy = <T>(value: T | null | undefined | false | 0 | ""): value is T => Boolean(value);
 /** Whether a value is a relay event id (a message or thread root): 64 hex digits, any case. */
 export const isEventId = (value: string | null | undefined): value is string => /^[a-f0-9]{64}$/i.test(value ?? "");

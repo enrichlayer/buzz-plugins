@@ -2,7 +2,7 @@
 // Workbench thread links (which channels and messages a session can bind to).
 import type { ActivitySnapshot, ChannelDirectory, RelaySession, RouteParams, WorkbenchChannel, WorkbenchEvent } from "./host";
 import type { SetupHealthSnapshot, WorkbenchSnapshot } from "./types";
-import { isEventId, list, number, text } from "./values";
+import { isEventId, isOneOf, list, number, text } from "./values";
 
 /** The latest state of one agent's work in one thread. */
 export type WorkConversation = { key: string; channelId: string; threadId: string; agent: string; state: string; at: number; tool: string | null };
@@ -37,7 +37,7 @@ export function workConversations(snapshot: ActivitySnapshot | null | undefined)
 }
 /** Whether route data opens Setup health (with a finding) or the Setup wizard. */
 export function readinessRoute(params: RouteParams | null | undefined): params is RouteParams {
-  if (!params || !["setup-health", "setup-wizard"].includes(params.topic)) return false;
+  if (!params || !isOneOf(["setup-health", "setup-wizard"], params.topic)) return false;
   return Object.keys(params).every(key => key === "topic" || key === "finding") &&
     (params.finding === undefined || (params.topic === "setup-health" && typeof params.finding === "string" && /^[\w.-]{1,200}$/.test(params.finding)));
 }

@@ -78,7 +78,7 @@ export async function readTopicSnapshot(controller: DeckController, topic: strin
     }
     const delivered = controller.snapshot().aggregate?.topics?.[topic];
     const generatedAt = delivered?.generatedAt == null ? NaN : new Date(delivered.generatedAt).getTime();
-    if (!/^request refresh timed out after \d+ms$/.test(fieldOf(error, "message") ?? "") || !delivered ||
+    if (!/^request refresh timed out after \d+ms$/.test(String(fieldOf(error, "message") ?? "")) || !delivered ||
       !Number.isFinite(generatedAt) || (topic === "fleet" && generatedAt < Date.now() - 60000) || generatedAt > Date.now() + 5000) throw error;
     warning = `The refresh acknowledgement timed out. Showing the latest ${title} observation. Check the source time before acting.`;
   }
@@ -104,7 +104,8 @@ export async function readRuntimeStatus(host: Host): Promise<RuntimeStatus | nul
   // Only a successful status response can establish that the daemon is stopped.
   try {
     // el-deckd status --json: checked field by field below, as it always was.
-    const status = JSON.parse(await host.runCommand("daemon-status")) as DaemonStatus | null;
+    const output = await host.runCommand("daemon-status");
+    const status = output === null ? null : JSON.parse(output) as DaemonStatus | null;
     if (typeof status?.running !== "boolean") return null;
     let service = "stopped";
     if (status.running) {
@@ -114,7 +115,8 @@ export async function readRuntimeStatus(host: Host): Promise<RuntimeStatus | nul
     }
     const update = status.live?.selfUpdate;
     const revision = (value: unknown): string | null => typeof value === "string" && /^[a-f0-9]{40}$/i.test(value) ? value.slice(0, 12) : null;
-    return { service, phase: Object.hasOwn(UPDATE_PHASES, update?.phase) ? update?.phase : null,
+    const phase = update?.phase;
+    return { service, phase: phase !== undefined && Object.hasOwn(UPDATE_PHASES, phase) ? phase : null,
       installed: revision(update?.installedSha), target: revision(update?.targetSha) };
   } catch { return null; }
 }

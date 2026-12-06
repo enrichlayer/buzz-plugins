@@ -1,5 +1,9 @@
 // Times as the Operator page writes them: relative ages, reset countdowns and calendar days.
 
+/** Date.parse of a time that may be missing: Date.parse reads its argument as a string, so a missing time (null or
+ * undefined) parses as "null" or "undefined" do, to NaN. */
+export const parseTime = (value: string | null | undefined): number => Date.parse(String(value));
+
 /** "5m ago", "3d ago" for a time (epoch ms or a date string), "just now" for the last minute, "Unknown" without one. */
 export function relativeTime(value: string | number | null | undefined, now = Date.now()): string {
   const ms = value == null || value === "" ? NaN : typeof value === "number" ? value : Date.parse(value);
@@ -18,7 +22,7 @@ export function calendarDays(selected: Date): { month: Date[]; week: Date[] } {
 }
 /** "Resets in 2d 1h" until a reset time. */
 export function resetCountdown(value: string | null | undefined, now = Date.now()): string {
-  const at = Date.parse(value);
+  const at = parseTime(value);
   if (!Number.isFinite(at)) return "Reset time unknown";
   const minutes = Math.ceil((at - now) / 60000);
   if (minutes <= 0) return "Reset time passed · awaiting reading";

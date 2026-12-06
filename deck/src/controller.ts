@@ -3,7 +3,7 @@
 // el-deck commands.
 import type { Host } from "@buzz/author";
 import type { DeckState, Observation } from "./types";
-import { text } from "./values";
+import { isOneOf, text } from "./values";
 
 /** A process host.spawn started (Buzz names it HostProcess; the SDK does not export the name). */
 export type HostProcess = Awaited<ReturnType<NonNullable<Host["spawn"]>>>;
@@ -122,7 +122,7 @@ function createSidecarController(host: Host, processId: string, allowedActions: 
       updateState(value.data);
       return;
     }
-    if (active && ["connect", "heal", "ceremony"].includes(value.t)) {
+    if (active && isOneOf(["connect", "heal", "ceremony"], value.t)) {
       active.onLine(text(value.message, 4000) ?? "");
       return;
     }
@@ -212,7 +212,7 @@ function createSidecarController(host: Host, processId: string, allowedActions: 
     return new Promise<SidecarFrame>((resolve, reject) => {
       const longRunning = new Set(["connectAccount", "healSetup", "runCredentialCeremony", "onboardingRun", "capacity.login"]);
       // Fleet scans and setup checks have a 90-second daemon request budget, plus bridge startup.
-      const providerSweep = action === "refreshTopic" && ["fleet", "setupHealth"].includes(payload.topic);
+      const providerSweep = action === "refreshTopic" && isOneOf(["fleet", "setupHealth"], payload.topic);
       const timeoutMs = providerSweep ? 120_000 : longRunning.has(action) ? 15 * 60_000 : action === "catalogDetail" ? 60_000 : 30_000;
       const timer = setTimeout(() => {
         if (active?.id !== id) return;
