@@ -13,7 +13,7 @@ import { localStorageOrUndefined } from "./standard/storage";
 import { createQuietChannels } from "./quiet";
 import { createQuietSettings } from "./settings-card";
 import { createShortLinkText, shortLink } from "./short-links";
-import { CARD_CSS, SETTINGS_CSS } from "./styles";
+import { CARD_CSS, LINK_CSS, SETTINGS_CSS } from "./styles";
 import type { ImageOwner, StoreStorage } from "./types";
 import { postId } from "./x";
 
@@ -59,7 +59,7 @@ export function apply(ctx: Context): void {
 
   if (typeof document !== "undefined") {
     const sheet = document.createElement("style");
-    sheet.textContent = CARD_CSS + SETTINGS_CSS;
+    sheet.textContent = CARD_CSS + SETTINGS_CSS + LINK_CSS;
     document.head.append(sheet);
     ctx.effect?.(() => () => sheet.remove());
   }
