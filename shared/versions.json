@@ -1,9 +1,9 @@
 {
   "plugins": {
     "enrichlayer.alerts": {
-      "version": "1.0.1",
+      "version": "1.0.2",
       "legacy": 1,
-      "hash": "3dd23a24be6b212e"
+      "hash": "3b26b5433aaed844"
     },
     "enrichlayer.annotations": {
       "version": "1.0.1",

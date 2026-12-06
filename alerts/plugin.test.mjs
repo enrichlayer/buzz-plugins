@@ -159,3 +159,69 @@ test("verify private membership and all three identities before reading, renderi
     dom.window.close();
   }
 });
+
+test("a batch of new messages for the alerts channel refreshes the queue without waiting for the poll", async () => {
+  const dom = new JSDOM("<main></main>");
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const reads = [],
+    listeners = [],
+    subscribe = () => () => {};
+  let unsubscribed = false;
+  const list = { channels: [{ id: channel, name: "alerts", visibility: "private", members: [viewer, publisher] }] };
+  const c = {
+    status: "ready",
+    scope: origin + ":" + viewer,
+    generation: 1,
+    session: {
+      viewer,
+      channels: { list: () => list, subscribeList: subscribe },
+      messages: { reply: () => {} },
+      profiles: { subscribe, snapshot: () => new Map(), ensure: () => {} },
+      read: async (filters) => {
+        reads.push(filters);
+        return [event];
+      },
+      // Buzz calls an incoming listener with a batch (an array) of messages.
+      subscribeIncoming: (listener) => {
+        listeners.push(listener);
+        return () => (unsubscribed = true);
+      },
+    },
+  };
+  let page;
+  apply({
+    react: React,
+    relay: { subscribe, snapshot: () => c },
+    conversation: { ui: { Workspace: () => null }, registerMessage: () => {} },
+    pages: { register: (x) => (page = x) },
+    navigation: { open: () => {} },
+  });
+  const root = createRoot(document.querySelector("main"));
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await act(() => new Promise((r) => setTimeout(r, 10)));
+  };
+  try {
+    await act(() => root.render(React.createElement(page.component)));
+    await settle();
+    assert.equal(reads.length, 1);
+    assert.equal(listeners.length, 1);
+    await act(() => listeners[0]([{ channelId: "other-channel", messageId: "4".repeat(64) }]));
+    await settle();
+    assert.equal(reads.length, 1, "a batch for another channel does not refresh");
+    await act(() =>
+      listeners[0]([
+        { channelId: "other-channel", messageId: "4".repeat(64) },
+        { channelId: channel, messageId: "5".repeat(64) },
+      ]),
+    );
+    await settle();
+    assert.equal(reads.length, 2, "a batch with a message for the alerts channel refreshes at once");
+    assert.deepEqual(reads[1], reads[0]);
+  } finally {
+    await act(() => root.unmount());
+    dom.window.close();
+  }
+  assert.equal(unsubscribed, true);
+});
