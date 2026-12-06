@@ -5,8 +5,9 @@
 Linear brings your Linear issues into Buzz. It adds a Linear page with your issues or a team's as a list or a board,
 a search, and each issue in full. In conversations it previews Linear issue links and the issue keys a message
 mentions (such as `GRO-12`), and opens a Linear link in a panel beside the conversation. A "Linear · For you" card in
-Buzz's sidebar lists your assigned issues that changed since you last caught up. The el-unfurl plugin, not this one,
-shows a link to a Linear issue in a message as the issue's key (such as `GRO-1476`).
+Buzz's sidebar lists your assigned issues that changed since you last caught up. In any message, a link to a Linear
+issue reads as the issue's key with Linear's mark (such as `GRO-1476`), with or without a Linear key, and opens, copies
+and shows its address like any other Buzz link.
 
 Once you have added a Linear key, an issue key written in a message (such as `GRO-9399`) becomes a link to that issue
 when its prefix is one of your workspace's team keys, with Linear's mark before it; it opens beside the conversation
@@ -69,8 +70,8 @@ The plugin uses these Buzz services (`inject` in `src/index.ts`):
   Ask agent.
 - `agents`: to give your local agents the Linear tools and their instructions, and to list the agents running here.
 - `navigation`: to open a review or a message that links an issue, and your DM with an agent.
-- `conversation`: to preview Linear links and issue keys in messages, to show your DM thread in the Ask agent tab, and
-  to send your first message there.
+- `conversation`: to show Linear issue links and keys as links with Linear's mark, to preview them in messages, to show
+  your DM thread in the Ask agent tab, and to send your first message there.
 
 It also asks Buzz for two optional services when they are there: notices, to ask you to Allow each change an agent
 wants to make, and sidebar sections, for the For you card.
@@ -99,8 +100,7 @@ results) stays in memory while the plugin runs.
 It sends your key and requests to Linear only. Ask agent sends the messages you write to your own agent, in your DM
 with it, and the Linear tools give your agent what they read from Linear (issues, teams, labels, projects, and the
 names of active people, without email addresses). While the Ask agent tab is open and sharing is on, your agent can read what the page shows (the scope, list
-or board, search and selected issue), and only from that thread. The Standups plugin draws Linear previews with this
-plugin's preview component; the key is never shared with it.
+or board, search and selected issue), and only from that thread. It shares nothing with other plugins.
 
 ## Development
 
@@ -108,8 +108,8 @@ plugin's preview component; the key is never shared with it.
 repository:
 
 - `npm run build` builds `plugin.js`.
-- `npm run typecheck` checks the types.
-- `node --test linear/*.test.mjs` runs the tests.
+- `npm run typecheck` checks the types, of the tests in `test/` too.
+- `npm test -- linear` runs the tests in `test/`, which exercise the built `plugin.js`.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `npm run export -- linear <dir>` writes this folder as a repository of its own, which builds the same `plugin.js`.
