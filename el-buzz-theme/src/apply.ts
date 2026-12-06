@@ -2,13 +2,14 @@
 // theme's status on <html>, registers the Settings card and the Appearance page, and undoes it all on unload.
 import type { Context, Navigation, Page, SettingsCard } from "@buzz/author";
 import type { ChangeEvent, ComponentProps, ComponentPropsWithoutRef, ReactNode } from "react";
-import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
-import { ACCENT_PREFERENCE, APPEARANCE_ICON, APPEARANCE_PAGE_ID, APPEARANCE_PREFERENCE, MARK, MAX_SIDEBAR_ENTRIES, STATUS, STYLE_ID } from "./constants";
+import { ACCENT_PREFERENCE, APPEARANCE_ICON, APPEARANCE_PAGE_ID, APPEARANCE_PREFERENCE, MARK, MAX_SIDEBAR_ENTRIES, STATUS, STYLE_ID, UNCLASSIFIED } from "./constants";
 import { auditThemeTokenCoverage, hostColorTokens } from "./coverage";
 import { THEME_FONT_CSS } from "./font";
 import { ACCENT_CHOICES, BUZZ_PALETTE, PAGE, THEME_COLOR_OPTIONS, TOKEN_COUNT, themeCss, themeTokens } from "./palette";
 import { parseAppearance, parseColor, readAccent, readAppearance } from "./preferences";
 import { markSidebarEntries, sidebarEntryCss, unmarkSidebarEntries } from "./sidebar";
+import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
+import { writeStored } from "./standard/storage";
 import { GEOMETRY_CSS, SETTINGS_CSS, SYNTAX_CSS } from "./styles";
 import { LANGUAGES, syntaxTokens } from "./syntax";
 import type { Appearance, Coverage, ThemeColorId, ThemeSnapshot, ThemeStatus } from "./types";
@@ -30,7 +31,20 @@ type ThemeIconProps = ComponentPropsWithoutRef<"svg"> & { size?: number | string
 
 /** ctx.navigation as a host may give it: the SDK types it as always there, but a host without plugin navigation
  * has no `open`, and the controls then name Settings → Plugins instead of linking to it. */
-type HostNavigation = Readonly<{ open?: Navigation["open"] }> | undefined;
+type OptionalNavigation = Readonly<{ open?: Navigation["open"] }> | undefined;
+
+/** The attributes the theme writes on <html>, restored to what they were when the plugin unloads. */
+const ROOT_ATTRIBUTES = [MARK, STATUS, UNCLASSIFIED];
+
+const SAVE_FAILED = "The choice applies now but could not be saved for the next launch.";
+const SETTINGS_FAILED = "Buzz could not open Settings → Plugins. Open it from Settings.";
+
+/** A copy of a color map with key set to color, or without key when color is null. */
+function withColor<Key extends string>(colors: Readonly<Partial<Record<Key, string>>>, key: Key, color: string | null): Partial<Record<Key, string>> {
+  const next: Partial<Record<Key, string>> = { ...colors };
+  if (color) next[key] = color; else delete next[key];
+  return next;
+}
 
 /** Boundary: a host-supplied page prop `active`, untyped by the SDK; the page uses it only when it is a function and
  * the controls call it with no arguments for a truthy answer, as they always have. */
@@ -62,9 +76,7 @@ export function apply(ctx: Context): void {
   });
   const root = document.documentElement;
   const listeners = new Set<(snapshot: ThemeSnapshot) => void>();
-  const previousMark = root.getAttribute(MARK);
-  const previousStatus = root.getAttribute(STATUS);
-  const previousUnclassified = root.getAttribute("data-el-buzz-theme-unclassified");
+  const previousAttributes = ROOT_ATTRIBUTES.map((name) => [name, root.getAttribute(name)] as const);
   let accent = readAccent();
   let appearance = readAppearance();
   let sidebarEntries: string[] = [];
@@ -111,7 +123,7 @@ export function apply(ctx: Context): void {
           : "check";
     }
     root.setAttribute(STATUS, status);
-    root.setAttribute("data-el-buzz-theme-unclassified", String(diagnostics?.unclassified.length ?? 0));
+    root.setAttribute(UNCLASSIFIED, String(diagnostics?.unclassified.length ?? 0));
   }
   // Sidebar rows remount as Buzz navigates; re-mark them after DOM changes,
   // coalesced to one scan per task. Only attributes are written, and attribute
@@ -156,12 +168,10 @@ export function apply(ctx: Context): void {
     sidebarObserver.disconnect();
     unmarkSidebarEntries(document);
     style.remove();
-    if (previousMark === null) root.removeAttribute(MARK);
-    else root.setAttribute(MARK, previousMark);
-    if (previousStatus === null) root.removeAttribute(STATUS);
-    else root.setAttribute(STATUS, previousStatus);
-    if (previousUnclassified === null) root.removeAttribute("data-el-buzz-theme-unclassified");
-    else root.setAttribute("data-el-buzz-theme-unclassified", previousUnclassified);
+    for (const [name, previous] of previousAttributes) {
+      if (previous === null) root.removeAttribute(name);
+      else root.setAttribute(name, previous);
+    }
     listeners.clear();
   });
 
@@ -174,37 +184,26 @@ export function apply(ctx: Context): void {
       // React's effect clean-up type takes no return value; Set#delete's boolean was never read.
       return () => { listeners.delete(setCurrent); };
     }, []);
+    // The choice applies at once; saving it for the next launch may fail (storage full or blocked).
+    function save(key: string, text: string): void {
+      preferenceError = writeStored(key, text) ? "" : SAVE_FAILED;
+      update();
+    }
     function choose(next: string): void {
       if (!active()) return;
       accent = next;
-      preferenceError = "";
-      try {
-        localStorage.setItem(ACCENT_PREFERENCE, next);
-      } catch {
-        preferenceError = "The choice applies now but could not be saved for the next launch.";
-      }
-      update();
+      save(ACCENT_PREFERENCE, next);
     }
     function saveAppearance(next: Appearance): void {
       if (!active()) return;
       appearance = next;
-      preferenceError = "";
-      try {
-        localStorage.setItem(APPEARANCE_PREFERENCE, JSON.stringify(next));
-      } catch {
-        preferenceError = "The choice applies now but could not be saved for the next launch.";
-      }
-      update();
+      save(APPEARANCE_PREFERENCE, JSON.stringify(next));
     }
     function setThemeColor(id: ThemeColorId, color: string | null): void {
-      const colors = { ...appearance.colors };
-      if (color) colors[id] = color; else delete colors[id];
-      saveAppearance({ ...appearance, colors });
+      saveAppearance({ ...appearance, colors: withColor(appearance.colors, id, color) });
     }
     function setEntryColor(label: string, color: string | null): void {
-      const entries = { ...appearance.entries };
-      if (color) entries[label] = color; else delete entries[label];
-      saveAppearance(parseAppearance({ ...appearance, entries }));
+      saveAppearance(parseAppearance({ ...appearance, entries: withColor(appearance.entries, label, color) }));
     }
     // A null fallback means Buzz supplies the color: show an empty swatch, not ours.
     function colorRow(key: string, label: string, value: string | undefined, fallback: string | null,
@@ -222,22 +221,21 @@ export function apply(ctx: Context): void {
     function openPluginSettings(): void {
       Promise.resolve(ctx.navigation.open({ version: 1, kind: "settings", section: "plugins" }))
         .then((result) => {
-          if (result?.status === "opened") return;
-          preferenceError = "Buzz could not open Settings → Plugins. Open it from Settings.";
-          emit();
-        }, () => {
-          preferenceError = "Buzz could not open Settings → Plugins. Open it from Settings.";
-          emit();
-        });
+          if (result?.status !== "opened") settingsFailed();
+        }, settingsFailed);
+    }
+    function settingsFailed(): void {
+      preferenceError = SETTINGS_FAILED;
+      emit();
     }
     const entryLabels = [...new Set([...current.sidebarEntries, ...Object.keys(current.appearance.entries)])];
     function accentChoice(label: string, value: string, swatch: string): ReactNode {
       const selected = current.accent === value;
       return h("button", { key: label, type: "button", "aria-pressed": selected, onClick: () => choose(value) },
-        h("span", { "aria-hidden": true, className: "el-theme-swatch", style: { background: swatch ?? value } }),
+        h("span", { "aria-hidden": true, className: "el-theme-swatch", style: { background: swatch } }),
         label, selected ? h("span", { "aria-hidden": true }, " ✓") : null);
     }
-    const navigation: HostNavigation = ctx.navigation;
+    const navigation: OptionalNavigation = ctx.navigation;
     const lightMode = current.status === "inactive";
     const stock = current.accent === BUZZ_PALETTE;
     return h(
