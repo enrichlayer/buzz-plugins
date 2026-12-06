@@ -1,7 +1,7 @@
 // Coding controls' own styles, after the shared question card's: legacy choice cards, the work plan, the work panel
 // (checklist and evidence), Operator questions and suggested prompts. apply adds them to the document once.
-import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
 import { questionCardStyles } from "./questions-styles";
+import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 
 export const CHOICE_CSS = questionCardStyles + `
 [data-el-choice] .el-choice-options { display: flex; width: fit-content; max-width: 100%; flex-wrap: wrap; align-items: stretch; gap: 2px; margin-top: 12px; padding: 2px; border: 1px solid var(--border, var(--neutral-6)); border-radius: 8px; background: var(--neutral-1); }

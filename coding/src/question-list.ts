@@ -14,11 +14,12 @@ import {
   type ParsedChoice,
 } from "./choice";
 import { acceptedCodingAnswerId, codingAnswerFromEvent, inCodingThread, replyParentOf } from "./coding-question";
-import type { ChannelRow, CodingSession, VisibleEvent } from "./host";
+import type { ChannelRow, CodingSession } from "./host";
 import { parseStringLists } from "./json";
 import { deliveredEvent, readConfirmed, readPromptArtifact } from "./questions-buzz";
 import { AGENT_PROMPT_TYPE, parseAgentPrompt, resolvedArtifactPrompt } from "./questions-protocol";
 import type { CodingRuntime, ThreadRead } from "./runtime";
+import type { VisibleEvent } from "./standard/host";
 import { CODING_ANSWER_TYPE, loadingPrompts, watchPromptChannel, type ChannelHead } from "./watch";
 
 /** One shared or marked question in the work panel's list. */

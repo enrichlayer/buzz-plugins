@@ -15,12 +15,15 @@ import {
   type EvidenceItem,
 } from "./capture";
 import { HEX_64 } from "./constants";
-import type { AccessoryProps, ChannelRow, CodingPanelProps, CodingSession, PanelContext, ThreadReader, ThreadSnapshot } from "./host";
-import { isOneOf, parseStringList, thrownField } from "./json";
+import type { AccessoryProps, ChannelRow, CodingPanelProps, CodingSession, ThreadReader, ThreadSnapshot } from "./host";
+import { parseStringList } from "./json";
 import { workMessageLink, type MessageLink } from "./message-links";
 import { threadTitle } from "./plan-views";
 import { readConfirmed, waitForOutboxDelivery } from "./questions-buzz";
 import type { CodingRuntime } from "./runtime";
+import { messageOf, thrownField } from "./standard/errors";
+import type { HostPanelContext } from "./standard/host";
+import { isOneOf } from "./standard/json";
 
 /** The work panel's evidence view: the category filter and the item shown. */
 export type EvidenceSelection = { filter: string | null; item: EvidenceItem | null | undefined };
@@ -141,7 +144,7 @@ export function createEvidenceViews({ ctx, React, h, useConnection, useThreadRea
         if (id && thrownField(error, "delivery") !== "failed") { await checkDelivery({ ...current, id }); return; }
         store.set(key, { ...current, state: "editing" });
         // An Error's message is text already.
-        setNotice(String(thrownField(error, "message") || "Buzz could not send the reply."));
+        setNotice(String(messageOf(error) || "Buzz could not send the reply."));
       }
     }
     if (!draft) return h(React.Fragment, null,
@@ -160,7 +163,7 @@ export function createEvidenceViews({ ctx, React, h, useConnection, useThreadRea
   }
 
   function EvidencePreview({ session, channelId, root, item, openMedia, messageLink, documents, snapshot, reader, seconds, description }: {
-    session: CodingSession; channelId: string; root: string; item: EvidenceItem; openMedia?: PanelContext["openMedia"];
+    session: CodingSession; channelId: string; root: string; item: EvidenceItem; openMedia?: HostPanelContext["openMedia"];
     messageLink?: MessageLink | undefined; documents: ReadonlyMap<string, unknown>; snapshot: ThreadSnapshot | null;
     reader: RefObject<ThreadReader | null>; seconds?: number | null | undefined; description?: string | undefined;
   }) {
@@ -238,7 +241,7 @@ export function createEvidenceViews({ ctx, React, h, useConnection, useThreadRea
     return { documents, loading, failed, retryMetadata };
   }
   function WorkEvidence({ session, channelId, root, openMedia, selection, select, messageLink }: {
-    session: CodingSession; channelId: string; root: string; openMedia?: PanelContext["openMedia"];
+    session: CodingSession; channelId: string; root: string; openMedia?: HostPanelContext["openMedia"];
     selection: EvidenceSelection; select: Dispatch<SetStateAction<EvidenceSelection>>; messageLink: MessageLink;
   }) {
     const { snapshot, reader } = useThreadRead(session, channelId, root, false);
@@ -321,7 +324,7 @@ export function createEvidenceViews({ ctx, React, h, useConnection, useThreadRea
   }
   function DiscussedCaptureBody({ session, scope, close, channelId, root, noteId, openMedia }: {
     session: CodingSession; scope: string | undefined; close: () => void; channelId: string; root: string; noteId: string;
-    openMedia?: PanelContext["openMedia"];
+    openMedia?: HostPanelContext["openMedia"];
   }) {
     const [openError, setOpenError] = React.useState("");
     const note = useThreadRead(session, channelId, noteId, true);

@@ -1,8 +1,8 @@
 // Choice prompts, answers and state lines: ordinary signed messages with a trailing marker. A person without the
 // plugin reads the visible text and answers with !choose; the plugin draws buttons from the marker.
 import { HEX_64, ID, MARKER, MARKER_RE, OPTION, testsAsText } from "./constants";
-import type { VisibleEvent } from "./host";
-import { isObject, isOneOf } from "./json";
+import type { VisibleEvent } from "./standard/host";
+import { isObject, isOneOf } from "./standard/json";
 
 export const CHOICE_KINDS = ["question", "permission", "plan"] as const;
 /** One answer of a choice prompt; `recommended` is shown only when it is exactly true. */

@@ -2,7 +2,7 @@
 // block, buzz.js): confirmed reads, a question's artifact and its revisions, an Operator question's state lines in
 // its round's thread, and publishing the next revision through the outbox.
 import { HEX_64 } from "./constants";
-import type { CodingSession, EventView, Outbox, ReadFilter, VisibleEvent } from "./host";
+import type { CodingSession, EventView, Outbox } from "./host";
 import {
   AGENT_PROMPT_TYPE,
   ARTIFACT_KIND,
@@ -17,6 +17,7 @@ import {
   type PromptArtifact,
   type RootedRevision,
 } from "./questions-protocol";
+import type { ReadFilter, VisibleEvent } from "./standard/host";
 
 /** A session that reads confirmed events: readRemote where a host has it, else read without local intent. */
 export type ConfirmedReader = Pick<CodingSession, "read" | "readRemote">;

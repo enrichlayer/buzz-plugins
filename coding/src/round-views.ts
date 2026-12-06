@@ -16,8 +16,7 @@ import {
 } from "./choice";
 import { acceptedCodingAnswerId, codingAnswerFromEvent, inCodingThread, replyParentOf } from "./coding-question";
 import { HEX_64 } from "./constants";
-import type { AccessoryProps, ChannelRow, CodingSession, ConversationTarget, MessageProps, VisibleEvent } from "./host";
-import { isOneOf } from "./json";
+import type { AccessoryProps, ChannelRow, CodingSession, MessageProps } from "./host";
 import { isPlainClick, messageHref } from "./message-links";
 import type { createPromptViews } from "./prompt-views";
 import { deliveredEvent, readConfirmed, watchOperatorProgress } from "./questions-buzz";
@@ -33,6 +32,8 @@ import {
   type RoundEntry,
 } from "./questions-protocol";
 import { connectionKey, readySession, type CodingRuntime } from "./runtime";
+import type { ConversationTarget, VisibleEvent } from "./standard/host";
+import { isOneOf } from "./standard/json";
 import { emptyThreadEvents, loadingPrompts, watchChoiceThread, watchPromptChannel, type ChannelHead } from "./watch";
 
 /** One question of an Operator round with the state read from its head. */

@@ -2,7 +2,7 @@
 // (capture.json or data.json) posted with them, and timecoded replies that discuss one of them.
 import { HEX_64 } from "./constants";
 import type { Attachment, ChannelRow, CodingSession } from "./host";
-import { isObject, type JsonObject } from "./json";
+import { fieldOf, isObject, type JsonObject } from "./standard/json";
 
 /** What a capture record says an attachment shows: its categories (device, walkthrough, …) and a label. */
 export type EvidenceMetadata = { categories: string[]; label: string };
@@ -18,11 +18,6 @@ export type EvidenceItem = {
 };
 /** A reply that discusses a captured image or video: in a thread, replying to the message that carries it. */
 export type CaptureReply = ChannelRow & { threadRootId: string; replyParentId: string; mediaTargetUrl: string };
-
-/** `value?.[key]` for parsed JSON: an object's field, else undefined. */
-function fieldOf(value: unknown, key: string): unknown {
-  return isObject(value) ? value[key] : undefined;
-}
 
 // Only capture-declared fields describe the evidence. Names and URLs identify which
 // signed attachment the record describes; they never determine a viewport or role.

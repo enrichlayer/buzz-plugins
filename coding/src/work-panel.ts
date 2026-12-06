@@ -1,15 +1,16 @@
 // The work panel: a work thread's checklist and questions, and its evidence, beside the thread.
 import { evidenceKey } from "./capture";
 import type { createEvidenceViews, EvidenceSelection } from "./evidence-views";
-import type { CodingPanelProps, CodingSession, PanelContext } from "./host";
+import type { CodingPanelProps, CodingSession } from "./host";
 import { workMessageLink, type MessageLink } from "./message-links";
 import type { PlanEvidence } from "./plan";
 import { threadTitle, type createPlanViews, type OpenStepEvidence } from "./plan-views";
 import type { createQuestionList, QuestionPart, RenderLink } from "./question-list";
 import type { CodingRuntime } from "./runtime";
+import type { HostPanelContext } from "./standard/host";
 
 /** Whether a panel was opened from a thread, as the work panel needs. */
-function hasRoot(context: PanelContext): context is PanelContext & { rootId: string } {
+function hasRoot(context: HostPanelContext): context is HostPanelContext & { rootId: string } {
   return Boolean(context.rootId);
 }
 
@@ -37,7 +38,7 @@ export function createWorkPanel({ ctx, React, h, useConnection, useThreadRead }:
       h(OperatorQuestions, { session, channelId, root, renderLink: questionLink, thread }));
   }
   function WorkDetailsBody({ session, scope, context, close }: {
-    session: CodingSession; scope: string | undefined; context: PanelContext & { rootId: string }; close: () => void;
+    session: CodingSession; scope: string | undefined; context: HostPanelContext & { rootId: string }; close: () => void;
   }) {
     const [mode, setMode] = React.useState("Checklist");
     const evidenceTab = React.useRef<HTMLButtonElement>(null);

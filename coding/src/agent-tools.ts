@@ -1,10 +1,11 @@
 // Coding controls' agent tools: coding_update_plan (the thread's work plan) and coding_ask_question (a question for a
 // person in the thread), and the instructions sent with every agent turn.
-import { HEX_64, ID } from "./constants";
 import { codingQuestion } from "./coding-question";
-import type { HostAgents, ToolArgs, ToolClient, ToolContext } from "./host";
-import { thrownField } from "./json";
+import { HEX_64, ID } from "./constants";
+import type { ToolArgs } from "./host";
 import { codingPlan, PLAN_EVIDENCE_KINDS, PLAN_ISSUE, PLAN_STATES, PLAN_TIME } from "./plan";
+import { thrownField } from "./standard/errors";
+import type { HostAgents, ToolClient, ToolContext } from "./standard/host";
 
 /** What a Coding controls tool does with a call: its reply to the agent. */
 export type CodingToolBody = (client: ToolClient, context: ToolContext, args: ToolArgs) => Promise<string>;

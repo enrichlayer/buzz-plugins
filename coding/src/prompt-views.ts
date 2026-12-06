@@ -4,12 +4,13 @@ import type { ReactNode } from "react";
 import { parseChoice, type ParsedChoice } from "./choice";
 import { HEX_64 } from "./constants";
 import type { AccessoryProps, ChannelRow, CodingSession, MessageProps } from "./host";
-import { errorText, isOneOf } from "./json";
 import type { createLegacyChoice } from "./legacy-choice";
 import { publishPromptArtifact, readPromptArtifact } from "./questions-buzz";
 import { createQuestionCard, hasHead, type HeadedArtifact } from "./questions-card";
 import { AGENT_PROMPT_TYPE, operatorRound, resolvedArtifactPrompt, type PromptArtifact } from "./questions-protocol";
 import { connectionKey, readySession, type CodingRuntime } from "./runtime";
+import { errorText } from "./standard/errors";
+import { isOneOf } from "./standard/json";
 import { CODING_ANSWER_TYPE, type ChannelHead } from "./watch";
 
 /** The question an Operator anchor message carries: its artifact `d` (when marked) and the text to show without it. */

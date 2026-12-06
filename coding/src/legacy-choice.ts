@@ -15,11 +15,13 @@ import {
 } from "./choice";
 import { acceptedCodingAnswerId, codingAnswerFromEvent, inCodingThread } from "./coding-question";
 import { HEX_64 } from "./constants";
-import type { ChannelRow, CodingSession, VisibleEvent } from "./host";
-import { errorText, thrownField } from "./json";
+import type { ChannelRow, CodingSession } from "./host";
+import { errorMessageOr } from "./json";
 import { deliveredEvent, readConfirmed, waitForOutboxDelivery } from "./questions-buzz";
 import { UUID } from "./questions-protocol";
 import type { CodingRuntime } from "./runtime";
+import { errorText, thrownField } from "./standard/errors";
+import type { VisibleEvent } from "./standard/host";
 import { emptyThreadEvents, watchAskStates, watchChoiceThread, type PromptChannelState } from "./watch";
 
 export function createLegacyChoice({ React, h, CodingIcon }: CodingRuntime) {
@@ -186,7 +188,7 @@ export function createLegacyChoice({ React, h, CodingIcon }: CodingRuntime) {
         } else {
           outgoing.current = null;
           setQueued(false);
-          setError(errorText(cause, "The answer could not be sent."));
+          setError(errorMessageOr(cause, "The answer could not be sent."));
         }
       } finally {
         setSending(false);

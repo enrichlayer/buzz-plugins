@@ -3,7 +3,7 @@
 import type { MouseEvent } from "react";
 import { navigationFailure } from "./choice";
 import type { CodingSession, HostContext } from "./host";
-import { errorText } from "./json";
+import { errorText } from "./standard/errors";
 
 /** A link that opens a message in its thread: its fallback href and the click that asks Buzz to reveal it. */
 export type MessageLinkProps = { href: string; onClick: (event: MouseEvent<HTMLAnchorElement>) => void };

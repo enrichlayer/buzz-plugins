@@ -3,9 +3,10 @@
 // (one create per question, so later or backdated replies cannot replace it).
 import { choiceContent, parseChoice, parseChoiceResponse, type ChoicePrompt } from "./choice";
 import { HEX_64, ID, isHex64, testsAsText } from "./constants";
-import type { ToolArgs, ToolClient, ToolContext } from "./host";
-import { isObject } from "./json";
+import type { ToolArgs } from "./host";
 import { ARTIFACT_KIND, boundedText, parseArtifactRevision, singleArtifactTag, type ArtifactEvent } from "./questions-protocol";
+import type { ToolClient, ToolContext } from "./standard/host";
+import { isObject } from "./standard/json";
 import { CODING_ANSWER_TYPE } from "./watch";
 
 /** An accepted answer: the question's and the reply's events, who answered, and the option label or written answer. */

@@ -4,12 +4,13 @@ import type { SyntheticEvent } from "react";
 import { parseChoice } from "./choice";
 import { inCodingThread } from "./coding-question";
 import { isHex64 } from "./constants";
-import type { ChannelRow, CodingSession, MessageProps, VisibleEvent } from "./host";
+import type { ChannelRow, CodingSession, MessageProps } from "./host";
 import type { MessageLink } from "./message-links";
 import { parseCodingPlan, PLAN_TAG, type PlanEvidence, type PlanItem } from "./plan";
 import type { createPromptViews } from "./prompt-views";
 import { deliveredEvent } from "./questions-buzz";
 import type { CodingRuntime } from "./runtime";
+import type { VisibleEvent } from "./standard/host";
 
 /** Opens a step's evidence in the work panel's Evidence view. */
 export type OpenStepEvidence = (ref: PlanEvidence, step: { index: number; title: string }) => void;

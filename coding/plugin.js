@@ -21,33 +21,29 @@ function testsAsText(pattern, value) {
 function isHex64(value) {
 	return value !== void 0 && HEX_64.test(value);
 }
-// src/json.ts
-/** Whether a value is an object (arrays included), so its fields can be read. */
+// src/standard/json.ts
+/**
+* Whether a value is an object whose fields can be read: arrays included, as `typeof` says, null excluded.
+* (`Boolean(value) && typeof value === "object"` decides the same for every value.)
+*/
 function isObject(value) {
 	return typeof value === "object" && value !== null;
 }
-/** Whether `value` is one of `values`, as `values.includes(value)` decides. */
-function isOneOf(values, value) {
-	return values.includes(value);
+/** Whether a value is an object and not an array: the shape of a JSON object, a profile, an entry or an event's body. */
+function isPlainObject(value) {
+	return isObject(value) && !Array.isArray(value);
 }
-/** `error?.[field]`: a field of any thrown value (an Error, a string, an object), else undefined; `delivery` is the
-* delivery an outbox failure carries (waitForOutboxDelivery). */
-function thrownField(error, field) {
-	return typeof error === "object" && error !== null || typeof error === "function" ? field in error ? Reflect.get(error, field) : void 0 : void 0;
+/** Whether `value?.[key]` can read a field of a value: an object (arrays included) or a function. */
+function hasFields(value) {
+	return isObject(value) || typeof value === "function";
 }
-/** A thrown value as text: an Error's message, else `fallback`, else the value converted. */
-function errorText(cause, fallback) {
-	return cause instanceof Error ? cause.message : fallback ?? String(cause);
+/** Whether value is one of the items, as `items.includes(value)` decides (SameValueZero: NaN is one of [NaN]). */
+function isOneOf(items, value) {
+	return items.includes(value);
 }
-/** The strings of a JSON array the plugin wrote itself (JSON.stringify of a list of strings). */
-function parseStringList(text) {
-	const value = JSON.parse(text);
-	return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
-}
-/** The lists of strings in a JSON array of lists the plugin wrote itself (JSON.stringify of string tuples). */
-function parseStringLists(text) {
-	const value = JSON.parse(text);
-	return Array.isArray(value) ? value.filter((item) => Array.isArray(item) && item.every((entry) => typeof entry === "string")) : [];
+/** `value?.[key]` for any value: an object's (or an array's) field, else undefined. */
+function fieldOf(value, key) {
+	return isObject(value) ? value[key] : void 0;
 }
 // src/choice.ts
 var CHOICE_KINDS = [
@@ -318,9 +314,6 @@ var ARTIFACT_OPS = [
 	"delete",
 	"restore"
 ];
-function object(value) {
-	return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 function boundedText(value, maximum, preserveWhitespace = false) {
 	if (typeof value !== "string") return null;
 	const result = preserveWhitespace ? value : value.trim();
@@ -333,7 +326,7 @@ function isValidQuestionAnswer(question, choices) {
 	return other.length === 0 || question.allowOther && other.length === 1 && boundedText(other[0], 2e3) === other[0];
 }
 function parsePromptQuestion(value) {
-	if (!object(value)) return null;
+	if (!isPlainObject(value)) return null;
 	const id = boundedText(value.id, 64);
 	const header = boundedText(value.header, 40);
 	const question = boundedText(value.question, 2e3);
@@ -342,7 +335,7 @@ function parsePromptQuestion(value) {
 	if (!id || !header || !question || typeof multiSelect !== "boolean" || typeof allowOther !== "boolean" || !Array.isArray(value.options) || value.options.length < 1 || value.options.length > 8) return null;
 	const options = [];
 	for (const raw of value.options) {
-		if (!object(raw)) return null;
+		if (!isPlainObject(raw)) return null;
 		const label = boundedText(raw.label, 200);
 		const description = raw.description == null ? null : boundedText(raw.description, 1e3);
 		const preview = raw.preview == null ? null : boundedText(raw.preview, 1e4, true);
@@ -365,7 +358,7 @@ function parsePromptQuestion(value) {
 }
 /** Whether a value is a well-formed permission request. */
 function isPermissionRequest(value) {
-	return !(!object(value) || value.version !== 1 || !testsAsText(HEX_64, value.ownerPubkey ?? "") || !testsAsText(HEX_64, value.agentPubkey ?? "") || typeof value.cwd !== "string" || !value.cwd || value.cwd.length > 4096 || [...value.cwd].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) || value.command !== null && (typeof value.command !== "string" || value.command.length > 64e3) || !object(value.toolCall));
+	return !(!isPlainObject(value) || value.version !== 1 || !testsAsText(HEX_64, value.ownerPubkey ?? "") || !testsAsText(HEX_64, value.agentPubkey ?? "") || typeof value.cwd !== "string" || !value.cwd || value.cwd.length > 4096 || [...value.cwd].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) || value.command !== null && (typeof value.command !== "string" || value.command.length > 64e3) || !isPlainObject(value.toolCall));
 }
 function parsePermissionRequest(value) {
 	if (!isPermissionRequest(value)) return null;
@@ -382,7 +375,7 @@ function parseAgentPrompt(content, signer) {
 	} catch {
 		return null;
 	}
-	if (!object(raw) || raw.version !== 1 || raw.kind !== "question" || !isOneOf(PROMPT_STATES, raw.state) || !Array.isArray(raw.questions) || raw.questions.length < 1 || raw.questions.length > 4) return null;
+	if (!isPlainObject(raw) || raw.version !== 1 || raw.kind !== "question" || !isOneOf(PROMPT_STATES, raw.state) || !Array.isArray(raw.questions) || raw.questions.length < 1 || raw.questions.length > 4) return null;
 	const permission = raw.permission === void 0 ? null : parsePermissionRequest(raw.permission);
 	if (raw.permission !== void 0) {
 		if (!permission || signer.toLowerCase() !== (raw.state === "answered" ? permission.ownerPubkey : permission.agentPubkey)) return null;
@@ -401,7 +394,7 @@ function parseAgentPrompt(content, signer) {
 		answeredBy: null,
 		raw
 	};
-	if (!object(raw.answer) || Object.keys(raw.answer).length !== questions.length || typeof raw.answeredBy !== "string" || !HEX_64.test(raw.answeredBy) || raw.answeredBy !== signer.toLowerCase()) return null;
+	if (!isPlainObject(raw.answer) || Object.keys(raw.answer).length !== questions.length || typeof raw.answeredBy !== "string" || !HEX_64.test(raw.answeredBy) || raw.answeredBy !== signer.toLowerCase()) return null;
 	const answer = {};
 	for (const question of questions) {
 		const choices = raw.answer[question.id];
@@ -418,7 +411,7 @@ function parseAgentPrompt(content, signer) {
 }
 /** Whether a value is one well-formed round entry. */
 function roundEntry(q) {
-	return object(q) && testsAsText(UUID, q.d) && Boolean(boundedText(q.title, 2e3)) && (q.subject === void 0 || Boolean(boundedText(q.subject, 40)));
+	return isPlainObject(q) && testsAsText(UUID, q.d) && Boolean(boundedText(q.title, 2e3)) && (q.subject === void 0 || Boolean(boundedText(q.subject, 40)));
 }
 function validRoundEntries(entries) {
 	return Array.isArray(entries) && entries.length >= 1 && entries.length <= 99 && entries.every(roundEntry) && new Set(entries.map((q) => q.d)).size === entries.length;
@@ -444,7 +437,7 @@ function operatorDisplayState(state, lines = []) {
 	].includes(line.state))?.state ?? state;
 }
 function operatorOrigin(prompt) {
-	return prompt?.state === "open" && !prompt.raw.permission && prompt.questions.length === 1 && object(prompt.raw.operator) && prompt.raw.operator.blocking === true && testsAsText(HEX_64, prompt.raw.operator.round ?? "");
+	return prompt?.state === "open" && !prompt.raw.permission && prompt.questions.length === 1 && isPlainObject(prompt.raw.operator) && prompt.raw.operator.blocking === true && testsAsText(HEX_64, prompt.raw.operator.round ?? "");
 }
 function resolvedOperatorUpdate(original, creation, revision) {
 	if (!operatorOrigin(original) || revision?.op !== "update" || revision.prev !== creation.id || revision.d !== creation.d || revision.root !== creation.root || revision.h !== creation.h || revision.type !== creation.type) return null;
@@ -455,7 +448,7 @@ function resolvedOperatorUpdate(original, creation, revision) {
 	if (source !== void 0 && (prompt.state !== "answered" || revision.pubkey !== creation.pubkey || !isOneOf(["typed", "terminal"], source))) return null;
 	if (closure !== void 0 && (closure !== "expired" || prompt.state !== "cancelled")) return null;
 	if (source === "typed") {
-		if (!object(typedReply) || !testsAsText(HEX_64, typedReply.id ?? "") || !testsAsText(HEX_64, typedReply.pubkey ?? "")) return null;
+		if (!isPlainObject(typedReply) || !testsAsText(HEX_64, typedReply.id ?? "") || !testsAsText(HEX_64, typedReply.pubkey ?? "")) return null;
 	} else if (typedReply !== void 0) return null;
 	if (prompt.state === "cancelled" && revision.pubkey !== creation.pubkey) return null;
 	return prompt;
@@ -473,7 +466,7 @@ function operatorRevision(creation, original, head, revisions) {
 }
 function buildAnsweredContent(prompt, answer, answeredBy) {
 	if (!isHex64(answeredBy)) throw new Error("A connected Buzz identity is required.");
-	if (!object(answer) || Object.keys(answer).length !== prompt.questions.length) throw new Error("Answer every question before submitting.");
+	if (!isPlainObject(answer) || Object.keys(answer).length !== prompt.questions.length) throw new Error("Answer every question before submitting.");
 	for (const question of prompt.questions) if (!isValidQuestionAnswer(question, answer[question.id])) throw new Error(`Answer every question before submitting (${question.header}).`);
 	return JSON.stringify({
 		...prompt.raw,
@@ -539,7 +532,7 @@ function buildArtifactUpdateTags(head) {
 }
 function permissionRequestKey(raw) {
 	const { state: _state, answer: _answer, answeredBy: _by, ...request } = raw;
-	const sort = (value) => Array.isArray(value) ? value.map(sort) : object(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => [key, sort(entry)])) : value;
+	const sort = (value) => Array.isArray(value) ? value.map(sort) : isPlainObject(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => [key, sort(entry)])) : value;
 	return JSON.stringify(sort(request));
 }
 function resolvePermissionRevision(head, revisions) {
@@ -583,12 +576,12 @@ function resolvedArtifactPrompt(artifact) {
 /** The blocking round an Operator prompt names (operatorOrigin checked its creation has one). */
 function operatorRound(prompt) {
 	const operator = prompt.raw.operator;
-	return object(operator) ? operator.round : void 0;
+	return isPlainObject(operator) ? operator.round : void 0;
 }
 /** The author of the typed reply an Operator answer records (resolvedOperatorUpdate checked that it has one). */
 function typedReplyAuthor(prompt) {
 	const reply = prompt.raw.typedReply;
-	return object(reply) && typeof reply.pubkey === "string" ? reply.pubkey : void 0;
+	return isPlainObject(reply) && typeof reply.pubkey === "string" ? reply.pubkey : void 0;
 }
 function isArtifactConflict(error) {
 	return error instanceof Error && /(?:^|\b)conflict:/i.test(error.message);
@@ -817,6 +810,20 @@ function operatorStateLine(event, creation, round) {
 		if (receipts.length === 1 && receipts[0].length === 2 && HEX_64.test(receipts[0][1])) line.sessionReceipt = receipts[0][1];
 	}
 	return line;
+}
+// src/standard/errors.ts
+/** `error?.[key]` for any thrown value: the field of an object or a function (an Error is an object), else undefined. */
+function thrownField(error, key) {
+	if (!(isObject(error) || typeof error === "function") || !(key in error)) return void 0;
+	return Reflect.get(error, key);
+}
+/** `error?.message` for any thrown value, of whatever type it has: thrownField(error, "message"). */
+function messageOf(error) {
+	return thrownField(error, "message");
+}
+/** An error's message as a page shows it: an Error's message, and any other thrown value as String(value). */
+function errorText(error) {
+	return error instanceof Error ? error.message : String(error);
 }
 // src/watch.ts
 var promptChannels = /* @__PURE__ */ new WeakMap();
@@ -1247,7 +1254,7 @@ function isPlanStatus(value) {
 }
 /** `value?.length` for a value of unknown type. */
 function lengthOf(value) {
-	return typeof value === "string" ? value.length : isObject(value) || typeof value === "function" ? value.length : void 0;
+	return typeof value === "string" ? value.length : hasFields(value) ? value.length : void 0;
 }
 /** `{ ...value }` as a step reads it: an object's own fields; a primitive spreads none that a step reads. */
 function fieldsOf(value) {
@@ -1802,10 +1809,6 @@ function registerCodingAgentTools(agents) {
 	});
 }
 // src/capture.ts
-/** `value?.[key]` for parsed JSON: an object's field, else undefined. */
-function fieldOf(value, key) {
-	return isObject(value) ? value[key] : void 0;
-}
 function captureBasename(ref) {
 	if (typeof ref !== "string" || !ref || ref.length > 16384) return "";
 	let path = ref;
@@ -2176,6 +2179,21 @@ async function readPermissionDecisionFeed(session, channelIds) {
 		items,
 		limited
 	};
+}
+// src/json.ts
+/** An Error's message, else the fallback text (whatever else was thrown). */
+function errorMessageOr(cause, fallback) {
+	return cause instanceof Error ? cause.message : fallback;
+}
+/** The strings of a JSON array the plugin wrote itself (JSON.stringify of a list of strings). */
+function parseStringList(text) {
+	const value = JSON.parse(text);
+	return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+/** The lists of strings in a JSON array of lists the plugin wrote itself (JSON.stringify of string tuples). */
+function parseStringLists(text) {
+	const value = JSON.parse(text);
+	return Array.isArray(value) ? value.filter((item) => Array.isArray(item) && item.every((entry) => typeof entry === "string")) : [];
 }
 // src/decision-feed-panel.ts
 function createDecisionFeedPanel({ React, useConnection }) {
@@ -2753,7 +2771,7 @@ function createEvidenceViews({ ctx, React, h, useConnection, useThreadRead }) {
 					...current,
 					state: "editing"
 				});
-				setNotice(String(thrownField(error, "message") || "Buzz could not send the reply."));
+				setNotice(String(messageOf(error) || "Buzz could not send the reply."));
 			}
 		}
 		if (!draft) return h(React.Fragment, null, h("button", {
@@ -3265,7 +3283,7 @@ function createLegacyChoice({ React, h, CodingIcon }) {
 				else {
 					outgoing.current = null;
 					setQueued(false);
-					setError(errorText(cause, "The answer could not be sent."));
+					setError(errorMessageOr(cause, "The answer could not be sent."));
 				}
 			} finally {
 				setSending(false);
@@ -3557,7 +3575,7 @@ function createQuestionCard(React, { icon } = {}) {
 				} catch {
 					setError("Someone else updated this question first, and loading their change failed. Try again.");
 				}
-				else setError(errorText(cause, "Could not save the shared answer."));
+				else setError(errorMessageOr(cause, "Could not save the shared answer."));
 			} finally {
 				savingRef.current = false;
 				setSending(false);
@@ -3576,7 +3594,7 @@ function createQuestionCard(React, { icon } = {}) {
 				}));
 				await reload(artifact.head.d);
 			} catch (cause) {
-				setError(errorText(cause, "Could not cancel this question."));
+				setError(errorMessageOr(cause, "Could not cancel this question."));
 			} finally {
 				savingRef.current = false;
 				setSending(false);

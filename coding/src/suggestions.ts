@@ -1,6 +1,6 @@
 // Suggested next prompts: an agent's message may end in a fenced block of up to three prompts the person can add to
 // their draft. Only a known agent's latest message offers them.
-import { isObject, isOneOf } from "./json";
+import { isObject, isOneOf } from "./standard/json";
 
 const SUGGESTION_FENCE = /(?:^|\n)```suggested-prompts\n([\s\S]{1,6000})\n```\s*$/;
 const MENTION_START = /(?<![\p{L}\p{N}])@/u;
