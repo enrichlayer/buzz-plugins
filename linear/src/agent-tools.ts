@@ -12,7 +12,7 @@ import { AGENT_QUERIES, MUTATIONS, QUERIES } from "./queries";
 import { patchCachedIssue } from "./reads";
 import { agentBetaPerson, agentsSnapshot, relaySnapshot } from "./relay";
 import type { LinearRuntime } from "./runtime";
-import { readLinear } from "./runtime";
+import { failureText, readLinear } from "./runtime";
 import type { LinearUser } from "./types";
 import { fieldOf } from "./types";
 
@@ -39,7 +39,7 @@ const toolCall = (call: ToolHandler) => async (client: ToolClient, context: Tool
     return await call(client, context, args);
   } catch (error) {
     if ((client?.signal?.aborted && error === client.signal.reason) || fieldOf(error, "name") === "AbortError") throw error;
-    let message = String(fieldOf(error, "message") ?? error).trim().replace(/^Linear:\s*/, "").replace(/^Linear request failed/, "Request failed");
+    let message = failureText(error).trim().replace(/^Linear:\s*/, "").replace(/^Linear request failed/, "Request failed");
     if (!/[.!?]$/.test(message)) message += ".";
     throw new Error(`Linear: ${message}`, { cause: error });
   }
