@@ -137,3 +137,10 @@ test("a plan step's issue link that Buzz cannot open says so in the plugin's wor
     await view.unmount();
   }
 });
+
+test("answering a shared question on a session without an outbox shows the plugin's own sentence (no change: fixed in 1.0.0)", async () => {
+  const create = plugin.parseArtifactRevision(artifact({ id: id(0xb01), d: UUID_D, root: id(0xb00), content: { version: 1, kind: "question", state: "open",
+    questions: [{ id: "db", header: "Database", question: "Which database?", options: [{ label: "Postgres" }, { label: "SQLite" }] }] } }));
+  await assert.rejects(plugin.publishPromptArtifact(fakeSession(), create, "{}"),
+    { name: "Error", message: "This relay does not accept shared prompt artifacts." });
+});
