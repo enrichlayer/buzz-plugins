@@ -4,7 +4,8 @@
 /** A tool's arguments as the agent sent them (AddedTool.call's args): any field may hold anything. */
 export type ToolArguments = Readonly<Record<string, unknown>>;
 
-/** linear_create_issue's checked input, as IssueCreateInput takes it. teamId and stateId passed the UUID test. */
+/** linear_create_issue's checked input, as IssueCreateInput takes it. teamId, stateId, projectId and every labelId
+ * passed the UUID test. */
 export interface CreateIssueInput {
   teamId: unknown;
   title: string;
@@ -12,6 +13,8 @@ export interface CreateIssueInput {
   stateId?: unknown;
   priority?: number;
   assigneeId?: unknown;
+  projectId?: string;
+  labelIds?: string[];
 }
 
 /** A write's question: the notice's title and one line of detail. */
@@ -40,6 +43,8 @@ export const PRIORITY_NAMES = ["No priority", "Urgent", "High priority", "Medium
 export const CONFIRM_TIMEOUT_MS = 120_000;
 /** The longest description or comment an agent may post: the owner must be able to review it before allowing. */
 export const MAX_POSTED_TEXT = 2_000;
+/** The most labels an issue may be created with: every one is then in the readback (ISSUE_FIELDS reads five). */
+export const MAX_ISSUE_LABELS = 5;
 /** How much of a description or comment the notice quotes. */
 export const NOTICE_EXCERPT = 300;
 /** Control, zero-width and text-direction characters: refused in titles, removed from notice text. */
@@ -64,7 +69,7 @@ export function noticeExcerpt(label: string, text: unknown): string {
 
 /** linear_create_issue's arguments, checked and trimmed; throws a sentence the agent can act on. */
 export function createIssueInput(args: ToolArguments | null | undefined): CreateIssueInput {
-  const { teamId, title, description, stateId, priority, assigneeId }: ToolArguments = args ?? {};
+  const { teamId, title, description, stateId, priority, assigneeId, projectId, labelIds }: ToolArguments = args ?? {};
   if (!UUID.test(`${teamId ?? ""}`)) throw new Error("teamId must be a team UUID from linear_list_teams.");
   const name = typeof title === "string" ? title.trim() : "";
   if (!name || name.length > 255) throw new Error("title must contain 1-255 characters.");
@@ -77,11 +82,20 @@ export function createIssueInput(args: ToolArguments | null | undefined): Create
   // Number.isInteger is false for anything but a number, so the typeof test only tells TypeScript so.
   if (priority !== undefined && !(Number.isInteger(priority) && typeof priority === "number" && priority >= 0 && priority <= 4)) throw new Error("priority must be 0 (none), 1 (urgent), 2 (high), 3 (medium) or 4 (low).");
   if (assigneeId !== undefined && !UUID.test(`${assigneeId ?? ""}`)) throw new Error("assigneeId must be a Linear user UUID.");
+  if (projectId !== undefined && !(typeof projectId === "string" && UUID.test(projectId))) throw new Error("projectId must be a project UUID from linear_list_projects.");
+  const labels: unknown[] = labelIds === undefined ? [] : Array.isArray(labelIds) ? labelIds : [null];
+  if (labels.length > MAX_ISSUE_LABELS || labels.some((id) => !(typeof id === "string" && UUID.test(id)))) {
+    throw new Error(`labelIds must be a list of at most ${MAX_ISSUE_LABELS} label UUIDs from linear_list_labels.`);
+  }
+  if (new Set(labels).size !== labels.length) throw new Error("labelIds must not repeat a label.");
   const input: CreateIssueInput = { teamId, title: name };
   if (description?.trim()) input.description = description.trim();
   if (stateId) input.stateId = stateId;
   if (priority !== undefined) input.priority = priority;
   if (assigneeId) input.assigneeId = assigneeId;
+  if (typeof projectId === "string") input.projectId = projectId;
+  // Every item passed the UUID test above, so each is a string: the filter only tells TypeScript so.
+  if (labels.length) input.labelIds = labels.filter((id): id is string => typeof id === "string");
   return input;
 }
 
@@ -101,11 +115,15 @@ export function commentInput(args: ToolArguments | null | undefined): { issueId:
  * identifier comes from Linear and goes first; every other string is cleaned and shortened. confirmWrite puts
  * "Asked in …" in front of the description.
  */
-export function createIssueQuestion(team: { key: string; name: string }, input: CreateIssueInput, stateName: string | undefined, assigneeName: string | undefined): Question {
+export function createIssueQuestion(team: { key: string; name: string }, input: CreateIssueInput, stateName: string | undefined, assigneeName: string | undefined,
+  projectName?: string, labelNames: readonly string[] = []): Question {
   return {
     title: `${noticeText(team.key, 12)} · Create issue “${noticeText(input.title, 80)}”?`,
     description: [noticeText(team.name, 40), noticeText(stateName ?? "Team’s default state", 40), PRIORITY_NAMES[input.priority ?? 0],
-      noticeText(assigneeName ?? "no assignee", 40), noticeExcerpt("Description", input.description) || "No description"].join(" · "),
+      noticeText(assigneeName ?? "no assignee", 40),
+      ...(projectName === undefined ? [] : [`Project: ${noticeText(projectName, 40)}`]),
+      ...(labelNames.length ? [`Labels: ${labelNames.map((name) => noticeText(name, 40)).join(", ")}`] : []),
+      noticeExcerpt("Description", input.description) || "No description"].join(" · "),
   };
 }
 export function commentQuestion(issue: { identifier: string; title: string }, body: string): Question {

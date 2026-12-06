@@ -132,7 +132,7 @@
     "tools": [
       {
         "name": "linear_get_issue",
-        "description": "Use to read one Linear issue in full, with its description and latest bounded comments. Inputs: id, an exact identifier such as TEAM-123, an issue UUID or a canonical linear.app issue URL. Read-only.",
+        "description": "Use to read one Linear issue in full, with its description and latest bounded comments; quote what an issue says from this, not from a search result or a summary. Inputs: id, an exact identifier such as TEAM-123, an issue UUID or a canonical linear.app issue URL. Read-only.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -150,7 +150,7 @@
       },
       {
         "name": "linear_search_issues",
-        "description": "Use to find Linear issues by text. Inputs: query, 1-200 characters. Returns a bounded result set from Linear only; it does not infer Buzz conversation or review associations. Read-only.",
+        "description": "Use to find Linear issues by text, and before proposing a new issue to find duplicates and related issues (it searches open and closed issues; try the proposal's key terms). Inputs: query, 1-200 characters. Returns a bounded result set from Linear only; it does not infer Buzz conversation or review associations. Read-only.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -220,8 +220,54 @@
         "call": "[function/3]"
       },
       {
+        "name": "linear_list_labels",
+        "description": "Use before linear_create_issue to get exact label UUIDs instead of guessing a label. Inputs: teamId (UUID from linear_list_teams). Returns the labels that team's issues may carry (its own and the workspace's): id, name, the group it belongs to, and whether it is a group (a group cannot be set on an issue); more: true when Linear has more than one page. Read-only. Works only when the owner turned on Ask agent in Linear (their first click on its Ask agent button).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "teamId": {
+              "type": "string",
+              "description": "Team UUID from linear_list_teams"
+            }
+          },
+          "required": [
+            "teamId"
+          ],
+          "additionalProperties": false
+        },
+        "call": "[function/3]"
+      },
+      {
+        "name": "linear_list_projects",
+        "description": "Use before linear_create_issue to get an exact project UUID; ask the owner which project when unsure, never guess one. Inputs: teamId (UUID from linear_list_teams). Returns that team's projects: id, name and state; more: true when Linear has more than one page. Read-only. Works only when the owner turned on Ask agent in Linear (their first click on its Ask agent button).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "teamId": {
+              "type": "string",
+              "description": "Team UUID from linear_list_teams"
+            }
+          },
+          "required": [
+            "teamId"
+          ],
+          "additionalProperties": false
+        },
+        "call": "[function/3]"
+      },
+      {
+        "name": "linear_list_users",
+        "description": "Use before linear_create_issue to get an exact assignee UUID; when the assignee is unclear ask the owner, and never pick a person from a similar name. No inputs. Returns active users: id, name and display name; more: true when Linear has more than one page. Read-only. Works only when the owner turned on Ask agent in Linear (their first click on its Ask agent button).",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "call": "[function/3]"
+      },
+      {
         "name": "linear_create_issue",
-        "description": "Use only when the owner explicitly asked to create a Linear issue. Inputs: teamId (UUID from linear_list_teams), title (1-255 characters), optional description (Markdown, at most 2,000 characters), stateId (that team's workflow-state UUID), priority (0 none, 1 urgent, 2 high, 3 medium, 4 low) and assigneeId (user UUID). The owner is asked to Allow it first; the new issue is read back. Writes: a new issue in Linear. Works only when the owner turned on Ask agent in Linear (their first click on its Ask agent button).",
+        "description": "Use only when the owner explicitly asked to create a Linear issue, and only after a duplicate check with linear_search_issues; write it intent-first as the team's linear-operations skill gives (the outcome in the title; why it is needed and what done looks like in the description). Inputs: teamId (UUID from linear_list_teams), title (1-255 characters), optional description (Markdown, at most 2,000 characters), stateId (that team's workflow-state UUID), priority (0 none, 1 urgent, 2 high, 3 medium, 4 low), assigneeId (user UUID from linear_list_users), projectId (that team's project UUID from linear_list_projects) and labelIds (up to 5 of that team's label UUIDs from linear_list_labels, not groups). The owner is asked to Allow it first, with the project and labels by name; the new issue is read back. Writes: a new issue in Linear. Works only when the owner turned on Ask agent in Linear (their first click on its Ask agent button).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -249,7 +295,20 @@
             },
             "assigneeId": {
               "type": "string",
-              "description": "Optional Linear user UUID"
+              "description": "Optional Linear user UUID from linear_list_users"
+            },
+            "projectId": {
+              "type": "string",
+              "description": "Optional project UUID of that team, from linear_list_projects"
+            },
+            "labelIds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 5,
+              "uniqueItems": true,
+              "description": "Optional label UUIDs of that team, from linear_list_labels; not group labels"
             }
           },
           "required": [
@@ -287,7 +346,7 @@
     "instructions": [
       {
         "id": "linear-tools",
-        "text": "Use Linear tools only with exact issue UUIDs/identifiers and canonical linear.app URLs. Do not infer Buzz work from titles. Change Linear (move, create, comment) only when the owner explicitly asked for that exact change, and only through linear_set_issue_state, linear_create_issue and linear_add_comment. Each of these asks the owner to Allow it first; if a tool reports the owner did not allow it, say nothing was changed and do not retry unless asked. Check cancellation before writing and report the independent readback. When the owner says \"this\" or \"here\" about Linear, read linear_current_view for the board, team or issue they are looking at. linear_create_issue, linear_add_comment, linear_current_view and linear_list_teams work only when the owner turned on Ask agent in Linear (their first click on its Ask agent button)."
+        "text": "Use Linear tools only with exact issue UUIDs/identifiers and canonical linear.app URLs. Do not infer Buzz work from titles. Change Linear (move, create, comment) only when the owner explicitly asked for that exact change, and only through linear_set_issue_state, linear_create_issue and linear_add_comment. Each of these asks the owner to Allow it first; if a tool reports the owner did not allow it, say nothing was changed and do not retry unless asked. Check cancellation before writing and report the independent readback. When the owner says \"this\" or \"here\" about Linear, read linear_current_view for the board, team or issue they are looking at. linear_create_issue, linear_add_comment, linear_current_view, linear_list_teams, linear_list_labels, linear_list_projects and linear_list_users work only when the owner turned on Ask agent in Linear (their first click on its Ask agent button).\n\nThe team's skills: for any Linear work, load and follow the team's linear-operations skill, the version installed now, read in this session; never work from a remembered or copied version. If you cannot load it, say so in your answer and follow the rules here. For research questions (how something was done, history, what is known about a customer or system), load and follow the team's internal-research skill, and say which sources you searched and which you did not.\nRules that hold with or without the skills: before proposing a new issue, search for duplicates and related issues with linear_search_issues and tell the owner what you found, naming related issues by identifier; linking them is left to the owner. Write issues intent-first, in the form the skill gives: the outcome in the title, why it is needed and what done looks like in the description. Quote what an issue says from linear_get_issue, not a summary. Never invent a team, state, project, label or assignee: read them with the list tools, set only labels the skill allows when creating, and ask the owner when unsure, never guessing a person from a similar name. Where the skill would change Linear another way, these tools still decide how: say what it asks for that they cannot do, and leave that to the owner."
       }
     ],
     "cards": [

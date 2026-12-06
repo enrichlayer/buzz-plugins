@@ -12,30 +12,61 @@ const BACKLOG = "22222222-2222-4222-8222-222222222222";
 const REVIEW = "33333333-3333-4333-8333-333333333333";
 const ISSUE = "44444444-4444-4444-8444-444444444444";
 const PERSON = "55555555-5555-4555-8555-555555555555";
+// Labels and projects for the label, project and user tools: the team's own label, a workspace label, a group and its
+// label, another team's label, and the team's project and another team's.
+const LABEL_TEAM = "66666666-6666-4666-8666-666666666661";
+const LABEL_WORKSPACE = "66666666-6666-4666-8666-666666666662";
+const LABEL_GROUP = "66666666-6666-4666-8666-666666666663";
+const LABEL_CHILD = "66666666-6666-4666-8666-666666666664";
+const LABEL_OTHER_TEAM = "66666666-6666-4666-8666-666666666665";
+const PROJECT = "77777777-7777-4777-8777-777777777771";
+const PROJECT_OTHER_TEAM = "77777777-7777-4777-8777-777777777772";
+const GROWTH_LABELS = [
+  { id: LABEL_TEAM, name: "Checkout", isGroup: false, parent: null },
+  { id: LABEL_GROUP, name: "Surface", isGroup: true, parent: null },
+  { id: LABEL_CHILD, name: "Web", isGroup: false, parent: { name: "Surface" } },
+];
+const WORKSPACE_LABELS = [{ id: LABEL_WORKSPACE, name: "Customer request", isGroup: false, parent: null }];
 
 function linearApi() {
   const issue = { id: ISSUE, identifier: "GRO-1449", title: "Fix pricing page", url: "https://linear.app/el/issue/GRO-1449", updatedAt: new Date().toISOString(),
     sortOrder: 1, priorityLabel: "No priority", state: { id: BACKLOG, name: "Backlog", type: "backlog", position: 0 }, team: { id: GROWTH, key: "GRO", name: "Growth" } };
   const team = { id: GROWTH, name: "Growth", key: "GRO", states: { nodes: [{ id: BACKLOG, name: "Backlog", type: "backlog", position: 0 }, { id: REVIEW, name: "In Review", type: "started", position: 1 }] } };
   const requests = [];
+  // What the last CreateIssue asked for, so its readback shows the project and labels Linear set (`readbackDrops` labels it leaves out).
+  const store = { created: null, readbackDrops: [] };
+  const allLabels = [...GROWTH_LABELS, ...WORKSPACE_LABELS, { id: LABEL_OTHER_TEAM, name: "Other team's", isGroup: false, parent: null }];
+  const listPage = (nodes) => ({ nodes, pageInfo: { hasNextPage: false } });
   const reply = (data) => ({ status: 200, body: JSON.stringify({ data }) });
   async function request({ body }) {
     const { query, variables } = JSON.parse(body);
     const name = /^\s*(?:query|mutation) (\w+)/.exec(query)[1];
-    requests.push({ name, variables });
+    requests.push({ name, variables, query });
     switch (name) {
       case "WorkflowStates": return reply({ viewer: { teams: { nodes: [{ id: GROWTH }] } }, teams: { nodes: [team] } });
       case "Assigned": return reply({ organization: { name: "EL" }, viewer: { displayName: "Me", assignedIssues: { nodes: [issue], pageInfo: { hasNextPage: false } } } });
       case "IssueTarget": return reply({ issue: { id: ISSUE, identifier: "GRO-1449", title: issue.title, state: issue.state, team: { id: GROWTH, key: "GRO", name: "Growth", states: team.states } } });
       case "AssigneeName": return reply({ user: { id: PERSON, displayName: "Sam", active: true } });
-      case "CreateIssue": return reply({ issueCreate: { success: true, issue: { ...issue, id: "new-id", identifier: "GRO-1490", title: variables.input.title } } });
+      case "CreateIssue": store.created = variables.input;
+        return reply({ issueCreate: { success: true, issue: { ...issue, id: "new-id", identifier: "GRO-1490", title: variables.input.title } } });
+      case "TeamLabels": return reply({ team: variables.teamId === GROWTH ? { id: GROWTH, name: "Growth", labels: listPage(GROWTH_LABELS) } : null,
+        issueLabels: listPage(WORKSPACE_LABELS) });
+      case "TeamProjects": return reply({ team: variables.teamId === GROWTH
+        ? { id: GROWTH, name: "Growth", projects: { nodes: [{ id: PROJECT, name: "Website refresh", state: "started" }], pageInfo: { hasNextPage: true } } } : null });
+      // Linear's users carry more than the tool asks for: none of it reaches the agent.
+      case "ActiveUsers": return reply({ users: listPage([{ id: PERSON, name: "Sam Example", displayName: "Sam", email: "sam@example.com" }]) });
       case "AddComment": return reply({ commentCreate: { success: true, comment: { id: "c1", body: variables.body, url: "https://linear.app/c1", createdAt: "now" } } });
       case "UpdateIssueState": return reply({ issueUpdate: { success: true, issue: { ...issue, state: { id: REVIEW, name: "In Review" } } } });
-      case "Issue": return reply({ issue: { ...issue, id: variables.id, state: { id: REVIEW, name: "In Review" } } });
+      case "Issue": {
+        const created = variables.id === "new-id" ? store.created : null;
+        return reply({ issue: { ...issue, id: variables.id, state: { id: REVIEW, name: "In Review" },
+          project: created?.projectId === PROJECT ? { name: "Website refresh" } : null,
+          labels: { nodes: (created?.labelIds ?? []).filter((id) => !store.readbackDrops.includes(id)).map((id) => ({ name: allLabels.find((label) => label.id === id).name })) } } });
+      }
       default: return reply({});
     }
   }
-  return { request, requests, names: () => requests.map((item) => item.name) };
+  return { request, requests, store, names: () => requests.map((item) => item.name) };
 }
 
 /**
@@ -86,6 +117,7 @@ function page(t, { agents = [coop, { pubkey: "agent-2", name: "Second", owner: "
   const disposers = [];
   const connection = { status: "ready", scope: "https://relay.test:me", session: fake.session };
   const tools = {};
+  const instructions = [];
   const shown = [];
   const published = [];
   const navigated = [];
@@ -107,7 +139,7 @@ function page(t, { agents = [coop, { pubkey: "agent-2", name: "Second", owner: "
     host: { request: api.request },
     relay: { snapshot: () => connection, subscribe: () => () => {} },
     agents: {
-      addTool: (tool) => { tools[tool.name] = tool; }, addInstructions() {},
+      addTool: (tool) => { tools[tool.name] = tool; }, addInstructions: (value) => { instructions.push(value); },
       snapshot: (() => { const value = { agents, running: running.map((pubkey) => ({ pubkey })) }; return () => value; })(),
       subscribe: () => () => {},
     },
@@ -128,7 +160,7 @@ function page(t, { agents = [coop, { pubkey: "agent-2", name: "Second", owner: "
     for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[name];
   });
   return {
-    api, fake, tools, shown, published, navigated, threads,
+    api, fake, tools, instructions, shown, published, navigated, threads,
     deactivate() { for (const dispose of disposers.splice(0).reverse()) dispose(); },
     async open() { await React.act(async () => root.render(h(ctx.page.component, {}))); await settle(() => document.querySelector(".el-agent-button"), "page"); },
     async close() { await React.act(() => root.unmount()); root = createRoot(document.querySelector("main")); },
@@ -278,6 +310,9 @@ test("Ask agent is off until the person's first click on its button; View → Tu
     await assert.rejects(run(p.tools.linear_create_issue, { teamId: GROWTH, title: "New" }), off);
     await assert.rejects(run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Hi" }), off);
     await assert.rejects(run(p.tools.linear_list_teams, {}), { message: `Linear: ${offShared}` });
+    for (const name of ["linear_list_labels", "linear_list_projects", "linear_list_users"]) {
+      await assert.rejects(run(p.tools[name], { teamId: GROWTH }), { message: `Linear: ${offShared}` });
+    }
     assert.deepEqual(JSON.parse(await run(p.tools.linear_current_view, {}, { channel: "dm-1", root: "root-1" })), { shared: false, reason: offShared });
   };
   await refusesAll();
@@ -479,4 +514,97 @@ test("Create and comment inputs are validated before anything is read or asked",
   assert.throws(() => commentInput({ issueId: "not an id", body: "x" }), /issueId must be/);
   assert.throws(() => commentInput({ issueId: "GRO-1", body: " " }), /body must contain/);
   assert.deepEqual(commentInput({ issueId: " GRO-1 ", body: " hi " }), { issueId: "GRO-1", body: "hi" });
+});
+
+test("Instructions: the team's skills by name, then the rules that hold without them, within Buzz's 4 KB limit", (t) => {
+  const p = page(t);
+  assert.equal(p.instructions.length, 1);
+  const [{ id, text }] = p.instructions;
+  assert.equal(id, "linear-tools");
+  // Buzz refuses instructions over 4 KB, which would fail activation (agents/service.ts INSTRUCTIONS_TEXT_LIMIT).
+  assert.ok(new TextEncoder().encode(text).length < 4096);
+  for (const part of ["linear-operations skill", "internal-research skill", "never work from a remembered or copied version",
+    "If you cannot load it, say so", "which sources you searched and which you did not", "linking them is left to the owner",
+    "linear_search_issues", "linear_get_issue", "set only labels the skill allows", "never guessing a person", "leave that to the owner"]) {
+    assert.ok(text.includes(part), part);
+  }
+});
+
+test("Tool descriptions point at the rule each serves", (t) => {
+  const p = page(t);
+  assert.match(p.tools.linear_search_issues.description, /before proposing a new issue to find duplicates and related issues/);
+  assert.match(p.tools.linear_get_issue.description, /quote what an issue says from this/);
+  assert.match(p.tools.linear_create_issue.description, /only after a duplicate check with linear_search_issues; write it intent-first/);
+  assert.match(p.tools.linear_list_users.description, /never pick a person from a similar name/);
+  assert.match(p.tools.linear_list_projects.description, /never guess one/);
+});
+
+test("linear_list_labels: the team's labels and the workspace's, with groups marked; a team UUID only", async (t) => {
+  const p = page(t);
+  assert.deepEqual(JSON.parse(await run(p.tools.linear_list_labels, { teamId: GROWTH })), {
+    team: { id: GROWTH, name: "Growth" }, more: false,
+    labels: [
+      { id: LABEL_TEAM, name: "Checkout", group: null, isGroup: false },
+      { id: LABEL_GROUP, name: "Surface", group: null, isGroup: true },
+      { id: LABEL_CHILD, name: "Web", group: "Surface", isGroup: false },
+      { id: LABEL_WORKSPACE, name: "Customer request", group: null, isGroup: false },
+    ],
+  });
+  await assert.rejects(run(p.tools.linear_list_labels, { teamId: "GRO" }), { message: "Linear: teamId must be a team UUID from linear_list_teams." });
+  await assert.rejects(run(p.tools.linear_list_labels, { teamId: ISSUE }), { message: "Linear: teamId is not a team this Linear key can read." });
+});
+
+test("linear_list_projects and linear_list_users: ids and names only, and whether Linear has more", async (t) => {
+  const p = page(t);
+  assert.deepEqual(JSON.parse(await run(p.tools.linear_list_projects, { teamId: GROWTH })),
+    { team: { id: GROWTH, name: "Growth" }, more: true, projects: [{ id: PROJECT, name: "Website refresh", state: "started" }] });
+  // Active users only (the query's filter), and no email address reaches the agent.
+  assert.deepEqual(JSON.parse(await run(p.tools.linear_list_users, {})), { more: false, users: [{ id: PERSON, name: "Sam Example", displayName: "Sam" }] });
+  assert.match(p.api.requests.find((item) => item.name === "ActiveUsers").query, /active: \{ eq: true \}/);
+  assert.doesNotMatch(p.api.requests.find((item) => item.name === "ActiveUsers").query, /email/);
+});
+
+test("linear_create_issue with a project and labels: the Allow notice names them, Linear gets their ids, the readback shows them", async (t) => {
+  const p = page(t);
+  const result = JSON.parse(await run(p.tools.linear_create_issue, { teamId: GROWTH, title: "Show the plan picker on checkout",
+    projectId: PROJECT, labelIds: [LABEL_TEAM, LABEL_CHILD, LABEL_WORKSPACE] }));
+  assert.equal(p.shown[0].content.description,
+    "Asked outside a Buzz conversation · Growth · Team’s default state · No priority · no assignee · Project: Website refresh · Labels: Checkout, Surface/Web, Customer request · No description");
+  assert.deepEqual(p.api.requests.find((item) => item.name === "CreateIssue").variables.input,
+    { teamId: GROWTH, title: "Show the plan picker on checkout", projectId: PROJECT, labelIds: [LABEL_TEAM, LABEL_CHILD, LABEL_WORKSPACE] });
+  assert.deepEqual(result.project, { name: "Website refresh" });
+  assert.deepEqual(result.labels.nodes.map((label) => label.name), ["Checkout", "Web", "Customer request"]);
+});
+
+test("linear_create_issue refuses a label or project the team cannot use, before asking the owner", async (t) => {
+  const p = page(t);
+  const refused = async (args, message) => {
+    await assert.rejects(run(p.tools.linear_create_issue, { teamId: GROWTH, title: "New", ...args }), { message: `Linear: ${message}` });
+  };
+  await refused({ labelIds: [ISSUE] }, `labelIds has ${ISSUE}, which is not a label Growth's issues may carry; read them with linear_list_labels.`);
+  await refused({ labelIds: [LABEL_TEAM, LABEL_OTHER_TEAM] },
+    `labelIds has ${LABEL_OTHER_TEAM}, which is not a label Growth's issues may carry; read them with linear_list_labels.`);
+  await refused({ labelIds: [LABEL_GROUP] }, "labelIds has the group Surface, which cannot be set on an issue; pick one of its labels.");
+  await refused({ projectId: PROJECT_OTHER_TEAM }, "projectId is not a project of Growth; read them with linear_list_projects.");
+  assert.equal(p.shown.length, 0);
+  assert.equal(p.api.names().includes("CreateIssue"), false);
+});
+
+test("linear_create_issue says so when the readback does not show a label the owner allowed", async (t) => {
+  const p = page(t);
+  p.api.store.readbackDrops = [LABEL_WORKSPACE];
+  await assert.rejects(run(p.tools.linear_create_issue, { teamId: GROWTH, title: "New", labelIds: [LABEL_TEAM, LABEL_WORKSPACE] }),
+    { message: "Linear: GRO-1490 was created, but its readback does not show label Customer request." });
+});
+
+test("createIssueInput: projectId and labelIds are UUIDs, at most five labels, none repeated", () => {
+  assert.deepEqual(createIssueInput({ teamId: GROWTH, title: "x", projectId: PROJECT, labelIds: [LABEL_TEAM] }),
+    { teamId: GROWTH, title: "x", projectId: PROJECT, labelIds: [LABEL_TEAM] });
+  assert.deepEqual(createIssueInput({ teamId: GROWTH, title: "x", labelIds: [] }), { teamId: GROWTH, title: "x" });
+  assert.throws(() => createIssueInput({ teamId: GROWTH, title: "x", projectId: "Website refresh" }), /projectId must be a project UUID from linear_list_projects/);
+  const list = /labelIds must be a list of at most 5 label UUIDs from linear_list_labels/;
+  assert.throws(() => createIssueInput({ teamId: GROWTH, title: "x", labelIds: LABEL_TEAM }), list);
+  assert.throws(() => createIssueInput({ teamId: GROWTH, title: "x", labelIds: ["Checkout"] }), list);
+  assert.throws(() => createIssueInput({ teamId: GROWTH, title: "x", labelIds: Array.from({ length: 6 }, (_, i) => `66666666-6666-4666-8666-66666666667${i}`) }), list);
+  assert.throws(() => createIssueInput({ teamId: GROWTH, title: "x", labelIds: [LABEL_TEAM, LABEL_TEAM] }), /labelIds must not repeat a label/);
 });

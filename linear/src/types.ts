@@ -119,6 +119,19 @@ export interface LinearUser {
   active: boolean;
 }
 
+/** A label as linear_list_labels reads it: a group label holds other labels and cannot be set on an issue. */
+export interface TeamLabel {
+  id: string;
+  name: string;
+  isGroup: boolean;
+  parent: { name: string } | null;
+}
+/** One page of a list the agent tools read, and whether Linear has more past it. */
+export interface CappedList<T> {
+  nodes: T[];
+  pageInfo: { hasNextPage: boolean };
+}
+
 /** A row of the board's issue-placement readback (the BoardPlacement query). */
 export interface PlacementRow {
   id: string;
@@ -156,6 +169,9 @@ export interface QueryData {
   addComment: { commentCreate: { success: boolean; comment: { id: string; body: string; url: string; createdAt: string } } };
   issueTarget: { issue: IssueTarget | null };
   user: { user: LinearUser | null };
+  teamLabels: { team: { id: string; name: string; labels: CappedList<TeamLabel> } | null; issueLabels: CappedList<TeamLabel> };
+  teamProjects: { team: { id: string; name: string; projects: CappedList<{ id: string; name: string; state: string }> } | null };
+  activeUsers: { users: CappedList<{ id: string; name: string; displayName: string }> };
 }
 
 /** A browse read: the viewer's assigned issues, one team's issues or a search (QUERIES' names). */

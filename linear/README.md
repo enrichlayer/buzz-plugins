@@ -27,6 +27,16 @@ change, move an issue, create one or add a comment.
 6. Ask agent, at the end of the toolbar, opens a chat with your agent in a Linear thread of your DM with it. Your first
    click turns Ask agent on for you; View, Turn off Ask agent turns it off.
 
+### How the agent works
+
+The plugin tells your agent to follow your team's own agent skills when it works on Linear: `linear-operations` for any
+Linear work, and `internal-research` for research questions such as how something was done or what is known about a
+customer. Those skills are your team's, installed on your machine; they are not part of this plugin. The agent is to
+read the installed version each session and to say so if it cannot load it. Whatever a skill says, the plugin's own
+rules hold: before proposing an issue the agent searches for duplicates and tells you what it found, it reads teams,
+labels, projects and people from Linear instead of guessing them, and it changes Linear only when you asked for that
+change and allow it.
+
 ## Settings
 
 None in Buzz's settings. The View menu holds the page's options: Include closed issues, the hidden lanes, Ask agent,
@@ -76,7 +86,8 @@ in sessionStorage, which EL Hub reads. Everything else it reads from Linear (iss
 results) stays in memory while the plugin runs.
 
 It sends your key and requests to Linear only. Ask agent sends the messages you write to your own agent, in your DM
-with it, and the Linear tools give your agent what they read from Linear. While the Ask agent tab is open and sharing is on, your agent can read what the page shows (the scope, list
+with it, and the Linear tools give your agent what they read from Linear (issues, teams, labels, projects, and the
+names of active people, without email addresses). While the Ask agent tab is open and sharing is on, your agent can read what the page shows (the scope, list
 or board, search and selected issue), and only from that thread. The Standups plugin draws Linear previews with this
 plugin's preview component; the key is never shared with it.
 
