@@ -76,9 +76,9 @@ test("a Wednesday: checked in, missed, today open and days to come, with a block
     post("3", VIEWER, at(8, 9)),
   ]);
   assert.deepEqual(described(view.container), {
-    "Bo Lind": "This week, Dec 7 to 11: 2 of 3 days. Mon checked in, Tue did not check in, Wed checked in, reported a blocker, Thu still to come, Fri still to come.",
-    "Ana Ruiz (you)": "This week, Dec 7 to 11: 1 of 3 days. Mon did not check in, Tue checked in, Wed today, not checked in yet, Thu still to come, Fri still to come.",
-    "Cy Moss": "This week, Dec 7 to 11: 0 of 3 days. Mon did not check in, Tue did not check in, Wed today, not checked in yet, Thu still to come, Fri still to come.",
+    "Bo Lind": "This week, Dec 7 to 11: 2 of 3 days. Mon checked in 9:00 AM, not checked out; Tue did not check in; Wed checked in 9:00 AM, not checked out, reported a blocker; Thu still to come; Fri still to come.",
+    "Ana Ruiz (you)": "This week, Dec 7 to 11: 1 of 3 days. Mon did not check in; Tue checked in 9:00 AM, not checked out; Wed today, not checked in yet; Thu still to come; Fri still to come.",
+    "Cy Moss": "This week, Dec 7 to 11: 0 of 3 days. Mon did not check in; Tue did not check in; Wed today, not checked in yet; Thu still to come; Fri still to come.",
   });
   await view.unmount();
 });
@@ -90,8 +90,8 @@ test("a Monday morning: a post from a person's Sunday evening, in their time zon
     // 07:00 UTC on Monday is 23:00 on Sunday in Los Angeles.
     const view = await panel([post("1", "pk-bo", at(7, 7)), post("2", VIEWER, at(7, 8))], { profiles });
     assert.deepEqual(described(view.container), {
-      "Ana Ruiz (you)": "This week, Dec 7 to 11: 1 of 1 days. Mon checked in, Tue still to come, Wed still to come, Thu still to come, Fri still to come.",
-      "Bo Lind": "This week, Dec 7 to 11: 0 of 1 days. Mon today, not checked in yet, Tue still to come, Wed still to come, Thu still to come, Fri still to come.",
+      "Ana Ruiz (you)": "This week, Dec 7 to 11: 1 of 1 days. Mon checked in 8:00 AM, not checked out; Tue still to come; Wed still to come; Thu still to come; Fri still to come.",
+      "Bo Lind": "This week, Dec 7 to 11: 0 of 1 days. Mon today, not checked in yet; Tue still to come; Wed still to come; Thu still to come; Fri still to come.",
     });
     await view.unmount();
   } finally { clockMs = RealDate.UTC(2026, 11, 9, 15, 0); }
@@ -103,8 +103,8 @@ test("a Friday night: where it is already Saturday, Friday is missed, not open",
     const profiles = { [VIEWER]: { name: "Ana Ruiz" }, "pk-bo": { name: "Bo Lind", tz: "Pacific/Kiritimati" } };
     const view = await panel([], { profiles });
     const words = described(view.container);
-    assert.match(words["Ana Ruiz (you)"], /0 of 5 days\. .* Fri today, not checked in yet\.$/);
-    assert.match(words["Bo Lind"], /0 of 5 days\. .* Fri did not check in\.$/);
+    assert.match(words["Ana Ruiz (you)"], /0 of 5 days\. .*; Fri today, not checked in yet\.$/);
+    assert.match(words["Bo Lind"], /0 of 5 days\. .*; Fri did not check in\.$/);
     await view.unmount();
   } finally { clockMs = RealDate.UTC(2026, 11, 9, 15, 0); }
 });
@@ -114,7 +114,7 @@ test("a Sunday shows the week that just ended, weekdays only", async () => {
   try {
     const view = await panel([post("1", "pk-bo", at(7, 9)), post("2", "pk-bo", at(9, 9)), post("3", "pk-bo", at(12, 9))]);
     assert.equal(described(view.container)["Bo Lind"],
-      "This week, Dec 7 to 11: 2 of 5 days. Mon checked in, Tue did not check in, Wed checked in, Thu did not check in, Fri did not check in.");
+      "This week, Dec 7 to 11: 2 of 5 days. Mon checked in 9:00 AM, not checked out; Tue did not check in; Wed checked in 9:00 AM, not checked out; Thu did not check in; Fri did not check in.");
     await view.unmount();
   } finally { clockMs = RealDate.UTC(2026, 11, 9, 15, 0); }
 });
@@ -124,7 +124,7 @@ test("a week past the read limit: days before its oldest post are unknown, not m
   const busy = Array.from({ length: 500 }, (_, i) => post("x" + i, "pk-cy", at(8, 12) + i * 60, "chat"));
   const view = await panel([...busy, post("1", "pk-bo", at(9, 9))]);
   assert.equal(described(view.container)["Bo Lind"],
-    "This week, Dec 7 to 11: 1 of 1 days. Mon unknown, Tue unknown, Wed checked in, Thu still to come, Fri still to come. Earlier days unknown.");
+    "This week, Dec 7 to 11: 1 of 1 days. Mon unknown; Tue unknown; Wed checked in 9:00 AM, not checked out; Thu still to come; Fri still to come. Earlier days unknown.");
   await view.unmount();
 });
 
@@ -140,9 +140,9 @@ test("the card shows after Buzz's rest on hover, at once on focus, and goes on l
     await act(async () => bo.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })));
     assert.equal(card(), null);
     await act(async () => mock.timers.tick(300));
-    assert.equal(card().getAttribute("aria-hidden"), "true");
+    assert.equal(card().getAttribute("role"), "group");
     assert.equal(card().querySelector(".el-today-week-head").textContent, "Dec 7 to 11 · 1 of 3 days");
-    assert.deepEqual([...card().querySelectorAll("li")].map((d) => [d.textContent, d.dataset.elState, !!d.querySelector(".el-today-day-blocker")]),
+    assert.deepEqual([...card().querySelectorAll("li:not(.el-today-days-legend)")].map((d) => [d.textContent, d.dataset.elState, !!d.querySelector(".el-today-day-blocker")]),
       [["Mon", "missed", false], ["Tue", "missed", false], ["Wed", "in", true], ["Thu", "future", false], ["Fri", "future", false]]);
     await act(async () => bo.dispatchEvent(new window.MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })));
     await act(async () => mock.timers.tick(75));
@@ -235,4 +235,96 @@ test("a person's tab: name, the week's count, each day newest first with its sta
   const partial = await panel([...busy, post("1", "pk-bo", at(9, 9))], { component: "person", target: "enrichlayer.standups:person:pk-bo" });
   assert.deepEqual([...partial.container.querySelectorAll(".el-today-person-days > li")].map((d) => d.dataset.elState), ["in", "unknown", "unknown"]);
   await partial.unmount();
+});
+
+// ---- Both halves of a day, and the card's links -------------------------------------------------------------------
+const HALVES = [post("in1", "pk-bo", at(7, 9)), post("out1", "pk-bo", at(7, 18), "**Checked out**"), post("in3", "pk-bo", at(9, 9, 10))];
+
+test("each day shows its check-in and its check-out, in marks and in words", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  try {
+    const view = await panel(HALVES);
+    const bo = view.container.querySelector(".el-today-row");
+    await act(async () => bo.focus());
+    const days = [...view.container.querySelectorAll(".el-today-week li:not(.el-today-days-legend)")];
+    assert.deepEqual(days.map((d) => [d.dataset.elState, d.dataset.elOut, d.getAttribute("aria-label")]), [
+      ["in", "yes", "Mon checked in 9:00 AM, checked out 6:00 PM"],
+      ["missed", "no", "Tue did not check in"],
+      ["in", "no", "Wed checked in 9:10 AM, not checked out"],
+      ["future", "no", "Thu still to come"],
+      ["future", "no", "Fri still to come"],
+    ]);
+    // Only a day's posts are links; a day without that post has a plain mark.
+    assert.deepEqual(days.map((d) => [...d.querySelectorAll("a")].map((a) => a.getAttribute("aria-label"))),
+      [["Mon check-in, 9:00 AM", "Mon check-out, 6:00 PM"], [], ["Wed check-in, 9:10 AM"], [], []]);
+    assert.deepEqual([...view.container.querySelectorAll(".el-today-week-head + ol .el-today-days-legend span")].map((s) => s.textContent), [" ", "In", "Out"]);
+    await view.unmount();
+  } finally { mock.timers.reset(); }
+});
+
+test("a day's check-in and check-out reveal their messages in the channel, keeping the Today panel", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  try {
+    const view = await panel(HALVES);
+    await act(async () => view.container.querySelector(".el-today-row").focus());
+    const [checkIn, checkOut] = view.container.querySelectorAll(".el-today-week a.el-today-day-link");
+    await click(checkIn);
+    await click(checkOut);
+    await act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
+    assert.deepEqual(view.opened.map((t) => [t.kind, t.messageId, t.detail.target]),
+      [["conversation", "in1", "enrichlayer.standups:today"], ["conversation", "out1", "enrichlayer.standups:today"]]);
+    assert.equal(checkOut.getAttribute("href"), "buzz://message/?channel=chan-daily&id=out1");
+    await view.unmount();
+  } finally { mock.timers.reset(); }
+});
+
+test("the card stays while the pointer moves from the row into it, and goes when the pointer leaves it", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  try {
+    const view = await panel(HALVES);
+    const bo = view.container.querySelector(".el-today-row");
+    const card = () => view.container.querySelector(".el-today-week");
+    await act(async () => bo.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })));
+    await act(async () => mock.timers.tick(300));
+    const shown = card();
+    await act(async () => bo.dispatchEvent(new window.MouseEvent("mouseout", { bubbles: true, relatedTarget: shown })));
+    await act(async () => shown.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true, relatedTarget: bo })));
+    await act(async () => mock.timers.tick(200));
+    assert.equal(card(), shown, "still open over the card");
+    await act(async () => shown.dispatchEvent(new window.MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })));
+    await act(async () => mock.timers.tick(75));
+    assert.equal(card(), null);
+    await view.unmount();
+  } finally { mock.timers.reset(); }
+});
+
+test("keyboard: Tab from the row into the card's links keeps it open; Escape closes it and returns to the row", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  try {
+    const view = await panel(HALVES);
+    const bo = view.container.querySelector(".el-today-row");
+    await act(async () => bo.focus());
+    const [checkIn] = view.container.querySelectorAll(".el-today-week a.el-today-day-link");
+    assert.equal(bo.compareDocumentPosition(checkIn) & window.Node.DOCUMENT_POSITION_FOLLOWING, window.Node.DOCUMENT_POSITION_FOLLOWING, "next in tab order");
+    await act(async () => checkIn.focus());
+    assert.notEqual(view.container.querySelector(".el-today-week"), null);
+    assert.equal(document.activeElement, checkIn);
+    await act(async () => checkIn.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    assert.equal(view.container.querySelector(".el-today-week"), null);
+    assert.equal(document.activeElement, bo);
+    await view.unmount();
+  } finally { mock.timers.reset(); }
+});
+
+test("a person's tab shows a day's check-out with Show check-out in channel", async () => {
+  const view = await panel(HALVES, { component: "person", target: "enrichlayer.standups:person:pk-bo" });
+  const days = [...view.container.querySelectorAll(".el-today-person-days > li")];
+  const monday = days.at(-1);
+  assert.match(monday.querySelector("p").textContent, /^Checked in at 9:00 AM · Out 6:00 PM$/);
+  assert.deepEqual([...monday.querySelectorAll("a.el-today-show")].map((a) => a.textContent), ["Show in channel", "Show check-out in channel"]);
+  assert.deepEqual([...days[0].querySelectorAll("a.el-today-show")].map((a) => a.textContent), ["Show in channel"], "Wednesday has no check-out");
+  await click(monday.querySelectorAll("a.el-today-show")[1]);
+  await act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
+  assert.deepEqual(view.opened.map((t) => [t.messageId, t.detail.target]), [["out1", "enrichlayer.standups:person:pk-bo"]]);
+  await view.unmount();
 });
