@@ -204,13 +204,21 @@ export const TODAY_PANEL_CSS = `
 .el-today-status[role=alert] { color: var(--text-danger, #a9252c); }
 /* The week card on hover or focus: Buzz's preview card (components.css .buzz-preview-card): the popover surface and
    shadow, the container radius, 18rem at most, never in the way of a click. */
-.el-today-week { position: absolute; z-index: 1; left: var(--space-2, .5rem); box-sizing: border-box; display: grid; gap: var(--space-2, .5rem); width: max-content; max-width: min(18rem, calc(100% - var(--space-4, 1rem))); padding: var(--space-3, .75rem) var(--space-4, 1rem); border: 1px solid transparent; border-radius: var(--radius-container, 1rem); background: var(--surface-popover, #ffffff); box-shadow: var(--shadow-popover, 0 0 0 1px rgba(0, 0, 0, 0.06), 0 2px 4px rgba(0, 0, 0, 0.04), 0 12px 32px -4px rgba(0, 0, 0, 0.14)); color: var(--text-standard, #0f0f0f); font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); pointer-events: none; animation: el-today-week-in var(--duration-state, 150ms) var(--easing-state, ease); }
+.el-today-week { position: absolute; z-index: 1; left: var(--space-2, .5rem); box-sizing: border-box; display: grid; gap: var(--space-2, .5rem); width: max-content; max-width: min(18rem, calc(100% - var(--space-4, 1rem))); padding: var(--space-3, .75rem) var(--space-4, 1rem); border: 1px solid transparent; border-radius: var(--radius-container, 1rem); background: var(--surface-popover, #ffffff); box-shadow: var(--shadow-popover, 0 0 0 1px rgba(0, 0, 0, 0.06), 0 2px 4px rgba(0, 0, 0, 0.04), 0 12px 32px -4px rgba(0, 0, 0, 0.14)); color: var(--text-standard, #0f0f0f); font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); animation: el-today-week-in var(--duration-state, 150ms) var(--easing-state, ease); }
 .el-today-week-above { transform: translateY(-100%); }
 .el-today-week p { margin: 0; color: var(--text-subtle, #525252); }
 .el-today-week .el-today-week-head { color: var(--text-standard, #0f0f0f); }
 .el-today-week-head strong { font-weight: 500; }
-.el-today-days { display: grid; grid-template-columns: repeat(5, minmax(2rem, 1fr)); gap: var(--space-2, .5rem); margin: 0; padding: 0; list-style: none; text-align: center; }
-.el-today-days li { display: grid; justify-items: center; gap: var(--space-1, .25rem); color: var(--text-subtle, #525252); }
+.el-today-days { display: grid; grid-template-columns: auto repeat(5, minmax(2rem, 1fr)); gap: var(--space-2, .5rem); margin: 0; padding: 0; list-style: none; text-align: center; }
+.el-today-days li { display: grid; grid-template-rows: auto var(--space-6, 1.5rem) var(--space-6, 1.5rem) auto; align-content: start; justify-items: center; align-items: center; gap: var(--space-1, .25rem); color: var(--text-subtle, #525252); }
+.el-today-days .el-today-days-legend { justify-items: start; }
+/* A day's check-in and check-out marks; a mark with a post is a link to it, with Buzz's icon-button hover and focus. */
+.el-today-days :is(.el-today-day-link, .el-today-day-mark) { display: grid; place-items: center; width: var(--space-6, 1.5rem); height: var(--space-6, 1.5rem); border-radius: var(--radius-icon-button, 1.125rem); color: inherit; }
+.el-today-days .el-today-day-link { cursor: pointer; }
+@media (hover: hover) { .el-today-days .el-today-day-link:hover { background: var(--affordance-subtle, #f5f5f6); } }
+.el-today-days .el-today-day-link:focus-visible { outline: 2px solid var(--border-focus, #000000); outline-offset: -2px; }
+.el-today-days .el-today-day-out { width: .875rem; height: .875rem; color: var(--text-unavailable, #959595); }
+.el-today-days [data-el-out=yes] .el-today-day-out { color: var(--icon-success, #218358); }
 .el-today-days .el-today-day-icon { width: 1rem; height: 1rem; }
 .el-today-days [data-el-state=in] .el-today-day-icon { color: var(--icon-success, #218358); }
 .el-today-days [data-el-state=open] .el-today-day-icon { color: var(--text-standard, #0f0f0f); }

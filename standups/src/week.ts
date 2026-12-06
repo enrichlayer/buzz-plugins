@@ -18,9 +18,9 @@ export type WeekDay = Readonly<{
   state: DayState;
   /** The latest blocker reported that day, "" for none. */
   blocker: string;
-  /** The day's first standup (the check-in), and the day's last check-out. */
+  /** The day's first standup (the check-in), and the day's last "Checked out" message. */
   standup?: VisibleEvent | undefined;
-  checkOut?: Date | undefined;
+  checkOut?: VisibleEvent | undefined;
 }>;
 
 /** The Monday to Friday dates (YYYY-MM-DD) of the week to show at now, on this device: this week, or on a weekend the one just ended. */
@@ -54,11 +54,11 @@ export function personWeek(roots: ReadonlyMap<string, VisibleEvent>, keys: reado
   const knownFrom = readFrom ? day(readFrom, tz) : undefined;
   const mine = [...roots.values()].filter((event) => keys.includes(event.pubkey)).sort((a, b) => a.created_at - b.created_at);
   return dates.map((date) => {
-    let standup: VisibleEvent | undefined, checkOut: Date | undefined, blocker = "";
+    let standup: VisibleEvent | undefined, checkOut: VisibleEvent | undefined, blocker = "";
     for (const event of mine) {
       const time = new Date(event.created_at * 1000);
       if (day(time, tz) !== date) continue;
-      if (event.content.trim() === CHECKED_OUT) { checkOut = time; continue; }
+      if (event.content.trim() === CHECKED_OUT) { checkOut = event; continue; }
       if (!heading.test(event.content.trimStart().split("\n", 1)[0])) continue;
       const parts = standupSections({ channelId: dailyId, content: event.content }, dailyId);
       if (!parts) continue;

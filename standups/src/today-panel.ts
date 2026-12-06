@@ -85,12 +85,22 @@ const BLOCKER_PATH = "M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3
 /** A weekday's short name (Mon) for a date (YYYY-MM-DD). */
 const weekday = (date: string) => { const [y, m, d] = date.split("-").map(Number); return new Date(y, m - 1, d, 12).toLocaleDateString([], { weekday: "short" }); };
 /** A week as words, for screen readers: its name, the count, and each day. */
-function weekWords(dates: readonly string[], days: readonly WeekDay[]) {
+/** When a post was made, on its person's clock. */
+const postTime = (post: VisibleEvent, tz: string | undefined) => clock(new Date(post.created_at * 1000), tz);
+/** One day as words: the check-in (with its time) and the check-out, and a blocker. */
+function dayWords(d: WeekDay, tz: string | undefined) {
+  const checkIn = d.state === "in" && d.standup ? "checked in " + postTime(d.standup, tz) : DAY_WORDS[d.state];
+  const checkOut = d.checkOut ? ", checked out " + postTime(d.checkOut, tz) : d.state === "in" ? ", not checked out" : "";
+  return weekday(d.date) + " " + checkIn + checkOut + (d.blocker ? ", reported a blocker" : "");
+}
+function weekWords(dates: readonly string[], days: readonly WeekDay[], tz: string | undefined) {
   const { checked, of } = weekCount(days);
   return "This week, " + weekName(dates) + ": " + checked + " of " + of + " days. " +
-    days.map((d) => weekday(d.date) + " " + DAY_WORDS[d.state] + (d.blocker ? ", reported a blocker" : "")).join(", ") + "." +
+    days.map((d) => dayWords(d, tz)).join("; ") + "." +
     (days.some((d) => d.state === "unknown") ? " Earlier days unknown." : "");
 }
+/** The check-out mark: an arrow out of a door; a short dash where there is none. */
+const OUT_PATH = "M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4 M16 17l5-5-5-5 M21 12H9", NO_OUT_PATH = "M8 12h8";
 
 type TodayPanelParts = Readonly<{
   ctx: HostContext;
@@ -150,17 +160,38 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
   }
 
   /** A person's week as the hover card draws it: the week's name and count, then Mon to Fri with icons. */
-  function WeekCard({ dates, days, outsideNote, place }: { dates: readonly string[]; days: readonly WeekDay[] | null; outsideNote: boolean;
-    place: Readonly<{ top: number; above: boolean }> }) {
+  const icon = (path: string, className: string) => h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2,
+    strokeLinecap: "round", strokeLinejoin: "round", className, "aria-hidden": true }, h("path", { d: path }));
+  type WeekCardProps = { dates: readonly string[]; days: readonly WeekDay[] | null; outsideNote: boolean; tz: string | undefined; channelId: string;
+    place: Readonly<{ top: number; above: boolean }>; reveal: (messageId: string) => void; keep: () => void; release: () => void; leave: (event: FocusEvent<HTMLElement>) => void;
+    close: (event: KeyboardEvent<HTMLElement>) => void };
+  /**
+   * A person's week as the hover card draws it: the week's name and count, then Mon to Fri, each with its check-in mark
+   * and its check-out mark. A day's check-in and check-out are links that reveal that message in the channel.
+   */
+  function WeekCard({ dates, days, outsideNote, tz, channelId, place, reveal: show, keep, release, leave, close }: WeekCardProps) {
     const count = days && weekCount(days);
-    return h("div", { className: "el-today-week" + (place.above ? " el-today-week-above" : ""), style: { top: place.top }, "aria-hidden": true },
+    const link = (post: VisibleEvent, label: string, mark: ReactNode) => h("a", { className: "el-today-day-link", href: messageHref(channelId, post.id),
+      "aria-label": label, title: label, onClick: (event: MouseEvent<HTMLAnchorElement>) => {
+        if (!isPlainClick(event)) return;
+        event.preventDefault();
+        show(post.id);
+      } }, mark);
+    return h("div", { className: "el-today-week" + (place.above ? " el-today-week-above" : ""), style: { top: place.top }, role: "group",
+      "aria-label": "This week", onMouseEnter: keep, onMouseLeave: release, onBlur: leave, onKeyDown: close },
       h("p", { className: "el-today-week-head" }, h("strong", null, weekName(dates)), count ? " · " + count.checked + " of " + count.of + " days" : null),
-      days ? h("ol", { className: "el-today-days" }, days.map((d) => h("li", { key: d.date, "data-el-state": d.state },
-        h("span", null, weekday(d.date)),
-        h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", className: "el-today-day-icon" },
-          h("path", { d: DAY_ICONS[d.state] })),
-        d.blocker ? h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", className: "el-today-day-blocker" },
-          h("path", { d: BLOCKER_PATH })) : null)))
+      days ? h("ol", { className: "el-today-days" },
+        h("li", { key: "legend", className: "el-today-days-legend", "aria-hidden": true }, h("span", null, "\u00a0"), h("span", null, "In"), h("span", null, "Out")),
+        days.map((d) => {
+          const name = weekday(d.date);
+          const inMark = icon(DAY_ICONS[d.state], "el-today-day-icon");
+          const outMark = icon(d.checkOut ? OUT_PATH : NO_OUT_PATH, "el-today-day-out");
+          return h("li", { key: d.date, "data-el-state": d.state, "data-el-out": d.checkOut ? "yes" : "no", "aria-label": dayWords(d, tz) },
+            h("span", { "aria-hidden": true }, name),
+            d.state === "in" && d.standup ? link(d.standup, name + " check-in, " + postTime(d.standup, tz), inMark) : h("span", { className: "el-today-day-mark" }, inMark),
+            d.checkOut ? link(d.checkOut, name + " check-out, " + postTime(d.checkOut, tz), outMark) : h("span", { className: "el-today-day-mark" }, outMark),
+            d.blocker ? icon(BLOCKER_PATH, "el-today-day-blocker") : null);
+        }))
         : h("p", null, "Loading this week…"),
       days?.some((d) => d.state === "unknown") ? h("p", null, "And earlier days unknown") : null,
       outsideNote ? h("p", null, "Check-ins made outside Buzz are not counted.") : null);
@@ -256,7 +287,7 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
           h("h3", null, dayName(d.date)),
           d.standup ? h(React.Fragment, null,
             h("p", null, "Checked in at " + clock(new Date(d.standup.created_at * 1000), row.tz),
-              d.checkOut ? " · Out " + clock(d.checkOut, row.tz) : null),
+              d.checkOut ? " · Out " + postTime(d.checkOut, row.tz) : null),
             h(StandupCard, { message: { channelId: channel.id, content: d.standup.content } }),
             h("a", { className: "el-today-show", href: messageHref(channel.id, d.standup.id),
               onClick: async (event: MouseEvent<HTMLAnchorElement>) => {
@@ -265,7 +296,15 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
                 setOpenError("");
                 if (d.standup && !await reveal(session, scope, channel.id, d.standup.id, PERSON_PREFIX + personKey))
                   setOpenError("Couldn’t open this standup. Find it in the channel.");
-              } }, "Show in channel"))
+              } }, "Show in channel"),
+            d.checkOut ? h("a", { className: "el-today-show", href: messageHref(channel.id, d.checkOut.id),
+              onClick: async (event: MouseEvent<HTMLAnchorElement>) => {
+                if (!isPlainClick(event)) return;
+                event.preventDefault();
+                setOpenError("");
+                if (d.checkOut && !await reveal(session, scope, channel.id, d.checkOut.id, PERSON_PREFIX + personKey))
+                  setOpenError("Couldn’t open this check-out. Find it in the channel.");
+              } }, "Show check-out in channel") : null)
             : h("p", null, d.state === "open" ? "Not checked in yet today." : d.state === "unknown" ? "Unknown: earlier posts are past what one read gives."
               : "No standup.")))),
       h("p", { className: "el-today-status" }, "This week only, from the channel's posts" +
@@ -295,6 +334,8 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
     // The hover card: the row it is for and where it sits in the panel.
     const [card, setCard] = useState<Readonly<{ id: string; top: number; above: boolean }> | null>(null);
     const cardTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    // Focus returning to a row from its card (Escape) does not open the card again.
+    const returning = useRef(false);
     const idPrefix = React.useId();
     useEffect(() => () => clearTimeout(cardTimer.current), []);
     const notice = rosterNotice(roster);
@@ -347,6 +388,11 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
       };
       if (delay) cardTimer.current = setTimeout(place, delay); else place();
     }
+    /** Reveals a day's check-in or check-out from the card, keeping the Today panel beside it. */
+    async function revealFromCard(row: RosterRow, messageId: string) {
+      setOpenError("");
+      if (!await reveal(session, scope, channel.id, messageId, TODAY_TARGET)) setOpenError("Couldn’t open " + row.name + "’s post. Find it in the channel.");
+    }
     function hideCard(delay: number) {
       clearTimeout(cardTimer.current);
       if (delay) cardTimer.current = setTimeout(() => setCard(null), delay); else setCard(null);
@@ -359,8 +405,9 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
         "aria-describedby": week ? describedBy : undefined,
         onMouseEnter: (event: MouseEvent<HTMLElement>) => showCard(event.currentTarget, r.id, CARD_DELAY_MS),
         onMouseLeave: () => hideCard(CARD_CLOSE_MS),
-        onFocus: (event: FocusEvent<HTMLElement>) => showCard(event.currentTarget, r.id, 0),
-        onBlur: () => hideCard(0),
+        onFocus: (event: FocusEvent<HTMLElement>) => { if (!returning.current) showCard(event.currentTarget, r.id, 0); },
+        // Tab from the row moves into its card's day links: the card stays while focus is in the row's item.
+        onBlur: (event: FocusEvent<HTMLElement>) => { if (!event.currentTarget.parentElement?.contains(event.relatedTarget)) hideCard(0); },
         onKeyDown: (event: KeyboardEvent<HTMLElement>) => { if (event.key === "Escape" && card) { event.stopPropagation(); hideCard(0); } },
       };
       const tabs = typeof ctx.panels?.requestOpen === "function";
@@ -374,8 +421,20 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
             if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openPerson(channel.id, r); }
             else hover.onKeyDown(event);
           } } : {}) }, ...person(r)),
-        week ? h("span", { id: describedBy, className: "el-today-sr" }, weekWords(dates, week)) : null,
-        card?.id === r.id ? h(WeekCard, { dates, days: week, outsideNote, place: card }) : null);
+        week ? h("span", { id: describedBy, className: "el-today-sr" }, weekWords(dates, week, r.tz)) : null,
+        card?.id === r.id ? h(WeekCard, { dates, days: week, outsideNote, tz: r.tz, channelId: channel.id, place: card,
+          reveal: (id) => { void revealFromCard(r, id); },
+          keep: () => clearTimeout(cardTimer.current),
+          release: () => hideCard(CARD_CLOSE_MS),
+          leave: (event) => { if (!event.currentTarget.parentElement?.contains(event.relatedTarget)) hideCard(0); },
+          close: (event) => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            hideCard(0);
+            returning.current = true;
+            event.currentTarget.parentElement?.querySelector<HTMLElement>(".el-today-row")?.focus();
+            returning.current = false;
+          } }) : null);
     }
     const group = (title: string, people: RosterRow[]) => people.length > 0 &&
       h("section", { className: "el-today-group", "aria-label": title }, h("h3", null, title + " · " + people.length), h("ul", null, people.map(row)));
