@@ -1,6 +1,6 @@
 // Choice prompts, answers and state lines: ordinary signed messages with a trailing marker. A person without the
 // plugin reads the visible text and answers with !choose; the plugin draws buttons from the marker.
-import { HEX_64, ID, MARKER, MARKER_RE, OPTION, testsAsText } from "./constants";
+import { HEX_64, ID, MARKER, MARKER_RE, OPTION } from "./constants";
 import type { VisibleEvent } from "./standard/host";
 import { isObject, isOneOf } from "./standard/json";
 
@@ -26,7 +26,8 @@ export function navigationFailure(reason: string | undefined, fallback: string):
 function validOption(option: unknown): option is ChoiceOption {
   return (
     isObject(option) &&
-    testsAsText(OPTION, option.id) &&
+    typeof option.id === "string" &&
+    OPTION.test(option.id) &&
     typeof option.label === "string" &&
     option.label.trim().length > 0 &&
     option.label.length <= 80
@@ -37,7 +38,8 @@ function validOption(option: unknown): option is ChoiceOption {
 function isChoicePrompt(value: unknown): value is ChoicePrompt {
   return !(
     !isObject(value) ||
-    !testsAsText(ID, value.id) ||
+    typeof value.id !== "string" ||
+    !ID.test(value.id) ||
     typeof value.title !== "string" ||
     !value.title.trim() ||
     value.title.length > 2_000 ||

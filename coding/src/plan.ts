@@ -31,9 +31,9 @@ export type PlanItem = PlanDetails & { text: string; status: PlanStatus };
 /** A step as an agent gives it: its text and state checked, the rest read by planStepDetails. */
 type PlanStepInput = JsonObject & { text: string; status: PlanStatus };
 
-/** Whether a value names a step state. Object.hasOwn reads the value as a property key, as String does. */
+/** Whether a value names a step state. */
 function isPlanStatus(value: unknown): value is PlanStatus {
-  return Object.hasOwn(PLAN_STATES, String(value));
+  return typeof value === "string" && Object.hasOwn(PLAN_STATES, value);
 }
 /** `value?.length` for a value of unknown type. */
 function lengthOf(value: unknown): unknown {
