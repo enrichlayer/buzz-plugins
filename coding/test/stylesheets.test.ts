@@ -54,14 +54,15 @@ test("the one snapshot a bug fix changed: a plan step whose status is a list is 
   assert.deepEqual(after.filter((_, i) => i !== 9), before.filter((_, i) => i !== 9));
 });
 
-test("apply adds the three stylesheets to the head once, in order, with the CSS text the views drew", () => {
+test("apply adds the three stylesheets to the head once, in order: the card's and its own as the views drew them, then its scoped copy of the shared one", () => {
   const { dispose } = applyPlugin();
   try {
     const [card, own, components, ...rest] = documentSheets();
     assert.deepEqual(rest, []);
     assert.equal(digest(card + own), CHOICE, "the card's rules, then the plugin's own: 1.0.2's CHOICE_CSS");
-    assert.equal(digest(card + own + components), CHOICE_AND_COMPONENTS);
-    assert.equal(digest(card + components), QUESTION_CARD);
+    // The shared component styles, scoped to coding's root (src/standard.json, buzzComponentsRoot), as npm run sync wrote them.
+    assert.equal(components, readFileSync(new URL("../src/standard/buzz-components.css", import.meta.url), "utf8"));
+    assert.match(present(components), /:where\(\[data-el-choice\], \[data-el-choice\] \*\)/);
   } finally { dispose(); }
   assert.deepEqual(documentSheets(), [], "disposing the plugin removes them");
 });

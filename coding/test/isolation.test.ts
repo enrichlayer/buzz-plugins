@@ -5,8 +5,9 @@ process.env.TZ = "UTC";
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
 import { act } from "react";
-import { T0, THREAD, CH, SCOPE, applyPlugin, dom, fakeSession, h, id, mount, note, plugin, present, rowOf, settle } from "./test-dom.ts";
+import { T0, THREAD, CH, SCOPE, applyPlugin, dom, fakeSession, h, id, mount, note, plugin, present, rowOf, settle, styleInTreeOrder } from "./test-dom.ts";
 
 /** A work plan whose blocked step names a Linear issue by its key (the only form a plan step carries). */
 function blockedPlan() {
@@ -67,5 +68,26 @@ test("the panels Deck draws with its own props draw nothing and throw nothing wh
   } finally {
     dispose();
     for (const view of views) await view.unmount();
+  }
+});
+
+test("coding's copy of the shared component styles styles only coding's own elements, not another plugin's", async () => {
+  const { registered, dispose } = applyPlugin();
+  const view = await mount(h(present(registered.messages["work-plan"]).component, { message: blockedPlan() }));
+  const others = document.createElement("div");
+  others.innerHTML = '<div data-el-review><button type="button">Review</button></div><div data-el-deck><span>Deck</span></div>';
+  document.body.append(others);
+  try {
+    // :root:root:root :is(…[data-el-review]…[data-el-deck]…[data-el-choice]…) { font-family: var(--el-font-ui) }, scoped to
+    // coding's root: an element of coding's keeps it, Review's and Deck's do not (their own copies style them).
+    assert.equal(styleInTreeOrder(view, ".el-work-plan").fontFamily, "var(--el-font-ui)");
+    const copy = new JSDOM(`<!doctype html><html><head>${document.head.innerHTML}</head><body>${others.innerHTML}</body></html>`);
+    for (const selector of ["[data-el-review]", "[data-el-deck]"]) {
+      assert.equal(copy.window.getComputedStyle(present(copy.window.document.querySelector(selector))).fontFamily, "", selector);
+    }
+  } finally {
+    others.remove();
+    dispose();
+    await view.unmount();
   }
 });
