@@ -18,7 +18,7 @@ export function present<T>(value: T | null | undefined): T {
 
 /** What a card or link component is given (Buzz's LinkPreviewProps, and the link renderer's). */
 export type CardProps = {
-  key?: string;
+  key?: string | number;
   url: string;
   open?: () => boolean;
   messageId?: string;

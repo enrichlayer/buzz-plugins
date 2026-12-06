@@ -4,10 +4,12 @@ import type { ImageCache } from "./types";
 
 /** The Cache API calls the image cache makes. */
 interface CacheLike {
-  match(request: string): Promise<Response | undefined>;
+  /** Only the response's blob is read. */
+  match(request: string): Promise<Pick<Response, "blob"> | undefined>;
   put(request: string, response: Response): Promise<void>;
   delete(request: string): Promise<boolean>;
-  keys(): Promise<readonly Request[]>;
+  /** Only each request's url is read. */
+  keys(): Promise<readonly Readonly<{ url: string }>[]>;
 }
 
 /** `caches`, or a stand-in; without `open` there is no image cache. */
