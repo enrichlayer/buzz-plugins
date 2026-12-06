@@ -10,7 +10,7 @@ import type { HostView } from "./host-view";
 import type { PersonLookups } from "./person-lookups";
 import type { Runtime } from "./runtime";
 import type { TeamSync } from "./team-sync";
-import { companyDomain, companySize, errorKind, errorState } from "./api";
+import { companyDomain, errorKind, errorState } from "./api";
 import { companyEntryKey } from "./company-history";
 import { noCompanyFound } from "./company-lookups";
 import { HISTORY_KINDS, SEARCH_LABEL, SEARCH_PLACEHOLDER, VIEW_STORAGE, WHOSE_VIEWS } from "./constants";
@@ -73,28 +73,30 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
   const { workspace } = hostView;
   const { Avatar, Button, IncognitoIcon, LockIcon, RetryButton, drawShapes } = controls;
 
+  /** A row's Type cell: Person or Company, in a quiet pill. */
+  const typeCell = (kind: "Person" | "Company") => h("span", { className: "el-enrich-type" }, h("span", { className: "el-enrich-kind" }, kind));
   /**
-   * One company row: logo, name, website and industry, size, then the location in the company lists (results and the
-   * Companies history) or, with `lookedUpBy` (a node, or null in Mine), the lookups table's Looked up by cell.
+   * One company row: logo, name, Company, website and industry, `lookedUpBy` (null in Mine) and when it was opened
+   * (empty for a search result).
    */
-  function CompanyRow({ company, at, current, onOpen, marked = false, lookedUpBy }: { company: Company; at?: number; current: boolean; onOpen: () => void; marked?: boolean; lookedUpBy?: ReactNode }) {
+  function CompanyRow({ company, at, current, onOpen, lookedUpBy }: { company: Company; at?: number; current: boolean; onOpen: () => void; lookedUpBy: ReactNode }) {
     const domain = companyDomain(company);
     return h("li", null, h("button", { type: "button", className: "el-enrich-item", "data-company-row": domain || company.name, "aria-current": current ? "true" : undefined, onClick: onOpen },
       h(Avatar, { name: company.name, src: company.logoUrl, size: "sm" }),
-      h("span", { className: "el-enrich-name", title: company.name, "data-kind-marker": marked ? "Company" : undefined }, company.name),
+      h("span", { className: "el-enrich-name", title: company.name }, company.name),
+      typeCell("Company"),
       h("span", { className: "el-enrich-headline", title: company.industry || undefined }, join(domain, company.industry)),
-      h("span", { className: "el-enrich-company el-enrich-col-wide" }, companySize(company)),
-      lookedUpBy === undefined ? h("span", { className: "el-enrich-id el-enrich-col-wide", title: company.location || undefined }, company.location) : lookedUpBy,
+      lookedUpBy,
       h("span", { className: "el-enrich-time" }, isFiniteNumber(at) ? timeAgo(at) : "")));
   }
 
   /**
-   * One of your rows in the lookups table: avatar, name, title, company where the list is wide, `lookedUpBy` (All's
-   * You; null in Mine) and the time. A failed lookup shows the error's title and, in place of the time, Retry.
+   * One of your rows in the lookups table: avatar, name, Person, title, `lookedUpBy` (All's You; null in Mine) and the
+   * time. A failed lookup shows the error's title and, in place of the time, Retry.
    */
-  function HistoryRow({ entry, lookup, identifier, current, open, apiKey, marked = false, lookedUpBy = null }: {
+  function HistoryRow({ entry, lookup, identifier, current, open, apiKey, lookedUpBy }: {
     entry: PersonEntry | null; lookup: PendingLookup | undefined; identifier: IdentifierFields; current: boolean; open: (key: string) => void; apiKey: string;
-    marked?: boolean; lookedUpBy?: ReactNode;
+    lookedUpBy: ReactNode;
   }) {
     const failed = lookup?.state === "error" && !entry;
     const summary = entry ? profileSummary(entry.profile, entry) : null;
@@ -102,14 +104,13 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
     const headline = lookup?.state === "loading" && !entry ? "Enriching…"
       : lookup?.state === "error" && !entry ? errorState(lookup.error.kind).title
       : summary?.headline; // a row has a lookup or an entry, so summary is there
-    const company = summary?.company ?? "";
     return h("li", { "data-failed": failed ? "" : undefined }, h("button", { type: "button", className: "el-enrich-item", "aria-current": current ? "true" : undefined, "data-state": entry ? "done" : lookup?.state, onClick: () => open(identifier.key) },
       h(Avatar, { name: summary?.name ?? identifier.value, src: summary?.avatar, size: "sm" }),
-      h("span", { className: "el-enrich-name", title: name, "data-kind-marker": marked ? "Person" : undefined },
+      h("span", { className: "el-enrich-name", title: name },
         entry?.private ? h("span", { className: "el-enrich-private", role: "img", "aria-label": "Private", title: "Private: not shared with your team" }, h(LockIcon)) : null,
         name),
+      typeCell("Person"),
       h("span", { className: "el-enrich-headline", title: headline || undefined }, headline),
-      h("span", { className: "el-enrich-company el-enrich-col-wide", title: company || undefined }, company),
       lookedUpBy,
       h("span", { className: "el-enrich-time" }, entry ? timeAgo(entry.at) : "")),
     failed ? h(RetryButton, { what: identifier.label, apiKey, className: "el-enrich-retry", onRetry: () => people.retry(identifier) }) : null);
@@ -119,15 +120,15 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
    * One teammate's row in the lookups table (Team and All): the person looked up, then who looked them up (the newest,
    * +N more; the tooltip lists everyone and when).
    */
-  function TeamRow({ row, viewer, current, open, marked = false }: { row: TeamRowData; viewer: string | undefined; current: boolean; open: (row: TeamRowData) => void; marked?: boolean }) {
+  function TeamRow({ row, viewer, current, open }: { row: TeamRowData; viewer: string | undefined; current: boolean; open: (row: TeamRowData) => void }) {
     const [first, ...others] = row.lookers;
     const firstName = sync.personName(first.pubkey, viewer);
     const who = row.lookers.map((l) => `${sync.personName(l.pubkey, viewer)} · ${dayOf(l.at)}`).join("\n");
     return h("li", null, h("button", { type: "button", className: "el-enrich-item", "aria-current": current ? "true" : undefined, onClick: () => open(row) },
       h(Avatar, { name: row.name, src: row.avatar, size: "sm" }),
-      h("span", { className: "el-enrich-name", title: row.name, "data-kind-marker": marked ? "Person" : undefined }, row.name),
+      h("span", { className: "el-enrich-name", title: row.name }, row.name),
+      typeCell("Person"),
       h("span", { className: "el-enrich-headline", title: row.headline || undefined }, row.headline),
-      h("span", { className: "el-enrich-company el-enrich-col-wide", title: row.company || undefined }, row.company),
       h("span", { className: "el-enrich-by", title: `Looked up by\n${who}` },
         h(Avatar, { name: firstName, src: sync.personPicture(rt.team.people.get(first.pubkey)?.picture), size: "xs" }),
         h("span", null, firstName),
@@ -266,9 +267,15 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
     const skeleton = (label: string) => h("div", { className: "el-enrich-table", role: "status", "aria-label": label },
       h("ul", { className: "el-enrich-list" }, [0, 1, 2].map((i) => h("li", { key: i }, h("div", { className: "el-enrich-item" },
         h("span", { className: "el-enrich-avatar", "data-size": "sm" }), h("span", { className: "el-enrich-skeleton", style: { width: "70%" } }), h("span", { className: "el-enrich-skeleton", style: { width: "50%" } }), h("span", null))))));
-    const companyHead = h("div", { className: "el-enrich-list-head", "aria-hidden": "true" },
-      h("span", null), h("span", null, "Name"), h("span", null, "Website · industry"),
-      h("span", { className: "el-enrich-col-wide" }, "Size"), h("span", { className: "el-enrich-col-wide" }, "Location"), h("span", { className: "el-enrich-time" }, ""));
+    // One column set in every view and filter, so the page does not jump: Looked up by is left out of Mine, where every
+    // row is yours. Your own rows read You there; a search result nobody looked up has an empty cell.
+    const showBy = view !== "mine";
+    const youCell = showBy ? h(YouCell, { viewer }) : null;
+    const nobodyCell = showBy ? h("span", { className: "el-enrich-by" }) : null;
+    const listHead = h("div", { className: "el-enrich-list-head", "aria-hidden": "true" },
+      h("span", null), h("span", null, "Name"), h("span", { className: "el-enrich-type" }, "Type"), h("span", null, "Title"),
+      showBy ? h("span", { className: "el-enrich-by" }, "Looked up by") : null,
+      h("span", { className: "el-enrich-time" }, "Date"));
     // Company search results, above the list under Companies in every view.
     const companyResults = found ? h("div", { "data-company-results": "" },
       h("div", { className: "el-enrich-caption" },
@@ -277,19 +284,16 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
           : found.closestByName ? `No company with the website ${found.query.domain} was found; these are named ${found.query.name}. No credits used`
           : found.companies.length ? (found.query.domain ? "Exact website match first · no credits used" : "No credits used")
           : noCompanyFound(found.query))),
-      found.companies.length ? h("div", { className: "el-enrich-table" }, companyHead,
-        h("ul", { className: "el-enrich-list" }, found.companies.map((item, i) => h(CompanyRow, { key: `${companyEntryKey(item)}:${i}`, company: item, current: selected === companyEntryKey(item), onOpen: () => openCompany(item, found.durationMs) })))) : null) : null;
+      found.companies.length ? h("div", { className: "el-enrich-table", "data-view": view }, listHead,
+        h("ul", { className: "el-enrich-list" }, found.companies.map((item, i) => h(CompanyRow, { key: `${companyEntryKey(item)}:${i}`, company: item, current: selected === companyEntryKey(item),
+          onOpen: () => openCompany(item, found.durationMs), lookedUpBy: nobodyCell })))) : null) : null;
     const teamSection = h("section", { "aria-label": "Team lookups" },
       kind === "companies" ? companyResults : null,
       caption(status || (teamSharing ? "Lookups you make are shared with your Buzz community, except Private ones." : "")),
       kind === "companies"
         ? h("p", { className: "el-enrich-empty", "data-team-companies": "" }, "Companies aren't shared with your team. Yours are under Mine.")
         : teamList.rows.length
-        ? h("div", { className: "el-enrich-table", "data-view": "team" },
-          h("div", { className: "el-enrich-list-head", "aria-hidden": "true" },
-            h("span", null), h("span", null, "Name"), h("span", null, "Title"),
-            h("span", { className: "el-enrich-col-wide" }, "Company"), h("span", null, "Looked up by"),
-            h("span", { className: "el-enrich-time" }, "Looked up")),
+        ? h("div", { className: "el-enrich-table", "data-view": "team" }, listHead,
           h("ul", { className: "el-enrich-list" },
             teamList.rows.map((row) => h(TeamRow, { key: row.key, row, viewer, current: selected === row.key, open: (item) => show(item) }))))
         : !teamSharing
@@ -304,10 +308,11 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
       companyResults,
       caption(hint),
       companyEntries.length
-        ? h("div", { className: "el-enrich-table" }, companyHead,
-          h("ul", { className: "el-enrich-list" }, companyEntries.map((entry) => h(CompanyRow, { key: entry.key, company: entry.company, at: entry.at, current: selected === entry.key, onOpen: () => open(entry.key) }))))
+        ? h("div", { className: "el-enrich-table", "data-view": view }, listHead,
+          h("ul", { className: "el-enrich-list" }, companyEntries.map((entry) => h(CompanyRow, { key: entry.key, company: entry.company, at: entry.at, current: selected === entry.key,
+            onOpen: () => open(entry.key), lookedUpBy: youCell }))))
         : h("p", { className: "el-enrich-empty" }, "Companies you open appear here, newest first. A company's full profile is shared with your team unless Private."));
-    // Mine and All: kind All lists people and companies together, each with a kind marker. All adds the team's lookups
+    // Mine and All: kind All lists people and companies together, each with its type. All adds the team's lookups
     // (people only), your own entry winning over a teammate's copy. Newest first; lookups in flight stay on top.
     const showAll = kind === "all";
     const ownKeys = new Set([...entries, ...pendingRows.map((lookup) => lookup.identifier)].map((item) => item.key));
@@ -317,24 +322,17 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
       : entries;
     const historyCount = pendingRows.length + historyRows.length;
     const withTeam = view === "all" && teamSharing;
-    // Team's table in every view: All keeps its Looked up by column (You on your rows), Mine drops it.
-    const lookedUpBy = view === "all" ? h(YouCell, { viewer }) : null;
     const historySection = h("section", { "aria-label": "Lookup history" },
       caption(status),
       historyCount
-        ? h("div", { className: "el-enrich-table", "data-view": view },
-          h("div", { className: "el-enrich-list-head", "aria-hidden": "true" },
-            h("span", null), h("span", null, "Name"), h("span", null, showAll ? "Title or website" : "Title"),
-            h("span", { className: "el-enrich-col-wide" }, showAll ? "Company or size" : "Company"),
-            view === "all" ? h("span", null, "Looked up by") : null,
-            h("span", { className: "el-enrich-time" }, "Looked up")),
+        ? h("div", { className: "el-enrich-table", "data-view": view }, listHead,
           h("ul", { className: "el-enrich-list" },
-            pendingRows.map((lookup) => h(HistoryRow, { key: lookup.identifier.key, entry: teamProfiles.get(lookup.identifier.key)?.entry ?? null, lookup, identifier: lookup.identifier, current: selected === lookup.identifier.key, open, apiKey, marked: showAll, lookedUpBy })),
+            pendingRows.map((lookup) => h(HistoryRow, { key: lookup.identifier.key, entry: teamProfiles.get(lookup.identifier.key)?.entry ?? null, lookup, identifier: lookup.identifier, current: selected === lookup.identifier.key, open, apiKey, lookedUpBy: youCell })),
             historyRows.map((entry) => ("lookers" in entry
-              ? h(TeamRow, { key: entry.key, row: entry, viewer, current: selected === entry.key, open: (item) => show(item), marked: showAll })
+              ? h(TeamRow, { key: entry.key, row: entry, viewer, current: selected === entry.key, open: (item) => show(item) })
               : isCompanyEntry(entry)
-              ? h(CompanyRow, { key: entry.key, company: entry.company, at: entry.at, current: selected === entry.key, onOpen: () => open(entry.key), marked: true, lookedUpBy })
-              : h(HistoryRow, { key: entry.key, entry: entry.profile ? entry : null, lookup: people.lookupState(entry.key, entry), identifier: entry, current: selected === entry.key, open, apiKey, marked: showAll, lookedUpBy })))))
+              ? h(CompanyRow, { key: entry.key, company: entry.company, at: entry.at, current: selected === entry.key, onOpen: () => open(entry.key), lookedUpBy: youCell })
+              : h(HistoryRow, { key: entry.key, entry: entry.profile ? entry : null, lookup: people.lookupState(entry.key, entry), identifier: entry, current: selected === entry.key, open, apiKey, lookedUpBy: youCell })))))
         : withTeam && teamLoading
           ? skeleton("Loading lookups")
           : h("p", { className: "el-enrich-empty" }, `${EMPTY_HISTORY[withTeam ? "team" : "own"][showAll ? "all" : "people"]} ${AGENT_LOOKUPS}`));

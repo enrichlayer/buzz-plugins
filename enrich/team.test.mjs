@@ -238,7 +238,7 @@ test("page: All | Mine | Team, All the default: All merges yours and the team's 
     const buzz = fakeBuzz({ relay, panels: fakePanels });
     const { root, doc } = await renderPage(buzz, dom);
     const whose = () => [...doc.querySelectorAll(".el-enrich-segmented button[data-view]")].map((b) => `${b.textContent}:${b.getAttribute("aria-pressed")}`);
-    const rows = () => [...doc.querySelectorAll(".el-enrich-list .el-enrich-name")].map((n) => `${n.getAttribute("data-kind-marker") ?? "-"} ${n.textContent}`);
+    const rows = () => [...doc.querySelectorAll(".el-enrich-list .el-enrich-item")].map((n) => `${n.querySelector(".el-enrich-type").textContent} ${n.querySelector(".el-enrich-name").textContent}`);
     const view = async (id) => {
       await act(async () => doc.querySelector(`.el-enrich-segmented button[data-view="${id}"]`).click());
       await flush(); // the team's lookups,
@@ -255,29 +255,26 @@ test("page: All | Mine | Team, All the default: All merges yours and the team's 
     assert.equal(doc.querySelector("h2"), null, "no History heading");
     assert.deepEqual(caption(), ["el-enrich-segmented", "el-enrich-hint"]);
     await kind("people");
-    assert.deepEqual(rows(), ["- Mo Reyes", "- Dana Whitfield"]);
+    assert.deepEqual(rows(), ["Person Mo Reyes", "Person Dana Whitfield"]);
     // Mine: Team's table without the Looked up by column (every row is yours).
     const head = () => [...doc.querySelectorAll(".el-enrich-list-head span")].map((n) => n.textContent);
-    const wideOnly = () => [...doc.querySelectorAll(".el-enrich-list-head .el-enrich-col-wide")].map((n) => n.textContent);
     assert.equal(doc.querySelector(".el-enrich-table").getAttribute("data-view"), "mine");
-    assert.deepEqual(head(), ["", "Name", "Title", "Company", "Looked up"]);
-    assert.deepEqual(wideOnly(), ["Company"], "narrow lists hide the company, as in Team");
+    assert.deepEqual(head(), ["", "Name", "Type", "Title", "Date"]);
     assert.equal(doc.querySelector(".el-enrich-list .el-enrich-by"), null);
     assert.equal(doc.querySelector(".el-enrich-list .el-enrich-id"), null, "no identifier column");
     assert.deepEqual([...doc.querySelector(".el-enrich-list .el-enrich-item").children].map((n) => n.className.split(" ")[0]),
-      ["el-enrich-avatar", "el-enrich-name", "el-enrich-headline", "el-enrich-company", "el-enrich-time"]);
+      ["el-enrich-avatar", "el-enrich-name", "el-enrich-type", "el-enrich-headline", "el-enrich-time"]);
 
     // All: yours and the team's in one list, newest first; your Dana wins over Bob's newer copy.
     await view("all");
     assert.deepEqual(JSON.parse(globalThis.localStorage.getItem(VIEW_STORAGE)), { view: "all", kind: "people" });
     assert.ok(relay.reads.length > 0, "All reads the team's lookups");
     assert.deepEqual(caption(), ["el-enrich-segmented", "el-enrich-hint"], "the same caption row in every view");
-    assert.deepEqual(rows(), ["- Mo Reyes", "- Sam Lee", "- Dana Whitfield"]);
+    assert.deepEqual(rows(), ["Person Mo Reyes", "Person Sam Lee", "Person Dana Whitfield"]);
     const item = (name) => [...doc.querySelectorAll(".el-enrich-list .el-enrich-item")].find((n) => n.querySelector(".el-enrich-name").textContent === name);
     // All: Team's table, Looked up by included: You on your rows (with your Buzz picture), the teammate's name on theirs.
     assert.equal(doc.querySelector(".el-enrich-table").getAttribute("data-view"), "all");
-    assert.deepEqual(head(), ["", "Name", "Title", "Company", "Looked up by", "Looked up"]);
-    assert.deepEqual(wideOnly(), ["Company"], "narrow lists hide the company, as in Team");
+    assert.deepEqual(head(), ["", "Name", "Type", "Title", "Looked up by", "Date"]);
     for (const name of ["Dana Whitfield", "Mo Reyes"]) {
       const you = item(name).querySelector(".el-enrich-by");
       assert.ok(you.hasAttribute("data-you"), `${name}: your own copy, not the teammate's`);
@@ -292,19 +289,19 @@ test("page: All | Mine | Team, All the default: All merges yours and the team's 
     assert.equal(by.title, `Looked up by\nBob Ruiz · ${dayOf(DEC_3 - 3_600_000)}`);
     for (const name of ["Sam Lee", "Dana Whitfield"]) {
       assert.deepEqual([...item(name).children].map((n) => n.className.split(" ")[0]),
-        ["el-enrich-avatar", "el-enrich-name", "el-enrich-headline", "el-enrich-company", "el-enrich-by", "el-enrich-time"], `${name}: Team's columns`);
+        ["el-enrich-avatar", "el-enrich-name", "el-enrich-type", "el-enrich-headline", "el-enrich-by", "el-enrich-time"], `${name}: Team's columns`);
     }
-    // The same grid as Team at every width; Mine's only differs by the missing column.
-    assert.match(ENRICH_CSS, /\.el-enrich-table:is\(\[data-view=all\], \[data-view=team\]\) :is\(\.el-enrich-list-head, \.el-enrich-item\) \{ grid-template-columns: 1\.5rem minmax\(0, 1\.2fr\) minmax\(0, 1\.4fr\) minmax\(0, 1\.1fr\) 5\.5rem; \}/);
-    assert.match(ENRICH_CSS, /\.el-enrich-table\[data-view=mine\] :is\(\.el-enrich-list-head, \.el-enrich-item\) \{ grid-template-columns: 1\.5rem minmax\(0, 1\.1fr\) minmax\(0, 1\.8fr\) minmax\(0, 1fr\) 6\.5rem; \}/);
+    // The same grid as Team at every width; Mine's only differs by the missing column (the narrow widths: the columns test).
+    assert.match(ENRICH_CSS, /\.el-enrich-table:is\(\[data-view=all\], \[data-view=team\]\) :is\(\.el-enrich-list-head, \.el-enrich-item\) \{ grid-template-columns: 1\.5rem minmax\(0, 1\.2fr\) 5\.5rem minmax\(0, 1\.8fr\) minmax\(0, 1\.1fr\) 6\.5rem; \}/);
+    assert.match(ENRICH_CSS, /\.el-enrich-table\[data-view=mine\] :is\(\.el-enrich-list-head, \.el-enrich-item\) \{ grid-template-columns: 1\.5rem minmax\(0, 1\.2fr\) 5\.5rem minmax\(0, 2fr\) 6\.5rem; \}/);
     assert.doesNotMatch(ENRICH_CSS, /el-enrich-by\.el-enrich-col-wide/);
     await kind("all");
     assert.deepEqual(rows(), ["Person Mo Reyes", "Person Sam Lee", "Person Dana Whitfield", "Company Northwind"]);
-    assert.deepEqual(head(), ["", "Name", "Title or website", "Company or size", "Looked up by", "Looked up"]);
+    assert.deepEqual(head(), ["", "Name", "Type", "Title", "Looked up by", "Date"]);
     assert.ok(item("Northwind").querySelector(".el-enrich-by[data-you]"), "your company: You");
     assert.equal(item("Northwind").querySelector(".el-enrich-id"), null);
     await kind("companies");
-    assert.deepEqual(rows(), ["- Northwind"]);
+    assert.deepEqual(rows(), ["Company Northwind"]);
 
     // Team: the team's list with Looked up by; companies are yours alone.
     await view("team");
@@ -316,17 +313,16 @@ test("page: All | Mine | Team, All the default: All merges yours and the team's 
     await kind("people");
     assert.equal(doc.querySelector("h2"), null, "no Team heading");
     assert.equal(doc.querySelector(".el-enrich-hint").textContent, "Lookups you make are shared with your Buzz community, except Private ones.");
-    assert.deepEqual(head(), ["", "Name", "Title", "Company", "Looked up by", "Looked up"]);
-    assert.deepEqual(wideOnly(), ["Company"]);
+    assert.deepEqual(head(), ["", "Name", "Type", "Title", "Looked up by", "Date"]);
     assert.equal(doc.querySelector(".el-enrich-table").getAttribute("data-view"), "team");
-    assert.deepEqual(rows(), ["- Dana Whitfield", "- Sam Lee"]);
+    assert.deepEqual(rows(), ["Person Dana Whitfield", "Person Sam Lee"]);
     const teamBy = doc.querySelector(".el-enrich-item .el-enrich-by");
     assert.equal(teamBy.className, "el-enrich-by");
     assert.equal(teamBy.querySelector("span:not(.el-enrich-avatar):not(.el-enrich-more)").textContent, "Bob Ruiz", "the newest looker first");
     assert.equal(teamBy.querySelector(".el-enrich-more").textContent, "+1");
     assert.equal(teamBy.title, `Looked up by\nBob Ruiz · ${dayOf(DEC_3)}\nAlice Park · ${dayOf(DEC_1)}`);
     await kind("all");
-    assert.deepEqual(rows(), ["- Dana Whitfield", "- Sam Lee"], "All kinds in Team is its people");
+    assert.deepEqual(rows(), ["Person Dana Whitfield", "Person Sam Lee"], "All kinds in Team is its people");
     assert.equal(empty(), null);
     await act(async () => root.unmount());
     // A new page remembers Team.
@@ -940,6 +936,99 @@ test("panel: a lookup whose posts were trimmed to fit the history says so where 
     const section = doc.querySelector('[data-workspace] section[data-section="Recent activity"]');
     assert.equal(section.querySelector(".el-enrich-note").textContent, "Older posts were not kept on this computer to save space; Refresh to fetch them.");
     assert.equal(buzz.requests.length, 0, "opening it asks nothing");
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+test("page: one column set in every view and filter (Icon | Name | Type | Title | Looked up by | Date, Looked up by left out of Mine), search results included; narrow lists hide Type, then Looked up by", async () => {
+  const { dom, restore } = installDom();
+  try {
+    const SAM = { key: "email:sam@example.com", kind: "email", value: "sam@example.com", label: "sam@example.com" };
+    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
+    globalThis.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([{ ...DANA, at: DEC_1, sections: "all", profile: fixture }]));
+    globalThis.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([{ key: "company:northwind.example", at: DEC_1 - 3_600_000,
+      company: { name: "Northwind", domain: { resolved: "northwind.example", original: "northwind.example", alternatives: [] }, industry: "Logistics", employeeCount: 230, location: "Seattle" } }]));
+    globalThis.localStorage.setItem(VIEW_STORAGE, JSON.stringify({ view: "all", kind: "all" }));
+    const relay = fakeRelay([
+      sharedIndex(BOB, [{ ...SAM, at: DEC_3, profile: { fullName: "Sam Lee", headline: "Buyer" } }], DEC_3),
+      profileEvent(BOB, "Bob Ruiz", ""),
+    ]);
+    const RESULTS = [{ companyName: "Acme Robotics", logoUrl: null, domain: { resolved: "acme.example", original: "acme.example", alternatives: [] }, industry: "Robotics", employeeCount: 1200, location: { city: "Austin", country: "US" } }];
+    const respond = (request) => (request.url.includes("/company/search") ? { status: 200, body: JSON.stringify(RESULTS) } : { status: 200, body: JSON.stringify(fixture) });
+    const { root, doc, search } = await renderPage(fakeBuzz({ relay, respond, panels: fakePanels }), dom);
+    const choose = async (selector) => { await act(async () => doc.querySelector(selector).click()); await flush(); await flush(); };
+    const WITH_BY = ["", "Name", "Type", "Title", "Looked up by", "Date"];
+    const MINE = ["", "Name", "Type", "Title", "Date"];
+    // Every table on the page: its header and each row's cells (class, then text).
+    const tables = () => [...doc.querySelectorAll(".el-enrich-table:not([role=status])")].map((table) => ({
+      view: table.getAttribute("data-view"),
+      head: [...table.querySelectorAll(".el-enrich-list-head > span")].map((n) => n.textContent),
+      rows: [...table.querySelectorAll(".el-enrich-item")].map((item) => [...item.children].map((n) => `${n.className.split(" ")[0]}:${n.textContent}`)),
+    }));
+    const cells = (row) => row.map((cell) => cell.split(":")[0]);
+    const expectColumns = (label, head) => {
+      const found = tables();
+      assert.ok(found.length > 0, `${label}: a table`);
+      for (const table of found) {
+        assert.deepEqual(table.head, head, `${label}: header`);
+        for (const row of table.rows) {
+          assert.deepEqual(cells(row), head === MINE
+            ? ["el-enrich-avatar", "el-enrich-name", "el-enrich-type", "el-enrich-headline", "el-enrich-time"]
+            : ["el-enrich-avatar", "el-enrich-name", "el-enrich-type", "el-enrich-headline", "el-enrich-by", "el-enrich-time"], `${label}: ${row.join(" | ")}`);
+        }
+      }
+      // No company or size column, and no location, anywhere.
+      assert.equal(doc.querySelector(".el-enrich-list :is(.el-enrich-company, .el-enrich-id, .el-enrich-col-wide)"), null, `${label}: no company or size cell`);
+      assert.doesNotMatch(doc.querySelector(".el-enrich-page").textContent, /employees|Seattle|Austin/, `${label}: size and location only in the panel`);
+      return found;
+    };
+    const kinds = ["all", "people", "companies"];
+    for (const [view, head] of [["all", WITH_BY], ["mine", MINE], ["team", WITH_BY]]) {
+      await choose(`.el-enrich-segmented button[data-view="${view}"]`);
+      for (const kind of kinds) {
+        await choose(`[data-kind-filter] button[data-kind="${kind}"]`);
+        if (view === "team" && kind === "companies") { assert.equal(tables().length, 0, "Team keeps companies under Mine"); continue; }
+        const [table] = expectColumns(`${view}/${kind}`, head);
+        assert.equal(table.view, view, `${view}/${kind}: the table says its view`);
+      }
+    }
+    // The type is its own column, the name holds the name only.
+    await choose('.el-enrich-segmented button[data-view="all"]');
+    await choose('[data-kind-filter] button[data-kind="all"]');
+    const [all] = expectColumns("all/all", WITH_BY);
+    assert.deepEqual(all.rows.map((row) => [row[1], row[2], row[3]]), [
+      ["el-enrich-name:Sam Lee", "el-enrich-type:Person", "el-enrich-headline:Buyer"],
+      ["el-enrich-name:Dana Whitfield", "el-enrich-type:Person", `el-enrich-headline:${doc.querySelectorAll(".el-enrich-item .el-enrich-headline")[1].textContent}`],
+      ["el-enrich-name:Northwind", "el-enrich-type:Company", "el-enrich-headline:northwind.example · Logistics"],
+    ]);
+    assert.deepEqual(all.rows.map((row) => row[4]), ["el-enrich-by:BRBob Ruiz", "el-enrich-by:You", "el-enrich-by:You"], "the initials, then the name");
+    assert.ok([...doc.querySelectorAll(".el-enrich-item .el-enrich-type > .el-enrich-kind")].length === 3, "each type in its pill");
+    assert.equal(doc.querySelector(".el-enrich-name[data-kind-marker]"), null, "no marker before the name");
+    // Company search results: the same columns; nobody looked them up, so Looked up by and Date are empty.
+    await choose('[data-kind-filter] button[data-kind="companies"]');
+    await search("Acme");
+    const [results, history] = expectColumns("all/companies with results", WITH_BY);
+    assert.ok(doc.querySelector("[data-company-results] .el-enrich-table"), "the results are the first table");
+    assert.deepEqual(results.rows, [["el-enrich-avatar:AR", "el-enrich-name:Acme Robotics", "el-enrich-type:Company", "el-enrich-headline:acme.example · Robotics", "el-enrich-by:", "el-enrich-time:"]]);
+    assert.deepEqual(history.rows[0].slice(1, 5), ["el-enrich-name:Northwind", "el-enrich-type:Company", "el-enrich-headline:northwind.example · Logistics", "el-enrich-by:You"]);
+    await choose('.el-enrich-segmented button[data-view="mine"]');
+    expectColumns("mine/companies with results", MINE);
+    await choose('.el-enrich-segmented button[data-view="team"]');
+    assert.deepEqual(expectColumns("team/companies with results", WITH_BY).map((table) => table.rows.length), [1], "Team: the results only");
+    // Narrow lists: Type hides under 40rem, then Looked up by under 30rem; Name, Title and Date always stay.
+    const css = ENRICH_CSS;
+    assert.match(css, /^\[data-el-enrich\] :is\(\.el-enrich-list-head, \.el-enrich-item\) \{ display: grid; grid-template-columns: 1\.5rem minmax\(0, 1\.2fr\) minmax\(0, 2fr\) 5\.5rem;/m, "narrowest: icon, name, title, date");
+    assert.match(css, /^\[data-el-enrich\] :is\(\.el-enrich-list-head, \.el-enrich-item\) > :is\(\.el-enrich-type, \.el-enrich-by\) \{ display: none; \}$/m);
+    const block = (width) => css.slice(css.indexOf(`@container el-enrich-list (min-width: ${width})`), css.indexOf("\n}\n", css.indexOf(`@container el-enrich-list (min-width: ${width})`)));
+    assert.match(block("30rem"), /\[data-view=all\], \[data-view=team\]\) :is\(\.el-enrich-list-head, \.el-enrich-item\) \{ grid-template-columns: 1\.5rem minmax\(0, 1\.2fr\) minmax\(0, 1\.4fr\) minmax\(0, 1\.1fr\) 5\.5rem; \}/);
+    assert.match(block("30rem"), /\.el-enrich-item > \.el-enrich-by \{ display: flex; \}/);
+    assert.doesNotMatch(block("30rem"), /el-enrich-type/, "Type still hidden from 30 to 40rem");
+    assert.doesNotMatch(block("30rem"), /data-view=mine/, "Mine: no Looked up by at any width");
+    assert.match(block("40rem"), /> \.el-enrich-type \{ display: block; \}/);
+    assert.match(block("40rem"), /\[data-view=mine\] :is\(\.el-enrich-list-head, \.el-enrich-item\) \{ grid-template-columns: 1\.5rem minmax\(0, 1\.2fr\) 5\.5rem minmax\(0, 2fr\) 6\.5rem; \}/);
+    assert.doesNotMatch(css, /min-width: 48rem\) \{\n  \[data-el-enrich\] :is\(\.el-enrich-list-head/, "no wider breakpoint adds columns");
     await act(async () => root.unmount());
   } finally {
     restore();
