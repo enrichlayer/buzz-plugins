@@ -45,6 +45,16 @@ installed, each one shows its preview, and issue keys written without a link are
 `<url>`, which is what Buzz writes when someone removes a link's preview, is left out. Standups never needs a Linear
 key.
 
+In a standup card, long links read as short names and still open the same page: a Linear issue link reads as its
+key (`https://linear.app/acme/issue/GRO-2993/fix-the-export` reads **GRO-2993**), and an Intercom conversation link
+reads as **Intercom #** and the conversation's number. Intercom links on app.intercom.com, app.eu.intercom.com and
+app.au.intercom.com are read in these forms: `/a/inbox/<app>/inbox/conversation/<id>`, `/a/inbox/<app>/inbox/shared/all/conversation/<id>`
+(and the other inbox views, such as `/view/<n>/` and `/admin/<n>/`), `/a/apps/<app>/conversations/<id>` and
+`/a/apps/<app>/inbox/.../conversations/<id>`. This applies to a link pasted as a URL, written as `<url>`, or labelled
+with its own URL. A link you labelled yourself, a link in code, and other Linear or Intercom pages (projects,
+documents, views, settings, searches) keep their text. Only the card's display changes: the message is not edited,
+and nothing is fetched.
+
 ## Settings
 
 - **Standups channel** (on the Standups page): the channel used for standups, for each community. The default is your
@@ -94,9 +104,9 @@ repository:
 
 - `npm run build` builds `plugin.js`.
 - `npm run typecheck` checks the types.
-- `node --test standups/today.test.mjs standups/plugin.test.mjs standups/conversion.test.mjs daily.test.mjs` runs the
-  tests: the first checks the Today action and panel, the second the fixes since 1.1.3, the third pins what the plugin
-  draws and does, and the fourth checks it with the Linear plugin.
+- `node --test standups/*.test.mjs daily.test.mjs` runs the tests: `today.test.mjs` checks the Today action and panel,
+  `links.test.mjs` the short link names, `plugin.test.mjs` the fixes since 1.1.3, `conversion.test.mjs` pins what the
+  plugin draws and does, and `daily.test.mjs` checks it with the Linear plugin.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `npm run export -- standups <dir>` writes this folder as a repository of its own, which builds the same `plugin.js`.
