@@ -1,6 +1,6 @@
 import type { ComposerAccessoryProps, Context, Page, Panel } from "@buzz/author";
 import type { ComponentProps, ComponentType, KeyboardEvent, ReactNode, SyntheticEvent } from "react";
-import type { HostAgents, HostMessage, HostNavigation, HostPanel, HostPanels, LinkProps, PluginButtonProps, PluginMenuItem, PluginMenuProps, PluginUi, ToolClient } from "./host-ui";
+import type { HostAgents, HostClipboard, HostMessage, HostNavigation, HostPanel, HostPanels, LinkProps, PluginButtonProps, PluginMenuItem, PluginMenuProps, PluginUi, ToolClient } from "./host-ui";
 import { isNotices, isPluginUi } from "./host-ui";
 import type { BracketRun, Company, CompanyEntry, CompanyLookupResult, CompanyPending, CompanyQuery, CompanySearch, ErrorState, HistoryEntry, IdentifierFields, Listener, LookupError, LookupResult, LookupVia, MessageWebsite, PendingLookup, PersonEntry, ProfileSection, RelayEventLike, SeriesPoint, SharedBy, TeamCompanyLookup, TeamHeld, TeamLookup, PersonProfile, TeamRow as TeamRowData, TeamState } from "./types";
 import { ACCOUNT_PROBLEMS, ERROR_STATES, EnrichError, companyDomain, companyErrorState, companyHasDomain, companyNameKey, companySize, createBackoff, lookupCompanyProfile, lookupPerson, searchCompanies } from "./api";
@@ -1285,7 +1285,10 @@ export function apply(ctx: Context) {
       return () => clearTimeout(timer);
     }, [result]);
     const copy = () => {
-      Promise.resolve().then(() => globalThis.navigator.clipboard.writeText(text)).then(() => setResult("copied"), () => setResult("failed"));
+      // Buzz's own copy where the host has it (WebKit often refuses navigator.clipboard on macOS), else the browser's.
+      const host: HostClipboard = ctx.host;
+      Promise.resolve().then(() => (host.writeClipboardText ? host.writeClipboardText(text) : globalThis.navigator.clipboard.writeText(text)))
+        .then(() => setResult("copied"), () => setResult("failed"));
     };
     return h(Button, { variant: "ghost", hook: { "data-copy": what, "data-copy-result": result || undefined }, title: `Copy ${what}: ${text}`, label: `Copy ${what}`, onClick: copy },
       result === "copied" ? "Copied" : result === "failed" ? "Couldn't copy" : `Copy ${what}`);
@@ -2034,26 +2037,22 @@ export function apply(ctx: Context) {
 
   // Profile and company website links get [Enrich] inline, after the link inside Buzz's anchor. The order wins over
   // Buzz's catch-all web link (100) and leaves links another renderer claims at the default band (0) or lower to it.
+  // A registration Buzz rejects fails activation, so the error shows in Settings and plugin_status; only the link menu
+  // field, which an older Buzz may refuse, is retried without.
   let linksInline = false;
-  try {
-    if (typeof ctx.conversation?.registerLink === "function") {
-      ctx.conversation.registerLink({ id: "enrich-links", title: "Enrich Layer", matches: (url) => webLinkKey(url) !== null, order: 50,
-        className: "el-enrich-link", component: EnrichLink });
-      linksInline = true;
-    }
-  } catch {}
-  try {
-    ctx.conversation?.registerAccessory?.({ id: "enrich-people", title: "Enrich Layer", placement: "message", component: EnrichMessageAccessory });
-  } catch {}
-  try {
-    // Its own targets, and web links to a profile or a company website, whose link menu offers Enrich profile.
-    const personPanel: Panel = { id: "person", title: "Enrich Layer", component: PersonPanel,
-      matches: (target) => (String(target).startsWith(PERSON_PANEL_PREFIX) ? personKey(target) !== null || companyKey(target) !== null : webLinkKey(target) !== null) };
-    const linkMenu = { label: "Enrich profile", icon: LinkMenuIcon };
-    // A Buzz without link menu actions may refuse the field: the panel is registered without it there.
-    const withLinkMenu: HostPanel = { ...personPanel, linkMenu };
-    try { ctx.panels?.register?.(withLinkMenu); } catch { ctx.panels?.register?.(personPanel); }
-  } catch {}
+  if (typeof ctx.conversation?.registerLink === "function") {
+    ctx.conversation.registerLink({ id: "enrich-links", title: "Enrich Layer", matches: (url) => webLinkKey(url) !== null, order: 50,
+      className: "el-enrich-link", component: EnrichLink });
+    linksInline = true;
+  }
+  ctx.conversation?.registerAccessory?.({ id: "enrich-people", title: "Enrich Layer", placement: "message", component: EnrichMessageAccessory });
+  // Its own targets, and web links to a profile or a company website, whose link menu offers Enrich profile.
+  const personPanel: Panel = { id: "person", title: "Enrich Layer", component: PersonPanel,
+    matches: (target) => (String(target).startsWith(PERSON_PANEL_PREFIX) ? personKey(target) !== null || companyKey(target) !== null : webLinkKey(target) !== null) };
+  const withLinkMenu: HostPanel = { ...personPanel, linkMenu: { label: "Enrich profile", icon: LinkMenuIcon } };
+  if (typeof ctx.panels?.register === "function") {
+    try { ctx.panels.register(withLinkMenu); } catch { ctx.panels.register(personPanel); }
+  }
 
   ctx.pages.register({
     id: "enrich",

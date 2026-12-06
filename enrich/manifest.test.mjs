@@ -17,3 +17,8 @@ test("manifest stays within Buzz's validation limits", () => {
   assert.equal(new Set(tags).size, tags.length, "no duplicate tags");
   for (const tag of tags) assert.ok(tag.trim() && bytes(tag) <= 80 && !/[\x00-\x1f\x7f]/.test(tag), `tag ${tag}`);
 });
+
+test("manifest description tells Buzz's install review that lookups are shared with the person's Buzz community by default", () => {
+  assert.match(manifest.description, /Lookups are shared with your Buzz community by default\./);
+  assert.match(manifest.description, /your own API key/);
+});
