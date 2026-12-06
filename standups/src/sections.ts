@@ -6,6 +6,12 @@ import type { Section, SectionSource, VisibleEvent } from "./types";
 export const fields = ["Today", "Since last update", "Blockers"];
 /** A line that is only a section heading (Markdown heading, bold or italic markers and a colon allowed). */
 export const heading = /^\s*(?:#{1,3} )?[*_]{0,3}(Today|Since last update|Yesterday|Blockers):?[*_]{0,3}:?\s*$/i;
+/** The whole text of a check-out post. */
+export const CHECKED_OUT = "**Checked out**";
+/** Whether a section's title is Blockers. */
+export const isBlockersTitle = (title: string) => /^blockers$/i.test(title);
+/** Whether a Blockers answer says there are none. */
+export const saysNoBlockers = (answer: string) => /^(none|no blockers|n\/a)[.!]?$/i.test(answer);
 
 /** The sections of a standup posted in dailyId (an untitled one first, empty ones left out), or undefined when the
  * message is not one: elsewhere, in a thread, forwarded, a diff, for agents, empty, over 100,000 characters, or

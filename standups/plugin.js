@@ -4894,6 +4894,12 @@ var fields = [
 ];
 /** A line that is only a section heading (Markdown heading, bold or italic markers and a colon allowed). */
 var heading = /^\s*(?:#{1,3} )?[*_]{0,3}(Today|Since last update|Yesterday|Blockers):?[*_]{0,3}:?\s*$/i;
+/** The whole text of a check-out post. */
+var CHECKED_OUT = "**Checked out**";
+/** Whether a section's title is Blockers. */
+var isBlockersTitle = (title) => /^blockers$/i.test(title);
+/** Whether a Blockers answer says there are none. */
+var saysNoBlockers = (answer) => /^(none|no blockers|n\/a)[.!]?$/i.test(answer);
 /** The sections of a standup posted in dailyId (an untitled one first, empty ones left out), or undefined when the
 * message is not one: elsewhere, in a thread, forwarded, a diff, for agents, empty, over 100,000 characters, or
 * without a Today section with text. */
@@ -5080,6 +5086,8 @@ var isRecord = (value) => typeof value === "object" && value !== null;
 * library's typing of includes refuses on a list of strings. */
 var listIncludes = (list, value) => list?.includes(value);
 // src/apply.ts
+/** A roster time (Unix seconds) as a Date, or the falsy time itself when there is none. */
+var fromSeconds = (seconds) => seconds && /* @__PURE__ */ new Date(seconds * 1e3);
 function apply(ctx) {
 	announceVersion();
 	const React = ctx.react;
@@ -5113,6 +5121,13 @@ function apply(ctx) {
 	function sections(message, dailyId = dailyChannel()?.id) {
 		return standupSections(message, dailyId);
 	}
+	/** The plain button that shows or hides a list (the card's Linear issues, the roster's team). */
+	const disclosure = (expanded, setExpanded, ...label) => h("button", {
+		type: "button",
+		style: styles.button,
+		"aria-expanded": expanded,
+		onClick: () => setExpanded(!expanded)
+	}, ...label);
 	function StandupCard({ message, open }) {
 		const [expanded, toggle] = useState(false);
 		const IssuePreview = React.useSyncExternalStore(subscribe, () => window[PREVIEW_KEY]);
@@ -5132,7 +5147,7 @@ function apply(ctx) {
 				if (!ref || source.includes("`") || source[offset - 1] === "]" || !linked.has(ref.id)) return match;
 				return prefix + "[" + ref.id + "](" + url + ")";
 			});
-			const blocked = /^blockers$/i.test(title) && content && !/^(none|no blockers|n\/a)[.!]?$/i.test(content);
+			const blocked = isBlockersTitle(title) && content && !saysNoBlockers(content);
 			return h("div", {
 				key: i,
 				className: blocked ? "el-blocked" : ""
@@ -5140,12 +5155,7 @@ function apply(ctx) {
 				content,
 				openLink: open
 			}) : h("div", { style: { whiteSpace: "pre-wrap" } }, content));
-		})), issues.length > 0 && h("aside", null, h("strong", { className: "el-caption" }, title), h("button", {
-			type: "button",
-			style: styles.button,
-			"aria-expanded": expanded,
-			onClick: () => toggle(!expanded)
-		}, title, expanded ? " ▴" : " ▾"), h("div", null, issues.map(({ id, workspace }) => {
+		})), issues.length > 0 && h("aside", null, h("strong", { className: "el-caption" }, title), disclosure(expanded, toggle, title, expanded ? " ▴" : " ▾"), h("div", null, issues.map(({ id, workspace }) => {
 			const url = workspace && "https://linear.app/" + workspace + "/issue/" + id;
 			return h("div", {
 				key: workspace + "/" + id,
@@ -5199,8 +5209,9 @@ function apply(ctx) {
 			fail("");
 		}
 		const [checkout, mode] = useState(false);
+		const incomplete = !values[0].trim() || !values[2].trim();
 		async function post() {
-			if (busy || !checkout && (!values[0].trim() || !values[2].trim())) return;
+			if (busy || !checkout && incomplete) return;
 			if (!checkout && values.some((value) => value.trim().split("\n").some((line) => heading.test(line)))) {
 				fail("Remove repeated section headings from your answers.");
 				return;
@@ -5208,7 +5219,7 @@ function apply(ctx) {
 			pending(true);
 			try {
 				if (dailyChannel(session)?.id !== dailyId) throw new Error("Channel changed");
-				await session.messages.send(dailyId, checkout ? "**Checked out**" : fields.flatMap((title, i) => values[i].trim() ? ["**" + title + "**\n" + values[i].trim()] : []).join("\n\n"));
+				await session.messages.send(dailyId, checkout ? CHECKED_OUT : fields.flatMap((title, i) => values[i].trim() ? ["**" + title + "**\n" + values[i].trim()] : []).join("\n\n"));
 				dialog.current?.close();
 				if (!checkout) set([
 					"",
@@ -5261,7 +5272,7 @@ function apply(ctx) {
 				"Where do you need help?"
 			][i],
 			onChange: (e) => update(i, e.target.value)
-		}))), button("No blockers", () => update(2, "None"), busy || !!values[2].trim())), error && h("p", { role: "alert" }, error), h("footer", null, button("Cancel", () => dialog.current?.close()), button(busy ? "Posting…" : "Post to " + channelName, post, busy || !checkout && (!values[0].trim() || !values[2].trim()), true))));
+		}))), button("No blockers", () => update(2, "None"), busy || !!values[2].trim())), error && h("p", { role: "alert" }, error), h("footer", null, button("Cancel", () => dialog.current?.close()), button(busy ? "Posting…" : "Post to " + channelName, post, busy || !checkout && incomplete, true))));
 	}
 	conversation?.registerMessage?.({
 		id: "daily-card",
@@ -5326,6 +5337,7 @@ function apply(ctx) {
 			};
 		}, [session]);
 		const now = /* @__PURE__ */ new Date();
+		const utcDay = (date) => date.toISOString().slice(0, 10);
 		const day = (date, timeZone) => date.toLocaleDateString("en-CA", { timeZone });
 		const clock = (date, timeZone) => date.toLocaleTimeString([], {
 			timeZone,
@@ -5364,7 +5376,7 @@ function apply(ctx) {
 			async function load() {
 				try {
 					const data = JSON.parse(String(await ctx.host.runCommand("standup-roster")));
-					if (!isRecord(data) || data.channel !== dailyId || !Array.isArray(data.rows) || data.date !== (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)) throw Error();
+					if (!isRecord(data) || data.channel !== dailyId || !Array.isArray(data.rows) || data.date !== utcDay(/* @__PURE__ */ new Date())) throw Error();
 					if (active) setPanel(data);
 				} catch {
 					if (active) setPanel({ error: true });
@@ -5388,13 +5400,12 @@ function apply(ctx) {
 		}))).map((person) => {
 			const tz = person.tz || person.keys.map((k) => profiles.get(k)?.tz).find(Boolean);
 			const today = managed ? panel?.date : day(now, tz);
-			let first = person.first && /* @__PURE__ */ new Date(person.first * 1e3);
-			let last = person.last && /* @__PURE__ */ new Date(person.last * 1e3);
+			let first = fromSeconds(person.first), last = fromSeconds(person.last);
 			let blocker = person.blocker || "", blockerTs = person.blockerTs || 0;
 			for (const event of roots.values()) {
 				if (!person.keys.includes(event.pubkey)) continue;
 				const time = /* @__PURE__ */ new Date(event.created_at * 1e3);
-				if ((managed ? time.toISOString().slice(0, 10) : day(time, tz)) !== today) continue;
+				if ((managed ? utcDay(time) : day(time, tz)) !== today) continue;
 				if (event.content.trim() === "**Checked out**") {
 					if (!managed && (!last || time > last)) last = time;
 					continue;
@@ -5406,10 +5417,10 @@ function apply(ctx) {
 				}, dailyId);
 				if (!parts) continue;
 				if (!managed && (!first || time < first)) first = time;
-				const answer = parts.find((p) => /^blockers$/i.test(p.title))?.lines.join(" ").trim();
+				const answer = parts.find((p) => isBlockersTitle(p.title))?.lines.join(" ").trim();
 				if (answer && event.created_at >= blockerTs) {
 					blockerTs = event.created_at;
-					blocker = /^(none|no blockers|n\/a)[.!]?$/i.test(answer) ? "" : answer.slice(0, 400);
+					blocker = saysNoBlockers(answer) ? "" : answer.slice(0, 400);
 				}
 			}
 			return {
@@ -5439,12 +5450,7 @@ function apply(ctx) {
 			"data-el-linear": "",
 			className: "el-roster",
 			"aria-label": "Team status"
-		}, !available ? h("strong", { role: "status" }, managed ? panel?.error ? "Control Panel requirements unavailable. Posting is still enabled." : "Loading Control Panel…" : history?.unavailable || !members ? "Roster unavailable" : "Loading posts…") : h(React.Fragment, null, h("div", { className: "el-summary" }, h("strong", null, rows.filter((r) => r.first).length + " / " + rows.length + " checked in"), h("span", null, rows.filter((r) => r.last).length + " checked out"), h("span", null, blockers.length + " reported blockers"), h("button", {
-			type: "button",
-			style: styles.button,
-			"aria-expanded": expanded,
-			onClick: () => expand(!expanded)
-		}, expanded ? "Hide team ▴" : "View team ▾")), h("small", null, managed ? "Control Panel · Required team · " + panel?.date + " UTC · Buzz + Slack" : "Channel members · Local day · Buzz only", partial && " · Partial coverage"), blockers.map((r) => h("div", {
+		}, !available ? h("strong", { role: "status" }, managed ? panel?.error ? "Control Panel requirements unavailable. Posting is still enabled." : "Loading Control Panel…" : history?.unavailable || !members ? "Roster unavailable" : "Loading posts…") : h(React.Fragment, null, h("div", { className: "el-summary" }, h("strong", null, rows.filter((r) => r.first).length + " / " + rows.length + " checked in"), h("span", null, rows.filter((r) => r.last).length + " checked out"), h("span", null, blockers.length + " reported blockers"), disclosure(expanded, expand, expanded ? "Hide team ▴" : "View team ▾")), h("small", null, managed ? "Control Panel · Required team · " + panel?.date + " UTC · Buzz + Slack" : "Channel members · Local day · Buzz only", partial && " · Partial coverage"), blockers.map((r) => h("div", {
 			key: r.id,
 			className: "el-alert"
 		}, h("strong", null, r.name + " · "), r.blocker)), expanded && h("div", null, h("input", {

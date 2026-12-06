@@ -2,10 +2,19 @@
 // actions with the check-in dialog, and the Standups page with the team's roster above the channel. One closure over
 // ctx, as the plugin has always been: the views share the chosen channel, the integration event and the check-in
 // status through it.
-import type { ChangeEvent, Dispatch, KeyboardEvent, SetStateAction, SyntheticEvent } from "react";
+import type { ChangeEvent, Dispatch, KeyboardEvent, ReactNode, SetStateAction, SyntheticEvent } from "react";
 import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
 import { linearIssueReferenceFromUrl, linearMessageReferences } from "./links";
-import { eventTag, eventTags, fields, heading, standupSections } from "./sections";
+import {
+  CHECKED_OUT,
+  eventTag,
+  eventTags,
+  fields,
+  heading,
+  isBlockersTitle,
+  saysNoBlockers,
+  standupSections,
+} from "./sections";
 import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY } from "./shared-slots";
 import { CSS, STANDUPS_NATIVE_CSS, styles } from "./styles";
 import type {
@@ -26,6 +35,9 @@ import { isRecord, listIncludes } from "./types";
 
 /** Defined by plugin.js's generated version block (VERSIONING.md), which the build puts above this code. */
 declare function announceVersion(): void;
+
+/** A roster time (Unix seconds) as a Date, or the falsy time itself when there is none. */
+const fromSeconds = (seconds: number | null | undefined): Date | 0 | null | undefined => seconds && new Date(seconds*1000);
 
 export function apply(ctx: HostContext) {
   announceVersion();
@@ -62,6 +74,10 @@ export function apply(ctx: HostContext) {
   function sections(message: SectionSource, dailyId = dailyChannel()?.id) {
     return standupSections(message, dailyId);
   }
+  /** The plain button that shows or hides a list (the card's Linear issues, the roster's team). */
+  const disclosure = (expanded: boolean, setExpanded: (next: boolean) => void, ...label: ReactNode[]) =>
+    h("button", { type: "button", style: styles.button, "aria-expanded": expanded, onClick: () => setExpanded(!expanded) },
+      ...label);
 
   function StandupCard({ message, open }: { message: HostMessage; open?: ((target: string) => boolean) | undefined }) {
     const [expanded, toggle] = useState(false);
@@ -84,7 +100,7 @@ export function apply(ctx: HostContext) {
                   !linked.has(ref.id)) return match;
               return prefix+"["+ref.id+"]("+url+")";
             });
-        const blocked = /^blockers$/i.test(title) && content && !/^(none|no blockers|n\/a)[.!]?$/i.test(content);
+        const blocked = isBlockersTitle(title) && content && !saysNoBlockers(content);
         return h("div", { key: i, className: blocked ? "el-blocked" : "" },
           title && h("strong", { className: "el-caption" }, title),
           conversation.ui?.Markdown ? h(conversation.ui.Markdown, { content, openLink: open })
@@ -92,8 +108,7 @@ export function apply(ctx: HostContext) {
       })),
       issues.length > 0 && h("aside", null,
         h("strong", { className: "el-caption" }, title),
-        h("button", { type: "button", style: styles.button, "aria-expanded": expanded,
-          onClick: () => toggle(!expanded) }, title, expanded ? " ▴" : " ▾"),
+        disclosure(expanded, toggle, title, expanded ? " ▴" : " ▾"),
         h("div", null, issues.map(({ id, workspace }) => {
           const url = workspace && "https://linear.app/" + workspace + "/issue/" + id;
           return h("div", { key: workspace + "/" + id, className: "el-ticket" },
@@ -124,8 +139,10 @@ export function apply(ctx: HostContext) {
       fail("");
     }
     const [checkout, mode] = useState(false);
+    // Today and Blockers are required to check in.
+    const incomplete = !values[0].trim() || !values[2].trim();
     async function post() {
-      if (busy || !checkout && (!values[0].trim() || !values[2].trim())) return;
+      if (busy || !checkout && incomplete) return;
       if (!checkout && values.some(value => value.trim().split("\n").some(line => heading.test(line)))) {
         fail("Remove repeated section headings from your answers.");
         return;
@@ -133,7 +150,7 @@ export function apply(ctx: HostContext) {
       pending(true);
       try {
         if (dailyChannel(session)?.id !== dailyId) throw new Error("Channel changed");
-        await session.messages.send(dailyId, checkout ? "**Checked out**" : fields.flatMap((title, i) => values[i].trim()
+        await session.messages.send(dailyId, checkout ? CHECKED_OUT : fields.flatMap((title, i) => values[i].trim()
           ? ["**" + title + "**\n" + values[i].trim()] : []).join("\n\n"));
         dialog.current?.close();
         if (!checkout) set(["", "", ""]);
@@ -167,7 +184,7 @@ export function apply(ctx: HostContext) {
         button("No blockers", () => update(2, "None"), busy || !!values[2].trim())),
         error && h("p", { role: "alert" }, error),
         h("footer", null, button("Cancel", () => dialog.current?.close()),
-          button(busy ? "Posting…" : "Post to " + channelName, post, busy || !checkout && (!values[0].trim() || !values[2].trim()), true))));
+          button(busy ? "Posting…" : "Post to " + channelName, post, busy || !checkout && incomplete, true))));
   }
   conversation?.registerMessage?.({
     id: "daily-card", title: "Daily standup", matches: message => !!sections(message), component: StandupCard,
@@ -214,6 +231,7 @@ export function apply(ctx: HostContext) {
       return () => { stopped = true; clearInterval(timer); unsubscribe?.(); };
     }, [session]);
     const now = new Date();
+    const utcDay = (date: Date) => date.toISOString().slice(0,10);
     const day = (date: Date, timeZone?: string) => date.toLocaleDateString("en-CA", { timeZone });
     const clock = (date: Date, timeZone?: string) => date.toLocaleTimeString([], { timeZone, hour: "numeric", minute: "2-digit" });
     const roots = new Map<string, VisibleEvent>();
@@ -245,7 +263,7 @@ export function apply(ctx: HostContext) {
           // String(): JSON.parse reads a null answer as "null", as it always has; the check below then refuses it.
           const data = JSON.parse(String(await ctx.host.runCommand("standup-roster")));
           if (!isRecord(data) || data.channel !== dailyId || !Array.isArray(data.rows) ||
-              data.date !== new Date().toISOString().slice(0,10)) throw Error();
+              data.date !== utcDay(new Date())) throw Error();
           // Untyped boundary: enrichlayer-standups' answer past these checks is trusted as its roster, as it always was.
           if (active) setPanel(data as RosterPanel);
         } catch { if (active) setPanel({error:true}); }
@@ -261,14 +279,13 @@ export function apply(ctx: HostContext) {
       const tz = person.tz || person.keys.map(k=>profiles.get(k)?.tz).find(Boolean);
       // panel?.: managed rows come only from a loaded panel.
       const today = managed ? panel?.date : day(now,tz);
-      let first: Date | 0 | null | undefined = person.first && new Date(person.first*1000);
-      let last: Date | 0 | null | undefined = person.last && new Date(person.last*1000);
+      let first = fromSeconds(person.first), last = fromSeconds(person.last);
       let blocker = person.blocker || "", blockerTs = person.blockerTs || 0;
       for (const event of roots.values()) {
         if (!person.keys.includes(event.pubkey)) continue;
         const time = new Date(event.created_at*1000);
-        if ((managed ? time.toISOString().slice(0,10) : day(time,tz)) !== today) continue;
-        if (event.content.trim() === "**Checked out**") {
+        if ((managed ? utcDay(time) : day(time,tz)) !== today) continue;
+        if (event.content.trim() === CHECKED_OUT) {
           if (!managed && (!last || time > last)) last = time;
           continue;
         }
@@ -276,10 +293,10 @@ export function apply(ctx: HostContext) {
         const parts = sections({channelId:dailyId,content:event.content},dailyId);
         if (!parts) continue;
         if (!managed && (!first || time < first)) first = time;
-        const answer = parts.find(p=>/^blockers$/i.test(p.title))?.lines.join(" ").trim();
+        const answer = parts.find(p=>isBlockersTitle(p.title))?.lines.join(" ").trim();
         if (answer && event.created_at >= blockerTs) {
           blockerTs = event.created_at;
-          blocker = /^(none|no blockers|n\/a)[.!]?$/i.test(answer) ? "" : answer.slice(0,400);
+          blocker = saysNoBlockers(answer) ? "" : answer.slice(0,400);
         }
       }
       return {...person,tz,today,first,last,blocker};
@@ -307,8 +324,7 @@ export function apply(ctx: HostContext) {
           h("strong",null,rows.filter(r=>r.first).length+" / "+rows.length+" checked in"),
           h("span",null,rows.filter(r=>r.last).length+" checked out"),
           h("span",null,blockers.length+" reported blockers"),
-          h("button",{type:"button",style:styles.button,"aria-expanded":expanded,
-            onClick:()=>expand(!expanded)},expanded?"Hide team ▴":"View team ▾")),
+          disclosure(expanded,expand,expanded?"Hide team ▴":"View team ▾")),
         // panel?.: a managed roster is drawn only once its panel has loaded.
         h("small",null,managed ? "Control Panel · Required team · "+panel?.date+" UTC · Buzz + Slack" :
           "Channel members · Local day · Buzz only", partial && " · Partial coverage"),
