@@ -3033,6 +3033,33 @@ function unsupportedBuzzText(version, stable, newest) {
 }
 /** The "why" sentence for a plugin row on such a Buzz (approveText adds what Update does). */
 var unsupportedBuzzWhy = (version) => `Automatic updates can't run on this Buzz version (${version ?? "unknown"}).`;
+// src/standard/storage.ts
+/** The window's localStorage, or undefined where there is none or reading it throws. */
+function localStorageOrUndefined() {
+	try {
+		return globalThis.localStorage ?? void 0;
+	} catch {
+		return;
+	}
+}
+/** The text saved under key, or null when there is none or storage cannot be read. */
+function readStored(key, storage = localStorageOrUndefined()) {
+	try {
+		return storage ? storage.getItem(key) : null;
+	} catch {
+		return null;
+	}
+}
+/** Saves text under key; false when there is no storage or it refused (full, blocked). */
+function writeStored(key, value, storage = localStorageOrUndefined()) {
+	try {
+		if (!storage) return false;
+		storage.setItem(key, value);
+		return true;
+	} catch {
+		return false;
+	}
+}
 // src/approve.ts
 var RETRY = "EL Hub tries again by itself every 5 minutes while Buzz is open";
 /**
@@ -3302,13 +3329,6 @@ function repositorySpellings(repository) {
 	};
 }
 var APPROVE_FORM_KEY_PREFIX = "enrichlayer.hub:approveForm:";
-var defaultStorage = () => {
-	try {
-		return globalThis.localStorage ?? void 0;
-	} catch {
-		return;
-	}
-};
 /** A cancel within this long of the previous one counts as the second spelling refused too. */
 var APPROVE_MISS_WINDOW_MS = 18e5;
 /**
@@ -3346,7 +3366,7 @@ function writeApproveForm(id, value, storage) {
 * revision(id): the installed artifact hash, to tell a real move from a reinstall of the same version.
 * Resolves { note, result, moved: ids }. Never throws.
 */
-async function approveInBuzz({ installer, policy, ids, names = {}, opened = () => {}, revision = () => void 0, version = () => void 0, sleep: wait = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {}, updaterApplied = false, held = [], storage = defaultStorage(), now = () => Date.now() }) {
+async function approveInBuzz({ installer, policy, ids, names = {}, opened = () => {}, revision = () => void 0, version = () => void 0, sleep: wait = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {}, updaterApplied = false, held = [], storage = localStorageOrUndefined(), now = () => Date.now() }) {
 	if (typeof installer?.requestInstall !== "function") return {
 		note: APPROVE_NO_INSTALLER,
 		result: "approve: no requestInstall",
@@ -4063,27 +4083,30 @@ function silentUpdateLines(last) {
 	return [`silent updates: ${last.outcome}${last.reason ? ` (${last.reason})` : ""} at ${new Date(last.at).toISOString()}${last.trigger ? ` (${last.trigger})` : ""}${Number.isFinite(last.ms) ? `, took ${(last.ms / 1e3).toFixed(1)}s` : ""}`, ...last.log.map((l) => `  ${l}`)];
 }
 // src/runtime.ts
-/**
-* A service read without listing it in inject, so a host lacking it cannot block activation: Buzz's registry
-* (ctx.reflect.get) when it has one, else ctx's own field. Unknown until checked.
-*/
-function lookupService(ctx, name) {
+/** Buzz's registry entry for a service (ctx.reflect.get), when it has one that is set; unknown until checked. */
+function registered(ctx, name) {
 	try {
 		const s = ctx.reflect?.get?.(name);
 		if (s) return s;
 	} catch {}
+}
+/** Optional or core service without listing it in inject, so a host lacking it cannot block activation. */
+function service(ctx, name) {
+	const s = registered(ctx, name);
+	if (s) return s;
 	try {
-		return fieldOf(ctx, name) ?? void 0;
+		return ctx[name] ?? void 0;
 	} catch {
 		return;
 	}
 }
-/** Optional or core service without listing it in inject, so a host lacking it cannot block activation. */
-function service(ctx, name) {
-	return lookupService(ctx, name);
-}
 function untypedService(ctx, name) {
-	const s = lookupService(ctx, name);
+	let s = registered(ctx, name);
+	if (!s) try {
+		s = fieldOf(ctx, name) ?? void 0;
+	} catch {
+		s = void 0;
+	}
 	return hasFields(s) ? s : void 0;
 }
 function createSignal() {
@@ -6013,33 +6036,6 @@ function createHubPage(app) {
 		HubPage,
 		Badge
 	};
-}
-// src/standard/storage.ts
-/** The window's localStorage, or undefined where there is none or reading it throws. */
-function localStorageOrUndefined() {
-	try {
-		return globalThis.localStorage ?? void 0;
-	} catch {
-		return;
-	}
-}
-/** The text saved under key, or null when there is none or storage cannot be read. */
-function readStored(key, storage = localStorageOrUndefined()) {
-	try {
-		return storage ? storage.getItem(key) : null;
-	} catch {
-		return null;
-	}
-}
-/** Saves text under key; false when there is no storage or it refused (full, blocked). */
-function writeStored(key, value, storage = localStorageOrUndefined()) {
-	try {
-		if (!storage) return false;
-		storage.setItem(key, value);
-		return true;
-	} catch {
-		return false;
-	}
 }
 // src/reminders.ts
 /** Registers EL Hub's notifications (hub.submit) and checks for a due reminder now, on every change and every REMINDER_CHECK_MS. */

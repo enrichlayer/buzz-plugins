@@ -10,6 +10,7 @@ import { BUZZ_DOWNLOAD, POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_ORIGINS, SIL
 import { REVISION_CHARS, sameRepository } from "./update-state";
 import { isValidPluginId } from "./validation";
 import { isObject } from "./standard/json";
+import { localStorageOrUndefined } from "./standard/storage";
 
 /** What a failed silent run means for the person (SILENT_PROBLEMS). act: the person has something to do. */
 export interface SilentProblemNote {
@@ -296,7 +297,6 @@ export function repositorySpellings(repository: string): Record<ApproveSpelling,
 }
 
 const APPROVE_FORM_KEY_PREFIX = "enrichlayer.hub:approveForm:";
-const defaultStorage = () => { try { return globalThis.localStorage ?? undefined; } catch { return undefined; } };
 /** A cancel within this long of the previous one counts as the second spelling refused too. */
 export const APPROVE_MISS_WINDOW_MS = 30 * 60 * 1000;
 
@@ -331,7 +331,7 @@ function writeApproveForm(id: string, value: Readonly<{ form: ApproveSpelling; g
  * revision(id): the installed artifact hash, to tell a real move from a reinstall of the same version.
  * Resolves { note, result, moved: ids }. Never throws.
  */
-export async function approveInBuzz({ installer, policy, ids, names = {}, opened = () => {}, revision = () => undefined, version = () => undefined, sleep: wait = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {}, updaterApplied = false, held = [], storage = defaultStorage(), now = () => Date.now() }: ApproveInput): Promise<ApproveResult> {
+export async function approveInBuzz({ installer, policy, ids, names = {}, opened = () => {}, revision = () => undefined, version = () => undefined, sleep: wait = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {}, updaterApplied = false, held = [], storage = localStorageOrUndefined(), now = () => Date.now() }: ApproveInput): Promise<ApproveResult> {
   if (typeof installer?.requestInstall !== "function") return { note: APPROVE_NO_INSTALLER, result: "approve: no requestInstall", moved: [] };
   if (!policy?.ok) {
     log(`policy not used: ${policy?.reason ?? "not fetched"}`);

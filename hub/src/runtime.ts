@@ -20,32 +20,32 @@ import { validateCatalog } from "./validation";
 type ServiceName = "relay" | "host" | "navigation" | "notifications" | "agents";
 type UntypedServiceName = "pluginInstaller" | "ui";
 
-/**
- * A service read without listing it in inject, so a host lacking it cannot block activation: Buzz's registry
- * (ctx.reflect.get) when it has one, else ctx's own field. Unknown until checked.
- */
-function lookupService(ctx: Context, name: ServiceName | UntypedServiceName): unknown {
+/** Buzz's registry entry for a service (ctx.reflect.get), when it has one that is set; unknown until checked. */
+function registered(ctx: Context, name: ServiceName | UntypedServiceName): unknown {
   try {
     const s: unknown = ctx.reflect?.get?.(name);
     if (s) return s;
   } catch {}
-  try { return fieldOf(ctx, name) ?? undefined; } catch { return undefined; }
+  return undefined;
 }
 
 /** Optional or core service without listing it in inject, so a host lacking it cannot block activation. */
 export function service<K extends ServiceName>(ctx: Context, name: K): Context[K] | undefined {
   // Buzz's service registry is untyped (reflect.get returns any): each of these services has the SDK's type.
-  return lookupService(ctx, name) as Context[K] | undefined;
+  const s = registered(ctx, name) as Context[K] | undefined;
+  if (s) return s;
+  try { return ctx[name] ?? undefined; } catch { return undefined; }
 }
 
 /**
- * A service the SDK does not type (Buzz's plugin installer, its ui registry), read as unknown: an object or a function
- * is read as the service, since every member EL Hub uses is optional and checked before use.
+ * A service the SDK does not type (Buzz's plugin installer, its ui registry), read as service() reads one and kept
+ * when it is an object or a function: every member EL Hub uses is optional and checked before use.
  */
 export function untypedService(ctx: Context, name: "pluginInstaller"): HubInstaller | undefined;
 export function untypedService(ctx: Context, name: "ui"): HubUi | undefined;
 export function untypedService(ctx: Context, name: UntypedServiceName): HubInstaller | HubUi | undefined {
-  const s = lookupService(ctx, name);
+  let s = registered(ctx, name);
+  if (!s) { try { s = fieldOf(ctx, name) ?? undefined; } catch { s = undefined; } }
   return hasFields(s) ? s : undefined;
 }
 
