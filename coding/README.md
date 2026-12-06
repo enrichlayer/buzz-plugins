@@ -43,8 +43,10 @@ The manifest asks for no network, files or other host access. The plugin uses th
 - `agents`: to give agents two tools, `coding_update_plan` (the thread's work plan) and `coding_ask_question` (a
   question for a person in the thread), and instructions for using them.
 - `panels`: to add the work panel, the evidence panel a capture reply opens, and the permission requests and pending
-  questions panels Deck shows.
-- `navigation`: to open a message in its thread, and a Linear issue a plan step names.
+  questions panels Deck 1.0.3 draws inside its own page (opened by Buzz itself they show nothing; they go once Deck
+  stops drawing them).
+- `navigation`: to open a message in its thread, and a Linear issue a plan step names on Linear's page. Without the
+  Linear plugin the link says "Buzz could not open the issue."
 
 ## What it stores and shares
 
@@ -66,8 +68,8 @@ media address, and keeps what it read while the panel is open.
 repository:
 
 - `npm run build` builds `plugin.js`.
-- `npm run typecheck` checks the types.
-- `node --test coding/*.test.mjs` runs the tests.
+- `npm run typecheck` checks the types, of the tests in `test/` too.
+- `npm test -- coding` runs the tests in `test/`, which exercise the built `plugin.js`.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `npm run export -- coding <dir>` writes this folder as a repository of its own, which builds the same `plugin.js`.
