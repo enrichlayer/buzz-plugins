@@ -204,8 +204,7 @@ export function createWorkThreads(rt: DeckRuntime, ui: DeckParts) {
           try {
             const response = await runDeckProcess(host, [], {processId: "task-dashboard", timeoutMs: 3000,
               input: JSON.stringify({op: "open-session", scope, sessionId}) + "\n"});
-            // The task-dashboard helper's reply, as it always was read.
-            if ((JSON.parse(response) as { connected?: unknown }).connected === true) panelTarget = "enrichlayer.deck:task-dashboard";
+            if (fieldOf(JSON.parse(response), "connected") === true) panelTarget = "enrichlayer.deck:task-dashboard";
           } catch { /* A generic Workbench link can still open when the machine helper is unavailable. */ }
           if (!current() || !membership()) return;
         }

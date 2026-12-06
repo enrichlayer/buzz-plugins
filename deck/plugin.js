@@ -18579,7 +18579,7 @@ function createWorkThreads(rt, ui) {
 								sessionId
 							}) + "\n"
 						});
-						if (JSON.parse(response).connected === true) panelTarget = "enrichlayer.deck:task-dashboard";
+						if (fieldOf(JSON.parse(response), "connected") === true) panelTarget = "enrichlayer.deck:task-dashboard";
 					} catch {}
 					if (!current() || !membership()) return;
 				}
