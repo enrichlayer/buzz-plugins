@@ -693,7 +693,7 @@
         "font-family: \"Enrich Layer Work Sans\", ui-sans-serif, system-ui, sans-serif": 2
       },
       "host-controls": {
-        "<button>": 13,
+        "<button>": 12,
         "<input>": 1
       },
       "host-markers": {

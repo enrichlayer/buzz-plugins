@@ -5,7 +5,7 @@ import type { ComponentProps, ComponentType, ReactNode } from "react";
 import type { Page } from "@buzz/author";
 import type { Company, CompanyEntry, CompanyQuery, HistoryEntry, IdentifierFields, PendingLookup, PersonEntry, TeamRow as TeamRowData } from "./types";
 import type { CompanyLookups } from "./company-lookups";
-import type { Controls } from "./controls";
+import type { Controls, DataHook } from "./controls";
 import type { HostView } from "./host-view";
 import type { PersonLookups } from "./person-lookups";
 import type { Runtime } from "./runtime";
@@ -142,6 +142,13 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
       h("span", { className: picture ? undefined : "el-enrich-you" }, "You"));
   }
 
+  /** A segmented control: one button per option ([id, text, tip?]), marked with its id, the selected one pressed. */
+  function segmented<Id extends string>(label: string, hook: DataHook | undefined, marker: "data-kind" | "data-view", options: readonly (readonly [Id, string, string?])[],
+    selected: Id, select: (id: Id) => void) {
+    return h("div", { className: "el-enrich-segmented", role: "group", "aria-label": label, ...hook },
+      options.map(([id, text, tip]) => h("button", { key: id, type: "button", [marker]: id, "aria-pressed": selected === id ? "true" : "false", title: tip, onClick: () => select(id) }, text)));
+  }
+
   /** The page's panel for one key: a company's or a person's. */
   const detailFor = (key: string): DetailPanel => (key.startsWith("company:") ? CompanyDetail : Detail);
   function EnrichPage({ navigation }: ComponentProps<Page["component"]> = {}) {
@@ -250,8 +257,7 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
     const looking = states.filter((state) => state === "loading").length;
     const status = hint || [looking ? "Enriching…" : "", failed ? `${failed} failed` : "", looking ? "" : note].filter(Boolean).join(" · ");
     const viewer = rt.relaySession()?.viewer;
-    const kindFilter = h("div", { className: "el-enrich-segmented", role: "group", "aria-label": "All, people or companies", "data-kind-filter": "" },
-      HISTORY_KINDS.map(([id, label]) => h("button", { key: id, type: "button", "data-kind": id, "aria-pressed": kind === id ? "true" : "false", onClick: () => setKind(id) }, label)));
+    const kindFilter = segmented("All, people or companies", { "data-kind-filter": "" }, "data-kind", HISTORY_KINDS, kind, setKind);
     // One caption row in every view: the kind filter, then the status, left-aligned.
     const caption = (text: string) => h("div", { className: "el-enrich-caption" }, kindFilter,
       h("p", { className: "el-enrich-hint", "data-invalid": invalid ? "" : undefined, "aria-live": "polite" }, text));
@@ -358,9 +364,7 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
           teamSharing && h("button", { type: "button", className: "el-enrich-incognito", "data-private-toggle": "", "aria-pressed": isPrivate ? "true" : "false",
             "aria-label": isPrivate ? "This lookup won't be shared" : "Don't share this lookup", title: isPrivate ? "This lookup won't be shared" : "Don't share this lookup",
             onClick: () => setPrivate(!isPrivate) }, h(IncognitoIcon)),
-          h("div", { className: "el-enrich-segmented", role: "group", "aria-label": "Whose lookups" },
-            WHOSE_VIEWS.map(([id, text, tip]) => h("button", { key: id, type: "button", "data-view": id,
-              "aria-pressed": view === id ? "true" : "false", title: tip, onClick: () => setView(id) }, text))),
+          segmented("Whose lookups", undefined, "data-view", WHOSE_VIEWS, view, setView),
           apiKey ? h(SettingsMenu, { hasHistory: shown > 0 || companyEntries.length > 0 }) : null)),
       view === "team" ? teamSection : kind === "companies" ? companySection : historySection));
     if (!workspace || !split || !tabs.length) return h("div", { style: { height: "100%", overflow: "auto" } }, browse);

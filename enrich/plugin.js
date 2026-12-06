@@ -4792,6 +4792,22 @@ function createEnrichPage(rt, hostView, sync, people, companyLookups, controls, 
 			size: "xs"
 		}) : null, h("span", { className: picture ? void 0 : "el-enrich-you" }, "You"));
 	}
+	/** A segmented control: one button per option ([id, text, tip?]), marked with its id, the selected one pressed. */
+	function segmented(label, hook, marker, options, selected, select) {
+		return h("div", {
+			className: "el-enrich-segmented",
+			role: "group",
+			"aria-label": label,
+			...hook
+		}, options.map(([id, text, tip]) => h("button", {
+			key: id,
+			type: "button",
+			[marker]: id,
+			"aria-pressed": selected === id ? "true" : "false",
+			title: tip,
+			onClick: () => select(id)
+		}, text)));
+	}
 	/** The page's panel for one key: a company's or a person's. */
 	const detailFor = (key) => key.startsWith("company:") ? CompanyDetail : Detail;
 	function EnrichPage({ navigation } = {}) {
@@ -4941,18 +4957,7 @@ function createEnrichPage(rt, hostView, sync, people, companyLookups, controls, 
 			looking ? "" : note
 		].filter(Boolean).join(" · ");
 		const viewer = rt.relaySession()?.viewer;
-		const kindFilter = h("div", {
-			className: "el-enrich-segmented",
-			role: "group",
-			"aria-label": "All, people or companies",
-			"data-kind-filter": ""
-		}, HISTORY_KINDS.map(([id, label]) => h("button", {
-			key: id,
-			type: "button",
-			"data-kind": id,
-			"aria-pressed": kind === id ? "true" : "false",
-			onClick: () => setKind(id)
-		}, label)));
+		const kindFilter = segmented("All, people or companies", { "data-kind-filter": "" }, "data-kind", HISTORY_KINDS, kind, setKind);
 		const caption = (text) => h("div", { className: "el-enrich-caption" }, kindFilter, h("p", {
 			className: "el-enrich-hint",
 			"data-invalid": invalid ? "" : void 0,
@@ -5139,18 +5144,7 @@ function createEnrichPage(rt, hostView, sync, people, companyLookups, controls, 
 			"aria-label": isPrivate ? "This lookup won't be shared" : "Don't share this lookup",
 			title: isPrivate ? "This lookup won't be shared" : "Don't share this lookup",
 			onClick: () => setPrivate(!isPrivate)
-		}, h(IncognitoIcon)), h("div", {
-			className: "el-enrich-segmented",
-			role: "group",
-			"aria-label": "Whose lookups"
-		}, WHOSE_VIEWS.map(([id, text, tip]) => h("button", {
-			key: id,
-			type: "button",
-			"data-view": id,
-			"aria-pressed": view === id ? "true" : "false",
-			title: tip,
-			onClick: () => setView(id)
-		}, text))), apiKey ? h(SettingsMenu, { hasHistory: shown > 0 || companyEntries.length > 0 }) : null)), view === "team" ? teamSection : kind === "companies" ? companySection : historySection));
+		}, h(IncognitoIcon)), segmented("Whose lookups", void 0, "data-view", WHOSE_VIEWS, view, setView), apiKey ? h(SettingsMenu, { hasHistory: shown > 0 || companyEntries.length > 0 }) : null)), view === "team" ? teamSection : kind === "companies" ? companySection : historySection));
 		if (!workspace || !split || !tabs.length) return h("div", { style: {
 			height: "100%",
 			overflow: "auto"
