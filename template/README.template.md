@@ -29,8 +29,8 @@ messages, other services), and how long it keeps it.
 repository:
 
 - `npm run build` builds `plugin.js`.
-- `npm run typecheck` checks the types.
-- `node --test <folder>/plugin.test.mjs` runs the tests.
+- `npm run typecheck` checks the types, of the tests in `test/` too.
+- `npm test -- <folder>` runs the tests in `test/`, which exercise the built `plugin.js`.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `npm run export -- <folder> <dir>` writes this folder as a repository of its own, which builds the same `plugin.js`.
