@@ -5,54 +5,67 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
+import type { TestContext } from "node:test";
 import React from "react";
+import type { ComponentType, ReactElement, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import * as plugin from "../plugin.js";
+import { graphqlRequest, host, present } from "./helpers.ts";
+import * as plugin from "./plugin.ts";
 
 const h = React.createElement;
-const URL_OF = (key) => `https://linear.app/el/issue/${key}`;
+const URL_OF = (key: string) => `https://linear.app/el/issue/${key}`;
+
+/** What an inline renderer is offered: a text segment of a message, or a reaction's label. */
+type InlineContent = Readonly<{ text: string; message: Readonly<{ id: string; content: string; channelId?: string }>; reaction?: Readonly<{ content: string }> }>;
+/** An inline renderer as the test registers and draws it. */
+type Inline = Readonly<{
+  id: string;
+  title: string;
+  matches(content: InlineContent): readonly Readonly<{ start: number; end: number }>[];
+  component: ComponentType<{ text: string; content: Readonly<{ text: string }>; media(url: string): string | undefined; canOpen(target: string): boolean; open(target: string): boolean }>;
+}>;
 
 /** Activates the plugin on a fake Buzz whose Linear workspace "el" has the teams GRO and DES. */
-function harness(t, { key = "lin_api_test", conversation } = {}) {
+function harness(t: TestContext, { key = "lin_api_test", conversation }: { key?: string; conversation?: object } = {}) {
   const { window } = new JSDOM("<!doctype html><html><head></head><body><main></main></body></html>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   if (key) localStorage.setItem("enrichlayer.linear.api-key.v1", key);
-  const inline = [];
-  const requests = [];
-  const disposers = [];
-  plugin.apply({
+  const inline: Inline[] = [];
+  const requests: string[] = [];
+  const disposers: (() => void)[] = [];
+  plugin.apply(host({
     react: React,
     pages: { register() {} },
     panels: { register() {} },
-    host: { request: async (input) => {
-      const { query } = JSON.parse(input.body);
-      requests.push(/^\s*(?:query|mutation) (\w+)/.exec(query)[1]);
+    host: { request: async (input: { body: string }) => {
+      const { query } = graphqlRequest(input.body);
+      requests.push(present(/^\s*(?:query|mutation) (\w+)/.exec(query))[1]);
       return { status: 200, body: JSON.stringify({ data: { organization: { urlKey: "el" }, teams: { nodes: [{ key: "GRO" }, { key: "DES" }] } } }) };
     } },
     agents: { addTool() {}, addInstructions() {} },
-    conversation: conversation ?? { registerInline: (value) => inline.push(value), registerAccessory() {}, registerLinkPreview() {} },
+    conversation: conversation ?? { registerInline: (value: Inline) => inline.push(value), registerAccessory() {}, registerLinkPreview() {} },
     navigation: { open: async () => ({ status: "opened" }) },
     reflect: { get: () => undefined },
-    effect: (setup) => { const dispose = setup(); if (typeof dispose === "function") disposers.push(dispose); },
-  });
-  const root = createRoot(document.querySelector("main"));
+    effect: (setup: () => void | (() => void)) => { const dispose = setup(); if (typeof dispose === "function") disposers.push(dispose); },
+  }));
+  const root = createRoot(present(document.querySelector("main")));
   t.after(async () => {
     await React.act(() => root.unmount());
     for (const dispose of disposers.splice(0).reverse()) dispose();
     window.close();
-    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[name];
+    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, name);
   });
   const settle = () => React.act(async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0)); });
-  return { inline, requests, settle, render: (element) => React.act(async () => root.render(element)) };
+  return { inline, requests, settle, render: (element: ReactElement) => React.act(async () => root.render(element)) };
 }
 
 /** The keys a message segment links, as Buzz would draw them. */
-const linked = (renderer, text, message = text, extra = {}) =>
+const linked = (renderer: Inline, text: string, message = text, extra: Partial<InlineContent> = {}) =>
   renderer.matches({ text, message: { id: "m1", content: message }, ...extra }).map(({ start, end }) => text.slice(start, end));
 
 /** A segment as Buzz's InlineText draws it: text, and each matched range through the renderer's component. */
-function Segment({ renderer, text, open }) {
-  const nodes = [];
+function Segment({ renderer, text, open }: { renderer: Inline; text: string; open(target: string): boolean }) {
+  const nodes: ReactNode[] = [];
   let offset = 0;
   for (const { start, end } of renderer.matches({ text, message: { id: "m1", content: text } })) {
     nodes.push(text.slice(offset, start), h(renderer.component, { key: start, text: text.slice(start, end), content: { text }, media: () => undefined, canOpen: () => true, open }));
@@ -93,17 +106,17 @@ test("a key the message already links by address, and a reaction label, are left
 test("the link: the full key, the issue's address as its target and title, opened beside the conversation", async (t) => {
   const p = harness(t);
   await p.settle();
-  const opened = [];
-  await p.render(h(Segment, { renderer: p.inline[0], text: "Picked up GRO-9399 today.", open: (target) => { opened.push(target); return true; } }));
-  const anchor = document.querySelector("a");
-  assert.equal(document.querySelector("p").textContent, "Picked up GRO-9399 today.");
+  const opened: string[] = [];
+  await p.render(h(Segment, { renderer: p.inline[0], text: "Picked up GRO-9399 today.", open: (target: string) => { opened.push(target); return true; } }));
+  const anchor = present(document.querySelector("a"));
+  assert.equal(present(document.querySelector("p")).textContent, "Picked up GRO-9399 today.");
   assert.deepEqual([anchor.textContent, anchor.getAttribute("href"), anchor.title, anchor.className], ["GRO-9399", URL_OF("GRO-9399"), URL_OF("GRO-9399"), "el-linear-key-link"]);
   // Linear's mark before the key, decorative, in the link's colour and kept with the key's first character.
-  const mark = anchor.querySelector(".el-linear-key-lead > svg.el-linear-key-icon");
+  const mark = present(anchor.querySelector(".el-linear-key-lead > svg.el-linear-key-icon"));
   assert.deepEqual([mark.getAttribute("aria-hidden"), mark.getAttribute("focusable"), mark.getAttribute("fill"), mark.getAttribute("viewBox")], ["true", "false", "currentColor", "0 0 24 24"]);
-  assert.equal(anchor.querySelector(".el-linear-key-lead").textContent, "G");
-  assert.match(mark.querySelector("path").getAttribute("d"), /^M2\.886 4\.18A11\.982/);
-  const click = (init, target = anchor) => { const event = new window.MouseEvent("click", { bubbles: true, cancelable: true, ...init }); target.dispatchEvent(event); return event.defaultPrevented; };
+  assert.equal(present(anchor.querySelector(".el-linear-key-lead")).textContent, "G");
+  assert.match(present(present(mark.querySelector("path")).getAttribute("d")), /^M2\.886 4\.18A11\.982/);
+  const click = (init: MouseEventInit, target: Element = anchor) => { const event = new window.MouseEvent("click", { bubbles: true, cancelable: true, ...init }); target.dispatchEvent(event); return event.defaultPrevented; };
   // A plain click (and Enter, which a link turns into a click) opens it through Buzz; a modified click is the browser's.
   assert.equal(click({}), true);
   assert.equal(click({ metaKey: true }), false);
@@ -111,8 +124,8 @@ test("the link: the full key, the issue's address as its target and title, opene
   assert.deepEqual(opened, [URL_OF("GRO-9399")]);
   // A key whose issue does not exist opens the same way; the issue panel then says Linear has no such issue.
   await p.render(h(Segment, { renderer: p.inline[0], text: "GRO-999999", open: () => false }));
-  assert.equal(document.querySelector("a").getAttribute("href"), URL_OF("GRO-999999"));
-  assert.equal(click({}, document.querySelector("a")), false, "when Buzz cannot open it, the browser follows the link");
+  assert.equal(present(document.querySelector("a")).getAttribute("href"), URL_OF("GRO-999999"));
+  assert.equal(click({}, present(document.querySelector("a"))), false, "when Buzz cannot open it, the browser follows the link");
 });
 
 test("without a Linear key nothing is read or registered, and UTF-8 stays text", async (t) => {
@@ -122,7 +135,7 @@ test("without a Linear key nothing is read or registered, and UTF-8 stays text",
 });
 
 test("Buzz without registerInline: nothing changes and activation does not throw", (t) => {
-  const registered = [];
-  assert.doesNotThrow(() => harness(t, { conversation: { registerAccessory: (value) => registered.push(value.id), registerLinkPreview: (value) => registered.push(value.id) } }));
+  const registered: string[] = [];
+  assert.doesNotThrow(() => harness(t, { conversation: { registerAccessory: (value: { id: string }) => registered.push(value.id), registerLinkPreview: (value: { id: string }) => registered.push(value.id) } }));
   assert.deepEqual(registered, ["linear-issue", "linear-mentions"]);
 });

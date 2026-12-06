@@ -97,7 +97,9 @@ export function createIssueDetail(rt: LinearRuntime, { RefreshNote, Status, Stat
             messageId: item.threadRootId ?? item.id,
             ...(item.threadRootId ? { threadRootId: item.threadRootId } : {}) };
       const result = await ctx.navigation?.open(target);
-      if (result && result.status !== "opened") setNavigationError(result.reason ?? `Buzz could not open this ${kind}.`);
+      // Buzz's reason is a code (unavailable, not-found, ...): the person reads a sentence. A review opens in the Reviews
+      // plugin's page, which may be off or missing.
+      if (result && result.status !== "opened") setNavigationError(`Buzz could not open this ${kind}.`);
     }
 
     if (!session) return null;

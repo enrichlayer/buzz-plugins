@@ -264,7 +264,7 @@ a[data-el-linear-preview] .el-preview-heading { display:flex; align-items:center
 [data-el-linear] .el-card-title { display:block; text-align:left; width:100%; padding-right:12px; }
 [data-el-linear] .el-card-meta { font-size:11px; color:var(--neutral-11); display:flex; gap:8px; flex-wrap:wrap; }
 [data-el-linear] .el-connect { margin-top:12px; padding:20px; border:1px solid var(--border); border-radius:0; background:var(--neutral-2); }
-[data-el-page-stack] > .el-connect { margin-top:0; }
+[data-el-linear][data-el-page-stack] > .el-connect { margin-top:0; }
 [data-el-linear] .el-connect label { font-weight:600; }
 [data-el-linear] .el-notice { padding:20px; border:1px solid var(--border); border-radius:0; background:var(--neutral-2); margin:8px 0; }
 [data-el-linear] .el-notice[role=alert] { color:var(--red-11,#f4a6b5); }
@@ -457,15 +457,18 @@ ${R} [data-el-linear] :is(input:not([type=checkbox]):not([type=radio]),select) {
 ${R} [data-el-linear] button:not(.el-issue-row):not(.el-card-title) { border-radius: var(--radius-capsule, 2.125rem) !important; }
 ${R} [data-el-linear] select:not([size]):not([multiple]) { padding-inline-end: calc(var(--space-control-inset, 1rem) + 1.5rem) !important; }
 /* Page frame (content-header.css): title in Buzz's heading size, quiet captions, Buzz's panel inset. */
+/* Known leaks, kept unscoped as in Linear 1.10.0 because pages other plugins draw depend on them while Linear is on:
+   [data-el-page-stack] (its gap: deck, hub, provision), [data-el-page-header] (its margin: deck, review) and
+   [data-el-button] (its cursor: hub, review). Remove once each of those plugins styles them itself. */
 ${R} [data-el-page-stack] { display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: var(--space-4, 1rem); box-sizing: border-box; padding: var(--space-panel-inset, 1.5rem); }
 ${R} [data-el-page-header] { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3, .75rem) var(--space-4, 1rem); margin: 0; min-width: 0; }
-${R} [data-el-page-header] > :first-child { min-width: 0; }
+${R} [data-el-linear] [data-el-page-header] > :first-child { min-width: 0; }
 ${R} [data-el-linear] [data-el-page-title] { font-family: inherit; color: var(--text-standard, #0f0f0f); font-size: var(--text-heading-sm, 1.25rem) !important; line-height: 1.3; font-weight: var(--type-weight-semibold, 500); letter-spacing: -.01em; margin: 0; overflow-wrap: anywhere; }
 ${R} [data-el-linear] [data-el-section-title] { font-family: inherit; font-size: var(--text-caption, .75rem) !important; line-height: var(--text-caption--line-height, 1.3333); font-weight: var(--type-weight-semibold, 500); letter-spacing: normal; text-transform: none; color: var(--text-subtle, #525252); margin: 0; }
 ${R} [data-el-linear] h1:not([data-el-page-title]) { font-size: var(--text-heading-sm, 1.25rem) !important; font-weight: var(--type-weight-semibold, 500); letter-spacing: -.01em; }
-${R} [data-el-linear] .el-count, ${R} [data-el-badge] { display: inline-flex; align-items: center; min-height: 1.25rem; box-sizing: border-box; padding: var(--space-half, .125rem) var(--space-1h, .375rem); border: 0; border-radius: var(--radius-pill, 9999px); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font: inherit; font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333); font-weight: var(--type-weight-semibold, 500); text-transform: none; letter-spacing: normal; white-space: nowrap; }
+${R} [data-el-linear] .el-count, ${R} a[data-el-linear-preview] [data-el-badge] { display: inline-flex; align-items: center; min-height: 1.25rem; box-sizing: border-box; padding: var(--space-half, .125rem) var(--space-1h, .375rem); border: 0; border-radius: var(--radius-pill, 9999px); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font: inherit; font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333); font-weight: var(--type-weight-semibold, 500); text-transform: none; letter-spacing: normal; white-space: nowrap; }
 ${R} [data-el-button] { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-control-sm, 2rem); padding: 0 var(--space-4, 1rem); border: 0; border-radius: var(--radius-capsule, 2.125rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-standard, #0f0f0f); font: inherit; font-size: var(--text-body-sm, .875rem); font-weight: var(--type-weight-semibold, 500); cursor: pointer; }
-${R} [data-el-button]:hover { background: var(--affordance-subtle-hover, #f1f1f2); }
+${R} a[data-el-linear-preview] ~ [data-el-button]:hover { background: var(--affordance-subtle-hover, #f1f1f2); }
 /* Primary action: .buzz-button[data-variant="prominent"]. */
 ${R} [data-el-linear] .el-primary { background: var(--affordance-prominent, #0f0f0f) !important; color: var(--text-on-prominent, #fff) !important; font-weight: var(--type-weight-semibold, 500); }
 ${R} [data-el-linear] .el-primary:hover:not(:disabled) { background: var(--affordance-prominent, #0f0f0f) !important; opacity: .88; }
@@ -593,7 +596,7 @@ ${R} a[data-el-linear-preview]:focus-visible { outline: 2px solid var(--border-f
 ${R} a[data-el-linear-preview] small { font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333); color: var(--text-subtle, #525252); }
 ${R} a[data-el-linear-preview] strong { font-weight: var(--type-weight-semibold, 500); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 ${R} a[data-el-linear-preview] .el-preview-heading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1, .25rem) var(--space-2, .5rem); }
-${R} a[data-el-linear-preview] [data-el-badge] { min-height: 0; padding: 0 var(--space-1h, .375rem); background: var(--surface-panel, #fff); font-weight: var(--type-weight-semibold, 500); }
+${R} a[data-el-linear-preview] [data-el-badge] { align-self: center; min-height: 0; padding: 0 var(--space-1h, .375rem); background: var(--surface-panel, #fff); font-weight: var(--type-weight-semibold, 500); }
 @media (prefers-reduced-motion: reduce) { ${R} :is([data-el-linear], a[data-el-linear-preview]), ${R} :is([data-el-linear], a[data-el-linear-preview]) * { transition: none !important; } }
 `;
 

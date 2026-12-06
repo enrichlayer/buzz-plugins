@@ -1,29 +1,37 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { graphqlRequest, host, present } from "./helpers.ts";
+import type { Variables } from "./helpers.ts";
+import type { ComponentType } from "react";
 import {
   apply, applyIssueChanges, BROWSE_ISSUE_LIMIT, highlightParts, instantSearch, moreFromLinear, parseTeamToken, readSavedViews,
   SAVED_VIEWS_MAX, SAVED_VIEWS_MAX_CHARS, SAVED_VIEWS_STORAGE, SEARCH_DEBOUNCE_MS, SYNC_INTERVAL_MS, FULL_REFRESH_MS, VISIBLE_SYNC_MS,
   syncedLabel, writeSavedViews,
-} from "../plugin.js";
+} from "./plugin.ts";
 
 const KEY = "lin_api_test";
 const minute = 60_000;
-const state = (name, type) => ({ id: name, name, type, position: 0 });
+const state = (name: string, type: string) => ({ id: name, name, type, position: 0 });
 const todo = state("Todo", "unstarted");
 const done = state("Done", "completed");
 const growth = { id: "team-g", key: "GRO", name: "Growth" };
 const other = { id: "team-o", key: "OPS", name: "Ops" };
-const issue = (n, title, extra = {}) => ({
+/** An issue as Linear's queries select it (the plugin's Issue). */
+type Issue = Parameters<typeof applyIssueChanges>[0][number];
+// An issue as the test writes it: the fields the plugin reads; project and labels only where a test sets them.
+const issue = (n: number, title: string, extra = {}): Issue => ({
   id: `id-${n}`, identifier: `GRO-${n}`, title, url: `https://linear.app/el/issue/GRO-${n}`,
   updatedAt: new Date(Date.now() - n * minute).toISOString(), sortOrder: n, priorityLabel: "No priority",
   state: todo, team: growth, assignee: { id: "me", displayName: "Me" }, ...extra,
-});
+}) as Issue;
+
 const memoryStorage = () => {
-  const data = new Map();
-  return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)), removeItem: (k) => data.delete(k), data };
+  const data = new Map<string, string>();
+  return { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: unknown) => data.set(k, String(v)), removeItem: (k: string) => data.delete(k), data };
 };
 
 test("instantSearch: identifier exact > title prefix > word match > anywhere; accents and case ignored; labels, project, assignee", () => {
@@ -87,13 +95,13 @@ test("Saved views: versioned, owned by the key, corrupt data reads empty, at mos
   const read = readSavedViews(storage, KEY);
   assert.equal(read.views["team:t6"].issues.length, BROWSE_ISSUE_LIMIT);
   assert.equal(read.viewerId, "me");
-  assert.ok(storage.getItem(SAVED_VIEWS_STORAGE).length <= SAVED_VIEWS_MAX_CHARS);
+  assert.ok(present(storage.getItem(SAVED_VIEWS_STORAGE)).length <= SAVED_VIEWS_MAX_CHARS);
   // Over the size cap, the least recently used views are dropped until it fits.
   const big = Array.from({ length: BROWSE_ISSUE_LIMIT }, (_, n) => issue(n, "x".repeat(900)));
   const heavy = writeSavedViews(storage, KEY, { viewerId: "me", teams: null,
     views: Object.fromEntries(Array.from({ length: 4 }, (_, n) => [`team:h${n}`, { issues: big, syncedAt: 1, fullAt: 1, usedAt: n }])) });
   assert.ok(Object.keys(heavy.views).length < 4 && heavy.views["team:h3"]);
-  assert.ok(storage.getItem(SAVED_VIEWS_STORAGE).length <= SAVED_VIEWS_MAX_CHARS);
+  assert.ok(present(storage.getItem(SAVED_VIEWS_STORAGE)).length <= SAVED_VIEWS_MAX_CHARS);
   // A full storage drops views instead of throwing.
   const full = { ...memoryStorage(), setItem() { throw new Error("QuotaExceededError"); } };
   assert.doesNotThrow(() => writeSavedViews(full, KEY, { viewerId: "", teams: null, views: { mine: { issues: [issue(1, "a")], syncedAt: 1, fullAt: 1, usedAt: 1 } } }));
@@ -107,16 +115,25 @@ test("syncedLabel: just now, minutes, hours, days", () => {
   assert.equal(syncedLabel(now - 2 * 24 * 60 * minute, now), "updated 2 d ago");
 });
 
+/** A response the fake hands back as it is (a rate limit, for example). */
+type Response = Readonly<{ status: number; body: string }>;
+/** What a test sets on the fake Linear: the assigned issues, the server search, the sync's changes, and holding every read. */
+type FakeLinearOptions = {
+  mine?: readonly Issue[];
+  search?: (term: string | undefined) => readonly Issue[] | Error;
+  changes?: (variables: Variables) => (readonly Issue[] & Readonly<{ status?: undefined }>) | Response;
+  hold?: boolean;
+};
 // A fake Linear: the page's reads, the server search and the sync's changed-issues read.
-function fakeLinear({ mine = [], search = () => [], changes = () => [], hold = false } = {}) {
-  const requests = [];
-  const reply = (data) => ({ status: 200, body: JSON.stringify({ data }) });
-  const page = (nodes) => ({ nodes, pageInfo: { hasNextPage: false, endCursor: null } });
-  async function request({ body }) {
-    const { query, variables } = JSON.parse(body);
-    const name = /^\s*(?:query|mutation) (\w+)/.exec(query)[1];
+function fakeLinear({ mine = [], search = () => [], changes = () => [], hold = false }: FakeLinearOptions = {}) {
+  const requests: Readonly<{ name: string; variables: Variables }>[] = [];
+  const reply = (data: unknown) => ({ status: 200, body: JSON.stringify({ data }) });
+  const page = (nodes: unknown) => ({ nodes, pageInfo: { hasNextPage: false, endCursor: null } });
+  async function request({ body }: { body: string }) {
+    const { query, variables } = graphqlRequest(body);
+    const name = present(/^\s*(?:query|mutation) (\w+)/.exec(query))[1];
     requests.push({ name, variables });
-    if (hold) return new Promise(() => {});
+    if (hold) return new Promise<Response>(() => {});
     switch (name) {
       case "WorkflowStates": return reply({ viewer: { teams: { nodes: [{ id: "team-g" }] } },
         teams: { nodes: [{ ...growth, states: { nodes: [todo, done] } }, { ...other, states: { nodes: [todo, done] } }] } });
@@ -133,62 +150,63 @@ function fakeLinear({ mine = [], search = () => [], changes = () => [], hold = f
       default: return reply({});
     }
   }
-  return { request, requests, named: (name) => requests.filter((item) => item.name === name) };
+  return { request, requests, named: (name: string) => requests.filter((item) => item.name === name) };
 }
 
-function setup(t, api, { saved } = {}) {
+function setup(t: TestContext, api: ReturnType<typeof fakeLinear>, { saved }: { saved?: Parameters<typeof writeSavedViews>[2] } = {}) {
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   // React's old-browser input polyfill (React loaded before this window) listens with attachEvent.
   Object.assign(window.HTMLElement.prototype, { attachEvent() {}, detachEvent() {} });
   localStorage.setItem("enrichlayer.linear.api-key.v1", KEY);
   if (saved) writeSavedViews(localStorage, KEY, saved);
-  const disposers = [];
-  let page;
-  apply({ react: React, pages: { register: (value) => { page = value; } }, panels: { register() {} }, host: { request: api.request },
-    effect: (setupEffect) => { const dispose = setupEffect(); if (typeof dispose === "function") disposers.push(dispose); } });
-  let root = null;
+  const disposers: (() => void)[] = [];
+  let page: Readonly<{ component: ComponentType<Readonly<Record<string, unknown>>> }> | undefined;
+  apply(host({ react: React, pages: { register: (value: typeof page) => { page = value; } }, panels: { register() {} }, host: { request: api.request },
+    effect: (setupEffect: () => void | (() => void)) => { const dispose = setupEffect(); if (typeof dispose === "function") disposers.push(dispose); } }));
+  let root: ReturnType<typeof createRoot> | null = null;
   const deactivate = () => { for (const dispose of disposers.splice(0)) dispose(); };
   t.after(async () => {
-    if (root) await React.act(() => root.unmount());
+    if (root) { const mounted = root; await React.act(() => mounted.unmount()); }
     deactivate();
     window.close();
-    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[name];
+    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, name);
   });
   return {
     deactivate,
     async open() {
-      root = createRoot(document.querySelector("main"));
-      await React.act(async () => root.render(React.createElement(page.component, {})));
+      const mounted = createRoot(present(document.querySelector("main")));
+      root = mounted;
+      await React.act(async () => mounted.render(React.createElement(present(page).component, {})));
     },
   };
 }
 
 const flush = async (ms = 0) => React.act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
-async function settle(condition, label, tries = 40) {
+async function settle(condition: () => unknown, label: string, tries = 40) {
   for (let i = 0; i < tries && !condition(); i += 1) await flush();
-  assert.ok(condition(), `${label}: ${document.querySelector("main").textContent.slice(0, 400)}`);
+  assert.ok(condition(), `${label}: ${present(document.querySelector("main")).textContent.slice(0, 400)}`);
 }
-function type(value) {
-  const input = document.querySelector("input[type=search]");
+function type(value: string) {
+  const input = present(document.querySelector<HTMLInputElement>("input[type=search]"));
   // React was loaded before this jsdom window existed, so it notices typed text through its keyup polyfill.
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+  const setter = present(present(Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")).set);
   input.focus();
   setter.call(input, value);
   input.dispatchEvent(new window.Event("input", { bubbles: true }));
   input.dispatchEvent(new window.Event("keyup", { bubbles: true }));
 }
-const rowIds = (root = document) => [...root.querySelectorAll(".el-issue-row")].map((row) => row.dataset.openIssue);
+const rowIds = (root: ParentNode = document) => [...root.querySelectorAll<HTMLElement>(".el-issue-row")].map((row) => row.dataset.openIssue);
 const more = () => document.querySelector("[aria-label='More from Linear']");
-const savedView = (name, issues, at = Date.now()) => ({ viewerId: "me", teams: null, views: { [name]: { issues, syncedAt: at, fullAt: at, usedAt: at } } });
+const savedView = (name: string, issues: Issue[], at = Date.now()): Parameters<typeof writeSavedViews>[2] => ({ viewerId: "me", teams: null, views: { [name]: { issues, syncedAt: at, fullAt: at, usedAt: at } } });
 
 test("Page: the saved copy paints in the first frame, before Linear answers, with its freshness", async (t) => {
   const api = fakeLinear({ hold: true });
   const { open } = setup(t, api, { saved: savedView("mine", [issue(1, "Saved one"), issue(2, "Saved two")], Date.now() - 2 * minute) });
   await open();
   assert.deepEqual(rowIds(), ["id-1", "id-2"]);
-  assert.match(document.querySelector(".el-section-title").textContent, /2 issues · Syncing…/);
-  assert.ok(!/Loading from Linear/.test(document.querySelector("main").textContent));
+  assert.match(present(document.querySelector(".el-section-title")).textContent, /2 issues · Syncing…/);
+  assert.ok(!/Loading from Linear/.test(present(document.querySelector("main")).textContent));
 });
 
 test("Page: typing filters saved issues at once with highlights; Linear is searched after a pause, the earlier keystroke dropped", async (t) => {
@@ -202,21 +220,21 @@ test("Page: typing filters saved issues at once with highlights; Linear is searc
   assert.deepEqual(rowIds(), ["id-2", "id-1"], "instant, title prefix first");
   assert.deepEqual([...document.querySelectorAll("mark.el-match")].map((mark) => mark.textContent), ["Billing", "billing"]);
   assert.equal(api.named("Search").length, 0, "not before the pause");
-  assert.match(document.querySelector("main").textContent, /Searching Linear…/);
+  assert.match(present(document.querySelector("main")).textContent, /Searching Linear…/);
   await flush(SEARCH_DEBOUNCE_MS + 50);
   await settle(() => more(), "more from Linear");
   assert.deepEqual(api.named("Search").map((item) => item.variables.term), ["billing"], "the earlier keystroke never asked Linear");
-  assert.deepEqual(rowIds(more()), ["id-77"], "only the issue not already shown, once");
+  assert.deepEqual(rowIds(present(more())), ["id-77"], "only the issue not already shown, once");
   assert.deepEqual(rowIds().slice(0, 2), ["id-2", "id-1"], "the instant results stay");
-  assert.ok(!/Searching Linear…/.test(document.querySelector("main").textContent));
-  assert.ok(more().closest(".el-issue-list"), "a group in the same list, not a popup");
+  assert.ok(!/Searching Linear…/.test(present(document.querySelector("main")).textContent));
+  assert.ok(present(more()).closest(".el-issue-list"), "a group in the same list, not a popup");
   assert.equal(document.querySelectorAll(".el-issue-list").length, 1);
   // The board shows the same results in its lanes, with More from Linear as one more lane.
   const board = [...document.querySelectorAll("button")].find((button) => button.textContent === "Board");
-  await React.act(async () => board.click());
+  await React.act(async () => present(board).click());
   await settle(() => document.querySelector("[aria-label='Linear kanban board'] [aria-label='More from Linear']"), "board lane");
-  assert.deepEqual([...more().querySelectorAll("[data-open-issue]")].map((button) => button.dataset.openIssue), ["id-77"]);
-  assert.deepEqual([...document.querySelectorAll("[data-linear-state] [data-open-issue]")].map((button) => button.dataset.openIssue).sort(), ["id-1", "id-2"]);
+  assert.deepEqual([...present(more()).querySelectorAll<HTMLElement>("[data-open-issue]")].map((button) => button.dataset.openIssue), ["id-77"]);
+  assert.deepEqual([...document.querySelectorAll<HTMLElement>("[data-linear-state] [data-open-issue]")].map((button) => button.dataset.openIssue).sort(), ["id-1", "id-2"]);
 });
 
 test("Page: Enter searches Linear at once; a failure keeps the instant results with a quiet line", async (t) => {
@@ -225,8 +243,8 @@ test("Page: Enter searches Linear at once; a failure keeps the instant results w
   await open();
   await settle(() => rowIds().length === 1, "loaded");
   await React.act(async () => type("fix"));
-  await React.act(async () => document.querySelector("form[role=search]").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
-  await settle(() => /Couldn't reach Linear; showing saved issues/.test(document.querySelector("main").textContent), "failure line", 10);
+  await React.act(async () => present(document.querySelector("form[role=search]")).dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+  await settle(() => /Couldn't reach Linear; showing saved issues/.test(present(document.querySelector("main")).textContent), "failure line", 10);
   assert.ok(api.named("Search").length >= 1);
   assert.deepEqual(rowIds(), ["id-1"]);
 });
@@ -241,12 +259,12 @@ test("Page: a repeated search shows Linear's cached answer at once and checks ag
   await settle(() => more(), "first answer");
   await React.act(async () => type(""));
   await React.act(async () => type("billing"));
-  assert.deepEqual(rowIds(more()), ["id-50"], "cached at once");
+  assert.deepEqual(rowIds(present(more())), ["id-50"], "cached at once");
   await flush(SEARCH_DEBOUNCE_MS + 50);
   await settle(() => api.named("Search").length === 2, "checked again");
 });
 
-async function syncSetup(t, api, saved) {
+async function syncSetup(t: TestContext, api: ReturnType<typeof fakeLinear>, saved: Parameters<typeof writeSavedViews>[2]) {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const harness = setup(t, api, { saved });
   const tick = async () => { t.mock.timers.tick(SYNC_INTERVAL_MS); for (let i = 0; i < 10; i++) await flush(); };
@@ -293,7 +311,7 @@ test("Sync: nothing is read while offline", async (t) => {
   const { tick } = await syncSetup(t, api, savedView("mine", [issue(1, "One")], Date.now() - minute));
   const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   Object.defineProperty(globalThis, "navigator", { value: { ...globalThis.navigator, onLine: false }, configurable: true, writable: true });
-  t.after(() => { if (original) Object.defineProperty(globalThis, "navigator", original); else delete globalThis.navigator; });
+  t.after(() => { if (original) Object.defineProperty(globalThis, "navigator", original); else Reflect.deleteProperty(globalThis, "navigator"); });
   await tick();
   assert.equal(api.named("SyncChanges").length, 0);
 });
@@ -305,7 +323,7 @@ test("Removing the Linear key clears the saved issues", async (t) => {
   await settle(() => [...document.querySelectorAll("button")].some((button) => button.textContent === "Remove key"), "key menu");
   assert.ok(localStorage.getItem(SAVED_VIEWS_STORAGE));
   const remove = [...document.querySelectorAll("button")].find((button) => button.textContent === "Remove key");
-  await React.act(async () => remove.click());
+  await React.act(async () => present(remove).click());
   await settle(() => !localStorage.getItem(SAVED_VIEWS_STORAGE), "saved issues cleared");
   assert.equal(readSavedViews(localStorage, KEY).views.mine, undefined);
   await flush(50); // The key field takes focus after removal.
@@ -326,22 +344,22 @@ test("Page: on My issues, typing OPS: turns into a team tag; local and Linear se
   await open();
   await settle(() => rowIds().length === 2 && document.querySelectorAll(".el-scope .el-menu-item").length === 3, "issues and teams loaded");
   const token = () => document.querySelector(".el-search-token");
-  const input = () => document.querySelector("input[type=search]");
+  const input = () => present(document.querySelector<HTMLInputElement>("input[type=search]"));
   await React.act(async () => type("XYZ: utm"));
   assert.equal(token(), null, "an unknown key stays text");
   assert.equal(input().value, "XYZ: utm");
   await React.act(async () => type(""));
   await React.act(async () => type("ops:"));
   assert.equal(token()?.getAttribute("aria-label"), "Team filter: Ops");
-  assert.equal(token().textContent, "Ops · OPS");
+  assert.equal(present(token()).textContent, "Ops · OPS");
   assert.equal(input().value, "");
-  assert.equal(document.querySelector(".el-search-field").htmlFor, input().id, "the field still labels the input");
+  assert.equal(present(document.querySelector<HTMLLabelElement>(".el-search-field")).htmlFor, input().id, "the field still labels the input");
   await React.act(async () => type("utm"));
   assert.deepEqual(rowIds(), ["id-2"], "only Ops issues, though My issues is the board");
-  assert.match(document.querySelector("[data-el-section-title]").textContent, /Results for “utm” in Ops/);
+  assert.match(present(document.querySelector("[data-el-section-title]")).textContent, /Results for “utm” in Ops/);
   await flush(SEARCH_DEBOUNCE_MS + 50);
   await settle(() => more(), "Linear's answer");
-  assert.deepEqual(api.named("Search").at(-1).variables, { term: "utm", filter: { team: { id: { eq: "team-o" } } } });
+  assert.deepEqual(present(api.named("Search").at(-1)).variables, { term: "utm", filter: { team: { id: { eq: "team-o" } } } });
   // Backspace at the start of the text removes the tag; elsewhere it edits the text.
   input().setSelectionRange(1, 1);
   await React.act(async () => input().dispatchEvent(new window.KeyboardEvent("keydown", { key: "Backspace", bubbles: true })));
@@ -355,25 +373,25 @@ test("Page: on My issues, typing OPS: turns into a team tag; local and Linear se
   await React.act(async () => type("GRO: utm"));
   assert.equal(token()?.getAttribute("aria-label"), "Team filter: Growth");
   assert.deepEqual(rowIds().filter((id) => id !== "id-30"), ["id-1"]);
-  await React.act(async () => document.querySelector("[aria-label='Remove team filter Growth']").click());
+  await React.act(async () => present(document.querySelector<HTMLElement>("[aria-label='Remove team filter Growth']")).click());
   assert.equal(token(), null);
   assert.equal(input().value, "utm");
   // A team board already searches only its team: a tag goes when the board changes, and "OPS:" stays text there.
   await React.act(async () => type(""));
   await React.act(async () => type("OPS:"));
   assert.ok(token());
-  const growthBoard = [...document.querySelectorAll(".el-scope .el-menu-item")].find((button) => button.textContent.includes("Growth"));
-  await React.act(async () => growthBoard.click());
+  const growthBoard = [...document.querySelectorAll<HTMLElement>(".el-scope .el-menu-item")].find((button) => String(button.textContent).includes("Growth"));
+  await React.act(async () => present(growthBoard).click());
   assert.equal(token(), null, "the tag goes on a team board");
   await React.act(async () => type("OPS: utm"));
   assert.equal(token(), null, "stays text on a team board");
   assert.equal(input().value, "OPS: utm");
-  assert.match(document.querySelector("[data-el-section-title]").textContent, /Results for “OPS: utm” in Growth/);
+  assert.match(present(document.querySelector("[data-el-section-title]")).textContent, /Results for “OPS: utm” in Growth/);
 });
 
 test("Visible page: syncs every 10 seconds and at once on focus or visibility; a new issue arrives in place, marked", async (t) => {
   const fresh = issue(90, "Created a second ago", { updatedAt: new Date().toISOString() });
-  let changes = [];
+  let changes: Issue[] = [];
   const api = fakeLinear({ mine: [issue(1, "One"), issue(2, "Two")], changes: () => changes });
   t.mock.timers.enable({ apis: ["setInterval"] });
   const { open } = setup(t, api, { saved: savedView("mine", [issue(1, "One"), issue(2, "Two")]) });
@@ -384,10 +402,10 @@ test("Visible page: syncs every 10 seconds and at once on focus or visibility; a
   t.mock.timers.tick(VISIBLE_SYNC_MS);
   await settle(() => rowIds().includes("id-90"), "the new issue");
   assert.equal(syncs(), 1);
-  const row = document.querySelector("[data-open-issue='id-90']");
+  const row = present(document.querySelector<HTMLElement>("[data-open-issue='id-90']"));
   assert.equal(row.dataset.arrived, "true", "marked as new");
   assert.ok(row.closest("[aria-label^='Todo']"), "in its own group");
-  assert.equal(document.querySelector("[data-open-issue='id-1']").dataset.arrived, undefined);
+  assert.equal(present(document.querySelector<HTMLElement>("[data-open-issue='id-1']")).dataset.arrived, undefined);
   // Hidden: the 10-second sync waits.
   Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
   t.mock.timers.tick(VISIBLE_SYNC_MS);
