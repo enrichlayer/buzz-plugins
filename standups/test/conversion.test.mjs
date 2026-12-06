@@ -201,7 +201,8 @@ test("apply: registrations, host surface, version announcement, stylesheet and o
   assert.equal(document.head.children.length, headBefore + 1);
   const sheet = document.head.lastElementChild;
   assert.equal(sheet.tagName, "STYLE");
-  const shared = readFileSync(new URL("../../shared/buzz-components.css", import.meta.url), "utf8");
+  // Standups' copy of the shared component styles, scoped to its root (src/standard.json, buzzComponentsRoot).
+  const shared = readFileSync(new URL("../src/standard/buzz-components.css", import.meta.url), "utf8");
   const at = sheet.textContent.indexOf(shared);
   const base = sheet.textContent.indexOf("\n.el-roster {");
   const native = sheet.textContent.indexOf("\n:root:root:root:root:root :is(.el-roster,");
