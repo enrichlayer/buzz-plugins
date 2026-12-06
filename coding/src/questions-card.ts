@@ -254,8 +254,7 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
       const answer = Object.fromEntries(prompt.questions.map((question): [string, string[]] => [question.id, answerFor(question)]));
       void submit(answer);
     };
-    // React's keyboard event has no isComposing: read as Buzz gives it, it is always undefined here.
-    const onKeyDown = (event: KeyboardEvent<HTMLElement> & { isComposing?: boolean }) => {
+    const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
       if (disabled || event.altKey) return;
       // A keydown in the card targets an element in it (the DOM types any event's target as EventTarget).
       const target = event.target as HTMLElement;
@@ -269,7 +268,7 @@ export function createQuestionCard(React: typeof ReactNamespace, { icon }: Quest
         return;
       }
       if (event.key === "Enter") {
-        if (!event.shiftKey && !event.isComposing && complete && (event.metaKey || event.ctrlKey)) {
+        if (!event.shiftKey && !event.nativeEvent.isComposing && complete && (event.metaKey || event.ctrlKey)) {
           event.preventDefault();
           submitIfReady();
         }

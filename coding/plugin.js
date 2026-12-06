@@ -3700,7 +3700,7 @@ function createQuestionCard(React, { icon } = {}) {
 				return;
 			}
 			if (event.key === "Enter") {
-				if (!event.shiftKey && !event.isComposing && complete && (event.metaKey || event.ctrlKey)) {
+				if (!event.shiftKey && !event.nativeEvent.isComposing && complete && (event.metaKey || event.ctrlKey)) {
 					event.preventDefault();
 					submitIfReady();
 				}
