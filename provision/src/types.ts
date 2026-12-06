@@ -31,13 +31,6 @@ export type AgentTypeEntry = string | Readonly<{ key?: unknown }> | null | undef
  */
 export type NativeInvoke = (command: string, args?: Readonly<Record<string, unknown>>) => Promise<unknown>;
 
-declare global {
-  interface Window {
-    /** The desktop app's Tauri bridge; absent in the browser build. */
-    __TAURI_INTERNALS__?: Readonly<{ invoke?: NativeInvoke }>;
-  }
-}
-
 /** A role that already has an identity: the agent found for it, and whether its stored type differs from the resolved one. */
 export type ReadyRole = Readonly<{ role: TeamRole; agent: AgentSummary; mismatch: boolean }>;
 

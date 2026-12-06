@@ -1,4 +1,5 @@
 // The desktop app's native agent store: list, create and retype agents through Tauri's invoke.
+import { fieldOf, hasFields } from "./standard/json";
 import { planProvisioning } from "./team";
 import type { AgentSummary, NativeInvoke, ProvisionResult, ProvisionRow, TeamRole } from "./types";
 
@@ -6,10 +7,12 @@ const SET_TYPE = "app_agent_set_type";
 const CREATE = "app_agent_create";
 const LIST = "app_agent_list";
 
-/** The main window's Tauri invoke, or undefined outside the desktop app. */
+/** The main window's Tauri invoke (`window.__TAURI_INTERNALS__.invoke`), or undefined outside the desktop app. */
 export function nativeInvoke(): NativeInvoke | undefined {
-  const internals = globalThis.window?.__TAURI_INTERNALS__;
-  return typeof internals?.invoke === "function" ? internals.invoke.bind(internals) : undefined;
+  const internals = fieldOf(globalThis.window, "__TAURI_INTERNALS__");
+  if (!hasFields(internals) || typeof internals.invoke !== "function") return undefined;
+  // Tauri's bridge is untyped: its invoke takes a command and its arguments and resolves with the command's result.
+  return internals.invoke.bind(internals) as NativeInvoke;
 }
 
 /**

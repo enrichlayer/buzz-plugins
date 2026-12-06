@@ -1,7 +1,9 @@
 // The Provision page: check the team's agents in the selected community, create the missing ones, repair stored types.
-import type { Context, JsonValue, Navigation, Page } from "@buzz/author";
+import type { Context, Navigation, Page } from "@buzz/author";
 import type { ComponentProps } from "react";
 import { nativeInvoke, provisionTeam, repairType } from "./native";
+import { messageOf } from "./standard/errors";
+import { fieldOf } from "./standard/json";
 import { BUZZ_COMPONENT_CSS, PROVISION_CSS } from "./styles";
 import { TEAM_SPEC, relayKey, resolveAgentType, targetFromSnapshot } from "./team";
 import type { ProvisionResult, ProvisionRow, Target, TeamRole } from "./types";
@@ -21,16 +23,19 @@ type TableRow = Omit<ProvisionRow, "state"> & Readonly<{ state: ProvisionRow["st
 /** One agent's type repair, keyed by its public key. */
 type RepairState = Readonly<{ busy?: boolean; fixed?: boolean; error?: string }>;
 
-/** `params?.role` for a page route's JSON params. */
-function routeRole(params: JsonValue | undefined): unknown {
-  return typeof params === "object" && params !== null && "role" in params ? params.role : undefined;
+/** A thrown value as the page shows it: its message when it has one (even an empty one), else the value itself. */
+function thrownText(error: unknown): string {
+  return String(messageOf(error) ?? error);
 }
 
-/** `error?.message`: the message an Error (or any object with one) carries. */
-function errorMessage(error: unknown): unknown {
-  return ((typeof error === "object" && error !== null) || typeof error === "function") && "message" in error
-    ? error.message
-    : undefined;
+/** A role still to create: its identity is missing, or creating it failed. */
+function toCreate(row: ProvisionRow): boolean {
+  return row.state === "missing" || row.state === "failed";
+}
+
+/** The noun for a count: plural unless the count is 1. */
+function plural(count: number, noun: string): string {
+  return count === 1 ? noun : `${noun}s`;
 }
 
 export function apply(ctx: Context) {
@@ -42,11 +47,11 @@ export function apply(ctx: Context) {
     title: "Provision",
     primary: true,
     layout: "workspace",
-    route: { version: 1, validate: (params) => TEAM_SPEC.some(role => role.role === routeRole(params)) },
+    route: { version: 1, validate: (params) => TEAM_SPEC.some(role => role.role === fieldOf(params, "role")) },
     component: function ProvisionPage({ navigation }: PageProps = {}) {
       const opened = navigation?.target;
       const requestedRole = TEAM_SPEC.find(
-        role => role.role === routeRole((opened && "route" in opened ? opened.route : undefined)?.params),
+        role => role.role === fieldOf((opened && "route" in opened ? opened.route : undefined)?.params, "role"),
       );
       const roleRow = React.useRef<HTMLTableRowElement>(null);
       const [report, setReport] = React.useState<Report | null>(null);
@@ -64,17 +69,17 @@ export function apply(ctx: Context) {
       const community = ctx.reflect.get("communityReader") as Context["communityReader"] | undefined;
       const getTarget = () => targetFromSnapshot(community?.snapshot?.(), relay);
       const target = getTarget();
-      const missing = (report?.rows ?? []).filter((row) => row.state === "missing" || row.state === "failed");
-      const created = (report?.rows ?? []).filter((row) => row.state === "created").length;
-      const present = (report?.rows ?? []).filter((row) => row.state === "present").length;
+      const reportRows = report?.rows ?? [];
+      const missing = reportRows.filter(toCreate);
+      const created = reportRows.filter((row) => row.state === "created").length;
+      const present = reportRows.filter((row) => row.state === "present").length;
       const rows = TEAM_SPEC.map(
         (role): TableRow => report?.rows?.find((row) => row.role === role.role) ?? { ...role, state: "Not checked" },
       );
 
       React.useEffect(() => {
         if (!report?.target?.owner || !report.target.relay || !report.observedAt) return;
-        const unresolved = (report.rows ?? []).filter(row => ["missing", "failed"].includes(row.state) ||
-          row.mismatch);
+        const unresolved = reportRows.filter(row => toCreate(row) || row.mismatch);
         const unavailable = !report.rows?.length || !report.agentType;
         const observation = {
           state: unavailable ? "unavailable" : unresolved.length ? "attention" : "ready",
@@ -125,7 +130,7 @@ export function apply(ctx: Context) {
           });
           setRepairs({});
         } catch (error) {
-          setReport({ error: String(errorMessage(error) ?? error), target: selected, observedAt: Date.now() });
+          setReport({ error: thrownText(error), target: selected, observedAt: Date.now() });
         } finally {
           action.current = false;
           setBusy("");
@@ -133,13 +138,16 @@ export function apply(ctx: Context) {
       }
 
       // Repair state is kept per key as written; a row without a public key reads the entry "undefined", as before.
+      const repairOf = (pubkey: string | undefined) => repairs[String(pubkey)];
+      const setRepair = (pubkey: string | undefined, state: RepairState) =>
+        setRepairs((current) => ({ ...current, [String(pubkey)]: state }));
       async function repair(pubkey: string | undefined) {
-        setRepairs((current) => ({ ...current, [String(pubkey)]: { busy: true } }));
+        setRepair(pubkey, { busy: true });
         try {
           await repairType({ invoke: nativeInvoke(), pubkey, agentType });
-          setRepairs((current) => ({ ...current, [String(pubkey)]: { fixed: true } }));
+          setRepair(pubkey, { fixed: true });
         } catch (error) {
-          setRepairs((current) => ({ ...current, [String(pubkey)]: { error: String(errorMessage(error) ?? error) } }));
+          setRepair(pubkey, { error: thrownText(error) });
         }
       }
       async function configureAgents() {
@@ -157,24 +165,26 @@ export function apply(ctx: Context) {
                 "Buzz could not open Agents.",
             );
         } catch (error) {
-          setNavigationError(String(errorMessage(error) || error));
+          setNavigationError(String(messageOf(error) || error));
         }
       }
       // Progress shows in the caption, the page's one status line; button labels never change while busy.
       const caption = busy === "check" ? "Checking team…" : busy === "create" ? "Creating agents…" : created
-        ? `${created} agent${created === 1 ? "" : "s"} created${present ? ` · ${present} already present` : ""}`
+        ? `${created} ${plural(created, "agent")} created${present ? ` · ${present} already present` : ""}`
         : present === TEAM_SPEC.length
           ? `All ${present} agents already present`
           : missing.length
             ? `${present} present · ${missing.length} to create`
             : "";
       const matching = rows.find((row) => row.pubkey && row.pubkey === repairKey);
-      const feedback = (key: string | undefined) =>
-        repairs[String(key)]?.error
-          ? h("span", { role: "alert" }, repairs[String(key)]?.error)
-          : repairs[String(key)]?.fixed
+      const feedback = (key: string | undefined) => {
+        const state = repairOf(key);
+        return state?.error
+          ? h("span", { role: "alert" }, state.error)
+          : state?.fixed
             ? h("span", { role: "status" }, "Type fixed")
             : null;
+      };
       return h(
         "section",
         { "data-el-provision": "", "data-el-page-stack": "", "aria-label": "Provision" },
@@ -242,7 +252,7 @@ export function apply(ctx: Context) {
                 "data-testid": "provision-run",
                 onClick: () => run(false),
               },
-              `Create ${missing.length} missing agent${missing.length === 1 ? "" : "s"}`,
+              `Create ${missing.length} missing ${plural(missing.length, "agent")}`,
             ),
           (created > 0 || present > 0) &&
             // Widened, not narrowed: the SDK types ctx.navigation as always there, and the page checks, as before.
@@ -292,12 +302,12 @@ export function apply(ctx: Context) {
                 h(
                   "td",
                   null,
-                  repairs[String(row.pubkey)]?.fixed
+                  repairOf(row.pubkey)?.fixed
                     ? agentType
                     : row.type || (row.state === "created" || row.state === "present" ? "Not reported" : "—"),
                   row.error && h("p", { role: "alert" }, row.error),
                   row.mismatch &&
-                    !repairs[String(row.pubkey)]?.fixed &&
+                    !repairOf(row.pubkey)?.fixed &&
                     h(
                       "button",
                       {
@@ -305,7 +315,7 @@ export function apply(ctx: Context) {
                         className: "type-repair",
                         "aria-label": `Fix type for ${row.name} to ${agentType}`,
                         "data-testid": `fix-type-${row.role}`,
-                        disabled: repairs[String(row.pubkey)]?.busy,
+                        disabled: repairOf(row.pubkey)?.busy,
                         onClick: () => repair(row.pubkey),
                       },
                       "Fix type",
@@ -342,7 +352,7 @@ export function apply(ctx: Context) {
               {
                 type: "button",
                 "data-testid": "repair-pubkey-run",
-                disabled: !agentType || repairs[repairKey]?.busy,
+                disabled: !agentType || repairOf(repairKey)?.busy,
                 onClick: () => {
                   const input = keyInput.current;
                   if (!input) return; // React sets the ref when it mounts the input, before this button can be pressed.
