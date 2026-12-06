@@ -233,7 +233,7 @@ test("Today panel: Vertical Int's managed roster from Control Panel, including a
   const root = view.container;
   assert.equal(root.querySelector("h2").textContent, "Saturday, December 5 (UTC)");
   assert.deepEqual(groups(root), [["Checked in · 2", "Bo Lind", "Ana Ruiz (you)"], ["Not yet · 1", "Cy Moss"]]);
-  const [bo, ana] = root.querySelectorAll("section[aria-label=\"Checked in\"] li > *");
+  const [bo, ana] = root.querySelectorAll("section[aria-label=\"Checked in\"] li > .el-today-row");
   assert.equal(bo.tagName, "DIV", "a check-in with no standup in the channel opens nothing");
   assert.equal(bo.querySelector(".el-today-blocker").getAttribute("aria-label"), "Blocker: Needs access");
   assert.equal(ana.tagName, "A");

@@ -5147,6 +5147,35 @@ var clock = (date, timeZone) => date.toLocaleTimeString([], {
 });
 /** A time as the roster shows it in a time zone: its clock time, after its day when that is not today there. */
 var rosterTime = (time, now, zone) => (day(time, zone) !== day(now, zone) ? day(time, zone) + " " : "") + clock(time, zone);
+/**
+* The channel's root posts by id as their authors left them: replies, quotes, forwards and workflow posts left out,
+* each edited by its author's latest edit and gone if its author deleted it; none from after now.
+*/
+function rootPosts(read, dailyId, now) {
+	const roots = /* @__PURE__ */ new Map();
+	const events = read.filter((e) => eventTag(e, "h") === dailyId && e.created_at * 1e3 <= +now);
+	for (const e of events) if ([9, 40002].includes(e.kind) && !e.tags.some((t) => [
+		"e",
+		"q",
+		"forward",
+		"auth",
+		"buzz:workflow",
+		"buzz:workflow-owner"
+	].includes(t[0]))) roots.set(e.id, e);
+	for (const e of events.sort((a, b) => a.created_at - b.created_at)) {
+		if (![5, 40003].includes(e.kind)) continue;
+		for (const [, id] of eventTags(e, "e")) {
+			const root = roots.get(id);
+			if (!root || root.pubkey !== e.pubkey) continue;
+			if (e.kind === 5) roots.delete(id);
+			else roots.set(id, {
+				...root,
+				content: e.content
+			});
+		}
+	}
+	return roots;
+}
 /** Whether a standups channel is Vertical Int's team-daily, whose roster comes from Control Panel. */
 var isManaged = (channel, scope) => channel.name === "team-daily" && /^(?:https|wss):\/\/verticalint\.communities\.buzz\.xyz\/?(?::[a-f0-9]{64})?$/.test(scope);
 /** The hook that reads a channel's roster, on the host ctx gives (its host service read only when a roster needs it). */
@@ -5203,28 +5232,7 @@ function rosterHook(ctx, ownPosts) {
 			};
 		}, [session]);
 		const now = /* @__PURE__ */ new Date();
-		const roots = /* @__PURE__ */ new Map();
-		const events = (history?.events ?? []).filter((e) => eventTag(e, "h") === dailyId && e.created_at * 1e3 <= +now);
-		for (const e of events) if ([9, 40002].includes(e.kind) && !e.tags.some((t) => [
-			"e",
-			"q",
-			"forward",
-			"auth",
-			"buzz:workflow",
-			"buzz:workflow-owner"
-		].includes(t[0]))) roots.set(e.id, e);
-		for (const e of events.sort((a, b) => a.created_at - b.created_at)) {
-			if (![5, 40003].includes(e.kind)) continue;
-			for (const [, id] of eventTags(e, "e")) {
-				const root = roots.get(id);
-				if (!root || root.pubkey !== e.pubkey) continue;
-				if (e.kind === 5) roots.delete(id);
-				else roots.set(id, {
-					...root,
-					content: e.content
-				});
-			}
-		}
+		const roots = rootPosts(history?.events ?? [], dailyId, now);
 		const [panel, setPanel] = useState(null);
 		const managedChannel = isManaged(channel, scope);
 		useEffect(() => {
@@ -5591,7 +5599,7 @@ ${S} .el-standups-empty { margin: var(--space-6, 1.5rem); }
 * with Buzz's light values as fallbacks. */
 var TODAY_PANEL_CSS = `
 /* Today panel: Buzz's Pinned panel body and member list (pins-panel.tsx, ChannelMembersDialog.module.css). */
-.el-today { box-sizing: border-box; display: flex; flex-direction: column; gap: var(--space-4, 1rem); height: 100%; min-height: 0; overflow-y: auto; padding: var(--space-3, .75rem) var(--space-1, .25rem) var(--space-6, 1.5rem); color: var(--text-standard, #0f0f0f); font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4285714285714286); }
+.el-today { position: relative; box-sizing: border-box; display: flex; flex-direction: column; gap: var(--space-4, 1rem); height: 100%; min-height: 0; overflow-y: auto; padding: var(--space-3, .75rem) var(--space-1, .25rem) var(--space-6, 1.5rem); color: var(--text-standard, #0f0f0f); font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4285714285714286); }
 .el-today :is(h2,h3,p,ul) { margin: 0; }
 .el-today ul { padding: 0; list-style: none; }
 .el-today-head { padding-inline: var(--space-control-inset, 1rem); }
@@ -5623,8 +5631,101 @@ var TODAY_PANEL_CSS = `
 .el-today-time time { white-space: nowrap; }
 .el-today-status { padding-inline: var(--space-control-inset, 1rem); color: var(--text-subtle, #525252); }
 .el-today-status[role=alert] { color: var(--text-danger, #a9252c); }
-@media (prefers-reduced-motion: reduce) { .el-today-row[href], .el-today-avatar .el-today-picture { transition: none; } }
+/* The week card on hover or focus: Buzz's preview card (components.css .buzz-preview-card): the popover surface and
+   shadow, the container radius, 18rem at most, never in the way of a click. */
+.el-today-week { position: absolute; z-index: 1; left: var(--space-2, .5rem); box-sizing: border-box; display: grid; gap: var(--space-2, .5rem); width: max-content; max-width: min(18rem, calc(100% - var(--space-4, 1rem))); padding: var(--space-3, .75rem) var(--space-4, 1rem); border: 1px solid transparent; border-radius: var(--radius-container, 1rem); background: var(--surface-popover, #ffffff); box-shadow: var(--shadow-popover, 0 0 0 1px rgba(0, 0, 0, 0.06), 0 2px 4px rgba(0, 0, 0, 0.04), 0 12px 32px -4px rgba(0, 0, 0, 0.14)); color: var(--text-standard, #0f0f0f); font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); pointer-events: none; animation: el-today-week-in var(--duration-state, 150ms) var(--easing-state, ease); }
+.el-today-week-above { transform: translateY(-100%); }
+.el-today-week p { margin: 0; color: var(--text-subtle, #525252); }
+.el-today-week .el-today-week-head { color: var(--text-standard, #0f0f0f); }
+.el-today-week-head strong { font-weight: 500; }
+.el-today-days { display: grid; grid-template-columns: repeat(5, minmax(2rem, 1fr)); gap: var(--space-2, .5rem); margin: 0; padding: 0; list-style: none; text-align: center; }
+.el-today-days li { display: grid; justify-items: center; gap: var(--space-1, .25rem); color: var(--text-subtle, #525252); }
+.el-today-days .el-today-day-icon { width: 1rem; height: 1rem; }
+.el-today-days [data-el-state=in] .el-today-day-icon { color: var(--icon-success, #218358); }
+.el-today-days [data-el-state=open] .el-today-day-icon { color: var(--text-standard, #0f0f0f); }
+.el-today-days [data-el-state=future] .el-today-day-icon { color: var(--text-unavailable, #959595); }
+.el-today-days .el-today-day-blocker { width: var(--space-3, .75rem); height: var(--space-3, .75rem); color: var(--text-danger, #a9252c); }
+.el-today-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@keyframes el-today-week-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .el-today-row[href], .el-today-avatar .el-today-picture { transition: none; } .el-today-week { animation: none; } }
 `;
+// src/week.ts
+/** The Monday to Friday dates (YYYY-MM-DD) of the week to show at now, on this device: this week, or on a weekend the one just ended. */
+function weekDates(now) {
+	const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7, 12);
+	return [
+		0,
+		1,
+		2,
+		3,
+		4
+	].map((offset) => day(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + offset, 12)));
+}
+/** Unix seconds to read the week's posts from: that Monday's start here, less 26 hours for people up to a day ahead. */
+function weekSince(now) {
+	const [year, month, date] = weekDates(now)[0].split("-").map(Number);
+	return Math.floor(new Date(year, month - 1, date).getTime() / 1e3) - 93600;
+}
+/** The week's name, for example "Dec 1 to 5", or "Nov 29 to Dec 3" across a month. */
+function weekName(dates) {
+	const at = (date) => {
+		const [y, m, d] = date.split("-").map(Number);
+		return new Date(y, m - 1, d, 12);
+	};
+	const first = at(dates[0]), last = at(dates[4]);
+	const end = first.getMonth() === last.getMonth() ? String(last.getDate()) : last.toLocaleDateString([], {
+		month: "short",
+		day: "numeric"
+	});
+	return first.toLocaleDateString([], {
+		month: "short",
+		day: "numeric"
+	}) + " to " + end;
+}
+/**
+* One person's week from the channel's root posts (rootPosts): their keys, their time zone (undefined: this
+* device's), now, and where a read that hit its limit starts (its oldest post), before which a day with no standup is
+* unknown rather than missed. ownCheckIn is the viewer's own check-in delivered but not yet read (own-posts.ts).
+*/
+function personWeek(roots, keys, tz, dates, now, dailyId, readFrom, ownCheckIn) {
+	const today = day(now, tz);
+	const knownFrom = readFrom ? day(readFrom, tz) : void 0;
+	const mine = [...roots.values()].filter((event) => keys.includes(event.pubkey)).sort((a, b) => a.created_at - b.created_at);
+	return dates.map((date) => {
+		let standup, checkOut, blocker = "";
+		for (const event of mine) {
+			const time = /* @__PURE__ */ new Date(event.created_at * 1e3);
+			if (day(time, tz) !== date) continue;
+			if (event.content.trim() === "**Checked out**") {
+				checkOut = time;
+				continue;
+			}
+			if (!heading.test(event.content.trimStart().split("\n", 1)[0])) continue;
+			const parts = standupSections({
+				channelId: dailyId,
+				content: event.content
+			}, dailyId);
+			if (!parts) continue;
+			standup ??= event;
+			const answer = parts.find((p) => isBlockersTitle(p.title))?.lines.join(" ").trim();
+			if (answer) blocker = saysNoBlockers(answer) ? "" : answer.slice(0, 400);
+		}
+		return {
+			date,
+			state: !!standup || !!ownCheckIn && day(ownCheckIn, tz) === date ? "in" : date > today ? "future" : knownFrom && date <= knownFrom ? "unknown" : date === today ? "open" : "missed",
+			blocker,
+			standup,
+			checkOut
+		};
+	});
+}
+/** Days checked in, of the days so far that the read covers. */
+function weekCount(days) {
+	return {
+		checked: days.filter((d) => d.state === "in").length,
+		of: days.filter((d) => d.state !== "future" && d.state !== "unknown").length
+	};
+}
 // src/today-panel.ts
 /** The Today panel's target: what the composer action and a row's message link open beside the channel. */
 var TODAY_TARGET = "enrichlayer.standups:today";
@@ -5689,12 +5790,41 @@ function dayHeading({ managed, panel, now }) {
 		timeZone: "UTC"
 	}) + " (UTC)" : now.toLocaleDateString([], options);
 }
+/** Buzz's preview card timing (src/shared/design-system/ui/hoverIntent.ts:14, :23): shown after a 300 ms rest, hidden 75 ms after leaving. */
+var CARD_DELAY_MS = 300;
+var CARD_CLOSE_MS = 75;
+/** Each day state's icon (24px paths) and words. */
+var DAY_ICONS = {
+	in: "M20 6 9 17l-5-5",
+	missed: "M18 6 6 18 M6 6l12 12",
+	open: "M12 7v5l3 2 M21 12a9 9 0 11-18 0 9 9 0 0118 0z",
+	future: "M15 12a3 3 0 11-6 0 3 3 0 016 0z",
+	unknown: "M9.1 9a3 3 0 015.8 1c0 2-3 3-3 3 M12 17h.01"
+};
+var DAY_WORDS = {
+	in: "checked in",
+	missed: "did not check in",
+	open: "today, not checked in yet",
+	future: "still to come",
+	unknown: "unknown"
+};
+var BLOCKER_PATH = "M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z M12 9v4 M12 17h.01";
+/** A weekday's short name (Mon) for a date (YYYY-MM-DD). */
+var weekday = (date) => {
+	const [y, m, d] = date.split("-").map(Number);
+	return new Date(y, m - 1, d, 12).toLocaleDateString([], { weekday: "short" });
+};
+/** A week as words, for screen readers: its name, the count, and each day. */
+function weekWords(dates, days) {
+	const { checked, of } = weekCount(days);
+	return "This week, " + weekName(dates) + ": " + checked + " of " + of + " days. " + days.map((d) => weekday(d.date) + " " + DAY_WORDS[d.state] + (d.blocker ? ", reported a blocker" : "")).join(", ") + "." + (days.some((d) => d.state === "unknown") ? " Earlier days unknown." : "");
+}
 /** Registers the Today panel where Buzz has panels and a relay. */
 function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }) {
 	const panels = ctx.panels;
 	if (!ctx.relay || typeof panels?.register !== "function") return;
 	const React = ctx.react;
-	const { createElement: h, useEffect, useState } = React;
+	const { createElement: h, useEffect, useRef, useState } = React;
 	const frame = (...children) => h("div", { className: "el-today" }, ...children);
 	/** A person's 32px round picture, or their initial until it loads, and instead when there is none or it fails. */
 	function Avatar({ name, src }) {
@@ -5711,6 +5841,78 @@ function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }) {
 			onLoad: () => setState("loaded"),
 			onError: () => setState("failed")
 		}) : null);
+	}
+	/** The channel's posts this week (one read when the panel opens, again every minute and on a new message), or "unavailable". */
+	function useWeekRead(session, dailyId) {
+		const [read, setRead] = useState(null);
+		useEffect(() => {
+			let stopped = false, reading = false;
+			async function refresh() {
+				if (reading || stopped) return;
+				reading = true;
+				try {
+					const events = await session.read([{
+						kinds: [
+							9,
+							40002,
+							40003,
+							5
+						],
+						"#h": [dailyId],
+						since: weekSince(/* @__PURE__ */ new Date()),
+						limit: 500
+					}], { fresh: true });
+					const oldest = events.reduce((min, e) => Math.min(min, e.created_at), Infinity);
+					if (!stopped) setRead({
+						events,
+						readFrom: events.length >= 500 ? /* @__PURE__ */ new Date(oldest * 1e3) : void 0
+					});
+				} catch {
+					if (!stopped) setRead("unavailable");
+				} finally {
+					reading = false;
+				}
+			}
+			refresh();
+			const timer = setInterval(refresh, 6e4);
+			const unsubscribe = session.subscribeIncoming?.((messages) => {
+				if (messages.some((message) => message.channelId === dailyId)) refresh();
+			});
+			return () => {
+				stopped = true;
+				clearInterval(timer);
+				unsubscribe?.();
+			};
+		}, [session, dailyId]);
+		return read;
+	}
+	/** A person's week as the hover card draws it: the week's name and count, then Mon to Fri with icons. */
+	function WeekCard({ dates, days, outsideNote, place }) {
+		const count = days && weekCount(days);
+		return h("div", {
+			className: "el-today-week" + (place.above ? " el-today-week-above" : ""),
+			style: { top: place.top },
+			"aria-hidden": true
+		}, h("p", { className: "el-today-week-head" }, h("strong", null, weekName(dates)), count ? " · " + count.checked + " of " + count.of + " days" : null), days ? h("ol", { className: "el-today-days" }, days.map((d) => h("li", {
+			key: d.date,
+			"data-el-state": d.state
+		}, h("span", null, weekday(d.date)), h("svg", {
+			viewBox: "0 0 24 24",
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: 2,
+			strokeLinecap: "round",
+			strokeLinejoin: "round",
+			className: "el-today-day-icon"
+		}, h("path", { d: DAY_ICONS[d.state] })), d.blocker ? h("svg", {
+			viewBox: "0 0 24 24",
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: 2,
+			strokeLinecap: "round",
+			strokeLinejoin: "round",
+			className: "el-today-day-blocker"
+		}, h("path", { d: BLOCKER_PATH })) : null))) : h("p", null, "Loading this week…"), days?.some((d) => d.state === "unknown") ? h("p", null, "And earlier days unknown") : null, outsideNote ? h("p", null, "Check-ins made outside Buzz are not counted.") : null);
 	}
 	/** The panel's button in Buzz's channel header, on the standups channel only: pressed while the panel is open. */
 	function TodayLauncher({ context, pressed, toggle }) {
@@ -5783,6 +5985,11 @@ function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }) {
 	function TodayRoster({ session, channel, scope }) {
 		const roster = useRoster(session, channel, scope);
 		const [openError, setOpenError] = useState("");
+		const weekRead = useWeekRead(session, channel.id);
+		const [card, setCard] = useState(null);
+		const cardTimer = useRef(void 0);
+		const idPrefix = React.useId();
+		useEffect(() => () => clearTimeout(cardTimer.current), []);
 		const notice = rosterNotice(roster);
 		if (notice !== void 0) return status(notice);
 		const { rows, now, mine, partial } = roster;
@@ -5846,15 +6053,69 @@ function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }) {
 				}, h("time", { dateTime: first.toISOString() }, rosterTime(first, now)), last ? h(React.Fragment, null, " · Out ", h("time", { dateTime: last.toISOString() }, rosterTime(last, now))) : null) : null
 			];
 		}
-		function row(r) {
+		const dates = weekDates(now);
+		const roots = weekRead && weekRead !== "unavailable" ? rootPosts(weekRead.events, channel.id, now) : null;
+		const readFrom = weekRead && weekRead !== "unavailable" ? weekRead.readFrom : void 0;
+		const outsideNote = roster.managed && rows.some((r) => r.first && !r.checkInId);
+		const weekOf = (r) => roots && personWeek(roots, r.keys, r.tz, dates, now, channel.id, readFrom, !roster.managed && r === mine && r.first ? r.first : void 0);
+		/** Shows the card for a row, below it (above when the row is low in the panel), now or after Buzz's rest. */
+		function showCard(element, id, delay) {
+			clearTimeout(cardTimer.current);
+			const place = () => {
+				const panel = element.closest(".el-today");
+				if (!panel) return;
+				const above = element.getBoundingClientRect().bottom - panel.getBoundingClientRect().top > panel.clientHeight * .6;
+				setCard({
+					id,
+					above,
+					top: above ? element.offsetTop - 4 : element.offsetTop + element.offsetHeight + 4
+				});
+			};
+			if (delay) cardTimer.current = setTimeout(place, delay);
+			else place();
+		}
+		function hideCard(delay) {
+			clearTimeout(cardTimer.current);
+			if (delay) cardTimer.current = setTimeout(() => setCard(null), delay);
+			else setCard(null);
+		}
+		function row(r, index) {
 			const messageId = r.first ? r.checkInId : void 0;
+			const week = weekOf(r);
+			const describedBy = idPrefix + "week-" + index + "-" + (r.first ? "in" : "not");
+			const hover = {
+				"aria-describedby": week ? describedBy : void 0,
+				onMouseEnter: (event) => showCard(event.currentTarget, r.id, CARD_DELAY_MS),
+				onMouseLeave: () => hideCard(CARD_CLOSE_MS),
+				onFocus: (event) => showCard(event.currentTarget, r.id, 0),
+				onBlur: () => hideCard(0),
+				onKeyDown: (event) => {
+					if (event.key === "Escape" && card) {
+						event.stopPropagation();
+						hideCard(0);
+					}
+				}
+			};
 			return h("li", { key: r.id }, messageId ? h("a", {
 				className: "el-today-row",
 				href: messageHref(channel.id, messageId),
+				...hover,
 				onClick: (event) => {
 					open(event, r, messageId);
 				}
-			}, ...person(r)) : h("div", { className: "el-today-row" }, ...person(r)));
+			}, ...person(r)) : h("div", {
+				className: "el-today-row",
+				tabIndex: 0,
+				...hover
+			}, ...person(r)), week ? h("span", {
+				id: describedBy,
+				className: "el-today-sr"
+			}, weekWords(dates, week)) : null, card?.id === r.id ? h(WeekCard, {
+				dates,
+				days: week,
+				outsideNote,
+				place: card
+			}) : null);
 		}
 		const group = (title, people) => people.length > 0 && h("section", {
 			className: "el-today-group",

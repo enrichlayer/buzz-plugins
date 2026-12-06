@@ -1,0 +1,179 @@
+// The week card of the Today panel (src/week.ts, src/today-panel.ts): each person's Monday to Friday from the
+// channel's posts since Monday, by the roster's day rule, shown on hover or focus and described to screen readers.
+// Times are UTC on this device; people's own time zones come from their profiles.
+process.env.TZ = "UTC";
+import assert from "node:assert/strict";
+import { after, mock, test } from "node:test";
+import { JSDOM } from "jsdom";
+
+const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { url: "https://app.test/" });
+globalThis.window = dom.window;
+globalThis.document = dom.window.document;
+globalThis.localStorage = dom.window.localStorage;
+Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const RealDate = Date;
+let clockMs = RealDate.UTC(2026, 11, 9, 15, 0); // Wednesday, December 9
+globalThis.Date = class extends RealDate {
+  constructor(...args) { super(...(args.length ? args : [clockMs])); }
+  static now() { return clockMs; }
+};
+
+const React = (await import("react")).default;
+const { createRoot } = await import("react-dom/client");
+const { act } = React;
+const h = React.createElement;
+const plugin = await import("./plugin.js");
+
+const DAILY = "chan-daily";
+const VIEWER = "a".repeat(64);
+const SCOPE = "https://community.test:" + VIEWER;
+const nothing = () => () => {};
+const mounted = new Set();
+after(async () => { for (const root of mounted) await act(async () => root.unmount()); });
+
+const at = (day, hour, minute = 0) => RealDate.UTC(2026, 11, day, hour, minute) / 1000;
+const post = (id, pubkey, created_at, content = "**Today**\nShip\n\n**Blockers**\nNone") => ({ id, pubkey, kind: 9, created_at, content, tags: [["h", DAILY]] });
+const people = { [VIEWER]: { name: "Ana Ruiz" }, "pk-bo": { name: "Bo Lind" }, "pk-cy": { name: "Cy Moss" } };
+
+/** The Today panel for a session whose reads answer `posts` (both the roster's and the week's), once settled. */
+async function panel(posts, { profiles = people, scope = SCOPE, host = {} } = {}) {
+  const reads = [];
+  const profileMap = new Map(Object.entries(profiles));
+  const channels = { channels: [{ id: DAILY, name: "team-daily", members: Object.keys(profiles), viewerMembership: { joined: true } }] };
+  const session = { viewer: VIEWER, channels: { list: () => channels, subscribeList: nothing, ensureList() {} },
+    profiles: { subscribe: nothing, snapshot: () => profileMap, ensure: () => Promise.resolve() },
+    read: async (filters) => { reads.push(filters[0]); return posts; } };
+  const connection = { status: "ready", scope, session };
+  const registered = {};
+  plugin.apply({ react: React, effect: () => {}, host, relay: { subscribe: nothing, snapshot: () => connection },
+    conversation: { registerMessage() {}, registerAccessory() {}, ui: { Workspace: () => null } }, pages: { register() {} },
+    panels: { register: (p) => { registered[p.id] = p; }, requestOpen: () => true }, navigation: { open: async () => ({ status: "opened" }) } });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  mounted.add(root);
+  await act(async () => root.render(h(registered.today.component, { target: "enrichlayer.standups:today", close() {} })));
+  await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
+  return { container, reads, unmount: async () => { mounted.delete(root); await act(async () => root.unmount()); container.remove(); } };
+}
+/** Each person's week as screen readers hear it (the row's aria-describedby). */
+const described = (container) => Object.fromEntries([...container.querySelectorAll(".el-today-row")].map((row) =>
+  [row.querySelector(".el-today-name").textContent, container.querySelector("#" + CSS.escape(row.getAttribute("aria-describedby")))?.textContent]));
+const CSS = { escape: (id) => id.replace(/([^\w-])/g, "\\$1") };
+
+test("the week's read: the channel's posts since Monday (less 26 hours for people ahead), at most 500", async () => {
+  const view = await panel([]);
+  const week = view.reads.find((filter) => filter.limit === 500);
+  assert.deepEqual(week, { kinds: [9, 40002, 40003, 5], "#h": [DAILY], since: at(7, 0) - 26 * 3600, limit: 500 });
+  await view.unmount();
+});
+
+test("a Wednesday: checked in, missed, today open and days to come, with a blocker's red mark", async () => {
+  const view = await panel([
+    post("1", "pk-bo", at(7, 9)), post("2", "pk-bo", at(9, 9), "**Today**\nShip\n\n**Blockers**\nWaiting on review"),
+    post("3", VIEWER, at(8, 9)),
+  ]);
+  assert.deepEqual(described(view.container), {
+    "Bo Lind": "This week, Dec 7 to 11: 2 of 3 days. Mon checked in, Tue did not check in, Wed checked in, reported a blocker, Thu still to come, Fri still to come.",
+    "Ana Ruiz (you)": "This week, Dec 7 to 11: 1 of 3 days. Mon did not check in, Tue checked in, Wed today, not checked in yet, Thu still to come, Fri still to come.",
+    "Cy Moss": "This week, Dec 7 to 11: 0 of 3 days. Mon did not check in, Tue did not check in, Wed today, not checked in yet, Thu still to come, Fri still to come.",
+  });
+  await view.unmount();
+});
+
+test("a Monday morning: a post from a person's Sunday evening, in their time zone, is not Monday's", async () => {
+  clockMs = RealDate.UTC(2026, 11, 7, 9, 0);
+  try {
+    const profiles = { [VIEWER]: { name: "Ana Ruiz" }, "pk-bo": { name: "Bo Lind", tz: "America/Los_Angeles" } };
+    // 07:00 UTC on Monday is 23:00 on Sunday in Los Angeles.
+    const view = await panel([post("1", "pk-bo", at(7, 7)), post("2", VIEWER, at(7, 8))], { profiles });
+    assert.deepEqual(described(view.container), {
+      "Ana Ruiz (you)": "This week, Dec 7 to 11: 1 of 1 days. Mon checked in, Tue still to come, Wed still to come, Thu still to come, Fri still to come.",
+      "Bo Lind": "This week, Dec 7 to 11: 0 of 1 days. Mon today, not checked in yet, Tue still to come, Wed still to come, Thu still to come, Fri still to come.",
+    });
+    await view.unmount();
+  } finally { clockMs = RealDate.UTC(2026, 11, 9, 15, 0); }
+});
+
+test("a Friday night: where it is already Saturday, Friday is missed, not open", async () => {
+  clockMs = RealDate.UTC(2026, 11, 11, 23, 30);
+  try {
+    const profiles = { [VIEWER]: { name: "Ana Ruiz" }, "pk-bo": { name: "Bo Lind", tz: "Pacific/Kiritimati" } };
+    const view = await panel([], { profiles });
+    const words = described(view.container);
+    assert.match(words["Ana Ruiz (you)"], /0 of 5 days\. .* Fri today, not checked in yet\.$/);
+    assert.match(words["Bo Lind"], /0 of 5 days\. .* Fri did not check in\.$/);
+    await view.unmount();
+  } finally { clockMs = RealDate.UTC(2026, 11, 9, 15, 0); }
+});
+
+test("a Sunday shows the week that just ended, weekdays only", async () => {
+  clockMs = RealDate.UTC(2026, 11, 13, 12, 0);
+  try {
+    const view = await panel([post("1", "pk-bo", at(7, 9)), post("2", "pk-bo", at(9, 9)), post("3", "pk-bo", at(12, 9))]);
+    assert.equal(described(view.container)["Bo Lind"],
+      "This week, Dec 7 to 11: 2 of 5 days. Mon checked in, Tue did not check in, Wed checked in, Thu did not check in, Fri did not check in.");
+    await view.unmount();
+  } finally { clockMs = RealDate.UTC(2026, 11, 9, 15, 0); }
+});
+
+test("a week past the read limit: days before its oldest post are unknown, not missed", async () => {
+  // 500 posts by someone else from Tuesday noon on: Monday and Tuesday cannot be known for the others.
+  const busy = Array.from({ length: 500 }, (_, i) => post("x" + i, "pk-cy", at(8, 12) + i * 60, "chat"));
+  const view = await panel([...busy, post("1", "pk-bo", at(9, 9))]);
+  assert.equal(described(view.container)["Bo Lind"],
+    "This week, Dec 7 to 11: 1 of 1 days. Mon unknown, Tue unknown, Wed checked in, Thu still to come, Fri still to come. Earlier days unknown.");
+  await view.unmount();
+});
+
+test("the card shows after Buzz's rest on hover, at once on focus, and goes on leaving, blur and Escape, for both groups", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  try {
+    const view = await panel([post("1", "pk-bo", at(9, 9), "**Today**\nShip\n\n**Blockers**\nWaiting on review")]);
+    const [bo, ana] = view.container.querySelectorAll(".el-today-row");
+    assert.equal(bo.tagName, "A");
+    assert.equal(ana.tagName, "DIV");
+    assert.equal(ana.getAttribute("tabindex"), "0", "a Not yet row takes focus for its week");
+    const card = () => view.container.querySelector(".el-today-week");
+    await act(async () => bo.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })));
+    assert.equal(card(), null);
+    await act(async () => mock.timers.tick(300));
+    assert.equal(card().getAttribute("aria-hidden"), "true");
+    assert.equal(card().querySelector(".el-today-week-head").textContent, "Dec 7 to 11 · 1 of 3 days");
+    assert.deepEqual([...card().querySelectorAll("li")].map((d) => [d.textContent, d.dataset.elState, !!d.querySelector(".el-today-day-blocker")]),
+      [["Mon", "missed", false], ["Tue", "missed", false], ["Wed", "in", true], ["Thu", "future", false], ["Fri", "future", false]]);
+    await act(async () => bo.dispatchEvent(new window.MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })));
+    await act(async () => mock.timers.tick(75));
+    assert.equal(card(), null);
+    await act(async () => ana.focus());
+    assert.equal(card().querySelector(".el-today-week-head").textContent, "Dec 7 to 11 · 0 of 3 days");
+    await act(async () => ana.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    assert.equal(card(), null);
+    await act(async () => bo.focus());
+    assert.notEqual(card(), null);
+    await act(async () => bo.blur());
+    assert.equal(card(), null);
+    await view.unmount();
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("in Vertical Int's roster, the card says check-ins outside Buzz are not counted, only when someone checked in that way", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  try {
+    const scope = "https://verticalint.communities.buzz.xyz:" + VIEWER;
+    const roster = (rows) => ({ runCommand: async () => JSON.stringify({ channel: DAILY, date: "2026-12-09", rows }) });
+    const slack = await panel([], { scope, host: roster([{ id: "bo", keys: ["pk-bo"], name: "Bo Lind", first: at(9, 8) }]) });
+    await act(async () => slack.container.querySelector(".el-today-row").focus());
+    assert.equal(slack.container.querySelector(".el-today-week p:last-child").textContent, "Check-ins made outside Buzz are not counted.");
+    await slack.unmount();
+    const buzz = await panel([post("1", "pk-bo", at(9, 8))], { scope, host: roster([{ id: "bo", keys: ["pk-bo"], name: "Bo Lind", first: at(9, 8) }]) });
+    await act(async () => buzz.container.querySelector(".el-today-row").focus());
+    assert.doesNotMatch(buzz.container.querySelector(".el-today-week").textContent, /outside Buzz/);
+    await buzz.unmount();
+  } finally {
+    mock.timers.reset();
+  }
+});

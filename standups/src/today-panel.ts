@@ -4,12 +4,14 @@
 // keeps the panel beside it. Where Buzz cannot open the panel, the action opens the Standups page as before. On the
 // standups channel only, Buzz's channel header also gets the panel's button (channelLauncher), pressed while it is open.
 import type { ChannelLauncherProps } from "@buzz/author";
-import type { ComponentType, MouseEvent, ReactNode } from "react";
+import type { ComponentType, FocusEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { Roster, RosterRow } from "./roster";
-import { FALLBACK_NOTE, rosterNotice, rosterTime } from "./roster";
+import { FALLBACK_NOTE, rootPosts, rosterNotice, rosterTime } from "./roster";
+import type { DayState, WeekDay } from "./week";
+import { personWeek, WEEK_READ_LIMIT, weekCount, weekDates, weekName, weekSince } from "./week";
 import type { HostPanel, PluginButtonProps } from "./standard/host";
 import { fieldOf } from "./standard/json";
-import type { HostChannel, HostContext, RelaySession } from "./types";
+import type { HostChannel, HostContext, RelaySession, VisibleEvent } from "./types";
 
 /** The Today panel's target: what the composer action and a row's message link open beside the channel. */
 export const TODAY_TARGET = "enrichlayer.standups:today";
@@ -63,6 +65,30 @@ function dayHeading({ managed, panel, now }: Roster) {
     : now.toLocaleDateString([], options);
 }
 
+/** Buzz's preview card timing (src/shared/design-system/ui/hoverIntent.ts:14, :23): shown after a 300 ms rest, hidden 75 ms after leaving. */
+const CARD_DELAY_MS = 300, CARD_CLOSE_MS = 75;
+/** Each day state's icon (24px paths) and words. */
+const DAY_ICONS: Readonly<Record<DayState, string>> = {
+  in: "M20 6 9 17l-5-5",
+  missed: "M18 6 6 18 M6 6l12 12",
+  open: "M12 7v5l3 2 M21 12a9 9 0 11-18 0 9 9 0 0118 0z",
+  future: "M15 12a3 3 0 11-6 0 3 3 0 016 0z",
+  unknown: "M9.1 9a3 3 0 015.8 1c0 2-3 3-3 3 M12 17h.01",
+};
+const DAY_WORDS: Readonly<Record<DayState, string>> = {
+  in: "checked in", missed: "did not check in", open: "today, not checked in yet", future: "still to come", unknown: "unknown",
+};
+const BLOCKER_PATH = "M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z M12 9v4 M12 17h.01";
+/** A weekday's short name (Mon) for a date (YYYY-MM-DD). */
+const weekday = (date: string) => { const [y, m, d] = date.split("-").map(Number); return new Date(y, m - 1, d, 12).toLocaleDateString([], { weekday: "short" }); };
+/** A week as words, for screen readers: its name, the count, and each day. */
+function weekWords(dates: readonly string[], days: readonly WeekDay[]) {
+  const { checked, of } = weekCount(days);
+  return "This week, " + weekName(dates) + ": " + checked + " of " + of + " days. " +
+    days.map((d) => weekday(d.date) + " " + DAY_WORDS[d.state] + (d.blocker ? ", reported a blocker" : "")).join(", ") + "." +
+    (days.some((d) => d.state === "unknown") ? " Earlier days unknown." : "");
+}
+
 type TodayPanelParts = Readonly<{
   ctx: HostContext;
   /** The standups channel the viewer chose (or their one team-daily) in a session, if any. */
@@ -77,7 +103,7 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }: 
   const panels = ctx.panels;
   if (!ctx.relay || typeof panels?.register !== "function") return;
   const React = ctx.react;
-  const { createElement: h, useEffect, useState } = React;
+  const { createElement: h, useEffect, useRef, useState } = React;
 
   const frame = (...children: ReactNode[]) => h("div", { className: "el-today" }, ...children);
 
@@ -89,6 +115,50 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }: 
       src && state !== "failed" ? h("img", { src, alt: "", referrerPolicy: "no-referrer", draggable: false,
         className: state === "loaded" ? "el-today-picture el-today-loaded" : "el-today-picture",
         onLoad: () => setState("loaded"), onError: () => setState("failed") }) : null);
+  }
+
+  /** The channel's posts this week (one read when the panel opens, again every minute and on a new message), or "unavailable". */
+  function useWeekRead(session: RelaySession, dailyId: string) {
+    const [read, setRead] = useState<Readonly<{ events: readonly VisibleEvent[]; readFrom?: Date | undefined }> | "unavailable" | null>(null);
+    useEffect(() => {
+      let stopped = false, reading = false;
+      async function refresh() {
+        if (reading || stopped) return;
+        reading = true;
+        try {
+          const events = await session.read([{ kinds: [9, 40002, 40003, 5], "#h": [dailyId], since: weekSince(new Date()), limit: WEEK_READ_LIMIT }], { fresh: true });
+          // A read that hit the limit has the newest posts: days before its oldest are not known.
+          const oldest = events.reduce((min, e) => Math.min(min, e.created_at), Infinity);
+          if (!stopped) setRead({ events, readFrom: events.length >= WEEK_READ_LIMIT ? new Date(oldest * 1000) : undefined });
+        } catch {
+          if (!stopped) setRead("unavailable");
+        } finally { reading = false; }
+      }
+      refresh();
+      const timer = setInterval(refresh, 60000);
+      const unsubscribe = session.subscribeIncoming?.((messages) => {
+        if (messages.some((message) => message.channelId === dailyId)) refresh();
+      });
+      return () => { stopped = true; clearInterval(timer); unsubscribe?.(); };
+    }, [session, dailyId]);
+    return read;
+  }
+
+  /** A person's week as the hover card draws it: the week's name and count, then Mon to Fri with icons. */
+  function WeekCard({ dates, days, outsideNote, place }: { dates: readonly string[]; days: readonly WeekDay[] | null; outsideNote: boolean;
+    place: Readonly<{ top: number; above: boolean }> }) {
+    const count = days && weekCount(days);
+    return h("div", { className: "el-today-week" + (place.above ? " el-today-week-above" : ""), style: { top: place.top }, "aria-hidden": true },
+      h("p", { className: "el-today-week-head" }, h("strong", null, weekName(dates)), count ? " · " + count.checked + " of " + count.of + " days" : null),
+      days ? h("ol", { className: "el-today-days" }, days.map((d) => h("li", { key: d.date, "data-el-state": d.state },
+        h("span", null, weekday(d.date)),
+        h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", className: "el-today-day-icon" },
+          h("path", { d: DAY_ICONS[d.state] })),
+        d.blocker ? h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", className: "el-today-day-blocker" },
+          h("path", { d: BLOCKER_PATH })) : null)))
+        : h("p", null, "Loading this week…"),
+      days?.some((d) => d.state === "unknown") ? h("p", null, "And earlier days unknown") : null,
+      outsideNote ? h("p", null, "Check-ins made outside Buzz are not counted.") : null);
   }
 
   /** The panel's button in Buzz's channel header, on the standups channel only: pressed while the panel is open. */
@@ -129,6 +199,12 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }: 
   function TodayRoster({ session, channel, scope }: { session: RelaySession; channel: HostChannel; scope: string }) {
     const roster = useRoster(session, channel, scope);
     const [openError, setOpenError] = useState("");
+    const weekRead = useWeekRead(session, channel.id);
+    // The hover card: the row it is for and where it sits in the panel.
+    const [card, setCard] = useState<Readonly<{ id: string; top: number; above: boolean }> | null>(null);
+    const cardTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const idPrefix = React.useId();
+    useEffect(() => () => clearTimeout(cardTimer.current), []);
     const notice = rosterNotice(roster);
     if (notice !== undefined) return status(notice);
     const { rows, now, mine, partial } = roster;
@@ -169,12 +245,48 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster }: 
           last ? h(React.Fragment, null, " · Out ", h("time", { dateTime: last.toISOString() }, rosterTime(last, now))) : null) : null,
       ];
     }
-    function row(r: RosterRow) {
+    const dates = weekDates(now);
+    const roots = weekRead && weekRead !== "unavailable" ? rootPosts(weekRead.events, channel.id, now) : null;
+    const readFrom = weekRead && weekRead !== "unavailable" ? weekRead.readFrom : undefined;
+    // Control Panel's roster counts check-ins made outside Buzz, which the week (posts only) cannot see.
+    const outsideNote = roster.managed && rows.some((r) => r.first && !r.checkInId);
+    const weekOf = (r: RosterRow) => roots && personWeek(roots, r.keys, r.tz, dates, now, channel.id, readFrom,
+      !roster.managed && r === mine && r.first ? r.first : undefined);
+
+    /** Shows the card for a row, below it (above when the row is low in the panel), now or after Buzz's rest. */
+    function showCard(element: HTMLElement, id: string, delay: number) {
+      clearTimeout(cardTimer.current);
+      const place = () => {
+        const panel = element.closest(".el-today");
+        if (!panel) return;
+        const above = element.getBoundingClientRect().bottom - panel.getBoundingClientRect().top > panel.clientHeight * .6;
+        setCard({ id, above, top: above ? element.offsetTop - 4 : element.offsetTop + element.offsetHeight + 4 });
+      };
+      if (delay) cardTimer.current = setTimeout(place, delay); else place();
+    }
+    function hideCard(delay: number) {
+      clearTimeout(cardTimer.current);
+      if (delay) cardTimer.current = setTimeout(() => setCard(null), delay); else setCard(null);
+    }
+    function row(r: RosterRow, index: number) {
       const messageId = r.first ? r.checkInId : undefined;
+      const week = weekOf(r);
+      const describedBy = idPrefix + "week-" + index + "-" + (r.first ? "in" : "not");
+      const hover = {
+        "aria-describedby": week ? describedBy : undefined,
+        onMouseEnter: (event: MouseEvent<HTMLElement>) => showCard(event.currentTarget, r.id, CARD_DELAY_MS),
+        onMouseLeave: () => hideCard(CARD_CLOSE_MS),
+        onFocus: (event: FocusEvent<HTMLElement>) => showCard(event.currentTarget, r.id, 0),
+        onBlur: () => hideCard(0),
+        onKeyDown: (event: KeyboardEvent<HTMLElement>) => { if (event.key === "Escape" && card) { event.stopPropagation(); hideCard(0); } },
+      };
       return h("li", { key: r.id }, messageId
-        ? h("a", { className: "el-today-row", href: messageHref(channel.id, messageId),
+        ? h("a", { className: "el-today-row", href: messageHref(channel.id, messageId), ...hover,
           onClick: (event: MouseEvent<HTMLAnchorElement>) => { void open(event, r, messageId); } }, ...person(r))
-        : h("div", { className: "el-today-row" }, ...person(r)));
+        // A Not yet row takes focus only to show its week.
+        : h("div", { className: "el-today-row", tabIndex: 0, ...hover }, ...person(r)),
+        week ? h("span", { id: describedBy, className: "el-today-sr" }, weekWords(dates, week)) : null,
+        card?.id === r.id ? h(WeekCard, { dates, days: week, outsideNote, place: card }) : null);
     }
     const group = (title: string, people: RosterRow[]) => people.length > 0 &&
       h("section", { className: "el-today-group", "aria-label": title }, h("h3", null, title + " · " + people.length), h("ul", null, people.map(row)));

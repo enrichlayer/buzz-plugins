@@ -20,6 +20,29 @@ export const clock = (date: Date, timeZone?: string) => date.toLocaleTimeString(
 export const rosterTime = (time: Date, now: Date, zone?: string) =>
   (day(time,zone) !== day(now,zone) ? day(time,zone)+" " : "") + clock(time,zone);
 
+/**
+ * The channel's root posts by id as their authors left them: replies, quotes, forwards and workflow posts left out,
+ * each edited by its author's latest edit and gone if its author deleted it; none from after now.
+ */
+export function rootPosts(read: readonly VisibleEvent[], dailyId: string, now: Date): Map<string, VisibleEvent> {
+  const roots = new Map<string, VisibleEvent>();
+  const events = read.filter(e => eventTag(e, "h") === dailyId && e.created_at*1000 <= +now);
+  for (const e of events) {
+    if ([9,40002].includes(e.kind) && !e.tags.some(t => ["e","q","forward","auth","buzz:workflow","buzz:workflow-owner"].includes(t[0])))
+      roots.set(e.id, e);
+  }
+  for (const e of events.sort((a,b) => a.created_at - b.created_at)) {
+    if (![5,40003].includes(e.kind)) continue;
+    for (const [,id] of eventTags(e, "e")) {
+      const root = roots.get(id);
+      if (!root || root.pubkey !== e.pubkey) continue;
+      if (e.kind === 5) roots.delete(id);
+      else roots.set(id, {...root, content:e.content});
+    }
+  }
+  return roots;
+}
+
 /** Whether a standups channel is Vertical Int's team-daily, whose roster comes from Control Panel. */
 const isManaged = (channel: HostChannel, scope: string) => channel.name === "team-daily" &&
   /^(?:https|wss):\/\/verticalint\.communities\.buzz\.xyz\/?(?::[a-f0-9]{64})?$/.test(scope);
@@ -62,21 +85,7 @@ export function rosterHook(ctx: HostContext, ownPosts: OwnPosts) {
       return () => { stopped = true; clearInterval(timer); unsubscribe?.(); };
     }, [session]);
     const now = new Date();
-    const roots = new Map<string, VisibleEvent>();
-    const events = (history?.events ?? []).filter(e => eventTag(e, "h") === dailyId && e.created_at*1000 <= +now);
-    for (const e of events) {
-      if ([9,40002].includes(e.kind) && !e.tags.some(t => ["e","q","forward","auth","buzz:workflow","buzz:workflow-owner"].includes(t[0])))
-        roots.set(e.id, e);
-    }
-    for (const e of events.sort((a,b) => a.created_at - b.created_at)) {
-      if (![5,40003].includes(e.kind)) continue;
-      for (const [,id] of eventTags(e, "e")) {
-        const root = roots.get(id);
-        if (!root || root.pubkey !== e.pubkey) continue;
-        if (e.kind === 5) roots.delete(id);
-        else roots.set(id, {...root, content:e.content});
-      }
-    }
+    const roots = rootPosts(history?.events ?? [], dailyId, now);
     const [panel, setPanel] = useState<PanelState>(null);
     // Vertical Int's team-daily asks Control Panel for its required roster. Until the first answer the roster is
     // loading; while Control Panel's roster cannot be read (no helper, a failure, an answer that is not a roster) the
