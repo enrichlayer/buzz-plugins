@@ -1,7 +1,8 @@
 // Reading and answering shared questions through Buzz's relay session (formerly the generated shared/questions
 // block, buzz.js): confirmed reads, a question's artifact and its revisions, an Operator question's state lines in
 // its round's thread, and publishing the next revision through the outbox.
-import type { CodingSession, EventView, Outbox, ReadFilter, VisibleEvent } from "./host";
+import { HEX_64 } from "./constants";
+import type { CodingSession, EventView, Outbox } from "./host";
 import {
   AGENT_PROMPT_TYPE,
   ARTIFACT_KIND,
@@ -16,6 +17,7 @@ import {
   type PromptArtifact,
   type RootedRevision,
 } from "./questions-protocol";
+import type { ReadFilter, VisibleEvent } from "./standard/host";
 
 /** A session that reads confirmed events: readRemote where a host has it, else read without local intent. */
 export type ConfirmedReader = Pick<CodingSession, "read" | "readRemote">;
@@ -231,7 +233,7 @@ export function operatorStateLine(event: VisibleEvent, creation: Pick<RootedRevi
   const line: OperatorStateLine = { id: event.id, state: match[2], text, at: event.created_at };
   if (line.state === "answered") {
     const receipts = event.tags.filter((tag) => tag[0] === "operator-session-receipt");
-    if (receipts.length === 1 && receipts[0].length === 2 && /^[0-9a-f]{64}$/.test(receipts[0][1])) {
+    if (receipts.length === 1 && receipts[0].length === 2 && HEX_64.test(receipts[0][1])) {
       line.sessionReceipt = receipts[0][1];
     }
   }

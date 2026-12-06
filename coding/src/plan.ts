@@ -1,11 +1,12 @@
 // The work plan: an agent's task list for its coding thread, one signed message it edits in place (kind 40003), with
 // each step's state as a Markdown checkbox line and its details (criterion, evidence, question, blocker, waits,
 // results, issue) in a hidden footer that older readers ignore.
-import { HEX_64 } from "./constants";
 import { findCodingAnchor, inCodingThread, serializeCodingWrite, codingThreadScope } from "./coding-question";
-import type { ToolArgs, ToolClient, ToolContext } from "./host";
-import { isObject, isOneOf, type JsonObject } from "./json";
+import { HEX_64 } from "./constants";
+import type { ToolArgs } from "./host";
 import { singleArtifactTag, type ArtifactEvent } from "./questions-protocol";
+import type { ToolClient, ToolContext } from "./standard/host";
+import { hasFields, isObject, isOneOf, type JsonObject } from "./standard/json";
 
 export type PlanStatus = "pending" | "in_progress" | "blocked" | "skipped" | "done";
 export type PlanEvidenceKind = (typeof PLAN_EVIDENCE_KINDS)[number];
@@ -36,7 +37,7 @@ function isPlanStatus(value: unknown): value is PlanStatus {
 }
 /** `value?.length` for a value of unknown type. */
 function lengthOf(value: unknown): unknown {
-  return typeof value === "string" ? value.length : isObject(value) || typeof value === "function" ? value.length : undefined;
+  return typeof value === "string" ? value.length : hasFields(value) ? value.length : undefined;
 }
 /** `{ ...value }` as a step reads it: an object's own fields; a primitive spreads none that a step reads. */
 function fieldsOf(value: unknown): JsonObject {

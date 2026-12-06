@@ -1,9 +1,8 @@
 // The permission decision feed: the open permission requests a connected person owns, across their channels, for
 // a Deck (or any caller of the decision-feed panel) to list. Only a signed, owner-bound permission identifies a
 // specific person's inbox.
-import { HEX_64 } from "./constants";
 import { inCodingThread } from "./coding-question";
-import type { VisibleEvent } from "./host";
+import { HEX_64 } from "./constants";
 import { readConfirmed, type ConfirmedReader } from "./questions-buzz";
 import {
   AGENT_PROMPT_TYPE,
@@ -16,6 +15,7 @@ import {
   type PermissionRequest,
   type RootedRevision,
 } from "./questions-protocol";
+import type { VisibleEvent } from "./standard/host";
 
 /** One open permission request: where it was asked and what. */
 export type DecisionFeedItem = { channelId: string; threadId: string; messageId: string; title: string; observedAt: number };

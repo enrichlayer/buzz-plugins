@@ -2,9 +2,9 @@
 // NIP-AR artifact revision (kind 45010) of type buzz.agent_prompt rooted at its anchor message. Answering or
 // cancelling publishes the next revision; a permission request binds who may decide it, and an Operator question
 // accepts only the update its asking bridge publishes.
-import { isOneOf, type JsonObject } from "./json";
+import { HEX_64, isHex64, testsAsText } from "./constants";
+import { isOneOf, isPlainObject, type JsonObject } from "./standard/json";
 
-const HEX_64 = /^[0-9a-f]{64}$/;
 export const AGENT_PROMPT_TYPE = "buzz.agent_prompt";
 export const ARTIFACT_KIND = 45010;
 export const MAX_OTHER_ARTIFACT_ANSWER = 2e3;
@@ -57,9 +57,6 @@ export type RootedRevision = ArtifactRevision & { root: string };
 /** One entry of an Operator round marker: the question's artifact `d`, its title and an optional short subject. */
 export type RoundEntry = { d: string; title: string; subject?: string };
 
-function object(value: unknown): value is JsonObject {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 export function boundedText(value: unknown, maximum: number, preserveWhitespace = false): string | null {
   if (typeof value !== "string") return null;
   const result = preserveWhitespace ? value : value.trim();
@@ -72,7 +69,7 @@ export function isValidQuestionAnswer(question: PromptQuestion, choices: unknown
   return other.length === 0 || question.allowOther && other.length === 1 && boundedText(other[0], MAX_OTHER_ARTIFACT_ANSWER) === other[0];
 }
 function parsePromptQuestion(value: unknown): PromptQuestion | null {
-  if (!object(value)) return null;
+  if (!isPlainObject(value)) return null;
   const id = boundedText(value.id, 64);
   const header = boundedText(value.header, 40);
   const question = boundedText(value.question, 2e3);
@@ -81,7 +78,7 @@ function parsePromptQuestion(value: unknown): PromptQuestion | null {
   if (!id || !header || !question || typeof multiSelect !== "boolean" || typeof allowOther !== "boolean" || !Array.isArray(value.options) || value.options.length < 1 || value.options.length > 8) return null;
   const options: PromptOption[] = [];
   for (const raw of value.options) {
-    if (!object(raw)) return null;
+    if (!isPlainObject(raw)) return null;
     const label = boundedText(raw.label, 200);
     const description = raw.description == null ? null : boundedText(raw.description, 1e3);
     const preview = raw.preview == null ? null : boundedText(raw.preview, 1e4, true);
@@ -92,7 +89,7 @@ function parsePromptQuestion(value: unknown): PromptQuestion | null {
 }
 /** Whether a value is a well-formed permission request. */
 function isPermissionRequest(value: unknown): value is PermissionRequest {
-  return !(!object(value) || value.version !== 1 || !HEX_64.test(value.ownerPubkey ?? "") || !HEX_64.test(value.agentPubkey ?? "") || typeof value.cwd !== "string" || !value.cwd || value.cwd.length > 4096 || [...value.cwd].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) || value.command !== null && (typeof value.command !== "string" || value.command.length > 64e3) || !object(value.toolCall));
+  return !(!isPlainObject(value) || value.version !== 1 || !testsAsText(HEX_64, value.ownerPubkey ?? "") || !testsAsText(HEX_64, value.agentPubkey ?? "") || typeof value.cwd !== "string" || !value.cwd || value.cwd.length > 4096 || [...value.cwd].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) || value.command !== null && (typeof value.command !== "string" || value.command.length > 64e3) || !isPlainObject(value.toolCall));
 }
 export function parsePermissionRequest(value: unknown): PermissionRequest | null {
   if (!isPermissionRequest(value)) return null;
@@ -109,7 +106,7 @@ export function parseAgentPrompt(content: string, signer: string): AgentPrompt |
   } catch {
     return null;
   }
-  if (!object(raw) || raw.version !== 1 || raw.kind !== "question" || !isOneOf(PROMPT_STATES, raw.state) || !Array.isArray(raw.questions) || raw.questions.length < 1 || raw.questions.length > 4) return null;
+  if (!isPlainObject(raw) || raw.version !== 1 || raw.kind !== "question" || !isOneOf(PROMPT_STATES, raw.state) || !Array.isArray(raw.questions) || raw.questions.length < 1 || raw.questions.length > 4) return null;
   const permission = raw.permission === void 0 ? null : parsePermissionRequest(raw.permission);
   if (raw.permission !== void 0) {
     if (!permission || signer.toLowerCase() !== (raw.state === "answered" ? permission.ownerPubkey : permission.agentPubkey)) return null;
@@ -122,7 +119,7 @@ export function parseAgentPrompt(content: string, signer: string): AgentPrompt |
   }
   if (permission && (questions.length !== 1 || questions[0].id !== "permission" || questions[0].multiSelect || questions[0].allowOther || questions[0].options.length !== 2 || questions[0].options[0].label !== "Allow once" || questions[0].options[1].label !== "Deny")) return null;
   if (raw.state !== "answered") return { state: raw.state, questions, answer: null, answeredBy: null, raw };
-  if (!object(raw.answer) || Object.keys(raw.answer).length !== questions.length || !HEX_64.test(raw.answeredBy ?? "") || raw.answeredBy !== signer.toLowerCase()) return null;
+  if (!isPlainObject(raw.answer) || Object.keys(raw.answer).length !== questions.length || typeof raw.answeredBy !== "string" || !HEX_64.test(raw.answeredBy) || raw.answeredBy !== signer.toLowerCase()) return null;
   const answer: PromptAnswer = {};
   for (const question of questions) {
     const choices = raw.answer[question.id];
@@ -133,7 +130,7 @@ export function parseAgentPrompt(content: string, signer: string): AgentPrompt |
 }
 /** Whether a value is one well-formed round entry. */
 function roundEntry(q: unknown): q is RoundEntry {
-  return object(q) && UUID.test(q.d) && Boolean(boundedText(q.title, 2e3)) && (q.subject === void 0 || Boolean(boundedText(q.subject, 40)));
+  return isPlainObject(q) && testsAsText(UUID, q.d) && Boolean(boundedText(q.title, 2e3)) && (q.subject === void 0 || Boolean(boundedText(q.subject, 40)));
 }
 function validRoundEntries(entries: unknown): entries is RoundEntry[] {
   return Array.isArray(entries) && entries.length >= 1 && entries.length <= 99 && entries.every(roundEntry) && new Set(entries.map((q) => q.d)).size === entries.length;
@@ -164,7 +161,7 @@ export function operatorDisplayState(state: string | undefined, lines: readonly 
   return lines.find((line) => ["answered", "withdrawn", "expired"].includes(line.state))?.state ?? state;
 }
 export function operatorOrigin(prompt: AgentPrompt | null | undefined): prompt is OperatorPrompt {
-  return prompt?.state === "open" && !prompt.raw.permission && prompt.questions.length === 1 && object(prompt.raw.operator) && prompt.raw.operator.blocking === true && HEX_64.test(prompt.raw.operator.round ?? "");
+  return prompt?.state === "open" && !prompt.raw.permission && prompt.questions.length === 1 && isPlainObject(prompt.raw.operator) && prompt.raw.operator.blocking === true && testsAsText(HEX_64, prompt.raw.operator.round ?? "");
 }
 /** A revision with its signer and envelope, as resolvedOperatorUpdate compares it with the creation. */
 type RevisionEnvelope = Pick<ArtifactRevision, "op" | "prev" | "d" | "root" | "h" | "type" | "content" | "pubkey">;
@@ -177,7 +174,7 @@ export function resolvedOperatorUpdate(original: AgentPrompt | null | undefined,
   if (source !== void 0 && (prompt.state !== "answered" || revision.pubkey !== creation.pubkey || !isOneOf(["typed", "terminal"], source))) return null;
   if (closure !== void 0 && (closure !== "expired" || prompt.state !== "cancelled")) return null;
   if (source === "typed") {
-    if (!object(typedReply) || !HEX_64.test(typedReply.id ?? "") || !HEX_64.test(typedReply.pubkey ?? "")) return null;
+    if (!isPlainObject(typedReply) || !testsAsText(HEX_64, typedReply.id ?? "") || !testsAsText(HEX_64, typedReply.pubkey ?? "")) return null;
   } else if (typedReply !== void 0) return null;
   if (prompt.state === "cancelled" && revision.pubkey !== creation.pubkey) return null;
   return prompt;
@@ -194,8 +191,8 @@ function operatorRevision(creation: ArtifactRevision, original: AgentPrompt | nu
   return resolvedOperatorUpdate(original, creation, first) ? first : null;
 }
 export function buildAnsweredContent(prompt: AgentPrompt, answer: unknown, answeredBy: string | undefined): string {
-  if (!HEX_64.test(answeredBy)) throw new Error("A connected Buzz identity is required.");
-  if (!object(answer) || Object.keys(answer).length !== prompt.questions.length) {
+  if (!isHex64(answeredBy)) throw new Error("A connected Buzz identity is required.");
+  if (!isPlainObject(answer) || Object.keys(answer).length !== prompt.questions.length) {
     throw new Error("Answer every question before submitting.");
   }
   for (const question of prompt.questions) {
@@ -264,7 +261,7 @@ export function buildArtifactUpdateTags(head: ArtifactRevision): string[][] {
 }
 function permissionRequestKey(raw: JsonObject): string {
   const { state: _state, answer: _answer, answeredBy: _by, ...request } = raw;
-  const sort = (value: unknown): unknown => Array.isArray(value) ? value.map(sort) : object(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]): [string, unknown] => [key, sort(entry)])) : value;
+  const sort = (value: unknown): unknown => Array.isArray(value) ? value.map(sort) : isPlainObject(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]): [string, unknown] => [key, sort(entry)])) : value;
   return JSON.stringify(sort(request));
 }
 export function resolvePermissionRevision(head: ArtifactRevision, revisions: readonly ArtifactRevision[]): ArtifactRevision | null {
@@ -325,12 +322,12 @@ export function resolvedArtifactPrompt(artifact: Pick<PromptArtifact, "head" | "
 /** The blocking round an Operator prompt names (operatorOrigin checked its creation has one). */
 export function operatorRound(prompt: AgentPrompt): unknown {
   const operator = prompt.raw.operator;
-  return object(operator) ? operator.round : undefined;
+  return isPlainObject(operator) ? operator.round : undefined;
 }
 /** The author of the typed reply an Operator answer records (resolvedOperatorUpdate checked that it has one). */
 export function typedReplyAuthor(prompt: AgentPrompt): string | undefined {
   const reply = prompt.raw.typedReply;
-  return object(reply) && typeof reply.pubkey === "string" ? reply.pubkey : undefined;
+  return isPlainObject(reply) && typeof reply.pubkey === "string" ? reply.pubkey : undefined;
 }
 export function isArtifactConflict(error: unknown): boolean {
   return error instanceof Error && /(?:^|\b)conflict:/i.test(error.message);

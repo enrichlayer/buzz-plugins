@@ -1,30 +1,21 @@
-// The Buzz host as Coding controls uses it: types from the vendored SDK (@buzz/author), with the parts Buzz has at
-// v1.0.12-preview.5 that the SDK does not type yet, as Buzz declares them there: a message row's mediaTargetUrl
-// (src/features/relay/contracts.ts) and the reply that sets it (src/features/relay/messages.ts), a panel's
-// addressable flag and its context's openMedia (src/features/panels/service.ts), the conversation target's
-// context and detail and plugin targets (src/features/navigation/targets.ts), ctx.agents.addInstructions
-// (src/features/agents/service.ts), and a tool call's signal, effectiveEdit and session binding
-// (src/buzz-mcp/client.ts). The relay session is typed as far as the plugin reads it: members older hosts lack are
-// optional, as the plugin checks for them.
-import type {
-  Agents,
-  ComposerAccessoryProps,
-  ComposerToolProps,
-  MessageRenderer,
-  NavigationScope,
-  OpenTarget,
-  Panel,
-  RelaySnapshot,
-} from "@buzz/author";
+// The Buzz host as Coding controls reads it: Buzz's types come from the vendored SDK and the standard
+// (./standard/host); what is left here are the plugin's own narrowed views of them, each with its reason: the relay
+// session as far as the plugin reads it (members older hosts lack are optional, as the plugin checks for them), the
+// registrations as the plugin makes them, and the props its Deck callers add to its panels.
+import type { Agents, ComposerAccessoryProps, ComposerToolProps, Panel, RelaySnapshot } from "@buzz/author";
 import type * as ReactNamespace from "react";
 import type { ComponentProps, ComponentType } from "react";
+import type {
+  HostAgents,
+  HostMessage,
+  HostPanel,
+  HostPanelContext,
+  HostTarget,
+  ReadFilter,
+  RelaySession,
+  VisibleEvent,
+} from "./standard/host";
 
-/** Buzz's relay session, as the SDK types it. */
-type SdkSession = RelaySnapshot["session"];
-/** A relay read's filter. */
-export type ReadFilter = Parameters<SdkSession["read"]>[0][number];
-/** An event a session read or view returns: a relay event or this device's own pending intent (delivery). */
-export type VisibleEvent = Awaited<ReturnType<SdkSession["read"]>>[number];
 /** A retained event view (session.observe); "restricted" where a host reports lost access. */
 export type EventView = Readonly<{
   snapshot: () => Readonly<{ status: "idle" | "loading" | "ready" | "error" | "restricted"; events: readonly VisibleEvent[]; error?: string | undefined }>;
@@ -33,10 +24,10 @@ export type EventView = Readonly<{
   dispose: () => void;
 }>;
 /** The session's outbox: what this viewer sends, until the relay confirms it. */
-export type Outbox = NonNullable<SdkSession["outbox"]>;
-/** A message row (ChannelMessage), with mediaTargetUrl, the media a timecoded reply names, and editedAt, read
- * where a host has it. */
-export type ChannelRow = Parameters<MessageRenderer["matches"]>[0] & Readonly<{ mediaTargetUrl?: string | undefined; editedAt?: unknown }>;
+export type Outbox = NonNullable<RelaySession["outbox"]>;
+/** A message row (HostMessage, with mediaTargetUrl), and editedAt, which Buzz at preview.5 does not declare (its
+ * ChannelMessage, src/features/relay/contracts.ts, has edited and editId but no time): read where a host has it. */
+export type ChannelRow = HostMessage & Readonly<{ editedAt?: unknown }>;
 /** One attachment of a message row. */
 export type Attachment = ChannelRow["attachments"][number];
 
@@ -76,12 +67,12 @@ export type AgentChoices = Readonly<{ identities?: readonly AgentIdentity[] | un
 export type CodingSession = Readonly<{
   viewer: string | undefined;
   observe(input: readonly ReadFilter[]): EventView;
-  read: SdkSession["read"];
+  read: RelaySession["read"];
   /** A fresh remote read, where a host has it. */
-  readRemote?: SdkSession["readRemote"] | undefined;
+  readRemote?: RelaySession["readRemote"] | undefined;
   artifacts?: Readonly<{
-    sync?: SdkSession["artifacts"]["sync"] | undefined;
-    follow?: SdkSession["artifacts"]["follow"] | undefined;
+    sync?: RelaySession["artifacts"]["sync"] | undefined;
+    follow?: RelaySession["artifacts"]["follow"] | undefined;
   }> | undefined;
   thread(channelId: string, messageId: string, options?: { exact?: boolean }): ThreadReader;
   channels: Readonly<{
@@ -100,7 +91,7 @@ export type CodingSession = Readonly<{
     snapshot(): AgentChoices | undefined;
     subscribe(listener: () => void): () => void;
   }> | undefined;
-  media: SdkSession["media"];
+  media: RelaySession["media"];
   messages: Readonly<{
     reply(channelId: string, rootId: string, content: string, mentions?: readonly string[], attachments?: readonly never[],
       parentId?: string, references?: readonly string[], picks?: Readonly<Record<string, never>>, mediaTargetUrl?: string): string;
@@ -109,7 +100,7 @@ export type CodingSession = Readonly<{
 }>;
 /** Compile-time check that the SDK's session is one the plugin can read (tsc fails here if it is not). */
 type SessionFits<T extends CodingSession> = T;
-type SdkSessionFits = SessionFits<SdkSession>;
+type RelaySessionFits = SessionFits<RelaySession>;
 
 /** What ctx.relay.snapshot() gives: the connection, with the session as the plugin reads it. */
 export type HostRelaySnapshot = Omit<RelaySnapshot, "session"> & Readonly<{ session: CodingSession }>;
@@ -147,17 +138,13 @@ export type HostConversation = Readonly<{
   registerTool(tool: CodingTool): void;
 }>;
 
-/** Where a panel was opened (PanelContext), with openMedia, which opens an image or video in Buzz's viewer. */
-export type PanelContext = NonNullable<ComponentProps<Panel["component"]>["context"]> & Readonly<{
-  openMedia?: ((messageId: string, attachment: Attachment) => boolean) | undefined;
-}>;
 /**
  * A panel's props: what Buzz gives (PanelProps), and what Coding controls' Deck callers give its feed and question
  * panels when they draw them (the connection's scope, a refresh count and onSnapshot; the session, the agent and
  * openQuestion).
  */
 export type CodingPanelProps = Omit<ComponentProps<Panel["component"]>, "context"> & Readonly<{
-  context?: PanelContext | undefined;
+  context?: HostPanelContext | undefined;
   scope?: string | undefined;
   refresh?: unknown;
   onSnapshot?: ((snapshot: unknown) => void) | undefined;
@@ -165,64 +152,16 @@ export type CodingPanelProps = Omit<ComponentProps<Panel["component"]>, "context
   openQuestion?: ((messageId: string) => void) | undefined;
   agent?: string | undefined;
 }>;
-export type CodingPanel = Omit<Panel, "component"> & Readonly<{
-  component: ComponentType<CodingPanelProps>;
-  /** A conversation link can open this panel beside its thread as a detail. */
-  addressable?: true;
-}>;
+export type CodingPanel = Omit<HostPanel, "component"> & Readonly<{ component: ComponentType<CodingPanelProps> }>;
 export type HostPanels = Readonly<{ register(panel: CodingPanel): void }>;
 
-/** A conversation target, with context "channel" (open the thread beside its root, revealed in the channel) and detail. */
-export type ConversationTarget = Readonly<{
-  version: 1;
-  kind: "conversation";
-  scope: NavigationScope;
-  channelId: string;
-  messageId?: string;
-  threadRootId?: string;
-  context?: "channel";
-  detail?: Readonly<{ target: string; rootId?: string }>;
-}>;
-/** A target that opens a plugin's page, with string route data. */
-export type PluginTarget = Readonly<{
-  version: 1;
-  kind: "plugin";
-  pluginId: string;
-  pageId?: string;
-  params?: Readonly<Record<string, string>>;
-  scope?: NavigationScope | null;
-}>;
-export type HostTarget = OpenTarget | ConversationTarget | PluginTarget;
 /** OpenResult, its failure reason read as absent on the other outcomes. */
 export type HostOpenResult = Readonly<{ status: "opened" | "cancelled" | "superseded"; reason?: undefined } | { status: "failed"; reason: string }>;
+/** ctx.navigation as the plugin reads its answer: a failure's reason, and no answer at all from an older host. */
 export type HostNavigation = Readonly<{ open(target: HostTarget): Promise<HostOpenResult | undefined> }>;
 
-/** An agent tool (ctx.agents.addTool) and what its call gets. */
-type AddedTool = Parameters<Agents["addTool"]>[0];
-type ToolCall = AddedTool["call"];
-type BuzzEvent = Awaited<ReturnType<Parameters<ToolCall>[0]["publish"]>>;
-/** The call's client, with its signal (cancelled with the call) and effectiveEdit (the current revision of an
- * edited message), absent on older hosts. */
-export type ToolClient = Parameters<ToolCall>[0] & Readonly<{
-  signal?: AbortSignal | undefined;
-  effectiveEdit?: ((id: string, channel: string) => Promise<BuzzEvent | undefined>) | undefined;
-}>;
-/** Where the agent is working, and the coding session the host bound the call to. */
-export type ToolContext = Parameters<ToolCall>[1] & Readonly<{
-  session?: Readonly<{ router?: string | undefined; sessionKey?: string | undefined }> | undefined;
-}>;
-export type ToolArgs = Parameters<ToolCall>[2];
-export type CodingAgentTool = Readonly<{
-  name: string;
-  description: string;
-  inputSchema: Readonly<Record<string, unknown>>;
-  call(client: ToolClient, context: ToolContext, args: ToolArgs): Promise<string>;
-}>;
-/** ctx.agents as the plugin uses it: addTool, and addInstructions (text sent with every agent turn) where a host has it. */
-export type HostAgents = Readonly<{
-  addTool(tool: CodingAgentTool): void;
-  addInstructions?: ((instructions: Readonly<{ id: string; text: string }>) => void) | undefined;
-}>;
+/** What an agent tool call gets as its arguments. */
+export type ToolArgs = Parameters<Parameters<Agents["addTool"]>[0]["call"]>[2];
 
 /** The plugin Context with the parts above. */
 export type HostContext = Readonly<{

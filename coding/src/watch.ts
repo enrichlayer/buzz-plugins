@@ -1,9 +1,11 @@
 // Shared relay subscriptions: a coding thread's events, a question's state lines, and a channel's shared prompts and
 // coding-answer receipts. Message accessories mount once per visible row, so each subscription is shared per session
 // and released when its last user goes.
-import type { CodingSession, EventView, HostRelaySnapshot, ReadFilter, RelayBinding, VisibleEvent } from "./host";
+import type { CodingSession, EventView, HostRelaySnapshot, RelayBinding } from "./host";
 import { deliveredEvent, readConfirmed } from "./questions-buzz";
 import { AGENT_PROMPT_TYPE, ARTIFACT_KIND, parseArtifactRevision, type ArtifactRevision, type RootedRevision } from "./questions-protocol";
+import { errorText } from "./standard/errors";
+import type { ReadFilter, VisibleEvent } from "./standard/host";
 
 /** A channel's current prompt artifact or coding-answer receipt; a receipt keeps the event it was read from. */
 export type ChannelHead = RootedRevision & { event?: VisibleEvent };
@@ -117,7 +119,7 @@ export function watchPromptChannel(session: CodingSession, channelId: string, li
         }
         update(events, "ready");
       } catch (cause) {
-        if (version === readVersion) update([], "error", cause instanceof Error ? cause.message : String(cause));
+        if (version === readVersion) update([], "error", errorText(cause));
       }
     };
     const useFallback = () => {
