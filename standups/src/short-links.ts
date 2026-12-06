@@ -2,6 +2,9 @@
 // conversation link as "Intercom #<id>". Display only: the card hands Buzz's Markdown renderer the text with those
 // links written as labelled links to the same URL, so each is still Buzz's own link; the message is not changed and
 // nothing is fetched. A link the person labelled, and anything in code, is left as written.
+// This is Standups' own copy of the short names, not the Linear plugin's: Buzz's Markdown in a card draws links through
+// its own link component and never calls another plugin's link renderer (registerLink), so only a copy can do this
+// here, and plugins share code only by copying it (AGENTS.md, One repository, independent plugins).
 import type { MarkdownNode } from "./standard/markdown-parser.js";
 import { LinearMarkdown } from "./standard/markdown-parser.js";
 import { linearIssueReferenceFromUrl } from "./standard/linear-links";

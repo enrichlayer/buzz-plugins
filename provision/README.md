@@ -48,6 +48,9 @@ and sends the `el-readiness-changed` window event, so EL Hub can show it; sessio
 closes. The plugin makes no network request of its own: an agent it creates is saved by the app's command, with its
 key and the owner's attestation, in the app's agent store, and a type it repairs is changed there.
 
+It reads nothing that another plugin writes. Without EL Hub it works the same; only the version and readiness
+reports go unread.
+
 ## Development
 
 `src/` is the source and `plugin.js` is built from it; never edit `plugin.js` by hand. From the root of this
@@ -55,7 +58,7 @@ repository:
 
 - `npm run build` builds `plugin.js`.
 - `npm run typecheck` checks the types.
-- `node --test provision/conversion.test.mjs` runs the tests.
+- `npm test -- provision` runs the tests in `test/`, which exercise the built `plugin.js`.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `npm run export -- provision <dir>` writes this folder as a repository of its own, which builds the same `plugin.js`.
@@ -64,4 +67,5 @@ repository:
 
 `src/standard/` is a copy of the repository's standard (`shared/standard/`), written by `npm run sync`: edit the
 source there, never the copy. This plugin carries the core files and the optional `buzz-components` module, listed
-in `src/standard.json`.
+in `src/standard.json`, which also scopes its copy of the component styles to the Provision page
+(`buzzComponentsRoot`), so they style nothing outside it.

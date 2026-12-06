@@ -6,9 +6,9 @@
       "hash": "123c8f9d76105dae"
     },
     "enrichlayer.annotations": {
-      "version": "1.0.2",
+      "version": "1.0.3",
       "legacy": 3,
-      "hash": "4f8073489d20cbb6"
+      "hash": "96e74f035c3f613a"
     },
     "enrichlayer.coding": {
       "version": "1.1.1",
@@ -21,9 +21,9 @@
       "hash": "d923caeba6423a3a"
     },
     "enrichlayer.el-buzz-theme": {
-      "version": "1.0.2",
+      "version": "1.0.3",
       "legacy": 3,
-      "hash": "df481cae491d2be5"
+      "hash": "4cf2889689b81dfd"
     },
     "enrichlayer.enrich": {
       "version": "1.22.0",
@@ -40,9 +40,9 @@
       "hash": "ff13aba4c8c23903"
     },
     "enrichlayer.provision": {
-      "version": "1.0.2",
+      "version": "1.0.3",
       "legacy": 3,
-      "hash": "7ddb2ee9b595a17c"
+      "hash": "a047bebbf3ba284c"
     },
     "enrichlayer.review": {
       "version": "1.0.4",
@@ -50,9 +50,9 @@
       "hash": "09c5c8162f0d4a4d"
     },
     "enrichlayer.standups": {
-      "version": "1.6.0",
+      "version": "1.6.1",
       "legacy": 6,
-      "hash": "c4f9adf4487079a4"
+      "hash": "35757c1dd754de33"
     },
     "enrichlayer.unfurl": {
       "version": "1.6.0",
