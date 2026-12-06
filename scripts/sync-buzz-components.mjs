@@ -12,8 +12,12 @@
 //        and any plugin changed versus R (default origin/main) without a version bump, or bumped without a change
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { LATEST_BEGIN, LATEST_END, buildAll, latestBlock, sourcePlugins } from "./build-plugins.mjs";
+import { standaloneProblems, standalonePlugins } from "./export-plugin.mjs";
+import { adopted, adoptedFolders, standardProblems, syncStandard } from "./standard.mjs";
 import { VERSION_BEGIN, VERSION_END, VERSION_KEY_PREFIX, versionBlock } from "./plugin-build-config.mjs";
 
 export { LATEST_BEGIN, LATEST_END, VERSION_BEGIN, VERSION_END, VERSION_KEY_PREFIX, latestBlock, versionBlock };
@@ -98,15 +102,25 @@ export function replaceBlock(source, begin, end, content, after = END) {
   return `${source.slice(0, at)}\n${content}${source.slice(at)}`;
 }
 
-/** The hash of a plugin's shipped files, leaving out its own version block (so stamping never counts as a change). */
-export function pluginHash(manifest, source) {
+/**
+ * The hash of a plugin's shipped files, leaving out its own version block (so stamping never counts as a change):
+ * manifest.json, plugin.js and, for a plugin that has adopted the standard, README.md, which Buzz installs with it
+ * (a plugin that has not adopted it keeps the hash it was released with).
+ */
+export function pluginHash(manifest, source, readme = undefined) {
   const start = source.indexOf(VERSION_BEGIN);
   const stop = source.indexOf(VERSION_END, start);
   // replaceBlock inserts the block on a line of its own after END; leave that newline out too.
   const from = start > 0 && source[start - 1] === "\n" ? start - 1 : start;
   const body = start >= 0 && stop > start ? source.slice(0, from) + source.slice(stop + VERSION_END.length) : source;
-  return createHash("sha256").update(manifest).update("\0").update(body).digest("hex").slice(0, 16);
+  const hash = createHash("sha256").update(manifest).update("\0").update(body);
+  if (readme !== undefined) hash.update("\0").update(readme);
+  return hash.digest("hex").slice(0, 16);
 }
+
+/** An adopted plugin's README.md text ("" when it has none yet), else undefined: what pluginHash counts of it. */
+export const hashedReadme = (folder, base = fileURLToPath(root)) =>
+  adopted(join(base, folder)) ? (existsSync(join(base, folder, "README.md")) ? readFileSync(join(base, folder, "README.md"), "utf8") : "") : undefined;
 
 /** { id: version } for every plugin but EL Hub: the LATEST_VERSIONS table EL Hub ships. */
 export const latestTable = (versions) => Object.fromEntries(Object.entries(versions.plugins).filter(([id]) => id !== "enrichlayer.hub").map(([id, v]) => [id, v.version]));
@@ -117,7 +131,7 @@ export const latestTable = (versions) => Object.fromEntries(Object.entries(versi
  * LATEST_VERSIONS block is rewritten to it (only `npm run bump -- hub` passes it); otherwise it is kept.
  * read(folder, file) returns a file's text; recorded is the current versions.json object.
  */
-export function plan(read, recorded = { plugins: {} }, css = block(), latest = undefined) {
+export function plan(read, recorded = { plugins: {} }, css = block(), latest = undefined, readmeOf = hashedReadme) {
   const files = {};
   const plugins = {};
   for (const folder of PLUGINS) {
@@ -134,7 +148,7 @@ export function plan(read, recorded = { plugins: {} }, css = block(), latest = u
     // A built EL Hub has the block after its version block, as its build writes it (scripts/build-plugins.mjs bannerFor).
     if (folder === HUB && latest) text = replaceBlock(text, LATEST_BEGIN, LATEST_END, latestBlock(latest), text.includes(VERSION_END) ? VERSION_END : END);
     text = replaceBlock(text, VERSION_BEGIN, VERSION_END, versionBlock(id, version, legacy));
-    plugins[id] = { version, ...(Number.isInteger(legacy) ? { legacy } : {}), hash: pluginHash(manifest, text) };
+    plugins[id] = { version, ...(Number.isInteger(legacy) ? { legacy } : {}), hash: pluginHash(manifest, text, readmeOf(folder)) };
     files[folder] = text;
   }
   const sortedPlugins = Object.fromEntries(Object.entries(plugins).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
@@ -199,9 +213,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const baseAt = process.argv.indexOf("--base");
   const baseRef = baseAt > 0 ? process.argv[baseAt + 1] : "origin/main";
   const recorded = JSON.parse(readFileSync(VERSIONS_FILE, "utf8"));
+  // The standard's copies first (scripts/standard.mjs): the build reads them.
+  const base = fileURLToPath(root);
+  const standard = adoptedFolders(PLUGINS).flatMap((folder) => (check ? standardProblems : syncStandard)(join(base, folder), folder));
   const built = await buildAll(BUILT, { check, versions: recorded });
   const result = apply(recorded, { check });
-  const problems = [...built, ...(Array.isArray(result) ? result : result.problems)];
+  const problems = [...standard, ...built, ...(Array.isArray(result) ? result : result.problems)];
+  // Each adopted plugin's folder, exported by itself, builds the same plugin.js (scripts/export-plugin.mjs).
+  if (check && !problems.length) problems.push(...standalonePlugins().flatMap((folder) => standaloneProblems(folder, recorded)));
   if (check && !Array.isArray(result)) {
     const base = versionsAt(baseRef);
     const ids = folderIds();
@@ -212,5 +231,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.error(problems.join("\n"));
     process.exit(1);
   }
-  console.log(check ? "Generated blocks, hashes and versions are current." : `Built ${BUILT.join(", ") || "no TypeScript plugins"}; embedded shared/buzz-components.css and version stamps in every plugin.`);
+  console.log(check ? `Generated blocks, hashes and versions are current; the standard's copies are current and ${standalonePlugins().join(", ") || "no plugin"} stand${standalonePlugins().length === 1 ? "s" : ""} alone.` : `Copied the standard into ${adoptedFolders(PLUGINS).join(", ") || "no plugin"}; built ${BUILT.join(", ") || "no TypeScript plugins"}; embedded shared/buzz-components.css and version stamps in every plugin.`);
 }

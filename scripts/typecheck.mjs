@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Typechecks every plugin written in TypeScript (scripts/build-plugins.mjs finds them) with `tsc -p <folder>`, against
 // its tsconfig.json, which must extend ../tsconfig.base.json and loosen none of its checks, and refuses @ts-nocheck,
-// @ts-ignore, @ts-expect-error and `any` as a type in src (docs/converting-a-plugin.md, Rules). template/ too.
+// @ts-ignore, @ts-expect-error and `any` as a type in src (docs/converting-a-plugin.md, Rules), and, in a plugin that
+// has adopted the standard, widened built-in typings (typingProblems). template/ too.
 //   node scripts/typecheck.mjs [folder ...]
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -38,6 +39,41 @@ export function sourceEscapes(folder) {
     .flatMap((file) => escapeProblems(`${folder}/src/${file}`, readFileSync(join(dir, file), "utf8")));
 }
 
+/** Text without comments, and with each wildcard `declare module "*..." { ... }` block (such as "*?raw") removed. */
+function withoutModuleDeclarations(text) {
+  let code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
+  for (let m; (m = /declare\s+module\s+["'][^"']*\*[^"']*["']\s*\{/.exec(code)); ) {
+    let depth = 0;
+    let end = m.index + m[0].length - 1;
+    for (; end < code.length; end++) {
+      if (code[end] === "{") depth++;
+      else if (code[end] === "}" && --depth === 0) break;
+    }
+    code = code.slice(0, m.index) + code.slice(end + 1);
+  }
+  return code;
+}
+
+/**
+ * For a plugin that has adopted the standard (scripts/standard.mjs): no widened built-in typings. Its src/standard/
+ * lib.d.ts holds the only library typings it gets (stricter ones); outside src/standard/, no file augments the
+ * globals (`declare global`) or a package's types (`declare module "<package>"`), and a global .d.ts (one without import or
+ * export) may only declare wildcard modules, such as `*?raw` (docs/adopting-the-standard.md, Typings).
+ */
+export function typingProblems(folder, base = root) {
+  const dir = join(base, folder, "src");
+  if (!existsSync(join(dir, "standard"))) return [];
+  const problems = [];
+  for (const file of readdirSync(dir, { recursive: true }).map((f) => f.split("\\").join("/")).filter((f) => /\.(?:d\.ts|tsx?)$/.test(f) && !f.startsWith("standard/"))) {
+    const text = readFileSync(join(dir, file), "utf8");
+    const code = withoutModuleDeclarations(text);
+    if (/\bdeclare\s+module\s+["']/.test(code)) problems.push(`${folder}/src/${file}: declares a module that is not a wildcard such as "*?raw" (augmenting a package's types widens them; read the value as unknown and narrow it)`);
+    else if (/\bdeclare\s+global\b/.test(code)) problems.push(`${folder}/src/${file}: declare global (the standard's lib.d.ts holds the plugin's library typings; narrow the value in the code instead)`);
+    else if (file.endsWith(".d.ts") && !/^\s*(?:import|export)\b/m.test(code) && code.trim()) problems.push(`${folder}/src/${file}: declares more than modules (a plugin's own global typings may only add module declarations such as "*?raw")`);
+  }
+  return problems;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const named = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
   const folders = named.length ? named : [...sourcePlugins(), "template"];
@@ -45,7 +81,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   let failed = false;
   for (const folder of folders) {
     const file = join(root, folder, "tsconfig.json");
-    const problems = [...(existsSync(file) ? tsconfigProblems(folder, readFileSync(file, "utf8")) : [`${folder}/tsconfig.json is missing`]), ...sourceEscapes(folder)];
+    const problems = [...(existsSync(file) ? tsconfigProblems(folder, readFileSync(file, "utf8")) : [`${folder}/tsconfig.json is missing`]), ...sourceEscapes(folder), ...typingProblems(folder)];
     try { if (existsSync(file)) execFileSync(tsc, ["-p", file], { cwd: root, stdio: "inherit" }); }
     catch { problems.push(`${folder}: tsc found type errors`); }
     if (problems.length) { failed = true; console.error(problems.join("\n")); }

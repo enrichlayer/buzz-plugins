@@ -36,9 +36,22 @@ export function isFiniteNumber(value: unknown): value is number {
   return Number.isFinite(value);
 }
 
-/** A list's items, or none for anything that is not an array. */
+/** A list's items, or none for anything that is not an array (a typed list keeps its item type). */
+export function list<T>(value: readonly T[] | null | undefined): readonly T[];
+export function list(value: unknown): readonly unknown[];
 export function list(value: unknown): readonly unknown[] {
   return Array.isArray(value) ? value : [];
+}
+
+/** Whether value is one of the items, as `items.includes(value)` decides (SameValueZero: NaN is one of [NaN]). */
+export function isOneOf<T>(items: readonly T[], value: unknown): value is T {
+  const known: readonly unknown[] = items;
+  return known.includes(value);
+}
+
+/** Whether value is one of the items by `===`, as `items.some((item) => item === value)` decides: NaN is never one. */
+export function isOneOfStrictly<T>(items: readonly T[], value: unknown): value is T {
+  return items.some((item) => item === value);
 }
 
 /** `value?.[key]` for any value: an object's (or an array's) field, else undefined. */
@@ -54,7 +67,10 @@ export function plainFieldOf(value: unknown, key: string): unknown {
   return isPlainObject(value) ? value[key] : undefined;
 }
 
-/** JSON.parse, its answer typed as unknown until checked. Throws as JSON.parse does. */
-export function parseJson(text: string): unknown {
-  return JSON.parse(text);
+/**
+ * JSON.parse of a value read as text, its answer typed unknown until checked: JSON.parse converts its argument to a
+ * string, and so does this (null parses as null). Throws as JSON.parse does.
+ */
+export function parseJson(text: unknown): unknown {
+  return JSON.parse(String(text));
 }

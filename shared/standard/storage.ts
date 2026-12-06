@@ -1,6 +1,12 @@
 // This device's localStorage, read and written without throwing: reading `localStorage` throws where storage is
-// blocked, and setItem throws when it is full. Every key a plugin uses starts with its manifest id
-// (docs/cross-plugin-contract.md; `npm run standards`, rule storage-keys).
+// blocked, and setItem throws when it is full. Each function takes the storage to use (a test's, or Buzz's window's
+// by default); every key a plugin uses starts with its manifest id (docs/cross-plugin-contract.md; `npm run
+// standards`, rule storage-keys).
+
+/** The parts of Storage the plugins read and write; a test passes a plain object with them. */
+export type KeyValueStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+/** A storage, or none (no window, or storage blocked). */
+export type MaybeStorage = KeyValueStorage | null | undefined;
 
 /** The window's localStorage, or undefined where there is none or reading it throws. */
 export function localStorageOrUndefined(): Storage | undefined {
@@ -12,7 +18,7 @@ export function localStorageOrUndefined(): Storage | undefined {
 }
 
 /** The text saved under key, or null when there is none or storage cannot be read. */
-export function readStored(key: string, storage: Storage | undefined = localStorageOrUndefined()): string | null {
+export function readStored(key: string, storage: Pick<Storage, "getItem"> | null | undefined = localStorageOrUndefined()): string | null {
   try {
     return storage ? storage.getItem(key) : null;
   } catch {
@@ -21,7 +27,7 @@ export function readStored(key: string, storage: Storage | undefined = localStor
 }
 
 /** Saves text under key; false when there is no storage or it refused (full, blocked). */
-export function writeStored(key: string, value: string, storage: Storage | undefined = localStorageOrUndefined()): boolean {
+export function writeStored(key: string, value: string, storage: Pick<Storage, "setItem"> | null | undefined = localStorageOrUndefined()): boolean {
   try {
     if (!storage) return false;
     storage.setItem(key, value);
@@ -32,7 +38,7 @@ export function writeStored(key: string, value: string, storage: Storage | undef
 }
 
 /** Removes key; false when there is no storage or it refused. */
-export function removeStored(key: string, storage: Storage | undefined = localStorageOrUndefined()): boolean {
+export function removeStored(key: string, storage: Pick<Storage, "removeItem"> | null | undefined = localStorageOrUndefined()): boolean {
   try {
     if (!storage) return false;
     storage.removeItem(key);
@@ -42,8 +48,11 @@ export function removeStored(key: string, storage: Storage | undefined = localSt
   }
 }
 
-/** The JSON saved under key, typed unknown until checked; undefined when there is none, storage cannot be read or the text is not JSON. */
-export function readStoredJson(key: string, storage: Storage | undefined = localStorageOrUndefined()): unknown {
+/**
+ * The JSON saved under key, typed unknown until checked; undefined when there is none, storage cannot be read or the
+ * text is not JSON.
+ */
+export function readStoredJson(key: string, storage: Pick<Storage, "getItem"> | null | undefined = localStorageOrUndefined()): unknown {
   const text = readStored(key, storage);
   if (text === null) return undefined;
   try {
@@ -53,3 +62,4 @@ export function readStoredJson(key: string, storage: Storage | undefined = local
     return undefined;
   }
 }
+
