@@ -50,8 +50,8 @@ It keeps two values on this device until you change them: the palette under `enr
 and the theme and sidebar entry colors as one JSON value under `enrichlayer.el-buzz-theme.appearance.v1`. At start it
 records its version under `enrichlayer.plugin-version:enrichlayer.el-buzz-theme`, which EL Hub reads.
 
-It sends nothing. While it runs it adds its stylesheet and a few `data-el-*` attributes to Buzz's page, and removes
-them when it is turned off.
+It sends nothing. While it runs it adds its stylesheet and a few `data-el-*` attributes to Buzz's page. When it is
+turned off or updated it removes them, and puts back any of those attributes that were there before it started.
 
 ## Development
 
@@ -60,7 +60,7 @@ repository:
 
 - `npm run build` builds `plugin.js`.
 - `npm run typecheck` checks the types.
-- `node --test el-buzz-theme/conversion.test.mjs` runs the tests.
+- `npm test -- el-buzz-theme` runs the tests in `test/`, which exercise the built `plugin.js`.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `npm run export -- el-buzz-theme <dir>` writes this folder as a repository of its own, which builds the same
@@ -72,4 +72,5 @@ The embedded Inter font is under the SIL Open Font License, in `Inter-OFL.txt`.
 
 `src/standard/` is a copy of the repository's standard (`shared/standard/`), written by `npm run sync`: edit the
 source there, never the copy. This plugin carries the core files and the optional `buzz-components` module, listed
-in `src/standard.json`.
+in `src/standard.json`. Its copy of those shared styles is scoped to its own Settings controls
+(`buzzComponentsRoot`), so it styles no other plugin's elements.
