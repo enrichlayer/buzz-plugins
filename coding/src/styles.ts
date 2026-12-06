@@ -1,5 +1,5 @@
 // Coding controls' own styles, after the shared question card's: legacy choice cards, the work plan, the work panel
-// (checklist and evidence), Operator questions and suggested prompts.
+// (checklist and evidence), Operator questions and suggested prompts. apply adds them to the document once.
 import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
 import { questionCardStyles } from "./questions-styles";
 
@@ -129,10 +129,10 @@ export const CHOICE_CSS = questionCardStyles + `
 `;
 
 /**
- * The plugin's stylesheets in cascade order, as every view concatenated them: CHOICE_CSS (which starts with the question
- * card's questionCardStyles) and then Buzz-style components (BUZZ_COMPONENT_CSS).
+ * The plugin's stylesheets in cascade order: CHOICE_CSS (which starts with the question card's questionCardStyles), then
+ * Buzz-style components (BUZZ_COMPONENT_CSS), the order in which the views that drew both concatenated them.
  */
-export const STYLESHEETS: readonly string[] = [CHOICE_CSS, BUZZ_COMPONENT_CSS];
+const STYLESHEETS: readonly string[] = [CHOICE_CSS, BUZZ_COMPONENT_CSS];
 
 let stylesheetUsers = 0;
 let stylesheetElements: HTMLStyleElement[] = [];
