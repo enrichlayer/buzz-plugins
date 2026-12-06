@@ -1,7 +1,7 @@
 import type { Host, HostRequest, HostResponse } from "@buzz/author";
-import type { Company, CompanyProfile, CompanyQuery, ErrorState, ErrorStates, Identifier, JsonRecord, PersonProfile, RequestHost } from "./types";
+import type { Company, CompanyProfile, CompanyQuery, ErrorState, ErrorStates, Identifier, JsonRecord, LookupError, PersonProfile, RequestHost } from "./types";
 import { API_URL, COMPANY_LOGO_URL, COMPANY_OPTIONAL_SECTIONS, COMPANY_SEARCH_URL, COMPANY_URL, FRESH_MAX_AGE_SECONDS, LOOKUP_TIMEOUT_MS, MAX_AGE_SECONDS, OPTIONAL_SECTIONS, REQUEST_TIMEOUT_MS } from "./constants";
-import { companyProfileOf, finite, isPlainRecord, isRecord, list, personProfileOf } from "./json";
+import { companyProfileOf, fieldOf, finite, isPlainRecord, isRecord, list, personProfileOf } from "./json";
 import { within } from "./timing";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -23,6 +23,18 @@ export class EnrichError extends Error {
     if (Number.isFinite(details.retryAt)) this.retryAt = details.retryAt;
     if (Number.isFinite(details.creditCost)) this.creditCost = details.creditCost;
   }
+}
+
+/** Any error as an EnrichError: itself, else a service failure with its message (or the error itself) as text. */
+export const asEnrichError = (error: unknown): EnrichError =>
+  error instanceof EnrichError ? error : new EnrichError("service", String(fieldOf(error, "message") ?? error));
+/** Why a lookup failed, as the page keeps it (pending, companyPending). */
+export const lookupError = (failure: EnrichError): LookupError =>
+  ({ kind: failure.kind, message: failure.message, status: failure.status, retryAt: failure.retryAt, creditCost: failure.creditCost });
+/** An error's kind (an EnrichError's), or "" for an error without one. */
+export function errorKind(error: unknown): string {
+  const kind = fieldOf(error, "kind");
+  return typeof kind === "string" ? kind : "";
 }
 
 /** Credits Enrich Layer charged for one response (its X-EnrichLayer-Credit-Cost header), or undefined when absent. */
@@ -50,6 +62,9 @@ export const ERROR_STATES: ErrorStates = {
   network: { title: "Could not reach Enrich Layer", advice: "Check your connection and try again." },
   timeout: { title: "Enrich Layer took too long", advice: "It did not answer within a minute. Try again." },
 };
+
+/** The title and advice for a failure kind, the service's for a kind without its own. */
+export const errorState = (kind: string): ErrorState => ERROR_STATES[kind] ?? ERROR_STATES.service;
 
 /** 403 kinds: the key's account cannot make lookups; the page and the agent show Enrich Layer's own reason. */
 export const ACCOUNT_PROBLEMS: readonly string[] = ["credits", "top-up-limit", "suspended", "deleted", "refused"];
