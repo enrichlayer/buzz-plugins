@@ -1,6 +1,7 @@
 import { KEY_STORAGE } from "./constants";
-import { isRecord } from "./json";
-import type { KeyValueStorage, MaybeStorage } from "./types";
+import { isObject } from "./standard/json";
+import { readStored, readStoredJson, removeStored } from "./standard/storage";
+import type { KeyValueStorage, MaybeStorage } from "./standard/storage";
 
 // ---------------------------------------------------------------------------------------------------------------
 // API key, settings and history (this computer only)
@@ -23,19 +24,22 @@ export const TEAM_DEFAULTS_EVENT = "enrichlayer.team-defaults";
 export interface TeamDefaults { share?: boolean; askAgent?: boolean }
 /** { share?, askAgent? }: only the organization defaults that are booleans; {} when unset, unreadable or malformed. */
 export function readTeamDefaults(storage: MaybeStorage): TeamDefaults {
-  try {
-    const stored: unknown = JSON.parse(storage?.getItem(TEAM_DEFAULTS_STORAGE) ?? "null");
-    const enrich = isRecord(stored) ? stored.enrich : undefined;
-    if (!isRecord(enrich)) return {};
-    const defaults: TeamDefaults = {};
-    if (typeof enrich.share === "boolean") defaults.share = enrich.share;
-    if (typeof enrich.askAgent === "boolean") defaults.askAgent = enrich.askAgent;
-    return defaults;
-  } catch { return {}; }
+  const stored = readStoredJson(TEAM_DEFAULTS_STORAGE, storageOrNone(storage));
+  const enrich = isObject(stored) ? stored.enrich : undefined;
+  if (!isObject(enrich)) return {};
+  const defaults: TeamDefaults = {};
+  if (typeof enrich.share === "boolean") defaults.share = enrich.share;
+  if (typeof enrich.askAgent === "boolean") defaults.askAgent = enrich.askAgent;
+  return defaults;
 }
+/**
+ * This storage, or null for none: never undefined, which the standard's storage helpers take as "the window's
+ * localStorage" (their default), so a store given no storage keeps reading and writing none.
+ */
+export const storageOrNone = (storage: MaybeStorage) => storage ?? null;
 /** "on" or "off" once the person chose, else null (the setting follows the organization default, if any). */
 function readExplicitSetting(storage: MaybeStorage, key: string) {
-  try { const value = storage?.getItem(key); return value === null || value === undefined ? null : value; } catch { return null; }
+  return readStored(key, storageOrNone(storage)) ?? null;
 }
 export function readAskAgent(storage: MaybeStorage) {
   const explicit = readExplicitSetting(storage, ASK_AGENT_STORAGE);
@@ -60,5 +64,5 @@ export function saveKey(storage: KeyValueStorage, key: unknown) {
   storage.setItem(KEY_STORAGE, value);
 }
 export function removeKey(storage: MaybeStorage) {
-  try { storage?.removeItem(KEY_STORAGE); } catch {}
+  removeStored(KEY_STORAGE, storageOrNone(storage));
 }
