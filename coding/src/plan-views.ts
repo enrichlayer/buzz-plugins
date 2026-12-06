@@ -68,7 +68,8 @@ export function createPlanViews({ ctx, React, h, useConnection, useThreadRead }:
           version: 1, kind: "plugin", pluginId: "enrichlayer.linear", pageId: "issues",
           params: { issue }, scope: { communityOrigin: scope.slice(0, -suffix.length), viewer },
         });
-        if (result?.status !== "opened") setError(result?.reason || "Buzz could not open the issue.");
+        // Buzz's failure reasons are codes, not sentences; every failure reads as the plugin's own sentence.
+        if (result?.status !== "opened") setError("Buzz could not open the issue.");
       } catch { setError("Buzz could not open the issue."); }
     };
     return h(React.Fragment, null,

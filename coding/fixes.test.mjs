@@ -6,7 +6,7 @@ process.env.TZ = "UTC";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { act } from "react";
-import { AGENT, CH, ME, T0, THREAD, applyPlugin, artifact, dom, fakeSession, h, id, mount, note, plugin, rowOf, settle } from "./test-dom.mjs";
+import { AGENT, CH, ME, SCOPE, T0, THREAD, applyPlugin, artifact, dom, fakeSession, h, id, mount, note, plugin, rowOf, settle } from "./test-dom.mjs";
 
 const HEX = id(0x77);
 const UUID_D = "00000000-0000-4000-8000-000000000031";
@@ -116,4 +116,24 @@ test("work plans: a step's status must be a string", () => {
   assert.match(plugin.codingPlanContent([{ text: "x", status: "pending" }], { now }), /- \[ \] x/);
   assert.throws(() => plugin.codingPlanContent([{ text: "x", status: ["pending"] }], { now }),
     /Give one to 32 single-line tasks, each with text and a pending, in_progress, blocked, skipped or done status\./);
+});
+
+test("a plan step's issue link that Buzz cannot open says so in the plugin's words, not Buzz's reason code", async () => {
+  const opened = [];
+  const navigation = { open: async (target) => { opened.push(target); return { status: "failed", reason: "unavailable" }; } };
+  const { registered, dispose } = applyPlugin(fakeSession(), { navigation });
+  const content = plugin.codingPlanContent([{ text: "Deploy", status: "blocked", blocker: { what: "Release freeze", issue: "OPS-1" } }],
+    { now: new Date(T0 * 1000) });
+  const view = await mount(h(registered.messages["work-plan"].component, { message: rowOf(note({ id: id(0xa01), parent: THREAD, content })) }));
+  try {
+    const link = view.container.querySelector('[aria-label="Open issue OPS-1"]');
+    await act(async () => { link.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 })); });
+    await settle();
+    assert.equal(opened.length, 1);
+    assert.equal(opened[0].scope.communityOrigin, SCOPE.slice(0, -(ME.length + 1)));
+    assert.equal(view.container.querySelector('[role="alert"]')?.textContent, " Buzz could not open the issue.");
+  } finally {
+    dispose();
+    await view.unmount();
+  }
 });

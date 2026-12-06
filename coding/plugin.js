@@ -2354,7 +2354,7 @@ function createPlanViews({ ctx, React, h, useConnection, useThreadRead }, { Choi
 				return;
 			}
 			try {
-				const result = await ctx.navigation.open({
+				if ((await ctx.navigation.open({
 					version: 1,
 					kind: "plugin",
 					pluginId: "enrichlayer.linear",
@@ -2364,8 +2364,7 @@ function createPlanViews({ ctx, React, h, useConnection, useThreadRead }, { Choi
 						communityOrigin: scope.slice(0, -suffix.length),
 						viewer
 					}
-				});
-				if (result?.status !== "opened") setError(result?.reason || "Buzz could not open the issue.");
+				}))?.status !== "opened") setError("Buzz could not open the issue.");
 			} catch {
 				setError("Buzz could not open the issue.");
 			}
