@@ -1,6 +1,6 @@
 // apply(ctx): Coding controls' message renderers, accessories, panels, composer tool and agent tools. The components
-// share the plugin's React, its relay and navigation, so they stay in this one closure, moved intact from the
-// hand-written plugin.js.
+// share the plugin's React, its relay and navigation, so they stay in this one closure, moved from the hand-written
+// plugin.js as they were; where typing needed a change to the code, a comment beside it says why it changes nothing.
 import type { Dispatch, FormEvent, KeyboardEvent, MouseEvent, ReactElement, ReactNode, RefObject, SetStateAction, SyntheticEvent } from "react";
 import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
 import { registerCodingAgentTools } from "./agent-tools";
@@ -265,6 +265,7 @@ export function apply(ctx: HostContext): void {
   function SuggestionTool(props: ToolProps) {
     return h("div", { "data-el-choice": "" },
       h("style", null, CHOICE_CSS + BUZZ_COMPONENT_CSS),
+      // React copies the props it is given, so passing a copy that says the thread is there changes nothing.
       props.threadRootId ? h(ThreadSuggestionTool, { ...props, threadRootId: props.threadRootId }) : h(ChannelSuggestionTool, props));
   }
 
@@ -335,6 +336,7 @@ export function apply(ctx: HostContext): void {
       if (error) { report(head.d, head.id, "unavailable"); return; }
       if (!artifact || artifact.head?.id !== head.id) return;
       const { operator, creation, prompt } = resolvedArtifactPrompt(artifact);
+      // An Operator prompt has its creation, and its round in its operator block (operatorOrigin checked both).
       if (!operator || creation?.pubkey !== (message.signerId ?? message.authorId) ||
           !prompt || operatorRound(prompt) !== message.id || prompt.questions[0].question !== entry.title) {
         report(head.d, head.id, "unavailable");
@@ -465,6 +467,7 @@ export function apply(ctx: HostContext): void {
     const { artifact, error, reload } = useSharedPrompt(session, head);
     if (anchorMessage) {
       const current = artifact?.head && resolvedArtifactPrompt(artifact);
+      // An Operator prompt has its creation, and its round in its operator block (operatorOrigin checked both).
       if (!current?.operator || !current.prompt || current.creation?.pubkey !== (anchorMessage.signerId ?? anchorMessage.authorId) ||
           (anchorMessage.threadRootId && operatorRound(current.prompt) !== anchorMessage.threadRootId)) {
         return h(AnchorText, null, fallback);
@@ -607,7 +610,7 @@ export function apply(ctx: HostContext): void {
     const candidate = coding && anchor && !answerId && events.filter(deliveredEvent)
       .sort((a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id))
       .map((event) => codingAnswerFromEvent(event, anchor, prompt)).find(Boolean);
-    // The stock event view retains pending local intent across card remounts.
+    // The stock event view retains pending local intent across card remounts. (anchor is read only with a session.)
     const previous = coding && anchor && events.filter((event) => !deliveredEvent(event) &&
       event.pubkey === session?.viewer && codingAnswerFromEvent(event, anchor, prompt))
       .sort((a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id))[0];
@@ -1133,6 +1136,7 @@ export function apply(ctx: HostContext): void {
       } catch (error) {
         if (id && deliveryOf(error) !== "failed") { await checkDelivery({ ...current, id }); return; }
         store.set(key, { ...current, state: "editing" });
+        // An Error's message is text already.
         setNotice(String(messageOf(error) || "Buzz could not send the reply."));
       }
     }
@@ -1318,6 +1322,7 @@ export function apply(ctx: HostContext): void {
   }) {
     const [openError, setOpenError] = React.useState("");
     const note = useThreadRead(session, channelId, noteId, true);
+    // Absent as undefined rather than false: every read below treats the two alike.
     const reply = note.snapshot?.targetStatus === "ready" ? note.snapshot.target : undefined;
     const valid = reply?.id === noteId && reply.channelId === channelId && reply.threadRootId === root &&
       reply.audience !== "agents" && isCaptureReply(reply);
@@ -1355,6 +1360,7 @@ export function apply(ctx: HostContext): void {
       setOpenError("");
       try {
         const current = ctx.relay.snapshot();
+        // A scope always names its viewer, so a session without one fails the scope check as well.
         if (current.status !== "ready" || current.session !== session || current.scope !== scope || !session.viewer ||
           !scope?.endsWith(":" + session.viewer)) throw new Error("Reconnect to this community to open the message.");
         const dock = event.currentTarget.closest("[data-panel-dock]");
@@ -1471,6 +1477,7 @@ export function apply(ctx: HostContext): void {
       }
       if (selected.length !== new Set(selected).size) continue;
       try { choiceResponse(prompt, selected, other); } catch { continue; }
+      // choiceResponse above accepted every id, so each names an option.
       const answer = selected.map((id) => id === "other" && other !== undefined ? other.trim() : prompt.options.find((item) => item.id === id)?.label).join(", ");
       return { answer, messageId: reply.replyParentId === row.id ? reply.id : row.id };
     }

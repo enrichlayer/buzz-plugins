@@ -107,9 +107,9 @@ export type CodingSession = Readonly<{
   }>;
   outbox?: Outbox | undefined;
 }>;
-/** Compile-time check that the SDK's session is one the plugin can read. */
+/** Compile-time check that the SDK's session is one the plugin can read (tsc fails here if it is not). */
 type SessionFits<T extends CodingSession> = T;
-export type SdkSessionFits = SessionFits<SdkSession>;
+type SdkSessionFits = SessionFits<SdkSession>;
 
 /** What ctx.relay.snapshot() gives: the connection, with the session as the plugin reads it. */
 export type HostRelaySnapshot = Omit<RelaySnapshot, "session"> & Readonly<{ session: CodingSession }>;

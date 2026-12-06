@@ -159,7 +159,7 @@ export function parseOperatorRound(content: unknown): RoundEntry[] | null {
 }
 /** A state line as the operator display state reads it. */
 export type StateLineLike = Readonly<{ state: string }>;
-export function operatorDisplayState<S extends string | undefined>(state: S, lines: readonly StateLineLike[] = []): S | string {
+export function operatorDisplayState(state: string | undefined, lines: readonly StateLineLike[] = []): string | undefined {
   if (state !== "open") return state;
   return lines.find((line) => ["answered", "withdrawn", "expired"].includes(line.state))?.state ?? state;
 }
