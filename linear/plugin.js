@@ -7861,6 +7861,8 @@ var KEY_LINK_CSS = `
 .el-linear-key-link { padding:var(--space-half, .125rem); margin-inline:calc(-1 * var(--space-half, .125rem)); border-radius:var(--radius-chip, .75rem); color:var(--text-link, #0f0f0f); background:transparent; text-decoration:underline; overflow-wrap:anywhere; box-decoration-break:clone; -webkit-box-decoration-break:clone; }
 .el-linear-key-link:hover { background:var(--affordance-link-hover, #f1f1f2); }
 .el-linear-key-link:focus-visible { outline:2px solid var(--border-focus, #000); outline-offset:2px; }
+.el-linear-key-link .el-linear-key-icon { display:inline-block; width:1em; height:1em; margin-right:calc(var(--space-half, .125rem) * 1.5); vertical-align:-0.125em; }
+.el-linear-key-link .el-linear-key-lead { white-space:nowrap; }
 `;
 // src/controls.ts
 /** Closes a `details` menu on Escape and returns focus to its summary, as the card's Move menu does. */
@@ -9289,6 +9291,8 @@ function createIssueDetail(rt, { RefreshNote, Status, State, icon }, { KeyForm }
 	};
 }
 // src/issue-keys.ts
+/** Linear's mark (24 by 24, even-odd), as el-unfurl draws it before a short Linear link: copied, not imported. */
+var LINEAR_MARK = "M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z";
 /** How long a team list is used before it is read again (new teams appear after this). */
 var TEAM_KEYS_FRESH_MS = 18e5;
 /**
@@ -9355,7 +9359,11 @@ function registerIssueKeys(rt) {
 		if (!known || Date.now() - known.at >= TEAM_KEYS_FRESH_MS) load();
 		return known;
 	}
-	/** An issue key as a link to its issue, opened beside the conversation; a modified click is the browser's. */
+	/**
+	* An issue key as a link to its issue, opened beside the conversation; a modified click is the browser's. Drawn as
+	* Buzz draws a link with an icon (bundled/links LinkLabel): Linear's mark, decorative, kept with the key's first
+	* character, then the rest.
+	*/
 	function IssueKeyLink({ text, open }) {
 		const teams = current();
 		if (!teams) return text;
@@ -9364,6 +9372,7 @@ function registerIssueKeys(rt) {
 			if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 			if (open(url)) event.preventDefault();
 		};
+		const lead = text.slice(0, 1);
 		return h("a", {
 			href: url,
 			title: url,
@@ -9371,7 +9380,18 @@ function registerIssueKeys(rt) {
 			rel: "noopener noreferrer",
 			className: "el-linear-key-link",
 			onClick: activate
-		}, text);
+		}, h("span", { className: "el-linear-key-lead" }, h("svg", {
+			className: "el-linear-key-icon",
+			viewBox: "0 0 24 24",
+			width: "1em",
+			height: "1em",
+			fill: "currentColor",
+			"aria-hidden": "true",
+			focusable: "false"
+		}, h("path", {
+			d: LINEAR_MARK,
+			fillRule: "evenodd"
+		})), lead), text.slice(lead.length));
 	}
 	function register() {
 		registered = true;

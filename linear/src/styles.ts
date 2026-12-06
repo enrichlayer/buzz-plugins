@@ -643,4 +643,6 @@ export const KEY_LINK_CSS = `
 .el-linear-key-link { padding:var(--space-half, .125rem); margin-inline:calc(-1 * var(--space-half, .125rem)); border-radius:var(--radius-chip, .75rem); color:var(--text-link, #0f0f0f); background:transparent; text-decoration:underline; overflow-wrap:anywhere; box-decoration-break:clone; -webkit-box-decoration-break:clone; }
 .el-linear-key-link:hover { background:var(--affordance-link-hover, #f1f1f2); }
 .el-linear-key-link:focus-visible { outline:2px solid var(--border-focus, #000); outline-offset:2px; }
+.el-linear-key-link .el-linear-key-icon { display:inline-block; width:1em; height:1em; margin-right:calc(var(--space-half, .125rem) * 1.5); vertical-align:-0.125em; }
+.el-linear-key-link .el-linear-key-lead { white-space:nowrap; }
 `;
