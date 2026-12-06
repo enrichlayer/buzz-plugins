@@ -20,8 +20,13 @@ el-deck command line and a few helpers. It adds:
 Open Operator from the navigation. Choose a view in its list; each view says where its data comes from, when the
 source last observed it, and whether that is current, stale or unavailable. Use Refresh to read it again.
 
-- Work lists the review decisions and permission requests waiting for you, the team's blockers, and the work to
-  continue. Work threads lists the threads where agents are working; each opens in its conversation.
+- Work points you to your decisions: Open Reviews opens the Reviews page, and permission requests are answered in
+  their threads, beside which Coding controls shows them. Team work lists the team's paused workflows and blocked
+  dispatch tasks. Below are your recent work threads. Work threads lists the threads where agents are working; each
+  opens in its conversation. Operator draws no other plugin's components: without Reviews or Coding controls, Work
+  says so in a sentence.
+- Setup health and the Setup wizard offer Open readiness, which opens EL Hub's readiness page, when EL Hub is there.
+  Without EL Hub, Operator works the same, without that button.
 - Merge requests and Pipelines need a GitLab project: enter it as namespace/project and choose Load project.
 - Actions (claiming a task, pausing dispatch, cleaning worktrees, running a workflow, setting up a credential) show
   their progress and result beside the control that started them. Cancel action stops a running command.
@@ -54,9 +59,10 @@ durability, agent graph, convergence) that this version does not run.
 The plugin uses these Buzz services (`inject` in `src/index.ts`):
 
 - `react`: to draw the page, the panels and the Factory notices.
-- `pages`: to add the Operator and Work thread pages.
-- `panels`: to add the Workbench and Task dashboard panels, and to show other Enrich Layer plugins' panels (review
-  and coding decisions, work details) when they are installed.
+- `pages`: to add the Operator and Work thread pages, and to see whether the Reviews and EL Hub pages are there
+  before offering a button that opens them.
+- `panels`: to add the Workbench and Task dashboard panels, and to see whether Coding controls' Work panel is there,
+  so a work thread opens with it beside.
 - `host`: to run the programs above.
 - `navigation`: to open threads, channels, Linear issues, reviews and EL Hub.
 - `relay`: to read your channels, threads, profiles and agent activity.
@@ -83,8 +89,8 @@ task dashboard go to that dashboard's agent. Copy session link puts a Buzz link 
 generated bundle of the charts; its licenses are at its top. From the root of this repository:
 
 - `npm run build` builds `plugin.js`.
-- `npm run typecheck` checks the types.
-- `node --test deck/conversion.test.mjs` runs the tests.
+- `npm run typecheck` checks the types, of the tests in `test/` too.
+- `npm test -- deck` runs the tests in `test/`, which exercise the built `plugin.js`.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `npm run export -- deck <dir>` writes this folder as a repository of its own, which builds the same `plugin.js`.
