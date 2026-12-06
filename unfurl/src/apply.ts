@@ -10,9 +10,9 @@ import { createRuntime } from "./runtime";
 import { builtInSiteIconHost } from "./site-icons";
 import { createPageStore, createPostStore, createSiteIconStore } from "./store";
 import { localStorageOrUndefined } from "./standard/storage";
-import { intercomConversationId, intercomLinkText } from "./intercom";
 import { createQuietChannels } from "./quiet";
 import { createQuietSettings } from "./settings-card";
+import { createShortLinkText, shortLink } from "./short-links";
 import { CARD_CSS, SETTINGS_CSS } from "./styles";
 import type { ImageOwner, StoreStorage } from "./types";
 import { postId } from "./x";
@@ -107,14 +107,17 @@ export function apply(ctx: Context): void {
     },
   });
 
-  // Intercom conversation links read as "Intercom #<id>" inside Buzz's own link (Buzz 1.0.11 and later).
+  // Linear issue, Intercom conversation and GitLab merge request and issue links read as short names inside Buzz's
+  // own link (Buzz 1.0.11 and later; without registerLink they stay as Buzz draws them). Not affected by quiet channels.
   const conversation: unknown = ctx.conversation;
   if (hasLinkRenderers(conversation)) {
     conversation.registerLink({
-      id: "intercom",
-      title: "Intercom conversations",
-      matches: url => intercomConversationId(url) !== null,
-      component: ({ url }) => intercomLinkText(url),
+      id: "short-links",
+      title: "Short link names",
+      matches: url => shortLink(url) !== null,
+      order: url => shortLink(url)?.order ?? 0,
+      className: "el-unfurl-link",
+      component: createShortLinkText({ createElement }),
     });
   }
 

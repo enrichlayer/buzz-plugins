@@ -18,4 +18,6 @@ export { createPostStore, createPageStore, createSiteIconStore } from "./store";
 export { openImageCache } from "./image-cache";
 export { apply } from "./apply";
 
-export const inject = ["react", "conversation", "host"];
+// navigation, relay and settingsCards are core services Buzz provides at start on every version unfurl runs on
+// (src/app/services.ts at v1.0.11 and v1.0.12-preview.5), so injecting them never holds activation back.
+export const inject = ["react", "conversation", "host", "navigation", "relay", "settingsCards"];

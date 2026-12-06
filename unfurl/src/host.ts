@@ -42,6 +42,9 @@ export type LinkRenderers = Readonly<{
     id: string;
     title: string;
     matches(url: string): boolean;
+    /** Buzz's MatchOrder: a number, or one per URL (both at v1.0.11 and v1.0.12-preview.5). */
+    order?: number | ((url: string) => number);
+    className?: string;
     component: ComponentType<Partial<LinkProps> & Readonly<{ url: string }>>;
   }>): void;
 }>;
@@ -51,14 +54,20 @@ export function hasLinkRenderers(conversation: unknown): conversation is LinkRen
   return typeof fieldOf(conversation, "registerLink") === "function";
 }
 
-/**
- * Buzz's service `name` from its registry (ctx.reflect.get), or undefined. An optional service: unfurl does not
- * inject it, so Buzz never waits for it before activating the plugin, and a build without it reads as none.
- */
-export function optionalService(ctx: Context, name: string): unknown {
+/** Buzz's ui registry entry (ctx.reflect.get("ui")), an optional service, or undefined on a Buzz without it. */
+function uiService(ctx: Context): unknown {
   try {
-    const service: unknown = ctx.reflect?.get?.(name);
+    const service: unknown = ctx.reflect?.get?.("ui");
     return service;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A service unfurl injects, read as unknown until checked: a test (or a host that lost it) may lack it. */
+function injected(read: () => unknown): unknown {
+  try {
+    return read();
   } catch {
     return undefined;
   }
@@ -78,15 +87,15 @@ function isWatched(value: unknown): value is NavigationView & RelayView {
   return typeof fieldOf(value, "snapshot") === "function" && typeof fieldOf(value, "subscribe") === "function";
 }
 
-/** ctx.reflect.get("navigation"), when this Buzz has it. */
+/** ctx.navigation, when present. */
 export function navigationService(ctx: Context): NavigationView | null {
-  const service = optionalService(ctx, "navigation");
+  const service = injected(() => ctx.navigation);
   return isWatched(service) ? service : null;
 }
 
-/** ctx.reflect.get("relay"), when this Buzz has it. */
+/** ctx.relay, when present. */
 export function relayService(ctx: Context): RelayView | null {
-  const service = optionalService(ctx, "relay");
+  const service = injected(() => ctx.relay);
   return isWatched(service) ? service : null;
 }
 
@@ -95,9 +104,9 @@ function isSettingsCards(value: unknown): value is SettingsCardsView {
   return typeof fieldOf(value, "register") === "function";
 }
 
-/** ctx.reflect.get("settingsCards"), when this Buzz has it. */
+/** ctx.settingsCards, when present. */
 export function settingsCardsService(ctx: Context): SettingsCardsView | null {
-  const service = optionalService(ctx, "settingsCards");
+  const service = injected(() => ctx.settingsCards);
   return isSettingsCards(service) ? service : null;
 }
 
@@ -108,6 +117,6 @@ function hasSwitch(value: unknown): value is SwitchUi {
 
 /** ctx.reflect.get("ui"), Buzz's own controls, when this Buzz has its Switch. */
 export function switchUi(ctx: Context): SwitchUi | null {
-  const service = optionalService(ctx, "ui");
+  const service = uiService(ctx);
   return hasSwitch(service) ? service : null;
 }
