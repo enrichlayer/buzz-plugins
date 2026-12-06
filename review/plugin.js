@@ -5519,23 +5519,29 @@ function createPanels(rt, { Workspace, ProviderReview, useArtifactEvents, useSer
 		useEffect(() => {
 			let live = true;
 			if (typeof onSnapshot !== "function") return void 0;
+			const callback = onSnapshot;
+			const send = (snapshot) => {
+				try {
+					callback(snapshot);
+				} catch {}
+			};
 			if (!session || !ready) {
-				onSnapshot({
+				send({
 					status: connection.status === "connecting" || session?.channels?.list && list.status !== "error" ? "loading" : "error",
 					items: []
 				});
 				return;
 			}
-			onSnapshot({
+			send({
 				status: "loading",
 				items: []
 			});
 			const channelIds = JSON.parse(ids);
 			const readable = Array.isArray(channelIds) ? channelIds.filter((id) => typeof id === "string") : [];
 			readReviewDecisionFeed(session, readable, trust.servicePubkeys, audience).then((snapshot) => {
-				if (live) onSnapshot(snapshot);
+				if (live) send(snapshot);
 			}, () => {
-				if (live) onSnapshot({
+				if (live) send({
 					status: "error",
 					items: []
 				});
