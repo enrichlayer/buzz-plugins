@@ -8,7 +8,7 @@ import {
   ANIMATED_KEEP_BYTES, animatedImage, apply, createPageStore, downscaleImage, ICON_SIDE, IMAGE_SIDE, createPostStore, createSiteIconStore, fetchPage, imageFits, imageSize, MAX_ICON_PIXELS, MAX_IMAGE_PIXELS,
   MISSING_PAGE_REFRESH_MS, normalisePageUrl, oneTimeLink, PAGE_STORE_KEY, previewsPage, REFRESH_AFTER_MS, SITE_ICON_STORE_KEY,
   builtInSiteIconHost, MAX_IMAGE_CACHE_BYTES, MAX_SITE_ICON_BYTES, MAX_SITE_ICONS, SITE_ICON_REFRESH_MS,
-} from "../plugin.js";
+} from "./plugin.ts";
 
 /** A PNG header naming `width` × `height`: enough for the card to size its image box. */
 function png(width, height) {
@@ -59,11 +59,11 @@ function setup(t, { pages = {}, readPage, requestBytes, stored, host: hostOverri
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   if (stored) localStorage.setItem(PAGE_STORE_KEY, JSON.stringify({ v: 1, posts: stored }));
-  const root = createRoot(document.querySelector("main"));
+  const root = createRoot(present(document.querySelector("main")));
   t.after(async () => {
     await React.act(() => root.unmount());
     window.close();
-    for (const key of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT", "IntersectionObserver"]) delete globalThis[key];
+    for (const key of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT", "IntersectionObserver"]) Reflect.deleteProperty(globalThis, key);
   });
   const reads = [];
   const bytes = [];
@@ -104,12 +104,12 @@ test("a news page shows its source, title, description and a large image below, 
   assert.equal(card.dataset.state, "ready");
   assert.equal(card.dataset.layout, "large");
   assert.equal(card.getAttribute("href"), NEWS);
-  assert.equal(card.querySelector(".el-unfurl-site").textContent, "The Daily Example");
-  assert.equal(card.querySelector(".el-unfurl-host").textContent, "news.example.org");
-  assert.equal(card.querySelector(".el-unfurl-title").textContent, "Council approves <b>new</b> tram line");
+  assert.equal(present(card.querySelector<HTMLElement>(".el-unfurl-site")).textContent, "The Daily Example");
+  assert.equal(present(card.querySelector<HTMLElement>(".el-unfurl-host")).textContent, "news.example.org");
+  assert.equal(present(card.querySelector<HTMLElement>(".el-unfurl-title")).textContent, "Council approves <b>new</b> tram line");
   assert.equal(card.querySelector("b, script"), null, "page text is never parsed as HTML");
-  assert.match(card.querySelector(".el-unfurl-description").textContent, /harbour/);
-  assert.equal(card.querySelector(".el-unfurl-media .el-unfurl-frame").style.aspectRatio, "1.905 / 1");
+  assert.match(present(card.querySelector<HTMLElement>(".el-unfurl-description")).textContent, /harbour/);
+  assert.equal(present(card.querySelector<HTMLElement>(".el-unfurl-media .el-unfurl-frame")).style.aspectRatio, "1.905 / 1");
   assert.equal(card.querySelector(".el-unfurl-thumb"), null);
   assert.ok(card.querySelector(".el-unfurl-icon img"));
   for (const img of document.images) assert.match(img.src, /^blob:/, "no remote src reaches the page");
@@ -132,14 +132,14 @@ test("a Stack Overflow question with only an icon has no image box; a small squa
   await settle();
   const [so, thumb] = document.querySelectorAll("a.el-unfurl-card");
   assert.equal(so.dataset.layout, "none");
-  assert.equal(so.querySelector(".el-unfurl-site").textContent, "Stack Overflow");
-  assert.equal(so.querySelector(".el-unfurl-host").textContent, "stackoverflow.com");
-  assert.equal(so.querySelector(".el-unfurl-title").textContent, SO_PAGE.preview.title);
+  assert.equal(present(so.querySelector<HTMLElement>(".el-unfurl-site")).textContent, "Stack Overflow");
+  assert.equal(present(so.querySelector<HTMLElement>(".el-unfurl-host")).textContent, "stackoverflow.com");
+  assert.equal(present(so.querySelector<HTMLElement>(".el-unfurl-title")).textContent, SO_PAGE.preview.title);
   assert.ok(so.querySelector('.el-unfurl-icon[data-site-icon="stackoverflow.com"] svg'), "the built-in mark, not the declared icon");
   assert.equal(so.querySelector(".el-unfurl-frame, .el-unfurl-thumb"), null);
   assert.equal(thumb.dataset.layout, "thumb");
   assert.equal(thumb.querySelector(".el-unfurl-site"), null);
-  assert.equal(thumb.querySelector(".el-unfurl-host").textContent, "blog.example.org", "the host name stands in for a site name");
+  assert.equal(present(thumb.querySelector<HTMLElement>(".el-unfurl-host")).textContent, "blog.example.org", "the host name stands in for a site name");
   assert.ok(thumb.querySelector(".el-unfurl-thumb .el-unfurl-frame img"));
   assert.equal(thumb.querySelector(".el-unfurl-description"), null);
 });
@@ -154,7 +154,7 @@ test("a YouTube link shows its still full width with the quiet play mark", async
   assert.deepEqual(reads, [YOUTUBE_READ]);
   const card = document.querySelector("a.el-unfurl-card");
   assert.equal(card.dataset.layout, "large");
-  assert.equal(card.querySelector(".el-unfurl-frame").style.aspectRatio, "16 / 9");
+  assert.equal(present(card.querySelector<HTMLElement>(".el-unfurl-frame")).style.aspectRatio, "16 / 9");
   assert.equal(card.querySelectorAll(".el-unfurl-play[aria-hidden=true]").length, 1);
 });
 
@@ -163,7 +163,7 @@ test("a page without a title folds its placeholder away and is not asked again u
   const { root, reads, element, restart, settle } = setup(t, { pages: { [bare]: { status: 200, preview: { description: "no title" } } } });
   await React.act(() => root.render(element(bare)));
   await settle();
-  assert.equal(document.querySelector("a").dataset.state, "collapsing");
+  assert.equal(present(document.querySelector<HTMLElement>("a")).dataset.state, "collapsing");
   await React.act(() => new Promise(resolve => setTimeout(resolve, 250)));
   assert.equal(document.querySelector("a"), null);
   await settle();
@@ -213,9 +213,9 @@ test("a slow page shows a placeholder of the card's box, then the page in the sa
   const card = document.querySelector("a");
   assert.equal(card.dataset.state, "loading");
   assert.equal(card.getAttribute("aria-busy"), "true");
-  assert.equal(card.querySelector(".el-unfurl-host").textContent, "news.example.org");
+  assert.equal(present(card.querySelector<HTMLElement>(".el-unfurl-host")).textContent, "news.example.org");
   assert.equal(card.querySelectorAll(".el-unfurl-line").length, 4);
-  assert.equal(card.querySelector(".el-unfurl-thumb [data-placeholder]").style.aspectRatio, "1 / 1");
+  assert.equal(present(card.querySelector<HTMLElement>(".el-unfurl-thumb [data-placeholder]")).style.aspectRatio, "1 / 1");
   const states = [];
   new window.MutationObserver(() => states.push(card.dataset.state + "/" + card.dataset.layout))
     .observe(card, { attributes: true, attributeFilter: ["data-state", "data-layout"] });
@@ -224,7 +224,7 @@ test("a slow page shows a placeholder of the card's box, then the page in the sa
   await settle();
   assert.equal(document.querySelector("a"), card);
   assert.deepEqual([...new Set(states)], ["ready/large"], "text and image box arrive in one render");
-  assert.equal(card.querySelector(".el-unfurl-media .el-unfurl-frame").style.aspectRatio, "1.905 / 1");
+  assert.equal(present(card.querySelector<HTMLElement>(".el-unfurl-media .el-unfurl-frame")).style.aspectRatio, "1.905 / 1");
 });
 
 test("a stored page paints in the first render and is not read again within a day", async t => {
@@ -242,7 +242,7 @@ test("a stored page paints in the first render and is not read again within a da
   await React.act(() => root.render(element(NEWS)));
   await settle();
   assert.deepEqual(reads, []);
-  assert.equal(document.querySelector(".el-unfurl-title").textContent, "Stored title");
+  assert.equal(present(document.querySelector<HTMLElement>(".el-unfurl-title")).textContent, "Stored title");
 });
 
 test("a stale page refreshes in the background and keeps its card when the refresh fails", async t => {
@@ -251,7 +251,7 @@ test("a stale page refreshes in the background and keeps its card when the refre
   await React.act(() => root.render(element(SO)));
   await settle();
   assert.deepEqual(reads, [SO]);
-  assert.equal(document.querySelector(".el-unfurl-title").textContent, "Old title");
+  assert.equal(present(document.querySelector<HTMLElement>(".el-unfurl-title")).textContent, "Old title");
   await settle();
   const [[, saved]] = JSON.parse(localStorage.getItem(PAGE_STORE_KEY)).posts;
   assert.ok(Date.now() - saved.checkedAt < 5_000, "the next try waits another day");
@@ -552,7 +552,7 @@ test("a long host is cut from its start, so the registrable end stays visible, a
   const name = "login.microsoftonline.com.account-security-check.attacker.com";
   assert.equal(host.dir, "rtl", "overflow and its ellipsis fall at the start");
   assert.equal(host.title, name);
-  assert.equal(host.querySelector("bdi").dir, "ltr", "the name itself still reads left to right");
+  assert.equal(present(host.querySelector<HTMLElement>("bdi")).dir, "ltr", "the name itself still reads left to right");
   assert.equal(host.textContent, name);
 });
 
@@ -568,11 +568,11 @@ test("a page's site name never replaces its host: Microsoft on another host stil
   await React.act(() => root.render([element(evil), element(plain)]));
   for (let i = 0; i < 4; i++) await settle();
   const [spoof, same] = document.querySelectorAll("a.el-unfurl-card");
-  assert.equal(spoof.querySelector(".el-unfurl-site").textContent, "Microsoft");
-  assert.equal(spoof.querySelector(".el-unfurl-host").textContent, "evil.example.net");
-  assert.equal(spoof.querySelector(".el-unfurl-source").textContent, "Microsoft\u00b7evil.example.net");
+  assert.equal(present(spoof.querySelector<HTMLElement>(".el-unfurl-site")).textContent, "Microsoft");
+  assert.equal(present(spoof.querySelector<HTMLElement>(".el-unfurl-host")).textContent, "evil.example.net");
+  assert.equal(present(spoof.querySelector<HTMLElement>(".el-unfurl-source")).textContent, "Microsoft\u00b7evil.example.net");
   assert.equal(same.querySelector(".el-unfurl-site"), null, "a site name that is the host is shown once");
-  assert.equal(same.querySelector(".el-unfurl-host").textContent, "plain.example.org");
+  assert.equal(present(same.querySelector<HTMLElement>(".el-unfurl-host")).textContent, "plain.example.org");
   const sheet = Array.from(document.querySelectorAll("style"), style => style.textContent).join("\n");
   assert.match(sheet, /\.el-unfurl-site \{ flex: 0 1000 auto; \}/, "the site name gives way before the host");
 });
@@ -959,7 +959,7 @@ test("downscale in a card: the smaller copy goes to the Cache API and the blob U
   URL.createObjectURL = blob => { shown.push(blob); return "blob:test/" + shown.length; };
   URL.revokeObjectURL = () => {};
   t.after(() => {
-    for (const key of ["createImageBitmap", "OffscreenCanvas", "caches"]) delete globalThis[key];
+    for (const key of ["createImageBitmap", "OffscreenCanvas", "caches"]) Reflect.deleteProperty(globalThis, key);
     Object.assign(URL, { createObjectURL, revokeObjectURL });
   });
   const original = png(4000, 2100);
@@ -980,5 +980,5 @@ test("downscale in a card: the smaller copy goes to the Cache API and the blob U
   const [[, record]] = JSON.parse(localStorage.getItem(PAGE_STORE_KEY)).posts;
   assert.equal(record.media[0].bytes, cachedImage.size, "the cache cap counts the smaller size");
   assert.deepEqual([record.media[0].width, record.media[0].height], [1000, 525]);
-  assert.equal(document.querySelector("a.el-unfurl-card").dataset.layout, "large");
+  assert.equal(present(document.querySelector<HTMLElement>("a.el-unfurl-card")).dataset.layout, "large");
 });

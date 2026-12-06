@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { apply } from "../plugin.js";
+import { apply } from "./plugin.ts";
 
 /** A JPEG header naming 800 x 600: enough for imageSize, so the image passes the decoded-size limit. */
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, 0x02, 0x58, 0x03, 0x20, 3]);
@@ -18,7 +18,7 @@ test("equivalent status links share a text-only preview and disclose only the ID
   });
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
-  const root = createRoot(document.querySelector("main"));
+  const root = createRoot(present(document.querySelector("main")));
   t.after(async () => {
     await React.act(() => root.unmount());
     window.close();
@@ -86,7 +86,7 @@ test("equivalent status links share a text-only preview and disclose only the ID
   assert.equal(opened, undefined);
   handled = false;
   await React.act(() => root.render(card("https://x.com/i/status/21")));
-  assert.equal(document.querySelector("a").dataset.state, "collapsing");
+  assert.equal(present(document.querySelector<HTMLElement>("a")).dataset.state, "collapsing");
   await React.act(() => new Promise(resolve => setTimeout(resolve, 250)));
   assert.equal(document.querySelector("a"), null);
   localStorage.clear();
@@ -126,7 +126,7 @@ test("equivalent status links share a text-only preview and disclose only the ID
   const sheet = Array.from(document.querySelectorAll("style"), style => style.textContent).join("\n");
   assert.match(sheet, /border-radius: var\(--radius-container, 1rem\)/);
   assert.doesNotMatch(sheet, /data-el-(?!unfurl)|border-radius: ?0[;\s]/);
-  assert.equal(document.querySelector("a").outerHTML.match(/data-el-(?!unfurl)/), null);
+  assert.equal(present(document.querySelector<HTMLElement>("a")).outerHTML.match(/data-el-(?!unfurl)/), null);
   assert.equal(document.querySelectorAll("a").length, 1);
   assert.ok(document.querySelector("a img"));
   assert.equal(document.querySelector("a a, a button"), null);
@@ -139,7 +139,7 @@ test("equivalent status links share a text-only preview and disclose only the ID
 });
 
 import { renderToStaticMarkup } from "react-dom/server";
-import { createPostStore, MAX_STORED_POSTS, POST_STORE_KEY, REFRESH_AFTER_MS } from "../plugin.js";
+import { createPostStore, MAX_STORED_POSTS, POST_STORE_KEY, REFRESH_AFTER_MS } from "./plugin.ts";
 
 function memoryStorage(initial = {}) {
   const values = new Map(Object.entries(initial));
@@ -159,11 +159,11 @@ function setup(t, { stored, request, requestBytes } = {}) {
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   if (stored) localStorage.setItem(POST_STORE_KEY, JSON.stringify({ v: 1, posts: stored }));
-  const root = createRoot(document.querySelector("main"));
+  const root = createRoot(present(document.querySelector("main")));
   t.after(async () => {
     await React.act(() => root.unmount());
     window.close();
-    for (const key of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[key];
+    for (const key of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, key);
   });
   const requests = [];
   let renderer;
@@ -230,7 +230,7 @@ test("an unseen post paints a placeholder of the card's box, then the post in th
 test("a post that does not exist collapses its placeholder and is not asked for again on reopen", async t => {
   const { root, requests, element } = setup(t, { request: async () => ({ status: 404, body: "" }) });
   await React.act(() => root.render(element("https://x.com/jack/status/32")));
-  assert.equal(document.querySelector("a").dataset.state, "collapsing");
+  assert.equal(present(document.querySelector<HTMLElement>("a")).dataset.state, "collapsing");
   await React.act(() => new Promise(resolve => setTimeout(resolve, 250)));
   assert.equal(document.querySelector("a"), null);
   await React.act(() => root.render(null));
@@ -248,7 +248,7 @@ test("a stale post refreshes in the background and keeps its card when the refre
   await React.act(() => root.render(element("https://x.com/jack/status/33")));
   await React.act(() => new Promise(resolve => setTimeout(resolve, 0)));
   assert.equal(requests.length, 1);
-  assert.equal(document.querySelector("a").dataset.state, "ready");
+  assert.equal(present(document.querySelector<HTMLElement>("a")).dataset.state, "ready");
   assert.match(document.body.textContent, /Old text/);
   const [[, saved]] = JSON.parse(localStorage.getItem(POST_STORE_KEY)).posts;
   assert.ok(saved.checkedAt > checkedAt, "the failed attempt counts as today's request");
@@ -318,7 +318,7 @@ test("cached image bytes are reused across restarts and leave with their post", 
   });
   await React.act(() => root.render(element("https://x.com/jack/status/50")));
   await React.act(() => new Promise(resolve => setTimeout(resolve, 10)));
-  assert.equal(document.querySelector("[data-el-unfurl-frame] img").alt, "Photo");
+  assert.equal(present(document.querySelector<HTMLElement>("[data-el-unfurl-frame] img")).alt, "Photo");
   assert.equal(bytes.length, 1);
   const saved = localStorage.getItem(POST_STORE_KEY);
   assert.equal(JSON.parse(saved).posts[0][1].media[0].bytes, JPEG.length);

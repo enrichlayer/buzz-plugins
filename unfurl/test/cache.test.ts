@@ -7,7 +7,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import {
   apply, createPageStore, createPostStore, createSiteIconStore, MAX_IMAGE_CACHE_BYTES, MAX_POST_AGE_MS, MAX_STORE_CHARS, openImageCache, POST_STORE_KEY,
-} from "../plugin.js";
+} from "./plugin.ts";
 
 /** A JPEG header naming 800 x 600: enough for imageSize, so the image passes the decoded-size limit. */
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, 0x02, 0x58, 0x03, 0x20, 3]);
@@ -53,7 +53,7 @@ function memoryStorage(initial = {}, { failWrites = false } = {}) {
 function setup(t, { storage, caches, request, requestBytes }) {
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: storage, caches, IS_REACT_ACT_ENVIRONMENT: true });
-  const root = createRoot(document.querySelector("main"));
+  const root = createRoot(present(document.querySelector("main")));
   const urls = { made: 0, revoked: 0 };
   const { createObjectURL, revokeObjectURL } = URL;
   URL.createObjectURL = () => { urls.made++; return "blob:test/" + urls.made; };
@@ -62,7 +62,7 @@ function setup(t, { storage, caches, request, requestBytes }) {
     await React.act(() => root.unmount());
     window.close();
     Object.assign(URL, { createObjectURL, revokeObjectURL });
-    for (const key of ["window", "document", "localStorage", "caches", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[key];
+    for (const key of ["window", "document", "localStorage", "caches", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, key);
   });
   const bytes = [];
   let renderer;
@@ -280,7 +280,7 @@ test("a failed image leaves the card instead of a grey box and is asked for agai
   });
   await React.act(() => root.render(element("63")));
   await settle(20);
-  assert.equal(document.querySelector("a").dataset.state, "ready");
+  assert.equal(present(document.querySelector<HTMLElement>("a")).dataset.state, "ready");
   assert.equal(document.querySelector("[data-el-unfurl-frame]"), null);
   assert.equal(bytes.length, 1);
   fail = false;
@@ -288,7 +288,7 @@ test("a failed image leaves the card instead of a grey box and is asked for agai
   await React.act(() => root.render(element("63")));
   await settle(20);
   assert.equal(bytes.length, 2);
-  assert.equal(document.querySelector("[data-el-unfurl-frame] img").alt, "Post photo");
+  assert.equal(present(document.querySelector<HTMLElement>("[data-el-unfurl-frame] img")).alt, "Post photo");
 });
 
 test("a Cache API that does not answer within a second is turned off; its late answer is ignored", async t => {

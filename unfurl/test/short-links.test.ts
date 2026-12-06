@@ -4,13 +4,28 @@
 // (block/buzz-app v1.0.12-preview.5 src/features/conversation/MessageLink.tsx:361-400, resolveMatch in
 // src/plugins/contributions.ts:15-46): the lowest order among matching renderers wins, ties to the lower key
 // (`<plugin id>/<renderer id>`); the winner's component is drawn inside Buzz's own <a href title=url class=className>.
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { apply, LINK_MARKS, shortLinkName } from "../plugin.js";
-import { webLinkKey } from "../../enrich/plugin.js";
+import { apply, LINK_MARKS, shortLinkName } from "./plugin.ts";
+import type { ComponentType } from "react";
+import { host as context, present, type CardProps, type Renderer } from "./fakes.ts";
+
+// Enrich Layer's built plugin.js: this test declares only the function it calls (a contract between the two plugins).
+const { webLinkKey }: { webLinkKey: (url: string) => string | null } = await import(new URL("../../enrich/plugin.js", import.meta.url).href);
+
+/** el-unfurl's link renderer as registered: its order is one per URL. */
+type Registered = Omit<Renderer, "order"> & { order: (url: string) => number };
+/** A link renderer as Buzz's resolveMatch sees it: keyed by plugin and id. */
+type Entry = {
+  key: string;
+  matches(url: string): boolean;
+  order?: number | ((url: string) => number) | undefined;
+  className?: string | undefined;
+  component: ComponentType<CardProps>;
+};
 
 const h = React.createElement;
 const ISSUE = "https://linear.app/el/issue/GRO-1476/fix-the-sitemap";
@@ -19,67 +34,67 @@ const MERGE_REQUEST = "https://gitlab.com/vertical-int/plausible/-/merge_request
 const GITLAB_ISSUE = "https://gitlab.com/vertical-int/infrastructure/-/issues/7";
 
 /** Activates el-unfurl on a fake Buzz; `conversation` replaces the conversation service. */
-function harness(t, { conversation } = {}) {
+function harness(t: TestContext, { conversation }: { conversation?: object } = {}) {
   const { window } = new JSDOM("<!doctype html><html><head></head><body><main></main></body></html>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
-  const registered = { links: [], linkPreviews: [] };
-  const requests = [];
+  const registered: { links: Registered[]; linkPreviews: Renderer[] } = { links: [], linkPreviews: [] };
+  const requests: unknown[] = [];
   const host = {
-    async request(input) { requests.push(input); throw new Error("nothing is fetched for a link"); },
-    async readPage(url) { requests.push(url); return { status: 404 }; },
-    async requestBytes({ url }) { requests.push(url); return { status: 404, headers: {}, body: new Uint8Array() }; },
+    async request(input: unknown) { requests.push(input); throw new Error("nothing is fetched for a link"); },
+    async readPage(url: string) { requests.push(url); return { status: 404 }; },
+    async requestBytes({ url }: { url: string }) { requests.push(url); return { status: 404, headers: {}, body: new Uint8Array() }; },
   };
-  apply({
+  apply(context({
     react: React,
     host,
     conversation: conversation ?? {
-      registerLink: (value) => { registered.links.push(value); },
-      registerLinkPreview: (value) => { registered.linkPreviews.push(value); },
+      registerLink: (value: Registered) => { registered.links.push(value); },
+      registerLinkPreview: (value: Renderer) => { registered.linkPreviews.push(value); },
     },
-  });
-  const root = createRoot(document.querySelector("main"));
+  }));
+  const root = createRoot(present(document.querySelector("main")));
   t.after(async () => {
     await React.act(() => root.unmount());
     window.close();
-    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[name];
+    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, name);
   });
-  return { registered, requests, render: (element) => React.act(async () => root.render(element)) };
+  return { registered, requests, render: (element: React.ReactNode) => React.act(async () => root.render(element)) };
 }
 
 /** Buzz's resolveMatch: the lowest order among the renderers that match, ties to the lower key. */
-function resolveMatch(renderers, url) {
-  let winner, best = 0;
+function resolveMatch(renderers: readonly Entry[], url: string) {
+  let winner: Entry | undefined, best = 0;
   for (const entry of renderers) {
     if (!entry.matches(url)) continue;
-    const order = typeof entry.order === "function" ? entry.order(url) : Number.isFinite(entry.order) ? entry.order : 0;
+    const order = typeof entry.order === "function" ? entry.order(url) : typeof entry.order === "number" && Number.isFinite(entry.order) ? entry.order : 0;
     if (!winner || order < best || (order === best && entry.key < winner.key)) { winner = entry; best = order; }
   }
   return winner;
 }
 const SERVICES = /^(?:[\w-]+\.)*(?:github\.com|gitlab\.com|figma\.com|notion\.so|slack\.com)$/;
 /** Buzz's own Links renderer (bundled/links/index.tsx, the same at v1.0.11): services at 0, other web links at 100. */
-const buzzLinks = { key: "buzz.links/links", matches: (url) => /^https?:\/\//.test(url),
-  order: (url) => SERVICES.test(new URL(url).hostname) ? 0 : 100, className: "buzz-link", component: ({ url }) => url };
+const buzzLinks: Entry = { key: "buzz.links/links", matches: (url: string) => /^https?:\/\//.test(url),
+  order: (url: string) => SERVICES.test(new URL(url).hostname) ? 0 : 100, className: "buzz-link", component: ({ url }: CardProps) => url };
 /** Buzz's bundled GitHub renderer (bundled/github/index.tsx, on by default): its references at -1. */
-const buzzGitHub = { key: "buzz.github/pull", order: -1, className: "buzz-link",
-  matches: (url) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(?:\/(?:pull|issues)\/[1-9]\d*|\/commit\/[a-f0-9]{7,40})?\/?$/i.test(url),
-  component: ({ url }) => "GitHub " + new URL(url).pathname };
+const buzzGitHub: Entry = { key: "buzz.github/pull", order: -1, className: "buzz-link",
+  matches: (url: string) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(?:\/(?:pull|issues)\/[1-9]\d*|\/commit\/[a-f0-9]{7,40})?\/?$/i.test(url),
+  component: ({ url }: CardProps) => "GitHub " + new URL(url).pathname };
 /** Enrich Layer's (enrich/src/message-links.ts): profiles and company websites, at 50. */
-const enrichLinks = { key: "enrichlayer.enrich/enrich-links", matches: (url) => webLinkKey(url) !== null, order: 50,
-  className: "el-enrich-link", component: ({ url }) => `${url} [Enrich]` };
+const enrichLinks: Entry = { key: "enrichlayer.enrich/enrich-links", matches: (url: string) => webLinkKey(url) !== null, order: 50,
+  className: "el-enrich-link", component: ({ url }: CardProps) => `${url} [Enrich]` };
 /** Linear 1.7.0's own issue links (linear/src/issue-links.ts), at the default band, until Linear drops them. */
-const linearLinks = { key: "enrichlayer.linear/linear-issue-links", matches: (url) => /^https:\/\/linear\.app\/[^/]+\/issue\//.test(url),
-  className: "el-linear-link", component: ({ url }) => shortLinkName(url) };
+const linearLinks: Entry & { component: (props: CardProps) => string | null } = { key: "enrichlayer.linear/linear-issue-links", matches: (url: string) => /^https:\/\/linear\.app\/[^/]+\/issue\//.test(url),
+  className: "el-linear-link", component: ({ url }: CardProps) => shortLinkName(url) };
 
 /** A link as Buzz's MessageLink draws it: its anchor around the winning renderer's drawing. */
-function HostLink({ url, renderers, written = "bare", interactive = true }) {
+function HostLink({ url, renderers, written = "bare", interactive = true }: { url: string; renderers: readonly Entry[]; written?: string; interactive?: boolean }) {
   const entry = resolveMatch(renderers, url);
   const Content = entry?.component;
   const content = Content ? h(Content, { url, written, interactive, messageId: "m1" }) : url;
   if (!interactive) return h("span", { className: entry?.className }, content);
   return h("a", { href: url, title: url, target: "_blank", rel: "noopener noreferrer", className: entry?.className }, content);
 }
-const withKeys = (links) => links.map((link) => ({ ...link, key: `enrichlayer.unfurl/${link.id}` }));
+const withKeys = (links: readonly Registered[]): Entry[] => links.map((link) => ({ ...link, key: `enrichlayer.unfurl/${link.id}` }));
 
 test("registers one link renderer: the default band for Linear and Intercom, -1 for GitLab", (t) => {
   const { registered } = harness(t);
@@ -160,17 +175,17 @@ test("each short link reads as its name after its site's mark, in the link's col
   const { registered, render, requests } = harness(t);
   const renderers = withKeys(registered.links);
   await render(h("p", null, "See ", h(HostLink, { url: INTERCOM, renderers }), "."));
-  const anchor = document.querySelector("a");
-  assert.equal(document.querySelector("p").textContent, "See Intercom #215467.");
+  const anchor = present(document.querySelector<HTMLElement>("a"));
+  assert.equal(present(document.querySelector<HTMLElement>("p")).textContent, "See Intercom #215467.");
   assert.deepEqual([anchor.getAttribute("href"), anchor.title, anchor.className], [INTERCOM, INTERCOM, "el-unfurl-link"]);
   assert.equal(anchor.innerHTML, '<span><span class="el-unfurl-link-lead"><svg class="el-unfurl-link-icon" viewBox="0 0 24 24" '
     + 'width="1em" height="1em" fill="currentColor" aria-hidden="true" focusable="false"><path d="' + LINK_MARKS.intercom
     + '" fill-rule="evenodd"></path></svg>I</span>ntercom #215467</span>');
   assert.equal(anchor.querySelectorAll("a, button, input, [tabindex], [role]").length, 0);
-  for (const [url, site, text] of [[ISSUE, "linear", "GRO-1476"], [MERGE_REQUEST, "gitlab", "vertical-int/plausible!12"]]) {
+  for (const [url, site, text] of [[ISSUE, "linear", "GRO-1476"], [MERGE_REQUEST, "gitlab", "vertical-int/plausible!12"]] as const) {
     await render(h("p", null, h(HostLink, { url, renderers })));
-    assert.equal(document.querySelector("p").textContent, text);
-    assert.equal(document.querySelector("path").getAttribute("d"), LINK_MARKS[site]);
+    assert.equal(present(document.querySelector<HTMLElement>("p")).textContent, text);
+    assert.equal(present(document.querySelector<HTMLElement>("path")).getAttribute("d"), LINK_MARKS[site]);
   }
   assert.deepEqual(requests, [], "nothing is fetched for a short link");
 });
@@ -192,7 +207,7 @@ test("beside Buzz's Links and GitHub, Enrich Layer and Linear's own: each link g
   const { registered } = harness(t);
   const ours = withKeys(registered.links);
   const all = [buzzLinks, buzzGitHub, enrichLinks, linearLinks, ...ours];
-  const winner = (renderers, url) => resolveMatch(renderers, url)?.key;
+  const winner = (renderers: readonly Entry[], url: string) => resolveMatch(renderers, url)?.key;
   // Intercom: a web link to Buzz (100) and a company website to Enrich Layer (50); ours at 0.
   assert.equal(winner(all, INTERCOM), "enrichlayer.unfurl/short-links");
   // GitLab: Buzz's Links claims gitlab.com at 0 and would win the tie by its key; ours at -1 wins the two shapes only.
@@ -219,5 +234,5 @@ test("Buzz 1.0.11, whose link renderers get only { url }, draws the short name",
   const { registered, render } = harness(t);
   const [link] = registered.links;
   await render(h("a", { href: GITLAB_ISSUE }, h(link.component, { url: GITLAB_ISSUE })));
-  assert.equal(document.querySelector("a").textContent, "vertical-int/infrastructure#7");
+  assert.equal(present(document.querySelector<HTMLElement>("a")).textContent, "vertical-int/infrastructure#7");
 });

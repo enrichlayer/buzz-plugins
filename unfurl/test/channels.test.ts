@@ -3,7 +3,7 @@
 // gives what Buzz 1.0.11 and 1.0.12-preview.5 give: ctx.navigation (snapshot().entry.target, kind "conversation" with
 // channelId and scope { communityOrigin, viewer }), ctx.relay (snapshot() with scope `origin:viewer` and the session's
 // channel list), ctx.settingsCards and Buzz's Switch through ctx.reflect.get("ui").
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React from "react";
@@ -11,7 +11,11 @@ import { createRoot } from "react-dom/client";
 import {
   apply, MAX_QUIET_CHOICES, MAX_QUIET_COMMUNITIES, QUIET_STORE_KEY, readQuietChoices, readTeamQuietChannels,
   TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_KEY,
-} from "../plugin.js";
+} from "./plugin.ts";
+import { host, present, type Renderer } from "./fakes.ts";
+
+/** The Settings card el-unfurl registers, as the test reads it. */
+type SettingsCard = { id: string; title: string; group?: string; component: React.ComponentType<{ active: () => boolean }> };
 
 const h = React.createElement;
 const SCOPE = { communityOrigin: "wss://community.test", viewer: "npub1viewer" };
@@ -27,57 +31,57 @@ const CHANNELS = [
 ];
 
 /** Buzz's Switch as the fake ui gives it: a button with role switch, as Buzz's own is for assistive technology. */
-function Switch({ id, checked, onCheckedChange, "aria-label": label }) {
+function Switch({ id, checked, onCheckedChange, "aria-label": label }: { id?: string; checked?: boolean; onCheckedChange?: (checked: boolean) => void; "aria-label"?: string }) {
   return h("button", { type: "button", role: "switch", id, "aria-label": label, "aria-checked": String(Boolean(checked)),
     onClick: () => onCheckedChange?.(!checked) });
 }
 
 /** Activates el-unfurl on a fake Buzz showing `channelId`; `defaults` is EL Hub's stored value, `choices` the person's. */
-function harness(t, { channelId = "c-general", defaults, choices, relayScope = PARTITION, settings = true } = {}) {
+function harness(t: TestContext, { channelId = "c-general", defaults, choices, relayScope = PARTITION, settings = true }: { channelId?: string; defaults?: unknown; choices?: unknown[]; relayScope?: string; settings?: boolean } = {}) {
   const { window } = new JSDOM("<!doctype html><html><head></head><body><main></main></body></html>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   if (defaults !== undefined) localStorage.setItem(TEAM_DEFAULTS_KEY, typeof defaults === "string" ? defaults : JSON.stringify(defaults));
   if (choices) localStorage.setItem(QUIET_STORE_KEY, JSON.stringify({ v: 1, scopes: [[PARTITION, choices]] }));
-  const reads = [];
-  const requests = [];
-  const listeners = { navigation: new Set(), relay: new Set(), list: new Set() };
-  let target = { version: 1, kind: "conversation", scope: SCOPE, channelId };
+  const reads: string[] = [];
+  const requests: string[] = [];
+  const listeners = { navigation: new Set<() => void>(), relay: new Set<() => void>(), list: new Set<() => void>() };
+  let target: object = { version: 1, kind: "conversation", scope: SCOPE, channelId };
   const session = { channels: {
     list: () => ({ status: "ready", channels: CHANNELS }),
-    subscribeList: (listener) => { listeners.list.add(listener); return () => listeners.list.delete(listener); },
+    subscribeList: (listener: () => void) => { listeners.list.add(listener); return () => listeners.list.delete(listener); },
     ensureList() {},
   } };
-  const renderers = {};
-  const cards = [];
+  const renderers: Record<string, Renderer> = {};
+  const cards: SettingsCard[] = [];
   const ctx = {
     react: React,
     host: {
-      async request(input) { requests.push(input.url); return { status: 404, body: "" }; },
-      async readPage(url) { reads.push(url); return { status: 200, preview: { title: "Council approves a tram line" } }; },
+      async request(input: { url: string }) { requests.push(input.url); return { status: 404, body: "" }; },
+      async readPage(url: string) { reads.push(url); return { status: 200, preview: { title: "Council approves a tram line" } }; },
     },
-    conversation: { registerLinkPreview(value) { renderers[value.id] = value; } },
+    conversation: { registerLinkPreview(value: Renderer) { renderers[value.id] = value; } },
     navigation: {
       snapshot: () => ({ entry: { id: "e1", target } }),
-      subscribe: (listener) => { listeners.navigation.add(listener); return () => listeners.navigation.delete(listener); },
+      subscribe: (listener: () => void) => { listeners.navigation.add(listener); return () => listeners.navigation.delete(listener); },
     },
     relay: {
       snapshot: () => ({ status: "ready", scope: relayScope, origin: SCOPE.communityOrigin, viewer: SCOPE.viewer, session }),
-      subscribe: (listener) => { listeners.relay.add(listener); return () => listeners.relay.delete(listener); },
+      subscribe: (listener: () => void) => { listeners.relay.add(listener); return () => listeners.relay.delete(listener); },
     },
-    ...(settings ? { settingsCards: { register: (card) => { cards.push(card); } } } : {}),
-    reflect: { get: (name) => (name === "ui" && settings ? { Switch } : undefined) },
+    ...(settings ? { settingsCards: { register: (card: SettingsCard) => { cards.push(card); } } } : {}),
+    reflect: { get: (name: string) => (name === "ui" && settings ? { Switch } : undefined) },
   };
-  apply(ctx);
-  const root = createRoot(document.querySelector("main"));
+  apply(host(ctx));
+  const root = createRoot(present(document.querySelector("main")));
   t.after(async () => {
     await React.act(() => root.unmount());
     window.close();
-    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[name];
+    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, name);
   });
-  const render = (element) => React.act(async () => root.render(element));
+  const render = (element: React.ReactNode) => React.act(async () => root.render(element));
   const settle = () => React.act(() => new Promise((resolve) => setTimeout(resolve, 0)));
   /** Shows another place in this window, as Buzz's navigation does, and tells its listeners. */
-  const show = (next) => React.act(async () => {
+  const show = (next: object) => React.act(async () => {
     target = next;
     for (const listener of [...listeners.navigation]) listener();
   });
@@ -86,8 +90,8 @@ function harness(t, { channelId = "c-general", defaults, choices, relayScope = P
   return { reads, requests, render, settle, show, page, post, cards, listeners, window };
 }
 
-const channel = (channelId) => ({ version: 1, kind: "conversation", scope: SCOPE, channelId });
-const card = () => document.querySelector("a.el-unfurl-card");
+const channel = (channelId: string) => ({ version: 1, kind: "conversation", scope: SCOPE, channelId });
+const card = () => document.querySelector<HTMLElement>("a.el-unfurl-card");
 
 test("nothing changes until someone chooses: no choice and no team default, cards show and read as before", async (t) => {
   const { render, settle, page, reads } = harness(t);
@@ -100,7 +104,7 @@ test("nothing changes until someone chooses: no choice and no team default, card
 test("a channel the person made quiet has no cards from the first frame, and nothing is fetched for them", async (t) => {
   const { render, settle, page, post, reads, requests } = harness(t, { choices: [["c-general", true]] });
   await render(h("div", null, page(), post()));
-  assert.equal(document.querySelector("main").innerHTML, "<div></div>", "no card, not even a placeholder, in the first frame");
+  assert.equal(present(document.querySelector<HTMLElement>("main")).innerHTML, "<div></div>", "no card, not even a placeholder, in the first frame");
   await settle();
   assert.equal(card(), null);
   assert.deepEqual([reads, requests], [[], []]);
@@ -194,19 +198,19 @@ test("Settings lists the person's channels with Buzz's switch; switching applies
   const Settings = cards[0].component;
   await render(h("div", null, h(Settings, { active: () => true }), h("section", { id: "cards" })));
   const rows = () => [...document.querySelectorAll(".el-unfurl-settings-row")].map((row) => [
-    row.querySelector(".el-unfurl-settings-name").textContent,
+    present(row.querySelector<HTMLElement>(".el-unfurl-settings-name")).textContent,
     row.querySelector(".el-unfurl-settings-hint")?.textContent ?? null,
-    row.querySelector("[role=switch]").getAttribute("aria-checked"),
+    present(row.querySelector<HTMLElement>("[role=switch]")).getAttribute("aria-checked"),
   ]);
   // Channels and forums the person is in, by name; not DMs or channels they left.
   assert.deepEqual(rows(), [["general", null, "false"], ["random", null, "false"], ["team-daily", "Quiet by team default", "true"]]);
-  assert.match(document.querySelector(".el-unfurl-settings-intro").textContent, /channel you have open/);
-  const name = document.querySelector("label.el-unfurl-settings-name");
-  assert.equal(document.getElementById(name.htmlFor).getAttribute("role"), "switch", "the name labels its switch");
-  await React.act(async () => document.querySelector("[aria-label='No link previews in team-daily']").click());
-  await React.act(async () => document.querySelector("[aria-label='No link previews in general']").click());
+  assert.match(present(document.querySelector<HTMLElement>(".el-unfurl-settings-intro")).textContent, /channel you have open/);
+  const name = present(document.querySelector<HTMLLabelElement>("label.el-unfurl-settings-name"));
+  assert.equal(present(document.getElementById(name.htmlFor)).getAttribute("role"), "switch", "the name labels its switch");
+  await React.act(async () => present(document.querySelector<HTMLElement>("[aria-label='No link previews in team-daily']")).click());
+  await React.act(async () => present(document.querySelector<HTMLElement>("[aria-label='No link previews in general']")).click());
   assert.deepEqual(rows(), [["general", null, "true"], ["random", null, "false"], ["team-daily", "Team default: no previews", "false"]]);
-  assert.deepEqual(JSON.parse(localStorage.getItem(QUIET_STORE_KEY)), { v: 1, scopes: [[PARTITION, [["c-daily", false], ["c-general", true]]]] });
+  assert.deepEqual(JSON.parse(present(localStorage.getItem(QUIET_STORE_KEY))), { v: 1, scopes: [[PARTITION, [["c-daily", false], ["c-general", true]]]] });
   await settle();
 });
 
@@ -219,16 +223,16 @@ test("a Buzz without Settings cards or Buzz's switch registers no card; the team
 });
 
 test("stored choices are checked and capped: at most 200 channels per community and 20 communities", () => {
-  const storage = new Map();
-  const local = { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
+  const storage = new Map<string, string>();
+  const local = { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) };
   const many = Array.from({ length: MAX_QUIET_CHOICES + 50 }, (_, i) => ["c" + i, i % 2 === 0]);
   const communities = Array.from({ length: MAX_QUIET_COMMUNITIES + 5 }, (_, i) => ["wss://c" + i + ".test:npub1", [["x", true]]]);
   storage.set(QUIET_STORE_KEY, JSON.stringify({ v: 1, scopes: [...communities, [PARTITION, [...many, ["bad", "yes"], [7, true], "junk"]]] }));
   const choices = readQuietChoices(local);
   assert.equal(choices.size, MAX_QUIET_COMMUNITIES);
-  assert.equal(choices.get(PARTITION).size, MAX_QUIET_CHOICES);
-  assert.equal(choices.get(PARTITION).get("c249"), false);
-  assert.equal(choices.get(PARTITION).has("bad"), false);
+  assert.equal(present(choices.get(PARTITION)).size, MAX_QUIET_CHOICES);
+  assert.equal(present(choices.get(PARTITION)).get("c249"), false);
+  assert.equal(present(choices.get(PARTITION)).has("bad"), false);
   for (const value of ["", "{", JSON.stringify({ v: 2, scopes: [] }), JSON.stringify([1])]) {
     storage.set(QUIET_STORE_KEY, value);
     assert.equal(readQuietChoices(local).size, 0, value);

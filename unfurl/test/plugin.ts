@@ -1,0 +1,63 @@
+// The built plugin.js, which the tests exercise, typed from the source it is built from (src/index.ts) and the
+// version block the build puts first.
+import type * as Source from "../src/index.ts";
+
+export type Plugin = typeof Source & Readonly<{ VERSION: string }>;
+
+// plugin.js has no types of its own: a path import keeps TypeScript off it, and this annotation types what it exports.
+const plugin: Plugin = await import(new URL("../plugin.js", import.meta.url).href);
+
+export const {
+  POST_STORE_KEY,
+  MAX_STORED_POSTS,
+  MAX_STORE_CHARS,
+  MAX_IMAGE_CACHE_BYTES,
+  REFRESH_AFTER_MS,
+  MAX_POST_AGE_MS,
+  PAGE_STORE_KEY,
+  MISSING_PAGE_REFRESH_MS,
+  MAX_IMAGE_PIXELS,
+  MAX_ICON_PIXELS,
+  SITE_ICON_STORE_KEY,
+  SITE_ICON_REFRESH_MS,
+  MAX_SITE_ICONS,
+  MAX_SITE_ICON_BYTES,
+  IMAGE_SIDE,
+  ICON_SIDE,
+  ANIMATED_KEEP_BYTES,
+  QUIET_STORE_KEY,
+  MAX_QUIET_CHOICES,
+  MAX_QUIET_COMMUNITIES,
+  MAX_QUIET_STORE_CHARS,
+  TEAM_DEFAULTS_KEY,
+  TEAM_DEFAULTS_EVENT,
+  BUILT_IN_SITE_ICONS,
+  LINK_MARKS,
+  builtInSiteIconHost,
+  shortLinkName,
+  readQuietChoices,
+  readTeamQuietChannels,
+  HIDDEN_STORE_KEY,
+  MAX_HIDDEN_CARDS,
+  readHiddenCards,
+  publicUrl,
+  normalisePageUrl,
+  youtubeId,
+  oneTimeLink,
+  previewsPage,
+  siteKey,
+  imageFits,
+  imageSize,
+  animatedImage,
+  downscaleImage,
+  fetchPage,
+  fetchVideoPage,
+  pageLayout,
+  createPostStore,
+  createPageStore,
+  createSiteIconStore,
+  openImageCache,
+  apply,
+  inject,
+  VERSION,
+} = plugin;
