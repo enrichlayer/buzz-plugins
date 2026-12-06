@@ -248,6 +248,24 @@ applies: `JSON.parse` returns `unknown`), and no `.tsx` (Node cannot strip JSX; 
 7. Commit `<folder>/test/`, `<folder>/README.md`, `<folder>/plugin.js` and `shared/versions.json`, with the
    typing-only rewrites listed in the message.
 
+### Isolation
+
+While converting a plugin's tests, check it against AGENTS.md, One repository, independent plugins, and fix what
+fails in the same plugin (a fix changes `plugin.js`: one bump per push, VERSIONING.md):
+
+- **No runtime sharing with another plugin.** No window slot, global, event, storage key or component that one
+  plugin hands another. The only exceptions are EL Hub's: its team defaults (`enrichlayer.team-defaults.v1`) and the
+  version reports every plugin writes. Shared code is copied in (the standard), never read from another plugin.
+- **Scoped CSS.** Every rule matches only the plugin's own elements; its copy of the shared component styles is
+  scoped with `"buzzComponentsRoot"` (adopting-the-standard.md, Scoping the stylesheet to the plugin's root), after
+  checking the dialogs, menus and popovers it renders outside its root.
+- **No reads of another plugin's attributes or markers.** No selector or query on another plugin's `data-*`
+  attributes, classes or markers (el-buzz-theme's included: nothing may depend on it).
+- **Links into another plugin's page degrade.** Where a link opens another plugin's page, a missing or disabled
+  plugin leaves a plain sentence or the web address (a linear.app link, for example), never Buzz's raw reason code.
+- **A test for each.** The plugin's tests run with no other plugin present; a test proves the degraded case where
+  the plugin used to depend on another.
+
 ### Plugin notes
 
 - **enrich**: `npm run publish:enrich` copies `test/` to the public repository and, once `enrich/test/tsconfig.json`
