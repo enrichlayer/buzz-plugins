@@ -1,5 +1,6 @@
-// Issue previews in conversations: Buzz's link preview for a Linear issue URL, the message accessory that previews
-// the issues a message names, and the preview component Standups borrows through its window slot.
+// Issue previews in conversations: Buzz's link preview for a Linear issue URL, and the message accessory that previews
+// the issues a message names. Linear shares neither with another plugin: whether a message gets previews is Linear's
+// own decision (every channel but its quiet ones), under any plugin's message rendering too.
 import type { ReactElement } from "react";
 import { addToGroup } from "./collections";
 import type { AccessoryProps } from "./host-ui";
@@ -9,9 +10,10 @@ import type { LinearRuntime, PreviewEntry } from "./runtime";
 import { readLinear } from "./runtime";
 import { linearIssueReferenceFromUrl, linearMessageReferences } from "./standard/linear-links";
 import type { HostMessage, LinkPreviewProps } from "./standard/host";
-import type { IssuePreviewProps } from "./standard/shared-slots";
-import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY } from "./standard/shared-slots";
 import type { IssuePreviewData } from "./types";
+
+/** An issue preview's props: the issue, the workspaces its references name (null: any), and how to open a link. */
+type IssuePreviewProps = Readonly<{ id: string; workspaces: (string | null)[]; open?: ((url: string) => boolean) | undefined }>;
 
 /** A message accessory's props, its message with the fields Buzz sends that the SDK does not list. */
 type MessagePreviewProps = Omit<AccessoryProps, "message"> & { message?: HostMessage };
@@ -57,7 +59,7 @@ function acquirePreview(rt: LinearRuntime, id: string, revision: number) {
   return entry;
 }
 
-/** Registers the link preview and the message accessory, and shares IssuePreview with Standups while this activation runs. */
+/** Registers the link preview and the message accessory. */
 export function registerPreviews(rt: LinearRuntime): void {
   const { ctx, React, h, auth } = rt;
   const { useEffect, useState } = React;
@@ -96,21 +98,6 @@ export function registerPreviews(rt: LinearRuntime): void {
 
   const conversation = ctx.conversation;
 
-  // Share only the React renderer and ownership predicate, never a credential (standard/shared-slots.ts: PREVIEW_KEY, CLAIMS_KEY).
-  const notify = () => window.dispatchEvent(new window.Event(INTEGRATION_CHANGED));
-  const subscribe = (listener: () => void) => {
-    window.addEventListener(INTEGRATION_CHANGED, listener);
-    return () => window.removeEventListener(INTEGRATION_CHANGED, listener);
-  };
-
-  ctx.effect?.(() => {
-    window[PREVIEW_KEY] = IssuePreview;
-    notify();
-    return () => {
-      if (window[PREVIEW_KEY] === IssuePreview) delete window[PREVIEW_KEY];
-      notify();
-    };
-  });
   // The team's quiet channels (quiet-channels.ts): no preview cards there.
   const quiet = createQuietChannels(rt);
   function LinearLinkPreview({ url, open }: LinkPreviewProps) {
@@ -122,11 +109,10 @@ export function registerPreviews(rt: LinearRuntime): void {
   function LinearMessagePreview({ message, open }: MessagePreviewProps) {
     const [expandedMessage, setExpandedMessage] = useState<string | null>(null);
     React.useSyncExternalStore(subscribePreviewKey, () => auth.revision);
-    const owned = React.useSyncExternalStore(subscribe, () => !!(message && window[CLAIMS_KEY]?.(message)));
     // The message names its channel, so its own channel decides.
     const quietChannel = React.useSyncExternalStore(quiet.subscribe, () => quiet.channel(message?.channelId));
     // A link written <url> (no preview asked for) is skipped by linearMessageReferences; Buzz hands an accessory no tags.
-    if (owned || quietChannel || !auth.key || !message || message.diff || message.agentEnvelope || message.audience === "agents" || message.pluginRequest) return null;
+    if (quietChannel || !auth.key || !message || message.diff || message.agentEnvelope || message.audience === "agents" || message.pluginRequest) return null;
     const refs = linearMessageReferences(message.forward?.note ?? message.content);
     const groups = new Map<string, (string | null)[]>();
     for (const { id, workspace } of refs) addToGroup(groups, id, workspace);

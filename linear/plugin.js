@@ -7506,7 +7506,7 @@ a[data-el-linear-preview] .el-preview-heading { display:flex; align-items:center
 [data-el-linear] .el-card-title { display:block; text-align:left; width:100%; padding-right:12px; }
 [data-el-linear] .el-card-meta { font-size:11px; color:var(--neutral-11); display:flex; gap:8px; flex-wrap:wrap; }
 [data-el-linear] .el-connect { margin-top:12px; padding:20px; border:1px solid var(--border); border-radius:0; background:var(--neutral-2); }
-[data-el-page-stack] > .el-connect { margin-top:0; }
+[data-el-linear][data-el-page-stack] > .el-connect { margin-top:0; }
 [data-el-linear] .el-connect label { font-weight:600; }
 [data-el-linear] .el-notice { padding:20px; border:1px solid var(--border); border-radius:0; background:var(--neutral-2); margin:8px 0; }
 [data-el-linear] .el-notice[role=alert] { color:var(--red-11,#f4a6b5); }
@@ -7682,15 +7682,15 @@ ${R} [data-el-linear] :is(input:not([type=checkbox]):not([type=radio]),select) {
 ${R} [data-el-linear] button:not(.el-issue-row):not(.el-card-title) { border-radius: var(--radius-capsule, 2.125rem) !important; }
 ${R} [data-el-linear] select:not([size]):not([multiple]) { padding-inline-end: calc(var(--space-control-inset, 1rem) + 1.5rem) !important; }
 /* Page frame (content-header.css): title in Buzz's heading size, quiet captions, Buzz's panel inset. */
-${R} [data-el-page-stack] { display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: var(--space-4, 1rem); box-sizing: border-box; padding: var(--space-panel-inset, 1.5rem); }
-${R} [data-el-page-header] { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3, .75rem) var(--space-4, 1rem); margin: 0; min-width: 0; }
-${R} [data-el-page-header] > :first-child { min-width: 0; }
+${R} [data-el-linear][data-el-page-stack] { display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: var(--space-4, 1rem); box-sizing: border-box; padding: var(--space-panel-inset, 1.5rem); }
+${R} [data-el-linear] [data-el-page-header] { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3, .75rem) var(--space-4, 1rem); margin: 0; min-width: 0; }
+${R} [data-el-linear] [data-el-page-header] > :first-child { min-width: 0; }
 ${R} [data-el-linear] [data-el-page-title] { font-family: inherit; color: var(--text-standard, #0f0f0f); font-size: var(--text-heading-sm, 1.25rem) !important; line-height: 1.3; font-weight: var(--type-weight-semibold, 500); letter-spacing: -.01em; margin: 0; overflow-wrap: anywhere; }
 ${R} [data-el-linear] [data-el-section-title] { font-family: inherit; font-size: var(--text-caption, .75rem) !important; line-height: var(--text-caption--line-height, 1.3333); font-weight: var(--type-weight-semibold, 500); letter-spacing: normal; text-transform: none; color: var(--text-subtle, #525252); margin: 0; }
 ${R} [data-el-linear] h1:not([data-el-page-title]) { font-size: var(--text-heading-sm, 1.25rem) !important; font-weight: var(--type-weight-semibold, 500); letter-spacing: -.01em; }
-${R} [data-el-linear] .el-count, ${R} [data-el-badge] { display: inline-flex; align-items: center; min-height: 1.25rem; box-sizing: border-box; padding: var(--space-half, .125rem) var(--space-1h, .375rem); border: 0; border-radius: var(--radius-pill, 9999px); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font: inherit; font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333); font-weight: var(--type-weight-semibold, 500); text-transform: none; letter-spacing: normal; white-space: nowrap; }
-${R} [data-el-button] { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-control-sm, 2rem); padding: 0 var(--space-4, 1rem); border: 0; border-radius: var(--radius-capsule, 2.125rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-standard, #0f0f0f); font: inherit; font-size: var(--text-body-sm, .875rem); font-weight: var(--type-weight-semibold, 500); cursor: pointer; }
-${R} [data-el-button]:hover { background: var(--affordance-subtle-hover, #f1f1f2); }
+${R} [data-el-linear] .el-count, ${R} a[data-el-linear-preview] [data-el-badge] { display: inline-flex; align-items: center; min-height: 1.25rem; box-sizing: border-box; padding: var(--space-half, .125rem) var(--space-1h, .375rem); border: 0; border-radius: var(--radius-pill, 9999px); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font: inherit; font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333); font-weight: var(--type-weight-semibold, 500); text-transform: none; letter-spacing: normal; white-space: nowrap; }
+${R} a[data-el-linear-preview] ~ [data-el-button] { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-control-sm, 2rem); padding: 0 var(--space-4, 1rem); border: 0; border-radius: var(--radius-capsule, 2.125rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-standard, #0f0f0f); font: inherit; font-size: var(--text-body-sm, .875rem); font-weight: var(--type-weight-semibold, 500); cursor: pointer; }
+${R} a[data-el-linear-preview] ~ [data-el-button]:hover { background: var(--affordance-subtle-hover, #f1f1f2); }
 /* Primary action: .buzz-button[data-variant="prominent"]. */
 ${R} [data-el-linear] .el-primary { background: var(--affordance-prominent, #0f0f0f) !important; color: var(--text-on-prominent, #fff) !important; font-weight: var(--type-weight-semibold, 500); }
 ${R} [data-el-linear] .el-primary:hover:not(:disabled) { background: var(--affordance-prominent, #0f0f0f) !important; opacity: .88; }
@@ -9032,7 +9032,7 @@ function createIssueDetail(rt, { RefreshNote, Status, State, icon }, { KeyForm }
 				...item.threadRootId ? { threadRootId: item.threadRootId } : {}
 			};
 			const result = await ctx.navigation?.open(target);
-			if (result && result.status !== "opened") setNavigationError(result.reason ?? `Buzz could not open this ${kind}.`);
+			if (result && result.status !== "opened") setNavigationError(`Buzz could not open this ${kind}.`);
 		}
 		if (!session) return null;
 		return h("section", {
@@ -9290,9 +9290,46 @@ function createIssueDetail(rt, { RefreshNote, Status, State, icon }, { KeyForm }
 		LinearPanel
 	};
 }
-// src/issue-keys.ts
-/** Linear's mark (24 by 24, even-odd), as el-unfurl draws it before a short Linear link: copied, not imported. */
+// src/issue-links.ts
+/** Linear's mark (24 by 24, even-odd), drawn in the link's colour before an issue's key. */
 var LINEAR_MARK = "M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z";
+/**
+* An issue's key as Buzz draws a link with an icon (bundled/links/InlineLink.tsx, LinkLabel): Linear's mark, decorative,
+* kept with the key's first character, then the rest. Its classes are styled by KEY_LINK_CSS.
+*/
+function issueKeyText(h, key) {
+	const lead = key.slice(0, 1);
+	return [h("span", { className: "el-linear-key-lead" }, h("svg", {
+		className: "el-linear-key-icon",
+		viewBox: "0 0 24 24",
+		width: "1em",
+		height: "1em",
+		fill: "currentColor",
+		"aria-hidden": "true",
+		focusable: "false"
+	}, h("path", {
+		d: LINEAR_MARK,
+		fillRule: "evenodd"
+	})), lead), key.slice(lead.length)];
+}
+/** The issue key a link to a Linear issue reads as (GRO-1476), or null for any other address. */
+var issueLinkKey = (url) => linearIssueReferenceFromUrl(url)?.id ?? null;
+function registerIssueLinks(rt) {
+	const { ctx, h } = rt;
+	if (typeof ctx.conversation?.registerLink !== "function") return;
+	function IssueKeyLink({ url }) {
+		const key = issueLinkKey(url);
+		return key === null ? url : h("span", null, ...issueKeyText(h, key));
+	}
+	ctx.conversation.registerLink({
+		id: "linear-issue-links",
+		title: "Linear issue links",
+		matches: (url) => issueLinkKey(url) !== null,
+		className: "el-linear-key-link",
+		component: IssueKeyLink
+	});
+}
+// src/issue-keys.ts
 /** How long a team list is used before it is read again (new teams appear after this). */
 var TEAM_KEYS_FRESH_MS = 18e5;
 /**
@@ -9361,8 +9398,7 @@ function registerIssueKeys(rt) {
 	}
 	/**
 	* An issue key as a link to its issue, opened beside the conversation; a modified click is the browser's. Drawn as
-	* Buzz draws a link with an icon (bundled/links LinkLabel): Linear's mark, decorative, kept with the key's first
-	* character, then the rest.
+	* an issue link is (issueKeyText).
 	*/
 	function IssueKeyLink({ text, open }) {
 		const teams = current();
@@ -9372,7 +9408,6 @@ function registerIssueKeys(rt) {
 			if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 			if (open(url)) event.preventDefault();
 		};
-		const lead = text.slice(0, 1);
 		return h("a", {
 			href: url,
 			title: url,
@@ -9380,18 +9415,7 @@ function registerIssueKeys(rt) {
 			rel: "noopener noreferrer",
 			className: "el-linear-key-link",
 			onClick: activate
-		}, h("span", { className: "el-linear-key-lead" }, h("svg", {
-			className: "el-linear-key-icon",
-			viewBox: "0 0 24 24",
-			width: "1em",
-			height: "1em",
-			fill: "currentColor",
-			"aria-hidden": "true",
-			focusable: "false"
-		}, h("path", {
-			d: LINEAR_MARK,
-			fillRule: "evenodd"
-		})), lead), text.slice(lead.length));
+		}, ...issueKeyText(h, text));
 	}
 	function register() {
 		registered = true;
@@ -10640,13 +10664,6 @@ function createQuietChannels(rt) {
 		}
 	};
 }
-// src/standard/shared-slots.ts
-/** Linear's IssuePreview component, for Standups. */
-var PREVIEW_KEY = Symbol.for("enrichlayer.linear.preview.v1");
-/** Whether Standups shows a message itself (Linear then adds no previews to it). */
-var CLAIMS_KEY = Symbol.for("enrichlayer.standups.claims.v1");
-/** The window event either plugin dispatches when it fills or empties its slot. */
-var INTEGRATION_CHANGED = "enrichlayer.standups.integration.v1";
 // src/previews.ts
 function acquirePreview(rt, id, revision) {
 	const previews = rt.previews;
@@ -10687,7 +10704,7 @@ function acquirePreview(rt, id, revision) {
 	entry.users++;
 	return entry;
 }
-/** Registers the link preview and the message accessory, and shares IssuePreview with Standups while this activation runs. */
+/** Registers the link preview and the message accessory. */
 function registerPreviews(rt) {
 	const { ctx, React, h, auth } = rt;
 	const { useEffect, useState } = React;
@@ -10729,19 +10746,6 @@ function registerPreviews(rt) {
 		}, h("span", { className: "el-preview-heading" }, h("small", null, id), issue.state?.name && h("span", { "data-el-badge": issue.state.type === "completed" ? "success" : "outline" }, issue.state.name)), h("strong", null, issue.title), issue.assignee?.displayName && h("small", null, issue.assignee.displayName));
 	}
 	const conversation = ctx.conversation;
-	const notify = () => window.dispatchEvent(new window.Event(INTEGRATION_CHANGED));
-	const subscribe = (listener) => {
-		window.addEventListener(INTEGRATION_CHANGED, listener);
-		return () => window.removeEventListener(INTEGRATION_CHANGED, listener);
-	};
-	ctx.effect?.(() => {
-		window[PREVIEW_KEY] = IssuePreview;
-		notify();
-		return () => {
-			if (window[PREVIEW_KEY] === IssuePreview) delete window[PREVIEW_KEY];
-			notify();
-		};
-	});
 	const quiet = createQuietChannels(rt);
 	function LinearLinkPreview({ url, open }) {
 		const quietHere = React.useSyncExternalStore(quiet.subscribe, quiet.here);
@@ -10755,9 +10759,7 @@ function registerPreviews(rt) {
 	function LinearMessagePreview({ message, open }) {
 		const [expandedMessage, setExpandedMessage] = useState(null);
 		React.useSyncExternalStore(subscribePreviewKey, () => auth.revision);
-		const owned = React.useSyncExternalStore(subscribe, () => !!(message && window[CLAIMS_KEY]?.(message)));
-		const quietChannel = React.useSyncExternalStore(quiet.subscribe, () => quiet.channel(message?.channelId));
-		if (owned || quietChannel || !auth.key || !message || message.diff || message.agentEnvelope || message.audience === "agents" || message.pluginRequest) return null;
+		if (React.useSyncExternalStore(quiet.subscribe, () => quiet.channel(message?.channelId)) || !auth.key || !message || message.diff || message.agentEnvelope || message.audience === "agents" || message.pluginRequest) return null;
 		const refs = linearMessageReferences(message.forward?.note ?? message.content);
 		const groups = /* @__PURE__ */ new Map();
 		for (const { id, workspace } of refs) addToGroup(groups, id, workspace);
@@ -10826,6 +10828,7 @@ function apply(ctx) {
 	});
 	registerPreviews(rt);
 	registerIssueKeys(rt);
+	registerIssueLinks(rt);
 	ctx.pages.register({
 		id: "issues",
 		title: "Linear",
