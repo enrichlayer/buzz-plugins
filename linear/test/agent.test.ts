@@ -1,12 +1,27 @@
 // Ask agent on the Linear page and the agent's Linear tools, against fakes of Buzz's APIs.
 import test from "node:test";
 import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
 import { JSDOM } from "jsdom";
 import React from "react";
+import type { ComponentType, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { apply, commentInput, createIssueInput, localAgents, noticeText, viewLabel, AGENT_BETA_STORAGE, AGENT_STORAGE, CONFIRM_TIMEOUT_MS } from "../plugin.js";
+import { graphqlRequest, host, present } from "./helpers.ts";
+import type { Variables } from "./helpers.ts";
+import { apply, commentInput, createIssueInput, localAgents, noticeText, viewLabel, AGENT_BETA_STORAGE, AGENT_STORAGE, CONFIRM_TIMEOUT_MS } from "./plugin.ts";
 
 const h = React.createElement;
+
+/** An agent tool as the test registers and runs it. */
+type Tool = Readonly<{ name: string; description: string; call(client: object, context: object, args: object): Promise<string> }>;
+/** A notice the plugin shows: what it says, and the signal that closes it. */
+type NoticeContent = Readonly<{ title: string; description: string; actions: readonly unknown[] }>;
+type NoticeOptions = Readonly<{ signal: AbortSignal }>;
+type Notice = string | ((content: NoticeContent, options: NoticeOptions) => Promise<string | undefined>) | undefined | null;
+/** A tab of the fake panel workspace. */
+type WorkspaceItem = Readonly<{ id: string; label: string; content?: ReactNode }>;
+/** A channel in the fake channel list. */
+type ListedChannel = Readonly<{ id: string; channelType: string; participants: readonly string[] }>;
 const GROWTH = "11111111-1111-4111-8111-111111111111";
 const BACKLOG = "22222222-2222-4222-8222-222222222222";
 const REVIEW = "33333333-3333-4333-8333-333333333333";
@@ -32,15 +47,15 @@ function linearApi() {
   const issue = { id: ISSUE, identifier: "GRO-1449", title: "Fix pricing page", url: "https://linear.app/el/issue/GRO-1449", updatedAt: new Date().toISOString(),
     sortOrder: 1, priorityLabel: "No priority", state: { id: BACKLOG, name: "Backlog", type: "backlog", position: 0 }, team: { id: GROWTH, key: "GRO", name: "Growth" } };
   const team = { id: GROWTH, name: "Growth", key: "GRO", states: { nodes: [{ id: BACKLOG, name: "Backlog", type: "backlog", position: 0 }, { id: REVIEW, name: "In Review", type: "started", position: 1 }] } };
-  const requests = [];
+  const requests: Readonly<{ name: string; variables: Variables; query: string }>[] = [];
   // What the last CreateIssue asked for, so its readback shows the project and labels Linear set (`readbackDrops` labels it leaves out).
-  const store = { created: null, readbackDrops: [] };
+  const store: { created: Variables["input"] | null; readbackDrops: string[] } = { created: null, readbackDrops: [] };
   const allLabels = [...GROWTH_LABELS, ...WORKSPACE_LABELS, { id: LABEL_OTHER_TEAM, name: "Other team's", isGroup: false, parent: null }];
-  const listPage = (nodes) => ({ nodes, pageInfo: { hasNextPage: false } });
-  const reply = (data) => ({ status: 200, body: JSON.stringify({ data }) });
-  async function request({ body }) {
-    const { query, variables } = JSON.parse(body);
-    const name = /^\s*(?:query|mutation) (\w+)/.exec(query)[1];
+  const listPage = (nodes: readonly unknown[]) => ({ nodes, pageInfo: { hasNextPage: false } });
+  const reply = (data: unknown) => ({ status: 200, body: JSON.stringify({ data }) });
+  async function request({ body }: { body: string }) {
+    const { query, variables } = graphqlRequest(body);
+    const name = present(/^\s*(?:query|mutation) (\w+)/.exec(query))[1];
     requests.push({ name, variables, query });
     switch (name) {
       case "WorkflowStates": return reply({ viewer: { teams: { nodes: [{ id: GROWTH }] } }, teams: { nodes: [team] } });
@@ -48,7 +63,7 @@ function linearApi() {
       case "IssueTarget": return reply({ issue: { id: ISSUE, identifier: "GRO-1449", title: issue.title, state: issue.state, team: { id: GROWTH, key: "GRO", name: "Growth", states: team.states } } });
       case "AssigneeName": return reply({ user: { id: PERSON, displayName: "Sam", active: true } });
       case "CreateIssue": store.created = variables.input;
-        return reply({ issueCreate: { success: true, issue: { ...issue, id: "new-id", identifier: "GRO-1490", title: variables.input.title } } });
+        return reply({ issueCreate: { success: true, issue: { ...issue, id: "new-id", identifier: "GRO-1490", title: present(variables.input).title } } });
       case "TeamLabels": return reply({ team: variables.teamId === GROWTH ? { id: GROWTH, name: "Growth", labels: listPage(GROWTH_LABELS) } : null,
         issueLabels: listPage(WORKSPACE_LABELS) });
       case "TeamProjects": return reply({ team: variables.teamId === GROWTH
@@ -61,7 +76,7 @@ function linearApi() {
         const created = variables.id === "new-id" ? store.created : null;
         return reply({ issue: { ...issue, id: variables.id, state: { id: REVIEW, name: "In Review" },
           project: created?.projectId === PROJECT ? { name: "Website refresh" } : null,
-          labels: { nodes: (created?.labelIds ?? []).filter((id) => !store.readbackDrops.includes(id)).map((id) => ({ name: allLabels.find((label) => label.id === id).name })) } } });
+          labels: { nodes: (created?.labelIds ?? []).filter((id) => !store.readbackDrops.includes(id)).map((id) => ({ name: present(allLabels.find((label) => label.id === id)).name })) } } });
       }
       default: return reply({});
     }
@@ -74,16 +89,18 @@ function linearApi() {
  * use `this`, so a detached call fails as it could in Buzz; `calls` counts what Linear asked of the channel list.
  */
 function fakeSession({ dm = false, loading = false } = {}) {
-  const listeners = new Set();
+  const listeners = new Set<() => void>();
   const calls = { list: 0, subscribeList: 0, ensureList: 0 };
-  const opened = [];
+  const opened: string[] = [];
+  const channelList: Readonly<{ status: string; channels: readonly ListedChannel[] }> =
+    { status: loading ? "loading" : "ready", channels: dm ? [{ id: "dm-1", channelType: "dm", participants: ["agent-1"] }] : [] };
   const channels = {
-    value: { status: loading ? "loading" : "ready", channels: dm ? [{ id: "dm-1", channelType: "dm", participants: ["agent-1"] }] : [] },
+    value: channelList,
     listeners,
     list() { calls.list += 1; return this.value; },
     ensureList() { calls.ensureList += 1; },
-    subscribeList(listener) { calls.subscribeList += 1; this.listeners.add(listener); return () => this.listeners.delete(listener); },
-    finishLoading(extra) {
+    subscribeList(listener: () => void) { calls.subscribeList += 1; this.listeners.add(listener); return () => this.listeners.delete(listener); },
+    finishLoading(extra: readonly ListedChannel[]) {
       this.value = { status: "ready", channels: [...this.value.channels, ...extra] };
       for (const listener of [...this.listeners]) listener();
     },
@@ -94,7 +111,7 @@ function fakeSession({ dm = false, loading = false } = {}) {
       viewer: "me",
       channels,
       directMessages: {
-        async open([pubkey]) {
+        async open([pubkey]: string[]) {
           opened.push(pubkey);
           channels.value = { status: "ready", channels: [...channels.value.channels, { id: "dm-1", channelType: "dm", participants: [pubkey] }] };
           for (const listener of listeners) listener();
@@ -106,85 +123,96 @@ function fakeSession({ dm = false, loading = false } = {}) {
 }
 
 const coop = { pubkey: "agent-1", name: "Coop's Local Agent", owner: "me" };
-function page(t, { agents = [coop, { pubkey: "agent-2", name: "Second", owner: "me" }, { pubkey: "hosted", name: "Hosted", owner: "me" }],
-  running = ["agent-1", "agent-2"], thread = true, notice = "allow", dm = false, loading = false, notices = true, beta = true } = {}) {
+/** What a test changes about the fake Buzz: its agents and which run here, Buzz's Thread, the notice's answer, the DM. */
+type PageOptions = {
+  agents?: readonly Readonly<{ pubkey: string; name?: string; owner?: string; picture?: string }>[];
+  running?: readonly string[];
+  thread?: boolean;
+  notice?: Notice;
+  dm?: boolean;
+  loading?: boolean;
+  notices?: boolean;
+  beta?: boolean;
+};
+function page(t: TestContext, { agents = [coop, { pubkey: "agent-2", name: "Second", owner: "me" }, { pubkey: "hosted", name: "Hosted", owner: "me" }],
+  running = ["agent-1", "agent-2"], thread = true, notice = "allow", dm = false, loading = false, notices = true, beta = true }: PageOptions = {}) {
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   localStorage.setItem("enrichlayer.linear.api-key.v1", "lin_api_test");
   if (beta) localStorage.setItem(AGENT_BETA_STORAGE, JSON.stringify({ me: true }));
   const api = linearApi();
   const fake = fakeSession({ dm, loading });
-  const disposers = [];
+  const disposers: (() => void)[] = [];
   const connection = { status: "ready", scope: "https://relay.test:me", session: fake.session };
-  const tools = {};
-  const instructions = [];
-  const shown = [];
-  const published = [];
-  const navigated = [];
-  const threads = [];
-  function Workspace({ value, select, items }) {
+  const tools: Record<string, Tool> = {};
+  const instructions: Readonly<{ id: string; text: string }>[] = [];
+  const shown: Readonly<{ content: NoticeContent; options: NoticeOptions }>[] = [];
+  const published: Readonly<Record<string, unknown>>[] = [];
+  const navigated: unknown[] = [];
+  const threads: Readonly<Record<string, unknown>>[] = [];
+  function Workspace({ value, select, items }: { value: string; select(id: string): void; items: readonly WorkspaceItem[] }) {
     const current = items.find((item) => item.id === value) ?? items.at(-1);
     return h("div", { "data-workspace": "" },
       items.map((item) => h("button", { key: item.id, role: "tab", "aria-selected": item === current, onClick: () => select(item.id) }, item.label)),
       current?.content);
   }
-  function Thread(props) {
+  function Thread(props: Readonly<Record<string, unknown>>) {
     threads.push(props);
     return h("div", { "data-thread": props.messageId }, "thread");
   }
-  const ctx = {
+  const ctx: { page?: Readonly<{ component: ComponentType<Readonly<Record<string, unknown>>> }> } & Readonly<Record<string, unknown>> = {
     react: React,
-    pages: { register: (value) => { ctx.page = value; } },
+    pages: { register: (value: { component: ComponentType<Readonly<Record<string, unknown>>> }) => { ctx.page = value; } },
     panels: { register() {}, ui: { Workspace, useSplit: () => ({ ref: undefined, handle: null }) } },
     host: { request: api.request },
     relay: { snapshot: () => connection, subscribe: () => () => {} },
     agents: {
-      addTool: (tool) => { tools[tool.name] = tool; }, addInstructions: (value) => { instructions.push(value); },
-      snapshot: (() => { const value = { agents, running: running.map((pubkey) => ({ pubkey })) }; return () => value; })(),
+      addTool: (tool: Tool) => { tools[tool.name] = tool; }, addInstructions: (value: { id: string; text: string }) => { instructions.push(value); },
+      snapshot: (() => { const value = { agents, running: running.map((pubkey: string) => ({ pubkey })) }; return () => value; })(),
       subscribe: () => () => {},
     },
-    effect: (setup) => { const dispose = setup(); if (typeof dispose === "function") disposers.push(dispose); },
+    effect: (setup: () => void | (() => void)) => { const dispose = setup(); if (typeof dispose === "function") disposers.push(dispose); },
     // `notice` is the answer, or a function (content, options) => Promise for notices that take their time.
-    reflect: { get: (name) => (name === "notices" && notices ? { show: async (content, options) => {
+    reflect: { get: (name: string) => (name === "notices" && notices ? { show: async (content: NoticeContent, options: NoticeOptions) => {
       shown.push({ content, options });
       return typeof notice === "function" ? notice(content, options) : notice ?? undefined;
     } } : undefined) },
-    conversation: { ui: thread ? { Thread } : {}, publish: async (session, message) => { published.push(message); return "root-1"; } },
-    navigation: { open: async (target) => { navigated.push(target); return { status: "opened" }; } },
+    conversation: { ui: thread ? { Thread } : {}, publish: async (session: unknown, message: Readonly<Record<string, unknown>>) => { published.push(message); return "root-1"; } },
+    navigation: { open: async (target: unknown) => { navigated.push(target); return { status: "opened" }; } },
   };
-  apply(ctx);
-  let root = createRoot(document.querySelector("main"));
+  apply(host(ctx));
+  let root = createRoot(present(document.querySelector("main")));
   t.after(async () => {
     await React.act(() => root.unmount());
     window.close();
-    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) delete globalThis[name];
+    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, name);
   });
   return {
     api, fake, tools, instructions, shown, published, navigated, threads,
     deactivate() { for (const dispose of disposers.splice(0).reverse()) dispose(); },
-    async open() { await React.act(async () => root.render(h(ctx.page.component, {}))); await settle(() => document.querySelector(".el-agent-button"), "page"); },
-    async close() { await React.act(() => root.unmount()); root = createRoot(document.querySelector("main")); },
+    async open() { await React.act(async () => root.render(h(present(ctx.page).component, {}))); await settle(() => document.querySelector(".el-agent-button"), "page"); },
+    async close() { await React.act(() => root.unmount()); root = createRoot(present(document.querySelector("main"))); },
   };
 }
 
-async function settle(condition, label, tries = 30) {
+async function settle(condition: () => unknown, label: string, tries = 30) {
   for (let i = 0; i < tries && !condition(); i += 1) await React.act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  assert.ok(condition(), `${label}: ${document.querySelector("main")?.textContent.slice(0, 400)}`);
+  assert.ok(condition(), `${label}: ${document.querySelector("main")?.textContent?.slice(0, 400)}`);
 }
-const click = (element) => React.act(async () => { element.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); });
-const button = (text) => [...document.querySelectorAll("button")].find((item) => item.textContent === text || item.getAttribute("aria-label") === text);
+const click = (element: Element) => React.act(async () => { element.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); });
+const button = (text: string) => [...document.querySelectorAll("button")].find((item) => item.textContent === text || item.getAttribute("aria-label") === text);
 // React was loaded before this jsdom window existed, so it notices typed text through its keyup polyfill.
-async function type(element, value) {
+async function type(element: HTMLElement, value: string) {
   await React.act(async () => {
     element.focus();
-    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set.call(element, value);
+    present(present(Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")).set).call(element, value);
     element.dispatchEvent(new window.Event("input", { bubbles: true }));
     element.dispatchEvent(new window.Event("keyup", { bubbles: true }));
   });
 }
-const run = (tool, args, context = {}) => tool.call({ signal: new AbortController().signal }, context, args);
+const run = (tool: Tool, args: object, context = {}) => tool.call({ signal: new AbortController().signal }, context, args);
 const thenSettled = () => new Promise((resolve) => setImmediate(resolve));
-async function until(condition, label) {
+async function until(condition: () => unknown, label: string) {
   for (let i = 0; i < 50 && !condition(); i += 1) await thenSettled();
   assert.ok(condition(), label);
 }
@@ -192,16 +220,16 @@ async function until(condition, label) {
 test("Ask agent: the pill sits after View, opens the agent as a tab and closes it again", async (t) => {
   const p = page(t);
   await p.open();
-  const pill = document.querySelector(".el-agent-button");
-  assert.equal(pill.closest(".el-agent-toggle").previousElementSibling.classList.contains("el-view-menu"), true);
+  const pill = present(document.querySelector(".el-agent-button"));
+  assert.equal(present(present(pill.closest(".el-agent-toggle")).previousElementSibling).classList.contains("el-view-menu"), true);
   assert.equal(pill.textContent, "CAsk agent");
   assert.equal(pill.getAttribute("aria-pressed"), "false");
   assert.equal(document.querySelector("[data-workspace]"), null);
   await click(pill);
   assert.equal(pill.getAttribute("aria-pressed"), "true");
-  const tab = document.querySelector("[role=tab][aria-selected=true]");
+  const tab = present(document.querySelector("[role=tab][aria-selected=true]"));
   assert.equal(tab.textContent, "Coop's Local Agent");
-  assert.match(document.querySelector(".el-agent-head").textContent, /^Linear · thread in your DM/);
+  assert.match(present(document.querySelector(".el-agent-head")).textContent, /^Linear · thread in your DM/);
   // Only agents this Buzz runs are offered, the owner's own first.
   assert.deepEqual([...document.querySelectorAll(".el-agent-picker option")].map((option) => option.textContent), ["Coop's Local Agent", "Second"]);
   await click(pill);
@@ -212,29 +240,29 @@ test("Ask agent: the pill sits after View, opens the agent as a tab and closes i
 test("Ask agent: the DM is created only by the first send, which starts the Linear thread", async (t) => {
   const p = page(t);
   await p.open();
-  await click(document.querySelector(".el-agent-button"));
+  await click(present(document.querySelector(".el-agent-button")));
   assert.deepEqual(p.fake.opened, [], "opening the panel creates no DM");
   assert.equal(button("Open in DM"), undefined);
-  await click(button("Create an issue"));
-  const field = document.querySelector(".el-agent-composer textarea");
+  await click(present(button("Create an issue")));
+  const field = present(document.querySelector<HTMLTextAreaElement>(".el-agent-composer textarea"));
   assert.equal(field.value, "Create an issue: ");
   await type(field, "Create an issue: Add UTM tracking to the pricing page");
-  await click(button("Send"));
+  await click(present(button("Send")));
   await settle(() => document.querySelector("[data-thread]"), "thread");
   assert.deepEqual(p.fake.opened, ["agent-1"]);
   assert.deepEqual(p.published, [{ channelId: "dm-1", text: "Create an issue: Add UTM tracking to the pricing page", recipients: ["agent-1"], references: [], attachments: [], picks: {} }]);
   assert.deepEqual({ ...p.threads.at(-1), session: undefined }, { session: undefined, scope: "https://relay.test:me", channelId: "dm-1", channelName: "Coop's Local Agent", messageId: "root-1" });
-  assert.deepEqual(JSON.parse(localStorage.getItem(AGENT_STORAGE)).threads, { "https://relay.test:me agent-1": { channelId: "dm-1", rootId: "root-1" } });
-  await click(button("Open in DM"));
+  assert.deepEqual((JSON.parse(present(localStorage.getItem(AGENT_STORAGE))) as { threads: unknown }).threads, { "https://relay.test:me agent-1": { channelId: "dm-1", rootId: "root-1" } });
+  await click(present(button("Open in DM")));
   assert.deepEqual(p.navigated, [{ version: 1, kind: "conversation", scope: { communityOrigin: "https://relay.test", viewer: "me" }, channelId: "dm-1", messageId: "root-1", threadRootId: "root-1" }]);
 });
 
 test("Ask agent: an existing DM is reused for the first message, without opening it again", async (t) => {
   const p = page(t, { dm: true });
   await p.open();
-  await click(document.querySelector(".el-agent-button"));
-  await click(button("What’s blocked?"));
-  await click(button("Send"));
+  await click(present(document.querySelector(".el-agent-button")));
+  await click(present(button("What’s blocked?")));
+  await click(present(button("Send")));
   await settle(() => document.querySelector("[data-thread]"), "thread");
   assert.deepEqual(p.fake.opened, []);
   assert.equal(p.published[0].channelId, "dm-1");
@@ -250,7 +278,7 @@ test("Ask agent: no button when no agent of yours runs in this Buzz", async (t) 
 test("Ask agent on older Buzz: without the embedded thread the pill opens the DM, never a panel", async (t) => {
   const p = page(t, { thread: false, dm: true });
   await p.open();
-  const pill = document.querySelector(".el-agent-button");
+  const pill = present(document.querySelector(".el-agent-button"));
   assert.equal(pill.hasAttribute("aria-pressed"), false);
   await click(pill);
   assert.equal(document.querySelector("[data-workspace]"), null);
@@ -260,35 +288,36 @@ test("Ask agent on older Buzz: without the embedded thread the pill opens the DM
 test("Ask agent on older Buzz without a DM yet: a note instead of creating one", async (t) => {
   const p = page(t, { thread: false });
   await p.open();
-  await click(document.querySelector(".el-agent-button"));
+  await click(present(document.querySelector(".el-agent-button")));
   assert.equal(p.navigated.length, 0);
   assert.equal(p.fake.opened.length, 0);
-  assert.match(document.querySelector(".el-agent-note").textContent, /Message Coop's Local Agent once in Buzz/);
+  assert.match(present(document.querySelector(".el-agent-note")).textContent, /Message Coop's Local Agent once in Buzz/);
 });
 
 test("linear_current_view: shares only with the owner's Linear thread while the Ask agent tab is open; × stops sharing", async (t) => {
   const p = page(t);
   const fromThread = { channel: "dm-1", root: "root-1" };
-  const view = async (context = fromThread) => JSON.parse(await run(p.tools.linear_current_view, {}, context));
+  // The tool's answer: JSON text, read for whether the view was shared.
+  const view = async (context = fromThread) => JSON.parse(await run(p.tools.linear_current_view, {}, context)) as Readonly<{ shared: boolean }>;
   assert.deepEqual(await view(), { shared: false, reason: "The Linear page is not open." });
   await p.open();
   assert.deepEqual(await view(), { shared: false, reason: "The owner's Ask agent tab in Linear is not open." }, "nothing is shared by default");
-  await click(button("Board"));
-  await click(document.querySelector(".el-agent-button"));
+  await click(present(button("Board")));
+  await click(present(document.querySelector(".el-agent-button")));
   assert.equal((await view()).shared, false, "no Linear thread yet");
-  await click(button("What’s blocked?"));
-  await click(button("Send"));
+  await click(present(button("What’s blocked?")));
+  await click(present(button("Send")));
   await settle(() => document.querySelector("[data-thread]"), "thread");
   assert.deepEqual(await view(), { shared: true, scope: { type: "my_issues" }, view: "board", search: null, selectedIssue: null });
   assert.equal((await view({ channel: "dm-1", root: "elsewhere" })).shared, false);
   assert.deepEqual(await view({ channel: "general", root: "root-1" }), { shared: false,
     reason: "The view is shared only with the owner's Linear thread in their DM with this agent, and this request came from elsewhere." });
-  assert.equal(document.querySelector("[data-context]").textContent, "Viewing My issues board×");
-  await click(button("Stop sharing what you are viewing"));
+  assert.equal(present(document.querySelector("[data-context]")).textContent, "Viewing My issues board×");
+  await click(present(button("Stop sharing what you are viewing")));
   assert.deepEqual(await view(), { shared: false, reason: "The owner stopped sharing their Linear view." });
-  await click(button("Share what you are viewing"));
+  await click(present(button("Share what you are viewing")));
   assert.equal((await view()).shared, true);
-  await click(document.querySelector(".el-agent-button"));
+  await click(present(document.querySelector(".el-agent-button")));
   assert.deepEqual(await view(), { shared: false, reason: "The owner's Ask agent tab in Linear is not open." });
   await p.close();
   assert.equal((await view()).shared, false);
@@ -298,10 +327,10 @@ test("Ask agent is off until the person's first click on its button; View → Tu
   const p = page(t, { beta: false, dm: true });
   await p.open();
   // The button shows without any opt-in, after View, and no View item mentions a beta.
-  const pill = document.querySelector(".el-agent-button");
-  assert.equal(pill.closest(".el-agent-toggle").previousElementSibling.classList.contains("el-view-menu"), true);
+  const pill = present(document.querySelector(".el-agent-button"));
+  assert.equal(present(present(pill.closest(".el-agent-toggle")).previousElementSibling).classList.contains("el-view-menu"), true);
   assert.equal(pill.getAttribute("aria-pressed"), "false");
-  assert.doesNotMatch(document.querySelector(".el-view-menu").textContent, /Try Ask agent|beta|Turn off Ask agent/);
+  assert.doesNotMatch(present(document.querySelector(".el-view-menu")).textContent, /Try Ask agent|beta|Turn off Ask agent/);
   assert.equal(document.querySelector("[data-workspace]"), null);
   assert.deepEqual(p.fake.calls, { list: 0, subscribeList: 0, ensureList: 0 }, "no channel subscription before the first click");
   const off = { message: "Linear: Ask agent is off for this person; nothing was changed. They can turn it on with the Ask agent button on the Linear page." };
@@ -324,28 +353,29 @@ test("Ask agent is off until the person's first click on its button; View → Tu
 
   // The first click turns Ask agent on for this person, remembered, and opens the panel; the tools work.
   await click(pill);
-  assert.deepEqual(JSON.parse(localStorage.getItem(AGENT_BETA_STORAGE)), { me: true });
+  assert.deepEqual(JSON.parse(present(localStorage.getItem(AGENT_BETA_STORAGE))), { me: true });
   assert.ok(document.querySelector("[data-workspace]"));
-  assert.equal(document.querySelector(".el-agent-button").getAttribute("aria-pressed"), "true");
-  assert.ok(JSON.parse(await run(p.tools.linear_list_teams, {})).length);
+  assert.equal(present(document.querySelector(".el-agent-button")).getAttribute("aria-pressed"), "true");
+  // The tool's answer: JSON text, here a list.
+  assert.ok((JSON.parse(await run(p.tools.linear_list_teams, {})) as unknown[]).length);
 
   // Turn off is View's first item while on: it closes the panel, forgets the choice and the tools refuse again.
-  const turnOff = document.querySelector(".el-view-menu .el-menu-item");
+  const turnOff = present(document.querySelector(".el-view-menu .el-menu-item"));
   assert.equal(turnOff.textContent, "Turn off Ask agent");
   await click(turnOff);
   assert.equal(document.querySelector("[data-workspace]"), null);
-  assert.deepEqual(JSON.parse(localStorage.getItem(AGENT_BETA_STORAGE)), {});
+  assert.deepEqual(JSON.parse(present(localStorage.getItem(AGENT_BETA_STORAGE))), {});
   assert.equal(button("Turn off Ask agent"), undefined);
-  assert.equal(document.querySelector(".el-agent-button").getAttribute("aria-pressed"), "false", "the button stays, ready to turn it on again");
+  assert.equal(present(document.querySelector(".el-agent-button")).getAttribute("aria-pressed"), "false", "the button stays, ready to turn it on again");
   await refusesAll();
 });
 
 test("Ask agent: the first send waits for Buzz's channel list, so an existing DM is reused, not opened again", async (t) => {
   const p = page(t, { loading: true });
   await p.open();
-  await click(document.querySelector(".el-agent-button"));
-  await click(button("What’s blocked?"));
-  await click(button("Send"));
+  await click(present(document.querySelector(".el-agent-button")));
+  await click(present(button("What’s blocked?")));
+  await click(present(button("Send")));
   assert.equal(p.published.length, 0, "nothing is sent while the list loads");
   await React.act(async () => p.fake.channels.finishLoading([{ id: "dm-old", channelType: "dm", participants: ["agent-1"] }]));
   await settle(() => document.querySelector("[data-thread]"), "thread");
@@ -353,16 +383,21 @@ test("Ask agent: the first send waits for Buzz's channel list, so an existing DM
   assert.equal(p.published[0].channelId, "dm-old");
 });
 
+// What the page shares, as the test writes it: only the fields viewLabel reads.
+const pageView = (value: object): Parameters<typeof viewLabel>[0] => value as Parameters<typeof viewLabel>[0];
+// Buzz's agents snapshot, as the test writes it: only the fields localAgents reads.
+const agentsSnapshot = (value: object): Parameters<typeof localAgents>[0] => value as Parameters<typeof localAgents>[0];
+
 test("viewLabel: an open issue first, then a search, then the board or list", () => {
-  assert.equal(viewLabel({ team: { name: "Growth" }, view: "board", search: "", selectedIssue: null }), "Viewing Growth board");
+  assert.equal(viewLabel(pageView({ team: { name: "Growth" }, view: "board", search: "", selectedIssue: null })), "Viewing Growth board");
   assert.equal(viewLabel({ team: null, view: "list", search: "utm", selectedIssue: null }), "Viewing search “utm”");
-  assert.equal(viewLabel({ team: null, view: "list", search: "", selectedIssue: { identifier: "GRO-1449" } }), "Viewing GRO-1449");
+  assert.equal(viewLabel(pageView({ team: null, view: "list", search: "", selectedIssue: { identifier: "GRO-1449" } })), "Viewing GRO-1449");
 });
 
 test("localAgents: only running agents, the viewer's own first; hosts without running keep the viewer's own", () => {
   const agents = [{ pubkey: "a", owner: "them" }, { pubkey: "b", owner: "me" }, { pubkey: "c", owner: "me", deleting: true }];
-  assert.deepEqual(localAgents({ agents, running: [{ pubkey: "a" }, { pubkey: "b" }, { pubkey: "c" }] }, "me").map((agent) => agent.pubkey), ["b", "a"]);
-  assert.deepEqual(localAgents({ agents }, "me").map((agent) => agent.pubkey), ["b"]);
+  assert.deepEqual(localAgents(agentsSnapshot({ agents, running: [{ pubkey: "a" }, { pubkey: "b" }, { pubkey: "c" }] }), "me").map((agent) => agent.pubkey), ["b", "a"]);
+  assert.deepEqual(localAgents(agentsSnapshot({ agents }), "me").map((agent) => agent.pubkey), ["b"]);
   assert.deepEqual(localAgents(null, "me"), []);
 });
 
@@ -372,15 +407,16 @@ test("linear_create_issue: asks first with the team key first, where it was aske
   const p = page(t, { dm: true });
   await p.open();
   const before = p.api.names().filter((name) => name === "Assigned").length;
+  // The tool's answer: JSON text, read for the fields checked below.
   const result = JSON.parse(await run(p.tools.linear_create_issue, { teamId: GROWTH, title: " Add UTM tracking to the pricing page ", stateId: BACKLOG, priority: 2,
-    description: "Tag every pricing link\n\nwith utm_source." }, { channel: "dm-1", root: "root-1" }));
+    description: "Tag every pricing link\n\nwith utm_source." }, { channel: "dm-1", root: "root-1" })) as Readonly<{ id: string; project: unknown; labels: Readonly<{ nodes: readonly Readonly<{ name: string }>[] }> }>;
   assert.deepEqual(p.shown[0].content, {
     title: "GRO · Create issue “Add UTM tracking to the pricing page”?",
     description: "Asked in DM with Coop's Local Agent · Growth · Backlog · High priority · no assignee · Description: “Tag every pricing link with utm_source.”",
     actions: ACTIONS,
   });
   assert.ok(p.shown[0].options.signal instanceof AbortSignal);
-  assert.deepEqual(p.api.requests.find((item) => item.name === "CreateIssue").variables.input,
+  assert.deepEqual(present(p.api.requests.find((item) => item.name === "CreateIssue")).variables.input,
     { teamId: GROWTH, title: "Add UTM tracking to the pricing page", description: "Tag every pricing link\n\nwith utm_source.", stateId: BACKLOG, priority: 2 });
   assert.equal(result.id, "new-id");
   await settle(() => p.api.names().filter((name) => name === "Assigned").length > before, "the list reads again after the write");
@@ -416,28 +452,28 @@ for (const [name, answer] of [["Cancel", "cancel"], ["dismissing the notice", nu
 }
 
 test("A notice that is never answered is refused after two minutes even if Buzz ignores the signal; a late Allow does nothing", async (t) => {
-  let answer;
-  const p = page(t, { notice: () => new Promise((resolve) => { answer = resolve; }) });
+  let answer: ((value: string | undefined) => void) | undefined;
+  const p = page(t, { notice: () => new Promise<string | undefined>((resolve) => { answer = resolve; }) });
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const call = run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Late" });
   await until(() => p.shown.length === 1, "notice shown");
   t.mock.timers.tick(CONFIRM_TIMEOUT_MS);
   await assert.rejects(call, /did not answer within two minutes.*Nothing was changed/);
   assert.equal(p.shown[0].options.signal.aborted, true, "Buzz is told to close the notice");
-  answer("allow");
+  present(answer)("allow");
   await thenSettled();
   assert.equal(p.api.names().includes("AddComment"), false);
 });
 
 test("Turning Linear off or updating it while a notice is open refuses the write and closes the notice", async (t) => {
-  let answer;
-  const p = page(t, { notice: () => new Promise((resolve) => { answer = resolve; }) });
+  let answer: ((value: string | undefined) => void) | undefined;
+  const p = page(t, { notice: () => new Promise<string | undefined>((resolve) => { answer = resolve; }) });
   const call = run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Bye" });
   await until(() => p.shown.length === 1, "notice shown");
   p.deactivate();
   await assert.rejects(call, /turned off or updated before the owner answered.*Nothing was changed/);
   assert.equal(p.shown[0].options.signal.aborted, true);
-  answer("allow");
+  present(answer)("allow");
   await thenSettled();
   assert.equal(p.api.names().includes("AddComment"), false);
   await assert.rejects(run(p.tools.linear_set_issue_state, { id: ISSUE, stateId: REVIEW }), /turned off or updated/);
@@ -456,8 +492,8 @@ test("Cancelling the agent's call while the notice is open refuses it", async (t
 });
 
 test("Two writes waiting at once: each Allow approves only its own write", async (t) => {
-  const answers = [];
-  const p = page(t, { notice: () => new Promise((resolve) => { answers.push(resolve); }) });
+  const answers: ((value: string | undefined) => void)[] = [];
+  const p = page(t, { notice: () => new Promise<string | undefined>((resolve) => { answers.push(resolve); }) });
   const first = run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "First" });
   const second = run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Second" });
   await until(() => answers.length === 2, "two notices");
@@ -483,10 +519,12 @@ test("Writes refuse when Buzz cannot ask the owner (no notices)", async (t) => {
 
 test("linear_add_comment and linear_set_issue_state write after Allow", async (t) => {
   const p = page(t);
-  const comment = JSON.parse(await run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: " Shipped. " }));
-  assert.deepEqual(p.api.requests.find((item) => item.name === "AddComment").variables, { issueId: ISSUE, body: "Shipped." });
+  // The tool's answer: JSON text, read for the fields checked below.
+  const comment = JSON.parse(await run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: " Shipped. " })) as Readonly<{ issue: string }>;
+  assert.deepEqual(present(p.api.requests.find((item) => item.name === "AddComment")).variables, { issueId: ISSUE, body: "Shipped." });
   assert.equal(comment.issue, "GRO-1449");
-  const moved = JSON.parse(await run(p.tools.linear_set_issue_state, { id: ISSUE, stateId: REVIEW }));
+  // The tool's answer: JSON text, read for the fields checked below.
+  const moved = JSON.parse(await run(p.tools.linear_set_issue_state, { id: ISSUE, stateId: REVIEW })) as Readonly<{ state: Readonly<{ id: string }> }>;
   assert.equal(moved.state.id, REVIEW);
   await assert.rejects(run(p.tools.linear_set_issue_state, { id: ISSUE, stateId: GROWTH }), /not a workflow state of Growth/);
 });
@@ -560,17 +598,18 @@ test("linear_list_projects and linear_list_users: ids and names only, and whethe
     { team: { id: GROWTH, name: "Growth" }, more: true, projects: [{ id: PROJECT, name: "Website refresh", state: "started" }] });
   // Active users only (the query's filter), and no email address reaches the agent.
   assert.deepEqual(JSON.parse(await run(p.tools.linear_list_users, {})), { more: false, users: [{ id: PERSON, name: "Sam Example", displayName: "Sam" }] });
-  assert.match(p.api.requests.find((item) => item.name === "ActiveUsers").query, /active: \{ eq: true \}/);
-  assert.doesNotMatch(p.api.requests.find((item) => item.name === "ActiveUsers").query, /email/);
+  assert.match(present(p.api.requests.find((item) => item.name === "ActiveUsers")).query, /active: \{ eq: true \}/);
+  assert.doesNotMatch(present(p.api.requests.find((item) => item.name === "ActiveUsers")).query, /email/);
 });
 
 test("linear_create_issue with a project and labels: the Allow notice names them, Linear gets their ids, the readback shows them", async (t) => {
   const p = page(t);
+  // The tool's answer: JSON text, read for the fields checked below.
   const result = JSON.parse(await run(p.tools.linear_create_issue, { teamId: GROWTH, title: "Show the plan picker on checkout",
-    projectId: PROJECT, labelIds: [LABEL_TEAM, LABEL_CHILD, LABEL_WORKSPACE] }));
+    projectId: PROJECT, labelIds: [LABEL_TEAM, LABEL_CHILD, LABEL_WORKSPACE] })) as Readonly<{ id: string; project: unknown; labels: Readonly<{ nodes: readonly Readonly<{ name: string }>[] }> }>;
   assert.equal(p.shown[0].content.description,
     "Asked outside a Buzz conversation · Growth · Team’s default state · No priority · no assignee · Project: Website refresh · Labels: Checkout, Surface/Web, Customer request · No description");
-  assert.deepEqual(p.api.requests.find((item) => item.name === "CreateIssue").variables.input,
+  assert.deepEqual(present(p.api.requests.find((item) => item.name === "CreateIssue")).variables.input,
     { teamId: GROWTH, title: "Show the plan picker on checkout", projectId: PROJECT, labelIds: [LABEL_TEAM, LABEL_CHILD, LABEL_WORKSPACE] });
   assert.deepEqual(result.project, { name: "Website refresh" });
   assert.deepEqual(result.labels.nodes.map((label) => label.name), ["Checkout", "Web", "Customer request"]);
@@ -578,7 +617,7 @@ test("linear_create_issue with a project and labels: the Allow notice names them
 
 test("linear_create_issue refuses a label or project the team cannot use, before asking the owner", async (t) => {
   const p = page(t);
-  const refused = async (args, message) => {
+  const refused = async (args: object, message: string) => {
     await assert.rejects(run(p.tools.linear_create_issue, { teamId: GROWTH, title: "New", ...args }), { message: `Linear: ${message}` });
   };
   await refused({ labelIds: [ISSUE] }, `labelIds has ${ISSUE}, which is not a label Growth's issues may carry; read them with linear_list_labels.`);
