@@ -115,8 +115,8 @@ It reads `enrichlayer.team-defaults.v1`, which EL Hub writes, for the team's qui
 repository:
 
 - `npm run build` builds `plugin.js`.
-- `npm run typecheck` checks the types.
-- `node --test unfurl/*.test.mjs` runs the tests.
+- `npm run typecheck` checks the types, of the tests in `test/` too.
+- `npm test -- unfurl` runs the tests in `test/`, which exercise the built `plugin.js`.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `npm run export -- unfurl <dir>` writes this folder as a repository of its own, which builds the same `plugin.js`.

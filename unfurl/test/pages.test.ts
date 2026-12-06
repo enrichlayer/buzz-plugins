@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React from "react";
@@ -9,9 +9,16 @@ import {
   MISSING_PAGE_REFRESH_MS, normalisePageUrl, oneTimeLink, PAGE_STORE_KEY, previewsPage, REFRESH_AFTER_MS, SITE_ICON_STORE_KEY,
   builtInSiteIconHost, MAX_IMAGE_CACHE_BYTES, MAX_SITE_ICON_BYTES, MAX_SITE_ICONS, SITE_ICON_REFRESH_MS,
 } from "./plugin.ts";
+import { host as context, present, storage as fakeStorage, type BytesReply, type PageReply, type Renderer } from "./fakes.ts";
+/** A stored image, as the stores write it. */
+type StoredImage = { src: string; bytes?: number; viewedAt?: number; width?: number; height?: number };
+/** The page store as JSON: pages as [url, record] pairs. */
+type PageStore = { posts: [string, { missing?: boolean; checkedAt: number; media: StoredImage[]; icon?: StoredImage }][] };
+/** The site icon store as JSON: hosts as [origin, record] pairs. */
+type IconStore = { posts: [string, { missing?: boolean; checkedAt: number; icon: StoredImage }][] };
 
 /** A PNG header naming `width` × `height`: enough for the card to size its image box. */
-function png(width, height) {
+function png(width: number, height: number) {
   const bytes = new Uint8Array(33);
   bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
   new DataView(bytes.buffer).setUint32(16, width);
@@ -47,7 +54,7 @@ const YOUTUBE_PAGE = {
   status: 200,
   preview: { title: "A video", siteName: "YouTube", image: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg" },
 };
-const IMAGES = {
+const IMAGES: Record<string, Uint8Array> = {
   "https://cdn.example.org/story.jpg": png(1200, 630),
   "https://news.example.org/icon.png": png(32, 32),
   "https://cdn.sstatic.net/so/apple-touch-icon.png": png(180, 180),
@@ -55,7 +62,10 @@ const IMAGES = {
   "https://cdn.example.org/square.png": png(316, 316),
 };
 
-function setup(t, { pages = {}, readPage, requestBytes, stored, host: hostOverride } = {}) {
+function setup(t: TestContext, { pages = {}, readPage, requestBytes, stored, host: hostOverride }: {
+  pages?: Record<string, PageReply>; readPage?: (url: string) => PageReply | Promise<PageReply>;
+  requestBytes?: (url: string) => BytesReply | Promise<BytesReply>; stored?: unknown[]; host?: object;
+} = {}) {
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   if (stored) localStorage.setItem(PAGE_STORE_KEY, JSON.stringify({ v: 1, posts: stored }));
@@ -65,18 +75,18 @@ function setup(t, { pages = {}, readPage, requestBytes, stored, host: hostOverri
     window.close();
     for (const key of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT", "IntersectionObserver"]) Reflect.deleteProperty(globalThis, key);
   });
-  const reads = [];
-  const bytes = [];
-  let renderers = {};
+  const reads: string[] = [];
+  const bytes: string[] = [];
+  let renderers: Record<string, Renderer & { order: number }> = {};
   const host = hostOverride ?? {
     async request() { throw new Error("no X request expected"); },
-    async readPage(url, options) {
+    async readPage(url: string, options: unknown) {
       reads.push(url);
       assert.deepEqual(options, { timeoutMs: 10_000 });
       if (readPage) return readPage(url);
       return pages[url] ?? { status: 404 };
     },
-    async requestBytes({ url, maxBytes }) {
+    async requestBytes({ url, maxBytes }: { url: string; maxBytes: number }) {
       bytes.push(url);
       assert.ok(maxBytes <= 2 * 1024 * 1024);
       if (requestBytes) return requestBytes(url);
@@ -87,10 +97,10 @@ function setup(t, { pages = {}, readPage, requestBytes, stored, host: hostOverri
   };
   const restart = () => {
     renderers = {};
-    apply({ react: React, conversation: { registerLinkPreview(value) { renderers[value.id] = value; } }, host });
+    apply(context({ react: React, conversation: { registerLinkPreview(value: Renderer & { order: number }) { renderers[value.id] = value; } }, host }));
   };
   restart();
-  const element = (url, key = url) => React.createElement(renderers.pages.component, { key, url, open: () => false });
+  const element = (url: string, key = url) => React.createElement(present(renderers.pages).component, { key, url, open: () => false });
   const settle = () => React.act(() => new Promise(resolve => setTimeout(resolve, 0)));
   return { root, reads, bytes, element, restart, settle, renderers: () => renderers };
 }
@@ -100,7 +110,7 @@ test("a news page shows its source, title, description and a large image below, 
   await React.act(() => root.render(element(NEWS)));
   await settle();
   await settle();
-  const card = document.querySelector("a.el-unfurl-card");
+  const card = present(document.querySelector<HTMLElement>("a.el-unfurl-card"));
   assert.equal(card.dataset.state, "ready");
   assert.equal(card.dataset.layout, "large");
   assert.equal(card.getAttribute("href"), NEWS);
@@ -130,7 +140,7 @@ test("a Stack Overflow question with only an icon has no image box; a small squa
   await React.act(() => root.render([element(SO), element(square)]));
   await settle();
   await settle();
-  const [so, thumb] = document.querySelectorAll("a.el-unfurl-card");
+  const [so, thumb] = document.querySelectorAll<HTMLElement>("a.el-unfurl-card");
   assert.equal(so.dataset.layout, "none");
   assert.equal(present(so.querySelector<HTMLElement>(".el-unfurl-site")).textContent, "Stack Overflow");
   assert.equal(present(so.querySelector<HTMLElement>(".el-unfurl-host")).textContent, "stackoverflow.com");
@@ -152,7 +162,7 @@ test("a YouTube link shows its still full width with the quiet play mark", async
   await settle();
   await settle();
   assert.deepEqual(reads, [YOUTUBE_READ]);
-  const card = document.querySelector("a.el-unfurl-card");
+  const card = present(document.querySelector<HTMLElement>("a.el-unfurl-card"));
   assert.equal(card.dataset.layout, "large");
   assert.equal(present(card.querySelector<HTMLElement>(".el-unfurl-frame")).style.aspectRatio, "16 / 9");
   assert.equal(card.querySelectorAll(".el-unfurl-play[aria-hidden=true]").length, 1);
@@ -167,7 +177,8 @@ test("a page without a title folds its placeholder away and is not asked again u
   await React.act(() => new Promise(resolve => setTimeout(resolve, 250)));
   assert.equal(document.querySelector("a"), null);
   await settle();
-  const saved = JSON.parse(localStorage.getItem(PAGE_STORE_KEY)).posts;
+  // the page store, read as JSON: its pages as [url, record] pairs
+  const saved = (JSON.parse(present(localStorage.getItem(PAGE_STORE_KEY))) as PageStore).posts;
   assert.equal(saved.length, 1);
   assert.equal(saved[0][1].missing, true);
   await React.act(() => root.render(null));
@@ -179,14 +190,14 @@ test("a page without a title folds its placeholder away and is not asked again u
   let at = 0;
   const store = createPageStore({ storage: localStorage, now: () => at });
   at = saved[0][1].checkedAt + MISSING_PAGE_REFRESH_MS - 1;
-  assert.equal(store.stale(store.posts.get(bare)), false);
+  assert.equal(store.stale(present(store.posts.get(bare))), false);
   at += 1;
-  assert.equal(store.stale(store.posts.get(bare)), true);
+  assert.equal(store.stale(present(store.posts.get(bare))), true);
 });
 
 test("redirects are followed one checked hop at a time and never into a private name or plain http", async () => {
-  const reads = [];
-  const host = pages => ({ async readPage(url) { reads.push(url); return pages[url] ?? { status: 404 }; } });
+  const reads: string[] = [];
+  const host = (pages: Record<string, PageReply>) => ({ async readPage(url: string) { reads.push(url); return pages[url] ?? { status: 404 }; } });
   const fields = await fetchPage(host({
     "https://short.example.net/x": { status: 301, location: "/y" },
     "https://short.example.net/y": { status: 302, location: "https://site.example.org/z" },
@@ -199,7 +210,7 @@ test("redirects are followed one checked hop at a time and never into a private 
     assert.equal(await fetchPage(host({ "https://a.example.org/": { status: 301, location } }), "https://a.example.org/"), null);
     assert.equal(reads.length, 1, location + " is never asked");
   }
-  const loop = { async readPage(url) { reads.push(url); return { status: 302, location: url + "a" }; } };
+  const loop = { async readPage(url: string) { reads.push(url); return { status: 302, location: url + "a" }; } };
   reads.length = 0;
   assert.equal(await fetchPage(loop, "https://loop.example.org/"), null);
   assert.equal(reads.length, 5);
@@ -207,19 +218,19 @@ test("redirects are followed one checked hop at a time and never into a private 
 });
 
 test("a slow page shows a placeholder of the card's box, then the page in the same element with one change", async t => {
-  let answer;
-  const { root, element, settle } = setup(t, { readPage: () => new Promise(resolve => { answer = resolve; }) });
+  let answer: ((value: PageReply) => void) | undefined;
+  const { root, element, settle } = setup(t, { readPage: () => new Promise<PageReply>(resolve => { answer = resolve; }) });
   await React.act(() => root.render(element(NEWS)));
-  const card = document.querySelector("a");
+  const card = present(document.querySelector<HTMLElement>("a"));
   assert.equal(card.dataset.state, "loading");
   assert.equal(card.getAttribute("aria-busy"), "true");
   assert.equal(present(card.querySelector<HTMLElement>(".el-unfurl-host")).textContent, "news.example.org");
   assert.equal(card.querySelectorAll(".el-unfurl-line").length, 4);
   assert.equal(present(card.querySelector<HTMLElement>(".el-unfurl-thumb [data-placeholder]")).style.aspectRatio, "1 / 1");
-  const states = [];
+  const states: string[] = [];
   new window.MutationObserver(() => states.push(card.dataset.state + "/" + card.dataset.layout))
     .observe(card, { attributes: true, attributeFilter: ["data-state", "data-layout"] });
-  await React.act(async () => { answer(NEWS_PAGE); });
+  await React.act(async () => { present(answer)(NEWS_PAGE); });
   await settle();
   await settle();
   assert.equal(document.querySelector("a"), card);
@@ -253,7 +264,8 @@ test("a stale page refreshes in the background and keeps its card when the refre
   assert.deepEqual(reads, [SO]);
   assert.equal(present(document.querySelector<HTMLElement>(".el-unfurl-title")).textContent, "Old title");
   await settle();
-  const [[, saved]] = JSON.parse(localStorage.getItem(PAGE_STORE_KEY)).posts;
+  // the page store, read as JSON: its pages as [url, record] pairs
+  const [[, saved]] = (JSON.parse(present(localStorage.getItem(PAGE_STORE_KEY))) as PageStore).posts;
   assert.ok(Date.now() - saved.checkedAt < 5_000, "the next try waits another day");
 });
 
@@ -278,7 +290,7 @@ test("poisoned storage is dropped record by record", () => {
   assert.deepEqual([...store.posts.keys()], [SO]);
   assert.deepEqual(store.posts.get(SO), good);
   for (const value of ["{", "[]", JSON.stringify({ v: 2, posts: [[SO, good]] })]) {
-    assert.equal(createPageStore({ storage: { getItem: () => value }, now: () => 1 }).posts.size, 0);
+    assert.equal(createPageStore({ storage: fakeStorage({ getItem: () => value }), now: () => 1 }).posts.size, 0);
   }
 });
 
@@ -310,36 +322,39 @@ test("X posts keep their own card; Buzz's own and file links get no page card", 
 });
 
 test("Buzz without host.readPage registers only the X card; without requestBytes a page card has no images", async t => {
-  const registered = [];
-  apply({ react: React, conversation: { registerLinkPreview(value) { registered.push(value.id); } }, host: { async request() {} } });
+  const registered: string[] = [];
+  apply(context({ react: React, conversation: { registerLinkPreview(value: Renderer) { registered.push(value.id); } }, host: { async request() {} } }));
   assert.deepEqual(registered, ["twitter"]);
   const reads = [];
   const { root, element, settle } = setup(t, {
-    host: { async request() {}, async readPage(url) { reads.push(url); return NEWS_PAGE; } },
+    host: { async request() {}, async readPage(url: string) { reads.push(url); return NEWS_PAGE; } },
   });
   await React.act(() => root.render(element(NEWS)));
   await settle();
-  const card = document.querySelector("a");
+  const card = present(document.querySelector<HTMLElement>("a"));
   assert.equal(card.dataset.state, "ready");
   assert.equal(card.dataset.layout, "none");
   assert.equal(document.images.length, 0);
 });
 
 test("a card off screen reads nothing until it scrolls into view", async t => {
-  const observers = [];
+  const observers: FakeObserver[] = [];
   const { root, reads, element, settle } = setup(t, { pages: { [SO]: SO_PAGE } });
-  globalThis.IntersectionObserver = class {
-    constructor(callback) { this.callback = callback; this.disconnected = false; observers.push(this); }
+  class FakeObserver {
+    callback: (entries: { isIntersecting: boolean }[]) => void;
+    disconnected: boolean;
+    constructor(callback: (entries: { isIntersecting: boolean }[]) => void) { this.callback = callback; this.disconnected = false; observers.push(this); }
     observe() {}
     disconnect() { this.disconnected = true; }
-  };
+  }
+  Object.assign(globalThis, { IntersectionObserver: FakeObserver });
   await React.act(() => root.render(element(SO)));
   await settle();
   assert.deepEqual(reads, []);
-  await React.act(async () => observers[0].callback([{ isIntersecting: true }]));
+  await React.act(async () => present(observers[0]).callback([{ isIntersecting: true }]));
   await settle();
   assert.deepEqual(reads, [SO]);
-  assert.equal(observers[0].disconnected, true);
+  assert.equal(present(observers[0]).disconnected, true);
 });
 
 test("image headers give real dimensions", () => {
@@ -352,32 +367,34 @@ test("image headers give real dimensions", () => {
 });
 
 test("page images are cached only once a saved page owns them, and the X store never drops them", async t => {
-  const entries = new Map();
-  globalThis.caches = { async open() { return {
-    async match(key) { return entries.has(key) ? new Response(entries.get(key)) : undefined; },
-    async put(key, response) { entries.set(key, await response.blob()); },
-    async delete(key) { return entries.delete(key); },
+  const entries = new Map<string, Blob>();
+  Object.assign(globalThis, { caches: { async open() { return {
+    async match(key: string) { return entries.has(key) ? new Response(entries.get(key)) : undefined; },
+    async put(key: string, response: Response) { entries.set(key, await response.blob()); },
+    async delete(key: string) { return entries.delete(key); },
     async keys() { return [...entries.keys()].map(url => ({ url })); },
-  }; }, async delete() { entries.clear(); } };
-  t.after(() => { delete globalThis.caches; });
+  }; }, async delete() { entries.clear(); } } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "caches"); });
   entries.set("https://stray.example.org/old.png", new Blob([png(1, 1)], { type: "image/png" }));
   const { root, element, settle } = setup(t, { pages: { [NEWS]: NEWS_PAGE } });
   await React.act(() => root.render(element(NEWS)));
   for (let i = 0; i < 4; i++) await settle();
   assert.deepEqual([...entries.keys()].sort(), ["https://cdn.example.org/story.jpg", "https://news.example.org/icon.png"],
     "the stray entry left at start-up; the page's image and its host's icon stayed");
-  const [[, saved]] = JSON.parse(localStorage.getItem(PAGE_STORE_KEY)).posts;
+  // the page store, read as JSON: its pages as [url, record] pairs
+  const [[, saved]] = (JSON.parse(present(localStorage.getItem(PAGE_STORE_KEY))) as PageStore).posts;
   assert.equal(saved.media[0].bytes, IMAGES["https://cdn.example.org/story.jpg"].length);
   assert.equal(saved.icon, undefined, "the icon belongs to the host, not the page");
-  const [[host, site]] = JSON.parse(localStorage.getItem(SITE_ICON_STORE_KEY)).posts;
+  // a store read back from localStorage, as JSON
+  const [[host, site]] = (JSON.parse(present(localStorage.getItem(SITE_ICON_STORE_KEY))) as IconStore).posts;
   assert.equal(host, "https://news.example.org/");
   assert.equal(site.icon.bytes, IMAGES["https://news.example.org/icon.png"].length);
 });
 
 test("page and post stores share image ownership, expiry and the full-storage rule", () => {
-  const deleted = [];
-  const imageCache = { async delete(src) { deleted.push(src); } };
-  const owners = [];
+  const deleted: string[] = [];
+  const imageCache = { async delete(src: string) { deleted.push(src); } };
+  const owners: NonNullable<Parameters<typeof createPageStore>[0]["peers"]> = [];
   const posts = createPostStore({ storage: null, imageCache, now: Date.now, peers: owners });
   const pages = createPageStore({ storage: { getItem: () => null, setItem() { throw new Error("quota"); } }, imageCache, now: Date.now, peers: owners });
   owners.push(posts, pages);
@@ -391,7 +408,7 @@ test("page and post stores share image ownership, expiry and the full-storage ru
   assert.deepEqual(deleted.slice(1), [src], "no image is cached that a restart could not own");
 
   const old = { url: SO, title: "Old", description: "", siteName: "", video: false, media: [], checkedAt: Date.now() - 31 * 24 * 60 * 60_000 };
-  const expired = createPageStore({ storage: { getItem: () => JSON.stringify({ v: 1, posts: [[SO, old]] }) }, now: Date.now });
+  const expired = createPageStore({ storage: fakeStorage({ getItem: () => JSON.stringify({ v: 1, posts: [[SO, old]] }) }), now: Date.now });
   assert.equal(expired.posts.size, 0);
 });
 
@@ -399,13 +416,13 @@ test("a page whose image fails to load gets a card without an empty image box", 
   let fail = true;
   const { root, bytes, element, settle } = setup(t, {
     pages: { [NEWS]: NEWS_PAGE },
-    requestBytes: url => fail && url.includes("story")
+    requestBytes: (url: string): BytesReply => fail && url.includes("story")
       ? { status: 404, headers: {}, body: new Uint8Array() }
       : { status: 200, headers: { "content-type": "image/png" }, body: IMAGES[url] },
   });
   await React.act(() => root.render(element(NEWS)));
   for (let i = 0; i < 3; i++) await settle();
-  const card = document.querySelector("a");
+  const card = present(document.querySelector<HTMLElement>("a"));
   assert.equal(card.dataset.state, "ready");
   assert.equal(card.dataset.layout, "none");
   assert.equal(card.querySelector(".el-unfurl-frame"), null);
@@ -422,7 +439,7 @@ test("decoded-size limit: a 20000x20000 PNG, an unknown size or an oversized ico
   assert.equal(imageFits(png(1001, 1000), MAX_ICON_PIXELS), false);
   const huge = "https://huge.example.org/a";
   const unknown = "https://unknown.example.org/a";
-  const bodies = {
+  const bodies: Record<string, Uint8Array> = {
     "https://cdn.example.org/huge.png": png(20000, 20000),
     "https://huge.example.org/icon.png": png(2000, 2000),
     "https://cdn.example.org/unknown.png": new Uint8Array([1, 2, 3]),
@@ -432,13 +449,13 @@ test("decoded-size limit: a 20000x20000 PNG, an unknown size or an oversized ico
       [huge]: { status: 200, preview: { title: "Huge", image: "https://cdn.example.org/huge.png", icon: "https://huge.example.org/icon.png" } },
       [unknown]: { status: 200, preview: { title: "Unknown", image: "https://cdn.example.org/unknown.png" } },
     },
-    requestBytes: url => bodies[url]
+    requestBytes: (url: string): BytesReply => bodies[url]
       ? { status: 200, headers: { "content-type": "image/png" }, body: bodies[url] }
       : { status: 404, headers: {}, body: new Uint8Array() },
   });
   await React.act(() => root.render([element(huge), element(unknown)]));
   for (let i = 0; i < 4; i++) await settle();
-  for (const card of document.querySelectorAll("a.el-unfurl-card")) {
+  for (const card of document.querySelectorAll<HTMLElement>("a.el-unfurl-card")) {
     assert.equal(card.dataset.state, "ready");
     assert.equal(card.dataset.layout, "none", "no image box for an image that is never shown");
     assert.equal(card.querySelector("img"), null);
@@ -526,8 +543,8 @@ test("ordinary pages named for sign-in words still preview; a query string makes
 });
 
 test("a redirect to a one-time link stops there: shorteners and email click-tracking links", async () => {
-  const reads = [];
-  const host = pages => ({ async readPage(url) { reads.push(url); return pages[url] ?? { status: 200, preview: { title: "Signed in" } }; } });
+  const reads: string[] = [];
+  const host = (pages: Record<string, PageReply>) => ({ async readPage(url: string) { reads.push(url); return pages[url] ?? { status: 200, preview: { title: "Signed in" } }; } });
   const short = "https://sho.rt/abc";
   assert.equal(await fetchPage(host({ [short]: { status: 301, location: "https://app.example.com/welcome?token=secret" } }), short), null);
   assert.deepEqual(reads, [short], "the one-time target is never read");
@@ -548,7 +565,7 @@ test("a long host is cut from its start, so the registrable end stays visible, a
   });
   await React.act(() => root.render(element(long)));
   for (let i = 0; i < 4; i++) await settle();
-  const host = document.querySelector("a.el-unfurl-card .el-unfurl-host");
+  const host = present(document.querySelector<HTMLElement>("a.el-unfurl-card .el-unfurl-host"));
   const name = "login.microsoftonline.com.account-security-check.attacker.com";
   assert.equal(host.dir, "rtl", "overflow and its ellipsis fall at the start");
   assert.equal(host.title, name);
@@ -567,7 +584,7 @@ test("a page's site name never replaces its host: Microsoft on another host stil
   });
   await React.act(() => root.render([element(evil), element(plain)]));
   for (let i = 0; i < 4; i++) await settle();
-  const [spoof, same] = document.querySelectorAll("a.el-unfurl-card");
+  const [spoof, same] = document.querySelectorAll<HTMLElement>("a.el-unfurl-card");
   assert.equal(present(spoof.querySelector<HTMLElement>(".el-unfurl-site")).textContent, "Microsoft");
   assert.equal(present(spoof.querySelector<HTMLElement>(".el-unfurl-host")).textContent, "evil.example.net");
   assert.equal(present(spoof.querySelector<HTMLElement>(".el-unfurl-source")).textContent, "Microsoft\u00b7evil.example.net");
@@ -583,7 +600,7 @@ test("site icon fallback: apple-touch-icon.png, then favicon.png, remembered per
   const c = "https://shop.example.org/c";
   const other = "https://other.example.org/x";
   const ico = "https://shop.example.org/favicon.ico";
-  const bodies = { "https://shop.example.org/favicon.png": png(32, 32) };
+  const bodies: Record<string, Uint8Array> = { "https://shop.example.org/favicon.png": png(32, 32) };
   const { root, bytes, element, restart, settle } = setup(t, {
     pages: {
       [a]: { status: 200, preview: { title: "A", icon: ico } },
@@ -591,7 +608,7 @@ test("site icon fallback: apple-touch-icon.png, then favicon.png, remembered per
       [c]: { status: 200, preview: { title: "C" } },
       [other]: { status: 200, preview: { title: "Other" } },
     },
-    requestBytes: url => bodies[url]
+    requestBytes: (url: string): BytesReply => bodies[url]
       ? { status: 200, headers: { "content-type": "image/png" }, body: bodies[url] }
       : url === ico ? { status: 200, headers: { "content-type": "image/x-icon" }, body: new Uint8Array([0, 0, 1, 0]) }
         : { status: 404, headers: {}, body: new Uint8Array() },
@@ -604,14 +621,15 @@ test("site icon fallback: apple-touch-icon.png, then favicon.png, remembered per
   assert.deepEqual(bytes.filter(url => url.startsWith("https://other.")), [
     "https://other.example.org/apple-touch-icon.png", "https://other.example.org/favicon.png",
   ]);
-  const [cardA, cardB, cardOther] = document.querySelectorAll("a.el-unfurl-card");
+  const [cardA, cardB, cardOther] = document.querySelectorAll<HTMLElement>("a.el-unfurl-card");
   assert.ok(cardA.querySelector(".el-unfurl-icon img"), "the site's favicon.png");
   assert.ok(cardB.querySelector(".el-unfurl-icon img"));
   assert.equal(cardOther.querySelector(".el-unfurl-icon"), null, "no icon anywhere: the globe");
   assert.ok(cardOther.querySelector(".el-unfurl-source svg"));
-  const saved = new Map(JSON.parse(localStorage.getItem(SITE_ICON_STORE_KEY)).posts);
-  assert.deepEqual(saved.get("https://shop.example.org/").icon, { src: "https://shop.example.org/favicon.png" });
-  assert.equal(saved.get("https://other.example.org/").missing, true);
+  // a store read back from localStorage, as JSON
+  const saved = new Map((JSON.parse(present(localStorage.getItem(SITE_ICON_STORE_KEY))) as IconStore).posts);
+  assert.deepEqual(present(saved.get("https://shop.example.org/")).icon, { src: "https://shop.example.org/favicon.png" });
+  assert.equal(present(saved.get("https://other.example.org/")).missing, true);
 
   // After a restart, a new page on either host does not probe again within the day.
   await React.act(() => root.render(null));
@@ -626,7 +644,7 @@ test("site icon fallback: apple-touch-icon.png, then favicon.png, remembered per
   // A day later the outcome is stale and the host may be probed once more.
   let at = 0;
   const icons = createSiteIconStore({ storage: localStorage, now: () => at });
-  const missing = icons.posts.get("https://other.example.org/");
+  const missing = present(icons.posts.get("https://other.example.org/"));
   at = missing.checkedAt + REFRESH_AFTER_MS - 1;
   assert.equal(icons.stale(missing), false);
   at += 1;
@@ -637,7 +655,7 @@ test("site icon fallback stops at apple-touch-icon.png when it works", async t =
   const page = "https://touch.example.org/a";
   const { root, bytes, element, settle } = setup(t, {
     pages: { [page]: { status: 200, preview: { title: "Touch" } } },
-    requestBytes: url => url === "https://touch.example.org/apple-touch-icon.png"
+    requestBytes: (url: string): BytesReply => url === "https://touch.example.org/apple-touch-icon.png"
       ? { status: 200, headers: { "content-type": "image/png" }, body: png(180, 180) }
       : { status: 404, headers: {}, body: new Uint8Array() },
   });
@@ -668,11 +686,11 @@ test("built-in site icons: common hosts and their subdomains are drawn from the 
     readPage: url => ({ status: 200, preview: { title: "Page " + url, icon: declared } }),
   });
   await React.act(() => root.render(urls.map(([url]) => element(url))));
-  const cards = () => [...document.querySelectorAll("a.el-unfurl-card")];
+  const cards = () => [...document.querySelectorAll<HTMLElement>("a.el-unfurl-card")];
   assert.equal(cards().length, 7);
   for (const [index, card] of cards().entries()) {
     const [url, expected] = urls[index];
-    const host = builtInSiteIconHost(new URL(normalisePageUrl(url)).hostname);
+    const host = builtInSiteIconHost(new URL(present(normalisePageUrl(url))).hostname);
     assert.equal(host, expected === "youtu.be" && host === "youtube.com" ? host : expected, url);
     assert.ok(card.querySelector(`.el-unfurl-icon[data-site-icon="${host}"]`), "drawn in the first frame: " + url);
   }
@@ -682,20 +700,20 @@ test("built-in site icons: common hosts and their subdomains are drawn from the 
   assert.deepEqual(bytes.filter(url => !url.startsWith("https://i.ytimg.com/")), [], "no icon is read for a built-in host, not even the one the page declares");
   assert.equal(document.querySelector(".el-unfurl-icon img"), null);
   assert.equal(localStorage.getItem(SITE_ICON_STORE_KEY), null);
-  const x = cards()[6].querySelector("[data-site-icon]");
+  const x = present(cards()[6].querySelector("[data-site-icon]"));
   assert.equal(x.textContent, "𝕏", "the X card's own mark");
 });
 
 /** A Cache API double kept in `entries`, installed as globalThis.caches for one test. */
-function installCaches(t) {
-  const entries = new Map();
-  globalThis.caches = { async open() { return {
-    async match(key) { return entries.has(key) ? new Response(entries.get(key)) : undefined; },
-    async put(key, response) { entries.set(key, await response.blob()); },
-    async delete(key) { return entries.delete(key); },
+function installCaches(t: TestContext) {
+  const entries = new Map<string, Blob>();
+  Object.assign(globalThis, { caches: { async open() { return {
+    async match(key: string) { return entries.has(key) ? new Response(entries.get(key)) : undefined; },
+    async put(key: string, response: Response) { entries.set(key, await response.blob()); },
+    async delete(key: string) { return entries.delete(key); },
     async keys() { return [...entries.keys()].map(url => ({ url })); },
-  }; }, async delete() { entries.clear(); } };
-  t.after(() => { delete globalThis.caches; });
+  }; }, async delete() { entries.clear(); } } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "caches"); });
   return entries;
 }
 
@@ -705,7 +723,7 @@ test("site icons are kept per host: pages share one download, and a daily page r
   const [a, b, c] = ["a", "b", "c"].map(path => "https://shop.example.org/" + path);
   const { root, reads, bytes, element, restart, settle } = setup(t, {
     readPage: url => ({ status: 200, preview: { title: url, icon } }),
-    requestBytes: url => url === icon
+    requestBytes: (url: string): BytesReply => url === icon
       ? { status: 200, headers: { "content-type": "image/png" }, body: png(64, 64) }
       : { status: 404, headers: {}, body: new Uint8Array() },
   });
@@ -714,18 +732,20 @@ test("site icons are kept per host: pages share one download, and a daily page r
   assert.deepEqual(bytes, [icon], "two pages on one host: one download");
   assert.equal(document.querySelectorAll(".el-unfurl-icon img").length, 2);
   assert.ok(entries.has(icon));
-  const sites = JSON.parse(localStorage.getItem(SITE_ICON_STORE_KEY)).posts;
+  // a store read back from localStorage, as JSON
+  const sites = (JSON.parse(present(localStorage.getItem(SITE_ICON_STORE_KEY))) as IconStore).posts;
   assert.deepEqual(sites.map(([key, record]) => [key, record.icon.src]), [["https://shop.example.org/", icon]]);
 
   // A third page on the host paints the icon in its first frame, already shown, with no fade (jsdom fires no load).
   await React.act(() => root.render([element(a), element(b), element(c)]));
-  const third = document.querySelectorAll("a.el-unfurl-card")[2];
+  const third = document.querySelectorAll<HTMLElement>("a.el-unfurl-card")[2];
   assert.ok(third.querySelector(".el-unfurl-icon img[data-loaded]"));
   for (let i = 0; i < 4; i++) await settle();
   assert.deepEqual(bytes, [icon]);
 
   // A day later every page is read again; the host's icon, checked within 30 days, is not.
-  const stale = JSON.parse(localStorage.getItem(PAGE_STORE_KEY));
+  // a store read back from localStorage, as JSON
+  const stale = JSON.parse(present(localStorage.getItem(PAGE_STORE_KEY))) as PageStore;
   for (const [, record] of stale.posts) record.checkedAt -= REFRESH_AFTER_MS + 1;
   localStorage.setItem(PAGE_STORE_KEY, JSON.stringify(stale));
   await React.act(() => root.render(null));
@@ -758,7 +778,8 @@ test("a host's icon is checked again after 30 days, and kept when the check fail
   assert.ok(document.querySelector(".el-unfurl-icon"), "the known icon's box is there in the first frame");
   for (let i = 0; i < 6; i++) await settle();
   assert.deepEqual(bytes, [icon, "https://keep.example.org/favicon.png"], "checked again, from the site");
-  const [[, record]] = JSON.parse(localStorage.getItem(SITE_ICON_STORE_KEY)).posts;
+  // a store read back from localStorage, as JSON
+  const [[, record]] = (JSON.parse(present(localStorage.getItem(SITE_ICON_STORE_KEY))) as IconStore).posts;
   assert.equal(record.icon.src, icon, "the failed check keeps the old icon");
   assert.ok(record.checkedAt > checkedAt + SITE_ICON_REFRESH_MS, "and waits another 30 days");
   assert.ok(entries.has(icon));
@@ -767,14 +788,14 @@ test("a host's icon is checked again after 30 days, and kept when the check fail
 
 test("site icon cap: at most 500 hosts and 5 MB, least recently viewed first; the shared budget takes icons last", () => {
   const values = new Map();
-  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
-  const deleted = [];
-  const imageCache = { async delete(src) { deleted.push(src); } };
+  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) };
+  const deleted: string[] = [];
+  const imageCache = { async delete(src: string) { deleted.push(src); } };
   let at = 1;
   const now = () => at;
-  const host = i => `https://h${i}.example.org/`;
-  const iconOf = i => host(i) + "favicon.png";
-  const set = (store, i) => store.set(host(i), { url: host(i), icon: { src: iconOf(i) }, checkedAt: at });
+  const host = (i: number) => `https://h${i}.example.org/`;
+  const iconOf = (i: number) => host(i) + "favicon.png";
+  const set = (store: ReturnType<typeof createSiteIconStore>, i: number) => store.set(host(i), { url: host(i), icon: { src: iconOf(i) }, checkedAt: at });
 
   const icons = createSiteIconStore({ storage, imageCache, now });
   for (let i = 0; i < MAX_SITE_ICONS; i++) set(icons, i);
@@ -800,14 +821,14 @@ test("site icon cap: at most 500 hosts and 5 MB, least recently viewed first; th
 
   // The 100 MB budget shared with pages and posts drops a page image viewed later before an icon viewed earlier.
   deleted.length = 0;
-  const owners = [];
+  const owners: NonNullable<Parameters<typeof createPageStore>[0]["peers"]> = [];
   const sharedIcons = createSiteIconStore({ storage: { getItem: () => null, setItem() {} }, imageCache, now, peers: owners });
   const pages = createPageStore({ storage: { getItem: () => null, setItem() {} }, imageCache, now, peers: owners });
   owners.push(pages, sharedIcons);
   at = 100;
   set(sharedIcons, 0);
   sharedIcons.imageStored(iconOf(0), 1024);
-  const page = (path, src) => pages.set("https://news.example.org/" + path, {
+  const page = (path: string, src: string) => pages.set("https://news.example.org/" + path, {
     url: "https://news.example.org/" + path, title: path, description: "", siteName: "", video: false,
     media: [{ src, alt: "", video: false }], checkedAt: at,
   });
@@ -818,73 +839,80 @@ test("site icon cap: at most 500 hosts and 5 MB, least recently viewed first; th
   page("more", "https://cdn.example.org/more.png");
   pages.imageStored("https://cdn.example.org/more.png", 1024);
   assert.deepEqual(deleted, ["https://cdn.example.org/big.png"], "the icon, though viewed first, stays");
-  assert.equal(sharedIcons.posts.get(host(0)).icon.bytes, 1024);
+  assert.equal(present(present(sharedIcons.posts.get(host(0))).icon).bytes, 1024);
 });
 
+// The fake decoder and canvas stand in for the page's own: downscaleImage's environment is typed as the browser's.
+const platform = (fake: object): NonNullable<Parameters<typeof downscaleImage>[3]> => fake as NonNullable<Parameters<typeof downscaleImage>[3]>;
+
 /** A fake decoder and canvas: records each decode and draw; encodes as `encodes` allows, else PNG, as browsers do. */
-function fakeImageApi({ encodes = ["image/webp", "image/jpeg", "image/png"], resize = true, offscreen = true, fail = false } = {}) {
-  const log = { decodes: [], draws: [], encodes: [], closed: 0 };
-  const encode = (width, height, type) => {
+function fakeImageApi({ encodes = ["image/webp", "image/jpeg", "image/png"], resize = true, offscreen = true, fail = false }: {
+  encodes?: string[]; resize?: boolean; offscreen?: boolean; fail?: boolean;
+} = {}) {
+  const log: { decodes: unknown[]; draws: unknown[][]; encodes: string[]; closed: number } = { decodes: [], draws: [], encodes: [], closed: 0 };
+  const encode = (width: number, height: number, type: string) => {
     const out = encodes.includes(type) ? type : "image/png";
     log.encodes.push(type);
     return new Blob([png(width, height)], { type: out });
   };
   class FakeCanvas {
-    constructor(width, height) { Object.assign(this, { width, height }); }
-    getContext() { return { drawImage: (...args) => log.draws.push(args.slice(1)) }; }
-    async convertToBlob({ type, quality }) { assert.equal(quality, 0.82); return encode(this.width, this.height, type); }
-    toBlob(callback, type) { callback(encode(this.width, this.height, type)); }
+    width: number;
+    height: number;
+    constructor(width: number, height: number) { this.width = width; this.height = height; }
+    getContext() { return { drawImage: (...args: unknown[]) => log.draws.push(args.slice(1)) }; }
+    async convertToBlob({ type, quality }: { type: string; quality: number }) { assert.equal(quality, 0.82); return encode(this.width, this.height, type); }
+    toBlob(callback: (blob: Blob) => void, type: string) { callback(encode(this.width, this.height, type)); }
   }
   return {
     log,
-    async createImageBitmap(blob, options) {
+    async createImageBitmap(blob: Blob, options?: unknown) {
       if (fail) throw new Error("cannot decode");
       if (options && !resize) throw new TypeError("no resize options");
       log.decodes.push(options ?? null);
       return { close() { log.closed++; } };
     },
-    ...(offscreen ? { OffscreenCanvas: FakeCanvas } : { document: { createElement: () => new FakeCanvas(0, 0) } }),
+    ...(offscreen ? { OffscreenCanvas: FakeCanvas, document: undefined } : { OffscreenCanvas: undefined, document: { createElement: () => new FakeCanvas(0, 0) } }),
   };
 }
 
 test("downscale: the longest side goes to 1000 px (icons 128 px) as WebP, decoded once; never upscaled", async () => {
   const api = fakeImageApi();
   const big = new Blob([png(4000, 2000)], { type: "image/png" });
-  const out = await downscaleImage(big, png(4000, 2000), IMAGE_SIDE, api);
+  const out = await downscaleImage(big, png(4000, 2000), IMAGE_SIDE, platform(api));
   assert.equal(out.type, "image/webp");
   assert.deepEqual(imageSize(new Uint8Array(await out.arrayBuffer())), { width: 1000, height: 500 });
   assert.deepEqual(api.log.decodes, [{ resizeWidth: 1000, resizeHeight: 500, resizeQuality: "high" }], "one decode, resized by the platform");
   assert.deepEqual(api.log.draws, [[0, 0, 1000, 500]]);
   assert.equal(api.log.closed, 1);
 
-  const icon = await downscaleImage(new Blob([png(512, 256)], { type: "image/png" }), png(512, 256), ICON_SIDE, api);
+  const icon = await downscaleImage(new Blob([png(512, 256)], { type: "image/png" }), png(512, 256), ICON_SIDE, platform(api));
   assert.deepEqual(imageSize(new Uint8Array(await icon.arrayBuffer())), { width: 128, height: 64 });
 
   const small = new Blob([png(800, 600)], { type: "image/png" });
-  assert.equal(await downscaleImage(small, png(800, 600), IMAGE_SIDE, api), small, "already small: the original, not upscaled");
+  assert.equal(await downscaleImage(small, png(800, 600), IMAGE_SIDE, platform(api)), small, "already small: the original, not upscaled");
   assert.equal(api.log.decodes.length, 2);
 });
 
 test("downscale: JPEG when WebP cannot be written (PNG for icons); a plain canvas and no resize options also work", async () => {
   const noWebp = fakeImageApi({ encodes: ["image/jpeg", "image/png"], resize: false, offscreen: false });
-  const out = await downscaleImage(new Blob([png(3000, 3000)], { type: "image/png" }), png(3000, 3000), IMAGE_SIDE, noWebp);
+  const out = await downscaleImage(new Blob([png(3000, 3000)], { type: "image/png" }), png(3000, 3000), IMAGE_SIDE, platform(noWebp));
   assert.equal(out.type, "image/jpeg");
   assert.deepEqual(noWebp.log.encodes, ["image/webp", "image/jpeg"]);
   assert.deepEqual(noWebp.log.decodes, [null], "decoded at full size, then drawn scaled");
   assert.deepEqual(noWebp.log.draws, [[0, 0, 1000, 1000]]);
-  const icon = await downscaleImage(new Blob([png(256, 256)], { type: "image/png" }), png(256, 256), ICON_SIDE, noWebp);
+  const icon = await downscaleImage(new Blob([png(256, 256)], { type: "image/png" }), png(256, 256), ICON_SIDE, platform(noWebp));
   assert.equal(icon.type, "image/png", "icons keep their transparency");
 });
 
 test("downscale: without the APIs, or when decoding fails, the checked original is kept", async () => {
   const blob = new Blob([png(3000, 3000)], { type: "image/png" });
-  assert.equal(await downscaleImage(blob, png(3000, 3000), IMAGE_SIDE, {}), blob);
-  assert.equal(await downscaleImage(blob, png(3000, 3000), IMAGE_SIDE, fakeImageApi({ fail: true })), blob);
-  assert.equal(await downscaleImage(blob, png(3000, 3000), IMAGE_SIDE, fakeImageApi({ encodes: [] })), blob, "nothing but PNG: keep the original");
+  assert.equal(await downscaleImage(blob, png(3000, 3000), IMAGE_SIDE, platform({})), blob);
+  assert.equal(await downscaleImage(blob, png(3000, 3000), IMAGE_SIDE, platform(fakeImageApi({ fail: true }))), blob);
+  assert.equal(await downscaleImage(blob, png(3000, 3000), IMAGE_SIDE, platform(fakeImageApi({ encodes: [] }))), blob, "nothing but PNG: keep the original");
 });
 
 test("downscale: a small animation is kept as it is; a large one keeps its first frame, scaled", async () => {
-  const gif = (width, height, length) => {
+  const gif = (width: number, height: number, length: number) => {
     const bytes = new Uint8Array(length);
     bytes.set([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, width & 255, width >> 8, height & 255, height >> 8]);
     bytes.set(new TextEncoder().encode("NETSCAPE2.0"), 13);
@@ -899,13 +927,13 @@ test("downscale: a small animation is kept as it is; a large one keeps its first
   const smallBytes = gif(1600, 900, 600 * 1024);
   const small = new Blob([smallBytes], { type: "image/gif" });
   assert.equal(animatedImage(smallBytes), true);
-  assert.equal(await downscaleImage(small, smallBytes, IMAGE_SIDE, api), small, "small animation: kept, even above 1000 px");
+  assert.equal(await downscaleImage(small, smallBytes, IMAGE_SIDE, platform(api)), small, "small animation: kept, even above 1000 px");
   const bigBytes = gif(1600, 900, ANIMATED_KEEP_BYTES + 1);
-  const first = await downscaleImage(new Blob([bigBytes], { type: "image/gif" }), bigBytes, IMAGE_SIDE, api);
+  const first = await downscaleImage(new Blob([bigBytes], { type: "image/gif" }), bigBytes, IMAGE_SIDE, platform(api));
   assert.equal(first.type, "image/webp");
   assert.deepEqual(imageSize(new Uint8Array(await first.arrayBuffer())), { width: 1000, height: 563 });
   const bigSmallSide = gif(400, 300, ANIMATED_KEEP_BYTES + 1);
-  const frame = await downscaleImage(new Blob([bigSmallSide], { type: "image/gif" }), bigSmallSide, IMAGE_SIDE, api);
+  const frame = await downscaleImage(new Blob([bigSmallSide], { type: "image/gif" }), bigSmallSide, IMAGE_SIDE, platform(api));
   assert.deepEqual(imageSize(new Uint8Array(await frame.arrayBuffer())), { width: 400, height: 300 }, "first frame, not upscaled");
 });
 
@@ -927,10 +955,10 @@ test("GIF: a frame larger than the screen it claims sets the size checked", () =
 
 test("downscale: at most two images decode at a time; the rest wait their turn", async () => {
   const api = fakeImageApi();
-  const started = [];
+  const started: (() => void)[] = [];
   const decode = api.createImageBitmap;
-  api.createImageBitmap = (blob, options) => new Promise(resolve => started.push(() => resolve(decode(blob, options))));
-  const runs = [1, 2, 3].map(() => downscaleImage(new Blob([png(4000, 2000)], { type: "image/png" }), png(4000, 2000), IMAGE_SIDE, api));
+  api.createImageBitmap = (blob: Blob, options?: unknown) => new Promise(resolve => started.push(() => resolve(decode(blob, options))));
+  const runs = [1, 2, 3].map(() => downscaleImage(new Blob([png(4000, 2000)], { type: "image/png" }), png(4000, 2000), IMAGE_SIDE, platform(api)));
   for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(started.length, 2, "the third waits");
   started[0]();
@@ -944,19 +972,19 @@ test("downscale: at most two images decode at a time; the rest wait their turn",
 
 test("downscale in a card: the smaller copy goes to the Cache API and the blob URL, and its size is recorded", async t => {
   const api = fakeImageApi();
-  const entries = new Map();
-  const shown = [];
+  const entries = new Map<string, Blob>();
+  const shown: Blob[] = [];
   const { createObjectURL, revokeObjectURL } = URL;
   Object.assign(globalThis, {
     createImageBitmap: api.createImageBitmap, OffscreenCanvas: api.OffscreenCanvas,
     caches: { async open() { return {
-      async match(key) { return entries.has(key) ? new Response(entries.get(key)) : undefined; },
-      async put(key, response) { entries.set(key, await response.blob()); },
-      async delete(key) { return entries.delete(key); },
+      async match(key: string) { return entries.has(key) ? new Response(entries.get(key)) : undefined; },
+      async put(key: string, response: Response) { entries.set(key, await response.blob()); },
+      async delete(key: string) { return entries.delete(key); },
       async keys() { return [...entries.keys()].map(url => ({ url })); },
     }; } },
   });
-  URL.createObjectURL = blob => { shown.push(blob); return "blob:test/" + shown.length; };
+  Object.assign(URL, { createObjectURL: (blob: Blob) => { shown.push(blob); return "blob:test/" + shown.length; } });
   URL.revokeObjectURL = () => {};
   t.after(() => {
     for (const key of ["createImageBitmap", "OffscreenCanvas", "caches"]) Reflect.deleteProperty(globalThis, key);
@@ -966,18 +994,19 @@ test("downscale in a card: the smaller copy goes to the Cache API and the blob U
   const page = "https://wide.example.org/a";
   const { root, element, settle } = setup(t, {
     pages: { [page]: { status: 200, preview: { title: "Wide", image: "https://cdn.example.org/wide.png", icon: "https://wide.example.org/i.png" } } },
-    requestBytes: url => url.endsWith("wide.png") ? { status: 200, headers: { "content-type": "image/png" }, body: original }
+    requestBytes: (url: string): BytesReply => url.endsWith("wide.png") ? { status: 200, headers: { "content-type": "image/png" }, body: original }
       : url.endsWith("i.png") ? { status: 200, headers: { "content-type": "image/png" }, body: png(512, 512) }
         : { status: 404, headers: {}, body: new Uint8Array() },
   });
   await React.act(() => root.render(element(page)));
   for (let i = 0; i < 8; i++) await settle();
-  const cachedImage = entries.get("https://cdn.example.org/wide.png");
+  const cachedImage = present(entries.get("https://cdn.example.org/wide.png"));
   assert.equal(cachedImage.type, "image/webp", "the cache holds the smaller copy");
   assert.deepEqual(imageSize(new Uint8Array(await cachedImage.arrayBuffer())), { width: 1000, height: 525 });
-  assert.deepEqual(imageSize(new Uint8Array(await entries.get("https://wide.example.org/i.png").arrayBuffer())), { width: 128, height: 128 });
+  assert.deepEqual(imageSize(new Uint8Array(await present(entries.get("https://wide.example.org/i.png")).arrayBuffer())), { width: 128, height: 128 });
   assert.ok(shown.length >= 1 && shown.every(blob => blob.type === "image/webp"), "the blob URLs show the smaller copies");
-  const [[, record]] = JSON.parse(localStorage.getItem(PAGE_STORE_KEY)).posts;
+  // a store read back from localStorage, as JSON
+  const [[, record]] = (JSON.parse(present(localStorage.getItem(PAGE_STORE_KEY))) as PageStore).posts;
   assert.equal(record.media[0].bytes, cachedImage.size, "the cache cap counts the smaller size");
   assert.deepEqual([record.media[0].width, record.media[0].height], [1000, 525]);
   assert.equal(present(document.querySelector<HTMLElement>("a.el-unfurl-card")).dataset.layout, "large");
