@@ -1,15 +1,16 @@
 // Updates: one routine behind Update and Update all (requestUpdates), Check for updates, and the run record the
 // toolbar reads. The silent updater goes first; Buzz's update queue and then Buzz's review at the team's pin follow.
+import type { UpdateChecker, UpdateQueue, UpdateSnapshot } from "./host-types";
+import type { PageStore } from "./page-state";
 import type { HubRuntime } from "./runtime";
 import type { SilentUpdates } from "./silent-run";
 import type { CheckRecord } from "./silent-updates";
 import type { CandidateToken } from "./status";
-import type { UpdateChecker, UpdateQueue, UpdateSnapshot } from "./host-types";
 import type { SnapshotSummary, UpdateAttempt } from "./types";
 import { APPROVE_SELF, approveInBuzz, fetchTeamPolicy, parseApplyOutput } from "./approve";
 import { SELF_ID, UPDATE_FAILED, UPDATE_OPENED, UPDATE_SETTLE_MS, UPDATE_THROTTLE_MS } from "./catalog";
 import { errText } from "./diagnostics";
-import { type PageStore, isBehind } from "./page-state";
+import { isBehind } from "./page-state";
 import { createSignal, readStored, service, sleep, storage, writeStored } from "./runtime";
 import { CHECK_RESULT_KEY, checkRecordResult, silentThenSettled } from "./silent-updates";
 import { candidateTokens, queueOutcome, secondsText } from "./status";
