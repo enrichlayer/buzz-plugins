@@ -5,7 +5,8 @@
 import type { ChangeEvent, Dispatch, KeyboardEvent, ReactNode, SetStateAction, SyntheticEvent } from "react";
 import { deliver } from "./delivery";
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
-import { linearIssueReferenceFromUrl, linearMessageReferences } from "./standard/linear-links";
+import { linearMessageReferences } from "./standard/linear-links";
+import { shortenLinks } from "./short-links";
 import { rosterHook, rosterNotice, rosterTime } from "./roster";
 import type { RosterRow } from "./roster";
 import { CHECKED_OUT, fields, heading, isBlockersTitle, saysNoBlockers, standupSections } from "./sections";
@@ -73,15 +74,8 @@ export function apply(ctx: HostContext) {
     const title = "Linear issues";
     return h("div", { className: "el-daily", "data-el-linear": "" }, h("article", { "aria-label": "Standup" },
       h("section", null, parts.map(({ title, lines }, i) => {
-        const content = lines.join("\n").trim().replace(/^• +/gm,"- ")
-          .replace(/(^|[ (])https:\/\/linear\.app\/[a-z0-9_-]+\/issue\/[a-z][a-z0-9]*-\d+(?:\/[a-z0-9-]+)?(?=[)\s]|$)/gi,
-            (match: string, prefix: string, offset: number, source: string) => {
-              const url = match.slice(prefix.length);
-              const ref = linearIssueReferenceFromUrl(url);
-              if (!ref || source.includes("`") || source[offset-1] === "]" ||
-                  !linked.has(ref.id)) return match;
-              return prefix+"["+ref.id+"]("+url+")";
-            });
+        // Linear issue and Intercom conversation links read as their short names (short-links.ts).
+        const content = shortenLinks(lines.join("\n").trim().replace(/^• +/gm,"- "));
         const blocked = isBlockersTitle(title) && content && !saysNoBlockers(content);
         return h("div", { key: i, className: blocked ? "el-blocked" : "" },
           title && h("strong", { className: "el-caption" }, title),

@@ -5,7 +5,7 @@ import type { Agents, Context, Conversation, Navigation } from "@buzz/author";
 import type { ComponentProps } from "react";
 import { fieldOf } from "./standard/json";
 import type {
-  AgentInstructions, CardSections, HostConversation, HostMessage, HostPanels, HostTarget, OutgoingMessage, RelaySession, RowSections,
+  AgentInstructions, CardSections, HostConversation, HostPanels, HostTarget, OutgoingMessage, RelaySession, RowSections,
   SidebarSectionRow,
 } from "./standard/host";
 
@@ -29,9 +29,6 @@ export type HostContext = Omit<Context, "agents" | "conversation" | "navigation"
 
 /** The props Buzz gives a message accessory (ComposerAccessoryProps). */
 export type AccessoryProps = ComponentProps<Parameters<Conversation["registerAccessory"]>[0]["component"]>;
-/** A message Buzz hands a message accessory, with tags, which Buzz does not declare: read when an event-shaped
- * message has them. */
-export type TaggedMessage = HostMessage & Readonly<{ tags?: readonly (readonly string[])[] }>;
 
 /** Whether a sidebar sections service has registerCard / register: their signatures are Buzz's, unchecked beyond that. */
 export const hasRegisterCard = (value: unknown): value is CardSections => typeof fieldOf(value, "registerCard") === "function";
