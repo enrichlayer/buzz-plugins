@@ -2,7 +2,7 @@
 // message `tags` (Buzz gives a renderer none), the check-in dialog waits for the outbox's answer before it closes or
 // says it couldn't confirm delivery, and a ready relay snapshot without a scope shows the page's "connect" state.
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { after, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { url: "https://app.test/" });
@@ -96,6 +96,8 @@ function makeOutbox() {
       items = items.filter((item) => item.event.id !== id);
       notify();
     },
+    /** How many listeners Standups still has on the outbox. */
+    following: () => listeners.size + observers.size,
   };
 }
 
@@ -141,6 +143,7 @@ test("check-in: waits for the outbox and says it couldn't confirm delivery when 
     assert.equal(alertText(view), UNCONFIRMED, delivery);
     assert.equal(dialogOpen(view), true);
     assert.equal(view.container.querySelector("textarea").value, "Ship the roster", "the answers stay for a retry");
+    assert.equal(outbox.following(), 0, "no listener left");
     await view.unmount();
   }
 });
@@ -153,6 +156,7 @@ test("check-in: a message that leaves the outbox without the relay's answer is u
   await flush();
   assert.equal(alertText(view), UNCONFIRMED);
   assert.equal(dialogOpen(view), true);
+  assert.equal(outbox.following(), 0);
   await view.unmount();
 });
 
@@ -167,8 +171,77 @@ test("check-in: closes once the relay accepted the message or echoed it", async 
     assert.equal(alertText(view), undefined);
     assert.equal(dialogOpen(view), false);
     assert.deepEqual([...view.container.querySelectorAll("textarea")].map((t) => t.value), ["", "", ""]);
+    assert.equal(outbox.following(), 0);
     await view.unmount();
   }
+});
+
+test("check-in: an answer that never comes settles as couldn't confirm 12 seconds after sending, the answers kept", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const outbox = makeOutbox();
+    const { session, Form } = formHost(outbox);
+    const view = await checkIn(Form, session);
+    await act(async () => mock.timers.tick(11_999));
+    await flush();
+    assert.equal(dialogOpen(view), true);
+    assert.equal(postLabel(view), "Posting…");
+    assert.equal(outbox.following(), 2);
+    await act(async () => mock.timers.tick(1));
+    await flush();
+    assert.equal(alertText(view), UNCONFIRMED);
+    assert.equal(dialogOpen(view), true);
+    assert.equal(view.container.querySelector("textarea").value, "Ship the roster");
+    assert.equal(outbox.following(), 0);
+    // A late answer changes nothing once the wait has settled.
+    await act(async () => outbox.answer("event-1", "accepted"));
+    assert.equal(alertText(view), UNCONFIRMED);
+    await view.unmount();
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("check-in: closing the form while it waits stops following the outbox", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const outbox = makeOutbox();
+    const { session, Form } = formHost(outbox);
+    const view = await checkIn(Form, session);
+    assert.equal(outbox.following(), 2);
+    await view.unmount();
+    await flush();
+    assert.equal(outbox.following(), 0);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("check-in: an outbox without observeSend, subscribe or snapshot is not followed: it sends and closes as before", async () => {
+  for (const missing of ["observeSend", "subscribe", "snapshot"]) {
+    const outbox = makeOutbox();
+    delete outbox[missing];
+    const { session, sent, Form } = formHost(outbox);
+    const view = await checkIn(Form, session);
+    assert.equal(sent.length, 1, missing);
+    assert.equal(dialogOpen(view), false, missing);
+    assert.equal(alertText(view), undefined, missing);
+    assert.equal(outbox.following(), 0, missing);
+    await view.unmount();
+  }
+});
+
+test("check-in: an outbox that refuses a listener is not followed: it sends and closes as before", async () => {
+  const outbox = makeOutbox();
+  const observeSend = outbox.observeSend;
+  outbox.observeSend = (listener) => observeSend(listener);
+  outbox.subscribe = () => { throw new Error("closed"); };
+  const { session, sent, Form } = formHost(outbox);
+  const view = await checkIn(Form, session);
+  assert.equal(sent.length, 1);
+  assert.equal(dialogOpen(view), false);
+  assert.equal(outbox.following(), 0, "the listener it did add is removed");
+  await view.unmount();
 });
 
 test("check-in: without an outbox it closes as soon as send returns, as before", async () => {

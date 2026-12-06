@@ -134,6 +134,9 @@ export function apply(ctx: HostContext) {
       h("span",null,h("strong",null,label),h("small",null,hint)));
     const channelName = dailyChannel(session)?.name;
     const dialog = useRef<HTMLDialogElement>(null);
+    // The wait for the relay's answer to a post, stopped if the form goes away first.
+    const waiting = useRef<AbortController | null>(null);
+    useEffect(() => () => waiting.current?.abort(), []);
     const [values, set] = useState(["", "", ""]);
     const [busy, pending] = useState(false);
     const [error, fail] = useState("");
@@ -153,8 +156,9 @@ export function apply(ctx: HostContext) {
       pending(true);
       try {
         if (dailyChannel(session)?.id !== dailyId) throw new Error("Channel changed");
+        waiting.current = new AbortController();
         await deliver(session.outbox, () => session.messages.send(dailyId, checkout ? CHECKED_OUT : fields.flatMap((title, i) =>
-          values[i].trim() ? ["**" + title + "**\n" + values[i].trim()] : []).join("\n\n")));
+          values[i].trim() ? ["**" + title + "**\n" + values[i].trim()] : []).join("\n\n")), waiting.current.signal);
         dialog.current?.close();
         if (!checkout) set(["", "", ""]);
         fail("");

@@ -13,8 +13,8 @@ the team's status above the channel.
 2. In that channel, the composer has **Check in**, **Check out** and **Team status**.
 3. **Check in** opens a form with Today, Since last update (optional) and Blockers. **No blockers** fills in "None".
    **Post to #channel** sends your answers as one Markdown message. The dialog closes once the relay has accepted it;
-   if the relay refuses it or does not answer, the dialog stays open with your answers and says it couldn't confirm
-   delivery.
+   if the relay refuses it or has not answered within 12 seconds, the dialog stays open with your answers and says it
+   couldn't confirm delivery.
 4. **Check out** asks you to confirm, then posts "Checked out" to the channel.
 5. **Team status** opens the Standups page: how many people checked in and out, the reported blockers, and
    **View team** for each person's check-in and check-out times, with a search box. The channel is shown below, and
