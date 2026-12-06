@@ -78,7 +78,8 @@ test("team-daily renders standups once and leaves discussion and replies alone",
   await plain.unmount();
   assert.match(view.container.querySelector(".el-blocked").textContent, /Need review/);
   await view.unmount();
-  const hidden = await render(card.component, {message:{...message,tags:[["link-preview","none"]]}});
+  // Buzz's own "no preview": a link written <url> (what removing a link's preview writes) lists no issue.
+  const hidden = await render(card.component, {message:{...message,content:"**Today**\n<" + ISSUE.url + ">\n\n**Blockers**\nNeed review"}});
   assert.equal(hidden.container.querySelector("aside"), null);
   await hidden.unmount();
   localStorage.clear();

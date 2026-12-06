@@ -201,7 +201,7 @@ export function createSetupViews(rt: DeckRuntime, ui: DeckParts, markdown: DeckM
         feedback?.("read-auto-clean", "toggle-auto-clean")));
   }
   function Catalog({ data, operation, onDetail, feedback, initialKind = "cli" }: CatalogProps): ReactElement {
-    const [kind, setKind] = useState(initialKind);
+    const [chosenKind, setKind] = useState(initialKind);
     const [query, setQuery] = useState("");
     const [selection, setSelection] = useState<{ name: string; manual: CatalogManualDetail | null; loading: boolean } | null>(null);
     const request = useRef(0);
@@ -213,11 +213,10 @@ export function createSetupViews(rt: DeckRuntime, ui: DeckParts, markdown: DeckM
       if (selection?.name && width !== undefined && width > 0 && width <= 720) heading?.focus();
     }, [selection?.name]);
     const kinds: [string, string][] = [["cli", "Tools"], ["skill", "Skills"], ["agent", "Agents"]];
+    // A kind the catalog does not have (a primer the setup tour names) opens the first one, Tools.
+    const [kind, kindLabel] = kinds.find(([id]) => chosenKind === id) ?? kinds[0];
     const all = list(data.entries);
     const entries = all.filter((entry) => entry.kind === kind && matches(entry, query));
-    const kindLabel = kinds.find(([id]) => kind === id)?.[1];
-    // An unknown kind (a primer the setup tour names) fails here, as reading [1] of undefined always has.
-    if (kindLabel === undefined) throw new TypeError(`Cannot read the catalog kind ${kind}`);
     const summary = (desc: unknown) => {
       const plain = inlineMarkdown(text(desc, 2000) ?? "", true).replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/)[0];
       if (plain.length <= 140) return plain;

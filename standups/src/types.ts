@@ -1,32 +1,18 @@
 // The Buzz host as Standups uses it: the plugin Context from the vendored SDK (@buzz/author) with the conversation
-// the standard describes (src/standard/host.ts), as far as Standups reads it differently. Then the plugin's own types:
-// the roster's people, the Control Panel's answer and the channel history the roster reads.
+// the standard describes (src/standard/host.ts). Then the plugin's own types: the roster's people, the Control
+// Panel's answer and the channel history the roster reads.
 import type { Context } from "@buzz/author";
-import type { ComponentType } from "react";
-import type {
-  ConversationWorkspaceProps,
-  HostConversation as StandardConversation,
-  HostMessage as StandardMessage,
-  VisibleEvent,
-} from "./standard/host";
+import type { HostConversation, RelaySession, VisibleEvent } from "./standard/host";
 
-export type { HostChannel, HostProfile, RelaySession, VisibleEvent } from "./standard/host";
+export type { HostChannel, HostMessage, HostProfile, RelaySession, VisibleEvent } from "./standard/host";
 
-/** A message Buzz hands the renderer, with tags, which Buzz's ChannelMessage does not have: read in case a message is
- * event-shaped. */
-export type HostMessage = StandardMessage & Readonly<{ tags?: readonly (readonly string[])[] }>;
 /** One titled part of a standup ("" before the first heading) and its lines. */
 export type Section = { title: string; lines: string[] };
 
-/** The props of Buzz's conversation workspace that this page passes: scope is undefined only if a ready relay snapshot
- * had none, which the page passes on as it always has. */
-export type WorkspaceProps = Omit<ConversationWorkspaceProps, "scope"> & Readonly<{ scope: string | undefined }>;
-/** The standard's conversation, its Workspace taking the props above. */
-export type HostConversation = Omit<StandardConversation, "ui"> & Readonly<{
-  ui: Omit<StandardConversation["ui"], "Workspace"> & Readonly<{ Workspace?: ComponentType<WorkspaceProps> | undefined }>;
-}>;
-/** The plugin Context with the conversation above. */
+/** The plugin Context with the standard's conversation. */
 export type HostContext = Omit<Context, "conversation"> & Readonly<{ conversation: HostConversation }>;
+/** The parts of a session's outbox (src/features/relay/outbox.ts:68, Outbox) that follow one message's delivery. */
+export type DeliveryOutbox = Pick<NonNullable<RelaySession["outbox"]>, "snapshot" | "subscribe" | "observeSend">;
 
 /** Whether the viewer has checked in, for the composer under the team page's roster. */
 export type CheckInStatus = Readonly<{ id: string; checked: boolean }>;

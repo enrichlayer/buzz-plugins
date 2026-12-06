@@ -5,7 +5,7 @@
       "artwork": {
         "reason": "The Enrich Layer logomark and logotype in their brand colours (brand files enrich-layer-logomark.svg and the logotype), which Buzz's tokens cannot express.",
         "names": ["LOGOMARK_COLOUR_PATHS", "LOGOMARK_COLOUR_LAYERS", "LOGOTYPE_PATHS"],
-        "classes": ["el-enrich-mark-face", "el-enrich-wordmark"]
+        "classes": ["el-enrich-mark-face"]
       }
     },
     "hub": {

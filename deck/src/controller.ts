@@ -354,7 +354,8 @@ export async function runDeckProcess(host: Host, args: readonly string[], { inpu
       return child.exited;
     })();
     const code = await Promise.race([execution, interruption]);
-    if (code !== 0) throw new Error(text(stderr.trim() || stdout.trim(), 4000) ?? `el-deck exited with status ${code ?? "unknown"}.`);
+    // A command that failed without output still says so: text("") is "", so the status takes its place.
+    if (code !== 0) throw new Error(text(stderr.trim() || stdout.trim(), 4000) || `el-deck exited with status ${code ?? "unknown"}.`);
     return stdout;
   } finally {
     clearTimeout(timer);
