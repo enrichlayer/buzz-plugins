@@ -2,7 +2,7 @@
 // with a !choose fallback, and the answer: the earliest eligible !choose reply, made final by a receipt artifact
 // (one create per question, so later or backdated replies cannot replace it).
 import { choiceContent, parseChoice, parseChoiceResponse, type ChoicePrompt } from "./choice";
-import { HEX_64, ID, isHex64, testsAsText } from "./constants";
+import { HEX_64, ID, isHex64 } from "./constants";
 import type { ToolArgs } from "./host";
 import { ARTIFACT_KIND, boundedText, parseArtifactRevision, singleArtifactTag, type ArtifactEvent } from "./questions-protocol";
 import type { ToolClient, ToolContext } from "./standard/host";
@@ -59,8 +59,8 @@ export function acceptedCodingAnswerId(event: ArtifactEvent | null | undefined, 
       revision.h !== singleArtifactTag(anchor, "h") || revision.d !== parseChoice(anchor.content)?.id) return null;
   try {
     const content = JSON.parse(revision.content);
-    // JSON from a relay event: whatever tests as an ID (an array of one ID too) is returned as the plugin always has.
-    return isObject(content) && content.version === 1 && testsAsText(HEX_64, content.answerEvent) ? content.answerEvent as string : null;
+    return isObject(content) && content.version === 1 && typeof content.answerEvent === "string" && HEX_64.test(content.answerEvent)
+      ? content.answerEvent : null;
   } catch { return null; }
 }
 
@@ -124,7 +124,7 @@ function questionForTool(args: ToolArgs, id: string): ChoicePrompt {
   if (typeof args.key !== "string" || !ID.test(args.key) ||
       typeof args.question !== "string" || !Array.isArray(args.options) || args.options.length < 1 || args.options.length > 8 ||
       (args.allowOther !== undefined && typeof args.allowOther !== "boolean") ||
-      (args.answerEvent !== undefined && !testsAsText(HEX_64, args.answerEvent)) ||
+      (args.answerEvent !== undefined && (typeof args.answerEvent !== "string" || !HEX_64.test(args.answerEvent))) ||
       !args.options.every((label): label is string => typeof label === "string" && Boolean(label.trim()) && label.trim().length <= 80) ||
       new Set(args.options.map(label => label.trim())).size !== args.options.length) {
     throw new Error("Give the question a unique key and distinct, nonempty option labels.");

@@ -7,9 +7,7 @@ import type { PlanEvidence } from "./plan";
 import { threadTitle, type createPlanViews, type OpenStepEvidence } from "./plan-views";
 import type { createQuestionList, QuestionPart, RenderLink } from "./question-list";
 import type { CodingRuntime } from "./runtime";
-import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import type { HostPanelContext } from "./standard/host";
-import { CHOICE_CSS } from "./styles";
 
 /** Whether a panel was opened from a thread, as the work panel needs. */
 function hasRoot(context: HostPanelContext): context is HostPanelContext & { rootId: string } {
@@ -65,7 +63,6 @@ export function createWorkPanel({ ctx, React, h, useConnection, useThreadRead }:
         h("span", { "aria-hidden": true }, "→"));
     }
     return h("section", { "data-el-choice": "", className: "el-work-details", "aria-label": "Work details" },
-      h("style", null, CHOICE_CSS + BUZZ_COMPONENT_CSS),
       h("div", { role: "group", "aria-label": "Work panel view", className: "el-choice-tabs" },
         ["Checklist", "Evidence"].map((label) => h("button", { key: label, ref: label === "Evidence" ? evidenceTab : checklistTab, type: "button", "aria-pressed": mode === label,
           "data-selected": mode === label, onClick: () => setMode(label) }, label))),

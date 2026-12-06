@@ -20,10 +20,8 @@ import { errorMessageOr } from "./json";
 import { deliveredEvent, readConfirmed, waitForOutboxDelivery } from "./questions-buzz";
 import { UUID } from "./questions-protocol";
 import type { CodingRuntime } from "./runtime";
-import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { errorText, thrownField } from "./standard/errors";
 import type { VisibleEvent } from "./standard/host";
-import { CHOICE_CSS } from "./styles";
 import { emptyThreadEvents, watchAskStates, watchChoiceThread, type PromptChannelState } from "./watch";
 
 export function createLegacyChoice({ React, h, CodingIcon }: CodingRuntime) {
@@ -128,7 +126,6 @@ export function createLegacyChoice({ React, h, CodingIcon }: CodingRuntime) {
       // An answer is read from the thread, which is read only with a session.
       const who = result.respondent === session?.viewer ? "you" : `${result.respondent.slice(0, 8)}…`;
       return h("article", { "data-el-choice": "" },
-        h("style", null, CHOICE_CSS + BUZZ_COMPONENT_CSS),
         h("div", { className: "el-choice-title" }, h(CodingIcon), prompt.title),
         h("p", { key: "queued", role: "status", tabIndex: -1, ref: statusRef }, answer ? `Answered by ${who}` : `Submitted by ${who} · awaiting agent confirmation`),
         h("p", null, result.answer));
@@ -213,7 +210,6 @@ export function createLegacyChoice({ React, h, CodingIcon }: CodingRuntime) {
     const bodyText = compact ? null : choiceQuestionText(prompt);
     const shownLines = compact ? stateLines.slice(-1) : stateLines;
     const children: ReactNode[] = [
-      h("style", { key: "styles" }, CHOICE_CSS + BUZZ_COMPONENT_CSS),
       final || waiting ? h("small", { key: "needs-answer", className: "el-choice-badge", "data-state": final ? final.state : "open" },
         final ? askStateLabel(final.state) : "Needs an answer") : null,
       h(

@@ -24,7 +24,6 @@ import type { CodingRuntime } from "./runtime";
 import { messageOf, thrownField } from "./standard/errors";
 import type { HostPanelContext } from "./standard/host";
 import { isOneOf } from "./standard/json";
-import { CHOICE_CSS } from "./styles";
 
 /** The work panel's evidence view: the category filter and the item shown. */
 export type EvidenceSelection = { filter: string | null; item: EvidenceItem | null | undefined };
@@ -347,7 +346,6 @@ export function createEvidenceViews({ ctx, React, h, useConnection, useThreadRea
     if (loading) return h("p", { role: "status" }, "Loading capture…");
     if (!item) return h("p", { role: "status" }, "This capture is no longer available in this thread.");
     return h("section", { className: "el-work-details", "data-el-choice": "", "aria-label": "Referenced capture" },
-      h("style", null, CHOICE_CSS),
       h("blockquote", null, threadTitle(reply)),
       h("a", { className: "el-evidence-link", ...workMessageLink(ctx, { session, scope, channelId, root, messageId: noteId, close, setOpenError }) }, "Back to reply in thread"),
       openError && h("p", { role: "alert" }, openError),
