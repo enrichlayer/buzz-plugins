@@ -1,0 +1,64 @@
+# What our plugins share outside Buzz's API
+
+Buzz gives each plugin its own `ctx` and nothing to talk to another plugin with. Its guide is silent on sharing and
+warns that "global side effects aren't contained" (block/buzz-app `docs/plugin-authoring-guide.md:57`). Our plugins
+still share some state through the one window and its storage, which every plugin in that window can read and write.
+This page is the whole list. Anything not listed here is private to one plugin. Change an entry only together with every
+plugin that reads it, and keep the old form readable until all of them have been released.
+
+`npm run standards` (rule `storage-keys`) accepts a `localStorage`/`sessionStorage` key only when it starts with the
+plugin's manifest id (`enrichlayer.<folder>.` or `enrichlayer.<folder>:`) or is one of the shared keys marked
+"allowed" below (`SHARED_STORAGE` in `scripts/buzz-standards.mjs`). The keys listed as baseline are counted in
+`shared/buzz-standards-baseline.json` until they move under `enrichlayer.`.
+
+## Storage keys
+
+| Key | Storage | Written by | Read by | Value | Check |
+|---|---|---|---|---|---|
+| `enrichlayer.plugin-version:<manifest id>` | `localStorage` | every plugin, on activation: the `announceVersion()` that `scripts/plugin-build-config.mjs` puts in each TypeScript plugin's `plugin.js`, and the same code by hand in coding and deck | EL Hub (`hub/src/versions.ts`), for the version a row shows | `{ semver, at }` (JSON) | allowed |
+| `enrichlayer.team-defaults.v1` | `localStorage` | EL Hub (`hub/src/team-defaults.ts`) | Enrich Layer (`enrich/src/settings.ts`) | the team's defaults for Enrich Layer (JSON) | allowed |
+| `el.readiness.v1:<id>:<scope>` | `sessionStorage` | deck (`el.readiness.v1:machine:<scope>`), Linear (`el.readiness.v1:linear:<revision>`), Provision (`el.readiness.v1:roles:<origin>:<owner>`) | EL Hub (`hub/src/readiness.ts`, `hub/src/linear.ts`), for its readiness rows | the last check's result | baseline: not under `enrichlayer.`; move it to `enrichlayer.readiness.v1:…` in every writer and EL Hub together |
+
+## Window events
+
+Dispatched on `window` with `CustomEvent`; each listener is removed when its plugin is disabled.
+
+| Event | Dispatched by | Listened to by | Meaning |
+|---|---|---|---|
+| `el-readiness-changed` | deck, Linear, Provision | EL Hub | a readiness entry above changed |
+| `enrichlayer.team-defaults` | EL Hub | Enrich Layer | `enrichlayer.team-defaults.v1` changed; `detail` is the new value |
+| `enrichlayer.standups.integration.v1` | Linear, Standups | Linear, Standups | one of the window slots below was filled or emptied |
+
+## Window slots
+
+`window[Symbol.for(…)]`, so each plugin finds the other's value without importing it (`linear/src/shared-slots.ts`,
+`standups/src/shared-slots.ts`). Each plugin empties its slot when it is disabled.
+
+| Slot | Filled by | Read by | Value |
+|---|---|---|---|
+| `Symbol.for("enrichlayer.linear.preview.v1")` | Linear | Standups | Linear's issue preview component, which Standups draws Linear links with |
+| `Symbol.for("enrichlayer.standups.claims.v1")` | Standups | Linear | whether Standups shows a message itself, so Linear adds no previews to it |
+
+## Attributes on Buzz's root element
+
+| Attribute | Set by | Read by | Meaning |
+|---|---|---|---|
+| `data-el-buzz-theme-status` on `<html>` | el-buzz-theme (`el-buzz-theme/src/constants.ts`) | EL Hub (readiness row), and the stylesheets of Linear and Standups | whether the theme is active |
+
+Rule `host-dom` counts reading Buzz's root element (`observe(document.documentElement)`, its `dataset` or
+`classList`); reading this attribute by name (`getAttribute("data-el-buzz-theme-status")`) is allowed.
+
+## Markup one plugin reads from another
+
+| Marker | Drawn by | Read by | Meaning |
+|---|---|---|---|
+| `code[data-el-buzz-syntax]` | el-buzz-theme's code-block renderer | Annotations (`annotations/src/selection.ts`) | a code block's language, for the selected lines |
+
+## Panels one plugin opens with another's props
+
+| Panel | Registered by | Resolved by | Props outside Buzz's panel contract |
+|---|---|---|---|
+| `enrichlayer.coding:question-shortcut` and coding's work panels | coding | deck, through `ctx.panels.resolve` | `onSnapshot`, `openQuestion` |
+
+Buzz's panel contract does not include these props (`panels/service.ts:157` types `resolve` only); they work because
+both plugins are ours and released together.

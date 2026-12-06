@@ -3,6 +3,10 @@
   "name": "{{name}}",
   "apiVersion": 1,
   "description": "{{name}} for Buzz.",
+  "discovery": {
+    "category": "productivity",
+    "tags": []
+  },
   "updates": {
     "defaultEnabled": false
   }

@@ -1,0 +1,1074 @@
+{
+  "note": "Known violations of Block's standards for Buzz plugins, per plugin, rule and item (count), from before scripts/buzz-standards.mjs enforced them. It may only shrink: npm run standards fails on anything beyond it and on entries no longer needed; npm run standards -- --update lowers it after a fix and refuses while anything is new. A plugin missing here is fully enforced.",
+  "plugins": {
+    "alerts": {
+      "colours": {
+        "#151715": 1
+      },
+      "fonts": {
+        "font-family: \"EL Buzz Inter\", Inter, system-ui, sans-serif": 1,
+        "font-family: \"EL Buzz Retron\", Retron2000, ui-monospace, monospace": 1,
+        "font: system-ui": 1
+      },
+      "host-controls": {
+        "<button>": 2
+      },
+      "tokens": {
+        "--accent-10": 2,
+        "--accent-11": 1,
+        "--accent-12": 1,
+        "--accent-4": 1,
+        "--accent-7": 1,
+        "--accent-9": 5,
+        "--accent-contrast": 4,
+        "--border": 11,
+        "--component-button-primary-bg": 3,
+        "--component-button-primary-fg": 1,
+        "--component-button-primary-hover": 2,
+        "--destructive-soft": 1,
+        "--destructive-soft-foreground": 2,
+        "--destructive-soft-hover": 1,
+        "--font-inter": 2,
+        "--font-retron": 1,
+        "--main": 3,
+        "--main-hover": 2,
+        "--neutral-1": 1,
+        "--neutral-11": 5,
+        "--neutral-12": 7,
+        "--neutral-2": 4,
+        "--neutral-3": 1,
+        "--neutral-4": 2,
+        "--signal": 2,
+        "defines --signal": 1
+      }
+    },
+    "annotations": {
+      "colours": {
+        "#151715": 1,
+        "#e99aaa": 1
+      },
+      "fonts": {
+        "font-family: \"EL Buzz Inter\", Inter, system-ui, sans-serif": 1,
+        "font-family: \"EL Buzz Retron\", Retron2000, ui-monospace, monospace": 1
+      },
+      "host-controls": {
+        "<button>": 1
+      },
+      "host-dom": {
+        "closest([data-channel-timeline])": 1,
+        "closest([data-message-action-anchor])": 1,
+        "closest([data-message-id])": 1,
+        "querySelectorAll([data-line])": 1
+      },
+      "host-markers": {
+        "data-channel-timeline": 2,
+        "data-message-action-anchor": 1,
+        "data-message-id": 2
+      },
+      "overlays": {
+        "document.body.append": 1,
+        "position: fixed": 2
+      },
+      "tokens": {
+        "--accent-10": 3,
+        "--accent-11": 3,
+        "--accent-12": 1,
+        "--accent-4": 1,
+        "--accent-7": 1,
+        "--accent-9": 9,
+        "--accent-contrast": 5,
+        "--accent-overlay": 1,
+        "--border": 12,
+        "--component-button-primary-bg": 3,
+        "--component-button-primary-fg": 1,
+        "--component-button-primary-hover": 2,
+        "--destructive-soft": 1,
+        "--destructive-soft-foreground": 2,
+        "--destructive-soft-hover": 1,
+        "--font-inter": 1,
+        "--font-retron": 1,
+        "--main": 3,
+        "--main-hover": 2,
+        "--neutral-1": 2,
+        "--neutral-11": 7,
+        "--neutral-12": 11,
+        "--neutral-2": 3,
+        "--neutral-3": 1,
+        "--neutral-4": 3,
+        "--neutral-5": 1,
+        "--neutral-6": 3,
+        "--neutral-7": 1,
+        "--neutral-raised": 2,
+        "--red-11": 1
+      }
+    },
+    "coding": {
+      "agent-instructions": {
+        "addInstructions over 600 characters": 1
+      },
+      "block-undeclared-origin": {
+        "https://capture.invalid": 2
+      },
+      "colours": {
+        "#151715": 1,
+        "#e99aaa": 2
+      },
+      "fonts": {
+        "font-family: \"EL Buzz Inter\", Inter, system-ui, sans-serif": 1,
+        "font-family: \"EL Buzz Retron\", Retron2000, ui-monospace, monospace": 1
+      },
+      "host-controls": {
+        "<button>": 31,
+        "<select>": 2,
+        "<textarea>": 3
+      },
+      "host-dom": {
+        "closest([data-panel-dock])": 1
+      },
+      "host-markers": {
+        "data-panel-dock": 1
+      },
+      "scoped-styles": {
+        "[data-operator-question=closed]": 1,
+        "[data-operator-question=closed] .el-operator-status": 1,
+        "[data-operator-question]": 1,
+        "[data-operator-question] .el-choice-actions": 1,
+        "[data-operator-question] .el-choice-actions > span": 1,
+        "[data-operator-question] .el-choice-actions button": 1,
+        "[data-operator-question] .el-choice-option-wrap p": 1,
+        "[data-operator-question] .el-choice-question-options": 1,
+        "[data-operator-question] .el-operator-answer:focus-visible": 1,
+        "[data-operator-question] .el-operator-details": 1,
+        "[data-operator-question] .el-operator-details summary": 1,
+        "[data-operator-question] .el-operator-letter": 1,
+        "[data-operator-question] .el-operator-option-text": 1,
+        "[data-operator-question] .el-operator-origin": 1,
+        "[data-operator-question] .el-operator-status": 1,
+        "[data-operator-question] :is(.el-choice-title,.el-operator-answer)": 1,
+        "[data-operator-question] :is(.el-operator-context,.el-operator-details p)": 1,
+        "[data-operator-question] [data-question-option]": 1,
+        "[data-operator-question] [data-question-option] small": 1,
+        "[data-operator-question] [data-question-option]::before": 1,
+        "[data-operator-question] [data-question-option][aria-checked=true]::before": 1,
+        "[data-operator-question] [data-question-option][role=checkbox]::before": 1,
+        "[data-operator-question] button[data-question-option][aria-checked=true]": 1,
+        "[data-operator-question] button[data-question-option][aria-checked=true]:is(:hover,:active):not(:disabled)": 1,
+        "[data-operator-question] textarea": 1,
+        "[data-operator-round]": 1,
+        "[data-operator-round] > strong": 1
+      },
+      "style-in-render": {
+        "<style> rendered by a component": 17
+      },
+      "tokens": {
+        "--accent-10": 4,
+        "--accent-11": 9,
+        "--accent-12": 1,
+        "--accent-3": 1,
+        "--accent-4": 1,
+        "--accent-7": 1,
+        "--accent-8": 1,
+        "--accent-9": 16,
+        "--accent-contrast": 8,
+        "--accent-overlay": 1,
+        "--amber-11": 1,
+        "--amber-9": 1,
+        "--border": 18,
+        "--component-button-primary-bg": 3,
+        "--component-button-primary-fg": 1,
+        "--component-button-primary-hover": 2,
+        "--destructive-soft": 1,
+        "--destructive-soft-foreground": 2,
+        "--destructive-soft-hover": 1,
+        "--font-inter": 1,
+        "--font-retron": 1,
+        "--main": 3,
+        "--main-hover": 2,
+        "--neutral-1": 5,
+        "--neutral-11": 31,
+        "--neutral-12": 15,
+        "--neutral-2": 4,
+        "--neutral-3": 1,
+        "--neutral-4": 6,
+        "--neutral-5": 1,
+        "--neutral-6": 6,
+        "--neutral-9": 1,
+        "--neutral-raised": 1,
+        "--red-11": 2
+      }
+    },
+    "deck": {
+      "block-undeclared-origin": {
+        "https://cp.enrichlayer.com": 4,
+        "https://linear.app": 2,
+        "https://openjsf.org": 1,
+        "https://react.dev": 1
+      },
+      "clipboard": {
+        "navigator.clipboard": 1
+      },
+      "colours": {
+        "#000": 2,
+        "#000000": 8,
+        "#00b0a7": 1,
+        "#0a0a0c": 1,
+        "#10b9814d": 1,
+        "#111827": 3,
+        "#151715": 1,
+        "#19f9d8": 1,
+        "#1a1f16": 1,
+        "#1a202c": 1,
+        "#1b1b48": 1,
+        "#1f2937": 1,
+        "#27272a": 1,
+        "#282224": 1,
+        "#282828": 2,
+        "#2a2a2a": 2,
+        "#2a2e31": 1,
+        "#2d2d2d": 3,
+        "#2d3525": 1,
+        "#2d3748": 1,
+        "#2e0d10": 2,
+        "#2f2f7c": 1,
+        "#313131": 2,
+        "#333333": 3,
+        "#343633": 2,
+        "#34d399": 1,
+        "#373132": 1,
+        "#374151": 1,
+        "#393999": 1,
+        "#3b3b3b": 1,
+        "#424242": 1,
+        "#475240": 1,
+        "#481b36": 1,
+        "#4a1419": 2,
+        "#4a4abf": 1,
+        "#4a5540": 1,
+        "#4a5568": 1,
+        "#4b5563": 1,
+        "#4d4d4d": 2,
+        "#4e5945": 1,
+        "#57634e": 1,
+        "#5b5be6": 1,
+        "#616161": 1,
+        "#61cdbb": 2,
+        "#666666": 1,
+        "#67755b": 3,
+        "#6b7280": 1,
+        "#6b9b7a": 3,
+        "#6bbfbf": 1,
+        "#718096": 1,
+        "#757575": 1,
+        "#777777": 2,
+        "#7a7afb": 1,
+        "#7a9cbf": 3,
+        "#7c2f5d": 1,
+        "#7c98b8": 1,
+        "#7ca8b8": 1,
+        "#7cb8a8": 1,
+        "#869978": 3,
+        "#898989": 1,
+        "#8b5cf64d": 1,
+        "#8c98a6": 1,
+        "#8ca698": 1,
+        "#8ca6b8": 1,
+        "#8d9c78": 1,
+        "#8ea98e": 1,
+        "#8eaa8c": 1,
+        "#8fc9a3": 1,
+        "#97e3d5": 2,
+        "#988ca6": 1,
+        "#98a68c": 2,
+        "#993972": 1,
+        "#999999": 1,
+        "#9b9bfc": 1,
+        "#9ca3af": 1,
+        "#9e9e9e": 1,
+        "#a0aec0": 1,
+        "#a1a1aa": 1,
+        "#a68c98": 1,
+        "#a6988c": 1,
+        "#a69c8c": 1,
+        "#a78bfa": 1,
+        "#a8b298": 1,
+        "#a8b87c": 1,
+        "#a8bda8": 1,
+        "#b2bca9": 1,
+        "#b3b3b3": 1,
+        "#b4b897": 1,
+        "#b87ca8": 1,
+        "#b88c7c": 1,
+        "#b89a7c": 1,
+        "#bcbcfd": 1,
+        "#bdbdbd": 1,
+        "#bf4a8f": 1,
+        "#c2c9b8": 1,
+        "#c2d1c2": 1,
+        "#c8e6c6": 1,
+        "#cbd5e0": 1,
+        "#cccccc": 1,
+        "#ccd2c6": 1,
+        "#d1d5db": 1,
+        "#d2d2fe": 1,
+        "#d4b76a": 3,
+        "#d76445": 1,
+        "#dc2626": 1,
+        "#dce0d8": 1,
+        "#dce5dc": 1,
+        "#dddddd": 1,
+        "#e0e0e0": 1,
+        "#e2e8f0": 1,
+        "#e4e4e7": 1,
+        "#e65bad": 1,
+        "#e6e6e6": 1,
+        "#e7e7ff": 1,
+        "#e88a8a": 2,
+        "#e8a838": 1,
+        "#e8c1a0": 2,
+        "#ede1d1": 1,
+        "#edf2f7": 1,
+        "#eee": 1,
+        "#eeeeee": 1,
+        "#ef4444": 1,
+        "#f0a0a0": 1,
+        "#f0f4f1": 1,
+        "#f1e15b": 1,
+        "#f2f2f2": 1,
+        "#f3eee8": 5,
+        "#f3f3ff": 1,
+        "#f47560": 2,
+        "#f59e0b4d": 1,
+        "#f5f5f4": 1,
+        "#f5f5f5": 1,
+        "#f5f5f6": 1,
+        "#f66f78": 2,
+        "#f66f784d": 1,
+        "#f7fafc": 1,
+        "#fa4b9a": 2,
+        "#fafafa": 1,
+        "#fb7ac1": 1,
+        "#fbbf24": 1,
+        "#fc9bd0": 1,
+        "#fdbcde": 1,
+        "#fdebed": 1,
+        "#fed2e9": 1,
+        "#ffb86c": 1,
+        "#ffe7f4": 1,
+        "#fff3f9": 1,
+        "#fff6ed": 1,
+        "#ffffff": 14,
+        "rgb(\u0001, \u0001, \u0001)": 2,
+        "rgba(\u0001, \u0001, \u0001, \u0001)": 2,
+        "rgba(255, 0, 0, 0.1)": 1,
+        "white": 1
+      },
+      "fonts": {
+        "font-family: \"EL Buzz Inter\", Inter, system-ui, sans-serif": 1,
+        "font-family: \"EL Buzz Retron\", Retron2000, ui-monospace, monospace": 1,
+        "font-family: sans-serif": 1
+      },
+      "host-controls": {
+        "<button>": 115,
+        "<input>": 21,
+        "<select>": 6,
+        "<textarea>": 3
+      },
+      "host-dom": {
+        "getComputedStyle(document.documentElement)": 3
+      },
+      "readable-source": {
+        "plugin.js: React's own bundle (@license React)": 2,
+        "src/operator-charts.js: React's own bundle (@license React)": 2,
+        "src/operator-charts.js: minified line": 2
+      },
+      "scoped-styles": {
+        ".contract-trigger:before": 2,
+        ".resize-triggers": 1,
+        ".resize-triggers > div": 2,
+        ":root:root div:has(> [data-el-deck])": 1,
+        ":root:root div:has(> div > [data-el-deck])": 1,
+        "[data-factory-notice=\"audit\"] .factory-label": 1,
+        "[data-factory-notice]": 1,
+        "[data-factory-notice] .factory-detail": 1,
+        "[data-factory-notice] .factory-group": 1,
+        "[data-factory-notice] .factory-group dt": 1,
+        "[data-factory-notice] .factory-history time": 1,
+        "[data-factory-notice] .factory-identifiers": 1,
+        "[data-factory-notice] .factory-identifiers dt": 1,
+        "[data-factory-notice] .factory-label": 1,
+        "[data-factory-notice] :is(ol,ul)": 1,
+        "[data-factory-notice] :is(p,h3,ol,ul,dl,dd)": 1,
+        "[data-factory-notice] :is(summary,button,a)": 1,
+        "[data-factory-notice] :is(summary,button,a):focus-visible": 1,
+        "[data-factory-notice] button": 1,
+        "[data-factory-notice] h3": 1,
+        "[data-factory-notice] li": 1,
+        "[data-factory-notice] summary": 1,
+        "[data-factory-notice] time": 1
+      },
+      "storage-keys": {
+        "el.readiness.v1:machine:*": 1,
+        "enrichlayer.operator.last-daemon-read": 2,
+        "enrichlayer.operator.mr-project": 2
+      },
+      "style-in-render": {
+        "<style> rendered by a component": 1
+      },
+      "tokens": {
+        "--accent-10": 2,
+        "--accent-11": 5,
+        "--accent-12": 8,
+        "--accent-3": 4,
+        "--accent-4": 5,
+        "--accent-5": 1,
+        "--accent-7": 6,
+        "--accent-8": 4,
+        "--accent-9": 13,
+        "--accent-contrast": 5,
+        "--accent-link": 2,
+        "--accent-link-hover": 1,
+        "--border": 45,
+        "--component-button-primary-bg": 3,
+        "--component-button-primary-fg": 1,
+        "--component-button-primary-hover": 2,
+        "--destructive-soft": 1,
+        "--destructive-soft-foreground": 2,
+        "--destructive-soft-hover": 1,
+        "--font-inter": 1,
+        "--font-retron": 1,
+        "--main": 3,
+        "--main-hover": 2,
+        "--neutral-1": 3,
+        "--neutral-11": 43,
+        "--neutral-12": 25,
+        "--neutral-2": 11,
+        "--neutral-3": 4,
+        "--neutral-4": 3,
+        "--neutral-5": 9,
+        "--neutral-7": 5,
+        "--neutral-8": 2,
+        "--neutral-quiet-hover": 1,
+        "--warning-11": 1
+      }
+    },
+    "el-buzz-theme": {
+      "block-obfuscated": {
+        "base64-like blob over 20 KB": 1
+      },
+      "colours": {
+        "#00000060": 1,
+        "#111827": 1,
+        "#151715": 1,
+        "#232323": 1,
+        "#262626": 2,
+        "#282828": 2,
+        "#286728": 1,
+        "#2a2a2a": 1,
+        "#2d2d2d": 1,
+        "#313131": 2,
+        "#343633": 2,
+        "#35602e": 1,
+        "#4a1419": 1,
+        "#4d4d4d": 1,
+        "#595959": 1,
+        "#666": 1,
+        "#6b6b6b": 1,
+        "#6b9b7a": 3,
+        "#6c419c": 1,
+        "#808080": 2,
+        "#869978": 1,
+        "#8c8c8c": 1,
+        "#8fc9a3": 9,
+        "#9c2560": 1,
+        "#a1a1aa": 3,
+        "#a32d49": 1,
+        "#b8d5a8": 2,
+        "#c4b0ee": 1,
+        "#c7c7c7": 4,
+        "#d4b76a": 7,
+        "#dc2626": 1,
+        "#e88a8a": 3,
+        "#f0a0a0": 3,
+        "#f59ac3": 2,
+        "#fa4b9a": 1,
+        "#ffb86c": 1,
+        "#ffffff": 5,
+        "rgb(107 155 122 / 20%)": 1,
+        "rgb(107 155 122 / 28%)": 1,
+        "rgb(107 155 122 / 36%)": 1,
+        "rgb(212 183 106 / 20%)": 1,
+        "rgb(232 138 138 / 16%)": 1,
+        "rgb(232 138 138 / 24%)": 1,
+        "rgb(232 138 138 / 32%)": 1,
+        "rgb(42 42 42 / 90%)": 1
+      },
+      "fonts": {
+        "@font-face EL Buzz Inter": 1,
+        "@font-face EL Buzz Retron": 1,
+        "font-family: \"EL Buzz Inter\", Inter, system-ui, sans-serif": 1,
+        "font-family: \"EL Buzz Retron\", Retron2000, ui-monospace, monospace": 1
+      },
+      "host-classes": {
+        "buzz-input": 1,
+        "buzz-textarea": 1,
+        "navigation-item": 1,
+        "panel": 3,
+        "shell-page-icon": 1
+      },
+      "host-controls": {
+        "<button>": 3,
+        "<input>": 1
+      },
+      "host-dom": {
+        "observe(document.body)": 1,
+        "querySelector(.navigation-item-label)": 1,
+        "querySelectorAll(.navigation-item)": 1,
+        "querySelectorAll(nav)": 1
+      },
+      "host-markers": {
+        "data-accent": 1,
+        "data-buzz-surface": 1,
+        "data-color-mode": 6,
+        "data-panel-dock": 1,
+        "data-shape": 2
+      },
+      "inject-unused": {
+        "relay": 1
+      },
+      "manifest-category": {
+        "no discovery.category": 1
+      },
+      "scoped-styles": {
+        ":root[data-el-buzz-theme]": 1,
+        ":root[data-el-buzz-theme] .panel[data-shape=\"card\"]": 1,
+        ":root[data-el-buzz-theme] :is(.buzz-input,.buzz-textarea)": 1,
+        ":root[data-el-buzz-theme] [data-panel-dock] aside > .panel[data-buzz-surface][data-shape=\"panel\"]:has(:is([data-el-review-dock],[data-el-work-dock],.el-work-det": 1
+      },
+      "tokens": {
+        "--accent-10": 2,
+        "--accent-11": 2,
+        "--accent-12": 1,
+        "--accent-4": 1,
+        "--accent-7": 1,
+        "--accent-9": 5,
+        "--accent-contrast": 4,
+        "--accent-link": 1,
+        "--accent-link-hover": 1,
+        "--border": 12,
+        "--component-button-primary-bg": 3,
+        "--component-button-primary-fg": 1,
+        "--component-button-primary-hover": 2,
+        "--destructive-soft": 1,
+        "--destructive-soft-foreground": 2,
+        "--destructive-soft-hover": 1,
+        "--font-inter": 1,
+        "--font-retron": 1,
+        "--main": 3,
+        "--main-hover": 2,
+        "--neutral-1": 1,
+        "--neutral-11": 7,
+        "--neutral-12": 11,
+        "--neutral-2": 5,
+        "--neutral-3": 1,
+        "--neutral-4": 2,
+        "--neutral-5": 1,
+        "--size-control-sm": 1,
+        "defines --accent-1": 1,
+        "defines --accent-10": 1,
+        "defines --accent-11": 1,
+        "defines --accent-12": 1,
+        "defines --accent-2": 1,
+        "defines --accent-3": 1,
+        "defines --accent-4": 1,
+        "defines --accent-5": 1,
+        "defines --accent-6": 1,
+        "defines --accent-7": 1,
+        "defines --accent-8": 1,
+        "defines --accent-9": 1,
+        "defines --accent-contrast": 1,
+        "defines --accent-ink": 1,
+        "defines --accent-link": 1,
+        "defines --accent-link-hover": 1,
+        "defines --accent-overlay": 1,
+        "defines --accent-overlay-highlight": 1,
+        "defines --accent-overlay-hover": 1,
+        "defines --accent-overlay-quiet": 1,
+        "defines --accent-overlay-soft": 1,
+        "defines --accent-pressed": 1,
+        "defines --affordance-call-decline": 2,
+        "defines --affordance-call-decline-hover": 2,
+        "defines --affordance-call-join": 2,
+        "defines --affordance-call-join-hover": 2,
+        "defines --affordance-danger": 2,
+        "defines --affordance-danger-hover": 2,
+        "defines --affordance-danger-pressed": 2,
+        "defines --affordance-success": 2,
+        "defines --affordance-success-hover": 2,
+        "defines --affordance-success-pressed": 2,
+        "defines --affordance-warning": 2,
+        "defines --bg-scrim": 1,
+        "defines --border-danger": 2,
+        "defines --border-focus": 1,
+        "defines --border-success-subtle": 2,
+        "defines --border-warning": 2,
+        "defines --bubble-neutral": 1,
+        "defines --bubble-received": 1,
+        "defines --destructive": 1,
+        "defines --icon-status-complete": 2,
+        "defines --icon-status-progress": 2,
+        "defines --icon-success": 2,
+        "defines --link-hover": 1,
+        "defines --neutral-1": 1,
+        "defines --neutral-10": 1,
+        "defines --neutral-11": 1,
+        "defines --neutral-12": 1,
+        "defines --neutral-2": 1,
+        "defines --neutral-3": 1,
+        "defines --neutral-4": 1,
+        "defines --neutral-5": 1,
+        "defines --neutral-6": 1,
+        "defines --neutral-7": 1,
+        "defines --neutral-8": 1,
+        "defines --neutral-9": 1,
+        "defines --neutral-action-pressed": 1,
+        "defines --neutral-avatar-on-white": 1,
+        "defines --neutral-inset-subtle": 1,
+        "defines --neutral-navigation-quiet": 1,
+        "defines --neutral-navigation-text": 1,
+        "defines --neutral-navigation-unread": 1,
+        "defines --neutral-quiet-hover": 1,
+        "defines --neutral-raised": 1,
+        "defines --neutral-standard-text": 1,
+        "defines --neutral-status-ink": 1,
+        "defines --popover-glass-fill": 1,
+        "defines --radius-capsule": 1,
+        "defines --radius-card": 1,
+        "defines --radius-control": 1,
+        "defines --status-availability-online": 2,
+        "defines --status-avatar-online": 2,
+        "defines --status-avatar-online-border": 2,
+        "defines --status-away": 2,
+        "defines --status-offline": 1,
+        "defines --status-online": 2,
+        "defines --success-bg": 1,
+        "defines --success-border": 1,
+        "defines --success-text": 1,
+        "defines --surface-find-match": 2,
+        "defines --surface-find-match-active": 1,
+        "defines --surface-search-match": 2,
+        "defines --surface-status-danger": 2,
+        "defines --surface-status-success": 2,
+        "defines --text-avatar-fallback": 1,
+        "defines --text-call-leave": 2,
+        "defines --text-danger": 2,
+        "defines --text-on-find-match": 2,
+        "defines --text-on-status": 1,
+        "defines --text-on-status-success": 2,
+        "defines --text-search-match": 2,
+        "defines --text-success": 2,
+        "defines --text-warning": 2,
+        "defines --warning-bg": 1,
+        "defines --warning-text": 1
+      }
+    },
+    "enrich": {
+      "agent-instructions": {
+        "addInstructions over 600 characters": 1
+      },
+      "block-obfuscated": {
+        "base64-like blob over 20 KB": 1
+      },
+      "block-undeclared-origin": {
+        "https://acme.com": 1,
+        "https://enrichlayer.com": 2,
+        "https://www.facebook.com": 1,
+        "https://x.com": 1
+      },
+      "fonts": {
+        "@font-face Enrich Layer Work Sans": 1,
+        "font-family: \"Enrich Layer Work Sans\", ui-sans-serif, system-ui, sans-serif": 2
+      },
+      "host-controls": {
+        "<button>": 13,
+        "<input>": 1
+      }
+    },
+    "hub": {
+      "clipboard": {
+        "navigator.clipboard": 1
+      },
+      "colours": {
+        "#000": 2,
+        "#151715": 1,
+        "#fff": 1
+      },
+      "fonts": {
+        "font-family: \"EL Buzz Inter\", Inter, system-ui, sans-serif": 1,
+        "font-family: \"EL Buzz Retron\", Retron2000, ui-monospace, monospace": 1
+      },
+      "grant-shell": {
+        "process apply-updates: sh -c": 1
+      },
+      "host-classes": {
+        "buzz-button": 1
+      },
+      "host-controls": {
+        "<button>": 31,
+        "<input>": 2,
+        "<select>": 1
+      },
+      "host-dom": {
+        "observe(document.documentElement)": 1
+      },
+      "host-markers": {
+        "data-button-shape": 1
+      },
+      "optional-service": {
+        "ctx[<expression>]": 1,
+        "reflect.get(<expression>)": 1
+      },
+      "storage-keys": {
+        "el.readiness.v1:*:*": 1
+      },
+      "style-in-render": {
+        "<style> rendered by a component": 2
+      },
+      "tokens": {
+        "--accent-10": 3,
+        "--accent-11": 1,
+        "--accent-12": 1,
+        "--accent-4": 1,
+        "--accent-7": 1,
+        "--accent-9": 7,
+        "--accent-contrast": 5,
+        "--affordance-row-hover": 2,
+        "--border": 17,
+        "--component-button-primary-bg": 4,
+        "--component-button-primary-fg": 2,
+        "--component-button-primary-hover": 3,
+        "--destructive-soft": 1,
+        "--destructive-soft-foreground": 2,
+        "--destructive-soft-hover": 1,
+        "--font-inter": 1,
+        "--font-retron": 1,
+        "--main": 4,
+        "--main-hover": 3,
+        "--muted-foreground": 10,
+        "--neutral-1": 1,
+        "--neutral-11": 5,
+        "--neutral-12": 6,
+        "--neutral-2": 3,
+        "--neutral-3": 1,
+        "--neutral-4": 2,
+        "--ring": 1,
+        "--size-control-sm": 2,
+        "--type-weight-semibold": 8
+      },
+      "undocumented-global": {
+        "__TAURI_INTERNALS__": 1,
+        "__TAURI__": 1
+      }
+    },
+    "linear": {
+      "agent-instructions": {
+        "addInstructions over 600 characters": 1
+      },
+      "clipboard": {
+        "navigator.clipboard": 1
+      },
+      "colours": {
+        "#0004": 1,
+        "#0005": 1,
+        "#151715": 2,
+        "#18181b": 1,
+        "#8ebb95": 1,
+        "#efc078": 1,
+        "#f4a6b5": 2,
+        "#f5f5f6": 1,
+        "#fff": 1
+      },
+      "fonts": {
+        "font-family: \"EL Buzz Inter\", Inter, system-ui, sans-serif": 1,
+        "font-family: \"EL Buzz Retron\", Retron2000, ui-monospace, monospace": 1,
+        "font-family: ui-monospace,monospace": 1,
+        "font: Inter,system-ui,sans-serif": 1
+      },
+      "host-controls": {
+        "<button>": 40,
+        "<input>": 3,
+        "<select>": 2,
+        "<textarea>": 1
+      },
+      "host-markers": {
+        "data-panel-resize": 1,
+        "data-sidebar-group-icon": 1
+      },
+      "overlays": {
+        "position: fixed": 1
+      },
+      "readable-source": {
+        "src/markdown-parser.js: minified line": 2
+      },
+      "scoped-styles": {
+        ":root:root:root:root [role=tab] .el-agent-avatar": 1,
+        ":root:root:root:root button .el-agent-avatar": 1
+      },
+      "storage-keys": {
+        "el.readiness.v1:linear:*": 1
+      },
+      "tokens": {
+        "--accent-10": 3,
+        "--accent-11": 10,
+        "--accent-12": 1,
+        "--accent-4": 1,
+        "--accent-7": 1,
+        "--accent-8": 1,
+        "--accent-9": 13,
+        "--accent-contrast": 6,
+        "--accent-overlay": 1,
+        "--affordance-row-hover": 1,
+        "--affordance-strong": 1,
+        "--amber-11": 3,
+        "--background": 1,
+        "--border": 28,
+        "--channel-row-fill-start": 2,
+        "--component-button-primary-bg": 4,
+        "--component-button-primary-fg": 2,
+        "--component-button-primary-hover": 2,
+        "--destructive-soft": 1,
+        "--destructive-soft-foreground": 2,
+        "--destructive-soft-hover": 1,
+        "--ease-out": 1,
+        "--font-inter": 2,
+        "--font-retron": 1,
+        "--main": 4,
+        "--main-hover": 2,
+        "--neutral-1": 2,
+        "--neutral-10": 3,
+        "--neutral-11": 26,
+        "--neutral-12": 11,
+        "--neutral-2": 12,
+        "--neutral-3": 4,
+        "--neutral-4": 4,
+        "--neutral-5": 2,
+        "--neutral-7": 1,
+        "--neutral-9": 1,
+        "--neutral-raised": 4,
+        "--orange-11": 1,
+        "--radius-badge": 1,
+        "--radius-full": 2,
+        "--radius-xs": 1,
+        "--red-11": 2,
+        "--secondary-panel-width": 1,
+        "--sidebar-row-inset": 1,
+        "--size-control": 1,
+        "--size-control-sm": 12,
+        "--size-row": 6,
+        "--space-0h": 1,
+        "--space-2h": 1,
+        "--text-body-sm--letter-spacing": 1,
+        "--text-caption--letter-spacing": 1,
+        "--text-heading-sm": 2,
+        "--text-on-prominent": 1,
+        "--type-weight-semibold": 22
+      }
+    },
+    "provision": {
+      "block-undeclared-origin": {
+        "https://community.example": 1
+      },
+      "colours": {
+        "#151715": 1
+      },
+      "fonts": {
+        "font-family: \"EL Buzz Inter\", Inter, system-ui, sans-serif": 1,
+        "font-family: \"EL Buzz Retron\", Retron2000, ui-monospace, monospace": 1
+      },
+      "host-controls": {
+        "<button>": 5,
+        "<input>": 2
+      },
+      "inject-undeclared": {
+        "agents": 1
+      },
+      "optional-service": {
+        "reflect.get(\"agents\")": 1,
+        "reflect.get(\"communityReader\")": 1
+      },
+      "storage-keys": {
+        "el.readiness.v1:roles:*:*": 1
+      },
+      "style-in-render": {
+        "<style> rendered by a component": 1
+      },
+      "tokens": {
+        "--accent-10": 2,
+        "--accent-11": 1,
+        "--accent-12": 1,
+        "--accent-4": 1,
+        "--accent-7": 1,
+        "--accent-9": 6,
+        "--accent-contrast": 5,
+        "--border": 12,
+        "--component-button-primary-bg": 3,
+        "--component-button-primary-fg": 1,
+        "--component-button-primary-hover": 2,
+        "--destructive-soft": 1,
+        "--destructive-soft-foreground": 2,
+        "--destructive-soft-hover": 1,
+        "--font-inter": 1,
+        "--font-retron": 1,
+        "--main": 3,
+        "--main-hover": 2,
+        "--neutral-1": 1,
+        "--neutral-11": 5,
+        "--neutral-12": 8,
+        "--neutral-2": 3,
+        "--neutral-3": 2,
+        "--neutral-4": 2
+      },
+      "undocumented-global": {
+        "__TAURI_INTERNALS__": 1
+      }
+    },
+    "review": {
+      "colours": {
+        "#151715": 1,
+        "#403629": 1,
+        "#806744": 1,
+        "#d05a6e": 1,
+        "#efc078": 1,
+        "#f4a6b5": 1
+      },
+      "fonts": {
+        "font-family: \"EL Buzz Inter\", Inter, system-ui, sans-serif": 1,
+        "font-family: \"EL Buzz Retron\", Retron2000, ui-monospace, monospace": 1
+      },
+      "host-controls": {
+        "<button>": 63,
+        "<input>": 7,
+        "<select>": 7,
+        "<textarea>": 9
+      },
+      "scoped-styles": {
+        ":root:root:root [data-head-decision] > [data-el-section-title]": 1
+      },
+      "tokens": {
+        "--accent-10": 6,
+        "--accent-11": 3,
+        "--accent-12": 1,
+        "--accent-4": 1,
+        "--accent-7": 1,
+        "--accent-9": 10,
+        "--accent-contrast": 7,
+        "--accent-overlay": 2,
+        "--amber-11": 1,
+        "--amber-3": 1,
+        "--amber-7": 1,
+        "--border": 30,
+        "--buzz-message-width": 2,
+        "--component-button-primary-bg": 3,
+        "--component-button-primary-fg": 1,
+        "--component-button-primary-hover": 2,
+        "--destructive-soft": 1,
+        "--destructive-soft-foreground": 2,
+        "--destructive-soft-hover": 1,
+        "--font-inter": 1,
+        "--font-retron": 1,
+        "--main": 3,
+        "--main-hover": 2,
+        "--neutral-1": 7,
+        "--neutral-11": 17,
+        "--neutral-12": 17,
+        "--neutral-2": 11,
+        "--neutral-3": 3,
+        "--neutral-4": 3,
+        "--neutral-5": 2,
+        "--neutral-7": 2,
+        "--neutral-raised": 1,
+        "--red-11": 2,
+        "--red-9": 1
+      }
+    },
+    "standups": {
+      "block-undeclared-origin": {
+        "https://linear.app": 1
+      },
+      "colours": {
+        "#0008": 1,
+        "#151715": 2,
+        "#efc078": 3,
+        "#fff": 1,
+        "rgb(0 0 0 / .32)": 1
+      },
+      "fonts": {
+        "font-family: \"EL Buzz Inter\", Inter, system-ui, sans-serif": 1,
+        "font-family: \"EL Buzz Retron\", Retron2000, ui-monospace, monospace": 1,
+        "font: Inter,system-ui,sans-serif": 1,
+        "font: system-ui": 6
+      },
+      "host-controls": {
+        "<button>": 4,
+        "<input>": 1,
+        "<select>": 1,
+        "<textarea>": 1
+      },
+      "overlays": {
+        "position: fixed": 1,
+        "showModal()": 1
+      },
+      "readable-source": {
+        "src/markdown-parser.js: minified line": 2
+      },
+      "tokens": {
+        "--accent-10": 2,
+        "--accent-11": 1,
+        "--accent-12": 1,
+        "--accent-4": 1,
+        "--accent-7": 1,
+        "--accent-8": 1,
+        "--accent-9": 7,
+        "--accent-contrast": 6,
+        "--amber-11": 3,
+        "--border": 19,
+        "--component-button-primary-bg": 4,
+        "--component-button-primary-fg": 2,
+        "--component-button-primary-hover": 2,
+        "--destructive-soft": 1,
+        "--destructive-soft-foreground": 2,
+        "--destructive-soft-hover": 1,
+        "--font-inter": 2,
+        "--font-retron": 1,
+        "--main": 4,
+        "--main-hover": 2,
+        "--neutral-1": 4,
+        "--neutral-11": 8,
+        "--neutral-12": 11,
+        "--neutral-2": 7,
+        "--neutral-3": 2,
+        "--neutral-4": 2,
+        "--neutral-raised": 2,
+        "--size-control": 1,
+        "--size-control-lg": 1,
+        "--size-control-sm": 7,
+        "--text-on-prominent": 1,
+        "--type-weight-semibold": 13
+      }
+    },
+    "unfurl": {
+      "block-undeclared-origin": {
+        "https://x.com": 1
+      },
+      "manifest-category": {
+        "no discovery.category": 1
+      },
+      "tokens": {
+        "--ease-enter": 2,
+        "--ease-settle": 2,
+        "--ease-state": 3,
+        "--space-2h": 1,
+        "--type-weight-semibold": 2
+      }
+    }
+  }
+}

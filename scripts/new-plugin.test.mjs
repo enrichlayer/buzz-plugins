@@ -2,12 +2,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { manifestProblems } from "./manifest-limits.mjs";
 import { bannerFor, buildPlugin } from "./build-plugins.mjs";
 import { newPluginProblems, writePlugin } from "./new-plugin.mjs";
+import { checkPlugin, readBuzzVersions, readPlugin } from "./buzz-standards.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
@@ -24,6 +25,9 @@ test("new-plugin: a plugin made from template/ builds into one plugin.js that pa
     assert.doesNotMatch(code, /^import /m, "no runtime imports");
     execFileSync(join(root, "node_modules/.bin/tsc"), ["-p", join(dir, "tsconfig.json")], { stdio: "pipe" });
     execFileSync(process.execPath, ["--test", join(dir, "plugin.test.mjs")], { stdio: "pipe" });
+    // A new plugin has no baseline: it follows every one of Block's standards from its first commit.
+    const { violations, problems } = checkPlugin(readPlugin(basename(dir), root), { buzzVersions: readBuzzVersions() });
+    assert.deepEqual([violations, problems], [[], []], "npm run standards");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -86,6 +86,7 @@ The shared setup, at the root, once:
    npm run typecheck                 # every TypeScript plugin, full strict
    npm run build:check               # committed plugin.js == what src builds to
    npm run sync:check                # generated blocks, hashes, versions (also checks the build)
+   npm run standards                 # Block's standards: nothing beyond the plugin's baseline (AGENTS.md)
    node --test <folder>/*.test.mjs
    perl -e 'alarm 300; exec @ARGV' node --test *.test.mjs */*.test.mjs
    npm run host:check                # host blocks unchanged from the published policy (12 of 12)
@@ -142,7 +143,8 @@ instead of closing over it.
 `npm run new-plugin -- <folder> <id> "<Name>"` copies `template/` (a page drawn with Buzz's tokens and its ui
 controls, `updates.defaultEnabled: false`, no host access, a test) and builds it. `template/` has
 `manifest.template.json`, never `manifest.json`, so Buzz never offers it; `scripts/new-plugin.test.mjs` builds,
-typechecks and tests a plugin made from it on every CI run. A new plugin ships only when someone adds it on purpose:
+typechecks and tests a plugin made from it on every CI run, and checks it against Block's standards with no
+baseline (`npm run standards`; AGENTS.md). A new plugin ships only when someone adds it on purpose:
 
 1. `PLUGINS` in `scripts/sync-buzz-components.mjs`, then `npm run sync` (it starts at 1.0.0; `VERSIONING.md`).
 2. EL Hub's catalog row in `hub/plugin.js` (an EL Hub release, `npm run bump -- hub minor`).
