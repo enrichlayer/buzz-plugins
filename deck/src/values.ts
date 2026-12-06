@@ -5,6 +5,8 @@ import type { JsonObject } from "./types";
 export const number = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) ? value : null;
 /** Whether a value is a finite number: number(value) !== null, as a check TypeScript can follow. */
 export const isFiniteNumber = (value: unknown): value is number => number(value) !== null;
+/** A number as the page writes it (grouped digits in the viewer's locale), or "—" when it is not a finite number. */
+export const formatNumber = (value: unknown): string => !isFiniteNumber(value) ? "—" : new Intl.NumberFormat().format(value);
 /** The value's first `maximum` characters when it is a string, else null. */
 export function text(value: string, maximum?: number): string;
 export function text(value: unknown, maximum?: number): string | null;

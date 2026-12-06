@@ -1,9 +1,23 @@
-// Times as the Operator page writes them: relative ages, reset countdowns and calendar days.
+// Times as the Operator page writes them: dates and durations, relative ages, reset countdowns and calendar days.
+import { isFiniteNumber } from "./values";
 
 /** Date.parse of a time that may be missing: Date.parse reads its argument as a string, so a missing time (null or
  * undefined) parses as "null" or "undefined" do, to NaN. */
 export const parseTime = (value: string | null | undefined): number => Date.parse(String(value));
 
+/** A time (epoch ms or a date string) in the viewer's locale, or "unknown time". */
+export const formatTime = (value: unknown): string => {
+  const date = typeof value === "number" ? new Date(value) : new Date(String(value ?? ""));
+  return Number.isNaN(date.getTime()) ? "unknown time" : date.toLocaleString();
+};
+/** A duration in ms as seconds ("42s") under a minute, else minutes ("1.5m"); "unknown" when it is not a number. */
+export const formatDuration = (value: unknown): string => !isFiniteNumber(value) ? "unknown" : value < 60_000 ? `${Math.round(value / 1000)}s` : `${(value / 60_000).toFixed(1)}m`;
+/** A duration in seconds as "42s", "3m 5s" or "2h 1m"; null when it is not a number of seconds. */
+export const formatSeconds = (value: unknown) => {
+  const seconds = !isFiniteNumber(value) || value < 0 ? null : Math.round(value);
+  return seconds === null ? null : seconds < 60 ? `${seconds}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+    : `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`;
+};
 /** "5m ago", "3d ago" for a time (epoch ms or a date string), "just now" for the last minute, "Unknown" without one. */
 export function relativeTime(value: string | number | null | undefined, now = Date.now()): string {
   const ms = value == null || value === "" ? NaN : typeof value === "number" ? value : Date.parse(value);
