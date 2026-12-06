@@ -7,6 +7,9 @@ import type { ComponentType } from "react";
 // The fakes hand apply only the services the plugin reads; Buzz's Context type is the whole host.
 export const host = (services: object): Context => services as Context;
 
+// A fake storage holds only the methods its test exercises (one that throws on read needs no setItem).
+export const storage = (fake: object): Storage => fake as Storage;
+
 /** value, failing the test when it is missing (where the test expects it present). */
 export function present<T>(value: T | null | undefined): T {
   assert.ok(value !== null && value !== undefined, "expected a value");
