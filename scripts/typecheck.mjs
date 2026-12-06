@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Typechecks every plugin written in TypeScript (scripts/build-plugins.mjs finds them) with `tsc -p <folder>`, against
 // its tsconfig.json, which must extend ../tsconfig.base.json and loosen none of its checks, and refuses @ts-nocheck,
-// @ts-ignore, @ts-expect-error and `any` as a type in src (docs/converting-a-plugin.md, Rules), and, in a plugin that
+// @ts-ignore, @ts-expect-error, `any` as a type and non-null assertions in src (docs/converting-a-plugin.md, Rules), and, in a plugin that
 // has adopted the standard, widened built-in typings (typingProblems). template/ too.
 //   node scripts/typecheck.mjs [folder ...]
 import { execFileSync } from "node:child_process";
@@ -22,12 +22,17 @@ export function tsconfigProblems(folder, text) {
   return problems;
 }
 
-/** Escapes from the checks in one source file's text: @ts-nocheck/-ignore/-expect-error, and `any` as a type. */
+/**
+ * Escapes from the checks in one source file's text: @ts-nocheck/-ignore/-expect-error, `any` as a type, and non-null
+ * assertions (`value!.field`, `list[0]!`), found in the code with its comments, strings and regular expressions left out.
+ */
 export function escapeProblems(file, text) {
   const problems = [];
   const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
   if (/@ts-(?:nocheck|ignore|expect-error)\b/.test(text)) problems.push(`${file}: @ts-nocheck, @ts-ignore or @ts-expect-error`);
   if (/(?::\s*any\b|\bas any\b|<any\b|\bany\[\]|,\s*any>)/.test(code)) problems.push(`${file}: \`any\` as a type`);
+  const bare = code.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g, '""').replace(/\/(?:[^/\\\n*]|\\.)(?:[^/\\\n]|\\.)*\/[dgimsuvy]*/g, "/r/");
+  if (/[\w$)\]]!(?=[.[),;:\s}])/.test(bare)) problems.push(`${file}: a non-null assertion (\`!\`); check the value instead`);
   return problems;
 }
 
@@ -64,7 +69,7 @@ export function typingProblems(folder, base = root) {
   const dir = join(base, folder, "src");
   if (!existsSync(join(dir, "standard"))) return [];
   const problems = [];
-  for (const file of readdirSync(dir, { recursive: true }).map((f) => f.split("\\").join("/")).filter((f) => /\.(?:d\.ts|tsx?)$/.test(f) && !f.startsWith("standard/"))) {
+  for (const file of readdirSync(dir, { recursive: true }).map((f) => f.split("\\").join("/")).sort().filter((f) => /\.(?:d\.ts|tsx?)$/.test(f) && !f.startsWith("standard/"))) {
     const text = readFileSync(join(dir, file), "utf8");
     const code = withoutModuleDeclarations(text);
     if (/\bdeclare\s+module\s+["']/.test(code)) problems.push(`${folder}/src/${file}: declares a module that is not a wildcard such as "*?raw" (augmenting a package's types widens them; read the value as unknown and narrow it)`);

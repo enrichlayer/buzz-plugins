@@ -154,7 +154,10 @@ export function standaloneProblems(folder, versions = readVersions()) {
   }
   if (readFileSync(join(target, "plugin.js"), "utf8") !== readFileSync(join(root, folder, "plugin.js"), "utf8"))
     problems.push(`${folder}: its export, built by itself, writes a plugin.js that differs from ${folder}/plugin.js`);
-  else rmSync(target, { recursive: true, force: true });
+  else {
+    rmSync(target, { recursive: true, force: true });
+    if (!readdirSync(join(root, CHECK_DIR)).length) rmSync(join(root, CHECK_DIR), { recursive: true });
+  }
   return problems;
 }
 
