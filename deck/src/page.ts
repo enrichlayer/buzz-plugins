@@ -17,7 +17,10 @@ import { TOPIC_GROUPS, TOPICS, usesDaemonTopic, viewData } from "./topics";
 import type { Observation, SyncSnapshot } from "./types";
 import type { UsageAccount } from "./usage";
 import { capacityProjection } from "./usage";
-import { errorMessage, list, text } from "./values";
+import { errorText } from "./standard/errors";
+import { readStored, writeStored } from "./standard/storage";
+import { list } from "./standard/json";
+import { text } from "./values";
 import { convergenceCoverage } from "./view-diagnostics";
 import type { Operation, ViewObservation } from "./view-types";
 import type { OperatorViews } from "./views";
@@ -237,10 +240,8 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
     const activeTopic = useRef(topic);
     activeTopic.current = topic;
     const [lastReadAt, setLastReadAt] = useState<number | null>(() => {
-      try {
-        const at = Number(window.localStorage.getItem(LAST_DAEMON_READ_KEY));
-        return at > 0 && at <= Date.now() ? at : null;
-      } catch { return null; }
+      const at = Number(readStored(LAST_DAEMON_READ_KEY));
+      return at > 0 && at <= Date.now() ? at : null;
     });
     const [clock, setClock] = useState(Date.now);
     useEffect(() => {
@@ -249,7 +250,7 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
     }, []);
     const now = Math.max(clock, Date.now());
     const [gitLabProject, setGitLabProject] = useState(() => {
-      try { return validatedGitLabProject(window.localStorage.getItem(GITLAB_PROJECT_STORAGE_KEY) ?? ""); } catch { return ""; }
+      return validatedGitLabProject(readStored(GITLAB_PROJECT_STORAGE_KEY) ?? "");
     });
     const [gitLabProjectInput, setGitLabProjectInput] = useState(gitLabProject);
     const [gitLabProjectError, setGitLabProjectError] = useState("");
@@ -335,7 +336,7 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
             ctx.relay?.snapshot?.()?.scope === connection.scope) rememberMachineReadiness(viewData("setup-health", data), connection.scope);
           if (usesDaemonTopic(selectedDefinition) && !warning) {
             setLastReadAt(checkedAt);
-            try { window.localStorage.setItem(LAST_DAEMON_READ_KEY, String(checkedAt)); } catch { /* Keep the timestamp for this session. */ }
+            writeStored(LAST_DAEMON_READ_KEY, String(checkedAt)); // Without storage, the timestamp lasts this session.
           }
           const observation = { ...scope, status: "ready", data, warning, checkedAt };
           // Bound project-specific retained views for the life of this page.
@@ -349,7 +350,7 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
         }
         return warning ? null : data;
       } catch (error) {
-        const detail = errorMessage(error);
+        const detail = errorText(error);
         const message = projectAction && detail.includes(`Unsupported Operator action: ${projectAction}`)
           ? selected === "mrs"
             ? "Update the managed CLI to load this project, then refresh. Project-scoped merge requests require the release containing DEV-16280."
@@ -372,7 +373,7 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
       setOperation((previous) => previous?.id === id ? { ...previous, busy: false, message, error, command } : previous);
     }
     function failOperation(id: string, error: unknown) {
-      finishOperation(id, errorMessage(error), true);
+      finishOperation(id, errorText(error), true);
     }
     /** An operation's progress listener: each line it reports, keeping the last 12. */
     const progressLines = (id: string) => (line: string) => {
@@ -529,7 +530,7 @@ export function createDeckPage(rt: DeckRuntime, ui: DeckParts, views: OperatorVi
         }
         setGitLabProjectError("");
         if (project === gitLabProject) return;
-        try { window.localStorage.setItem(GITLAB_PROJECT_STORAGE_KEY, project); } catch { /* Read remains usable without persistence. */ }
+        writeStored(GITLAB_PROJECT_STORAGE_KEY, project); // Without storage, the read remains usable for this session.
         generation.current += 1;
         setState({ status: "loading", topic, project });
         setGitLabProject(project);

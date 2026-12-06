@@ -4,13 +4,15 @@ import type { RelaySnapshot } from "@buzz/author";
 import type { ComponentType, FocusEvent, FormEvent, ReactElement, ReactNode } from "react";
 import { runDeckProcess } from "./controller";
 import type { FieldChangeEvent } from "./elements";
-import type { DeckPageNavigation, DeckPageProps, ReadFilter, RelaySession, RouteParams, WorkbenchBinding, WorkbenchEvent } from "./host";
+import type { DeckPageProps, RelaySession, RouteParams, WorkbenchBinding } from "./host";
+import type { HostEvent, PageVisit, ReadFilter } from "./standard/host";
 import type { ConversationRequest } from "./navigation";
 import { conversationNavigationTarget } from "./navigation";
 import type { DeckParts } from "./parts";
 import type { DeckRuntime } from "./runtime";
 import { noSnapshot, noSubscribe } from "./runtime";
-import { fieldOf, list } from "./values";
+import { fieldOf, list } from "./standard/json";
+import { readStoredJson, writeStored } from "./standard/storage";
 import { joinedWorkbenchChannels, nativeWorkbenchRoot, unboundWorkbenchId, WORK_DETAILS_TARGET, workbenchMembership, workbenchRoute, workConversations } from "./work";
 
 /** Opens a conversation (a channel, a thread, a message in it); resolves to whether Buzz opened it. */
@@ -132,22 +134,19 @@ export function createWorkThreads(rt: DeckRuntime, ui: DeckParts) {
       : h("p", { role: "status" }, "Connect to Buzz to list work threads.");
   }
 
-  function BindWorkbench({ connection, sessionId, navigation }: { connection: RelaySnapshot; sessionId: string; navigation: DeckPageNavigation | undefined }): ReactElement {
+  function BindWorkbench({ connection, sessionId, navigation }: { connection: RelaySnapshot; sessionId: string; navigation: PageVisit | undefined }): ReactElement {
     const { session } = connection;
     const origin = (connection.scope ?? "").slice(0, -((session.viewer ?? "").length + 1));
     const key = "enrichlayer.deck.workbench.v1." + session.viewer + "." + sessionId;
     const directory = useSyncExternalStore(session.channels?.subscribeList ?? noSubscribe, session.channels?.list ?? noSnapshot);
     const channels = joinedWorkbenchChannels(directory);
     const [saved, setSaved] = useState(() => {
-      try {
-        // This device's saved binding: checked below as it always was.
-        const stored = window.localStorage.getItem(key);
-        const value = stored === null ? null : JSON.parse(stored) as WorkbenchBinding | null;
-        return typeof value?.communityOrigin === "string" && value.threadId && workbenchRoute(value) ? value : null;
-      } catch { return null; }
+      // This device's saved binding (undefined when there is none or it is unreadable): checked below as it always was.
+      const value = readStoredJson(key) as WorkbenchBinding | undefined;
+      return typeof value?.communityOrigin === "string" && value.threadId && workbenchRoute(value) ? value : null;
     });
     const [channelId, setChannel] = useState("");
-    const [snapshot, setSnapshot] = useState<{ channelId: string; rows: WorkbenchEvent[]; error?: undefined } | { channelId: string; error: true; rows?: undefined } | null>(null);
+    const [snapshot, setSnapshot] = useState<{ channelId: string; rows: HostEvent[]; error?: undefined } | { channelId: string; error: true; rows?: undefined } | null>(null);
     const [attempt, setAttempt] = useState(0);
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
@@ -193,8 +192,7 @@ export function createWorkThreads(rt: DeckRuntime, ui: DeckParts) {
         if (!rows.some(row => row.id === target.threadId && nativeWorkbenchRoot(row, target.channelId)))
           throw new Error("This thread could not be verified in its channel. Check your access or choose another thread.");
         if (persist) {
-          try { window.localStorage.setItem(key, JSON.stringify(target)); }
-          catch { throw new Error("Buzz could not save this Workbench binding on this device."); }
+          if (!writeStored(key, JSON.stringify(target))) throw new Error("Buzz could not save this Workbench binding on this device.");
           setSaved(target);
           setEditing(false);
         }

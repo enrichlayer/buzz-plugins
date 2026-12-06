@@ -9,7 +9,8 @@ import { calendarDays, dayKey, formatTime, parseTime, relativeTime, resetCountdo
 import type { CapacityContract, UsageSnapshot, UsageWindowView } from "./types";
 import type { CapacityAccount, CapacityWindow, UsageAccount } from "./usage";
 import { capacityProjection, usageAccounts } from "./usage";
-import { formatNumber, isFiniteNumber, number, truthy } from "./values";
+import { isFiniteNumber } from "./standard/json";
+import { formatNumber, number, truthy } from "./values";
 import type { Feedback, Operation } from "./view-types";
 
 // Only fresh, account-wide measurements can establish usable account capacity.

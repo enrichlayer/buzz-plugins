@@ -1,6 +1,7 @@
 // The usage topic's accounts, whitelisted for display: the legacy projection and the canonical capacity contract.
 import type { CapacityContract, LedgerPeriod, LegacyUsage } from "./types";
-import { list, number, text } from "./values";
+import { list } from "./standard/json";
+import { number, text } from "./values";
 
 export const ACCOUNT_STATES = new Set([
   "available", "auth-required", "auth-expired", "stale", "credits-exhausted",

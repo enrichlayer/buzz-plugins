@@ -10,7 +10,8 @@ import { distributionByState, matches, showsRetained, stateLabel } from "./parts
 import type { DeckRuntime } from "./runtime";
 import { formatDuration, formatSeconds, formatTime } from "./time";
 import type { ChecksSnapshot, Commit, DownstreamPipeline, MergeRequestsSnapshot, Pipeline, PipelineJob, PipelinesSnapshot, VisualEvidenceSnapshot, WorkflowDefinition, WorkflowRun, WorkflowsSnapshot } from "./types";
-import { formatNumber, isOneOf, list, number, text, truthy } from "./values";
+import { isOneOf, list } from "./standard/json";
+import { formatNumber, number, text, truthy } from "./values";
 import type { Feedback, Operation, RunCli, ViewState } from "./view-types";
 
 const httpsUrl = (value: string | null | undefined) => /^https:\/\//.test(value ?? "") ? value : null;

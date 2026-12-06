@@ -3,10 +3,11 @@
 import type { ReactNode } from "react";
 import type {
   AgentGraphSnapshot, CatalogSnapshot, ChecksSnapshot, ConvergenceSnapshot, DispatchSnapshot, FactoryDurabilitySnapshot, FleetSnapshot,
-  HygieneSnapshot, JsonObject, MergeRequestsSnapshot, NotificationsSnapshot, Observation, PipelinesSnapshot, PresenceSnapshot,
+  HygieneSnapshot, MergeRequestsSnapshot, NotificationsSnapshot, Observation, PipelinesSnapshot, PresenceSnapshot,
   SetupHealthSnapshot, SyncSnapshot, UsageSnapshot, VisualEvidenceSnapshot, WizardFlow, WorkbenchSnapshot, WorkflowsSnapshot,
 } from "./types";
 import type { ViewPage } from "./view-types";
+import type { JsonObject } from "./standard/json";
 
 /** A view of the Operator page: a static view, a daemon topic, a project's snapshot or a polled read; what the page
  * does around it; and how it draws its data. */

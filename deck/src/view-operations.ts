@@ -7,7 +7,8 @@ import type { DeckParts } from "./parts";
 import { matches, stateLabel } from "./parts";
 import type { DeckRuntime } from "./runtime";
 import type { DispatchSnapshot, DispatchTask, FleetSession, FleetSnapshot, PresenceSession, PresenceSnapshot, WorkbenchSession, WorkbenchSnapshot } from "./types";
-import { formatNumber, isFiniteNumber, isOneOf, list, number, text, truthy } from "./values";
+import { isFiniteNumber, isOneOf, list } from "./standard/json";
+import { formatNumber, number, text, truthy } from "./values";
 import type { Feedback, Operation, RunCli, ViewState } from "./view-types";
 import { completeWorkbenchList } from "./work";
 

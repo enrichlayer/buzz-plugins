@@ -2,7 +2,7 @@
 // share (the Operator controller, the host's React and services), the Operator page with its views, the work-thread
 // page, the task dashboard and Workbench panels with the channel launcher, and the Factory message renderer.
 import type { JsonValue } from "@buzz/author";
-import BUZZ_COMPONENT_CSS from "../../shared/buzz-components.css?raw";
+import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { createDeckController } from "./controller";
 import { createFactoryNotice } from "./factory-notices";
 import { inFactoryCommunity, parseFactoryNotice } from "./factory";

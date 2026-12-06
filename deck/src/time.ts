@@ -1,5 +1,5 @@
 // Times as the Operator page writes them: dates and durations, relative ages, reset countdowns and calendar days.
-import { isFiniteNumber } from "./values";
+import { isFiniteNumber } from "./standard/json";
 
 /** Date.parse of a time that may be missing: Date.parse reads its argument as a string, so a missing time (null or
  * undefined) parses as "null" or "undefined" do, to NaN. */

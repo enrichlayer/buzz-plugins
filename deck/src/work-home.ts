@@ -2,7 +2,8 @@
 // continue (reviews opened before and recent work threads), remembered per relay session.
 import type { RelaySnapshot } from "@buzz/author";
 import type { ComponentType, ReactElement } from "react";
-import type { HostTarget, PluginTarget, RelaySession } from "./host";
+import type { RelaySession } from "./host";
+import type { HostTarget, PluginTarget } from "./standard/host";
 import { conversationNavigationTarget, issueNavigationTarget } from "./navigation";
 import { ISSUE_ID, OPERATION_ID } from "./operations";
 import type { DeckRuntime } from "./runtime";
@@ -10,7 +11,7 @@ import { noSnapshot, noSubscribe } from "./runtime";
 import { readTopicSnapshot } from "./snapshots";
 import { relativeTime } from "./time";
 import { viewData } from "./topics";
-import { list } from "./values";
+import { list } from "./standard/json";
 import type { DecisionFeedProps, FeedSnapshot, PermissionItem, ReviewItem, TeamBlockerRow, WorkRow, WorkSaved } from "./view-types";
 import type { WorkConversation } from "./work";
 import { workConversations } from "./work";

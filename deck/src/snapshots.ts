@@ -4,7 +4,7 @@ import type { Host } from "@buzz/author";
 import type { DeckController } from "./controller";
 import { TOPICS } from "./topics";
 import type { Observation } from "./types";
-import { fieldOf } from "./values";
+import { fieldOf, parseJson } from "./standard/json";
 
 /** A topic's observation and, when the refresh was not acknowledged, the warning shown with it. */
 export type TopicSnapshot = { data: Observation; warning: string | null };
@@ -109,8 +109,7 @@ export async function readRuntimeStatus(host: Host): Promise<RuntimeStatus | nul
   // Only a successful status response can establish that the daemon is stopped.
   try {
     // el-deckd status --json: checked field by field below, as it always was.
-    const output = await host.runCommand("daemon-status");
-    const status = output === null ? null : JSON.parse(output) as DaemonStatus | null;
+    const status = parseJson(await host.runCommand("daemon-status")) as DaemonStatus | null;
     if (typeof status?.running !== "boolean") return null;
     let service = "stopped";
     if (status.running) {

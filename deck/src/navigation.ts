@@ -1,5 +1,6 @@
 // Where the plugin sends people: a Linear issue's page, a Buzz channel or thread, the Workbench panel.
-import type { ConversationTarget, PluginTarget, RelayScope, WorkDetail } from "./host";
+import type { RelayScope } from "./host";
+import type { ConversationDetail, ConversationTarget, PluginTarget } from "./standard/host";
 
 /** Linear's page for an exact issue id in the viewer's community, or null. */
 export function issueNavigationTarget(issue: unknown, connection: RelayScope | null | undefined): PluginTarget | null {
@@ -10,7 +11,7 @@ export function issueNavigationTarget(issue: unknown, connection: RelayScope | n
   return { version: 1, kind: "plugin", pluginId: "enrichlayer.linear", pageId: "issues", params: { issue }, scope: { communityOrigin, viewer } };
 }
 /** A channel, or a thread in it (with a message of it and read-only work details beside it). */
-export type ConversationRequest = { channelId?: unknown; threadId?: string | undefined; messageId?: string | undefined; detail?: WorkDetail | undefined };
+export type ConversationRequest = { channelId?: unknown; threadId?: string | undefined; messageId?: string | undefined; detail?: ConversationDetail | undefined };
 /** The real Buzz channel, or a thread opened beside its root in that channel,
  * in the viewer's community. A thread can carry read-only work details beside it. */
 export function conversationNavigationTarget({ channelId, threadId, messageId, detail }: ConversationRequest = {}, connection: RelayScope | null | undefined): ConversationTarget | null {

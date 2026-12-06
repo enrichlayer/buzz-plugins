@@ -9,7 +9,7 @@ import type { DeckRuntime } from "./runtime";
 import { noSubscribe } from "./runtime";
 import { parseTime, relativeTime } from "./time";
 import type { DashboardAnswer, DashboardChoice, DashboardModel } from "./types";
-import { fieldOf, isOneOf, list } from "./values";
+import { fieldOf, isOneOf, list } from "./standard/json";
 import { WORK_DETAILS_TARGET, workbenchRoute } from "./work";
 import type { WorkThreads } from "./work-threads";
 

@@ -407,9 +407,7 @@
         "[data-factory-notice] time": 1
       },
       "storage-keys": {
-        "el.readiness.v1:machine:*": 1,
-        "enrichlayer.operator.last-daemon-read": 2,
-        "enrichlayer.operator.mr-project": 2
+        "el.readiness.v1:machine:*": 1
       },
       "style-in-render": {
         "<style> rendered by a component": 1

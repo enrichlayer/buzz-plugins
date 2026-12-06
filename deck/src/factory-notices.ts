@@ -5,7 +5,7 @@ import type { ReactElement, ToggleEvent } from "react";
 import { runDeckProcess } from "./controller";
 import type { FactoryNotice, FactoryTimelineEntry } from "./factory";
 import { FACTORY_ISSUE_URL, FACTORY_WORKSPACE, factoryTimeline, inFactoryCommunity, parseFactoryNotice } from "./factory";
-import type { ChannelMessage } from "./host";
+import type { ChannelMessage } from "./standard/host";
 import type { DeckRuntime } from "./runtime";
 import { noSnapshot, noSubscribe } from "./runtime";
 import { parseTime } from "./time";

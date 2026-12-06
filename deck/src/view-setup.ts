@@ -10,7 +10,8 @@ import type { DeckRuntime } from "./runtime";
 import { readTopicSnapshot } from "./snapshots";
 import { viewData } from "./topics";
 import type { CatalogEntry, CatalogManualDetail, CatalogSnapshot, HygieneReport, HygieneSnapshot, OnboardingPlan, SetupFinding, SetupHealthSnapshot, WizardFlow } from "./types";
-import { diagnosticSummary, formatNumber, list, number, text } from "./values";
+import { list } from "./standard/json";
+import { diagnosticSummary, formatNumber, number, text } from "./values";
 import type { Feedback, Operation, RunCli } from "./view-types";
 
 /** A stat row reading as [label, value]. */

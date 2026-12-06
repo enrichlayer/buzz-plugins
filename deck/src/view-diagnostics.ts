@@ -7,7 +7,8 @@ import { distributionByState, matches, showsRetained } from "./parts";
 import type { DeckRuntime } from "./runtime";
 import { parseTime } from "./time";
 import type { AgentEdge, AgentGraphSnapshot, AgentNode, ConvergenceSnapshot, FactoryDurabilityDay, FactoryDurabilitySnapshot, NotificationsSnapshot, Observation, SyncSnapshot, TimingSample } from "./types";
-import { diagnosticSummary, formatNumber, isFiniteNumber, isOneOf, list, number, text, truthy } from "./values";
+import { isFiniteNumber, isOneOf, list } from "./standard/json";
+import { diagnosticSummary, formatNumber, number, text, truthy } from "./values";
 import type { ChooseTopic, Feedback, Operation, RunCli, ViewState } from "./view-types";
 
 /** A day's setup or first-command timings, checked: medians and 95th percentiles in ms, and the failure rate. */

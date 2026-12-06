@@ -3,7 +3,8 @@
 // el-deck commands.
 import type { Host } from "@buzz/author";
 import type { DeckState, Observation } from "./types";
-import { isOneOf, text } from "./values";
+import { isOneOf } from "./standard/json";
+import { text } from "./values";
 
 /** A process host.spawn started (Buzz names it HostProcess; the SDK does not export the name). */
 export type HostProcess = Awaited<ReturnType<NonNullable<Host["spawn"]>>>;
