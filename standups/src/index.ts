@@ -1,6 +1,6 @@
 // Standups for Buzz: daily check-ins and check-outs in a channel the team chooses (#team-daily by default), drawn as a
-// card, with the team's status on the Standups page. It shares nothing at run time with another plugin: Linear issue
-// links in a standup are listed by their keys, read with Standups' own copy of the link rules.
+// card, with the team's status on the Standups page. Linear issue previews come from Enrich Layer's Linear plugin when
+// it is installed (src/standard/shared-slots.ts).
 
 export { apply } from "./apply";
 export { issueIdFromUrl, linearIssueReferenceFromUrl, linearMessageReferences } from "./standard/linear-links";

@@ -267,30 +267,49 @@ test("card: a message's `tags` field is not read (Buzz gives a renderer none); i
   await tagged.unmount();
 });
 
-test("isolation: the card lists its own Linear key links without Linear, and a broken component in Linear's old slot changes nothing", async () => {
+test("isolation: Linear's preview slot throwing, holding junk, or empty never breaks the card; it keeps its key links", async () => {
   const session = { channels: { list: () => CHANNELS, subscribeList: subscribe }, viewer: "pk-ana" };
   const connection = { status: "ready", scope: "scope-a", session };
   const run = activate({ relay: { subscribe, snapshot: () => connection } });
   const Card = run.contributions["daily-card"].component;
-  // A linked issue (listed as its key, linking to linear.app) and a bare key (no address: not listed).
-  const content = "**Today**\nShip https://linear.app/acme/issue/DEV-1/ship-it and DEV-2\n\n**Blockers**\nNone";
-  const alone = await render(h(Card, { message: { channelId: DAILY, content } }));
-  const listed = () => [...alone.container.querySelectorAll("aside .el-ticket a")].map((a) => [a.textContent, a.getAttribute("href"), a.hasAttribute("data-el-standups-issue")]);
-  assert.deepEqual(listed(), [["DEV-1", "https://linear.app/acme/issue/DEV-1", true]]);
-  const drawn = alone.container.innerHTML;
-  // Linear (any version) filling its old preview slot with a component that throws, and announcing it.
+  const content = "**Today**\nShip https://linear.app/acme/issue/DEV-1/ship-it\n\n**Blockers**\nNone";
   const PREVIEW = Symbol.for("enrichlayer.linear.preview.v1");
-  window[PREVIEW] = () => { throw new Error("Linear's preview broke"); };
-  await act(async () => window.dispatchEvent(new window.Event("enrichlayer.standups.integration.v1")));
-  const beside = await render(h(Card, { message: { channelId: DAILY, content } }));
-  assert.equal(beside.container.innerHTML, drawn);
-  assert.equal(alone.container.innerHTML, drawn);
+  const changed = () => act(async () => window.dispatchEvent(new window.Event("enrichlayer.standups.integration.v1")));
+  const keyLinks = (root) => [...root.querySelectorAll("aside .el-ticket a[data-el-standups-issue]")].map((a) => [a.textContent, a.getAttribute("href")]);
+  // Linear disabled: no slot. The card lists the key link on its own.
   delete window[PREVIEW];
-  // Nothing published for Linear to read.
-  assert.equal(window[Symbol.for("enrichlayer.standups.claims.v1")], undefined);
-  assert.equal(alone.container.querySelector("[data-el-linear], [data-el-linear-preview]"), null, "no Linear attributes");
+  const alone = await render(h(Card, { message: { channelId: DAILY, content } }));
+  assert.deepEqual(keyLinks(alone.container), [["DEV-1", "https://linear.app/acme/issue/DEV-1"]]);
+  const drawn = alone.container.innerHTML;
+  // A working preview is drawn as before.
+  window[PREVIEW] = ({ id }) => h("span", { "data-preview": id }, "preview " + id);
+  await changed();
+  assert.equal(alone.container.querySelector("[data-preview]").textContent, "preview DEV-1");
+  // A preview that throws: the card stays, with its key link; a second card beside it renders too.
+  const errors = [];
+  const onError = (event) => { errors.push(event); event.preventDefault(); };
+  window.addEventListener("error", onError);
+  window[PREVIEW] = () => { throw new Error("Linear's preview broke"); };
+  await changed();
+  const other = await render(h(Card, { message: { channelId: DAILY, content } }));
+  window.removeEventListener("error", onError);
+  for (const view of [alone, other]) assert.deepEqual(keyLinks(view.container), [["DEV-1", "https://linear.app/acme/issue/DEV-1"]]);
+  // Junk in the slot is no component: the card draws exactly what it draws alone.
+  for (const junk of ["div", 42, { not: "a component" }, null]) {
+    window[PREVIEW] = junk;
+    await changed();
+    assert.equal(alone.container.innerHTML, drawn, String(junk));
+  }
+  delete window[PREVIEW];
+  await changed();
+  assert.equal(alone.container.innerHTML, drawn);
+  // The claim Linear reads never throws back into Linear.
+  const claims = window[Symbol.for("enrichlayer.standups.claims.v1")];
+  assert.equal(claims(undefined), false);
+  assert.equal(claims({ channelId: DAILY, get content() { throw new Error("odd message"); } }), false);
   await alone.unmount();
-  await beside.unmount();
+  await other.unmount();
+  run.dispose?.();
 });
 
 test("page: a ready snapshot without a scope shows the connect state and never draws the workspace", async () => {

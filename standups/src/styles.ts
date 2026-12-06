@@ -56,23 +56,25 @@ dialog.el-checkin { box-sizing:border-box; position:fixed; inset:0; margin:auto;
 .el-checkin textarea { display:block; margin-top:.35rem; width:100%; box-sizing:border-box; resize:vertical; padding:.6rem; color:inherit; background:var(--neutral-1); border:1px solid var(--border); font:400 .9rem/1.45 system-ui; }
 .el-checkin footer { display:flex; justify-content:flex-end; gap:.5rem; margin-top:1rem; }
 
-.el-daily a[data-el-standups-issue] {
+/* An issue link: Standups' own key link, and the preview Linear draws in its place (the ticket's other link, styled
+   here without naming Linear's attribute, at the same specificity as before). */
+.el-daily a[data-el-standups-issue], .el-daily a:not([data-el-standups-issue]):where(.el-ticket > *) {
   display:grid; gap:.25rem; box-sizing:border-box; width:fit-content; max-width:min(100%,36rem);
   padding:.625rem .875rem; margin-block:.125rem; border:1px solid var(--border);
   border-inline-start:3px solid var(--accent-8,var(--border)); background:var(--neutral-raised,var(--neutral-2));
   color:var(--neutral-12); text-decoration:none; overflow-wrap:anywhere;
   font:400 .875rem/1.35 var(--font-inter,Inter,system-ui,sans-serif);
 }
-.el-daily a[data-el-standups-issue]:hover { background:var(--neutral-3); text-decoration:none; }
-.el-daily a[data-el-standups-issue]:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
-.el-daily a[data-el-standups-issue] small { font-size:.75rem; color:var(--neutral-11); }
-.el-daily a[data-el-standups-issue] strong { font-weight:600; }
-.el-daily a[data-el-standups-issue] .el-preview-heading { display:flex; align-items:center; flex-wrap:wrap; gap:.375rem .625rem; }
+.el-daily a[data-el-standups-issue]:hover, .el-daily a:not([data-el-standups-issue]):where(.el-ticket > *):hover { background:var(--neutral-3); text-decoration:none; }
+.el-daily a[data-el-standups-issue]:focus-visible, .el-daily a:not([data-el-standups-issue]):where(.el-ticket > *):focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
+.el-daily a[data-el-standups-issue] small, .el-daily a:not([data-el-standups-issue]):where(.el-ticket > *) small { font-size:.75rem; color:var(--neutral-11); }
+.el-daily a[data-el-standups-issue] strong, .el-daily a:not([data-el-standups-issue]):where(.el-ticket > *) strong { font-weight:600; }
+.el-daily a[data-el-standups-issue] .el-preview-heading, .el-daily a:not([data-el-standups-issue]):where(.el-ticket > *) .el-preview-heading { display:flex; align-items:center; flex-wrap:wrap; gap:.375rem .625rem; }
 
 [data-el-standups] .el-primary { background:var(--accent-9) !important; color:var(--accent-contrast) !important; border-color:transparent !important; font-weight:600; }
 .el-daily article:not(:has(.el-ticket a)) { grid-template-columns:minmax(0,1fr); }
 .el-daily aside:not(:has(.el-ticket a)), .el-ticket:not(:has(a)) { display:none; }
-.el-daily .el-ticket > a[data-el-standups-issue] {width:100%;margin:.5rem 0 0;}
+.el-daily .el-ticket > a[data-el-standups-issue], .el-daily .el-ticket > a:not([data-el-standups-issue]) {width:100%;margin:.5rem 0 0;}
 .el-daily .el-ticket > a + a[data-el-standups-issue] {display:none;}
 .el-daily-tools :focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
 .el-channel-picker { padding:8px 16px; font:500 .875rem system-ui; }
@@ -149,7 +151,7 @@ ${S} .el-daily .el-caption { font-size: var(--text-caption, .75rem); line-height
 ${S} .el-daily .el-blocked { padding: var(--space-2, .5rem) var(--space-3, .75rem); border: 0; border-radius: var(--radius-row, 1rem); background: var(--affordance-warning, #fff7c2); color: var(--text-warning, #4f3422); }
 ${S} .el-daily .el-blocked .el-caption { color: inherit; }
 ${S} .el-daily aside { padding: var(--space-3, .75rem); background: transparent; border-color: var(--border-standard, #e8e8e8); }
-${S} .el-daily .el-ticket > a[data-el-standups-issue] { width: 100%; margin: 0 0 var(--space-2, .5rem); }
+${S} .el-daily .el-ticket > a[data-el-standups-issue], ${S} .el-daily .el-ticket > a:not([data-el-standups-issue]) { width: 100%; margin: 0 0 var(--space-2, .5rem); }
 /* Check-in dialog: .buzz-dialog. */
 ${S} dialog.el-checkin { padding: var(--space-6, 1.5rem); border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-panel, 1.5rem); background: var(--surface-popover, #fff); box-shadow: var(--shadow-overlay, 0 16px 48px rgba(0,0,0,.18)); font-size: var(--text-body-sm, .875rem); }
 ${S} .el-checkin::backdrop { background: rgb(0 0 0 / .32); }

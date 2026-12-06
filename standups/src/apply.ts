@@ -11,10 +11,12 @@ import { createOwnPosts } from "./own-posts";
 import { FALLBACK_NOTE, rosterHook, rosterNotice, rosterTime } from "./roster";
 import type { RosterRow } from "./roster";
 import { CHECKED_OUT, fields, heading, isBlockersTitle, saysNoBlockers, standupSections } from "./sections";
+import type { ClaimedMessage } from "./standard/shared-slots";
+import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY } from "./standard/shared-slots";
 import { readStored, writeStored } from "./standard/storage";
 import { CSS, FROM_LINEAR_CSS, STANDUPS_NATIVE_CSS, TODAY_PANEL_CSS, styles } from "./styles";
 import { openToday, peoplePath, registerTodayPanel } from "./today-panel";
-import type { CheckInStatus, HostChannel, HostContext, RelaySession, SectionSource } from "./types";
+import type { CheckInStatus, HostChannel, HostContext, RelaySession } from "./types";
 import { listIncludes } from "./types";
 
 /** Defined by plugin.js's generated version block (VERSIONING.md), which the build puts above this code. */
@@ -49,15 +51,12 @@ export function apply(ctx: HostContext) {
     return channels.length === 1 ? channels[0] : null;
   }
 
-  // The chosen standups channel changed (the page's picker): the Today panel and the header button read it again.
-  // Standups' own listeners only: nothing is shared with another plugin.
-  const channelListeners = new Set<() => void>();
-  const notify = () => { for (const listener of [...channelListeners]) listener(); };
+  const notify = () => window.dispatchEvent(new window.Event(INTEGRATION_CHANGED));
   const subscribe = (listener: () => void) => {
-    channelListeners.add(listener);
-    return () => { channelListeners.delete(listener); };
+    window.addEventListener(INTEGRATION_CHANGED, listener);
+    return () => window.removeEventListener(INTEGRATION_CHANGED, listener);
   };
-  function sections(message: SectionSource, dailyId = dailyChannel()?.id) {
+  function sections(message: ClaimedMessage, dailyId = dailyChannel()?.id) {
     return standupSections(message, dailyId);
   }
   /** The plain button that shows or hides a list (the card's Linear issues, the roster's team). */
@@ -65,14 +64,25 @@ export function apply(ctx: HostContext) {
     h("button", { type: "button", style: styles.button, "aria-expanded": expanded, onClick: () => setExpanded(!expanded) },
       ...label);
 
-  function StandupCard({ message, open }: { message: SectionSource; open?: ((target: string) => boolean) | undefined }) {
+  /** Draws Linear's issue preview, or nothing if it throws: a failing preview never takes the card down. */
+  class PreviewBoundary extends React.Component<{ children?: ReactNode }, { failed: boolean }> {
+    state = { failed: false };
+    static getDerivedStateFromError() { return { failed: true }; }
+    render() { return this.state.failed ? null : this.props.children; }
+  }
+
+  function StandupCard({ message, open }: { message: ClaimedMessage; open?: ((target: string) => boolean) | undefined }) {
     const [expanded, toggle] = useState(false);
+    // Linear's issue preview, from its window slot when the Linear plugin fills it: only a component is drawn, and
+    // always inside PreviewBoundary, so a preview that fails leaves the key link Standups draws on its own.
+    const slot = React.useSyncExternalStore(subscribe, () => window[PREVIEW_KEY]);
+    const IssuePreview = typeof slot === "function" ? slot : undefined;
     const parts = sections(message);
     if (!parts) return message.content;
-    // The Linear issues the standup links to, each as its key linking to linear.app: a bare key has no address, so it is
-    // not listed. A link written <url> (Buzz's own "no preview", what removing a link's preview writes) is no reference.
-    // Standups draws these itself; it shares nothing with the Linear plugin.
-    const issues = linearMessageReferences(message.content).filter(r => r.workspace);
+    // A link written <url> (Buzz's own "no preview", what removing a link's preview writes) is no reference.
+    const refs = linearMessageReferences(message.content);
+    const linked = new Set(refs.filter(r => r.workspace).map(r => r.id));
+    const issues = refs.filter(r => r.workspace || (IssuePreview && !linked.has(r.id)));
     const title = "Linear issues";
     return h("div", { className: "el-daily", "data-el-standups": "", "data-el-plugin": "standups" }, h("article", { "aria-label": "Standup" },
       h("section", null, parts.map(({ title, lines }, i) => {
@@ -90,6 +100,7 @@ export function apply(ctx: HostContext) {
         h("div", null, issues.map(({ id, workspace }) => {
           const url = workspace && "https://linear.app/" + workspace + "/issue/" + id;
           return h("div", { key: workspace + "/" + id, className: "el-ticket" },
+            IssuePreview && h(PreviewBoundary, null, h(IssuePreview, { id, workspaces: [workspace ?? null], open })),
             url ? h("a", { href: url, "data-el-standups-issue": "", target: "_blank", rel: "noopener noreferrer",
               onClick: e => { if (!e.metaKey && !e.ctrlKey && open?.(url)) e.preventDefault(); } }, id)
               : null);
@@ -260,4 +271,21 @@ export function apply(ctx: HostContext) {
   });
   registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, StandupCard });
 
+  // The claim Linear reads (whether Standups draws a message): never throws into Linear, a failure answers false.
+  const claims = (message: ClaimedMessage) => {
+    try {
+      return !!conversation.registerMessage && !!sections(message);
+    } catch {
+      return false;
+    }
+  };
+
+  ctx.effect?.(() => {
+    window[CLAIMS_KEY] = claims;
+    notify();
+    return () => {
+      if (window[CLAIMS_KEY] === claims) delete window[CLAIMS_KEY];
+      notify();
+    };
+  });
 }

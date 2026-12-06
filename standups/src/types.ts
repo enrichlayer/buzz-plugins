@@ -6,18 +6,6 @@ import type { HostConversation, RelaySession, VisibleEvent } from "./standard/ho
 
 export type { HostChannel, HostMessage, HostProfile, RelaySession, VisibleEvent } from "./standard/host";
 
-/** What a standup's sections are read from: a message Buzz hands a renderer, or a relay event's channel and content. */
-export type SectionSource = Readonly<{
-  channelId: string;
-  content: string;
-  threadRootId?: string | undefined;
-  replyParentId?: string | undefined;
-  forward?: unknown;
-  diff?: unknown;
-  agentEnvelope?: unknown;
-  pluginRequest?: unknown;
-  audience?: string | undefined;
-}>;
 /** One titled part of a standup ("" before the first heading) and its lines. */
 export type Section = { title: string; lines: string[] };
 
