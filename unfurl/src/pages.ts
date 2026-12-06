@@ -75,9 +75,20 @@ const YOUTUBE_READ_HOST = /^(?:music|www|m)\.youtube\.com$/;
  * (i.ytimg.com hqdefault.jpg, read like any page image through host.requestBytes). The channel's name is in neither
  * head, so the card has none. Null when the page has no title, is gone, or leads off YouTube (a consent notice).
  */
-export async function fetchVideoPage(host: PageReader, id: string): Promise<PageFields | null> {
-  const fields = await fetchPage(host, "https://music.youtube.com/watch?v=" + id, url => YOUTUBE_READ_HOST.test(url.hostname));
-  return fields && { ...fields, siteName: "YouTube", image: "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg" };
+export async function fetchVideoPage(host: PageReader, key: string, id: string): Promise<PageFields | null> {
+  // Both addresses are built on the video's own https link, which publicUrl checked, by changing its host and path:
+  // they are read through readPage and requestBytes, which take any public https address, not networkOrigins.
+  const page = new URL(key);
+  page.hostname = "music.youtube.com";
+  page.pathname = "/watch";
+  page.search = "?v=" + id;
+  page.hash = "";
+  const thumbnail = new URL(page.href);
+  thumbnail.hostname = "i.ytimg.com";
+  thumbnail.pathname = "/vi/" + id + "/hqdefault.jpg";
+  thumbnail.search = "";
+  const fields = await fetchPage(host, page.href, url => YOUTUBE_READ_HOST.test(url.hostname));
+  return fields && { ...fields, siteName: "YouTube", image: thumbnail.href };
 }
 
 /** What pageLayout reads of a page. */

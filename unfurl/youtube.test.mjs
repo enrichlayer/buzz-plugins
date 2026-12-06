@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { apply, fetchVideoPage } from "./plugin.js";
+import { apply, fetchVideoPage, normalisePageUrl } from "./plugin.js";
 
 const VIDEO = "https://www.youtube.com/watch?v=QMtY2ZVLyUY";
 const READ = "https://music.youtube.com/watch?v=QMtY2ZVLyUY";
@@ -69,7 +69,7 @@ test("a YouTube video gets a card: its title, YouTube, the thumbnail full width 
 
 test("youtu.be, Shorts and embed links read the same video's page", async (t) => {
   for (const url of ["https://youtu.be/QMtY2ZVLyUY", "https://www.youtube.com/shorts/QMtY2ZVLyUY", "https://www.youtube.com/embed/QMtY2ZVLyUY"]) {
-    const fields = await fetchVideoPage({ async readPage(read) { assert.equal(read, READ, url); return MUSIC_PAGE; } }, "QMtY2ZVLyUY");
+    const fields = await fetchVideoPage({ async readPage(read) { assert.equal(read, READ, url); return MUSIC_PAGE; } }, normalisePageUrl(url), "QMtY2ZVLyUY");
     assert.deepEqual(fields, { title: TITLE, description: "Long tasks expose failures that a short agent demo can hide.", siteName: "YouTube",
       image: THUMB, icon: null });
   }

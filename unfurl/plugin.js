@@ -1063,12 +1063,21 @@ var YOUTUBE_READ_HOST = /^(?:music|www|m)\.youtube\.com$/;
 * (i.ytimg.com hqdefault.jpg, read like any page image through host.requestBytes). The channel's name is in neither
 * head, so the card has none. Null when the page has no title, is gone, or leads off YouTube (a consent notice).
 */
-async function fetchVideoPage(host, id) {
-	const fields = await fetchPage(host, "https://music.youtube.com/watch?v=" + id, (url) => YOUTUBE_READ_HOST.test(url.hostname));
+async function fetchVideoPage(host, key, id) {
+	const page = new URL(key);
+	page.hostname = "music.youtube.com";
+	page.pathname = "/watch";
+	page.search = "?v=" + id;
+	page.hash = "";
+	const thumbnail = new URL(page.href);
+	thumbnail.hostname = "i.ytimg.com";
+	thumbnail.pathname = "/vi/" + id + "/hqdefault.jpg";
+	thumbnail.search = "";
+	const fields = await fetchPage(host, page.href, (url) => YOUTUBE_READ_HOST.test(url.hostname));
 	return fields && {
 		...fields,
 		siteName: "YouTube",
-		image: "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg"
+		image: thumbnail.href
 	};
 }
 /** How a page's image sits on its card: full width below a large landscape image or a video, a square thumbnail otherwise. */
@@ -2119,7 +2128,7 @@ function createRuntime({ ctx, now, imageCache, store, pages, siteIcons, owners }
 				const reader = host();
 				if (!readsPages(reader)) throw new TypeError("host.readPage is not a function");
 				const videoId = youtubeId(key);
-				const fields = videoId === null ? await fetchPage(reader, key) : await fetchVideoPage(reader, videoId);
+				const fields = videoId === null ? await fetchPage(reader, key) : await fetchVideoPage(reader, key, videoId);
 				if (!fields) {
 					pages.set(key, {
 						url: key,

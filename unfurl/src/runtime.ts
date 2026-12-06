@@ -182,7 +182,7 @@ export function createRuntime({ ctx, now, imageCache, store, pages, siteIcons, o
         // Only registered where the host reads pages; a host that lost it fails here, as calling it did.
         if (!readsPages(reader)) throw new TypeError("host.readPage is not a function");
         const videoId = youtubeId(key);
-        const fields = videoId === null ? await fetchPage(reader, key) : await fetchVideoPage(reader, videoId);
+        const fields = videoId === null ? await fetchPage(reader, key) : await fetchVideoPage(reader, key, videoId);
         if (!fields) {
           pages.set(key, { url: key, missing: true, checkedAt: now() });
           return stored && !stored.missing ? undefined : { missing: true };
