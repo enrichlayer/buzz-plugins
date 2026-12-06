@@ -46,6 +46,9 @@ jobs:
       - run: npm run typecheck
       - run: npm run build:check
       - run: npm run sync:check
+      # Block's standards for Buzz plugins (AGENTS.md): nothing beyond shared/buzz-standards-baseline.json, and no
+      # baseline entry a fix made unnecessary. Prints the per-plugin table of what remains.
+      - run: npm run standards
       # The listed folders, plus every plugin built from TypeScript, so a converted plugin's tests run with no edit here.
       - run: |
           built=$(node scripts/build-plugins.mjs --list | grep -vxE 'alerts|enrich|hub|linear' | sed 's|$|/*.test.mjs|' || true)

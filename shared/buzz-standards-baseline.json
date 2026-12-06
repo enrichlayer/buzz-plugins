@@ -359,7 +359,8 @@
         "#ffffff": 14,
         "rgb(\u0001, \u0001, \u0001)": 2,
         "rgba(\u0001, \u0001, \u0001, \u0001)": 2,
-        "rgba(255, 0, 0, 0.1)": 1
+        "rgba(255, 0, 0, 0.1)": 1,
+        "white": 1
       },
       "fonts": {
         "font-family: \"EL Buzz Inter\", Inter, system-ui, sans-serif": 1,

@@ -237,6 +237,9 @@ const BODY_INSERT = new Set(["append", "appendChild", "prepend", "insertBefore",
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "fish", "env", "osascript", "python", "python3", "node", "perl", "ruby"]);
 const COLOUR = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch|hwb|color)\([^()]*\)/gi;
 const WHOLE_COLOUR = /^\s*(#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(?:rgba?|hsla?|oklch|oklab|lab|lch|hwb)\([^()]*\))\s*$/i;
+/** CSS's named colours (CSS Color 4), counted in colour properties only (color: white; fill: red). */
+const NAMED_COLOUR = new RegExp(`(?:^|[\\s,(])(${"aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen".replaceAll(" ", "|")})(?=$|[\\s,)!;])`, "gi");
+const CSS_COLOUR_PROPERTY = /^(color|background|background-color|background-image|border|border-(top|right|bottom|left|block|inline)(-(start|end))?|border(-(top|right|bottom|left))?-color|outline|outline-color|fill|stroke|stop-color|flood-color|lighting-color|caret-color|accent-color|column-rule|column-rule-color|text-decoration|text-decoration-color|text-emphasis-color|box-shadow|text-shadow|--[\w-]+)$/i;
 const COLOUR_PROPS = /^(color|background|backgroundColor|fill|stroke|borderColor|border|borderTop|borderBottom|borderLeft|borderRight|outline|outlineColor|boxShadow|textShadow|stopColor|caretColor|accentColor|textDecorationColor|floodColor|lightingColor)$/;
 const INSTRUCTIONS_LIMIT = 600;
 const LONG_CODE_LINE = 3000;
@@ -464,7 +467,7 @@ function versionBefore(a, b) {
 // ── Block's directory audit (block/buzz-plugins indexer/audit.ts, ported line for line) ─────────────────────────
 
 /** Block's flags for plugin.js: [{ code, detail, items }], the scan indexer/audit.ts scanPlugin runs. */
-export function blockAuditFlags(text, networkOrigins = []) {
+export function blockAuditFlags(text, networkOrigins = [], bytes = Buffer.byteLength(text, "utf8")) {
   const flags = [];
   const starts = lineStarts(text);
   const dynamic = [["eval(", /\beval\s*\(/g], ["new Function(", /\bnew\s+Function\s*\(/g], ["setTimeout with a string", /\bsetTimeout\s*\(\s*["'`]/g], ["setInterval with a string", /\bsetInterval\s*\(\s*["'`]/g]];
@@ -504,7 +507,6 @@ export function blockAuditFlags(text, networkOrigins = []) {
     else undeclared.set(url.origin, { key: url.origin, line: lineAt(starts, m.index), count: 1 });
   }
   if (undeclared.size) flags.push({ code: "undeclared-origin", items: [...undeclared.values()] });
-  const bytes = Buffer.byteLength(text, "utf8");
   if (bytes > SIZE_LIMIT_BYTES) flags.push({ code: "size", items: [{ key: `plugin.js is ${(bytes / 1024 / 1024).toFixed(2)} MiB`, line: 1, count: 1 }] });
   return flags;
 }
@@ -747,6 +749,7 @@ export function checkPlugin({ folder, manifest, code, sources = {} }, { exceptio
     if (!inArtwork) {
       const bare = withoutFallbacks(value);
       if (WHOLE_COLOUR.test(bare) || (COLOUR_PROPS.test(propertyName ?? "") && COLOUR.test(bare))) for (const m of bare.matchAll(COLOUR)) add("colours", m[0].toLowerCase(), at);
+      else if (COLOUR_PROPS.test(propertyName ?? "")) for (const m of bare.replace(/var\([^()]*\)/g, "").matchAll(NAMED_COLOUR)) add("colours", m[1].toLowerCase(), at);
       else for (const m of bare.matchAll(/\b(?:fill|stroke|stop-color|color)=["']\s*(#[0-9a-f]{3,8}\b|(?:rgba?|hsla?)\()/gi)) add("colours", m[1].toLowerCase(), at);
       COLOUR.lastIndex = 0;
     }
@@ -797,7 +800,11 @@ export function checkPlugin({ folder, manifest, code, sources = {} }, { exceptio
         if (decl.prop === "font-family" || decl.prop === "font") checkFontValue(decl.prop, decl.value, at);
         else if (/^--el-.*font/.test(decl.prop)) checkFontValue("font-family", decl.value, at);
         if (decl.prop === "position" && decl.value.trim() === "fixed") add("overlays", "position: fixed", at);
-        if (!artworkRule) for (const m of withoutFallbacks(decl.value).matchAll(COLOUR)) add("colours", m[0].toLowerCase(), at);
+        if (!artworkRule) {
+          const value = withoutFallbacks(decl.value);
+          for (const m of value.matchAll(COLOUR)) add("colours", m[0].toLowerCase(), at);
+          if (CSS_COLOUR_PROPERTY.test(decl.prop)) for (const m of value.replace(/var\([^()]*\)/g, "").matchAll(NAMED_COLOUR)) add("colours", m[1].toLowerCase(), at);
+        }
       }
     });
   }

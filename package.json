@@ -16,6 +16,7 @@
     "build": "node scripts/build-plugins.mjs",
     "build:check": "node scripts/build-plugins.mjs --check",
     "typecheck": "node scripts/typecheck.mjs",
+    "standards": "node scripts/buzz-standards.mjs",
     "new-plugin": "node scripts/new-plugin.mjs",
     "gen:api-types": "node scripts/gen-api-types.mjs"
   },

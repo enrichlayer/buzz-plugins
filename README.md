@@ -851,6 +851,15 @@ stylesheet from the el-lander design system. Run `npm run sync` after changing a
 raises that plugin's version (and EL Hub's list of latest versions) in `shared/versions.json` and
 the `VERSION` stamps. `npm run sync:check` fails if a copy or a stamp is stale. Only the command-line report uses `nostr-tools`.
 
+### Block's standards for Buzz plugins
+
+`npm run standards` checks every plugin folder against Block's own rules for Buzz plugins (block/buzz-app's plugin
+authoring guide and design registry; block/buzz-plugins' directory spec, audit and Verified review) and prints what
+each plugin still breaks. Violations from before the check are listed in `shared/buzz-standards-baseline.json`, which
+only shrinks: CI fails on anything new and on an entry a fix made unnecessary (`npm run standards -- --update` lowers
+it). The rules, their sources and the ratchet are in [AGENTS.md](AGENTS.md); what plugins share outside Buzz's API is
+in [docs/cross-plugin-contract.md](docs/cross-plugin-contract.md).
+
 ### Plugins written in TypeScript
 
 A plugin with `src/index.ts` (or `.tsx`) beside its `manifest.json` is built: `npm run build` (also part of
@@ -863,8 +872,8 @@ what its `src/` builds to. Enrich Layer is built this way; the other plugins mov
 ### Creating a new plugin
 
 `npm run new-plugin -- <folder> <id> "<Name>"` starts one from `template/`: TypeScript source with one page drawn
-like Buzz (its core CSS variables, its ui controls, dark mode via `data-color-mode`), a test, and a manifest with no
-host access and updates off by default. It is not released until it is added on purpose (versions, EL Hub's
+like Buzz (its core CSS variables, which carry light and dark, and its ui controls), a test, and a manifest with a
+`discovery` category, no host access and updates off by default. It is not released until it is added on purpose (versions, EL Hub's
 catalog, the managed policy): [docs/converting-a-plugin.md](docs/converting-a-plugin.md#new-plugins). Read the
 Design rules and Pitfalls in [AGENTS.md](AGENTS.md) first.
 
