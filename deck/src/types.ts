@@ -1,19 +1,8 @@
 // What el-deck's sidecars and processes send the plugin, as far as the plugin reads it. Each observation enters as JSON
 // (a sidecar frame or a process's output) and is read as one of these types: the shape its producer sends, which the
 // plugin checks field by field where it always did and trusts where it always did.
+import type { JsonObject } from "./standard/json";
 
-/**
- * A value of type T as JSON may hold it: at every depth any field may be missing or null, and lists may hold nulls.
- * Read with guards (text, number, list).
- */
-export type Loose<T> = T extends readonly (infer Item)[] ? Loose<Item>[] | null | undefined
-  : T extends object ? LooseObject<T> | null | undefined
-    : T | null | undefined;
-/** An object of type T as JSON may hold it: every field optional and Loose. */
-export type LooseObject<T> = { [K in keyof T]?: Loose<T[K]> };
-
-/** A JSON object whose fields are read, and checked, where they are used. */
-export type JsonObject = { readonly [field: string]: unknown };
 /** A daemon topic's observation (or another read's snapshot) as the Operator page holds it: when the source made it,
  * and the fields the page itself reads to judge its freshness. Each view reads it as its own topic's type. */
 export type Observation = JsonObject & {

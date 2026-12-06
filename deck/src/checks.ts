@@ -9,9 +9,10 @@ export const CHECK_KINDS: Readonly<Record<string, readonly [label: string, word:
 };
 /** The check shape a GitLab pipeline, job or bridge status is drawn with. */
 export function checkKind(status: unknown): string {
+  if (typeof status !== "string") return "unknown";
   if (status === "canceling") return "canceled";
   if (["created", "pending", "preparing", "waiting_for_resource", "scheduled"].includes(status)) return "pending";
-  return typeof status === "string" && Object.hasOwn(CHECK_KINDS, status) ? status : "unknown";
+  return Object.hasOwn(CHECK_KINDS, status) ? status : "unknown";
 }
 export const stageJobs = (stages: PipelineStage[] | null | undefined): PipelineJob[] => (Array.isArray(stages) ? stages : []).flatMap((stage) => Array.isArray(stage?.jobs) ? stage.jobs : []);
 export const downstreamOf = (pipeline: Pipeline | null | undefined): (DownstreamPipeline | null)[] => Array.isArray(pipeline?.downstream) ? pipeline.downstream : [];

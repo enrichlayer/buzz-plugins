@@ -1,7 +1,8 @@
 // The el-deck commands the Operator page runs: their reviewed argument lists, the saved GitLab project, and the dispatch
 // breaker with its independent readback.
 import type { DeckController } from "./controller";
-import { list, text } from "./values";
+import { list } from "./standard/json";
+import { text } from "./values";
 
 /** workbenchArgs' fields: a new session's issue and quotas, or an existing session with its command or submission. */
 export type WorkbenchOptions = Readonly<{
