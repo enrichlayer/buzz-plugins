@@ -3,27 +3,34 @@
 ## What it does
 
 Standups lets a team post daily check-ins and check-outs in one Buzz channel and see who has posted. A standup message
-in that channel is drawn as a card with its sections (Today, Since last update, Blockers), and a Standups page shows
-the team's status above the channel.
+in that channel is drawn as a card with its sections (Today, Since last update, Blockers). A Today panel beside the
+channel shows who has checked in and who has not, and a Standups page shows the team's status above the channel.
 
 ## How to use it
 
 1. Open **Standups** in Buzz search. If you have joined exactly one channel named `team-daily`, it is chosen for you;
    otherwise pick one under **Standups channel**.
-2. In that channel, the composer has **Check in**, **Check out** and **Team status**.
+2. In that channel, the composer has **Check in**, **Check out** and **Today**.
 3. **Check in** opens a form with Today, Since last update (optional) and Blockers. **No blockers** fills in "None".
    **Post to #channel** sends your answers as one Markdown message. The dialog closes once the relay has accepted it;
    if the relay refuses it or has not answered within 12 seconds, the dialog stays open with your answers and says it
    couldn't confirm delivery.
 4. **Check out** asks you to confirm, then posts "Checked out" to the channel.
-5. **Team status** opens the Standups page: how many people checked in and out, the reported blockers, and
+5. **Today** opens the Today panel beside the channel, so you stay in the chat. It shows the day, how many people
+   have checked in, and two lists: **Checked in**, in the order people checked in, with their check-in time (and
+   check-out time once they have checked out), and **Not yet**, by name. A warning mark next to a name means that
+   person reported a blocker; hover it to read it. Click someone who checked in to see their standup in the channel;
+   the panel stays open. Pressing **Today** again while the panel is open brings it forward. Where Buzz cannot open a
+   panel there, **Today** opens the Standups page instead.
+6. The Standups page (in Buzz search) shows how many people checked in and out, the reported blockers, and
    **View team** for each person's check-in and check-out times, with a search box. The channel is shown below, and
    once you have checked in, its **Check in** reads **Update standup**.
 
 Outside Vertical Int, the roster is the channel's members. A person's first standup of their local day (from the time
 zone in their Buzz profile, else yours) is their check-in, and their last "Checked out" message is their check-out. The
 roster reads up to 200 posts from the last 27 hours and refreshes every minute and when a new message arrives in the
-channel. Anyone with no post shows as **Not seen**.
+channel. Anyone with no post shows as **Not seen** on the page and under **Not yet** in the panel. The page and the
+panel read the same roster.
 
 In Vertical Int's `team-daily`, the roster comes from Control Panel through the `enrichlayer-standups` helper instead:
 the required team and its UTC day, refreshed every minute. Without the helper or access to Control Panel, the page says
@@ -47,14 +54,16 @@ key.
 
 The manifest asks for no network or file access. The plugin uses these Buzz services (`inject` in `src/index.ts`):
 
-- `react`: to draw the card, the composer actions, the check-in dialog and the page.
+- `react`: to draw the card, the composer actions, the check-in dialog, the page and the Today panel.
 - `conversation`: to draw standup messages as cards, add the composer actions, render Markdown and show the channel on
   the page.
 - `pages`: to add the Standups page.
 - `relay`: to list your channels, read the channel's recent posts and its members' profiles, and send your check-in
   and check-out messages.
-- `navigation`: to open the Standups page from **Team status**.
+- `navigation`: to open the Standups page from **Today** where the panel cannot open, and to show a standup in the
+  channel when you click someone in the Today panel.
 - `host`: to run the `standup-roster` command.
+- `panels`: to add the Today panel and open it beside the standups channel.
 
 ## What it stores and shares
 
@@ -76,9 +85,9 @@ repository:
 
 - `npm run build` builds `plugin.js`.
 - `npm run typecheck` checks the types.
-- `node --test standups/plugin.test.mjs standups/conversion.test.mjs daily.test.mjs` runs the tests: the first checks
-  the fixes since 1.1.3, the second pins what the plugin draws and does, and the third checks it with the Linear
-  plugin.
+- `node --test standups/today.test.mjs standups/plugin.test.mjs standups/conversion.test.mjs daily.test.mjs` runs the
+  tests: the first checks the Today action and panel, the second the fixes since 1.1.3, the third pins what the plugin
+  draws and does, and the fourth checks it with the Linear plugin.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
 
 `npm run export -- standups <dir>` writes this folder as a repository of its own, which builds the same `plugin.js`.
