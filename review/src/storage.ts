@@ -1,22 +1,18 @@
 // What this device remembers in localStorage: the files viewed in each diff, and each repository's local checkout.
 import { CHECKOUT_STORAGE, VIEWED_STORAGE } from "./constants";
-import { isObject } from "./visual-review/protocol";
+import { isPlainObject } from "./standard/json";
+import { readStoredJson, type KeyValueStorage } from "./standard/storage";
 
-export type KeyValueStorage = Pick<Storage, "getItem" | "setItem">;
 /** The files marked viewed in one diff: a review head in one scope, and the digest of the diff's text. */
 type ViewedScope = Readonly<{ scope: string; digest: string; files: readonly string[] }>;
 
-const isViewedScope = (entry: unknown): entry is ViewedScope => isObject(entry) &&
+const isViewedScope = (entry: unknown): entry is ViewedScope => isPlainObject(entry) &&
   typeof entry.scope === "string" && typeof entry.digest === "string" &&
   Array.isArray(entry.files) && entry.files.every((file) => typeof file === "string");
 
 function viewedScopes(storage: KeyValueStorage): ViewedScope[] {
-  try {
-    const value = JSON.parse(storage.getItem(VIEWED_STORAGE) ?? "[]");
-    return Array.isArray(value) ? value.filter(isViewedScope) : [];
-  } catch {
-    return [];
-  }
+  const value = readStoredJson(VIEWED_STORAGE, storage);
+  return Array.isArray(value) ? value.filter(isViewedScope) : [];
 }
 
 export function viewedFiles(storage: KeyValueStorage, scope: string, digest: string) {
@@ -34,12 +30,8 @@ export function markFileViewed(storage: KeyValueStorage, scope: string, digest: 
 
 /** Each repository's checkout directory, by repository address; the values are as stored, checked where read. */
 export function readCheckouts(): Record<string, unknown> {
-  try {
-    const value = JSON.parse(localStorage.getItem(CHECKOUT_STORAGE) ?? "{}");
-    return isObject(value) ? value : {};
-  } catch {
-    return {};
-  }
+  const value = readStoredJson(CHECKOUT_STORAGE);
+  return isPlainObject(value) ? value : {};
 }
 
 export function writeCheckout(repository: string, directory: string) {
