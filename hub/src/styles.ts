@@ -2,6 +2,16 @@
 // EL Hub's Buzz-native layer after them.
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 
+// The declarations Linear's page rules (Linear 1.11.0 and earlier: :root:root:root:root [data-el-page-stack],
+// [data-el-page-header], [data-el-button], unscoped) gave this plugin's own elements, which it showed while Linear was
+// installed. Linear scopes those rules to its own elements, so this plugin carries the ones that changed its look,
+// with Linear's specificity, matching only [data-el-hub] and what is inside it. Measured in headless Chrome: with these and
+// without Linear, every element of the plugin's test states computes as it did with Linear (light and dark).
+export const PAGE_RULES_CSS = `
+:root:root:root:root [data-el-page-stack]:where([data-el-hub], [data-el-hub] *) { gap: var(--space-4, 1rem); }
+:root:root:root:root [data-el-button]:where([data-el-hub], [data-el-hub] *) { cursor: pointer; }
+`;
+
 /*
  * Buzz-native look for EL Hub, layered after the pinned export (which stays untouched for its action
  * icons, focus rings and data-el-* hooks). Modelled on block/buzz-app v1.0.12-preview.4:
@@ -246,4 +256,4 @@ export const HUB_STYLES = BUZZ_COMPONENT_CSS
       [data-el-hub] [data-el-row-action] { flex-basis: auto; width: 100%; }
       [data-el-hub] li button { width: 100%; }
     }
-  ` + HUB_NATIVE_CSS;
+  ` + HUB_NATIVE_CSS + PAGE_RULES_CSS;
