@@ -33,3 +33,12 @@ export const PROVISION_CSS = `
   [data-el-provision] td:nth-child(n+4) { grid-column:1/-1; }
 }
 `;
+
+// The declarations Linear's page rules (Linear 1.11.0 and earlier: :root:root:root:root [data-el-page-stack],
+// [data-el-page-header], [data-el-button], unscoped) gave this plugin's own elements, which it showed while Linear was
+// installed. Linear scopes those rules to its own elements, so this plugin carries the ones that changed its look,
+// with Linear's specificity, matching only [data-el-provision] and what is inside it. Measured in headless Chrome: with these and
+// without Linear, every element of the plugin's test states computes as it did with Linear (light and dark).
+export const PAGE_RULES_CSS = `
+:root:root:root:root [data-el-page-stack]:where([data-el-provision], [data-el-provision] *) { gap: var(--space-4, 1rem); }
+`;

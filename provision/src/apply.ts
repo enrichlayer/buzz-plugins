@@ -4,7 +4,7 @@ import type { ComponentProps } from "react";
 import { nativeInvoke, provisionTeam, repairType } from "./native";
 import { messageOf } from "./standard/errors";
 import { fieldOf } from "./standard/json";
-import { BUZZ_COMPONENT_CSS, PROVISION_CSS } from "./styles";
+import { BUZZ_COMPONENT_CSS, PAGE_RULES_CSS, PROVISION_CSS } from "./styles";
 import { TEAM_SPEC, relayKey, resolveAgentType, targetFromSnapshot } from "./team";
 import type { ProvisionResult, ProvisionRow, Target, TeamRole } from "./types";
 
@@ -195,7 +195,7 @@ export function apply(ctx: Context) {
       return h(
         "section",
         { "data-el-provision": "", "data-el-page-stack": "", "aria-label": "Provision" },
-        h("style", null, PROVISION_CSS + BUZZ_COMPONENT_CSS),
+        h("style", null, PROVISION_CSS + BUZZ_COMPONENT_CSS + PAGE_RULES_CSS),
         h("header", { "data-el-page-header": "" }, h("div", null,
           h("h1", { "data-el-page-title": "" }, "Provision"),
           h("p", { "data-el-page-description": "" },
