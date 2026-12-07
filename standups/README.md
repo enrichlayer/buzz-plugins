@@ -56,7 +56,9 @@ channel, with the note "Channel members. The required roster from Control Panel 
 Control Panel once a minute and show its roster as soon as it answers. Posting works either way.
 
 **Linear issues** on a standup card lists the Linear issues it links to. When Enrich Layer's Linear plugin is
-installed, each one shows its preview, and issue keys written without a link are listed too. A link written as
+installed, each one shows its preview, and issue keys written without a link are listed too. Once you have added a
+Linear key there, an issue key typed in a standup (such as `GRO-1479`) is also a link to its issue in the card's text,
+with Linear's mark, when its prefix is one of your workspace's team keys; without the Linear plugin it stays text. A link written as
 `<url>`, which is what Buzz writes when someone removes a link's preview, is left out. Standups never needs a Linear
 key.
 

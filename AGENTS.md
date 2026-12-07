@@ -57,7 +57,9 @@ the template's sections, and its export builds the same `plugin.js` (`npm run sy
 Build every plugin to work on its own at runtime too:
 
 - **Each plugin works fully with every other plugin disabled, missing or failing.** Share code by copying it in (the
-  standard). Add no new runtime handoff between plugins (window slots, globals, events, storage, components).
+  standard). Add no new runtime handoff between plugins (window slots, globals, events, storage, components) without
+  the owner's decision, recorded in [docs/cross-plugin-contract.md](docs/cross-plugin-contract.md): the one added
+  since is Linear's workspace and team keys for Standups (2026-12-07), so a typed issue key is a link in a standup card.
 - **Isolation work is not a redesign.** Nothing a person sees changes for it. The existing handoffs that show one
   plugin's content inside another (Linear's issue preview in a standup card; Reviews' and Coding controls' panels in
   Deck's Work view) stay, as optional extras: the receiving plugin draws them inside an error boundary or try/catch,
@@ -68,7 +70,8 @@ Build every plugin to work on its own at runtime too:
 - **Each site's links: the look in one place, the data with its owner (separation of concerns).** el-unfurl owns how
   a link reads in a message, for every site: its short name and mark (Linear issues, Intercom conversations, GitLab
   merge requests and issues), read from the address alone, with no account. A plugin that holds a site's account adds
-  only what needs it: Linear draws issue cards, opens the issue panel and turns typed issue keys into links. The names
+  only what needs it: Linear draws issue cards, opens the issue panel and turns typed issue keys into links (in a
+  standup card Standups links them, with the workspace and team keys Linear shares). The names
   and marks live once in the standard (`short-links`, `link-marks`). A plugin carries a copy only where Buzz never
   calls el-unfurl, and says so in a comment: a standup card (Buzz's Markdown in a plugin's own card calls no link
   renderer) and Linear's key links (Linear makes that link itself). Do not move a site's short names or marks into

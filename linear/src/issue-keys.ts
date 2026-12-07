@@ -5,6 +5,11 @@
 // needs); nothing is read per issue key, and the issue itself loads only when opened. Without a Linear key, or on a
 // Buzz without registerInline, messages are drawn as before.
 //
+// The workspace's name and team keys, never the Linear key, are also put in a window slot for Standups
+// (standard/shared-slots.ts: TEAM_KEYS_KEY), which links the keys typed in a standup card with them: Buzz offers a
+// plugin's own card to no inline renderer, so Linear cannot link them there itself. The slot is emptied when the
+// Linear key goes or Linear is turned off, and is never filled on a Buzz without registerInline (nothing is read there).
+//
 // A link someone wrote to an issue is not drawn here: its short name and mark are el-unfurl's, in every message. A key
 // has no link until this plugin makes one, so Buzz never offers it to el-unfurl, and it is drawn here to look the same,
 // with the standard's copy of Linear's mark (standard/link-marks.ts).
@@ -16,7 +21,8 @@ import type { MouseEvent, ReactNode } from "react";
 import { linearQuery } from "./client";
 import { TEAM_KEYS } from "./queries";
 import type { LinearRuntime } from "./runtime";
-import { linearIssueReferenceFromUrl } from "./standard/linear-links";
+import { issueKeyRanges, linearIssueReferenceFromUrl } from "./standard/linear-links";
+import { INTEGRATION_CHANGED, TEAM_KEYS_KEY, type SharedTeamKeys } from "./standard/shared-slots";
 import { LINK_MARKS } from "./standard/link-marks";
 
 
@@ -25,11 +31,6 @@ type TeamKeys = { credential: string; workspace: string; keys: ReadonlySet<strin
 
 /** How long a team list is used before it is read again (new teams appear after this). */
 const TEAM_KEYS_FRESH_MS = 30 * 60 * 1000;
-/**
- * A key standing alone: not after a letter, digit, underscore, hyphen, dot, slash, @ or #, and not before a letter,
- * digit, underscore, hyphen or slash, or a dot or comma that continues a number (GRO-12.5). Team keys are upper case.
- */
-const BARE_KEY = /(?<![\p{L}\p{N}_\-./@#])([A-Z][A-Z0-9]{0,9})-(\d{1,9})(?![\p{L}\p{N}_\-/]|[.,]\p{N})/gu;
 /** A message's written Linear issue links (an address in its text), whose keys are not linked again. */
 const WRITTEN_LINK = /https:\/\/linear\.app\/[^\s<>()[\]"'`]+/gi;
 
@@ -43,15 +44,6 @@ function linkedKeys(message: string): ReadonlySet<string> {
     for (const old of writtenKeys.keys()) { if (writtenKeys.size <= 200) break; writtenKeys.delete(old); }
   }
   return keys;
-}
-
-/** The ranges of a text's bare issue keys whose team is one of `teams`, leaving out those in `skip`. */
-export function issueKeyRanges(text: string, teams: ReadonlySet<string>, skip: ReadonlySet<string> = new Set()) {
-  const ranges: { start: number; end: number }[] = [];
-  for (const match of text.matchAll(BARE_KEY)) {
-    if (teams.has(match[1]) && !skip.has(match[0])) ranges.push({ start: match.index, end: match.index + match[0].length });
-  }
-  return ranges;
 }
 
 /**
@@ -77,15 +69,29 @@ export function registerIssueKeys(rt: LinearRuntime): void {
   let known: TeamKeys | null = null;
   let loading: Promise<void> | null = null;
   let registered = false;
+  let shared: SharedTeamKeys | undefined;
+
+  /** Puts the workspace and its team keys in Standups' slot, or empties it; Standups is told only when they change. */
+  function share(teams: TeamKeys | null) {
+    const keys = teams ? [...teams.keys].sort() : [];
+    if (teams ? shared?.workspace === teams.workspace && shared.keys.join() === keys.join() : !shared) return;
+    if (teams) window[TEAM_KEYS_KEY] = shared = Object.freeze({ workspace: teams.workspace, keys: Object.freeze(keys) });
+    else {
+      if (window[TEAM_KEYS_KEY] === shared) delete window[TEAM_KEYS_KEY];
+      shared = undefined;
+    }
+    window.dispatchEvent(new window.Event(INTEGRATION_CHANGED));
+  }
 
   /** Reads the workspace and its team keys for the current Linear key; the renderer is registered once they are known. */
   function load() {
     const credential = rt.auth.key;
-    if (!credential) { known = null; return; }
+    if (!credential) { known = null; share(null); return; }
     if (loading) return;
     loading = linearQuery(rt.queryHost, credential, TEAM_KEYS, {}).then((data) => {
       if (credential !== rt.auth.key) return;
       known = { credential, workspace: data.organization.urlKey, keys: new Set(data.teams.nodes.map((team) => team.key)), at: Date.now() };
+      share(known);
       // Registering redraws every message Buzz shows (its inline text follows the registry), so they link at once.
       if (!registered) register();
     }, () => { /* Unreadable now: keys stay text, and the next message drawn after TEAM_KEYS_FRESH_MS asks again. */ })
@@ -126,6 +132,7 @@ export function registerIssueKeys(rt: LinearRuntime): void {
     });
   }
 
-  rt.keyListeners.add(() => { known = null; load(); });
+  rt.keyListeners.add(() => { known = null; share(null); load(); });
+  ctx.effect?.(() => () => share(null));
   load();
 }

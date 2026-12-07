@@ -37,6 +37,7 @@ Dispatched on `window` with `CustomEvent`; each listener is removed when its plu
 | Slot | Filled by | Read by | Value |
 |---|---|---|---|
 | `Symbol.for("enrichlayer.linear.preview.v1")` | Linear | Standups | Linear's issue preview component, which Standups draws Linear links with |
+| `Symbol.for("enrichlayer.linear.team-keys.v1")` | Linear, once it has read them with the person's Linear key | Standups | `{ workspace, keys }`: the Linear workspace's name as its issue links spell it and its teams' keys, never the Linear key. Standups links the issue keys typed in a standup card with them (Buzz offers a plugin's own card to no inline renderer, so Linear cannot). Added on the owner's decision (2026-12-07), after the rule against new handoffs |
 | `Symbol.for("enrichlayer.standups.claims.v1")` | Standups | Linear | whether Standups shows a message itself, so Linear adds no previews to it |
 
 ## Attributes on Buzz's root element

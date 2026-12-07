@@ -56,7 +56,8 @@ function harness(t: TestContext, { key = "lin_api_test", conversation }: { key?:
     for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, name);
   });
   const settle = () => React.act(async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0)); });
-  return { inline, requests, settle, render: (element: ReactElement) => React.act(async () => root.render(element)) };
+  return { inline, requests, settle, dispose: () => { for (const dispose of disposers.splice(0).reverse()) dispose(); },
+    render: (element: ReactElement) => React.act(async () => root.render(element)) };
 }
 
 /** The keys a message segment links, as Buzz would draw them. */
@@ -138,4 +139,36 @@ test("Buzz without registerInline: nothing changes and activation does not throw
   const registered: string[] = [];
   assert.doesNotThrow(() => harness(t, { conversation: { registerAccessory: (value: { id: string }) => registered.push(value.id), registerLinkPreview: (value: { id: string }) => registered.push(value.id) } }));
   assert.deepEqual(registered, ["linear-issue", "linear-mentions"]);
+});
+
+const TEAM_SLOT = Symbol.for("enrichlayer.linear.team-keys.v1");
+
+test("the workspace and its team keys go in Standups' slot once read, never the Linear key, and leave it when Linear is turned off", async (t) => {
+  const p = harness(t);
+  let told = 0;
+  window.addEventListener("enrichlayer.standups.integration.v1", () => { told++; });
+  assert.equal(Reflect.get(window, TEAM_SLOT), undefined, "empty until the team keys are read");
+  await p.settle();
+  const slot: unknown = Reflect.get(window, TEAM_SLOT);
+  assert.deepEqual(slot, { workspace: "el", keys: ["DES", "GRO"] });
+  assert.ok(Object.isFrozen(slot));
+  assert.doesNotMatch(JSON.stringify(slot), /lin_api/);
+  const filled = told;
+  assert.ok(filled > 0, "Standups is told when the slot fills");
+  p.dispose();
+  assert.equal(Reflect.get(window, TEAM_SLOT), undefined);
+  assert.ok(told > filled, "and when it empties");
+});
+
+test("the slot stays empty without a Linear key", async (t) => {
+  const p = harness(t, { key: "" });
+  await p.settle();
+  assert.equal(Reflect.get(window, TEAM_SLOT), undefined);
+});
+
+test("the slot stays empty on a Buzz without registerInline, where nothing is read", async (t) => {
+  const p = harness(t, { conversation: { registerAccessory() {}, registerLinkPreview() {} } });
+  await p.settle();
+  assert.equal(Reflect.get(window, TEAM_SLOT), undefined);
+  assert.deepEqual(p.requests, []);
 });

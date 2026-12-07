@@ -9,6 +9,24 @@ import { LinearMarkdown } from "./markdown-parser.js";
 export type { IssueReference } from "./linear-link-urls";
 export { issueIdFromUrl, linearIssueReferenceFromUrl } from "./linear-link-urls";
 
+/**
+ * A key standing alone: not after a letter, digit, underscore, hyphen, dot, slash, @ or #, and not before a letter,
+ * digit, underscore, hyphen or slash, or a dot or comma that continues a number (GRO-12.5). Team keys are upper case.
+ */
+const BARE_KEY = /(?<![\p{L}\p{N}_\-./@#])([A-Z][A-Z0-9]{0,9})-(\d{1,9})(?![\p{L}\p{N}_\-/]|[.,]\p{N})/gu;
+
+/**
+ * The ranges of a text's bare issue keys whose team is one of `teams`, leaving out those in `skip`: the keys Linear
+ * links in a message, and Standups in a card's text.
+ */
+export function issueKeyRanges(text: string, teams: ReadonlySet<string>, skip: ReadonlySet<string> = new Set()) {
+  const ranges: { start: number; end: number }[] = [];
+  for (const match of text.matchAll(BARE_KEY)) {
+    if (teams.has(match[1]) && !skip.has(match[0])) ranges.push({ start: match.index, end: match.index + match[0].length });
+  }
+  return ranges;
+}
+
 /** References in visible prose. Use the host's Markdown grammar for links and code. */
 export function linearMessageReferences(content: string): IssueReference[] {
   if (typeof content !== "string" || content.length > 100_000 || !/-\d/.test(content)) return [];

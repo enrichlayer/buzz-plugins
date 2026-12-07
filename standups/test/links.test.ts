@@ -178,6 +178,37 @@ test("a URL with parentheses is written as <url> inside the labelled link, keepi
   await shows("Answer (" + url + ");", "Answer ([Intercom #215467](<" + url + ">));");
 });
 
+const TEAM_SLOT = Symbol.for("enrichlayer.linear.team-keys.v1");
+/** Runs `run` with `value` in the slot the Linear plugin fills with its workspace and team keys. */
+async function withTeamSlot(value: unknown, run: () => Promise<void>) {
+  Reflect.set(window, TEAM_SLOT, value);
+  try { await run(); } finally { Reflect.deleteProperty(window, TEAM_SLOT); }
+}
+const KEY_URL = (key: string) => "https://linear.app/acme/issue/" + key;
+
+test("with Linear's workspace and team keys, an issue key typed in the card is a link to its issue", async () => {
+  await withTeamSlot({ workspace: "acme", keys: ["DES", "GRO"] }, async () => {
+    await shows("Following up about the API Playground GRO-1479", "Following up about the API Playground [GRO-1479](" + KEY_URL("GRO-1479") + ")");
+    await shows("GRO-1, (DES-2) and GRO-3.", "[GRO-1](" + KEY_URL("GRO-1") + "), ([DES-2](" + KEY_URL("DES-2") + ")) and [GRO-3](" + KEY_URL("GRO-3") + ").");
+    await shows("- Loops set up GRO-1449\n- **GRO-7** next", "- Loops set up [GRO-1449](" + KEY_URL("GRO-1449") + ")\n- **[GRO-7](" + KEY_URL("GRO-7") + ")** next");
+    // Not a team key of the workspace, lower case, part of a longer word, a path or a number: Linear's rule in messages.
+    for (const text of ["UTF-8, ISO-9001, ABC-12, gro-12, XGRO-12, GRO-12x, pre-GRO-12, a/GRO-12, GRO-12/b, GRO-12.5, #GRO-12"]) await shows(text, text);
+    // In code, in a link's own text, or inside an address, a key is not one.
+    for (const text of ["Run `GRO-12` now", "```\nGRO-12\n```", "See [GRO-12 notes](https://example.com/a)",
+      "See https://example.com/?q=GRO-12 and http://example.com/x?y=GRO-13"]) await shows(text, text);
+    // A key the message already links by address is not linked again; the link reads as its key as before.
+    await shows("GRO-2993 is " + ISSUE + ", GRO-5 is not", "GRO-2993 is [GRO-2993](" + ISSUE + "), [GRO-5](" + KEY_URL("GRO-5") + ") is not");
+  });
+});
+
+test("without Linear, or with anything unexpected in its slot, a typed key stays text and the card still draws", async () => {
+  await shows("Ship GRO-1479", "Ship GRO-1479");
+  for (const junk of [null, "acme", 7, {}, [], { workspace: "acme" }, { keys: ["GRO"] }, { workspace: "a/b", keys: ["GRO"] }, { workspace: "", keys: ["GRO"] },
+    { workspace: "acme", keys: "GRO" }, { workspace: "acme", keys: [7, "gro", "G R", null] }, () => ({ workspace: "acme", keys: ["GRO"] })]) {
+    await withTeamSlot(junk, () => shows("Ship GRO-1479 and " + ISSUE, "Ship GRO-1479 and [GRO-2993](" + ISSUE + ")"));
+  }
+});
+
 test("the message itself is not changed", async () => {
   const { message } = await card("Ship " + ISSUE);
   assert.equal(message.content, "**Today**\nShip " + ISSUE + "\n\n**Blockers**\nNone");

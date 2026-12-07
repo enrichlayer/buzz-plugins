@@ -6,13 +6,13 @@ import type { ChangeEvent, Dispatch, KeyboardEvent, ReactNode, SetStateAction, S
 import { deliver } from "./delivery";
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { linearMessageReferences } from "./standard/linear-links";
-import { shortenLinks } from "./short-links";
+import { linearIssueUrl, shortenLinks, teamKeysFrom } from "./short-links";
 import { createOwnPosts } from "./own-posts";
 import { FALLBACK_NOTE, rosterHook, rosterNotice, rosterTime } from "./roster";
 import type { RosterRow } from "./roster";
 import { CHECKED_OUT, fields, heading, isBlockersTitle, saysNoBlockers, standupSections } from "./sections";
 import type { ClaimedMessage } from "./standard/shared-slots";
-import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY } from "./standard/shared-slots";
+import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY, TEAM_KEYS_KEY } from "./standard/shared-slots";
 import { readStored, writeStored } from "./standard/storage";
 import { CSS, FROM_LINEAR_CSS, LINK_MARK_CSS, STANDUPS_NATIVE_CSS, TODAY_PANEL_CSS, styles } from "./styles";
 import { openToday, peoplePath, registerTodayPanel } from "./today-panel";
@@ -77,6 +77,10 @@ export function apply(ctx: HostContext) {
     // always inside PreviewBoundary, so a preview that fails leaves the key link Standups draws on its own.
     const slot = React.useSyncExternalStore(subscribe, () => window[PREVIEW_KEY]);
     const IssuePreview = typeof slot === "function" ? slot : undefined;
+    // Linear's workspace and team keys, from its other slot: with them an issue key typed in the card's text is a link
+    // to its issue (short-links.ts). Read as untrusted; without them, or with anything unexpected there, keys stay text.
+    const teamSlot: unknown = React.useSyncExternalStore(subscribe, () => window[TEAM_KEYS_KEY]);
+    const teams = React.useMemo(() => teamKeysFrom(teamSlot), [teamSlot]);
     const parts = sections(message);
     if (!parts) return message.content;
     // A link written <url> (Buzz's own "no preview", what removing a link's preview writes) is no reference.
@@ -87,8 +91,8 @@ export function apply(ctx: HostContext) {
     return h("div", { className: "el-daily", "data-el-standups": "", "data-el-plugin": "standups" }, h("article", { "aria-label": "Standup" },
       h("section", null, parts.map(({ title, lines }, i) => {
         // Linear issue, Intercom conversation and GitLab links read as their short names (short-links.ts), after their
-        // site's mark (LINK_MARK_CSS).
-        const content = shortenLinks(lines.join("\n").trim().replace(/^• +/gm,"- "));
+        // site's mark (LINK_MARK_CSS); with Linear's team keys, typed issue keys are links too.
+        const content = shortenLinks(lines.join("\n").trim().replace(/^• +/gm,"- "), teams && { ...teams, skip: linked });
         const blocked = isBlockersTitle(title) && content && !saysNoBlockers(content);
         return h("div", { key: i, className: blocked ? "el-blocked" : "" },
           title && h("strong", { className: "el-caption" }, title),
@@ -99,7 +103,7 @@ export function apply(ctx: HostContext) {
         h("strong", { className: "el-caption" }, title),
         disclosure(expanded, toggle, title, expanded ? " ▴" : " ▾"),
         h("div", null, issues.map(({ id, workspace }) => {
-          const url = workspace && "https://linear.app/" + workspace + "/issue/" + id;
+          const url = workspace && linearIssueUrl(workspace, id);
           return h("div", { key: workspace + "/" + id, className: "el-ticket" },
             IssuePreview && h(PreviewBoundary, null, h(IssuePreview, { id, workspaces: [workspace ?? null], open })),
             url ? h("a", { href: url, "data-el-standups-issue": "", target: "_blank", rel: "noopener noreferrer",

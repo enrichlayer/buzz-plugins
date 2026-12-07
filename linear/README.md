@@ -11,7 +11,8 @@ shows a link to a Linear issue in a message as the issue's key with Linear's mar
 Once you have added a Linear key, an issue key written in a message (such as `GRO-9399`) becomes a link to that issue
 when its prefix is one of your workspace's team keys, with Linear's mark before it; it opens beside the conversation
 like a Linear link, though a right click shows your system's link menu rather than Buzz's. Keys in code, inside links, or part of a longer word are
-left as they are.
+left as they are. In a standup card the Standups plugin links the same keys, with your workspace's name and team keys,
+which this plugin shares with it.
 
 In the channels your team's defaults name (EL Hub, `linear.quietChannels`, such as a daily channel where people
 already discuss the issues), Linear draws no issue preview cards under messages. Key links, the panel and the Linear
@@ -95,6 +96,9 @@ It reads, and never writes, EL Hub's `enrichlayer.team-defaults.v1` for the chan
 For the browser session it records whether the live issue read succeeded under `el.readiness.v1:linear:<relay scope>`
 in sessionStorage, which EL Hub reads. Everything else it reads from Linear (issues, comments, previews, search
 results) stays in memory while the plugin runs.
+
+While it runs it shares two things with the Standups plugin in this Buzz window, never your key: its issue preview,
+which a standup card draws, and your workspace's name and team keys, with which the card links typed issue keys.
 
 It sends your key and requests to Linear only. Ask agent sends the messages you write to your own agent, in your DM
 with it, and the Linear tools give your agent what they read from Linear (issues, teams, labels, projects, and the

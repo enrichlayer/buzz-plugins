@@ -9,9 +9,35 @@
 // the same names and marks (standard/short-links.ts, standard/link-marks.ts), and looks the same with el-unfurl off
 // (AGENTS.md, Each site's links). The marks are drawn by the card's stylesheet (LINK_MARK_CSS in styles.ts), since
 // the card gives Buzz text, not elements.
+//
+// An issue key typed without a link (GRO-1479) reads as a link to its issue too, when the Linear plugin has put its
+// workspace's name and team keys in its window slot (standard/shared-slots.ts: TEAM_KEYS_KEY): an address needs the
+// workspace, and only a team's key is an issue key (UTF-8 is not), both of which take a Linear account to know. In
+// messages Linear links those keys itself; Buzz offers a plugin's own card to no inline renderer, so here the card
+// does, by the same rule (standard/linear-links.ts: issueKeyRanges). Without Linear the keys stay text.
 import type { MarkdownNode } from "./standard/markdown-parser.js";
 import { LinearMarkdown } from "./standard/markdown-parser.js";
+import { fieldOf } from "./standard/json";
+import { issueKeyRanges } from "./standard/linear-links";
 import { shortLink } from "./standard/short-links";
+
+/** The address of a Linear issue in a workspace. */
+export const linearIssueUrl = (workspace: string, id: string) => "https://linear.app/" + workspace + "/issue/" + id;
+
+/** A workspace and its team keys, for linking the issue keys typed in a card. */
+export type TeamKeys = Readonly<{ workspace: string; teams: ReadonlySet<string> }>;
+
+/**
+ * Linear's workspace and team keys as its window slot holds them, or undefined for anything else: the slot is
+ * another plugin's, so only a workspace name that can stand in an address and keys shaped like team keys are taken.
+ */
+export function teamKeysFrom(slot: unknown): TeamKeys | undefined {
+  const workspace = fieldOf(slot, "workspace"), keys = fieldOf(slot, "keys");
+  if (typeof workspace !== "string" || !/^[a-z0-9_-]{1,100}$/i.test(workspace) || !Array.isArray(keys) || keys.length > 1000) return;
+  const teams = new Set<string>();
+  for (const key of keys) if (typeof key === "string" && /^[A-Z][A-Z0-9]{0,9}$/.test(key)) teams.add(key);
+  return teams.size ? { workspace, teams } : undefined;
+}
 
 /** The short name a link reads as in a card, or undefined to keep its text. */
 export const shortLinkName = (url: string): string | undefined => shortLink(url)?.name;
@@ -54,9 +80,13 @@ function bareUrls(content: string, from: number, to: number): { start: number; u
  * The Markdown a card draws: content with each Linear issue, Intercom conversation and GitLab link that reads as its URL
  * (a bare URL, a <url>, or a link labelled with its own URL) written as that link labelled with its short name. Links
  * labelled otherwise, link references, code spans and code blocks are kept as written.
+ *
+ * With `keys` (Linear's workspace and team keys, and the keys the message already links by address, which are not
+ * linked again), an issue key typed in the text is written as a link to its issue, labelled with the key. A key
+ * inside an address, a link, or code is not one.
  */
-export function shortenLinks(content: string): string {
-  if (!content.includes("https://")) return content;
+export function shortenLinks(content: string, keys?: TeamKeys & Readonly<{ skip: ReadonlySet<string> }>): string {
+  if (!keys && !content.includes("https://")) return content;
   const edits: { start: number; end: number; text: string }[] = [];
   const visit = (node: MarkdownNode, depth: number) => {
     if (depth > 100) return;
@@ -79,6 +109,15 @@ export function shortenLinks(content: string): string {
       for (const { start: at, url } of bareUrls(content, start, end)) {
         const name = shortLinkName(url);
         if (name) edits.push({ start: at, end: at + url.length, text: labelled(name, url) });
+      }
+      if (keys) {
+        // Whole addresses, of any scheme: a key in one belongs to the address.
+        const addresses = [...node.value.matchAll(/[a-z][a-z\d+.-]*:\/\/[^\s<]+/gi)].map((match) => ({ from: match.index, to: match.index + match[0].length }));
+        for (const range of issueKeyRanges(node.value, keys.teams, keys.skip)) {
+          if (addresses.some(({ from, to }) => range.start < to && range.end > from)) continue;
+          const key = node.value.slice(range.start, range.end);
+          edits.push({ start: start + range.start, end: start + range.end, text: labelled(key, linearIssueUrl(keys.workspace, key)) });
+        }
       }
       return;
     }
