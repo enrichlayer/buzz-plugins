@@ -4,8 +4,8 @@
 // every other plugin's previews. One-time and signed links get no card, since every viewer's client would fetch
 // them. Posts, pages and site icons are remembered in local storage and their images, downscaled, in the Cache API,
 // so a card seen before paints in its first frame. A person can make channels quiet (no cards while that channel is
-// open, the team default from EL Hub applying where they have not chosen), and Intercom conversation and GitLab merge
-// request and issue links read as short names in every message (Linear's links are the Linear plugin's).
+// open, the team default from EL Hub applying where they have not chosen), and Linear issue, Intercom conversation
+// and GitLab merge request and issue links read as short names in every message.
 
 export {
   POST_STORE_KEY, MAX_STORED_POSTS, MAX_STORE_CHARS, MAX_IMAGE_CACHE_BYTES, REFRESH_AFTER_MS, MAX_POST_AGE_MS,
@@ -15,7 +15,8 @@ export {
 export {
   QUIET_STORE_KEY, MAX_QUIET_CHOICES, MAX_QUIET_COMMUNITIES, MAX_QUIET_STORE_CHARS, TEAM_DEFAULTS_KEY, TEAM_DEFAULTS_EVENT,
 } from "./constants";
-export { BUILT_IN_SITE_ICONS, LINK_MARKS, builtInSiteIconHost } from "./site-icons";
+export { BUILT_IN_SITE_ICONS, builtInSiteIconHost } from "./site-icons";
+export { LINK_MARKS } from "./standard/link-marks";
 export { shortLinkName } from "./short-links";
 export { readQuietChoices, readTeamQuietChannels } from "./quiet";
 export { HIDDEN_STORE_KEY, MAX_HIDDEN_CARDS } from "./constants";

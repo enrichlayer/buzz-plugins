@@ -22,8 +22,8 @@ const TRACKING_PARAM = /^(?:utm_\w+|fbclid|gclid|dclid|gbraid|wbraid|msclkid|ycl
 /** Names that resolve only inside a network: the host refuses private addresses, but a name on a VPN can resolve publicly. */
 const LOCAL_NAME = /(?:^|\.)(?:localhost|local|internal|intranet|lan|home|corp|home\.arpa|test|example|invalid|onion)$/i;
 /**
- * Sites another plugin owns, which get no page card: Linear's links are the Linear plugin's (its issue card and short
- * name), so with Linear off a Linear link stays an ordinary link; its pages are behind a sign-in anyway.
+ * Sites whose card another plugin draws, which get no page card: a Linear issue's card needs a Linear account, so it is
+ * the Linear plugin's (el-unfurl draws only the link's short name and mark); Linear's pages are behind a sign-in anyway.
  */
 const OWNED_BY_A_PLUGIN = /(?:^|\.)linear\.app$/i;
 /** Links to files rather than pages: no head to read. */
@@ -85,7 +85,7 @@ export function oneTimeLink(url: URL): boolean {
   });
 }
 
-/** Whether the generic card may preview `value`: an https page on a public name that is not an X post, a one-time link or a site another plugin owns (Linear). */
+/** Whether the generic card may preview `value`: an https page on a public name that is not an X post, a one-time link or a site whose card another plugin draws (Linear). */
 export function previewsPage(value: unknown): boolean {
   if (postId(value) !== null) return false;
   const key = normalisePageUrl(value);

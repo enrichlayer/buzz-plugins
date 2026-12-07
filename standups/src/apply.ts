@@ -14,7 +14,7 @@ import { CHECKED_OUT, fields, heading, isBlockersTitle, saysNoBlockers, standupS
 import type { ClaimedMessage } from "./standard/shared-slots";
 import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY } from "./standard/shared-slots";
 import { readStored, writeStored } from "./standard/storage";
-import { CSS, FROM_LINEAR_CSS, STANDUPS_NATIVE_CSS, TODAY_PANEL_CSS, styles } from "./styles";
+import { CSS, FROM_LINEAR_CSS, LINK_MARK_CSS, STANDUPS_NATIVE_CSS, TODAY_PANEL_CSS, styles } from "./styles";
 import { openToday, peoplePath, registerTodayPanel } from "./today-panel";
 import type { CheckInStatus, HostChannel, HostContext, RelaySession } from "./types";
 import { listIncludes } from "./types";
@@ -28,7 +28,7 @@ export function apply(ctx: HostContext) {
   const {createElement:h,useEffect,useState,useRef} = React;
   const conversation = ctx.conversation;
   const sheet = document.createElement("style");
-  sheet.textContent = FROM_LINEAR_CSS + CSS + BUZZ_COMPONENT_CSS + STANDUPS_NATIVE_CSS + TODAY_PANEL_CSS;
+  sheet.textContent = FROM_LINEAR_CSS + CSS + BUZZ_COMPONENT_CSS + STANDUPS_NATIVE_CSS + TODAY_PANEL_CSS + LINK_MARK_CSS;
   document.head.appendChild(sheet);
   ctx.effect?.(() => () => sheet.remove());
   const ownPosts = createOwnPosts();
@@ -86,7 +86,8 @@ export function apply(ctx: HostContext) {
     const title = "Linear issues";
     return h("div", { className: "el-daily", "data-el-standups": "", "data-el-plugin": "standups" }, h("article", { "aria-label": "Standup" },
       h("section", null, parts.map(({ title, lines }, i) => {
-        // Linear issue and Intercom conversation links read as their short names (short-links.ts).
+        // Linear issue, Intercom conversation and GitLab links read as their short names (short-links.ts), after their
+        // site's mark (LINK_MARK_CSS).
         const content = shortenLinks(lines.join("\n").trim().replace(/^• +/gm,"- "));
         const blocked = isBlockersTitle(title) && content && !saysNoBlockers(content);
         return h("div", { key: i, className: blocked ? "el-blocked" : "" },

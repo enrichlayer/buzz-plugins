@@ -5,9 +5,8 @@
 Linear brings your Linear issues into Buzz. It adds a Linear page with your issues or a team's as a list or a board,
 a search, and each issue in full. In conversations it previews Linear issue links and the issue keys a message
 mentions (such as `GRO-12`), and opens a Linear link in a panel beside the conversation. A "Linear · For you" card in
-Buzz's sidebar lists your assigned issues that changed since you last caught up. In any message, a link to a Linear
-issue reads as the issue's key with Linear's mark (such as `GRO-1476`), with or without a Linear key, and opens, copies
-and shows its address like any other Buzz link.
+Buzz's sidebar lists your assigned issues that changed since you last caught up. The el-unfurl plugin, not this one,
+shows a link to a Linear issue in a message as the issue's key with Linear's mark (such as `GRO-1476`).
 
 Once you have added a Linear key, an issue key written in a message (such as `GRO-9399`) becomes a link to that issue
 when its prefix is one of your workspace's team keys, with Linear's mark before it; it opens beside the conversation
@@ -70,7 +69,7 @@ The plugin uses these Buzz services (`inject` in `src/index.ts`):
   Ask agent.
 - `agents`: to give your local agents the Linear tools and their instructions, and to list the agents running here.
 - `navigation`: to open a review or a message that links an issue, and your DM with an agent.
-- `conversation`: to show Linear issue links and keys as links with Linear's mark, to preview them in messages, to show
+- `conversation`: to show issue keys as links with Linear's mark, to preview Linear links and keys in messages, to show
   your DM thread in the Ask agent tab, and to send your first message there.
 
 It also asks Buzz for two optional services when they are there: notices, to ask you to Allow each change an agent
@@ -119,4 +118,4 @@ repository:
 
 `src/standard/` is a copy of the repository's standard (`shared/standard/`), written by `npm run sync`: edit the
 source there, never the copy. This plugin carries the core files and the optional `buzz-components`,
-`markdown-parser`, `linear-links` and `shared-slots` modules, listed in `src/standard.json`.
+`markdown-parser`, `linear-links`, `link-marks` and `shared-slots` modules, listed in `src/standard.json`.

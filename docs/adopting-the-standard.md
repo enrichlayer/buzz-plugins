@@ -43,6 +43,8 @@ If the plugin needs optional modules, list them in `<plugin>/src/standard.json`:
 | `markdown-parser` | has its own `markdown-parser.js` and `markdown-parser.d.ts` (linear, standups) |
 | `linear-link-urls` | only needs to recognise a linear.app issue link (unfurl); needs nothing |
 | `linear-links` | has Linear's issue link rules in `links.ts` (linear, standups); needs `markdown-parser` and `linear-link-urls` |
+| `link-marks` | draws the mark of Linear, Intercom or GitLab before a link (linear, standups, unfurl); needs nothing |
+| `short-links` | shows Linear, Intercom or GitLab links as short names (standups, unfurl); needs `link-marks` and `linear-link-urls` |
 | `shared-slots` | has `shared-slots.ts`, the window slots Linear and Standups share (linear, standups) |
 
 Then run `npm run sync`. It writes `<plugin>/src/standard/` (each file headed "Copied from shared/standard/...";

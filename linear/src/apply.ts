@@ -1,6 +1,6 @@
 // apply(ctx): everything the plugin adds to Buzz, in this order: its stylesheet (inserted once), the Ask agent tools
 // and their confirmation notices, the saved views' sync, the credential helper's discovery, the link previews and
-// message accessory, bare issue keys linked, issue links drawn as their keys, the Linear page with its list, board and search, the issue panel, and the For you sidebar card.
+// message accessory, bare issue keys linked, the Linear page with its list, board and search, the issue panel, and the For you sidebar card.
 // The activation's shared state is one runtime (runtime.ts) every module takes.
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { createAgentPanel } from "./agent-panel";
@@ -13,7 +13,6 @@ import type { HostContext } from "./host-ui";
 import { createIssueBoard } from "./issue-board";
 import { createIssueDetail } from "./issue-detail";
 import { registerIssueKeys } from "./issue-keys";
-import { registerIssueLinks } from "./issue-links";
 import { createIssueList } from "./issue-list";
 import { createKeyForm } from "./key-form";
 import { createLinearPage, readPanelUi } from "./linear-page";
@@ -52,7 +51,6 @@ export function apply(ctx: HostContext): void {
 
   registerPreviews(rt);
   registerIssueKeys(rt);
-  registerIssueLinks(rt);
   ctx.pages.register({
     id: "issues",
     title: "Linear",

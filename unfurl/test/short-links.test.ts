@@ -1,6 +1,5 @@
-// Short link names (src/short-links.ts): Intercom conversation and gitlab.com merge request and issue
-// links read as short names through Buzz's ctx.conversation.registerLink, and Buzz keeps the anchor. Taken over from
-// Linear's issue-link tests (linear/issue-links.test.mjs). The host below draws a registered link as Buzz does
+// Short link names (src/short-links.ts): Linear issue, Intercom conversation and gitlab.com merge request and issue
+// links read as short names through Buzz's ctx.conversation.registerLink, and Buzz keeps the anchor. The host below draws a registered link as Buzz does
 // (block/buzz-app v1.0.12-preview.5 src/features/conversation/MessageLink.tsx:361-400, resolveMatch in
 // src/plugins/contributions.ts:15-46): the lowest order among matching renderers wins, ties to the lower key
 // (`<plugin id>/<renderer id>`); the winner's component is drawn inside Buzz's own <a href title=url class=className>.
@@ -82,8 +81,8 @@ const buzzGitHub: Entry = { key: "buzz.github/pull", order: -1, className: "buzz
 /** Enrich Layer's (enrich/src/message-links.ts): profiles and company websites, at 50. */
 const enrichLinks: Entry = { key: "enrichlayer.enrich/enrich-links", matches: (url: string) => webLinkKey(url) !== null, order: 50,
   className: "el-enrich-link", component: ({ url }: CardProps) => `${url} [Enrich]` };
-/** The Linear plugin's own issue links (linear/src/issue-links.ts), at the default band: Linear owns Linear's links. */
-const linearLinks: Entry = { key: "enrichlayer.linear/linear-issue-links", matches: (url: string) => /^https:\/\/linear\.app\/[^/]+\/issue\//.test(url),
+/** Linear 1.11's own issue links, at the default band: a teammate still on it keeps the same look, drawn by Linear. */
+const oldLinearLinks: Entry = { key: "enrichlayer.linear/linear-issue-links", matches: (url: string) => /^https:\/\/linear\.app\/[^/]+\/issue\//.test(url),
   className: "el-linear-link", component: () => "GRO-1476" };
 
 /** A link as Buzz's MessageLink draws it: its anchor around the winning renderer's drawing. */
@@ -96,12 +95,12 @@ function HostLink({ url, renderers, written = "bare", interactive = true }: { ur
 }
 const withKeys = (links: readonly Registered[]): Entry[] => links.map((link) => ({ ...link, key: `enrichlayer.unfurl/${link.id}` }));
 
-test("registers one link renderer: the default band for Intercom, -1 for GitLab", (t) => {
+test("registers one link renderer: the default band for Linear and Intercom, -1 for GitLab", (t) => {
   const { registered } = harness(t);
   assert.equal(registered.links.length, 1);
   const [link] = registered.links;
   assert.deepEqual([link.id, link.className], ["short-links", "el-unfurl-link"]);
-  assert.deepEqual([INTERCOM, MERGE_REQUEST, GITLAB_ISSUE].map(link.order), [0, -1, -1]);
+  assert.deepEqual([ISSUE, INTERCOM, MERGE_REQUEST, GITLAB_ISSUE].map(link.order), [0, 0, -1, -1]);
 });
 
 test("Intercom conversation links in the shapes Standups reads, and no other Intercom page", (t) => {
@@ -131,15 +130,17 @@ test("Intercom conversation links in the shapes Standups reads, and no other Int
   assert.deepEqual(other.map(link.matches), other.map(() => false));
 });
 
-test("Linear's links are Linear's: el-unfurl names none of them, so with Linear off they are ordinary links", (t) => {
+test("Linear issue links read as the issue's key, with or without the Linear plugin; no other Linear page", (t) => {
   const [link] = harness(t).registered.links;
   const matching = [ISSUE, "https://linear.app/el/issue/GRO-1476", "https://linear.app/el/issue/gro-1476/x?y=1#comment-1",
     "https://linear.app/el/issue/GRO-1476/fix-it."];
-  for (const url of matching) assert.equal(shortLinkName(url), null, url);
+  for (const url of matching) assert.equal(shortLinkName(url), "GRO-1476", url);
+  assert.deepEqual(matching.map(link.matches), matching.map(() => true));
   const other = ["https://linear.app/el/project/sitemap-abc", "https://linear.app/el/document/notes-123", "https://linear.app/el/view/mine-1",
     "https://linear.app/el/team/GRO/active", "https://linear.app/el/settings", "https://linear.app/el/issue/GRO-1476.",
     "http://linear.app/el/issue/GRO-1476", "https://example.com/el/issue/GRO-1476"];
-  assert.deepEqual([...matching, ...other].map(link.matches), [...matching, ...other].map(() => false));
+  for (const url of other) assert.equal(shortLinkName(url), null, url);
+  assert.deepEqual(other.map(link.matches), other.map(() => false));
 });
 
 test("gitlab.com merge requests read as group/project!n and issues as group/project#n; nothing else on GitLab", (t) => {
@@ -181,7 +182,7 @@ test("each short link reads as its name after its site's mark, in the link's col
     + 'width="1em" height="1em" fill="currentColor" aria-hidden="true" focusable="false"><path d="' + LINK_MARKS.intercom
     + '" fill-rule="evenodd"></path></svg>I</span>ntercom #215467</span>');
   assert.equal(anchor.querySelectorAll("a, button, input, [tabindex], [role]").length, 0);
-  for (const [url, site, text] of [[MERGE_REQUEST, "gitlab", "vertical-int/plausible!12"]] as const) {
+  for (const [url, site, text] of [[ISSUE, "linear", "GRO-1476"], [MERGE_REQUEST, "gitlab", "vertical-int/plausible!12"]] as const) {
     await render(h("p", null, h(HostLink, { url, renderers })));
     assert.equal(present(document.querySelector<HTMLElement>("p")).textContent, text);
     assert.equal(present(document.querySelector<HTMLElement>("path")).getAttribute("d"), LINK_MARKS[site]);
@@ -202,10 +203,10 @@ test("bare, <url>, labelled and composer links all read as the short name", asyn
     [["A", "Intercom #215467"], ["A", "Intercom #215467"], ["A", "Intercom #215467"], ["SPAN", "vertical-int/infrastructure#7"]]);
 });
 
-test("beside Buzz's Links and GitHub, Enrich Layer and Linear's own: each link goes to the renderer it should", (t) => {
+test("beside Buzz's Links and GitHub and Enrich Layer: each link goes to the renderer it should", (t) => {
   const { registered } = harness(t);
   const ours = withKeys(registered.links);
-  const all = [buzzLinks, buzzGitHub, enrichLinks, linearLinks, ...ours];
+  const all = [buzzLinks, buzzGitHub, enrichLinks, ...ours];
   const winner = (renderers: readonly Entry[], url: string) => resolveMatch(renderers, url)?.key;
   // Intercom: a web link to Buzz (100) and a company website to Enrich Layer (50); ours at 0.
   assert.equal(winner(all, INTERCOM), "enrichlayer.unfurl/short-links");
@@ -213,11 +214,12 @@ test("beside Buzz's Links and GitHub, Enrich Layer and Linear's own: each link g
   assert.equal(winner(all, MERGE_REQUEST), "enrichlayer.unfurl/short-links");
   assert.equal(winner(all, GITLAB_ISSUE), "enrichlayer.unfurl/short-links");
   assert.equal(winner(all, "https://gitlab.com/vertical-int/plausible/-/pipelines/12"), "buzz.links/links");
-  // Linear: its own plugin draws its issue links. With Linear off (or missing), el-unfurl claims none of them: the link
-  // is Buzz's (or Enrich Layer's, a company website, when it is installed).
-  assert.equal(winner(all, ISSUE), "enrichlayer.linear/linear-issue-links");
-  assert.equal(winner([buzzLinks, enrichLinks, ...ours], ISSUE), "enrichlayer.enrich/enrich-links");
-  assert.equal(winner([buzzLinks, ...ours], ISSUE), "buzz.links/links");
+  // Linear: a web link to Buzz (100) and a company website to Enrich Layer (50); ours at 0, whether or not the Linear
+  // plugin runs (it draws no written links). Beside Linear 1.11, which drew them itself at 0, Linear's key wins the
+  // tie: the same key and mark, drawn once.
+  assert.equal(winner(all, ISSUE), "enrichlayer.unfurl/short-links");
+  assert.equal(winner([buzzLinks, ...ours], ISSUE), "enrichlayer.unfurl/short-links");
+  assert.equal(winner([...all, oldLinearLinks], ISSUE), "enrichlayer.linear/linear-issue-links");
   // GitHub stays with Buzz's GitHub renderer, and any other page with Buzz or Enrich Layer.
   assert.equal(winner(all, "https://github.com/acme/api/pull/12"), "buzz.github/pull");
   assert.equal(winner(all, "https://news.example.org/story"), "enrichlayer.enrich/enrich-links");

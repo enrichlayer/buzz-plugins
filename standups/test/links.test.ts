@@ -1,6 +1,7 @@
 // Short link names in a standup card (src/short-links.ts), driven through the built plugin.js: Linear issue links read
-// as their key and Intercom conversation links as "Intercom #<id>", written as labelled links to the same URL in the
-// Markdown the card hands Buzz's renderer. The message, the Linear issues list and the check-in dialog are unchanged.
+// as their key, Intercom conversation links as "Intercom #<id>" and gitlab.com merge request and issue links as
+// group/project!n and group/project#n, written as labelled links to the same URL in the Markdown the card hands Buzz's
+// renderer, and the card's stylesheet draws each site's mark before them. The message, the Linear issues list and the check-in dialog are unchanged.
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { JSDOM } from "jsdom";
@@ -92,7 +93,31 @@ test("an Intercom conversation link reads as Intercom #<id>, on each app host an
   for (const url of shapes) await shows("Answer " + url, "Answer [Intercom #215467](" + url + ")");
 });
 
-test("other Linear and Intercom links, and other sites, keep their text", async () => {
+test("a gitlab.com merge request reads as group/project!n and an issue as group/project#n, as in messages", async () => {
+  const mr = "https://gitlab.com/vertical-int/enrich-layer/el-lander/-/merge_requests/2771";
+  await shows("Fix the conflicts: " + mr, "Fix the conflicts: [vertical-int/el-lander!2771](" + mr + ")");
+  await shows("See " + mr + "#note_99.", "See [vertical-int/el-lander!2771](" + mr + "#note_99).");
+  const issue = "https://gitlab.com/vertical-int/infrastructure/-/issues/7";
+  await shows("Then <" + issue + ">", "Then [vertical-int/infrastructure#7](" + issue + ")");
+});
+
+test("the card's stylesheet draws each site's mark before its links in the card's text, in the link's colour", () => {
+  const sheet = present(document.head.querySelector("style")).textContent ?? "";
+  for (const address of [
+    '.el-daily section a[href^="https://linear.app/"][href*="/issue/"]::before',
+    '.el-daily section a[href^="https://app.intercom.com/a/"][href*="/conversation"]::before',
+    '.el-daily section a[href^="https://app.eu.intercom.com/a/"][href*="/conversation"]::before',
+    '.el-daily section a[href^="https://app.au.intercom.com/a/"][href*="/conversation"]::before',
+    '.el-daily section a[href^="https://gitlab.com/"][href*="/-/merge_requests/"]::before',
+    '.el-daily section a[href^="https://gitlab.com/"][href*="/-/issues/"]::before',
+  ]) assert.ok(sheet.includes(address), address);
+  // One mask per site, filled with the link's own colour; no image is fetched (the mark is in the sheet).
+  assert.equal(sheet.match(/ mask-image:url\("data:image\/svg\+xml,/g)?.length, 3);
+  assert.match(sheet, /::before \{ content:""; display:inline-block; width:1em; height:1em;[^}]*background:currentColor;/);
+  assert.doesNotMatch(sheet, /\.el-daily (?:aside|\.el-ticket) a\[href\^=/, "the Linear issues list keeps its own look");
+});
+
+test("other Linear, Intercom and GitLab links, and other sites, keep their text", async () => {
   for (const url of [
     "https://linear.app/acme/project/export-revamp-1a2b3c",
     "https://linear.app/acme/view/my-issues-9f8e",
@@ -104,6 +129,10 @@ test("other Linear and Intercom links, and other sites, keep their text", async 
     "https://app.intercom.io/a/apps/abc123/conversations/215467",
     "http://app.intercom.com/a/apps/abc123/conversations/215467",
     "https://example.com/linear.app/acme/issue/GRO-2993",
+    "https://gitlab.com/vertical-int/plausible",
+    "https://gitlab.com/vertical-int/plausible/-/pipelines/12",
+    "https://gitlab.com/vertical-int/plausible/-/merge_requests/12/diffs",
+    "https://gitlab.example.com/vertical-int/plausible/-/merge_requests/12",
   ]) await shows("See " + url, "See " + url);
 });
 

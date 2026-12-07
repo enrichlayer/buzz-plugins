@@ -1,36 +1,20 @@
-// Long links in a standup read as short names in its card: a Linear issue link as its key (GRO-2993), an Intercom
-// conversation link as "Intercom #<id>". Display only: the card hands Buzz's Markdown renderer the text with those
+// Long links in a standup read as short names in its card, after their site's mark: a Linear issue link as its key
+// (GRO-2993), an Intercom conversation link as "Intercom #<id>", a gitlab.com merge request or issue link as
+// group/project!12 or group/project#7. Display only: the card hands Buzz's Markdown renderer the text with those
 // links written as labelled links to the same URL, so each is still Buzz's own link; the message is not changed and
 // nothing is fetched. A link the person labelled, and anything in code, is left as written.
-// This is Standups' own copy of the short names, not the Linear plugin's: Buzz's Markdown in a card draws links through
-// its own link component and never calls another plugin's link renderer (registerLink), so only a copy can do this
-// here, and plugins share code only by copying it (AGENTS.md, One repository, independent plugins).
+//
+// In messages this look is el-unfurl's. Buzz's Markdown in a card draws links through its own link component and
+// calls no plugin's link renderer (registerLink), so el-unfurl cannot draw here: the card uses the standard's copy of
+// the same names and marks (standard/short-links.ts, standard/link-marks.ts), and looks the same with el-unfurl off
+// (AGENTS.md, Each site's links). The marks are drawn by the card's stylesheet (LINK_MARK_CSS in styles.ts), since
+// the card gives Buzz text, not elements.
 import type { MarkdownNode } from "./standard/markdown-parser.js";
 import { LinearMarkdown } from "./standard/markdown-parser.js";
-import { linearIssueReferenceFromUrl } from "./standard/linear-links";
+import { shortLink } from "./standard/short-links";
 
-/** Intercom's app hosts: app.intercom.com and its EU and Australian regions. */
-const INTERCOM_HOST = /^app(?:\.(?:eu|au))?\.intercom\.com$/;
-/**
- * The paths of an Intercom conversation, its id last: /a/inbox/<app>/inbox[/shared/all, /view/<n>, /admin/<n>, ...]/
- * conversation/<id>, /a/apps/<app>/conversations/<id>, and the older /a/apps/<app>/inbox/.../conversation(s)/<id>.
- */
-const INTERCOM_CONVERSATION =
-  /^\/a\/(?:inbox\/[^/]+\/inbox(?:\/[^/]+){0,2}\/conversation|apps\/[^/]+\/conversations|apps\/[^/]+\/inbox(?:\/[^/]+){0,3}\/conversations?)\/(\d+)\/?$/;
-
-/** The short name a link reads as in a card (a Linear issue's key, "Intercom #<id>"), or undefined to keep its text. */
-export function shortLinkName(url: string): string | undefined {
-  try {
-    const issue = linearIssueReferenceFromUrl(url);
-    if (issue) return issue.id;
-    const parsed = new URL(url);
-    if (parsed.protocol !== "https:" || !INTERCOM_HOST.test(parsed.hostname)) return;
-    const conversation = INTERCOM_CONVERSATION.exec(parsed.pathname);
-    return conversation ? "Intercom #" + conversation[1] : undefined;
-  } catch {
-    return;
-  }
-}
+/** The short name a link reads as in a card, or undefined to keep its text. */
+export const shortLinkName = (url: string): string | undefined => shortLink(url)?.name;
 
 /** A labelled Markdown link to url; an address with brackets or parentheses is written <url>, as CommonMark allows. */
 const labelled = (label: string, url: string) => "[" + label + "](" + (/[()<>]/.test(url) ? "<" + url + ">" : url) + ")";
@@ -67,7 +51,7 @@ function bareUrls(content: string, from: number, to: number): { start: number; u
 }
 
 /**
- * The Markdown a card draws: content with each Linear issue link and Intercom conversation link that reads as its URL
+ * The Markdown a card draws: content with each Linear issue, Intercom conversation and GitLab link that reads as its URL
  * (a bare URL, a <url>, or a link labelled with its own URL) written as that link labelled with its short name. Links
  * labelled otherwise, link references, code spans and code blocks are kept as written.
  */

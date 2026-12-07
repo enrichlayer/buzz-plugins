@@ -21,6 +21,7 @@ none. The video plays on YouTube: Buzz lets plugins show no web player inside a 
 
 In every message, some long links read as short names after their site's mark, in the link's own colour:
 
+- a Linear issue link as its key, such as GRO-1476;
 - an Intercom conversation link (app.intercom.com, app.eu.intercom.com or app.au.intercom.com, inbox or
   conversations address) as Intercom #215467;
 - a gitlab.com merge request link as group/project!12 and an issue link as group/project#7. A project in subgroups
@@ -28,9 +29,8 @@ In every message, some long links read as short names after their site's mark, i
 
 The link still opens what it opened before, shows the full address on hover and copies as itself. A link written
 with its own label also reads as the short name, since Buzz does not give plugins the label. Nothing is fetched for
-it. GitHub links are left to Buzz, which already names repositories, pull requests, issues and commits. Linear's links
-are left to the Linear plugin, which names its issues and draws their cards; without it a Linear link is an ordinary
-link with no card.
+it. GitHub links are left to Buzz, which already names repositories, pull requests, issues and commits. A Linear
+issue's card comes from the Linear plugin, which needs your Linear key; without it the link still reads as its key.
 
 You can turn the cards off in chosen channels (see Settings). The short names show everywhere.
 
@@ -125,5 +125,6 @@ repository:
 ## Standard files
 
 `src/standard/` is a copy of the repository's standard (`shared/standard/`), written by `npm run sync`: edit the
-source there, never the copy. This plugin carries the core files only; it has no `src/standard.json`, so it
-carries no optional modules.
+source there, never the copy. This plugin carries the core files and the optional `linear-link-urls`, `link-marks`
+and `short-links` modules (the short names and marks of Linear, Intercom and GitLab links), listed in
+`src/standard.json`.

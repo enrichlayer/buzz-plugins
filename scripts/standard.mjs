@@ -31,6 +31,8 @@ export const OPTIONAL = {
   "markdown-parser": { files: { "markdown-parser.js": `${STANDARD}/markdown-parser.js`, "markdown-parser.d.ts": `${STANDARD}/markdown-parser.d.ts` }, needs: [] },
   "linear-link-urls": { files: { "linear-link-urls.ts": `${STANDARD}/linear-link-urls.ts` }, needs: [] },
   "linear-links": { files: { "linear-links.ts": `${STANDARD}/linear-links.ts` }, needs: ["markdown-parser", "linear-link-urls"] },
+  "link-marks": { files: { "link-marks.ts": `${STANDARD}/link-marks.ts` }, needs: [] },
+  "short-links": { files: { "short-links.ts": `${STANDARD}/short-links.ts` }, needs: ["link-marks", "linear-link-urls"] },
   "shared-slots": { files: { "shared-slots.ts": `${STANDARD}/shared-slots.ts` }, needs: [] },
 };
 

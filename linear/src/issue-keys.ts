@@ -5,15 +5,19 @@
 // needs); nothing is read per issue key, and the issue itself loads only when opened. Without a Linear key, or on a
 // Buzz without registerInline, messages are drawn as before.
 //
+// A link someone wrote to an issue is not drawn here: its short name and mark are el-unfurl's, in every message. A key
+// has no link until this plugin makes one, so Buzz never offers it to el-unfurl, and it is drawn here to look the same,
+// with the standard's copy of Linear's mark (standard/link-marks.ts).
+//
 // The link opens through the conversation's opener (the issue panel beside the conversation, as a Linear link does).
 // Buzz's own link menu belongs to the links written in a message, which an inline renderer is not, so a right click
 // gives the system's link menu.
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { linearQuery } from "./client";
-import { issueKeyText } from "./issue-links";
 import { TEAM_KEYS } from "./queries";
 import type { LinearRuntime } from "./runtime";
 import { linearIssueReferenceFromUrl } from "./standard/linear-links";
+import { LINK_MARKS } from "./standard/link-marks";
 
 
 /** The workspace and team keys read for one Linear key, and when. */
@@ -50,6 +54,22 @@ export function issueKeyRanges(text: string, teams: ReadonlySet<string>, skip: R
   return ranges;
 }
 
+/**
+ * An issue's key as el-unfurl draws a short link, and Buzz a link with an icon (bundled/links/InlineLink.tsx,
+ * LinkLabel): Linear's mark, decorative, kept with the key's first character, then the rest. Its classes are styled by
+ * KEY_LINK_CSS.
+ */
+function issueKeyText(h: LinearRuntime["h"], key: string): ReactNode[] {
+  const lead = key.slice(0, 1);
+  return [
+    h("span", { className: "el-linear-key-lead" },
+      h("svg", { className: "el-linear-key-icon", viewBox: "0 0 24 24", width: "1em", height: "1em", fill: "currentColor", "aria-hidden": "true", focusable: "false" },
+        h("path", { d: LINK_MARKS.linear, fillRule: "evenodd" })),
+      lead),
+    key.slice(lead.length),
+  ];
+}
+
 export function registerIssueKeys(rt: LinearRuntime): void {
   const { ctx, h } = rt;
   const conversation = ctx.conversation;
@@ -80,7 +100,7 @@ export function registerIssueKeys(rt: LinearRuntime): void {
 
   /**
    * An issue key as a link to its issue, opened beside the conversation; a modified click is the browser's. Drawn as
-   * an issue link is (issueKeyText).
+   * el-unfurl draws an issue link (issueKeyText).
    */
   function IssueKeyLink({ text, open }: { text: string; open(target: string): boolean }) {
     const teams = current();

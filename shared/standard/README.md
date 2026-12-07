@@ -27,6 +27,8 @@ reaches its `plugin.js`: the build keeps only what is used, and the types are er
 | `buzz-components` | `buzz-components.css`, the pinned el-lander export (`shared/buzz-components.css`), copied byte for byte with no header, or scoped to the plugin's root when `src/standard.json` names one (`"buzzComponentsRoot"`, below) | plugins whose pages use the shared component styles: alerts, annotations, coding, deck, el-buzz-theme, hub, linear, provision, review, standups (not enrich or unfurl, which draw their own) |
 | `markdown-parser` | `markdown-parser.js` (a bundle of mdast-util-from-markdown, its license at its top) and `markdown-parser.d.ts` | linear, standups |
 | `linear-link-urls` | `linear-link-urls.ts`: the issue a single linear.app link names (needs nothing) | linear, standups, unfurl |
+| `link-marks` | `link-marks.ts`: the marks of Linear, Intercom and GitLab, drawn before a short link (needs nothing) | linear, standups, unfurl |
+| `short-links` | `short-links.ts`: the short name a Linear, Intercom or GitLab link reads as, and its site (needs `link-marks` and `linear-link-urls`) | standups, unfurl |
 | `linear-links` | `linear-links.ts`: the issues a whole message mentions (needs `markdown-parser` and `linear-link-urls`) | linear, standups |
 | `shared-slots` | `shared-slots.ts`: the window slots Linear and Standups share | linear, standups |
 

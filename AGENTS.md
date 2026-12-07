@@ -65,10 +65,14 @@ Build every plugin to work on its own at runtime too:
 - **EL Hub is the one exception.** It is required for the team, so its silent updates, version reports and team
   defaults (`enrichlayer.team-defaults.v1`, [docs/cross-plugin-contract.md](docs/cross-plugin-contract.md)) are
   allowed. Without EL Hub a plugin must still fully work; it loses only updates and the team's defaults.
-- **Each site belongs to one plugin (separation of concerns).** The plugin that owns a site handles everything about
-  its links: Linear owns Linear links (short names, marks, key links, previews); el-unfurl handles only links no other
-  plugin owns. A plugin may keep its own copy of such code only where Buzz never calls the owner (inside its own
-  rendered Markdown, for example), and says so in a comment.
+- **Each site's links: the look in one place, the data with its owner (separation of concerns).** el-unfurl owns how
+  a link reads in a message, for every site: its short name and mark (Linear issues, Intercom conversations, GitLab
+  merge requests and issues), read from the address alone, with no account. A plugin that holds a site's account adds
+  only what needs it: Linear draws issue cards, opens the issue panel and turns typed issue keys into links. The names
+  and marks live once in the standard (`short-links`, `link-marks`). A plugin carries a copy only where Buzz never
+  calls el-unfurl, and says so in a comment: a standup card (Buzz's Markdown in a plugin's own card calls no link
+  renderer) and Linear's key links (Linear makes that link itself). Do not move a site's short names or marks into
+  the plugin that holds its account: Linear 1.11.0 did, and the owner reversed it the next day (2026-12-07).
 - **Disabling or updating a plugin never changes another's look or behaviour.** Styles are scoped to the plugin's own
   elements (el-buzz-theme is global by design and nothing may depend on it), and dispose removes only what the
   plugin added.

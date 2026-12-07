@@ -1,1 +1,1 @@
-{ "optional": ["buzz-components", "markdown-parser", "linear-link-urls", "linear-links", "shared-slots"], "buzzComponentsRoot": "[data-el-plugin=\"standups\"]" }
+{ "optional": ["buzz-components", "markdown-parser", "linear-link-urls", "linear-links", "link-marks", "short-links", "shared-slots"], "buzzComponentsRoot": "[data-el-plugin=\"standups\"]" }

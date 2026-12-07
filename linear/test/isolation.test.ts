@@ -1,5 +1,5 @@
-// Linear on its own (AGENTS.md, One repository, independent plugins): it owns Linear links (an issue URL reads as its key
-// with Linear's mark), its window slot and Standups' claim cannot break either side, it styles only its own elements and
+// Linear on its own (AGENTS.md, One repository, independent plugins): it draws no written link (an issue link's short
+// name and mark are el-unfurl's), its window slot and Standups' claim cannot break either side, it styles only its own elements and
 // removes only its own stylesheet, and a link into another plugin's page (Reviews) fails with a sentence.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -12,7 +12,6 @@ import { graphqlRequest, host, present } from "./helpers.ts";
 import { apply } from "./plugin.ts";
 
 const h = React.createElement;
-const ISSUE_URL = "https://linear.app/el/issue/GRO-1476/fix-the-sitemap";
 const PREVIEW_SLOT = Symbol.for("enrichlayer.linear.preview.v1");
 const CLAIMS_SLOT = Symbol.for("enrichlayer.standups.claims.v1");
 
@@ -68,25 +67,12 @@ function harness(t: TestContext, { conversation, navigation, relay }: { conversa
   };
 }
 
-test("an issue link reads as its key with Linear's mark, registered at Buzz's default band", async (t) => {
+test("a written issue link is el-unfurl's to draw: Linear registers no link renderer", (t) => {
   const p = harness(t);
-  const [link] = p.registered.links;
-  assert.deepEqual({ id: present(link).id, title: present(link).title, order: present(link).order, className: present(link).className },
-    { id: "linear-issue-links", title: "Linear issue links", order: undefined, className: "el-linear-key-link" });
-  assert.deepEqual(["https://linear.app/el/issue/GRO-1476", "https://linear.app/el/project/sitemap-abc", "https://example.com/el/issue/GRO-1476"].map(present(link).matches),
-    [true, false, false]);
-  await p.render(h("a", { href: ISSUE_URL, className: present(link).className }, h(present(link).component, { url: ISSUE_URL })));
-  const anchor = present(document.querySelector("a"));
-  assert.equal(anchor.textContent, "GRO-1476");
-  const mark = present(anchor.querySelector(".el-linear-key-lead > svg.el-linear-key-icon"));
-  assert.deepEqual([mark.getAttribute("aria-hidden"), mark.getAttribute("fill")], ["true", "currentColor"]);
-  assert.equal(present(anchor.querySelector(".el-linear-key-lead")).textContent, "G");
-  // At Buzz's default band a tie goes to the lower contribution key (`<plugin id>/<id>`, plugins/contributions.ts:40):
-  // Linear's wins over el-unfurl's short links, which register the same link at 0 until el-unfurl's release drops them.
-  assert.ok("enrichlayer.linear/linear-issue-links" < "enrichlayer.unfurl/short-links");
+  assert.deepEqual(p.registered.links, []);
 });
 
-test("Buzz without registerLink: no issue links, and activation does not throw", (t) => {
+test("Buzz without registerLink: activation does not throw", (t) => {
   const accessories: string[] = [];
   assert.doesNotThrow(() => harness(t, { conversation: { registerAccessory: (value: { id: string }) => accessories.push(value.id) } }));
   assert.deepEqual(accessories, ["linear-mentions"]);

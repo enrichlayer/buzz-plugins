@@ -318,7 +318,7 @@ test("X posts keep their own card; Buzz's own and file links get no page card", 
     "https://localhost/", "https://192.168.1.1/", "https://printer/", "https://user:pw@example.org/", "https://example.org:8443/"]) {
     assert.equal(pages.matches(url), false, url);
   }
-  // Linear's links are the Linear plugin's: with Linear off they get no page card (their pages are behind a sign-in).
+  // A Linear issue's card is the Linear plugin's (it needs a Linear account): el-unfurl draws no page card for Linear's pages, which are behind a sign-in.
   for (const url of ["https://linear.app/acme/issue/ENG-1", "https://linear.app/acme/project/x-1a2b", "https://uploads.linear.app/a/b.png"]) {
     assert.equal(previewsPage(url), false, url);
     assert.equal(pages.matches(url), false, url);

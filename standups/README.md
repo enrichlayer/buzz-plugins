@@ -60,14 +60,16 @@ installed, each one shows its preview, and issue keys written without a link are
 `<url>`, which is what Buzz writes when someone removes a link's preview, is left out. Standups never needs a Linear
 key.
 
-In a standup card, long links read as short names and still open the same page: a Linear issue link reads as its
-key (`https://linear.app/acme/issue/GRO-2993/fix-the-export` reads **GRO-2993**), and an Intercom conversation link
-reads as **Intercom #** and the conversation's number. Intercom links on app.intercom.com, app.eu.intercom.com and
+In a standup card, long links read as short names after their site's mark and still open the same page, as el-unfurl
+shows them in messages (the card draws them itself, with or without el-unfurl): a Linear issue link reads as its
+key (`https://linear.app/acme/issue/GRO-2993/fix-the-export` reads **GRO-2993**), an Intercom conversation link
+reads as **Intercom #** and the conversation's number, and a gitlab.com merge request or issue link reads as
+**group/project!12** or **group/project#7**. Intercom links on app.intercom.com, app.eu.intercom.com and
 app.au.intercom.com are read in these forms: `/a/inbox/<app>/inbox/conversation/<id>`, `/a/inbox/<app>/inbox/shared/all/conversation/<id>`
 (and the other inbox views, such as `/view/<n>/` and `/admin/<n>/`), `/a/apps/<app>/conversations/<id>` and
 `/a/apps/<app>/inbox/.../conversations/<id>`. This applies to a link pasted as a URL, written as `<url>`, or labelled
-with its own URL. A link you labelled yourself, a link in code, and other Linear or Intercom pages (projects,
-documents, views, settings, searches) keep their text. Only the card's display changes: the message is not edited,
+with its own URL. A link you labelled yourself keeps your text, after the mark. A link in code, and other Linear,
+Intercom or GitLab pages (projects, documents, views, settings, searches, pipelines) keep their text. Only the card's display changes: the message is not edited,
 and nothing is fetched.
 
 ## Settings
@@ -132,4 +134,5 @@ repository:
 
 `src/standard/` is a copy of the repository's standard (`shared/standard/`), written by `npm run sync`: edit the
 source there, never the copy. This plugin carries the core files and the optional modules listed in
-`src/standard.json`: `buzz-components`, `markdown-parser`, `linear-links` and `shared-slots`.
+`src/standard.json`: `buzz-components`, `markdown-parser`, `linear-links`, `link-marks`, `short-links` and
+`shared-slots`.
