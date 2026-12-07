@@ -60,10 +60,9 @@ export interface Runtime {
    */
   teamProfiles: Map<string, TeamHeld>;
   /**
-   * Company searches this session, by company key, for every link, panel and page showing that company:
+   * Website lookups this session, by company key, for every link, panel and page showing that website:
    * { state: "loading" } while one runs (from a link, a panel, the page or the agent), then { state: "failed", title,
-   * message }, or, for a link's or a panel's search, { state: "ready", company, durationMs } or { state: "missing",
-   * message, closest }. A company found is also kept in the company history.
+   * message } or { state: "missing", message }; none once its company is in the company history.
    */
   companySearches: Map<string, CompanySearch>;
   /** Company profiles in flight or failed this session, by company key: { state: "loading" | "error", error?, refresh? }. */
@@ -71,24 +70,18 @@ export interface Runtime {
   /** Company profiles shared by teammates and opened here this session, by company key: parseCompanyLookupEvent's. */
   teamCompanies: Map<string, TeamCompanyLookup>;
   /**
-   * Companies opened to be enriched ([Enrich], a search result, a similar company): their panel gets the full profile
-   * once the free search has found them, even when it asked once already this session. Any panel showing a summary
-   * without the full profile asks for it once. Each maps to { private }: the page's Private switch when it was opened.
-   */
-  companyWanted: Map<string, { private: boolean }>;
-  /**
    * Companies whose panel has asked for the full profile once this session (opened again, they ask only on Retry or
-   * Enrich), and companies a free search this session found without a company page.
+   * Enrich), and companies kept without a company page for which Enrich Layer names none.
    */
   companyUpgradeTried: Set<string>;
   companyWithoutPage: Set<string>;
   /**
    * Lookups started from a bracket ([Enrich] after a link or on the line under a message), by key, which reads
-   * [Enriching…] from the click until the whole lookup has ended (a company: its free search and its full profile).
+   * [Enriching…] from the click until the whole lookup has ended (a company: its website's lookup and its full profile).
    * Kept after it: "failed" (Retry), or "answered" (View: no company found, or no company page, told in its panel).
    */
   bracketRuns: Map<string, BracketRun>;
-  /** Changes to pending, companyPending, teamProfiles, teamCompanies, companyWanted and bracketRuns. */
+  /** Changes to pending, companyPending, teamProfiles, teamCompanies and bracketRuns. */
   pendingChanges: Signal;
   keyChanges: Signal;
   settingsChanges: Signal;
@@ -170,7 +163,6 @@ export function createRuntime(ctx: Context): Runtime {
     companySearches,
     companyPending,
     teamCompanies: new Map(),
-    companyWanted: new Map(),
     companyUpgradeTried: new Set(),
     companyWithoutPage: new Set(),
     bracketRuns,

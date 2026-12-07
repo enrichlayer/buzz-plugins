@@ -106,8 +106,8 @@ export function registerAgentTools(rt: Runtime, sync: TeamSync, people: PersonLo
       "current role, company and location; career history with companies, titles and dates; education; skills and career insight; " +
       "contact details (emails with their type, phone numbers, social links) when present; and notable recent activity. " +
       "Answer follow-up questions about the same person from the profile already returned in this conversation, without calling enrich_contact again. " +
-      "When the owner asks to enrich or look up a company by name or website, call enrich_company; pass full: true when they want its full profile " +
-      "(a website with one matching company gets it by default) and summarize what it does, its size and growth, offices, funding and notable companies around it.",
+      "When the owner asks to enrich or look up a company, call enrich_company with the company's website (ask for it when they gave only a name) " +
+      "and summarize what it does, its size and growth, offices, funding and notable companies around it.",
   });
   ctx.agents?.addTool?.({
     name: "enrich_contact",
@@ -183,19 +183,18 @@ export function registerAgentTools(rt: Runtime, sync: TeamSync, people: PersonLo
 
   ctx.agents?.addTool?.({
     name: "enrich_company",
-    description: "Enrich Layer: find a company by name or website domain and, with full: true, get its full profile. " +
-      "A name searches Company Search (free) and returns up to 10 matches with name, website domain (and other domains), industry, employee count and location. " +
-      "A website domain asks Enrich Layer which company it belongs to (2 credits, also when none is found) and returns that one company, or none; " +
-      "a website already in the owner's history answers from it with no new request. " +
-      "full (default: true for a website's company, else false) also returns `profile`, the first match's full company profile " +
+    description: "Enrich Layer: look up a company by its website and get its full profile. " +
+      "The website (a domain such as acme.com, or a link to any page of it) is looked up as its root domain: Enrich Layer names the one company it belongs to, or none. " +
+      "A company is not looked up by name: ask the owner for its website. " +
+      "Returns `companies` (that one company: name, website domain, industry, employee count and location; empty when none was found) and, unless full is false, `profile`, its full company profile " +
       "(description, details, headcount and growth, offices, funding, acquisitions and exits, similar companies, the newest 20 posts and the rest) and `source`. " +
       "A profile already in the owner's history or shared by their Buzz community answers with no new Enrich Layer request. " +
       "With refresh: true the profile is freshly fetched (only when the owner asks for fresh or updated data); with private: true a new profile is not shared with the community.",
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "A company name (\"Acme\") or its website domain (\"acme.com\")" },
-        full: { type: "boolean", description: "Also get the first match's full company profile. Default: true for a website's company." },
+        query: { type: "string", description: "The company's website: a domain (\"acme.com\") or a link to it" },
+        full: { type: "boolean", default: true, description: "Also return the company's full profile." },
         refresh: { type: "boolean", default: false, description: "Ask Enrich Layer for a freshly fetched company profile. Only when the owner explicitly asks for fresh or updated data." },
         private: { type: "boolean", default: false, description: "Keep a new company profile off the team: saved to the owner's history only. When the owner asks for a private lookup." },
       },
@@ -206,25 +205,27 @@ export function registerAgentTools(rt: Runtime, sync: TeamSync, people: PersonLo
       const query = parseCompanyQuery(args?.query);
       if (query.error) throw new Error(`Enrich Layer: ${query.error}`);
       if (!readKey(storage)) throw new Error(NO_KEY);
-      // A website already in the history is its company: no new Company Lookup (2 credits).
-      const kept = query.domain ? companyEntryFor(companyHistory.list(), query.key) : undefined;
-      let companies: Company[];
-      try {
-        companies = kept ? [kept.company] : (await companyLookups.findCompanies(query, { save: Boolean(query.domain) })).companies;
-      } catch (error) {
-        throw new Error(`Enrich Layer: ${fieldOf(error, "message") ?? error}`);
+      const isPrivate = args?.private === true;
+      // A website already in the history is its company: no new lookup.
+      const kept = companyEntryFor(companyHistory.list(), query.key);
+      let looked: CompanyLookupResult | null = null;
+      if (!kept) {
+        try {
+          looked = await companyLookups.lookupWebsite(query, { via: "agent", private: isPrivate });
+        } catch (error) {
+          throw new Error(`Enrich Layer: ${fieldOf(error, "message") ?? error}`);
+        }
       }
-      const list = companies.slice(0, 10).map(({ logoUrl: _logo, pageUrl: _page, ...company }) => company);
+      const companies: Company[] = kept ? [kept.company] : looked ? [looked.entry.company] : [];
+      const list = companies.map(({ logoUrl: _logo, pageUrl: _page, ...company }) => company);
       const result = { query: query.label, companies: list, ...(list.length ? {} : { message: noCompanyFound(query) }) };
-      const full = typeof args?.full === "boolean" ? args.full : Boolean(query.domain) && companies.length === 1;
-      if (!full || !companies[0]) return JSON.stringify(result);
+      if (args?.full === false || !companies[0]) return JSON.stringify(result);
       const company = companies[0];
       if (!company.pageUrl) return JSON.stringify({ ...result, profileMessage: `Enrich Layer has no company page for ${company.name}, so no full profile is available; companies has its free summary.` });
       const answer = (looked: CompanyLookupResult, source: string) => JSON.stringify({ ...result, profile: agentCompany(looked.entry.profile, looked.entry.company), source,
         ...(looked.source === "team" ? { note: "The company's emails, phone numbers and posts are only in the copy of whoever looked it up. Call enrich_company with refresh: true if the owner wants them." } : {}) });
       try {
         const key = companyEntryKey(company);
-        const isPrivate = args?.private === true;
         if (args?.refresh === true) {
           try {
             const entry = await companyLookups.enrichCompany(company, { fresh: true, via: "agent", private: isPrivate });
@@ -235,8 +236,8 @@ export function registerAgentTools(rt: Runtime, sync: TeamSync, people: PersonLo
             return answer({ entry: kept, source: "history" }, `No fresh copy available from Enrich Layer just now; this is the owner's earlier lookup (${dayOf(kept.profileAt ?? kept.at)})`);
           }
         }
-        const looked = await companyLookups.lookupCompany(company, { via: "agent", private: isPrivate });
-        return answer(looked, companySource(looked));
+        const found = looked ?? await companyLookups.lookupCompany(company, { via: "agent", private: isPrivate });
+        return answer(found, companySource(found));
       } catch (error) {
         const state = companyErrorState(errorKind(error));
         const reason = ACCOUNT_PROBLEMS.includes(errorKind(error)) ? `${state.title}: ${fieldOf(error, "message")}` : `${state.title}. ${errorKind(error) === "stale" ? state.advice : fieldOf(error, "message") ?? error}`;

@@ -179,10 +179,9 @@ export function createControls(rt: Runtime, view: HostView) {
       h("span", { className: "el-enrich-meta" }, label));
   }
   /**
-   * One panel section; a long list shows its first `limit` items (none when `collapsed`), then Show all. An item with
-   * `open` (a company key) opens that company's lookup with `onOpen`.
+   * One panel section; a long list shows its first `limit` items (none when `collapsed`), then Show all.
    */
-  function Section({ section, note, onOpen }: { section: ProfileSection; note?: string; onOpen?: (key: string) => void }) {
+  function Section({ section, note }: { section: ProfileSection; note?: string }) {
     const [expanded, setExpanded] = useState(false);
     const items = section.items ?? [];
     const limit = section.collapsed ? 0 : section.limit;
@@ -192,11 +191,8 @@ export function createControls(rt: Runtime, view: HostView) {
       section.text ? h("p", null, section.text) : null,
       section.series && section.series.length > 1 ? h(SeriesLine, { points: section.series }) : null,
       shown.map((item, i) => {
-        const { open } = item;
         const link = item.url ? linkProps(item.url) : null;
-        const title = link ? h("a", link, item.title)
-          : open && onOpen ? h("button", { type: "button", className: "el-enrich-entry-open", "data-open-company": open, title: `Look up ${item.title}`, onClick: () => onOpen(open) }, item.title)
-            : item.title;
+        const title = link ? h("a", link, item.title) : item.title;
         return h("div", { key: i, className: "el-enrich-entry" },
           h("span", { className: "el-enrich-entry-title" }, title),
           item.subtitle ? h("span", { className: "el-enrich-entry-subtitle" }, item.subtitle) : null,

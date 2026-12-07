@@ -141,26 +141,21 @@ export function isCompanySite(domain: unknown): domain is string {
 }
 
 /**
- * What a company search for one input asks for: { name, domain, key, label } or { error }. A website (acme.com,
- * www.acme.com/about) searches by its main name (acme) and keeps the results with that domain; anything else is a
- * company name. key is the history's key: company:<domain>, or company:<name> for a name.
+ * The website a company lookup is for: { domain, registrable?, key, label } or { error }. A company is looked up by
+ * its website only (acme.com, www.acme.com/about, a link to any page of it), as its root domain; a name is not looked
+ * up. key is the history's key, company:<domain>.
  */
 export function parseCompanyQuery(input: unknown): ParsedCompanyQuery {
   const text = unwrapInput(input);
-  if (!text) return { error: "Enter a company name or website." };
-  if (text.length > 200) return { error: "That is too long for a company name or website." };
+  const hint = "Enter a company's website, such as acme.com.";
+  if (!text) return { error: hint };
+  if (text.length > 200) return { error: "That is too long for a company's website." };
   if (/@/.test(text) || /\/in\//i.test(text)) return { error: "That is a person, not a company." };
-  if (!/[\p{L}\p{N}]/u.test(text)) return { error: "Enter a company name or website." };
-  const linked = /^(?:https?:\/\/|www\.)/i.test(text);
   const domain = /\s/.test(text) || !/\.[\p{L}\p{N}-]{2,}(?:[/:?#]|$)/iu.test(text) ? null : websiteDomain(text);
-  if (linked && !domain) return { error: "That link has no website address in it. Enter a website such as acme.com, or a company name." };
-  if (domain) {
-    // The main name: the label before the suffix of the registrable domain (acme.co.uk → acme; app.acme.com → acme).
-    const registrable = registrableDomain(domain);
-    return { name: registrable.split(".")[0], domain, ...(registrable !== domain ? { registrable } : {}), key: `company:${domain}`, label: domain };
-  }
-  const name = text.replace(/\s+/g, " ");
-  return { name, domain: null, key: `company:${name.toLowerCase()}`, label: name };
+  if (!domain) return { error: /^(?:https?:\/\/|www\.)/i.test(text) ? `That link has no website address in it. ${hint}` : `A company is looked up by its website. ${hint}` };
+  // Looked up as its root domain (app.acme.com → acme.com); nothing else is read from the website.
+  const registrable = registrableDomain(domain);
+  return { domain, ...(registrable !== domain ? { registrable } : {}), key: `company:${domain}`, label: domain };
 }
 
 /**

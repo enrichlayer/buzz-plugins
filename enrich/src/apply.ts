@@ -44,7 +44,7 @@ export function apply(ctx: Context) {
   const controls = createControls(rt, view);
   const { KeyCard, SettingsMenu } = createSettingsMenu(rt, view, sync, controls);
   const { Detail } = createPersonDetail(rt, sync, people, controls);
-  const { CompanyDetail } = createCompanyDetail(rt, view, sync, companies, controls);
+  const { CompanyDetail } = createCompanyDetail(rt, sync, companies, controls);
   const { EnrichPage } = createEnrichPage(rt, view, sync, people, companies, controls, { KeyCard, SettingsMenu, Detail, CompanyDetail });
   const messageLinks = createMessageLinks(rt, view, people, companies, controls);
   messageLinks.register();

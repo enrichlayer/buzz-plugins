@@ -45,10 +45,9 @@ export interface InputError {
 }
 export type ParsedIdentifier = Identifier | InputError;
 
-/** One company to search for (parseCompanyQuery): by its main name, kept to `domain` when it came from a website. */
+/** A website whose company is looked up (parseCompanyQuery): by its root domain, `registrable` when `domain` is a subdomain. */
 export interface CompanyQuery {
-  name: string;
-  domain: string | null;
+  domain: string;
   registrable?: string;
   key: string;
   label: string;
@@ -121,7 +120,7 @@ export interface FailedEntry extends IdentifierFields {
 }
 export type HistoryEntry = PersonEntry | FailedEntry;
 
-/** One company as the plugin keeps it (pickCompany): the free search's summary, every field present. */
+/** One company's summary as the plugin keeps it (pickCompany), every field present. */
 export interface Company {
   name: string;
   logoUrl: string;
@@ -143,8 +142,6 @@ export interface CompanyEntry {
   company: Company;
   /** How long the search that found it took. */
   durationMs?: number;
-  /** What the search that found it cost (a website's Company Lookup). */
-  searchCreditCost?: number;
   profile?: CompanyProfile;
   sections?: string;
   profileAt?: number;
@@ -237,7 +234,6 @@ export interface SectionItem {
   extra?: string;
   body?: string;
   url?: string;
-  open?: string;
   /** A repeated Details label's values (NAICS codes), shown in place of subtitle. */
   lines?: string[];
 }
@@ -285,13 +281,11 @@ export type LookupResult = Sourced<PersonEntry>;
 export type CompanyLookupResult = Sourced<CompanyEntry>;
 
 /**
- * One company search this session (the runtime's `companySearches`): running, failed, or for a link's or a panel's search,
- * its company or why there is none.
+ * One website lookup this session (the runtime's `companySearches`): running, failed, or why there is no company.
  */
 export type CompanySearch =
   | { state: "loading"; company?: undefined }
   | { state: "failed"; title: string; message: string; company?: undefined }
-  | { state: "ready"; company: Company; durationMs: number; creditCost?: number }
   | { state: "missing"; message: string; company?: undefined };
 
 /** A company's full profile in flight or failed this session (the runtime's `companyPending`). */

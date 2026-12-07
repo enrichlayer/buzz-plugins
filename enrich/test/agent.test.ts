@@ -402,25 +402,19 @@ test("styles: the page is full width and the search field has one focus ring", (
   assert.doesNotMatch(rule(":focus-visible { outline: 2px"), /input/);
 });
 
-test("page: a company name or website searches companies (no credits), lists them, opens one in the panel and keeps it under Companies", async () => {
+test("page: a company website looks it up (resolve, then profile), opens it in the panel and keeps it under Companies; a name is refused", async () => {
   const { dom, restore } = installDom();
   try {
-    const companies = [
-      { companyName: "Northwind", logoUrl: "https://logos.example.com/n.png", domain: { resolved: "northwind.example", original: "northwind.example", alternatives: [] }, industry: "Software", employeeCount: 1200, location: "Austin, Texas" },
-      { companyName: "Northwind Labs", logoUrl: null, domain: { resolved: "labs.example", original: null, alternatives: ["northwind.example"] }, industry: null, employeeCount: null, location: "Berlin" },
-      { companyName: "Other Northwind", logoUrl: null, domain: { resolved: "other.example", original: null, alternatives: [] }, industry: null, employeeCount: 5, location: null },
-    ];
     const buzz = fakeBuzz({ panels: fakePanels, respond: (req) => (new URL(req.url).pathname === "/v3/company"
       ? { status: 200, headers: { "x-enrichlayer-credit-cost": "1" }, body: JSON.stringify(companyFixture) }
-      : new URL(req.url).pathname.endsWith("/company/resolve")
-      ? { status: 200, headers: { "x-enrichlayer-credit-cost": "2" }, body: JSON.stringify(new URL(req.url).searchParams.get("company_domain") === "northwind.example" ? { url: "https://network.example/company/northwind" } : { url: null }) }
-      : { status: 200, headers: { "x-enrichlayer-credit-cost": "0" }, body: JSON.stringify(companies) }) });
+      : { status: 200, headers: { "x-enrichlayer-credit-cost": "2" }, body: JSON.stringify(new URL(req.url).searchParams.get("company_domain") === "northwind.example" ? { url: "https://network.example/company/northwind" } : { url: null }) }) });
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
     apply(host(buzz.ctx));
     const root = createRoot(present(dom.window.document.getElementById("root")));
     await act(async () => root.render(h(buzz.registered.pages[0].component, {})));
     const doc = dom.window.document;
-    assert.equal(present(doc.querySelector('input[type="search"]')).getAttribute("placeholder"), "Email, profile URL, company or website");
+    assert.equal(present(doc.querySelector('input[type="search"]')).getAttribute("placeholder"), "Email, profile URL or company website");
+    assert.equal(present(doc.querySelector('input[type="search"]')).getAttribute("aria-label"), "Work email, profile URL or company website");
     const input = present(doc.querySelector('input[type="search"]'));
     const search = async (value: string) => {
       await act(async () => {
@@ -432,36 +426,33 @@ test("page: a company name or website searches companies (no credits), lists the
       await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
       return hint;
     };
-    assert.equal(await search("Northwind"), "Company · Northwind · no credits");
-    assert.equal(present(buzz.requests.at(-1)).url, "https://api.enrichlayer.com/v3/company/search?q=Northwind");
-    const results = () => [...doc.querySelectorAll("[data-company-results] [data-company-row]")].map((n) => n.getAttribute("data-company-row"));
-    assert.deepEqual(results(), ["northwind.example", "labs.example", "other.example"]);
-    assert.deepEqual([...doc.querySelectorAll("[data-kind-filter] button")].map((b) => `${b.textContent}:${b.getAttribute("aria-pressed")}`), ["All:false", "People:false", "Companies:true"]);
-    // A website: the Company Lookup resolves it (2 credits), the one company found is opened at once.
+    // A company name is not looked up.
+    const beforeName = buzz.requests.length;
+    await search("Northwind");
+    assert.equal(buzz.requests.length, beforeName, "a name makes no request");
+    assert.equal(doc.querySelector("[data-company-results]"), null, "there is no results list");
+    // A website: the Company Lookup resolves it (2 credits), then the company's full profile is opened.
     const requestsBefore = buzz.requests.length;
-    assert.equal(await search("https://www.northwind.example/about"), "Website · northwind.example · 2 credits");
-    assert.deepEqual(buzz.requests.slice(requestsBefore).map((r) => new URL(r.url).pathname), ["/api/v2/company/resolve", "/v3/company"], "one Company Lookup, then the opened company's full profile");
+    assert.equal(await search("https://www.northwind.example/about"), "Website · northwind.example");
+    assert.deepEqual(buzz.requests.slice(requestsBefore).map((r) => new URL(r.url).pathname), ["/api/v2/company/resolve", "/v3/company"], "one Company Lookup, then the company's full profile");
     assert.equal(present(buzz.requests[requestsBefore]).url, `${COMPANY_RESOLVE_URL}?company_domain=northwind.example`);
-    assert.deepEqual(results(), ["northwind.example"]);
     const panel = present(doc.querySelector("[data-workspace]"));
-    assert.equal(present(panel.querySelector("[data-company] h1")).textContent, "Brightline Robotics", "named after its full profile once it arrives");
+    assert.equal(present(panel.querySelector("[data-company] h1")).textContent, "Brightline Robotics", "named after its full profile, never its website");
     assert.equal(present(panel.querySelector('[data-company] a[href="https://brightline.example/"]')).textContent, "brightline.example");
     assert.match(panel.textContent, /140 employees/);
     assert.equal(present(panel.querySelector("[data-company] [data-credits]")).textContent, "Used 3 credits", "the profile's credit plus the Company Lookup's two");
-    assert.match(present(panel.querySelector("[data-company] [data-duration]")).textContent, /^Took \d+(\.\d)? s$/, "how long the search took");
+    assert.match(present(panel.querySelector("[data-company] [data-duration]")).textContent, /^Took \d+(\.\d)? s$/, "how long the lookup took");
     assert.deepEqual([...doc.querySelectorAll('section[aria-label="Companies"] > .el-enrich-table [data-company-row]')].map((n) => n.getAttribute("data-company-row")), ["northwind.example"]);
-    const tabs = () => doc.querySelectorAll('[data-workspace] [role="tab"]').length;
-    const tabsBefore = tabs();
+    // A website nobody owns: its panel says so, and nothing is saved.
     await search("nowhere.example");
-    assert.match(present(doc.querySelector("[data-company-results]")).textContent, /No company with the website nowhere\.example was found/);
-    assert.match(present(doc.querySelector("[data-company-results]")).textContent, /Used 2 credits/);
-    assert.doesNotMatch(present(doc.querySelector("[data-company-results]")).textContent, /Closest matches/, "no closest matches by name");
-    assert.deepEqual(results(), []);
-    assert.equal(tabs(), tabsBefore, "no company is opened for a website nobody owns");
-    assert.ok(buzz.requests.every((req) => !/\/company\/(logo|search)\?q=nowhere/.test(req.url)), "no logo or name search for the website");
+    assert.match(present(doc.querySelector("[data-workspace]")).textContent, /No company found/);
+    assert.match(present(doc.querySelector("[data-workspace]")).textContent, /No company with the website nowhere\.example was found\./);
+    assert.equal(doc.querySelector("[data-company-results]"), null);
+    assert.deepEqual([...doc.querySelectorAll('section[aria-label="Companies"] > .el-enrich-table [data-company-row]')].map((n) => n.getAttribute("data-company-row")), ["northwind.example"], "no company is saved for a website nobody owns");
+    assert.ok(buzz.requests.every((req) => !/\/company\/(logo|search)/.test(req.url)), "no logo or name search");
     assert.equal(globalThis.localStorage.getItem("enrichlayer.enrich.history.v1"), null, "companies stay out of the people history (and the team)");
     await act(async () => root.unmount());
-    } finally {
+  } finally {
     restore();
   }
 });

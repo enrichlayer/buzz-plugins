@@ -7,7 +7,7 @@ import type { HostPanelContext } from "./standard/host";
 import type { HostView } from "./host-view";
 import type { PersonLookups } from "./person-lookups";
 import type { Runtime } from "./runtime";
-import { PERSON_PANEL_PREFIX, companyKey, personKey } from "./identifiers";
+import { companyKey, personKey } from "./identifiers";
 
 /** The panels a person's panel draws: a person's, a company's, and the company of an email address. */
 type PanelParts = {

@@ -1,6 +1,6 @@
 import type { Host, HostRequest, HostResponse } from "@buzz/author";
-import type { Company, CompanyProfile, CompanyQuery, ErrorState, ErrorStates, Identifier, JsonRecord, LookupError, PersonProfile, RequestHost } from "./types";
-import { API_URL, COMPANY_OPTIONAL_SECTIONS, COMPANY_RESOLVE_URL, COMPANY_SEARCH_URL, COMPANY_URL, FRESH_MAX_AGE_SECONDS, LOOKUP_TIMEOUT_MS, MAX_AGE_SECONDS, OPTIONAL_SECTIONS, REQUEST_TIMEOUT_MS } from "./constants";
+import type { Company, CompanyProfile, ErrorState, ErrorStates, Identifier, JsonRecord, LookupError, PersonProfile, RequestHost } from "./types";
+import { API_URL, COMPANY_OPTIONAL_SECTIONS, COMPANY_RESOLVE_URL, COMPANY_URL, FRESH_MAX_AGE_SECONDS, LOOKUP_TIMEOUT_MS, MAX_AGE_SECONDS, OPTIONAL_SECTIONS, REQUEST_TIMEOUT_MS } from "./constants";
 import { companyProfileOf, personProfileOf } from "./json";
 import { fieldOf, isFiniteNumber, isObject, isPlainObject, list } from "./standard/json";
 import { within } from "./timing";
@@ -233,10 +233,6 @@ export function companyResolveRequest(apiKey: string, domain: string): HostReque
   return getRequest(apiKey, COMPANY_RESOLVE_URL, [["company_domain", domain]]);
 }
 
-/** The Company Search request for one name. */
-export function companySearchRequest(apiKey: string, name: string): HostRequest {
-  return getRequest(apiKey, COMPANY_SEARCH_URL, [["q", name]]);
-}
 
 const lowerHost = (value: unknown) => (typeof value === "string" ? value.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/[/:?#].*$/, "") : "");
 
@@ -301,36 +297,25 @@ export function companySize(company: Partial<Pick<Company, "employeeCount">> | n
 }
 
 /**
- * A company known only by its website and its company page URL (the Company Lookup's answer): named after the
- * website until its full profile says more.
+ * A company not yet named: its website's root domain and its company page URL (the Company Lookup's answer). Nothing
+ * about it is read from the URL; its full profile names it (companyWithProfile).
  */
-export function websiteCompany(domain: string, pageUrl: string): Company {
-  return { name: domain, logoUrl: "", domain: { resolved: domain, original: domain, alternatives: [] }, industry: "", employeeCount: null, location: "", pageUrl };
+export function companyAt(domain: string, pageUrl: string): Company {
+  return { name: "", logoUrl: "", domain: { resolved: domain, original: domain, alternatives: [] }, industry: "", employeeCount: null, location: "", pageUrl };
 }
 
 /**
- * One company search through Buzz's host for a parseCompanyQuery result. Resolves to { companies, creditCost?,
- * durationMs }. A name asks Company Search (no credits) and keeps every company found (picked). A website asks the
- * Company Lookup for its root domain (app.acme.com → acme.com) and keeps the one company Enrich Layer names for it
- * (websiteCompany), or none; nothing else is tried. creditCost is what Enrich Layer reported; durationMs is how long
- * the request took. Throws an EnrichError as lookupPerson does.
+ * The Company Lookup for one website's root domain through Buzz's host: the company page URL of the one company
+ * Enrich Layer names for it, or "" when it names none (a 404 too), with what Enrich Layer reported it cost and how
+ * long it took. The domain is all that is sent, and nothing else is tried. Throws an EnrichError as lookupPerson does.
  */
-/** What searchCompanies resolves to. */
-export interface CompanySearchResult { companies: Company[]; creditCost?: number; durationMs: number }
-
-export async function searchCompanies(host: RequestHost, apiKey: string, query: CompanyQuery, { now = () => Date.now() }: { now?: () => number } = {}): Promise<CompanySearchResult> {
+export async function resolveCompanyPage(host: RequestHost, apiKey: string, domain: string, { now = () => Date.now() }: { now?: () => number } = {}): Promise<{ pageUrl: string; creditCost?: number; durationMs: number }> {
   checkCanRequest(host, apiKey);
   const started = now();
-  const domain = query.domain ? query.registrable ?? query.domain : null;
-  const { payload, status, creditCost } = await send(host, () => (domain ? companyResolveRequest(apiKey, domain) : companySearchRequest(apiKey, query.name)));
-  const done = (companies: Company[]): CompanySearchResult => ({ companies, ...(creditCost !== undefined ? { creditCost } : {}), durationMs: Math.max(0, now() - started) });
-  if (status === 404) return done([]);
+  const { payload, status, creditCost } = await send(host, () => companyResolveRequest(apiKey, domain));
+  const done = (pageUrl: string) => ({ pageUrl, ...(creditCost !== undefined ? { creditCost } : {}), durationMs: Math.max(0, now() - started) });
+  if (status === 404) return done("");
   if (!(status >= 200 && status < 300)) throw errorFor(status, payload);
-  if (domain) {
-    if (!isObject(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status);
-    const pageUrl = companyPageUrl(payload);
-    return done(pageUrl ? [websiteCompany(domain, pageUrl)] : []);
-  }
-  if (!Array.isArray(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status);
-  return done(payload.filter(isObject).map(pickCompany).filter((company) => company.name));
+  if (!isObject(payload)) throw new EnrichError("service", "Enrich Layer returned an unreadable response.", status);
+  return done(companyPageUrl(payload));
 }

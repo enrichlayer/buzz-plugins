@@ -2,7 +2,7 @@
 // A person's panel: their profile, or the lookup in flight or failed, with Refresh and where the profile came from.
 
 import type { ReactNode } from "react";
-import type { IdentifierFields, PendingLookup } from "./types";
+import type { PendingLookup } from "./types";
 import type { Controls } from "./controls";
 import type { PersonLookups } from "./person-lookups";
 import type { Runtime } from "./runtime";

@@ -4,15 +4,16 @@
 
 Enrich Layer looks up people and companies with your own Enrich Layer API key. Give it a profile URL or a work email
 and it shows the person's profile: their role, career, education, skills, contact details and recent posts. Give it a
-company name and it searches for free; give it a website and it asks Enrich Layer which company the website belongs to
-(two credits, also when there is none). Either way it then gets the company's full profile for one credit.
+company's website, or a link to any page of it, and it looks the website up as its root domain: Enrich Layer names the
+one company it belongs to (two credits, also when there is none), and its full profile follows (one credit). A company
+is looked up by its website only, never by name.
 
 Lookups you make can be shared with your Buzz community, so a teammate who looks up the same person sees your copy
 and spends no credits.
 
 ## How to use it
 
-- Open the Enrich Layer page. Add your API key the first time. Type a profile URL, an email, a company name or a
+- Open the Enrich Layer page. Add your API key the first time. Type a profile URL, an email or a company's
   website in the search field and press Look up. The profile opens in a panel beside your lookups.
 - In a conversation, a profile or company website link gets an [Enrich] link after it, and a message with an email
   gets one under it. Click [Enrich] to look the person or company up where you are; click [View] to open it. Links to
@@ -42,7 +43,7 @@ button beside the search keeps your next lookup private.
 
 ## Access it asks for
 
-The manifest asks for two network origins: `https://api.enrichlayer.com`, where every lookup and company search goes,
+The manifest asks for two network origins: `https://api.enrichlayer.com`, where every lookup goes,
 and `https://enrichlayer.com`, where a website's company is looked up (`/api/v2/company/resolve`). Both go
 through Buzz, with your key. It asks for no files or other host access. The plugin uses these Buzz services
 (`inject` in `src/index.ts`):
@@ -78,7 +79,7 @@ It keeps these in this computer's Buzz storage:
 It reads `enrichlayer.team-defaults.v1`, your organization's defaults, when your organization sets them; without them
 every setting has the default above. It needs no other plugin.
 
-It sends each lookup's identifier, or the company's name or website, to Enrich Layer with your key. With sharing on,
+It sends each lookup's identifier, or the company's website, to Enrich Layer with your key. With sharing on,
 each person and each company profile you look up that is not private is published to your Buzz community's relay,
 without emails, phone numbers or posts, and so is the list of people you looked up. It keeps your history until you
 clear it and your key until you remove it; clearing does not remove what was shared.

@@ -10,16 +10,14 @@ import type { HostView } from "./host-view";
 import type { PersonLookups } from "./person-lookups";
 import type { Runtime } from "./runtime";
 import type { TeamSync } from "./team-sync";
-import { companyDomain, errorKind, errorState } from "./api";
-import { companyEntryKey } from "./company-history";
-import { noCompanyFound } from "./company-lookups";
+import { companyDomain, errorState } from "./api";
 import { HISTORY_KINDS, SEARCH_LABEL, SEARCH_PLACEHOLDER, VIEW_STORAGE, WHOSE_VIEWS } from "./constants";
 import { LOGOTYPE_PATHS } from "./icons";
 import { companyKey, parseCompanyQuery, parseIdentifier, personKey } from "./identifiers";
 import { fieldOf, isFiniteNumber } from "./standard/json";
 import { storageOrNone } from "./settings";
 import { readStored, writeStored } from "./standard/storage";
-import { creditText, dayOf, join, profileSummary, timeAgo } from "./profile";
+import { dayOf, join, profileSummary, timeAgo } from "./profile";
 
 /** A form's submit event, or none when a form is saved another way. */
 type Submitted = Readonly<{ preventDefault?: () => void }>;
@@ -29,15 +27,10 @@ type HistoryKind = (typeof HISTORY_KINDS)[number][0];
 type ViewChoice = { view: WhoseView; kind: HistoryKind };
 const isWhoseView = (value: unknown): value is WhoseView => WHOSE_VIEWS.some(([id]) => id === value);
 const isHistoryKind = (value: unknown): value is HistoryKind => HISTORY_KINDS.some(([id]) => id === value);
-/** The page's company search: its results, or why there are none. */
-type CompanyResults = { query: CompanyQuery; companies: Company[] } & (
-  | { state: "loading"; durationMs?: undefined; creditCost?: undefined; error?: undefined }
-  | { state: "ready"; durationMs: number; creditCost?: number; error?: undefined }
-  | { state: "error"; error: string; durationMs?: undefined; creditCost?: undefined });
 /** Whether a history row is a company's: the company history keeps only company:<…> keys, the person history none. */
 const isCompanyEntry = (entry: HistoryEntry | CompanyEntry): entry is CompanyEntry => entry.key.startsWith("company:");
 /** A panel the page opens for one key, with how it opens another person or company in the page's panels. */
-type DetailPanel = ComponentType<{ entryKey: string; onOpenPerson: (key: string) => void; onOpenCompany: (key: string) => void }>;
+type DetailPanel = ComponentType<{ entryKey: string; onOpenPerson: (key: string) => void }>;
 
 /** The empty lookups table, by whose lookups it lists and whether companies are listed too. */
 const EMPTY_HISTORY = {
@@ -68,7 +61,7 @@ function saveViewChoice(storage: Storage, choice: Partial<ViewChoice>) {
 
 export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync, people: PersonLookups, companyLookups: CompanyLookups, controls: Controls,
   { KeyCard, SettingsMenu, Detail, CompanyDetail }: { KeyCard: ComponentType<{ onSaved: () => void }>; SettingsMenu: ComponentType<{ hasHistory: boolean }>; Detail: DetailPanel; CompanyDetail: DetailPanel }) {
-  const { companyHistory, companyWanted, ctx, h, pending, pendingChanges, React, storage, teamProfiles } = rt;
+  const { companyHistory, ctx, h, pending, React, storage, teamProfiles } = rt;
   const { useEffect, useRef, useState, useSyncExternalStore } = React;
   const { workspace } = hostView;
   const { Avatar, Button, IncognitoIcon, LockIcon, RetryButton, drawShapes } = controls;
@@ -160,7 +153,6 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
     const entries = rt.useHistory();
     const companyEntries = rt.useCompanies();
     const [kind, setKindState] = useState(() => readViewChoice(storage).kind);
-    const [found, setFound] = useState<CompanyResults | null>(null);
     const apiKey = rt.useKey();
     const teamList = rt.useTeam();
     const { teamSharing } = rt.useSettings();
@@ -223,22 +215,13 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
       // Here the text is a company: companyQuery is parsed and valid.
       if (companyQuery && !companyQuery.error) searchCompany(companyQuery);
     }
-    // Company search: the results list over the history; a website's company opens at once.
+    // A company is its website's: looked up as its root domain and opened, the panel showing it enriching.
     function searchCompany(companyQuery: CompanyQuery) {
       setNote("");
-      setKindState("companies"); // the results are listed under Companies; the remembered filter stays as chosen
-      setFound({ query: companyQuery, state: "loading", companies: [] });
-      companyLookups.findCompanies(companyQuery).then(({ companies, durationMs, creditCost }) => {
-        setFound({ query: companyQuery, state: "ready", companies, durationMs, creditCost });
-        if (companyQuery.domain && companies[0]) openCompany(companies[0], durationMs, creditCost);
-      }, (error: unknown) => setFound({ query: companyQuery, state: "error", companies: [], error: errorState(errorKind(error)).title }));
-    }
-    // Opening a result enriches it: its panel gets the full profile.
-    function openCompany(item: Company, durationMs?: number, creditCost?: number) {
-      const key = companyHistory.put(item, Date.now(), { durationMs, creditCost }).key;
-      companyWanted.set(key, { private: isPrivate });
+      setKindState("companies"); // it is listed under Companies; the remembered filter stays as chosen
+      const key = `company:${companyQuery.registrable ?? companyQuery.domain}`;
+      companyLookups.searchCompanyKey(key, { private: isPrivate });
       if (isPrivate) setPrivate(false);
-      pendingChanges.notify();
       open(key);
     }
     const pendingRows = [...pending.values()].filter((lookup) => !entries.some((entry) => entry.key === lookup.identifier.key)).reverse();
@@ -246,11 +229,11 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
     if (!workspace && inline) {
       return h("div", { "data-el-enrich": "", style: { height: "100%", display: "grid", gridTemplateRows: "auto minmax(0,1fr)" } },
         h("div", { style: { padding: "var(--space-3, .75rem) var(--space-panel-inset, 1.5rem) 0" } }, h(Button, { variant: "ghost", onClick: () => setInline(null) }, "← Back to history")),
-        h(detailFor(inline), { entryKey: inline, onOpenPerson: open, onOpenCompany: open }));
+        h(detailFor(inline), { entryKey: inline, onOpenPerson: open }));
     }
     // What the field will look up, or why it cannot; a half-typed value stays quiet until it is a few characters long.
     const invalid = problem || (parsed?.error && query.trim().length > 3 ? parsed.error : "");
-    const hint = invalid || (parsed && !parsed.error ? (parsed.kind === "email" ? `Email · ${parsed.label}` : parsed.kind === "company" ? (parsed.domain ? `Website · ${parsed.label} · 2 credits` : `Company · ${parsed.label} · no credits`) : `Profile · ${parsed.label}`) : "");
+    const hint = invalid || (parsed && !parsed.error ? (parsed.kind === "email" ? `Email · ${parsed.label}` : parsed.kind === "company" ? `Website · ${parsed.label}` : `Profile · ${parsed.label}`) : "");
     // The caption counts the rows shown (lookups in flight and failed ones included) and says how many failed.
     const shown = pendingRows.length + entries.length;
     // An ask for every section behind a profile already shown is neither looking up nor failed.
@@ -271,22 +254,11 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
     // row is yours. Your own rows read You there; a search result nobody looked up has an empty cell.
     const showBy = view !== "mine";
     const youCell = showBy ? h(YouCell, { viewer }) : null;
-    const nobodyCell = showBy ? h("span", { className: "el-enrich-by" }) : null;
     const listHead = h("div", { className: "el-enrich-list-head", "aria-hidden": "true" },
       h("span", null), h("span", null, "Name"), h("span", { className: "el-enrich-type" }, "Type"), h("span", null, "Title"),
       showBy ? h("span", { className: "el-enrich-by" }, "Looked up by") : null,
       h("span", { className: "el-enrich-time" }, "Date"));
-    // Company search results, above the list under Companies in every view.
-    const companyResults = found ? h("div", { "data-company-results": "" },
-      h("div", { className: "el-enrich-caption" },
-        h("h2", null, `Results for ${found.query.label}`),
-        h("p", { className: "el-enrich-hint", "aria-live": "polite" }, found.state === "loading" ? "Searching…" : found.state === "error" ? found.error
-          : join(found.companies.length ? "" : noCompanyFound(found.query), found.creditCost ? creditText(found.creditCost) : "No credits used"))),
-      found.companies.length ? h("div", { className: "el-enrich-table", "data-view": view }, listHead,
-        h("ul", { className: "el-enrich-list" }, found.companies.map((item, i) => h(CompanyRow, { key: `${companyEntryKey(item)}:${i}`, company: item, current: selected === companyEntryKey(item),
-          onOpen: () => openCompany(item, found.durationMs, found.creditCost), lookedUpBy: nobodyCell })))) : null) : null;
     const teamSection = h("section", { "aria-label": "Team lookups" },
-      kind === "companies" ? companyResults : null,
       caption(status || (teamSharing ? "Lookups you make are shared with your Buzz community, except Private ones." : "")),
       kind === "companies"
         ? h("p", { className: "el-enrich-empty", "data-team-companies": "" }, "Companies aren't shared with your team. Yours are under Mine.")
@@ -303,7 +275,6 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
             ? "Team lookups appear here when Buzz is connected to your community."
             : "Nobody on your team has looked anyone up yet. Lookups appear here, newest first, with who looked them up."));
     const companySection = h("section", { "aria-label": "Companies" },
-      companyResults,
       caption(hint),
       companyEntries.length
         ? h("div", { className: "el-enrich-table", "data-view": view }, listHead,
@@ -376,7 +347,7 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
           label: "Enrich Layer profiles",
           value: tab ?? tabs[tabs.length - 1],
           select: setTab,
-          items: tabs.map((key) => ({ id: key, label: labelFor(key), content: h(detailFor(key), { key, entryKey: key, onOpenPerson: open, onOpenCompany: open }), close: () => close(key) })),
+          items: tabs.map((key) => ({ id: key, label: labelFor(key), content: h(detailFor(key), { key, entryKey: key, onOpenPerson: open }), close: () => close(key) })),
         })));
   }
 

@@ -71,7 +71,7 @@ test("host ui: the search is Buzz's SearchField capsule drawn by the plugin (ui 
   try {
     const toolbar = present(doc.querySelector(".el-enrich-toolbar"));
     const search = present(toolbar.querySelector('form[role="search"] label.el-enrich-search input[type="search"]'));
-    assert.equal(search.getAttribute("aria-label"), "Work email, profile URL, company name or website");
+    assert.equal(search.getAttribute("aria-label"), "Work email, profile URL or company website");
     assert.equal(toolbar.querySelector('form[role="search"] [data-ui="Input"]'), null, "not Buzz's flat Input");
     const lookUp = present(toolbar.querySelector('form[role="search"] label.el-enrich-search button[type="submit"]'));
     assert.equal(lookUp.textContent, "Look up");
@@ -121,14 +121,14 @@ test("search capsule: Look up is disabled until there is text; Clear appears wit
       const field = present(doc.querySelector('form[role="search"] label.el-enrich-search'));
       const input = inputElement(field.querySelector('input[type="search"]'));
       const submit = () => field.querySelector('button[type="submit"][data-search-submit]');
-      assert.equal(input.placeholder, "Email, profile URL, company or website");
+      assert.equal(input.placeholder, "Email, profile URL or company website");
       assert.equal(formControl(submit()).disabled, true, "nothing typed: Look up is disabled");
       assert.equal(field.querySelector("[data-search-clear]"), null, "no Clear without text");
       const type = async (text: string) => {
         const setter = present(present(Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")).set);
         await act(async () => { setter.call(input, text); input.dispatchEvent(new dom.window.Event("input", { bubbles: true })); });
       };
-      await type("Acme");
+      await type("acme.com");
       assert.equal(formControl(submit()).disabled, false);
       const clear = present(field.querySelector("[data-search-clear]"));
       assert.equal(clear.getAttribute("aria-label"), "Clear search");
@@ -136,11 +136,11 @@ test("search capsule: Look up is disabled until there is text; Clear appears wit
       assert.equal(input.value, "");
       assert.equal(doc.activeElement, input, "focus stays in the field");
       assert.equal(formControl(submit()).disabled, true);
-      await type("Acme");
+      await type("acme.com");
       await act(async () => htmlElement(submit()).click());
       await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-      assert.equal(input.value, "", "submitted: the field empties");
-      assert.match(present(doc.querySelector("[data-company-results]")).textContent, /Results for Acme/);
+      assert.equal(doc.querySelector('form[role="search"]'), null, "submitted: the website's panel opens in place of the page");
+      assert.ok(doc.querySelector(".el-enrich-loader, [data-company-error]"), "the website opens at once, enriching (or failing without a network here)");
     } finally { restore(); }
   }
 });

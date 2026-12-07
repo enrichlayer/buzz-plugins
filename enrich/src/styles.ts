@@ -169,8 +169,6 @@ export const ENRICH_CSS = `
 [data-el-enrich] .el-enrich-entry-title a { color: inherit; text-decoration: none; }
 [data-el-enrich] .el-enrich-entry-title a:hover { text-decoration: underline; text-decoration-color: var(--border-prominent); }
 /* A similar company: opens its own lookup, drawn as the entry links above. */
-[data-el-enrich] .el-enrich-entry-open { margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: start; cursor: pointer; }
-[data-el-enrich] .el-enrich-entry-open:hover { text-decoration: underline; text-decoration-color: var(--border-prominent); }
 /* A headcount or follower series: one line in Buzz's subtle text colour, its first and last points under it. */
 [data-el-enrich] .el-enrich-series { display: block; width: 100%; height: 2rem; margin: var(--space-2, .5rem) 0 var(--space-1, .25rem); color: var(--text-subtle); overflow: visible; }
 [data-el-enrich] .el-enrich-entry-body { color: var(--text-subtle); white-space: pre-line; }

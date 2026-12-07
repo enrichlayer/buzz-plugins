@@ -130,9 +130,9 @@ export function createMessageLinks(rt: Runtime, view: HostView, people: PersonLo
 
   /**
    * One message's text link for one company website, as a person's: [Enrich] (tooltip Enrich <domain> with Enrich
-   * Layer), or [View] once its full profile has been looked up (View <company> in Enrich Layer); a free summary alone
-   * reads [Enrich]. [Enrich] searches (no credits) and gets the full profile where it is (enrichCompanyKey), reading
-   * [Enriching…] until both are done; [View] opens the company, as it does when there was no full profile to get.
+   * Layer), or [View] once its full profile has been looked up (View <company> in Enrich Layer); a summary alone
+   * reads [Enrich]. [Enrich] looks the website up as its root domain and gets the full profile where it is
+   * (enrichCompanyKey), reading [Enriching…] until both are done; [View] opens the company, as it does when there was no full profile to get.
    */
   function CompanyButton({ website, place, named, inline = false }: { website: MessageWebsite; place: Place; named?: boolean; inline?: boolean }) {
     const companyEntries = rt.useCompanies();

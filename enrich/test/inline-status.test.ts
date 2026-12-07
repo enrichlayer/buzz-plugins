@@ -198,10 +198,8 @@ test("inline status: a company link reads [Enriching…] from the click through 
     await flush();
     await flush();
     assert.deepEqual(buzz.requests.map((request) => new URL(request.url).pathname), ["/api/v2/company/resolve", "/v3/company"], "then the full profile");
-    assert.deepEqual([link.text(), link.state()], ["[Enriching…]", "looking"], "the company found (its summary saved) is still enriching, not [Enrich] or [View]");
-    assert.ok(parsed<readonly Readonly<{ key: string; profile?: object }>[]>(dom.window.localStorage.getItem(COMPANY_HISTORY_STORAGE)).some((entry) => entry.key === "company:paradigm.xyz" && !entry.profile));
-    const summary = parsed<readonly Readonly<{ key: string; searchCreditCost?: number; company?: Readonly<{ name: string }> }>[]>(dom.window.localStorage.getItem(COMPANY_HISTORY_STORAGE)).find((entry) => entry.key === "company:paradigm.xyz");
-    assert.deepEqual([summary?.company?.name, summary?.searchCreditCost], ["paradigm.xyz", 2], "named after its website until the profile arrives; the lookup cost 2 credits");
+    assert.deepEqual([link.text(), link.state()], ["[Enriching…]", "looking"], "the company page found is still enriching, not [Enrich] or [View]");
+    assert.equal(dom.window.localStorage.getItem(COMPANY_HISTORY_STORAGE), null, "nothing is saved before the profile arrives: no company is named after its website");
     profile.resolve();
     await flush();
     await flush();

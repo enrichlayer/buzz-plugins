@@ -2,7 +2,7 @@
   "id": "enrichlayer.enrich",
   "name": "Enrich Layer",
   "apiVersion": 1,
-  "description": "Contact and company enrichment with Enrich Layer: look up a person by work email or profile URL, or a company by website or name, from its page, an [Enrich] link in messages or your Buzz agent, with your own API key. Lookups are shared with your Buzz community by default.",
+  "description": "Contact and company enrichment with Enrich Layer: look up a person by work email or profile URL, or a company by its website, from its page, an [Enrich] link in messages or your Buzz agent, with your own API key. Lookups are shared with your Buzz community by default.",
   "discovery": {
     "category": "developer-tools-and-integrations",
     "tags": [

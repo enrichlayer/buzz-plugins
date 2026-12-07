@@ -973,8 +973,7 @@ test("page: one column set in every view and filter (Icon | Name | Type | Title 
       sharedIndex(BOB, [{ ...SAM, at: DEC_3, profile: { fullName: "Sam Lee", headline: "Buyer" } }], DEC_3),
       profileEvent(BOB, "Bob Ruiz", ""),
     ]);
-    const RESULTS = [{ companyName: "Acme Robotics", logoUrl: null, domain: { resolved: "acme.example", original: "acme.example", alternatives: [] }, industry: "Robotics", employeeCount: 1200, location: { city: "Austin", country: "US" } }];
-    const respond = (request: HostRequest) => (request.url.includes("/company/search") ? { status: 200, body: JSON.stringify(RESULTS) } : { status: 200, body: JSON.stringify(fixture) });
+    const respond = () => ({ status: 200, body: JSON.stringify(fixture) });
     const { root, doc, search } = await renderPage(fakeBuzz({ relay, respond, panels: fakePanels }), dom);
     const choose = async (selector: string) => { await act(async () => htmlElement(doc.querySelector(selector)).click()); await flush(); await flush(); };
     const WITH_BY = ["", "Name", "Type", "Title", "Looked up by", "Date"];
@@ -1024,17 +1023,14 @@ test("page: one column set in every view and filter (Icon | Name | Type | Title 
     assert.deepEqual(all.rows.map((row) => row[4]), ["el-enrich-by:BRBob Ruiz", "el-enrich-by:You", "el-enrich-by:You"], "the initials, then the name");
     assert.ok([...doc.querySelectorAll(".el-enrich-item .el-enrich-type > .el-enrich-kind")].length === 3, "each type in its pill");
     assert.equal(doc.querySelector(".el-enrich-name[data-kind-marker]"), null, "no marker before the name");
-    // Company search results: the same columns; nobody looked them up, so Looked up by and Date are empty.
+    // Typing a website only shows its hint: no results list, the history keeps its one table with the same columns.
     await choose('[data-kind-filter] button[data-kind="companies"]');
-    await search("Acme");
-    const [results, history] = expectColumns("all/companies with results", WITH_BY);
-    assert.ok(doc.querySelector("[data-company-results] .el-enrich-table"), "the results are the first table");
-    assert.deepEqual(results.rows, [["el-enrich-avatar:AR", "el-enrich-name:Acme Robotics", "el-enrich-type:Company", "el-enrich-headline:acme.example · Robotics", "el-enrich-by:", "el-enrich-time:"]]);
+    await search("acme.com");
+    const [history] = expectColumns("all/companies with a website typed", WITH_BY);
+    assert.equal(doc.querySelector("[data-company-results]"), null, "no results list");
     assert.deepEqual(history.rows[0].slice(1, 5), ["el-enrich-name:Northwind", "el-enrich-type:Company", "el-enrich-headline:northwind.example · Logistics", "el-enrich-by:You"]);
     await choose('.el-enrich-segmented button[data-view="mine"]');
-    expectColumns("mine/companies with results", MINE);
-    await choose('.el-enrich-segmented button[data-view="team"]');
-    assert.deepEqual(expectColumns("team/companies with results", WITH_BY).map((table) => table.rows.length), [1], "Team: the results only");
+    expectColumns("mine/companies with a website typed", MINE);
     // Narrow lists: Type hides under 40rem, then Looked up by under 30rem; Name, Title and Date always stay.
     const css = ENRICH_CSS;
     assert.match(css, /^\[data-el-enrich\] :is\(\.el-enrich-list-head, \.el-enrich-item\) \{ display: grid; grid-template-columns: 1\.5rem minmax\(0, 1\.2fr\) minmax\(0, 2fr\) 5\.5rem;/m, "narrowest: icon, name, title, date");

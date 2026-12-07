@@ -1,7 +1,6 @@
 import type { Company, CompanyProfile, JsonRecord, ProfileSection, SectionItem, SeriesPoint } from "./types";
 import { companyDomain, companySize } from "./api";
 import { AGENT_MAX_POSTS, AGENT_MAX_SERIES } from "./constants";
-import { parseCompanyQuery } from "./identifiers";
 import { isFiniteNumber, isObject, list } from "./standard/json";
 import { AGENT_NOISE, agentSafeRecord, arr, capital, count, formatDate, join, locationText, postsNewestFirst, prune, str, truthy, withText, withUrl, words } from "./profile";
 
@@ -126,10 +125,7 @@ export function companyProfileSections(profile: CompanyProfile | null | undefine
   add("Exits", arr(p.exits).map((x) => ({ title: str(x?.company?.name) })), { limit: 5 });
 
   type Related = Readonly<{ name?: unknown; industries?: readonly (Industry | null | undefined)[] | null; industry?: unknown; location?: unknown }>;
-  const company = (c: Related | null | undefined, extra = ""): SectionItem => {
-    const query = parseCompanyQuery(str(c?.name));
-    return { title: str(c?.name), subtitle: join(primaryIndustry(c?.industries) || str(c?.industry), locationText(c?.location)), meta: extra, ...(query.error ? {} : { open: query.key }) };
-  };
+  const company = (c: Related | null | undefined, extra = ""): SectionItem => ({ title: str(c?.name), subtitle: join(primaryIndustry(c?.industries) || str(c?.industry), locationText(c?.location)), meta: extra });
   add("Similar companies", arr(p.similarCompanies).map((c) => company(c)), { limit: 5, compact: true });
   add("Affiliated companies", arr(p.affiliatedCompanies).map((c) => company(c, capital(str(c?.relationship).replace(/_/g, " ").toLowerCase()))), { limit: 5, compact: true });
 

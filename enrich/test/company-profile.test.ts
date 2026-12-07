@@ -75,7 +75,6 @@ const fakeHost = (respond: (req: HostRequest) => unknown) => {
 const api = (company: (req: HostRequest) => Reply = () => ({ status: 200, body: JSON.stringify(PROFILE) })) => (req: HostRequest) => {
   const url = new URL(req.url);
   if (url.pathname === "/api/v2/company/resolve") return { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "2" }, body: JSON.stringify({ url: url.searchParams.get("company_domain") === "brightline.example" ? PAGE : null }) };
-  if (url.pathname === "/v3/company/search") return { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "0" }, body: "[]" };
   if (url.pathname === "/v3/company") return { headers: { "X-EnrichLayer-Credit-Cost": "1" }, ...company(req) };
   return { status: 404, body: "{}" };
 };
@@ -180,7 +179,7 @@ test("panel content: header and sections in order; empty sections hidden; never 
   assert.equal(present(present(by.Headcount).series).length, 24);
   assert.equal(present(by.Posts).collapsed, true);
   assert.equal(present(by.Followers).text, "5,400 followers");
-  assert.deepEqual(present(present(by["Similar companies"]).items).map((item) => item.open), ["company:shelfwise", "company:gridpick"]);
+  assert.ok(present(present(by["Similar companies"]).items).every((item) => !("open" in item)), "similar companies open nothing: plain items");
   assert.doesNotMatch(JSON.stringify([s, sections]), /\/company\/|examplenet/i);
   assert.deepEqual(companyProfileSections({ name: "Bare" }), [], "nothing beyond the header: no sections");
   assert.deepEqual(companyProfileSections({ name: "Thin", description: "Makes things.", funding: { rounds: [] }, locations: [] }).map((section) => section.title), ["About"]);
@@ -267,7 +266,7 @@ async function clickEnrich(buzz: Buzz, dom: JSDOM) {
   return root;
 }
 
-test("flow: [Enrich] on a company link searches free, then gets the full profile (1 credit), saves and shares it, opening nothing; its panel shows it; reopening asks nothing", async () => {
+test("flow: [Enrich] on a company link resolves its website (2 credits), then gets the full profile (1 credit), saves and shares it, opening nothing; its panel shows it; reopening asks nothing", async () => {
   const { dom, restore } = installDom();
   try {
     const buzz = fakeBuzz();
@@ -288,7 +287,7 @@ test("flow: [Enrich] on a company link searches free, then gets the full profile
     assert.equal([...el.querySelectorAll("a")].map(anchorElement).some((a) => /\/company\//.test(a.href)), false, "never a company page link");
     const saved = parsed<readonly SavedCompany[]>(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE));
     assert.equal(present(saved[0].profile).name, "Brightline Robotics");
-    assert.equal(saved[0].creditCost, 1);
+    assert.equal(saved[0].creditCost, 3, "the resolve's 2 credits and the profile's 1");
     assert.equal(buzz.relay.sent.length, 1, "shared with the team");
     assert.equal(dOf(buzz.relay.sent[0]), `${TEAM_LOOKUP_D}company:brightline.example`);
 
@@ -296,9 +295,10 @@ test("flow: [Enrich] on a company link searches free, then gets the full profile
     await click("[data-refresh]");
     assert.deepEqual(paths(buzz.requests), ["/api/v2/company/resolve", "/v3/company", "/v3/company"]);
     assert.equal(new URL(buzz.requests[2].url).searchParams.get("maxAgeSeconds"), "0");
-    // A similar company opens its own lookup.
-    await click("[data-open-company='company:shelfwise']");
-    assert.deepEqual(buzz.navigated.map((target) => target.params?.person), ["company:shelfwise"], "outside a conversation, on the Enrich Layer page");
+    // Similar companies are plain text: nothing in the panel opens a lookup.
+    assert.equal(el.querySelector("[data-open-company]"), null, "no buttons to open a similar company");
+    assert.match(present(el.querySelector("[data-section='Similar companies']")).textContent, /Shelfwise/i, "still listed, as text");
+    assert.deepEqual(buzz.navigated, [], "nothing navigated");
     await act(async () => { panelRoot.unmount(); root.unmount(); });
 
     // Reopened: from the history, with no new request.
@@ -312,7 +312,7 @@ test("flow: [Enrich] on a company link searches free, then gets the full profile
   }
 });
 
-test("website lookup: the summary card is named after the website with Used 2 credits; the full profile then refreshes the saved summary (name, industry, location) and shows 3 credits", async () => {
+test("website lookup: the panel shows the Enriching loader, never a card named after the website, until the profile arrives; the saved entry is named from the profile with 3 credits", async () => {
   const { dom, restore } = installDom();
   try {
     let release: (() => void) | undefined;
@@ -321,15 +321,19 @@ test("website lookup: the summary card is named after the website with Used 2 cr
     const buzz = fakeBuzz({ respond: async (req: HostRequest) => { if (new URL(req.url).pathname === "/v3/company") await held; return answer(req); } });
     const root = await clickEnrich(buzz, dom);
     const { root: panelRoot, el } = await openPanel(buzz, dom, "company:brightline.example");
-    assert.equal(present(el.querySelector("h1")).textContent, "brightline.example", "named after the website until the profile arrives");
-    assert.equal(present(el.querySelector("[data-credits]")).textContent, "Used 2 credits");
-    assert.equal(el.querySelector("[data-company-profile]"), null);
+    assert.equal(present(el.querySelector(".el-enrich-loader")).getAttribute("aria-label"), "Enriching brightline.example", "the loader, until the profile is there");
+    assert.equal(el.querySelector("h1"), null, "no card named after the website");
+    assert.equal(el.querySelector("[data-company], [data-company-profile], [data-credits]"), null, "no summary card either");
+    assert.equal(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE), null, "nothing is saved before the profile arrives");
     present(release)();
     await flush();
     assert.equal(present(el.querySelector("h1")).textContent, "Brightline Robotics");
     assert.equal(present(el.querySelector("[data-credits]")).textContent, "Used 3 credits");
+    assert.equal(el.querySelector(".el-enrich-loader"), null, "the loader is gone");
     const saved = parsed<readonly CompanyEntry[]>(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE));
     assert.equal(saved.length, 1);
+    assert.equal(saved[0].key, "company:brightline.example");
+    assert.equal(saved[0].creditCost, 3, "the resolve's 2 credits and the profile's 1");
     assert.deepEqual([saved[0].company.name, saved[0].company.industry, typeof saved[0].company.location === "string" ? saved[0].company.location : JSON.stringify(saved[0].company.location)],
       ["Brightline Robotics", "Automation Machinery Manufacturing", "Pittsburgh, Pennsylvania, United States"], "the summary is the profile's, not the website's");
     await act(async () => { panelRoot.unmount(); root.unmount(); });
@@ -338,19 +342,20 @@ test("website lookup: the summary card is named after the website with Used 2 cr
   }
 });
 
-test("errors: a failed profile says why with Retry and keeps the free summary; Retry gets it; a website with no company says No company found", async () => {
+test("errors: a failed profile says why with Retry and saves nothing; Retry gets it; a website with no company says No company found", async () => {
   const { dom, restore } = installDom();
   try {
     let status = 404;
     const buzz = fakeBuzz({ respond: api(() => (status === 200 ? { status: 200, body: JSON.stringify(PROFILE) } : { status, body: "{}" })) });
     const root = await clickEnrich(buzz, dom);
     const { root: panelRoot, el, click } = await openPanel(buzz, dom, "company:brightline.example");
-    assert.equal(present(el.querySelector("[data-company-profile-error] strong")).textContent, "No company profile found");
-    assert.ok(el.querySelector("[data-company]"), "the free summary stays");
+    assert.ok(el.querySelector("[data-company-error]"), "the failure says why, with Retry");
+    assert.equal(el.querySelector("[data-company]"), null, "no summary card");
+    assert.equal(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE), null, "nothing is saved");
     status = 200;
     await click("[data-retry]");
     assert.ok(el.querySelector("[data-company-profile]"));
-    assert.equal(el.querySelector("[data-company-profile-error]"), null);
+    assert.equal(el.querySelector("[data-company-error]"), null);
     await act(async () => { panelRoot.unmount(); root.unmount(); });
   } finally {
     restore();
@@ -487,6 +492,23 @@ test("reuse: a teammate's shared company profile opens with no Company API reque
     assert.equal(htmlElement(el.querySelector("[data-source]")).dataset.source, "team");
     assert.ok(el.querySelector("[data-shared-note]"));
     assert.equal(buzz.relay.sent.length, 0);
+    await act(async () => { panelRoot.unmount(); root.unmount(); });
+  } finally {
+    restore();
+  }
+});
+
+test("reuse: a teammate's profile kept under the same key for a different company page is passed over and the Company API is asked", async () => {
+  const { dom, restore } = installDom();
+  try {
+    const other = pickCompany({ ...RESULT, companyName: "Other Robotics", networkPageUrl: "https://www.example.com/company/other-robotics" });
+    const shared = present(companyLookupEvent({ key: "company:brightline.example", at: Date.UTC(2026, 11, 1), company: other, profile: { ...PROFILE, name: "Other Robotics" }, profileAt: Date.UTC(2026, 11, 1) }));
+    const buzz = fakeBuzz({ relay: fakeRelay([{ ...shared, pubkey: ALICE, created_at: 1 }]) });
+    const root = await clickEnrich(buzz, dom);
+    const { root: panelRoot, el } = await openPanel(buzz, dom, "company:brightline.example");
+    assert.deepEqual(paths(buzz.requests), ["/api/v2/company/resolve", "/v3/company"], "the shared copy is for another page: the profile is asked for");
+    assert.equal(new URL(buzz.requests[1].url).searchParams.get("url"), PAGE);
+    assert.equal(present(el.querySelector("h1")).textContent, "Brightline Robotics", "the asked company, not the shared one");
     await act(async () => { panelRoot.unmount(); root.unmount(); });
   } finally {
     restore();

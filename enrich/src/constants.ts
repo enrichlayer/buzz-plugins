@@ -1,5 +1,4 @@
 export const API_URL = "https://api.enrichlayer.com/v3/person";
-export const COMPANY_SEARCH_URL = "https://api.enrichlayer.com/v3/company/search";
 /** The v2 Company Lookup: the company page URL of the company a website belongs to (2 credits, also when it finds none). */
 export const COMPANY_RESOLVE_URL = "https://enrichlayer.com/api/v2/company/resolve";
 /** The v3 Company API: a company's full profile from its company page URL (1 credit). */
@@ -9,8 +8,8 @@ export const COMPANY_OPTIONAL_SECTIONS = ["fundingData", "exitData", "acquisitio
 /** Using a key calls the Enrich Layer API, which these cover; the key card and the Settings menu link to both. */
 export const TERMS_URL = "https://enrichlayer.com/terms-of-use";
 export const PRIVACY_URL = "https://enrichlayer.com/privacy-policy";
-export const SEARCH_PLACEHOLDER = "Email, profile URL, company or website";
-export const SEARCH_LABEL = "Work email, profile URL, company name or website";
+export const SEARCH_PLACEHOLDER = "Email, profile URL or company website";
+export const SEARCH_LABEL = "Work email, profile URL or company website";
 export const KEY_STORAGE = "enrichlayer.enrich.api-key.v1";
 export const HISTORY_STORAGE = "enrichlayer.enrich.history.v1";
 /** The window event every write to the history sends, so other copies of the plugin in this window re-read it. */
