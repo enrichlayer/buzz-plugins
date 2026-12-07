@@ -3,7 +3,7 @@
 import type { Context } from "@buzz/author";
 import type { ReactNode } from "react";
 import { errorText } from "./standard/errors";
-import { BUZZ_COMPONENT_CSS, REVIEW_CSS, styles } from "./styles";
+import { BUZZ_COMPONENT_CSS, PAGE_RULES_CSS, REVIEW_CSS, styles } from "./styles";
 import type { ReviewThread } from "./types";
 import * as VisualReview from "./visual-review";
 
@@ -22,7 +22,7 @@ export function createReviewRuntime(ctx: Context) {
     useEffect(() => {
       if (!stylesheet) {
         stylesheet = document.createElement("style");
-        stylesheet.textContent = REVIEW_CSS + VisualReview.visualReviewStyles + BUZZ_COMPONENT_CSS;
+        stylesheet.textContent = REVIEW_CSS + VisualReview.visualReviewStyles + BUZZ_COMPONENT_CSS + PAGE_RULES_CSS;
       }
       const style = stylesheet;
       if (mountedSurfaces++ === 0) document.head.appendChild(style);
