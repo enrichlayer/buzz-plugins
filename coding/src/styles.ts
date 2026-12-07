@@ -3,6 +3,15 @@
 import { questionCardStyles } from "./questions-styles";
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 
+// The declarations Linear's page rules (Linear 1.11.0 and earlier: :root:root:root:root [data-el-page-stack],
+// [data-el-page-header], [data-el-button], unscoped) gave this plugin's own elements, which it showed while Linear was
+// installed. Linear scopes those rules to its own elements, so this plugin carries the ones that changed its look,
+// with Linear's specificity, matching only [data-el-choice] and what is inside it. Measured in headless Chrome: with these and
+// without Linear, every element of the plugin's test states computes as it did with Linear (light and dark).
+export const PAGE_RULES_CSS = `
+:root:root:root:root [data-el-button]:where([data-el-choice], [data-el-choice] *) { display: inline-flex; align-items: center; justify-content: center; padding: 0 var(--space-4, 1rem); border: 0; background: var(--affordance-subtle, #f5f5f6); color: var(--text-standard, #0f0f0f); line-height: inherit; }
+`;
+
 export const CHOICE_CSS = `
 [data-el-choice] .el-choice-options { display: flex; width: fit-content; max-width: 100%; flex-wrap: wrap; align-items: stretch; gap: 2px; margin-top: 12px; padding: 2px; border: 1px solid var(--border, var(--neutral-6)); border-radius: 8px; background: var(--neutral-1); }
 [data-el-choice] .el-choice-options button { border: 0; border-radius: 4px; max-width: 100%; overflow-wrap: anywhere; font-size: .8125rem; padding-inline: 10px; }
@@ -133,7 +142,7 @@ export const CHOICE_CSS = `
  * both match with the same specificity), then Buzz-style components. Every view is drawn against all three, so it looks
  * the same whatever else is on the page and in whatever order.
  */
-const STYLESHEETS: readonly string[] = [questionCardStyles, CHOICE_CSS, BUZZ_COMPONENT_CSS];
+const STYLESHEETS: readonly string[] = [questionCardStyles, CHOICE_CSS, BUZZ_COMPONENT_CSS + PAGE_RULES_CSS];
 
 let stylesheetUsers = 0;
 let stylesheetElements: HTMLStyleElement[] = [];

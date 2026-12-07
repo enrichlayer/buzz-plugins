@@ -60,8 +60,10 @@ test("apply adds the three stylesheets to the head once, in order: the card's an
     const [card, own, components, ...rest] = documentSheets();
     assert.deepEqual(rest, []);
     assert.equal(digest(card + own), CHOICE, "the card's rules, then the plugin's own: 1.0.2's CHOICE_CSS");
-    // The shared component styles, scoped to coding's root (src/standard.json, buzzComponentsRoot), as npm run sync wrote them.
-    assert.equal(components, readFileSync(new URL("../src/standard/buzz-components.css", import.meta.url), "utf8"));
+    // The shared component styles, scoped to coding's root (src/standard.json, buzzComponentsRoot), as npm run sync wrote them,
+    // then the declarations Linear's page rules gave coding's elements (src/styles.ts, PAGE_RULES_CSS; page-rules.test.ts).
+    assert.equal(components, readFileSync(new URL("../src/standard/buzz-components.css", import.meta.url), "utf8") +
+      "\n:root:root:root:root [data-el-button]:where([data-el-choice], [data-el-choice] *) { display: inline-flex; align-items: center; justify-content: center; padding: 0 var(--space-4, 1rem); border: 0; background: var(--affordance-subtle, #f5f5f6); color: var(--text-standard, #0f0f0f); line-height: inherit; }\n");
     assert.match(present(components), /:where\(\[data-el-choice\], \[data-el-choice\] \*\)/);
   } finally { dispose(); }
   assert.deepEqual(documentSheets(), [], "disposing the plugin removes them");
