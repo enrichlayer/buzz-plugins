@@ -27,6 +27,7 @@ const {
 
 // Provision's own copy of the shared component styles, scoped to its page ([data-el-provision], src/standard.json).
 const SHARED_CSS = readFileSync(new URL("../src/standard/buzz-components.css", import.meta.url), "utf8");
+const PAGE_RULES_CSS = "\n:root:root:root:root [data-el-page-stack]:where([data-el-provision], [data-el-provision] *) { gap: var(--space-4, 1rem); }\n";
 const VIEWER = "a".repeat(64);
 const OTHER = "b".repeat(64);
 const RELAY = "https://community.example.invalid";
@@ -36,8 +37,9 @@ const GOLDEN = {
   signedOut:
     "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Select your Buzz community to check its team agents.</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input type=\"url\" placeholder=\"https://community.example\" value=\"\"/></label></details><h2 role=\"status\" style=\"min-height:1.5em\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input type=\"text\" data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\"/></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
   styleSha256:
-    // 1.0.3: the component styles scoped to the page's root (was 3205d0484bc91a7cb5d5f483c5d928cbd9e19cb8ed3fe99d178495461dff5bf9).
-    "76f6b2e4621c34b6bc8f0dee9bedfbf4cf3c4c377c408f461557d84c4cbe6497",
+    // 1.0.3: the component styles scoped to the page's root (was 3205d0484bc91a7cb5d5f483c5d928cbd9e19cb8ed3fe99d178495461dff5bf9);
+    // then the page-stack gap Linear's page rules gave it, carried after them (was 76f6b2e4621c34b6bc8f0dee9bedfbf4cf3c4c377c408f461557d84c4cbe6497).
+    "bac963ad51be2931206154dffdecc61c0c80997ef2aecfae2cc065494aacb6a1",
   aliasCommunity:
     "<section data-el-provision=\"\" data-el-page-stack=\"\" aria-label=\"Provision\"><style></style><header data-el-page-header=\"\"><div><h1 data-el-page-title=\"\">Provision</h1><p data-el-page-description=\"\">Owner aaaaaaaa… · Choose a relay</p></div></header><p class=\"meta\">Agent type: buzz.claude-code/claude-code</p><details><summary>Use a different relay</summary><label>Relay address<input type=\"url\" placeholder=\"https://community.example\" value=\"\"/></label></details><h2 role=\"status\" style=\"min-height:1.5em\"></h2><div class=\"actions\"><button type=\"button\" data-primary=\"true\" data-testid=\"provision-check\">Check team agents</button></div><table aria-label=\"Team roles\"><thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Agent</th><th scope=\"col\">State</th><th scope=\"col\">Public key</th><th scope=\"col\">Agent type</th></tr></thead><tbody><tr><td>orchestrator</td><td>Tools Orchestrator</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>engineering</td><td>Tools Engineering</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>marketing</td><td>Tools Marketing</td><td>Not checked</td><td>—</td><td>—</td></tr><tr><td>sales</td><td>Tools Sales</td><td>Not checked</td><td>—</td><td>—</td></tr></tbody></table><details><summary>Repair a stranded agent</summary><div><label>Agent public key<input type=\"text\" data-testid=\"repair-pubkey-input\" placeholder=\"64 hexadecimal characters\"/></label><button type=\"button\" data-testid=\"repair-pubkey-run\">Repair type to buzz.claude-code/claude-code</button></div></details></section>",
   noAgentType:
@@ -594,7 +596,8 @@ function withoutStyle(html) {
 }
 
 function checkStyle(css) {
-  assert.ok(css.endsWith(SHARED_CSS), "the shared component styles come last");
+  // The shared component styles, then the declarations Linear's page rules gave the page (page-rules.test.mjs).
+  assert.ok(css.endsWith(SHARED_CSS + PAGE_RULES_CSS), "the shared component styles come last, then the page rules");
   assert.equal(createHash("sha256").update(css).digest("hex"), PAGE_STYLE_SHA256);
 }
 
