@@ -132,3 +132,13 @@ export const styles = {
   meta: { color: "var(--text-subtle,var(--neutral-11))", fontSize: ".75rem", margin: "6px 0 16px", overflowWrap: "anywhere" },
   code: { fontFamily: "var(--font-mono, monospace)", fontSize: "12px", lineHeight: "24px", whiteSpace: "pre", overflowWrap: "normal", padding: "0 8px", overflowX: "auto" },
 } satisfies Record<string, CSSProperties>;
+
+// The declarations Linear's page rules (Linear 1.11.0 and earlier: :root:root:root:root [data-el-page-stack],
+// [data-el-page-header], [data-el-button], unscoped) gave this plugin's own elements, which it showed while Linear was
+// installed. Linear scopes those rules to its own elements, so this plugin carries the ones that changed its look,
+// with Linear's specificity, matching only [data-el-review] and what is inside it. Measured in headless Chrome: with these and
+// without Linear, every element of the plugin's test states computes as it did with Linear (light and dark).
+export const PAGE_RULES_CSS = `
+:root:root:root:root [data-el-page-header]:where([data-el-review], [data-el-review] *) { margin-bottom: 0; }
+:root:root:root:root [data-el-button]:where([data-el-review], [data-el-review] *) { cursor: pointer; border-radius: var(--radius-capsule, 2.125rem); }
+`;

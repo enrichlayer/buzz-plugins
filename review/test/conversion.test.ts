@@ -174,7 +174,8 @@ test("apply registers the same page, panels, message renderer and accessories", 
     { id: "thread-activity", title: "Review activity", placement: "message", component: "function" },
     { id: "thread-review", title: "Review in this thread", placement: "composer", component: "function" },
   ]);
-  // The page's stylesheet: the plugin's own CSS, Visual review's, then the shared component styles, in that order.
+  // The page's stylesheet: the plugin's own CSS, Visual review's, the shared component styles, then the declarations
+  // Linear's page rules gave the plugin (page-rules.test.ts), in that order.
   const style = present(present(document.head.querySelector("style")).textContent);
   assert.equal(style.length, expected.STYLE_LENGTH);
   assert.equal(sha(style), expected.STYLE_SHA);
