@@ -49,8 +49,7 @@ through Buzz, with your key. It asks for no files or other host access. The plug
 
 - `react`: to draw the page, the panels and the links in messages.
 - `pages`: to add the Enrich Layer page.
-- `panels`: to open a person or company in a panel beside a conversation, and the Enrich profile item in a link's
-  menu.
+- `panels`: to open a person or company in a panel beside a conversation.
 - `host`: to send requests to Enrich Layer and to copy a website or a name.
 - `relay`: to share lookups with your community and read theirs with your teammates' names and pictures, and to
   read your own email addresses from your Buzz profile, so your own email gets no [Enrich].

@@ -463,7 +463,7 @@ test("click: someone nobody looked up is requested once, enriching then [View], 
   }
 });
 
-test("link menu: profile and company website links offer Enrich profile; social, platform and non-web links do not", () => {
+test("links: profile and company website links are offered [Enrich]; the panel claims no web link, so a click on a link opens the link", () => {
   assert.equal(webLinkKey("https://www.example.com/in/dana-whitfield-demo/"), "profile:dana-whitfield-demo");
   assert.equal(webLinkKey("https://www.acme.com/about"), "company:acme.com");
   for (const none of ["https://github.com/acme", "https://x.com/acme", "https://docs.google.com/x", "mailto:jane@acme.com", "acme.com", "", null]) {
@@ -472,26 +472,21 @@ test("link menu: profile and company website links offer Enrich profile; social,
   const buzz = fakeBuzz();
   apply(host(buzz.ctx));
   const panel = present(buzz.registered.panels.find((item) => item.id === "person"));
-  assert.equal(present(panel.linkMenu).label, "Enrich profile");
-  assert.equal(typeof present(panel.linkMenu).icon, "function");
-  assert.ok(panel.matches("https://www.example.com/in/dana-whitfield-demo/"));
-  assert.ok(panel.matches("https://acme.com/pricing"));
-  assert.ok(panel.matches(personPanelTarget("email:jane@acme.com")), "its own targets still");
-  assert.equal(panel.matches("https://github.com/acme"), false);
+  // Buzz opens a link a panel claims in that panel instead of the website, and offers its link menu item for it.
+  for (const url of ["https://www.example.com/in/dana-whitfield-demo/", "https://acme.com/pricing", "https://acme.com", "https://github.com/acme"]) {
+    assert.equal(panel.matches(url), false, `${url} is left to Buzz: a click opens the website`);
+  }
+  assert.equal(panel.linkMenu, undefined, "no link menu item, which only a claimed link gets");
+  assert.ok(panel.matches(personPanelTarget("email:jane@acme.com")), "its own targets");
+  assert.ok(panel.matches(personPanelTarget("company:acme.com")));
   assert.equal(panel.matches(personPanelTarget("nonsense")), false);
-  // A Buzz that refuses linkMenu still gets the panel.
-  const older = fakeBuzz();
-  const register = present(older.ctx.panels.register);
-  older.ctx.panels.register = (item: RegisteredPanel) => { if ("linkMenu" in item) throw new Error("unknown field"); register(item); };
-  apply(host(older.ctx));
-  assert.ok(present(older.registered.panels.find((item) => item.id === "person")).matches("https://acme.com"));
 });
 
-test("registrations: a register call Buzz rejects fails activation (shown in Settings and plugin_status); only the link menu field is retried without", () => {
+test("registrations: a register call Buzz rejects fails activation (shown in Settings and plugin_status)", () => {
   const refusal = new Error("A panel needs an id, title, matcher, and component");
   const panels = fakeBuzz();
   panels.ctx.panels.register = () => { throw refusal; };
-  assert.throws(() => apply(host(panels.ctx)), refusal, "a panel refused with and without its link menu");
+  assert.throws(() => apply(host(panels.ctx)), refusal, "a panel refused");
   const links = fakeBuzz();
   links.ctx.conversation.registerLink = () => { throw new Error("A link renderer needs an id"); };
   assert.throws(() => apply(host(links.ctx)), /A link renderer needs an id/);
@@ -503,32 +498,6 @@ test("registrations: a register call Buzz rejects fails activation (shown in Set
   Reflect.deleteProperty(bare.ctx.panels, "register");
   assert.doesNotThrow(() => apply(host(bare.ctx)));
   assert.equal(bare.registered.pages.length, 1);
-});
-
-test("link menu: a profile link opens the panel and runs the message button's lookup (once), looking from the first frame", async () => {
-  const { dom, restore } = installDom();
-  try {
-    globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
-    let answer: (() => void) | undefined;
-    const buzz = fakeBuzz({ respond: () => new Promise((resolve) => { answer = () => resolve({ status: 200, body: JSON.stringify(fixture) }); }) });
-    apply(host(buzz.ctx));
-    const url = "https://www.example.com/in/dana-whitfield-demo/";
-    const { root, panel } = await renderPanel(buzz, dom, url);
-    assert.ok(panel.querySelector('.el-enrich-loader[role=status][aria-label="Enriching dana-whitfield-demo"]'), "shown enriching");
-    assert.equal(buzz.requests.length, 1);
-    assert.match(present(new URL(buzz.requests[0].url).searchParams.get("profile")), /dana-whitfield-demo/);
-    await act(async () => present(answer)());
-    await flush();
-    assert.equal(present(panel.querySelector(".el-enrich-detail-head h1")).textContent, "Dana Whitfield");
-    assert.deepEqual(parsed<readonly Saved[]>(globalThis.localStorage.getItem(HISTORY_STORAGE)).map((entry) => entry.key), ["profile:dana-whitfield-demo"]);
-    await act(async () => root.unmount());
-    // Opened again: from the history, nothing asked.
-    const again = await renderPanel(buzz, dom, url);
-    assert.equal(buzz.requests.length, 1);
-    await act(async () => again.root.unmount());
-  } finally {
-    restore();
-  }
 });
 
 test("click: a failed lookup shows [Retry] in the danger tone; Retry asks again where it is", async () => {

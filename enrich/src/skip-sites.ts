@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------------------------------------------
-// Skip these sites: links to them (and their subdomains) get no [Enrich] and no Enrich profile link-menu item.
+// Skip these sites: links to them (and their subdomains) get no [Enrich].
 // Built-in sites, the organization's (TEAM_DEFAULTS_STORAGE .enrich.skipSites) and the person's own; the person can
 // switch any built-in or organization site off. Search, the page and the agent tool are not affected.
 

@@ -188,26 +188,24 @@ test("skip sites: a person adds and removes sites, and switches a built-in or or
   assert.deepEqual(readSkipChoice(memoryStorage({ [SKIP_SITES_STORAGE]: "[" })), { added: [], off: [] });
 });
 
-test("skip sites: a link to a listed site gets no [Enrich] and no Enrich profile link-menu item; a profile link only when its own host is listed", async () => {
+test("skip sites: a link to a listed site gets no [Enrich]; a profile link only when its own host is listed", async () => {
   const { dom, restore } = installDom();
   try {
     dom.window.localStorage.setItem(KEY_STORAGE, "sk_test");
     const buzz = fakeBuzz();
     const [renderer] = buzz.registered.links;
-    const panel = present(buzz.registered.panels[0]);
-    assert.equal(present(panel.linkMenu).label, "Enrich profile");
-    const offered = (url: string) => [renderer.matches(url), panel.matches(url)];
-    assert.deepEqual(offered("https://grafana.enrichlayer.com/d/abc"), [false, false]);
-    assert.deepEqual(offered("https://www.youtube.com/watch?v=1"), [false, false]);
-    assert.deepEqual(offered("https://www.paradigm.xyz/"), [true, true]);
-    assert.deepEqual(offered("https://www.example.com/in/dana-whitfield-demo/"), [true, true], "a profile link is offered");
+    const offered = (url: string) => renderer.matches(url);
+    assert.equal(offered("https://grafana.enrichlayer.com/d/abc"), false);
+    assert.equal(offered("https://www.youtube.com/watch?v=1"), false);
+    assert.equal(offered("https://www.paradigm.xyz/"), true);
+    assert.equal(offered("https://www.example.com/in/dana-whitfield-demo/"), true, "a profile link is offered");
     // The organization lists its own domain: applied at once, with no reload.
     dom.window.localStorage.setItem(TEAM_DEFAULTS_STORAGE, JSON.stringify({ enrich: { skipSites: ["paradigm.xyz"] } }));
     dom.window.dispatchEvent(new dom.window.Event(TEAM_DEFAULTS_EVENT));
-    assert.deepEqual(offered("https://app.paradigm.xyz/x"), [false, false]);
+    assert.equal(offered("https://app.paradigm.xyz/x"), false);
     // A profile link is skipped only when its own host is listed.
     dom.window.localStorage.setItem(SKIP_SITES_STORAGE, JSON.stringify({ added: ["example.com"], off: [] }));
-    assert.deepEqual(offered("https://www.example.com/in/dana-whitfield-demo/"), [false, false]);
+    assert.equal(offered("https://www.example.com/in/dana-whitfield-demo/"), false);
     // A link already drawn loses its bracket when its site is added, and gets it back when switched off.
     dom.window.localStorage.setItem(SKIP_SITES_STORAGE, JSON.stringify({ added: [], off: ["paradigm.xyz"] }));
     const { root, doc } = await renderLink(buzz, dom, "https://www.paradigm.xyz/");

@@ -413,10 +413,10 @@ test("panel loader: a panel with nothing to show yet has the full-colour logomar
     const panel = present(buzz.registered.panels.find((item) => item.id === "person"));
     const root = createRoot(present(dom.window.document.getElementById("panel")));
     const shown = async (target: string) => { await act(async () => root.render(h(panel.component, { key: target, target, close: () => {} }))); await flush(); return present(dom.window.document.querySelector("#panel")); };
-    // Opened from a profile link's menu: the lookup runs, the loader shows.
-    let el = await shown(PROFILE);
-    let loader = present(el.querySelector(".el-enrich-loader"));
-    assert.deepEqual([loader.getAttribute("role"), loader.getAttribute("aria-label"), loader.hasAttribute("data-inline")], ["status", "Enriching dana-whitfield-demo", false]);
+    // A company's panel opened before the company is known: its search runs, the loader shows.
+    const el = await shown(personPanelTarget("company:paradigm.xyz"));
+    const loader = present(el.querySelector(".el-enrich-loader"));
+    assert.deepEqual([loader.getAttribute("role"), loader.getAttribute("aria-label"), loader.hasAttribute("data-inline")], ["status", "Enriching paradigm.xyz", false]);
     const mark = present(loader.querySelector("svg.el-enrich-loader-mark"));
     assert.equal(mark.getAttribute("aria-hidden"), "true");
     assert.deepEqual([...mark.querySelectorAll("g.el-enrich-loader-layer")].map((layer) => [layer.querySelectorAll("polygon").length, layer.querySelectorAll(".el-enrich-mark-face").length]),
@@ -426,9 +426,8 @@ test("panel loader: a panel with nothing to show yet has the full-colour logomar
     assert.deepEqual([words.getAttribute("aria-hidden"), words.textContent, words.querySelectorAll(".el-enrich-loader-dots > span").length], ["true", "Enriching…", 4]);
     assert.doesNotMatch(el.textContent, /Looking up|Loading full profile/);
     assert.equal(el.querySelector(".el-enrich-skeleton"), null, "no skeleton");
-    // A company website (its link menu): the loader until the free search answers.
-    el = await shown(PARADIGM);
-    assert.equal(el.querySelector(".el-enrich-loader")?.getAttribute("aria-label"), "Enriching paradigm.xyz");
+    // The panel claims no web link: Buzz opens those as websites.
+    for (const url of [PROFILE, PARADIGM]) assert.equal(panel.matches(url), false, url);
     slow.resolve();
     await flush();
     await flush();

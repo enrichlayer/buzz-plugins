@@ -170,7 +170,7 @@ export function createCompanyLookups(rt: Runtime, sync: TeamSync) {
       entry = companyEntryFor(companyHistory.list(), key) ?? { key: companyEntryKey(found.company), company: found.company };
     }
     if (companyEnriched(entry) || teamCompanies.has(entry.key)) return undefined;
-    // A panel opened meanwhile (the link menu) does not ask again.
+    // A panel opened meanwhile does not ask again.
     companyUpgradeTried.add(entry.key);
     try {
       await lookupCompany(entry.company, { via: "page" });

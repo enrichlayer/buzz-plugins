@@ -48,7 +48,7 @@ export function apply(ctx: Context) {
   const { EnrichPage } = createEnrichPage(rt, view, sync, people, companies, controls, { KeyCard, SettingsMenu, Detail, CompanyDetail });
   const messageLinks = createMessageLinks(rt, view, people, companies, controls);
   messageLinks.register();
-  registerPersonPanel(rt, view, people, controls, { Detail, CompanyDetail, EmailCompanyOffer: messageLinks.EmailCompanyOffer });
+  registerPersonPanel(rt, view, people, { Detail, CompanyDetail, EmailCompanyOffer: messageLinks.EmailCompanyOffer });
 
   ctx.pages.register({
     id: "enrich",

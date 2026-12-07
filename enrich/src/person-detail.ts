@@ -17,15 +17,14 @@ export function createPersonDetail(rt: Runtime, sync: TeamSync, people: PersonLo
   const { useEffect } = React;
   const { EmptyDetail, EnrichingLoader, RefreshButton, RetryButton, Section, StateNotice, detailHead, privateNotice, sharedNote, staleRefreshNotice } = controls;
 
-  function Detail({ entryKey, starting = null, companyOffer = null }: { entryKey: string; starting?: IdentifierFields | null; companyOffer?: ReactNode }) {
+  function Detail({ entryKey, companyOffer = null }: { entryKey: string; companyOffer?: ReactNode }) {
     const entries = rt.useHistory();
     rt.useTeam();
     const apiKey = rt.useKey();
     const stored = entries.find((item) => item.key === entryKey);
     const shared = stored ? null : teamProfiles.get(entryKey) ?? null;
     const entry = (stored?.profile ? stored : null) ?? shared?.entry ?? null;
-    // `starting`: the identifier of a lookup about to start (a link menu's), shown as looking until it has.
-    const lookup: PendingLookup | undefined = people.lookupState(entryKey, stored) ?? (starting && !entry ? { identifier: starting, state: "loading" } : undefined);
+    const lookup: PendingLookup | undefined = people.lookupState(entryKey, stored);
     const identifier = entry ?? lookup?.identifier;
     // An own lookup from before every optional section was asked for: asked again once (any cached age) when opened,
     // behind the copy already shown.

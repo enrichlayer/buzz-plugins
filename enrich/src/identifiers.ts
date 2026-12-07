@@ -229,7 +229,7 @@ export function personKey(value: unknown): string | null {
   return parsed && !parsed.error && parsed.key === key ? key : null;
 }
 /**
- * What a web link in a message can be looked up as, for its link menu: a profile-path URL's person key, else a company
+ * What a web link in a message can be looked up as: a profile-path URL's person key, else a company
  * website's company:<domain> (not social and platform sites, as the message buttons), else null.
  */
 export function webLinkKey(url: unknown): string | null {
