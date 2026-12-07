@@ -1,10 +1,10 @@
 {
-  "enrichlayer.alerts": "1.0.4",
+  "enrichlayer.alerts": "1.1.0",
   "enrichlayer.annotations": "1.0.3",
   "enrichlayer.coding": "1.1.1",
   "enrichlayer.deck": "1.0.4",
   "enrichlayer.el-buzz-theme": "1.0.3",
-  "enrichlayer.enrich": "1.22.0",
+  "enrichlayer.enrich": "1.22.1",
   "enrichlayer.linear": "1.11.0",
   "enrichlayer.provision": "1.0.3",
   "enrichlayer.review": "1.0.4",
