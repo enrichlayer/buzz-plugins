@@ -1,1 +1,6 @@
-[]
+[
+  {
+    "plugin": "enrichlayer.enrich",
+    "version": "1.23.0"
+  }
+]

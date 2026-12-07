@@ -675,7 +675,6 @@
       },
       "block-undeclared-origin": {
         "https://acme.com": 1,
-        "https://enrichlayer.com": 2,
         "https://www.facebook.com": 1,
         "https://x.com": 1
       },

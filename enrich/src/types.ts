@@ -143,6 +143,8 @@ export interface CompanyEntry {
   company: Company;
   /** How long the search that found it took. */
   durationMs?: number;
+  /** What the search that found it cost (a website's Company Lookup). */
+  searchCreditCost?: number;
   profile?: CompanyProfile;
   sections?: string;
   profileAt?: number;
@@ -284,13 +286,13 @@ export type CompanyLookupResult = Sourced<CompanyEntry>;
 
 /**
  * One company search this session (the runtime's `companySearches`): running, failed, or for a link's or a panel's search,
- * its company or why there is none (`closest`: the companies named alike).
+ * its company or why there is none.
  */
 export type CompanySearch =
   | { state: "loading"; company?: undefined }
   | { state: "failed"; title: string; message: string; company?: undefined }
-  | { state: "ready"; company: Company; durationMs: number }
-  | { state: "missing"; message: string; closest?: string[]; company?: undefined };
+  | { state: "ready"; company: Company; durationMs: number; creditCost?: number }
+  | { state: "missing"; message: string; company?: undefined };
 
 /** A company's full profile in flight or failed this session (the runtime's `companyPending`). */
 export type CompanyPending =

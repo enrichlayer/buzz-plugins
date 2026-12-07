@@ -18,7 +18,8 @@
   },
   "host": {
     "networkOrigins": [
-      "https://api.enrichlayer.com"
+      "https://api.enrichlayer.com",
+      "https://enrichlayer.com"
     ]
   },
   "updates": {

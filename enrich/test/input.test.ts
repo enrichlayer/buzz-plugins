@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import {
-  apply, KEY_STORAGE, messageIdentifiers, messageWebsites, parseCompanyQuery, parseIdentifier, registrableDomain, searchCompanies, unwrapInput, websiteDomain,
+  apply, COMPANY_RESOLVE_URL, KEY_STORAGE, messageIdentifiers, messageWebsites, parseCompanyQuery, parseIdentifier, registrableDomain, searchCompanies, unwrapInput, websiteDomain,
 } from "./plugin.ts";
 import { host, parsed, present, valid } from "./support.ts";
 import type { Tool } from "./support.ts";
@@ -115,18 +115,15 @@ test("messages: links however they are written, an email's company (not free mai
   }
 });
 
-test("searchCompanies: a subdomain the logo endpoint does not know is looked up as its registrable domain", async () => {
-  const PARADIGM = { companyName: "Paradigm", domain: { resolved: "paradigm.xyz", original: "paradigm.xyz", alternatives: [] }, industry: "Venture Capital" };
-  const asked: [string, string | null][] = [];
+test("searchCompanies: a subdomain is looked up as its registrable domain, in one request", async () => {
+  const asked: string[] = [];
   const host = { request: async (req: Readonly<{ url: string }>) => {
-    const url = new URL(req.url);
-    asked.push([url.pathname, url.searchParams.get("q")]);
-    const body = url.pathname.endsWith("/company/logo") && url.searchParams.get("q") === "paradigm.xyz" ? [PARADIGM] : [];
-    return { status: 200, headers: {}, body: JSON.stringify(body) };
+    asked.push(req.url);
+    return { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "2" }, body: JSON.stringify({ url: "https://network.example/company/paradigm" }) };
   } };
   const found = await searchCompanies(host, "sk_test", valid(parseCompanyQuery("https://app.paradigm.xyz/login")));
-  assert.deepEqual(found.companies.map((company) => company.name), ["Paradigm"]);
-  assert.deepEqual(asked, [["/v3/company/logo", "app.paradigm.xyz"], ["/v3/company/logo", "paradigm.xyz"]]);
+  assert.deepEqual(found.companies.map((company) => [company.name, company.pageUrl]), [["paradigm.xyz", "https://network.example/company/paradigm"]]);
+  assert.deepEqual(asked, [`${COMPANY_RESOLVE_URL}?company_domain=paradigm.xyz`]);
 });
 
 test("agent tool enrich_company: a website pasted with brackets, scheme and slash is the same search; nonsense gets a hint", async () => {
@@ -136,12 +133,12 @@ test("agent tool enrich_company: a website pasted with brackets, scheme and slas
   Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true, writable: true });
   try {
     const asked: (string | null)[] = [];
-    const fake = { request: async (req: Readonly<{ url: string }>) => { asked.push(new URL(req.url).searchParams.get("q")); return { status: 200, headers: {}, body: "[]" }; } };
+    const fake = { request: async (req: Readonly<{ url: string }>) => { asked.push(new URL(req.url).searchParams.get("company_domain")); return { status: 200, headers: {}, body: JSON.stringify({ url: null }) }; } };
     const tools: Record<string, Tool> = {};
     apply(host({ react: React, effect: () => {}, host: fake, agents: { addTool: (tool: Tool) => { tools[tool.name] = tool; }, addInstructions: () => {} }, pages: { register: () => {} } }));
     const out = parsed<Readonly<{ query: string }>>(await present(tools.enrich_company).call({}, {}, { query: " <https://www.Paradigm.xyz/> " }));
     assert.equal(out.query, "paradigm.xyz");
-    assert.deepEqual(asked, ["paradigm.xyz", "paradigm"]);
+    assert.deepEqual(asked, ["paradigm.xyz"], "one Company Lookup request, no name search");
     await assert.rejects(present(tools.enrich_company).call({}, {}, { query: "https://" }), /no website address/);
     await assert.rejects(present(tools.enrich_contact).call({}, {}, { identifier: "jane@" }), /does not look like an email/);
   } finally {

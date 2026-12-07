@@ -18,7 +18,7 @@ import { isFiniteNumber } from "./standard/json";
 import { creditText, durationText, formatDay, join, profileSummary, timeAgo } from "./profile";
 
 /** A company a panel shows before the company history has it: the free search's match, without a profile. */
-type FoundCompany = { key: string; company: Company; durationMs: number; profile?: undefined; sections?: undefined };
+type FoundCompany = { key: string; company: Company; durationMs: number; searchCreditCost?: number; profile?: undefined; sections?: undefined };
 /** Someone in your history or your team's list who works at a company (usePeopleAt). */
 type PersonAt = { key: string; name: string; headline: string; avatar: string };
 /** One job in a profile's experience. */
@@ -32,10 +32,10 @@ export function createCompanyDetail(rt: Runtime, view: HostView, sync: TeamSync,
   const { Avatar, Button, CopyButton, EmptyDetail, EnrichingLoader, RefreshButton, RetryButton, Section, failureNotice, detailHead, privateNotice, sharedNote, staleRefreshNotice } = controls;
 
   /**
-   * One company's free summary: logo (initials when it does not load), name, website, industry, size and location.
-   * Never "No more company data": that ends a full profile only.
+   * One company's summary from the search: logo (initials when it does not load), name, website, industry, size and
+   * location, and what the search cost. Never "No more company data": that ends a full profile only.
    */
-  function CompanyCard({ company, durationMs, onOpenPerson, children = null }: { company: Company; durationMs?: number; onOpenPerson?: (key: string) => void; children?: ReactNode }) {
+  function CompanyCard({ company, durationMs, creditCost, onOpenPerson, children = null }: { company: Company; durationMs?: number; creditCost?: number; onOpenPerson?: (key: string) => void; children?: ReactNode }) {
     const domain = companyDomain(company);
     const others = company.domain.alternatives.length ? [...new Set([company.domain.original, ...company.domain.alternatives].filter((item) => item && item !== domain))] : [];
     const people = usePeopleAt(company);
@@ -45,7 +45,7 @@ export function createCompanyDetail(rt: Runtime, view: HostView, sync: TeamSync,
       h("p", { className: "el-enrich-links" },
         domain ? h("a", { href: `https://${domain}`, ...NEW_TAB }, domain) : null,
         companySize(company) ? h("span", null, companySize(company)) : null,
-        h("span", null, "Company search · no credits used"),
+        isFiniteNumber(creditCost) && creditCost > 0 ? h("span", { "data-credits": "" }, creditText(creditCost)) : h("span", null, "Company search · no credits used"),
         isFiniteNumber(durationMs) ? h("span", { "data-duration": "" }, durationText(durationMs)) : null),
       children,
       h(CompanyCopy, { company }),
@@ -123,7 +123,7 @@ export function createCompanyDetail(rt: Runtime, view: HostView, sync: TeamSync,
         s.size ? h("span", { "data-size": "" }, s.size) : null,
         s.links.map((link) => h("a", { key: link.label, href: link.url, ...NEW_TAB }, link.label)),
         h("span", { "data-source": shared ? "team" : "history" }, shared ? sync.sourceNote({ source: "team", by: shared }) : `Enriched ${timeAgo(entry.profileAt ?? entry.at)}`),
-        !shared && isFiniteNumber(entry.creditCost) ? h("span", { "data-credits": "" }, creditText(entry.creditCost)) : null,
+        !shared && isFiniteNumber(entry.creditCost) ? h("span", { "data-credits": "" }, creditText(entry.creditCost + (entry.searchCreditCost ?? 0))) : null,
         isFiniteNumber(entry.profileDurationMs) ? h("span", { "data-duration": "" }, durationText(entry.profileDurationMs)) : null,
         lookup?.state === "loading" ? h("span", { role: "status" }, "Refreshing…") : null),
       shared ? sharedNote("The company's emails, phone numbers and posts are only on the original lookup; Refresh to fetch them.") : null,
@@ -137,9 +137,10 @@ export function createCompanyDetail(rt: Runtime, view: HostView, sync: TeamSync,
       formatDay(s.updatedAt) ? h("p", { className: "el-enrich-note el-enrich-footer", "data-updated": "" }, `Data from ${formatDay(s.updatedAt)}`) : null);
   }
   /**
-   * A company in a panel: from the company history, else searched for each time the panel opens (a website: the logo
-   * endpoint, then Company Search; its exact match is kept in the company history). Nothing found and a failed search
-   * are told apart: a failure says why and offers Retry, never "No company found". Company searches use no credits.
+   * A company in a panel: from the company history, else searched for each time the panel opens (a website: the
+   * Company Lookup for its root domain, 2 credits; its company is kept in the company history). Nothing found and a
+   * failed search are told apart: a failure says why and offers Retry, never "No company found". A name's search uses
+   * no credits.
    * A summary without the full profile (companyEnriched) then gets it, once a session unless opened to be enriched
    * (companyWanted) (lookupCompany: the history, the team's, else the Company API; a summary saved without its company
    * page URL searches for it again first), the summary shown meanwhile with Enriching under it; then the profile,
@@ -163,7 +164,8 @@ export function createCompanyDetail(rt: Runtime, view: HostView, sync: TeamSync,
     const state: CompanySearch = (searched && search) || { state: "loading" };
     // The company found is shown even when the history keeps it under another of its domains (or the key is a name).
     const shownBefore = useRef<CompanyEntry | FoundCompany | null>(null);
-    const entry: CompanyEntry | FoundCompany | undefined = stored ?? (state.company ? { key: companyEntryKey(state.company), company: state.company, durationMs: state.durationMs } : shownBefore.current ?? undefined);
+    const entry: CompanyEntry | FoundCompany | undefined = stored ?? (state.company ? { key: companyEntryKey(state.company), company: state.company, durationMs: state.durationMs,
+      ...(state.creditCost !== undefined ? { searchCreditCost: state.creditCost } : {}) } : shownBefore.current ?? undefined);
     shownBefore.current = entry ?? null;
     const profileKey = entry?.key ?? entryKey;
     const enriched = companyEnriched(entry);
@@ -209,9 +211,8 @@ export function createCompanyDetail(rt: Runtime, view: HostView, sync: TeamSync,
     return h("article", { "data-el-enrich": "", className: "el-enrich-detail", "aria-busy": (!entry && state.state === "loading") || lookup?.state === "loading" ? "true" : undefined },
       entry ? notice : null,
       profileEntry ? h(CompanyProfileCard, { entry: profileEntry, shared, lookup, apiKey, onRefresh: refresh, onOpenCompany: openSimilar, onOpenPerson })
-        : entry ? h(CompanyCard, { company: entry.company, durationMs: entry.durationMs, onOpenPerson }, offer)
-        : state.state === "missing" ? h("div", { className: "el-enrich-state", role: "status" }, h("strong", null, "No company found"), h("p", null, state.message),
-          state.closest?.length ? h("p", { "data-closest": "" }, `Closest matches by name: ${state.closest.join("; ")}`) : null)
+        : entry ? h(CompanyCard, { company: entry.company, durationMs: entry.durationMs, creditCost: entry.searchCreditCost, onOpenPerson }, offer)
+        : state.state === "missing" ? h("div", { className: "el-enrich-state", role: "status" }, h("strong", null, "No company found"), h("p", null, state.message))
         : state.state === "failed" ? h("div", { className: "el-enrich-state", role: "alert", "data-company-error": "" }, h("strong", null, state.title), h("p", null, state.message),
           h("div", null, h(RetryButton, { what: domain, apiKey, title: "Search Enrich Layer again", onRetry: () => setAttempt((count) => count + 1) })))
         : h(EnrichingLoader, { label: domain }));

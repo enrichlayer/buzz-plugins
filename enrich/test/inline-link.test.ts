@@ -161,7 +161,9 @@ test("inline link: a company website gets [Enrich] after a non-breaking space; a
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
-    const buzz = fakeBuzz();
+    const buzz = fakeBuzz({ respond: (request: HostRequest) => (request.url.includes("/company/resolve")
+      ? { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "2" }, body: JSON.stringify({ url: "https://www.example.com/company/paradigm" }) }
+      : { status: 200, body: JSON.stringify({ name: "Paradigm" }) }) });
     const { root, doc, bracket, click, hostClicks } = await renderLink(buzz, dom, PARADIGM);
     const anchor = present(doc.querySelector("#root a"));
     assert.equal(anchor.textContent, `${PARADIGM} [Enrich]`);
@@ -171,7 +173,8 @@ test("inline link: a company website gets [Enrich] after a non-breaking space; a
     assert.equal(event.defaultPrevented, true, "the browser does not follow the link");
     assert.deepEqual(hostClicks, [], "Buzz's anchor never sees the click");
     assert.deepEqual(buzz.opened, [], "no panel opens: the bracket shows the lookup");
-    assert.equal(buzz.requests[0].url, "https://api.enrichlayer.com/v3/company/logo?q=paradigm.xyz", "the click searches the company first (no credits)");
+    assert.equal(buzz.requests[0].url, "https://enrichlayer.com/api/v2/company/resolve?company_domain=paradigm.xyz", "the click resolves the root domain first (2 credits)");
+    assert.equal(new URL(present(buzz.requests[1]).url).pathname, "/v3/company", "then asks for the full profile of the page it found");
     // The URL part is still Buzz's link.
     await click(doc.querySelector("#root .el-enrich-link-url"));
     assert.deepEqual(hostClicks, ["click"]);

@@ -42,6 +42,14 @@ const primaryIndustry = (industries: readonly (Industry | null | undefined)[] | 
   const named = arr(industries).filter(withText("value")); return str((named.find((i) => i.primary === true) ?? named[0])?.value);
 };
 
+/**
+ * A company's summary once its full profile is known: the profile's name, industry, location, size and logo, the
+ * summary's own where the profile has none. Its domains and company page URL stay, so its key does.
+ */
+export function companyWithProfile(company: Company, profile: CompanyProfile): Company {
+  const s = companyProfileSummary(profile, company);
+  return { ...company, name: s.name, logoUrl: s.logo, industry: s.industry, location: s.location, employeeCount: companyEmployeeCount(profile.companySize) ?? company.employeeCount };
+}
 /** What the company panel's header shows for a full profile, the free summary filling any gap. */
 export function companyProfileSummary(profile: CompanyProfile | null | undefined, company: Partial<Company> = {}) {
   const p: CompanyProfile = profile ?? {};

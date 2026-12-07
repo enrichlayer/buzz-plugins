@@ -1,5 +1,6 @@
 // ---------------------------------------------------------------------------------------------------------------
-// Companies: the free search (Company Search, no credits) and the full profile (the Company API, 1 credit each).
+// Companies: a name's search (Company Search, no credits), a website's company (the Company Lookup, 2 credits) and
+// the full profile (the Company API, 1 credit each).
 
 import type { BracketRun, Company, CompanyEntry, CompanyLookupResult, CompanyQuery, CompanySearch, LookupVia, TeamCompanyLookup } from "./types";
 import type { CompanySearchResult } from "./api";
@@ -7,8 +8,8 @@ import type { Runtime } from "./runtime";
 import type { TeamSync } from "./team-sync";
 import { EnrichError, asEnrichError, companyDomain, companyHasDomain, companyNameKey, errorKind, errorState, lookupCompanyProfile, lookupError, searchCompanies } from "./api";
 import { companyEnriched, companyEntryKey } from "./company-history";
+import { companyWithProfile } from "./company-profile";
 import { parseCompanyQuery, registrableDomain, websiteDomain } from "./identifiers";
-import { join } from "./profile";
 import { readKey } from "./settings";
 
 /** What a search that found nothing says: no company with that website, or by that name. */
@@ -39,7 +40,7 @@ export function createCompanyLookups(rt: Runtime, sync: TeamSync) {
   const companySearchRuns = new Map<string, Promise<CompanySearch | undefined>>();
 
   /**
-   * One company search, the exact website match first; saves the first result to the company history when `save`.
+   * One company search (a website: its one company); saves the first result to the company history when `save`.
    * Shown as searching wherever its company is shown; `settle` gives the state kept once it is done (none by default).
    */
   async function findCompanies(query: CompanyQuery, { save = false, settle }: { save?: boolean; settle?: (result: CompanySearchResult) => CompanySearch } = {}): Promise<CompanySearchResult> {
@@ -49,7 +50,7 @@ export function createCompanyLookups(rt: Runtime, sync: TeamSync) {
     try {
       const result = await searchCompanies(ctx.host, readKey(storage), query);
       for (const company of result.companies) if (!company.pageUrl) companyWithoutPage.add(companyEntryKey(company));
-      if (save && result.companies[0] && !result.closestByName) companyHistory.put(result.companies[0], Date.now(), { durationMs: result.durationMs });
+      if (save && result.companies[0]) companyHistory.put(result.companies[0], Date.now(), { durationMs: result.durationMs, creditCost: result.creditCost });
       if (current()) setCompanySearch(query.key, settle ? settle(result) : null);
       return result;
     } catch (error) {
@@ -59,7 +60,7 @@ export function createCompanyLookups(rt: Runtime, sync: TeamSync) {
     }
   }
   /**
-   * A link's or a panel's search for one company key (a website: the logo endpoint, then Company Search), unless one
+   * A link's or a panel's search for one company key (a website: the Company Lookup for its root domain), unless one
    * is running: its match is kept in the company history; nothing found is told apart from a failed search. Resolves,
    * never rejects, to the search's outcome (companySearches') once it ends.
    */
@@ -68,22 +69,21 @@ export function createCompanyLookups(rt: Runtime, sync: TeamSync) {
     if (running && companySearches.get(key)?.state === "loading") return running;
     const query = parseCompanyQuery(key.replace(/^company:/, ""));
     if (query.error) { setCompanySearch(key, { state: "missing", message: query.error }); return Promise.resolve(companySearches.get(key)); }
-    const run = findCompanies(query, { settle: ({ companies: found, durationMs, closestByName }) => {
-      const match = closestByName ? null : query.domain ? found[0] : found.find((company) => company.name.toLowerCase() === query.name.toLowerCase()) ?? found[0];
+    const run = findCompanies(query, { settle: ({ companies: found, durationMs, creditCost }) => {
+      const match = query.domain ? found[0] : found.find((company) => company.name.toLowerCase() === query.name.toLowerCase()) ?? found[0];
       if (match) {
-        companyHistory.put(match, Date.now(), { durationMs });
-        return { state: "ready", company: match, durationMs };
+        companyHistory.put(match, Date.now(), { durationMs, creditCost });
+        return { state: "ready", company: match, durationMs, ...(creditCost !== undefined ? { creditCost } : {}) };
       }
-      return { state: "missing", message: noCompanyFound(query),
-        closest: closestByName ? found.slice(0, 5).map((company) => join(company.name, companyDomain(company))) : [] };
+      return { state: "missing", message: noCompanyFound(query) };
     } }).catch(() => {}).then(() => companySearches.get(key)); // a failure is kept in companySearches
     companySearchRuns.set(key, run);
     return run;
   }
 
   /**
-   * Asks the Company API for one company's full profile (its page URL from the free search): saved in the company
-   * history and shared unless private. A failure is shown from companyPending; a failed Refresh keeps the profile.
+   * Asks the Company API for one company's full profile (its page URL from the search): saved in the company
+   * history under the profile's own name, industry, size and location (companyWithProfile) and shared unless private. A failure is shown from companyPending; a failed Refresh keeps the profile.
    */
   async function enrichCompany(company: Company, { fresh = false, via = "page", private: isPrivate = false }: { fresh?: boolean; via?: LookupVia; private?: boolean } = {}): Promise<CompanyEntry> {
     const key = companyEntryKey(company);
@@ -92,7 +92,7 @@ export function createCompanyLookups(rt: Runtime, sync: TeamSync) {
     try {
       const { profile, creditCost, durationMs } = await lookupCompanyProfile(ctx.host, readKey(storage), company.pageUrl, { backoff: rt.backoff, fresh });
       const keepPrivate = isPrivate || companyHistory.get(key)?.private === true;
-      const entry = companyHistory.putProfile(company, profile, Date.now(), { creditCost, durationMs, private: keepPrivate });
+      const entry = companyHistory.putProfile(companyWithProfile(company, profile), profile, Date.now(), { creditCost, durationMs, private: keepPrivate });
       teamCompanies.delete(key);
       setCompanyPending(key, null);
       sync.publishCompany(entry, via);
@@ -120,7 +120,7 @@ export function createCompanyLookups(rt: Runtime, sync: TeamSync) {
     return { entry: await enrichCompany(company.pageUrl ? company : await findCompanyPage(company), { via, private: isPrivate }), source: "api" };
   }
   /**
-   * The company page URL of a summary saved without one (before 1.17.0): the free search again, for its website (else
+   * The company page URL of a summary saved without one (before 1.17.0): the search again, for its website (else
    * its name), kept in the company history; shown as loading its full profile. With none found, the company joins
    * companyWithoutPage and this throws not-found; a failed search is shown from companyPending, with Retry.
    */
@@ -131,8 +131,8 @@ export function createCompanyLookups(rt: Runtime, sync: TeamSync) {
     let match: Company | null | undefined = null;
     try {
       const query = parseCompanyQuery(companyDomain(company) || company.name);
-      const { companies, closestByName }: Pick<CompanySearchResult, "companies" | "closestByName"> = query.error ? { companies: [] } : await searchCompanies(ctx.host, readKey(storage), query);
-      match = closestByName ? null : companies.find((item) => companyEntryKey(item) === key)
+      const { companies }: Pick<CompanySearchResult, "companies"> = query.error ? { companies: [] } : await searchCompanies(ctx.host, readKey(storage), query);
+      match = companies.find((item) => companyEntryKey(item) === key)
         ?? (query.domain ? companies[0] : companies.find((item) => companyNameKey(item.name) === companyNameKey(company.name)));
     } catch (error) {
       const failure = asEnrichError(error);
@@ -157,7 +157,7 @@ export function createCompanyLookups(rt: Runtime, sync: TeamSync) {
     Promise.resolve().then(work).then((outcome) => settle(outcome === "answered" ? "answered" : null), () => settle("failed"));
   }
   /**
-   * A company link's lookup, start to finish: the free search unless the company history has it, then the full
+   * A company link's lookup, start to finish: the search unless the company history has it, then the full
    * profile (lookupCompany: the history, the team's, else the Company API), never shared as private. Resolves to
    * "answered" when there is no full profile to get (nothing found, no company page); a failure throws.
    */

@@ -33,7 +33,17 @@ const PROFILE = "https://www.example.com/in/dana-whitfield-demo/";
 const PROFILE_KEY = "profile:dana-whitfield-demo";
 const PARADIGM_CO = { companyName: "Paradigm", domain: { resolved: "paradigm.xyz", original: "paradigm.xyz", alternatives: [] }, industry: "Venture Capital" };
 const ok = (body: unknown): Reply => ({ status: 200, body: JSON.stringify(body) });
-const companyApi = (found: readonly object[] = [PARADIGM_CO]) => (request: HostRequest) => (request.url.includes("/company/logo") ? ok(found) : ok([]));
+/** The website lookup answers with a company page URL for each company found (2 credits), or none; the Company API fails, so the saved summary stays. */
+const companyApi = (found: readonly object[] = [PARADIGM_CO]) => (request: HostRequest): Reply => {
+  const path = new URL(request.url).pathname;
+  if (path === "/api/v2/company/resolve") return { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "2" }, body: JSON.stringify({ url: found.length ? "https://www.example.com/company/paradigm" : null }) };
+  return path === "/v3/company" ? { status: 500, body: "{}" } : ok([]);
+};
+/** Saves a company's summary in the company history, as an earlier lookup left it (no profile yet). */
+const saveSummary = (dom: JSDOM, company: object) => {
+  const summary = pickCompany(company);
+  dom.window.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([{ key: `company:${summary.domain.resolved}`, at: Date.UTC(2026, 11, 3), company: { ...summary, pageUrl: "https://www.example.com/company/paradigm" } }]));
+};
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
 function installDom() {
@@ -126,10 +136,11 @@ test("company location: Enrich Layer's { city, state, country } reads San Franci
   assert.equal(pickCompany({ companyName: "Paradigm", location: { city: "San Francisco", state: "California", country: "US" } }).location, "San Francisco, California, US");
 });
 
-test("company panel: the location from the search shows under the name", async () => {
+test("company panel: the location from the saved summary shows under the name", async () => {
   const { dom, restore } = installDom();
   try {
     const paradigm = { companyName: "Paradigm", domain: { resolved: "paradigm.xyz", original: "paradigm.xyz", alternatives: [] }, location: { city: "San Francisco", state: "California", country: "US" } };
+    saveSummary(dom, paradigm);
     const buzz = fakeBuzz({ respond: companyApi([paradigm]) });
     const { panel } = await openCompanyPanel(buzz, dom, "company:paradigm.xyz");
     assert.equal(present(panel().querySelector("[data-company-location]")).textContent, "San Francisco, California, US");
@@ -150,6 +161,7 @@ test("company panel: People at <Company> lists people from the history (by their
     dom.window.localStorage.setItem(HISTORY_STORAGE, JSON.stringify([entry("dana-whitfield-demo", fixture), entry("sam-ortiz", sam), entry("lee-park", lee)]));
     const mate: PersonEntry = { key: "profile:kim-lee", kind: "profile", value: "kim-lee", label: "kim-lee", at, profile: { fullName: "Kim Lee", headline: "Sales", currentCompanies: ["northwind analytics"] }, sections: "all" };
     const teamEvents = [{ ...indexEvent([mate]), pubkey: MATE, created_at: at / 1000 }];
+    saveSummary(dom, NORTHWIND);
     const buzz = fakeBuzz({ respond: companyApi([NORTHWIND]), teamEvents });
     // The team's list as the page reads it.
     const page = createRoot(present(dom.window.document.getElementById("page")));
@@ -173,6 +185,7 @@ test("company panel: Other websites only when the company has alternatives; a fr
   const { dom, restore } = installDom();
   try {
     const withAlternatives = { ...NORTHWIND, domain: { resolved: "northwind.example.com", original: "northwind.example.com", alternatives: ["northwind.io"] } };
+    saveSummary(dom, withAlternatives);
     const buzz = fakeBuzz({ respond: companyApi([withAlternatives]) });
     let shown = await openCompanyPanel(buzz, dom, "company:northwind.example.com");
     const other = present(shown.panel().querySelector('[data-section="Other websites"]'));
@@ -180,8 +193,9 @@ test("company panel: Other websites only when the company has alternatives; a fr
     assert.equal(shown.panel().querySelector("[data-empty-detail]"), null);
     await act(async () => shown.root.unmount());
 
-    const plain = fakeBuzz({ respond: companyApi([{ ...NORTHWIND, domain: { resolved: "northwind.example.com", original: "northwind.example.com", alternatives: [] } }]) });
-    dom.window.localStorage.removeItem(COMPANY_HISTORY_STORAGE);
+    // a summary saved before company pages were kept, for a website the lookup now finds no company page for
+    const plain = fakeBuzz({ respond: companyApi([]) });
+    dom.window.localStorage.setItem(COMPANY_HISTORY_STORAGE, JSON.stringify([{ key: "company:northwind.example.com", at: Date.UTC(2026, 11, 3), company: { ...pickCompany(NORTHWIND), pageUrl: "" } }]));
     shown = await openCompanyPanel(plain, dom, "company:northwind.example.com");
     assert.equal(shown.panel().querySelector('[data-section="Other websites"]'), null);
     assert.equal(shown.panel().querySelector("[data-empty-detail]"), null, "a free summary is not the end of the company's data");
@@ -207,6 +221,7 @@ test("company panel: Copy website and Copy name each show their own result (Copi
     let fail = false;
     Object.defineProperty(dom.window.navigator, "clipboard", { value: { writeText: async (text: string) => { if (fail) throw new Error("denied"); copied.push(text); } }, configurable: true });
     globalThis.navigator = dom.window.navigator;
+    saveSummary(dom, NORTHWIND);
     const buzz = fakeBuzz({ respond: companyApi([NORTHWIND]) });
     const { panel } = await openCompanyPanel(buzz, dom, "company:northwind.example.com");
     const button = (what: string) => present(panel()).querySelector(`[data-copy="${what}"] button`) ?? present(panel()).querySelector(`button[data-copy="${what}"]`) ?? present(panel()).querySelector(`[data-copy="${what}"]`);
@@ -234,6 +249,7 @@ test("company panel: Copy goes through Buzz's own clipboard (ctx.host.writeClipb
     globalThis.navigator = dom.window.navigator;
     const viaBuzz: string[] = [];
     let fail = false;
+    saveSummary(dom, NORTHWIND);
     const buzz = fakeBuzz({ respond: companyApi([NORTHWIND]), writeClipboardText: async (text) => { if (fail) throw new Error("denied"); viaBuzz.push(text); } });
     const { panel } = await openCompanyPanel(buzz, dom, "company:northwind.example.com");
     const button = (what: string) => present(panel()).querySelector(`[data-copy="${what}"] button`) ?? present(panel()).querySelector(`button[data-copy="${what}"]`) ?? present(panel()).querySelector(`[data-copy="${what}"]`);

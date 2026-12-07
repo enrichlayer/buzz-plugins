@@ -292,7 +292,8 @@ test("organization defaults: Settings follows a change at once (storage event or
 test("branding: Enrich Layer is the name people see, with the logo in the sidebar, the page header, and Enrich under messages", async () => {
   assert.equal(manifest.name, "Enrich Layer");
   assert.equal(manifest.id, "enrichlayer.enrich");
-  assert.deepEqual(manifest.host, { networkOrigins: ["https://api.enrichlayer.com"] });
+  // The v3 API, and the v2 Company Lookup a website's company comes from.
+  assert.deepEqual(manifest.host, { networkOrigins: ["https://api.enrichlayer.com", "https://enrichlayer.com"] });
   // Buzz draws a page icon that paints with currentColor as a mask in the sidebar's text colour (light and dark).
   assert.match(decodeURIComponent(PAGE_ICON), /^data:image\/svg\+xml,<svg [^>]*viewBox="0 0 60 60" fill="currentColor">/);
   const { dom, restore } = installDom();

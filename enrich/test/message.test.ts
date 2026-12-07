@@ -196,17 +196,18 @@ test("accessory without registerLink: up to 3 people (no email's company), each 
   }
 });
 
-test("accessory: company website links get an [Enrich] button (platforms and profile links do not); a click searches the company where it is and opens nothing", async () => {
+test("accessory: company website links get an [Enrich] button (platforms and profile links do not); a click looks the company up where it is and opens nothing", async () => {
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
-    const buzz = fakeBuzz();
+    const buzz = fakeBuzz({ respond: () => ({ status: 200, headers: { "X-EnrichLayer-Credit-Cost": "2" }, body: JSON.stringify({ url: null }) }) });
     const { root, buttons } = await renderMessage(buzz, dom, "Pricing at https://northwind.example/pricing, demo on https://youtube.com/watch?v=1, https://bit.ly/x");
     assert.deepEqual(buttons().map((b) => b.getAttribute("aria-label")), ["Enrich northwind.example with Enrich Layer"]);
     assert.deepEqual(buttons().map((b) => [b.textContent, b.querySelectorAll("svg").length]), [["[Enrich]", 1]], "one link alone: just [Enrich]");
     await act(async () => buttons()[0].dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
     await flush();
-    assert.equal(buzz.requests[0].url, "https://api.enrichlayer.com/v3/company/logo?q=northwind.example", "the click searches the company first (no credits)");
+    assert.equal(buzz.requests[0].url, "https://enrichlayer.com/api/v2/company/resolve?company_domain=northwind.example", "the click resolves the root domain (2 credits)");
+    assert.equal(buzz.requests.length, 1, "one request: nothing found, so no full profile");
     assert.equal(buzz.opened.length + buzz.navigated.length, 0, "nothing opens: the bracket shows the lookup");
     await act(async () => root.unmount());
   } finally {
@@ -250,18 +251,17 @@ test("accessory: with several people or companies each link names its identifier
   }
 });
 
-/** Enrich Layer answering company searches: the logo endpoint resolves paradigm.xyz (its verified answer), Company Search finds other Paradigms. */
-const PARADIGM = { companyName: "Paradigm", logoUrl: "https://logos.example.com/paradigm.png", domain: { resolved: "paradigm.xyz", original: "paradigm.xyz", alternatives: [] },
-  industry: "Venture Capital", employeeCount: 128, location: "San Francisco", pageUrl: "https://www.example.com/company/paradigm" };
+/** Enrich Layer answering company lookups: the resolve endpoint (2 credits) answers the page of paradigm.xyz and none for other websites; the Company API (1 credit) gives the full profile. */
+const PARADIGM_PAGE = "https://www.example.com/company/paradigm";
 const companyApi = (req: HostRequest) => {
   const url = new URL(req.url);
+  if (url.pathname.endsWith("/company/resolve")) return { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "2" }, body: JSON.stringify({ url: url.searchParams.get("company_domain") === "paradigm.xyz" ? PARADIGM_PAGE : null }) };
   const body = url.pathname === "/v3/company" ? { name: "Paradigm", tagline: "Research-driven crypto investment" }
-    : url.pathname.endsWith("/company/logo") ? (url.searchParams.get("q") === "paradigm.xyz" ? [PARADIGM] : [])
     : [{ companyName: "Paradigm", domain: { resolved: "paradigm.com", original: "paradigm.com", alternatives: [] }, industry: "Software" }];
-  return { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "0" }, body: JSON.stringify(body) };
+  return { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "1" }, body: JSON.stringify(body) };
 };
 
-test("company: [Enrich] under a message finds the company through the logo endpoint and gets its full profile where it is; [View] then opens its panel", async () => {
+test("company: [Enrich] under a message finds the company through the resolve endpoint and gets its full profile where it is; [View] then opens its panel", async () => {
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
@@ -271,7 +271,7 @@ test("company: [Enrich] under a message finds the company through the logo endpo
     await click(buttons()[0]);
     await flush();
     assert.equal(buzz.opened.length, 0, "the click opens nothing");
-    assert.deepEqual(buzz.requests.map((r) => new URL(r.url).pathname), ["/v3/company/logo", "/v3/company"], "the free search, then the full profile");
+    assert.deepEqual(buzz.requests.map((r) => new URL(r.url).pathname), ["/api/v2/company/resolve", "/v3/company"], "the company lookup, then the full profile");
     const saved = parsed<readonly SavedCompany[]>(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE) ?? "[]");
     assert.deepEqual(saved.map((entry) => entry.key), ["company:paradigm.xyz"]);
     assert.deepEqual([buttons()[0].textContent, buttons()[0].title], ["[View]", "View Paradigm in Enrich Layer"]);
@@ -280,6 +280,7 @@ test("company: [Enrich] under a message finds the company through the logo endpo
     const { root: panelRoot, panel } = await renderPanel(buzz, dom, buzz.opened[0].target);
     assert.match(panel.textContent, /Paradigm/);
     assert.doesNotMatch(panel.textContent, /No company found/);
+    assert.match(panel.textContent, /Used 3 credits/, "the profile's credit plus the lookup's");
     assert.equal(buzz.requests.length, 2, "the panel asks nothing more");
     await act(async () => { panelRoot.unmount(); root.unmount(); });
   } finally {
@@ -316,12 +317,13 @@ test("company: a not found from an earlier session does not stick; opening the p
   const { dom, restore } = installDom();
   try {
     globalThis.localStorage.setItem(KEY_STORAGE, "sk_test");
-    const empty = () => ({ status: 200, headers: {}, body: "[]" });
+    const empty = () => ({ status: 200, headers: { "X-EnrichLayer-Credit-Cost": "2" }, body: JSON.stringify({ url: null }) });
     const earlier = fakeBuzz({ respond: empty });
     apply(host(earlier.ctx));
     const first = await renderPanel(earlier, dom, personPanelTarget("company:paradigm.xyz"));
     await flush();
     assert.match(first.panel.textContent, /No company found/);
+    assert.match(first.panel.textContent, /No company with the website paradigm\.xyz was found\./);
     await act(async () => first.root.unmount());
     const later = fakeBuzz({ respond: companyApi });
     apply(host(later.ctx));

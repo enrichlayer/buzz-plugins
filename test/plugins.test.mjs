@@ -12,7 +12,7 @@ const grants = {
     networkOrigins: ["https://github.com", "https://release-assets.githubusercontent.com", "https://objects.githubusercontent.com"],
   },
   alerts: undefined,
-  enrich: { networkOrigins: ["https://api.enrichlayer.com"] },
+  enrich: { networkOrigins: ["https://api.enrichlayer.com", "https://enrichlayer.com"] },
   provision: undefined,
   deck: {
     commands: [

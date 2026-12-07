@@ -17,6 +17,9 @@ export const COMPANY_HISTORY_MAX_CHARS = 600_000;
 /** The key a company is kept under: company:<its domain>, or company:<its name> without one. */
 export const companyEntryKey = (company: Pick<Company, "domain" | "name">) => `company:${companyDomain(company) || company.name.toLowerCase()}`;
 
+/** Whether two company page URLs are one page (case and a trailing slash aside). */
+const samePage = (a: string, b: string) => a.toLowerCase().replace(/\/$/, "") === b.toLowerCase().replace(/\/$/, "");
+
 const PROFILE_FIELDS = ["profile", "sections", "profileAt", "creditCost", "profileDurationMs", "private", "activitiesTrimmed"] as const satisfies readonly (keyof CompanyEntry)[];
 /** The fields a company entry keeps about its full profile. */
 type ProfileFields = Pick<CompanyEntry, (typeof PROFILE_FIELDS)[number]>;
@@ -76,6 +79,7 @@ export function createCompanyHistory(storage: MaybeStorage, { max = COMPANY_HIST
   const store = createStoredList(storage, { storageKey: COMPANY_HISTORY_STORAGE, eventName: COMPANY_HISTORY_EVENT, events, max, valid,
     toEntry: (entry: StoredEntry): CompanyEntry => ({ key: entry.key, at: entry.at, company: pickCompany({ ...entry.company, companyName: entry.company.name }),
       ...(isFiniteNumber(entry.durationMs) ? { durationMs: entry.durationMs } : {}),
+      ...(isFiniteNumber(entry.searchCreditCost) ? { searchCreditCost: entry.searchCreditCost } : {}),
       // Only the full Company API lookup has ever saved a profile here, so one saved before the marker is full too.
       ...(isProfile(entry.profile) ? { profile: companyProfileOf(entry.profile), sections: ALL_SECTIONS, profileAt: isFiniteNumber(entry.profileAt) ? entry.profileAt : entry.at,
         ...(isFiniteNumber(entry.creditCost) ? { creditCost: entry.creditCost } : {}), ...(isFiniteNumber(entry.profileDurationMs) ? { profileDurationMs: entry.profileDurationMs } : {}),
@@ -92,11 +96,18 @@ export function createCompanyHistory(storage: MaybeStorage, { max = COMPANY_HIST
   return {
     list: store.list,
     get: store.get,
-    /** Adds or refreshes one company and moves it to the top, keeping a full profile already kept for it; returns the entry. */
-    put(company: Company, at = Date.now(), { durationMs }: LookupFacts = {}): CompanyEntry {
+    /**
+     * Adds or refreshes one company and moves it to the top; returns the entry. A full profile already kept under its
+     * key stays, with that profile's summary, unless it is another company's (a different company page): then the
+     * company found now replaces it. creditCost is what the search that found it cost.
+     */
+    put(company: Company, at = Date.now(), { durationMs, creditCost }: LookupFacts = {}): CompanyEntry {
       const key = companyEntryKey(company);
-      const kept = read().find((item) => item.key === key);
-      const entry: CompanyEntry = { key, at, company: { ...company, pageUrl: company.pageUrl || kept?.company.pageUrl || "" }, ...(Number.isFinite(durationMs) ? { durationMs } : {}), ...profileOf(kept) };
+      const found = read().find((item) => item.key === key);
+      const kept = found && company.pageUrl && found.company.pageUrl && !samePage(company.pageUrl, found.company.pageUrl) ? undefined : found;
+      const summary = kept?.profile ? kept.company : company;
+      const entry: CompanyEntry = { key, at, company: { ...summary, pageUrl: summary.pageUrl || company.pageUrl || kept?.company.pageUrl || "" }, ...(Number.isFinite(durationMs) ? { durationMs } : {}),
+        ...(Number.isFinite(creditCost) ? { searchCreditCost: creditCost } : {}), ...profileOf(kept) };
       store.putFirst(entry);
       return read().find((item) => item.key === key) ?? entry;
     },
@@ -104,7 +115,8 @@ export function createCompanyHistory(storage: MaybeStorage, { max = COMPANY_HIST
     putProfile(company: Company, profile: CompanyProfile, at = Date.now(), { creditCost, durationMs, private: isPrivate = false }: LookupFacts = {}): CompanyEntry {
       const key = companyEntryKey(company);
       const kept = read().find((item) => item.key === key);
-      const entry: CompanyEntry = { key, at, company, ...(Number.isFinite(kept?.durationMs) ? { durationMs: kept?.durationMs } : {}), profile, sections: ALL_SECTIONS, profileAt: at,
+      const entry: CompanyEntry = { key, at, company, ...(Number.isFinite(kept?.durationMs) ? { durationMs: kept?.durationMs } : {}),
+        ...(Number.isFinite(kept?.searchCreditCost) ? { searchCreditCost: kept?.searchCreditCost } : {}), profile, sections: ALL_SECTIONS, profileAt: at,
         ...(Number.isFinite(creditCost) ? { creditCost } : {}), ...(Number.isFinite(durationMs) ? { profileDurationMs: durationMs } : {}), ...(isPrivate ? { private: true } : {}) };
       store.putFirst(entry);
       return read().find((item) => item.key === key) ?? entry;

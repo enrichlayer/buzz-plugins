@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------------------------------------------
 // The agent's tools: enrich_contact and enrich_company, with their instructions and the owner's confirmation.
 
-import type { CompanyLookupResult, IdentifierFields, LookupResult, PersonEntry, Sourced } from "./types";
+import type { Company, CompanyLookupResult, IdentifierFields, LookupResult, PersonEntry, Sourced } from "./types";
 import type { HostAgents, ToolClient } from "./standard/host";
 import type { CompanyLookups } from "./company-lookups";
 import type { PersonLookups } from "./person-lookups";
@@ -10,7 +10,7 @@ import type { TeamSync } from "./team-sync";
 import { ACCOUNT_PROBLEMS, ERROR_STATES, companyErrorState, errorKind } from "./api";
 import { companyEntryKey } from "./company-history";
 import { agentCompany } from "./company-profile";
-import { noCompanyFound } from "./company-lookups";
+import { companyEntryFor, noCompanyFound } from "./company-lookups";
 import { ALL_SECTIONS, CONFIRM_TIMEOUT_MS } from "./constants";
 import { isNotices } from "./standard/host";
 import { parseCompanyQuery, parseIdentifier } from "./identifiers";
@@ -184,10 +184,10 @@ export function registerAgentTools(rt: Runtime, sync: TeamSync, people: PersonLo
   ctx.agents?.addTool?.({
     name: "enrich_company",
     description: "Enrich Layer: find a company by name or website domain and, with full: true, get its full profile. " +
-      "The search is free (Company Search) and returns up to 10 matches with name, website domain (and other domains), industry, employee count and location. " +
-      "For a domain, only companies with that domain are returned, the exact match first; when none has it, companies is empty and " +
-      "closestByName lists the companies with the site's name instead. " +
-      "full (default: true when a website has exactly one matching company, else false) also returns `profile`, the first match's full company profile " +
+      "A name searches Company Search (free) and returns up to 10 matches with name, website domain (and other domains), industry, employee count and location. " +
+      "A website domain asks Enrich Layer which company it belongs to (2 credits, also when none is found) and returns that one company, or none; " +
+      "a website already in the owner's history answers from it with no new request. " +
+      "full (default: true for a website's company, else false) also returns `profile`, the first match's full company profile " +
       "(description, details, headcount and growth, offices, funding, acquisitions and exits, similar companies, the newest 20 posts and the rest) and `source`. " +
       "A profile already in the owner's history or shared by their Buzz community answers with no new Enrich Layer request. " +
       "With refresh: true the profile is freshly fetched (only when the owner asks for fresh or updated data); with private: true a new profile is not shared with the community.",
@@ -195,7 +195,7 @@ export function registerAgentTools(rt: Runtime, sync: TeamSync, people: PersonLo
       type: "object",
       properties: {
         query: { type: "string", description: "A company name (\"Acme\") or its website domain (\"acme.com\")" },
-        full: { type: "boolean", description: "Also get the first match's full company profile. Default: true for a website with exactly one matching company." },
+        full: { type: "boolean", description: "Also get the first match's full company profile. Default: true for a website's company." },
         refresh: { type: "boolean", default: false, description: "Ask Enrich Layer for a freshly fetched company profile. Only when the owner explicitly asks for fresh or updated data." },
         private: { type: "boolean", default: false, description: "Keep a new company profile off the team: saved to the owner's history only. When the owner asks for a private lookup." },
       },
@@ -206,18 +206,15 @@ export function registerAgentTools(rt: Runtime, sync: TeamSync, people: PersonLo
       const query = parseCompanyQuery(args?.query);
       if (query.error) throw new Error(`Enrich Layer: ${query.error}`);
       if (!readKey(storage)) throw new Error(NO_KEY);
-      let found;
+      // A website already in the history is its company: no new Company Lookup (2 credits).
+      const kept = query.domain ? companyEntryFor(companyHistory.list(), query.key) : undefined;
+      let companies: Company[];
       try {
-        found = await companyLookups.findCompanies(query, { save: Boolean(query.domain) });
+        companies = kept ? [kept.company] : (await companyLookups.findCompanies(query, { save: Boolean(query.domain) })).companies;
       } catch (error) {
         throw new Error(`Enrich Layer: ${fieldOf(error, "message") ?? error}`);
       }
-      const { companies, closestByName } = found;
       const list = companies.slice(0, 10).map(({ logoUrl: _logo, pageUrl: _page, ...company }) => company);
-      if (closestByName) {
-        return JSON.stringify({ query: query.label, companies: [], closestByName: list,
-          message: `No company with the website ${query.domain} was found. closestByName lists companies named ${query.name}; none has that website.` });
-      }
       const result = { query: query.label, companies: list, ...(list.length ? {} : { message: noCompanyFound(query) }) };
       const full = typeof args?.full === "boolean" ? args.full : Boolean(query.domain) && companies.length === 1;
       if (!full || !companies[0]) return JSON.stringify(result);

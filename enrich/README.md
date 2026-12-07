@@ -4,7 +4,8 @@
 
 Enrich Layer looks up people and companies with your own Enrich Layer API key. Give it a profile URL or a work email
 and it shows the person's profile: their role, career, education, skills, contact details and recent posts. Give it a
-company name or website and it finds the company for free, then gets its full profile for one credit.
+company name and it searches for free; give it a website and it asks Enrich Layer which company the website belongs to
+(two credits, also when there is none). Either way it then gets the company's full profile for one credit.
 
 Lookups you make can be shared with your Buzz community, so a teammate who looks up the same person sees your copy
 and spends no credits.
@@ -41,7 +42,8 @@ button beside the search keeps your next lookup private.
 
 ## Access it asks for
 
-The manifest asks for one network origin, `https://api.enrichlayer.com`: every lookup and company search goes there
+The manifest asks for two network origins: `https://api.enrichlayer.com`, where every lookup and company search goes,
+and `https://enrichlayer.com`, where a website's company is looked up (`/api/v2/company/resolve`). Both go
 through Buzz, with your key. It asks for no files or other host access. The plugin uses these Buzz services
 (`inject` in `src/index.ts`):
 

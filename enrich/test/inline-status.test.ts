@@ -35,8 +35,9 @@ const PROFILE_KEY = "profile:dana-whitfield-demo";
 const PARADIGM_PAGE = "https://www.example.com/company/paradigm";
 const PARADIGM_CO = { companyName: "Paradigm", domain: { resolved: "paradigm.xyz", original: "paradigm.xyz", alternatives: [] }, industry: "Venture Capital", pageUrl: PARADIGM_PAGE };
 const ok = (body: unknown): Reply => ({ status: 200, body: JSON.stringify(body) });
-// The free search (the logo endpoint finds `found`), and the Company API's full profile for a company page.
-const companyApi = (found: readonly object[] = [PARADIGM_CO]) => (request: HostRequest) => (request.url.includes("/company/logo") ? ok(found)
+// The Company Lookup (the resolve endpoint answers the page URL of `found`, 2 credits), and the Company API's full profile for a company page.
+const resolved = (pageUrl: string | null): Reply => ({ status: 200, body: JSON.stringify({ url: pageUrl }), headers: { "X-EnrichLayer-Credit-Cost": "2" } });
+const companyApi = (found: readonly { pageUrl: string }[] = [PARADIGM_CO]) => (request: HostRequest) => (request.url.includes("/company/resolve") ? resolved(found[0]?.pageUrl ?? null)
   : request.url.startsWith(`${COMPANY_URL}?`) ? ok({ name: "Paradigm", tagline: "Research-driven crypto investment" }) : ok([]));
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
@@ -178,26 +179,29 @@ async function clearHistoryOnPage(buzz: Buzz, dom: JSDOM) {
   return root;
 }
 
-test("inline status: a company link reads [Enriching…] from the click through the free search and the full profile, opening nothing; then [View] opens it; a reload keeps it", async () => {
+test("inline status: a company link reads [Enriching…] from the click through the company lookup and the full profile, opening nothing; then [View] opens it; a reload keeps it", async () => {
   const { dom, restore } = installDom();
   try {
     const search = deferred();
     const profile = deferred();
-    const buzz = fakeBuzz({ respond: async (request: HostRequest) => { await (request.url.includes("/company/logo") ? search.promise : profile.promise); return companyApi()(request); } });
+    const buzz = fakeBuzz({ respond: async (request: HostRequest) => { await (request.url.includes("/company/resolve") ? search.promise : profile.promise); return companyApi()(request); } });
     const link = await drawLink(buzz, dom, PARADIGM);
     assert.equal(link.text(), "[Enrich]");
     await link.click();
     assert.deepEqual([link.text(), link.state()], ["[Enriching…]", "looking"]);
-    assert.equal(buzz.requests.length, 1, "the free search first");
+    assert.equal(buzz.requests.length, 1, "the company lookup first");
+    assert.equal(buzz.requests[0]?.url, "https://enrichlayer.com/api/v2/company/resolve?company_domain=paradigm.xyz", "it asks for the root domain");
     assert.deepEqual(buzz.opened, [], "no panel opens");
     await link.click();
     assert.deepEqual([buzz.requests.length, buzz.opened.length], [1, 0], "a click while enriching does nothing");
     search.resolve();
     await flush();
     await flush();
-    assert.deepEqual(buzz.requests.map((request) => new URL(request.url).pathname), ["/v3/company/logo", "/v3/company"], "then the full profile");
+    assert.deepEqual(buzz.requests.map((request) => new URL(request.url).pathname), ["/api/v2/company/resolve", "/v3/company"], "then the full profile");
     assert.deepEqual([link.text(), link.state()], ["[Enriching…]", "looking"], "the company found (its summary saved) is still enriching, not [Enrich] or [View]");
     assert.ok(parsed<readonly Readonly<{ key: string; profile?: object }>[]>(dom.window.localStorage.getItem(COMPANY_HISTORY_STORAGE)).some((entry) => entry.key === "company:paradigm.xyz" && !entry.profile));
+    const summary = parsed<readonly Readonly<{ key: string; searchCreditCost?: number; company?: Readonly<{ name: string }> }>[]>(dom.window.localStorage.getItem(COMPANY_HISTORY_STORAGE)).find((entry) => entry.key === "company:paradigm.xyz");
+    assert.deepEqual([summary?.company?.name, summary?.searchCreditCost], ["paradigm.xyz", 2], "named after its website until the profile arrives; the lookup cost 2 credits");
     profile.resolve();
     await flush();
     await flush();
@@ -230,7 +234,7 @@ test("inline status: a company search that fails reads [Retry] in every message,
     assert.deepEqual(buzz.opened, [], "no panel opens");
     answer = companyApi();
     await second.click();
-    assert.equal(buzz.requests.length, 3, "the failed search, the search again, then the full profile");
+    assert.equal(buzz.requests.length, 3, "the failed lookup, the lookup again, then the full profile");
     assert.deepEqual(buzz.opened, [], "Retry opens nothing either");
     assert.deepEqual([first.text(), second.text()], ["[View]", "[View]"]);
   } finally {

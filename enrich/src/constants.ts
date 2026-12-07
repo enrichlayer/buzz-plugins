@@ -1,6 +1,7 @@
 export const API_URL = "https://api.enrichlayer.com/v3/person";
 export const COMPANY_SEARCH_URL = "https://api.enrichlayer.com/v3/company/search";
-export const COMPANY_LOGO_URL = "https://api.enrichlayer.com/v3/company/logo";
+/** The v2 Company Lookup: the company page URL of the company a website belongs to (2 credits, also when it finds none). */
+export const COMPANY_RESOLVE_URL = "https://enrichlayer.com/api/v2/company/resolve";
 /** The v3 Company API: a company's full profile from its company page URL (1 credit). */
 export const COMPANY_URL = "https://api.enrichlayer.com/v3/company";
 /** The v3 Company API's optional sections (all default "exclude"); every company profile asks for each with "include". */

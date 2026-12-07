@@ -71,10 +71,10 @@ const fakeHost = (respond: (req: HostRequest) => unknown) => {
   const requests: HostRequest[] = [];
   return { requests, request: async (req: HostRequest) => { requests.push(req); return respond(req); } };
 };
-/** The logo endpoint finds the company; the Company API answers `company` (a status and body) with 1 credit. */
+/** The v2 Company Lookup resolves the website to the company page (2 credits); the Company API answers `company` (a status and body) with 1 credit. */
 const api = (company: (req: HostRequest) => Reply = () => ({ status: 200, body: JSON.stringify(PROFILE) })) => (req: HostRequest) => {
   const url = new URL(req.url);
-  if (url.pathname === "/v3/company/logo") return { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "0" }, body: JSON.stringify(url.searchParams.get("q") === "brightline.example" ? [RESULT] : []) };
+  if (url.pathname === "/api/v2/company/resolve") return { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "2" }, body: JSON.stringify({ url: url.searchParams.get("company_domain") === "brightline.example" ? PAGE : null }) };
   if (url.pathname === "/v3/company/search") return { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "0" }, body: "[]" };
   if (url.pathname === "/v3/company") return { headers: { "X-EnrichLayer-Credit-Cost": "1" }, ...company(req) };
   return { status: 404, body: "{}" };
@@ -273,13 +273,13 @@ test("flow: [Enrich] on a company link searches free, then gets the full profile
     const buzz = fakeBuzz();
     const root = await clickEnrich(buzz, dom);
     assert.equal(buzz.opened.length, 0, "the bracket shows the lookup; no panel opens");
-    assert.deepEqual(paths(buzz.requests), ["/v3/company/logo", "/v3/company"]);
+    assert.deepEqual(paths(buzz.requests), ["/api/v2/company/resolve", "/v3/company"]);
     const { root: panelRoot, el, click } = await openPanel(buzz, dom, "company:brightline.example");
-    assert.deepEqual(paths(buzz.requests), ["/v3/company/logo", "/v3/company"], "the panel asks nothing more");
+    assert.deepEqual(paths(buzz.requests), ["/api/v2/company/resolve", "/v3/company"], "the panel asks nothing more");
     assert.equal(new URL(buzz.requests[1].url).searchParams.get("url"), PAGE);
     assert.ok(el.querySelector("[data-company-profile]"), "the full profile is shown");
     assert.equal(present(el.querySelector("h1")).textContent, "Brightline Robotics");
-    assert.equal(present(el.querySelector("[data-credits]")).textContent, "Used 1 credit");
+    assert.equal(present(el.querySelector("[data-credits]")).textContent, "Used 3 credits", "the profile's credit and the search's 2");
     assert.match(present(el.querySelector("[data-duration]")).textContent, /^Took \d/);
     assert.deepEqual([...el.querySelectorAll("[data-section]")].map((s) => htmlElement(s).dataset.section),
       ["About", "Details", "Headcount", "Offices", "Funding", "Acquisitions", "Exits", "Similar companies", "Affiliated companies", "Posts", "Followers"]);
@@ -294,7 +294,7 @@ test("flow: [Enrich] on a company link searches free, then gets the full profile
 
     // Refresh: a freshly fetched profile (maxAgeSeconds=0).
     await click("[data-refresh]");
-    assert.deepEqual(paths(buzz.requests), ["/v3/company/logo", "/v3/company", "/v3/company"]);
+    assert.deepEqual(paths(buzz.requests), ["/api/v2/company/resolve", "/v3/company", "/v3/company"]);
     assert.equal(new URL(buzz.requests[2].url).searchParams.get("maxAgeSeconds"), "0");
     // A similar company opens its own lookup.
     await click("[data-open-company='company:shelfwise']");
@@ -312,7 +312,33 @@ test("flow: [Enrich] on a company link searches free, then gets the full profile
   }
 });
 
-test("errors: a failed profile says why with Retry and keeps the free summary; Retry gets it; without a company page, says so", async () => {
+test("website lookup: the summary card is named after the website with Used 2 credits; the full profile then refreshes the saved summary (name, industry, location) and shows 3 credits", async () => {
+  const { dom, restore } = installDom();
+  try {
+    let release: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const answer = api();
+    const buzz = fakeBuzz({ respond: async (req: HostRequest) => { if (new URL(req.url).pathname === "/v3/company") await held; return answer(req); } });
+    const root = await clickEnrich(buzz, dom);
+    const { root: panelRoot, el } = await openPanel(buzz, dom, "company:brightline.example");
+    assert.equal(present(el.querySelector("h1")).textContent, "brightline.example", "named after the website until the profile arrives");
+    assert.equal(present(el.querySelector("[data-credits]")).textContent, "Used 2 credits");
+    assert.equal(el.querySelector("[data-company-profile]"), null);
+    present(release)();
+    await flush();
+    assert.equal(present(el.querySelector("h1")).textContent, "Brightline Robotics");
+    assert.equal(present(el.querySelector("[data-credits]")).textContent, "Used 3 credits");
+    const saved = parsed<readonly CompanyEntry[]>(globalThis.localStorage.getItem(COMPANY_HISTORY_STORAGE));
+    assert.equal(saved.length, 1);
+    assert.deepEqual([saved[0].company.name, saved[0].company.industry, typeof saved[0].company.location === "string" ? saved[0].company.location : JSON.stringify(saved[0].company.location)],
+      ["Brightline Robotics", "Automation Machinery Manufacturing", "Pittsburgh, Pennsylvania, United States"], "the summary is the profile's, not the website's");
+    await act(async () => { panelRoot.unmount(); root.unmount(); });
+  } finally {
+    restore();
+  }
+});
+
+test("errors: a failed profile says why with Retry and keeps the free summary; Retry gets it; a website with no company says No company found", async () => {
   const { dom, restore } = installDom();
   try {
     let status = 404;
@@ -331,13 +357,13 @@ test("errors: a failed profile says why with Retry and keeps the free summary; R
   }
   const second = installDom();
   try {
-    const { [present(Object.keys(RESULT).at(-1))]: _page, ...withoutPage } = RESULT;
-    const buzz = fakeBuzz({ respond: (req) => (new URL(req.url).pathname === "/v3/company/logo" ? { status: 200, body: JSON.stringify([withoutPage]) } : { status: 500, body: "{}" }) });
+    const buzz = fakeBuzz({ respond: (req) => (new URL(req.url).pathname === "/api/v2/company/resolve" ? { status: 200, headers: { "X-EnrichLayer-Credit-Cost": "2" }, body: JSON.stringify({ url: null }) } : { status: 500, body: "{}" }) });
     const root = await clickEnrich(buzz, second.dom);
     const { root: panelRoot, el } = await openPanel(buzz, second.dom, "company:brightline.example");
-    assert.deepEqual(paths(buzz.requests), ["/v3/company/logo"]);
-    assert.ok(el.querySelector("[data-no-company-page]"));
-    assert.match(el.textContent, /Brightline Robotics/);
+    assert.ok(paths(buzz.requests).every((path) => path === "/api/v2/company/resolve"), "only the website lookup; no profile, no name search");
+    assert.equal(present(el.querySelector(".el-enrich-state strong")).textContent, "No company found");
+    assert.doesNotMatch(el.textContent, /closest/i, "no closest-matches line");
+    assert.equal(el.querySelector("[data-company-profile]"), null);
     await act(async () => { panelRoot.unmount(); root.unmount(); });
   } finally {
     second.restore();
@@ -394,7 +420,7 @@ test("upgrade: a summary saved before 1.17.0 reads [Enrich]; its panel finds its
 
     // Opened from the history row (no [Enrich] click): the summary at once, its location formatted, the profile loading.
     const { root, el } = await openPanel(buzz, dom, "company:brightline.example");
-    assert.deepEqual(paths(buzz.requests), ["/v3/company/logo", "/v3/company"], "the free search for its company page, then the Company API");
+    assert.deepEqual(paths(buzz.requests), ["/api/v2/company/resolve", "/v3/company"], "the free search for its company page, then the Company API");
     assert.equal(new URL(buzz.requests[1].url).searchParams.get("url"), PAGE);
     assert.deepEqual([present(el.querySelector("[data-company-enriching]")).getAttribute("role"), present(el.querySelector("[data-company-enriching]")).getAttribute("aria-label")],
       ["status", "Enriching Brightline Robotics"], "the brand loader under the summary");
@@ -457,7 +483,7 @@ test("reuse: a teammate's shared company profile opens with no Company API reque
     const buzz = fakeBuzz({ relay: fakeRelay([{ ...shared, pubkey: ALICE, created_at: 1 }]) });
     const root = await clickEnrich(buzz, dom);
     const { root: panelRoot, el } = await openPanel(buzz, dom, "company:brightline.example");
-    assert.deepEqual(paths(buzz.requests), ["/v3/company/logo"]);
+    assert.deepEqual(paths(buzz.requests), ["/api/v2/company/resolve"]);
     assert.equal(htmlElement(el.querySelector("[data-source]")).dataset.source, "team");
     assert.ok(el.querySelector("[data-shared-note]"));
     assert.equal(buzz.relay.sent.length, 0);
@@ -479,7 +505,7 @@ test("agent tool enrich_company: full profile for one exact website match (1 cre
     assert.match(first.source, /a new lookup; saved to the owner's history and shared/);
     assert.equal("pageUrl" in first.companies[0], false);
     assert.doesNotMatch(JSON.stringify(first), /\/company\/|examplenet/i);
-    assert.deepEqual(paths(buzz.requests), ["/v3/company/logo", "/v3/company"]);
+    assert.deepEqual(paths(buzz.requests), ["/api/v2/company/resolve", "/v3/company"]);
     const second = parsed<CompanyAnswer>(await tool.call({}, {}, { query: "brightline.example" }));
     assert.match(second.source, /history/);
     assert.equal(paths(buzz.requests).filter((p) => p === "/v3/company").length, 1, "reused, no second credit");
