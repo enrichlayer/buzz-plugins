@@ -1,4 +1,5 @@
-// The incident card under each verified message, and the Grafana Alerts page with the incident queue.
+// The incident card under each verified message, and the Grafana Alerts page with the incident queue. Everything it
+// draws carries data-el-alerts, the root its styles are scoped to (src/standard.json buzzComponentsRoot, src/styles.ts).
 import type { Context, Conversation, RelaySnapshot } from "@buzz/author";
 import type { ComponentType, CSSProperties } from "react";
 import { allowedIn, connected, isConnected, privateChannels, verified } from "./access";
@@ -86,10 +87,10 @@ export function apply(ctx: Context) {
       !allowed(binding) ||
       (message && (target !== binding.channel || author !== binding.publisher))
     ) {
-      if (message) return h("div", { style: { whiteSpace: "pre-wrap" } }, message.content);
+      if (message) return h("div", { "data-el-alerts": "", style: { whiteSpace: "pre-wrap" } }, message.content);
       return h(
         "p",
-        null,
+        { "data-el-alerts": "" },
         binding === undefined
           ? "Checking channel access…"
           : "No verified private incident channel. Check your membership or open a published alert first.",
@@ -103,9 +104,9 @@ export function apply(ctx: Context) {
 
   function Card({ message }: { message: ChannelMessage }) {
     const connection = useConnection();
-    if (!isConnected(connection)) return h("div", null, message.content);
+    if (!isConnected(connection)) return h("div", { "data-el-alerts": "" }, message.content);
     const item = incident(message);
-    if (!item) return h("div", null, message.content);
+    if (!item) return h("div", { "data-el-alerts": "" }, message.content);
     return h(Bound, { key: connection.scope + ":" + connection.generation, connection, message, item });
   }
 
@@ -147,7 +148,7 @@ export function apply(ctx: Context) {
       tone = "warning";
       path = "M4 6l6 7 4-3 6 7m-6 0h6v-6";
     }
-    return h("div", { className: "el-grafana-update", "data-tone": done ? "done" : claimed ? "claim" : tone },
+    return h("div", { className: "el-grafana-update", "data-el-alerts": "", "data-tone": done ? "done" : claimed ? "claim" : tone },
       h("span", { className: "event-icon", "aria-hidden": true },
         h("svg", { viewBox: "0 0 24 24", width: 16, height: 16, fill: "none", stroke: "currentColor",
           strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" }, h("path", { d: path }))),
@@ -195,7 +196,7 @@ export function apply(ctx: Context) {
     const style: CSSProperties & Readonly<{ "--signal": string }> = { "--signal": color };
     return h(
       "div",
-      { className: "el-grafana", "data-el-plugin": "", "data-el-thread-block": "", style },
+      { className: "el-grafana", "data-el-alerts": "", "data-el-plugin": "", "data-el-thread-block": "", style },
       h(
         "article",
         { "aria-label": "Grafana incident" },
@@ -284,6 +285,7 @@ export function apply(ctx: Context) {
       "div",
       {
         className: "el-grafana",
+        "data-el-alerts": "",
         "data-el-plugin": "",
         style: { height: "100%", display: "grid", gridTemplateRows: "auto minmax(0,1fr)" },
       },
@@ -339,7 +341,7 @@ export function apply(ctx: Context) {
     const connection: RelaySnapshot = useConnection();
     return isConnected(connection)
       ? h(Bound, { key: connection.scope + ":" + connection.generation, connection })
-      : h("p", null, "Connect to Buzz to view alerts.");
+      : h("p", { "data-el-alerts": "" }, "Connect to Buzz to view alerts.");
   }
 
   ctx.conversation.registerMessage({

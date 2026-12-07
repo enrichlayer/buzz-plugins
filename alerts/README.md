@@ -56,4 +56,5 @@ repository:
 
 `src/standard/` is a copy of the repository's standard (`shared/standard/`), written by `npm run sync`: edit the
 source there, never the copy. This plugin carries the core files and the optional `buzz-components` module, listed
-in `src/standard.json`.
+in `src/standard.json`: the shared component styles its card and page use, scoped to Grafana Alerts' own root,
+`[data-el-alerts]` (`buzzComponentsRoot`), so they style none of another plugin's elements.
