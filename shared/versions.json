@@ -16,9 +16,9 @@
       "hash": "edac459c37c24e24"
     },
     "enrichlayer.deck": {
-      "version": "1.0.4",
+      "version": "1.0.5",
       "legacy": 3,
-      "hash": "d923caeba6423a3a"
+      "hash": "87fc55c815d6778c"
     },
     "enrichlayer.el-buzz-theme": {
       "version": "1.0.3",

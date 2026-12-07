@@ -450,3 +450,13 @@ export const DECK_CSS = `
 }
 
 `;
+
+// The declarations Linear's page rules (Linear 1.11.0 and earlier: :root:root:root:root [data-el-page-stack],
+// [data-el-page-header], [data-el-button], unscoped) gave this plugin's own elements, which it showed while Linear was
+// installed. Linear scopes those rules to its own elements, so this plugin carries the ones that changed its look,
+// with Linear's specificity, matching only [data-el-deck] and what is inside it. Measured in headless Chrome: with these and
+// without Linear, every element of the plugin's test states computes as it did with Linear (light and dark).
+export const PAGE_RULES_CSS = `
+:root:root:root:root [data-el-page-stack]:where([data-el-deck], [data-el-deck] *) { gap: var(--space-4, 1rem); }
+:root:root:root:root [data-el-page-header]:where([data-el-deck], [data-el-deck] *) { margin-bottom: 0; }
+`;

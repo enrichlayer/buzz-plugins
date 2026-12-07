@@ -309,7 +309,7 @@ const EXPORTS = ["TOPIC_GROUPS", "VERSION", "WORKBENCH_PANEL_TARGET", "apply", "
   "relativeTime", "resetCountdown", "runDeckProcess", "usageAccounts", "workConversations", "workbenchArgs", "workflowArgs"];
 const PAGE_ICON_SHA256 = "f7f65a43c87cff868adb0d02b61dccc711eb8ac5e1398903cd20678836a134f2";
 // DECK_CSS and the shared component styles scoped to [data-el-deck] (src/standard.json, buzzComponentsRoot).
-const STYLESHEET_SHA256 = "b19c9dbff9e6ba8db1f4edaabda6f86b48e73ab33638728e5d3de24a9ba82d3a";
+const STYLESHEET_SHA256 = "565e46aac588e080eb106a213de2f284c0c53a21b5992a34de5be07049422e34";
 
 test("plugin.js exports exactly the names it always has, with the same constants", () => {
   assert.deepEqual(Object.keys(deck).sort(), EXPORTS);
