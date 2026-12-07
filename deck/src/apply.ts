@@ -16,7 +16,7 @@ import { createPanels } from "./panels";
 import { createParts } from "./parts";
 import type { DeckRuntime } from "./runtime";
 import { embeddedBoundary, labelledCreateElement } from "./runtime";
-import { DECK_CSS } from "./styles";
+import { DECK_CSS, PAGE_RULES_CSS } from "./styles";
 import { createOperatorViews } from "./views";
 import { readinessRoute, unboundWorkbenchId, workbenchRoute } from "./work";
 import { createWorkHome } from "./work-home";
@@ -32,7 +32,7 @@ export function apply(ctx: HostContext): void {
   const h = labelledCreateElement(React);
   // One stylesheet for the plugin, removed with it: the Operator's styles, then the shared component styles.
   const sheet = document.createElement("style");
-  sheet.textContent = DECK_CSS + BUZZ_COMPONENT_CSS;
+  sheet.textContent = DECK_CSS + BUZZ_COMPONENT_CSS + PAGE_RULES_CSS;
   document.head.appendChild(sheet);
   ctx.effect?.(() => () => sheet.remove());
   const host = ctx.host;
