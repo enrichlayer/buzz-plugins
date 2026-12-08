@@ -36,7 +36,8 @@ channel shows who has checked in and who has not, and a Standups page shows the 
    check-out in channel** on a day they checked out. Where Buzz
    cannot open a second tab, clicking someone who checked in shows their standup in the channel instead. The week
    comes from the channel's posts since Monday (one read of at most 500 posts, refreshed every minute); in a very busy
-   week, earlier days the read does not reach say "unknown" rather than missed. On touch screens there is no hover; tap a person for their tab.
+   week, earlier days the read does not reach say "unknown" rather than missed, and a check-in made outside Buzz (in
+   Vertical Int's Control Panel roster) is not counted. On touch screens there is no hover; tap a person for their tab.
 
    The standups channel's header also has a people button, as Buzz's Pinned button does: it opens and closes the
    same panel and looks pressed while the panel is open. It appears on that channel only.
@@ -44,11 +45,17 @@ channel shows who has checked in and who has not, and a Standups page shows the 
    **View team** for each person's check-in and check-out times, with a search box. The channel is shown below, and
    once you have checked in, its **Check in** reads **Update standup**.
 
-The roster is the channel's members. A person's first standup of their local day (from the time
+Outside Vertical Int, the roster is the channel's members. A person's first standup of their local day (from the time
 zone in their Buzz profile, else yours) is their check-in, and their last check-out (a message whose first line is "Checked out") is their check-out. The
 roster reads up to 200 posts from the last 27 hours and refreshes every minute and when a new message arrives in the
 channel. Anyone with no post shows as **Not seen** on the page and under **Not yet** in the panel. The page and the
 panel read the same roster.
+
+In Vertical Int's `team-daily`, the roster comes from Control Panel through the `enrichlayer-standups` helper instead:
+the required team and its UTC day, refreshed every minute. Without the helper or access to Control Panel (or when it
+answers something that is not a roster), the page and the Today panel show the channel's members as in any other
+channel, with the note "Channel members. The required roster from Control Panel is unavailable." They keep asking
+Control Panel once a minute and show its roster as soon as it answers. Posting works either way.
 
 **Linear issues** on a standup card lists the Linear issues it links to. When Enrich Layer's Linear plugin is
 installed, each one shows its preview, and issue keys written without a link are listed too. Once you have added a
@@ -76,7 +83,11 @@ and nothing is fetched.
 
 ## Access it asks for
 
-The manifest asks for no host, network or file access. The plugin uses these Buzz services (`inject` in `src/index.ts`):
+- `host.commands`: `standup-roster` runs `enrichlayer-standups` with no arguments, at most 64 KB of output, to read
+  Vertical Int's required roster from Control Panel. It runs only for the `team-daily` channel of Vertical Int's
+  community. Install the helper from `helpers/standups/` on Buzz's executable search path.
+
+The manifest asks for no network or file access. The plugin uses these Buzz services (`inject` in `src/index.ts`):
 
 - `react`: to draw the card, the composer actions, the check-in dialog, the page and the Today panel.
 - `conversation`: to draw standup messages as cards, add the composer actions, render Markdown and show the channel on
@@ -86,6 +97,7 @@ The manifest asks for no host, network or file access. The plugin uses these Buz
   and check-out messages.
 - `navigation`: to open the Standups page from **Today** where the panel cannot open, and to show a standup in the
   channel when you click someone in the Today panel.
+- `host`: to run the `standup-roster` command.
 - `panels`: to add the Today panel, open it beside the standups channel, and add its button to that channel's header.
 
 ## What it stores and shares
@@ -94,7 +106,8 @@ On this device it keeps the channel you chose for each community under `enrichla
 until you choose another. At start it records its version under `enrichlayer.plugin-version:enrichlayer.standups`,
 which EL Hub reads.
 
-Your check-ins and check-outs are ordinary Buzz messages in the chosen channel, seen by its members.
+Your check-ins and check-outs are ordinary Buzz messages in the chosen channel, seen by its members. The helper reads
+Control Panel over your own cloudflared login; no token passes through Buzz.
 
 The Today panel shows people's profile pictures. Each one loads from the address Buzz gives for it (Buzz's own media
 address for pictures stored on the community's relay), or else straight from the https URL the person put in their

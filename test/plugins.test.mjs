@@ -37,7 +37,7 @@ const grants = {
     ],
   },
   unfurl: { networkOrigins: ["https://publish.x.com", "https://cdn.syndication.twimg.com", "https://pbs.twimg.com"], publicPages: true, publicImages: true },
-  standups: undefined,
+  standups: {"commands": [{"id": "standup-roster", "program": "enrichlayer-standups", "args": [], "maxOutputBytes": 65536}]},
   annotations: undefined,
   coding: undefined,
   "el-buzz-theme": undefined,

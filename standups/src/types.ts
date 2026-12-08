@@ -1,6 +1,6 @@
 // The Buzz host as Standups uses it: the plugin Context from the vendored SDK (@buzz/author) with the conversation
-// the standard describes (src/standard/host.ts). Then the plugin's own types: the channel history the roster
-// reads.
+// the standard describes (src/standard/host.ts). Then the plugin's own types: the roster's people, the Control
+// Panel's answer and the channel history the roster reads.
 import type { Context } from "@buzz/author";
 import type { HostConversation, RelaySession, VisibleEvent } from "./standard/host";
 
@@ -17,6 +17,28 @@ export type DeliveryOutbox = Pick<NonNullable<RelaySession["outbox"]>, "snapshot
 /** Whether the viewer has checked in, for the composer under the team page's roster. */
 export type CheckInStatus = Readonly<{ id: string; checked: boolean }>;
 
+/** One teammate: a Control Panel row (helpers/standups/enrichlayer-standups), or a channel member with only id, keys
+ * (their pubkeys) and name. first and last are Unix seconds. */
+export type RosterPerson = Readonly<{
+  id: string;
+  keys: readonly string[];
+  name: string;
+  tz?: string | null;
+  first?: number | null;
+  last?: number | null;
+  blocker?: string | null;
+  blockerTs?: number | null;
+}>;
+/** The Control Panel's roster for one UTC day, as enrichlayer-standups prints it. */
+export type RosterPanel = Readonly<{
+  channel: string;
+  date: string;
+  partial?: boolean;
+  rows: readonly RosterPerson[];
+  error?: undefined;
+}>;
+/** The Control Panel roster's last load: none yet, its answer, or a failure. */
+export type PanelState = RosterPanel | Readonly<{ error: true; channel?: undefined; date?: undefined; partial?: undefined; rows?: undefined }> | null;
 /** The standups channel's last read: none yet, its events (partial when it hit the limit), or a failure. */
 export type RosterHistory =
   | Readonly<{ events: readonly VisibleEvent[]; partial: boolean; unavailable?: undefined }>
