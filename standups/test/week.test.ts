@@ -179,24 +179,6 @@ test("the card shows after Buzz's rest on hover, at once on focus, and goes on l
   }
 });
 
-test("in Vertical Int's roster, the card says check-ins outside Buzz are not counted, only when someone checked in that way", async () => {
-  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-  try {
-    const scope = "https://verticalint.communities.buzz.xyz:" + VIEWER;
-    const roster = (rows: readonly object[]) => ({ runCommand: async () => JSON.stringify({ channel: DAILY, date: "2026-12-09", rows }) });
-    const slack = await panel([], { scope, host: roster([{ id: "bo", keys: ["pk-bo"], name: "Bo Lind", first: at(9, 8) }]) });
-    await act(async () => html(slack.container.querySelector(".el-today-row")).focus());
-    assert.equal(present(slack.container.querySelector(".el-today-week p:last-child")).textContent, "Check-ins made outside Buzz are not counted.");
-    await slack.unmount();
-    const buzz = await panel([post("1", "pk-bo", at(9, 8))], { scope, host: roster([{ id: "bo", keys: ["pk-bo"], name: "Bo Lind", first: at(9, 8) }]) });
-    await act(async () => html(buzz.container.querySelector(".el-today-row")).focus());
-    assert.doesNotMatch(present(buzz.container.querySelector(".el-today-week")).textContent, /outside Buzz/);
-    await buzz.unmount();
-  } finally {
-    mock.timers.reset();
-  }
-});
-
 // ---- A person's tab beside Today ----------------------------------------------------------------------------------
 const WEEK = [post("1", "pk-bo", at(7, 9)), post("2", "pk-bo", at(9, 9), "**Today**\nShip the export\n\n**Blockers**\nWaiting on review"),
   post("3", "pk-bo", at(9, 14), "**Checked out**")];

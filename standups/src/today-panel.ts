@@ -6,7 +6,7 @@
 import type { ChannelLauncherProps } from "@buzz/author";
 import type { ComponentType, FocusEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import type { Roster, RosterRow } from "./roster";
-import { clock, FALLBACK_NOTE, rootPosts, rosterNotice, rosterTime } from "./roster";
+import { clock, rootPosts, rosterNotice, rosterTime } from "./roster";
 import type { DayState, WeekDay } from "./week";
 import { personWeek, WEEK_READ_LIMIT, weekCount, weekDates, weekName, weekSince } from "./week";
 import type { HostPanel, HostPanels, PluginButtonProps } from "./standard/host";
@@ -62,13 +62,8 @@ function pictureSource(session: RelaySession, picture: string | undefined): stri
 export const peoplePath = "M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2 M13 7a4 4 0 11-8 0 4 4 0 018 0z M22 21v-2a4 4 0 00-3-3.87 M16 3.13a4 4 0 010 7.75";
 /** Buzz's ui.Button, when ctx.reflect.get("ui") has one (its props are Buzz's PluginButtonProps, unchecked). */
 const hasButton = (ui: unknown): ui is Readonly<{ Button: ComponentType<PluginButtonProps> }> => typeof fieldOf(ui, "Button") === "function";
-/** The day a roster covers, as a heading: the viewer's day, or Control Panel's UTC day. */
-function dayHeading({ managed, panel, now }: Roster) {
-  const options: Intl.DateTimeFormatOptions = { weekday: "long", month: "long", day: "numeric" };
-  // panel?.date: a managed roster is drawn only once its panel has loaded (rosterNotice).
-  return managed && panel?.date ? new Date(panel.date + "T12:00:00Z").toLocaleDateString([], { ...options, timeZone: "UTC" }) + " (UTC)"
-    : now.toLocaleDateString([], options);
-}
+/** The day a roster covers, as a heading: the viewer's day. */
+const dayHeading = ({ now }: Roster) => now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
 
 /** Buzz's preview card timing (src/shared/design-system/ui/hoverIntent.ts:14, :23): shown after a 300 ms rest, hidden 75 ms after leaving. */
 const CARD_DELAY_MS = 300, CARD_CLOSE_MS = 75;
@@ -164,14 +159,14 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
   /** A person's week as the hover card draws it: the week's name and count, then Mon to Fri with icons. */
   const icon = (path: string, className: string) => h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2,
     strokeLinecap: "round", strokeLinejoin: "round", className, "aria-hidden": true }, h("path", { d: path }));
-  type WeekCardProps = { dates: readonly string[]; days: readonly WeekDay[] | null; outsideNote: boolean; tz: string | undefined; channelId: string;
+  type WeekCardProps = { dates: readonly string[]; days: readonly WeekDay[] | null; tz: string | undefined; channelId: string;
     place: Readonly<{ top: number; above: boolean }>; reveal: (messageId: string) => void; keep: () => void; release: () => void; leave: (event: FocusEvent<HTMLElement>) => void;
     close: (event: KeyboardEvent<HTMLElement>) => void };
   /**
    * A person's week as the hover card draws it: the week's name and count, then Mon to Fri, each with its check-in mark
    * and its check-out mark. A day's check-in and check-out are links that reveal that message in the channel.
    */
-  function WeekCard({ dates, days, outsideNote, tz, channelId, place, reveal: show, keep, release, leave, close }: WeekCardProps) {
+  function WeekCard({ dates, days, tz, channelId, place, reveal: show, keep, release, leave, close }: WeekCardProps) {
     const count = days && weekCount(days);
     const link = (post: VisibleEvent, label: string, mark: ReactNode) => h("a", { className: "el-today-day-link", href: messageHref(channelId, post.id),
       "aria-label": label, title: label, onClick: (event: MouseEvent<HTMLAnchorElement>) => {
@@ -195,8 +190,7 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
             d.blocker ? icon(BLOCKER_PATH, "el-today-day-blocker") : null);
         }))
         : h("p", null, "Loading this week…"),
-      days?.some((d) => d.state === "unknown") ? h("p", null, "And earlier days unknown") : null,
-      outsideNote ? h("p", null, "Check-ins made outside Buzz are not counted.") : null);
+      days?.some((d) => d.state === "unknown") ? h("p", null, "And earlier days unknown") : null);
   }
 
   /** The panel's button in Buzz's channel header, on the standups channel only: pressed while the panel is open. */
@@ -274,7 +268,7 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
     const { now } = roster;
     const dates = weekDates(now);
     const days = personWeek(rootPosts(weekRead.events, channel.id, now), row.keys, row.tz, dates, now, channel.id, weekRead.readFrom,
-      !roster.managed && row === roster.mine && row.first ? row.first : undefined);
+      row === roster.mine && row.first ? row.first : undefined);
     const { checked, of } = weekCount(days);
     const picture = pictureSource(session, row.picture);
     const dayName = (date: string) => { const [y, m, d] = date.split("-").map(Number); return new Date(y, m - 1, d, 12).toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" }); };
@@ -309,8 +303,7 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
               } }, "Show check-out in channel") : null)
             : h("p", null, d.state === "open" ? "Not checked in yet today." : d.state === "unknown" ? "Unknown: earlier posts are past what one read gives."
               : "No standup.")))),
-      h("p", { className: "el-today-status" }, "This week only, from the channel's posts" +
-        (roster.managed ? "; a check-in made outside Buzz is not shown" : "") + "."));
+      h("p", { className: "el-today-status" }, "This week only, from the channel's posts."));
   }
 
   function TodayPanel() {
@@ -376,10 +369,8 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
     const dates = weekDates(now);
     const roots = weekRead && weekRead !== "unavailable" ? rootPosts(weekRead.events, channel.id, now) : null;
     const readFrom = weekRead && weekRead !== "unavailable" ? weekRead.readFrom : undefined;
-    // Control Panel's roster counts check-ins made outside Buzz, which the week (posts only) cannot see.
-    const outsideNote = roster.managed && rows.some((r) => r.first && !r.checkInId);
     const weekOf = (r: RosterRow) => roots && personWeek(roots, r.keys, r.tz, dates, now, channel.id, readFrom,
-      !roster.managed && r === mine && r.first ? r.first : undefined);
+      r === mine && r.first ? r.first : undefined);
 
     /** Shows the card for a row, below it (above when the row is low in the panel), now or after Buzz's rest. */
     function showCard(element: HTMLElement, id: string, delay: number) {
@@ -426,7 +417,7 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
             else hover.onKeyDown(event);
           } } : {}) }, ...person(r)),
         week ? h("span", { id: describedBy, className: "el-today-sr" }, weekWords(dates, week, r.tz)) : null,
-        card?.id === r.id ? h(WeekCard, { dates, days: week, outsideNote, tz: r.tz, channelId: channel.id, place: card,
+        card?.id === r.id ? h(WeekCard, { dates, days: week, tz: r.tz, channelId: channel.id, place: card,
           reveal: (id) => { void revealFromCard(r, id); },
           keep: () => clearTimeout(cardTimer.current),
           release: () => hideCard(CARD_CLOSE_MS),
@@ -447,7 +438,7 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
       h("header", { className: "el-today-head" }, h("h2", null, dayHeading(roster)),
         h("p", null, checkedIn.length + " of " + rows.length + " checked in",
           checkedOut.length > 0 && " · " + checkedOut.length + " checked out", partial && " · Partial coverage"),
-        roster.fallback ? h("p", null, FALLBACK_NOTE) : null),
+),
       openError && h("p", { role: "alert", className: "el-today-status" }, openError),
       !rows.length && h("p", { role: "status", className: "el-today-status" }, "No one required today"),
       group("Checked in", working),

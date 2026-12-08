@@ -183,7 +183,7 @@ const relayFor = (connection: object) => ({ subscribe, snapshot: () => connectio
 test("exports: the same names, inject list and a VERSION matching shared/versions.json", () => {
   assert.deepEqual(Object.keys(plugin).sort(),
     ["VERSION", "apply", "inject", "issueIdFromUrl", "linearIssueReferenceFromUrl", "linearMessageReferences"]);
-  assert.deepEqual(plugin.inject, ["react", "conversation", "pages", "relay", "navigation", "host", "panels"]);
+  assert.deepEqual(plugin.inject, ["react", "conversation", "pages", "relay", "navigation", "panels"]);
   // the repository's version list (shared/versions.json): each plugin's version
   const versions = JSON.parse(readFileSync(new URL("../../shared/versions.json", import.meta.url), "utf8")) as { plugins: Record<string, { version: string }> };
   assert.equal(plugin.VERSION, present(versions.plugins["enrichlayer.standups"]).version);
@@ -195,7 +195,7 @@ test("apply: registrations, host surface, version announcement, stylesheet and o
   const before = changes;
   const headBefore = document.head.children.length;
   const connection = { status: "ready", scope: "s", session: makeSession({ channels: [] }) };
-  const run = activate({ relay: relayFor(connection), navigation: { open() {} }, host: { runCommand: async () => "" } });
+  const run = activate({ relay: relayFor(connection), navigation: { open() {} } });
 
   // Registrations: one message renderer, one composer accessory, one page; no agent tools or settings, and no panel
   // here, where ctx.panels has no register (the Today panel's own tests are in plugin.test.mjs).
@@ -605,13 +605,12 @@ const PROFILES = new Map([
   ["pk-bot", { name: "Standup Bot", isAgent: true }],
 ]);
 
-function pageHost({ channels, read, connection: overrides = {}, runCommand, Workspace }:
-  { channels?: readonly Channel[]; read?: (filters: unknown, options: unknown) => Promise<readonly Event[]>; connection?: object; runCommand?: (id: string) => unknown; Workspace?: unknown } = {}) {
+function pageHost({ channels, read, connection: overrides = {}, Workspace }:
+  { channels?: readonly Channel[]; read?: (filters: unknown, options: unknown) => Promise<readonly Event[]>; connection?: object; Workspace?: unknown } = {}) {
   const session = makeSession({ channels: channels ?? [{ id: DAILY, name: "team-daily", members: MEMBERS }], profiles: PROFILES, read });
   const connection = { status: "ready", scope: "wss://relay.example:pk-ana", session, ...overrides };
-  const host: { runCommand: (id: string) => Promise<unknown>; ran?: string } = { runCommand: async (id: string) => { host.ran = id; return runCommand ? runCommand(id) : null; } };
-  const run = activate({ relay: relayFor(connection), navigation: { open() {} }, host, Workspace });
-  return { session, connection, run, Page: run.pages.daily.component, host };
+  const run = activate({ relay: relayFor(connection), navigation: { open() {} }, Workspace });
+  return { session, connection, run, Page: run.pages.daily.component };
 }
 
 test("page: disconnected, and choosing a channel", async () => {
@@ -677,7 +676,7 @@ test("page: team status loading, with posts, filtered and unavailable", async ()
   assert.deepEqual([...view.container.querySelectorAll(".el-summary span")].map((s) => s.textContent), ["1 checked out", "2 reported blockers"]);
   assert.deepEqual([...view.container.querySelectorAll(".el-alert")].map((a) => a.textContent),
     ["Ben Okafor · Waiting on staging access", "Dev Patel · Need design sign-off"]);
-  assert.equal(present(view.container.querySelector(".el-roster > small")).textContent, "Channel members · Local day · Buzz only");
+  assert.equal(present(view.container.querySelector(".el-roster > small")).textContent, "Channel members · Local day");
   // The viewer has checked in: the composer offers an update and no Today button.
   assert.deepEqual([...view.container.querySelectorAll(".el-daily-tools > button strong")].map((s) => s.textContent), ["Update standup", "Check out"]);
   assert.deepEqual(present(workspaces.at(-1)).target, { channelId: DAILY });
@@ -726,93 +725,11 @@ test("page: team status loading, with posts, filtered and unavailable", async ()
   const full = pageHost({ read: async () => Array.from({ length: 200 }, (_, i) => ev("p" + i, "pk-zed", "hi", at(1))) });
   const partial = await render(h(full.Page));
   await flush();
-  assert.equal(present(partial.container.querySelector(".el-roster > small")).textContent, "Channel members · Local day · Buzz only · Partial coverage");
+  assert.equal(present(partial.container.querySelector(".el-roster > small")).textContent, "Channel members · Local day · Partial coverage");
   await click(byText(partial.container, ".el-summary button", "View team"));
   snapshot("page: partial coverage expanded", partial.html());
   await partial.unmount();
   full.run.dispose();
-});
-
-const MANAGED_SCOPE = "https://verticalint.communities.buzz.xyz:" + "a".repeat(64);
-const PANEL = {
-  channel: DAILY,
-  date: "2026-12-05",
-  partial: true,
-  rows: [
-    { id: "u1", keys: ["pk-ana"], name: "Ana Reyes", tz: "America/New_York", first: at(200) },
-    { id: "u2", keys: ["pk-ben", "slack-ben"], name: "Ben Okafor", first: at(100), last: at(5), blocker: "Waiting on staging", blockerTs: at(100) },
-    { id: "u3", keys: ["pk-zed"], name: "Zed Quinn", tz: null, first: null, last: null, blocker: null, blockerTs: null },
-  ],
-};
-
-test("page: Control Panel roster for the managed community", async () => {
-  const events = [
-    ev("m1", "pk-zed", "**Today**\nLate start\n\n**Blockers**\nLaptop died", at(30)),
-    ev("m2", "pk-ben", "**Today**\nMore\n\n**Blockers**\nNone", at(150)),
-    ev("m3", "pk-zed", "**Checked out**", at(2)),
-  ];
-  let answer: string | null = JSON.stringify(PANEL);
-  let release: () => void = () => {};
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  const host = pageHost({ connection: { scope: MANAGED_SCOPE }, read: async () => events, runCommand: async () => { await gate; return answer; } });
-  const view = await render(h(host.Page));
-  snapshot("managed: loading", view.html());
-  assert.equal(present(view.container.querySelector("[role=status]")).textContent, "Loading Control Panel…");
-  assert.equal(host.host.ran, "standup-roster");
-  assert.ok(host.run.keys.has("host"));
-  release();
-  await flush();
-  snapshot("managed: roster", view.html(), { clock: true });
-  // The Control Panel's rows decide check-in and check-out; Buzz posts only add a newer blocker.
-  assert.equal(present(view.container.querySelector(".el-summary strong")).textContent, "2 / 3 checked in");
-  assert.deepEqual([...view.container.querySelectorAll(".el-summary span")].map((s) => s.textContent), ["1 checked out", "2 reported blockers"]);
-  assert.equal(present(view.container.querySelector(".el-roster > small")).textContent, "Control Panel · Required team · 2026-12-05 UTC · Buzz + Slack · Partial coverage");
-  await click(byText(view.container, ".el-summary button", "View team"));
-  snapshot("managed: roster expanded", view.html(), { clock: true });
-  await view.unmount();
-  host.run.dispose();
-
-  const failures: [string, string | null][] = [
-    ["wrong channel", JSON.stringify({ ...PANEL, channel: "other" })],
-    ["stale date", JSON.stringify({ ...PANEL, date: "2026-12-04" })],
-    ["no rows", JSON.stringify({ ...PANEL, rows: null })],
-    ["not JSON", "oops"],
-    ["no output", null],
-  ];
-  for (const [name, reply] of failures) {
-    answer = reply;
-    const failing = pageHost({ connection: { scope: MANAGED_SCOPE }, read: async () => [], runCommand: () => answer });
-    const failed = await render(h(failing.Page));
-    await flush();
-    // Control Panel unavailable: the channel's members stand in, and the caption says so.
-    assert.equal(failed.container.querySelector("[role=status]"), null, name);
-    assert.equal(present(failed.container.querySelector(".el-roster > small")).textContent,
-      "Channel members. The required roster from Control Panel is unavailable.", name);
-    if (name === "not JSON") snapshot("managed: unavailable", failed.html());
-    await failed.unmount();
-    failing.run.dispose();
-  }
-
-  answer = JSON.stringify({ ...PANEL, partial: false, rows: [] });
-  const empty = pageHost({ connection: { scope: MANAGED_SCOPE }, read: async () => [], runCommand: () => answer });
-  const nobody = await render(h(empty.Page));
-  await flush();
-  await click(byText(nobody.container, ".el-summary button", "View team"));
-  snapshot("managed: nobody required", nobody.html());
-  assert.match(nobody.container.textContent, /No one required today/);
-  await nobody.unmount();
-  empty.run.dispose();
-
-  // Another channel name in the managed community is an ordinary roster.
-  const ordinary = pageHost({ channels: [{ id: DAILY, name: "standups", members: ["pk-ana"] }], connection: { scope: MANAGED_SCOPE }, read: async () => [] });
-  localStorage.setItem("enrichlayer.standups.channel:" + MANAGED_SCOPE, DAILY);
-  const plain = await render(h(ordinary.Page));
-  await flush();
-  assert.equal(ordinary.host.ran, undefined);
-  assert.equal(present(plain.container.querySelector(".el-roster > small")).textContent, "Channel members · Local day · Buzz only");
-  await plain.unmount();
-  ordinary.run.dispose();
-  localStorage.clear();
 });
 
 // ---- prefill and check-out answers ---------------------------------------------------------------------------------

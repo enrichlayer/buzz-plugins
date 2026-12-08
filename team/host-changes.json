@@ -2,5 +2,9 @@
   {
     "plugin": "enrichlayer.enrich",
     "version": "1.23.0"
+  },
+  {
+    "plugin": "enrichlayer.standups",
+    "version": "1.11.0"
   }
 ]

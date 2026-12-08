@@ -12,15 +12,5 @@
   },
   "updates": {
     "defaultEnabled": false
-  },
-  "host": {
-    "commands": [
-      {
-        "id": "standup-roster",
-        "program": "enrichlayer-standups",
-        "args": [],
-        "maxOutputBytes": 65536
-      }
-    ]
   }
 }

@@ -1,7 +1,6 @@
 // A person's standups week, Monday to Friday: the days of the viewer's current week (the week that just ended on a
 // Saturday or Sunday), each classified for the person by the roster's day rule (their profile time zone, else this
-// device's) from the standups channel's posts since that Monday. Only posts count, so a check-in made outside Buzz
-// (Control Panel's Slack check-ins) is not seen here.
+// device's) from the standups channel's posts since that Monday. Only posts count.
 import { isBlockersTitle, saysNoBlockers, standupPost } from "./sections";
 import { day } from "./roster";
 import type { VisibleEvent } from "./types";

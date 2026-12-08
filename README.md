@@ -711,7 +711,7 @@ Use **Update and reload** for a folder install.
 | **Enrich Layer theme** | [`el-buzz-theme`](el-buzz-theme) | Open Enrich Layer theme to try the dark palette, customize focus and status colors or change sidebar icons. | No additional host grants. Preferences stay on the device. |
 | **Grafana Alerts** | [`alerts`](alerts) | Optional incident queue and acknowledgement cards. | Requires private channel membership. Reads incidents in Buzz and sends a thread reply as you when clicked. |
 | **Enrich Layer** | [`enrich`](enrich) | Optional. Look up a person by profile URL or work email, or a company by website, with your own Enrich Layer API key; keeps a history of lookups and lets your Buzz agent enrich contacts. Maintained in [its own repository](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin). | Network access to `https://api.enrichlayer.com` only. The key and your history stay on this Mac; each lookup is shared with your Buzz community. |
-| **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | Runs the read-only enrichlayer-standups helper for Vertical Int. |
+| **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | None beyond Buzz. |
 | **el-unfurl** | [`unfurl`](unfurl) | Preview links in conversations: X posts, and the title, description and image of any public web page. | Opening a conversation with a link makes Buzz fetch that page's title and image from the site, without cookies; the site (or X) sees your IP address. Review the [three HTTPS origins and the public page and image reads](unfurl/manifest.json). |
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up: each with its status, title and age, a summary of what is new, moved or updated (hover a row for the issue ID and the change), the five newest and a row to the rest, and **Mark all as seen** in its header. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
 | **Coding controls** | [`coding`](coding) | Answer questions, approve or deny permission requests and track a coding agent's plan inside a thread. | A compatible agent that publishes Buzz question or permission artifacts. The plugin doesn't start an agent. Decisions are sent to the thread. |
@@ -983,16 +983,3 @@ The signature covers the file's exact bytes, so EL Hub never merges it into anot
 policy: it installs ours only where there is none or ours, and leaves another
 organization's policy in place (that organization must reissue and sign its own).
 The archived private catalog follower cannot manage mixed sources.
-
-Vertical Int’s team-daily uses Control Panel’s UTC reporting day, People names
-and required roster across Slack and Buzz. The local helper needs Python 3,
-curl and an existing cloudflared Access login for Control Panel. Install
-`helpers/standups/enrichlayer-standups` on Buzz’s executable search path.
-It reads only the fixed standups endpoint, accepts no arguments, and returns
-the required roster, verified keys, times and blocker excerpts. No tokens
-are passed to Buzz. Without access, requirements are unavailable and posting
-remains enabled. Other communities do not invoke this helper.
-
-The current helper requires Control Panel attendance version 2. That feed
-accepts top-level updates with a nonempty Today section and treats check-outs
-separately. Install the matching helper when updating the plugin.

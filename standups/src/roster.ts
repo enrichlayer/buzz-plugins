@@ -1,17 +1,10 @@
 // The team's roster for one standups channel, read once and drawn twice: by the Standups page and by the Today panel.
-// In Vertical Int's team-daily it is Control Panel's required team for the UTC day (the standup-roster command);
-// elsewhere it is the channel's members, each on their own local day. Either way the last 27 hours of the channel's
-// posts give each person's check-in, check-out and latest blocker, refreshed every minute and when a message arrives.
-import { isObject, parseJson } from "./standard/json";
+// It is the channel's members, each on their own local day; the last 27 hours of the channel's posts give each
+// person's check-in, check-out and latest blocker, refreshed every minute and when a message arrives.
 import { eventTag, eventTags, isBlockersTitle, saysNoBlockers, standupPost } from "./sections";
-import type { HostChannel, HostContext, HostProfile, PanelState, RelaySession, RosterHistory, RosterPanel, RosterPerson, VisibleEvent } from "./types";
-import { listIncludes } from "./types";
+import type { HostChannel, HostContext, HostProfile, RelaySession, RosterHistory, VisibleEvent } from "./types";
 import type { OwnPosts } from "./own-posts";
 
-/** A roster time (Unix seconds) as a Date, or the falsy time itself when there is none. */
-const fromSeconds = (seconds: number | null | undefined): Date | 0 | null | undefined => seconds && new Date(seconds*1000);
-/** A date's UTC day, as Control Panel's roster names it (YYYY-MM-DD). */
-export const utcDay = (date: Date) => date.toISOString().slice(0,10);
 /** A date's day in a time zone (this device's when none), as YYYY-MM-DD. */
 export const day = (date: Date, timeZone?: string) => date.toLocaleDateString("en-CA", { timeZone });
 /** A date's time of day in a time zone (this device's when none), as this device writes it. */
@@ -43,16 +36,13 @@ export function rootPosts(read: readonly VisibleEvent[], dailyId: string, now: D
   return roots;
 }
 
-/** Whether a standups channel is Vertical Int's team-daily, whose roster comes from Control Panel. */
-const isManaged = (channel: HostChannel, scope: string) => channel.name === "team-daily" &&
-  /^(?:https|wss):\/\/verticalint\.communities\.buzz\.xyz\/?(?::[a-f0-9]{64})?$/.test(scope);
-
-/** The hook that reads a channel's roster, on the host ctx gives (its host service read only when a roster needs it). */
+/** The hook that reads a channel's roster. */
 export function rosterHook(ctx: HostContext, ownPosts: OwnPosts) {
   const React = ctx.react;
   const { useEffect, useState } = React;
 
-  /** The roster of one standups channel for the viewer of session, in the community scope names. */
+  /** The roster of one standups channel for the viewer of session, in the community scope names: the channel's
+   * members (agents left out), each on their own local day. */
   return function useRoster(session: RelaySession, channel: HostChannel, scope: string) {
     const profiles: ReadonlyMap<string, HostProfile> = React.useSyncExternalStore(session.profiles.subscribe, session.profiles.snapshot);
     const ownKey = ownPosts.key(scope, channel.id);
@@ -86,62 +76,24 @@ export function rosterHook(ctx: HostContext, ownPosts: OwnPosts) {
     }, [session]);
     const now = new Date();
     const roots = rootPosts(history?.events ?? [], dailyId, now);
-    const [panel, setPanel] = useState<PanelState>(null);
-    // Vertical Int's team-daily asks Control Panel for its required roster. Until the first answer the roster is
-    // loading; while Control Panel's roster cannot be read (no helper, a failure, an answer that is not a roster) the
-    // channel's members stand in for it (fallback), and its answer replaces them whenever one arrives.
-    const managedChannel = isManaged(channel, scope);
-    useEffect(() => {
-      if (!managedChannel) return;
-      let active = true, loading = false;
-      // Buzz ends a command after 5 s (plugin-authoring-guide.md:351); a host that does not still leaves loading here.
-      const slow = setTimeout(() => { if (active) setPanel((current) => current ?? {error:true}); }, 10000);
-      async function load() {
-        // One run at a time: a command still running when the next minute comes is not started again.
-        if (loading) return;
-        loading = true;
-        try {
-          // parseJson reads a null answer as "null", as JSON.parse(String(...)) always has; the check below then refuses it.
-          const data = parseJson(await ctx.host.runCommand("standup-roster"));
-          if (!isObject(data) || data.channel !== dailyId || !Array.isArray(data.rows) ||
-              data.date !== utcDay(new Date())) throw Error();
-          // Untyped boundary: enrichlayer-standups' answer past these checks is trusted as its roster, as it always was.
-          if (active) setPanel(data as RosterPanel);
-        } catch { if (active) setPanel({error:true}); }
-        finally { loading = false; }
-      }
-      load();
-      const timer = setInterval(load,60000);
-      return () => { active=false; clearInterval(timer); clearTimeout(slow); };
-    },[managedChannel,scope,dailyId]);
-    /** Control Panel's roster is shown. */
-    const managed = managedChannel && !!panel?.rows;
-    /** The channel's members are shown because Control Panel's roster cannot be read. */
-    const fallback = managedChannel && !!panel?.error;
-    /** Control Panel has not answered yet. */
-    const pending = managedChannel && !panel;
-    const people: readonly RosterPerson[] = managed ? panel?.rows ?? [] : pending ? [] : (members ?? [])
-      .filter(id => !profiles.get(id)?.isAgent)
-      .map(id => ({id,keys:[id],name:profiles.get(id)?.name ?? id.slice(0,12)}));
-    const rows = people.map(person => {
-      const tz = person.tz || person.keys.map(k=>profiles.get(k)?.tz).find(Boolean);
-      // panel?.: managed rows come only from a loaded panel.
-      const today = managed ? panel?.date : day(now,tz);
-      let first = fromSeconds(person.first), last = fromSeconds(person.last);
-      let blocker = person.blocker || "", blockerTs = person.blockerTs || 0;
-      // The person's first standup in the channel today: the message their check-in opens. A managed check-in made
-      // on Slack has none.
+    const rows = (members ?? []).filter(id => !profiles.get(id)?.isAgent).map(id => {
+      const keys: readonly string[] = [id];
+      const name = profiles.get(id)?.name ?? id.slice(0,12);
+      const tz = profiles.get(id)?.tz;
+      const today = day(now,tz);
+      let first: Date | undefined, last: Date | undefined, blocker = "", blockerTs = 0;
+      // The person's first standup in the channel today: the message their check-in opens.
       let checkIn: Readonly<{ id: string; time: Date }> | undefined;
       for (const event of roots.values()) {
-        if (!person.keys.includes(event.pubkey)) continue;
+        if (event.pubkey !== id) continue;
         const time = new Date(event.created_at*1000);
-        if ((managed ? utcDay(time) : day(time,tz)) !== today) continue;
+        if (day(time,tz) !== today) continue;
         const post = standupPost(event.content,dailyId);
         if (!post) continue;
         if (post.checkOut) {
-          if (!managed && (!last || time > last)) last = time;
+          if (!last || time > last) last = time;
         } else {
-          if (!managed && (!first || time < first)) first = time;
+          if (!first || time < first) first = time;
           if (!checkIn || time < checkIn.time) checkIn = { id: event.id, time };
         }
         // A check-out's Blockers answer counts like a check-in's: the latest one is the person's blocker.
@@ -151,27 +103,26 @@ export function rosterHook(ctx: HostContext, ownPosts: OwnPosts) {
           blocker = saysNoBlockers(answer) ? "" : answer.slice(0,400);
         }
       }
-      // The picture of the person's first key with a Buzz profile that has one (none for a managed row without one).
       // The viewer's own check-in and check-out count from the moment the relay accepted them, before a read has them.
-      if (listIncludes(person.keys, session.viewer)) {
+      if (id === session.viewer) {
         const own = ownPosts.get(ownKey);
-        const onToday = (at: Date) => (managed ? utcDay(at) : day(at,tz)) === today;
+        const onToday = (at: Date) => day(at,tz) === today;
         if (own.checkIn && onToday(own.checkIn.at)) {
           if (!first || own.checkIn.at < first) first = own.checkIn.at;
           if (own.checkIn.id && (!checkIn || own.checkIn.at < checkIn.time)) checkIn = { id: own.checkIn.id, time: own.checkIn.at };
         }
         if (own.checkOut && onToday(own.checkOut.at) && (!last || own.checkOut.at > last)) last = own.checkOut.at;
       }
-      const picture = person.keys.map(k=>profiles.get(k)?.picture).find(Boolean);
-      return {...person,tz,today,first,last,blocker,checkInId:checkIn?.id,picture};
+      const picture = profiles.get(id)?.picture;
+      return {id,keys,name,tz,today,first,last,blocker,checkInId:checkIn?.id,picture};
     }).sort((a,b)=>Number(!!b.blocker)-Number(!!a.blocker) || a.name.localeCompare(b.name));
-    const mine = rows.find(r=>listIncludes(r.keys, session.viewer));
-    const available = managed ? panel?.rows : !pending && members && history && !history.unavailable;
-    const partial = managed ? panel?.partial : history?.partial || history?.unavailable;
+    const mine = rows.find(r=>r.id === session.viewer);
+    const available = !!members && !!history && !history.unavailable;
+    const partial = history?.partial || history?.unavailable;
     // The roster's word on the viewer's check-in, for the composer (own-posts.ts), once it has rows.
-    const ready = !!available, checkedIn = !!mine?.first, onDay = day(now);
-    useEffect(() => { if (ready) ownPosts.confirm(ownKey, onDay, checkedIn); }, [ownKey, ready, checkedIn, onDay]);
-    return { now, rows, mine, managed, fallback, pending, panel, history, members, available, partial };
+    const checkedIn = !!mine?.first, onDay = day(now);
+    useEffect(() => { if (available) ownPosts.confirm(ownKey, onDay, checkedIn); }, [ownKey, available, checkedIn, onDay]);
+    return { now, rows, mine, history, members, available, partial };
   };
 }
 
@@ -181,9 +132,7 @@ export type Roster = ReturnType<ReturnType<typeof rosterHook>>;
 export type RosterRow = Roster["rows"][number];
 
 /** What the roster says while it has no rows to show (loading, or unavailable), or undefined once it has. */
-export function rosterNotice({ available, pending, history, members }: Roster): string | undefined {
+export function rosterNotice({ available, history, members }: Roster): string | undefined {
   if (available) return;
-  return pending ? "Loading Control Panel…" : history?.unavailable || !members ? "Roster unavailable" : "Loading posts…";
+  return history?.unavailable || !members ? "Roster unavailable" : "Loading posts…";
 }
-/** The line that says the channel's members stand in for Control Panel's roster. */
-export const FALLBACK_NOTE = "Channel members. The required roster from Control Panel is unavailable.";
