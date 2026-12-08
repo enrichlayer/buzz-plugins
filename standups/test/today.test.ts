@@ -216,8 +216,8 @@ test("Today panel: a mixed member roster, checked in by time and not yet by name
   const { view } = await panel({ status: "ready", scope: SCOPE, session: makeSession({ read: async () => MIXED }) });
   const root = view.container;
   assert.equal(present(root.querySelector("h2")).textContent, new RealDate(FIXED).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }));
-  assert.equal(present(root.querySelector(".el-today-head p")).textContent, "2 of 3 checked in");
-  assert.deepEqual(groups(root), [["Checked in · 2", "Bo Lind", "Ana Ruiz (you)"], ["Not yet · 1", "Cy Moss"]]);
+  assert.equal(present(root.querySelector(".el-today-head p")).textContent, "2 of 3 checked in · 1 checked out");
+  assert.deepEqual(groups(root), [["Checked in · 1", "Bo Lind"], ["Checked out · 1", "Ana Ruiz (you)"], ["Not yet · 1", "Cy Moss"]]);
   const [bo, ana] = [...root.querySelectorAll("a.el-today-row")].map(html);
   assert.deepEqual([...bo.querySelectorAll("time")].map((t) => t.dateTime), [new RealDate((NOW - 50 * 60) * 1000).toISOString()]);
   assert.deepEqual([...ana.querySelectorAll("time")].map((t) => t.dateTime),
@@ -333,7 +333,7 @@ test("the Standups page and the Today panel show the same people from the same d
   assert.deepEqual(panelRows.sort(), pageRows.sort());
   assert.equal(pageRows.length, 3);
   assert.match(present(page.container.querySelector(".el-summary strong")).textContent, /^2 \/ 3 checked in$/);
-  assert.equal(present(side.container.querySelector(".el-today-head p")).textContent, "2 of 3 checked in");
+  assert.equal(present(side.container.querySelector(".el-today-head p")).textContent, "2 of 3 checked in · 1 checked out");
   await page.unmount();
   await side.unmount();
 });
@@ -480,8 +480,8 @@ test("Control Panel unavailable: the panel shows the channel's members, with a n
     const { view } = await panel({ status: "ready", scope: MANAGED_SCOPE, session: managedSession() }, { host: command(answer) });
     const root = view.container;
     assert.equal(root.querySelector("[role=status]"), null, name);
-    assert.deepEqual(text(root, ".el-today-head p"), ["2 of 3 checked in", NOTE], name);
-    assert.deepEqual(groups(root), [["Checked in · 2", "Bo Lind", "Ana Ruiz (you)"], ["Not yet · 1", "Cy Moss"]], name);
+    assert.deepEqual(text(root, ".el-today-head p"), ["2 of 3 checked in · 1 checked out", NOTE], name);
+    assert.deepEqual(groups(root), [["Checked in · 1", "Bo Lind"], ["Checked out · 1", "Ana Ruiz (you)"], ["Not yet · 1", "Cy Moss"]], name);
     assert.equal(present(root.querySelector("a.el-today-row")).getAttribute("href"), "buzz://message/?channel=chan-daily&id=e-bo", name);
     assert.equal(present(root.querySelector("h2")).textContent, new RealDate(FIXED).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }), name);
     await view.unmount();
@@ -514,7 +514,7 @@ test("Control Panel slow: loading while the first answer is on its way, then its
     assert.equal(present(stuck.view.container.querySelector("[role=status]")).textContent, "Loading Control Panel…");
     await act(async () => mock.timers.tick(1));
     await flush();
-    assert.deepEqual(text(stuck.view.container, ".el-today-head p"), ["2 of 3 checked in", NOTE]);
+    assert.deepEqual(text(stuck.view.container, ".el-today-head p"), ["2 of 3 checked in · 1 checked out", NOTE]);
     // A command still running a minute later is not started again.
     await act(async () => mock.timers.tick(60000 * 3));
     assert.equal(hanging.count, 1);
@@ -529,7 +529,7 @@ test("Control Panel recovers: its roster replaces the members at the next minute
   try {
     const flaky = command(async () => null);
     const { view } = await panel({ status: "ready", scope: MANAGED_SCOPE, session: managedSession() }, { host: flaky });
-    assert.deepEqual(text(view.container, ".el-today-head p"), ["2 of 3 checked in", NOTE]);
+    assert.deepEqual(text(view.container, ".el-today-head p"), ["2 of 3 checked in · 1 checked out", NOTE]);
     flaky.answer = async () => JSON.stringify(CONTROL_PANEL);
     const seen: string[] = [];
     const observer = new window.MutationObserver(() => { if (view.container.querySelector("[role=status]")) seen.push("loading"); });
@@ -672,4 +672,18 @@ test("the composer reads the roster's word: a check-in the panel's read found sh
   const views = await composerAndPanel({ read: async () => [post("e-ana", VIEWER, standup(), 20)] });
   assert.deepEqual(views.actions().slice(0, 2), [UPDATE, CHECK_OUT_NOW]);
   await views.unmount();
+});
+
+test("Today panel: people who checked out move from Checked in to their own group, by check-out time", async () => {
+  const events = [
+    post("e-ana", VIEWER, standup(), 120),
+    post("e-bo", "pk-bo", standup(), 100),
+    post("e-cy", "pk-cy", standup(), 90),
+    post("e-cy-out", "pk-cy", "**Checked out**\n\n**Today**\nWrote the docs\n\n**Blockers**\nNone", 20),
+    post("e-ana-out", VIEWER, "**Checked out**", 10),
+  ];
+  const { view } = await panel({ status: "ready", scope: SCOPE, session: makeSession({ read: async () => events }) });
+  assert.equal(present(view.container.querySelector(".el-today-head p")).textContent, "3 of 3 checked in · 2 checked out");
+  assert.deepEqual(groups(view.container), [["Checked in · 1", "Bo Lind"], ["Checked out · 2", "Cy Moss", "Ana Ruiz (you)"]]);
+  await view.unmount();
 });

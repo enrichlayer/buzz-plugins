@@ -19,8 +19,8 @@ channel shows who has checked in and who has not, and a Standups page shows the 
 4. **Check out** opens the same form, asking "What did you do today?", and posts your answers under a "Checked out"
    line. It opens filled in with your latest check-out of the day, if you have one.
 5. **Today** opens the Today panel beside the channel, so you stay in the chat. It shows the day, how many people
-   have checked in, and two lists: **Checked in**, in the order people checked in, with their check-in time (and
-   check-out time once they have checked out), and **Not yet**, by name. Each person shows their Buzz profile
+   have checked in and out, and three lists: **Checked in**, in the order people checked in, with their check-in
+   time; **Checked out**, in the order people checked out, with both times; and **Not yet**, by name. Each person shows their Buzz profile
    picture, or their initial when they have none or it cannot be loaded. A warning mark next to a name means that
    person reported a blocker; hover it to read it. Click someone who checked in to see their standup in the channel;
    the panel stays open. Pressing **Today** again while the panel is open brings it forward. Where Buzz cannot open a

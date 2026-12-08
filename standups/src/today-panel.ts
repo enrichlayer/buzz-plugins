@@ -1,6 +1,6 @@
 // The Today panel: who has posted a standup today, in Buzz's panel beside the standups channel, opened by the
-// composer's Today action. It draws the same roster as the Standups page (roster.ts) in two groups, Checked in and
-// Not yet, as Buzz's member list draws its groups; a checked-in row reveals that person's standup in the channel and
+// composer's Today action. It draws the same roster as the Standups page (roster.ts) in three groups, Checked in,
+// Checked out and Not yet, as Buzz's member list draws its groups; a checked-in row reveals that person's standup in the channel and
 // keeps the panel beside it. Where Buzz cannot open the panel, the action opens the Standups page as before. On the
 // standups channel only, Buzz's channel header also gets the panel's button (channelLauncher), pressed while it is open.
 import type { ChannelLauncherProps } from "@buzz/author";
@@ -36,6 +36,8 @@ const messageHref = (channelId: string, messageId: string) =>
   "buzz://message/?" + new URLSearchParams({ channel: channelId, id: messageId });
 /** A checked-in row's time of day first, ties by name; Not yet by name. */
 const byTime = (a: RosterRow, b: RosterRow) => (a.first ? +a.first : 0) - (b.first ? +b.first : 0) || a.name.localeCompare(b.name);
+/** A checked-out row's check-out time first, ties by name. */
+const byOut = (a: RosterRow, b: RosterRow) => (a.last ? +a.last : 0) - (b.last ? +b.last : 0) || a.name.localeCompare(b.name);
 const byName = (a: RosterRow, b: RosterRow) => a.name.localeCompare(b.name);
 /** A person's initial, as Buzz's avatar shows a person without a picture. */
 const initial = (name: string) => Array.from(name.trim())[0]?.toUpperCase() || "?";
@@ -342,7 +344,9 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
     if (notice !== undefined) return status(notice);
     const { rows, now, mine, partial } = roster;
     const checkedIn = rows.filter((row) => row.first).sort(byTime);
-    const notYet = rows.filter((row) => !row.first).sort(byName);
+    const working = checkedIn.filter((row) => !row.last);
+    const checkedOut = rows.filter((row) => row.last).sort(byOut);
+    const notYet = rows.filter((row) => !row.first && !row.last).sort(byName);
 
     /** Reveals a checked-in person's standup in the channel, keeping this panel beside it. */
     /** A row's plain click: the person's tab beside Today, else (no second tab here) their standup in the channel. */
@@ -441,11 +445,13 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
 
     return frame(
       h("header", { className: "el-today-head" }, h("h2", null, dayHeading(roster)),
-        h("p", null, checkedIn.length + " of " + rows.length + " checked in", partial && " · Partial coverage"),
+        h("p", null, checkedIn.length + " of " + rows.length + " checked in",
+          checkedOut.length > 0 && " · " + checkedOut.length + " checked out", partial && " · Partial coverage"),
         roster.fallback ? h("p", null, FALLBACK_NOTE) : null),
       openError && h("p", { role: "alert", className: "el-today-status" }, openError),
       !rows.length && h("p", { role: "status", className: "el-today-status" }, "No one required today"),
-      group("Checked in", checkedIn),
+      group("Checked in", working),
+      group("Checked out", checkedOut),
       group("Not yet", notYet));
   }
 
