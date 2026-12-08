@@ -7,8 +7,10 @@ import type { Section, VisibleEvent } from "./types";
 export const fields = ["Today", "Since last update", "Blockers"];
 /** A line that is only a section heading (Markdown heading, bold or italic markers and a colon allowed). */
 export const heading = /^\s*(?:#{1,3} )?[*_]{0,3}(Today|Since last update|Yesterday|Blockers):?[*_]{0,3}:?\s*$/i;
-/** The whole text of a check-out post. */
+/** The first line of a check-out post, which the check-out's answers follow (before 1.9.0 its whole text). */
 export const CHECKED_OUT = "**Checked out**";
+/** Whether a post is a check-out: its first line is CHECKED_OUT. */
+export const isCheckOut = (content: string) => content.trimStart().split("\n", 1)[0].trim() === CHECKED_OUT;
 /** Whether a section's title is Blockers. */
 export const isBlockersTitle = (title: string) => /^blockers$/i.test(title);
 /** Whether a Blockers answer says there are none. */
@@ -30,6 +32,33 @@ export function standupSections(message: ClaimedMessage, dailyId: string | undef
   }
   if (!parts.some(p => /^today$/i.test(p.title) && p.lines.some(line => line.trim()))) return;
   return parts.filter(p => p.title || p.lines.some(line => line.trim()));
+}
+
+/** A root post in the standups channel as the roster reads it: a check-out (with its answers' sections when it has a
+ * Today answer), a check-in (a first line that is a section heading, and a Today answer), or undefined for neither. */
+export function standupPost(content: string, dailyId: string): { checkOut: boolean; parts?: Section[] | undefined } | undefined {
+  const parts = standupSections({ channelId: dailyId, content }, dailyId);
+  if (isCheckOut(content)) return { checkOut: true, parts };
+  if (parts && heading.test(content.trimStart().split("\n", 1)[0])) return { checkOut: false, parts };
+}
+
+/** The text the form posts: each answered question under its bold title, after CHECKED_OUT for a check-out. */
+export function standupText(values: readonly string[], checkOut: boolean): string {
+  const answers = fields.flatMap((title, i) => values[i]?.trim() ? ["**" + title + "**\n" + values[i].trim()] : []);
+  return (checkOut ? [CHECKED_OUT, ...answers] : answers).join("\n\n");
+}
+
+/** A posted check-in's or check-out's answers for the form, in the order of fields (Yesterday as Since last update);
+ * text before the first heading (the check-out line) is left out. */
+export function formValues(content: string): string[] {
+  const answers: string[][] = fields.map(() => []);
+  let at = -1;
+  for (const line of content.split("\n")) {
+    const match = heading.exec(line);
+    if (match) at = /^today$/i.test(match[1]) ? 0 : isBlockersTitle(match[1]) ? 2 : 1;
+    else if (at >= 0) answers[at].push(line);
+  }
+  return answers.map(lines => lines.join("\n").trim());
 }
 
 /** A relay event's tags named name. */

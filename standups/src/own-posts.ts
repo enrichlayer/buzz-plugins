@@ -3,10 +3,12 @@
 // message, so the roster would otherwise see it only at its next minute's read); the roster confirms on its reads.
 // A recorded post stays until its day is over, so a read that is briefly behind does not undo it; a failed post is
 // never recorded.
-import { day } from "./roster";
+import { day, rootPosts } from "./roster";
+import { standupPost } from "./sections";
+import type { RelaySession, VisibleEvent } from "./types";
 
-/** A delivered post: when, and the message's id. */
-export type OwnPost = Readonly<{ at: Date; id: string }>;
+/** A delivered post: when, the message's id, and its text. */
+export type OwnPost = Readonly<{ at: Date; id: string; content?: string | undefined }>;
 /** One person's posts and the roster's last word for one channel (key: community scope and channel id). */
 export type OwnDay = Readonly<{
   checkIn?: OwnPost | undefined;
@@ -52,3 +54,25 @@ export function createOwnPosts() {
   };
 }
 export type OwnPosts = ReturnType<typeof createOwnPosts>;
+
+/** The viewer's latest check-in (or check-out) in dailyId on this device's day at now, as its author left it, among
+ * the channel's root posts (rootPosts); undefined when there is none. */
+export function latestOwn(roots: ReadonlyMap<string, VisibleEvent>, viewer: string, dailyId: string, now: Date,
+  checkOut: boolean): VisibleEvent | undefined {
+  let latest: VisibleEvent | undefined;
+  for (const event of roots.values()) {
+    if (event.pubkey !== viewer || day(new Date(event.created_at * 1000)) !== day(now)) continue;
+    const post = standupPost(event.content, dailyId);
+    if (post?.checkOut !== checkOut || !post.parts) continue;
+    if (!latest || event.created_at >= latest.created_at) latest = event;
+  }
+  return latest;
+}
+
+/** latestOwn read fresh from the relay: the viewer's posts, edits and deletions in dailyId since this device's day began. */
+export async function readLatestOwn(session: RelaySession, viewer: string, dailyId: string, now: Date, checkOut: boolean) {
+  const since = Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000);
+  const events = await session.read([{ kinds: [9, 40002, 40003, 5], "#h": [dailyId], authors: [viewer], since, limit: 200 }],
+    { fresh: true });
+  return latestOwn(rootPosts(events, dailyId, now), viewer, dailyId, now, checkOut);
+}

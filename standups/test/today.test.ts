@@ -608,15 +608,13 @@ async function composerAndPanel({ fail = false, read = async (): Promise<readonl
   const actions = () => [...form.container.querySelectorAll(".el-daily-tools > button")].map((b) => [present(b.querySelector("strong")).textContent, b.className]);
   async function post(checkout: boolean) {
     await click(form.container.querySelectorAll(".el-daily-tools > button")[checkout ? 1 : 0]);
-    if (!checkout) {
-      const [today, , blockers] = [...form.container.querySelectorAll("textarea")];
-      const setValue = (element: HTMLTextAreaElement | undefined, value: string) => {
-        present(present(Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")).set).call(element, value);
-        present(element).dispatchEvent(new window.Event("input", { bubbles: true }));
-      };
-      await act(async () => setValue(today, "Ship the roster"));
-      await act(async () => setValue(blockers, "None"));
-    }
+    const [today, , blockers] = [...form.container.querySelectorAll("textarea")];
+    const setValue = (element: HTMLTextAreaElement | undefined, value: string) => {
+      present(present(Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")).set).call(element, value);
+      present(element).dispatchEvent(new window.Event("input", { bubbles: true }));
+    };
+    await act(async () => setValue(today, checkout ? "Shipped the roster" : "Ship the roster"));
+    await act(async () => setValue(blockers, "None"));
     await click([...form.container.querySelectorAll("footer button")].at(-1));
     await flush();
   }

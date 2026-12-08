@@ -2,7 +2,7 @@
 // Saturday or Sunday), each classified for the person by the roster's day rule (their profile time zone, else this
 // device's) from the standups channel's posts since that Monday. Only posts count, so a check-in made outside Buzz
 // (Control Panel's Slack check-ins) is not seen here.
-import { CHECKED_OUT, heading, isBlockersTitle, saysNoBlockers, standupSections } from "./sections";
+import { isBlockersTitle, saysNoBlockers, standupPost } from "./sections";
 import { day } from "./roster";
 import type { VisibleEvent } from "./types";
 
@@ -18,7 +18,7 @@ export type WeekDay = Readonly<{
   state: DayState;
   /** The latest blocker reported that day, "" for none. */
   blocker: string;
-  /** The day's first standup (the check-in), and the day's last "Checked out" message. */
+  /** The day's first standup (the check-in), and the day's last check-out. */
   standup?: VisibleEvent | undefined;
   checkOut?: VisibleEvent | undefined;
 }>;
@@ -58,12 +58,11 @@ export function personWeek(roots: ReadonlyMap<string, VisibleEvent>, keys: reado
     for (const event of mine) {
       const time = new Date(event.created_at * 1000);
       if (day(time, tz) !== date) continue;
-      if (event.content.trim() === CHECKED_OUT) { checkOut = event; continue; }
-      if (!heading.test(event.content.trimStart().split("\n", 1)[0])) continue;
-      const parts = standupSections({ channelId: dailyId, content: event.content }, dailyId);
-      if (!parts) continue;
-      standup ??= event;
-      const answer = parts.find((p) => isBlockersTitle(p.title))?.lines.join(" ").trim();
+      const post = standupPost(event.content, dailyId);
+      if (!post) continue;
+      if (post.checkOut) checkOut = event;
+      else standup ??= event;
+      const answer = post.parts?.find((p) => isBlockersTitle(p.title))?.lines.join(" ").trim();
       if (answer) blocker = saysNoBlockers(answer) ? "" : answer.slice(0, 400);
     }
     const checked = !!standup || (!!ownCheckIn && day(ownCheckIn, tz) === date);

@@ -14,8 +14,10 @@ channel shows who has checked in and who has not, and a Standups page shows the 
 3. **Check in** opens a form with Today, Since last update (optional) and Blockers. **No blockers** fills in "None".
    **Post to #channel** sends your answers as one Markdown message. The dialog closes once the relay has accepted it;
    if the relay refuses it or has not answered within 12 seconds, the dialog stays open with your answers and says it
-   couldn't confirm delivery.
-4. **Check out** asks you to confirm, then posts "Checked out" to the channel.
+   couldn't confirm delivery. Once you have checked in, **Update standup** opens the same form filled in with your
+   latest standup of the day, so you edit it rather than retype it.
+4. **Check out** opens the same form, asking "What did you do today?", and posts your answers under a "Checked out"
+   line. It opens filled in with your latest check-out of the day, if you have one.
 5. **Today** opens the Today panel beside the channel, so you stay in the chat. It shows the day, how many people
    have checked in, and two lists: **Checked in**, in the order people checked in, with their check-in time (and
    check-out time once they have checked out), and **Not yet**, by name. Each person shows their Buzz profile
@@ -44,7 +46,7 @@ channel shows who has checked in and who has not, and a Standups page shows the 
    once you have checked in, its **Check in** reads **Update standup**.
 
 Outside Vertical Int, the roster is the channel's members. A person's first standup of their local day (from the time
-zone in their Buzz profile, else yours) is their check-in, and their last "Checked out" message is their check-out. The
+zone in their Buzz profile, else yours) is their check-in, and their last check-out (a message whose first line is "Checked out") is their check-out. The
 roster reads up to 200 posts from the last 27 hours and refreshes every minute and when a new message arrives in the
 channel. Anyone with no post shows as **Not seen** on the page and under **Not yet** in the panel. The page and the
 panel read the same roster.

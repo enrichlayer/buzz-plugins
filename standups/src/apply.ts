@@ -7,10 +7,10 @@ import { deliver } from "./delivery";
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { linearMessageReferences } from "./standard/linear-links";
 import { linearIssueUrl, shortenLinks, teamKeysFrom } from "./short-links";
-import { createOwnPosts } from "./own-posts";
-import { FALLBACK_NOTE, rosterHook, rosterNotice, rosterTime } from "./roster";
+import { createOwnPosts, readLatestOwn } from "./own-posts";
+import { day, FALLBACK_NOTE, rosterHook, rosterNotice, rosterTime } from "./roster";
 import type { RosterRow } from "./roster";
-import { CHECKED_OUT, fields, heading, isBlockersTitle, saysNoBlockers, standupSections } from "./sections";
+import { fields, formValues, heading, isBlockersTitle, saysNoBlockers, standupSections, standupText } from "./sections";
 import type { ClaimedMessage } from "./standard/shared-slots";
 import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY, TEAM_KEYS_KEY } from "./standard/shared-slots";
 import { readStored, writeStored } from "./standard/storage";
@@ -133,16 +133,20 @@ export function apply(ctx: HostContext) {
     const [values, set] = useState(["", "", ""]);
     const [busy, pending] = useState(false);
     const [error, fail] = useState("");
+    // Whether the person has typed since the dialog opened, and which opening a relay read answers.
+    const touched = useRef(false);
+    const opening = useRef(0);
     function update(index: number, value: string) {
+      touched.current = true;
       set(old => old.map((v, i) => i === index ? value : v));
       fail("");
     }
     const [checkout, mode] = useState(false);
-    // Today and Blockers are required to check in.
+    // Today and Blockers are required to check in and to check out.
     const incomplete = !values[0].trim() || !values[2].trim();
     async function post() {
-      if (busy || !checkout && incomplete) return;
-      if (!checkout && values.some(value => value.trim().split("\n").some(line => heading.test(line)))) {
+      if (busy || incomplete) return;
+      if (values.some(value => value.trim().split("\n").some(line => heading.test(line)))) {
         fail("Remove repeated section headings from your answers.");
         return;
       }
@@ -151,12 +155,11 @@ export function apply(ctx: HostContext) {
         if (dailyChannel(session)?.id !== dailyId) throw new Error("Channel changed");
         waiting.current = new AbortController();
         let sent: unknown;
-        await deliver(session.outbox, () => sent = session.messages.send(dailyId, checkout ? CHECKED_OUT : fields.flatMap((title, i) =>
-          values[i].trim() ? ["**" + title + "**\n" + values[i].trim()] : []).join("\n\n")), waiting.current.signal);
+        const content = standupText(values, checkout);
+        await deliver(session.outbox, () => sent = session.messages.send(dailyId, content), waiting.current.signal);
         // Delivered: the composer, the Today panel and the page show it now, not at the roster's next read.
-        ownPosts.record(ownKey, checkout ? "checkOut" : "checkIn", { at: new Date(), id: typeof sent === "string" ? sent : "" });
+        ownPosts.record(ownKey, checkout ? "checkOut" : "checkIn", { at: new Date(), id: typeof sent === "string" ? sent : "", content });
         dialog.current?.close();
-        if (!checkout) set(["", "", ""]);
         fail("");
       } catch {
         fail("Couldn’t confirm delivery. Check the channel before retrying.");
@@ -165,7 +168,26 @@ export function apply(ctx: HostContext) {
     const button = (label: string, onClick: () => void, disabled = busy, primary = false) =>
       h("button", { type: "button", style: styles.button, className: primary ? "el-primary" : "", disabled, onClick }, label);
     // dialog.current?: the dialog is drawn with the buttons that call these, so it is always there.
-    function show(out: boolean) { mode(out); fail(""); dialog.current?.showModal(); }
+    // The dialog opens with the person's latest check-in (or check-out) today, so an update edits what they posted:
+    // at once from what this device delivered, then from a fresh read of the channel unless they have started typing.
+    function show(out: boolean) {
+      const now = new Date();
+      const own = ownPosts.get(ownKey)[out ? "checkOut" : "checkIn"];
+      const delivered = own?.content && day(own.at) === day(now) ? own : undefined;
+      mode(out); fail("");
+      set(delivered?.content ? formValues(delivered.content) : ["", "", ""]);
+      touched.current = false;
+      const opened = ++opening.current;
+      dialog.current?.showModal();
+      const viewer = session.viewer;
+      if (!viewer) return;
+      readLatestOwn(session, viewer, dailyId, now, out).then(latest => {
+        if (!latest || opened !== opening.current || touched.current) return;
+        // A read that has not caught up with what this device just delivered keeps the delivered text.
+        if (delivered && latest.created_at * 1000 < +delivered.at - 60000) return;
+        set(formValues(latest.content));
+      }, () => {});
+    }
     return h("div", { "data-el-standups": "", "data-el-plugin": "standups", className:"el-daily-tools" },
       action(checked?"Update standup":"Check in","Share your plan and blockers",
         "M4 20l1-5L17 3l4 4L9 19z M14 6l4 4",()=>show(false),!checked),
@@ -176,17 +198,17 @@ export function apply(ctx: HostContext) {
       h("dialog", { ref: dialog, className: "el-checkin", "aria-label": checkout ? "Check out" : "Daily standup",
         onCancel: (e: SyntheticEvent<HTMLDialogElement>) => { if (busy) e.preventDefault(); },
         onKeyDown: (e: KeyboardEvent<HTMLDialogElement>) => e.stopPropagation() },
-        h("small", null, "# " + channelName), h("h2", null, checkout ? "Check out for today?" : "Daily standup"),
-        checkout ? h("p", null, "This posts “Checked out” to " + channelName + ".") : h(React.Fragment, null,
+        h("small", null, "# " + channelName), h("h2", null, checkout ? "Check out" : "Daily standup"),
         h("small", null, "Write in your own words. Issue links are optional."),
         fields.map((title, i) => h("label", { key: title }, title, i === 1 && " (optional)",
           h("textarea", { rows: i ? 2 : 3, value: values[i], required: i !== 1, disabled: busy,
-            placeholder: ["What are you working on?", "What changed?", "Where do you need help?"][i],
+            placeholder: [checkout ? "What did you do today?" : "What are you working on today?", "What changed?",
+              "Where do you need help?"][i],
             onChange: (e: ChangeEvent<HTMLTextAreaElement>) => update(i, e.target.value) }))),
-        button("No blockers", () => update(2, "None"), busy || !!values[2].trim())),
+        button("No blockers", () => update(2, "None"), busy || !!values[2].trim()),
         error && h("p", { role: "alert" }, error),
         h("footer", null, button("Cancel", () => dialog.current?.close()),
-          button(busy ? "Posting…" : "Post to " + channelName, post, busy || !checkout && incomplete, true))));
+          button(busy ? "Posting…" : "Post to " + channelName, post, busy || incomplete, true))));
   }
   conversation?.registerMessage?.({
     id: "daily-card", title: "Daily standup", matches: message => !!sections(message), component: StandupCard,

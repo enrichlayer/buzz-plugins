@@ -177,7 +177,8 @@ test("check-in: closes once the relay accepted the message or echoed it", async 
     await flush();
     assert.equal(alertText(view), undefined);
     assert.equal(dialogOpen(view), false);
-    assert.deepEqual([...view.container.querySelectorAll("textarea")].map((t) => t.value), ["", "", ""]);
+    // The answers stay: Update standup reopens with what was posted.
+    assert.deepEqual([...view.container.querySelectorAll("textarea")].map((t) => t.value), ["Ship the roster", "", "None"]);
     assert.equal(outbox.following(), 0);
     await view.unmount();
   }

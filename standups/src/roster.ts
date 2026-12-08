@@ -3,7 +3,7 @@
 // elsewhere it is the channel's members, each on their own local day. Either way the last 27 hours of the channel's
 // posts give each person's check-in, check-out and latest blocker, refreshed every minute and when a message arrives.
 import { isObject, parseJson } from "./standard/json";
-import { CHECKED_OUT, eventTag, eventTags, heading, isBlockersTitle, saysNoBlockers, standupSections } from "./sections";
+import { eventTag, eventTags, isBlockersTitle, saysNoBlockers, standupPost } from "./sections";
 import type { HostChannel, HostContext, HostProfile, PanelState, RelaySession, RosterHistory, RosterPanel, RosterPerson, VisibleEvent } from "./types";
 import { listIncludes } from "./types";
 import type { OwnPosts } from "./own-posts";
@@ -136,16 +136,16 @@ export function rosterHook(ctx: HostContext, ownPosts: OwnPosts) {
         if (!person.keys.includes(event.pubkey)) continue;
         const time = new Date(event.created_at*1000);
         if ((managed ? utcDay(time) : day(time,tz)) !== today) continue;
-        if (event.content.trim() === CHECKED_OUT) {
+        const post = standupPost(event.content,dailyId);
+        if (!post) continue;
+        if (post.checkOut) {
           if (!managed && (!last || time > last)) last = time;
-          continue;
+        } else {
+          if (!managed && (!first || time < first)) first = time;
+          if (!checkIn || time < checkIn.time) checkIn = { id: event.id, time };
         }
-        if (!heading.test(event.content.trimStart().split("\n",1)[0])) continue;
-        const parts = standupSections({channelId:dailyId,content:event.content},dailyId);
-        if (!parts) continue;
-        if (!managed && (!first || time < first)) first = time;
-        if (!checkIn || time < checkIn.time) checkIn = { id: event.id, time };
-        const answer = parts.find(p=>isBlockersTitle(p.title))?.lines.join(" ").trim();
+        // A check-out's Blockers answer counts like a check-in's: the latest one is the person's blocker.
+        const answer = post.parts?.find(p=>isBlockersTitle(p.title))?.lines.join(" ").trim();
         if (answer && event.created_at >= blockerTs) {
           blockerTs = event.created_at;
           blocker = saysNoBlockers(answer) ? "" : answer.slice(0,400);

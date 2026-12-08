@@ -442,8 +442,9 @@ test("daily-card views: plain text, host Markdown, Linear previews, hidden previ
 // ---- composer accessory ----------------------------------------------------------------------------------------
 /** Buzz's navigation as the composer tests fake it: open records its target. */
 type Navigation = { open(target: unknown): void; opened?: unknown };
-function formHost({ navigation = { open(target: unknown) { present(navigation).opened = target; } }, Workspace }: { navigation?: Navigation | null; Workspace?: unknown } = {}) {
-  const session = makeSession({ channels: [{ id: DAILY, name: "team-daily", members: ["pk-ana"] }, { id: "c2", name: "random", members: ["pk-ana"] }] });
+function formHost({ navigation = { open(target: unknown) { present(navigation).opened = target; } }, Workspace, read }:
+  { navigation?: Navigation | null; Workspace?: unknown; read?: (filters: unknown, options: unknown) => Promise<readonly Event[]> } = {}) {
+  const session = makeSession({ channels: [{ id: DAILY, name: "team-daily", members: ["pk-ana"] }, { id: "c2", name: "random", members: ["pk-ana"] }], read });
   const connection = { status: "ready", scope: "scope-a", session };
   const run = activate({ relay: relayFor(connection), navigation, Workspace });
   const Form = run.contributions["daily-form"].component;
@@ -496,10 +497,12 @@ test("daily-form: Check in, Check out and Today buttons; the check-in form posts
   await flush();
   assert.deepEqual(session.sent, [[DAILY, "**Today**\nShip the roster\n\n**Since last update**\nMerged DEV-3\n\n**Blockers**\nNone"]]);
   assert.equal(dialog.hasAttribute("open"), false);
-  assert.deepEqual([...view.container.querySelectorAll("textarea")].map((t) => t.value), ["", "", ""]);
 
-  // Optional section left out; a failed send keeps the answers and says so.
+  // Update standup reopens the form with what was posted; optional section left out; a failed send keeps the answers
+  // and says so.
   await click(buttons[0]);
+  assert.deepEqual([...view.container.querySelectorAll("textarea")].map((t) => t.value), ["Ship the roster", "Merged DEV-3", "None"]);
+  await act(async () => setValue(since, ""));
   await act(async () => setValue(today, "Plan"));
   await act(async () => setValue(blockers, "None"));
   session.fail = true;
@@ -513,10 +516,15 @@ test("daily-form: Check in, Check out and Today buttons; the check-in form posts
   await click(byText(view.container, "footer button", "Cancel"));
   assert.equal(dialog.hasAttribute("open"), false);
 
-  // Check out. While it posts, the dialog shows Posting…, refuses Escape, and keeps its keys from the page.
+  // Check out: the same form, asking what was done. While it posts, the dialog shows Posting…, refuses Escape, and
+  // keeps its keys from the page.
   await click(buttons[1]);
   snapshot("form: check-out dialog", view.html());
-  assert.equal(view.container.querySelector("textarea"), null);
+  assert.equal(present(view.container.querySelector("h2")).textContent, "Check out");
+  assert.equal(today.placeholder, "What did you do today?");
+  assert.equal(button(byText(view.container, "footer button", "Post to")).disabled, true);
+  await act(async () => setValue(today, "Shipped the roster"));
+  await act(async () => setValue(blockers, "None"));
   const send = session.messages.send;
   let delivered: () => void = () => {};
   session.messages.send = (...args: string[]) => new Promise((resolve) => { delivered = () => resolve(send(...args)); });
@@ -535,7 +543,7 @@ test("daily-form: Check in, Check out and Today buttons; the check-in form posts
   assert.equal(keys, 0);
   delivered();
   await flush();
-  assert.deepEqual(session.sent.at(-1), [DAILY, "**Checked out**"]);
+  assert.deepEqual(session.sent.at(-1), [DAILY, "**Checked out**\n\n**Today**\nShipped the roster\n\n**Blockers**\nNone"]);
   assert.equal(dialog.hasAttribute("open"), false);
   const idle = new window.Event("cancel", { cancelable: true });
   await act(async () => dialog.dispatchEvent(idle));
@@ -550,6 +558,9 @@ test("daily-form: refuses to post after the channel changes, and hides Today wit
   const view = await render(h(Form, { session, scope: "scope-a", channelId: DAILY }));
   assert.deepEqual([...view.container.querySelectorAll(".el-daily-tools > button strong")].map((s) => s.textContent), ["Check in", "Check out"]);
   await click(view.container.querySelectorAll(".el-daily-tools > button")[1]);
+  const [today, , blockers] = [...view.container.querySelectorAll("textarea")];
+  await act(async () => setValue(today, "Shipped the roster"));
+  await act(async () => setValue(blockers, "None"));
   connection.session = makeSession({ channels: [] });
   const empty = { channels: [] };
   session.channels.list = () => empty;
@@ -802,4 +813,66 @@ test("page: Control Panel roster for the managed community", async () => {
   await plain.unmount();
   ordinary.run.dispose();
   localStorage.clear();
+});
+
+// ---- prefill and check-out answers ---------------------------------------------------------------------------------
+test("daily-form: Update standup and Check out open with today's latest post, read from the channel", async () => {
+  const events = [
+    ev("old", "pk-ana", "**Today**\nYesterday's plan\n\n**Blockers**\nNone", at(24 * 60)),
+    ev("in1", "pk-ana", "**Today**\nFirst plan\n\n**Blockers**\nNone", at(300)),
+    ev("in2", "pk-ana", "**Today**\nShip the roster\n\n**Since last update**\nMerged DEV-3\n\n**Blockers**\nWaiting on review", at(120)),
+    ev("edit", "pk-ana", "**Today**\nShip the roster today\n\n**Since last update**\nMerged DEV-3\n\n**Blockers**\nWaiting on review", at(110), { kind: 40003, tags: [["e", "in2"]] }),
+    ev("other", "pk-ben", "**Today**\nSomeone else's plan\n\n**Blockers**\nNone", at(60)),
+    ev("out", "pk-ana", "**Checked out**\n\n**Today**\nShipped the roster\n\n**Blockers**\nNone", at(30)),
+  ];
+  const { session, run, Form } = formHost({ read: async () => events });
+  const view = await render(h(Form, { session, scope: "scope-a", channelId: DAILY }));
+  const buttons = [...view.container.querySelectorAll(".el-daily-tools > button")].map(button);
+  const values = () => [...view.container.querySelectorAll("textarea")].map((t) => t.value);
+  await click(buttons[0]);
+  await flush();
+  assert.deepEqual(values(), ["Ship the roster today", "Merged DEV-3", "Waiting on review"]);
+  const [filters] = present(session.reads.at(-1)) as [readonly { authors?: readonly string[]; "#h"?: readonly string[] }[]];
+  assert.deepEqual([present(filters[0]).authors, present(filters[0])["#h"]], [["pk-ana"], [DAILY]]);
+  await click(byText(view.container, "footer button", "Cancel"));
+  await click(buttons[1]);
+  await flush();
+  assert.deepEqual(values(), ["Shipped the roster", "", "None"]);
+  assert.equal(present(view.container.querySelector("h2")).textContent, "Check out");
+  await view.unmount();
+  run.dispose();
+});
+
+test("daily-form: with nothing posted today the form opens empty; typing before the read answers wins", async () => {
+  let answer: (events: readonly Event[]) => void = () => {};
+  const { session, run, Form } = formHost({ read: () => new Promise((resolve) => { answer = resolve; }) });
+  const view = await render(h(Form, { session, scope: "scope-a", channelId: DAILY }));
+  const values = () => [...view.container.querySelectorAll("textarea")].map((t) => t.value);
+  await click(view.container.querySelectorAll(".el-daily-tools > button")[0]);
+  assert.deepEqual(values(), ["", "", ""]);
+  const [today] = [...view.container.querySelectorAll("textarea")];
+  await act(async () => setValue(today, "My own words"));
+  await act(async () => answer([ev("in1", "pk-ana", "**Today**\nFirst plan\n\n**Blockers**\nNone", at(60))]));
+  await flush();
+  assert.deepEqual(values(), ["My own words", "", ""]);
+  await click(byText(view.container, "footer button", "Cancel"));
+  await click(view.container.querySelectorAll(".el-daily-tools > button")[1]);
+  await act(async () => answer([]));
+  await flush();
+  assert.deepEqual(values(), ["", "", ""]);
+  await view.unmount();
+  run.dispose();
+});
+
+test("page: a check-out with answers counts as the check-out, and its blocker as the latest", async () => {
+  const host = pageHost({ read: async () => [
+    ev("in", "pk-ana", "**Today**\nShip the roster\n\n**Blockers**\nNone", at(180)),
+    ev("out", "pk-ana", "**Checked out**\n\n**Today**\nShipped half\n\n**Blockers**\nWaiting on review", at(20)),
+  ] });
+  const view = await render(h(host.Page));
+  await flush();
+  assert.deepEqual([...view.container.querySelectorAll(".el-summary span")].map((s) => s.textContent), ["1 checked out", "1 reported blockers"]);
+  assert.match(present(view.container.querySelector(".el-alert")).textContent ?? "", /Waiting on review/);
+  await view.unmount();
+  host.run.dispose();
 });
