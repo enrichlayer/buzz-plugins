@@ -1,9 +1,0 @@
-# Grants hashes (scripts/buzzodz-grants.mjs) a person has read: what each host grant means, that
-# Manifest::validate rejects a duplicate command id, that plugin_host_run_command runs only a command id the
-# installed manifest's host.commands declares (an absent, empty or shorter list grants no other command), and
-# that no other line calling host_grants( or reading .commands runs a command. One line each: <sha256> <note>,
-# the note free text naming the tags read. The buzzodz compile step fails for a Buzz tag whose hash is not here
-# (README, Our one change to buzzodz); a later tag with a listed hash needs no new line.
-722192a6554423d54041a69462f9ca80087f162ed707b1a993a9a77cc3f96d22 read at v1.0.11 and v1.0.12-preview.3: host_command.rs:204-219 refuses an undeclared id; lib.rs host_grants reads the current revision's manifest, HostGrants derives Default (no commands); validate (lib.rs:343) rejects a duplicate command id; the only non-test .commands read outside lib.rs is host_command.rs
-6c0f36cde47771af56fdbf3c5d04d7b02e86b2beefe0f3ab1a6a0666617123e6 read at v1.0.12-preview.4: host_command.rs:200-215 refuses an undeclared id; adds fileWrites, privateFolders, processes[].managed (compared exactly by the patch); validate (lib.rs:412) rejects a duplicate command id; the only non-test .commands read outside lib.rs is host_command.rs
-0675427268d3ea88c79c3f8d80fc86df26f5ac4e84281e7e9df2c9d5d07121d7 read at v1.0.14 (same at v1.0.15-preview.1 and .2): plugin_host_run_command unchanged from v1.0.12-preview.7, still refuses an undeclared command id (host_command.rs:212-215); adds boolean grants webhookGateway and deviceSettings writes (default false); processes[].chosen (program picked at runtime from PATH) honored only for bundled plugins (lib.rs:552 validate, host_process.rs:1330); artifact load checks the manifest's minimum Buzz version; new host_grants call sites: lib.rs example and webhook_gateway/mod.rs reading its own flag

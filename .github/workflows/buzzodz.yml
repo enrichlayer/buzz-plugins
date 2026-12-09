@@ -4,25 +4,10 @@
 # SUMS_MARKER, not the policy domain), and RECIPE (below). EL Hub downloads the binary matching the installed
 # Buzz version and checks both before running it.
 #
-# Our buzzodz differs from upstream by exactly one patch, buzzodz/patches/managed-updates-may-narrow-access.patch
-# (README, Our one change to buzzodz). Upstream applies a pinned automatic update only when the plugin's host
-# access is unchanged and leaves any other for the person's review; so an EL Hub that drops a command it no
-# longer needs (v21 dropped buzz-version) was never applied and teammates stayed on the old one. The patch also
-# applies an update whose only change to host access is fewer commands: each candidate command must equal one
-# installed command exactly. processes, networkOrigins, every boolean and every other host field, including any
-# a later Buzz adds, must be equal; the publisher must be the same; anything else is still left for review.
-# The compile step first hashes the upstream source that defines the grants and runs host commands
-# (scripts/buzzodz-grants.mjs) and stops unless the script prints that the hash is in
-# buzzodz/reviewed-grants.txt, then checks the patch's SHA-256 (PATCH_SHA256, so a changed patch is a changed
-# recipe and rebuilds every listed version), applies it with git apply (no fuzz), runs the crate's
-# automatic-update tests and checks that all PATCH_TESTS of the patch's tests ran, before it builds; the built
-# binary's architecture must match the target. A Buzz tag whose grants hash is new, or that the patch does not
-# apply to, fails its build; nothing unreviewed or unpatched is published. To fix a new hash: read the pieces
-# the script names at that tag, confirm Manifest::validate still rejects a duplicate command id,
-# plugin_host_run_command still refuses a command id the installed manifest lacks, nothing grants commands by
-# default and no other host_grants( or .commands line runs a command, and add the hash with a note naming the
-# tag. To fix a patch that does not apply: apply it by hand to a clone of that tag, resolve, regenerate it with
-# git diff, check it still applies to every version in team/buzz-versions.json, and update PATCH_SHA256.
+# buzzodz is Buzz's own CLI built from block/buzz-app's source at that tag, unchanged; the only difference is
+# our policy signer compiled in. Buzz applies a pinned automatic update only when the plugin's host access and
+# publisher are unchanged; any other update waits for the person's review in Buzz (EL Hub's Update opens it).
+# The compile step builds it and checks the binary's architecture matches the target.
 #
 # New Buzz releases, stable and preview, are picked up hourly and twice after block/buzz-app's usual ~10:15Z
 # preview publish (schedule, or a manual run with detect). Buzz's own updater puts people on the preview
@@ -35,15 +20,9 @@
 # push, which starts no workflow).
 # Trimming only stops the workflow looking after a version; its release stays for anyone still on it.
 # The catalog job uploads buzz-versions.json next to the team policy whenever it changed (scripts/buzz-versions.mjs
-# catalog): { supported, stable, noFallback, fallbackFloor }. supported: the listed versions with a published
-# release. On a Buzz version with no release yet, EL Hub runs the newest supported buzzodz older than it, with
-# both at or above fallbackFloor (buzz-versions.mjs FALLBACK_FLOOR, the one place to change it; no EL Hub
-# release needed), unless noFallback lists the version, and otherwise shows its "unsupported Buzz" notice.
-# noFallback: every run (not only hourly ones) lists block/buzz-app's released versions newer than the list
-# (buzz-versions.mjs new) and runs scripts/buzzodz-grants.mjs check on a sparse Linux clone of each tag (no
-# compile, not part of RECIPE); a version whose grants hash is not in buzzodz/reviewed-grants.txt, or whose
-# check could not run, is listed, so an older buzzodz's narrowing rule never runs on grant semantics nobody has
-# reviewed. The list is unsigned and can only turn the fallback off.
+# catalog): { supported }, the listed versions with a published release. On a Buzz version with no release yet,
+# EL Hub runs the newest supported buzzodz older than it (never a newer one, never below EL Hub's minimum Buzz
+# version), until that version's own release is published.
 #
 # Only incomplete releases are built. Each run considers the listed versions (and, hourly, the new ones; or a
 # manual run's versions) and builds a version only when its release is not complete
@@ -99,7 +78,7 @@ name: buzzodz
 on:
   push:
     branches: [main]
-    paths: [".github/workflows/buzzodz.yml", "team/buzz-versions.json", "buzzodz/**", "scripts/buzzodz-grants.mjs"]
+    paths: [".github/workflows/buzzodz.yml", "team/buzz-versions.json"]
   schedule:
     - cron: "17 * * * *" # hourly: a new stable or preview Buzz release, or a listed version left incomplete
     - cron: "25,45 10 * * *" # soon after block/buzz-app's daily preview (~10:15Z)
@@ -135,7 +114,6 @@ jobs:
       new: ${{ steps.list.outputs.new }}
       build: ${{ steps.list.outputs.build }}
       recipe: ${{ steps.list.outputs.recipe }}
-      no_fallback: ${{ steps.grants.outputs.no_fallback }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -151,12 +129,11 @@ jobs:
         run: |
           valid='type == "array" and all(.[]; test("^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$"))'
           new='[]'
-          # Released but not listed yet: built only by hourly and detect runs, grants-checked by every run (header).
+          # Released but not listed yet: built only by hourly and detect runs (header).
           gh api "repos/block/buzz-app/releases?per_page=50" > "$RUNNER_TEMP/releases.json"
           pending=$(node scripts/buzz-versions.mjs new team/buzz-versions.json < "$RUNNER_TEMP/releases.json")
           # The newest stable and at most 3 previews (buzz-versions.mjs MAX_PREVIEWS).
           echo "$pending" | jq -e "$valid and length <= 4" >/dev/null
-          echo "$pending" > "$RUNNER_TEMP/pending.json"
           if [ "$DETECT" = true ]; then
             new=$pending
             echo "New Buzz releases: $new"
@@ -231,27 +208,6 @@ jobs:
             echo "build=$build"
             echo "recipe=$recipe"
           } >> "$GITHUB_OUTPUT"
-      # noFallback (header): the released, unlisted versions whose grants hash is not in reviewed-grants.txt.
-      # Linux, the two source folders only, nothing compiled or run.
-      - id: grants
-        run: |
-          unreviewed=()
-          mapfile -t pending < <(jq -r '.[]' "$RUNNER_TEMP/pending.json")
-          for v in "${pending[@]}"; do
-            dir="$RUNNER_TEMP/buzz-$v"
-            # Anything that stops the check (a failed clone too) counts as unreviewed: noFallback only denies.
-            if git -c advice.detachedHead=false clone -q --depth 1 --filter=blob:none --sparse --branch "v$v" https://github.com/block/buzz-app.git "$dir" &&
-              git -C "$dir" sparse-checkout set crates/plugin-manager/src src-tauri/src &&
-              node scripts/buzzodz-grants.mjs check "$dir" buzzodz/reviewed-grants.txt "$v" > "$RUNNER_TEMP/grants"; then
-              echo "Buzz $v: $(cat "$RUNNER_TEMP/grants")"
-            else
-              unreviewed+=("$v")
-              echo "::warning title=Buzz $v grants not reviewed::EL Hub will not run an older buzzodz on Buzz $v (noFallback), and its own build stops at the grants check until the hash is reviewed (header)."
-            fi
-          done
-          no_fallback=$(printf '%s\n' "${unreviewed[@]}" | jq -Rnc '[inputs | select(. != "")]')
-          echo "No fallback: $no_fallback" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "no_fallback=$no_fallback" >> "$GITHUB_OUTPUT"
 
   build:
     needs: versions
@@ -276,7 +232,6 @@ jobs:
           sparse-checkout: |
             scripts
             hub
-            buzzodz
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -302,7 +257,7 @@ jobs:
           echo "::error::the managed-policy release has no policy signed by $BUZZ_MANAGED_PLUGINS_SIGNER (README, Rotating the signing key)"
           exit 1
       # runs-on and the `source` and `compile` steps are the recipe (header): changing what they do (not comments,
-      # ids or names) rebuilds every listed release. PATCH_SHA256 puts the patch's content in the recipe.
+      # ids or names) rebuilds every listed release.
       - id: source
         name: Check out Buzz ${{ matrix.version }}
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -318,31 +273,10 @@ jobs:
           BUZZ_BUILD_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
           TARGET: ${{ matrix.target }}
           VERSION: ${{ matrix.version }}
-          PATCH_SHA256: a38df58117e5208a78b26bd24644246a0c62de93041c756514a8b2a6cbe174e4
-          PATCH_TESTS: 10
         run: |
           test -n "$BUZZ_BUILD_MANAGED_PLUGINS_SIGNER"
-          # What a grant means, reviewed by a person (header): a tag that changes it stops here, and so does a
-          # run that prints no success line (a check that did not run).
-          grants=$(node "$GITHUB_WORKSPACE/ours/scripts/buzzodz-grants.mjs" check . "$GITHUB_WORKSPACE/ours/buzzodz/reviewed-grants.txt" "$VERSION") || { echo "$grants"; exit 1; }
-          echo "$grants"
-          echo "$grants" | grep -q '^grants hash [0-9a-f]\{64\} reviewed: ' || { echo "::error::scripts/buzzodz-grants.mjs printed no reviewed grants hash for Buzz $VERSION"; exit 1; }
-          # Our one change to upstream (header): exactly this file, applied without fuzz, or no build.
-          patch="$GITHUB_WORKSPACE/ours/buzzodz/patches/managed-updates-may-narrow-access.patch"
-          echo "$PATCH_SHA256  $patch" | shasum -a 256 -c
-          git apply --check "$patch" || { echo "::error::buzzodz/patches/managed-updates-may-narrow-access.patch does not apply to Buzz $VERSION (workflow header: to fix)"; exit 1; }
-          git apply "$patch"
-          git diff --stat
           rustup toolchain install
           rustup target add "$TARGET"
-          tests="$RUNNER_TEMP/automatic-tests-$TARGET.log"
-          cargo test --locked -p buzzodz-plugins --lib automatic > "$tests" 2>&1 || { cat "$tests"; exit 1; }
-          cat "$tests"
-          ran=0
-          for name in $(grep -A1 -x '+    #\[test\]' "$patch" | sed -n 's/^+    fn \([a-z0-9_]*\)().*/\1/p'); do
-            if grep -qx "test automatic::tests::$name ... ok" "$tests"; then ran=$((ran + 1)); fi
-          done
-          test "$ran" -eq "$PATCH_TESTS" || { echo "::error::$ran of the patch's $PATCH_TESTS tests ran and passed"; exit 1; }
           cargo build --release --locked -p buzzodz-plugins --bin buzzodz --target "$TARGET"
           out="$RUNNER_TEMP/buzzodz-$VERSION-$TARGET"
           cp "target/$TARGET/release/buzzodz" "$out"
@@ -492,7 +426,7 @@ jobs:
           done
           exit 1
 
-  # Runs every time, as noFallback can change without a build; uploads only when buzz-versions.json changed.
+  # Runs every time; uploads only when buzz-versions.json changed.
   catalog:
     needs: [versions, publish, record]
     if: ${{ !cancelled() && needs.versions.result == 'success' }}
@@ -510,14 +444,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
           NEW: ${{ needs.versions.outputs.new }}
           BUILT: ${{ needs.versions.outputs.build }}
-          NO_FALLBACK: ${{ needs.versions.outputs.no_fallback }}
         run: |
           published=()
           for v in $(jq -r --argjson new "$NEW" --argjson built "$BUILT" '(. + $new + $built) | unique | .[]' team/buzz-versions.json); do
             if gh release view "buzzodz-v$v" --json assets --jq '.assets[].name' | grep -qx SHA256SUMS.sig; then published+=("$v"); fi
           done
-          mapfile -t denied < <(echo "${NO_FALLBACK:-[]}" | jq -r '.[]')
-          node scripts/buzz-versions.mjs catalog "${published[@]}" --no-fallback "${denied[@]}" > "$RUNNER_TEMP/buzz-versions.json"
+          node scripts/buzz-versions.mjs catalog "${published[@]}" > "$RUNNER_TEMP/buzz-versions.json"
           cat "$RUNNER_TEMP/buzz-versions.json"
           gh release view managed-policy >/dev/null 2>&1 || { echo "no managed-policy release yet"; exit 0; }
           mkdir -p "$RUNNER_TEMP/current"

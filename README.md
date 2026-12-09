@@ -258,86 +258,13 @@ changes a plugin's host access, or changes its publisher, for you to review,
 and never touches a plugin installed from a folder. The policy installs nothing
 by itself: installing stays with you, through EL Hub or Buzz's recommendations.
 
-**Our one change to buzzodz.** Our `buzzodz` differs from upstream by exactly
-one patch,
-[`buzzodz/patches/managed-updates-may-narrow-access.patch`](buzzodz/patches/managed-updates-may-narrow-access.patch)
-(only `crates/plugin-manager/src/automatic.rs`, with its tests). Upstream
-applies a pinned automatic update only when the plugin's host access is
-unchanged. So when EL Hub v21 dropped a command it no longer needed
-(`buzz-version`), the update to it was held for review on every Mac running
-v19 or v20, and `--apply` only said `update available`, which left teammates
-stuck on the old version without knowing it. With the patch, an update from
-the same publisher whose only change to host access is fewer commands also
-applies:
+Nothing else is changed: `buzzodz` is Buzz's own CLI, built from Buzz's
+source with our signer and nothing else. So an update that changes a plugin's
+host access in any way, including one that only removes a command, waits for
+your review in Buzz, as Buzz does for any plugin.
 
-- `commands` may lose entries. Every command left must equal an installed
-  command exactly (`id`, `program`, `args`, `artifact`, `maxInputBytes`,
-  `maxOutputBytes`), after Buzz fills in defaults (a command's
-  `maxOutputBytes`). Each installed command can match only once, and order
-  does not matter. A changed or dropped field inside a command counts as a
-  change, not a removal, because dropping a pin or a limit can widen access.
-- Every other host field must stay exactly the same: `processes`,
-  `networkOrigins`, every true/false grant, the agent lists,
-  `federatedIdentity`, `fileWrites`, `privateFolders`, and any field a later
-  Buzz adds. Dropping a process or an origin, or turning a grant off, is held
-  for review like any other change: we have not traced what an empty
-  `networkOrigins` or a missing process means at run time, and EL Hub does not
-  need it.
-
-Anything else is still held for review, as upstream does: a new command, a
-changed one, any other change to host access (even alongside a dropped
-command), two commands with the same `id` in either version (Buzz runs the
-first match, so dropping one could run another program under that id), or a
-different publisher.
-
-Why fewer commands means less access: Buzz runs a plugin's host command only
-through `plugin_host_run_command` (`src-tauri/src/host_command.rs`, lines
-204-219 at v1.0.11 and v1.0.12-preview.3, 200-215 at v1.0.12-preview.4). It
-reads the grants of the plugin's installed revision (`host_grants` and
-`current_artifact` in `crates/plugin-manager/src/lib.rs`: lines 1690 and 1707
-at v1.0.11 and preview.3, 1813 at preview.4; a revision other than the
-installed one is refused), looks the requested id up in `commands`, and
-answers `Command is not declared` and runs nothing when it is not there. A
-plugin only chooses the id; the program, arguments and artifact come from the
-installed manifest. A missing `host` is `HostGrants::default()`, which has no
-commands; there is no wildcard or fallback.
-
-The buzzodz workflow, before it builds each Buzz tag, hashes the upstream
-source that this argument rests on (`scripts/buzzodz-grants.mjs`: the grant
-types from `HostGrants` through `ProcessArtifactSibling`, `effective_grants`,
-`host_grants`, `current_artifact`, `Manifest::validate`'s host command checks
-(which reject a duplicate command id), `plugin_host_run_command`, and every
-line in `src-tauri/src` and `crates/plugin-manager/src` (`*.rs`) that calls
-`host_grants(` or reads `.commands`, sorted with its file name, so a new call
-site or a second dispatcher changes the hash) and stops unless the script
-prints that the hash is in
-[`buzzodz/reviewed-grants.txt`](buzzodz/reviewed-grants.txt), which a person
-fills in after re-reading that source at the new tag. The list is keyed by
-hash; a later Buzz tag with an already reviewed hash builds without a new
-line. Then it pins the patch's SHA-256, applies it with `git apply` (no
-fuzz), runs the crate's automatic-update tests and checks that all of the
-patch's tests ran, before it builds, and checks that the binary's
-architecture matches the target. If the hash is new or the patch does not
-apply, that tag's build fails and nothing unreviewed or unpatched is
-published. The fix steps are in the workflow header.
-
-What the hash does not cover: Rust outside those two folders, the
-TypeScript front end, code that reaches the command list without the text
-`host_grants(` or `.commands` (for example by destructuring `HostGrants` or
-through a macro), and the helpers `validate` calls (`valid_id`,
-`valid_program`, `valid_artifact`). A change there that lets a plugin run a
-command its installed manifest does not declare (or that reads fewer commands
-as more access) would not stop the build, so a person reading a new Buzz
-release should look for one.
-
-A policy pin can already move a plugin to an older version silently when its
-host access is equal (Buzz compares pins, not version numbers). With the
-patch, it can also move silently to an older version that has fewer
-commands. Either way it takes a policy signed with our key, so this is the
-same kind of change as before.
-
-The policy workflow's host-change check (`team/host-changes.json`) still asks
-for an acknowledgement for any host change, narrowing included.
+The policy workflow's host-change check (`team/host-changes.json`) asks for an
+acknowledgement for any host change.
 
 When the update lands, the running Buzz reloads the plugin within about a
 second (an open EL Hub page reloads too) and its row shows **Up to date**.
@@ -348,9 +275,8 @@ plugin; clicking it opens EL Hub):
 
 - **Linear needs your OK: open EL Hub and choose Update, then approve it in
   Buzz's review** only when the run's own `buzzodz` output says Buzz left the
-  update for review (the plugin's host access was added to or changed, or its publisher
-  changed; our buzzodz applies an update whose only access change is fewer
-  commands, see **Our one change to buzzodz** above) and the run installed our policy. A plugin
+  update for review (the plugin's host access changed, or its publisher
+  changed) and the run installed our policy. A plugin
   EL Hub sees as behind for another reason (say, a newer version the policy
   does not pin yet) is never sent there.
 - **An update for Linear is waiting for your approval: open EL Hub and choose
@@ -370,38 +296,17 @@ below).
 **Supported Buzz versions.** Silent updates work on a Buzz version that has a
 `buzzodz-v<version>` release: the versions in
 [`team/buzz-versions.json`](team/buzz-versions.json), and older ones trimmed
-from it, whose releases stay. They also work on Buzz 1.0.12 and later
-(previews included) before its own release is out: EL Hub then runs the newest
-supported buzzodz *older* than that Buzz, checked against the same signed
-`SHA256SUMS`, and Diagnostics says *Buzz V: no buzzodz yet, using
-buzzodz-vB*. Never a newer one: a newer buzzodz can delete an install or write
-fields an older Buzz rejects, while an older one refuses data it does not know
-before writing anything (and EL Hub then treats the Buzz as unsupported until
-its own release is out). The floor (`fallbackFloor`, `1.0.14`) is
-`FALLBACK_FLOOR` in `scripts/buzz-versions.mjs`, published in the catalog
-below, so moving it needs no EL Hub release; without it EL Hub never falls
-back. A Buzz version whose grants hash is not in
-`buzzodz/reviewed-grants.txt` is listed in the catalog's `noFallback` by the
-buzzodz workflow (every run checks each released version not built yet), and
-EL Hub does not fall back on it. A Buzz with no usable buzzodz (a version
-`noFallback` lists, an old or unknown version, or Buzz built from source,
-which reports `1.0.1`) is fully usable, for as long as someone stays on it: every out-of-date plugin
+from it, whose releases stay. A Buzz with no buzzodz release (an old or unknown version, or Buzz built from
+source, which reports `1.0.1`) is fully usable, for as long as someone stays on it: every out-of-date plugin
 updates through **Update** (see **Manual update**). EL Hub shows an
 informational notice above the plugin list: *Automatic updates can't run on
 this Buzz version (1.0.1). Everything else works: choose Update on a plugin that
-is out of date and approve it in Buzz.* It ends with *To get them back
-(optional), install a supported Buzz such as 1.0.14 from
-github.com/block/buzz-app/releases/latest, or the latest preview from
-github.com/block/buzz-app/releases* (plain text: Buzz gives plugins no safe
-way to open a web address), or, on a version newer than every supported one,
-*They start by themselves once EL Hub's updater for this version is
-published* (no time is promised). Its status report says so too, and
+is out of date and approve it in Buzz.* Its status report says so too, and
 **Team status** flags the person (**Automatic updates off on this Buzz (1.0.1);
 they update with Update in EL Hub.**, and
 *N on an unsupported Buzz* in the header). The supported versions come from
 `buzz-versions.json` on the `managed-policy` release, written by the buzzodz
-workflow (`{ supported, stable, noFallback, fallbackFloor }`, versions with a
-published release; `stable` is the newest stable one, never a preview).
+workflow (`{ supported }`, the versions with a published release).
 
 New Buzz releases, **stable and preview**, are picked up automatically.
 Buzz's own updater puts people on the preview channel, and `block/buzz-app`

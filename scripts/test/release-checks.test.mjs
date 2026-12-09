@@ -1,17 +1,13 @@
 // Release checks: the host-access gate (a changed host block needs every teammate's one-time review) and the
 // Buzz version detection and the release completeness check behind the buzzodz workflow.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 
-import { MAX_FAILED_RUNS, MAX_PREVIEWS, addVersion, addVersions, FALLBACK_FLOOR, catalog, compareStable, keepVersions, newReleases, recipeHash, releaseProblems, retryable, wantedVersions } from "../buzz-versions.mjs";
-import { grantsSource, reviewedHashes } from "../buzzodz-grants.mjs";
+import { MAX_FAILED_RUNS, MAX_PREVIEWS, addVersion, addVersions, catalog, compareStable, keepVersions, newReleases, recipeHash, releaseProblems, retryable, wantedVersions } from "../buzz-versions.mjs";
 import { effectiveHost, hostChanges, signDetached } from "../managed-policy.mjs";
 import { POLICY_MARKER, SUMS_MARKER, compareBuzzVersions, verifyDetached } from "../../hub/plugin.js";
 
@@ -177,77 +173,26 @@ test("macOS budget: one buzzodz run at a time (4 build jobs) plus one managed-po
   assert.doesNotMatch(policy, /matrix:/, "sign is a single job");
 });
 
-test("buzzodz patch: the compile step checks the reviewed grants hash, pins the patch, applies it without fuzz, counts its tests, then builds", () => {
+test("buzzodz is upstream's own source: the compile step builds it unchanged and checks the architecture", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/buzzodz.yml", import.meta.url), "utf8");
-  const patch = readFileSync(new URL("../../buzzodz/patches/managed-updates-may-narrow-access.patch", import.meta.url));
-  const pinned = workflow.match(/\n          PATCH_SHA256: ([0-9a-f]{64})\n/);
-  assert.ok(pinned, "the compile step's env pins PATCH_SHA256");
-  assert.equal(pinned[1], createHash("sha256").update(patch).digest("hex"), "PATCH_SHA256 is the patch file's SHA-256");
-  const files = [...patch.toString("utf8").matchAll(/^diff --git a\/(\S+) b\/(\S+)$/gm)].map((m) => [m[1], m[2]]);
-  assert.deepEqual(files, [["crates/plugin-manager/src/automatic.rs", "crates/plugin-manager/src/automatic.rs"]], "the patch changes only automatic.rs");
   const steps = [
-    'grants=$(node "$GITHUB_WORKSPACE/ours/scripts/buzzodz-grants.mjs" check . "$GITHUB_WORKSPACE/ours/buzzodz/reviewed-grants.txt" "$VERSION") || { echo "$grants"; exit 1; }\n',
-    "echo \"$grants\" | grep -q '^grants hash [0-9a-f]\\{64\\} reviewed: ' || {",
-    'echo "$PATCH_SHA256  $patch" | shasum -a 256 -c',
-    'git apply --check "$patch" ||',
-    'git apply "$patch"\n',
-    'cargo test --locked -p buzzodz-plugins --lib automatic > "$tests" 2>&1 || { cat "$tests"; exit 1; }\n',
-    'test "$ran" -eq "$PATCH_TESTS" ||',
     "cargo build --release --locked -p buzzodz-plugins --bin buzzodz",
     'archs=$(lipo -archs "$out")\n',
     '[ "$archs" = "$want" ] || {',
   ].map((step) => workflow.indexOf(step));
   assert.ok(steps.every((at) => at > 0), `every step is present: ${steps}`);
   assert.deepEqual(steps, [...steps].sort((a, b) => a - b), "in this order");
-  assert.doesNotMatch(workflow, /git apply[^\n]*(-C|--unidiff-zero|--reject|-3|--3way)/, "no fuzz");
-  const patchTests = workflow.match(/\n          PATCH_TESTS: (\d+)\n/);
-  assert.ok(patchTests, "the compile step's env pins PATCH_TESTS");
-  assert.equal(Number(patchTests[1]), patch.toString("utf8").match(/^\+    #\[test\]$/gm).length, "PATCH_TESTS is the patch's test count");
-  assert.match(workflow, /sparse-checkout: \|\n            scripts\n            hub\n            buzzodz\n/, "the reviewed list is checked out");
+  assert.doesNotMatch(workflow, /git apply|\.patch\b|PATCH_|buzzodz-grants/, "nothing changes upstream's source");
 });
 
-test("buzzodz reviewed grants: the list is keyed by hash, parses, is non-empty and lists a hash once, and the hash script fails closed", () => {
-  const list = readFileSync(new URL("../../buzzodz/reviewed-grants.txt", import.meta.url), "utf8");
-  const reviewed = reviewedHashes(list);
-  assert.ok(reviewed.length > 0);
-  assert.ok(reviewed.every((entry) => entry.note.trim()), "every hash has a note");
-  assert.throws(() => reviewedHashes("abc note"), /bad reviewed-grants line/);
-  assert.throws(() => reviewedHashes("a".repeat(64)), /bad reviewed-grants line/);
-  assert.throws(() => reviewedHashes(`${"a".repeat(64)} one\n${"a".repeat(64)} two`), /listed twice/);
-  assert.throws(() => grantsSource(new URL("../fixtures-that-do-not-exist", import.meta.url).pathname), /ENOENT/);
-});
-
-test("buzzodz grants check: runs (and fails closed) through a symlinked path, never exiting 0 without its success line", () => {
-  const dir = mkdtempSync(join(tmpdir(), "buzzodz grants %20 "));
-  try {
-    const script = fileURLToPath(new URL("../buzzodz-grants.mjs", import.meta.url));
-    const linked = join(dir, "linked.mjs");
-    symlinkSync(script, linked);
-    const run = spawnSync(process.execPath, [linked, "check", join(dir, "no-buzz-app"), join(dir, "no-list"), "9.9.9"], { encoding: "utf8" });
-    assert.equal(run.status, 1, run.stdout + run.stderr);
-    assert.match(run.stdout, /::error::Buzz 9\.9\.9 grants source: .*ENOENT/);
-    assert.doesNotMatch(run.stdout, /^grants hash /m);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("adding a version and the catalog EL Hub reads", () => {
+test("adding a version and the catalog EL Hub reads, from the CLI too", () => {
   assert.deepEqual(addVersion(["1.0.11"], "1.0.12"), ["1.0.12", "1.0.11"]);
   assert.deepEqual(addVersion(["1.0.11"], "1.0.11"), ["1.0.11"]);
   assert.throws(() => addVersion([], "1.0.12\n"));
-  assert.deepEqual(catalog(["1.0.12-preview.3", "1.0.11", "1.0.9"]), { supported: ["1.0.12-preview.3", "1.0.11", "1.0.9"], stable: "1.0.11", noFallback: [], fallbackFloor: FALLBACK_FLOOR });
-  assert.deepEqual(catalog(["1.0.12-preview.3"]), { supported: ["1.0.12-preview.3"], stable: null, noFallback: [], fallbackFloor: FALLBACK_FLOOR });
-});
-
-test("catalog emits noFallback and fallbackFloor, from the CLI too", () => {
-  assert.equal(FALLBACK_FLOOR, "1.0.14");
-  assert.deepEqual(catalog(["1.0.12-preview.5"], ["1.0.12-preview.6", "1.0.12-preview.6", "nope"]).noFallback, ["1.0.12-preview.6"]);
+  assert.deepEqual(catalog(["1.0.15-preview.1", "1.0.14", "1.0.14", "nope"]), { supported: ["1.0.15-preview.1", "1.0.14"] });
   const cli = (...args) => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("../buzz-versions.mjs", import.meta.url)), "catalog", ...args], { encoding: "utf8" }));
-  assert.deepEqual(cli("1.0.12-preview.5", "1.0.11", "--no-fallback", "1.0.13"), { supported: ["1.0.12-preview.5", "1.0.11"], stable: "1.0.11", noFallback: ["1.0.13"], fallbackFloor: FALLBACK_FLOOR });
-  assert.deepEqual(cli("1.0.12-preview.5", "--no-fallback").noFallback, []);
-  assert.deepEqual(cli("1.0.11").noFallback, []);
-  assert.throws(() => execFileSync(process.execPath, [fileURLToPath(new URL("../buzz-versions.mjs", import.meta.url)), "catalog", "1.0.11", "--no-fallback", "x;y"], { stdio: "pipe" }));
+  assert.deepEqual(cli("1.0.15-preview.1", "1.0.14"), { supported: ["1.0.15-preview.1", "1.0.14"] });
+  assert.deepEqual(cli(), { supported: [] });
 });
 
 test("workflows create releases at main: GITHUB_TOKEN cannot tag a commit whose workflows differ from main's", () => {
