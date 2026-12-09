@@ -1,9 +1,9 @@
 diff --git a/crates/plugin-manager/src/automatic.rs b/crates/plugin-manager/src/automatic.rs
-index 3a219ae..b4c83be 100644
+index 4e3d368..a5f39d0 100644
 --- a/crates/plugin-manager/src/automatic.rs
 +++ b/crates/plugin-manager/src/automatic.rs
-@@ -204,9 +204,11 @@ fn apply_one(
-         .ok_or("The pinned version is not this plugin")?;
+@@ -214,9 +214,11 @@ fn apply_one(
+     }
      let expected = match (plan, installed) {
          (Plan::Update, Some(installed)) => {
 -            let unchanged = effective_grants(candidate.manifest.host.clone().unwrap_or_default())
@@ -17,8 +17,8 @@ index 3a219ae..b4c83be 100644
                  return Ok(None);
              }
              Some((installed.revision.clone(), installed.update_source.clone()))
-@@ -254,6 +256,42 @@ fn apply_one(
-         .then_some(change))
+@@ -303,6 +305,42 @@ fn remember_needs_newer_buzz(manager: &Manager, pin: &str) -> Result<()> {
+     Ok(())
  }
  
 +/// Enrich Layer build (buzz-plugins buzzodz/patches): whether `candidate` grants the
@@ -60,7 +60,7 @@ index 3a219ae..b4c83be 100644
  fn read_receipt(manager: &Manager) -> Result<BTreeSet<String>> {
      match fs::read(manager.root.join(RECEIPT)) {
          Ok(bytes) => serde_json::from_slice(&bytes).map_err(err),
-@@ -593,6 +631,388 @@ mod tests {
+@@ -668,6 +706,388 @@ mod tests {
          assert_eq!(info(&manager, "example.one").unwrap().revision, v1.1);
      }
  

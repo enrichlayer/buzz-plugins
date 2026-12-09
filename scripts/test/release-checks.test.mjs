@@ -236,12 +236,12 @@ test("adding a version and the catalog EL Hub reads", () => {
   assert.deepEqual(addVersion(["1.0.11"], "1.0.12"), ["1.0.12", "1.0.11"]);
   assert.deepEqual(addVersion(["1.0.11"], "1.0.11"), ["1.0.11"]);
   assert.throws(() => addVersion([], "1.0.12\n"));
-  assert.deepEqual(catalog(["1.0.12-preview.3", "1.0.11", "1.0.9"]), { supported: ["1.0.12-preview.3", "1.0.11", "1.0.9"], stable: "1.0.11", noFallback: [], fallbackFloor: "1.0.12-preview.0" });
+  assert.deepEqual(catalog(["1.0.12-preview.3", "1.0.11", "1.0.9"]), { supported: ["1.0.12-preview.3", "1.0.11", "1.0.9"], stable: "1.0.11", noFallback: [], fallbackFloor: FALLBACK_FLOOR });
   assert.deepEqual(catalog(["1.0.12-preview.3"]), { supported: ["1.0.12-preview.3"], stable: null, noFallback: [], fallbackFloor: FALLBACK_FLOOR });
 });
 
 test("catalog emits noFallback and fallbackFloor, from the CLI too", () => {
-  assert.equal(FALLBACK_FLOOR, "1.0.12-preview.0");
+  assert.equal(FALLBACK_FLOOR, "1.0.14");
   assert.deepEqual(catalog(["1.0.12-preview.5"], ["1.0.12-preview.6", "1.0.12-preview.6", "nope"]).noFallback, ["1.0.12-preview.6"]);
   const cli = (...args) => JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL("../buzz-versions.mjs", import.meta.url)), "catalog", ...args], { encoding: "utf8" }));
   assert.deepEqual(cli("1.0.12-preview.5", "1.0.11", "--no-fallback", "1.0.13"), { supported: ["1.0.12-preview.5", "1.0.11"], stable: "1.0.11", noFallback: ["1.0.13"], fallbackFloor: FALLBACK_FLOOR });

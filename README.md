@@ -377,7 +377,7 @@ supported buzzodz *older* than that Buzz, checked against the same signed
 buzzodz-vB*. Never a newer one: a newer buzzodz can delete an install or write
 fields an older Buzz rejects, while an older one refuses data it does not know
 before writing anything (and EL Hub then treats the Buzz as unsupported until
-its own release is out). The floor (`fallbackFloor`, `1.0.12-preview.0`) is
+its own release is out). The floor (`fallbackFloor`, `1.0.14`) is
 `FALLBACK_FLOOR` in `scripts/buzz-versions.mjs`, published in the catalog
 below, so moving it needs no EL Hub release; without it EL Hub never falls
 back. A Buzz version whose grants hash is not in
@@ -390,7 +390,7 @@ updates through **Update** (see **Manual update**). EL Hub shows an
 informational notice above the plugin list: *Automatic updates can't run on
 this Buzz version (1.0.1). Everything else works: choose Update on a plugin that
 is out of date and approve it in Buzz.* It ends with *To get them back
-(optional), install a supported Buzz such as 1.0.11 from
+(optional), install a supported Buzz such as 1.0.14 from
 github.com/block/buzz-app/releases/latest, or the latest preview from
 github.com/block/buzz-app/releases* (plain text: Buzz gives plugins no safe
 way to open a web address), or, on a version newer than every supported one,

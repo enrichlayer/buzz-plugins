@@ -106,7 +106,7 @@ export const addVersions = (list, versions) => keepVersions(versions.reduce(addV
  * Buzz version has no buzzodz release yet (README "Silent updates"). Published in buzz-versions.json, so moving it
  * needs no EL Hub release.
  */
-export const FALLBACK_FLOOR = "1.0.12-preview.0";
+export const FALLBACK_FLOOR = "1.0.14";
 
 /**
  * buzz-versions.json: the versions given (those with a published buzzodz), the newest stable one, noFallback

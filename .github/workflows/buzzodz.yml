@@ -318,7 +318,7 @@ jobs:
           BUZZ_BUILD_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
           TARGET: ${{ matrix.target }}
           VERSION: ${{ matrix.version }}
-          PATCH_SHA256: 7b265c52e644bd9a6de9ab542cfd4c6c8c05886f17845e3ff3f13d95c76f0d38
+          PATCH_SHA256: a38df58117e5208a78b26bd24644246a0c62de93041c756514a8b2a6cbe174e4
           PATCH_TESTS: 10
         run: |
           test -n "$BUZZ_BUILD_MANAGED_PLUGINS_SIGNER"
