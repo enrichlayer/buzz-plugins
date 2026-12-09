@@ -10,7 +10,7 @@ const plugin: Plugin = await import(new URL("../plugin.js", import.meta.url).hre
 export const {
   CHANGE_STATUS_TYPE, REVIEW_OPEN_LABEL, REVIEW_PROTOCOL, SERVICE_CONFIG_STORAGE, SERVICE_CONFIG_TYPE, SERVICE_KEYS,
   SERVICE_KEY_CHANNEL, SERVICE_ROOT_KEYS, VERSION, apply, bundleVerdict, bundleVerdictInput, canResolveThread,
-  checkProviderTarget, computeDiffIdentity, diffHunkEpochs, discoverReviewPage, discoverReviews, forgeLink, hasOpaqueBinaryChange, inject,
+  GITLAB_ACCESS_STORAGE, GITLAB_TOKEN_STORAGE, cardAction, checkProviderTarget, computeDiffIdentity, gitlabReasonText, glabTransport, readGitLabReview, readerKind, tokenTransport, diffHunkEpochs, discoverReviewPage, discoverReviews, forgeLink, hasOpaqueBinaryChange, inject,
   loadLocalDiff, loadReviewDiff, markFileViewed, messageLinks, mergeRequestInput, parseBundle, parseChangeStatus, parseDiff,
   parseReviewOpen, readConfirmedReviews, readReviewById, readReviewDecisionFeed, resolveReviewThread, reviewActors,
   reviewEventInput, reviewFindings, reviewModel, reviewOpenCommand, reviewOpenInput, reviewOpenSatisfied,

@@ -37,6 +37,8 @@ export {
 } from "./discovery";
 export { canResolveThread, mergeRequestInput, reviewActors, reviewEventInput, reviewModel, reviewRequestInput } from "./model";
 export { forgeLink, loadReviewDiff, messageLinks, reviewFindings } from "./provider";
+export { gitlabReasonText, glabTransport, readGitLabReview, tokenTransport } from "./gitlab";
+export { GITLAB_ACCESS_STORAGE, GITLAB_TOKEN_STORAGE, cardAction, readerKind } from "./gitlab-access";
 export { checkProviderTarget } from "./provider-link";
 export { REVIEW_OPEN_LABEL, parseReviewOpen, reviewOpenCommand, reviewOpenInput, reviewOpenSatisfied } from "./review-open";
 export {

@@ -1,8 +1,12 @@
-// A GitLab or GitHub review read through the desktop review helper: its discussions, its diff, and comments and
-// resolutions posted back to the provider.
+// A GitLab or GitHub review: its discussions, its diff, and comments and resolutions posted back to the provider.
+// Posting, GitHub and hosted diffs go through the desktop review helper as before. A GitLab merge request is read
+// through the helper when it is installed and answers, and otherwise straight from gitlab.com with the person's own
+// access (gitlab.ts), read-only.
 import type { ChangeEvent, FocusEvent } from "react";
 import { sha256 } from "./diff";
 import type { DiffView, ProviderAction } from "./diff-view";
+import { GitLabRefusal, isGitLabRefusal, readGitLabReview, type GitLabReason, type GitLabTransportKind } from "./gitlab";
+import type { GitLabConnectionViews } from "./gitlab-connection";
 import { displayBody, providerCall, reviewFindings, reviewRef, type ProviderDiscussion, type ForgeLink, type ProviderReview as ProviderReviewData } from "./provider";
 import type { ReviewRuntime } from "./runtime";
 import { errorText } from "./standard/errors";
@@ -36,13 +40,54 @@ function discussionPreview(content: string) {
   return text.length > 112 ? text.slice(0, 111) + "…" : text;
 }
 
-export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff }: Pick<DiffView, "CommentForm" | "FileDiff">) {
-  const { ctx, React, h } = rt;
+/** A review as the panel holds it: the snapshot, and what read it. */
+type LoadedReview = ProviderReviewData & Readonly<{ via: "helper" | GitLabTransportKind }>;
+/** Refusals the GitLab section on the Reviews page fixes. */
+const CONNECT_REASONS: readonly GitLabReason[] = ["not-connected", "signed-out", "rejected", "scope", "missing"];
+
+export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff }: Pick<DiffView, "CommentForm" | "FileDiff">,
+  { openGitLabSection }: Pick<GitLabConnectionViews, "openGitLabSection">) {
+  const { ctx, React, h, gitlab } = rt;
   const { useEffect, useState } = React;
+
+  /** A GitLab read with the person's own access: the CLI when signed in, else the token; a signed-out CLI falls back. */
+  async function readDirect(link: ForgeLink): Promise<LoadedReview> {
+    const access = await gitlab.ready();
+    const api = gitlab.reader();
+    if (!api) throw new GitLabRefusal(access.glab.state === "desktop-only" ? "desktop-only" : "not-connected");
+    try {
+      return await readGitLabReview(api, link);
+    } catch (cause) {
+      if (!isGitLabRefusal(cause) || api.kind !== "glab") throw cause;
+      gitlab.glabRefused(cause.reason);
+      const token = gitlab.tokenReader();
+      if (!token || !["signed-out", "missing"].includes(cause.reason)) throw cause;
+      return readGitLabReview(token, link);
+    }
+  }
+
+  /**
+   * Reads a review, or posts and reads it back. A GitLab read goes to the helper when it is installed (it alone can
+   * post); when it refuses or is absent, to gitlab.com directly. Nothing else changes from before.
+   */
+  type LoadRequest = ProviderAction & Readonly<{ viewer: string | undefined; url: string; version?: string | undefined }>;
+  async function load(link: ForgeLink, request: LoadRequest): Promise<LoadedReview> {
+    if (link.name !== "GitLab" || request.action !== "read") return { ...await providerCall(ctx.host, request), via: "helper" };
+    const access = await gitlab.ready();
+    if (access.helper === "present") {
+      try {
+        return { ...await providerCall(ctx.host, request), via: "helper" };
+      } catch (cause) {
+        if (!gitlab.reader() && !gitlab.tokenReader()) throw cause;
+      }
+    }
+    return readDirect(link);
+  }
 
   function ProviderReview({ link, viewer, close, fromChannel }: Readonly<{ fromChannel: boolean; link: ForgeLink; viewer: string | undefined; close(): void }>) {
     const { name, url } = link;
-    const [data, setData] = useState<ProviderReviewData | null>(null);
+    const [data, setData] = useState<LoadedReview | null>(null);
+    const [connect, setConnect] = useState(false);
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState("");
     const [reply, setReply] = useState<string | null>(null);
@@ -76,8 +121,9 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
       running.current = true;
       setBusy(true);
       setNotice(input.action === "read" ? "Loading " + name + "…" : "Pending confirmation from " + name + "…");
+      setConnect(false);
       try {
-        const snapshot = await providerCall(ctx.host, { viewer, url, version: data?.version, ...input });
+        const snapshot = await load(link, { viewer, url, version: data?.version, ...input });
         if (snapshot.url !== url || !snapshot.version) throw new Error("Provider returned a different review.");
         setData(snapshot);
         setNotice(input.action === "read" ? "" : "Confirmed on " + name);
@@ -85,6 +131,13 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
       } catch (e) {
         if (input.action === "read") setData(null);
         const message = errorText(e);
+        if (isGitLabRefusal(e)) {
+          // gitlab.ts's sentence for the reason: never GitLab's answer, the token or glab's output.
+          setNotice(e.message);
+          setConnect(CONNECT_REASONS.includes(e.reason));
+          if (e.reason !== "network") gitlab.forget();
+          return false;
+        }
         setNotice(message.includes("not enabled for this pilot")
           ? "Enable " + link.repo + " for your " + name + " account in the desktop review helper, then refresh."
           : message + " Check the desktop review helper and refresh.");
@@ -102,7 +155,7 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
         if (document.hidden || running.current || checking) return;
         checking = true;
         try {
-          const next = await providerCall(ctx.host, { viewer, url, action:"read" });
+          const next = await load(link, { viewer, url, action:"read" });
           if (!live || running.current || next.url !== url) return;
           if (next.version !== data.version) setNotice("Revision changed. Copy any draft and refresh before posting.");
           else setData(next);
@@ -167,19 +220,23 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
         h(rt.ReviewButton, { size: "sm", variant: "ghost", onClick: close }, rt.decisionIcon("M10 3L5 8l5 5M5 8h9"), fromChannel ? "Back to channel" : "Back to thread"),
         button("Refresh", () => submit(), "M13 6a5 5 0 1 0 0 5M13 2v4H9"), h("a", { href: url }, "Open in " + name, rt.decisionIcon("M9 2h5v5M14 2L7 9M6 4H2v10h10v-4"))),
       notice && h("p", { role: "status" }, notice),
+      connect && !busy && h("div", { className: "el-provider-bar" },
+        h(rt.ReviewButton, { size: "sm", variant: "subtle", onClick: () => { void openGitLabSection(); } }, "Connect GitLab")),
       data && h("div", { key: data.version, className: "el-provider-content" },
         h("header", null,
           h("div", { className: "el-provider-meta" }, reviewRef(link), " · ", data.state),
           h("h1", null, data.title),
           h("div", { className: "el-provider-meta" }, data.branch, " · ", h("code", null, data.head.slice(0,12))),
           h("div", null, data.reviewers.length ? "Reviewers · " + data.reviewers.join(", ") : "No reviewers assigned")),
-        h("div", { className: "el-provider-meta" },
-          (data.writable ? "Posts to " : "Read-only on ") + name + " as @" + data.actor +
-          ". Buzz replies stay in this channel." + (["merged", "closed"].includes(data.state) ? "" : " Approve and merge on " + name + ".")),
+        h("div", { className: "el-provider-meta" }, data.via === "helper"
+          ? (data.writable ? "Posts to " : "Read-only on ") + name + " as @" + data.actor +
+            ". Buzz replies stay in this channel." + (["merged", "closed"].includes(data.state) ? "" : " Approve and merge on " + name + ".")
+          : "Read-only on GitLab as @" + data.actor + ", read " + (data.via === "glab" ? "through the GitLab CLI on this computer" : "with your GitLab token") +
+            ". Commenting and resolving from Buzz need the desktop review helper. Buzz replies stay in this channel."),
         h("div", { className: "el-provider-bar" },
           compare && button("Save review progress", rememberPass, "M4 2h8v12l-4-3-4 3z"),
           changed && baseline && h("span", { role: "status" }, changed.size + (changed.size === 1 ? " file new or changed since " : " files new or changed since ") + String(baseline.head).slice(0,12)),
-          h("details", null, h("summary", null, "Coding session handoff"),
+          data.via === "helper" && h("details", null, h("summary", null, "Coding session handoff"),
             h("p", null, "Send this read request to enrichlayer-review-provider on your computer. The session must verify the branch before editing. This grants no write access."),
             h("textarea", { readOnly: true, rows: 4, style: styles.input, "aria-label": "Coding session request",
               onFocus: (e: FocusEvent<HTMLTextAreaElement>) => e.target.select(), value: JSON.stringify({ action: "read", viewer, url, head: data.head }) }))),

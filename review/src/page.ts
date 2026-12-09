@@ -3,6 +3,7 @@ import type { ChangeEvent } from "react";
 import type { ChannelTools } from "./channel-tools";
 import { HEX64 } from "./constants";
 import type { DecisionViews } from "./decisions";
+import { isConnectRoute, type GitLabConnectionViews } from "./gitlab-connection";
 import { ReviewUnavailable, type ReviewCursor, type ReviewRoute, discoverReviewPage, readReviewById, reviewRoute } from "./discovery";
 import { tags } from "./events";
 import { conversation, type ReviewChannel } from "./host";
@@ -22,11 +23,11 @@ import type { WorkspaceViews } from "./workspace";
 type ReviewsPageParts = Pick<
   WorkspaceViews & ThreadViews & ChannelTools & DecisionViews & RelayHooks,
   "Workspace" | "ReviewThreadEntry" | "ReviewOpenForm" | "ChannelLinks" | "DevelopmentKeysNotice" | "useArtifactEvents" | "useServiceKeys"
->;
+> & Pick<GitLabConnectionViews, "GitLabSection">;
 
 export function createReviewsPage(
   rt: ReviewRuntime,
-  { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, DevelopmentKeysNotice, useArtifactEvents, useServiceKeys }: ReviewsPageParts,
+  { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, DevelopmentKeysNotice, useArtifactEvents, useServiceKeys, GitLabSection }: ReviewsPageParts,
 ) {
   const { ctx, React, h, useReviewStyles, useConnection, pageSection } = rt;
   const { useEffect, useRef, useState, useSyncExternalStore } = React;
@@ -34,13 +35,17 @@ export function createReviewsPage(
   /** The page's props as it reads them: the route of the target it was opened for (a page target has one). */
   type ReviewPageProps = Readonly<{ navigation?: Readonly<{ target?: Readonly<{ version: 1; route?: Readonly<{ params: unknown }> }> }> | undefined }>;
   function ReviewPage({ navigation }: ReviewPageProps) {
-    const route = reviewRoute(navigation?.target?.route?.params);
+    const params = navigation?.target?.route?.params;
+    const route = reviewRoute(params);
+    // Connect GitLab on a merge request card opens the page here: the GitLab section, scrolled to and focused.
+    const connect = isConnectRoute(params);
     useReviewStyles();
     const { connection, session } = useConnection();
-    if (!session) return pageSection(h("h1", { "data-el-page-title": "" }, "Reviews"), h("p", { role: "status", className: "el-review-status" }, "Connect to a community to load reviews."));
+    if (!session) return pageSection(h("h1", { "data-el-page-title": "" }, "Reviews"), h("p", { role: "status", className: "el-review-status" }, "Connect to a community to load reviews."),
+      h(GitLabSection, { focus: connect }));
     const scope = connection.scope ?? session.scope;
     const storageKey = scope && session.viewer ? "enrichlayer.review.navigation.v1." + JSON.stringify([scope, session.viewer]) : null;
-    return h(ReviewBrowser, { key: JSON.stringify([scope, session.viewer, connection.generation, route]), session, scope, storageKey, route });
+    return h(ReviewBrowser, { key: JSON.stringify([scope, session.viewer, connection.generation, route]), session, scope, storageKey, route, connect });
   }
 
   /** A review in the list: its root and model. */
@@ -93,8 +98,8 @@ export function createReviewsPage(
   type BrowserResult = BrowserListing & Readonly<{ channel: string }>;
   /** What a channel lookup found: the channel, that it is missing, or that the lookup failed, for one intent. */
   type ChannelLookup = Readonly<{ intent: object; found?: ReviewChannel | null; missing?: boolean; failed?: true }>;
-  type ReviewBrowserProps = Readonly<{ session: RelaySession; scope: string; storageKey: string | null; route: ReviewRoute | null }>;
-  function ReviewBrowser({ session, scope, storageKey, route }: ReviewBrowserProps) {
+  type ReviewBrowserProps = Readonly<{ session: RelaySession; scope: string; storageKey: string | null; route: ReviewRoute | null; connect: boolean }>;
+  function ReviewBrowser({ session, scope, storageKey, route, connect }: ReviewBrowserProps) {
     const channels = useSyncExternalStore(session.channels.subscribeList, session.channels.list, session.channels.list);
     const [initial] = useState((): Readonly<{ channel: string; review: string }> => {
       if (route) return route;
@@ -278,6 +283,7 @@ export function createReviewsPage(
           h("button", { type: "button", "data-el-button": "outline", style: styles.button,
             disabled: result.status === "loading", onClick: () => setRefresh((value) => value + 1) }, "Refresh reviews"))),
       trust.development ? h(DevelopmentKeysNotice) : null,
+      h(GitLabSection, { focus: connect }),
       h("div", { className: "el-queue-tools" },
         channel && h(ReviewOpenForm, { key: channel, session, scope, channel, channelName }),
         h("details", { className: "el-review-open-form-wrap" }, h("summary", null, "Open by event ID"),

@@ -7,6 +7,7 @@ import { createConversationViews, messageFeedback } from "./conversation";
 import { createDecisionViews } from "./decisions";
 import { createDiffView } from "./diff-view";
 import { reviewRoute } from "./discovery";
+import { createGitLabConnection, isConnectRoute } from "./gitlab-connection";
 import { conversation, panels } from "./host";
 import { createReviewsPage } from "./page";
 import { createPanels } from "./panels";
@@ -28,13 +29,14 @@ export function apply(ctx: Context) {
   const diffView = createDiffView(rt);
   const decisions = createDecisionViews(rt);
   const relayHooks = createRelayHooks(rt);
+  const gitlabViews = createGitLabConnection(rt);
   const { Workspace } = createWorkspace(rt, diffView, decisions);
   const { OpenThreadButton, ReviewThreadEntry } = createThreadViews(rt, { Workspace });
   const { ReviewOpenForm, ChannelLinks } = createChannelTools(rt, { OpenThreadButton });
-  const { ReviewPage } = createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, ...decisions, ...relayHooks });
-  const { ProviderReview } = createProviderReview(rt, diffView);
+  const { ReviewPage } = createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, ...decisions, ...relayHooks, ...gitlabViews });
+  const { ProviderReview } = createProviderReview(rt, diffView, gitlabViews);
   const { ThreadPanel, ProviderPanel, ReviewDecisionFeed } = createPanels(rt, { Workspace, ProviderReview, ...relayHooks });
-  const { ReviewMessageActivity, ReviewComposerCard, ReviewPreview } = createConversationViews(rt, { OpenThreadButton, ...relayHooks });
+  const { ReviewMessageActivity, ReviewComposerCard, ReviewPreview } = createConversationViews(rt, { OpenThreadButton, ...relayHooks, ...gitlabViews });
 
   panels(ctx)?.register({ id: "provider-review", title: "Provider review", matches: target =>
     typeof target === "string" && target.startsWith("enrichlayer.review:provider:"), component: ProviderPanel });
@@ -64,7 +66,7 @@ export function apply(ctx: Context) {
     title: "Reviews",
     icon: PAGE_ICON,
     primary: true,
-    route: { version: 1, validate: (params) => reviewRoute(params) !== null },
+    route: { version: 1, validate: (params) => reviewRoute(params) !== null || isConnectRoute(params) },
     component: ReviewPage,
   });
 }

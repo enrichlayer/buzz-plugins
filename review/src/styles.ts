@@ -198,6 +198,18 @@ button.el-review-action:disabled { opacity:.5; cursor:not-allowed; }
 @media (hover:none) { [data-el-review] .el-review-line-action { opacity:1; } }
 @media (max-width:640px) { [data-el-review] .el-review-toolbar input { flex-basis:100% !important; } }
 @media (prefers-reduced-motion:reduce) { [data-el-review] button { transition:none; } }
+/* The Reviews page's GitLab section (gitlab-connection.ts), on Buzz's core tokens. */
+[data-el-review] .el-gitlab-section { display:grid; gap:var(--space-2, .5rem); margin:0 0 var(--space-4, 1rem); padding:var(--space-3, .75rem) var(--space-4, 1rem); border:1px solid var(--border-standard, #e8e8e8); border-radius:var(--radius-container, 1rem); max-width:68ch; }
+[data-el-review] .el-gitlab-section h2 { margin:0; font-size:var(--text-body-sm, .875rem); line-height:var(--text-body-sm--line-height, 1.4286); font-weight:500; }
+.el-gitlab-connection { display:grid; gap:var(--space-2, .5rem); font-size:var(--text-body-sm, .875rem); line-height:var(--text-body-sm--line-height, 1.4286); color:var(--text-standard, #0f0f0f); }
+.el-gitlab-connection p { margin:0; }
+.el-gitlab-connection .el-gitlab-note { color:var(--text-subtle, #525252); font-size:var(--text-caption, .75rem); line-height:var(--text-caption--line-height, 1.3333); }
+.el-gitlab-connection .el-gitlab-actions { display:flex; flex-wrap:wrap; gap:var(--space-2, .5rem); align-items:center; }
+.el-gitlab-connection .el-gitlab-form { display:grid; gap:var(--space-2, .5rem); }
+.el-gitlab-connection .el-gitlab-form label { font-weight:500; }
+.el-gitlab-connection .el-gitlab-input { flex:1 1 16rem; min-width:0; min-height:2rem; padding:var(--space-1, .25rem) var(--space-3, .75rem); font:inherit; color:var(--text-standard, #0f0f0f); background:var(--surface-inset, #f5f5f6); border:1px solid var(--border-standard, #e8e8e8); border-radius:var(--radius-control, 1.25rem); }
+.el-gitlab-connection .el-gitlab-input:focus-visible { outline:2px solid var(--border-focus, #000); outline-offset:1px; }
+.el-gitlab-connection [role=alert] { color:var(--text-danger, #a9252c); }
 `;
 export const styles = {
   page: { padding: "clamp(16px,3%,24px)", color: "var(--text-standard,var(--neutral-12))", overflow: "auto", height: "100%", fontSize: ".8125rem", lineHeight: 1.5 },

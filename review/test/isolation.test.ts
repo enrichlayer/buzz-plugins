@@ -77,7 +77,7 @@ for (const [state, connection] of [
         state === "ready" ? /^Review not found or not accessible\.$/ : /^Open the review from its discussion thread\.$/],
       ["thread-review", { target: `enrichlayer.review:thread/${ROOT_ID}`, close: () => {} }, /Open the review from its discussion thread\./],
       ["provider-review", contractProps("enrichlayer.review:provider:" + LINK, linkMessage.id),
-        state === "ready" ? /^Back to threadRefreshOpen in GitLabThe review helper requires the desktop host\./ : /^Checking the review thread…$/],
+        state === "ready" ? /^Back to threadRefreshOpen in GitLabReviews reads GitLab only in Buzz desktop\./ : /^Checking the review thread…$/],
       // Without a channel there is no message to check the link in, and the panel says where to open it from.
       ["provider-review", { target: "enrichlayer.review:provider:" + LINK, close: () => {} },
         state === "ready" ? /^Open this review from its channel or discussion thread\.$/ : /^Checking the review thread…$/],
@@ -144,11 +144,16 @@ test("channel cards open only the provider link verified in the original message
     assert.equal(preview.matches(github.replace("/pull/", "/issues/")), false);
     for (const url of [LINK, github]) {
       await act(() => root.render(React.createElement(preview.component, { url, messageId: linkMessage.id, opener })));
-      await act(() => present(document.querySelector("button")).click());
+      await settle();
+      if (url === LINK) {
+        // A Buzz that runs no processes or requests (this host has neither) cannot read GitLab: the card is the link alone.
+        assert.equal(document.querySelector("button"), null);
+        target = "enrichlayer.review:provider:" + linkMessage.id + ":" + url;
+      } else await act(() => present(document.querySelector("button")).click());
       assert.ok(target.endsWith(url));
       await act(() => root.render(React.createElement(panel("provider-review"), contractProps(target))));
       await settle();
-      assert.match(present(text()), url === LINK ? /requires the desktop host/ : /^This message does not link to enrichlayer\/mcp-server#6, so Reviews will not open it\./);
+      assert.match(present(text()), url === LINK ? /only in Buzz desktop/ : /^This message does not link to enrichlayer\/mcp-server#6, so Reviews will not open it\./);
     }
   } finally {
     await act(() => root.unmount());

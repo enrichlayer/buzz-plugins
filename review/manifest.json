@@ -2,7 +2,7 @@
   "id": "enrichlayer.review",
   "name": "Reviews",
   "apiVersion": 1,
-  "description": "Review Buzz-native and mirrored MR/PR/JJ changes with interactive diffs, anchored discussions and signed verdicts.",
+  "description": "Review Git and JJ changes in Buzz. Linked GitLab MRs open with your GitLab CLI or token; the optional helper adds GitHub PRs, hosted diffs and posting.",
   "discovery": {
     "category": "developer-tools-and-integrations",
     "tags": [
@@ -14,6 +14,9 @@
   },
   "host": {
     "files": true,
+    "networkOrigins": [
+      "https://gitlab.com"
+    ],
     "processes": [
       {
         "id": "git",
@@ -26,6 +29,17 @@
       {
         "id": "review-provider",
         "program": "enrichlayer-review-provider"
+      },
+      {
+        "id": "glab",
+        "program": "glab",
+        "args": [
+          "api",
+          "--hostname",
+          "gitlab.com",
+          "--method",
+          "GET"
+        ]
       }
     ]
   },
