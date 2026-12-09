@@ -7,6 +7,7 @@ import { eventTag, eventTags, isBlockersTitle, saysNoBlockers, standupPost } fro
 import type { HostChannel, HostContext, HostProfile, PanelState, RelaySession, RosterHistory, RosterPanel, RosterPerson, VisibleEvent } from "./types";
 import { listIncludes } from "./types";
 import type { OwnPosts } from "./own-posts";
+import { memberPeople } from "./team-daily";
 
 /** A roster time (Unix seconds) as a Date, or the falsy time itself when there is none. */
 const fromSeconds = (seconds: number | null | undefined): Date | 0 | null | undefined => seconds && new Date(seconds*1000);
@@ -120,9 +121,9 @@ export function rosterHook(ctx: HostContext, ownPosts: OwnPosts) {
     const fallback = managedChannel && !!panel?.error;
     /** Control Panel has not answered yet. */
     const pending = managedChannel && !panel;
-    const people: readonly RosterPerson[] = managed ? panel?.rows ?? [] : pending ? [] : (members ?? [])
-      .filter(id => !profiles.get(id)?.isAgent)
-      .map(id => ({id,keys:[id],name:profiles.get(id)?.name ?? id.slice(0,12)}));
+    // In team-daily the members stand in without Control Panel's exempt people and duplicate keys (team-daily.ts).
+    const people: readonly RosterPerson[] = managed ? panel?.rows ?? [] : pending ? [] :
+      memberPeople(members ?? [], profiles, managedChannel);
     const rows = people.map(person => {
       const tz = person.tz || person.keys.map(k=>profiles.get(k)?.tz).find(Boolean);
       // panel?.: managed rows come only from a loaded panel.

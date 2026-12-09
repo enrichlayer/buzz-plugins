@@ -496,6 +496,72 @@ test("Control Panel unavailable: the page shows its member roster with the same 
   }
 });
 
+// Control Panel's standup-exempt people and duplicate keys, as standups/src/team-daily.ts copies them (Buzz keys).
+const MO = "299a9fb70e8971bc3dacc9c7eca750522331ac307c9f01df80773fc09ad39b36";
+const EXEMPT = [
+  MO,
+  "2426e90807d1652f60febea5042bc2ba18899e12fbc439d8a7e5429354e6287c",
+  "a0a19f5868ed538b69156e3748570e792bd4a45353e425318144965bb218f431",
+  "08bb1ba6354bf8333312ce13ccbf845cd7e9e6c36abeb85e147559a32bee521a",
+  "0df541cf280bdfc410b869c926a506b4cad0f6765763a827068402a138ca56ea",
+];
+const OWNER = "15ddc3379dcf9aaff50de64f4a777f40336b4db3d76e06c4b904184d5cf888eb";
+const DUPLICATE = "fc083ceeb69f4eba4870a9ff262bba626dadbadc23c2c82fbd88eac459a6da96";
+/** A channel like team-daily's: required people (one whose name is the duplicate's), the exempt and the duplicate. */
+const TEAM = {
+  [VIEWER]: "Ana Ruiz", "pk-bo": "Bo Lind", "pk-lee": "Lee", "pk-lee-park": "Lee Park", [OWNER]: "Lee P", [DUPLICATE]: "Lee Park",
+  ...Object.fromEntries(EXEMPT.map((key, i) => [key, i === 3 ? "Mo" : "Mo " + i])),
+};
+/** Bo and the duplicate check in; one exempt person checks in too, though not required to. */
+const TEAM_POSTS = [
+  post("e-bo", "pk-bo", standup(), 50),
+  post("e-dup", DUPLICATE, standup(), 30),
+  post("e-mo", MO, standup(), 20),
+];
+const teamSession = (viewer = VIEWER) => makeSession({ members: Object.keys(TEAM), names: TEAM, read: async () => TEAM_POSTS, viewer });
+
+test("Control Panel unavailable in team-daily: the exempt people and duplicate keys are left out, by key not name", async () => {
+  const { view } = await panel({ status: "ready", scope: MANAGED_SCOPE, session: teamSession() }, { host: command(async () => null) });
+  const root = view.container;
+  // Required: Ana, Bo, Lee, Lee Park and Lee P (whose row the duplicate's check-in counts for); the exempt five are not
+  // listed, even the one who checked in, and another member named like the duplicate stays.
+  assert.deepEqual(text(root, ".el-today-head p"), ["2 of 5 checked in", NOTE]);
+  assert.deepEqual(groups(root), [["Checked in · 2", "Bo Lind", "Lee P"], ["Not yet · 3", "Ana Ruiz (you)", "Lee", "Lee Park"]]);
+  const rows = [...root.querySelectorAll("section[aria-label=\"Checked in\"] a.el-today-row")].map((a) => a.getAttribute("href"));
+  assert.deepEqual(rows, ["buzz://message/?channel=chan-daily&id=e-bo", "buzz://message/?channel=chan-daily&id=e-dup"]);
+  await view.unmount();
+});
+
+test("Control Panel unavailable in team-daily: the duplicate's posts count for its owner when only one of the two is a member", async () => {
+  for (const [left, gone] of [["the duplicate left", DUPLICATE], ["the owner left", OWNER]] as const) {
+    const session = makeSession({ members: Object.keys(TEAM).filter((key) => key !== gone), names: TEAM, read: async () => TEAM_POSTS });
+    const { view } = await panel({ status: "ready", scope: MANAGED_SCOPE, session }, { host: command(async () => null) });
+    assert.deepEqual(groups(view.container), [["Checked in · 2", "Bo Lind", "Lee P"], ["Not yet · 3", "Ana Ruiz (you)", "Lee", "Lee Park"]], left);
+    await view.unmount();
+  }
+});
+
+test("Control Panel unavailable in team-daily: an exempt viewer sees the required team, without a row of their own", async () => {
+  const { view } = await panel({ status: "ready", scope: MANAGED_ORIGIN + ":" + MO, session: teamSession(MO) },
+    { host: command(async () => null) });
+  assert.deepEqual(groups(view.container), [["Checked in · 2", "Bo Lind", "Lee P"], ["Not yet · 3", "Ana Ruiz", "Lee", "Lee Park"]]);
+  await view.unmount();
+});
+
+test("Control Panel unavailable in team-daily: the page counts the same required team", async () => {
+  const run = activate({ connection: { status: "ready", scope: MANAGED_SCOPE, session: teamSession() }, host: command(async () => null) });
+  const view = await render(h(run.pages.daily.component));
+  await flush();
+  assert.equal(view.container.querySelector(".el-summary strong")?.textContent, "2 / 5 checked in");
+  await view.unmount();
+});
+
+test("outside Vertical Int's team-daily every member is required: the team-daily exemptions apply nowhere else", async () => {
+  const { view } = await panel({ status: "ready", scope: SCOPE, session: teamSession() });
+  assert.equal(present(view.container.querySelector(".el-today-head p")).textContent, "3 of 11 checked in");
+  await view.unmount();
+});
+
 test("Control Panel slow: loading while the first answer is on its way, then its roster; past 10 s the members stand in", async () => {
   let answer: (value: string) => void = () => {};
   const slow = command(() => new Promise<string>((resolve) => { answer = resolve; }));
