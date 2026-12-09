@@ -34,7 +34,7 @@ export function createDecisionViews(rt: ReviewRuntime) {
     const [draft, setDraft] = useState("");
     const { busy, error, setError, run } = useQueuedAction();
     const trusted = isActor(reviewActors(model), model.viewer);
-    if (!trusted) return h("p", { style: styles.meta }, "You are not a requested reviewer for this change. You can comment, but cannot submit a trusted verdict.");
+    if (!trusted) return h("p", { style: styles.meta }, "You can comment on lines. Only requested reviewers can approve or request changes.");
     async function decide(decision: ReviewDecisionKind) {
       if (busy) return;
       if (decision === "changes-requested" && !draft.trim()) {
@@ -92,12 +92,14 @@ export function createDecisionViews(rt: ReviewRuntime) {
         if (await publish(input)) setValue("");
       }, "The review request could not be queued.");
     }
-    return h("form", { onSubmit: submit, className: "el-review-request", style: styles.row },
+    return h("details", { className: "el-review-request" },
+      h("summary", null, "Request a reviewer"),
+      h("form", { onSubmit: submit, style: styles.row },
       h("input", { "aria-label": "Reviewer public keys", value, required: true, disabled: busy,
         placeholder: "Request reviewer · 64-character public key", onInput: (event: ChangeEvent<HTMLInputElement>) => setValue(event.target.value),
         style: { ...styles.input, flex: "1 1 24rem" } }),
       h("button", { type: "submit", "data-el-button": "outline", style: styles.button, disabled: busy || !value.trim() },
-        busy ? "Requesting…" : "Request review"),
+        decisionIcon("M11 6v6M8 9h6M2 13v-1a3 3 0 0 1 3-3h1M7 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0"), busy ? "Requesting…" : "Request review")),
       error ? h("span", { role: "alert" }, error) : null);
   }
 

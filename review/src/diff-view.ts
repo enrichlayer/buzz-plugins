@@ -31,11 +31,14 @@ export type DiffSide = Readonly<{ model: ReviewDiffModel; publish: Publish }> | 
 /** Whether the diff is a provider's (its model names the provider). */
 const providerSide = (side: DiffSide): side is Extract<DiffSide, { model: ProviderDiffModel }> => Boolean(side.model.provider);
 
+export type LineDrafts = Map<string, { draft: string; prefix: string }>;
+
 export function createDiffView(rt: ReviewRuntime) {
   const { React, h, useQueuedAction, plus, decisionIcon } = rt;
   const { useRef, useState } = React;
 
   type CommentFormProps = Readonly<{
+    drafts?: LineDrafts | undefined;
     destination?: string | undefined;
     finding?: boolean;
     fixHead?: string | null;
@@ -45,15 +48,20 @@ export function createDiffView(rt: ReviewRuntime) {
     /** Sends the comment; a truthy result clears the form. */
     onSend(content: string): Promise<unknown>;
   }>;
-  function CommentForm({ destination, finding, fixHead, label, visible, onCancel, onSend }: CommentFormProps) {
-    const [draft, setDraft] = useState("");
-    const [prefix, setPrefix] = useState("");
+  function CommentForm({ drafts, destination, finding, fixHead, label, visible, onCancel, onSend }: CommentFormProps) {
+    const [draft, setDraft] = useState(() => drafts?.get(label)?.draft ?? "");
+    const [prefix, setPrefix] = useState(() => drafts?.get(label)?.prefix ?? "");
+    React.useEffect(() => {
+      if (draft || prefix) drafts?.set(label, { draft, prefix });
+      else drafts?.delete(label);
+    }, [drafts, label, draft, prefix]);
     const { busy, error, run } = useQueuedAction();
     async function submit(event: FormEvent) {
       event.preventDefault();
       if (!draft.trim() || busy) return;
       await run(async () => {
         if (await onSend(prefix + draft)) {
+          drafts?.delete(label);
           setPrefix("");
           setDraft("");
           onCancel();
@@ -134,14 +142,15 @@ export function createDiffView(rt: ReviewRuntime) {
     const start = text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase());
     return start < 0 ? text : h(React.Fragment, null, text.slice(0, start), h("mark", null, text.slice(start, start + query.length)), text.slice(start + query.length));
   }
-  type DiffRowProps = Readonly<{ gutter: string; left: DiffLine | null; right: DiffLine | null; file: DiffFile; split: boolean; highlighted?: boolean; query?: string | undefined }> & DiffSide;
-  function DiffRow({ gutter, left, right, file, split, highlighted = false, query, ...side }: DiffRowProps) {
+  type DiffRowProps = Readonly<{ drafts?: LineDrafts | undefined; gutter: string; left: DiffLine | null; right: DiffLine | null; file: DiffFile; split: boolean; highlighted?: boolean; query?: string | undefined }> & DiffSide;
+  function DiffRow({ drafts, gutter, left, right, file, split, highlighted = false, query, ...side }: DiffRowProps) {
     const { model } = side;
-    const [anchor, setAnchor] = useState<LineAnchor | null>(null);
-    const [open, setOpen] = useState(false);
     const oldAnchor: LineAnchor | null = left?.oldLine ? { path: file.path, side: "old", line: left.oldLine } : null;
     const newAnchor: LineAnchor | null = right?.newLine ? { path: file.path, side: "new", line: right.newLine } : null;
     const anchors = [oldAnchor, newAnchor].filter(Boolean);
+    const lineLabel = (a: LineAnchor) => `Comment on ${a.path} ${a.side} line ${a.line}`;
+    const [anchor, setAnchor] = useState(() => anchors.find(a => a && drafts?.get(lineLabel(a))?.draft) ?? null);
+    const [open, setOpen] = useState(Boolean(anchor));
     const threads = model.threads.filter((thread) =>
       thread.root.commit === model.commit && anchors.some((anchor) => sameAnchor(anchor, thread.root.anchor))
     );
@@ -173,7 +182,7 @@ export function createDiffView(rt: ReviewRuntime) {
       // A provider's diff has no review discussions (its threads are empty).
       threads.map((thread) => providerSide(side) ? null : h(Discussion, { key: thread.root.id, thread, model: side.model, publish: side.publish })),
       anchor ? h(CommentForm, {
-        label: `Comment on ${anchor.path} ${anchor.side} line ${anchor.line}`,
+        drafts, key: lineLabel(anchor), label: lineLabel(anchor),
         visible: open,
         onCancel: () => setOpen(false),
         finding: true, destination: model.provider,
@@ -182,8 +191,8 @@ export function createDiffView(rt: ReviewRuntime) {
     );
   }
 
-  type FileDiffProps = Readonly<{ file: DiffFile; split: boolean; query?: string | undefined; highlightSourceIndex?: number | null }> & DiffSide;
-  function FileDiff({ file, split, query, highlightSourceIndex = null, ...side }: FileDiffProps) {
+  type FileDiffProps = Readonly<{ drafts?: LineDrafts; file: DiffFile; split: boolean; query?: string | undefined; highlightSourceIndex?: number | null }> & DiffSide;
+  function FileDiff({ drafts, file, split, query, highlightSourceIndex = null, ...side }: FileDiffProps) {
     const [expandEmptySide, setExpandEmptySide] = useState(false);
     const oneSide = file.oldPath === null ? "New file · no previous contents" : file.newPath === null ? "Deleted file · no new contents" : null;
     const sideBySide = split && (!oneSide || expandEmptySide);
@@ -199,9 +208,9 @@ export function createDiffView(rt: ReviewRuntime) {
           style: { ...styles.meta, whiteSpace: "pre-wrap", margin: 0, padding: "8px 12px", background: "var(--neutral-3)", fontSize: "11px" } }, highlightMatch(left.text, highlightSourceIndex === index && query)));
         continue;
       }
-      rows.push(h(DiffRow, { key: index, gutter, left, right, file, ...side, split: sideBySide, query, highlighted: highlightSourceIndex === index }));
+      rows.push(h(DiffRow, { drafts, key: index, gutter, left, right, file, ...side, split: sideBySide, query, highlighted: highlightSourceIndex === index }));
     }
-    return h("section", { "aria-label": `Diff for ${file.path}`, style: { marginTop: "12px", border: "1px solid var(--border)", borderRadius: "0", overflow: "hidden" } },
+    return h("section", { "aria-label": `Diff for ${file.path}`, className: /\.(mdx?|rst|txt|adoc)$/i.test(file.path) ? "el-prose-diff" : undefined, style: { marginTop: "12px", border: "1px solid var(--border)", borderRadius: "0", overflow: "hidden" } },
       oneSide && h("div", { style: styles.row }, h("strong", null, oneSide),
         split && h("button", { type: "button", "data-el-button": "outline", "aria-pressed": expandEmptySide,
           onClick: () => setExpandEmptySide(!expandEmptySide) }, expandEmptySide ? "Show changed side only" : "Show both sides")),

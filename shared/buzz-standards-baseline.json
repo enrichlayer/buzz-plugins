@@ -950,7 +950,7 @@
         "font-family: \"EL Buzz Retron\", Retron2000, ui-monospace, monospace": 1
       },
       "host-controls": {
-        "<button>": 62,
+        "<button>": 56,
         "<input>": 7,
         "<select>": 7,
         "<textarea>": 9
@@ -970,7 +970,7 @@
         "--amber-11": 1,
         "--amber-3": 1,
         "--amber-7": 1,
-        "--border": 30,
+        "--border": 29,
         "--buzz-message-width": 2,
         "--component-button-primary-bg": 3,
         "--component-button-primary-fg": 1,
@@ -982,7 +982,7 @@
         "--font-retron": 1,
         "--main": 3,
         "--main-hover": 2,
-        "--neutral-1": 7,
+        "--neutral-1": 6,
         "--neutral-11": 17,
         "--neutral-12": 17,
         "--neutral-2": 11,

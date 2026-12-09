@@ -5,6 +5,18 @@ import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 export { BUZZ_COMPONENT_CSS };
 
 export const REVIEW_CSS = `
+button.el-review-action {
+  display:inline-flex; align-items:center; justify-content:center; gap:var(--space-2);
+  background:var(--affordance-subtle); color:var(--text-standard); border:0;
+  border-radius:var(--radius-icon-button); padding:var(--space-1) var(--space-3); min-height:2rem; font:inherit; cursor:pointer;
+}
+button.el-review-action[data-tone=ghost] { background:transparent; }
+button.el-review-action[data-tone=prominent] { background:var(--affordance-prominent); color:var(--text-inverse); }
+button.el-review-action:enabled:hover { background:var(--affordance-subtle-hover); }
+button.el-review-action[data-tone=prominent]:enabled:hover { background:var(--affordance-prominent-hover); }
+button.el-review-action:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
+button.el-review-action:disabled { opacity:.5; cursor:not-allowed; }
+.el-provider-bar a { display:inline-flex; align-items:center; gap:var(--space-1); }
 .el-review-preview, .el-provider {
   color:var(--text-standard, #0f0f0f); overflow-wrap:anywhere; min-width:0;
   font-size:var(--text-body-sm, .875rem); line-height:var(--text-body-sm--line-height, 1.42857);
@@ -62,6 +74,27 @@ export const REVIEW_CSS = `
 [data-el-review] [data-segments] button[aria-pressed=true] { background:var(--neutral-5) !important; color:var(--neutral-12) !important; font-weight:600; }
 [data-el-review] [data-segments] button:focus-visible { outline-offset:-3px; }
 [data-el-review] .el-review-line { min-height:24px; }
+[data-el-review] .el-prose-diff code[data-change] { white-space:pre-wrap !important; overflow-wrap:anywhere !important; }
+[data-el-review] code[data-change] { padding-inline-start:22px !important; position:relative; }
+[data-el-review] code:is([data-change=new],[data-change=old])::before { position:absolute; inset-inline-start:6px; font-weight:600; }
+[data-el-review] code[data-change=new]::before { content:"+"; }
+[data-el-review] code[data-change=old]::before { content:"−"; }
+:root:root:root:root .el-review-workspace > header { margin-block-start:var(--space-3); overflow-wrap:anywhere; }
+:root:root:root:root .el-review-workspace .el-review-overview button[data-el-button=link] { border:none !important; background:transparent !important; border-radius:var(--radius-icon-button) !important; }
+:root:root:root:root .el-review-workspace .el-review-overview button[data-el-button=link]:hover { background:var(--affordance-subtle-hover) !important; }
+.el-review-workspace .el-review-reading-tools { display:grid; gap:8px; margin-block:8px; }
+.el-review-workspace .el-review-reading-tools [role=status] { margin:0 !important; }
+.el-review-workspace .el-review-request { margin-top:16px; }
+.el-review-workspace .el-review-request form { margin-block:8px; }
+.el-review-workspace summary { cursor:pointer; }
+.el-review-workspace summary:hover { color:var(--text-standard); }
+.el-review-workspace button:not(.el-review-line-action,.el-file-options button), .el-review-thread-link { display:inline-flex; align-items:center; justify-content:center; gap:6px; }
+.el-review-workspace button svg, .el-review-thread-link svg { flex:none; }
+.el-review-workspace button:active:not(:disabled), .el-review-thread-link:active { background:var(--affordance-subtle-pressed) !important; }
+.el-review-thread-link:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
+:root:root:root:root .el-review-workspace :is(.el-file-picker summary,input[type=search]) { border-radius:var(--radius-icon-button,1.125rem) !important; }
+:root:root:root:root .el-review-workspace [aria-label^="Diff for "] { border-radius:var(--radius-icon-button,1.125rem) !important; }
+@media (hover:hover) { .el-review-workspace .el-review-line:has([data-change=new],[data-change=old]) .el-review-line-action { opacity:.65; } }
 [data-el-review] .el-review-line:hover { background:var(--neutral-3); }
 [data-el-review] [data-review-search-active=true] { outline:2px solid var(--border-focus); outline-offset:-2px; background:var(--accent-overlay); }
 [data-el-review] .el-review-head, [data-el-review] .el-review-diagnostic { overflow-wrap:anywhere; white-space:pre-wrap; }
@@ -94,7 +127,7 @@ export const REVIEW_CSS = `
 @media (max-width:40.625rem) { .el-review-thread-strip { width:min(calc(100% - 2 * var(--space-3,12px)),var(--buzz-message-width,52rem)); } }
 :root:root:root [data-head-decision] > [data-el-section-title] { margin:0; }
 .el-review-hosted-thread { display:grid; grid-template-rows:auto minmax(0,1fr); height:100%; min-height:0; }
-[data-el-review] .el-review-overview { position:sticky; inset-block-start:0; z-index:3; display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; background:var(--neutral-1); border-block:1px solid var(--border); padding:8px 0; margin:8px 0; }
+[data-el-review] .el-review-overview { position:sticky; inset-block-start:0; z-index:3; display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; background:var(--surface-panel); border-block:1px solid var(--border-standard); padding:8px 0; margin:8px 0; }
 [data-el-review] .el-review-overview strong { font-variant-numeric:tabular-nums; }
 [data-el-review] [data-review-checks] > summary { cursor:pointer; padding:8px 0; }
 [data-el-review] .el-review-decision-evidence { display:grid; gap:2px; margin-block:4px; }

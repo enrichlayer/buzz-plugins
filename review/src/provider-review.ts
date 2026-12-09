@@ -113,7 +113,8 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
       return () => { live = false; clearInterval(timer); };
     }, [data]);
     const file = data?.files.find(f => f.path === path) ?? data?.files[0];
-    const button = (text: string, action: () => void) => h(rt.ReviewButton, { size: "sm", variant: "subtle", disabled: busy, onClick: action }, text);
+    const button = (text: string, action: () => void, icon?: string) => h(rt.ReviewButton,
+      { size: "sm", variant: "subtle", disabled: busy, onClick: action }, icon && rt.decisionIcon(icon), text);
     const compare = data && fingerprints?.version === data.version;
     const changed = compare && baseline ? new Set(data.files.filter((f,i) =>
       f.partial || !baseline.hashes.includes(fingerprints.hashes[i])).map(f => f.path)) : null;
@@ -128,7 +129,7 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
     const comment = (id: string, label: string) => data?.writable && (reply === id
       ? h(CommentForm, { key: id, finding: !id, fixHead: id ? data.head : null, visible: true, destination: name, label, onCancel: () => setReply(null),
         onSend: content => submit({ action: "comment", content, thread: id || undefined }) })
-      : button(label, () => setReply(id)));
+      : button(label, () => setReply(id), "M6 3L2 7l4 4M2 7h7q5 0 5 6"));
     const updates = data?.discussions.filter(integrationUpdate) ?? [];
     const discussions = data?.discussions.filter(d => !integrationUpdate(d))
       .sort((a, b) => Number(a.resolved === true) - Number(b.resolved === true)) ?? [];
@@ -163,8 +164,8 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
     }
     return h("section", { className: "el-provider", "aria-label": name + " review" },
       h("div", { className: "el-provider-bar" },
-        h(rt.ReviewButton, { size: "sm", variant: "ghost", onClick: close }, fromChannel ? "Back to channel" : "Back to thread"),
-        button("Refresh", () => submit()), h("a", { href: url }, "Open in " + name)),
+        h(rt.ReviewButton, { size: "sm", variant: "ghost", onClick: close }, rt.decisionIcon("M10 3L5 8l5 5M5 8h9"), fromChannel ? "Back to channel" : "Back to thread"),
+        button("Refresh", () => submit(), "M13 6a5 5 0 1 0 0 5M13 2v4H9"), h("a", { href: url }, "Open in " + name, rt.decisionIcon("M9 2h5v5M14 2L7 9M6 4H2v10h10v-4"))),
       notice && h("p", { role: "status" }, notice),
       data && h("div", { key: data.version, className: "el-provider-content" },
         h("header", null,
@@ -176,7 +177,7 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
           (data.writable ? "Posts to " : "Read-only on ") + name + " as @" + data.actor +
           ". Buzz replies stay in this channel." + (["merged", "closed"].includes(data.state) ? "" : " Approve and merge on " + name + ".")),
         h("div", { className: "el-provider-bar" },
-          compare && button("Save review progress", rememberPass),
+          compare && button("Save review progress", rememberPass, "M4 2h8v12l-4-3-4 3z"),
           changed && baseline && h("span", { role: "status" }, changed.size + (changed.size === 1 ? " file new or changed since " : " files new or changed since ") + String(baseline.head).slice(0,12)),
           h("details", null, h("summary", null, "Coding session handoff"),
             h("p", null, "Send this read request to enrichlayer-review-provider on your computer. The session must verify the branch before editing. This grants no write access."),

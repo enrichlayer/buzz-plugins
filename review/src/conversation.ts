@@ -69,7 +69,7 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
         h("span", null, link.name === "GitHub" ? "GitHub pull request" : "GitLab merge request"),
         h("strong", null, reviewRef(link))),
       target && opener?.canOpen(target) && h(rt.ReviewButton, { size: "sm", variant: "prominent",
-        "aria-label": "Review changes in " + reviewRef(link), onClick: () => opener.open(target) }, "Review changes"));
+        "aria-label": "Review changes in " + reviewRef(link), onClick: () => opener.open(target) }, decisionIcon("M2 2h12v12H2zM5 6h6M8 3v6M5 11h6"), "Review changes"));
   }
 
   function ReviewMessageActivity({ session, scope, channelId, threadRootId, message, open }: AccessoryProps) {
@@ -82,7 +82,7 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
     if (!row || message?.channelId !== channelId) return null;
     return h("span", { "data-el-review": "", className: "el-review-thread-activity" },
       // The message is here (its channel matched), so the thread is its root or the message itself.
-      h(OpenThreadButton, { session, scope, channel: channelId, thread: thread ?? message.id, open, reviewId: row.reviewId, view: row.visual ? "visual" : "changes" }, row.label));
+      h(OpenThreadButton, { session, scope, channel: channelId, thread: thread ?? message.id, open, reviewId: row.reviewId, view: row.visual ? "visual" : "changes" }, decisionIcon("M2 2h12v12H2zM5 6h6M8 3v6M5 11h6"), row.label));
   }
   function ReviewComposerCard(props: AccessoryProps) {
     const { session, scope, channelId, threadRootId } = props;
@@ -119,7 +119,7 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
       (async () => {
         const models = await reviewsInThread(session, channelId, threadRootId, keys.servicePubkeys, anchor);
         const rows = new Map<string, ActivityRow>();
-        if (models.length === 1) rows.set(anchor.id, { reviewId: models[0].id, label: request ? "Review request" : "Review thread" });
+        if (models.length === 1) rows.set(anchor.id, { reviewId: models[0].id, label: request ? "Review request" : "Inspect change" });
         if (models.length) {
           const events = await readConfirmedReviews(session, [
             { kinds: [9], "#e": [threadRootId], "#h": [channelId], "#t": [REVIEW_PROTOCOL], limit: 200 },
@@ -179,8 +179,8 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
           state?.intent === intent ? "Waiting for the review to open." : "Checking review details…")),
       models.map((model) => h("div", { key: model.id, className: "el-thread-revision" },
         h("span", { className: "el-thread-revision-label" }, h("strong", null, model.title), h("code", null, model.cloneUrls.length ? "Artifacts · " : null, model.commit.slice(0, 12))),
-        h(OpenThreadButton, { session, scope, channel: channelId, thread: threadRootId, open: openDetails, reviewId: model.id, view: "changes" }, "Inspect change"),
-        model.hasVisual && h(React.Fragment, null, " ", h(OpenThreadButton, { session, scope, channel: channelId, thread: threadRootId, open: openDetails, reviewId: model.id, view: "visual" }, "Visual evidence")))),
+        h(OpenThreadButton, { session, scope, channel: channelId, thread: threadRootId, open: openDetails, reviewId: model.id, view: "changes" }, decisionIcon("M2 2h12v12H2zM5 6h6M8 3v6M5 11h6"), "Inspect change"),
+        model.hasVisual && h(React.Fragment, null, " ", h(OpenThreadButton, { session, scope, channel: channelId, thread: threadRootId, open: openDetails, reviewId: model.id, view: "visual" }, decisionIcon("M2 2h12v12H2zM2 11l4-4 3 3 2-2 3 3"), "Visual evidence")))),
       workspaceRefresh === null && h("button", { type: "button", "data-el-button": "link", className: "el-thread-refresh",
         "aria-label": "Refresh reviews", title: "Refresh reviews", onClick: () => setRefresh((n) => n + 1) },
         decisionIcon("M13 6a5 5 0 1 0 0 5M13 2v4H9")));

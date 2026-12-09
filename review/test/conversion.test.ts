@@ -84,7 +84,7 @@ function fakeContext({ connection }: { connection: object }) {
     host: fakeHost,
     pages: { register: (page: Page) => { registered.pages.push(page); return () => {}; } },
     panels: { register: (panel: Panel) => { registered.panels.push(panel); return () => {}; }, requestOpen: (target: unknown) => registered.requested.push(target) },
-    navigation: { open: (target: unknown) => { registered.opened.push(target); return { ok: true }; } },
+    navigation: { open: (target: unknown) => { registered.opened.push(target); return { status: "opened" }; } },
     conversation: {
       registerMessage: (message: Renderer) => { registered.messages.push(message); return () => {}; },
       registerAccessory: (accessory: object) => { registered.accessories.push(accessory); return () => {}; },
@@ -117,9 +117,10 @@ function fakeSession({ events = [], failure = null, channels = [{ id: CHANNEL, n
 
 const settle = async () => { for (let i = 0; i < 8; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 5))); };
 
-async function renderPage(connection: object) {
+async function renderPage(connection: object, desktop = false) {
   const dom = installDom();
   const { ctx, registered } = fakeContext({ connection });
+  if (desktop) Object.assign(ctx.conversation, { ui: { Workspace: () => null } });
   plugin.apply(host(ctx));
   const root = createRoot(present(document.querySelector("main")));
   await act(() => root.render(React.createElement(registered.pages[0].component, { navigation: {} })));
@@ -227,6 +228,31 @@ test("a hosted review opens with its diff and a finding", async () => {
   await settle();
   assert.ok(html().includes("Artifacts · " + COMMIT.slice(0, 12)));
   assert.equal(html(), expected.HOSTED_HTML);
+  dom.window.close();
+});
+
+test("a linked Artifacts review opens its files even when Buzz mounts an empty conversation workspace", async () => {
+  const clone = "https://" + "a".repeat(32) + ".artifacts.cloudflare.net/git/source-mirror/tools.git";
+  const root = { ...reviewRoot, tags: [...reviewRoot.tags, ["clone", clone]] };
+  const input = plugin.reviewThreadInput({ ...plugin.reviewModel(root), channelId: CHANNEL }, AUTHOR);
+  const anchor = { ...input, id: "3".repeat(64), pubkey: AUTHOR, created_at: 150, sig: "" };
+  const session = fakeSession({ events: [root, anchor] });
+  const { dom, registered } = await renderPage({ status: "ready", generation: 1, scope: SCOPE, session }, true);
+  await act(() => present(document.querySelector<HTMLElement>(`[data-review-id="${ROOT_ID}"]`)).click());
+  await settle();
+  assert.ok(document.querySelector('[aria-label="Diff for src/parse.js"]'));
+  const thread = present(document.querySelector<HTMLAnchorElement>(".el-review-thread-link"));
+  await act(() => thread.click());
+  assert.equal(untyped<{ threadRootId: string }>(registered.opened[0]).threadRootId, anchor.id);
+  const click = async (selector: string) => act(() => present(document.querySelector<HTMLElement>(selector)).click());
+  await click('[aria-label="Comment on new line 2"]');
+  const note = present(document.querySelector<HTMLTextAreaElement>(".el-review-line textarea"));
+  await act(() => {
+    note.value = "Check the empty case";
+    note.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  });
+  await click('[aria-label="Diff layout"] button:last-child');
+  assert.equal(document.querySelector<HTMLTextAreaElement>(".el-review-line textarea")?.value, note.value);
   dom.window.close();
 });
 

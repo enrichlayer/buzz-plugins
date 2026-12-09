@@ -19,7 +19,7 @@ export function createReviewRuntime(ctx: Context) {
   const nativeButton = fieldOf(ctx.reflect?.get?.("ui"), "Button");
   const ReviewButton: ComponentType<PluginButtonProps> = typeof nativeButton === "function"
     ? nativeButton as ComponentType<PluginButtonProps>
-    : ({ variant, size, loading, ...props }) => h("button", { type: "button", ...props });
+    : ({ variant, size, loading, ...props }) => h("button", { type: "button", className: "el-review-action", "data-tone": variant, "aria-busy": loading, ...props });
 
   // One stylesheet for every surface, in the document while any of them is mounted (Buzz's component styles in it
   // reach beyond the plugin's own markup, so it is not left behind once the last surface closes).

@@ -47,7 +47,7 @@ export function createThreadViews(rt: ReviewRuntime, { Workspace }: WorkspaceVie
     const [error, setError] = useState("");
     const href = "buzz://message/?" + new URLSearchParams({ channel, id: thread, thread }).toString();
     return h(React.Fragment, null,
-      h("a", { href, "data-el-button": "outline", onClick: open || navigation(ctx)?.open ? async (event: MouseEvent) => {
+      h("a", { href, className: "el-review-thread-link", "data-el-button": "outline", onClick: open || navigation(ctx)?.open ? async (event: MouseEvent) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         try {
@@ -138,6 +138,14 @@ export function createThreadViews(rt: ReviewRuntime, { Workspace }: WorkspaceVie
         !anchor && h("button", { type: "button", "data-el-button": "link", onClick: refreshAnchor }, "Check for thread"),
         notice && h("p", { role: "status" }, notice)),
       h(Workspace, { ...props, threadId: anchor?.id ?? null, publishUnavailable: Boolean(resolution.error) }));
+    // The desktop conversation workspace can leave just its tab bar mounted.
+    // Keep the verified review on the page and let Channels own its conversation.
+    if (NativeWorkspace && navigation(ctx)?.open) return h(Workspace, {
+      ...props, threadId: anchor.id,
+      threadAction: h(OpenThreadButton, { session, scope, channel: model.channelId, thread: anchor.id,
+        reviewId: model.id, view: initialView ?? "changes" },
+        rt.decisionIcon("M2 3h12v8H7l-4 3v-3H2zM5 6h6M5 8h4"), "Open thread"),
+    });
     const detail = THREAD_PANEL + model.id + (initialView === "visual" ? "/visual" : "");
     const card = h("section", { "data-el-review": "", className: "el-review-thread-entry el-review-thread-intro", "aria-label": "Review conversation" },
       back, h("h1", { "data-el-page-title": "" }, model.title),

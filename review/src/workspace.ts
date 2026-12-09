@@ -1,10 +1,10 @@
 // A review's workspace: its head, bundle, checks and decisions, the diff read from the hosted repository or a local
 // checkout, and its visual review.
-import type { ChangeEvent } from "react";
+import type { ChangeEvent, ReactNode } from "react";
 import { newestBundleVerdicts, parseBundle, type BundleVerdict } from "./bundles";
 import type { DecisionViews } from "./decisions";
 import { computeDiffIdentity, parseDiff, searchDiff, sha256 } from "./diff";
-import type { DiffView, Verification } from "./diff-view";
+import type { DiffView, LineDrafts, Verification } from "./diff-view";
 import {
   type ScopedReviewFilter, readConfirmedReviews, readFeedMemberHistory, readReviewById, resolveReviewThread, reviewUpdateFilters,
   verifyReviewConversation,
@@ -47,6 +47,7 @@ export type WorkspaceProps = Readonly<{
   initialView?: "changes" | "visual";
   threadId?: string | null;
   backLabel?: string;
+  threadAction?: ReactNode;
   publishUnavailable?: boolean;
 }>;
 /** What the workspace has read: the review, its bundle and the events behind them, or why reading failed. */
@@ -82,7 +83,7 @@ export function createWorkspace(
   const { ctx, React, h, useVisualReviewDocument, VisualReviewTab, decisionIcon, pageSection } = rt;
   const { useCallback, useEffect, useRef, useState } = React;
 
-  function Workspace({ root, session, scope, onBack, onOpenMember, servicePubkeys, developmentKeys, statusEvents, initialView = "changes", threadId = null, backLabel = "All reviews", publishUnavailable = false }: WorkspaceProps) {
+  function Workspace({ root, session, scope, onBack, onOpenMember, servicePubkeys, developmentKeys, statusEvents, initialView = "changes", threadId = null, threadAction, backLabel = "All reviews", publishUnavailable = false }: WorkspaceProps) {
     const [snapshot, setSnapshot] = useState<WorkspaceSnapshot>({ status: "loading" });
     const generation = useRef(0);
     const [notice, setNotice] = useState("");
@@ -279,6 +280,7 @@ export function createWorkspace(
     }, [filePath, searchIndex, searchQuery, split]);
     // the latest trusted visual review run and per-frame decisions.
     const [view, setView] = useState(initialView);
+    const lineDrafts = React.useMemo((): LineDrafts => new Map(), [session, scope, model?.id, model?.commit, viewedDigest]);
     const frameDrafts = React.useMemo((): VisualDrafts => new Map(), [session, scope, model?.id, model?.commit]);
     const [jump, setJump] = useState<string | null>(null);
     useEffect(() => {
@@ -372,15 +374,18 @@ export function createWorkspace(
     } }, label);
     return h(
       "section",
-      { ref: workspaceRef, "data-el-review": "", style: styles.page, "aria-label": `Review ${model.title}` },
-      h("button", { type: "button", className: "el-review-back", onClick: onBack }, decisionIcon("M10 3L5 8l5 5M5 8h9"), backLabel),
+      { ref: workspaceRef, className: "el-review-workspace", "data-el-review": "", style: styles.page, "aria-label": `Review ${model.title}` },
+      h("div", { style: styles.row },
+        h(rt.ReviewButton, { variant: "ghost", size: "sm", onClick: onBack }, decisionIcon("M10 3L5 8l5 5M5 8h9"), backLabel), threadAction),
       h("header", { "data-el-page-header": "" }, h("div", null,
         h("h1", { "data-el-page-title": "" }, model.title),
-        h("p", { "data-el-page-description": "" }, `${model.branchName ?? model.id.slice(0, 12)} · ${model.commit.slice(0, 12)} · ${model.approvals.length} approvals · ${model.changeRequests.length} change requests`))),
+        h("p", { "data-el-page-description": "" }, `${model.branchName || model.repoAddress} · ${model.approvals.length} approval${model.approvals.length === 1 ? "" : "s"}`))),
       h("nav", { className: "el-review-overview", "aria-label": "Current revision and decisions" },
-        h("strong", { title: model.commit }, `Head ${model.commit.slice(0, 12)}`),
+        h("strong", { title: model.commit }, loadedForHead && useHosted ? diff.label : `Head ${model.commit.slice(0, 12)}`),
+        loadedForHead && h(rt.ReviewButton, { variant: "ghost", size: "sm", onClick: () => setEditingCheckout(!editingCheckout) },
+          decisionIcon("M2 5h12M2 11h12M5 3v4M11 9v4"), editingCheckout ? "Hide source settings" : "Change source"),
         model.changeRequests.length ? jumpButton(`${model.changeRequests.length} change request${model.changeRequests.length === 1 ? "" : "s"}`, "[data-change-requests]") : null,
-        jumpButton(ciLabel, "[data-review-checks]"),
+        servicePubkeys.size > 0 && jumpButton(ciLabel, "[data-review-checks]"),
         freshFrames && visualRollup.frames > 0 ? jumpButton(`${visualRollup.rejected ? visualRollup.rejected + " rejected" : visualRollup.pending + " pending"} of ${visualRollup.frames} frames`,
           rejectedShots.length ? `[aria-labelledby="el-visual-shot-${rejectedShots[0].index}"]` : ".el-visual", true) : null,
         snapshot.bundle ? jumpButton(`Bundle · ${members.length} revisions`, "[data-review-bundle]") : null,
@@ -416,13 +421,11 @@ export function createWorkspace(
         onAsk: (frame, content) => publish(reviewEventInput(model, model.viewer, { anchor: { frame }, content })),
         buttonStyle: styles.button, inputStyle: { ...styles.input, resize: "vertical" },
       }) : h(React.Fragment, null,
-      loadedForHead && h("div", { style: styles.row }, h("span", { style: styles.meta },
-        diff.label), h("button", { type: "button", "data-el-button": "outline", style: styles.button,
-        "aria-expanded": editingCheckout, onClick: () => setEditingCheckout(!editingCheckout) }, editingCheckout ? "Hide checkout settings" : "Change checkout")),
+      loadedForHead && !useHosted && h("span", { style: styles.meta }, diff.label),
       hasHosted && (!loadedForHead || editingCheckout) && h("div", { style: { ...styles.row, margin: "20px 0 8px" } },
         h("div", { role: "group", "aria-label": "Read the diff from", "data-segments": "" },
           ([[false, "Artifacts"], [true, "Local checkout"]] satisfies [boolean, string][]).map(([value, label]) => h("button", { key: label, type: "button", "data-el-button": "outline", style: styles.button, "aria-pressed": localSource === value, onClick: () => setLocalSource(value) }, label))),
-        useHosted && h("button", { type: "button", disabled: diff.status === "loading", "data-el-button": "outline", style: styles.button, onClick: () => void readDiff() }, diff.status === "loading" ? "Loading…" : "Load diff"),
+        useHosted && h(rt.ReviewButton, { size: "sm", variant: "subtle", loading: diff.status === "loading", disabled: diff.status === "loading", onClick: () => void readDiff() }, decisionIcon("M8 2v8M4 6l4 4 4-4M2 11v3h12v-3"), diff.status === "loading" ? "Loading…" : "Load diff"),
       ),
       !useHosted && (!loadedForHead || editingCheckout) && h(
         "form",
@@ -433,7 +436,7 @@ export function createWorkspace(
         h("button", { type: "submit", disabled: diff.status === "loading", "data-el-button": "outline", style: styles.button }, diff.status === "loading" ? "Loading…" : "Load diff"),
       ),
       (!loadedForHead || editingCheckout) && h("p", { style: styles.meta }, useHosted
-        ? "The diff is read from the hosted repository this review names. Nothing is typed, and no checkout is needed."
+        ? "Read directly from Artifacts. No local checkout required."
         : "Load a read-only diff from a local checkout containing this review’s commits."),
       diff.status === "error" && h("div", null, h("p", { role: "alert" }, diff.message), diff.detail &&
         h("details", null, h("summary", null, useHosted ? "Show diagnostic" : "Show checkout diagnostic"), h("pre", { className: "el-review-diagnostic" }, diff.detail))),
@@ -446,25 +449,33 @@ export function createWorkspace(
               if (path !== filePath) setSearchQuery("");
               setFilePath(path);
             } }),
-            file && h("button", { type: "button", "data-el-button": "outline", style: styles.button,
+            file && h(rt.ReviewButton, { variant: "subtle", size: "sm",
               disabled: !viewedDigest || viewed.has(file.path),
               onClick: () => setViewed(markFileViewed(localStorage, viewedScope, viewedDigest, file.path)) },
-              viewed.has(file.path) ? "Viewed" : "Mark file viewed"),
+              decisionIcon(viewed.has(file.path) ? "M2 8l4 4 8-8" : "M2 2h12v12H2z"), viewed.has(file.path) ? "Viewed" : "Mark file viewed"),
             h("span", { role: "status", style: styles.meta }, `${diff.files.filter((candidate) => viewed.has(candidate.path)).length} of ${diff.files.length} files viewed`)),
           h("div", { style: styles.row },
             h("div", { role: "group", "aria-label": "Diff layout", "data-segments": "" },
-              h("button", { type: "button", "data-el-button": "outline", style: styles.button, "aria-pressed": !split, onClick: () => chooseLayout(false) }, "Unified"),
-              h("button", { type: "button", "data-el-button": "outline", style: styles.button, "aria-pressed": split, onClick: () => chooseLayout(true) }, "Split")),
+              h("button", { type: "button", "data-el-button": "outline", style: styles.button, "aria-pressed": !split, onClick: () => chooseLayout(false) }, decisionIcon("M2 2h12v12H2zM2 8h12"), "Unified"),
+              h("button", { type: "button", "data-el-button": "outline", style: styles.button, "aria-pressed": split, onClick: () => chooseLayout(true) }, decisionIcon("M2 2h12v12H2zM8 2v12"), "Split")),
             h("div", { role: "search", className: "el-review-diff-search" },
               h("input", { type: "search", "aria-label": "Search diff", placeholder: "Search all changed files…",
-                value: searchQuery, onInput: (event: ChangeEvent<HTMLInputElement>) => setSearchQuery(event.target.value), style: styles.input }),
+                onKeyDown: (event: React.KeyboardEvent) => {
+                  const count = search.matches.length;
+                  if (event.key === "Enter" && count > 1) {
+                    event.preventDefault();
+                    setSearchIndex(i => (i + (event.shiftKey ? -1 : 1) + count) % count);
+                  }
+                }, value: searchQuery, onInput: (event: ChangeEvent<HTMLInputElement>) => setSearchQuery(event.target.value), style: styles.input }),
               searchQuery && h("span", { role: "status", style: styles.meta }, match
                 ? `${Math.min(searchIndex + 1, search.matches.length)} of ${search.matches.length} matches · ${matchLocation}${search.truncated ? " · first 200 shown" : ""}` : "No diff matches."),
-              h("button", { type: "button", "data-el-button": "outline", style: styles.button, disabled: search.matches.length < 2,
-                onClick: () => setSearchIndex((index) => (index - 1 + search.matches.length) % search.matches.length) }, "Previous"),
-              h("button", { type: "button", "data-el-button": "outline", style: styles.button, disabled: search.matches.length < 2,
-                onClick: () => setSearchIndex((index) => (index + 1) % search.matches.length) }, "Next")))),
-        file && h(FileDiff, { key: file.path, file, model, publish, split, query: searchQuery,
+              search.matches.length > 1 && [-1, 1].map(step => {
+                const label = step < 0 ? "Previous match" : "Next match";
+                return h(rt.ReviewButton, { key: step, size: "sm", variant: "ghost", title: label, "aria-label": label,
+                  onClick: () => setSearchIndex(i => (i + step + search.matches.length) % search.matches.length) },
+                  decisionIcon(step < 0 ? "M3 10l5-5 5 5" : "M3 6l5 5 5-5"));
+              })))),
+        file && h(FileDiff, { drafts: lineDrafts, key: JSON.stringify([file.path, split, model.commit, viewedDigest]), file, model, publish, split, query: searchQuery,
           highlightSourceIndex: match?.filePath === file.path ? match.sourceIndex : null }),
       ) : null,
       diff.status === "ready" && !diff.files.length ? h("pre", { style: { whiteSpace: "pre-wrap" } }, diff.raw || "No file changes.") : null,
