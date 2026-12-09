@@ -20,11 +20,11 @@ import type { WorkspaceViews } from "./workspace";
 /** What the provider panel says when it does not open a link: what happened, and what the person can do. */
 export function refusalText(refusal: LinkRefusal, link?: ForgeLink) {
   switch (refusal) {
-    case "no-channel": return "Open this review from its channel or discussion thread.";
+    case "no-channel": return "Open this review from its conversation or discussion thread.";
     case "no-message": return "Open this review from the message that links it.";
     case "unreadable": return "Reviews could not read this message from the relay, so it could not check the link. Check your connection, then choose Review changes again.";
-    case "missing-message": return "Reviews could not find this message in this channel. It may have been deleted, or you may no longer have access to it.";
-    case "missing-thread": return "Reviews could not find the thread this reply belongs to in this channel.";
+    case "missing-message": return "Reviews could not find this message in this conversation. It may have been deleted, or you may no longer have access to it.";
+    case "missing-thread": return "Reviews could not find the thread this reply belongs to in this conversation.";
     case "other-thread": return "This message is not in the thread this review was opened from. Choose Review changes on the message itself.";
     case "missing-link": return (link ? "This message does not link to " + reviewRef(link) : "This message does not contain this link") +
       ", so Reviews will not open it. If the message was edited, use the link it shows now.";

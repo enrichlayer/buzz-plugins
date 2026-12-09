@@ -148,9 +148,9 @@ test("case 4: a message to agents only and a structured message show the link, s
 
 test("case 4: kinds Buzz does not show as a message, and messages in another channel, are not opened", async () => {
   const diff = message(URL_, { kind: 40008 });
-  assert.match(await panelSays([diff], { target: target(URL_, diff.id), context: { channelId: CHANNEL } }), /could not find this message in this channel/);
+  assert.match(await panelSays([diff], { target: target(URL_, diff.id), context: { channelId: CHANNEL } }), /could not find this message in this conversation/);
   const elsewhere = message(URL_, { tags: [["h", "other"]] });
-  assert.match(await panelSays([elsewhere], { target: target(URL_, elsewhere.id), context: { channelId: CHANNEL } }), /could not find this message in this channel/);
+  assert.match(await panelSays([elsewhere], { target: target(URL_, elsewhere.id), context: { channelId: CHANNEL } }), /could not find this message in this conversation/);
 });
 
 test("case 5: a failed read is told apart from a link the message does not have", async () => {
@@ -170,5 +170,48 @@ test("the target must name the link and the message; a link in one message never
   assert.equal((await checkProviderTarget(session, target(URL_, linked.id), { channelId: CHANNEL })).verified, true);
   assert.equal((await checkProviderTarget(session, target(URL_ + ".", linked.id), { channelId: CHANNEL })).verified, false);
   assert.equal((await checkProviderTarget(session, target(URL_, linked.id), {})).verified, false);
-  assert.equal(await panelSays([linked], { target: target(URL_, linked.id), context: {} }), "Open this review from its channel or discussion thread.");
+  assert.equal(await panelSays([linked], { target: target(URL_, linked.id), context: {} }), "Open this review from its conversation or discussion thread.");
+});
+
+// Direct messages. Buzz keeps a DM or group DM as a conversation of its own (channelType "dm", block/buzz-app
+// src/features/relay/discovery.ts) whose id the relay gives as a UUID (native.ts, openDirectMessage), and posts its
+// messages exactly as a channel's: kind 9 with ["h", <conversation id>] (messages.ts). Its link previews and panels are
+// the conversation page's (ChannelsPage.tsx, canOpenLink/openLink), with the DM as the panel's channelId.
+const DM = "3f2c9a1e-7b4d-4e8a-9c1f-2a6b8d0e4f13";
+const GROUP_DM = "9b1d6c2e-0a4f-4d7b-8e3c-5f2a1b9c7d60";
+const inConversation = (conversation: string, content: string, extra: Partial<FakeEvent> = {}) => message(content, { tags: [["h", conversation]], ...extra });
+
+test("a link in a DM or a group DM opens as one in a channel does, from the message or its thread", async () => {
+  for (const conversation of [DM, GROUP_DM]) {
+    const m = inConversation(conversation, "Could you review " + URL_ + "?");
+    assert.equal(await panelSays([m], { target: target(URL_, m.id), context: { channelId: conversation } }), "opened");
+    assert.equal(await panelSays([m], { target: target(URL_, m.id), context: { channelId: conversation, rootId: m.id } }), "opened");
+    // The card above the thread's composer names no message: its root is read.
+    assert.equal(await panelSays([m], { target: target(URL_), context: { channelId: conversation, rootId: m.id } }), "opened");
+    const root = inConversation(conversation, "Thread");
+    const r = inConversation(conversation, "Here " + URL_, { tags: [["h", conversation], ["e", root.id, "", "reply"]] });
+    assert.equal(await panelSays([root, r], { target: target(URL_, r.id), context: { channelId: conversation, rootId: root.id } }), "opened");
+    // An edit by the author in the DM counts, as in a channel.
+    const plain = inConversation(conversation, "Later");
+    const added = edit(plain, "Now " + URL_, { tags: [["h", conversation], ["e", plain.id]] });
+    assert.equal(await panelSays([plain, added], { target: target(URL_, plain.id), context: { channelId: conversation } }), "opened");
+  }
+});
+
+test("a DM's link opens only in that DM: never from another DM, a channel, or a message without it", async () => {
+  const m = inConversation(DM, "Review " + URL_);
+  const props = (channelId: string) => ({ target: target(URL_, m.id), context: { channelId } });
+  assert.match(await panelSays([m], props(GROUP_DM)), /could not find this message in this conversation/);
+  assert.match(await panelSays([m], props(CHANNEL)), /could not find this message in this conversation/);
+  const channelMessage = message("Review " + URL_);
+  assert.match(await panelSays([channelMessage], { target: target(URL_, channelMessage.id), context: { channelId: DM } }), /could not find this message in this conversation/);
+  const other = inConversation(DM, "Nothing here");
+  assert.match(await panelSays([m, other], { target: target(URL_, other.id), context: { channelId: DM } }), /does not link to/);
+  // An edit sent to another conversation, or a reply whose thread is in another, does not count.
+  const plain = inConversation(DM, "Later");
+  const misplaced = edit(plain, "Now " + URL_, { tags: [["h", GROUP_DM], ["e", plain.id]] });
+  assert.match(await panelSays([plain, misplaced], { target: target(URL_, plain.id), context: { channelId: DM } }), /does not link to/);
+  const foreignRoot = inConversation(GROUP_DM, "Thread");
+  const r = inConversation(DM, "Here " + URL_, { tags: [["h", DM], ["e", foreignRoot.id, "", "reply"]] });
+  assert.match(await panelSays([foreignRoot, r], { target: target(URL_, r.id), context: { channelId: DM, rootId: foreignRoot.id } }), /could not find the thread this reply belongs to/);
 });

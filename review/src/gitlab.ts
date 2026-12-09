@@ -39,7 +39,7 @@ export function gitlabReasonText(reason: GitLabReason, kind?: GitLabTransportKin
     case "unreadable": return "GitLab sent an answer Reviews could not read. Refresh, or open it on GitLab.";
     case "changed": return "The merge request changed while it was loading. Refresh.";
     case "desktop-only": return "Reviews reads GitLab only in Buzz desktop. Open it on GitLab.";
-    case "not-connected": return "Connect GitLab to read this merge request here: sign in to the GitLab CLI on this computer (`glab auth login`), or add a GitLab token on the Reviews page.";
+    case "not-connected": return "You can read this merge request here after connecting GitLab on the Reviews page, or open it in GitLab.";
   }
 }
 

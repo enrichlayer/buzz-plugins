@@ -9,7 +9,7 @@ review's channel, so the channel's members see them.
 
 It also shows a review's visual evidence (captured frames that reviewers accept or reject), bundles of related
 reviews with one verdict for all of them, and CI and merge status that a trusted review service reports. It shows a
-GitLab merge request linked in a channel with your own GitLab access (the GitLab CLI on your computer, or a token you
+GitLab merge request linked in a channel or a DM with your own GitLab access (the GitLab CLI on your computer, or a token you
 save), read-only. With the desktop review helper it also shows a linked GitHub pull request, and posts comments and
 resolutions to either.
 
@@ -20,14 +20,17 @@ apart. Select one to open it.
 
 - **Artifacts** marks reviews with a hosted clone. Open **Inspect change** to load the hosted diff automatically.
   The source label shows **Artifacts** and the revision. You can also choose a local Git or JJ checkout and **Load diff**.
-- For a GitHub pull request or GitLab merge request linked in a channel message or a reply (as a plain URL, `<url>` or
-  `[text](url)`), choose **Review changes** on its preview. The panel opens only a link the message shows now, in
-  that channel and thread, and otherwise says why. Nothing is asked of GitLab or GitHub for a link that fails this
-  check. A GitLab merge request is read with your own access: the GitLab CLI (`glab`) when it is installed and signed
-  in to gitlab.com, otherwise the GitLab token saved on the Reviews page. The panel says which one it used and that it
-  is read-only. When neither is set up, the card offers **Connect GitLab**, which opens the Reviews page at its
-  **GitLab connection** section. The desktop review helper, when installed, still reads GitLab first and is the only
-  way to post; it alone reads GitHub pull requests.
+- For a GitHub pull request or GitLab merge request linked in a message or a reply in a channel, a DM or a group DM
+  (as a plain URL, `<url>` or `[text](url)`), choose **Review changes** on its preview. The panel opens only a link
+  the message shows now, in that conversation and thread, and otherwise says why. Nothing is asked of GitLab or GitHub
+  for a link that fails this check. A GitLab merge request is read with your own access: the GitLab CLI (`glab`) when
+  it is installed and signed in to gitlab.com, otherwise the GitLab token saved on the Reviews page. The panel says
+  which one it used and that it is read-only. The desktop review helper, when installed, still reads GitLab first and
+  is the only way to post; it alone reads GitHub pull requests.
+- **Review changes** appears only once something can read the link: for GitLab the GitLab CLI signed in, a token
+  GitLab has not rejected, or the helper; for GitHub the helper. Otherwise, while the first check runs, on the web,
+  and after GitLab rejects the saved token, the preview is a plain link card (its label and reference) that opens the
+  site. It never asks you to set anything up: connect GitLab in the **GitLab connection** section of the Reviews page.
 - Use **+** beside a line to comment on it. **Reply**, **Resolve** and **Reopen** act on a discussion.
 - As a requested reviewer or the repository owner, write a summary and choose **Approve this head** or
   **Request changes**.
@@ -44,7 +47,9 @@ through the GitLab CLI (and the account it is signed in as), with the saved toke
 missing, signed out or unreachable). It adds, replaces and removes the GitLab personal access token for Reviews.
 Create the token on gitlab.com under Preferences › Access tokens with only the `read_api` scope. Reviews checks it with
 gitlab.com before saving it. **Check again** asks the GitLab CLI again (otherwise it is asked once, then after ten
-minutes or a refusal).
+minutes or a refusal); when the token is what Reviews reads with, each check also asks gitlab.com whose it is
+(`GET /user`). When GitLab rejects the saved token, the section says so; replace or remove it there. The
+review panel's **Connect GitLab**, shown after GitLab refuses the sign-in or token in use, opens this section.
 
 ## Access it asks for
 
@@ -68,8 +73,8 @@ It uses these Buzz services (`inject` in `src/index.ts`):
   checkout.
 - `panels`: to show a review or a linked provider review beside its thread, and the requested-reviews feed that Deck
   shows.
-- `navigation`: to open a review's thread or a bundle member, and the Reviews page's GitLab section from
-  **Connect GitLab**.
+- `navigation`: to open a review's thread or a bundle member, and the Reviews page's GitLab section from the review
+  panel's **Connect GitLab**.
 - `conversation`: to show review activity beside a thread's messages, the review card above the composer, the
   review in Buzz's thread workspace, and visual feedback messages as a short summary.
 
@@ -87,8 +92,9 @@ On this device, in localStorage:
   in Buzz's app storage (WebView localStorage) on this device until you remove it. It is sent only to
   `https://gitlab.com`, in the `PRIVATE-TOKEN` header of `GET` requests to its API, and never in a URL, a log, an
   error message or a Buzz message or event.
-- `enrichlayer.review.gitlab-access.v1`: whether the GitLab CLI was signed in (and as whom) and the review helper
-  installed when last checked, so a merge request card is drawn right at once. No token.
+- `enrichlayer.review.gitlab-access.v1`: whether the GitLab CLI was signed in (and as whom), the review helper
+  installed and the saved token rejected by GitLab when last checked, so a merge request card is drawn right at once.
+  No token.
 - `enrichlayer.plugin-version:enrichlayer.review`: the running version, which EL Hub reads.
 
 It reads `enrichlayer.review.service-keys.dev.v1` when it is set: a development override of the trusted review

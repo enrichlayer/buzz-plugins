@@ -80,7 +80,7 @@ for (const [state, connection] of [
         state === "ready" ? /^Back to threadRefreshOpen in GitLabReviews reads GitLab only in Buzz desktop\./ : /^Checking the review thread…$/],
       // Without a channel there is no message to check the link in, and the panel says where to open it from.
       ["provider-review", { target: "enrichlayer.review:provider:" + LINK, close: () => {} },
-        state === "ready" ? /^Open this review from its channel or discussion thread\.$/ : /^Checking the review thread…$/],
+        state === "ready" ? /^Open this review from its conversation or discussion thread\.$/ : /^Checking the review thread…$/],
       // Only Deck draws the feed: opened by Buzz, with none of Deck's props, it draws nothing and reads nothing.
       ["decision-feed", contractProps("enrichlayer.review:decision-feed"), /^$/],
     ];
@@ -145,11 +145,10 @@ test("channel cards open only the provider link verified in the original message
     for (const url of [LINK, github]) {
       await act(() => root.render(React.createElement(preview.component, { url, messageId: linkMessage.id, opener })));
       await settle();
-      if (url === LINK) {
-        // A Buzz that runs no processes or requests (this host has neither) cannot read GitLab: the card is the link alone.
-        assert.equal(document.querySelector("button"), null);
-        target = "enrichlayer.review:provider:" + linkMessage.id + ":" + url;
-      } else await act(() => present(document.querySelector("button")).click());
+      // A Buzz that runs no processes or requests (this host has neither) has no reader for GitLab or GitHub: the card
+      // is the link alone. The panel still checks a target reached some other way.
+      assert.equal(document.querySelector("button"), null);
+      target = "enrichlayer.review:provider:" + linkMessage.id + ":" + url;
       assert.ok(target.endsWith(url));
       await act(() => root.render(React.createElement(panel("provider-review"), contractProps(target))));
       await settle();

@@ -37,7 +37,7 @@ export function createReviewsPage(
   function ReviewPage({ navigation }: ReviewPageProps) {
     const params = navigation?.target?.route?.params;
     const route = reviewRoute(params);
-    // Connect GitLab on a merge request card opens the page here: the GitLab section, scrolled to and focused.
+    // The review panel's Connect GitLab opens the page here: the GitLab section, scrolled to and focused.
     const connect = isConnectRoute(params);
     useReviewStyles();
     const { connection, session } = useConnection();

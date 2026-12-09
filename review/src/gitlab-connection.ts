@@ -1,6 +1,7 @@
 // The Reviews page's GitLab section: which way Reviews reads GitLab and the token form (add, replace, remove),
 // modelled on Linear's key form; it names the plugin plainly because it asks for a secret (block/buzz-plugins
-// VERIFICATION.md:26). A merge request card's Connect GitLab opens the page at this section.
+// VERIFICATION.md:26). This section is the one place to connect: a merge request card never asks for it, and only the
+// panel's Connect GitLab, after GitLab refused the sign-in or token in use, opens the page here.
 import type { ChangeEvent, FormEvent } from "react";
 import type { GitLabAccess } from "./gitlab-access";
 import { navigation } from "./host";
@@ -19,10 +20,12 @@ const TOKEN_FIELD = "enrichlayer-review-gitlab-token";
 export function connectionText(access: GitLabAccess) {
   const { glab, token } = access;
   if (glab.state === "ready") return "Reviews reads GitLab through the GitLab CLI on this computer, signed in as @" + glab.user + "." +
-    (token ? " The token saved here is used only when the GitLab CLI is signed out." : "");
+    (token === "saved" ? " The token saved here is used only when the GitLab CLI is signed out." :
+      token === "rejected" ? " GitLab did not accept the token saved here: replace or remove it below." : "");
   if (glab.state === "desktop-only") return "Reviews reads GitLab only in Buzz desktop.";
-  if (token) return "Reviews reads GitLab with the token saved on this device." +
+  if (token === "saved") return "Reviews reads GitLab with the token saved on this device." +
     (glab.state === "signed-out" ? " The GitLab CLI is installed but not signed in." : "");
+  if (token === "rejected") return "GitLab did not accept the token saved here. Replace it below, or sign in to the GitLab CLI (`glab auth login`).";
   if (glab.state === "unknown" || glab.state === "checking") return "Checking for the GitLab CLI on this computer…";
   return "Not connected. " + (glab.state === "signed-out" ? "The GitLab CLI is installed but not signed in: run `glab auth login`, or add a token below."
     : glab.state === "missing" ? "Install the GitLab CLI and run `glab auth login`, or add a token below."
@@ -67,7 +70,7 @@ export function createGitLabConnection(rt: ReviewRuntime) {
     const [error, setError] = useState("");
     const [saved, setSaved] = useState("");
     const [busy, setBusy] = useState(false);
-    const formShown = !access.token || editing;
+    const formShown = access.token === "none" || editing;
     useEffect(() => {
       if (focus && formShown) document.getElementById(TOKEN_FIELD)?.focus();
     }, [focus, formShown]);
@@ -98,8 +101,8 @@ export function createGitLabConnection(rt: ReviewRuntime) {
       access.glab.state !== "desktop-only" && h("div", { className: "el-gitlab-actions" },
         h(ReviewButton, { size: "sm", variant: "subtle", disabled: checking, onClick: () => { gitlab.forget(); void gitlab.ready(); } },
           checking ? "Checking…" : "Check again")),
-      access.token && !editing && h("div", { className: "el-gitlab-actions" },
-        h("span", null, "A GitLab token for Reviews is saved on this device."),
+      access.token !== "none" && !editing && h("div", { className: "el-gitlab-actions" },
+        h("span", null, access.token === "rejected" ? "GitLab did not accept the token saved for Reviews on this device." : "A GitLab token for Reviews is saved on this device."),
         h(ReviewButton, { size: "sm", variant: "subtle", onClick: () => { setSaved(""); setEditing(true); } }, "Replace token"),
         h(ReviewButton, { size: "sm", variant: "subtle", onClick: () => { setSaved(""); gitlab.removeToken(); } }, "Remove token")),
       formShown && access.glab.state !== "desktop-only" && h("form", { className: "el-gitlab-form", onSubmit: save },

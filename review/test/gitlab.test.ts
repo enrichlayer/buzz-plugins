@@ -10,7 +10,7 @@ import React, { act } from "react";
 import type { ComponentType } from "react";
 import { host, hostPart, matches, present, type FakeEvent, type Filter } from "./fakes.ts";
 import {
-  GITLAB_TOKEN_STORAGE, apply, cardAction, forgeLink, gitlabReasonText, glabTransport, readGitLabReview, readerKind, tokenTransport,
+  GITLAB_ACCESS_STORAGE, GITLAB_TOKEN_STORAGE, apply, cardAction, forgeLink, gitlabReasonText, glabTransport, readGitLabReview, readerKind, tokenTransport,
 } from "./plugin.ts";
 import type { Plugin } from "./plugin.ts";
 
@@ -31,7 +31,7 @@ type ReviewHost = Parameters<Plugin["glabTransport"]>[0];
 type SpawnOptions = Readonly<{ args?: readonly string[]; onStdout?(text: string): void; onStderr?(text: string): void }>;
 type Call = Readonly<{ id: string; args: readonly string[] }>;
 /** A host whose `glab` answers from `answers` (a path missing there is GitLab's 404) and whose other processes are absent. */
-function fakeHost(options: Readonly<{ answers?: Readonly<Record<string, unknown>>; glab?: "ok" | "missing" | "signed-out" | "desktop"; stderr?: string;
+function fakeHost(options: Readonly<{ answers?: Readonly<Record<string, unknown>>; glab?: "ok" | "missing" | "signed-out" | "desktop" | "hang"; stderr?: string;
   helper?: boolean; request?: (input: Readonly<{ url: string; method?: string; headers?: Readonly<Record<string, string>> }>) => Promise<Readonly<{ status: number; body: string }>> }> = {}) {
   const calls: Call[] = [];
   const requests: { url: string; method?: string; headers?: Readonly<Record<string, string>> }[] = [];
@@ -39,6 +39,8 @@ function fakeHost(options: Readonly<{ answers?: Readonly<Record<string, unknown>
   const value = {
     async spawn(id: string, opts: SpawnOptions = {}) {
       calls.push({ id, args: opts.args ?? [] });
+      // The first check still running: glab never answers.
+      if (id === "glab" && options.glab === "hang") return new Promise<never>(() => {});
       if (options.glab === "desktop") throw new Error("Processes require an installed desktop plugin");
       if (id === "review-provider" && !options.helper) throw new Error("Could not start enrichlayer-review-provider");
       if (id === "glab" && options.glab === "missing") throw new Error("Could not start glab");
@@ -163,19 +165,27 @@ test("a revision that changes while reading is refused", async () => {
   await assert.rejects(readGitLabReview(tokenTransport(fake.host, TOKEN), LINK), /changed while it was loading/);
 });
 
-test("the GitLab CLI is used when signed in, else the token; the card agrees with what can load", () => {
-  const none = { glab: { state: "missing" }, token: false, helper: "absent" } as const;
-  assert.equal(readerKind({ ...none, glab: { state: "ready", user: "u" }, token: true }), "glab");
-  assert.equal(readerKind({ ...none, token: true }), "token");
-  assert.equal(readerKind({ ...none, glab: { state: "signed-out" }, token: true }), "token");
+test("the GitLab CLI is used when signed in, else a token GitLab has not rejected; the card offers Review changes only for a confirmed reader", () => {
+  const none = { glab: { state: "missing" }, token: "none", helper: "absent" } as const;
+  assert.equal(readerKind({ ...none, glab: { state: "ready", user: "u" }, token: "saved" }), "glab");
+  assert.equal(readerKind({ ...none, token: "saved" }), "token");
+  assert.equal(readerKind({ ...none, glab: { state: "signed-out" }, token: "saved" }), "token");
+  assert.equal(readerKind({ ...none, token: "rejected" }), undefined);
   assert.equal(readerKind(none), undefined);
-  assert.equal(cardAction({ ...none, glab: { state: "ready", user: "u" } }), "review");
-  assert.equal(cardAction({ ...none, token: true }), "review");
-  assert.equal(cardAction({ ...none, helper: "present" }), "review");
-  assert.equal(cardAction(none), "connect");
-  assert.equal(cardAction({ ...none, glab: { state: "signed-out" } }), "connect");
-  assert.equal(cardAction({ ...none, glab: { state: "desktop-only" } }), "link");
-  assert.equal(cardAction({ ...none, glab: { state: "unknown" }, helper: "unknown" }), "review");
+  // Confirmed: the GitLab CLI signed in, a token saved and not rejected, or the helper.
+  assert.equal(cardAction({ ...none, glab: { state: "ready", user: "u" } }, "GitLab"), "review");
+  assert.equal(cardAction({ ...none, token: "saved" }, "GitLab"), "review");
+  assert.equal(cardAction({ ...none, helper: "present" }, "GitLab"), "review");
+  // Anything else, including not known yet, is the plain link card.
+  assert.equal(cardAction(none, "GitLab"), "link");
+  assert.equal(cardAction({ ...none, glab: { state: "signed-out" } }, "GitLab"), "link");
+  assert.equal(cardAction({ ...none, token: "rejected" }, "GitLab"), "link");
+  assert.equal(cardAction({ ...none, glab: { state: "unknown" }, helper: "unknown" }, "GitLab"), "link");
+  assert.equal(cardAction({ ...none, glab: { state: "checking" }, helper: "unknown" }, "GitLab"), "link");
+  assert.equal(cardAction({ ...none, glab: { state: "unreachable" }, helper: "unknown" }, "GitLab"), "link");
+  // Web: Buzz runs no processes or requests there.
+  assert.equal(cardAction({ ...none, glab: { state: "desktop-only" } }, "GitLab"), "link");
+  assert.equal(cardAction({ ...none, glab: { state: "desktop-only" }, token: "saved" }, "GitLab"), "link");
 });
 
 // Rendering: the plugin applied to a fake Buzz.
@@ -245,26 +255,8 @@ test("three cards ask the GitLab CLI once", async () => {
   await view.close();
 });
 
-test("without the GitLab CLI, a token or the helper, the card offers Connect GitLab, which opens the Reviews page's GitLab section", async () => {
-  const view = await draw(fakeHost({ glab: "signed-out" }).value, preview, cardProps);
-  assert.ok(!view.buttons().includes("Review changes"));
-  const connect = present([...document.querySelectorAll("button")].find(b => b.textContent === "Connect GitLab"));
-  await act(async () => { connect.click(); });
-  assert.deepEqual(view.opened, [{ version: 1, kind: "plugin", pluginId: "enrichlayer.review", pageId: "reviews", params: { connect: "gitlab" } }]);
-  // The link itself still opens GitLab.
-  assert.equal(present(document.querySelector("a")).getAttribute("href"), URL_);
-  await view.close();
-  // Where Buzz runs no processes (web), the card is the link alone.
-  const web = await draw(fakeHost({ glab: "desktop" }).value, preview, cardProps);
-  assert.deepEqual(web.buttons(), []);
-  await web.close();
-  // The desktop review helper alone still offers Review changes, as before.
-  const helper = await draw(fakeHost({ glab: "missing", helper: true }).value, preview, cardProps);
-  assert.ok(helper.buttons().includes("Review changes"));
-  await helper.close();
-});
-
 const panelProps = { target: "enrichlayer.review:provider:" + MESSAGE.id + ":" + URL_, context: { channelId: CHANNEL, rootId: MESSAGE.id }, close: () => {} };
+
 
 test("the panel shows a GitLab merge request read through the GitLab CLI, read-only, with GitLab's text as text", async () => {
   const fake = fakeHost();
@@ -282,11 +274,18 @@ test("the panel shows a GitLab merge request read through the GitLab CLI, read-o
   await token.close();
 });
 
-test("the panel's refusals: not connected, token rejected, no access", async () => {
+test("without access, the panel says calmly where to connect and offers GitLab: no error, no button that fails", async () => {
   const none = await draw(fakeHost({ glab: "missing" }).value, panel, panelProps);
-  assert.match(none.text(), /Connect GitLab to read this merge request here/);
-  assert.ok(none.buttons().includes("Connect GitLab"));
+  const status = present(document.querySelector('.el-provider [role="status"]'));
+  assert.equal(status.textContent, "You can read this merge request here after connecting GitLab on the Reviews page, or open it in GitLab.");
+  assert.equal(document.querySelector('[role="alert"]'), null);
+  assert.ok(!none.buttons().includes("Connect GitLab"));
+  const open = present([...document.querySelectorAll<HTMLAnchorElement>(".el-provider a")].find(a => a.textContent === "Open in GitLab"));
+  assert.equal(open.getAttribute("href"), URL_);
   await none.close();
+});
+
+test("the panel's refusals: token rejected, no access", async () => {
   const rejected = await draw(fakeHost({ glab: "missing", request: async () => ({ status: 401, body: "{}" }) }).value, panel, panelProps, saveToken);
   assert.match(rejected.text(), /did not accept the token saved for Reviews/);
   assert.ok(rejected.buttons().includes("Connect GitLab"));
@@ -295,6 +294,161 @@ test("the panel's refusals: not connected, token rejected, no access", async () 
   assert.match(denied.text(), /cannot see this merge request/);
   assert.ok(!denied.buttons().includes("Connect GitLab"));
   await denied.close();
+});
+
+/** Whether the card shows Review changes now. */
+const offersReview = () => [...document.querySelectorAll("button")].some(b => b.textContent === "Review changes");
+/** The card's link: the plain card is this link alone. */
+const cardLink = () => present(document.querySelector<HTMLAnchorElement>(".el-review-preview a"));
+/** Records each time Review changes appears (true) or goes (false), in order, from before the first frame. */
+function watchReview(seen: boolean[]) {
+  return (storage: Storage, setup: (storage: Storage) => void = () => {}) => {
+    setup(storage);
+    const view = present(document.defaultView);
+    const holds = (node: Node) => node instanceof view.Element &&
+      [node, ...node.querySelectorAll("button")].some(b => b.tagName === "BUTTON" && b.textContent === "Review changes");
+    new view.MutationObserver(records => {
+      for (const record of records) {
+        if ([...record.removedNodes].some(holds)) seen.push(false);
+        if ([...record.addedNodes].some(holds)) seen.push(true);
+      }
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  };
+}
+const ACCESS_READY = (storage: Storage) => storage.setItem(GITLAB_ACCESS_STORAGE, JSON.stringify({ glab: "ready", user: "reviewer", helper: "absent" }));
+
+test("without the GitLab CLI, a token or the helper, the card is a plain link card: label, reference, opens GitLab, no button", async () => {
+  for (const glab of ["signed-out", "missing"] as const) {
+    let opened = 0;
+    const view = await draw(fakeHost({ glab }).value, preview, { ...cardProps, open: () => { opened++; return false; } });
+    assert.deepEqual(view.buttons(), []);
+    assert.ok(!/Connect GitLab|Review changes|error|failed/i.test(view.text()));
+    assert.match(view.text(), /GitLab merge request/);
+    assert.match(view.text(), /example-group\/sub\/project!42/);
+    const link = cardLink();
+    assert.equal(link.getAttribute("href"), URL_);
+    assert.equal(link.getAttribute("target"), "_blank");
+    assert.equal(link.getAttribute("rel"), "noopener noreferrer");
+    // A click goes through Buzz's open() first, as Buzz's own link previews do.
+    await act(async () => { link.click(); });
+    assert.equal(opened, 1);
+    assert.deepEqual(view.opened, []);
+    await view.close();
+  }
+});
+
+test("while the first check runs with nothing cached, the card is the plain link card", async () => {
+  const view = await draw(fakeHost({ glab: "hang" }).value, preview, cardProps);
+  assert.deepEqual(view.buttons(), []);
+  assert.equal(cardLink().getAttribute("href"), URL_);
+  await view.close();
+});
+
+test("the card never offers Review changes and then withdraws it unless access is lost", async () => {
+  // Signed in: plain card first, then Review changes once confirmed, never back.
+  const ready: boolean[] = [];
+  const cli = await draw(fakeHost().value, preview, cardProps, watchReview(ready));
+  assert.deepEqual(ready, [true]);
+  assert.ok(offersReview());
+  await cli.close();
+  // Nothing: never offered.
+  const none: boolean[] = [];
+  const nothing = await draw(fakeHost({ glab: "missing" }).value, preview, cardProps, watchReview(none));
+  assert.deepEqual(none, []);
+  await nothing.close();
+  // The CLI was signed in last time and still is: offered from the first frame, kept.
+  const kept: boolean[] = [];
+  const cached = await draw(fakeHost().value, preview, cardProps, s => watchReview(kept)(s, ACCESS_READY));
+  assert.deepEqual(kept, [true]);
+  await cached.close();
+  // The CLI cannot reach gitlab.com this time: that is not lost access, so the button stays.
+  const offline: boolean[] = [];
+  const unreachable = await draw(fakeHost({ stderr: "dial tcp: lookup gitlab.com: no such host\n" }).value, preview, cardProps, s => watchReview(offline)(s, ACCESS_READY));
+  assert.deepEqual(offline, [true]);
+  assert.ok(offersReview());
+  await unreachable.close();
+  // Signed out since: access really lost, so the card goes back to the plain link card.
+  const lost: boolean[] = [];
+  const signedOut = await draw(fakeHost({ glab: "signed-out" }).value, preview, cardProps, s => watchReview(lost)(s, ACCESS_READY));
+  assert.deepEqual(lost, [true, false]);
+  assert.deepEqual(signedOut.buttons(), []);
+  await signedOut.close();
+});
+
+test("a token GitLab rejects stops the card offering Review changes until it is replaced", async () => {
+  const rejecting = { glab: "missing", request: async () => ({ status: 401, body: "{}" }) } as const;
+  const view = await draw(fakeHost(rejecting).value, preview, cardProps, saveToken);
+  assert.deepEqual(view.buttons(), []);
+  assert.match(present(localStorage.getItem(GITLAB_ACCESS_STORAGE)), /"token":"rejected"/);
+  await view.close();
+  // Remembered: the next start draws the plain card from its first frame, while the check runs.
+  const remembered = (storage: Storage) => { saveToken(storage); storage.setItem(GITLAB_ACCESS_STORAGE, JSON.stringify({ glab: "missing", helper: "absent", token: "rejected" })); };
+  const next = await draw(fakeHost({ glab: "hang" }).value, preview, cardProps, remembered);
+  assert.deepEqual(next.buttons(), []);
+  await next.close();
+  // The GitLab CLI signed in brings it back.
+  const cli = await draw(fakeHost().value, preview, cardProps, remembered);
+  assert.ok(cli.buttons().includes("Review changes"));
+  await cli.close();
+});
+
+test("a token rejected while the panel reads the merge request: the panel says so, and the card goes back to the plain link card", async () => {
+  // GitLab accepted the token when it was checked, and refuses it for the merge request.
+  const fake = fakeHost({ glab: "missing", request: async input => input.url.endsWith("/user")
+    ? { status: 200, body: JSON.stringify(fixture.answers.user) } : { status: 401, body: "{}" } });
+  const both = (r: Readonly<{ panels: Registered[]; previews: Registered[] }>): Registered => ({ id: "both", component: () =>
+    React.createElement(React.Fragment, null, React.createElement(preview(r).component, cardProps), React.createElement(panel(r).component, panelProps)) });
+  const seen: boolean[] = [];
+  const view = await draw(fake.value, both, {}, s => watchReview(seen)(s, saveToken));
+  assert.match(view.text(), /did not accept the token saved for Reviews/);
+  assert.deepEqual(seen, [true, false]);
+  assert.ok(!view.buttons().includes("Review changes"));
+  await view.close();
+});
+
+test("on the web the card is the plain link card, even with a token saved", async () => {
+  const web = await draw(fakeHost({ glab: "desktop" }).value, preview, cardProps, saveToken);
+  assert.deepEqual(web.buttons(), []);
+  assert.equal(cardLink().getAttribute("href"), URL_);
+  await web.close();
+});
+
+test("the desktop review helper alone offers Review changes, as before", async () => {
+  const helper = await draw(fakeHost({ glab: "missing", helper: true }).value, preview, cardProps);
+  assert.ok(helper.buttons().includes("Review changes"));
+  await helper.close();
+});
+
+const GITHUB = "https://github.com/example/repo/pull/7";
+const GITHUB_MESSAGE: FakeEvent = { ...MESSAGE, id: "f".repeat(64), content: "Please review " + GITHUB };
+const githubCard = { url: GITHUB, messageId: GITHUB_MESSAGE.id, opener };
+
+test("a GitHub pull request card offers Review changes only with the desktop review helper; otherwise it is the plain link card", async () => {
+  const plain = await draw(fakeHost().value, preview, githubCard, () => {}, [GITHUB_MESSAGE]);
+  assert.deepEqual(plain.buttons(), []);
+  assert.match(plain.text(), /GitHub pull request/);
+  assert.match(plain.text(), /example\/repo#7/);
+  assert.equal(cardLink().getAttribute("href"), GITHUB);
+  await plain.close();
+  const checking = await draw(fakeHost({ glab: "hang" }).value, preview, githubCard, () => {}, [GITHUB_MESSAGE]);
+  assert.deepEqual(checking.buttons(), []);
+  await checking.close();
+  const web = await draw(fakeHost({ glab: "desktop" }).value, preview, githubCard, () => {}, [GITHUB_MESSAGE]);
+  assert.deepEqual(web.buttons(), []);
+  await web.close();
+  const helper = await draw(fakeHost({ helper: true }).value, preview, githubCard, () => {}, [GITHUB_MESSAGE]);
+  assert.ok(helper.buttons().includes("Review changes"));
+  await helper.close();
+});
+
+test("a GitHub pull request panel reached without the helper says so calmly, with no error", async () => {
+  const props = { target: "enrichlayer.review:provider:" + GITHUB_MESSAGE.id + ":" + GITHUB, context: { channelId: CHANNEL, rootId: GITHUB_MESSAGE.id }, close: () => {} };
+  const view = await draw(fakeHost().value, panel, props, () => {}, [GITHUB_MESSAGE]);
+  assert.equal(present(document.querySelector('.el-provider [role="status"]')).textContent,
+    "You can read this pull request here once the desktop review helper is installed on this computer, or open it in GitHub.");
+  assert.equal(document.querySelector('[role="alert"]'), null);
+  assert.deepEqual(view.buttons().filter(b => b !== "Back to thread" && b !== "Refresh"), []);
+  await view.close();
 });
 
 test("a link the message does not show asks GitLab nothing", async () => {
@@ -351,4 +505,22 @@ test("the Reviews page's GitLab section says what is in use and adds, replaces a
   assert.match(again.text(), /GitLab did not accept this token\. Check it and try again\. The token was not saved\./);
   assert.equal(localStorage.getItem(GITLAB_TOKEN_STORAGE), null);
   await again.close();
+});
+
+test("the Reviews page says a rejected token was rejected, and replacing it brings Review changes back", async () => {
+  const remembered = (storage: Storage) => { saveToken(storage); storage.setItem(GITLAB_ACCESS_STORAGE, JSON.stringify({ glab: "missing", helper: "absent", token: "rejected" })); };
+  const both = (r: Readonly<{ pages: Registered[]; previews: Registered[] }>): Registered => ({ id: "both", component: () =>
+    React.createElement(React.Fragment, null, React.createElement(preview(r).component, cardProps), React.createElement(page(r).component, { navigation: {} })) });
+  const view = await draw(fakeHost({ glab: "missing" }).value, both, {}, remembered);
+  assert.match(view.text(), /GitLab did not accept the token saved here\. Replace it below, or sign in to the GitLab CLI/);
+  assert.ok(!view.buttons().includes("Review changes"));
+  await act(async () => { present([...document.querySelectorAll("button")].find(b => b.textContent === "Replace token")).click(); });
+  const input = present(document.querySelector<HTMLInputElement>("#enrichlayer-review-gitlab-token"));
+  const setter = present(Object.getOwnPropertyDescriptor(view.dom.window.HTMLInputElement.prototype, "value")?.set);
+  await act(async () => { setter.call(input, "glpat-new"); input.dispatchEvent(new view.dom.window.Event("input", { bubbles: true })); });
+  await act(async () => { present(input.form).dispatchEvent(new view.dom.window.Event("submit", { bubbles: true, cancelable: true })); });
+  for (let i = 0; i < 4; i++) await act(() => new Promise(resolve => setTimeout(resolve, 5)));
+  assert.match(view.text(), /Reviews reads GitLab with the token saved on this device/);
+  assert.ok(view.buttons().includes("Review changes"));
+  await view.close();
 });

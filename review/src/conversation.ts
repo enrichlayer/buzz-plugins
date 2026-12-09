@@ -6,6 +6,7 @@ import { roles, tag } from "./events";
 import { navigation, panels, type AccessoryProps } from "./host";
 import { reviewModel } from "./model";
 import type { TargetOpener } from "@buzz/author";
+import type { MouseEvent } from "react";
 import type { LinkPreviewProps } from "./standard/host";
 import { cardAction } from "./gitlab-access";
 import type { GitLabConnectionViews } from "./gitlab-connection";
@@ -37,9 +38,9 @@ export function messageFeedback(message: Readonly<{ sourceContent?: string; cont
 }
 
 /** What this module draws with from the other modules. */
-type ConversationParts = Pick<ThreadViews & RelayHooks & GitLabConnectionViews, "OpenThreadButton" | "useServiceKeys" | "useGitLabAccess" | "openGitLabSection">;
+type ConversationParts = Pick<ThreadViews & RelayHooks & GitLabConnectionViews, "OpenThreadButton" | "useServiceKeys" | "useGitLabAccess">;
 
-export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, useServiceKeys, useGitLabAccess, openGitLabSection }: ConversationParts) {
+export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, useServiceKeys, useGitLabAccess }: ConversationParts) {
   const { ctx, React, h, useReviewStyles, decisionIcon, WorkspaceRefresh } = rt;
   const { useEffect, useState, useSyncExternalStore } = React;
 
@@ -62,31 +63,33 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
     };
   }
   const subscribeActivity = (notify: () => void) => { activityListeners.add(notify); return () => activityListeners.delete(notify); };
-  function ReviewPreview({ url, messageId, opener }: LinkPreviewProps & { opener?: TargetOpener }) {
+  /**
+   * A merge request or pull request card. Without a confirmed reader (gitlab-access.ts, cardAction) it is a plain link
+   * card, a real link that opens the site as Buzz's own link previews do (LinkPreview.tsx: open() first, the browser
+   * when Buzz declines or a modifier is held). Review changes joins it once a reader is confirmed; nothing here ever
+   * asks a person to set something up.
+   */
+  function ReviewPreview({ url, messageId, open, opener }: LinkPreviewProps & { opener?: TargetOpener }) {
     useReviewStyles();
+    const access = useGitLabAccess();
     const link = forgeLink(url);
     if (!link) return null;
     const target = isHex64(messageId) ? providerTarget(link, messageId) : null;
     return h("div", { className: "el-review-preview" },
-      h("a", { href: url, title: "Open in " + link.name },
+      h("a", { href: url, target: "_blank", rel: "noopener noreferrer", title: "Open in " + link.name, onClick: openThroughHost(open) },
         h("span", null, link.name === "GitHub" ? "GitHub pull request" : "GitLab merge request"),
         h("strong", null, reviewRef(link))),
-      target && opener?.canOpen(target) && (link.name === "GitLab" ? h(GitLabReviewAction, { link, open: () => opener.open(target) })
-        : reviewChanges(link, () => opener.open(target))));
+      target && opener?.canOpen(target) && cardAction(access, link.name) === "review" && reviewChanges(link, () => opener.open(target)));
+  }
+  /** A link's click: Buzz's open() first; when it declines, or a modifier key is held, the native click opens the browser. */
+  function openThroughHost(open: LinkPreviewProps["open"]) {
+    return (event: MouseEvent<HTMLAnchorElement>) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (open?.() === true) event.preventDefault();
+    };
   }
   const reviewChanges = (link: ForgeLink, open: () => void) => h(rt.ReviewButton, { size: "sm", variant: "prominent",
     "aria-label": "Review changes in " + reviewRef(link), onClick: open }, decisionIcon("M2 2h12v12H2zM5 6h6M8 3v6M5 11h6"), "Review changes");
-  /**
-   * A GitLab merge request card's action, agreeing with what can load it (gitlab-access.ts, cardAction): Review changes,
-   * Connect GitLab (the Reviews page's GitLab section), or nothing beyond the link where Buzz cannot read GitLab.
-   */
-  function GitLabReviewAction({ link, open }: Readonly<{ link: ForgeLink; open(): void }>) {
-    const action = cardAction(useGitLabAccess());
-    if (action === "review") return reviewChanges(link, open);
-    if (action === "link") return null;
-    return h(rt.ReviewButton, { size: "sm", variant: "subtle", "aria-label": "Connect GitLab to review " + reviewRef(link),
-      onClick: () => { void openGitLabSection(); } }, "Connect GitLab");
-  }
 
   function ReviewMessageActivity({ session, scope, channelId, threadRootId, message, open }: AccessoryProps) {
     const thread = threadRootId || message?.threadRootId || message?.id;
@@ -118,21 +121,17 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
       return () => { live = false; };
     }, [intent]);
     if (seen?.intent === intent && seen.links) return seen.links.map(link =>
-      h(link.name === "GitLab" ? ComposerGitLabLink : ComposerLink, { key: link.url, link, open: () =>
+      h(ComposerLink, { key: link.url, link, open: () =>
         ctx.panels?.requestOpen ? ctx.panels.requestOpen({ target: providerTarget(link), channelId, rootId: threadRootId }) :
         props.open?.(providerTarget(link)) }));
     // A thread is seen only for a thread root with an event id, and without links it is seen with its anchor.
     return seen?.intent === intent && isHex64(threadRootId) && seen.anchor ? h(BoundReviewCard, { ...props, threadRootId, anchor: seen.anchor }) : null;
   }
   type ComposerLinkProps = Readonly<{ link: ForgeLink; open(): void }>;
-  const ComposerLink = ({ link, open }: ComposerLinkProps) =>
-    h(rt.ReviewButton, { size: "sm", variant: "subtle", onClick: open }, "Review " + reviewRef(link));
-  /** The composer card's button for a GitLab link, as the link card decides it. */
-  function ComposerGitLabLink({ link, open }: ComposerLinkProps) {
-    const action = cardAction(useGitLabAccess());
-    if (action === "review") return h(ComposerLink, { link, open });
-    if (action === "link") return null;
-    return h(rt.ReviewButton, { size: "sm", variant: "subtle", onClick: () => { void openGitLabSection(); } }, "Connect GitLab to review " + reviewRef(link));
+  /** The composer card's button for a link, shown as the link card shows Review changes; nothing otherwise. */
+  function ComposerLink({ link, open }: ComposerLinkProps) {
+    if (cardAction(useGitLabAccess(), link.name) !== "review") return null;
+    return h(rt.ReviewButton, { size: "sm", variant: "subtle", onClick: open }, "Review " + reviewRef(link));
   }
   type BoundReviewCardProps = AccessoryProps & Readonly<{ threadRootId: string; anchor: SignedEvent }>;
   function BoundReviewCard({ session, scope, channelId, threadRootId, anchor, open }: BoundReviewCardProps) {
