@@ -18,8 +18,10 @@ export function threadTarget(session: Pick<RelaySession, "viewer">, scope: strin
   if (!isHex64(session.viewer) || !scope?.endsWith(":" + session.viewer)) throw new Error("Reconnect to this community to open its review thread.");
   const communityOrigin = scope.slice(0, -(session.viewer.length + 1));
   return { version: 1, kind: "conversation", scope: { communityOrigin, viewer: session.viewer },
-    channelId: channel, threadRootId: thread, messageId: thread, context: "channel",
-    ...(view ? { detail: { target: THREAD_PANEL + reviewId + (view === "visual" ? "/visual" : ""), rootId: thread } } : {}) };
+    channelId: channel, threadRootId: thread, messageId: thread,
+    // Match Buzz's message deep link. A channel-context detail can select the
+    // timeline alone when the requested message is itself the root.
+    ...(view ? { context: "channel", detail: { target: THREAD_PANEL + reviewId + (view === "visual" ? "/visual" : ""), rootId: thread } } : { messageLink: true }) };
 }
 
 type OpenThreadProps = Readonly<{
@@ -142,8 +144,7 @@ export function createThreadViews(rt: ReviewRuntime, { Workspace }: WorkspaceVie
     // Keep the verified review on the page and let Channels own its conversation.
     if (NativeWorkspace && navigation(ctx)?.open) return h(Workspace, {
       ...props, threadId: anchor.id,
-      threadAction: h(OpenThreadButton, { session, scope, channel: model.channelId, thread: anchor.id,
-        reviewId: model.id, view: initialView ?? "changes" },
+      threadAction: h(OpenThreadButton, { session, scope, channel: model.channelId, thread: anchor.id },
         rt.decisionIcon("M2 3h12v8H7l-4 3v-3H2zM5 6h6M5 8h4"), "Open thread"),
     });
     const detail = THREAD_PANEL + model.id + (initialView === "visual" ? "/visual" : "");

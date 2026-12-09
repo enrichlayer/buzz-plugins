@@ -243,7 +243,10 @@ test("a linked Artifacts review opens its files even when Buzz mounts an empty c
   assert.ok(document.querySelector('[aria-label="Diff for src/parse.js"]'));
   const thread = present(document.querySelector<HTMLAnchorElement>(".el-review-thread-link"));
   await act(() => thread.click());
-  assert.equal(untyped<{ threadRootId: string }>(registered.opened[0]).threadRootId, anchor.id);
+  assert.deepEqual(registered.opened[0], {
+    version: 1, kind: "conversation", scope: { communityOrigin: "https://example.invalid", viewer: VIEWER },
+    channelId: CHANNEL, threadRootId: anchor.id, messageId: anchor.id, messageLink: true,
+  });
   const click = async (selector: string) => act(() => present(document.querySelector<HTMLElement>(selector)).click());
   await click('[aria-label="Comment on new line 2"]');
   const note = present(document.querySelector<HTMLTextAreaElement>(".el-review-line textarea"));
