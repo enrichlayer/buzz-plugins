@@ -53,25 +53,42 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
   const { ctx, React, h, gitlab } = rt;
   const { useEffect, useState } = React;
 
+  /**
+   * The last review each panel loaded this session, by viewer and link, newest last: reopening a review draws it at
+   * once from here while the panel checks the provider for anything new. Kept in memory only (a diff can be megabytes),
+   * and only the last few.
+   */
+  const loaded = new Map<string, LoadedReview>();
+  const CACHED_REVIEWS = 8;
+  const cacheKey = (viewer: string | undefined, url: string) => (viewer ?? "") + " " + url;
+  function remember(key: string, review: LoadedReview) {
+    loaded.delete(key);
+    loaded.set(key, review);
+    for (const old of loaded.keys()) { if (loaded.size <= CACHED_REVIEWS) break; loaded.delete(old); }
+  }
+  /** Reasons a check that failed leaves the copy already shown in place: GitLab was not reached, access is unchanged. */
+  const TRANSIENT: readonly GitLabReason[] = ["network", "server", "rate-limited"];
+
   /** A GitLab read with the person's own access: the CLI when signed in, else the token; a signed-out CLI falls back. */
-  async function readDirect(link: ForgeLink): Promise<LoadedReview> {
+  async function readDirect(link: ForgeLink, previous?: LoadedReview): Promise<LoadedReview> {
     const access = await gitlab.ready();
     const api = gitlab.reader();
     if (!api) throw new GitLabRefusal(access.glab.state === "desktop-only" ? "desktop-only" : access.token === "rejected" ? "rejected" : "not-connected");
     try {
-      return await readWith(api, link);
+      return await readWith(api, link, previous);
     } catch (cause) {
       if (!isGitLabRefusal(cause) || api.kind !== "glab") throw cause;
       gitlab.glabRefused(cause.reason);
       const token = gitlab.tokenReader();
       if (!token || !["signed-out", "missing"].includes(cause.reason)) throw cause;
-      return readWith(token, link);
+      return readWith(token, link, previous);
     }
   }
   /** One read; GitLab rejecting the saved token is recorded, so no card offers it again until it is replaced. */
-  async function readWith(api: GitLabTransport, link: ForgeLink): Promise<LoadedReview> {
+  async function readWith(api: GitLabTransport, link: ForgeLink, previous?: LoadedReview): Promise<LoadedReview> {
     try {
-      return await readGitLabReview(api, link);
+      // A copy read the same way at the same revision lends its diff; discussions are always read again.
+      return await readGitLabReview(api, link, undefined, previous?.via === api.kind ? previous : undefined);
     } catch (cause) {
       if (api.kind === "token" && isGitLabRefusal(cause) && cause.reason === "rejected") gitlab.tokenRejected();
       throw cause;
@@ -83,7 +100,7 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
    * post); when it refuses or is absent, to gitlab.com directly. Nothing else changes from before.
    */
   type LoadRequest = ProviderAction & Readonly<{ viewer: string | undefined; url: string; version?: string | undefined }>;
-  async function load(link: ForgeLink, request: LoadRequest): Promise<LoadedReview> {
+  async function load(link: ForgeLink, request: LoadRequest, previous?: LoadedReview): Promise<LoadedReview> {
     if (link.name === "GitHub") {
       // Only the helper reads GitHub; without it the panel says so calmly, as the card offers no button then.
       const access = await gitlab.ready();
@@ -100,15 +117,24 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
         if (!gitlab.reader() && !gitlab.tokenReader()) throw cause;
       }
     }
-    return readDirect(link);
+    return readDirect(link, previous);
   }
 
-  function ProviderReview({ link, viewer, close, fromChannel }: Readonly<{ fromChannel: boolean; link: ForgeLink; viewer: string | undefined; close(): void }>) {
+  /** `hold`: draw what was shown before, but ask the provider nothing yet (the link's message is being checked again). */
+  function ProviderReview({ link, viewer, close, fromChannel, hold = false }: Readonly<{ fromChannel: boolean; link: ForgeLink; viewer: string | undefined; close(): void; hold?: boolean }>) {
     const { name, url } = link;
-    const [data, setData] = useState<LoadedReview | null>(null);
+    const key = cacheKey(viewer, url);
+    // What this panel showed last time it was open, drawn in the first frame; the first read checks it is still current.
+    const [data, setLoaded] = useState<LoadedReview | null>(() => loaded.get(key) ?? null);
+    const setData = (next: LoadedReview | null) => {
+      if (next) remember(key, next); else loaded.delete(key);
+      setLoaded(next);
+    };
+    const shown = React.useRef(data);
+    shown.current = data;
     const [connect, setConnect] = useState(false);
     const [busy, setBusy] = useState(false);
-    const [notice, setNotice] = useState("");
+    const [notice, setNotice] = useState(() => hold && !loaded.has(cacheKey(viewer, url)) ? "Loading " + name + "…" : "");
     const [reply, setReply] = useState<string | null>(null);
     const [path, setPath] = useState("");
     const [anchor, setAnchor] = useState<Readonly<{ path: string; side: "old" | "new"; line: number; head: string }> | null>(null);
@@ -139,15 +165,24 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
       if (running.current) return false;
       running.current = true;
       setBusy(true);
-      setNotice(input.action === "read" ? "Loading " + name + "…" : "Pending confirmation from " + name + "…");
+      // With a copy on screen a read is a check for anything new, not a load: the copy stays readable meanwhile.
+      const current = shown.current;
+      setNotice(input.action !== "read" ? "Pending confirmation from " + name + "…" :
+        current ? "Checking " + name + " for updates…" : "Loading " + name + "…");
       setConnect(false);
       try {
-        const snapshot = await load(link, { viewer, url, version: data?.version, ...input });
+        const snapshot = await load(link, { viewer, url, version: current?.version, ...input }, current ?? undefined);
         if (snapshot.url !== url || !snapshot.version) throw new Error("Provider returned a different review.");
         setData(snapshot);
-        setNotice(input.action === "read" ? "" : "Confirmed on " + name);
+        setNotice(input.action !== "read" ? "Confirmed on " + name :
+          current && snapshot.version !== current.version ? "Updated: " + name + " has a new revision since you last looked." : "");
         return true;
       } catch (e) {
+        if (input.action === "read" && current && isGitLabRefusal(e) && TRANSIENT.includes(e.reason)) {
+          // GitLab was not reached: keep the copy, and say it may be out of date.
+          setNotice(e.message + " Showing what was loaded before.");
+          return false;
+        }
         if (input.action === "read") setData(null);
         if (e instanceof NoReader) {
           setNotice(e.message);
@@ -170,15 +205,15 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
         setBusy(false);
       }
     }
-    useEffect(() => { void submit(); }, []);
+    useEffect(() => { if (!hold) void submit(); }, [hold]);
     useEffect(() => {
-      if (!data) return;
+      if (!data || hold) return;
       let live = true, checking = false;
       const timer = setInterval(async () => {
         if (document.hidden || running.current || checking) return;
         checking = true;
         try {
-          const next = await load(link, { viewer, url, action:"read" });
+          const next = await load(link, { viewer, url, action:"read" }, data);
           if (!live || running.current || next.url !== url) return;
           if (next.version !== data.version) setNotice("Revision changed. Copy any draft and refresh before posting.");
           else setData(next);
@@ -187,7 +222,7 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
         } finally { checking = false; }
       }, 180000);
       return () => { live = false; clearInterval(timer); };
-    }, [data]);
+    }, [data, hold]);
     const file = data?.files.find(f => f.path === path) ?? data?.files[0];
     const button = (text: string, action: () => void, icon?: string) => h(rt.ReviewButton,
       { size: "sm", variant: "subtle", disabled: busy, onClick: action }, icon && rt.decisionIcon(icon), text);

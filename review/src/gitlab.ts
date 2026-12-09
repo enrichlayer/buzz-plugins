@@ -240,9 +240,11 @@ export type GitLabSnapshot = ProviderReview & Readonly<{
 
 /**
  * Reads a GitLab merge request as the helper's `read` does: the account, the merge request at one revision, its
- * changes and its discussions, then the revision again (a change while reading refuses). Writes nothing.
+ * changes and its discussions, then the revision again (a change while reading refuses). Writes nothing. With a
+ * `previous` snapshot at the same revision, its changes are reused rather than read again.
  */
-export async function readGitLabReview(api: GitLabTransport, link: ForgeLink, signal?: AbortSignal): Promise<GitLabSnapshot> {
+export async function readGitLabReview(api: GitLabTransport, link: ForgeLink, signal?: AbortSignal,
+  previous?: Pick<ProviderReview, "version" | "files">): Promise<GitLabSnapshot> {
   if (link.name !== "GitLab") throw new Error("Reviews reads only GitLab merge requests this way.");
   const { url, repo, number } = link;
   const base = "projects/" + encodeURIComponent(repo) + "/merge_requests/" + number;
@@ -259,8 +261,12 @@ export async function readGitLabReview(api: GitLabTransport, link: ForgeLink, si
     return { mr, head, refs, version };
   }
   const { mr, head, refs, version } = await revision();
-  const [raw, threads] = await Promise.all([pages(api, base + "/diffs", signal), pages(api, base + "/discussions", signal).then(gitlabThreads)]);
-  const files = raw.map(fileModel);
+  // The diff is fixed by the revision: when `previous` was read at this same version, its files are reused and only the
+  // discussions (which change without a new revision) are read again.
+  const same = previous?.version === version;
+  const [files, threads] = await Promise.all([
+    same ? previous.files : pages(api, base + "/diffs", signal).then(raw => raw.map(fileModel)),
+    pages(api, base + "/discussions", signal).then(gitlabThreads)]);
   if ((await revision()).version !== version) throw new GitLabRefusal("changed");
   const discussions: ProviderDiscussion[] = await Promise.all(threads.map(async d => ({ ...d, version: await sha256(JSON.stringify(d)) })));
   const reviewers = Array.isArray(mr.reviewers) ? mr.reviewers.map(r => isPlainObject(r) ? text(r.username) ?? text(r.login) : undefined) : [];

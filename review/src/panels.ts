@@ -79,21 +79,34 @@ export function createPanels(rt: ReviewRuntime, { Workspace, ProviderReview, use
           } catch (cause) { setError(errorText(cause)); }
         } }));
   }
+  /**
+   * Links this session already checked and opened, by account, conversation, thread and target: reopening one draws the
+   * review at once while the message is checked again, and a check that now refuses replaces it.
+   */
+  const verified = new Map<string, LinkCheck>();
   function ProviderPanel({ target, context, close }: PanelProps) {
     const { connection, session } = useConnection();
     // A channel preview has a message id but Buzz only supplies rootId in a thread.
     const messageId = /^enrichlayer\.review:provider:([0-9a-f]{64}):/.exec(target ?? "")?.[1];
     const channel = context?.channelId, rootId = context?.rootId;
+    const place = JSON.stringify([connection.scope, session?.viewer, channel, rootId, target]);
     const intent = React.useMemo(() => ({}), [session, connection.scope, channel, rootId, target]);
     const [checked, setChecked] = useState<Readonly<{ intent: object; check: LinkCheck }> | undefined>(undefined);
     useReviewStyles();
     useEffect(() => {
       let live = true;
       if (session && typeof target === "string")
-        checkProviderTarget(session, target, { channelId: channel, rootId }).then(check => { if (live) setChecked({ intent, check }); });
+        checkProviderTarget(session, target, { channelId: channel, rootId }).then(check => {
+          if (check.verified) verified.set(place, check); else verified.delete(place);
+          if (live) setChecked({ intent, check });
+        });
       return () => { live = false; };
     }, [intent]);
     if (messageId && !channel) return h("p", { role: "alert" }, refusalText("no-channel"));
+    const earlier = session ? verified.get(place) : undefined;
+    if (earlier?.verified && checked?.intent !== intent)
+      // Drawn from what it showed before, asking the provider nothing until the message check passes again.
+      return h(ProviderReview, { key: target, fromChannel: !rootId, link: earlier.link, viewer: session?.viewer, close, hold: true });
     if (!session || checked?.intent !== intent) return h("p", null, "Checking the review thread…");
     const { check } = checked;
     return check.verified ? h(ProviderReview, { key: target, fromChannel: !rootId, link: check.link, viewer: session.viewer, close }) :

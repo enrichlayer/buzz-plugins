@@ -524,3 +524,50 @@ test("the Reviews page says a rejected token was rejected, and replacing it brin
   assert.ok(view.buttons().includes("Review changes"));
   await view.close();
 });
+
+test("reopening a merge request draws the last copy at once, then reads only what can change at the same revision", async () => {
+  const base = "projects/example-group%2Fsub%2Fproject/merge_requests/42";
+  const discussions = base + "/discussions?per_page=100&page=1";
+  const answers: Record<string, unknown> = { ...fixture.answers };
+  const fake = fakeHost({ answers });
+  let Panel: ComponentType<Record<string, unknown>> = () => null;
+  const view = await draw(fake.value, r => { Panel = panel(r).component; return { id: "first", component: Panel }; }, panelProps);
+  assert.match(view.text(), /Parse <b>dates<\/b> safely/);
+  await act(() => view.root.render(null));
+  // A reply arrives on GitLab while the panel is closed.
+  const rows = present(fixture.answers[discussions] as readonly object[]);
+  answers[discussions] = [...rows, { id: "d9", individual_note: false, notes: [{ id: 99, body: "Fresh question", author: { id: 102, username: "author" } }] }];
+  const asked = fake.calls.length;
+  // The first frame of the reopened panel already shows the review.
+  let firstFrame = "";
+  const First = () => { React.useLayoutEffect(() => { firstFrame ||= document.querySelector("h1")?.textContent ?? "(none)"; }); return null; };
+  await act(() => view.root.render(React.createElement(React.Fragment, null, React.createElement(Panel, panelProps), React.createElement(First))));
+  assert.equal(firstFrame, "Parse <b>dates</b> safely");
+  for (let i = 0; i < 8; i++) await act(() => new Promise(resolve => setTimeout(resolve, 5)));
+  // The new discussion shows; the diff, fixed by the unchanged revision, was not read again.
+  assert.match(view.text(), /Discussions · 4/);
+  assert.match(view.text(), /Fresh question/);
+  const again = fake.calls.slice(asked).map(c => c.args[0]);
+  assert.ok(again.includes(discussions));
+  assert.ok(!again.some(path => path.includes("/diffs")), again.join(", "));
+  await view.close();
+});
+
+test("a reopened review stays readable when GitLab cannot be reached, and says so", async () => {
+  let offline = false;
+  const fake = fakeHost({ glab: "missing", request: async (input) => {
+    if (offline) throw new Error("connection refused");
+    const path = input.url.replace("https://gitlab.com/api/v4/", "");
+    return path in fixture.answers ? { status: 200, body: JSON.stringify(fixture.answers[path]) } : { status: 404, body: "{}" };
+  } });
+  let Panel: ComponentType<Record<string, unknown>> = () => null;
+  const view = await draw(fake.value, r => { Panel = panel(r).component; return { id: "first", component: Panel }; }, panelProps, saveToken);
+  assert.match(view.text(), /Parse <b>dates<\/b> safely/);
+  await act(() => view.root.render(null));
+  offline = true;
+  await act(() => view.root.render(React.createElement(Panel, panelProps)));
+  for (let i = 0; i < 8; i++) await act(() => new Promise(resolve => setTimeout(resolve, 5)));
+  assert.match(view.text(), /Parse <b>dates<\/b> safely/);
+  assert.match(view.text(), /Could not reach GitLab\. Check your connection, then refresh\. Showing what was loaded before\./);
+  await view.close();
+});

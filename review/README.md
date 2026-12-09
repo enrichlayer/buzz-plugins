@@ -27,6 +27,10 @@ apart. Select one to open it.
   it is installed and signed in to gitlab.com, otherwise the GitLab token saved on the Reviews page. The panel says
   which one it used and that it is read-only. The desktop review helper, when installed, still reads GitLab first and
   is the only way to post; it alone reads GitHub pull requests.
+- Reopening a merge request or pull request you already opened in this Buzz session shows it at once, as you last saw
+  it, while the panel checks for anything new: at the same revision only its discussions are read again, and a new
+  revision replaces the copy and says so. When GitLab cannot be reached the copy stays, marked as loaded before. The
+  copy is kept in memory only (the last eight) and is read again after Buzz restarts.
 - **Review changes** appears only once something can read the link: for GitLab the GitLab CLI signed in, a token
   GitLab has not rejected, or the helper; for GitHub the helper. Otherwise, while the first check runs, on the web,
   and after GitLab rejects the saved token, the preview is a plain link card (its label and reference) that opens the
