@@ -2,11 +2,12 @@
 // reviews requested from you.
 import { REVIEW_PANEL_ROUTE, isHex64 } from "./constants";
 import {
-  channelTag, readReviewById, readReviewDecisionFeed, readTopLevelMessage, resolveReviewThread, type DecisionFeedSnapshot,
+  channelTag, readReviewById, readReviewDecisionFeed, resolveReviewThread, type DecisionFeedSnapshot,
 } from "./discovery";
 import { tag } from "./events";
 import { navigation, type DecisionFeedProps, type PanelProps } from "./host";
-import { providerLinks, providerTarget, type ForgeLink } from "./provider";
+import { reviewRef, type ForgeLink } from "./provider";
+import { checkProviderTarget, type LinkCheck, type LinkRefusal } from "./provider-link";
 import type { ProviderReviewViews } from "./provider-review";
 import { EMPTY_ARTIFACT_SNAPSHOT, emptyArtifactSnapshot, noopArtifactSubscribe, type RelayHooks } from "./relay-hooks";
 import type { ReviewRuntime } from "./runtime";
@@ -15,6 +16,20 @@ import { errorText } from "./standard/errors";
 import { threadTarget } from "./thread";
 import type { RelaySession, SignedEvent } from "./types";
 import type { WorkspaceViews } from "./workspace";
+
+/** What the provider panel says when it does not open a link: what happened, and what the person can do. */
+export function refusalText(refusal: LinkRefusal, link?: ForgeLink) {
+  switch (refusal) {
+    case "no-channel": return "Open this review from its channel or discussion thread.";
+    case "no-message": return "Open this review from the message that links it.";
+    case "unreadable": return "Reviews could not read this message from the relay, so it could not check the link. Check your connection, then choose Review changes again.";
+    case "missing-message": return "Reviews could not find this message in this channel. It may have been deleted, or you may no longer have access to it.";
+    case "missing-thread": return "Reviews could not find the thread this reply belongs to in this channel.";
+    case "other-thread": return "This message is not in the thread this review was opened from. Choose Review changes on the message itself.";
+    case "missing-link": return (link ? "This message does not link to " + reviewRef(link) : "This message does not contain this link") +
+      ", so Reviews will not open it. If the message was edited, use the link it shows now.";
+  }
+}
 
 /** What this module draws with from the other modules. */
 type PanelParts = Pick<WorkspaceViews & ProviderReviewViews & RelayHooks, "Workspace" | "ProviderReview" | "useArtifactEvents" | "useServiceKeys">;
@@ -68,24 +83,21 @@ export function createPanels(rt: ReviewRuntime, { Workspace, ProviderReview, use
     const { connection, session } = useConnection();
     // A channel preview has a message id but Buzz only supplies rootId in a thread.
     const messageId = /^enrichlayer\.review:provider:([0-9a-f]{64}):/.exec(target ?? "")?.[1];
-    const channel = context?.channelId, thread = context?.rootId ?? messageId;
-    const intent = React.useMemo(() => ({}), [session, connection.scope, channel, thread, target]);
-    const [verified, setVerified] = useState<Readonly<{ intent: object; link?: ForgeLink | undefined }> | null>(null);
+    const channel = context?.channelId, rootId = context?.rootId;
+    const intent = React.useMemo(() => ({}), [session, connection.scope, channel, rootId, target]);
+    const [checked, setChecked] = useState<Readonly<{ intent: object; check: LinkCheck }> | undefined>(undefined);
     useReviewStyles();
     useEffect(() => {
       let live = true;
-      if (session && channel && isHex64(thread)) {
-        readTopLevelMessage(session, channel, thread).then(root => {
-          const link = providerLinks(root).find(l => providerTarget(l, messageId) === target && (!messageId || messageId === root?.id));
-          if (live) setVerified({ intent, link });
-        }, () => { if (live) setVerified({ intent }); });
-      }
+      if (session && typeof target === "string")
+        checkProviderTarget(session, target, { channelId: channel, rootId }).then(check => { if (live) setChecked({ intent, check }); });
       return () => { live = false; };
     }, [intent]);
-    if (messageId && !channel) return h("p", { role: "alert" }, "Open this review from its channel or discussion thread.");
-    if (!session || verified?.intent !== intent) return h("p", null, "Checking the review thread…");
-    return verified.link ? h(ProviderReview, { key: target, fromChannel: !context?.rootId, link: verified.link, viewer: session.viewer, close }) :
-      h("p", { role: "alert" }, "This review link could not be verified in this thread.");
+    if (messageId && !channel) return h("p", { role: "alert" }, refusalText("no-channel"));
+    if (!session || checked?.intent !== intent) return h("p", null, "Checking the review thread…");
+    const { check } = checked;
+    return check.verified ? h(ProviderReview, { key: target, fromChannel: !rootId, link: check.link, viewer: session.viewer, close }) :
+      h("p", { role: "alert" }, refusalText(check.refusal, check.link));
   }
 
   /** A session's channel list (without a status on Buzz versions before it), or the empty stand-in without a session. */

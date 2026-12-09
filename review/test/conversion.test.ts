@@ -132,8 +132,8 @@ test("the module exports the same names", () => {
   assert.deepEqual(Object.keys(plugin).sort(), [
     "CHANGE_STATUS_TYPE", "REVIEW_OPEN_LABEL", "REVIEW_PROTOCOL", "SERVICE_CONFIG_STORAGE", "SERVICE_CONFIG_TYPE",
     "SERVICE_KEYS", "SERVICE_KEY_CHANNEL", "SERVICE_ROOT_KEYS", "VERSION", "apply", "bundleVerdict", "bundleVerdictInput",
-    "canResolveThread", "computeDiffIdentity", "diffHunkEpochs", "discoverReviewPage", "discoverReviews", "forgeLink",
-    "hasOpaqueBinaryChange", "inject", "loadLocalDiff", "loadReviewDiff", "markFileViewed", "mergeRequestInput",
+    "canResolveThread", "checkProviderTarget", "computeDiffIdentity", "diffHunkEpochs", "discoverReviewPage", "discoverReviews", "forgeLink",
+    "hasOpaqueBinaryChange", "inject", "loadLocalDiff", "loadReviewDiff", "markFileViewed", "mergeRequestInput", "messageLinks",
     "parseBundle", "parseChangeStatus", "parseDiff", "parseReviewOpen", "readConfirmedReviews", "readReviewById",
     "readReviewDecisionFeed", "resolveReviewThread", "reviewActors", "reviewEventInput", "reviewFindings", "reviewModel",
     "reviewOpenCommand", "reviewOpenInput", "reviewOpenSatisfied", "reviewRequestInput", "reviewRoute",

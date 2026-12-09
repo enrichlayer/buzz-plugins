@@ -2,7 +2,6 @@
 // `enrichlayer-review-provider`), and hosted diffs it reads from an Artifacts clone.
 import { MAX_DIFF } from "./constants";
 import { loadLocalDiff } from "./diff-source";
-import { truthy } from "./guards";
 import { spawns, type ReviewHost } from "./host";
 import type { DiffLine, SignedEvent } from "./types";
 
@@ -74,8 +73,36 @@ export function providerTarget(link: ForgeLink, messageId?: string) {
 export function reviewRef(link: ForgeLink) {
   return link.repo + (link.name === "GitHub" ? "#" : "!") + link.number;
 }
+// Where Buzz's Markdown finds a link, as micromark's GFM autolink literal does (previousProtocol, tokenizePath): it
+// starts after anything but a letter and runs to whitespace or `<`. It also ends at `]`, which no canonical link
+// holds, so `[text](url)` gives its destination; `<url>` gives its link once the `>` is trimmed. After a backtick it
+// is code and after `[` a link's text, both of which Buzz draws as text.
+const WRITTEN_LINK = /(?<![A-Za-z`[])https:\/\/[^\s<\]]+/g;
+/** A written link without what GFM leaves out after it (tokenizeTrail): `!"')*,.:;?_~`, `&name;` and an unbalanced `)`; and `>`. */
+function trimWrittenLink(text: string) {
+  let link = text;
+  for (;;) {
+    if (/[!"'*,.:;?_~>]$/.test(link)) link = link.slice(0, -1);
+    else if (/&[A-Za-z]+;$/.test(link)) link = link.replace(/&[A-Za-z]+;$/, "");
+    else if (link.endsWith(")") && link.split("(").length < link.split(")").length) link = link.slice(0, -1);
+    else return link;
+  }
+}
+/**
+ * The canonical merge request and pull request links a message's text writes, once each, in order: bare (with the
+ * punctuation after them left out), as `<url>`, or as the destination of `[text](url)`. Each must still be a whole
+ * canonical link (forgeLink); a link inside another link's text is never one.
+ */
+export function messageLinks(text: string): ForgeLink[] {
+  const links = new Map<string, ForgeLink>();
+  for (const [written] of text.matchAll(WRITTEN_LINK)) {
+    const link = forgeLink(trimWrittenLink(written));
+    if (link && !links.has(link.url)) links.set(link.url, link);
+  }
+  return [...links.values()];
+}
 export function providerLinks(root: SignedEvent | null | undefined) {
-  return [...new Set((root?.content ?? "").split(/\s+/))].map(forgeLink).filter(truthy).slice(0, 12);
+  return messageLinks(root?.content ?? "").slice(0, 12);
 }
 export function displayBody(body: string) { return body.replace(/\n\n<!-- buzz-review:[a-f0-9]{64}(?::[a-f0-9]{40})? -->$/, ""); }
 

@@ -78,7 +78,9 @@ for (const [state, connection] of [
       ["thread-review", { target: `enrichlayer.review:thread/${ROOT_ID}`, close: () => {} }, /Open the review from its discussion thread\./],
       ["provider-review", contractProps("enrichlayer.review:provider:" + LINK, linkMessage.id),
         state === "ready" ? /^Back to threadRefreshOpen in GitLabThe review helper requires the desktop host\./ : /^Checking the review thread…$/],
-      ["provider-review", { target: "enrichlayer.review:provider:" + LINK, close: () => {} }, /^Checking the review thread…$/],
+      // Without a channel there is no message to check the link in, and the panel says where to open it from.
+      ["provider-review", { target: "enrichlayer.review:provider:" + LINK, close: () => {} },
+        state === "ready" ? /^Open this review from its channel or discussion thread\.$/ : /^Checking the review thread…$/],
       // Only Deck draws the feed: opened by Buzz, with none of Deck's props, it draws nothing and reads nothing.
       ["decision-feed", contractProps("enrichlayer.review:decision-feed"), /^$/],
     ];
@@ -146,7 +148,7 @@ test("channel cards open only the provider link verified in the original message
       assert.ok(target.endsWith(url));
       await act(() => root.render(React.createElement(panel("provider-review"), contractProps(target))));
       await settle();
-      assert.match(present(text()), url === LINK ? /requires the desktop host/ : /could not be verified/);
+      assert.match(present(text()), url === LINK ? /requires the desktop host/ : /^This message does not link to enrichlayer\/mcp-server#6, so Reviews will not open it\./);
     }
   } finally {
     await act(() => root.unmount());

@@ -7,7 +7,8 @@ import { navigation, panels, type AccessoryProps } from "./host";
 import { reviewModel } from "./model";
 import type { TargetOpener } from "@buzz/author";
 import type { LinkPreviewProps } from "./standard/host";
-import { forgeLink, providerLinks, providerTarget, reviewRef, type ForgeLink } from "./provider";
+import { forgeLink, messageLinks, providerTarget, reviewRef, type ForgeLink } from "./provider";
+import { readShownMessage } from "./provider-link";
 import type { RelayHooks } from "./relay-hooks";
 import { parseReviewOpen } from "./review-open";
 import type { ReviewRuntime } from "./runtime";
@@ -91,10 +92,14 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
     useEffect(() => {
       if (!session || !isHex64(threadRootId)) return;
       let live = true;
-      readTopLevelMessage(session, channelId, threadRootId).then((anchor) => {
+      readTopLevelMessage(session, channelId, threadRootId).then(async (anchor) => {
         if (live && anchor && (parseReviewOpen(anchor, channelId) || roles(anchor).includes(REVIEW_THREAD))) setSeen({ intent, anchor });
-        else if (live && anchor) setSeen({ intent, links: providerLinks(anchor) });
-      }, () => {});
+        // The links the root shows, after its author's latest edit, as the provider panel checks them.
+        else if (live && anchor) {
+          const shown = await readShownMessage(session, channelId, threadRootId);
+          if (live && shown) setSeen({ intent, links: messageLinks(shown.text).slice(0, 12) });
+        }
+      }).catch(() => {});
       return () => { live = false; };
     }, [intent]);
     if (seen?.intent === intent && seen.links) return seen.links.map(link =>

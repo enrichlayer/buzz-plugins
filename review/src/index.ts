@@ -36,7 +36,8 @@ export {
   reviewRoute, reviewThreadInput, reviewsInThread, verifyReviewConversation,
 } from "./discovery";
 export { canResolveThread, mergeRequestInput, reviewActors, reviewEventInput, reviewModel, reviewRequestInput } from "./model";
-export { forgeLink, loadReviewDiff, reviewFindings } from "./provider";
+export { forgeLink, loadReviewDiff, messageLinks, reviewFindings } from "./provider";
+export { checkProviderTarget } from "./provider-link";
 export { REVIEW_OPEN_LABEL, parseReviewOpen, reviewOpenCommand, reviewOpenInput, reviewOpenSatisfied } from "./review-open";
 export {
   CHANGE_STATUS_TYPE, SERVICE_CONFIG_STORAGE, SERVICE_CONFIG_TYPE, SERVICE_KEYS, SERVICE_KEY_CHANNEL, SERVICE_ROOT_KEYS,

@@ -19,8 +19,10 @@ apart. Select one to open it.
 
 - **Artifacts** marks reviews with a hosted clone. Open **Inspect change** to load the hosted diff automatically.
   The source label shows **Artifacts** and the revision. You can also choose a local Git or JJ checkout and **Load diff**.
-- For a GitHub pull request or GitLab merge request posted as a standalone URL in a channel message, choose
-  **Review changes** on its preview. The desktop review helper checks your account and repository access.
+- For a GitHub pull request or GitLab merge request linked in a channel message or a reply (as a plain URL, `<url>` or
+  `[text](url)`), choose **Review changes** on its preview. The panel opens only a link the message shows now, in
+  that channel and thread, and otherwise says why. The desktop review helper checks your account and repository
+  access.
 - Use **+** beside a line to comment on it. **Reply**, **Resolve** and **Reopen** act on a discussion.
 - As a requested reviewer or the repository owner, write a summary and choose **Approve this head** or
   **Request changes**.
