@@ -9,10 +9,9 @@
 // (hub/updater.sh, verbatim in manifest.json) with the hashes. It downloads the files again, refuses any whose
 // SHA-256 differs, runs buzzodz against our copy of the policy, then installs the policy in Buzz's app data
 // folder unless another organization's policy is there.
-// A Buzz version without its own buzzodz release yet runs the newest supported older one instead
-// (fallbackBuzzodzVersion: never a newer one, nothing below the catalog's fallbackFloor, nothing the catalog's
-// noFallback lists); its SHA256SUMS is checked the same way. Only when no buzzodz is usable is the person told
-// (unsupportedBuzzText).
+// Below MIN_BUZZ, or when the Buzz version cannot be read, nothing runs: EL Hub shows BELOW_MINIMUM_TEXT and
+// Update stays the path. A Buzz version without its own buzzodz release yet runs the newest supported older one
+// instead (fallbackBuzzodzVersion: never a newer one, never below MIN_BUZZ); its SHA256SUMS is checked the same way.
 
 export const SILENT_SIGNER = "2372a688a8aa4b246bad7df5eb91e22ebf39d18d764585cf7c72fc32b7cb2b3b";
 export const SILENT_SOURCE = "Enrich Layer";
@@ -27,12 +26,12 @@ export const SILENT_POLL_MS = 5 * 60 * 1000; // a policy check; buzzodz runs onl
 export const SILENT_SETTLE_MS = 5 * 1000; // after an applied run, how long Update waits for Buzz to reload the plugins
 export const SILENT_RUN_LIMIT_MS = 15 * 60 * 1000; // an updater process still running after this is abandoned (problem "hung"); silentUpdater never starts a second run meanwhile, and the updater's lock refuses one (exit 75)
 export const OTHER_COPY_MIN_MS = 15 * 1000; // a revision still unchanged this long after the run, at the next poll: another Buzz copy
-// The versions with a published buzzodz (README "Silent updates"): { supported: [versions], stable: newest
-// stable one, noFallback: [versions], fallbackFloor }, uploaded next to the policy by the buzzodz workflow.
-// Unsigned: it only picks which of our signed releases runs, and noFallback can only turn the fallback off.
+// The versions with a published buzzodz (README "Silent updates"): { supported: [versions] }, uploaded next to
+// the policy by the buzzodz workflow. Unsigned: it only picks which of our signed releases runs.
 export const BUZZ_VERSIONS_ASSET = "buzz-versions.json";
 export const BUZZ_DOWNLOAD = "github.com/block/buzz-app/releases/latest";
-export const BUZZ_PREVIEWS = "github.com/block/buzz-app/releases";
+/** The oldest Buzz EL Hub runs its updater on (README "Silent updates"); below it, Update is the path. */
+export const MIN_BUZZ = "1.0.14";
 export const SILENT_EXIT: Readonly<Partial<Record<number, string>> & Record<64 | 65 | 66 | 69 | 70 | 71 | 75 | 143, string>> = {
   64: "the updater refused its arguments", 65: "a download did not match its signed SHA-256", 66: "another organization's plugin policy is installed; updates applied, policy left alone",
   69: "download failed", 70: "buzzodz failed", 71: "could not write the policy to Buzz's app data folder", 75: "another update run is in progress", 143: "stopped",

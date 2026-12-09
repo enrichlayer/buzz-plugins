@@ -43,7 +43,8 @@ export function createSetMeUp({ hub, store, silent, updates, buzz }: HubApp) {
     const state = getState();
     return setupQueue({ rows, statuses: state.statuses, details: state.details, retired: state.retired });
   };
-  const currentSteps = () => allSteps().filter((step) => step.kind !== "update" || !updatesByItself(step.id));
+  // A plugin Buzz's review left as it was is not asked again here; its row still offers Update.
+  const currentSteps = () => allSteps().filter((step) => step.kind !== "update" || (!updatesByItself(step.id) && !silent.settledNow([step.id]).length));
 
   /** Waits until a retired plugin is gone, or the person chooses Continue or Stop. */
   function waitForRemoval(id: string) {

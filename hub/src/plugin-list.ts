@@ -3,7 +3,7 @@
 import type { HubApp } from "./runtime";
 import type { CatalogRow, Details, InstallStatus, PluginDetail, SilentRun, Statuses } from "./types";
 import { isMac } from "./approve";
-import { unsupportedBuzzText } from "./buzz-versions";
+import { BELOW_MINIMUM_TEXT } from "./buzz-versions";
 import { INSTALL_HINT, RETIRED } from "./catalog";
 import { actionIcon, button } from "./controls";
 import { isBehind } from "./page-state";
@@ -154,12 +154,12 @@ export function createPluginList({ hub, store, silent, updates, buzz }: HubApp) 
       onClick: () => { void updates.requestUpdates(ids, "all"); } }, running ? "Updating…" : `Update all (${ids.length})`);
   }
 
-  /** No updater for this Buzz version: an informational line above the plugin list (Update still works). */
+  /** A Buzz below MIN_BUZZ (or of unknown version): one line above the plugin list (Update still works). */
   function SilentNotice() {
     const last = silent.useLast();
     if (!last?.unsupported) return null;
     return h("div", { "data-el-notice": "", "data-el-section": "silent-updates", role: "group", "aria-label": "Automatic updates" },
-      h("p", { role: "status" }, unsupportedBuzzText(last.unsupported.version, last.unsupported.stable, last.unsupported.newest)));
+      h("p", { role: "status" }, BELOW_MINIMUM_TEXT));
   }
 
   /** Update all's status line, below the toolbar. Dismiss hides it. */

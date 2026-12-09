@@ -1,13 +1,12 @@
 import type { Host } from "@buzz/author";
-import type { BuzzVersions } from "./buzz-versions";
 import type { SilentResult, SilentRun, Version } from "./types";
 import { fetchRelease, isMac, parseApplyOutput, parseSums, silentProblem, updateOffer } from "./approve";
-import { buzzodzAsset, compareBuzzVersions, fallbackBuzzodzVersion, parseBuzzVersions, runningBuzzVersion } from "./buzz-versions";
+import { buzzodzAsset, fallbackBuzzodzVersion, meetsMinimum, parseBuzzVersions, runningBuzzVersion } from "./buzz-versions";
 import { SELF_ID, UPDATE_FAILED } from "./catalog";
 import { errText } from "./diagnostics";
 import { ageText } from "./format";
 import { bytesHex, sha256, verifyDetached } from "./signatures";
-import { BUZZ_VERSIONS_ASSET, POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_EXIT, SILENT_POLL_MS, SILENT_RUN_LIMIT_MS, SILENT_SETTLE_MS, SILENT_SIGNER, SILENT_SOURCE, SUMS_MARKER } from "./silent-constants";
+import { BUZZ_VERSIONS_ASSET, MIN_BUZZ, POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_EXIT, SILENT_POLL_MS, SILENT_RUN_LIMIT_MS, SILENT_SETTLE_MS, SILENT_SIGNER, SILENT_SOURCE, SUMS_MARKER } from "./silent-constants";
 import { sameRevision } from "./update-state";
 import { compareVersions, validAnyVersion, validSemver } from "./versions";
 import { isObject } from "./standard/json";
@@ -95,9 +94,11 @@ export interface UpdateRequestOutcome {
  * checks out: true ends the run there as "unchanged", with no buzzodz work (the 5-minute check). The
  * updater keeps its own copies on disk and downloads a file only when its signed SHA-256 differs. Resolves
  * { outcome: "applied" | "unchanged" | "skipped" | "failed", reason?, problem?, output?, policySha?, via? }; never
- * throws. via: the older Buzz version whose buzzodz ran because this Buzz version has no release (yet). A failed run without `unsupported` has a problem (see SILENT_PROBLEMS): "download" (GitHub could
- * not be reached or a file is missing), "signature" (a file failed its signature or SHA-256 check),
- * "version" (the Buzz version could not be read) or "updater" (the updater or buzzodz stopped).
+ * throws. via: the older Buzz version whose buzzodz ran because this Buzz version has no release (yet). On a Buzz
+ * below MIN_BUZZ, or one whose version cannot be read, only the policy is downloaded and checked, nothing runs:
+ * the run fails with `unsupported`. Any other failed run has a problem (see SILENT_PROBLEMS): "download" (GitHub could not be
+ * reached or a file is missing), "signature" (a file failed its signature or SHA-256 check), "pending" (the
+ * older buzzodz refused this newer Buzz until its own is published) or "updater" (the updater or buzzodz stopped).
  */
 export async function runSilentUpdate({ host, runtime = globalThis.window, nav = globalThis.navigator, log = () => {}, signer = SILENT_SIGNER, cache = {}, unchanged = () => false }: SilentRunInput): Promise<SilentResult> {
   // policySha once the policy checked out: a review that left a plugin as it was stays settled after a failed run.
@@ -113,16 +114,8 @@ export async function runSilentUpdate({ host, runtime = globalThis.window, nav =
     if (typeof host?.spawn !== "function" || typeof host?.runCommand !== "function" || typeof host?.request !== "function") return fail("this Buzz has no process host", "skipped");
     // Defined once host is known to have request (they run only from here on).
     const download = (url: string, what = (e: unknown) => errText(e)) => fetchRelease(host, url).catch((e: unknown) => { throw Object.assign(new Error(what(e)), { problem: "download" }); });
-    // The catalog of supported Buzz versions (parseBuzzVersions), or null when it cannot be read.
-    const catalog = () => fetchRelease(host, `${RELEASES}${POLICY_TAG}/${BUZZ_VERSIONS_ASSET}`).then(parseBuzzVersions).catch(() => null);
-    // No buzzodz EL Hub can use for this Buzz (a version we do not build, a build from source): silent updates are off.
-    const unsupportedRun = async (reason: string, buzzVersion: string, known?: BuzzVersions | null): Promise<SilentResult> => {
-      known ??= await catalog();
-      log(`failed: ${reason}`);
-      if (known) log(`supported Buzz versions: ${known.supported.join(", ") || "none listed"}`);
-      const newest = known?.supported.length ? [...known.supported].sort(compareBuzzVersions).at(-1) : null;
-      return { outcome: "failed", reason, buzzVersion, policySha, unsupported: { version: buzzVersion, stable: known?.stable ?? null, newest } };
-    };
+    // The catalog of supported Buzz versions (parseBuzzVersions), or undefined when it cannot be read.
+    const catalog = () => fetchRelease(host, `${RELEASES}${POLICY_TAG}/${BUZZ_VERSIONS_ASSET}`).then(parseBuzzVersions).catch(() => undefined);
     if (cache.signer !== signer) { for (const k of Object.keys(cache)) delete cache[k]; cache.signer = signer; }
     const policy = await download(`${RELEASES}${POLICY_TAG}/managed-plugins.json`, (e) => `policy: ${errText(e)}`);
     policySha = bytesHex(await sha256(policy));
@@ -138,34 +131,41 @@ export async function runSilentUpdate({ host, runtime = globalThis.window, nav =
       cache.policy = { sha256: policySha, sigSha };
     }
     verifiedSha = policySha;
-    if (unchanged({ policySha })) return { outcome: "unchanged", policySha };
+    // Below MIN_BUZZ (or unreadable, or not a release version): no updater runs and no buzzodz is downloaded;
+    // Update is the path. After the policy check, so a settled review (keyed by its SHA-256) stays settled.
     cache.version ??= await runningBuzzVersion(runtime);
-    cache.machine ??= await host.runCommand("machine");
     const version = cache.version;
+    const shown = typeof version === "string" ? version.trim().slice(0, 40) : undefined;
+    if (!meetsMinimum(version)) {
+      delete cache.version;
+      const reason = `automatic updates need Buzz ${MIN_BUZZ} or newer (Buzz ${shown ?? "version unreadable"})`;
+      log(`failed: ${reason}`);
+      return { outcome: "failed", reason, policySha, unsupported: shown ? { version: shown } : {} };
+    }
+    if (unchanged({ policySha })) return { outcome: "unchanged", policySha };
+    cache.machine ??= await host.runCommand("machine");
     let asset = buzzodzAsset(version, cache.machine);
     if (!asset) {
-      const known = buzzodzAsset(String(version ?? "").replace(/\+.*$/, ""), cache.machine);
-      delete cache.version; delete cache.machine;
-      // A readable version EL Hub builds no updater for (1.0.11+build): the same as a version without a release.
-      if (known && typeof version === "string") return unsupportedRun(`no buzzodz for Buzz ${version.trim()} (build metadata)`, version.trim());
-      return fail(`unknown Buzz version or machine (${String(version ?? "unreadable").trim().slice(0, 40)})`, "failed", version ? "stuck" : "version");
+      const machine = String(cache.machine ?? "unreadable").trim().slice(0, 40);
+      delete cache.machine;
+      return fail(`unknown machine (${machine})`, "failed", "stuck");
     }
-    const buzzVersion = String(version).trim();
+    const buzzVersion = version;
     log(`Buzz ${buzzVersion}: ${asset.name}`);
     cache.binaries ??= {};
     let binary: string | undefined = cache.binaries[asset.name];
     // via: the older Buzz version whose buzzodz runs because buzzodz-v<buzzVersion> does not exist (yet). Not
     // cached: every run tries the exact release first.
-    let via: string | null | undefined, known: BuzzVersions | null | undefined, missing: string | undefined, sums: string | undefined;
+    let via: string | undefined, missing: string | undefined, sums: string | undefined;
     if (!binary) {
       try {
         sums = await fetchRelease(host, `${RELEASES}${asset.tag}/SHA256SUMS`);
       } catch (e) {
         missing = `no buzzodz for Buzz ${buzzVersion} (${errText(e)})`;
         if (!/HTTP 404/.test(errText(e))) throw Object.assign(new Error(missing), { problem: "download" });
-        known = await catalog();
-        via = fallbackBuzzodzVersion(buzzVersion, known);
-        if (!via) return unsupportedRun(missing, buzzVersion, known);
+        const supported = await catalog();
+        via = supported && fallbackBuzzodzVersion(buzzVersion, supported);
+        if (!via) return fail(supported ? `${missing}; no older buzzodz from ${MIN_BUZZ} up` : `${missing}; ${BUZZ_VERSIONS_ASSET} unreadable`, "failed", "download");
         asset = buzzodzAsset(via, cache.machine);
         // Never null: via is a supported version, which has buzzodzAsset's grammar, on the machine read above.
         if (!asset) throw new Error(`no buzzodz asset for Buzz ${via}`);
@@ -204,8 +204,8 @@ export async function runSilentUpdate({ host, runtime = globalThis.window, nav =
     // A download that no longer matches (65) may be a replaced release: verify everything afresh next time.
     if (code === 65) { delete cache.binaries; delete cache.policy; }
     // An older buzzodz refuses a newer Buzz's data it does not know before it writes anything (README "Silent
-    // updates"): this Buzz has no usable updater until its own is published.
-    if (via && code === 70) return unsupportedRun(`${missing}; buzzodz-v${via} failed on it (${SILENT_EXIT[70]})`, buzzVersion, known);
+    // updates"): this Buzz waits for its own buzzodz.
+    if (via && code === 70) return fail(`${missing}; buzzodz-v${via} failed on it (${SILENT_EXIT[70]})`, "failed", "pending");
     // code is a number here (null: no exit code); Number(null) is 0, which, like "null", is no key of either table.
     const exitProblem: Readonly<Partial<Record<number, string>>> = { 64: "stuck", 65: "signature", 69: "download", 71: "stuck" };
     if (code !== 0 && code !== 66) return fail(`exit ${code}: ${SILENT_EXIT[Number(code)] ?? "updater failed"}`, "failed", exitProblem[Number(code)] ?? "updater");
@@ -355,9 +355,8 @@ export const NEEDS_OK_GAP_MS = 24 * 60 * 60 * 1000;
  * (informational); "<plugin> needs your OK: Settings → Plugins → <plugin> → Review update" only for a plugin
  * the run's own output says Buzz left for review, and only when the run installed our policy (Buzz's
  * Settings then offers it); a plugin the run "Could not apply" gets its own note (Update's review still works).
- * A failed run notifies only when the person has something to do (an old or
- * unknown Buzz: install the stable one); a new preview waiting for its updater, and failures EL Hub retries
- * by itself, stay quiet (the page says why). At most once a day per plugin. Nothing when nothing changed, and
+ * A failed run notifies only when the person has something to do (a Buzz below MIN_BUZZ: each out-of-date
+ * plugin waits for Update); failures EL Hub retries by itself stay quiet (the page says why). At most once a day per plugin. Nothing when nothing changed, and
  * nothing for a run that was skipped (not macOS, another run in progress).
  */
 export function updateNotifications({ result, names = {}, outdated = [], lastNeedsOk = {}, now, quiet = [] }: {
@@ -377,7 +376,7 @@ export function updateNotifications({ result, names = {}, outdated = [], lastNee
     due = result.policyInstalled === false ? [] : parsed.needsOk;
     notApplied = parsed.failed;
   } else if (result?.outcome === "failed" && result.unsupported) {
-    // No updater for this Buzz, for as long as it stays on it: each out-of-date plugin waits for one approval.
+    // No updater below MIN_BUZZ, for as long as it stays on it: each out-of-date plugin waits for one approval.
     due = outdated;
     body = (ids: readonly string[]) => `${ids.length === 1 ? "An update for" : "Updates for"} ${label(ids)} ${ids.length === 1 ? "is" : "are"} waiting for your approval: open EL Hub and choose Update${ids.length === 1 ? "" : " all"}`;
   } else if (result?.outcome === "failed" && silentProblem(result)?.act) {
@@ -467,8 +466,7 @@ export function updateStepOutcome(r: UpdateRequestOutcome | null) {
 export function lastCheckText(silent: (SilentResult & { at?: number }) | null, checkedAt: number, now: number) {
   const at = Number(silent?.at);
   if (silent && Number.isFinite(at) && at > (Number(checkedAt) || 0)) {
-    const u = silent.unsupported;
-    if (u) return `Checked ${ageText(at, now)}: automatic updates can't run on Buzz ${u.version}`;
+    if (silent.unsupported) return `Not checked: automatic updates need Buzz ${MIN_BUZZ} or newer`;
     if (silent.outcome === "failed") return `Last check failed ${ageText(at, now)}: ${silentProblem(silent)?.short}`;
     if (silent.outcome === "skipped" && /not macOS/.test(silent.reason ?? "")) return "Automatic updates are macOS only";
     if (silent.outcome === "skipped" && !/in progress/.test(silent.reason ?? "")) return `Not checked ${ageText(at, now)}: this Buzz cannot run EL Hub's updater`;

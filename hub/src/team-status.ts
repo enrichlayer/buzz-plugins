@@ -2,6 +2,8 @@ import type { LinearSeen } from "./linear";
 import type { NotPeopleList } from "./people";
 import type { RelayEvent, ReportPluginEntry, StatusReport } from "./types";
 import { latestReports } from "./buzz-entry";
+import { meetsMinimum } from "./buzz-versions";
+import { MIN_BUZZ } from "./silent-constants";
 import { RETIRED, SELF_ID } from "./catalog";
 import { ageText } from "./format";
 import { linearCell, linearDetail } from "./linear";
@@ -234,7 +236,8 @@ export function personStatus(report: StatusReport | undefined, catalog: readonly
   const marks = Object.fromEntries(catalog.map((c) => [c.id, pluginMark(report?.plugins?.[c.id], !!report, latestVersionOf(c.id))]));
   const issues: PersonIssues = { missing: [], outOfDate: [], pinned: [], couldNotCheck: [] };
   if (!report) return { status: "not-installed", marks, issues };
-  if (report.buzz?.silent === "unsupported") issues.unsupportedBuzz = report.buzz.version;
+  // An older EL Hub also reported a supported Buzz still waiting for its updater as "unsupported": only below MIN_BUZZ counts.
+  if (report.buzz?.silent === "unsupported" && !meetsMinimum(report.buzz.version)) issues.unsupportedBuzz = report.buzz.version;
   // EL Hub's own entry, when a report does not give it, is left out rather than counted as not reported.
   const required = catalog.filter((c) => c.required !== false && !selfUnreported(c.id, report.plugins?.[c.id]));
   let good = 0;
@@ -263,10 +266,8 @@ export function statusTitle(status: string | undefined, issues: Partial<PersonIs
   return parts.length ? parts.join(" · ") : "Every team plugin is installed and none has an update waiting";
 }
 
-/** Team status line for a person whose Buzz has no buzzodz release, so their team plugins never update silently. */
-export const unsupportedBuzzDetail = (version: string) => (/^\d+\.\d+\.\d+-/.test(String(version))
-  ? `Silent updates off: on Buzz ${version}, a preview EL Hub has no updater for yet. On a new preview they resume by themselves once its updater is published; an older preview needs the current stable Buzz.`
-  : `Automatic updates off on this Buzz (${version}); they update with Update in EL Hub.`);
+/** Team status line for a person on a Buzz below MIN_BUZZ, where team plugins never update by themselves. */
+export const unsupportedBuzzDetail = (version: string) => `On Buzz ${version}, older than ${MIN_BUZZ}: automatic updates are off; plugins update with Update in EL Hub.`;
 
 /** Status counts and the Team status header line ("2 up to date · 1 partially · 0 not up to date · 1 not installed"). */
 export function statusCounts(rows: readonly Pick<TeamRow, "status" | "issues">[] = []) {
@@ -280,7 +281,7 @@ export function statusCounts(rows: readonly Pick<TeamRow, "status" | "issues">[]
   return c;
 }
 export function statusLine(c: ReturnType<typeof statusCounts>) {
-  return `${c.upToDate} up to date · ${c.partial} partially · ${c.notUpToDate} not up to date · ${c.notInstalled} not installed${c.oldHub ? ` · ${c.oldHub} old EL Hub` : ""}${c.unsupportedBuzz ? ` · ${c.unsupportedBuzz} on an unsupported Buzz` : ""}`;
+  return `${c.upToDate} up to date · ${c.partial} partially · ${c.notUpToDate} not up to date · ${c.notInstalled} not installed${c.oldHub ? ` · ${c.oldHub} old EL Hub` : ""}${c.unsupportedBuzz ? ` · ${c.unsupportedBuzz} on Buzz older than ${MIN_BUZZ}` : ""}`;
 }
 
 export const NO_REPORT_DETAIL = "EL Hub is not installed or has never been opened.";
@@ -440,7 +441,7 @@ export function teamSummary(counts: TeamCounts) {
   if (counts.remove > 0) parts.push(`${counts.remove} to remove old plugins`);
   if (counts.unchecked > 0) parts.push(`${counts.unchecked} update status unknown`);
   if (counts.unclear > 0) parts.push(`${counts.unclear} could not check`);
-  if (counts.unsupportedBuzz > 0) parts.push(`${counts.unsupportedBuzz} on an unsupported Buzz (no silent updates)`);
+  if (counts.unsupportedBuzz > 0) parts.push(`${counts.unsupportedBuzz} on Buzz older than ${MIN_BUZZ} (no automatic updates)`);
   if (counts.bots > 0) parts.push(`${counts.bots} bot${counts.bots === 1 ? "" : "s"} excluded`);
   if (counts.hidden > 0) parts.push(`${counts.hidden} agent${counts.hidden === 1 ? "" : "s"} excluded`);
   return parts.join(" / ");

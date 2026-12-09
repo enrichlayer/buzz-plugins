@@ -77,7 +77,7 @@ export function createSilentUpdates(hub: HubRuntime, store: PageStore): SilentUp
   const updatable = (id: string) => {
     const state = getState();
     const u = state.statuses[id] === "installed" ? state.details[id]?.update : undefined;
-    if (u === "available") return !settledNow([id]).length;
+    if (u === "available") return true;
     return u === "pinned" && offerFor([id], { candidate: !!state.details[id]?.latest }).approve;
   };
   const outdatedIds = () => teamIds.filter((id) => getState().details[id]?.update === "available");

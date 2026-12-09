@@ -1,13 +1,5 @@
-import { BUZZ_DOWNLOAD, BUZZ_PREVIEWS } from "./silent-constants";
+import { BUZZ_DOWNLOAD, MIN_BUZZ } from "./silent-constants";
 import { hasFields, isObject } from "./standard/json";
-
-/** The catalog of Buzz versions EL Hub's updater supports (parseBuzzVersions). */
-export interface BuzzVersions {
-  supported: string[];
-  stable: string | null;
-  noFallback: string[];
-  fallbackFloor: string | null;
-}
 
 /** value[key] when value is an object or a function, else undefined: how Buzz's Tauri globals are read. */
 const member = (value: unknown, key: string): unknown => (hasFields(value) ? value[key] : undefined);
@@ -41,9 +33,6 @@ export function buzzodzAsset(version: string | null | undefined, machine: string
   return { tag: `buzzodz-v${v}`, name: `buzzodz-${v}-${arch}-apple-darwin` };
 }
 
-/** True for a stable release number (1.0.11), false for previews (1.0.12-preview.4) and anything else. */
-export const isStableVersion = (v: unknown): v is string => typeof v === "string" && /^\d+\.\d+\.\d+$/.test(v);
-
 /**
  * Semver order for Buzz versions X.Y.Z[-pre]: negative, 0 or positive. A pre-release sorts before its X.Y.Z;
  * numeric identifiers compare as numbers. (Plugin versions use compareVersions.)
@@ -65,61 +54,33 @@ export function compareBuzzVersions(a: string, b: string) {
   return 0;
 }
 
-/**
- * buzz-versions.json text as { supported, stable, noFallback, fallbackFloor }; null when unreadable. stable: a
- * supported stable version, or null. noFallback: versions the buzzodz workflow found unreviewed grants in, so
- * EL Hub must not run an older buzzodz on them. fallbackFloor: the oldest version a fallback may run on or use,
- * or null (no fallback at all).
- */
-export function parseBuzzVersions(text: string): BuzzVersions | null {
+/** True for a Buzz release version (X.Y.Z or X.Y.Z-pre, no build metadata) at or above MIN_BUZZ. */
+export const meetsMinimum = (version: string | null | undefined): version is string => typeof version === "string"
+  && version.length <= 40 && /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(version) && !version.includes("..") && compareBuzzVersions(version, MIN_BUZZ) >= 0;
+
+/** buzz-versions.json text as its `supported` list (the Buzz versions with a published buzzodz); undefined when unreadable. */
+export function parseBuzzVersions(text: string): string[] | undefined {
   let body: unknown;
-  try { body = JSON.parse(text); } catch { return null; }
-  if (!isObject(body)) return null;
-  const ok = (v: unknown): v is string => typeof v === "string" && v.length <= 40 && /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(v);
-  const supported = Array.isArray(body.supported) ? body.supported.filter(ok).slice(0, 32) : [];
-  const stable = isStableVersion(body.stable) && supported.includes(body.stable) ? body.stable : null;
-  const noFallback = Array.isArray(body.noFallback) ? body.noFallback.filter(ok).slice(0, 32) : [];
-  const fallbackFloor = ok(body.fallbackFloor) ? body.fallbackFloor : null;
-  return { supported, stable, noFallback, fallbackFloor };
+  try { body = JSON.parse(text); } catch { return undefined; }
+  if (!isObject(body) || !Array.isArray(body.supported)) return undefined;
+  return body.supported.filter((v): v is string => typeof v === "string" && /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(v)).slice(0, 32);
 }
 
 /**
- * The buzzodz to run on Buzz `version` when release buzzodz-v<version> does not exist (README "Silent
- * updates"): the newest supported version older than it, never a newer one (a newer buzzodz can delete or add
- * what an older Buzz rejects, while an older one refuses data it does not know before writing anything). Null
- * when the catalog (parseBuzzVersions) is missing or has no fallbackFloor, when version or every older
- * supported version is below that floor, or when the catalog lists version in noFallback.
+ * The buzzodz to run on Buzz `version` while release buzzodz-v<version> does not exist yet (README "Silent
+ * updates"): the newest supported version older than it and at or above MIN_BUZZ, never a newer one (a newer
+ * buzzodz can delete or add what an older Buzz rejects, while an older one refuses data it does not know before
+ * writing anything). Undefined when there is none.
  */
-export function fallbackBuzzodzVersion(version: string | null | undefined, known: BuzzVersions | null | undefined) {
-  const floor = known?.fallbackFloor;
-  if (!floor || typeof version !== "string" || known.noFallback.includes(version) || compareBuzzVersions(version, floor) < 0) return null;
-  return known.supported
-    .filter((v) => compareBuzzVersions(v, floor) >= 0 && compareBuzzVersions(v, version) < 0)
-    .sort((a, b) => compareBuzzVersions(b, a))[0] ?? null;
+export function fallbackBuzzodzVersion(version: string, supported: readonly string[]) {
+  return supported
+    .filter((v) => meetsMinimum(v) && compareBuzzVersions(v, version) < 0)
+    .sort((a, b) => compareBuzzVersions(b, a))
+    .at(0);
 }
 
-/**
- * True when the buzzodz workflow will publish an updater for this version by itself, so the person need only
- * wait: a version newer than the newest supported one (newest, from the catalog), or, with no catalog, any
- * preview. An older version without a release (or a build from source) needs a supported Buzz.
- */
-export function awaitsBuzzodz(version: string | null | undefined, newest: string | null | undefined) {
-  if (typeof version !== "string" || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(String(version ?? ""))) return false;
-  if (typeof newest !== "string" || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(newest)) return !isStableVersion(version);
-  return compareBuzzVersions(version, newest) > 0;
-}
-
-/**
- * The notice for a Buzz with no buzzodz EL Hub can use (neither its own nor an older one). A version the
- * workflow has yet to build: updates start by themselves once it is published (no time is promised: the
- * build can lag), nothing to do. An old or unknown version (or a build from source): install a supported Buzz.
- */
-export function unsupportedBuzzText(version: string | null | undefined, stable: string | null | undefined, newest: string | null | undefined) {
-  const later = awaitsBuzzodz(version, newest)
-    ? "They start by themselves once EL Hub's updater for this version is published."
-    : `To get them back (optional), install a supported Buzz${stable ? ` such as ${stable}` : ""} from ${BUZZ_DOWNLOAD}, or the latest preview from ${BUZZ_PREVIEWS}.`;
-  return `Automatic updates can't run on this Buzz version (${version}). Everything else works: choose Update on a plugin that is out of date and approve it in Buzz. ${later}`;
-}
+/** The notice for a Buzz below MIN_BUZZ, or one whose version EL Hub cannot read: no automatic updates there. */
+export const BELOW_MINIMUM_TEXT = `Update Buzz to get the best experience with EL Hub: from Buzz ${MIN_BUZZ}, team plugins update by themselves. Download it from ${BUZZ_DOWNLOAD}. Until then, choose Update on a plugin that is out of date and approve it in Buzz.`;
 
 /** The "why" sentence for a plugin row on such a Buzz (approveText adds what Update does). */
-export const unsupportedBuzzWhy = (version: string | null | undefined) => `Automatic updates can't run on this Buzz version (${version ?? "unknown"}).`;
+export const BELOW_MINIMUM_WHY = `Automatic updates need Buzz ${MIN_BUZZ} or newer.`;

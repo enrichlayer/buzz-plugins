@@ -346,10 +346,10 @@ test("updateOffer: a pinned row offers Update (it has the button); settled, unre
   const unsupported = { outcome: "failed", unsupported: { version: "1.0.1" }, policySha: "p1" };
   const pinned = updateOffer({ silent: unsupported, ids: ["enrichlayer.linear"], names: ["Linear"], pinned: true });
   assert.equal(pinned.approve, true, "the row gets an Update button, so Choose Update is true");
-  // S2: the review left it as it was under this policy: no review, nothing to do, until the policy changes.
+  // S2: the review left it as it was under this policy: Update still asks again (it is behind the pin).
   const settled = updateOffer({ silent: unsupported, ids: ["enrichlayer.linear"], names: ["Linear"], settled: settledIds(["enrichlayer.linear"], "p1", { "enrichlayer.linear": "p1" }) });
-  assert.deepEqual([settled.approve, settled.waits], [false, true]);
-  assert.doesNotMatch(settled.text, /Choose Update/);
+  assert.deepEqual([settled.approve, settled.waits], [true, false]);
+  assert.equal(settled.text, "You left Linear as it was in Buzz's review. Choose Update: Buzz opens its review, and you approve Linear once.");
   assert.deepEqual(settledIds(["enrichlayer.linear"], "p2", { "enrichlayer.linear": "p1" }), [], "a new policy offers the review again");
   // N1: one plugin current, one not reported: the header says "did not report", not "nothing to do".
   const run = { outcome: "applied", policyInstalled: true, at: 0, output: "enrichlayer.linear       installed, current\n" };

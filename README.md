@@ -280,12 +280,13 @@ plugin; clicking it opens EL Hub):
   EL Hub sees as behind for another reason (say, a newer version the policy
   does not pin yet) is never sent there.
 - **An update for Linear is waiting for your approval: open EL Hub and choose
-  Update** when this Buzz version has no `buzzodz` release (see below).
-- **Linear not updated: …** when EL Hub could not read the Buzz version.
+  Update** on a Buzz below 1.0.14 or of unknown version (see below).
+- **Linear not updated: …** when the updater cannot run on this Mac.
 
 Failures EL Hub retries by itself (GitHub unreachable, an update file that
 fails its signature check, an updater that stopped) do not notify: the row, the page header and the toolbar each
-say what happened and that there is nothing to do. **Diagnostics** has the
+say what happened, and **Update** still offers Buzz's review unless the team's plugin list itself could not be
+downloaded or checked. **Diagnostics** has the
 details (**silent updates**).
 
 On Windows and Linux EL Hub does not install updates by itself. The row says:
@@ -293,20 +294,31 @@ On Windows and Linux EL Hub does not install updates by itself. The row says:
 Buzz opens its review, and you approve <plugin> once.* (see **Manual update**
 below).
 
-**Supported Buzz versions.** Silent updates work on a Buzz version that has a
-`buzzodz-v<version>` release: the versions in
-[`team/buzz-versions.json`](team/buzz-versions.json), and older ones trimmed
-from it, whose releases stay. A Buzz with no buzzodz release (an old or unknown version, or Buzz built from
-source, which reports `1.0.1`) is fully usable, for as long as someone stays on it: every out-of-date plugin
-updates through **Update** (see **Manual update**). EL Hub shows an
-informational notice above the plugin list: *Automatic updates can't run on
-this Buzz version (1.0.1). Everything else works: choose Update on a plugin that
-is out of date and approve it in Buzz.* Its status report says so too, and
-**Team status** flags the person (**Automatic updates off on this Buzz (1.0.1);
-they update with Update in EL Hub.**, and
-*N on an unsupported Buzz* in the header). The supported versions come from
-`buzz-versions.json` on the `managed-policy` release, written by the buzzodz
-workflow (`{ supported }`, the versions with a published release).
+**Supported Buzz versions.** Silent updates need **Buzz 1.0.14 or newer**
+(`MIN_BUZZ` in `hub/src/silent-constants.ts`). On such a Buzz EL Hub runs
+`buzzodz-v<version>`. When that release is not out yet (a new preview, say), it
+runs the newest published buzzodz older than that Buzz, never below 1.0.14 and
+never a newer one, checked against the same signed `SHA256SUMS`; Diagnostics
+says *Buzz V: no buzzodz yet, using buzzodz-vB*. A newer buzzodz can delete an
+install or write fields an older Buzz rejects, while an older one refuses data
+it does not know before writing anything: then EL Hub waits for that version's
+own release (*this Buzz version's updater is not published yet*) and retries
+by itself. The published versions come from `buzz-versions.json` on the
+`managed-policy` release, written by the buzzodz workflow (`{ supported }`).
+
+On a Buzz below 1.0.14, or one whose version EL Hub cannot read or that is not
+a release version (Buzz built from source reports `1.0.1`), EL Hub checks the
+team policy but runs no updater. Buzz is fully usable there: every out-of-date
+plugin updates through **Update** (see **Manual update**). One informational
+notice above the plugin list says: *Update Buzz to get the best experience with
+EL Hub: from Buzz 1.0.14, team plugins update by themselves. Download it from
+github.com/block/buzz-app/releases/latest. Until then, choose Update on a plugin
+that is out of date and approve it in Buzz.* (plain text: Buzz gives plugins no
+safe way to open a web address). The toolbar reads *Not checked: automatic
+updates need Buzz 1.0.14 or newer*. Its status report says so too, and **Team
+status** flags the person (**On Buzz 1.0.12-preview.7, older than 1.0.14:
+automatic updates are off; plugins update with Update in EL Hub.**, and *N on
+Buzz older than 1.0.14* in the header).
 
 New Buzz releases, **stable and preview**, are picked up automatically.
 Buzz's own updater puts people on the preview channel, and `block/buzz-app`
@@ -474,15 +486,27 @@ commit that policy pins (`pluginInstaller.requestInstall`, the same call
 **Install** uses). Buzz opens its own review with an **Update** button; check
 the access it lists and approve. It never uses Buzz's local copy of the policy
 and never installs an unpinned version: if the policy cannot be downloaded or
-its signature does not check out, it opens nothing and says so. Each row says
-in one sentence why the plugin did not update by itself:
+its signature does not check out, it opens nothing and says so. Whenever a
+plugin is behind the version the policy pins, its row offers **Update** and says
+in one sentence why it did not update by itself:
 
 | State | The row says |
 |---|---|
 | Its access changed | *Linear asks for different access, so Buzz does not update it by itself. Choose Update: Buzz opens its review, and you approve Linear once.* |
-| No updater for this Buzz | *Automatic updates can't run on this Buzz version (1.0.1). Choose Update: …* |
+| Buzz below 1.0.14 or of unknown version | *Automatic updates need Buzz 1.0.14 or newer. Choose Update: …* |
 | Windows or Linux | *EL Hub installs team plugin updates by itself on macOS only. Choose Update: …* |
 | Another Buzz copy | *EL Hub's automatic updates reach only the main Buzz app, not this copy of Buzz. Choose Update: …* (the updater reported the update, but this Buzz's own installed version did not change) |
+| You left it as it was in Buzz's review | *You left Linear as it was in Buzz's review. Choose Update: …* (**Set me up** does not ask again until the policy changes) |
+| The updater could not install it | *EL Hub's updater could not install Linear (Diagnostics has its message; …). Choose Update: …* |
+| The last run did not finish | *EL Hub's last update run did not finish: could not reach GitHub.* (or the updater stopped, did not finish, an update file failed its signature check, or this Buzz version's updater is not published yet) *Choose Update: …* |
+| The updater cannot run on this Mac | *EL Hub's updater cannot run on this Mac (please send Diagnostics to the EL Hub maintainers). Choose Update: …* |
+
+**Update** is not offered only where a manual install cannot work or there is
+nothing to install: the team's plugin list could not be downloaded or failed
+its signature check (the row says so), the plugin is installed from another
+address or a folder (below), another organization's policy keeps Buzz from
+offering it, Buzz already has the pinned version, an update is running, or
+Buzz is loading the version just installed.
 
 If Buzz still cannot take the request after about 10 seconds, the note says
 *Buzz did not open its review: it may already have a review open, or it is
@@ -519,9 +543,8 @@ opens one review per plugin, EL Hub last: approving EL Hub's own update
 reloads EL Hub with the new version. In **Set me up**, an update step counts as
 done only when the installed version really changed; a cancelled review stops
 the run like any other cancel, and Set me up's message repeats the row's note. The page header and notifications say the same
-(*open EL Hub and choose Update*). A failed run EL Hub retries by itself, a
-version the policy does not pin yet and another organization's policy open
-nothing and say what is happening.
+(*open EL Hub and choose Update*). A version the policy does not pin yet and
+another organization's policy open nothing and say what is happening.
 
 Buzz's policy moves an install only when its recorded address is the policy's
 (same scheme, user, host, port and path; an SSH and an HTTPS address of one

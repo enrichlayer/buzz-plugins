@@ -2,7 +2,7 @@ import type { Host } from "@buzz/author";
 import type { HubInstaller } from "./host-types";
 import type { InstallationSourceAnswer } from "./standard/host";
 import type { ApplyRun, PolicyPin, SilentResult, TeamPolicy, Version } from "./types";
-import { unsupportedBuzzWhy } from "./buzz-versions";
+import { BELOW_MINIMUM_WHY } from "./buzz-versions";
 import { SELF_ID } from "./catalog";
 import { errText } from "./diagnostics";
 import { bytesHex, sha256, verifyDetached } from "./signatures";
@@ -81,13 +81,13 @@ const RETRY = "EL Hub tries again by itself every 5 minutes while Buzz is open";
 /** Buzz Settings' place for a managed plugin's held update (scripts/managed-policy.mjs uses it). */
 export const reviewPath = (name: string) => `Settings → Plugins → ${name} → Review update`;
 
-export const SILENT_PROBLEMS: Readonly<Partial<Record<string, SilentProblemNote>> & Record<"updater" | "version", SilentProblemNote>> = {
+export const SILENT_PROBLEMS: Readonly<Partial<Record<string, SilentProblemNote>> & Record<"updater", SilentProblemNote>> = {
   download: { short: "could not reach GitHub", text: `EL Hub could not download the team's update files from GitHub. ${RETRY}; nothing to do.` },
   signature: { short: "an update file failed its signature check", text: `EL Hub installed nothing because an update file on GitHub failed its signature check. That is not something to fix on this Mac; ${RETRY}.` },
   stuck: { short: "the updater cannot run on this Mac", act: true, text: "EL Hub's updater cannot run on this Mac. Open EL Hub, choose Update and approve it in Buzz; please send Diagnostics to the EL Hub maintainers." },
   updater: { short: "the updater stopped", text: `EL Hub's updater stopped before it finished. ${RETRY}; nothing to do.` },
   hung: { short: "the updater did not finish", text: `EL Hub's updater did not finish within ${SILENT_RUN_LIMIT_MS / 60000} minutes, so EL Hub stopped waiting for it. ${RETRY}; Diagnostics has details.` },
-  version: { short: "could not read the Buzz version", act: true, text: `open EL Hub and choose Update, then approve it in Buzz's review. EL Hub could not read which Buzz version this is, so it cannot update plugins by itself; installing the current stable Buzz from ${BUZZ_DOWNLOAD} is optional and brings that back.` },
+  pending: { short: "this Buzz version's updater is not published yet", text: `EL Hub's updater for this Buzz version is not published yet, and the previous one cannot update this Buzz. ${RETRY}; nothing to do.` },
 };
 
 /** SILENT_PROBLEMS' entry for a failed run (an unknown or missing problem reads as "updater"), or null. */
@@ -175,35 +175,36 @@ export const UPDATER_APPLIED_KEY = "enrichlayer.hub:updaterApplied";
 
 /**
  * What Update does when the silent path did not finish, and the texts for rows and the page header.
- * approve: Update opens Buzz's own review at the team's freshly verified pin (approveInBuzz), for every state
- * where the plugin is still behind and only an approval is missing: held because its access changed (or Buzz
- * lists a candidate itself), no updater for this Buzz version, not macOS, a Buzz copy the updater does not
- * reach (silent.notReached), or the Buzz version could not be read. Otherwise the text says what is known:
- * another address (Buzz refuses a review from the team's address there), already at the pinned version,
- * updating by itself, or a download or signature problem (the team's list cannot be checked either).
- * Returns { approve, text, hint, waits }: waits, true when the person has nothing to do.
+ * approve: Update opens Buzz's own review at the team's freshly verified pin (approveInBuzz) whenever the plugin
+ * is behind the pin, with one sentence on why it did not update by itself. Update is not offered only where a
+ * manual install cannot work or there is nothing to install: the team's plugin list could not be downloaded or
+ * failed its signature check, the plugin is installed from another address or a folder, another organization's
+ * policy keeps Buzz from offering it, Buzz already has the pinned version, an update is running, or Buzz is
+ * loading the version just installed. Returns { approve, text, hint, waits }: waits, true when the person has
+ * nothing to do.
  */
 export function updateOffer({ silent, ids = [], names = [], candidate = false, pinned = false, folders = [], settled = [], now = Date.now() }: UpdateOfferInput): UpdateOffer {
   const nameOf = (id: string) => names[ids.indexOf(id)] ?? id;
-  // Buzz's review already left these as they were under this policy (approveInBuzz): stay quiet until it changes.
-  if (ids.length && ids.every((id) => settled.includes(id))) return { approve: false, text: settledText(names), hint: settledText(names), waits: true };
-  const run = silent?.outcome === "applied" ? parseApplyOutput(silent.output, ids) : null;
+  const run = silent?.outcome === "applied" ? parseApplyOutput(silent.output, ids) : undefined;
   const ours = !!run && silent?.policyInstalled !== false;
   const say = (text: string, waits = false): UpdateOffer => ({ approve: false, text, hint: text, waits });
   const approve = (why: string): UpdateOffer => ({ approve: true, text: approveText(why, names), hint: approveText(why, names), waits: false });
   // Another address first: Buzz refuses a review from the team's address for them (PluginImport.tsx conflict).
   const other = run ? run.other : [];
   if (other.length) return say(otherSourceText(other.map(nameOf), { folder: other.every((id) => folders.includes(id)) }));
+  // Buzz's review already left these as they were under this policy: Update asks again.
+  if (ids.length && ids.every((id) => settled.includes(id))) return approve(`You left ${names.join(", ")} as ${names.length === 1 ? "it was" : "they were"} in Buzz's review.`);
   const couldNot = run ? run.failed.map(nameOf) : [];
   if (couldNot.length) return approve(`EL Hub's updater could not install ${couldNot.join(", ")} (Diagnostics has its message; please send it to the EL Hub maintainers).`);
   const held = candidate ? names : ours ? run.needsOk.map(nameOf) : [];
   if (held.length) return approve(`${held.join(", ")} ${held.length === 1 ? "asks" : "ask"} for different access, so Buzz does not update ${held.length === 1 ? "it" : "them"} by itself.`);
-  if (silent?.unsupported) return approve(unsupportedBuzzWhy(silent.unsupported.version));
+  if (silent?.unsupported) return approve(BELOW_MINIMUM_WHY);
   const notReached = run ? ids.filter((id) => run.updated.includes(id) && silent?.notReached?.includes(id)) : [];
   if (notReached.length) return approve(OTHER_COPY_TEXT);
   if (run) {
     if (!ours && run.needsOk.length) return say("Buzz needs your OK for this update, but another organization's plugin policy on this Mac keeps Buzz from offering it. Diagnostics has details.");
     const reported = new Set([...run.updated, ...run.current, ...run.needsOk]);
+    // Not reported: the policy may not pin it, so there is no known pin to review.
     if (ids.some((id) => !reported.has(id))) return say("EL Hub's last update run did not report on this plugin. Choose Check for updates to run it again; Diagnostics has details.");
     // Updated moments ago: Buzz is reloading it. Later, still behind: the run installed what the policy pins.
     const fresh = Number.isFinite(Number(silent?.at)) && now - Number(silent?.at) < SILENT_SETTLE_MS * 2;
@@ -215,10 +216,10 @@ export function updateOffer({ silent, ids = [], names = [], candidate = false, p
   if (silent?.outcome === "skipped" && /in progress/.test(silent.reason ?? "")) return say("EL Hub is already updating team plugins; nothing to do.", true);
   if (silent?.outcome === "skipped") return approve("This Buzz cannot run EL Hub's automatic updates.");
   const problem = silentProblem(silent);
-  // A download or signature problem means the team's plugin list cannot be checked either: no review then.
-  if (problem?.act) return approve(problem === SILENT_PROBLEMS.version ? "EL Hub could not read which Buzz version this is, so its automatic updates cannot run."
-    : "EL Hub's updater cannot run on this Mac (please send Diagnostics to the EL Hub maintainers).");
-  if (problem) return say(problem.text, true);
+  // The team's plugin list itself could not be downloaded or checked (no policySha): a review cannot be opened either.
+  if (problem && !silent?.policySha && (problem === SILENT_PROBLEMS.download || problem === SILENT_PROBLEMS.signature)) return say(problem.text, true);
+  if (problem === SILENT_PROBLEMS.stuck) return approve("EL Hub's updater cannot run on this Mac (please send Diagnostics to the EL Hub maintainers).");
+  if (problem) return approve(`EL Hub's last update run did not finish: ${problem.short}.`);
   // No run yet: EL Hub runs one 15 seconds after it starts.
   return say(`EL Hub ${pinned ? "moves old copies to the current version" : "installs team plugin updates"} by itself shortly after it starts; nothing to do.`, true);
 }

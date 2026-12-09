@@ -24,7 +24,7 @@ export const REPORT_VERSION = 2;
  * details: { id: pluginUpdateState(...) }; only state, a 12-character revision, the update flag and
  * the 12-character newer revision are published (never tokens, paths, errors or account data).
  * buzz: { version, silent: "ok" | "unsupported" } from the last silent run (macOS), published as `buzz` so
- * Team status can flag people whose Buzz has no silent updates; left out when unknown, ignored by older Hubs.
+ * Team status can flag people on a Buzz below MIN_BUZZ; left out when unknown, ignored by older Hubs.
  * mobile: { seenAt } (unix seconds), when this person's mobile app last registered for notifications in this
  * community (see "Mobile"), published as the start of its UTC day; left out when never seen or unknown,
  * ignored by older Hubs.

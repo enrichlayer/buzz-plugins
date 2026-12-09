@@ -8,8 +8,8 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 
 import {
   BUZZ_VERSIONS_ASSET, CATALOG, POLICY_MARKER, POLICY_TAG, RELEASES, STATUS_D, STATUS_KIND, SUMS_MARKER, UPDATER_VERDICT_KEY_PREFIX, VERSION_KEY_PREFIX,
-  buildStatusPayload, buildTeamRows, isStableVersion, parseBuzzVersions, parseStatusEvent, personDetails, reportKey, OTHER_COPY_TEXT,
-  runSilentUpdate, silentBuzz, statusCounts, statusLine, statusTitle, teamStatusLine, teamSummary, unsupportedBuzzText, updateNotifications, updateOffer, awaitsBuzzodz, unsupportedBuzzDetail,
+  buildStatusPayload, buildTeamRows, parseStatusEvent, personDetails, reportKey, OTHER_COPY_TEXT,
+  runSilentUpdate, silentBuzz, statusCounts, statusLine, statusTitle, teamStatusLine, teamSummary, BELOW_MINIMUM_TEXT, BELOW_MINIMUM_WHY, updateNotifications, updateOffer, unsupportedBuzzDetail,
   SILENT_PROBLEMS, ageText, nonMacText, otherSourceText, silentProblem, lastCheckText,
   CHECK_RESULT_MS, SILENT_RUN_LIMIT_MS, VERSION, checkRecordResult, checkResultText,
 } from "../plugin.js";
@@ -21,7 +21,6 @@ const signer = getPublicKey(key);
 const sign = (t, marker) => JSON.stringify(finalizeEvent({ kind: 1064, created_at: 1_700_000_000, content: "", tags: [["x", sha(t)], ["t", marker]] }, key));
 const POLICY = JSON.stringify({ version: 2, source: "Enrich Layer", plugins: [] }, null, 2) + "\n";
 const MAC = { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" };
-const VERSIONS = JSON.stringify({ supported: ["1.0.12-preview.3", "1.0.11"], stable: "1.0.11" });
 
 function fakeHost(files, { version = "1.0.1", exit = 0 } = {}) {
   const spawned = [];
@@ -39,40 +38,32 @@ const policyFiles = (extra = {}) => ({
   ...extra,
 });
 
-test("stable versions and buzz-versions.json", () => {
-  assert.equal(isStableVersion("1.0.11"), true);
-  for (const v of ["1.0.12-preview.4", "1.0", "", null, "1.0.11 "]) assert.equal(isStableVersion(v), false, String(v));
-  assert.deepEqual(parseBuzzVersions(VERSIONS), { supported: ["1.0.12-preview.3", "1.0.11"], stable: "1.0.11", noFallback: [], fallbackFloor: null });
-  assert.deepEqual(parseBuzzVersions(JSON.stringify({ supported: ["1.0.11", "<b>"], stable: "1.0.12-preview.3" })), { supported: ["1.0.11"], stable: null, noFallback: [], fallbackFloor: null }, "a preview is never shown as the stable one");
-  assert.deepEqual(parseBuzzVersions(JSON.stringify({ supported: ["1.0.11"], stable: "1.0.13" })).stable, null, "stable must be supported");
-  assert.equal(parseBuzzVersions("nope"), null);
-});
-
-test("an unsupported Buzz (no buzzodz release, e.g. a build from source at 1.0.1) is reported with the supported stable version", async () => {
+test("a Buzz below the minimum (e.g. a build from source at 1.0.1) is reported as such, with nothing downloaded", async () => {
   const log = [];
-  const host = fakeHost(policyFiles({ [`${RELEASES}${POLICY_TAG}/${BUZZ_VERSIONS_ASSET}`]: VERSIONS }));
+  const host = fakeHost(policyFiles());
   const r = await runSilentUpdate({ host, runtime: host.runtime, nav: MAC, signer, log: (l) => log.push(l) });
   assert.equal(r.outcome, "failed");
-  assert.match(r.reason, /no buzzodz for Buzz 1\.0\.1 \(HTTP 404/);
-  assert.deepEqual(r.unsupported, { version: "1.0.1", stable: "1.0.11", newest: "1.0.12-preview.3" });
+  assert.match(r.reason, /automatic updates need Buzz 1\.0\.14 or newer \(Buzz 1\.0\.1\)/);
+  assert.deepEqual(r.unsupported, { version: "1.0.1" });
   assert.deepEqual(host.spawned, []);
-  assert.match(log.join("\n"), /supported Buzz versions: 1\.0\.12-preview\.3, 1\.0\.11/);
-  // Without the versions file the stable version is unknown, not guessed.
-  const bare = fakeHost(policyFiles());
-  assert.deepEqual((await runSilentUpdate({ host: bare, runtime: bare.runtime, nav: MAC, signer })).unsupported, { version: "1.0.1", stable: null, newest: null });
-  // A network error is not "unsupported".
-  const down = fakeHost(policyFiles());
+  assert.deepEqual(silentBuzz(r), { version: "1.0.1", silent: "unsupported" });
+  // An unreadable version: the same notice, but nothing for Team status to show.
+  const unreadable = fakeHost(policyFiles(), { version: 42 });
+  const r2 = await runSilentUpdate({ host: unreadable, runtime: unreadable.runtime, nav: MAC, signer });
+  assert.deepEqual(r2.unsupported, {});
+  assert.equal(silentBuzz(r2), null);
+  // A network error on a supported Buzz is not "unsupported".
+  const down = fakeHost(policyFiles(), { version: "1.0.14" });
   const request = down.request;
   down.request = async (req) => (/SHA256SUMS$/.test(req.url) ? { status: 503, headers: {}, body: "" } : request(req));
   const r3 = await runSilentUpdate({ host: down, runtime: down.runtime, nav: MAC, signer });
   assert.equal(r3.outcome, "failed");
   assert.equal(r3.unsupported, undefined);
-  assert.deepEqual(silentBuzz(r), { version: "1.0.1", silent: "unsupported" });
   assert.equal(silentBuzz(r3), null);
 });
 
 test("an applied run says whether Buzz's own policy copy is now ours", async () => {
-  const v = "1.0.11";
+  const v = "1.0.14";
   const asset = `buzzodz-${v}-aarch64-apple-darwin`;
   const sums = `${sha("bin")}  ${asset}\n`;
   const files = policyFiles({ [`${RELEASES}buzzodz-v${v}/SHA256SUMS`]: sums, [`${RELEASES}buzzodz-v${v}/SHA256SUMS.sig`]: sign(sums, SUMS_MARKER) });
@@ -127,18 +118,23 @@ test("updateOffer: Buzz's review at the team's pin when only an approval is miss
   assert.equal(copy.text, `${OTHER_COPY_TEXT} ${review}`);
   assert.equal(OTHER_COPY_TEXT, "EL Hub's automatic updates reach only the main Buzz app, not this copy of Buzz.");
 
-  const unsupported = updateOffer({ silent: { outcome: "failed", unsupported: { version: "1.0.1", stable: "1.0.11" } }, ids: ["enrichlayer.linear"], names: ["Linear"] });
+  const unsupported = updateOffer({ silent: { outcome: "failed", unsupported: { version: "1.0.1" } }, ids: ["enrichlayer.linear"], names: ["Linear"] });
   assert.equal(unsupported.approve, true);
-  assert.equal(unsupported.text, `Automatic updates can't run on this Buzz version (1.0.1). ${review}`);
+  assert.equal(unsupported.text, `Automatic updates need Buzz 1.0.14 or newer. ${review}`);
   assert.doesNotMatch(unsupported.text, /Install|stable|reopen/, "the row leads with what works now");
 
-  // Each failure has its own sentence; a download or signature problem opens no review (the list cannot be checked).
+  // A download or signature problem with the team's list itself (no policySha) opens no review: it cannot be
+  // checked either. Any other failure offers Update with one sentence on why.
   const cases = [
     [{ outcome: "failed", reason: "policy: HTTP 500", problem: "download" }, SILENT_PROBLEMS.download.text, true, false],
     [{ outcome: "failed", reason: "policy: bad signature", problem: "signature" }, SILENT_PROBLEMS.signature.text, true, false],
-    [{ outcome: "failed", reason: "exit 70", problem: "updater" }, SILENT_PROBLEMS.updater.text, true, false],
-    [{ outcome: "failed", reason: "from an older EL Hub" }, SILENT_PROBLEMS.updater.text, true, false],
-    [{ outcome: "failed", reason: "unknown Buzz version", problem: "version" }, `EL Hub could not read which Buzz version this is, so its automatic updates cannot run. ${review}`, false, true],
+    [{ outcome: "failed", reason: "exit 70", problem: "updater" }, `EL Hub's last update run did not finish: the updater stopped. ${review}`, false, true],
+    [{ outcome: "failed", reason: "from an older EL Hub" }, `EL Hub's last update run did not finish: the updater stopped. ${review}`, false, true],
+    [{ outcome: "failed", reason: "SHA256SUMS: HTTP 500", problem: "download", policySha: "p1" }, `EL Hub's last update run did not finish: could not reach GitHub. ${review}`, false, true],
+    [{ outcome: "failed", reason: "SHA256SUMS: bad signature", problem: "signature", policySha: "p1" }, `EL Hub's last update run did not finish: an update file failed its signature check. ${review}`, false, true],
+    [{ outcome: "failed", reason: "exit 70 on an older buzzodz", problem: "pending", policySha: "p1" }, `EL Hub's last update run did not finish: this Buzz version's updater is not published yet. ${review}`, false, true],
+    [{ outcome: "failed", reason: "unknown machine", problem: "stuck", policySha: "p1" }, `EL Hub's updater cannot run on this Mac (please send Diagnostics to the EL Hub maintainers). ${review}`, false, true],
+    [{ outcome: "failed", reason: "hung", problem: "hung", policySha: "p1" }, `EL Hub's last update run did not finish: the updater did not finish. ${review}`, false, true],
     [{ outcome: "applied", policyInstalled: false, output: "enrichlayer.linear installed, update available\n" }, /another organization's plugin policy/, false, false],
     [{ outcome: "skipped", reason: "not macOS" }, `EL Hub installs team plugin updates by itself on macOS only. ${review}`, false, true],
     [{ outcome: "skipped", reason: "this Buzz has no process host" }, `This Buzz cannot run EL Hub's automatic updates. ${review}`, false, true],
@@ -155,30 +151,16 @@ test("updateOffer: Buzz's review at the team's pin when only an approval is miss
   assert.equal(silentProblem({ outcome: "failed", unsupported: { version: "1.0.1" } }), null, "unsupported has its own text");
 });
 
-test("a Buzz newer than every supported one, with no usable buzzodz, is told to wait; an old one to install a supported Buzz", () => {
-  assert.equal(awaitsBuzzodz("1.0.12-preview.4", "1.0.12-preview.3"), true);
-  assert.equal(awaitsBuzzodz("1.1.0-preview.1", "1.0.11"), true);
-  assert.equal(awaitsBuzzodz("1.0.13", "1.0.12"), true, "the workflow builds new stable releases too");
-  assert.equal(awaitsBuzzodz("1.0.12-preview.4", null), true, "no catalog: a preview is most likely new");
-  assert.equal(awaitsBuzzodz("1.0.13", null), false, "no catalog: a stable version is not waited for");
-  assert.equal(awaitsBuzzodz("1.0.12-preview.4", "1.0.12"), false, "older than its own release");
-  assert.equal(awaitsBuzzodz("1.0.12-preview.4", "1.0.12-preview.4"), false);
-  assert.equal(awaitsBuzzodz("1.0.7-preview.12", "1.0.11"), false);
-  assert.equal(awaitsBuzzodz(undefined, "1.0.11"), false);
-
-  // On a new preview as on an old Buzz, Update offers Buzz's review rather than waiting.
-  const wait = updateOffer({ silent: { outcome: "failed", unsupported: { version: "1.0.12-preview.4", stable: "1.0.11" } }, ids: ["enrichlayer.linear"], names: ["Linear"] });
-  assert.equal(wait.approve, true);
-  assert.equal(wait.waits, false);
-  assert.equal(wait.text, "Automatic updates can't run on this Buzz version (1.0.12-preview.4). Choose Update: Buzz opens its review, and you approve Linear once.");
-  // The page notice: what works now first; a supported Buzz only as the optional way back to automatic updates.
-  assert.equal(unsupportedBuzzText("1.0.12-preview.4", "1.0.11", "1.0.12-preview.3"), "Automatic updates can't run on this Buzz version (1.0.12-preview.4). Everything else works: choose Update on a plugin that is out of date and approve it in Buzz. They start by themselves once EL Hub's updater for this version is published.");
-  assert.match(unsupportedBuzzText("1.0.12-preview.4", "1.0.12", "1.0.12"), /install a supported Buzz such as 1\.0\.12 /, "an older preview never gets its own build (no backfill)");
-  assert.equal(unsupportedBuzzText("1.0.1", "1.0.11"), "Automatic updates can't run on this Buzz version (1.0.1). Everything else works: choose Update on a plugin that is out of date and approve it in Buzz. To get them back (optional), install a supported Buzz such as 1.0.11 from github.com/block/buzz-app/releases/latest, or the latest preview from github.com/block/buzz-app/releases.");
-  assert.match(unsupportedBuzzText("1.0.1", null), /install a supported Buzz from github\.com\/block\/buzz-app\/releases\/latest, or the latest preview from github\.com\/block\/buzz-app\/releases\.$/);
-
-  assert.match(unsupportedBuzzDetail("1.0.12-preview.4"), /a preview EL Hub has no updater for yet\. On a new preview they resume by themselves once its updater is published; an older preview needs the current stable Buzz\.$/);
-  assert.doesNotMatch(unsupportedBuzzDetail("1.0.12-preview.4"), /hour/);
+test("below the minimum: one notice for the page, one sentence for the row, one Team status line", () => {
+  for (const unsupported of [{ version: "1.0.12-preview.4" }, { version: "1.0.1" }, {}]) {
+    const o = updateOffer({ silent: { outcome: "failed", unsupported }, ids: ["enrichlayer.linear"], names: ["Linear"] });
+    assert.equal(o.approve, true);
+    assert.equal(o.waits, false);
+    assert.equal(o.text, "Automatic updates need Buzz 1.0.14 or newer. Choose Update: Buzz opens its review, and you approve Linear once.");
+  }
+  assert.equal(BELOW_MINIMUM_TEXT, "Update Buzz to get the best experience with EL Hub: from Buzz 1.0.14, team plugins update by themselves. Download it from github.com/block/buzz-app/releases/latest. Until then, choose Update on a plugin that is out of date and approve it in Buzz.");
+  assert.equal(BELOW_MINIMUM_WHY, "Automatic updates need Buzz 1.0.14 or newer.");
+  assert.equal(unsupportedBuzzDetail("1.0.12-preview.4"), "On Buzz 1.0.12-preview.4, older than 1.0.14: automatic updates are off; plugins update with Update in EL Hub.");
 });
 
 test("Team status flags people on an unsupported Buzz; reports without it read as before", () => {
@@ -200,13 +182,13 @@ test("Team status flags people on an unsupported Buzz; reports without it read a
   assert.equal(row.issues.unsupportedBuzz, "1.0.1");
   assert.equal(team.counts.unsupportedBuzz, 1);
   // Update works on such a Buzz, so the line no longer says it needs another Buzz.
-  const detail = "Automatic updates off on this Buzz (1.0.1); they update with Update in EL Hub.";
+  const detail = "On Buzz 1.0.1, older than 1.0.14: automatic updates are off; plugins update with Update in EL Hub.";
   assert.deepEqual(personDetails(row, [{ id: "enrichlayer.a", name: "A", required: true }])[0], { text: detail });
   assert.doesNotMatch(detail, /cannot update|Needs the current stable/);
-  assert.match(statusTitle(row.status, row.issues), /Automatic updates off on this Buzz \(1\.0\.1\)/);
+  assert.match(statusTitle(row.status, row.issues), /On Buzz 1\.0\.1, older than 1\.0\.14/);
   assert.equal(teamStatusLine(row), `All set & up to date · ${detail}`);
-  assert.match(teamSummary(team.counts), /1 on an unsupported Buzz \(no silent updates\)/);
-  assert.match(statusLine(statusCounts(team.rows)), /· 1 on an unsupported Buzz$/);
+  assert.match(teamSummary(team.counts), /1 on Buzz older than 1\.0\.14/);
+  assert.match(statusLine(statusCounts(team.rows)), /· 1 on Buzz older than 1\.0\.14$/);
 
   const ok = parseStatusEvent(event(plain));
   assert.equal(ok.buzz, undefined);
@@ -252,8 +234,8 @@ test("lastCheckText: when EL Hub last checked, or when its last attempt failed a
   const failed = { outcome: "failed", problem: "download", at: now - 120_000 };
   assert.equal(lastCheckText(failed, 0, now), `Last check failed ${ageText(now - 120_000, now)}: could not reach GitHub`);
   assert.equal(lastCheckText(failed, now - 60_000, now), `Checked ${ageText(now - 60_000, now)}`, "a later good check wins");
-  assert.equal(lastCheckText({ outcome: "failed", at: now, unsupported: { version: "1.0.12-preview.5", stable: "1.0.11" } }, 0, now), `Checked ${ageText(now, now)}: automatic updates can't run on Buzz 1.0.12-preview.5`);
-  assert.equal(lastCheckText({ outcome: "failed", at: now, unsupported: { version: "1.0.1", stable: "1.0.11" } }, 0, now), `Checked ${ageText(now, now)}: automatic updates can't run on Buzz 1.0.1`);
+  assert.equal(lastCheckText({ outcome: "failed", at: now, unsupported: { version: "1.0.12-preview.5" } }, 0, now), "Not checked: automatic updates need Buzz 1.0.14 or newer");
+  assert.equal(lastCheckText({ outcome: "failed", at: now, unsupported: {} }, 0, now), "Not checked: automatic updates need Buzz 1.0.14 or newer");
   assert.equal(lastCheckText({ outcome: "skipped", reason: "not macOS", at: now }, 0, now), "Automatic updates are macOS only");
   assert.equal(lastCheckText({ outcome: "skipped", reason: "another update run is in progress", at: now }, 0, now), "Not checked yet");
 });
@@ -299,7 +281,7 @@ test("checkResultText: what Check for updates, Update and Update all found, for 
   assert.match(say(ran({ outcome: "applied", output: "enrichlayer.linear installed, update available\n", policyInstalled: true })), /^Linear asks for different access.* Choose Update: Buzz opens its review/);
   assert.match(say(ran({ outcome: "applied", output: "Could not apply managed plugin enrichlayer.deck: fetch failed\n" })), /^EL Hub's updater could not install Deck/);
   assert.equal(say(ran({ outcome: "failed", problem: "download", reason: "policy: HTTP 503" })), "Last check failed just now: could not reach GitHub");
-  assert.equal(say(ran({ outcome: "failed", reason: "no buzzodz", unsupported: { version: "1.0.1", stable: "1.0.11" } })), "Checked just now: automatic updates can't run on Buzz 1.0.1");
+  assert.equal(say(ran({ outcome: "failed", reason: "below the minimum", unsupported: { version: "1.0.1" } })), "Not checked: automatic updates need Buzz 1.0.14 or newer");
   assert.equal(say(ran({ outcome: "skipped", reason: "not macOS" })), "Automatic updates are macOS only");
   assert.equal(say(ran({ outcome: "skipped", reason: "another update run is in progress" })), "EL Hub is already updating team plugins; nothing to do.");
 
@@ -311,7 +293,7 @@ test("checkResultText: what Check for updates, Update and Update all found, for 
 });
 
 test("a failed silent run names its problem, so each failure gets its own sentence", async () => {
-  const v = "1.0.11";
+  const v = "1.0.14";
   const asset = `buzzodz-${v}-aarch64-apple-darwin`;
   const sums = `${sha("bin")}  ${asset}\n`;
   const good = policyFiles({ [`${RELEASES}buzzodz-v${v}/SHA256SUMS`]: sums, [`${RELEASES}buzzodz-v${v}/SHA256SUMS.sig`]: sign(sums, SUMS_MARKER) });
@@ -329,14 +311,13 @@ test("a failed silent run names its problem, so each failure gets its own senten
   assert.equal((await run(good, { exit: 70 })).problem, "updater");
   assert.equal((await run(good, { exit: 65 })).problem, "signature");
   assert.equal((await run(good, { exit: 69 })).problem, "download");
-  // A version with build metadata has no updater: the unsupported notice, not a generic failure.
-  const build = await run(policyFiles(), { version: "1.0.11+abc" });
-  assert.deepEqual(build.unsupported, { version: "1.0.11+abc", stable: null, newest: null });
+  // A version with build metadata, or an unreadable one, has no updater: the below-minimum notice, not a failure.
+  const build = await run(policyFiles(), { version: "1.0.14+abc" });
+  assert.deepEqual(build.unsupported, { version: "1.0.14+abc" });
   assert.equal(silentProblem(build), null);
-  // An unreadable version: the person is told what to do.
   const unreadable = await run(good, {}, (h) => ({ ...h, runtime: {} }));
-  assert.equal(unreadable.problem, "version");
-  assert.equal(silentProblem(unreadable), SILENT_PROBLEMS.version);
+  assert.deepEqual(unreadable.unsupported, {});
+  assert.equal(silentProblem(unreadable), null);
   // Failures that never heal by themselves (bad arguments, an unwritable policy folder, an unknown machine) are
   // not "nothing to do": Update opens Buzz's review, and the person is asked to send Diagnostics.
   for (const exit of [64, 71]) assert.equal((await run(good, { exit })).problem, "stuck", `exit ${exit}`);

@@ -20,7 +20,7 @@ const firstRun = (t) => find(t.view(), (n) => n.props?.["data-el-action"] === "c
 const settleUntil = async (cond) => { for (let i = 0; i < 400 && !cond(); i++) await new Promise((r) => setTimeout(r, 5)); };
 
 function files(version) {
-  const versions = JSON.stringify({ supported: ["1.0.11"], stable: "1.0.11" });
+  const versions = JSON.stringify({ supported: ["1.0.14"] });
   return {
     [`${RELEASES}${POLICY_TAG}/managed-plugins.json`]: POLICY,
     [`${RELEASES}${POLICY_TAG}/managed-plugins.json.sig`]: POLICY_SIG,
@@ -101,7 +101,7 @@ test("Buzz 1.0.1 (no updater): Update opens Buzz's review at the published pin; 
 
     const notice = find(t.view(), (n) => n.props?.["data-el-section"] === "silent-updates")[0];
     assert.equal(notice.props["data-el-notice"], "", "informational, not an alert");
-    assert.equal(text(notice), "Automatic updates can't run on this Buzz version (1.0.1). Everything else works: choose Update on a plugin that is out of date and approve it in Buzz. To get them back (optional), install a supported Buzz such as 1.0.11 from github.com/block/buzz-app/releases/latest, or the latest preview from github.com/block/buzz-app/releases.");
+    assert.equal(text(notice), "Update Buzz to get the best experience with EL Hub: from Buzz 1.0.14, team plugins update by themselves. Download it from github.com/block/buzz-app/releases/latest. Until then, choose Update on a plugin that is out of date and approve it in Buzz.");
     assert.equal(find(notice, (n) => n.type === "a").length, 0, "plain text: Buzz gives plugins no safe way to open a web address");
   } finally { t.restore(); }
 });
@@ -113,9 +113,9 @@ test("Buzz 1.0.1: the row says why and what Update does before anything is press
     // A first silent run (EL Hub starts one shortly after it opens) finds no updater for this Buzz.
     firstRun(t);
     await settleUntil(() => find(t.view(), (n) => n.props?.["data-el-section"] === "silent-updates").length > 0);
-    assert.match(text(t.row("enrichlayer.linear")), /Automatic updates can't run on this Buzz version \(1\.0\.1\)\. Choose Update: Buzz opens its review, and you approve Linear once\./);
+    assert.match(text(t.row("enrichlayer.linear")), /Automatic updates need Buzz 1\.0\.14 or newer\. Choose Update: Buzz opens its review, and you approve Linear once\./);
     const header = text(find(t.view(), (n) => n.props?.["data-el-page-description"] === "")[0]);
-    assert.match(header, /Automatic updates can't run on this Buzz version \(1\.0\.1\)\. Choose Update/);
+    assert.match(header, /Automatic updates need Buzz 1\.0\.14 or newer\. Choose Update/);
 
     find(t.view(), (n) => n.props?.["data-el-action"] === "update-all")[0].props.onClick();
     await settleUntil(() => t.requests.length === 2);
@@ -148,7 +148,7 @@ test("Buzz 1.0.1: Set me up's update step goes through Buzz's review and counts 
   } finally { kept.restore(); }
 });
 
-test("Buzz 1.0.1: a review that left Linear as it was stays settled after the failed run; Set me up never says it installs by itself", async () => {
+test("Buzz 1.0.1: a review that left Linear as it was stays settled for Set me up (its row still offers Update); Set me up never says it installs by itself", async () => {
   const t = setup();
   try {
     firstRun(t);
@@ -156,7 +156,7 @@ test("Buzz 1.0.1: a review that left Linear as it was stays settled after the fa
     // Pressed while the step still showed: by then Buzz's review (another window) had left Linear as it was.
     const [go] = find(t.view(), (n) => n.props?.["data-el-action"] === "set-me-up");
     globalThis.localStorage.setItem(APPROVE_SETTLED_KEY, JSON.stringify({ "enrichlayer.linear": createHash("sha256").update(POLICY).digest("hex") }));
-    assert.equal(find(t.row("enrichlayer.linear"), (n) => n.props?.["data-el-action"] === "update").length, 0, "no Update button for a settled review");
+    assert.equal(find(t.row("enrichlayer.linear"), (n) => n.props?.["data-el-action"] === "update").length, 1, "the row still offers Update for a settled review");
     assert.equal(find(t.view(), (n) => n.props?.["data-el-action"] === "set-me-up").length, 0);
     await go.props.onClick();
     const message = text(find(t.view(), (n) => n.props?.["data-el-section"] === "set-me-up")[0]);
@@ -167,5 +167,5 @@ test("Buzz 1.0.1: a review that left Linear as it was stays settled after the fa
 });
 
 test("Team status still shows who is on a Buzz without automatic updates", () => {
-  assert.deepEqual(silentBuzz({ outcome: "failed", unsupported: { version: "1.0.1", stable: "1.0.11" } }), { version: "1.0.1", silent: "unsupported" });
+  assert.deepEqual(silentBuzz({ outcome: "failed", unsupported: { version: "1.0.1" } }), { version: "1.0.1", silent: "unsupported" });
 });

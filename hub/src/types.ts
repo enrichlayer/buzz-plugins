@@ -216,11 +216,9 @@ export interface LastReport {
   at: number;
 }
 
-/** A Buzz version EL Hub has no updater for (runSilentUpdate): the version, the catalog's stable one and its newest. */
+/** A Buzz below MIN_BUZZ, or one whose version EL Hub cannot read (version absent): no updater runs there. */
 export interface UnsupportedBuzz {
-  version: string;
-  stable: string | null;
-  newest: string | null | undefined;
+  version?: string;
 }
 
 /**
