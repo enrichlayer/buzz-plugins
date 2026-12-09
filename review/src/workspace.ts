@@ -421,7 +421,7 @@ export function createWorkspace(
         "aria-expanded": editingCheckout, onClick: () => setEditingCheckout(!editingCheckout) }, editingCheckout ? "Hide checkout settings" : "Change checkout")),
       hasHosted && (!loadedForHead || editingCheckout) && h("div", { style: { ...styles.row, margin: "20px 0 8px" } },
         h("div", { role: "group", "aria-label": "Read the diff from", "data-segments": "" },
-          ([[false, "Hosted repository"], [true, "Local checkout"]] satisfies [boolean, string][]).map(([value, label]) => h("button", { key: label, type: "button", "data-el-button": "outline", style: styles.button, "aria-pressed": localSource === value, onClick: () => setLocalSource(value) }, label))),
+          ([[false, "Artifacts"], [true, "Local checkout"]] satisfies [boolean, string][]).map(([value, label]) => h("button", { key: label, type: "button", "data-el-button": "outline", style: styles.button, "aria-pressed": localSource === value, onClick: () => setLocalSource(value) }, label))),
         useHosted && h("button", { type: "button", disabled: diff.status === "loading", "data-el-button": "outline", style: styles.button, onClick: () => void readDiff() }, diff.status === "loading" ? "Loading…" : "Load diff"),
       ),
       !useHosted && (!loadedForHead || editingCheckout) && h(

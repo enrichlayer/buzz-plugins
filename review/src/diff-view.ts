@@ -134,8 +134,8 @@ export function createDiffView(rt: ReviewRuntime) {
     const start = text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase());
     return start < 0 ? text : h(React.Fragment, null, text.slice(0, start), h("mark", null, text.slice(start, start + query.length)), text.slice(start + query.length));
   }
-  type DiffRowProps = Readonly<{ left: DiffLine | null; right: DiffLine | null; file: DiffFile; split: boolean; highlighted?: boolean; query?: string | undefined }> & DiffSide;
-  function DiffRow({ left, right, file, split, highlighted = false, query, ...side }: DiffRowProps) {
+  type DiffRowProps = Readonly<{ gutter: string; left: DiffLine | null; right: DiffLine | null; file: DiffFile; split: boolean; highlighted?: boolean; query?: string | undefined }> & DiffSide;
+  function DiffRow({ gutter, left, right, file, split, highlighted = false, query, ...side }: DiffRowProps) {
     const { model } = side;
     const [anchor, setAnchor] = useState<LineAnchor | null>(null);
     const [open, setOpen] = useState(false);
@@ -157,7 +157,7 @@ export function createDiffView(rt: ReviewRuntime) {
       split
         ? h(
             "div",
-            { style: { display: "grid", gridTemplateColumns: "48px minmax(0,1fr) 48px minmax(0,1fr)", gap: 0, overflowX: "auto" } },
+            { style: { display: "grid", gridTemplateColumns: gutter + " minmax(0,1fr) " + gutter + " minmax(0,1fr)", gap: 0, overflowX: "auto" } },
             h("span", { className: "el-review-gutter" }, oldButton, h("span", { className: "el-review-number" }, left?.oldLine ?? "")),
             h("code", { style: styles.code, "data-change": left?.type }, highlightMatch(left?.text ?? "", highlighted && query)),
             h("span", { className: "el-review-gutter" }, newButton, h("span", { className: "el-review-number" }, right?.newLine ?? "")),
@@ -165,7 +165,7 @@ export function createDiffView(rt: ReviewRuntime) {
           )
         : h(
             "div",
-            { style: { display: "grid", gridTemplateColumns: file.oldPath === null || file.newPath === null ? "48px minmax(0,1fr)" : "48px 48px minmax(0,1fr)", gap: 0, overflowX: "auto" } },
+            { style: { display: "grid", gridTemplateColumns: file.oldPath === null || file.newPath === null ? gutter + " minmax(0,1fr)" : gutter + " " + gutter + " minmax(0,1fr)", gap: 0, overflowX: "auto" } },
             file.oldPath !== null && h("span", { className: "el-review-gutter" }, oldButton, h("span", { className: "el-review-number" }, left?.oldLine ?? right?.oldLine ?? "")),
             file.newPath !== null && h("span", { className: "el-review-gutter" }, newButton, h("span", { className: "el-review-number" }, right?.newLine ?? left?.newLine ?? "")),
             h("code", { style: styles.code, "data-change": (right ?? left)?.type }, highlightMatch((right ?? left)?.text ?? "", highlighted && query)),
@@ -187,6 +187,9 @@ export function createDiffView(rt: ReviewRuntime) {
     const [expandEmptySide, setExpandEmptySide] = useState(false);
     const oneSide = file.oldPath === null ? "New file · no previous contents" : file.newPath === null ? "Deleted file · no new contents" : null;
     const sideBySide = split && (!oneSide || expandEmptySide);
+    // Keep every row aligned, reserving space for the comment control only when it can appear.
+    const largest = file.rows.reduce((n, row) => Math.max(n, row.oldLine ?? 0, row.newLine ?? 0), 0);
+    const gutter = Math.max(48, String(largest).length * 8 + (side.model.readOnly ? 10 : 30)) + "px";
     const rows: ReactNode[] = [];
     const source = sideBySide ? splitDiffRows(file.rows) : file.rows.map((row) => ({ left: row, right: row }));
     for (let index = 0; index < source.length; index++) {
@@ -196,7 +199,7 @@ export function createDiffView(rt: ReviewRuntime) {
           style: { ...styles.meta, whiteSpace: "pre-wrap", margin: 0, padding: "8px 12px", background: "var(--neutral-3)", fontSize: "11px" } }, highlightMatch(left.text, highlightSourceIndex === index && query)));
         continue;
       }
-      rows.push(h(DiffRow, { key: index, left, right, file, ...side, split: sideBySide, query, highlighted: highlightSourceIndex === index }));
+      rows.push(h(DiffRow, { key: index, gutter, left, right, file, ...side, split: sideBySide, query, highlighted: highlightSourceIndex === index }));
     }
     return h("section", { "aria-label": `Diff for ${file.path}`, style: { marginTop: "12px", border: "1px solid var(--border)", borderRadius: "0", overflow: "hidden" } },
       oneSide && h("div", { style: styles.row }, h("strong", null, oneSide),

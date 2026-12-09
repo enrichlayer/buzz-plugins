@@ -3,7 +3,7 @@
 import type { ChangeEvent, FocusEvent } from "react";
 import { sha256 } from "./diff";
 import type { DiffView, ProviderAction } from "./diff-view";
-import { displayBody, providerCall, reviewFindings, type ForgeLink, type ProviderReview as ProviderReviewData } from "./provider";
+import { displayBody, providerCall, reviewFindings, reviewRef, type ProviderDiscussion, type ForgeLink, type ProviderReview as ProviderReviewData } from "./provider";
 import type { ReviewRuntime } from "./runtime";
 import { errorText } from "./standard/errors";
 import { isPlainObject } from "./standard/json";
@@ -16,11 +16,31 @@ const isReviewPass = (value: unknown): value is ReviewPass => isPlainObject(valu
 /** A provider anchor's line field: `oldLine` or `newLine`, as `side + "Line"`. */
 const lineKey = (side: "old" | "new") => side === "old" ? "oldLine" : "newLine";
 
+// Only fold standalone integration updates. Keep findings, replies and resolvable threads in the main list.
+function integrationUpdate(d: ProviderDiscussion) {
+  return !d.root.anchor && !d.resolvable && !d.replies.length &&
+    /^\s*<!--\s*(?:linear-linkback\b|tools-bot-reviewer-worker:)/.test(d.root.content);
+}
+
+function readableNote(content: string) {
+  const body = displayBody(content);
+  if (!/^\s*<!--\s*(?:linear-linkback\b|tools-bot-reviewer-worker:)/.test(body)) return body;
+  return body.replace(/<!--[\s\S]*?-->/g, "").replace(/<\/?(?:p|a|br)\b[^>]*>/gi, "").trim() || "Review metadata";
+}
+
+function discussionPreview(content: string) {
+  const text = displayBody(content).replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
+    .replace(/<\/?(?:p|a|br|div|span|strong|details|summary)\b[^>]*>/gi, " ")
+    .replace(/^#+\s+|[*\x60]+/gm, "").replace(/\s+/g, " ").trim();
+  if (!text) return content.includes("linear-linkback") ? "Linked Linear issue" : "Review metadata";
+  return text.length > 112 ? text.slice(0, 111) + "…" : text;
+}
+
 export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff }: Pick<DiffView, "CommentForm" | "FileDiff">) {
   const { ctx, React, h } = rt;
   const { useEffect, useState } = React;
 
-  function ProviderReview({ link, viewer, close }: Readonly<{ link: ForgeLink; viewer: string | undefined; close(): void }>) {
+  function ProviderReview({ link, viewer, close, fromChannel }: Readonly<{ fromChannel: boolean; link: ForgeLink; viewer: string | undefined; close(): void }>) {
     const { name, url } = link;
     const [data, setData] = useState<ProviderReviewData | null>(null);
     const [busy, setBusy] = useState(false);
@@ -64,7 +84,10 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
         return true;
       } catch (e) {
         if (input.action === "read") setData(null);
-        setNotice(errorText(e) + " Check the desktop review helper and refresh.");
+        const message = errorText(e);
+        setNotice(message.includes("not enabled for this pilot")
+          ? "Enable " + link.repo + " for your " + name + " account in the desktop review helper, then refresh."
+          : message + " Check the desktop review helper and refresh.");
         return false;
       } finally {
         running.current = false;
@@ -90,7 +113,7 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
       return () => { live = false; clearInterval(timer); };
     }, [data]);
     const file = data?.files.find(f => f.path === path) ?? data?.files[0];
-    const button = (text: string, action: () => void) => h("button", { type: "button", "data-el-button": "outline", disabled: busy, onClick: action }, text);
+    const button = (text: string, action: () => void) => h(rt.ReviewButton, { size: "sm", variant: "subtle", disabled: busy, onClick: action }, text);
     const compare = data && fingerprints?.version === data.version;
     const changed = compare && baseline ? new Set(data.files.filter((f,i) =>
       f.partial || !baseline.hashes.includes(fingerprints.hashes[i])).map(f => f.path)) : null;
@@ -106,48 +129,71 @@ export function createProviderReview(rt: ReviewRuntime, { CommentForm, FileDiff 
       ? h(CommentForm, { key: id, finding: !id, fixHead: id ? data.head : null, visible: true, destination: name, label, onCancel: () => setReply(null),
         onSend: content => submit({ action: "comment", content, thread: id || undefined }) })
       : button(label, () => setReply(id)));
-    return h("section", { "data-el-review": "", style: { ...styles.page, overflowWrap: "anywhere", minWidth: 0 }, "aria-label": name + " review" },
-      h("div", { style: styles.row }, button("Back to thread", close), button("Refresh", () => submit()),
-        h("a", { href: url, "data-el-button": "link" }, "Open in " + name)),
-      h("p", { role: "status" }, notice),
-      data && h("div", { key: data.version },
-        h("header", { "data-el-page-header": "" }, h("div", null,
-          h("p", { style: styles.meta }, link.repo + " · " + link.number + " · " + data.state),
-          h("h1", { "data-el-page-title": "" }, data.title),
-          h("p", null, data.branch + " · " + data.head.slice(0,12)))),
-        h("p", null, data.reviewers.length ? "Reviewers · " + data.reviewers.join(", ") : "No reviewers assigned"),
-        h("p", { className: "el-review-notice" }, (data.writable ? "Posts to " : "Read-only view of ") + name +
-          " as @" + data.actor + ". Buzz replies stay in this channel. Check approvals and merge on " + name + "."),
-        compare && h("div", {style:styles.row},
-          // Changes are counted only against a remembered pass.
-          changed && baseline && h("span", null, changed.size + " current file patches new or changed since " + String(baseline.head).slice(0,12)),
-          button("Remember this review pass", rememberPass)),
-        h("details", null, h("summary",null,"Coding session handoff"),
-          h("p",null,"Send this read request to enrichlayer-review-provider on your computer. The session must verify the branch before editing. This grants no write access."),
-          h("textarea",{readOnly:true,rows:4,style:styles.input,"aria-label":"Coding session request",
-            onFocus:(e: FocusEvent<HTMLTextAreaElement>)=>e.target.select(),value:JSON.stringify({action:"read",viewer,url,head:data.head})})),
+    const updates = data?.discussions.filter(integrationUpdate) ?? [];
+    const discussions = data?.discussions.filter(d => !integrationUpdate(d))
+      .sort((a, b) => Number(a.resolved === true) - Number(b.resolved === true)) ?? [];
+    function discussion(d: ProviderDiscussion) {
+      if (!data) return null;
+      const line = d.root.anchor;
+      const status = reviewFindings([d], data.head)[0]?.verificationRequested ? "Ready for verification" :
+        d.resolved === true ? "Resolved" : d.resolved === false ? "Open" : "";
+      const author = d.root.author || "Unknown";
+      return h("details", { key: d.id, className: "el-provider-thread" },
+        h("summary", null,
+          h("span", { className: "el-provider-meta", title: "@" + author },
+            integrationUpdate(d) ? (d.root.content.includes("linear-linkback") ? "Linear" : "Review bot") : "@" + author,
+            status && " · " + status, line && " · " + line.path + " · " + line.side + " " + line.line),
+          h("span", { className: "el-provider-excerpt" }, discussionPreview(d.root.content))),
+        line && h("p", { className: "el-provider-meta" },
+          d.root.commit ? "Reviewed " + d.root.commit.slice(0,12) : "Original revision unknown",
+          d.root.anchorRevision && " · Line at " + d.root.anchorRevision.slice(0,12)),
+        [d.root, ...d.replies].map(n => {
+          const body = readableNote(n.content);
+          return h("div", { key: n.id },
+            h("p", { className: "el-review-prose" }, "@" + (n.author || "Unknown") + "\n" + body),
+            body !== displayBody(n.content) && h("details", null, h("summary", null, "Original message"),
+              h("p", { className: "el-review-prose" }, displayBody(n.content))));
+        }),
+        (d.root.anchorRevision ?? d.root.commit) === data.head && line && data.files.some(f =>
+          f.path === line.path && !f.partial && f.rows.some(r => r[lineKey(line.side)] === line.line)) &&
+          button("Show line in diff", () => { setPath(line.path); setAnchor({...line,head:data.head}); }),
+        d.reply && comment(d.id, "Reply on " + name),
+        data.writable && d.resolvable && button((d.resolved ? "Reopen" : "Resolve") + " on " + name,
+          () => submit({ action: d.resolved ? "reopen" : "resolve", thread: d.id, discussionVersion: d.version })));
+    }
+    return h("section", { className: "el-provider", "aria-label": name + " review" },
+      h("div", { className: "el-provider-bar" },
+        h(rt.ReviewButton, { size: "sm", variant: "ghost", onClick: close }, fromChannel ? "Back to channel" : "Back to thread"),
+        button("Refresh", () => submit()), h("a", { href: url }, "Open in " + name)),
+      notice && h("p", { role: "status" }, notice),
+      data && h("div", { key: data.version, className: "el-provider-content" },
+        h("header", null,
+          h("div", { className: "el-provider-meta" }, reviewRef(link), " · ", data.state),
+          h("h1", null, data.title),
+          h("div", { className: "el-provider-meta" }, data.branch, " · ", h("code", null, data.head.slice(0,12))),
+          h("div", null, data.reviewers.length ? "Reviewers · " + data.reviewers.join(", ") : "No reviewers assigned")),
+        h("div", { className: "el-provider-meta" },
+          (data.writable ? "Posts to " : "Read-only on ") + name + " as @" + data.actor +
+          ". Buzz replies stay in this channel." + (["merged", "closed"].includes(data.state) ? "" : " Approve and merge on " + name + ".")),
+        h("div", { className: "el-provider-bar" },
+          compare && button("Save review progress", rememberPass),
+          changed && baseline && h("span", { role: "status" }, changed.size + (changed.size === 1 ? " file new or changed since " : " files new or changed since ") + String(baseline.head).slice(0,12)),
+          h("details", null, h("summary", null, "Coding session handoff"),
+            h("p", null, "Send this read request to enrichlayer-review-provider on your computer. The session must verify the branch before editing. This grants no write access."),
+            h("textarea", { readOnly: true, rows: 4, style: styles.input, "aria-label": "Coding session request",
+              onFocus: (e: FocusEvent<HTMLTextAreaElement>) => e.target.select(), value: JSON.stringify({ action: "read", viewer, url, head: data.head }) }))),
         data.partial && h("p", { role: "alert" }, "Some changes have no complete text diff. Inspect them on " + name + "."),
-        h("details", { open: true }, h("summary", null, "Discussions · " + data.discussions.length),
+        h("details", { className: "el-provider-discussions" },
+          h("summary", null, "Discussions · " + discussions.length,
+            updates.length > 0 && " · " + updates.length + (updates.length === 1 ? " automated update" : " automated updates")),
           comment("", "Comment on " + name),
-          data.discussions.map(d => { const line = d.root.anchor; return h("details", { key: d.id, className: "el-review-discussion" },
-            h("summary", null, "@" + d.root.author + " · " +
-              (reviewFindings([d], data.head)[0]?.verificationRequested ? "Ready for verification · " : d.resolved === true ? "Resolved · " : d.resolved === false ? "Open · " : "") +
-              (d.root.anchor ? d.root.anchor.path + " · " + d.root.anchor.side + " " + d.root.anchor.line +
-                (!d.root.commit ? " · original revision unknown" : " · reviewed " + d.root.commit.slice(0,12)) +
-                (d.root.anchorRevision ? " · line at " + d.root.anchorRevision.slice(0,12) : "") : "Discussion") +
-              " · " + displayBody(d.root.content).slice(0,96)),
-            [d.root,...d.replies].map(n => h("p", { key: n.id, className: "el-review-prose" }, "@" + n.author + "\n" + displayBody(n.content))),
-            (d.root.anchorRevision ?? d.root.commit) === data.head && line && data.files.some(f =>
-              f.path === line.path && !f.partial && f.rows.some(r => r[lineKey(line.side)] === line.line)) &&
-              button("Show line in diff", () => { setPath(line.path); setAnchor({...line,head:data.head}); }),
-            d.reply && comment(d.id, "Reply on " + name),
-            data.writable && d.resolvable && button((d.resolved ? "Reopen" : "Resolve") + " on " + name,
-              () => submit({ action: d.resolved ? "reopen" : "resolve", thread: d.id, discussionVersion: d.version }))); })),
-        file && h("label", { className: "el-review-field" }, "Changed files · " + data.files.length,
-          h("select", { style: { ...styles.input, maxWidth: "100%" }, value: file.path, onChange: (e: ChangeEvent<HTMLSelectElement>) => setPath(e.target.value) },
+          discussions.map(discussion),
+          updates.length > 0 && h("details", null, h("summary", null, "Automated updates · " + updates.length), updates.map(discussion))),
+        file && h("label", { className: "el-provider-files" }, "Changed files · " + data.files.length,
+          h("select", { value: file.path, onChange: (e: ChangeEvent<HTMLSelectElement>) => setPath(e.target.value) },
             data.files.map(f => h("option", { key: f.path, value: f.path }, (changed?.has(f.path) ? "Changed · " : "") + f.path)))),
         file && (file.partial ? h("p", null, "Open this file on " + name + ".") :
-          h("div",{ref:diffRef},h(FileDiff, { key: file.path, file, model: { threads: [], provider: name, readOnly: !data.writable },
+          h("div", { ref: diffRef, "data-el-review": "" }, h(FileDiff, { key: file.path, file, model: { threads: [], provider: name, readOnly: !data.writable },
             highlightSourceIndex: anchor?.path === file.path && anchor.head === data.head ?
               file.rows.findIndex(r => r[lineKey(anchor.side)] === anchor.line) : null,
             publish: submit, split: false })))));

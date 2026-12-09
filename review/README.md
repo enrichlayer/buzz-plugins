@@ -17,7 +17,10 @@ comments to it.
 Open the **Reviews** page and choose a review channel. Reviews requested from you and reviews you wrote are listed
 apart. Select one to open it.
 
-- To read the diff, choose the hosted repository the review names, or a local checkout (Git or JJ) and **Load diff**.
+- **Artifacts** marks reviews with a hosted clone. Open **Inspect change** to load the hosted diff automatically.
+  The source label shows **Artifacts** and the revision. You can also choose a local Git or JJ checkout and **Load diff**.
+- For a GitHub pull request or GitLab merge request posted as a standalone URL in a channel message, choose
+  **Review changes** on its preview. The desktop review helper checks your account and repository access.
 - Use **+** beside a line to comment on it. **Reply**, **Resolve** and **Reopen** act on a discussion.
 - As a requested reviewer or the repository owner, write a summary and choose **Approve this head** or
   **Request changes**.

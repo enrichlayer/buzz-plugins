@@ -5,7 +5,9 @@ import { channelTag, markedId, readConfirmedReviews, readTopLevelMessage, review
 import { roles, tag } from "./events";
 import { navigation, panels, type AccessoryProps } from "./host";
 import { reviewModel } from "./model";
-import { providerLinks, providerTarget, type ForgeLink } from "./provider";
+import type { TargetOpener } from "@buzz/author";
+import type { LinkPreviewProps } from "./standard/host";
+import { forgeLink, providerLinks, providerTarget, reviewRef, type ForgeLink } from "./provider";
 import type { RelayHooks } from "./relay-hooks";
 import { parseReviewOpen } from "./review-open";
 import type { ReviewRuntime } from "./runtime";
@@ -57,6 +59,19 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
     };
   }
   const subscribeActivity = (notify: () => void) => { activityListeners.add(notify); return () => activityListeners.delete(notify); };
+  function ReviewPreview({ url, messageId, opener }: LinkPreviewProps & { opener?: TargetOpener }) {
+    useReviewStyles();
+    const link = forgeLink(url);
+    if (!link) return null;
+    const target = isHex64(messageId) ? providerTarget(link, messageId) : null;
+    return h("div", { className: "el-review-preview" },
+      h("a", { href: url, title: "Open in " + link.name },
+        h("span", null, link.name === "GitHub" ? "GitHub pull request" : "GitLab merge request"),
+        h("strong", null, reviewRef(link))),
+      target && opener?.canOpen(target) && h(rt.ReviewButton, { size: "sm", variant: "prominent",
+        "aria-label": "Review changes in " + reviewRef(link), onClick: () => opener.open(target) }, "Review changes"));
+  }
+
   function ReviewMessageActivity({ session, scope, channelId, threadRootId, message, open }: AccessoryProps) {
     const thread = threadRootId || message?.threadRootId || message?.id;
     const read = () => {
@@ -83,9 +98,9 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
       return () => { live = false; };
     }, [intent]);
     if (seen?.intent === intent && seen.links) return seen.links.map(link =>
-      h("button", { key: link.url, type: "button", "data-el-button": "outline", onClick: () =>
+      h(rt.ReviewButton, { key: link.url, size: "sm", variant: "subtle", onClick: () =>
         ctx.panels?.requestOpen ? ctx.panels.requestOpen({ target: providerTarget(link), channelId, rootId: threadRootId }) :
-        props.open?.(providerTarget(link)) }, "Inspect " + link.name + " · " + link.repo + " · " + link.number));
+        props.open?.(providerTarget(link)) }, "Review " + reviewRef(link)));
     // A thread is seen only for a thread root with an event id, and without links it is seen with its anchor.
     return seen?.intent === intent && isHex64(threadRootId) && seen.anchor ? h(BoundReviewCard, { ...props, threadRootId, anchor: seen.anchor }) : null;
   }
@@ -163,12 +178,12 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
         h("p", { role: "status", style: styles.meta }, state?.error ? "Review details are unavailable." :
           state?.intent === intent ? "Waiting for the review to open." : "Checking review details…")),
       models.map((model) => h("div", { key: model.id, className: "el-thread-revision" },
-        h("span", { className: "el-thread-revision-label" }, h("strong", null, model.title), h("code", null, model.commit.slice(0, 12))),
+        h("span", { className: "el-thread-revision-label" }, h("strong", null, model.title), h("code", null, model.cloneUrls.length ? "Artifacts · " : null, model.commit.slice(0, 12))),
         h(OpenThreadButton, { session, scope, channel: channelId, thread: threadRootId, open: openDetails, reviewId: model.id, view: "changes" }, "Inspect change"),
         model.hasVisual && h(React.Fragment, null, " ", h(OpenThreadButton, { session, scope, channel: channelId, thread: threadRootId, open: openDetails, reviewId: model.id, view: "visual" }, "Visual evidence")))),
       workspaceRefresh === null && h("button", { type: "button", "data-el-button": "link", className: "el-thread-refresh",
         "aria-label": "Refresh reviews", title: "Refresh reviews", onClick: () => setRefresh((n) => n + 1) },
         decisionIcon("M13 6a5 5 0 1 0 0 5M13 2v4H9")));
   }
-  return { ReviewMessageActivity, ReviewComposerCard };
+  return { ReviewMessageActivity, ReviewComposerCard, ReviewPreview };
 }

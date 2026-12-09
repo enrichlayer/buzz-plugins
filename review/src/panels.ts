@@ -66,7 +66,9 @@ export function createPanels(rt: ReviewRuntime, { Workspace, ProviderReview, use
   }
   function ProviderPanel({ target, context, close }: PanelProps) {
     const { connection, session } = useConnection();
-    const channel = context?.channelId, thread = context?.rootId;
+    // A channel preview has a message id but Buzz only supplies rootId in a thread.
+    const messageId = /^enrichlayer\.review:provider:([0-9a-f]{64}):/.exec(target ?? "")?.[1];
+    const channel = context?.channelId, thread = context?.rootId ?? messageId;
     const intent = React.useMemo(() => ({}), [session, connection.scope, channel, thread, target]);
     const [verified, setVerified] = useState<Readonly<{ intent: object; link?: ForgeLink | undefined }> | null>(null);
     useReviewStyles();
@@ -74,14 +76,15 @@ export function createPanels(rt: ReviewRuntime, { Workspace, ProviderReview, use
       let live = true;
       if (session && channel && isHex64(thread)) {
         readTopLevelMessage(session, channel, thread).then(root => {
-          const link = providerLinks(root).find(l => providerTarget(l) === target);
+          const link = providerLinks(root).find(l => providerTarget(l, messageId) === target && (!messageId || messageId === root?.id));
           if (live) setVerified({ intent, link });
         }, () => { if (live) setVerified({ intent }); });
       }
       return () => { live = false; };
     }, [intent]);
+    if (messageId && !channel) return h("p", { role: "alert" }, "Open this review from its channel or discussion thread.");
     if (!session || verified?.intent !== intent) return h("p", null, "Checking the review thread…");
-    return verified.link ? h(ProviderReview, { link: verified.link, viewer: session.viewer, close }) :
+    return verified.link ? h(ProviderReview, { key: target, fromChannel: !context?.rootId, link: verified.link, viewer: session.viewer, close }) :
       h("p", { role: "alert" }, "This review link could not be verified in this thread.");
   }
 

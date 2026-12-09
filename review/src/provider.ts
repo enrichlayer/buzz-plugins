@@ -68,7 +68,12 @@ export async function loadReviewDiff(host: ReviewHost, review: DiffTarget, { hos
   return { diff: result.diff, label: "Artifacts · " + commit.slice(0, 12) };
 }
 
-export function providerTarget(link: ForgeLink) { return "enrichlayer.review:provider:" + link.url; }
+export function providerTarget(link: ForgeLink, messageId?: string) {
+  return "enrichlayer.review:provider:" + (messageId ? messageId + ":" : "") + link.url;
+}
+export function reviewRef(link: ForgeLink) {
+  return link.repo + (link.name === "GitHub" ? "#" : "!") + link.number;
+}
 export function providerLinks(root: SignedEvent | null | undefined) {
   return [...new Set((root?.content ?? "").split(/\s+/))].map(forgeLink).filter(truthy).slice(0, 12);
 }

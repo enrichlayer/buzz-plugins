@@ -68,7 +68,7 @@ export function createReviewsPage(
           rows.map(({ event, model, status }) => h("button", { key: event.id, type: "button",
             className: "el-review-list-item", "data-review-id": event.id, "data-has-ci": hasCi ? "" : undefined,
             onClick: () => openRoot(event) },
-            h("span", { className: "el-row-title" }, model.title),
+            h("span", { className: "el-row-title" }, model.cloneUrls.length ? "Artifacts · " : null, model.title),
             h("span", { className: "el-row-revision" },
               model.branchName && h("span", { title: `Branch ${model.branchName}` }, model.branchName),
               h("code", { title: `Head ${model.commit}` }, model.commit.slice(0, 12))),

@@ -950,7 +950,7 @@
         "font-family: \"EL Buzz Retron\", Retron2000, ui-monospace, monospace": 1
       },
       "host-controls": {
-        "<button>": 63,
+        "<button>": 62,
         "<input>": 7,
         "<select>": 7,
         "<textarea>": 9

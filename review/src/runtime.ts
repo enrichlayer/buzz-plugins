@@ -1,7 +1,9 @@
 // What every Reviews surface shares, created once by `apply`: the plugin's context, the host's React, the one
 // stylesheet, the relay connection, the visual review components, and the small helpers each surface draws with.
 import type { Context } from "@buzz/author";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
+import type { PluginButtonProps } from "./standard/host";
+import { fieldOf } from "./standard/json";
 import { errorText } from "./standard/errors";
 import { BUZZ_COMPONENT_CSS, PAGE_RULES_CSS, REVIEW_CSS, styles } from "./styles";
 import type { ReviewThread } from "./types";
@@ -13,6 +15,11 @@ export function createReviewRuntime(ctx: Context) {
   const React = ctx.react;
   const h = React.createElement;
   const { useEffect, useState } = React;
+
+  const nativeButton = fieldOf(ctx.reflect?.get?.("ui"), "Button");
+  const ReviewButton: ComponentType<PluginButtonProps> = typeof nativeButton === "function"
+    ? nativeButton as ComponentType<PluginButtonProps>
+    : ({ variant, size, loading, ...props }) => h("button", { type: "button", ...props });
 
   // One stylesheet for every surface, in the document while any of them is mounted (Buzz's component styles in it
   // reach beyond the plugin's own markup, so it is not left behind once the last surface closes).
@@ -69,7 +76,7 @@ export function createReviewRuntime(ctx: Context) {
   const WorkspaceRefresh = React.createContext<number | null>(null);
 
   return {
-    ctx, React, h, useReviewStyles, useConnection, useQueuedAction, useVisualReviewDocument, VisualReviewTab, plus, decisionIcon,
+    ctx, React, h, ReviewButton, useReviewStyles, useConnection, useQueuedAction, useVisualReviewDocument, VisualReviewTab, plus, decisionIcon,
     pageSection, WorkspaceRefresh,
   };
 }

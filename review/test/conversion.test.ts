@@ -225,6 +225,7 @@ test("a hosted review opens with its diff and a finding", async () => {
   const { html, dom } = await renderPage({ status: "ready", generation: 1, scope: SCOPE, session });
   await act(() => present(document.querySelector<HTMLElement>(`[data-review-id="${ROOT_ID}"]`)).click());
   await settle();
+  assert.ok(html().includes("Artifacts · " + COMMIT.slice(0, 12)));
   assert.equal(html(), expected.HOSTED_HTML);
   dom.window.close();
 });

@@ -30,6 +30,7 @@ function setUp(connection: object, open: (target: unknown) => Promise<object> = 
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const pages: Page[] = [];
   const panels: Panel[] = [];
+  const previews: { matches(url: string): boolean; component: ComponentType<Readonly<Record<string, unknown>>> }[] = [];
   apply(host({
     react: React,
     relay: { subscribe: () => () => {}, snapshot: () => connection },
@@ -37,13 +38,13 @@ function setUp(connection: object, open: (target: unknown) => Promise<object> = 
     pages: { register: (page: Page) => pages.push(page) },
     panels: { register: (panel: Panel) => panels.push(panel), requestOpen: () => false },
     navigation: { open },
-    conversation: { registerMessage: () => {}, registerAccessory: () => {} },
+    conversation: { registerLinkPreview: (entry: typeof previews[number]) => previews.push(entry), registerMessage: () => {}, registerAccessory: () => {} },
   }));
   const root = createRoot(present(document.querySelector("main")));
   const settle = async () => { for (let i = 0; i < 8; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 5))); };
   const panel = (id: string) => present(panels.find((entry) => entry.id === id)).component;
   const text = () => present(document.querySelector("main")).textContent;
-  return { dom, root, pages, panel, settle, text };
+  return { dom, root, pages, panel, previews, settle, text };
 }
 
 function readySession(events: readonly FakeEvent[]) {
@@ -124,6 +125,29 @@ test("a thread link Buzz cannot open says so in a sentence, never Buzz's reason 
     const alert = present(present(link.parentElement).querySelector("[role=alert]")).textContent;
     assert.equal(alert, "Buzz could not open this thread in the current community.");
     assert.doesNotMatch(present(document.querySelector("main")).textContent ?? "", /plugin-unavailable/);
+  } finally {
+    await act(() => root.unmount());
+    dom.window.close();
+  }
+});
+
+test("channel cards open only the provider link verified in the original message", async () => {
+  const github = "https://github.com/enrichlayer/mcp-server/pull/6";
+  const { dom, root, previews, panel, settle, text } = setUp(readySession([linkMessage]));
+  const [preview] = previews;
+  let target = "";
+  const opener = { canOpen: () => true, open: (value: string) => { target = value; return true; } };
+  try {
+    assert.ok(preview.matches(LINK) && preview.matches(github));
+    assert.equal(preview.matches(github.replace("/pull/", "/issues/")), false);
+    for (const url of [LINK, github]) {
+      await act(() => root.render(React.createElement(preview.component, { url, messageId: linkMessage.id, opener })));
+      await act(() => present(document.querySelector("button")).click());
+      assert.ok(target.endsWith(url));
+      await act(() => root.render(React.createElement(panel("provider-review"), contractProps(target))));
+      await settle();
+      assert.match(present(text()), url === LINK ? /requires the desktop host/ : /could not be verified/);
+    }
   } finally {
     await act(() => root.unmount());
     dom.window.close();

@@ -7,9 +7,10 @@ import { createConversationViews, messageFeedback } from "./conversation";
 import { createDecisionViews } from "./decisions";
 import { createDiffView } from "./diff-view";
 import { reviewRoute } from "./discovery";
-import { panels } from "./host";
+import { conversation, panels } from "./host";
 import { createReviewsPage } from "./page";
 import { createPanels } from "./panels";
+import { forgeLink } from "./provider";
 import { createProviderReview } from "./provider-review";
 import { createRelayHooks } from "./relay-hooks";
 import { createReviewRuntime } from "./runtime";
@@ -33,12 +34,15 @@ export function apply(ctx: Context) {
   const { ReviewPage } = createReviewsPage(rt, { Workspace, ReviewThreadEntry, ReviewOpenForm, ChannelLinks, ...decisions, ...relayHooks });
   const { ProviderReview } = createProviderReview(rt, diffView);
   const { ThreadPanel, ProviderPanel, ReviewDecisionFeed } = createPanels(rt, { Workspace, ProviderReview, ...relayHooks });
-  const { ReviewMessageActivity, ReviewComposerCard } = createConversationViews(rt, { OpenThreadButton, ...relayHooks });
+  const { ReviewMessageActivity, ReviewComposerCard, ReviewPreview } = createConversationViews(rt, { OpenThreadButton, ...relayHooks });
 
   panels(ctx)?.register({ id: "provider-review", title: "Provider review", matches: target =>
     typeof target === "string" && target.startsWith("enrichlayer.review:provider:"), component: ProviderPanel });
   panels(ctx)?.register({ id: "thread-review", title: "Review details", matches: (target) => typeof target === "string" && REVIEW_PANEL_ROUTE.test(target),
     addressable: true, keepOpen: true, component: ThreadPanel });
+  conversation(ctx)?.registerLinkPreview?.({
+    id: "code-review", title: "Code review", order: -10, matches: url => !!forgeLink(url), component: ReviewPreview,
+  });
   // The message body is a signed interchange record. Give the conversation a
   // readable rendition; authority and action controls live in the review panel.
   ctx.conversation?.registerMessage?.({
