@@ -169,5 +169,25 @@ export function createPanels(rt: ReviewRuntime, { Workspace, ProviderReview, use
     }, [session, ready, scope, ids, refresh, audience, trust.servicePubkeys, connection.status, list.status, onSnapshot]);
     return null;
   }
-  return { ThreadPanel, ProviderPanel, ReviewDecisionFeed };
+  // Closing a docked panel only reveals the channel. Reopen the originating thread
+  // through Buzz's message navigation, which also restores its reply composer.
+  function withThreadReturn(Panel: typeof ThreadPanel | typeof ProviderPanel) {
+    return function ReviewPanel(props: PanelProps) {
+      const [error, setError] = useState("");
+      const channel = props.context?.channelId, thread = props.context?.rootId;
+      async function back() {
+        if (!channel || !thread) { props.close(); return; }
+        try {
+          const connection = ctx.relay.snapshot();
+          if (connection.status !== "ready") throw new Error("Reconnect to this community to open its review thread.");
+          const target = threadTarget(connection.session, connection.scope, channel, thread);
+          const result = await navigation(ctx)?.open?.(target);
+          if (result?.status !== "opened") throw new Error("Buzz could not reopen this thread. Try again.");
+          setError("");
+        } catch (cause) { setError(errorText(cause)); }
+      }
+      return h(React.Fragment, null, error && h("p", { role: "alert" }, error), h(Panel, { ...props, close: back }));
+    };
+  }
+  return { ThreadPanel: withThreadReturn(ThreadPanel), ProviderPanel: withThreadReturn(ProviderPanel), ReviewDecisionFeed };
 }

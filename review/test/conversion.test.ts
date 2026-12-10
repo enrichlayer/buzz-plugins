@@ -261,6 +261,31 @@ test("a linked Artifacts review opens its files even when Buzz mounts an empty c
   dom.window.close();
 });
 
+test("Back to thread reopens the Artifacts discussion without closing to the timeline", async () => {
+  const input = plugin.reviewThreadInput({ ...plugin.reviewModel(reviewRoot), channelId: CHANNEL }, AUTHOR);
+  const anchor = { ...input, id: "3".repeat(64), pubkey: AUTHOR, created_at: 150, sig: "" };
+  const session = fakeSession({ events: [reviewRoot, anchor] });
+  const { ctx, registered } = fakeContext({ connection: { status: "ready", scope: SCOPE, session } });
+  const dom = installDom();
+  const root = createRoot(present(document.querySelector("main")));
+  plugin.apply(host(ctx));
+  const props = { target: "enrichlayer.review:thread/" + ROOT_ID, context: { channelId: CHANNEL, rootId: anchor.id },
+    close: () => assert.fail("Back dismissed the review to the channel") };
+  const panel = untyped<ComponentType<typeof props>>(present(registered.panels.find(p => p.id === "thread-review")).component);
+  try {
+    await act(() => root.render(React.createElement(panel, props)));
+    await settle();
+    await act(() => present([...document.querySelectorAll("button")].find(b => b.textContent === "Back to thread")).click());
+    assert.deepEqual(registered.opened, [{
+      version: 1, kind: "conversation", scope: { communityOrigin: "https://example.invalid", viewer: VIEWER },
+      channelId: CHANNEL, threadRootId: anchor.id, messageId: anchor.id, messageLink: true,
+    }]);
+  } finally {
+    await act(() => root.unmount());
+    dom.window.close();
+  }
+});
+
 test("the Reviews page shows a relay failure", async () => {
   const session = fakeSession({ failure: "The relay refused the read." });
   const { html, dom } = await renderPage({ status: "ready", generation: 1, scope: SCOPE, session });
