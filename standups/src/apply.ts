@@ -136,6 +136,8 @@ export function apply(ctx: HostContext) {
     // Whether the person has typed since the dialog opened, and which opening a relay read answers.
     const touched = useRef(false);
     const opening = useRef(0);
+    // Today's check-in (or check-out) the dialog opened with: posting edits that message instead of posting another.
+    const editing = useRef<{ id: string; at: Date } | undefined>(undefined);
     function update(index: number, value: string) {
       touched.current = true;
       set(old => old.map((v, i) => i === index ? value : v));
@@ -156,9 +158,13 @@ export function apply(ctx: HostContext) {
         waiting.current = new AbortController();
         let sent: unknown;
         const content = standupText(values, checkout);
-        await deliver(session.outbox, () => sent = session.messages.send(dailyId, content), waiting.current.signal);
+        const target = editing.current;
+        // An edit keeps the message's id and time, so the roster's check-in time stays the first post's.
+        await deliver(session.outbox, () => sent = target ? session.messages.edit(target.id, content, target.id)
+          : session.messages.send(dailyId, content), waiting.current.signal);
         // Delivered: the composer, the Today panel and the page show it now, not at the roster's next read.
-        ownPosts.record(ownKey, checkout ? "checkOut" : "checkIn", { at: new Date(), id: typeof sent === "string" ? sent : "", content });
+        ownPosts.record(ownKey, checkout ? "checkOut" : "checkIn",
+          target ? { ...target, content } : { at: new Date(), id: typeof sent === "string" ? sent : "", content });
         dialog.current?.close();
         fail("");
       } catch {
@@ -176,16 +182,19 @@ export function apply(ctx: HostContext) {
       const delivered = own?.content && day(own.at) === day(now) ? own : undefined;
       mode(out); fail("");
       set(delivered?.content ? formValues(delivered.content) : ["", "", ""]);
+      editing.current = delivered?.id ? { id: delivered.id, at: delivered.at } : undefined;
       touched.current = false;
       const opened = ++opening.current;
       dialog.current?.showModal();
       const viewer = session.viewer;
       if (!viewer) return;
       readLatestOwn(session, viewer, dailyId, now, out).then(latest => {
-        if (!latest || opened !== opening.current || touched.current) return;
-        // A read that has not caught up with what this device just delivered keeps the delivered text.
+        if (!latest || opened !== opening.current) return;
+        // A read that has not caught up with what this device just delivered keeps the delivered post.
         if (delivered && latest.created_at * 1000 < +delivered.at - 60000) return;
-        set(formValues(latest.content));
+        // The post to edit follows the relay even once they have started typing; their text stays.
+        editing.current = { id: latest.id, at: new Date(latest.created_at * 1000) };
+        if (!touched.current) set(formValues(latest.content));
       }, () => {});
     }
     return h("div", { "data-el-standups": "", "data-el-plugin": "standups", className:"el-daily-tools" },

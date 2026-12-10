@@ -107,17 +107,22 @@ function makeOutbox() {
 }
 
 type Outbox = ReturnType<typeof makeOutbox>;
-function formHost(outbox: (Partial<Outbox> & Pick<Outbox, "queue">) | undefined) {
+function formHost(outbox: (Partial<Outbox> & Pick<Outbox, "queue">) | undefined, read?: () => Promise<object[]>) {
   const sent: string[][] = [];
+  const edited: string[][] = [];
   const session = {
     viewer: "pk-ana", outbox,
     channels: { list: () => CHANNELS, subscribeList: subscribe },
-    // As Buzz's session.messages.send: queues the message and returns its id at once.
-    messages: { send: (channelId: string, content: string) => { const id = "event-" + (sent.length + 1); sent.push([channelId, content]); outbox?.queue(id); return id; } },
+    // As Buzz's session.messages.send and edit: queue the message (or edit) and return its event id at once.
+    messages: {
+      send: (channelId: string, content: string) => { const id = "event-" + (sent.length + 1); sent.push([channelId, content]); outbox?.queue(id); return id; },
+      edit: (messageId: string, content: string, attachmentSourceId: string) => { const id = "edit-" + (edited.length + 1); edited.push([messageId, content, attachmentSourceId]); outbox?.queue(id); return id; },
+    },
+    ...(read ? { read } : {}),
   };
   const connection = { status: "ready", scope: "scope-a", session };
   const run = activate({ relay: { subscribe, snapshot: () => connection } });
-  return { session, sent, Form: present(run.contributions["daily-form"]).component };
+  return { session, sent, edited, Form: present(run.contributions["daily-form"]).component };
 }
 
 /** Opens the check-in dialog, fills Today and Blockers, and presses Post. */
@@ -258,6 +263,63 @@ test("check-in: without an outbox it closes as soon as send returns, as before",
   assert.equal(sent.length, 1);
   assert.equal(dialogOpen(view), false);
   assert.equal(alertText(view), undefined);
+  await view.unmount();
+});
+
+/** Opens Update standup (the composer's first button), sets Today and presses Post. */
+async function updateToday(view: View, text: string) {
+  await click(view.container.querySelector(".el-daily-tools > button"));
+  await flush();
+  await act(async () => setValue(present(view.container.querySelector("textarea")), text));
+  await click(byText(view.container, "footer button", "Post to"));
+  await flush();
+}
+
+test("update standup: edits the check-in this device posted today instead of posting another", async () => {
+  const { session, sent, edited, Form } = formHost(undefined);
+  const view = await checkIn(Form, session);
+  assert.equal(sent.length, 1);
+  await updateToday(view, "Ship the roster and the week");
+  assert.equal(sent.length, 1, "no second message");
+  assert.deepEqual(edited, [["event-1", "**Today**\nShip the roster and the week\n\n**Blockers**\nNone", "event-1"]]);
+  assert.equal(dialogOpen(view), false);
+  // A second update edits the same message again.
+  await updateToday(view, "Ship it all");
+  assert.equal(sent.length, 1);
+  assert.deepEqual(edited.map(([id]) => id), ["event-1", "event-1"]);
+  await view.unmount();
+});
+
+test("update standup: edits today's check-in read from the channel (posted on another device)", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const posted = { id: "root-1", kind: 9, pubkey: "pk-ana", created_at: now - 60, tags: [["h", DAILY]],
+    content: "**Today**\nShip the roster\n\n**Blockers**\nNone" };
+  const { session, sent, edited, Form } = formHost(undefined, async () => [posted]);
+  const view = await render(h(Form, { session, scope: "scope-a", channelId: DAILY }));
+  await updateToday(view, "Ship the roster and the week");
+  assert.equal(sent.length, 0, "no new message");
+  assert.deepEqual(edited, [["root-1", "**Today**\nShip the roster and the week\n\n**Blockers**\nNone", "root-1"]]);
+  await view.unmount();
+});
+
+test("check out: posts a new message beside today's check-in, then edits that check-out", async () => {
+  const { session, sent, edited, Form } = formHost(undefined);
+  const view = await checkIn(Form, session);
+  const checkOut = async (text: string) => {
+    await click(byText(view.container, ".el-daily-tools > button", "Check out"));
+    await flush();
+    const [today, , blockers] = view.container.querySelectorAll("textarea");
+    await act(async () => setValue(today, text));
+    await act(async () => setValue(blockers, "None"));
+    await click(byText(view.container, "footer button", "Post to"));
+    await flush();
+  };
+  await checkOut("Shipped the roster");
+  assert.equal(sent.length, 2, "the check-out is its own message");
+  assert.equal(edited.length, 0);
+  await checkOut("Shipped the roster and the week");
+  assert.equal(sent.length, 2);
+  assert.deepEqual(edited.map(([id]) => id), ["event-2"]);
   await view.unmount();
 });
 

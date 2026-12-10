@@ -15,7 +15,8 @@ channel shows who has checked in and who has not, and a Standups page shows the 
    **Post to #channel** sends your answers as one Markdown message. The dialog closes once the relay has accepted it;
    if the relay refuses it or has not answered within 12 seconds, the dialog stays open with your answers and says it
    couldn't confirm delivery. Once you have checked in, **Update standup** opens the same form filled in with your
-   latest standup of the day, so you edit it rather than retype it.
+   latest standup of the day; posting it edits that message instead of posting another. Check out works the same
+   way: the first posts your check-out, and checking out again edits it.
 4. **Check out** opens the same form, asking "What did you do today?", and posts your answers under a "Checked out"
    line. It opens filled in with your latest check-out of the day, if you have one.
 5. **Today** opens the Today panel beside the channel, so you stay in the chat. It shows the day, how many people
