@@ -9,6 +9,7 @@ import { createDiffView } from "./diff-view";
 import { reviewRoute } from "./discovery";
 import { createGitLabConnection, isConnectRoute } from "./gitlab-connection";
 import { conversation, panels } from "./host";
+import { registerRepositoryPanel } from "./repository";
 import { createReviewsPage } from "./page";
 import { createPanels } from "./panels";
 import { forgeLink } from "./provider";
@@ -61,6 +62,7 @@ export function apply(ctx: Context) {
   // Only Deck draws this panel (through ctx.panels.resolve, with DecisionFeedProps); opened by Buzz, it draws nothing.
   panels(ctx)?.register({ id: "decision-feed", title: "Requested reviews", matches: (target) => target === "enrichlayer.review:decision-feed",
     component: ReviewDecisionFeed });
+  registerRepositoryPanel(rt);
   ctx.pages.register({
     id: "reviews",
     title: "Reviews",

@@ -96,7 +96,7 @@ test("the GitLab CLI reads the merge request as the helper's read does, through 
     Readonly<{ host: Readonly<{ networkOrigins: readonly string[]; processes: readonly Readonly<{ id: string }>[] }> }>;
   assert.deepEqual(manifest.host.processes.find(p => p.id === "glab"),
     { id: "glab", program: "glab", args: ["api", "--hostname", "gitlab.com", "--method", "GET"] });
-  assert.deepEqual(manifest.host.networkOrigins, ["https://gitlab.com"]);
+  assert.deepEqual(manifest.host.networkOrigins, ["https://gitlab.com", "https://api.github.com"]);
 });
 
 test("the token reads the same snapshot from https://gitlab.com with GET, the token only in a header", async () => {

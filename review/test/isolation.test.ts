@@ -77,10 +77,10 @@ for (const [state, connection] of [
         state === "ready" ? /^Review not found or not accessible\.$/ : /^Open the review from its discussion thread\.$/],
       ["thread-review", { target: `enrichlayer.review:thread/${ROOT_ID}`, close: () => {} }, /Open the review from its discussion thread\./],
       ["provider-review", contractProps("enrichlayer.review:provider:" + LINK, linkMessage.id),
-        state === "ready" ? /^Back to threadRefreshOpen in GitLabReviews reads GitLab only in Buzz desktop\./ : /^Checking the review thread…$/],
+        state === "ready" ? /^Back to threadRefreshOpen in GitLabReviews reads GitLab only in Buzz desktop\./ : /^Back to threadConnecting to Buzz…$/],
       // Without a channel there is no message to check the link in, and the panel says where to open it from.
       ["provider-review", { target: "enrichlayer.review:provider:" + LINK, close: () => {} },
-        state === "ready" ? /^Open this review from its conversation or discussion thread\.$/ : /^Checking the review thread…$/],
+        /^Back to conversationOpen this review from its conversation or discussion thread\.$/],
       // Only Deck draws the feed: opened by Buzz, with none of Deck's props, it draws nothing and reads nothing.
       ["decision-feed", contractProps("enrichlayer.review:decision-feed"), /^$/],
     ];
@@ -152,8 +152,34 @@ test("channel cards open only the provider link verified in the original message
       assert.ok(target.endsWith(url));
       await act(() => root.render(React.createElement(panel("provider-review"), contractProps(target))));
       await settle();
-      assert.match(present(text()), url === LINK ? /only in Buzz desktop/ : /^This message does not link to enrichlayer\/mcp-server#6, so Reviews will not open it\./);
+      assert.match(present(text()), url === LINK ? /only in Buzz desktop/ : /^Back to conversationThis message does not link to enrichlayer\/mcp-server#6, so Reviews will not open it\./);
     }
+  } finally {
+    await act(() => root.unmount());
+    dom.window.close();
+  }
+});
+
+test("a stalled review check releases the panel and can be retried without reopening it", async t => {
+  const connection = readySession([linkMessage]);
+  let signal: AbortSignal | undefined;
+  const read = connection.session.readRemote;
+  const session = { ...connection.session, readRemote(filters: readonly Filter[], options: {signal: AbortSignal}) {
+    if (signal) return read(filters);
+    signal = options.signal;
+    return new Promise<never>(() => {});
+  }};
+  const {dom, root, panel} = setUp({...connection, session});
+  t.mock.timers.enable({apis:["setTimeout"]});
+  try {
+    await act(() => root.render(React.createElement(panel("provider-review"),
+      contractProps("enrichlayer.review:provider:" + LINK, linkMessage.id))));
+    assert.equal(present(document.querySelector('[role="status"]')).closest("section")?.className, "el-provider");
+    await act(() => { t.mock.timers.tick(15000); });
+    assert.equal(signal?.aborted, true);
+    assert.ok(document.querySelector('[role="alert"]'));
+    await act(() => present([...document.querySelectorAll("button")].find(b => b.textContent === "Try again")).click());
+    assert.ok(document.querySelector('section[aria-label="GitLab review"]'));
   } finally {
     await act(() => root.unmount());
     dom.window.close();

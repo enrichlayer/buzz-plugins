@@ -1,5 +1,7 @@
 # buzz-plugins: instructions for agents
 
+Team improvements to Buzz belong in plugins in this catalog. Keep contributions out of Block’s host repository.
+
 ## Versions
 
 Follow [VERSIONING.md](VERSIONING.md): bump a plugin with `npm run bump -- <folder> patch|minor|major` only when its own files change, once per push to `main`; never bump other plugins or EL Hub for it.

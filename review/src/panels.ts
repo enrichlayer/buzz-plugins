@@ -22,7 +22,7 @@ export function refusalText(refusal: LinkRefusal, link?: ForgeLink) {
   switch (refusal) {
     case "no-channel": return "Open this review from its conversation or discussion thread.";
     case "no-message": return "Open this review from the message that links it.";
-    case "unreadable": return "Reviews could not read this message from the relay, so it could not check the link. Check your connection, then choose Review changes again.";
+    case "unreadable": return "Reviews could not read this message from the relay, so it could not check the link. Check your connection and try again.";
     case "missing-message": return "Reviews could not find this message in this conversation. It may have been deleted, or you may no longer have access to it.";
     case "missing-thread": return "Reviews could not find the thread this reply belongs to in this conversation.";
     case "other-thread": return "This message is not in the thread this review was opened from. Choose Review changes on the message itself.";
@@ -87,30 +87,49 @@ export function createPanels(rt: ReviewRuntime, { Workspace, ProviderReview, use
   function ProviderPanel({ target, context, close }: PanelProps) {
     const { connection, session } = useConnection();
     // A channel preview has a message id but Buzz only supplies rootId in a thread.
-    const messageId = /^enrichlayer\.review:provider:([0-9a-f]{64}):/.exec(target ?? "")?.[1];
     const channel = context?.channelId, rootId = context?.rootId;
     const place = JSON.stringify([connection.scope, session?.viewer, channel, rootId, target]);
-    const intent = React.useMemo(() => ({}), [session, connection.scope, channel, rootId, target]);
+    const [attempt, retry] = useState(0);
+    const intent = React.useMemo(() => ({}), [session, connection.scope, connection.status, channel, rootId, target, attempt]);
     const [checked, setChecked] = useState<Readonly<{ intent: object; check: LinkCheck }> | undefined>(undefined);
     useReviewStyles();
     useEffect(() => {
-      let live = true;
-      if (session && typeof target === "string")
-        checkProviderTarget(session, target, { channelId: channel, rootId }).then(check => {
+      if (!channel || typeof target !== "string" || (!session && connection.status !== "connecting")) return;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => {
+        controller.abort();
+        verified.delete(place);
+        setChecked({ intent, check: { verified: false, refusal: "unreadable" } });
+      }, 15000);
+      if (session) {
+        void checkProviderTarget(session, target, { channelId: channel, rootId }, controller.signal).then(check => {
+          if (controller.signal.aborted) return;
+          clearTimeout(timeout);
           if (check.verified) verified.set(place, check); else verified.delete(place);
-          if (live) setChecked({ intent, check });
+          setChecked({ intent, check });
         });
-      return () => { live = false; };
+      }
+      return () => { clearTimeout(timeout); controller.abort(); };
     }, [intent]);
-    if (messageId && !channel) return h("p", { role: "alert" }, refusalText("no-channel"));
+    function feedback(label: string, pending: boolean, retryable = false) {
+      return h("section", { className: "el-provider", "aria-label": "Provider review" },
+        h("div", { className: "el-provider-bar" }, h(rt.ReviewButton, { variant: "ghost", size: "sm", onClick: close },
+          rt.decisionIcon("M10 3L5 8l5 5M5 8h9"), rootId ? "Back to thread" : "Back to conversation")),
+        h("div", { className: "el-provider-content" }, pending ? h(rt.LoadingRegion, { pending, label }) :
+          h("div", null, h("p", { role: "alert" }, label), retryable && h(rt.ReviewButton, {
+            variant: "subtle", size: "sm", onClick: () => retry(n => n + 1),
+          }, rt.decisionIcon("M13 6a5 5 0 1 0 0 5M13 2v4H9"), "Try again"))));
+    }
+    if (!channel) return feedback(refusalText("no-channel"), false);
+    if (!session && connection.status !== "connecting") return feedback("Reconnect to your Buzz community to open this review.", false);
     const earlier = session ? verified.get(place) : undefined;
     if (earlier?.verified && checked?.intent !== intent)
       // Drawn from what it showed before, asking the provider nothing until the message check passes again.
       return h(ProviderReview, { key: target, fromChannel: !rootId, link: earlier.link, viewer: session?.viewer, close, hold: true });
-    if (!session || checked?.intent !== intent) return h("p", null, "Checking the review thread…");
+    if (checked?.intent !== intent) return feedback(session ? "Checking the review thread…" : "Connecting to Buzz…", true);
     const { check } = checked;
-    return check.verified ? h(ProviderReview, { key: target, fromChannel: !rootId, link: check.link, viewer: session.viewer, close }) :
-      h("p", { role: "alert" }, refusalText(check.refusal, check.link));
+    return check.verified ? h(ProviderReview, { key: target, fromChannel: !rootId, link: check.link, viewer: session?.viewer, close }) :
+      feedback(refusalText(check.refusal, check.link), false, check.refusal === "unreadable");
   }
 
   /** A session's channel list (without a status on Buzz versions before it), or the empty stand-in without a session. */

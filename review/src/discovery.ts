@@ -292,7 +292,7 @@ export type ReviewFilter = ReadFilter | ScopedReviewFilter;
 const isScoped = (f: ReviewFilter): f is ScopedReviewFilter => Boolean(f.kinds?.length === 1 && f.kinds[0] === 9 && f["#e"] && f["#h"]);
 const isRelayFilter = (f: ReviewFilter): f is ReadFilter => !isScoped(f);
 
-export async function readConfirmedReviews(session: ReviewReader, filters: readonly ReviewFilter[]): Promise<readonly SignedEvent[]> {
+export async function readConfirmedReviews(session: ReviewReader, filters: readonly ReviewFilter[], signal?: AbortSignal): Promise<readonly SignedEvent[]> {
   // The hosted relay can return zero rows for a combined #e and #h
   // query even when both match. Read by reference and enforce the
   // original single-channel constraint before exposing any record.
@@ -301,18 +301,19 @@ export async function readConfirmedReviews(session: ReviewReader, filters: reado
     const rest = filters.filter(isRelayFilter);
     const batches: (readonly SignedEvent[])[] = await Promise.all(scoped.map(async f => {
       const { "#h": channels, ...reference } = f;
-      const rows = await readConfirmedReviews(session, [reference]);
+      const rows = await readConfirmedReviews(session, [reference], signal);
       if (rows.length >= f.limit) throw new Error("Review history may be truncated.");
       return rows.filter(e => e.kind === 9 && channels.some(c => channelTag(e, c)) &&
         tags(e, "e").some(t => f["#e"].includes(t[1])));
     }));
-    if (rest.length) batches.push(await readConfirmedReviews(session, rest));
+    if (rest.length) batches.push(await readConfirmedReviews(session, rest, signal));
     return [...new Map(batches.flat().map(e => [e.id, e])).values()];
   }
   // No scoped filter is left here (the branch above returned), so every filter is a relay filter.
   const relayFilters = filters.filter(isRelayFilter);
-  if (typeof session.readRemote === "function") return session.readRemote(relayFilters, { fresh: true });
-  const events: readonly SignedEvent[] = await session.read(relayFilters, { fresh: true });
+  const options = signal ? { fresh: true, signal } : { fresh: true };
+  if (typeof session.readRemote === "function") return session.readRemote(relayFilters, options);
+  const events: readonly SignedEvent[] = await session.read(relayFilters, options);
   return events.filter((event) => !event.pending && (!event.delivery || event.delivery === "seen" || event.delivery === "accepted"));
 }
 

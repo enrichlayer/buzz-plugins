@@ -13,6 +13,8 @@ GitLab merge request linked in a channel or a DM with your own GitLab access (th
 save), read-only. With the desktop review helper it also shows a linked GitHub pull request, and posts comments and
 resolutions to either.
 
+Repository links such as `https://github.com/owner/project` open a summary with the owner, description, stars, language and default branch. Reviews reads these fields through `gh repo view` on desktop or from the public GitHub API. The GitHub plugin’s **Open GitHub links in Buzz** setting still controls repository links when that plugin is active.
+
 ## How to use it
 
 Open the **Reviews** page and choose a review channel. Reviews requested from you and reviews you wrote are listed
@@ -67,6 +69,8 @@ The manifest asks for host access to the desktop app:
   Reviews never reads glab's configuration or token.
 - `networkOrigins`: `https://gitlab.com`, to read the same with your GitLab token when the GitLab CLI is not signed
   in. Only `GET` requests, to `https://gitlab.com/api/v4/`.
+
+- The repository panel can run `gh repo view` for repository metadata. Its public fallback reads `https://api.github.com/repos/{owner}/{repo}` with GET.
 
 It uses these Buzz services (`inject` in `src/index.ts`):
 

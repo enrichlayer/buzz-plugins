@@ -17,6 +17,12 @@ export function createReviewRuntime(ctx: Context) {
   const h = React.createElement;
   const { useEffect, useState } = React;
 
+  const nativeLoading = fieldOf(ctx.reflect?.get?.("ui"), "LoadingRegion");
+  type LoadingProps = { pending: boolean; label: string };
+  const LoadingRegion: ComponentType<LoadingProps> = typeof nativeLoading === "function"
+    ? nativeLoading as ComponentType<LoadingProps>
+    : ({ label }) => h("p", { role: "status" }, label);
+
   const nativeButton = fieldOf(ctx.reflect?.get?.("ui"), "Button");
   const ReviewButton: ComponentType<PluginButtonProps> = typeof nativeButton === "function"
     ? nativeButton as ComponentType<PluginButtonProps>
@@ -80,7 +86,7 @@ export function createReviewRuntime(ctx: Context) {
   const WorkspaceRefresh = React.createContext<number | null>(null);
 
   return {
-    ctx, React, h, ReviewButton, useReviewStyles, useConnection, useQueuedAction, useVisualReviewDocument, VisualReviewTab, plus, decisionIcon,
+    ctx, React, h, ReviewButton, LoadingRegion, useReviewStyles, useConnection, useQueuedAction, useVisualReviewDocument, VisualReviewTab, plus, decisionIcon,
     pageSection, WorkspaceRefresh, gitlab,
   };
 }

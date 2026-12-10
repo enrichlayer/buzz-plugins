@@ -5,6 +5,20 @@ import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 export { BUZZ_COMPONENT_CSS };
 
 export const REVIEW_CSS = `
+.el-repository-panel { padding:var(--space-4); color:var(--text-standard); font-size:var(--text-body-sm); overflow-wrap:anywhere; }
+.el-repository-panel header, .el-repository-panel dl { display:flex; flex-wrap:wrap; gap:var(--space-3); align-items:center; }
+.el-repository-panel h2 { flex:1 1 14rem; min-width:0; margin:0; font-size:var(--text-heading); line-height:var(--text-heading--line-height); }
+.el-repository-panel h2 a { color:inherit; text-decoration:underline; }
+.el-repository-panel h2 span, .el-repository-panel dt, .el-repository-panel footer { color:var(--text-subtle); }
+.el-repository-panel .el-repository-open { display:inline-flex; align-items:center; gap:var(--space-2); padding:var(--space-2) var(--space-3); color:inherit; background:var(--affordance-subtle); border-radius:var(--radius-control); text-decoration:none; }
+.el-repository-panel .el-repository-open:hover { background:var(--affordance-subtle-hover); }
+.el-repository-panel .el-repository-open:active { background:var(--affordance-subtle-pressed); }
+.el-repository-panel a:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
+.el-repository-panel p, .el-repository-panel dl { margin-block:var(--space-4); }
+.el-repository-panel dl > div, .el-repository-panel dt { display:inline-flex; flex-wrap:wrap; align-items:center; gap:var(--space-1); }
+.el-repository-panel dd { margin:0; }
+.el-repository-panel footer { padding-top:var(--space-3); border-top:1px solid var(--border-standard); font-size:var(--text-caption); }
+
 button.el-review-action {
   display:inline-flex; align-items:center; justify-content:center; gap:var(--space-2);
   background:var(--affordance-subtle); color:var(--text-standard); border:0;

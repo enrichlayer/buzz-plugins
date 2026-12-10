@@ -14,13 +14,13 @@ export type ForgeLink = Readonly<{ url: string; host: string; repo: string; numb
 
 // Only literal, standalone, canonical links. No redirects or inferred repositories.
 export function forgeLink(url: string): ForgeLink | null {
-  const match = /^https:\/\/(gitlab|github)\.com\/([\w.-]+(?:\/[\w.-]+)+)\/(\-\/merge_requests|pull)\/([1-9]\d{0,8})$/.exec(url);
+  const match = /^https:\/\/(gitlab|github)\.com\/([\w.-]+(?:\/[\w.-]+)+)\/(\-\/merge_requests|pull)\/([1-9]\d{0,8})(\/diffs)?$/.exec(url);
   if (!match) return null;
-  const [, host, repo, type, number] = match;
+  const [, host, repo, type, number, suffix] = match;
   if (repo.split("/").some(s => !/^[\w][\w.-]*$/.test(s)) ||
-      (host === "github" && repo.split("/").length !== 2) ||
+      (host === "github" && (repo.split("/").length !== 2 || suffix)) ||
       (host === "github") !== (type === "pull")) return null;
-  return { url, host, repo, number, name: host === "github" ? "GitHub" : "GitLab" };
+  return { url: suffix ? url.slice(0, -suffix.length) : url, host, repo, number, name: host === "github" ? "GitHub" : "GitLab" };
 }
 
 /** A request to the helper: its action and that action's fields, sent as JSON on its stdin. */

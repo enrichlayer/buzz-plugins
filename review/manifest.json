@@ -15,7 +15,8 @@
   "host": {
     "files": true,
     "networkOrigins": [
-      "https://gitlab.com"
+      "https://gitlab.com",
+      "https://api.github.com"
     ],
     "processes": [
       {
@@ -39,6 +40,17 @@
           "gitlab.com",
           "--method",
           "GET"
+        ]
+      },
+      {
+        "id": "github-repository",
+        "program": "gh",
+        "args": [
+          "repo",
+          "view",
+          "--json",
+          "description,stargazerCount,primaryLanguage,defaultBranchRef",
+          "--"
         ]
       }
     ]

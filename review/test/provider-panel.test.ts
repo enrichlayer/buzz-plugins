@@ -74,6 +74,7 @@ test("case 1: a link Buzz finds with punctuation after it, as a Markdown destina
   for (const content of [
     "@Yury @Charles please review " + URL_ + ".",
     "Ready (" + URL_ + "), thanks!",
+    URL_ + "/diffs",
     "**" + URL_ + "**",
     "[el-lander!2936](" + URL_ + ")",
     "[see " + URL_ + " here](" + URL_ + ' "title")',
@@ -88,7 +89,8 @@ test("case 1: only whole canonical links count, never one inside another link or
   const links = (text: string) => messageLinks(text).map(l => l.url);
   assert.deepEqual(links(URL_ + "0"), [URL_ + "0"]);
   assert.deepEqual(links(URL_ + "#note_1"), []);
-  assert.deepEqual(links(URL_ + "/diffs"), []);
+  assert.deepEqual(links(URL_ + "/diffs"), [URL_]);
+  assert.deepEqual(links(URL_ + "/diffs#note_1"), []);
   assert.deepEqual(links("https://evil.example/?u=" + URL_), []);
   assert.deepEqual(links("https://evil.example/(" + URL_ + ")"), []);
   assert.deepEqual(links("x" + URL_), []);

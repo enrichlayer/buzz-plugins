@@ -162,6 +162,7 @@ test("apply registers the same page, panels, message renderer and accessories", 
     { id: "provider-review", title: "Provider review", matches: "function", component: "function" },
     { id: "thread-review", title: "Review details", matches: "function", addressable: true, keepOpen: true, component: "function" },
     { id: "decision-feed", title: "Requested reviews", matches: "function", component: "function" },
+    { id: "github-repository", title: "GitHub repository", order: -10, matches: "function", component: "function" },
   ]);
   const targets = ["enrichlayer.review:provider:https://gitlab.com/a/b/-/merge_requests/1", `enrichlayer.review:thread/${ROOT_ID}`,
     `enrichlayer.review:thread/${ROOT_ID}/visual`, `enrichlayer.review:thread/${ROOT_ID}/other`, "enrichlayer.review:decision-feed", 7, null];
@@ -169,6 +170,7 @@ test("apply registers the same page, panels, message renderer and accessories", 
     [true, false, false, false, false, false, false],
     [false, true, true, false, false, false, false],
     [false, false, false, false, true, false, false],
+    [false, false, false, false, false, false, false],
   ]);
   assert.deepEqual(registered.messages.map(shape), [{ id: "visual-feedback", title: "Visual feedback", matches: "function", component: "function" }]);
   assert.deepEqual(registered.accessories.map(shape), [
