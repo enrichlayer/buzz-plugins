@@ -141,6 +141,11 @@ export async function provider(req, config, transport) {
   const general = "repos/" + repo + "/issues/" + number + "/comments";
   const user = await api("user");
   check(user.id === grant.actor && (gl ? user.username : user.login), "Provider identity changed.");
+  if (req.action === "read" && req.titleOnly === true) {
+    const mr = await api(base);
+    check((gl ? mr.web_url : mr.html_url) === url && typeof mr.title === "string", "Review title is unavailable.");
+    return { url, title: mr.title };
+  }
   async function revision() {
     const mr = await api(base);
     const head = gl ? mr.sha : mr.head.sha;

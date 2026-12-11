@@ -5,6 +5,7 @@ import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 export { BUZZ_COMPONENT_CSS };
 
 export const REVIEW_CSS = `
+
 .el-repository-panel { padding:var(--space-4); color:var(--text-standard); font-size:var(--text-body-sm); overflow-wrap:anywhere; }
 .el-repository-panel header, .el-repository-panel dl { display:flex; flex-wrap:wrap; gap:var(--space-3); align-items:center; }
 .el-repository-panel h2 { flex:1 1 14rem; min-width:0; margin:0; font-size:var(--text-heading); line-height:var(--text-heading--line-height); }
@@ -30,6 +31,19 @@ button.el-review-action:enabled:hover { background:var(--affordance-subtle-hover
 button.el-review-action[data-tone=prominent]:enabled:hover { background:var(--affordance-prominent-hover); }
 button.el-review-action:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
 button.el-review-action:disabled { opacity:.5; cursor:not-allowed; }
+.el-composer-reviews { position:relative; min-width:0; margin:0 var(--space-3, .75rem) var(--space-1, .25rem); color:var(--text-standard, #0f0f0f); font-size:var(--text-body-sm, .875rem); }
+.el-composer-reviews :is(button, summary) { display:inline-flex; align-items:center; min-height:36px; max-width:100%; gap:var(--space-2, .5rem); padding:var(--space-1, .25rem) var(--space-2, .5rem); border:0; border-radius:var(--radius-row, .5rem); background:transparent; color:inherit; font:inherit; text-align:start; cursor:pointer; }
+.el-composer-reviews :is(button, summary):hover, .el-composer-reviews[open] > summary { background:var(--affordance-subtle-hover, #f1f1f2); }
+.el-composer-reviews :is(button, summary):focus-visible { outline:2px solid var(--border-focus, #0f0f0f); outline-offset:-2px; }
+.el-composer-reviews-toggle::-webkit-details-marker { display:none; }
+.el-composer-reviews[open] > summary svg { transform:rotate(180deg); }
+.el-composer-review-list { box-sizing:border-box; position:absolute; z-index:1; inset-inline-start:0; bottom:calc(100% + var(--space-1, .25rem)); width:min(27rem, 100%); max-height:40dvh; overflow:auto; overscroll-behavior:contain; background:var(--surface-popover, #fff); border:1px solid var(--border-standard, #e8e8e8); border-radius:var(--radius-container, .75rem); padding:var(--space-1, .25rem); }
+.el-composer-review-repo { padding:var(--space-2, .5rem); color:var(--text-subtle, #525252); font-size:var(--text-caption, .75rem); overflow-wrap:anywhere; }
+.el-composer-review-row button { width:100%; justify-content:flex-start; white-space:normal; }
+.el-composer-review-number { flex:none; font-weight:500; }
+.el-composer-review-title { min-width:0; overflow-wrap:anywhere; }
+.el-composer-review-single .el-composer-review-title { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+@media (pointer:coarse) { .el-composer-reviews :is(button, summary) { min-height:44px; } }
 .el-provider-bar a { display:inline-flex; align-items:center; gap:var(--space-1); }
 .el-review-preview, .el-provider {
   color:var(--text-standard, #0f0f0f); overflow-wrap:anywhere; min-width:0;

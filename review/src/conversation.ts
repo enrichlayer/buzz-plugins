@@ -1,5 +1,6 @@
 // Reviews in Buzz's conversations: the review activity beside a thread's messages, the review card above a review
 // thread's composer, and the readable rendition of a visual feedback message.
+import { createComposerReviews } from "./composer-reviews";
 import { REVIEW_PROTOCOL, REVIEW_THREAD, isHex64 } from "./constants";
 import { channelTag, markedId, readConfirmedReviews, readTopLevelMessage, reviewUpdateFilters, reviewsInThread } from "./discovery";
 import { roles, tag } from "./events";
@@ -43,6 +44,8 @@ type ConversationParts = Pick<ThreadViews & RelayHooks & GitLabConnectionViews, 
 export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, useServiceKeys, useGitLabAccess }: ConversationParts) {
   const { ctx, React, h, useReviewStyles, decisionIcon, WorkspaceRefresh } = rt;
   const { useEffect, useState, useSyncExternalStore } = React;
+
+  const ComposerReviews = createComposerReviews(rt, useGitLabAccess);
 
   // The host still owns message text, replying and composer state. Only the active
   // review thread reads protocol activity; ordinary messages don't start per-row reads.
@@ -120,18 +123,13 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
       }).catch(() => {});
       return () => { live = false; };
     }, [intent]);
-    if (seen?.intent === intent && seen.links) return seen.links.map(link =>
-      h(ComposerLink, { key: link.url, link, open: () =>
-        ctx.panels?.requestOpen ? ctx.panels.requestOpen({ target: providerTarget(link), channelId, rootId: threadRootId }) :
-        props.open?.(providerTarget(link)) }));
+    if (seen?.intent === intent && seen.links) return h(ComposerReviews, {
+      key: threadRootId, links: seen.links, viewer: session.viewer,
+      open: link => ctx.panels?.requestOpen ? ctx.panels.requestOpen({ target: providerTarget(link), channelId, rootId: threadRootId }) :
+        props.open?.(providerTarget(link)),
+    });
     // A thread is seen only for a thread root with an event id, and without links it is seen with its anchor.
     return seen?.intent === intent && isHex64(threadRootId) && seen.anchor ? h(BoundReviewCard, { ...props, threadRootId, anchor: seen.anchor }) : null;
-  }
-  type ComposerLinkProps = Readonly<{ link: ForgeLink; open(): void }>;
-  /** The composer card's button for a link, shown as the link card shows Review changes; nothing otherwise. */
-  function ComposerLink({ link, open }: ComposerLinkProps) {
-    if (cardAction(useGitLabAccess(), link.name) !== "review") return null;
-    return h(rt.ReviewButton, { size: "sm", variant: "subtle", onClick: open }, "Review " + reviewRef(link));
   }
   type BoundReviewCardProps = AccessoryProps & Readonly<{ threadRootId: string; anchor: SignedEvent }>;
   function BoundReviewCard({ session, scope, channelId, threadRootId, anchor, open }: BoundReviewCardProps) {

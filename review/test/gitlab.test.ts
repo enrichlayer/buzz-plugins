@@ -199,13 +199,13 @@ type Registered = Readonly<{ id: string; component: ComponentType<Record<string,
 type Opened = Readonly<Record<string, unknown>>;
 
 /** Applies the plugin to a fake Buzz with `hostValue` as ctx.host, then draws `pick`'s component with `props`. */
-async function draw(hostValue: object, pick: (r: Readonly<{ panels: Registered[]; previews: Registered[]; pages: Registered[] }>) => Registered,
+async function draw(hostValue: object, pick: (r: Readonly<{ panels: Registered[]; previews: Registered[]; pages: Registered[]; accessories: Registered[] }>) => Registered,
   props: Readonly<Record<string, unknown>>, setup: (storage: Storage) => void = () => {}, events: readonly FakeEvent[] = [MESSAGE]) {
   const dom = new JSDOM("<!doctype html><html><head></head><body><main></main></body></html>", { url: RELAY + "/" });
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   Object.defineProperty(globalThis, "localStorage", { value: dom.window.localStorage, configurable: true, writable: true });
   setup(dom.window.localStorage);
-  const registered = { panels: [] as Registered[], previews: [] as Registered[], pages: [] as Registered[] };
+  const registered = { panels: [] as Registered[], previews: [] as Registered[], pages: [] as Registered[], accessories: [] as Registered[] };
   const opened: Opened[] = [];
   const list = { status: "ready", channels: [] };
   const session = { viewer: AUTHOR, scope: SCOPE, readRemote: async (filters: readonly Filter[]) => events.filter(e => matches(filters, e)),
@@ -216,12 +216,12 @@ async function draw(hostValue: object, pick: (r: Readonly<{ panels: Registered[]
     host: hostValue,
     relay: { subscribe: () => () => {}, snapshot: () => connection },
     pages: { register: (page: Registered) => registered.pages.push(page) },
-    panels: { register: (panel: Registered) => registered.panels.push(panel), requestOpen: () => false },
+    panels: { register: (panel: Registered) => registered.panels.push(panel), requestOpen: (target: Opened) => { opened.push(target); return true; } },
     navigation: { open: async (target: Opened) => { opened.push(target); return { status: "opened" }; } },
-    conversation: { registerMessage: () => {}, registerAccessory: () => {}, registerLinkPreview: (preview: Registered) => registered.previews.push(preview) },
+    conversation: { registerMessage: () => {}, registerAccessory: (accessory: Registered) => registered.accessories.push(accessory), registerLinkPreview: (preview: Registered) => registered.previews.push(preview) },
   }));
   const root = createRoot(present(document.querySelector("main")));
-  await act(() => root.render(React.createElement(pick(registered).component, props)));
+  await act(() => root.render(React.createElement(pick(registered).component, { session, ...props })));
   for (let i = 0; i < 8; i++) await act(() => new Promise(resolve => setTimeout(resolve, 5)));
   return { dom, root, opened, text: () => document.body.textContent ?? "",
     buttons: () => [...document.querySelectorAll("button")].map(b => b.textContent ?? ""),
@@ -233,6 +233,35 @@ const panel = (r: Readonly<{ panels: Registered[] }>) => present(r.panels.find(p
 const page = (r: Readonly<{ pages: Registered[] }>) => present(r.pages.find(p => p.id === "reviews"));
 const cardProps = { url: URL_, messageId: MESSAGE.id, opener };
 const saveToken = (storage: Storage) => storage.setItem(GITLAB_TOKEN_STORAGE, TOKEN);
+
+test("the composer counts eligible reviews, reads titles on expansion and opens the selected MR in this thread", async () => {
+  const next = URL_.replace(/42$/, "43");
+  const targetPath = "projects/" + encodeURIComponent(LINK.repo) + "/merge_requests/";
+  const fake = fakeHost({ answers: { ...fixture.answers, [targetPath + "43"]: { web_url: next, title: "Second change" } } });
+  const composer = (r: { accessories: Registered[] }) => present(r.accessories.find(item => item.id === "thread-review"));
+  const props = { channelId: CHANNEL, threadRootId: MESSAGE.id, scope: SCOPE };
+  const github = "https://github.com/example/web/pull/7";
+  const view = await draw(fake.value, composer, props, undefined, [{ ...MESSAGE, content: [URL_, github, next, URL_].join(" ") }]);
+  try {
+    const summary = present(document.querySelector("summary"));
+    assert.equal(summary.textContent, "Reviews (2)");
+    assert.deepEqual(view.buttons(), []);
+    assert.ok(!fake.calls.some(call => call.args[0]?.startsWith(targetPath)));
+    await act(async () => { summary.click(); await new Promise(resolve => setTimeout(resolve, 20)); });
+    const rows = [...document.querySelectorAll(".el-composer-review-row button")];
+    assert.equal(rows.length, 2);
+    assert.match(rows[1].textContent ?? "", /!43.*Second change/);
+    await act(() => { present(rows[1]).dispatchEvent(new view.dom.window.MouseEvent("click", { bubbles: true })); });
+    assert.deepEqual(view.opened, [{ target: "enrichlayer.review:provider:" + next, channelId: CHANNEL, rootId: MESSAGE.id }]);
+  } finally { await view.close(); }
+
+  const one = await draw(fake.value, composer, props, undefined, [{ ...MESSAGE, content: URL_ + " " + github }]);
+  try {
+    assert.equal(document.querySelector("summary"), null);
+    await act(() => present(document.querySelector("button")).click());
+    assert.equal(one.opened[0]?.target, "enrichlayer.review:provider:" + URL_);
+  } finally { await one.close(); }
+});
 
 test("the card offers Review changes when the GitLab CLI or a token can load it, and asks glab only once", async () => {
   const fake = fakeHost();

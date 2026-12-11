@@ -22,6 +22,7 @@ apart. Select one to open it.
 
 - **Artifacts** marks reviews with a hosted clone. Open **Inspect change** to load the hosted diff automatically.
   The source label shows **Artifacts** and the revision. You can also choose a local Git or JJ checkout and **Load diff**.
+- Above the thread reply field, select a lone review directly or expand **Reviews (n)** for several. The list shows repository names, request numbers and available titles. Tab moves through the choices and Escape returns to the disclosure.
 - For a GitHub pull request or GitLab merge request linked in a message or a reply in a channel, a DM or a group DM
   (as a plain URL, `<url>` or `[text](url)`), choose **Review changes** on its preview. The panel opens only a link
   the message shows now, in that conversation and thread, and otherwise says why. Nothing is asked of GitLab or GitHub

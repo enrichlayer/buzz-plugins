@@ -27,6 +27,8 @@ export function forgeLink(url: string): ForgeLink | null {
 export type ProviderRequest<A extends keyof ProviderAnswers = keyof ProviderAnswers> = Readonly<{ action: A; [field: string]: unknown }>;
 
 /** Runs the helper once and returns its answer to the action. */
+export function providerCall(host: ReviewHost, input: ProviderRequest<"read"> & { titleOnly: true }, signal?: AbortSignal): Promise<Pick<ProviderReview, "url" | "title">>;
+export function providerCall<A extends keyof ProviderAnswers>(host: ReviewHost, input: ProviderRequest<A>, signal?: AbortSignal): Promise<ProviderAnswers[A]>;
 export async function providerCall<A extends keyof ProviderAnswers>(host: ReviewHost, input: ProviderRequest<A>, signal?: AbortSignal): Promise<ProviderAnswers[A]> {
   let data = "";
   signal?.throwIfAborted();

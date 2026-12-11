@@ -146,6 +146,16 @@ export function tokenTransport(host: ReviewHost | undefined, token: string): Git
   } };
 }
 
+function mergeRequestPath(link: ForgeLink) {
+  return "projects/" + encodeURIComponent(link.repo) + "/merge_requests/" + link.number;
+}
+
+/** Fetch only the title for a composer shortcut, using the same canonical destination as the review panel. */
+export async function gitlabReviewTitle(api: GitLabTransport, link: ForgeLink, signal: AbortSignal) {
+  const mr = object(await api.get(mergeRequestPath(link), signal));
+  return mr.web_url === link.url ? text(mr.title) : undefined;
+}
+
 /** A JSON object from GitLab, read field by field. */
 type Json = Readonly<Record<string, unknown>>;
 function object(value: unknown): Json {
@@ -246,8 +256,8 @@ export type GitLabSnapshot = ProviderReview & Readonly<{
 export async function readGitLabReview(api: GitLabTransport, link: ForgeLink, signal?: AbortSignal,
   previous?: Pick<ProviderReview, "version" | "files">): Promise<GitLabSnapshot> {
   if (link.name !== "GitLab") throw new Error("Reviews reads only GitLab merge requests this way.");
-  const { url, repo, number } = link;
-  const base = "projects/" + encodeURIComponent(repo) + "/merge_requests/" + number;
+  const { url } = link;
+  const base = mergeRequestPath(link);
   const user = await gitlabUser(api, signal);
   async function revision() {
     const mr = object(await api.get(base, signal));

@@ -85,3 +85,16 @@ test("no implicit host, path traversal, arbitrary mirror, or unconfirmed hosted 
   const host = {spawn:async (_,opts)=>({end:async()=>opts.onStdout('{"commit":"wrong","diff":""}'),exited:0})};
   await assert.rejects(loadReviewDiff(host,{commit:head},{hosted:true}),/confirmed/);
 });
+
+test("composer titles read only the linked review metadata and respect the viewer and canonical URL", async () => {
+  const request = { action: "read", titleOnly: true, viewer, url };
+  const routes = [];
+  const api = path => {
+    routes.push(path);
+    return path === "user" ? { id: 1, username: "reviewer" } : { web_url: url, title: "Fix the parser" };
+  };
+  assert.deepEqual(await provider(request, config, api), { url, title: "Fix the parser" });
+  assert.deepEqual(routes, ["user", "projects/org%2Fproject/merge_requests/7"]);
+  await assert.rejects(provider({ ...request, viewer: "other" }, config, api), /identity/);
+  await assert.rejects(provider({ ...request, url: url.replace("/7", "/8") }, config, api), /title/);
+});
