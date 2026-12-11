@@ -183,7 +183,7 @@ export function createPanels(rt: ReviewRuntime, { Workspace, ProviderReview, use
           const target = threadTarget(connection.session, connection.scope, channel, thread);
           const result = await navigation(ctx)?.open?.(target);
           if (result?.status !== "opened") throw new Error("Buzz could not reopen this thread. Try again.");
-          setError("");
+          props.close();
         } catch (cause) { setError(errorText(cause)); }
       }
       return h(React.Fragment, null, error && h("p", { role: "alert" }, error), h(Panel, { ...props, close: back }));

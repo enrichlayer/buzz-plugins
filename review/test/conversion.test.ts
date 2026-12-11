@@ -261,21 +261,31 @@ test("a linked Artifacts review opens its files even when Buzz mounts an empty c
   dom.window.close();
 });
 
-test("Back to thread reopens the Artifacts discussion without closing to the timeline", async () => {
+test("Back to thread closes the docked review only after Buzz reopens the original discussion", async () => {
   const input = plugin.reviewThreadInput({ ...plugin.reviewModel(reviewRoot), channelId: CHANNEL }, AUTHOR);
   const anchor = { ...input, id: "3".repeat(64), pubkey: AUTHOR, created_at: 150, sig: "" };
   const session = fakeSession({ events: [reviewRoot, anchor] });
   const { ctx, registered } = fakeContext({ connection: { status: "ready", scope: SCOPE, session } });
+  const open = ctx.navigation.open;
+  let allowNavigation = false;
+  ctx.navigation.open = target => allowNavigation ? open(target) : { status: "unavailable" };
+  let closes = 0;
   const dom = installDom();
   const root = createRoot(present(document.querySelector("main")));
   plugin.apply(host(ctx));
   const props = { target: "enrichlayer.review:thread/" + ROOT_ID, context: { channelId: CHANNEL, rootId: anchor.id },
-    close: () => assert.fail("Back dismissed the review to the channel") };
+    close: () => { closes++; } };
   const panel = untyped<ComponentType<typeof props>>(present(registered.panels.find(p => p.id === "thread-review")).component);
   try {
     await act(() => root.render(React.createElement(panel, props)));
     await settle();
-    await act(() => present([...document.querySelectorAll("button")].find(b => b.textContent === "Back to thread")).click());
+    const back = present([...document.querySelectorAll("button")].find(b => b.textContent === "Back to thread"));
+    await act(async () => { back.click(); });
+    assert.equal(closes, 0);
+    assert.match(present(document.querySelector('[role="alert"]')).textContent ?? "", /could not reopen/);
+    allowNavigation = true;
+    await act(async () => { back.click(); });
+    assert.equal(closes, 1);
     assert.deepEqual(registered.opened, [{
       version: 1, kind: "conversation", scope: { communityOrigin: "https://example.invalid", viewer: VIEWER },
       channelId: CHANNEL, threadRootId: anchor.id, messageId: anchor.id, messageLink: true,
