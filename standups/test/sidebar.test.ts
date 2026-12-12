@@ -392,3 +392,111 @@ test("reminders, status & Settings sidebar toggle: 10am orange -> 12pm red, 5pm 
 
   await settingsView.unmount();
 });
+
+test("Plugins -> Standups review page (id: 'review', primary: true): read-only This week / Last week / Week before lookup with zero inputs, keeping id: 'daily' untouched", async (t) => {
+  localStorage.clear();
+  let currentNow = new Date(2026, 11, 14, 15, 0, 0); // Monday Dec 14, 2026
+  const RealDate = Date;
+  class MockDate extends RealDate {
+    constructor(...args: unknown[]) {
+      if (args.length === 0) super(currentNow.getTime());
+      else super(...(args as [number]));
+    }
+    static override now() {
+      return currentNow.getTime();
+    }
+  }
+  globalThis.Date = MockDate as DateConstructor;
+  t.after(() => { globalThis.Date = RealDate; localStorage.clear(); });
+
+  const ts = (y: number, m: number, d: number, hNum: number, min: number) =>
+    Math.floor(new RealDate(y, m, d, hNum, min, 0).getTime() / 1000);
+
+  const events = [
+    // Week before (Mon Nov 30 - Fri Dec 4, 2026)
+    {
+      id: "w2-in",
+      pubkey: "pk-coop",
+      kind: 9,
+      created_at: ts(2026, 11, 2, 9, 30),
+      content: "**Today**\nDesign Hub tracks\n\n**Blockers**\nNone",
+      tags: [["h", DAILY]],
+    },
+    // Last week (Mon Dec 7 - Fri Dec 11, 2026)
+    {
+      id: "w1-in",
+      pubkey: "pk-coop",
+      kind: 9,
+      created_at: ts(2026, 11, 10, 9, 15),
+      content: "**Today**\nBuild EL Hub 2.0\n\n**Blockers**\nNone",
+      tags: [["h", DAILY]],
+    },
+    {
+      id: "w1-out",
+      pubkey: "pk-coop",
+      kind: 9,
+      created_at: ts(2026, 11, 10, 17, 45),
+      content: "**Checked out**\n\n**Today**\nShipped EL Hub 2.0\n\n**Blockers**\nNone",
+      tags: [["h", DAILY]],
+    },
+    // This week (Mon Dec 14, 2026)
+    {
+      id: "w0-in",
+      pubkey: "pk-coop",
+      kind: 9,
+      created_at: ts(2026, 11, 14, 9, 5),
+      content: "**Today**\nAdd Standups review page\n\n**Blockers**\nNone",
+      tags: [["h", DAILY]],
+    },
+  ];
+
+  const channels = { channels: [{ id: DAILY, name: "team-daily", members: ["pk-coop"] }] };
+  const session = {
+    viewer: "pk-coop",
+    channels: { list: () => channels, subscribeList: subscribe, ensureList() {} },
+    profiles: { subscribe, snapshot: () => new Map() },
+    read: async () => events,
+    subscribeIncoming: () => () => {},
+  };
+  const connection = { status: "ready", scope: "wss://relay.test:pk-coop", session };
+  const registeredPages = new Map<string, Readonly<{ id: string; title: string; primary?: boolean; layout?: string; icon?: string; component: ComponentType }>>();
+
+  plugin.apply(host({
+    react: React,
+    effect: (fn: () => unknown) => { const c = fn(); if (typeof c === "function") t.after(c as () => void); },
+    reflect: { get: () => undefined },
+    conversation: { registerMessage() {}, registerAccessory() {}, ui: { Workspace: () => null } },
+    pages: { register(page: { id: string; title: string; primary?: boolean; layout?: string; icon?: string; component: ComponentType }) { registeredPages.set(page.id, page); } },
+    panels: {},
+    relay: { subscribe, snapshot: () => connection },
+    navigation: { open: () => Promise.resolve({ status: "opened" }) },
+    host: {},
+  }));
+
+  // Both pages exist: id "daily" (Team daily workspace, unchanged) and id "review" (Plugins -> Standups read-only review)
+  assert.equal(registeredPages.get("daily")?.layout, "workspace");
+  assert.equal(registeredPages.get("daily")?.primary, undefined);
+  const reviewPage = present(registeredPages.get("review"));
+  assert.equal(reviewPage.title, "Standups");
+  assert.equal(reviewPage.primary, true);
+  assert.equal(reviewPage.layout, "document");
+  assert.match(present(reviewPage.icon), /^data:image\/svg\+xml,/);
+
+  const view = await mount(h(reviewPage.component));
+  await flush();
+
+  // Zero input or action controls ("Standup plugin is no input just review")
+  assert.equal(view.container.querySelectorAll("input, textarea, select, button").length, 0);
+
+  // Three ruled sections in order: This week, Last week, Week before
+  const weekHeadings = [...view.container.querySelectorAll("[data-el-standups-review-week-bar] h2")].map((el) => el.textContent);
+  assert.deepEqual(weekHeadings, ["This week", "Last week", "Week before"]);
+
+  const text = view.container.textContent ?? "";
+  assert.match(text, /Add Standups review page/);
+  assert.match(text, /Build EL Hub 2\.0/);
+  assert.match(text, /Shipped EL Hub 2\.0/);
+  assert.match(text, /Design Hub tracks/);
+
+  await view.unmount();
+});

@@ -4,9 +4,11 @@
 
 Standups lets a team post daily check-ins and check-outs in one Buzz channel and see who has posted. A compact
 **Standups** card in Buzz's left sidebar gives quick **Check in** and **Check out** buttons from any conversation or
-page. A standup message in that channel is drawn as a card with its sections (Today, Since last update, Blockers). A
-Today panel beside the channel shows who has checked in and who has not, and a Standups page shows the team's status
-above the channel.
+page. Under **Plugins → Standups** in Buzz's left sidebar, a read-only personal review page lists your own standups and
+check-outs across **This week**, **Last week**, and **Week before** (no input controls — purely a reference lookup).
+A standup message in the standups channel is drawn as a card with its sections (Today, Since last update, Blockers). A
+Today panel beside the channel shows who has checked in and who has not, and the team status page shows the team's
+status above the channel.
 
 ## How to use it
 
@@ -48,7 +50,10 @@ above the channel.
 
    The standups channel's header also has a people button, as Buzz's Pinned button does: it opens and closes the
    same panel and looks pressed while the panel is open. It appears on that channel only.
-6. The Standups page (in Buzz search) shows how many people checked in and out, the reported blockers, and
+6. **Plugins → Standups** (in Buzz's left sidebar) is a pure read-only reference lookup of your own standups and
+   check-outs grouped under **This week**, **Last week**, and **Week before** (newest day first, with no input or
+   posting controls).
+7. The team Standups workspace page (in Buzz search) shows how many people checked in and out, the reported blockers, and
    **View team** for each person's check-in and check-out times, with a search box. The channel is shown below, and
    once you have checked in, its **Check in** reads **Update standup**.
 

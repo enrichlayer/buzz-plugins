@@ -9,6 +9,7 @@ import { linearMessageReferences } from "./standard/linear-links";
 import { linearIssueUrl, shortenLinks, teamKeysFrom } from "./short-links";
 import { createOwnPosts, myStatusSummary, readLatestOwn } from "./own-posts";
 import { createRemindersStore, registerStandupSettings, REMINDER_TICK_MS, reminderStages, type ReminderStage } from "./reminders";
+import { registerStandupReviewPage } from "./review-page";
 import { day, FALLBACK_NOTE, rosterHook, rosterNotice, rosterTime } from "./roster";
 import type { RosterRow } from "./roster";
 import { fields, formValues, heading, isBlockersTitle, saysNoBlockers, standupSections, standupText } from "./sections";
@@ -336,6 +337,7 @@ export function apply(ctx: HostContext) {
   if (conversation?.ui && ctx.relay) ctx.pages.register({
     id:"daily", title:"Standups", layout:"workspace", component:DailyPage,
   });
+  registerStandupReviewPage({ ctx, dailyChannel, subscribe, ownPosts, StandupCard });
   registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, StandupCard });
   registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, reminders, useCheckInDialog, plainButton });
   registerStandupSettings({ ctx, reminders });

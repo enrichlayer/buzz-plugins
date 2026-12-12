@@ -204,6 +204,7 @@ test("apply: registrations, host surface, version announcement, stylesheet and o
     ["conversation.registerMessage", "daily-card"],
     ["conversation.registerAccessory", "daily-form"],
     ["pages.register", "daily"],
+    ["pages.register", "review"],
     ["effect"],
   ]);
   const card = run.contributions["daily-card"];

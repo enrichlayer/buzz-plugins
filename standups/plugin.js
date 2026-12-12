@@ -5955,6 +5955,327 @@ function registerStandupSettings({ ctx, reminders }) {
 		});
 	} catch {}
 }
+// src/week.ts
+/** The Monday to Friday dates (YYYY-MM-DD) of the week to show at now, on this device: this week, or on a weekend the one just ended. */
+function weekDates(now) {
+	const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7, 12);
+	return [
+		0,
+		1,
+		2,
+		3,
+		4
+	].map((offset) => day(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + offset, 12)));
+}
+/** Unix seconds to read the week's posts from: that Monday's start here, less 26 hours for people up to a day ahead. */
+function weekSince(now) {
+	const [year, month, date] = weekDates(now)[0].split("-").map(Number);
+	return Math.floor(new Date(year, month - 1, date).getTime() / 1e3) - 93600;
+}
+/** The week's name, for example "Dec 1 to 5", or "Nov 29 to Dec 3" across a month. */
+function weekName(dates) {
+	const at = (date) => {
+		const [y, m, d] = date.split("-").map(Number);
+		return new Date(y, m - 1, d, 12);
+	};
+	const first = at(dates[0]), last = at(dates[4]);
+	const end = first.getMonth() === last.getMonth() ? String(last.getDate()) : last.toLocaleDateString([], {
+		month: "short",
+		day: "numeric"
+	});
+	return first.toLocaleDateString([], {
+		month: "short",
+		day: "numeric"
+	}) + " to " + end;
+}
+/**
+* One person's week from the channel's root posts (rootPosts): their keys, their time zone (undefined: this
+* device's), now, and where a read that hit its limit starts (its oldest post), before which a day with no standup is
+* unknown rather than missed. ownCheckIn is the viewer's own check-in delivered but not yet read (own-posts.ts).
+*/
+function personWeek(roots, keys, tz, dates, now, dailyId, readFrom, ownCheckIn) {
+	const today = day(now, tz);
+	const knownFrom = readFrom ? day(readFrom, tz) : void 0;
+	const mine = [...roots.values()].filter((event) => keys.includes(event.pubkey)).sort((a, b) => a.created_at - b.created_at);
+	return dates.map((date) => {
+		let standup, checkOut, blocker = "";
+		for (const event of mine) {
+			if (day(/* @__PURE__ */ new Date(event.created_at * 1e3), tz) !== date) continue;
+			const post = standupPost(event.content, dailyId);
+			if (!post) continue;
+			if (post.checkOut) checkOut = event;
+			else standup ??= event;
+			const answer = post.parts?.find((p) => isBlockersTitle(p.title))?.lines.join(" ").trim();
+			if (answer) blocker = saysNoBlockers(answer) ? "" : answer.slice(0, 400);
+		}
+		return {
+			date,
+			state: !!standup || !!ownCheckIn && day(ownCheckIn, tz) === date ? "in" : date > today ? "future" : knownFrom && date <= knownFrom ? "unknown" : date === today ? "open" : "missed",
+			blocker,
+			standup,
+			checkOut
+		};
+	});
+}
+/** Days checked in, of the days so far that the read covers. */
+function weekCount(days) {
+	return {
+		checked: days.filter((d) => d.state === "in").length,
+		of: days.filter((d) => d.state !== "future" && d.state !== "unknown").length
+	};
+}
+// src/review-page.ts
+var STANDUPS_PAGE_ICON = "data:image/svg+xml," + encodeURIComponent("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2\"/><rect x=\"9\" y=\"3\" width=\"6\" height=\"4\" rx=\"2\"/><path d=\"m9 14 2 2 4-4\"/></svg>");
+var WEEK_TITLES = [
+	"This week",
+	"Last week",
+	"Week before"
+];
+/** All Buzz pubkeys belonging to `viewer` (including any duplicate key mapped in TEAM_DAILY_SAME_AS). */
+function viewerAuthorKeys(viewer) {
+	const canonical = TEAM_DAILY_SAME_AS.get(viewer) ?? viewer;
+	const keys = /* @__PURE__ */ new Set([viewer, canonical]);
+	for (const [dup, owner] of TEAM_DAILY_SAME_AS) if (owner === canonical) keys.add(dup);
+	return [...keys];
+}
+/** Monday..Sunday YYYY-MM-DD dates for the week `weeksBack` (0 = this week, 1 = last week, 2 = week before) at `now`. */
+function weekSpanDates(now, weeksBack) {
+	const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7 - weeksBack * 7, 12);
+	const allDays = [
+		0,
+		1,
+		2,
+		3,
+		4,
+		5,
+		6
+	].map((offset) => day(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + offset, 12)));
+	const mondayMidnight = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate());
+	return {
+		weekdays: allDays.slice(0, 5),
+		allDays,
+		mondayStartSec: Math.floor(mondayMidnight.getTime() / 1e3) - 93600
+	};
+}
+/** Builds the three review week sections (This week, Last week, Week before), newest posted day first inside each week. */
+function buildReviewWeeks({ events, viewerKeys, dailyId, now, ownToday }) {
+	const mine = [...rootPosts(events, dailyId, now).values()].filter((e) => viewerKeys.includes(e.pubkey)).sort((a, b) => a.created_at - b.created_at);
+	const byDate = /* @__PURE__ */ new Map();
+	for (const ev of mine) {
+		const post = standupPost(ev.content, dailyId);
+		if (!post) continue;
+		const at = /* @__PURE__ */ new Date(ev.created_at * 1e3);
+		const d = day(at);
+		const slot = byDate.get(d) ?? {};
+		if (post.checkOut) slot.checkOut = {
+			content: ev.content,
+			at
+		};
+		else slot.checkIn = {
+			content: ev.content,
+			at
+		};
+		byDate.set(d, slot);
+	}
+	const todayStr = day(now);
+	if (ownToday?.checkIn?.content && day(ownToday.checkIn.at) === todayStr) {
+		const slot = byDate.get(todayStr) ?? {};
+		if (!slot.checkIn || +ownToday.checkIn.at > +slot.checkIn.at) {
+			slot.checkIn = {
+				content: ownToday.checkIn.content,
+				at: ownToday.checkIn.at
+			};
+			byDate.set(todayStr, slot);
+		}
+	}
+	if (ownToday?.checkOut?.content && day(ownToday.checkOut.at) === todayStr) {
+		const slot = byDate.get(todayStr) ?? {};
+		if (!slot.checkOut || +ownToday.checkOut.at > +slot.checkOut.at) {
+			slot.checkOut = {
+				content: ownToday.checkOut.content,
+				at: ownToday.checkOut.at
+			};
+			byDate.set(todayStr, slot);
+		}
+	}
+	return WEEK_TITLES.map((title, weeksBack) => {
+		const { weekdays, allDays } = weekSpanDates(now, weeksBack);
+		const days = [];
+		for (const d of [...allDays].reverse()) {
+			const entry = byDate.get(d);
+			if (entry && (entry.checkIn || entry.checkOut)) days.push({
+				date: d,
+				checkIn: entry.checkIn,
+				checkOut: entry.checkOut
+			});
+		}
+		return {
+			title,
+			rangeLabel: weekName(weekdays),
+			days
+		};
+	});
+}
+var formatDayHeading = (date) => {
+	const [y, m, d] = date.split("-").map(Number);
+	return new Date(y, m - 1, d, 12).toLocaleDateString([], {
+		weekday: "long",
+		month: "short",
+		day: "numeric"
+	});
+};
+function registerStandupReviewPage({ ctx, dailyChannel, subscribe, ownPosts, StandupCard }) {
+	if (!ctx.conversation?.ui || !ctx.relay || typeof ctx.pages?.register !== "function") return;
+	const React = ctx.react;
+	const { createElement: h, useEffect, useState } = React;
+	function ReviewChannelHistory({ session, scope, channel }) {
+		const viewer = session.viewer;
+		const ownKey = ownPosts.key(scope, channel.id);
+		React.useSyncExternalStore(ownPosts.subscribe, ownPosts.version);
+		const [events, setEvents] = useState(null);
+		useEffect(() => {
+			if (!viewer) {
+				setEvents([]);
+				return;
+			}
+			let stopped = false;
+			let reading = false;
+			const keys = viewerAuthorKeys(viewer);
+			const load = async () => {
+				if (reading || stopped) return;
+				reading = true;
+				try {
+					const { mondayStartSec } = weekSpanDates(/* @__PURE__ */ new Date(), 2);
+					const result = await session.read([{
+						kinds: [
+							9,
+							40002,
+							40003,
+							5
+						],
+						"#h": [channel.id],
+						authors: keys,
+						since: mondayStartSec,
+						limit: 500
+					}], { fresh: true });
+					if (!stopped) setEvents(result);
+				} catch {
+					if (!stopped) setEvents("unavailable");
+				} finally {
+					reading = false;
+				}
+			};
+			load();
+			const timer = setInterval(() => void load(), 6e4);
+			let off;
+			try {
+				off = session.subscribeIncoming?.((messages) => {
+					if (messages.some((m) => m.channelId === channel.id)) load();
+				});
+			} catch {}
+			return () => {
+				stopped = true;
+				clearInterval(timer);
+				off?.();
+			};
+		}, [
+			session,
+			viewer,
+			channel.id
+		]);
+		const now = /* @__PURE__ */ new Date();
+		const weeks = events !== null && events !== "unavailable" ? buildReviewWeeks({
+			events,
+			viewerKeys: viewer ? viewerAuthorKeys(viewer) : [],
+			dailyId: channel.id,
+			now,
+			ownToday: ownPosts.get(ownKey)
+		}) : null;
+		return h("div", {
+			"data-el-standups-review": "",
+			"data-el-standups": "",
+			"data-el-plugin": "standups"
+		}, h("div", { "data-el-standups-review-inner": "" }, h("header", { "data-el-standups-review-header": "" }, h("h1", null, "My standups"), h("p", { "data-el-standups-review-meta": "" }, `#${channel.name} · Read-only lookup`)), events === null ? h("p", {
+			role: "status",
+			"data-el-standups-review-meta": ""
+		}, "Loading your standups…") : events === "unavailable" ? h("p", {
+			role: "alert",
+			"data-el-standups-review-meta": ""
+		}, "Couldn’t load standup history from the relay.") : (weeks ?? []).map((week) => h("section", {
+			key: week.title,
+			"data-el-standups-review-week": "",
+			"aria-label": week.title
+		}, h("div", { "data-el-standups-review-week-bar": "" }, h("h2", { "data-el-section-title": "" }, week.title), h("p", { "data-el-standups-review-meta": "" }, `${week.rangeLabel} · ${week.days.length} ${week.days.length === 1 ? "day" : "days"}`)), week.days.length === 0 ? h("p", { "data-el-standups-review-meta": "" }, "No standups posted.") : h("div", { "data-el-standups-review-days": "" }, week.days.map((d) => {
+			const stamps = [d.checkIn ? `Checked in ${clock(d.checkIn.at)}` : null, d.checkOut ? `Checked out ${clock(d.checkOut.at)}` : null].filter(Boolean).join(" · ");
+			return h("article", {
+				key: d.date,
+				"data-el-standups-review-day": ""
+			}, h("div", { "data-el-standups-review-day-head": "" }, h("h3", null, formatDayHeading(d.date)), stamps ? h("p", { "data-el-standups-review-meta": "" }, stamps) : null), h("div", { "data-el-standups-review-cards": "" }, d.checkIn ? h(StandupCard, { message: {
+				channelId: channel.id,
+				content: d.checkIn.content
+			} }) : null, d.checkOut ? h(StandupCard, { message: {
+				channelId: channel.id,
+				content: d.checkOut.content
+			} }) : null));
+		}))))));
+	}
+	function ReviewSession({ session, scope }) {
+		React.useSyncExternalStore(session.channels.subscribeList, session.channels.list);
+		const [, tick] = useState(0);
+		useEffect(() => {
+			session.channels.ensureList?.();
+		}, [session]);
+		useEffect(() => subscribe(() => tick((n) => n + 1)), []);
+		const channel = dailyChannel(session);
+		if (!channel) return h("div", {
+			"data-el-standups-review": "",
+			"data-el-standups": "",
+			"data-el-plugin": "standups"
+		}, h("div", { "data-el-standups-review-inner": "" }, h("p", {
+			role: "status",
+			"data-el-standups-review-meta": ""
+		}, "Join #team-daily to view your standup history.")));
+		return h(ReviewChannelHistory, {
+			key: `${scope}:${channel.id}`,
+			session,
+			scope,
+			channel
+		});
+	}
+	function StandupsReviewPage() {
+		const connection = React.useSyncExternalStore(ctx.relay.subscribe, ctx.relay.snapshot);
+		if (connection.status !== "ready" || connection.scope === void 0) return h("div", {
+			"data-el-standups-review": "",
+			"data-el-standups": "",
+			"data-el-plugin": "standups"
+		}, h("div", { "data-el-standups-review-inner": "" }, h("p", {
+			role: "status",
+			"data-el-standups-review-meta": ""
+		}, "Connect to your Buzz community to view your standups.")));
+		return h(ReviewSession, {
+			key: connection.scope,
+			session: connection.session,
+			scope: connection.scope
+		});
+	}
+	const basePage = {
+		id: "review",
+		title: "Standups",
+		layout: "document",
+		primary: true,
+		component: StandupsReviewPage
+	};
+	const attempts = [{
+		...basePage,
+		icon: STANDUPS_PAGE_ICON
+	}, basePage];
+	for (let i = 0; i < attempts.length; i++) try {
+		ctx.pages.register(attempts[i]);
+		break;
+	} catch (error) {
+		if (i === attempts.length - 1) throw error;
+	}
+}
 // src/standard/shared-slots.ts
 /** Linear's IssuePreview component, for Standups. */
 var PREVIEW_KEY = Symbol.for("enrichlayer.linear.preview.v1");
@@ -6233,7 +6554,7 @@ ${SITES.map(marked).join(", ")} { content:""; display:inline-block; width:1em; h
 ${SITES.map((site) => `${marked(site)} { -webkit-mask-image:${markImage(LINK_MARKS[site])}; mask-image:${markImage(LINK_MARKS[site])}; }`).join("\n")}
 `;
 var REMINDERS_AND_STATUS_CSS = `
-:root:root:root:root:root .el-daily-tools { width: min(calc(100% - 2 * var(--space-4, 1rem)), 52rem); margin-inline: auto; padding: var(--space-1, .25rem) 0 var(--space-2, .5rem); justify-content: flex-start; align-items: center; }
+:root:root:root:root:root .el-daily-tools { width: 100%; margin: 0; padding: var(--space-1, .25rem) var(--space-4, 1rem) var(--space-2, .5rem); justify-content: flex-start; align-items: center; }
 .el-daily-tools > .el-my-status { display: inline-flex; align-items: center; gap: var(--space-1h, .375rem); min-height: var(--space-6, 1.5rem); padding: var(--space-half, .125rem) var(--space-3, .75rem); border-radius: var(--radius-pill, 9999rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .el-daily-tools > .el-my-status[data-el-tone="in"] { background: var(--surface-status-success, #e6f6eb); color: var(--text-on-status-success, #1e7a3c); }
 .el-daily-tools > .el-my-status.el-standups-due-orange { background: color-mix(in srgb, #da7229 16%, transparent); color: color-mix(in srgb, #da7229 78%, var(--text-standard, #0f0f0f)); }
@@ -6245,76 +6566,21 @@ var REMINDERS_AND_STATUS_CSS = `
 :root:root:root:root:root .el-daily-tools > button.el-action.el-standups-due-red:hover:not(:disabled), :root:root:root:root:root [data-el-standups-sidebar] .el-standups-due-red button:hover:not(:disabled) { background: #a8342c !important; background-color: #a8342c !important; border-color: #a8342c !important; opacity: 1; }
 [data-el-standups-sidebar] { padding: var(--space-1, .25rem) var(--space-2, .5rem); }
 [data-el-standups-sidebar-row] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-1, .25rem); }
+[data-el-standups-review] { height: 100%; overflow-y: auto; box-sizing: border-box; color: var(--text-standard, #0f0f0f); }
+[data-el-standups-review-inner] { max-width: 52rem; margin: 0 auto; padding: var(--space-6, 1.5rem) var(--space-4, 1rem) var(--space-8, 2rem); display: grid; gap: var(--space-6, 1.5rem); }
+[data-el-standups-review-header] { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2, .5rem); }
+[data-el-standups-review-header] h1 { margin: 0; font-size: 1.25rem; line-height: 1.3; font-weight: 600; }
+[data-el-standups-review-meta] { margin: 0; color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); font-variant-numeric: tabular-nums; }
+[data-el-standups-review-week] { display: grid; gap: var(--space-4, 1rem); }
+[data-el-standups-review-week-bar] { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2, .5rem); padding-block: var(--space-2, .5rem); border-top: 1px solid var(--border-standard, #e8e8e8); border-bottom: 1px solid var(--border-standard, #e8e8e8); }
+[data-el-standups-review-week-bar] h2 { margin: 0; font-size: 0.9375rem; line-height: 1.4; font-weight: 600; }
+[data-el-standups-review-days] { display: grid; gap: var(--space-4, 1rem); }
+[data-el-standups-review-day] { display: grid; gap: var(--space-2, .5rem); }
+[data-el-standups-review-day-head] { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2, .5rem); }
+[data-el-standups-review-day-head] h3 { margin: 0; font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4286); font-weight: 600; }
+[data-el-standups-review-cards] { display: grid; gap: var(--space-2, .5rem); }
+[data-el-standups-review-cards] .el-daily { width: 100%; }
 `;
-// src/week.ts
-/** The Monday to Friday dates (YYYY-MM-DD) of the week to show at now, on this device: this week, or on a weekend the one just ended. */
-function weekDates(now) {
-	const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7, 12);
-	return [
-		0,
-		1,
-		2,
-		3,
-		4
-	].map((offset) => day(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + offset, 12)));
-}
-/** Unix seconds to read the week's posts from: that Monday's start here, less 26 hours for people up to a day ahead. */
-function weekSince(now) {
-	const [year, month, date] = weekDates(now)[0].split("-").map(Number);
-	return Math.floor(new Date(year, month - 1, date).getTime() / 1e3) - 93600;
-}
-/** The week's name, for example "Dec 1 to 5", or "Nov 29 to Dec 3" across a month. */
-function weekName(dates) {
-	const at = (date) => {
-		const [y, m, d] = date.split("-").map(Number);
-		return new Date(y, m - 1, d, 12);
-	};
-	const first = at(dates[0]), last = at(dates[4]);
-	const end = first.getMonth() === last.getMonth() ? String(last.getDate()) : last.toLocaleDateString([], {
-		month: "short",
-		day: "numeric"
-	});
-	return first.toLocaleDateString([], {
-		month: "short",
-		day: "numeric"
-	}) + " to " + end;
-}
-/**
-* One person's week from the channel's root posts (rootPosts): their keys, their time zone (undefined: this
-* device's), now, and where a read that hit its limit starts (its oldest post), before which a day with no standup is
-* unknown rather than missed. ownCheckIn is the viewer's own check-in delivered but not yet read (own-posts.ts).
-*/
-function personWeek(roots, keys, tz, dates, now, dailyId, readFrom, ownCheckIn) {
-	const today = day(now, tz);
-	const knownFrom = readFrom ? day(readFrom, tz) : void 0;
-	const mine = [...roots.values()].filter((event) => keys.includes(event.pubkey)).sort((a, b) => a.created_at - b.created_at);
-	return dates.map((date) => {
-		let standup, checkOut, blocker = "";
-		for (const event of mine) {
-			if (day(/* @__PURE__ */ new Date(event.created_at * 1e3), tz) !== date) continue;
-			const post = standupPost(event.content, dailyId);
-			if (!post) continue;
-			if (post.checkOut) checkOut = event;
-			else standup ??= event;
-			const answer = post.parts?.find((p) => isBlockersTitle(p.title))?.lines.join(" ").trim();
-			if (answer) blocker = saysNoBlockers(answer) ? "" : answer.slice(0, 400);
-		}
-		return {
-			date,
-			state: !!standup || !!ownCheckIn && day(ownCheckIn, tz) === date ? "in" : date > today ? "future" : knownFrom && date <= knownFrom ? "unknown" : date === today ? "open" : "missed",
-			blocker,
-			standup,
-			checkOut
-		};
-	});
-}
-/** Days checked in, of the days so far that the read covers. */
-function weekCount(days) {
-	return {
-		checked: days.filter((d) => d.state === "in").length,
-		of: days.filter((d) => d.state !== "future" && d.state !== "unknown").length
-	};
-}
 // src/today-panel.ts
 /** The Today panel's target: what the composer action and a row's message link open beside the channel. */
 var TODAY_TARGET = "enrichlayer.standups:today";
@@ -7597,6 +7863,13 @@ function apply(ctx) {
 		title: "Standups",
 		layout: "workspace",
 		component: DailyPage
+	});
+	registerStandupReviewPage({
+		ctx,
+		dailyChannel,
+		subscribe,
+		ownPosts,
+		StandupCard
 	});
 	registerTodayPanel({
 		ctx,
