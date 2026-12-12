@@ -147,3 +147,31 @@ test("answering a shared question on a session without an outbox shows the plugi
   await assert.rejects(plugin.publishPromptArtifact(hostPart(fakeSession()), create, "{}"),
     { name: "Error", message: "This relay does not accept shared prompt artifacts." });
 });
+
+test("CaptureReplyAccessory right-aligns inside a viewer bubble in default density and left-aligns in compact density", async () => {
+  const session = fakeSession();
+  const { registered, dispose } = applyPlugin(session);
+  const Accessory = registered.accessories["capture-reply"].component;
+  const reply = {
+    ...rowOf(note({ id: id(0xc02), parent: THREAD, content: "[0:12] Looks good" })),
+    replyParentId: id(0xc01),
+    mediaTargetUrl: "https://media.example/capture.png",
+  };
+  const view = await mount(h("div", { "data-viewer-message": "" },
+    h(Accessory, { message: reply, session: hostPart(session), channelId: CH, threadRootId: THREAD, open: () => true })));
+  try {
+    const btn = present(view.container.querySelector<HTMLButtonElement>("button"));
+    assert.equal(btn.style.alignSelf, "flex-end");
+    assert.equal(btn.style.marginInlineStart, "auto");
+    await act(async () => {
+      dom.window.document.documentElement.setAttribute("data-message-density", "compact");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.equal(btn.style.alignSelf, "");
+    assert.equal(btn.style.marginInlineStart, "");
+  } finally {
+    dom.window.document.documentElement.removeAttribute("data-message-density");
+    dispose();
+    await view.unmount();
+  }
+});

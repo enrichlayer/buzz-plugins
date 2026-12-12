@@ -36,7 +36,7 @@ const COLOUR_ALLOWED = [`${ROOT} .el-enrich-mark-face`, ...DARK_LOGO_RULES, "[da
 /** Buzz's dark-mode marker on <html>, as the logo rules read it. */
 const DARK_MARKER = /^:root:root:root:root(?:\.dark|\[data-color-mode="dark"\]) /;
 /** A selector inside the plugin: under its root attribute ([data-el-enrich], [data-el-enrich-message]) or one of its own classes. */
-const SCOPED = /^(?::root:root:root:root(?:\.dark|\[data-color-mode="dark"\])? )?(?:\[data-el-enrich(?:-message)?\]|\.el-enrich-[\w-]+)/;
+const SCOPED = /^(?::root:root:root:root(?:\.dark|\[data-color-mode="dark"\]|:not\(\[data-message-density="compact"\]\))? )?(?:\[data-el-enrich(?:-message)?\]|\.el-enrich-[\w-]+)/;
 /** What Enrich Layer draws inside a Buzz message, where Buzz's unlayered message styles must be outranked. */
 const IN_MESSAGE = /^(?:\[data-el-enrich-message\]|\.el-enrich-(?:link|mark|dots)\b)/;
 /** Buzz's own theme and accent markers, internal to Buzz (plugin-authoring-guide.md, UI). */
@@ -104,7 +104,7 @@ test("design rules: the pressed Don't share button is Enrich Layer's green with 
 
 test("design rules: only the logo rules read Buzz's dark-mode marker; nothing reads its other theme or accent markers", () => {
   const marked = ALL.filter((rule: Rule) => !rule.prelude.startsWith("@font-face")).flatMap((rule: Rule) => selectors(rule.prelude))
-    .filter((selector: string) => HOST_MARKER.test(selector.replace(/^:root:root:root:root /, "")));
+    .filter((selector: string) => HOST_MARKER.test(selector.replace(/^:root:root:root:root(?::not\(\[data-message-density="compact"\]\))? /, "")));
   assert.deepEqual(marked, DARK_LOGO_RULES.flatMap(selectors));
   assert.deepEqual(ALL.filter((rule: Rule) => DARK_LOGO_RULES.includes(rule.prelude)).map((rule: Rule) => rule.body.trim()), ["fill: #f3eee8;"]);
   assert.doesNotMatch(ENRICH_CSS.replace(/\/\*[\s\S]*?\*\//g, ""), /prefers-color-scheme/);
@@ -132,13 +132,14 @@ test("design rules: every selector is scoped under Enrich Layer's root; the @fon
 
 test("design rules: only rules for what is drawn inside a Buzz message carry the :root specificity prefix", () => {
   const wrong = [];
+  const rootPrefix = /^:root:root:root:root(?::not\(\[data-message-density="compact"\]\))? /;
   for (const rule of ALL) {
     if (rule.prelude.startsWith("@")) continue;
     for (const selector of selectors(rule.prelude)) {
       // The logo rules' dark-mode marker sits on <html> with the prefix; the test above pins them.
       if (DARK_MARKER.test(selector)) continue;
-      const prefixed = selector.startsWith(`${ROOT} `);
-      if (prefixed !== IN_MESSAGE.test(selector.replace(`${ROOT} `, ""))) wrong.push(`${rule.at} ${selector}`.trim());
+      const prefixed = rootPrefix.test(selector);
+      if (prefixed !== IN_MESSAGE.test(selector.replace(rootPrefix, ""))) wrong.push(`${rule.at} ${selector}`.trim());
     }
   }
   assert.deepEqual(wrong, []);

@@ -201,7 +201,7 @@ export function createMessageLinks(rt: Runtime, view: HostView, people: PersonLo
       h(Button, { title: `Look up ${domain} in Enrich Layer`, onClick: open }, `Look up ${domain}`));
   }
 
-  function MessageButtons({ message, channelId, threadRootId, open }: AccessoryProps) {
+  function MessageButtons({ message, session, channelId, threadRootId, open }: AccessoryProps) {
     const apiKey = rt.useKey();
     useOwnEmails();
     const skipped = !message || message.diff || message.agentEnvelope || message.audience === "agents" || message.pluginRequest;
@@ -223,7 +223,9 @@ export function createMessageLinks(rt: Runtime, view: HostView, people: PersonLo
     if ((!identifiers.length && !websites.length) || (hasEmail && !ownEmails)) return null;
     const place = { channelId, threadRootId, open };
     const named = identifiers.length + websites.length > 1;
-    return h("div", { "data-el-enrich-message": "", role: "group", "aria-label": "Enrich Layer" },
+    const viewer = session?.viewer ?? rt.relaySession()?.viewer;
+    const isOwn = Boolean(viewer && message?.authorId === viewer && !message?.workflowOwnerId);
+    return h("div", { "data-el-enrich-message": "", "data-el-own": isOwn ? "" : undefined, role: "group", "aria-label": "Enrich Layer" },
       identifiers.map((identifier) => h(MessageButton, { key: identifier.key, identifier, place, named })),
       websites.map((website) => h(CompanyButton, { key: website.key, website, place, named })));
   }

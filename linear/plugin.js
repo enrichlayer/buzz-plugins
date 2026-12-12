@@ -7889,6 +7889,14 @@ var KEY_LINK_CSS = `
 .el-linear-key-link:focus-visible { outline:2px solid var(--border-focus, #000); outline-offset:2px; }
 .el-linear-key-link .el-linear-key-icon { display:inline-block; width:1em; height:1em; margin-right:calc(var(--space-half, .125rem) * 1.5); vertical-align:-0.125em; }
 .el-linear-key-link .el-linear-key-lead { white-space:nowrap; }
+.el-linear-quiet-settings { display:grid; gap:var(--space-3, .75rem); min-width:0; }
+.el-linear-quiet-intro, .el-linear-quiet-note { margin:0; color:var(--text-subtle, #525252); font-size:var(--text-body-sm, .875rem); line-height:var(--text-body-sm--line-height, 1.4285714285714286); }
+.el-linear-quiet-group { min-width:0; overflow-wrap:anywhere; padding:0 var(--space-4, 1rem); border:1px solid var(--border-standard, #e8e8e8); border-radius:var(--radius-container, 1rem); }
+.el-linear-quiet-row { display:grid; grid-template-columns:minmax(0, 1fr) auto; align-items:center; gap:var(--space-4, 1rem); min-width:0; padding:var(--space-3, .75rem) 0; }
+.el-linear-quiet-row + .el-linear-quiet-row { border-top:1px solid var(--border-standard, #e8e8e8); }
+.el-linear-quiet-text { display:grid; gap:var(--space-half, .125rem); min-width:0; }
+.el-linear-quiet-name { color:var(--text-standard, #0f0f0f); cursor:pointer; font-size:var(--text-body-sm, .875rem); line-height:var(--text-body-sm--line-height, 1.4285714285714286); }
+.el-linear-quiet-hint { color:var(--text-subtle, #525252); font-size:var(--text-caption, .75rem); line-height:var(--text-caption--line-height, 1.3333333333333333); }
 `;
 // src/controls.ts
 /** Closes a `details` menu on Escape and returns focus to its summary, as the card's Move menu does. */
@@ -8230,6 +8238,8 @@ var CAUGHT_UP_STATES_STORAGE = "enrichlayer.linear.caught-up-states.v1";
 var SIDEBAR_STORAGE = "enrichlayer.linear.sidebar.v1";
 /** Issue preview cards hidden by the viewer on this device, keyed by [scope, messageId, issueId]. */
 var HIDDEN_PREVIEWS_STORAGE = "enrichlayer.linear.hidden-previews.v1";
+/** Per-channel personal mute choices for Linear issue preview cards on this device. */
+var QUIET_CHANNELS_STORAGE = "enrichlayer.linear.quiet-channels.v1";
 /** Issues the "For you" card lists before its "N more in Linear" row. */
 var FOR_YOU_LIMIT = 5;
 var PLUGIN_ID = "enrichlayer.linear";
@@ -8671,7 +8681,7 @@ function createForYou(rt, { stateGlyph }) {
 			syncSidebarRegistration();
 		});
 	}
-	function registerLinearSettings(ctx) {
+	function registerLinearSettings(ctx, quiet) {
 		let cards;
 		try {
 			cards = ctx.settingsCards;
@@ -8701,8 +8711,18 @@ function createForYou(rt, { stateGlyph }) {
 			}), h("path", { d: "m6 15 9-9M8 18 10-10M5 11l6-6" }));
 		}
 		const hasSwitch = (ui) => typeof fieldOf(ui, "Switch") === "function";
+		const teamDefaultHint = (row) => {
+			if (!row.teamDefault) return null;
+			return row.chosen ? "Team default: no previews" : "Quiet by team default";
+		};
 		function LinearSettingsCard() {
 			React.useSyncExternalStore(subscribeForYou, forYouVersion, forYouVersion);
+			const [, setQuietTick] = React.useState(0);
+			const prefix = React.useId();
+			React.useEffect(() => quiet ? quiet.subscribe(() => setQuietTick((n) => n + 1)) : void 0, []);
+			React.useEffect(() => {
+				quiet?.loadChannels();
+			}, []);
 			let ui;
 			try {
 				ui = rt.ctx.reflect?.get?.("ui");
@@ -8713,20 +8733,46 @@ function createForYou(rt, { stateGlyph }) {
 				"data-el-linear-settings": "",
 				style: styles.meta
 			}, `Linear · For you sidebar widget: ${showSidebar ? "Shown" : "Hidden"}.`);
+			const Switch = ui.Switch;
+			const view = quiet?.settingsView();
+			const note = (text) => h("p", { className: "el-linear-quiet-note" }, text);
 			return h("div", {
 				"data-el-linear-settings": "",
 				style: {
 					display: "grid",
-					gap: "var(--space-2, 0.5rem)"
+					gap: "var(--space-4, 1rem)"
 				}
-			}, h(ui.Switch, {
+			}, h("div", { style: {
+				display: "grid",
+				gap: "var(--space-2, 0.5rem)"
+			} }, h(Switch, {
 				label: "Show 'Linear · For you' widget in left sidebar",
 				checked: showSidebar,
 				onCheckedChange: (checked) => setShowSidebar(checked)
 			}), h("p", { style: {
 				...styles.meta,
 				margin: 0
-			} }, "When turned off, changed assigned issues appear at the top of the Linear page instead of in Buzz's left sidebar."));
+			} }, "When turned off, changed assigned issues appear at the top of the Linear page instead of in Buzz's left sidebar.")), view && h("section", {
+				className: "el-linear-quiet-settings",
+				"aria-label": "Channels without issue previews"
+			}, h("p", { className: "el-linear-quiet-intro" }, "No Linear issue preview cards in the channels switched on here, for you on this device. Issue key links still open in Linear."), view.kind === "offline" ? note("Your channels show here once Buzz is connected to this community.") : view.kind === "loading" ? note("Loading channels…") : !view.rows.length ? note("No channels yet.") : h("div", { className: "el-linear-quiet-group" }, view.rows.map((row) => {
+				const rowId = `${prefix}-${row.id}`;
+				const hint = teamDefaultHint(row);
+				return h("div", {
+					key: row.id,
+					className: "el-linear-quiet-row",
+					"data-channel": row.id
+				}, h("span", { className: "el-linear-quiet-text" }, h("label", {
+					className: "el-linear-quiet-name",
+					htmlFor: rowId,
+					dir: "auto"
+				}, row.name), hint && h("span", { className: "el-linear-quiet-hint" }, hint)), h(Switch, {
+					id: rowId,
+					"aria-label": "No issue previews in " + row.name,
+					checked: row.quiet,
+					onCheckedChange: (checked) => quiet?.choose(view.scope, row.id, checked)
+				}));
+			}))));
 		}
 		try {
 			cards.register({
@@ -10717,14 +10763,59 @@ function createLinearPage(rt, { panelUi, canPanel }, parts) {
 /** EL Hub's team defaults in this device's storage, and the event it dispatches in this window when it writes them. */
 var TEAM_DEFAULTS_KEY = "enrichlayer.team-defaults.v1";
 var TEAM_DEFAULTS_EVENT = "enrichlayer.team-defaults";
-/** At most this many channel names are read, each at most MAX_CHANNEL_NAME characters. */
+/** At most this many channel names or choices are read, each at most MAX_CHANNEL_NAME / MAX_QUIET_KEY characters. */
 var MAX_QUIET_CHANNELS = 100;
 var MAX_CHANNEL_NAME = 200;
+var MAX_QUIET_COMMUNITIES = 32;
+var MAX_QUIET_CHOICES = 200;
+var MAX_QUIET_KEY = 256;
+var MAX_QUIET_STORE_CHARS = 32e3;
 /** The team default's channel names (`linear.quietChannels`), or none when it is absent or malformed. */
 function readQuietChannelNames(storage) {
 	const names = fieldOf(fieldOf(readStoredJson(TEAM_DEFAULTS_KEY, storage), "linear"), "quietChannels");
 	if (!Array.isArray(names)) return [];
 	return names.filter((name) => typeof name === "string" && name.length > 0 && name.length <= MAX_CHANNEL_NAME).slice(0, MAX_QUIET_CHANNELS);
+}
+var isQuietKey = (value) => typeof value === "string" && value.length > 0 && value.length <= MAX_QUIET_KEY;
+function keepNewest(map, max) {
+	for (const oldest of map.keys()) {
+		if (map.size <= max) break;
+		map.delete(oldest);
+	}
+	return map;
+}
+/** The person's per-channel choices in `storage`; malformed entries are dropped and caps are enforced. */
+function readQuietChoices(storage) {
+	const choices = /* @__PURE__ */ new Map();
+	const saved = readStoredJson(QUIET_CHANNELS_STORAGE, storage);
+	if (!isObject(saved) || saved.v !== 1) return choices;
+	for (const community of list(saved.scopes)) {
+		if (!Array.isArray(community) || !isQuietKey(community[0])) continue;
+		const channels = /* @__PURE__ */ new Map();
+		for (const entry of list(community[1])) {
+			if (!Array.isArray(entry) || !isQuietKey(entry[0]) || typeof entry[1] !== "boolean") continue;
+			channels.delete(entry[0]);
+			channels.set(entry[0], entry[1]);
+		}
+		if (!channels.size) continue;
+		choices.delete(community[0]);
+		choices.set(community[0], keepNewest(channels, MAX_QUIET_CHOICES));
+	}
+	return keepNewest(choices, MAX_QUIET_COMMUNITIES);
+}
+function writeQuietChoices(storage, choices) {
+	for (;;) {
+		const value = JSON.stringify({
+			v: 1,
+			scopes: [...choices].map(([scope, channels]) => [scope, [...channels]])
+		});
+		const oldest = choices.keys().next();
+		if (value.length > MAX_QUIET_STORE_CHARS && choices.size > 1 && !oldest.done) {
+			choices.delete(oldest.value);
+			continue;
+		}
+		return storage ? writeStored(QUIET_CHANNELS_STORAGE, value, storage) : false;
+	}
 }
 /** The window's localStorage, or null where reading it throws. */
 var windowStorage = () => {
@@ -10734,9 +10825,25 @@ var windowStorage = () => {
 		return null;
 	}
 };
+function relayScope(snapshot) {
+	if (!snapshot) return void 0;
+	if (typeof snapshot.scope === "string" && snapshot.scope.length > 0) return snapshot.scope;
+	return snapshot.origin && snapshot.viewer ? `${snapshot.origin}:${snapshot.viewer}` : void 0;
+}
+/** Whether the settings card lists a channel: a channel or forum the person is in, not a DM, Solo chat or huddle. */
+function listedInSettings(ch) {
+	const id = fieldOf(ch, "id");
+	const name = fieldOf(ch, "name");
+	if (typeof id !== "string" || !id || typeof name !== "string" || !name) return false;
+	const type = fieldOf(ch, "channelType");
+	const joined = fieldOf(fieldOf(ch, "viewerMembership"), "joined");
+	return (type === void 0 || type === "stream" || type === "forum") && !fieldOf(ch, "hidden") && !fieldOf(ch, "huddle") && !fieldOf(ch, "archived") && joined !== false;
+}
 function createQuietChannels(rt) {
 	const { ctx } = rt;
 	let names = readQuietChannelNames(windowStorage());
+	let choices = readQuietChoices(windowStorage());
+	let stored = windowStorage() !== null;
 	const listeners = /* @__PURE__ */ new Set();
 	let detach = null;
 	const notify = () => {
@@ -10749,49 +10856,62 @@ function createQuietChannels(rt) {
 			return null;
 		}
 	};
+	function reread() {
+		const storage = windowStorage();
+		names = readQuietChannelNames(storage);
+		if (stored) choices = readQuietChoices(storage);
+	}
 	/** The name of channel `channelId` in the connected community, when Buzz's channel list has it. */
 	function channelName(channelId) {
 		try {
-			return (relay()?.session?.channels)?.list?.()?.channels?.find((item) => item.id === channelId)?.name;
+			const channels = relay()?.session?.channels;
+			return (channels?.get?.(channelId) ?? channels?.list?.()?.channels?.find((item) => item.id === channelId))?.name;
 		} catch {
 			return;
 		}
 	}
-	function channel(channelId) {
-		if (!detach) names = readQuietChannelNames(windowStorage());
-		if (!names.length || !channelId) return false;
-		const name = channelName(channelId);
+	function isQuietFor(scope, channelId, getName) {
+		if (scope) {
+			const chosen = choices.get(scope)?.get(channelId);
+			if (chosen !== void 0) return chosen;
+		}
+		if (!names.length) return false;
+		const name = getName();
 		return name !== void 0 && names.includes(name);
+	}
+	function channel(channelId) {
+		if (!detach) reread();
+		if (!channelId) return false;
+		return isQuietFor(relayScope(relay()), channelId, () => channelName(channelId));
 	}
 	/** The channel the window's conversation shows, when it is in the connected community. */
 	function shownChannel() {
 		try {
 			const target = ctx.navigation?.snapshot?.().entry.target;
 			if (target?.kind !== "conversation") return void 0;
-			const snapshot = relay();
-			return (snapshot?.scope ?? (snapshot?.origin && snapshot.viewer ? `${snapshot.origin}:${snapshot.viewer}` : void 0)) === `${target.scope.communityOrigin}:${target.scope.viewer}` ? target.channelId : void 0;
+			return relayScope(relay()) === `${target.scope.communityOrigin}:${target.scope.viewer}` ? target.channelId : void 0;
 		} catch {
 			return;
 		}
 	}
 	/** Follows storage, EL Hub, navigation and the relay's channel list while anything listens. */
 	function attach() {
-		names = readQuietChannelNames(windowStorage());
+		reread();
 		const stops = [];
-		const reread = () => {
-			names = readQuietChannelNames(windowStorage());
+		const refresh = () => {
+			reread();
 			notify();
 		};
 		const onStorage = (event) => {
 			const key = fieldOf(event, "key");
-			if (key === null || key === "enrichlayer.team-defaults.v1") reread();
+			if (key === null || key === "enrichlayer.team-defaults.v1" || key === "enrichlayer.linear.quiet-channels.v1") refresh();
 		};
 		try {
 			window.addEventListener("storage", onStorage);
-			window.addEventListener(TEAM_DEFAULTS_EVENT, reread);
+			window.addEventListener(TEAM_DEFAULTS_EVENT, refresh);
 			stops.push(() => {
 				window.removeEventListener("storage", onStorage);
-				window.removeEventListener(TEAM_DEFAULTS_EVENT, reread);
+				window.removeEventListener(TEAM_DEFAULTS_EVENT, refresh);
 			});
 		} catch {}
 		try {
@@ -10826,6 +10946,50 @@ function createQuietChannels(rt) {
 			} catch {}
 		};
 	}
+	function settingsView() {
+		if (!detach) reread();
+		try {
+			const snapshot = relay();
+			const scope = relayScope(snapshot);
+			if (!snapshot || !scope || !isQuietKey(scope)) return { kind: "offline" };
+			const listed = snapshot.session?.channels?.list?.();
+			if (!listed) return { kind: "offline" };
+			const rows = list(listed.channels).filter(listedInSettings).map((ch) => ({
+				id: ch.id,
+				name: ch.name,
+				quiet: isQuietFor(scope, ch.id, () => ch.name),
+				chosen: choices.get(scope)?.has(ch.id) === true,
+				teamDefault: names.includes(ch.name)
+			})).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+			if (!rows.length && listed.status !== "ready") return { kind: "loading" };
+			return {
+				kind: "ready",
+				scope,
+				rows
+			};
+		} catch {
+			return { kind: "offline" };
+		}
+	}
+	function choose(scope, channelId, isQuiet) {
+		if (!isQuietKey(scope) || !isQuietKey(channelId)) return;
+		const storage = windowStorage();
+		if (stored) choices = readQuietChoices(storage);
+		const channels = choices.get(scope) ?? /* @__PURE__ */ new Map();
+		channels.delete(channelId);
+		channels.set(channelId, isQuiet);
+		choices.delete(scope);
+		choices.set(scope, keepNewest(channels, MAX_QUIET_CHOICES));
+		keepNewest(choices, MAX_QUIET_COMMUNITIES);
+		if (!writeQuietChoices(storage, choices)) stored = false;
+		notify();
+	}
+	function loadChannels() {
+		try {
+			const ensure = fieldOf(relay()?.session?.channels, "ensureList");
+			if (typeof ensure === "function") ensure.call(relay()?.session?.channels);
+		} catch {}
+	}
 	return {
 		channel,
 		here: () => channel(shownChannel()),
@@ -10838,7 +11002,10 @@ function createQuietChannels(rt) {
 				detach();
 				detach = null;
 			};
-		}
+		},
+		settingsView,
+		choose,
+		loadChannels
 	};
 }
 // src/previews.ts
@@ -10963,7 +11130,7 @@ function acquirePreview(rt, id, revision) {
 	return entry;
 }
 /** Registers the link preview and the message accessory, and shares IssuePreview with Standups while this activation runs. */
-function registerPreviews(rt) {
+function registerPreviews(rt, quiet = createQuietChannels(rt)) {
 	const { ctx, React, h, auth } = rt;
 	const { useEffect, useState } = React;
 	const hidden = createHiddenPreviews();
@@ -11083,7 +11250,6 @@ function registerPreviews(rt) {
 			return "";
 		}
 	};
-	const quiet = createQuietChannels(rt);
 	function LinearLinkPreview({ url, messageId, open, dismiss }) {
 		const quietHere = React.useSyncExternalStore(quiet.subscribe, quiet.here);
 		React.useSyncExternalStore(hidden.subscribe, hidden.version);
@@ -11201,7 +11367,8 @@ function apply(ctx) {
 		forYou,
 		askAgent: createAgentPanel(rt, panels.canPanel)
 	});
-	registerPreviews(rt);
+	const quiet = createQuietChannels(rt);
+	registerPreviews(rt, quiet);
 	registerIssueKeys(rt);
 	ctx.pages.register({
 		id: "issues",
@@ -11222,7 +11389,7 @@ function apply(ctx) {
 		component: issueDetail.LinearPanel
 	});
 	forYou.registerForYouCard();
-	forYou.registerLinearSettings(ctx);
+	forYou.registerLinearSettings(ctx, quiet);
 }
 // src/index.ts
 /*!

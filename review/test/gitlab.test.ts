@@ -600,3 +600,21 @@ test("a reopened review stays readable when GitLab cannot be reached, and says s
   assert.match(view.text(), /Could not reach GitLab\. Check your connection, then refresh\. Showing what was loaded before\./);
   await view.close();
 });
+
+test("dismissing a merge request preview card hides it on this device or calls Buzz's dismiss", async () => {
+  const fake = fakeHost({ glab: "missing" });
+  const view = await draw(fake.value, preview, cardProps);
+  assert.ok(document.querySelector(".el-review-preview"));
+  const hideBtn = present(document.querySelector<HTMLElement>('[aria-label="Hide preview"]'));
+  await act(async () => { hideBtn.click(); });
+  assert.equal(document.querySelector(".el-review-preview"), null);
+  assert.match(localStorage.getItem("enrichlayer.review.hidden-previews.v1") ?? "", /example-group\/sub\/project/);
+  await view.close();
+
+  let dismissed = 0;
+  const view2 = await draw(fake.value, preview, { ...cardProps, dismiss: async () => { dismissed++; } });
+  const removeBtn = present(document.querySelector<HTMLElement>('[aria-label="Remove preview for everyone"]'));
+  await act(async () => { removeBtn.click(); });
+  assert.equal(dismissed, 1);
+  await view2.close();
+});

@@ -199,6 +199,7 @@ export const ENRICH_CSS = `
    size and subtle text (the reply summary and message metadata), with no chip or border; the line adds as little
    height as it can. Hover underlines like a link; a failure takes the danger tone. */
 ${R} [data-el-enrich-message] { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2, .5rem); min-width: 0; max-width: 100%; margin: var(--space-half, .125rem) 0 0; font-size: var(--text-caption, .75rem); line-height: 1.25; animation: el-enrich-fade var(--duration-settle, 220ms) var(--easing-enter, ease-out); }
+${R}:not([data-message-density="compact"]) [data-el-enrich-message][data-el-own] { justify-content: flex-end; align-self: flex-end; margin-inline-start: auto; }
 ${R} [data-el-enrich-message] button { display: inline; margin: 0; padding: 0; border: 0; border-radius: var(--radius-chip, .75rem); background: none; color: var(--text-subtle); font: inherit; line-height: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer; transition: color var(--duration-state, 150ms) var(--easing-state, ease); }
 ${R} [data-el-enrich-message] button:hover { color: var(--text-standard); text-decoration: underline; text-underline-offset: 2px; }
 ${R} [data-el-enrich-message] button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }

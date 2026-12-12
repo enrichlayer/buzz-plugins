@@ -1,7 +1,7 @@
 // Names the theme writes into Buzz's document and this device's storage, and the Appearance page's identity.
 
-// The Appearance page: a primary page, so stock Buzz lists it in the sidebar's
-// Plugins card (and the rail where the host has one). Same sliders glyph as the card.
+// The Appearance page: reachable via Buzz search and deep links (not primary, so it does not permanently
+// occupy a row in Buzz's left-sidebar Plugins card alongside daily tools). Same sliders glyph as the card.
 export const APPEARANCE_PAGE_ID = "appearance";
 export const APPEARANCE_ICON = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v6m0 4v6m8-16v2m0 4v10m8-16v10m0 4v2M1 10h6m2-4h6m2 8h6"/></svg>');
 

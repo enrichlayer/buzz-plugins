@@ -372,7 +372,7 @@ export function apply(ctx: Context): void {
       h("h1", { style: { marginTop: 0 } }, "Enrich Layer theme"),
       h(AppearanceControls, { active }));
   }
-  const page: Page = { id: APPEARANCE_PAGE_ID, title: "Enrich Layer theme", primary: true, component: AppearancePage };
+  const page: Page = { id: APPEARANCE_PAGE_ID, title: "Enrich Layer theme", component: AppearancePage };
   // Fall back for a host that rejects the icon field, as hub/ does for its fields.
   const attempts: Page[] = [{ ...page, icon: APPEARANCE_ICON }, page];
   for (let i = 0; i < attempts.length; i++) {

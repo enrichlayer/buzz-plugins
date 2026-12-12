@@ -10,6 +10,7 @@ export const ROLES = [
 export const REVIEW_PROTOCOL = "enrichlayer.review.v2";
 export const CHECKOUT_STORAGE = "enrichlayer.review.checkouts.v1";
 export const VIEWED_STORAGE = "enrichlayer.review.viewed.v1";
+export const HIDDEN_PREVIEWS_STORAGE = "enrichlayer.review.hidden-previews.v1";
 export const MAX_DIFF = 16 * 1024 * 1024;
 export const REVIEW_THREAD = "review-thread";
 /** The events that update a review root (NIP-34): a new head, and its open, applied, closed and draft statuses. */

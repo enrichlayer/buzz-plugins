@@ -38,6 +38,8 @@ apart. Select one to open it.
   GitLab has not rejected, or the helper; for GitHub the helper. Otherwise, while the first check runs, on the web,
   and after GitLab rejects the saved token, the preview is a plain link card (its label and reference) that opens the
   site. It never asks you to set anything up: connect GitLab in the **GitLab connection** section of the Reviews page.
+  Hovering or focusing a preview card reveals an **×** button to dismiss it (removing it for everyone when Buzz allows,
+  or hiding it on this device).
 - Use **+** beside a line to comment on it. **Reply**, **Resolve** and **Reopen** act on a discussion.
 - As a requested reviewer or the repository owner, write a summary and choose **Approve this head** or
   **Request changes**.

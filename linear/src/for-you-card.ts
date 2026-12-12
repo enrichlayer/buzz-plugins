@@ -12,6 +12,7 @@ import { CAUGHT_UP_STATES_STORAGE, caughtUpStates, changedSince, FOR_YOU_LIMIT, 
 import { hasRegister, hasRegisterCard } from "./host-ui";
 import { formatSpan } from "./journey";
 import { QUERIES } from "./queries";
+import type { QuietChannelRow, QuietChannels } from "./quiet-channels";
 import type { LinearRuntime } from "./runtime";
 import type { PluginSwitchProps, PluginTarget, SidebarCardBodyProps, SidebarSectionRow } from "./standard/host";
 import { fieldOf } from "./standard/json";
@@ -306,7 +307,7 @@ export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls) {
     });
   }
 
-  function registerLinearSettings(ctx: LinearRuntime["ctx"]) {
+  function registerLinearSettings(ctx: LinearRuntime["ctx"], quiet?: QuietChannels) {
     let cards: LinearRuntime["ctx"]["settingsCards"] | undefined;
     try { cards = ctx.settingsCards; } catch { cards = undefined; }
     if (typeof cards?.register !== "function") return;
@@ -332,25 +333,59 @@ export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls) {
     const hasSwitch = (ui: unknown): ui is Readonly<{ Switch: ComponentType<PluginSwitchProps> }> =>
       typeof fieldOf(ui, "Switch") === "function";
 
+    const teamDefaultHint = (row: QuietChannelRow): string | null => {
+      if (!row.teamDefault) return null;
+      return row.chosen ? "Team default: no previews" : "Quiet by team default";
+    };
+
     function LinearSettingsCard() {
       React.useSyncExternalStore(subscribeForYou, forYouVersion, forYouVersion);
+      const [, setQuietTick] = React.useState(0);
+      const prefix = React.useId();
+      React.useEffect(() => quiet ? quiet.subscribe(() => setQuietTick((n) => n + 1)) : undefined, []);
+      React.useEffect(() => { quiet?.loadChannels(); }, []);
       let ui: unknown;
       try { ui = rt.ctx.reflect?.get?.("ui"); } catch { ui = undefined; }
       if (!hasSwitch(ui)) {
         return h("p", { "data-el-linear-settings": "", style: styles.meta },
           `Linear · For you sidebar widget: ${showSidebar ? "Shown" : "Hidden"}.`);
       }
+      const Switch = ui.Switch;
+      const view = quiet?.settingsView();
+      const note = (text: string) => h("p", { className: "el-linear-quiet-note" }, text);
       return h("div", {
         "data-el-linear-settings": "",
-        style: { display: "grid", gap: "var(--space-2, 0.5rem)" },
+        style: { display: "grid", gap: "var(--space-4, 1rem)" },
       },
-        h(ui.Switch, {
-          label: "Show 'Linear · For you' widget in left sidebar",
-          checked: showSidebar,
-          onCheckedChange: (checked) => setShowSidebar(checked),
-        }),
-        h("p", { style: { ...styles.meta, margin: 0 } },
-          "When turned off, changed assigned issues appear at the top of the Linear page instead of in Buzz's left sidebar."));
+        h("div", { style: { display: "grid", gap: "var(--space-2, 0.5rem)" } },
+          h(Switch, {
+            label: "Show 'Linear · For you' widget in left sidebar",
+            checked: showSidebar,
+            onCheckedChange: (checked) => setShowSidebar(checked),
+          }),
+          h("p", { style: { ...styles.meta, margin: 0 } },
+            "When turned off, changed assigned issues appear at the top of the Linear page instead of in Buzz's left sidebar.")),
+        view && h("section", { className: "el-linear-quiet-settings", "aria-label": "Channels without issue previews" },
+          h("p", { className: "el-linear-quiet-intro" },
+            "No Linear issue preview cards in the channels switched on here, for you on this device. Issue key links still open in Linear."),
+          view.kind === "offline" ? note("Your channels show here once Buzz is connected to this community.")
+            : view.kind === "loading" ? note("Loading channels…")
+              : !view.rows.length ? note("No channels yet.")
+                : h("div", { className: "el-linear-quiet-group" },
+                    view.rows.map((row) => {
+                      const rowId = `${prefix}-${row.id}`;
+                      const hint = teamDefaultHint(row);
+                      return h("div", { key: row.id, className: "el-linear-quiet-row", "data-channel": row.id },
+                        h("span", { className: "el-linear-quiet-text" },
+                          h("label", { className: "el-linear-quiet-name", htmlFor: rowId, dir: "auto" }, row.name),
+                          hint && h("span", { className: "el-linear-quiet-hint" }, hint)),
+                        h(Switch, {
+                          id: rowId,
+                          "aria-label": "No issue previews in " + row.name,
+                          checked: row.quiet,
+                          onCheckedChange: (checked) => quiet?.choose(view.scope, row.id, checked),
+                        }));
+                    }))));
     }
 
     try {

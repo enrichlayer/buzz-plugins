@@ -14,9 +14,9 @@ like a Linear link, though a right click shows your system's link menu rather th
 left as they are. In a standup card the Standups plugin links the same keys, with your workspace's name and team keys,
 which this plugin shares with it.
 
-In the channels your team's defaults name (EL Hub, `linear.quietChannels`, such as a daily channel where people
-already discuss the issues), Linear draws no issue preview cards under messages. Key links, the panel and the Linear
-page are unchanged there.
+In channels switched on under **Settings → Plugins → Linear** (`enrichlayer.linear.quiet-channels.v1`) or named in your
+team's defaults (EL Hub, `linear.quietChannels`, such as a daily channel where people already discuss the issues),
+Linear draws no issue preview cards under messages. Key links, the panel and the Linear page are unchanged there.
 
 With Ask agent turned on, your own agent running in this Buzz can read Linear for you and, only after you allow each
 change, move an issue, create one or add a comment.
@@ -53,6 +53,9 @@ change and allow it.
   **Settings → Plugins → Linear**): shows or hides the `Linear · For you` card in Buzz's left sidebar immediately
   without restarting Buzz (on by default). When turned off, changed assigned issues appear at the top of the Linear page
   instead.
+- **Channels without issue previews** (`enrichlayer.linear.quiet-channels.v1`, under **Settings → Plugins → Linear**):
+  per-channel switches for muting or unmuting Linear issue preview cards for you on this device, layered on top of EL
+  Hub's team default (`linear.quietChannels`).
 - **View menu** (on the Linear page): Include closed issues, For you in sidebar, hidden lanes, Ask agent, and the Linear
   key (where it is stored, Move to Keychain, Remove key). The page remembers the board's scope and hidden lanes on this
   device.
@@ -95,6 +98,8 @@ On this device, in localStorage:
 - `enrichlayer.linear.sidebar.v1`: whether the `Linear · For you` sidebar card is shown in Buzz's left sidebar.
 - `enrichlayer.linear.hidden-previews.v1`: issue preview cards you dismissed with `×` on this device, keyed by community,
   message and issue key (up to 500 entries).
+- `enrichlayer.linear.quiet-channels.v1`: per-channel personal choices for muting or unmuting issue preview cards on
+  this device.
 - `enrichlayer.linear.agent-beta.v1` and `enrichlayer.linear.agent.v1`: whether Ask agent is on for you, the agent
   you chose and the ids of its Linear thread.
 - `enrichlayer.plugin-version:enrichlayer.linear`: this plugin's version, which EL Hub reads.

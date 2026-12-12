@@ -18,6 +18,7 @@ import { createKeyForm } from "./key-form";
 import { createLinearPage, readPanelUi } from "./linear-page";
 import { linearIssueRoute } from "./links";
 import { registerPreviews } from "./previews";
+import { createQuietChannels } from "./quiet-channels";
 import { createRuntime } from "./runtime";
 import { startSavedViewSync } from "./saved-sync";
 import { issueIdFromUrl } from "./standard/linear-links";
@@ -49,7 +50,8 @@ export function apply(ctx: HostContext): void {
   const askAgent = createAgentPanel(rt, panels.canPanel);
   const LinearPage = createLinearPage(rt, panels, { controls, keyForm, issueDetail, issueList, issueBoard, forYou, askAgent });
 
-  registerPreviews(rt);
+  const quiet = createQuietChannels(rt);
+  registerPreviews(rt, quiet);
   registerIssueKeys(rt);
   ctx.pages.register({
     id: "issues",
@@ -67,5 +69,5 @@ export function apply(ctx: HostContext): void {
     component: issueDetail.LinearPanel,
   });
   forYou.registerForYouCard();
-  forYou.registerLinearSettings(ctx);
+  forYou.registerLinearSettings(ctx, quiet);
 }

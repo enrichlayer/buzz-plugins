@@ -23,6 +23,7 @@ type Registered = {
   accessories: Readonly<{ component: ComponentType<{ message: Readonly<{ id: string; channelId: string; content: string }>; open(): boolean }> }>[];
   linkPreviews: Readonly<{ component: ComponentType<{ url: string; messageId: string; open(): boolean }> }>[];
   inline: Readonly<{ matches(content: Readonly<{ text: string; message: Readonly<{ id: string; channelId: string; content: string }> }>): readonly unknown[] }>[];
+  settingsCards: Readonly<{ id: string; component: ComponentType<Record<string, never>> }>[];
 };
 
 function harness(t: TestContext, { defaults }: { defaults?: string } = {}) {
@@ -30,15 +31,26 @@ function harness(t: TestContext, { defaults }: { defaults?: string } = {}) {
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   localStorage.setItem("enrichlayer.linear.api-key.v1", "lin_api_test");
   if (defaults !== undefined) localStorage.setItem(TEAM_DEFAULTS, defaults);
-  const registered: Registered = { accessories: [], linkPreviews: [], inline: [] };
+  const registered: Registered = { accessories: [], linkPreviews: [], inline: [], settingsCards: [] };
   const disposers: (() => void)[] = [];
   const navListeners = new Set<() => void>();
   let navTarget: Target = { kind: "conversation", scope: SCOPE, channelId: "ch-daily" };
   const channels = { list: () => ({ status: "ready", channels: [{ id: "ch-daily", name: "team-daily" }, { id: "ch-general", name: "general" }] }), subscribeList: () => () => {} };
+  const relaySnapshot = { status: "ready", scope: "https://relay.test:me", session: { viewer: "me", channels } };
+  const Switch = (props: Readonly<{ id?: string; label?: string; "aria-label"?: string; checked: boolean; onCheckedChange(next: boolean): void }>) =>
+    h("button", {
+      type: "button",
+      id: props.id,
+      role: "switch",
+      "aria-label": props["aria-label"] ?? props.label,
+      "aria-checked": props.checked,
+      onClick: () => props.onCheckedChange(!props.checked),
+    }, props.label ?? "");
   plugin.apply(host({
     react: React,
     pages: { register() {} },
     panels: { register() {} },
+    settingsCards: { register: (card: Registered["settingsCards"][number]) => registered.settingsCards.push(card) },
     host: { request: async (input: { body: string }) => {
       const { query, variables } = graphqlRequest(input.body);
       const data = /query IssuePreview/.test(query)
@@ -46,14 +58,14 @@ function harness(t: TestContext, { defaults }: { defaults?: string } = {}) {
         : { organization: { urlKey: "el" }, teams: { nodes: [{ key: "GRO" }] } };
       return { status: 200, body: JSON.stringify({ data }) };
     } },
-    relay: { snapshot: () => ({ status: "ready", scope: "https://relay.test:me", session: { viewer: "me", channels } }), subscribe: () => () => {} },
+    relay: { snapshot: () => relaySnapshot, subscribe: () => () => {} },
     navigation: { snapshot: () => ({ entry: { target: navTarget } }), subscribe: (listener: () => void) => { navListeners.add(listener); return () => navListeners.delete(listener); },
       open: async () => ({ status: "opened" }) },
     agents: { addTool() {}, addInstructions() {} },
     conversation: { registerAccessory: (value: Registered["accessories"][number]) => registered.accessories.push(value),
       registerLinkPreview: (value: Registered["linkPreviews"][number]) => registered.linkPreviews.push(value),
       registerInline: (value: Registered["inline"][number]) => registered.inline.push(value) },
-    reflect: { get: () => undefined },
+    reflect: { get: (name: string) => name === "ui" ? { Switch } : undefined },
     effect: (setup: () => void | (() => void)) => { const dispose = setup(); if (typeof dispose === "function") disposers.push(dispose); },
   }));
   const root = createRoot(present(document.querySelector("main")));
@@ -123,4 +135,24 @@ test("issue key links stay in a quiet channel", async (t) => {
   await p.settle();
   const [renderer] = p.registered.inline;
   assert.deepEqual(renderer.matches({ text: "GRO-9", message: { id: "m1", channelId: "ch-daily", content: "GRO-9" } }), [{ start: 0, end: 5 }]);
+});
+
+test("Settings -> Plugins -> Linear lets a person mute any channel or override a team-default quiet channel", async (t) => {
+  const p = harness(t, { defaults: JSON.stringify({ linear: { quietChannels: ["team-daily"] } }) });
+  const Settings = present(p.registered.settingsCards.find((c) => c.id === "linear")).component;
+  await p.render(h(React.Fragment, null, h(Settings), h(Previews, { registered: p.registered })));
+  assert.deepEqual(shown(), [0, 1, 0]);
+  const generalToggle = present(document.querySelector<HTMLElement>('[aria-label="No issue previews in general"]'));
+  const dailyToggle = present(document.querySelector<HTMLElement>('[aria-label="No issue previews in team-daily"]'));
+  assert.equal(generalToggle.getAttribute("aria-checked"), "false");
+  assert.equal(dailyToggle.getAttribute("aria-checked"), "true");
+  // Mute #general personally.
+  await React.act(async () => { generalToggle.click(); });
+  await p.settle();
+  assert.deepEqual(shown(), [0, 0, 0]);
+  assert.match(localStorage.getItem("enrichlayer.linear.quiet-channels.v1") ?? "", /ch-general/);
+  // Unmute #team-daily personally despite team default.
+  await React.act(async () => { dailyToggle.click(); });
+  await p.settle();
+  assert.deepEqual(shown(), [1, 0, 1]);
 });

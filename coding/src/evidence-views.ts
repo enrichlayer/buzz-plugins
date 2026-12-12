@@ -23,7 +23,7 @@ import { readConfirmed, waitForOutboxDelivery } from "./questions-buzz";
 import type { CodingRuntime } from "./runtime";
 import { messageOf, thrownField } from "./standard/errors";
 import type { HostPanelContext } from "./standard/host";
-import { isOneOf } from "./standard/json";
+import { fieldOf, isOneOf } from "./standard/json";
 
 /** The work panel's evidence view: the category filter and the item shown. */
 export type EvidenceSelection = { filter: string | null; item: EvidenceItem | null | undefined };
@@ -308,11 +308,40 @@ export function createEvidenceViews({ ctx, React, h, useConnection, useThreadRea
       snapshot?.canLoadMore && h("button", { type: "button", disabled: snapshot.status === "loading",
         onClick: () => void reader.current?.loadMore().catch(() => {}) }, "Load more messages"));
   }
-  function CaptureReplyAccessory({ message, open }: Pick<AccessoryProps, "message" | "open">) {
+  function CaptureReplyAccessory({ message, session, open }: Pick<AccessoryProps, "message" | "session" | "open">) {
     const [error, setError] = React.useState(false);
+    const btnRef = React.useRef<HTMLButtonElement>(null);
+    const viewer = typeof fieldOf(session, "viewer") === "string" ? String(fieldOf(session, "viewer")) : "";
+    const isOwn = Boolean(viewer && message && message.authorId === viewer && !fieldOf(message, "workflowOwnerId"));
+    React.useLayoutEffect(() => {
+      const el = btnRef.current;
+      if (!el) return;
+      const sync = () => {
+        let inViewerBubble = false;
+        for (let p = el.parentElement; p; p = p.parentElement) {
+          if (p.hasAttribute("data-viewer-message")) { inViewerBubble = true; break; }
+        }
+        const root = el.ownerDocument?.documentElement;
+        const compact = root?.getAttribute("data-message-density") === "compact";
+        const right = (inViewerBubble || (isOwn && Boolean(el.closest?.("[class*='viewerAligned']")))) && !compact;
+        if (right) {
+          el.style.alignSelf = "flex-end";
+          el.style.marginInlineStart = "auto";
+        } else {
+          el.style.removeProperty("align-self");
+          el.style.removeProperty("margin-inline-start");
+        }
+      };
+      sync();
+      const Obs = el.ownerDocument?.defaultView?.MutationObserver;
+      if (!Obs || !el.ownerDocument?.documentElement) return;
+      const obs = new Obs(sync);
+      obs.observe(el.ownerDocument.documentElement, { attributes: true, attributeFilter: ["data-message-density"] });
+      return () => obs.disconnect();
+    }, [isOwn]);
     if (!isCaptureReply(message)) return null;
     const time = captureReplyTime(message.content);
-    return h(React.Fragment, null, h("button", { type: "button", onClick: () => setError(!open(CAPTURE_PANEL + message.id)) },
+    return h(React.Fragment, null, h("button", { ref: btnRef, type: "button", onClick: () => setError(!open(CAPTURE_PANEL + message.id)) },
       time === null ? "Open capture" : "Open capture at " + captureTime(time)),
       error && h("small", { role: "status" }, "Could not open this capture here. Reopen its thread and try again."));
   }

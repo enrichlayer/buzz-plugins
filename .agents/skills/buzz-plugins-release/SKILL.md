@@ -16,6 +16,7 @@ EL Hub supports two release roles in `enrichlayer/buzz-plugins`:
 
 - **Always ship to `Bleeding edge` (`development`) by default.**
 - **Never push, merge, or promote changes to `Stable` (`main`) unless the operator explicitly says to add/promote to `Stable`.**
+- **`Stable` promotions typically happen on Thursdays** so `Bleeding edge` changes bake before reaching the whole team — never promote automatically on a Thursday without explicit operator instruction.
 - **`Stable` is always the default role for everyone** in EL Hub — never change the default away from `Stable`.
 
 ---

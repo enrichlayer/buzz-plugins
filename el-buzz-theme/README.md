@@ -12,8 +12,8 @@ Inter font their pages use. It is off until you turn it on in Settings → Plugi
 
 ## How to use it
 
-Open the Enrich Layer theme page from the sidebar, or the Enrich Layer theme card in Settings → Plugins. Both show the
-same controls:
+Open the Enrich Layer theme card in Settings → Plugins (or open the Enrich Layer theme page from Buzz search). Both show
+the same controls:
 
 1. Under Palette, choose Enrich Layer or Buzz default.
 2. Under Theme colors, pick another color for the focus ring, success, warning or danger, or press Reset to go back
@@ -39,7 +39,7 @@ The manifest asks for no network, files or other host access. The plugin uses th
 
 - `react`: to draw the Settings card, the page and highlighted code.
 - `settingsCards`: to add the Enrich Layer theme card to Settings → Plugins.
-- `pages`: to add the Enrich Layer theme page to the sidebar.
+- `pages`: to register the Enrich Layer theme page.
 - `conversation`: to color code in messages.
 - `navigation`: to open Settings → Plugins from the theme's controls.
 - `relay`: listed, but the plugin does not use it.

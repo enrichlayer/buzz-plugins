@@ -6,7 +6,7 @@ import { addToGroup } from "./collections";
 import { HIDDEN_PREVIEWS_STORAGE } from "./for-you";
 import type { AccessoryProps } from "./host-ui";
 import { QUERIES } from "./queries";
-import { createQuietChannels } from "./quiet-channels";
+import { createQuietChannels, type QuietChannels } from "./quiet-channels";
 import type { LinearRuntime, PreviewEntry } from "./runtime";
 import { readLinear } from "./runtime";
 import type { HostMessage, LinkPreviewProps, PluginButtonProps } from "./standard/host";
@@ -157,7 +157,7 @@ function acquirePreview(rt: LinearRuntime, id: string, revision: number) {
 }
 
 /** Registers the link preview and the message accessory, and shares IssuePreview with Standups while this activation runs. */
-export function registerPreviews(rt: LinearRuntime): void {
+export function registerPreviews(rt: LinearRuntime, quiet: QuietChannels = createQuietChannels(rt)): void {
   const { ctx, React, h, auth } = rt;
   const { useEffect, useState } = React;
   const hidden = createHiddenPreviews();
@@ -283,8 +283,7 @@ export function registerPreviews(rt: LinearRuntime): void {
     }
   };
 
-  // The team's quiet channels (quiet-channels.ts): no preview cards there.
-  const quiet = createQuietChannels(rt);
+  // Quiet channels (quiet-channels.ts): no preview cards in team-default or personally muted channels.
   function LinearLinkPreview({ url, messageId, open, dismiss }: DismissableLinkPreviewProps) {
     // Buzz tells a link preview only its message id, so the conversation this window shows decides.
     const quietHere = React.useSyncExternalStore(quiet.subscribe, quiet.here);

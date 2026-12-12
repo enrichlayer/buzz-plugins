@@ -1,14 +1,14 @@
 // Reviews in Buzz's conversations: the review activity beside a thread's messages, the review card above a review
 // thread's composer, and the readable rendition of a visual feedback message.
 import { createComposerReviews } from "./composer-reviews";
-import { REVIEW_PROTOCOL, REVIEW_THREAD, isHex64 } from "./constants";
+import { HIDDEN_PREVIEWS_STORAGE, REVIEW_PROTOCOL, REVIEW_THREAD, isHex64 } from "./constants";
 import { channelTag, markedId, readConfirmedReviews, readTopLevelMessage, reviewUpdateFilters, reviewsInThread } from "./discovery";
 import { roles, tag } from "./events";
 import { navigation, panels, type AccessoryProps } from "./host";
 import { reviewModel } from "./model";
 import type { TargetOpener } from "@buzz/author";
-import type { MouseEvent } from "react";
-import type { LinkPreviewProps } from "./standard/host";
+import type { ComponentType, KeyboardEvent, MouseEvent } from "react";
+import type { LinkPreviewProps, PluginButtonProps } from "./standard/host";
 import { cardAction } from "./gitlab-access";
 import type { GitLabConnectionViews } from "./gitlab-connection";
 import { forgeLink, messageLinks, providerTarget, reviewRef, type ForgeLink } from "./provider";
@@ -16,7 +16,8 @@ import { readShownMessage } from "./provider-link";
 import type { RelayHooks } from "./relay-hooks";
 import { parseReviewOpen } from "./review-open";
 import type { ReviewRuntime } from "./runtime";
-import { isPlainObject } from "./standard/json";
+import { fieldOf, isPlainObject, list } from "./standard/json";
+import { readStoredJson, writeStored } from "./standard/storage";
 import { styles } from "./styles";
 import type { ThreadViews } from "./thread";
 import type { ReadFilter, RelaySession, SignedEvent, ThreadReview } from "./types";
@@ -41,9 +42,112 @@ export function messageFeedback(message: Readonly<{ sourceContent?: string; cont
 /** What this module draws with from the other modules. */
 type ConversationParts = Pick<ThreadViews & RelayHooks & GitLabConnectionViews, "OpenThreadButton" | "useServiceKeys" | "useGitLabAccess">;
 
+type DismissableReviewPreviewProps = LinkPreviewProps & {
+  opener?: TargetOpener;
+  dismiss?: (() => Promise<void>) | undefined;
+};
+
+const MAX_HIDDEN_PREVIEWS = 500;
+const MAX_HIDDEN_CHARS = 32_000;
+const MAX_KEY_PART = 512;
+const isKeyPart = (v: unknown): v is string => typeof v === "string" && v.length <= MAX_KEY_PART;
+const hiddenKey = (scope: string, messageId: string, target: string) => JSON.stringify([scope, messageId, target]);
+
+function readHiddenPreviewKeys(): Set<string> {
+  const saved = readStoredJson(HIDDEN_PREVIEWS_STORAGE);
+  const keys = new Set<string>();
+  if (fieldOf(saved, "v") !== 1) return keys;
+  for (const entry of list(fieldOf(saved, "cards"))) {
+    if (!Array.isArray(entry) || entry.length !== 3 || !entry.every(isKeyPart) || !entry[1] || !entry[2]) continue;
+    const k = hiddenKey(entry[0], entry[1], entry[2]);
+    keys.delete(k);
+    keys.add(k);
+  }
+  for (const oldest of keys) {
+    if (keys.size <= MAX_HIDDEN_PREVIEWS) break;
+    keys.delete(oldest);
+  }
+  return keys;
+}
+
+function writeHiddenPreviewKeys(keys: Set<string>): boolean {
+  for (;;) {
+    const raw = '{"v":1,"cards":[' + [...keys].join(",") + "]}";
+    const oldest = keys.values().next();
+    if (raw.length > MAX_HIDDEN_CHARS && !oldest.done) {
+      keys.delete(oldest.value);
+      continue;
+    }
+    return writeStored(HIDDEN_PREVIEWS_STORAGE, raw);
+  }
+}
+
+function createHiddenPreviews() {
+  let keys = readHiddenPreviewKeys();
+  let version = 0;
+  let stored = true;
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    version++;
+    for (const fn of [...listeners]) fn();
+  };
+  const onStorage = (event: Event) => {
+    const key = fieldOf(event, "key");
+    if (key !== null && key !== HIDDEN_PREVIEWS_STORAGE) return;
+    if (stored) keys = readHiddenPreviewKeys();
+    notify();
+  };
+  return {
+    version: () => version,
+    has(scope: string, messageId: string, target: string): boolean {
+      if (!listeners.size && stored) keys = readHiddenPreviewKeys();
+      return keys.has(hiddenKey(scope, messageId, target));
+    },
+    hide(scope: string, messageId: string, target: string) {
+      if (!isKeyPart(scope) || !isKeyPart(messageId) || !isKeyPart(target) || !messageId || !target) return;
+      if (stored) keys = readHiddenPreviewKeys();
+      const k = hiddenKey(scope, messageId, target);
+      keys.delete(k);
+      keys.add(k);
+      for (const oldest of keys) {
+        if (keys.size <= MAX_HIDDEN_PREVIEWS) break;
+        keys.delete(oldest);
+      }
+      if (!writeHiddenPreviewKeys(keys)) stored = false;
+      notify();
+    },
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      if (listeners.size === 1 && typeof window?.addEventListener === "function") {
+        window.addEventListener("storage", onStorage);
+      }
+      return () => {
+        listeners.delete(fn);
+        if (!listeners.size && typeof window?.removeEventListener === "function") {
+          window.removeEventListener("storage", onStorage);
+        }
+      };
+    },
+  };
+}
+
+const hasButtonUi = (ui: unknown): ui is Readonly<{ Button: ComponentType<PluginButtonProps> }> =>
+  typeof fieldOf(ui, "Button") === "function";
+
 export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, useServiceKeys, useGitLabAccess }: ConversationParts) {
   const { ctx, React, h, useReviewStyles, decisionIcon, WorkspaceRefresh } = rt;
   const { useEffect, useState, useSyncExternalStore } = React;
+  const hidden = createHiddenPreviews();
+  ctx.effect?.(() => hidden.subscribe(() => {}));
+
+  const currentRelayScope = () => {
+    try {
+      const snap = ctx.relay?.snapshot?.();
+      return typeof fieldOf(snap, "scope") === "string" ? String(fieldOf(snap, "scope")) : "";
+    } catch {
+      return "";
+    }
+  };
 
   const ComposerReviews = createComposerReviews(rt, useGitLabAccess);
 
@@ -72,17 +176,42 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
    * when Buzz declines or a modifier is held). Review changes joins it once a reader is confirmed; nothing here ever
    * asks a person to set something up.
    */
-  function ReviewPreview({ url, messageId, open, opener }: LinkPreviewProps & { opener?: TargetOpener }) {
+  function ReviewPreview({ url, messageId, open, opener, dismiss }: DismissableReviewPreviewProps) {
     useReviewStyles();
     const access = useGitLabAccess();
+    useSyncExternalStore(hidden.subscribe, hidden.version, hidden.version);
     const link = forgeLink(url);
     if (!link) return null;
+    const scope = currentRelayScope();
+    if (messageId !== undefined && hidden.has(scope, messageId, link.url)) return null;
+    const hide = () => { if (messageId !== undefined) hidden.hide(scope, messageId, link.url); };
+    const close = messageId !== undefined
+      ? (typeof dismiss === "function"
+          ? { label: "Remove preview for everyone" as const, run: () => { dismiss().catch(hide); } }
+          : { label: "Hide preview" as const, run: hide })
+      : null;
+    let ui: unknown;
+    try { ui = ctx.reflect?.get?.("ui"); } catch { ui = undefined; }
+    const xIcon = h("svg", {
+      viewBox: "0 0 24 24", width: "16", height: "16", fill: "none", stroke: "currentColor",
+      strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", focusable: "false",
+    }, h("path", { d: "M18 6l-12 12" }), h("path", { d: "M6 6l12 12" }));
     const target = isHex64(messageId) ? providerTarget(link, messageId) : null;
     return h("div", { className: "el-review-preview" },
       h("a", { href: url, target: "_blank", rel: "noopener noreferrer", title: "Open in " + link.name, onClick: openThroughHost(open) },
         h("span", null, link.name === "GitHub" ? "GitHub pull request" : "GitLab merge request"),
         h("strong", null, reviewRef(link))),
-      target && opener?.canOpen(target) && cardAction(access, link.name) === "review" && reviewChanges(link, () => opener.open(target)));
+      target && opener?.canOpen(target) && cardAction(access, link.name) === "review" && reviewChanges(link, () => opener.open(target)),
+      close && h("span", { className: "el-review-preview-close" },
+        hasButtonUi(ui)
+          ? h(ui.Button, { variant: "ghost", size: "sm", "aria-label": close.label, title: close.label, onClick: close.run }, xIcon)
+          : h("span", {
+              role: "button", tabIndex: 0, className: "el-review-preview-close-btn", "aria-label": close.label, title: close.label,
+              onClick: (event) => { event.preventDefault(); event.stopPropagation(); close.run(); },
+              onKeyDown: (event: KeyboardEvent<HTMLSpanElement>) => {
+                if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); close.run(); }
+              },
+            }, xIcon)));
   }
   /** A link's click: Buzz's open() first; when it declines, or a modifier key is held, the native click opens the browser. */
   function openThroughHost(open: LinkPreviewProps["open"]) {
@@ -102,7 +231,8 @@ export function createConversationViews(rt: ReviewRuntime, { OpenThreadButton, u
     };
     const row = useSyncExternalStore(subscribeActivity, read, read);
     if (!row || message?.channelId !== channelId) return null;
-    return h("span", { "data-el-review": "", className: "el-review-thread-activity" },
+    const isOwn = Boolean(session?.viewer && message?.authorId === session.viewer && !fieldOf(message, "workflowOwnerId"));
+    return h("span", { "data-el-review": "", className: "el-review-thread-activity", "data-el-own": isOwn ? "" : undefined },
       // The message is here (its channel matched), so the thread is its root or the message itself.
       h(OpenThreadButton, { session, scope, channel: channelId, thread: thread ?? message.id, open, reviewId: row.reviewId, view: row.visual ? "visual" : "changes" }, decisionIcon("M2 2h12v12H2zM5 6h6M8 3v6M5 11h6"), row.label));
   }
