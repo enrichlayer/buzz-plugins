@@ -18,7 +18,7 @@ export function createHubPage(app: HubApp) {
   const { hub, store, silent, buzz } = app;
   const { React, h, teamRows, extraRows } = hub;
   const { refresh, getState, useStore, counts } = store;
-  const { PluginRow, UpdateCheck, TrackPicker, LastChecked, RetiredRows, UpdateAll, SilentNotice, UpdateAllNotice } = createPluginList(app);
+  const { PluginRow, UpdateCheck, ReleaseRole, LastChecked, RetiredRows, UpdateAll, SilentNotice, UpdateAllNotice } = createPluginList(app);
   const TeamStatus = createTeamStatus(app);
   const { Readiness, SetupReport } = createReadiness(app);
   const { currentSteps, SetMeUpButton, SetMeUpNotice } = createSetMeUp(app);
@@ -64,6 +64,7 @@ export function createHubPage(app: HubApp) {
             remove > 0 && "Remove the plugins we no longer use. ",
             unknown > 0 && "Check unknown entries in Settings → Plugins → Manage plugins.",
             installed === required && outdated === 0 && pinned === 0 && remove === 0 && "All team plugins are installed. Readiness below checks credentials and local services."))),
+      h(ReleaseRole, null),
       h("div", { "data-el-toolbar": "plugins" },
         h("div", null,
           h("div", { role: "status", "data-el-toolbar-summary": "" },
@@ -74,7 +75,6 @@ export function createHubPage(app: HubApp) {
           h(SetMeUpButton, null),
           h(UpdateAll, null),
           unknown > 0 && h("button", { ...button(), "data-el-action": "check-again", onClick: refresh }, "Check again"),
-          h(TrackPicker, null),
           h(UpdateCheck, null))),
       h(SilentNotice, null),
       h(SetMeUpNotice, null),

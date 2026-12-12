@@ -7,7 +7,7 @@ Team improvements to Buzz belong in plugins in this catalog. Keep contributions 
 EL Hub has two release roles:
 
 - **Stable (`main` branch, release `managed-policy`):** **Always the default for everyone.**
-- **Bleeding edge (`development` branch, release `managed-policy-bleeding`):** Opt-in role in EL Hub's toolbar (`Role: Bleeding edge`) for testing plugin updates live before the rest of the team gets them.
+- **Bleeding edge (`development` branch, release `managed-policy-bleeding`):** Opt-in role on the EL Hub page (**Release role → Bleeding edge**, applies to all team plugins) for testing plugin updates live before the rest of the team gets them.
 
 **Hard rule for agents:** Unless the operator explicitly says to **add/promote this to `Stable`**, **always add changes to `Bleeding edge` (`development`) only** — never push or merge directly to `main`. See `.agents/skills/buzz-plugins-release/SKILL.md` for the full release and promotion workflow.
 

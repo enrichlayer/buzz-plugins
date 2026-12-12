@@ -5164,41 +5164,62 @@ function createPluginList({ hub, store, silent, updates, buzz }) {
 			onClick: () => updates.setUpdateNote("all", "")
 		}, "Dismiss")));
 	}
-	function TrackPicker() {
+	function ReleaseRole() {
 		const track = hub.useTrack();
 		const busy = updates.useChecking();
-		const Menu = buzz.hostMenu();
 		const Button = buzz.hostButton();
-		const label = `Role: ${trackLabel(track)}`;
-		if (Menu) return h(Menu, {
-			label,
-			"aria-label": "EL Hub role",
+		const Menu = buzz.hostMenu();
+		const isBleeding = track === "bleeding-edge";
+		const controls = Button ? h("div", {
+			style: {
+				display: "flex",
+				alignItems: "center",
+				gap: "var(--space-2, .5rem)",
+				flexShrink: 0
+			},
+			role: "group",
+			"aria-label": "Release role"
+		}, h(Button, {
+			size: "sm",
+			variant: isBleeding ? "subtle" : "prominent",
+			disabled: busy,
+			onClick: () => silent.setTrack("stable")
+		}, "Stable"), h(Button, {
+			size: "sm",
+			variant: isBleeding ? "prominent" : "subtle",
+			disabled: busy,
+			onClick: () => silent.setTrack("bleeding-edge")
+		}, "Bleeding edge")) : Menu ? h(Menu, {
+			label: trackLabel(track),
+			"aria-label": "Release role",
 			align: "end",
 			disabled: busy,
 			items: [{
 				label: "Stable (default)",
-				disabled: track === "stable",
+				disabled: !isBleeding,
 				onSelect: () => silent.setTrack("stable")
 			}, {
 				label: "Bleeding edge",
-				disabled: track === "bleeding-edge",
+				disabled: isBleeding,
 				onSelect: () => silent.setTrack("bleeding-edge")
 			}]
-		});
-		if (Button) return h(Button, {
-			size: "sm",
-			variant: "subtle",
-			"aria-label": "EL Hub role",
-			title: "Switch between Stable (main, default) and Bleeding edge (development)",
-			disabled: busy,
-			onClick: () => silent.setTrack(track === "bleeding-edge" ? "stable" : "bleeding-edge")
-		}, label);
-		return null;
+		}) : null;
+		return h("section", {
+			"data-el-section": "release-role",
+			style: {
+				display: "grid",
+				gap: "var(--space-2, .5rem)"
+			},
+			"aria-labelledby": "el-hub-release-role"
+		}, h("h2", {
+			"data-el-section-title": "",
+			id: "el-hub-release-role"
+		}, "Release role"), h("ul", { "aria-label": "Release role" }, h("li", { "data-el-role-row": "" }, h("div", null, h("h2", null, trackLabel(track), " ", h("span", { "data-el-badge": isBleeding ? "warning" : "success" }, isBleeding ? "development" : "Default · main")), h("p", null, "Applies to all team plugins on this Mac. Stable follows main (default for everyone); Bleeding edge follows development to test updates early.")), controls)));
 	}
 	return {
 		PluginRow,
 		UpdateCheck,
-		TrackPicker,
+		ReleaseRole,
 		LastChecked,
 		RetiredRows,
 		UpdateAll,
@@ -6012,7 +6033,7 @@ function createHubPage(app) {
 	const { hub, store, silent, buzz } = app;
 	const { React, h, teamRows, extraRows } = hub;
 	const { refresh, getState, useStore, counts } = store;
-	const { PluginRow, UpdateCheck, TrackPicker, LastChecked, RetiredRows, UpdateAll, SilentNotice, UpdateAllNotice } = createPluginList(app);
+	const { PluginRow, UpdateCheck, ReleaseRole, LastChecked, RetiredRows, UpdateAll, SilentNotice, UpdateAllNotice } = createPluginList(app);
 	const TeamStatus = createTeamStatus(app);
 	const { Readiness, SetupReport } = createReadiness(app);
 	const { currentSteps, SetMeUpButton, SetMeUpNotice } = createSetMeUp(app);
@@ -6062,14 +6083,14 @@ function createHubPage(app) {
 		}, h("style", null, HUB_STYLES), h("header", {
 			"data-el-page-header": "",
 			"data-el-hub-header": ""
-		}, h("div", null, h("h1", { "data-el-page-title": "" }, "EL Hub"), h("p", { "data-el-page-description": "" }, missing > 0 && "Choose Install, review access in Buzz, then return here for the next plugin. ", updateHeader, remove > 0 && "Remove the plugins we no longer use. ", unknown > 0 && "Check unknown entries in Settings → Plugins → Manage plugins.", installed === required && outdated === 0 && pinned === 0 && remove === 0 && "All team plugins are installed. Readiness below checks credentials and local services."))), h("div", { "data-el-toolbar": "plugins" }, h("div", null, h("div", {
+		}, h("div", null, h("h1", { "data-el-page-title": "" }, "EL Hub"), h("p", { "data-el-page-description": "" }, missing > 0 && "Choose Install, review access in Buzz, then return here for the next plugin. ", updateHeader, remove > 0 && "Remove the plugins we no longer use. ", unknown > 0 && "Check unknown entries in Settings → Plugins → Manage plugins.", installed === required && outdated === 0 && pinned === 0 && remove === 0 && "All team plugins are installed. Readiness below checks credentials and local services."))), h(ReleaseRole, null), h("div", { "data-el-toolbar": "plugins" }, h("div", null, h("div", {
 			role: "status",
 			"data-el-toolbar-summary": ""
 		}, installed + " of " + required + " installed", h("span", { "data-el-muted": "" }, (outdated > 0 ? " · " + outdated + " to update" : "") + (pinned > 0 ? " · " + pinned + (pinned === 1 ? " old version" : " old versions") : ""))), h(LastChecked, null)), h("div", { "data-el-toolbar-actions": "" }, h(SetMeUpButton, null), h(UpdateAll, null), unknown > 0 && h("button", {
 			...button(),
 			"data-el-action": "check-again",
 			onClick: refresh
-		}, "Check again"), h(TrackPicker, null), h(UpdateCheck, null))), h(SilentNotice, null), h(SetMeUpNotice, null), h(UpdateAllNotice, null), h("section", {
+		}, "Check again"), h(UpdateCheck, null))), h(SilentNotice, null), h(SetMeUpNotice, null), h(UpdateAllNotice, null), h("section", {
 			"data-el-plugin-group": "team",
 			"aria-labelledby": "el-hub-team-plugins"
 		}, h("h2", {

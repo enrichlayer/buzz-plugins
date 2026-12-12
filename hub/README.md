@@ -21,8 +21,9 @@ plugin is missing, EL Hub sends a reminder notification at most once every 20 ho
 
 ## Settings
 
-In EL Hub's toolbar, **Role** chooses which signed policy this Mac follows: **Stable** (`main`, always the default for
-everyone) or **Bleeding edge** (`development`, for testing updates before they are promoted to Stable).
+On the EL Hub page, **Release role** chooses which signed policy applies to all team plugins on this Mac: **Stable**
+(`main`, always the default for everyone) or **Bleeding edge** (`development`, for testing updates before they are
+promoted to Stable).
 
 ## Access it asks for
 

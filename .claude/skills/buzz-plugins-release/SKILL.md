@@ -10,7 +10,7 @@ EL Hub supports two release roles in `enrichlayer/buzz-plugins`:
 | Role | Git branch | Signed policy release | Who gets it |
 | --- | --- | --- | --- |
 | **Stable** | `main` | `managed-policy` | **Everyone by default** (`Stable` is always the default in EL Hub) |
-| **Bleeding edge** | `development` | `managed-policy-bleeding` | Opt-in testers (`Role: Bleeding edge` in EL Hub's toolbar) |
+| **Bleeding edge** | `development` | `managed-policy-bleeding` | Opt-in testers (**Release role → Bleeding edge** on the EL Hub page) |
 
 ## Standing rule for agents
 
@@ -54,7 +54,7 @@ EL Hub supports two release roles in `enrichlayer/buzz-plugins`:
    ```sh
    gh run list --repo enrichlayer/buzz-plugins --branch development --limit 3
    ```
-   Teammates who switched `Role: Bleeding edge` in EL Hub receive the update silently within 5 minutes (or immediately via **Check for updates**).
+   Teammates who selected **Bleeding edge** under **Release role** on the EL Hub page receive the update silently within 5 minutes (or immediately via **Check for updates**).
 
 ---
 

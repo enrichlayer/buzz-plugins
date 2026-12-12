@@ -134,21 +134,22 @@ test("classifyInstallSource and managed-policy.mjs support main for Stable and d
   assert.ok(policyProblems(devPolicy, { reference: "main" }).length > 0);
 });
 
-test("TrackPicker defaults to Stable and switching to Bleeding edge installs from development", async () => {
+test("ReleaseRole section on the EL Hub page defaults to Stable and switching to Bleeding edge applies to all plugins", async () => {
   const prevStorage = globalThis.localStorage;
   const storage = mapStorage();
   globalThis.localStorage = storage;
+  let m, sr;
   try {
     const installedSources = [];
-    const sr = statefulReact();
-    const Menu = (props) => sr.react.createElement("div", { "data-test-menu": props.label, items: props.items }, props.label);
+    sr = statefulReact();
+    const Button = (props) => sr.react.createElement("button", { "data-test-role-btn": text(props.children), "data-variant": props.variant, onClick: props.onClick }, props.children);
     const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
     statuses["enrichlayer.linear"] = "absent";
-    const m = mount({
+    m = mount({
       statuses,
       react: sr.react,
       services: {
-        ui: { Menu },
+        ui: { Button },
         pluginInstaller: {
           getInstallationStatus: (id) => statuses[id] ?? "absent",
           subscribeInstallationStatus: () => () => {},
@@ -158,17 +159,26 @@ test("TrackPicker defaults to Stable and switching to Bleeding edge installs fro
     });
     const main = m.pages.find((p) => p.id === "main");
     let tree = sr.render(sr.react.createElement(main.component, {}));
-    const menu1 = find(tree, (n) => n.props?.["data-test-menu"])[0];
-    assert.equal(menu1.props["data-test-menu"], "Role: Stable");
+    const roleSection1 = find(tree, (n) => n.props?.["data-el-section"] === "release-role")[0];
+    assert.ok(roleSection1, "rendered as a dedicated section on the EL Hub page");
+    assert.match(text(roleSection1), /Applies to all team plugins/);
+    assert.match(text(roleSection1), /Default · main/);
+    const toolbar = find(tree, (n) => n.props?.["data-el-toolbar"] === "plugins")[0];
+    assert.equal(find(toolbar, (n) => n.props?.["data-test-role-btn"]).length, 0, "not in the toolbar");
+
+    const stableBtn1 = find(roleSection1, (n) => n.props?.["data-test-role-btn"] === "Stable")[0];
+    const bleedingBtn1 = find(roleSection1, (n) => n.props?.["data-test-role-btn"] === "Bleeding edge")[0];
+    assert.equal(stableBtn1.props["data-variant"], "prominent");
+    assert.equal(bleedingBtn1.props["data-variant"], "subtle");
 
     // Switch to Bleeding edge
-    const bleedingItem = menu1.props.items.find((i) => i.label === "Bleeding edge");
-    bleedingItem.onSelect();
+    bleedingBtn1.props.onClick();
     assert.equal(storage.getItem(TRACK_KEY), "bleeding-edge");
 
     tree = sr.render(sr.react.createElement(main.component, {}));
-    const menu2 = find(tree, (n) => n.props?.["data-test-menu"])[0];
-    assert.equal(menu2.props["data-test-menu"], "Role: Bleeding edge");
+    const roleSection2 = find(tree, (n) => n.props?.["data-el-section"] === "release-role")[0];
+    assert.match(text(roleSection2), /Bleeding edge/);
+    assert.equal(find(roleSection2, (n) => n.props?.["data-test-role-btn"] === "Bleeding edge")[0].props["data-variant"], "prominent");
 
     // Click Install on Linear -> requests reference: "development"
     const linearRow = find(tree, (n) => n.props?.["data-plugin"] === "enrichlayer.linear")[0];
@@ -177,14 +187,14 @@ test("TrackPicker defaults to Stable and switching to Bleeding edge installs fro
     assert.equal(installedSources.at(-1)?.reference, "development");
 
     // Switch back to Stable
-    menu2.props.items.find((i) => i.label === "Stable (default)").onSelect();
+    find(roleSection2, (n) => n.props?.["data-test-role-btn"] === "Stable")[0].props.onClick();
     assert.equal(storage.getItem(TRACK_KEY), null);
     tree = sr.render(sr.react.createElement(main.component, {}));
-    assert.match(text(find(tree, (n) => n.props?.["data-test-menu"])[0]), /Role: Stable/);
-
-    sr.stop();
-    m.stop();
+    const roleSection3 = find(tree, (n) => n.props?.["data-el-section"] === "release-role")[0];
+    assert.equal(find(roleSection3, (n) => n.props?.["data-test-role-btn"] === "Stable")[0].props["data-variant"], "prominent");
   } finally {
+    sr?.stop();
+    m?.stop();
     globalThis.localStorage = prevStorage;
   }
 });

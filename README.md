@@ -241,7 +241,7 @@ checked again only when the policy changed). A run:
    `managed-plugins.json.sig` from the release matching your EL Hub role —
    `managed-policy` (**Stable**, `main`, always the default for everyone) or
    `managed-policy-bleeding` (**Bleeding edge**, `development`, chosen from
-   `Role: …` in EL Hub's toolbar) — and checks both
+   **Release role** on the EL Hub page) — and checks both
    signatures against the public key built into EL Hub
    (`2372a688…cb2b3b`);
 3. starts its declared updater ([`hub/updater.sh`](hub/updater.sh), shown in

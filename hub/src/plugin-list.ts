@@ -175,36 +175,49 @@ export function createPluginList({ hub, store, silent, updates, buzz }: HubApp) 
         h("button", { ...button(), "data-el-action": "dismiss-updates", onClick: () => updates.setUpdateNote("all", "") }, "Dismiss")));
   }
 
-  function TrackPicker() {
+  function ReleaseRole() {
     const track = hub.useTrack();
     const busy = updates.useChecking();
-    const Menu = buzz.hostMenu();
     const Button = buzz.hostButton();
-    const label = `Role: ${trackLabel(track)}`;
-    if (Menu) {
-      return h(Menu, {
-        label,
-        "aria-label": "EL Hub role",
-        align: "end",
-        disabled: busy,
-        items: [
-          { label: "Stable (default)", disabled: track === "stable", onSelect: () => silent.setTrack("stable") },
-          { label: "Bleeding edge", disabled: track === "bleeding-edge", onSelect: () => silent.setTrack("bleeding-edge") },
-        ],
-      });
-    }
-    if (Button) {
-      return h(Button, {
-        size: "sm",
-        variant: "subtle",
-        "aria-label": "EL Hub role",
-        title: "Switch between Stable (main, default) and Bleeding edge (development)",
-        disabled: busy,
-        onClick: () => silent.setTrack(track === "bleeding-edge" ? "stable" : "bleeding-edge"),
-      }, label);
-    }
-    return null;
+    const Menu = buzz.hostMenu();
+    const isBleeding = track === "bleeding-edge";
+    const controls = Button
+      ? h("div", { style: { display: "flex", alignItems: "center", gap: "var(--space-2, .5rem)", flexShrink: 0 }, role: "group", "aria-label": "Release role" },
+          h(Button, {
+            size: "sm",
+            variant: isBleeding ? "subtle" : "prominent",
+            disabled: busy,
+            onClick: () => silent.setTrack("stable"),
+          }, "Stable"),
+          h(Button, {
+            size: "sm",
+            variant: isBleeding ? "prominent" : "subtle",
+            disabled: busy,
+            onClick: () => silent.setTrack("bleeding-edge"),
+          }, "Bleeding edge"))
+      : Menu
+        ? h(Menu, {
+            label: trackLabel(track),
+            "aria-label": "Release role",
+            align: "end",
+            disabled: busy,
+            items: [
+              { label: "Stable (default)", disabled: !isBleeding, onSelect: () => silent.setTrack("stable") },
+              { label: "Bleeding edge", disabled: isBleeding, onSelect: () => silent.setTrack("bleeding-edge") },
+            ],
+          })
+        : null;
+    return h("section", { "data-el-section": "release-role", style: { display: "grid", gap: "var(--space-2, .5rem)" }, "aria-labelledby": "el-hub-release-role" },
+      h("h2", { "data-el-section-title": "", id: "el-hub-release-role" }, "Release role"),
+      h("ul", { "aria-label": "Release role" },
+        h("li", { "data-el-role-row": "" },
+          h("div", null,
+            h("h2", null,
+              trackLabel(track), " ",
+              h("span", { "data-el-badge": isBleeding ? "warning" : "success" }, isBleeding ? "development" : "Default · main")),
+            h("p", null, "Applies to all team plugins on this Mac. Stable follows main (default for everyone); Bleeding edge follows development to test updates early.")),
+          controls)));
   }
 
-  return { PluginRow, UpdateCheck, TrackPicker, LastChecked, RetiredRows, UpdateAll, SilentNotice, UpdateAllNotice };
+  return { PluginRow, UpdateCheck, ReleaseRole, LastChecked, RetiredRows, UpdateAll, SilentNotice, UpdateAllNotice };
 }
