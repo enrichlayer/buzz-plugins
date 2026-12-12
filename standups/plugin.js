@@ -5489,14 +5489,18 @@ function rosterHook(ctx, ownPosts) {
 		const mine = rows.find((r) => listIncludes(r.keys, session.viewer));
 		const available = managed ? panel?.rows : !pending && members && history && !history.unavailable;
 		const partial = managed ? panel?.partial : history?.partial || history?.unavailable;
-		const ready = !!available, checkedIn = !!mine?.first, onDay = day(now);
+		const ready = !!available, checkedIn = !!mine?.first, checkedOut = !!mine?.last, onDay = day(now);
+		const inAt = mine?.first || void 0, outAt = mine?.last || void 0;
 		useEffect(() => {
-			if (ready) ownPosts.confirm(ownKey, onDay, checkedIn);
+			if (ready) ownPosts.confirm(ownKey, onDay, checkedIn, checkedOut, inAt, outAt);
 		}, [
 			ownKey,
 			ready,
 			checkedIn,
-			onDay
+			checkedOut,
+			onDay,
+			+(inAt ?? 0),
+			+(outAt ?? 0)
 		]);
 		return {
 			now,
@@ -5549,16 +5553,20 @@ function createOwnPosts() {
 			});
 		},
 		/** The roster's finding on a day: recorded only when it changes. */
-		confirm(key, onDay, checked, checkedOut) {
+		confirm(key, onDay, checked, checkedOut, checkInAt, checkOutAt) {
 			const roster = days.get(key)?.roster;
 			const nextOut = checkedOut ?? roster?.checkedOut;
-			if (roster?.day === onDay && roster.checked === checked && roster.checkedOut === nextOut) return;
+			const nextInAt = checkInAt ?? (roster?.day === onDay ? roster.checkInAt : void 0);
+			const nextOutAt = checkOutAt ?? (roster?.day === onDay ? roster.checkOutAt : void 0);
+			if (roster?.day === onDay && roster.checked === checked && roster.checkedOut === nextOut && +(roster.checkInAt ?? 0) === +(nextInAt ?? 0) && +(roster.checkOutAt ?? 0) === +(nextOutAt ?? 0)) return;
 			change(key, {
 				...days.get(key),
 				roster: {
 					day: onDay,
 					checked,
-					...nextOut !== void 0 ? { checkedOut: nextOut } : {}
+					...nextOut !== void 0 ? { checkedOut: nextOut } : {},
+					...nextInAt ? { checkInAt: nextInAt } : {},
+					...nextOutAt ? { checkOutAt: nextOutAt } : {}
 				}
 			});
 		},
@@ -5573,6 +5581,28 @@ function createOwnPosts() {
 			const own = days.get(key);
 			const today = day(now);
 			return !!own?.checkOut && day(own.checkOut.at) === today || own?.roster?.day === today && own.roster.checkedOut === true;
+		},
+		/** Viewer's status today (none / checked in / checked out) with known timestamps. */
+		statusToday(key, now) {
+			const own = days.get(key);
+			const today = day(now);
+			const ownIn = own?.checkIn && day(own.checkIn.at) === today ? own.checkIn.at : void 0;
+			const ownOut = own?.checkOut && day(own.checkOut.at) === today ? own.checkOut.at : void 0;
+			const rosterToday = own?.roster?.day === today ? own.roster : void 0;
+			const checkInAt = ownIn ?? rosterToday?.checkInAt;
+			const checkOutAt = ownOut ?? rosterToday?.checkOutAt;
+			const checkedOut = !!ownOut || rosterToday?.checkedOut === true;
+			const checkedIn = !!ownIn || rosterToday?.checked === true;
+			if (checkedOut) return {
+				state: "out",
+				checkInAt,
+				checkOutAt
+			};
+			if (checkedIn) return {
+				state: "in",
+				checkInAt
+			};
+			return { state: "none" };
 		}
 	};
 }
@@ -5587,6 +5617,37 @@ function latestOwn(roots, viewer, dailyId, now, checkOut) {
 		if (!latest || event.created_at >= latest.created_at) latest = event;
 	}
 	return latest;
+}
+/** Formats the viewer's status for the composer bar and the sidebar card. */
+function myStatusSummary(status, stages) {
+	if (status.state === "out") {
+		const timeLabel = status.checkOutAt ? clock(status.checkOutAt) : void 0;
+		return {
+			tone: "out",
+			shortLabel: "Checked out",
+			timeLabel,
+			fullLabel: timeLabel ? `Checked out · ${timeLabel}` : "Checked out"
+		};
+	}
+	if (status.state === "in") {
+		const timeLabel = status.checkInAt ? clock(status.checkInAt) : void 0;
+		const dueStage = stages.checkOut;
+		const dueText = dueStage === "red" ? "Check out overdue" : "Check out due";
+		return {
+			tone: dueStage !== "none" ? dueStage : "in",
+			shortLabel: "Checked in",
+			timeLabel: dueStage !== "none" ? timeLabel ? `${timeLabel} · ${dueText}` : dueText : timeLabel,
+			fullLabel: dueStage !== "none" ? timeLabel ? `Checked in · ${timeLabel} · ${dueText}` : `Checked in · ${dueText}` : timeLabel ? `Checked in · ${timeLabel}` : "Checked in"
+		};
+	}
+	const dueStage = stages.checkIn;
+	const dueText = dueStage === "red" ? "Overdue" : "Due";
+	return {
+		tone: dueStage !== "none" ? dueStage : "none",
+		shortLabel: "Not checked in",
+		timeLabel: dueStage !== "none" ? dueText : void 0,
+		fullLabel: dueStage !== "none" ? `Not checked in · ${dueText}` : "Not checked in"
+	};
 }
 /** latestOwn read fresh from the relay: the viewer's posts, edits and deletions in dailyId since this device's day began. */
 async function readLatestOwn(session, viewer, dailyId, now, checkOut) {
@@ -5604,15 +5665,6 @@ async function readLatestOwn(session, viewer, dailyId, now, checkOut) {
 		limit: 200
 	}], { fresh: true }), dailyId, now), viewer, dailyId, now, checkOut);
 }
-// src/standard/shared-slots.ts
-/** Linear's IssuePreview component, for Standups. */
-var PREVIEW_KEY = Symbol.for("enrichlayer.linear.preview.v1");
-/** Linear's workspace and its team keys, for Standups: present once Linear has read them with the person's key. */
-var TEAM_KEYS_KEY = Symbol.for("enrichlayer.linear.team-keys.v1");
-/** Whether Standups shows a message itself (Linear then adds no previews to it). */
-var CLAIMS_KEY = Symbol.for("enrichlayer.standups.claims.v1");
-/** The window event either plugin dispatches when it fills or empties its slot. */
-var INTEGRATION_CHANGED = "enrichlayer.standups.integration.v1";
 // src/standard/storage.ts
 /** The window's localStorage, or undefined where there is none or reading it throws. */
 function localStorageOrUndefined() {
@@ -5640,6 +5692,266 @@ function writeStored(key, value, storage = localStorageOrUndefined()) {
 		return false;
 	}
 }
+// src/reminders.ts
+var REMINDERS_STORAGE_KEY = "enrichlayer.standups.reminders";
+var DEFAULT_CHECK_IN_ORANGE = "10:00";
+var DEFAULT_CHECK_IN_RED = "12:00";
+var DEFAULT_CHECK_OUT_ORANGE = "17:00";
+var DEFAULT_CHECK_OUT_RED = "19:00";
+var REMINDER_TICK_MS = 3e4;
+var DEFAULT_REMINDERS = {
+	showSidebar: true,
+	enabled: true,
+	checkInOrange: DEFAULT_CHECK_IN_ORANGE,
+	checkInRed: DEFAULT_CHECK_IN_RED,
+	checkOutOrange: DEFAULT_CHECK_OUT_ORANGE,
+	checkOutRed: DEFAULT_CHECK_OUT_RED
+};
+/** Parses "HH:MM" (24h) or "10am" / "5:30 pm" (12h) into normalized "HH:MM", or null when invalid. */
+function parseLocalTime(value) {
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim().toLowerCase();
+	const m12 = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/.exec(trimmed);
+	if (m12) {
+		const rawH = Number(m12[1]);
+		const mins = Number(m12[2] ?? "0");
+		if (rawH < 1 || rawH > 12 || mins < 0 || mins > 59) return null;
+		const hours = rawH % 12 + (m12[3] === "pm" ? 12 : 0);
+		return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
+	}
+	const m24 = /^(\d{1,2}):(\d{2})$/.exec(trimmed);
+	if (!m24) return null;
+	const hours = Number(m24[1]);
+	const mins = Number(m24[2]);
+	if (hours < 0 || hours > 23 || mins < 0 || mins > 59) return null;
+	return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
+}
+/** Minutes since local midnight for a valid "HH:MM" string. */
+function timeMinutes(hhmm) {
+	const [h, m] = hhmm.split(":").map(Number);
+	return (h ?? 0) * 60 + (m ?? 0);
+}
+/** Formats "HH:MM" in this device's locale (e.g. "10:00 AM", "5:00 PM"). */
+function formatLocalTime(hhmm) {
+	const [h, m] = hhmm.split(":").map(Number);
+	return new Date(2e3, 0, 1, h ?? 0, m ?? 0).toLocaleTimeString([], {
+		hour: "numeric",
+		minute: "2-digit"
+	});
+}
+function readReminderSettings() {
+	const parsed = parseJson(readStored(REMINDERS_STORAGE_KEY));
+	if (!isObject(parsed)) return DEFAULT_REMINDERS;
+	return {
+		showSidebar: typeof parsed.showSidebar === "boolean" ? parsed.showSidebar : DEFAULT_REMINDERS.showSidebar,
+		enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : DEFAULT_REMINDERS.enabled,
+		checkInOrange: parseLocalTime(parsed.checkInOrange) ?? "10:00",
+		checkInRed: parseLocalTime(parsed.checkInRed) ?? "12:00",
+		checkOutOrange: parseLocalTime(parsed.checkOutOrange) ?? "17:00",
+		checkOutRed: parseLocalTime(parsed.checkOutRed) ?? "19:00"
+	};
+}
+function createRemindersStore() {
+	let current = readReminderSettings();
+	let version = 0;
+	const listeners = /* @__PURE__ */ new Set();
+	const save = (next) => {
+		if (next.showSidebar === current.showSidebar && next.enabled === current.enabled && next.checkInOrange === current.checkInOrange && next.checkInRed === current.checkInRed && next.checkOutOrange === current.checkOutOrange && next.checkOutRed === current.checkOutRed) return;
+		current = next;
+		version++;
+		writeStored(REMINDERS_STORAGE_KEY, JSON.stringify(next));
+		for (const fn of [...listeners]) fn();
+	};
+	return {
+		get: () => current,
+		version: () => version,
+		subscribe(fn) {
+			listeners.add(fn);
+			return () => {
+				listeners.delete(fn);
+			};
+		},
+		set(patch) {
+			save({
+				showSidebar: typeof patch.showSidebar === "boolean" ? patch.showSidebar : current.showSidebar,
+				enabled: typeof patch.enabled === "boolean" ? patch.enabled : current.enabled,
+				checkInOrange: patch.checkInOrange !== void 0 ? parseLocalTime(patch.checkInOrange) ?? current.checkInOrange : current.checkInOrange,
+				checkInRed: patch.checkInRed !== void 0 ? parseLocalTime(patch.checkInRed) ?? current.checkInRed : current.checkInRed,
+				checkOutOrange: patch.checkOutOrange !== void 0 ? parseLocalTime(patch.checkOutOrange) ?? current.checkOutOrange : current.checkOutOrange,
+				checkOutRed: patch.checkOutRed !== void 0 ? parseLocalTime(patch.checkOutRed) ?? current.checkOutRed : current.checkOutRed
+			});
+		},
+		reset() {
+			save(DEFAULT_REMINDERS);
+		}
+	};
+}
+/** Color stage ("none" | "orange" | "red") for Check in and Check out at `now` (device local clock). */
+function reminderStages(settings, { checkedIn, checkedOut }, now) {
+	if (!settings.enabled) return {
+		checkIn: "none",
+		checkOut: "none"
+	};
+	const nowMins = now.getHours() * 60 + now.getMinutes();
+	const stageAt = (active, orangeAt, redAt) => {
+		if (!active) return "none";
+		if (nowMins >= timeMinutes(redAt)) return "red";
+		if (nowMins >= timeMinutes(orangeAt)) return "orange";
+		return "none";
+	};
+	return {
+		checkIn: stageAt(!checkedIn && !checkedOut, settings.checkInOrange, settings.checkInRed),
+		checkOut: stageAt(checkedIn && !checkedOut, settings.checkOutOrange, settings.checkOutRed)
+	};
+}
+var hasSettingsUi = (ui) => typeof fieldOf(ui, "Switch") === "function" && typeof fieldOf(ui, "Field") === "function" && typeof fieldOf(ui, "Input") === "function" && typeof fieldOf(ui, "Button") === "function";
+var STANDUPS_ICON_PATH = "M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2 M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v0a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2z M9 14l2 2 4-4";
+function registerStandupSettings({ ctx, reminders }) {
+	let cards;
+	try {
+		cards = ctx.settingsCards;
+	} catch {
+		cards = void 0;
+	}
+	if (typeof cards?.register !== "function") return;
+	const React = ctx.react;
+	const { createElement: h, useState } = React;
+	function StandupsIcon(props = {}) {
+		const size = typeof props.size === "number" ? props.size : 20;
+		const strokeWidth = typeof props.strokeWidth === "number" ? props.strokeWidth : 1.8;
+		return h("svg", {
+			...props,
+			viewBox: "0 0 24 24",
+			width: size,
+			height: size,
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth,
+			strokeLinecap: "round",
+			strokeLinejoin: "round",
+			"aria-hidden": true,
+			focusable: false
+		}, h("path", { d: STANDUPS_ICON_PATH }));
+	}
+	function StandupSettingsCard() {
+		React.useSyncExternalStore(reminders.subscribe, reminders.version);
+		const settings = reminders.get();
+		const [inOrangeDraft, setInOrangeDraft] = useState(settings.checkInOrange);
+		const [inRedDraft, setInRedDraft] = useState(settings.checkInRed);
+		const [outOrangeDraft, setOutOrangeDraft] = useState(settings.checkOutOrange);
+		const [outRedDraft, setOutRedDraft] = useState(settings.checkOutRed);
+		const [inOrangeErr, setInOrangeErr] = useState("");
+		const [inRedErr, setInRedErr] = useState("");
+		const [outOrangeErr, setOutOrangeErr] = useState("");
+		const [outRedErr, setOutRedErr] = useState("");
+		let ui;
+		try {
+			ui = ctx.reflect?.get?.("ui");
+		} catch {
+			ui = void 0;
+		}
+		if (!hasSettingsUi(ui)) return h("p", { "data-el-standups-settings": "" }, `Sidebar widget: ${settings.showSidebar ? "Shown" : "Hidden"} · Reminders: ${settings.enabled ? "On" : "Off"} · Check in ${formatLocalTime(settings.checkInOrange)} / ${formatLocalTime(settings.checkInRed)} · Check out ${formatLocalTime(settings.checkOutOrange)} / ${formatLocalTime(settings.checkOutRed)}.`);
+		const uiControls = ui;
+		const bindTime = (key, setDraft, setErr, example) => (value) => {
+			setDraft(value);
+			const parsed = parseLocalTime(value);
+			if (parsed) {
+				setErr("");
+				reminders.set({ [key]: parsed });
+			} else setErr(`Enter a valid time like ${example}.`);
+		};
+		const isDefault = settings.showSidebar === DEFAULT_REMINDERS.showSidebar && settings.enabled === DEFAULT_REMINDERS.enabled && settings.checkInOrange === "10:00" && settings.checkInRed === "12:00" && settings.checkOutOrange === "17:00" && settings.checkOutRed === "19:00";
+		const hasErr = Boolean(inOrangeErr || inRedErr || outOrangeErr || outRedErr);
+		return h("div", {
+			"data-el-standups-settings": "",
+			style: {
+				display: "grid",
+				gap: "var(--space-3, 0.75rem)"
+			}
+		}, h(uiControls.Switch, {
+			label: "Show Standups widget in left sidebar",
+			checked: settings.showSidebar,
+			onCheckedChange: (checked) => reminders.set({ showSidebar: checked })
+		}), h(uiControls.Switch, {
+			label: "Color reminders when check-in or check-out is due",
+			checked: settings.enabled,
+			onCheckedChange: (checked) => reminders.set({ enabled: checked })
+		}), h("div", { style: {
+			display: "grid",
+			gridTemplateColumns: "repeat(auto-fit, minmax(12rem, 1fr))",
+			gap: "var(--space-3, 0.75rem)"
+		} }, h(uiControls.Field, {
+			label: "Check-in orange reminder (local)",
+			description: `Currently ${formatLocalTime(settings.checkInOrange)} (default 10:00 AM)`,
+			error: inOrangeErr || void 0
+		}, h(uiControls.Input, {
+			value: inOrangeDraft,
+			placeholder: "10:00",
+			disabled: !settings.enabled,
+			onValueChange: bindTime("checkInOrange", setInOrangeDraft, setInOrangeErr, "10:00 or 10am")
+		})), h(uiControls.Field, {
+			label: "Check-in red overdue (local)",
+			description: `Currently ${formatLocalTime(settings.checkInRed)} (default 12:00 PM)`,
+			error: inRedErr || void 0
+		}, h(uiControls.Input, {
+			value: inRedDraft,
+			placeholder: "12:00",
+			disabled: !settings.enabled,
+			onValueChange: bindTime("checkInRed", setInRedDraft, setInRedErr, "12:00 or 12pm")
+		})), h(uiControls.Field, {
+			label: "Check-out orange reminder (local)",
+			description: `Currently ${formatLocalTime(settings.checkOutOrange)} (default 5:00 PM)`,
+			error: outOrangeErr || void 0
+		}, h(uiControls.Input, {
+			value: outOrangeDraft,
+			placeholder: "17:00",
+			disabled: !settings.enabled,
+			onValueChange: bindTime("checkOutOrange", setOutOrangeDraft, setOutOrangeErr, "17:00 or 5pm")
+		})), h(uiControls.Field, {
+			label: "Check-out red overdue (local)",
+			description: `Currently ${formatLocalTime(settings.checkOutRed)} (default 7:00 PM)`,
+			error: outRedErr || void 0
+		}, h(uiControls.Input, {
+			value: outRedDraft,
+			placeholder: "19:00",
+			disabled: !settings.enabled,
+			onValueChange: bindTime("checkOutRed", setOutRedDraft, setOutRedErr, "19:00 or 7pm")
+		}))), h("div", null, h(uiControls.Button, {
+			size: "sm",
+			variant: "subtle",
+			disabled: isDefault && !hasErr,
+			onClick: () => {
+				reminders.reset();
+				setInOrangeDraft(DEFAULT_CHECK_IN_ORANGE);
+				setInRedDraft(DEFAULT_CHECK_IN_RED);
+				setOutOrangeDraft(DEFAULT_CHECK_OUT_ORANGE);
+				setOutRedDraft(DEFAULT_CHECK_OUT_RED);
+				setInOrangeErr("");
+				setInRedErr("");
+				setOutOrangeErr("");
+				setOutRedErr("");
+			}
+		}, "Reset to defaults")));
+	}
+	try {
+		cards.register({
+			id: "standups",
+			title: "Standups",
+			icon: StandupsIcon,
+			group: "Plugins",
+			component: StandupSettingsCard
+		});
+	} catch {}
+}
+// src/standard/shared-slots.ts
+/** Linear's IssuePreview component, for Standups. */
+var PREVIEW_KEY = Symbol.for("enrichlayer.linear.preview.v1");
+/** Linear's workspace and its team keys, for Standups: present once Linear has read them with the person's key. */
+var TEAM_KEYS_KEY = Symbol.for("enrichlayer.linear.team-keys.v1");
+/** Whether Standups shows a message itself (Linear then adds no previews to it). */
+var CLAIMS_KEY = Symbol.for("enrichlayer.standups.claims.v1");
+/** The window event either plugin dispatches when it fills or empties its slot. */
+var INTEGRATION_CHANGED = "enrichlayer.standups.integration.v1";
 // src/standard/link-marks.ts
 var LINK_MARKS = {
 	linear: "M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z",
@@ -5907,6 +6219,27 @@ var marked = (site) => LINK_ADDRESSES[site].map((address) => `.el-daily section 
 var LINK_MARK_CSS = `
 ${SITES.map(marked).join(", ")} { content:""; display:inline-block; width:1em; height:1em; margin-right:calc(var(--space-half, .125rem) * 1.5); vertical-align:-0.125em; background:currentColor; -webkit-mask-position:center; mask-position:center; -webkit-mask-size:contain; mask-size:contain; -webkit-mask-repeat:no-repeat; mask-repeat:no-repeat; }
 ${SITES.map((site) => `${marked(site)} { -webkit-mask-image:${markImage(LINK_MARKS[site])}; mask-image:${markImage(LINK_MARKS[site])}; }`).join("\n")}
+`;
+var REMINDERS_AND_STATUS_CSS = `
+:root:root:root:root:root .el-daily-tools { justify-content: flex-start; align-items: center; }
+.el-daily-tools > .el-my-status { margin-inline-end: auto; display: inline-flex; align-items: center; gap: var(--space-1h, .375rem); min-height: var(--space-6, 1.5rem); padding: var(--space-half, .125rem) var(--space-3, .75rem); border-radius: var(--radius-pill, 9999rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.el-daily-tools > .el-my-status[data-el-tone="in"] { background: var(--surface-status-success, #e6f6eb); color: var(--text-on-status-success, #1e7a3c); }
+.el-daily-tools > .el-my-status.el-standups-due-orange { background: color-mix(in srgb, #da7229 16%, transparent); color: color-mix(in srgb, #da7229 78%, var(--text-standard, #0f0f0f)); }
+.el-daily-tools > .el-my-status.el-standups-due-red { background: color-mix(in srgb, #c03e35 16%, transparent); color: color-mix(in srgb, #c03e35 78%, var(--text-standard, #0f0f0f)); }
+.el-my-status-dot { width: var(--space-1h, .375rem); height: var(--space-1h, .375rem); border-radius: var(--radius-pill, 9999rem); background: currentColor; flex: none; }
+:root:root:root:root:root .el-daily-tools > button.el-action.el-standups-due-orange, :root:root:root:root:root [data-el-standups-sidebar] .el-standups-due-orange button { background: #da7229 !important; background-color: #da7229 !important; border-color: #da7229 !important; color: #ffffff !important; }
+:root:root:root:root:root .el-daily-tools > button.el-action.el-standups-due-orange:hover:not(:disabled), :root:root:root:root:root [data-el-standups-sidebar] .el-standups-due-orange button:hover:not(:disabled) { background: #c4631f !important; background-color: #c4631f !important; border-color: #c4631f !important; opacity: 1; }
+:root:root:root:root:root .el-daily-tools > button.el-action.el-standups-due-red, :root:root:root:root:root [data-el-standups-sidebar] .el-standups-due-red button { background: #c03e35 !important; background-color: #c03e35 !important; border-color: #c03e35 !important; color: #ffffff !important; }
+:root:root:root:root:root .el-daily-tools > button.el-action.el-standups-due-red:hover:not(:disabled), :root:root:root:root:root [data-el-standups-sidebar] .el-standups-due-red button:hover:not(:disabled) { background: #a8342c !important; background-color: #a8342c !important; border-color: #a8342c !important; opacity: 1; }
+[data-el-standups-sidebar] { display: grid; gap: var(--space-1, .25rem); padding: var(--space-1, .25rem) var(--space-2, .5rem); }
+[data-el-standups-sidebar-status] { display: flex; align-items: center; justify-content: space-between; gap: var(--space-1, .25rem); padding-inline: var(--space-1, .25rem); font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); color: var(--text-subtle, #525252); font-variant-numeric: tabular-nums; }
+[data-el-standups-sidebar-status-label] { display: inline-flex; align-items: center; gap: var(--space-1, .25rem); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+[data-el-standups-sidebar-status][data-el-tone="in"] .el-my-status-dot { background: var(--status-online, #1e7a3c); }
+[data-el-standups-sidebar-status].el-standups-due-orange { color: color-mix(in srgb, #da7229 78%, var(--text-standard, #0f0f0f)); }
+[data-el-standups-sidebar-status].el-standups-due-orange .el-my-status-dot { background: #da7229; }
+[data-el-standups-sidebar-status].el-standups-due-red { color: color-mix(in srgb, #c03e35 78%, var(--text-standard, #0f0f0f)); }
+[data-el-standups-sidebar-status].el-standups-due-red .el-my-status-dot { background: #c03e35; }
+[data-el-standups-sidebar-row] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-1, .25rem); }
 `;
 // src/week.ts
 /** The Monday to Friday dates (YYYY-MM-DD) of the week to show at now, on this device: this week, or on a weekend the one just ended. */
@@ -6603,15 +6936,16 @@ var STANDUPS_PAGE = {
 	pageId: "daily"
 };
 var STANDUP_ICON_PATH = "M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2 M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v0a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2z M9 14l2 2 4-4";
-function registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, useCheckInDialog, plainButton }) {
+var stageClass = (stage) => stage === "red" ? "el-standups-due-red" : stage === "orange" ? "el-standups-due-orange" : void 0;
+function registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, reminders, useCheckInDialog, plainButton }) {
 	if (!ctx.relay) return;
-	let sections;
+	let initialSections;
 	try {
-		sections = ctx.reflect?.get?.("sidebarSections");
+		initialSections = ctx.reflect?.get?.("sidebarSections");
 	} catch {
 		return;
 	}
-	if (!hasRegisterCard(sections)) return;
+	if (!hasRegisterCard(initialSections)) return;
 	const React = ctx.react;
 	const { createElement: h, useEffect, useState } = React;
 	const svgIcon = (path) => h("svg", {
@@ -6625,27 +6959,34 @@ function registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, useChe
 		strokeLinejoin: "round",
 		"aria-hidden": true
 	}, h("path", { d: path }));
-	const rowStyle = {
-		display: "grid",
-		gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
-		gap: "var(--space-1, 0.25rem)",
-		padding: "var(--space-1, 0.25rem) var(--space-2, 0.5rem)"
-	};
-	function renderBtn(ui, { label, title, ariaLabel, prominent, disabled, onClick }) {
-		if (hasButton(ui)) return h(ui.Button, {
+	function renderBtn(ui, { label, title, ariaLabel, prominent, disabled, stage = "none", onClick }) {
+		const inner = hasButton(ui) ? h(ui.Button, {
 			size: "sm",
-			variant: prominent ? "prominent" : "subtle",
+			variant: stage === "red" ? "destructive" : prominent || stage === "orange" ? "prominent" : "subtle",
 			disabled,
 			title,
 			"aria-label": ariaLabel,
 			onClick
-		}, label);
-		return plainButton(label, onClick, disabled, prominent);
+		}, label) : plainButton(label, onClick, disabled, prominent || stage !== "none");
+		return h("div", {
+			className: stageClass(stage),
+			"data-el-due": stage !== "none" ? stage : void 0,
+			style: {
+				display: "grid",
+				minWidth: 0
+			}
+		}, inner);
 	}
 	function ConnectedActions({ session, scope, channel, ui }) {
 		const dailyId = channel.id;
 		const ownKey = ownPosts.key(scope, dailyId);
 		React.useSyncExternalStore(ownPosts.subscribe, ownPosts.version);
+		React.useSyncExternalStore(reminders.subscribe, reminders.version);
+		const [, tickClock] = useState(0);
+		useEffect(() => {
+			const timer = setInterval(() => tickClock((n) => n + 1), REMINDER_TICK_MS);
+			return () => clearInterval(timer);
+		}, []);
 		const { show, busy, dialogEl } = useCheckInDialog({
 			session,
 			scope,
@@ -6675,7 +7016,7 @@ function registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, useChe
 					const roots = rootPosts(events, dailyId, current);
 					const cin = latestOwn(roots, viewer, dailyId, current, false);
 					const cout = latestOwn(roots, viewer, dailyId, current, true);
-					ownPosts.confirm(ownKey, day(current), !!cin, !!cout);
+					ownPosts.confirm(ownKey, day(current), !!cin, !!cout, cin ? /* @__PURE__ */ new Date(cin.created_at * 1e3) : void 0, cout ? /* @__PURE__ */ new Date(cout.created_at * 1e3) : void 0);
 				}, () => {});
 			};
 			syncOwn();
@@ -6695,14 +7036,30 @@ function registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, useChe
 			dailyId
 		]);
 		const now = /* @__PURE__ */ new Date();
-		const checkedIn = ownPosts.checkedToday(ownKey, now);
-		const checkedOut = ownPosts.checkedOutToday(ownKey, now);
-		return h("div", { "data-el-standups-sidebar": "" }, h("div", { style: rowStyle }, renderBtn(ui, {
+		const viewerStatus = ownPosts.statusToday(ownKey, now);
+		const checkedIn = viewerStatus.state !== "none";
+		const checkedOut = viewerStatus.state === "out";
+		const stages = reminderStages(reminders.get(), {
+			checkedIn,
+			checkedOut
+		}, now);
+		const summary = myStatusSummary(viewerStatus, stages);
+		const statusDueClass = summary.tone === "orange" || summary.tone === "red" ? stageClass(summary.tone) : void 0;
+		return h("div", { "data-el-standups-sidebar": "" }, h("div", {
+			"data-el-standups-sidebar-status": "",
+			className: statusDueClass,
+			role: "status",
+			"data-el-tone": summary.tone
+		}, h("span", { "data-el-standups-sidebar-status-label": "" }, h("span", {
+			className: "el-my-status-dot",
+			"aria-hidden": true
+		}), h("span", null, summary.shortLabel)), summary.timeLabel ? h("span", null, summary.timeLabel) : null), h("div", { "data-el-standups-sidebar-row": "" }, renderBtn(ui, {
 			label: checkedIn ? "Check in ✓" : "Check in",
 			title: checkedIn ? `Checked in to #${channel.name} — update standup` : `Check in to #${channel.name}`,
 			ariaLabel: checkedIn ? "Update standup check-in" : "Check in",
 			prominent: !checkedIn,
 			disabled: busy,
+			stage: stages.checkIn,
 			onClick: () => show(false)
 		}), renderBtn(ui, {
 			label: checkedOut ? "Check out ✓" : "Check out",
@@ -6710,6 +7067,7 @@ function registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, useChe
 			ariaLabel: checkedOut ? "Update standup check-out" : "Check out",
 			prominent: checkedIn && !checkedOut,
 			disabled: busy,
+			stage: stages.checkOut,
 			onClick: () => show(true)
 		})), dialogEl);
 	}
@@ -6721,10 +7079,14 @@ function registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, useChe
 		}, [session]);
 		useEffect(() => subscribe(() => tick((n) => n + 1)), []);
 		const channel = dailyChannel(session);
-		if (!channel) return h("div", {
-			"data-el-standups-sidebar": "",
-			style: rowStyle
-		}, renderBtn(ui, {
+		if (!channel) return h("div", { "data-el-standups-sidebar": "" }, h("div", {
+			"data-el-standups-sidebar-status": "",
+			role: "status",
+			"data-el-tone": "none"
+		}, h("span", { "data-el-standups-sidebar-status-label": "" }, h("span", {
+			className: "el-my-status-dot",
+			"aria-hidden": true
+		}), h("span", null, "No channel chosen"))), h("div", { "data-el-standups-sidebar-row": "" }, renderBtn(ui, {
 			label: "Check in",
 			title: "Choose a standups channel",
 			ariaLabel: "Choose a standups channel to check in",
@@ -6738,7 +7100,7 @@ function registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, useChe
 			prominent: false,
 			disabled: false,
 			onClick: openStandupsPage
-		}));
+		})));
 		return h(ConnectedActions, {
 			key: `${scope}:${channel.id}`,
 			session,
@@ -6758,10 +7120,14 @@ function registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, useChe
 		const openStandupsPage = () => {
 			ctx.navigation?.open?.(STANDUPS_PAGE);
 		};
-		if (connection.status !== "ready" || connection.scope === void 0) return h("div", {
-			"data-el-standups-sidebar": "",
-			style: rowStyle
-		}, renderBtn(ui, {
+		if (connection.status !== "ready" || connection.scope === void 0) return h("div", { "data-el-standups-sidebar": "" }, h("div", {
+			"data-el-standups-sidebar-status": "",
+			role: "status",
+			"data-el-tone": "none"
+		}, h("span", { "data-el-standups-sidebar-status-label": "" }, h("span", {
+			className: "el-my-status-dot",
+			"aria-hidden": true
+		}), h("span", null, "Connecting…"))), h("div", { "data-el-standups-sidebar-row": "" }, renderBtn(ui, {
 			label: "Check in",
 			title: "Connect to check in",
 			ariaLabel: "Check in",
@@ -6775,7 +7141,7 @@ function registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, useChe
 			prominent: false,
 			disabled: true,
 			onClick: () => {}
-		}));
+		})));
 		return h(ChannelWatcher, {
 			key: connection.scope,
 			session: connection.session,
@@ -6784,24 +7150,70 @@ function registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, useChe
 			openStandupsPage
 		});
 	}
-	try {
-		sections.registerCard({
-			id: "daily",
-			title: "Standups",
-			icon: svgIcon(STANDUP_ICON_PATH),
-			actions: [{
-				id: "today",
-				label: "Today's standups",
-				icon: svgIcon(peoplePath),
-				onSelect: () => {
-					const ch = dailyChannel();
-					if (ch) openToday(ctx, ch.id);
-					else ctx.navigation?.open?.(STANDUPS_PAGE);
-				}
-			}],
-			component: StandupSidebarCard
+	const cardContribution = {
+		id: "daily",
+		title: "Standups",
+		icon: svgIcon(STANDUP_ICON_PATH),
+		actions: [{
+			id: "today",
+			label: "Today's standups",
+			icon: svgIcon(peoplePath),
+			onSelect: () => {
+				const ch = dailyChannel();
+				if (ch) openToday(ctx, ch.id);
+				else ctx.navigation?.open?.(STANDUPS_PAGE);
+			}
+		}],
+		component: StandupSidebarCard
+	};
+	const registerOn = (target) => {
+		if (!hasRegisterCard(target)) return;
+		try {
+			target.registerCard(cardContribution);
+		} catch {}
+	};
+	if (typeof ctx.plugin !== "function") {
+		let registered = false;
+		const syncStatic = () => {
+			if (!registered && reminders.get().showSidebar) {
+				registered = true;
+				registerOn(initialSections);
+			}
+		};
+		syncStatic();
+		const off = reminders.subscribe(syncStatic);
+		ctx.effect?.(() => () => off());
+		return;
+	}
+	let child = null;
+	let chain = Promise.resolve();
+	let stopped = false;
+	const syncFiber = () => {
+		chain = chain.then(async () => {
+			const want = !stopped && reminders.get().showSidebar;
+			if (!want && child) {
+				const prev = child;
+				child = null;
+				try {
+					await prev.dispose();
+				} catch {}
+			} else if (want && !child) try {
+				child = ctx.plugin((subCtx) => {
+					registerOn(subCtx.reflect?.get?.("sidebarSections"));
+				});
+				await child.await?.();
+			} catch {
+				child = null;
+			}
 		});
-	} catch {}
+	};
+	syncFiber();
+	const off = reminders.subscribe(syncFiber);
+	ctx.effect?.(() => () => {
+		stopped = true;
+		off();
+		syncFiber();
+	});
 }
 // src/apply.ts
 function apply(ctx) {
@@ -6810,10 +7222,11 @@ function apply(ctx) {
 	const { createElement: h, useEffect, useState, useRef } = React;
 	const conversation = ctx.conversation;
 	const sheet = document.createElement("style");
-	sheet.textContent = FROM_LINEAR_CSS + CSS + buzz_components_default + STANDUPS_NATIVE_CSS + TODAY_PANEL_CSS + LINK_MARK_CSS;
+	sheet.textContent = FROM_LINEAR_CSS + CSS + buzz_components_default + STANDUPS_NATIVE_CSS + TODAY_PANEL_CSS + REMINDERS_AND_STATUS_CSS + LINK_MARK_CSS;
 	document.head.appendChild(sheet);
 	ctx.effect?.(() => () => sheet.remove());
 	const ownPosts = createOwnPosts();
+	const reminders = createRemindersStore();
 	const useRoster = rosterHook(ctx, ownPosts);
 	const choices = /* @__PURE__ */ new WeakMap();
 	const storageKey = (scope) => "enrichlayer.standups.channel:" + scope;
@@ -7024,16 +7437,32 @@ function apply(ctx) {
 		const status = React.useContext(Status);
 		const ownKey = ownPosts.key(scope, dailyId);
 		React.useSyncExternalStore(ownPosts.subscribe, ownPosts.version);
-		const checked = status?.id === dailyId && status.checked || ownPosts.checkedToday(ownKey, /* @__PURE__ */ new Date());
+		React.useSyncExternalStore(reminders.subscribe, reminders.version);
+		const [, tickClock] = useState(0);
+		useEffect(() => {
+			const timer = setInterval(() => tickClock((n) => n + 1), REMINDER_TICK_MS);
+			return () => clearInterval(timer);
+		}, []);
+		const now = /* @__PURE__ */ new Date();
+		const viewerStatus = ownPosts.statusToday(ownKey, now);
+		const checked = status?.id === dailyId && status.checked || viewerStatus.state !== "none";
+		const checkedOut = viewerStatus.state === "out";
+		const effectiveStatus = checked && viewerStatus.state === "none" ? { state: "in" } : viewerStatus;
+		const stages = reminderStages(reminders.get(), {
+			checkedIn: checked,
+			checkedOut
+		}, now);
+		const myStatus = myStatusSummary(effectiveStatus, stages);
 		const { show, busy, dialogEl } = useCheckInDialog({
 			session,
 			scope,
 			dailyId
 		});
-		const action = (label, hint, path, fn, primary) => h("button", {
+		const action = (label, hint, path, fn, primary, stage = "none") => h("button", {
 			type: "button",
 			style: styles.button,
-			className: "el-action" + (primary ? " el-primary" : ""),
+			className: "el-action" + (primary ? " el-primary" : "") + (stage !== "none" ? " el-standups-due-" + stage : ""),
+			"data-el-due": stage !== "none" ? stage : void 0,
 			disabled: busy,
 			onClick: fn,
 			title: hint
@@ -7046,11 +7475,19 @@ function apply(ctx) {
 			strokeLinejoin: "round",
 			"aria-hidden": true
 		}, h("path", { d: path })), h("span", null, h("strong", null, label), h("small", null, hint)));
+		const statusClass = "el-my-status" + (myStatus.tone === "orange" || myStatus.tone === "red" ? " el-standups-due-" + myStatus.tone : "");
 		return h("div", {
 			"data-el-standups": "",
 			"data-el-plugin": "standups",
 			className: "el-daily-tools"
-		}, action(checked ? "Update standup" : "Check in", "Share your plan and blockers", "M4 20l1-5L17 3l4 4L9 19z M14 6l4 4", () => show(false), !checked), action("Check out", "Mark your day complete", "M2 19h20 M6 16a6 6 0 0112 0 M12 2v5 M9 5l3 3 3-3 M3 10l2 2 M21 10l-2 2", () => show(true), checked), !status && conversation.ui?.Workspace && ctx.navigation && action("Today", "See who has checked in", "M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2 M13 7a4 4 0 11-8 0 4 4 0 018 0z M22 21v-2a4 4 0 00-3-3.87 M16 3.13a4 4 0 010 7.75", () => openToday(ctx, dailyId)), dialogEl);
+		}, h("div", {
+			className: statusClass,
+			role: "status",
+			"data-el-tone": myStatus.tone
+		}, h("span", {
+			className: "el-my-status-dot",
+			"aria-hidden": true
+		}), h("span", null, myStatus.fullLabel)), action(checked ? "Update standup" : "Check in", "Share your plan and blockers", "M4 20l1-5L17 3l4 4L9 19z M14 6l4 4", () => show(false), !checked, stages.checkIn), action("Check out", "Mark your day complete", "M2 19h20 M6 16a6 6 0 0112 0 M12 2v5 M9 5l3 3 3-3 M3 10l2 2 M21 10l-2 2", () => show(true), checked && !checkedOut, stages.checkOut), !status && conversation.ui?.Workspace && ctx.navigation && action("Today", "See who has checked in", "M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2 M13 7a4 4 0 11-8 0 4 4 0 018 0z M22 21v-2a4 4 0 00-3-3.87 M16 3.13a4 4 0 010 7.75", () => openToday(ctx, dailyId)), dialogEl);
 	}
 	conversation?.registerMessage?.({
 		id: "daily-card",
@@ -7192,8 +7629,13 @@ function apply(ctx) {
 		dailyChannel,
 		subscribe,
 		ownPosts,
+		reminders,
 		useCheckInDialog,
 		plainButton
+	});
+	registerStandupSettings({
+		ctx,
+		reminders
 	});
 	const claims = (message) => {
 		try {
@@ -7219,6 +7661,7 @@ var inject = [
 	"relay",
 	"navigation",
 	"host",
-	"panels"
+	"panels",
+	"settingsCards"
 ];
 export { apply, inject, issueIdFromUrl, linearIssueReferenceFromUrl, linearMessageReferences };

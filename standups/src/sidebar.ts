@@ -1,8 +1,9 @@
-// Compact Standups sidebar card (sidebarSections.registerCard): two small buttons — Check in and Check out — so a
-// teammate can check in, update today's standup, or check out from anywhere in Buzz without leaving their current
-// conversation. Modelled on block/buzz-app v1.0.17 SidebarCard.tsx and Channels.module.css (.channelSection[data-sidebar-card]).
+// Compact Standups sidebar card (sidebarSections.registerCard): shows the viewer's standup status on one line and two
+// edge-to-edge small buttons — Check in and Check out — turning Orange at the reminder time (default 10:00 AM / 5:00 PM)
+// and Red past the late threshold (default 12:00 PM / 7:00 PM), and toggled on/off live from Settings → Plugins → Standups.
 import type { ComponentType, ReactElement, ReactNode } from "react";
-import { latestOwn, type OwnPosts } from "./own-posts";
+import { latestOwn, myStatusSummary, type OwnPosts } from "./own-posts";
+import { REMINDER_TICK_MS, reminderStages, type ReminderStage, type RemindersStore } from "./reminders";
 import { day, rootPosts } from "./roster";
 import type { CardSections, PluginButtonProps, SidebarCardBodyProps } from "./standard/host";
 import { fieldOf } from "./standard/json";
@@ -32,11 +33,15 @@ export type UseCheckInDialog = (args: {
 
 export type PlainButtonRenderer = (label: string, onClick: () => void, disabled?: boolean, primary?: boolean) => ReactElement;
 
+const stageClass = (stage: ReminderStage) =>
+  stage === "red" ? "el-standups-due-red" : stage === "orange" ? "el-standups-due-orange" : undefined;
+
 export function registerStandupSidebar({
   ctx,
   dailyChannel,
   subscribe,
   ownPosts,
+  reminders,
   useCheckInDialog,
   plainButton,
 }: {
@@ -44,13 +49,14 @@ export function registerStandupSidebar({
   dailyChannel: (session?: RelaySession) => HostChannel | null;
   subscribe: (listener: () => void) => () => void;
   ownPosts: OwnPosts;
+  reminders: RemindersStore;
   useCheckInDialog: UseCheckInDialog;
   plainButton: PlainButtonRenderer;
 }) {
   if (!ctx.relay) return;
-  let sections: unknown;
-  try { sections = ctx.reflect?.get?.("sidebarSections"); } catch { return; }
-  if (!hasRegisterCard(sections)) return;
+  let initialSections: unknown;
+  try { initialSections = ctx.reflect?.get?.("sidebarSections"); } catch { return; }
+  if (!hasRegisterCard(initialSections)) return;
 
   const React = ctx.react;
   const { createElement: h, useEffect, useState } = React;
@@ -68,13 +74,6 @@ export function registerStandupSidebar({
       "aria-hidden": true,
     }, h("path", { d: path }));
 
-  const rowStyle = {
-    display: "grid",
-    gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)",
-    gap: "var(--space-1, 0.25rem)",
-    padding: "var(--space-1, 0.25rem) var(--space-2, 0.5rem)",
-  } as const;
-
   function renderBtn(
     ui: unknown,
     {
@@ -83,6 +82,7 @@ export function registerStandupSidebar({
       ariaLabel,
       prominent,
       disabled,
+      stage = "none",
       onClick,
     }: {
       label: string;
@@ -90,20 +90,25 @@ export function registerStandupSidebar({
       ariaLabel: string;
       prominent: boolean;
       disabled: boolean;
+      stage?: ReminderStage;
       onClick: () => void;
     },
   ): ReactNode {
-    if (hasButton(ui)) {
-      return h(ui.Button, {
-        size: "sm",
-        variant: prominent ? "prominent" : "subtle",
-        disabled,
-        title,
-        "aria-label": ariaLabel,
-        onClick,
-      }, label);
-    }
-    return plainButton(label, onClick, disabled, prominent);
+    const inner = hasButton(ui)
+      ? h(ui.Button, {
+          size: "sm",
+          variant: stage === "red" ? "destructive" : prominent || stage === "orange" ? "prominent" : "subtle",
+          disabled,
+          title,
+          "aria-label": ariaLabel,
+          onClick,
+        }, label)
+      : plainButton(label, onClick, disabled, prominent || stage !== "none");
+    return h("div", {
+      className: stageClass(stage),
+      "data-el-due": stage !== "none" ? stage : undefined,
+      style: { display: "grid", minWidth: 0 },
+    }, inner);
   }
 
   function ConnectedActions({
@@ -120,9 +125,15 @@ export function registerStandupSidebar({
     const dailyId = channel.id;
     const ownKey = ownPosts.key(scope, dailyId);
     React.useSyncExternalStore(ownPosts.subscribe, ownPosts.version);
+    React.useSyncExternalStore(reminders.subscribe, reminders.version);
+    const [, tickClock] = useState(0);
+    useEffect(() => {
+      const timer = setInterval(() => tickClock((n) => n + 1), REMINDER_TICK_MS);
+      return () => clearInterval(timer);
+    }, []);
     const { show, busy, dialogEl } = useCheckInDialog({ session, scope, dailyId });
 
-    // Sync today's own check-in and check-out on startup and when our own post arrives from another window/agent.
+    // Sync today's own check-in and check-out (with timestamps) on startup and when our own post arrives.
     useEffect(() => {
       const viewer = session.viewer;
       if (!viewer) return;
@@ -137,7 +148,14 @@ export function registerStandupSidebar({
             const roots = rootPosts(events, dailyId, current);
             const cin = latestOwn(roots, viewer, dailyId, current, false);
             const cout = latestOwn(roots, viewer, dailyId, current, true);
-            ownPosts.confirm(ownKey, day(current), !!cin, !!cout);
+            ownPosts.confirm(
+              ownKey,
+              day(current),
+              !!cin,
+              !!cout,
+              cin ? new Date(cin.created_at * 1000) : undefined,
+              cout ? new Date(cout.created_at * 1000) : undefined,
+            );
           }, () => {});
       };
       syncOwn();
@@ -154,17 +172,32 @@ export function registerStandupSidebar({
     }, [session, ownKey, dailyId]);
 
     const now = new Date();
-    const checkedIn = ownPosts.checkedToday(ownKey, now);
-    const checkedOut = ownPosts.checkedOutToday(ownKey, now);
+    const viewerStatus = ownPosts.statusToday(ownKey, now);
+    const checkedIn = viewerStatus.state !== "none";
+    const checkedOut = viewerStatus.state === "out";
+    const stages = reminderStages(reminders.get(), { checkedIn, checkedOut }, now);
+    const summary = myStatusSummary(viewerStatus, stages);
+    const statusDueClass = summary.tone === "orange" || summary.tone === "red" ? stageClass(summary.tone) : undefined;
 
     return h("div", { "data-el-standups-sidebar": "" },
-      h("div", { style: rowStyle },
+      h("div", {
+        "data-el-standups-sidebar-status": "",
+        className: statusDueClass,
+        role: "status",
+        "data-el-tone": summary.tone,
+      },
+        h("span", { "data-el-standups-sidebar-status-label": "" },
+          h("span", { className: "el-my-status-dot", "aria-hidden": true }),
+          h("span", null, summary.shortLabel)),
+        summary.timeLabel ? h("span", null, summary.timeLabel) : null),
+      h("div", { "data-el-standups-sidebar-row": "" },
         renderBtn(ui, {
           label: checkedIn ? "Check in ✓" : "Check in",
           title: checkedIn ? `Checked in to #${channel.name} — update standup` : `Check in to #${channel.name}`,
           ariaLabel: checkedIn ? "Update standup check-in" : "Check in",
           prominent: !checkedIn,
           disabled: busy,
+          stage: stages.checkIn,
           onClick: () => show(false),
         }),
         renderBtn(ui, {
@@ -173,6 +206,7 @@ export function registerStandupSidebar({
           ariaLabel: checkedOut ? "Update standup check-out" : "Check out",
           prominent: checkedIn && !checkedOut,
           disabled: busy,
+          stage: stages.checkOut,
           onClick: () => show(true),
         })),
       dialogEl);
@@ -195,23 +229,28 @@ export function registerStandupSidebar({
     useEffect(() => subscribe(() => tick((n) => n + 1)), []);
     const channel = dailyChannel(session);
     if (!channel) {
-      return h("div", { "data-el-standups-sidebar": "", style: rowStyle },
-        renderBtn(ui, {
-          label: "Check in",
-          title: "Choose a standups channel",
-          ariaLabel: "Choose a standups channel to check in",
-          prominent: false,
-          disabled: false,
-          onClick: openStandupsPage,
-        }),
-        renderBtn(ui, {
-          label: "Check out",
-          title: "Choose a standups channel",
-          ariaLabel: "Choose a standups channel to check out",
-          prominent: false,
-          disabled: false,
-          onClick: openStandupsPage,
-        }));
+      return h("div", { "data-el-standups-sidebar": "" },
+        h("div", { "data-el-standups-sidebar-status": "", role: "status", "data-el-tone": "none" },
+          h("span", { "data-el-standups-sidebar-status-label": "" },
+            h("span", { className: "el-my-status-dot", "aria-hidden": true }),
+            h("span", null, "No channel chosen"))),
+        h("div", { "data-el-standups-sidebar-row": "" },
+          renderBtn(ui, {
+            label: "Check in",
+            title: "Choose a standups channel",
+            ariaLabel: "Choose a standups channel to check in",
+            prominent: false,
+            disabled: false,
+            onClick: openStandupsPage,
+          }),
+          renderBtn(ui, {
+            label: "Check out",
+            title: "Choose a standups channel",
+            ariaLabel: "Choose a standups channel to check out",
+            prominent: false,
+            disabled: false,
+            onClick: openStandupsPage,
+          })));
     }
     return h(ConnectedActions, { key: `${scope}:${channel.id}`, session, scope, channel, ui });
   }
@@ -222,31 +261,85 @@ export function registerStandupSidebar({
     try { ui = ctx.reflect?.get?.("ui"); } catch { ui = undefined; }
     const openStandupsPage = () => { void ctx.navigation?.open?.(STANDUPS_PAGE); };
     if (connection.status !== "ready" || connection.scope === undefined) {
-      return h("div", { "data-el-standups-sidebar": "", style: rowStyle },
-        renderBtn(ui, { label: "Check in", title: "Connect to check in", ariaLabel: "Check in", prominent: false, disabled: true, onClick: () => {} }),
-        renderBtn(ui, { label: "Check out", title: "Connect to check out", ariaLabel: "Check out", prominent: false, disabled: true, onClick: () => {} }));
+      return h("div", { "data-el-standups-sidebar": "" },
+        h("div", { "data-el-standups-sidebar-status": "", role: "status", "data-el-tone": "none" },
+          h("span", { "data-el-standups-sidebar-status-label": "" },
+            h("span", { className: "el-my-status-dot", "aria-hidden": true }),
+            h("span", null, "Connecting…"))),
+        h("div", { "data-el-standups-sidebar-row": "" },
+          renderBtn(ui, { label: "Check in", title: "Connect to check in", ariaLabel: "Check in", prominent: false, disabled: true, onClick: () => {} }),
+          renderBtn(ui, { label: "Check out", title: "Connect to check out", ariaLabel: "Check out", prominent: false, disabled: true, onClick: () => {} })));
     }
     return h(ChannelWatcher, { key: connection.scope, session: connection.session, scope: connection.scope, ui, openStandupsPage });
   }
 
-  try {
-    sections.registerCard({
-      id: "daily",
-      title: "Standups",
-      icon: svgIcon(STANDUP_ICON_PATH),
-      actions: [
-        {
-          id: "today",
-          label: "Today's standups",
-          icon: svgIcon(peoplePath),
-          onSelect: () => {
-            const ch = dailyChannel();
-            if (ch) void openToday(ctx, ch.id);
-            else void ctx.navigation?.open?.(STANDUPS_PAGE);
-          },
+  const cardContribution = {
+    id: "daily",
+    title: "Standups",
+    icon: svgIcon(STANDUP_ICON_PATH),
+    actions: [
+      {
+        id: "today",
+        label: "Today's standups",
+        icon: svgIcon(peoplePath),
+        onSelect: () => {
+          const ch = dailyChannel();
+          if (ch) void openToday(ctx, ch.id);
+          else void ctx.navigation?.open?.(STANDUPS_PAGE);
         },
-      ],
-      component: StandupSidebarCard,
+      },
+    ],
+    component: StandupSidebarCard,
+  };
+
+  const registerOn = (target: unknown) => {
+    if (!hasRegisterCard(target)) return;
+    try { target.registerCard(cardContribution); } catch {}
+  };
+
+  if (typeof ctx.plugin !== "function") {
+    let registered = false;
+    const syncStatic = () => {
+      if (!registered && reminders.get().showSidebar) {
+        registered = true;
+        registerOn(initialSections);
+      }
+    };
+    syncStatic();
+    const off = reminders.subscribe(syncStatic);
+    ctx.effect?.(() => () => off());
+    return;
+  }
+
+  let child: Readonly<{ dispose: () => unknown; await?: () => unknown }> | null = null;
+  let chain = Promise.resolve();
+  let stopped = false;
+
+  const syncFiber = () => {
+    chain = chain.then(async () => {
+      const want = !stopped && reminders.get().showSidebar;
+      if (!want && child) {
+        const prev = child;
+        child = null;
+        try { await prev.dispose(); } catch {}
+      } else if (want && !child) {
+        try {
+          child = ctx.plugin((subCtx) => {
+            registerOn(subCtx.reflect?.get?.("sidebarSections"));
+          });
+          await child.await?.();
+        } catch {
+          child = null;
+        }
+      }
     });
-  } catch {}
+  };
+
+  syncFiber();
+  const off = reminders.subscribe(syncFiber);
+  ctx.effect?.(() => () => {
+    stopped = true;
+    off();
+    syncFiber();
+  });
 }

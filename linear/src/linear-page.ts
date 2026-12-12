@@ -69,11 +69,12 @@ export function createLinearPage(rt: LinearRuntime, { panelUi, canPanel }: Retur
   const { IssueDetail } = parts.issueDetail;
   const { IssueList, HiddenLanesMenu } = parts.issueList;
   const { IssueBoard } = parts.issueBoard;
-  const { setForYou, SinceLastLooked, hasSidebarCards } = parts.forYou;
+  const { setForYou, SinceLastLooked, useSidebarCards } = parts.forYou;
   const { useAskAgent } = parts.askAgent;
 
   function LinearPage({ navigation }: LinearPageProps = {}) {
     const relayConnection = useRelayConnection(rt);
+    const sidebarCardsShown = useSidebarCards();
     const route = linearIssueRoute(navigation?.target?.route?.params);
     // A direct link opens the full-page detail; the For you card asks for the side panel instead.
     const routePanel = Boolean(route?.panel && canPanel);
@@ -494,8 +495,8 @@ export function createLinearPage(rt: LinearRuntime, { panelUi, canPanel }: Retur
                   h("button", { type: "button", style: styles.button, "aria-pressed": view === "board", onClick: () => setView("board") }, "Board"),
                 ),
                 viewMenu, agentButton)),
-            // "For you" is a card in Buzz's sidebar; only hosts without sidebar cards show it here, on top of the list.
-            view === "list" && !hasSidebarCards() && !searching && state.status === "ready" ? h(SinceLastLooked, { onOpen: openFromResults }) : null,
+            // "For you" is a card in Buzz's sidebar; hosts without sidebar cards (or when hidden in Settings) show it here, on top of the list.
+            view === "list" && !sidebarCardsShown && !searching && state.status === "ready" ? h(SinceLastLooked, { onOpen: openFromResults }) : null,
             view === "list" ? h("div", { className: "el-section-bar" },
               h("div", { className: "el-result-summary el-result-inline" }, h("h2", { "data-el-section-title": "", className: "el-section-title", tabIndex: -1, ref: resultHeading },
                 scopeTitle, issueCount),

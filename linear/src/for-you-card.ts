@@ -2,17 +2,19 @@
 // and the in-page fallback. The Linear page feeds it the assigned issues it loads; the card loads them itself when the
 // page is not open (every 5 minutes while shown). `baseline` is every assigned issue's status when the person caught
 // up (caughtUpStates), so a row can say whether its issue is new, moved or otherwise updated.
-import type { CSSProperties, HTMLAttributes, ReactNode } from "react";
+import type { SettingsCard } from "@buzz/author";
+import type { ComponentType, CSSProperties, HTMLAttributes, ReactNode } from "react";
 import { linearQuery } from "./client";
 import type { Controls } from "./controls";
 import { useKey } from "./credentials";
 import type { CaughtUpStates, ForYouChange } from "./for-you";
-import { CAUGHT_UP_STATES_STORAGE, caughtUpStates, changedSince, FOR_YOU_LIMIT, FOR_YOU_REFRESH_MS, forYouAge, forYouChange, forYouChangeText, forYouSummary, isCaughtUpStates, LAST_SEEN_STORAGE, PAGE_ID, PLUGIN_ID } from "./for-you";
+import { CAUGHT_UP_STATES_STORAGE, caughtUpStates, changedSince, FOR_YOU_LIMIT, FOR_YOU_REFRESH_MS, forYouAge, forYouChange, forYouChangeText, forYouSummary, isCaughtUpStates, LAST_SEEN_STORAGE, PAGE_ID, PLUGIN_ID, SIDEBAR_STORAGE } from "./for-you";
 import { hasRegister, hasRegisterCard } from "./host-ui";
 import { formatSpan } from "./journey";
 import { QUERIES } from "./queries";
 import type { LinearRuntime } from "./runtime";
-import type { PluginTarget, SidebarCardBodyProps, SidebarSectionRow } from "./standard/host";
+import type { PluginSwitchProps, PluginTarget, SidebarCardBodyProps, SidebarSectionRow } from "./standard/host";
+import { fieldOf } from "./standard/json";
 import { readStored, readStoredJson, writeStored } from "./standard/storage";
 import { styles } from "./styles";
 import type { Issue } from "./types";
@@ -190,17 +192,30 @@ export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls) {
     "data-sidebar-group-icon": "", "aria-hidden": "true",
     style: { position: "relative", display: "inline-grid", height: "1rem", flex: "0 0 auto", placeItems: "center", lineHeight: 1 },
   }, linearMark());
-  function registerForYouCard() {
-    let sections: unknown;
-    try { sections = rt.ctx.reflect?.get?.("sidebarSections"); } catch { sections = undefined; }
+
+  let showSidebar = readStoredJson(SIDEBAR_STORAGE) !== false;
+  let hostCanSidebar = false;
+  let syncSidebarRegistration = () => {};
+
+  function setShowSidebar(next: boolean) {
+    if (next === showSidebar) return;
+    showSidebar = next;
+    writeStored(SIDEBAR_STORAGE, JSON.stringify(next));
+    sidebarCards = hostCanSidebar && showSidebar;
+    syncSidebarRegistration();
+    setForYou({});
+  }
+
+  function registerOnSections(sections: unknown): boolean {
     const title = "Linear · For you";
     const icon = forYouHeaderIcon();
     const actions = [{ id: "got-it", label: "Mark all as seen", icon: checkIcon(), onSelect: caughtUp }];
     try {
       if (hasRegisterCard(sections)) {
         sections.registerCard({ id: "linear-for-you", title, icon, actions, component: ForYouCard });
-        sidebarCards = true;
-      } else if (hasRegister<ForYouRow>(sections)) {
+        return true;
+      }
+      if (hasRegister<ForYouRow>(sections)) {
         let rows: ForYouRow[] = [];
         let rowsVersion = -1;
         sections.register({
@@ -226,11 +241,127 @@ export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls) {
           },
           select: (row: ForYouRow) => (row.issue ? forYouDestination(row.issue) : linearPageDestination),
         });
-        sidebarCards = true;
+        return true;
       }
     } catch (error) {
       console.warn("[enrichlayer.linear] Buzz refused the For you sidebar card; showing it on the Linear page instead.", error);
     }
+    return false;
+  }
+
+  function registerForYouCard() {
+    let initialSections: unknown;
+    try { initialSections = rt.ctx.reflect?.get?.("sidebarSections"); } catch { initialSections = undefined; }
+    hostCanSidebar = hasRegisterCard(initialSections) || hasRegister<ForYouRow>(initialSections);
+    if (!hostCanSidebar) return;
+
+    if (typeof rt.ctx.plugin !== "function") {
+      let registered = false;
+      syncSidebarRegistration = () => {
+        if (!registered && showSidebar) {
+          registered = registerOnSections(initialSections);
+          sidebarCards = registered;
+        }
+      };
+      syncSidebarRegistration();
+      return;
+    }
+
+    sidebarCards = showSidebar;
+    let child: Readonly<{ dispose: () => unknown; await?: () => unknown }> | null = null;
+    let chain = Promise.resolve();
+    let stopped = false;
+
+    syncSidebarRegistration = () => {
+      chain = chain.then(async () => {
+        const want = !stopped && showSidebar;
+        if (!want && child) {
+          const prev = child;
+          child = null;
+          try { await prev.dispose(); } catch {}
+        } else if (want && !child) {
+          try {
+            let ok = false;
+            child = rt.ctx.plugin((subCtx) => {
+              ok = registerOnSections(subCtx.reflect?.get?.("sidebarSections"));
+            });
+            await child.await?.();
+            if (!ok) {
+              sidebarCards = false;
+              setForYou({});
+            }
+          } catch {
+            child = null;
+            sidebarCards = false;
+            setForYou({});
+          }
+        }
+      });
+    };
+
+    syncSidebarRegistration();
+    rt.ctx.effect?.(() => () => {
+      stopped = true;
+      syncSidebarRegistration();
+    });
+  }
+
+  function registerLinearSettings(ctx: LinearRuntime["ctx"]) {
+    let cards: LinearRuntime["ctx"]["settingsCards"] | undefined;
+    try { cards = ctx.settingsCards; } catch { cards = undefined; }
+    if (typeof cards?.register !== "function") return;
+
+    function LinearSettingsIcon(props: Record<string, unknown> = {}) {
+      const size = typeof props.size === "number" ? props.size : 20;
+      const strokeWidth = typeof props.strokeWidth === "number" ? props.strokeWidth : 2;
+      return h("svg", {
+        ...props,
+        viewBox: "0 0 24 24",
+        width: size,
+        height: size,
+        fill: "none",
+        stroke: "currentColor",
+        strokeWidth,
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        "aria-hidden": true,
+        focusable: false,
+      }, h("circle", { cx: 12, cy: 12, r: 9 }), h("path", { d: "m6 15 9-9M8 18 10-10M5 11l6-6" }));
+    }
+
+    const hasSwitch = (ui: unknown): ui is Readonly<{ Switch: ComponentType<PluginSwitchProps> }> =>
+      typeof fieldOf(ui, "Switch") === "function";
+
+    function LinearSettingsCard() {
+      React.useSyncExternalStore(subscribeForYou, forYouVersion, forYouVersion);
+      let ui: unknown;
+      try { ui = rt.ctx.reflect?.get?.("ui"); } catch { ui = undefined; }
+      if (!hasSwitch(ui)) {
+        return h("p", { "data-el-linear-settings": "", style: styles.meta },
+          `Linear · For you sidebar widget: ${showSidebar ? "Shown" : "Hidden"}.`);
+      }
+      return h("div", {
+        "data-el-linear-settings": "",
+        style: { display: "grid", gap: "var(--space-2, 0.5rem)" },
+      },
+        h(ui.Switch, {
+          label: "Show 'Linear · For you' widget in left sidebar",
+          checked: showSidebar,
+          onCheckedChange: (checked) => setShowSidebar(checked),
+        }),
+        h("p", { style: { ...styles.meta, margin: 0 } },
+          "When turned off, changed assigned issues appear at the top of the Linear page instead of in Buzz's left sidebar."));
+    }
+
+    try {
+      cards.register({
+        id: "linear",
+        title: "Linear",
+        icon: (LinearSettingsIcon as ComponentType) as unknown as SettingsCard["icon"],
+        group: "Plugins",
+        component: LinearSettingsCard,
+      });
+    } catch {}
   }
 
   /**
@@ -252,5 +383,7 @@ export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls) {
         h("button", { type: "button", style: styles.button, "aria-label": `Open ${issue.identifier}`, onClick: (event) => onOpen(issue, event.currentTarget) }, "Open")))));
   }
 
-  return { setForYou, registerForYouCard, SinceLastLooked, hasSidebarCards: () => sidebarCards };
+  const useSidebarCards = () => React.useSyncExternalStore(subscribeForYou, () => sidebarCards, () => sidebarCards);
+
+  return { setForYou, registerForYouCard, registerLinearSettings, SinceLastLooked, hasSidebarCards: () => sidebarCards, useSidebarCards };
 }

@@ -183,7 +183,7 @@ const relayFor = (connection: object) => ({ subscribe, snapshot: () => connectio
 test("exports: the same names, inject list and a VERSION matching shared/versions.json", () => {
   assert.deepEqual(Object.keys(plugin).sort(),
     ["VERSION", "apply", "inject", "issueIdFromUrl", "linearIssueReferenceFromUrl", "linearMessageReferences"]);
-  assert.deepEqual(plugin.inject, ["react", "conversation", "pages", "relay", "navigation", "host", "panels"]);
+  assert.deepEqual(plugin.inject, ["react", "conversation", "pages", "relay", "navigation", "host", "panels", "settingsCards"]);
   // the repository's version list (shared/versions.json): each plugin's version
   const versions = JSON.parse(readFileSync(new URL("../../shared/versions.json", import.meta.url), "utf8")) as { plugins: Record<string, { version: string }> };
   assert.equal(plugin.VERSION, present(versions.plugins["enrichlayer.standups"]).version);
@@ -216,7 +216,7 @@ test("apply: registrations, host surface, version announcement, stylesheet and o
   assert.deepEqual(Object.keys(page).sort(), ["component", "id", "layout", "title"]);
   assert.deepEqual([page.title, page.layout], ["Standups", "workspace"]);
   // Host surface read at activation.
-  assert.deepEqual([...run.keys].sort(), ["conversation", "effect", "pages", "panels", "react", "reflect", "relay"]);
+  assert.deepEqual([...run.keys].sort(), ["conversation", "effect", "pages", "panels", "react", "reflect", "relay", "settingsCards"]);
   assert.deepEqual([...run.conversationKeys].sort(), ["registerAccessory", "registerMessage", "ui"]);
 
   // Version announcement (VERSIONING.md).
@@ -467,7 +467,7 @@ test("daily-form: Check in, Check out and Today buttons; the check-in form posts
   snapshot("form: buttons", view.html());
   const buttons = [...view.container.querySelectorAll(".el-daily-tools > button")].map(button);
   assert.deepEqual(buttons.map((b) => present(b.querySelector("strong")).textContent), ["Check in", "Check out", "Today"]);
-  assert.deepEqual(buttons.map((b) => b.className), ["el-action el-primary", "el-action", "el-action"]);
+  assert.deepEqual(buttons.map((b) => b.className), ["el-action el-primary el-standups-due-red", "el-action", "el-action"]);
   assert.deepEqual(buttons.map((b) => b.title), ["Share your plan and blockers", "Mark your day complete", "See who has checked in"]);
 
   await click(buttons[2]);

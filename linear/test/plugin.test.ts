@@ -794,3 +794,128 @@ test("Paging: a failed page keeps what loaded, shows the connection notice, and 
   await React.act(async () => present(buttonNamed("Try again", present(notice()))).click());
   await settle(() => !notice() && /Growth · 250 issues/.test(caption()), "after Try again", 100);
 });
+
+test("Settings card: toggling 'Linear · For you' off removes the sidebar card live and shows SinceLastLooked on the Linear page", async (t) => {
+  const { Context, Service } = await import("@deepseek-ai/cordis");
+  const { window } = new JSDOM("<div id='settings'></div><main></main>", { url: "https://buzz.test/" });
+  Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
+
+  const lastSeen = at(6 * 60 * minute);
+  localStorage.setItem("enrichlayer.linear.api-key.v1", "lin_api_test");
+  localStorage.setItem("enrichlayer.linear.last-seen.v1", lastSeen);
+  localStorage.setItem("enrichlayer.linear.caught-up-states.v1", JSON.stringify({ at: lastSeen, states: { "id-1": "Todo" } }));
+
+  class FakeSidebarSections extends Service {
+    cards: Card[] = [];
+    constructor(root: InstanceType<typeof Context>) {
+      super(root, "sidebarSections");
+    }
+    registerCard(card: Card) {
+      this.ctx.effect(() => {
+        this.cards = [...this.cards, card];
+        return () => {
+          this.cards = this.cards.filter((c) => c !== card);
+        };
+      });
+    }
+  }
+
+  const Switch = (props: Readonly<{ label: string; checked: boolean; onCheckedChange: (checked: boolean) => void }>) =>
+    React.createElement("button", {
+      type: "button",
+      role: "switch",
+      "aria-label": props.label,
+      "aria-checked": String(props.checked),
+      onClick: () => props.onCheckedChange(!props.checked),
+    }, props.label);
+
+  let settingsCard: Readonly<{ id: string; title: string; component: ComponentType }> | undefined;
+  let linearPage: Drawn | undefined;
+
+  const cordisRoot = new Context();
+  const sidebar = new FakeSidebarSections(cordisRoot);
+  cordisRoot.provide("ui", true);
+  cordisRoot.set("ui", { Switch });
+  cordisRoot.provide("react", true);
+  cordisRoot.set("react", React);
+  cordisRoot.provide("pages", true);
+  cordisRoot.set("pages", { register(value: Drawn) { linearPage = value; } });
+  cordisRoot.provide("panels", true);
+  cordisRoot.set("panels", { register() {} });
+  cordisRoot.provide("host", true);
+  cordisRoot.set("host", {
+    request: async () => ({
+      status: 200,
+      body: JSON.stringify({
+        data: {
+          organization: { name: "EL" },
+          teams: { nodes: [] },
+          viewer: {
+            displayName: "Me",
+            assignedIssues: {
+              nodes: [issue(1, "Confirm the company page sitemap split", started, 58 * minute)],
+              pageInfo: { hasNextPage: false, endCursor: null },
+            },
+          },
+        },
+      }),
+    }),
+  });
+  const idleRelay = { status: "idle" };
+  const emptyAgents = { agents: [], running: [] };
+  cordisRoot.provide("relay", true);
+  cordisRoot.set("relay", { snapshot: () => idleRelay, subscribe: () => () => {} });
+  cordisRoot.provide("agents", true);
+  cordisRoot.set("agents", { addTool() {}, addInstructions() {}, snapshot: () => emptyAgents, subscribe: () => () => {} });
+  cordisRoot.provide("navigation", true);
+  cordisRoot.set("navigation", { open: async () => ({ status: "opened" }) });
+  cordisRoot.provide("conversation", true);
+  cordisRoot.set("conversation", { ui: {}, registerLinkPreview() {}, registerAccessory() {}, publish: async () => "m1" });
+  cordisRoot.provide("settingsCards", true);
+  cordisRoot.set("settingsCards", { register(card: { id: string; title: string; component: ComponentType }) { settingsCard = card; } });
+
+  const pluginFiber = cordisRoot.plugin((ctx) => {
+    apply(ctx as unknown as Parameters<typeof apply>[0]);
+  });
+  await (pluginFiber as unknown as { await?: () => Promise<void> }).await?.();
+
+  const settingsRoot = createRoot(present(document.getElementById("settings")));
+  const pageRoot = createRoot(present(document.querySelector("main")));
+  t.after(async () => {
+    await React.act(async () => { settingsRoot.unmount(); pageRoot.unmount(); });
+    await pluginFiber.dispose();
+    window.close();
+    for (const name of ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT"]) Reflect.deleteProperty(globalThis, name);
+  });
+
+  assert.equal(sidebar.cards.length, 1);
+  assert.equal(present(sidebar.cards[0]).id, "linear-for-you");
+  assert.ok(settingsCard);
+  assert.equal(settingsCard.id, "linear");
+
+  await React.act(async () => {
+    settingsRoot.render(React.createElement(present(settingsCard).component));
+    pageRoot.render(React.createElement(present(linearPage).component));
+  });
+  await settle(() => /Assigned to me · 1 issue/.test(caption()), "linear page ready");
+  assert.equal(document.querySelector(".el-since"), null, "SinceLastLooked hidden while sidebar card is shown");
+
+  const toggle = () => present(document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Show \'Linear · For you\' widget in left sidebar"]'));
+  assert.equal(toggle().getAttribute("aria-checked"), "true");
+
+  // Toggle OFF -> removes sidebar card live, writes storage, and shows SinceLastLooked on the Linear page
+  await React.act(async () => { toggle().click(); });
+  for (let i = 0; i < 6; i++) await React.act(async () => Promise.resolve());
+  assert.equal(toggle().getAttribute("aria-checked"), "false");
+  assert.equal(sidebar.cards.length, 0);
+  assert.equal(localStorage.getItem("enrichlayer.linear.sidebar.v1"), "false");
+  assert.ok(document.querySelector(".el-since"), "SinceLastLooked appears on Linear page when sidebar card is turned off");
+
+  // Toggle ON -> re-registers sidebar card live and hides redundant SinceLastLooked on Linear page
+  await React.act(async () => { toggle().click(); });
+  for (let i = 0; i < 6; i++) await React.act(async () => Promise.resolve());
+  assert.equal(toggle().getAttribute("aria-checked"), "true");
+  assert.equal(sidebar.cards.length, 1);
+  assert.equal(localStorage.getItem("enrichlayer.linear.sidebar.v1"), "true");
+  assert.equal(document.querySelector(".el-since"), null);
+});

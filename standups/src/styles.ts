@@ -285,3 +285,25 @@ export const LINK_MARK_CSS = `
 ${SITES.map(marked).join(", ")} { content:""; display:inline-block; width:1em; height:1em; margin-right:calc(var(--space-half, .125rem) * 1.5); vertical-align:-0.125em; background:currentColor; -webkit-mask-position:center; mask-position:center; -webkit-mask-size:contain; mask-size:contain; -webkit-mask-repeat:no-repeat; mask-repeat:no-repeat; }
 ${SITES.map((site) => `${marked(site)} { -webkit-mask-image:${markImage(LINK_MARKS[site])}; mask-image:${markImage(LINK_MARKS[site])}; }`).join("\n")}
 `;
+
+export const REMINDERS_AND_STATUS_CSS = `
+:root:root:root:root:root .el-daily-tools { justify-content: flex-start; align-items: center; }
+.el-daily-tools > .el-my-status { margin-inline-end: auto; display: inline-flex; align-items: center; gap: var(--space-1h, .375rem); min-height: var(--space-6, 1.5rem); padding: var(--space-half, .125rem) var(--space-3, .75rem); border-radius: var(--radius-pill, 9999rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.el-daily-tools > .el-my-status[data-el-tone="in"] { background: var(--surface-status-success, #e6f6eb); color: var(--text-on-status-success, #1e7a3c); }
+.el-daily-tools > .el-my-status.el-standups-due-orange { background: color-mix(in srgb, #da7229 16%, transparent); color: color-mix(in srgb, #da7229 78%, var(--text-standard, #0f0f0f)); }
+.el-daily-tools > .el-my-status.el-standups-due-red { background: color-mix(in srgb, #c03e35 16%, transparent); color: color-mix(in srgb, #c03e35 78%, var(--text-standard, #0f0f0f)); }
+.el-my-status-dot { width: var(--space-1h, .375rem); height: var(--space-1h, .375rem); border-radius: var(--radius-pill, 9999rem); background: currentColor; flex: none; }
+:root:root:root:root:root .el-daily-tools > button.el-action.el-standups-due-orange, :root:root:root:root:root [data-el-standups-sidebar] .el-standups-due-orange button { background: #da7229 !important; background-color: #da7229 !important; border-color: #da7229 !important; color: #ffffff !important; }
+:root:root:root:root:root .el-daily-tools > button.el-action.el-standups-due-orange:hover:not(:disabled), :root:root:root:root:root [data-el-standups-sidebar] .el-standups-due-orange button:hover:not(:disabled) { background: #c4631f !important; background-color: #c4631f !important; border-color: #c4631f !important; opacity: 1; }
+:root:root:root:root:root .el-daily-tools > button.el-action.el-standups-due-red, :root:root:root:root:root [data-el-standups-sidebar] .el-standups-due-red button { background: #c03e35 !important; background-color: #c03e35 !important; border-color: #c03e35 !important; color: #ffffff !important; }
+:root:root:root:root:root .el-daily-tools > button.el-action.el-standups-due-red:hover:not(:disabled), :root:root:root:root:root [data-el-standups-sidebar] .el-standups-due-red button:hover:not(:disabled) { background: #a8342c !important; background-color: #a8342c !important; border-color: #a8342c !important; opacity: 1; }
+[data-el-standups-sidebar] { display: grid; gap: var(--space-1, .25rem); padding: var(--space-1, .25rem) var(--space-2, .5rem); }
+[data-el-standups-sidebar-status] { display: flex; align-items: center; justify-content: space-between; gap: var(--space-1, .25rem); padding-inline: var(--space-1, .25rem); font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); color: var(--text-subtle, #525252); font-variant-numeric: tabular-nums; }
+[data-el-standups-sidebar-status-label] { display: inline-flex; align-items: center; gap: var(--space-1, .25rem); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+[data-el-standups-sidebar-status][data-el-tone="in"] .el-my-status-dot { background: var(--status-online, #1e7a3c); }
+[data-el-standups-sidebar-status].el-standups-due-orange { color: color-mix(in srgb, #da7229 78%, var(--text-standard, #0f0f0f)); }
+[data-el-standups-sidebar-status].el-standups-due-orange .el-my-status-dot { background: #da7229; }
+[data-el-standups-sidebar-status].el-standups-due-red { color: color-mix(in srgb, #c03e35 78%, var(--text-standard, #0f0f0f)); }
+[data-el-standups-sidebar-status].el-standups-due-red .el-my-status-dot { background: #c03e35; }
+[data-el-standups-sidebar-row] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-1, .25rem); }
+`;

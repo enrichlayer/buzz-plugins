@@ -88,7 +88,8 @@
     "relay",
     "agents",
     "navigation",
-    "conversation"
+    "conversation",
+    "settingsCards"
   ],
   "registrations": {
     "pages": [

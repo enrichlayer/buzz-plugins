@@ -67,4 +67,5 @@ export function apply(ctx: HostContext): void {
     component: issueDetail.LinearPanel,
   });
   forYou.registerForYouCard();
+  forYou.registerLinearSettings(ctx);
 }

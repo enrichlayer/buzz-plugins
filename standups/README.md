@@ -12,9 +12,11 @@ above the channel.
 
 1. Open **Standups** in Buzz search. If you have joined exactly one channel named `team-daily`, it is chosen for you;
    otherwise pick one under **Standups channel**.
-2. In Buzz's left sidebar, the compact **Standups** card has **Check in** and **Check out** so you can post or update
-   today's check-in or check-out from anywhere in Buzz (its header button opens Today's standups). In the standups
-   channel itself, the composer also has **Check in**, **Check out** and **Today**.
+2. In Buzz's left sidebar, the compact **Standups** card shows your standup status today (`Not checked in`,
+   `Checked in`, or `Checked out` with the post time) and **Check in** / **Check out** buttons so you can post or
+   update today's standup from anywhere in Buzz (its header button opens Today's standups). You can hide or show the
+   sidebar card under **Settings → Plugins → Standups**. In the standups channel itself, the composer bar aligns your
+   status pill on the left and **Check in**, **Check out** and **Today** on the right.
 3. **Check in** opens a form with Today, Since last update (optional) and Blockers. **No blockers** fills in "None".
    **Post to #channel** sends your answers as one Markdown message. The dialog closes once the relay has accepted it;
    if the relay refuses it or has not answered within 12 seconds, the dialog stays open with your answers and says it
@@ -87,6 +89,13 @@ and nothing is fetched.
 
 - **Standups channel** (on the Standups page): the channel used for standups, for each community. The default is your
   joined `team-daily` channel when there is exactly one.
+- **Standups sidebar & reminders** (Settings → Plugins → Standups, stored under `enrichlayer.standups.reminders`):
+  - **Show Standups widget in left sidebar** (on by default): shows or hides the compact **Standups** card in Buzz's
+    left sidebar immediately without restarting Buzz.
+  - **Color reminders when check-in or check-out is due** (on by default): turns **Check in** orange at **10:00 AM**
+    local time and red past **12:00 PM** local time while you have not checked in today, and turns **Check out** orange
+    at **5:00 PM** local time and red past **7:00 PM** local time while you are checked in and have not checked out yet.
+    All four local times and both switches can be changed in Settings.
 
 ## Access it asks for
 
@@ -100,6 +109,7 @@ The manifest asks for no network or file access. The plugin uses these Buzz serv
 - `conversation`: to draw standup messages as cards, add the composer actions, render Markdown and show the channel on
   the page.
 - `pages`: to add the Standups page.
+- `settingsCards`: to add the Standups reminder settings card under Settings → Plugins.
 - `relay`: to list your channels, read the channel's recent posts and its members' profiles, and send your check-in
   and check-out messages.
 - `navigation`: to open the Standups page from **Today** where the panel cannot open, and to show a standup in the
@@ -110,7 +120,8 @@ The manifest asks for no network or file access. The plugin uses these Buzz serv
 ## What it stores and shares
 
 On this device it keeps the channel you chose for each community under `enrichlayer.standups.channel:<community>`,
-until you choose another. At start it records its version under `enrichlayer.plugin-version:enrichlayer.standups`,
+until you choose another, and your local check-in / check-out overdue reminder times under
+`enrichlayer.standups.reminders`. At start it records its version under `enrichlayer.plugin-version:enrichlayer.standups`,
 which EL Hub reads.
 
 Your check-ins and check-outs are ordinary Buzz messages in the chosen channel, seen by its members. The helper reads

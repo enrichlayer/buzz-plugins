@@ -170,8 +170,11 @@ export function rosterHook(ctx: HostContext, ownPosts: OwnPosts) {
     const available = managed ? panel?.rows : !pending && members && history && !history.unavailable;
     const partial = managed ? panel?.partial : history?.partial || history?.unavailable;
     // The roster's word on the viewer's check-in, for the composer (own-posts.ts), once it has rows.
-    const ready = !!available, checkedIn = !!mine?.first, onDay = day(now);
-    useEffect(() => { if (ready) ownPosts.confirm(ownKey, onDay, checkedIn); }, [ownKey, ready, checkedIn, onDay]);
+    const ready = !!available, checkedIn = !!mine?.first, checkedOut = !!mine?.last, onDay = day(now);
+    const inAt = mine?.first || undefined, outAt = mine?.last || undefined;
+    useEffect(() => {
+      if (ready) ownPosts.confirm(ownKey, onDay, checkedIn, checkedOut, inAt, outAt);
+    }, [ownKey, ready, checkedIn, checkedOut, onDay, +(inAt ?? 0), +(outAt ?? 0)]);
     return { now, rows, mine, managed, fallback, pending, panel, history, members, available, partial };
   };
 }

@@ -62,7 +62,9 @@ type RegisteredCard = Readonly<{
   component: ComponentType<{ Row: ComponentType<Record<string, unknown>> }>;
 }>;
 
-test("sidebar card: small Check in and Check out controls post and update standups from anywhere in Buzz", async () => {
+test("sidebar card: small Check in and Check out controls post and update standups from anywhere in Buzz", async (t) => {
+  localStorage.setItem("enrichlayer.standups.reminders", JSON.stringify({ enabled: false }));
+  t.after(() => localStorage.clear());
   const sent: string[][] = [];
   const edited: string[][] = [];
   const opened: unknown[] = [];
@@ -184,4 +186,195 @@ test("sidebar card: small Check in and Check out controls post and update standu
   assert.equal(opened.length, 1);
 
   await view.unmount();
+});
+
+test("reminders, status & Settings sidebar toggle: 10am orange -> 12pm red, 5pm orange -> 7pm red, and live sidebar show/hide", async (t) => {
+  localStorage.clear();
+  const { Context, Service } = await import("@deepseek-ai/cordis");
+
+  class FakeSidebarSections extends Service {
+    cards: RegisteredCard[] = [];
+    constructor(root: InstanceType<typeof Context>) {
+      super(root, "sidebarSections");
+    }
+    registerCard(card: RegisteredCard) {
+      this.ctx.effect(() => {
+        this.cards = [...this.cards, card];
+        return () => {
+          this.cards = this.cards.filter((c) => c !== card);
+        };
+      });
+    }
+  }
+
+  let currentNow = new Date(2026, 11, 12, 9, 15, 0);
+  const RealDate = Date;
+  class MockDate extends RealDate {
+    constructor(...args: unknown[]) {
+      if (args.length === 0) super(currentNow.getTime());
+      else super(...(args as [number]));
+    }
+    static override now() {
+      return currentNow.getTime();
+    }
+  }
+  globalThis.Date = MockDate as DateConstructor;
+  t.after(() => { globalThis.Date = RealDate; localStorage.clear(); });
+
+  const channels = { channels: [{ id: DAILY, name: "team-daily", members: ["pk-coop"] }] };
+  let events: Readonly<{ id: string; pubkey: string; kind: number; created_at: number; content: string; tags: readonly (readonly string[])[] }>[] = [];
+  const session = {
+    viewer: "pk-coop",
+    channels: { list: () => channels, subscribeList: subscribe, ensureList() {} },
+    profiles: { subscribe, snapshot: () => new Map() },
+    read: async () => events,
+    messages: {
+      send: (channelId: string, content: string) => {
+        const id = `msg-${events.length + 1}`;
+        events = [...events, { id, pubkey: "pk-coop", kind: 9, created_at: Math.floor(Date.now() / 1000), content, tags: [["h", channelId]] }];
+        return id;
+      },
+    },
+    subscribeIncoming: () => () => {},
+  };
+  const connection = { status: "ready", scope: "wss://relay.test:pk-coop", session };
+
+  const Switch = (props: Readonly<{ label: string; checked: boolean; onCheckedChange: (checked: boolean) => void }>) =>
+    h("button", {
+      type: "button",
+      role: "switch",
+      "aria-label": props.label,
+      "aria-checked": String(props.checked),
+      onClick: () => props.onCheckedChange(!props.checked),
+    }, props.label);
+  const Field = (props: Readonly<{ label: string; children?: ReactNode }>) =>
+    h("label", { "data-field": props.label }, props.label, props.children);
+  const Input = (props: Readonly<{ value: string; disabled?: boolean; onValueChange: (v: string) => void }>) =>
+    h("input", { value: props.value, disabled: props.disabled, onChange: (e: { target: { value: string } }) => props.onValueChange(e.target.value) });
+  const Button = (props: Readonly<{ children?: ReactNode; variant?: string; size?: string; disabled?: boolean; onClick?: () => void }>) =>
+    h("button", { type: "button", "data-ui-btn": "", "data-variant": props.variant, disabled: props.disabled, onClick: props.onClick }, props.children);
+
+  let settingsCard: Readonly<{ id: string; title: string; component: ComponentType }> | undefined;
+  let accessoryComponent: ComponentType<{ channelId: string; scope: string; session: unknown }> | undefined;
+
+  const root = new Context();
+  const sidebar = new FakeSidebarSections(root);
+  root.provide("ui", true);
+  root.set("ui", { Switch, Field, Input, Button });
+  root.provide("react", true);
+  root.set("react", React);
+  root.provide("conversation", true);
+  root.set("conversation", {
+    registerMessage() {},
+    registerAccessory(acc: { component: ComponentType<{ channelId: string; scope: string; session: unknown }> }) {
+      accessoryComponent = acc.component;
+    },
+    ui: { Workspace: () => null },
+  });
+  root.provide("pages", true);
+  root.set("pages", { register() {} });
+  root.provide("panels", true);
+  root.set("panels", {});
+  root.provide("relay", true);
+  root.set("relay", { subscribe, snapshot: () => connection });
+  root.provide("navigation", true);
+  root.set("navigation", { open: () => Promise.resolve({ status: "opened" }) });
+  root.provide("host", true);
+  root.set("host", {});
+  root.provide("settingsCards", true);
+  root.set("settingsCards", { register(card: { id: string; title: string; component: ComponentType }) { settingsCard = card; } });
+
+  const pluginFiber = root.plugin((ctx) => {
+    plugin.apply(ctx as unknown as Parameters<typeof plugin.apply>[0]);
+  });
+  await (pluginFiber as unknown as { await?: () => Promise<void> }).await?.();
+  await flush();
+  t.after(async () => { await pluginFiber.dispose(); });
+
+  assert.equal(sidebar.cards.length, 1);
+  assert.ok(settingsCard);
+  assert.ok(accessoryComponent);
+
+  // Mount both sidebar card and #team-daily composer accessory
+  const cardView = await mount(h(present(sidebar.cards[0]).component, { Row: () => null }));
+  const formView = await mount(h(present(accessoryComponent), { channelId: DAILY, scope: connection.scope, session }));
+  await flush();
+
+  // At 09:15 AM local: before 10:00 AM -> tone "none", neither due class applied
+  assert.equal(cardView.container.querySelector("[data-el-standups-sidebar-status]")?.getAttribute("data-el-tone"), "none");
+  assert.equal(cardView.container.querySelector("[data-el-due]"), null);
+  assert.equal(formView.container.querySelector(".el-my-status")?.textContent, "Not checked in");
+  assert.equal(formView.container.querySelector("button[data-el-due]"), null);
+
+  // Advance to 10:30 AM local -> Check in turns Orange ("orange")
+  currentNow = new Date(2026, 11, 12, 10, 30, 0);
+  await cardView.unmount();
+  await formView.unmount();
+  const card1030 = await mount(h(present(sidebar.cards[0]).component, { Row: () => null }));
+  const form1030 = await mount(h(present(accessoryComponent), { channelId: DAILY, scope: connection.scope, session }));
+  await flush();
+  assert.equal(card1030.container.querySelector("[data-el-standups-sidebar-status]")?.getAttribute("data-el-tone"), "orange");
+  assert.equal(card1030.container.querySelectorAll("[data-el-standups-sidebar-row] > div")[0]?.getAttribute("data-el-due"), "orange");
+  assert.equal(card1030.container.querySelectorAll("[data-el-standups-sidebar-row] > div")[0]?.classList.contains("el-standups-due-orange"), true);
+  assert.equal(form1030.container.querySelector(".el-my-status")?.textContent, "Not checked in · Due");
+  assert.equal(form1030.container.querySelectorAll(".el-daily-tools > button")[0]?.getAttribute("data-el-due"), "orange");
+
+  // Advance to 12:15 PM local -> Check in turns Red ("red")
+  currentNow = new Date(2026, 11, 12, 12, 15, 0);
+  await card1030.unmount();
+  await form1030.unmount();
+  const card1215 = await mount(h(present(sidebar.cards[0]).component, { Row: () => null }));
+  const form1215 = await mount(h(present(accessoryComponent), { channelId: DAILY, scope: connection.scope, session }));
+  await flush();
+  assert.equal(card1215.container.querySelector("[data-el-standups-sidebar-status]")?.getAttribute("data-el-tone"), "red");
+  assert.equal(card1215.container.querySelectorAll("[data-el-standups-sidebar-row] > div")[0]?.classList.contains("el-standups-due-red"), true);
+  assert.equal(form1215.container.querySelector(".el-my-status")?.textContent, "Not checked in · Overdue");
+  assert.equal(form1215.container.querySelectorAll(".el-daily-tools > button")[0]?.classList.contains("el-standups-due-red"), true);
+
+  // Check in at 12:15 PM -> status turns "in", Check in clears due color; advance to 17:15 (5:15 PM) -> Check out turns Orange, then 19:15 (7:15 PM) -> Red
+  events = [{
+    id: "in-1",
+    pubkey: "pk-coop",
+    kind: 9,
+    created_at: Math.floor(currentNow.getTime() / 1000),
+    content: "**Today**\nBuild Standups reminders\n\n**Blockers**\nNone",
+    tags: [["h", DAILY]],
+  }];
+  currentNow = new Date(2026, 11, 12, 17, 15, 0);
+  await card1215.unmount();
+  await form1215.unmount();
+  const card1715 = await mount(h(present(sidebar.cards[0]).component, { Row: () => null }));
+  const form1715 = await mount(h(present(accessoryComponent), { channelId: DAILY, scope: connection.scope, session }));
+  await flush();
+  assert.equal(card1715.container.querySelector("[data-el-standups-sidebar-status]")?.getAttribute("data-el-tone"), "orange");
+  assert.equal(card1715.container.querySelectorAll("[data-el-standups-sidebar-row] > div")[0]?.getAttribute("data-el-due"), null);
+  assert.equal(card1715.container.querySelectorAll("[data-el-standups-sidebar-row] > div")[1]?.getAttribute("data-el-due"), "orange");
+  assert.match(present(form1715.container.querySelector(".el-my-status")?.textContent), /^Checked in · .+ · Check out due$/);
+
+  currentNow = new Date(2026, 11, 12, 19, 15, 0);
+  await card1715.unmount();
+  await form1715.unmount();
+  const card1915 = await mount(h(present(sidebar.cards[0]).component, { Row: () => null }));
+  await flush();
+  assert.equal(card1915.container.querySelector("[data-el-standups-sidebar-status]")?.getAttribute("data-el-tone"), "red");
+  assert.equal(card1915.container.querySelectorAll("[data-el-standups-sidebar-row] > div")[1]?.classList.contains("el-standups-due-red"), true);
+  await card1915.unmount();
+
+  // Mount StandupSettingsCard and toggle "Show Standups widget in left sidebar" OFF -> removes sidebar card live; ON -> restores it
+  const settingsView = await mount(h(present(settingsCard).component));
+  const sidebarSwitch = () => present(settingsView.container.querySelector('button[role="switch"][aria-label="Show Standups widget in left sidebar"]'));
+  assert.equal(sidebarSwitch().getAttribute("aria-checked"), "true");
+  assert.equal(sidebar.cards.length, 1);
+
+  await click(sidebarSwitch());
+  await flush();
+  assert.equal(sidebarSwitch().getAttribute("aria-checked"), "false");
+  assert.equal(sidebar.cards.length, 0);
+
+  await click(sidebarSwitch());
+  await flush();
+  assert.equal(sidebarSwitch().getAttribute("aria-checked"), "true");
+  assert.equal(sidebar.cards.length, 1);
+
+  await settingsView.unmount();
 });

@@ -49,9 +49,11 @@ change and allow it.
 
 ## Settings
 
-None in Buzz's settings. The View menu holds the page's options: Include closed issues, the hidden lanes, Ask agent,
-and the Linear key (where it is stored, Move to Keychain, Remove key). The page remembers the board's scope and hidden
-lanes on this device.
+- **Settings → Plugins → Linear** (`enrichlayer.linear.sidebar.v1`): **Show 'Linear · For you' widget in left sidebar**
+  (on by default) shows or hides the `Linear · For you` card in Buzz's left sidebar immediately without restarting Buzz.
+  When turned off, changed assigned issues appear at the top of the Linear page instead.
+- **View menu** (on the Linear page): Include closed issues, hidden lanes, Ask agent, and the Linear key (where it is
+  stored, Move to Keychain, Remove key). The page remembers the board's scope and hidden lanes on this device.
 
 ## Access it asks for
 
@@ -63,6 +65,7 @@ The plugin uses these Buzz services (`inject` in `src/index.ts`):
 
 - `react`: to draw the page, the panels, the previews and the sidebar card.
 - `pages`: to add the Linear page.
+- `settingsCards`: to add the Linear sidebar widget toggle under Settings → Plugins.
 - `panels`: to open a Linear link beside a conversation, and issue tabs beside the list where Buzz has a panel
   workspace.
 - `host`: to send requests to Linear, and to start the native helper.
@@ -87,6 +90,7 @@ On this device, in localStorage:
 - `enrichlayer.linear.board-prefs.v1`: the board's scope and each scope's hidden lanes.
 - `enrichlayer.linear.last-seen.v1` and `enrichlayer.linear.caught-up-states.v1`: when you last caught up on For you,
   and your issues' states then.
+- `enrichlayer.linear.sidebar.v1`: whether the `Linear · For you` sidebar card is shown in Buzz's left sidebar.
 - `enrichlayer.linear.agent-beta.v1` and `enrichlayer.linear.agent.v1`: whether Ask agent is on for you, the agent
   you chose and the ids of its Linear thread.
 - `enrichlayer.plugin-version:enrichlayer.linear`: this plugin's version, which EL Hub reads.

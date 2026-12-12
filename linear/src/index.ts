@@ -42,4 +42,4 @@ export { applyIssueChanges, ARRIVAL_HIGHLIGHT_MS, clearSavedViews, FULL_REFRESH_
 export { BROWSE_ISSUE_LIMIT, browseConnection, browseRequest, foldSearchText, highlightParts, instantSearch, moreFromLinear, parseTeamToken, SEARCH_CACHE_MS, SEARCH_DEBOUNCE_MS } from "./search";
 export { relayMinWidth } from "./styles";
 
-export const inject = ["react", "pages", "panels", "host", "relay", "agents", "navigation", "conversation"];
+export const inject = ["react", "pages", "panels", "host", "relay", "agents", "navigation", "conversation", "settingsCards"];

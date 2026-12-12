@@ -15,6 +15,8 @@ export type ForYouChange = { kind: "new" } | { kind: "updated" } | { kind: "move
 export const LAST_SEEN_STORAGE = "enrichlayer.linear.last-seen.v1";
 /** Each assigned issue's status when the person last caught up, to tell what changed since. */
 export const CAUGHT_UP_STATES_STORAGE = "enrichlayer.linear.caught-up-states.v1";
+/** Whether the "Linear · For you" card is shown in Buzz's left sidebar (default true). */
+export const SIDEBAR_STORAGE = "enrichlayer.linear.sidebar.v1";
 /** Issues the "For you" card lists before its "N more in Linear" row. */
 export const FOR_YOU_LIMIT = 5;
 export const PLUGIN_ID = "enrichlayer.linear";
