@@ -1,20 +1,119 @@
 // Issue previews in conversations: Buzz's link preview for a Linear issue URL, the message accessory that previews
-// the issues a message names, and the preview component Standups borrows through its window slot.
-import type { ReactElement } from "react";
+// the issues a message names (right-aligned under the viewer's own sent bubbles, with an X to dismiss individual cards),
+// and the preview component Standups borrows through its window slot.
+import type { ComponentType, KeyboardEvent, ReactElement } from "react";
 import { addToGroup } from "./collections";
+import { HIDDEN_PREVIEWS_STORAGE } from "./for-you";
 import type { AccessoryProps } from "./host-ui";
 import { QUERIES } from "./queries";
 import { createQuietChannels } from "./quiet-channels";
 import type { LinearRuntime, PreviewEntry } from "./runtime";
 import { readLinear } from "./runtime";
+import type { HostMessage, LinkPreviewProps, PluginButtonProps } from "./standard/host";
+import { fieldOf, list } from "./standard/json";
 import { linearIssueReferenceFromUrl, linearMessageReferences } from "./standard/linear-links";
-import type { HostMessage, LinkPreviewProps } from "./standard/host";
 import type { IssuePreviewProps } from "./standard/shared-slots";
 import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY } from "./standard/shared-slots";
+import { readStoredJson, writeStored } from "./standard/storage";
 import type { IssuePreviewData } from "./types";
 
 /** A message accessory's props, its message with the fields Buzz sends that the SDK does not list. */
 type MessagePreviewProps = Omit<AccessoryProps, "message"> & { message?: HostMessage };
+
+/** A link preview's props with Buzz's optional `dismiss` action (LinkPreviewProps.dismiss in contracts.ts). */
+type DismissableLinkPreviewProps = LinkPreviewProps & Readonly<{ dismiss?: (() => Promise<void>) | undefined }>;
+
+type PreviewClose = Readonly<{
+  label: "Remove preview for everyone" | "Hide preview";
+  run(): void;
+}>;
+
+const MAX_HIDDEN_PREVIEWS = 500;
+const MAX_HIDDEN_CHARS = 32_000;
+const MAX_KEY_PART = 512;
+const isKeyPart = (v: unknown): v is string => typeof v === "string" && v.length <= MAX_KEY_PART;
+const hiddenKey = (scope: string, messageId: string, target: string) => JSON.stringify([scope, messageId, target]);
+
+function readHiddenPreviewKeys(): Set<string> {
+  const saved = readStoredJson(HIDDEN_PREVIEWS_STORAGE);
+  const keys = new Set<string>();
+  if (fieldOf(saved, "v") !== 1) return keys;
+  for (const entry of list(fieldOf(saved, "cards"))) {
+    if (!Array.isArray(entry) || entry.length !== 3 || !entry.every(isKeyPart) || !entry[1] || !entry[2]) continue;
+    const k = hiddenKey(entry[0], entry[1], entry[2]);
+    keys.delete(k);
+    keys.add(k);
+  }
+  for (const oldest of keys) {
+    if (keys.size <= MAX_HIDDEN_PREVIEWS) break;
+    keys.delete(oldest);
+  }
+  return keys;
+}
+
+function writeHiddenPreviewKeys(keys: Set<string>): boolean {
+  for (;;) {
+    const raw = '{"v":1,"cards":[' + [...keys].join(",") + "]}";
+    const oldest = keys.values().next();
+    if (raw.length > MAX_HIDDEN_CHARS && !oldest.done) {
+      keys.delete(oldest.value);
+      continue;
+    }
+    return writeStored(HIDDEN_PREVIEWS_STORAGE, raw);
+  }
+}
+
+function createHiddenPreviews() {
+  let keys = readHiddenPreviewKeys();
+  let version = 0;
+  let stored = true;
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    version++;
+    for (const fn of [...listeners]) fn();
+  };
+  const onStorage = (event: Event) => {
+    const key = fieldOf(event, "key");
+    if (key !== null && key !== HIDDEN_PREVIEWS_STORAGE) return;
+    if (stored) keys = readHiddenPreviewKeys();
+    notify();
+  };
+  return {
+    version: () => version,
+    has(scope: string, messageId: string, target: string): boolean {
+      if (!listeners.size && stored) keys = readHiddenPreviewKeys();
+      return keys.has(hiddenKey(scope, messageId, target));
+    },
+    hide(scope: string, messageId: string, target: string) {
+      if (!isKeyPart(scope) || !isKeyPart(messageId) || !isKeyPart(target) || !messageId || !target) return;
+      if (stored) keys = readHiddenPreviewKeys();
+      const k = hiddenKey(scope, messageId, target);
+      keys.delete(k);
+      keys.add(k);
+      for (const oldest of keys) {
+        if (keys.size <= MAX_HIDDEN_PREVIEWS) break;
+        keys.delete(oldest);
+      }
+      if (!writeHiddenPreviewKeys(keys)) stored = false;
+      notify();
+    },
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      if (listeners.size === 1 && typeof window?.addEventListener === "function") {
+        window.addEventListener("storage", onStorage);
+      }
+      return () => {
+        listeners.delete(fn);
+        if (!listeners.size && typeof window?.removeEventListener === "function") {
+          window.removeEventListener("storage", onStorage);
+        }
+      };
+    },
+  };
+}
+
+const hasButtonUi = (ui: unknown): ui is Readonly<{ Button: ComponentType<PluginButtonProps> }> =>
+  typeof fieldOf(ui, "Button") === "function";
 
 // Visible messages often repeat one issue. Keep these reads local to this plugin
 // activation and credential, and avoid flooding Linear when a channel opens.
@@ -61,12 +160,64 @@ function acquirePreview(rt: LinearRuntime, id: string, revision: number) {
 export function registerPreviews(rt: LinearRuntime): void {
   const { ctx, React, h, auth } = rt;
   const { useEffect, useState } = React;
+  const hidden = createHiddenPreviews();
+  ctx.effect?.(() => hidden.subscribe(() => {}));
 
   const subscribePreviewKey = (listener: () => void) => {
     rt.keyListeners.add(listener);
     return () => rt.keyListeners.delete(listener);
   };
-  function IssuePreview({ id, workspaces, open }: IssuePreviewProps) {
+
+  function withClose(close: PreviewClose | undefined, card: ReactElement): ReactElement {
+    if (!close) return card;
+    let ui: unknown;
+    try { ui = ctx.reflect?.get?.("ui"); } catch { ui = undefined; }
+    const xIcon = h("svg", {
+      viewBox: "0 0 24 24",
+      width: "16",
+      height: "16",
+      fill: "none",
+      stroke: "currentColor",
+      strokeWidth: 2,
+      strokeLinecap: "round",
+      strokeLinejoin: "round",
+      "aria-hidden": "true",
+      focusable: "false",
+    }, h("path", { d: "M18 6l-12 12" }), h("path", { d: "M6 6l12 12" }));
+    const run = () => close.run();
+    return h("span", { className: "el-linear-preview-dismissable" },
+      card,
+      h("span", { className: "el-linear-preview-close" },
+        hasButtonUi(ui)
+          ? h(ui.Button, {
+              variant: "ghost",
+              size: "sm",
+              "aria-label": close.label,
+              title: close.label,
+              onClick: run,
+            }, xIcon)
+          : h("span", {
+              role: "button",
+              tabIndex: 0,
+              className: "el-linear-preview-close-btn",
+              "aria-label": close.label,
+              title: close.label,
+              onClick: (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                run();
+              },
+              onKeyDown: (event: KeyboardEvent<HTMLSpanElement>) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  run();
+                }
+              },
+            }, xIcon)));
+  }
+
+  function IssuePreview({ id, workspaces, open, close }: IssuePreviewProps & { close?: PreviewClose | undefined }) {
     const revision = React.useSyncExternalStore(subscribePreviewKey, () => auth.revision);
     const [result, setResult] = useState<{ id: string; revision: number; issue: IssuePreviewData | null } | null>(null);
     useEffect(() => {
@@ -81,7 +232,7 @@ export function registerPreviews(rt: LinearRuntime): void {
     // No issue has no target (its url is undefined): !issue only tells TypeScript so.
     if (!target || !issue || target.id !== id || issue.identifier?.toUpperCase() !== id || !issue.title ||
         !(workspaces.includes(null) || workspaces.includes(target.workspace))) return null;
-    return h("a", {
+    const card = h("a", {
       href: issue.url, target: "_blank", rel: "noopener noreferrer", "data-el-linear-preview": "",
       onClick: event => {
         event.stopPropagation();
@@ -92,6 +243,7 @@ export function registerPreviews(rt: LinearRuntime): void {
       issue.state?.name && h("span", { "data-el-badge": issue.state.type === "completed" ? "success" : "outline" }, issue.state.name)),
     h("strong", null, issue.title),
     issue.assignee?.displayName && h("small", null, issue.assignee.displayName));
+    return withClose(close, card);
   }
 
   const conversation = ctx.conversation;
@@ -121,17 +273,39 @@ export function registerPreviews(rt: LinearRuntime): void {
       notify();
     };
   });
+
+  const currentRelayScope = () => {
+    try {
+      const snap = ctx.relay?.snapshot?.();
+      return typeof fieldOf(snap, "scope") === "string" ? String(fieldOf(snap, "scope")) : "";
+    } catch {
+      return "";
+    }
+  };
+
   // The team's quiet channels (quiet-channels.ts): no preview cards there.
   const quiet = createQuietChannels(rt);
-  function LinearLinkPreview({ url, open }: LinkPreviewProps) {
+  function LinearLinkPreview({ url, messageId, open, dismiss }: DismissableLinkPreviewProps) {
     // Buzz tells a link preview only its message id, so the conversation this window shows decides.
     const quietHere = React.useSyncExternalStore(quiet.subscribe, quiet.here);
+    React.useSyncExternalStore(hidden.subscribe, hidden.version);
     const reference = linearIssueReferenceFromUrl(url);
-    return !quietHere && reference && h(IssuePreview, { id: reference.id, workspaces: [reference.workspace], open: () => Boolean(open?.()) });
+    if (quietHere || !reference) return null;
+    const scope = currentRelayScope();
+    if (messageId !== undefined && hidden.has(scope, messageId, reference.id)) return null;
+    const hide = () => { if (messageId !== undefined) hidden.hide(scope, messageId, reference.id); };
+    const close: PreviewClose | undefined = messageId !== undefined
+      ? (typeof dismiss === "function"
+          ? { label: "Remove preview for everyone", run: () => { dismiss().catch(hide); } }
+          : { label: "Hide preview", run: hide })
+      : undefined;
+    return h(IssuePreview, { id: reference.id, workspaces: [reference.workspace], open: () => Boolean(open?.()), close });
   }
-  function LinearMessagePreview({ message, open }: MessagePreviewProps) {
+
+  function LinearMessagePreview({ message, session, scope = "", open }: MessagePreviewProps) {
     const [expandedMessage, setExpandedMessage] = useState<string | null>(null);
     React.useSyncExternalStore(subscribePreviewKey, () => auth.revision);
+    React.useSyncExternalStore(hidden.subscribe, hidden.version);
     // Standups' claim on the message, read safely: a claim that throws leaves the message unclaimed.
     const owned = React.useSyncExternalStore(subscribe, () => {
       try { return !!(message && window[CLAIMS_KEY]?.(message)); } catch { return false; }
@@ -143,23 +317,35 @@ export function registerPreviews(rt: LinearRuntime): void {
     const refs = linearMessageReferences(message.forward?.note ?? message.content);
     const groups = new Map<string, (string | null)[]>();
     for (const { id, workspace } of refs) addToGroup(groups, id, workspace);
+    const msgId = typeof message.id === "string" ? message.id : "";
     const previews: ReactElement[] = [];
     for (const [id, workspaces] of groups) {
       // An explicit link disambiguates the workspace, even if its key is repeated
       // in prose. Current Buzz owns the URL card, including its fold and opt-outs.
       const explicit = workspaces.filter(Boolean);
       if (conversation.registerLinkPreview && explicit.length) continue;
-      previews.push(h(IssuePreview, { key: id, id, workspaces: explicit.length ? explicit : [null], open }));
+      if (msgId && hidden.has(scope, msgId, id)) continue;
+      const close: PreviewClose | undefined = msgId
+        ? { label: "Hide preview", run: () => hidden.hide(scope, msgId, id) }
+        : undefined;
+      previews.push(h(IssuePreview, { key: id, id, workspaces: explicit.length ? explicit : [null], open, close }));
     }
     if (!previews.length) return null;
+    const viewer = typeof fieldOf(session, "viewer") === "string" ? String(fieldOf(session, "viewer")) : "";
+    const isOwn = Boolean(viewer && message.authorId === viewer && !message.workflowOwnerId);
     const identity = message.id ?? message.content;
     const expanded = expandedMessage === identity;
-    const hidden = previews.length - 3;
-    return h(React.Fragment, null, ...(expanded ? previews : previews.slice(0, 3)),
-      hidden > 0 && h("button", { key: "toggle", type: "button", "data-el-button": "", "aria-expanded": expanded,
+    const moreCount = previews.length - 3;
+    return h("div", {
+      className: "el-linear-message-previews",
+      "data-el-own": isOwn ? "" : undefined,
+    },
+      ...(expanded ? previews : previews.slice(0, 3)),
+      moreCount > 0 && h("button", { key: "toggle", type: "button", "data-el-button": "", "aria-expanded": expanded,
         onClick: () => setExpandedMessage(expanded ? null : identity) },
-        expanded ? "Show fewer issues" : `Show ${hidden} more ${hidden === 1 ? "issue" : "issues"}`));
+        expanded ? "Show fewer issues" : `Show ${moreCount} more ${moreCount === 1 ? "issue" : "issues"}`));
   }
+
   conversation?.registerLinkPreview?.({
     id: "linear-issue", title: "Linear issue", matches: url => Boolean(linearIssueReferenceFromUrl(url)),
     component: LinearLinkPreview,

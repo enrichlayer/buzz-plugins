@@ -7706,8 +7706,8 @@ ${R} [data-el-linear] [data-el-page-title] { font-family: inherit; color: var(--
 ${R} [data-el-linear] [data-el-section-title] { font-family: inherit; font-size: var(--text-caption, .75rem) !important; line-height: var(--text-caption--line-height, 1.3333); font-weight: var(--type-weight-semibold, 500); letter-spacing: normal; text-transform: none; color: var(--text-subtle, #525252); margin: 0; }
 ${R} [data-el-linear] h1:not([data-el-page-title]) { font-size: var(--text-heading-sm, 1.25rem) !important; font-weight: var(--type-weight-semibold, 500); letter-spacing: -.01em; }
 ${R} [data-el-linear] .el-count, ${R} a[data-el-linear-preview] [data-el-badge] { display: inline-flex; align-items: center; min-height: 1.25rem; box-sizing: border-box; padding: var(--space-half, .125rem) var(--space-1h, .375rem); border: 0; border-radius: var(--radius-pill, 9999px); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font: inherit; font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333); font-weight: var(--type-weight-semibold, 500); text-transform: none; letter-spacing: normal; white-space: nowrap; }
-${R} a[data-el-linear-preview] ~ [data-el-button] { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-control-sm, 2rem); padding: 0 var(--space-4, 1rem); border: 0; border-radius: var(--radius-capsule, 2.125rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-standard, #0f0f0f); font: inherit; font-size: var(--text-body-sm, .875rem); font-weight: var(--type-weight-semibold, 500); cursor: pointer; }
-${R} a[data-el-linear-preview] ~ [data-el-button]:hover { background: var(--affordance-subtle-hover, #f1f1f2); }
+${R} :is(a[data-el-linear-preview], .el-linear-preview-dismissable) ~ [data-el-button] { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-control-sm, 2rem); padding: 0 var(--space-4, 1rem); border: 0; border-radius: var(--radius-capsule, 2.125rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-standard, #0f0f0f); font: inherit; font-size: var(--text-body-sm, .875rem); font-weight: var(--type-weight-semibold, 500); cursor: pointer; }
+${R} :is(a[data-el-linear-preview], .el-linear-preview-dismissable) ~ [data-el-button]:hover { background: var(--affordance-subtle-hover, #f1f1f2); }
 /* Primary action: .buzz-button[data-variant="prominent"]. */
 ${R} [data-el-linear] .el-primary { background: var(--affordance-prominent, #0f0f0f) !important; color: var(--text-on-prominent, #fff) !important; font-weight: var(--type-weight-semibold, 500); }
 ${R} [data-el-linear] .el-primary:hover:not(:disabled) { background: var(--affordance-prominent, #0f0f0f) !important; opacity: .88; }
@@ -7836,7 +7836,16 @@ ${R} a[data-el-linear-preview] small { font-size: var(--text-caption, .75rem); l
 ${R} a[data-el-linear-preview] strong { font-weight: var(--type-weight-semibold, 500); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 ${R} a[data-el-linear-preview] .el-preview-heading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1, .25rem) var(--space-2, .5rem); }
 ${R} a[data-el-linear-preview] [data-el-badge] { align-self: center; min-height: 0; padding: 0 var(--space-1h, .375rem); background: var(--surface-panel, #fff); font-weight: var(--type-weight-semibold, 500); }
-@media (prefers-reduced-motion: reduce) { ${R} :is([data-el-linear], a[data-el-linear-preview]), ${R} :is([data-el-linear], a[data-el-linear-preview]) * { transition: none !important; } }
+.el-linear-message-previews { display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-width: 0; }
+html:not([data-message-density="compact"]) .el-linear-message-previews[data-el-own] { align-items: flex-end; }
+.el-linear-preview-dismissable { position: relative; display: flex; flex-direction: column; width: 32.5rem; max-width: 100%; min-width: 0; }
+${R} .el-linear-preview-dismissable > a[data-el-linear-preview] { width: 100%; padding-inline-end: 2.25rem; }
+.el-linear-preview-close { position: absolute; top: var(--space-1h, .375rem); inset-inline-end: var(--space-1h, .375rem); display: inline-flex; border-radius: var(--radius-pill, 9999px); background: var(--affordance-subtle, #f5f5f6); opacity: 0; transition: opacity var(--duration-state, 150ms) var(--easing-state, ease); }
+.el-linear-preview-dismissable:hover .el-linear-preview-close, .el-linear-preview-dismissable:focus-within .el-linear-preview-close { opacity: 1; }
+.el-linear-preview-close-btn { display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; padding: 0; border: 0; border-radius: var(--radius-pill, 9999px); background: transparent; color: var(--text-subtle, #525252); cursor: pointer; }
+.el-linear-preview-close-btn:hover { background: var(--affordance-subtle-hover, #f1f1f2); }
+.el-linear-preview-close-btn:focus-visible { outline: 2px solid var(--border-focus, #000); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { ${R} :is([data-el-linear], a[data-el-linear-preview]), ${R} :is([data-el-linear], a[data-el-linear-preview]) *, .el-linear-preview-close { transition: none !important; } }
 `;
 var AGENT_CSS = `
 ${R} [data-el-linear] .el-agent-toggle { display:inline-flex; align-items:center; gap:var(--space-2, .5rem); min-width:0; }
@@ -8219,6 +8228,8 @@ var LAST_SEEN_STORAGE = "enrichlayer.linear.last-seen.v1";
 var CAUGHT_UP_STATES_STORAGE = "enrichlayer.linear.caught-up-states.v1";
 /** Whether the "Linear · For you" card is shown in Buzz's left sidebar (default true). */
 var SIDEBAR_STORAGE = "enrichlayer.linear.sidebar.v1";
+/** Issue preview cards hidden by the viewer on this device, keyed by [scope, messageId, issueId]. */
+var HIDDEN_PREVIEWS_STORAGE = "enrichlayer.linear.hidden-previews.v1";
 /** Issues the "For you" card lists before its "N more in Linear" row. */
 var FOR_YOU_LIMIT = 5;
 var PLUGIN_ID = "enrichlayer.linear";
@@ -10831,6 +10842,87 @@ function createQuietChannels(rt) {
 	};
 }
 // src/previews.ts
+var MAX_HIDDEN_PREVIEWS = 500;
+var MAX_HIDDEN_CHARS = 32e3;
+var MAX_KEY_PART = 512;
+var isKeyPart = (v) => typeof v === "string" && v.length <= MAX_KEY_PART;
+var hiddenKey = (scope, messageId, target) => JSON.stringify([
+	scope,
+	messageId,
+	target
+]);
+function readHiddenPreviewKeys() {
+	const saved = readStoredJson(HIDDEN_PREVIEWS_STORAGE);
+	const keys = /* @__PURE__ */ new Set();
+	if (fieldOf(saved, "v") !== 1) return keys;
+	for (const entry of list(fieldOf(saved, "cards"))) {
+		if (!Array.isArray(entry) || entry.length !== 3 || !entry.every(isKeyPart) || !entry[1] || !entry[2]) continue;
+		const k = hiddenKey(entry[0], entry[1], entry[2]);
+		keys.delete(k);
+		keys.add(k);
+	}
+	for (const oldest of keys) {
+		if (keys.size <= MAX_HIDDEN_PREVIEWS) break;
+		keys.delete(oldest);
+	}
+	return keys;
+}
+function writeHiddenPreviewKeys(keys) {
+	for (;;) {
+		const raw = "{\"v\":1,\"cards\":[" + [...keys].join(",") + "]}";
+		const oldest = keys.values().next();
+		if (raw.length > MAX_HIDDEN_CHARS && !oldest.done) {
+			keys.delete(oldest.value);
+			continue;
+		}
+		return writeStored(HIDDEN_PREVIEWS_STORAGE, raw);
+	}
+}
+function createHiddenPreviews() {
+	let keys = readHiddenPreviewKeys();
+	let version = 0;
+	let stored = true;
+	const listeners = /* @__PURE__ */ new Set();
+	const notify = () => {
+		version++;
+		for (const fn of [...listeners]) fn();
+	};
+	const onStorage = (event) => {
+		const key = fieldOf(event, "key");
+		if (key !== null && key !== "enrichlayer.linear.hidden-previews.v1") return;
+		if (stored) keys = readHiddenPreviewKeys();
+		notify();
+	};
+	return {
+		version: () => version,
+		has(scope, messageId, target) {
+			if (!listeners.size && stored) keys = readHiddenPreviewKeys();
+			return keys.has(hiddenKey(scope, messageId, target));
+		},
+		hide(scope, messageId, target) {
+			if (!isKeyPart(scope) || !isKeyPart(messageId) || !isKeyPart(target) || !messageId || !target) return;
+			if (stored) keys = readHiddenPreviewKeys();
+			const k = hiddenKey(scope, messageId, target);
+			keys.delete(k);
+			keys.add(k);
+			for (const oldest of keys) {
+				if (keys.size <= MAX_HIDDEN_PREVIEWS) break;
+				keys.delete(oldest);
+			}
+			if (!writeHiddenPreviewKeys(keys)) stored = false;
+			notify();
+		},
+		subscribe(fn) {
+			listeners.add(fn);
+			if (listeners.size === 1 && typeof window?.addEventListener === "function") window.addEventListener("storage", onStorage);
+			return () => {
+				listeners.delete(fn);
+				if (!listeners.size && typeof window?.removeEventListener === "function") window.removeEventListener("storage", onStorage);
+			};
+		}
+	};
+}
+var hasButtonUi = (ui) => typeof fieldOf(ui, "Button") === "function";
 function acquirePreview(rt, id, revision) {
 	const previews = rt.previews;
 	const previewCache = previews.cache;
@@ -10874,11 +10966,60 @@ function acquirePreview(rt, id, revision) {
 function registerPreviews(rt) {
 	const { ctx, React, h, auth } = rt;
 	const { useEffect, useState } = React;
+	const hidden = createHiddenPreviews();
+	ctx.effect?.(() => hidden.subscribe(() => {}));
 	const subscribePreviewKey = (listener) => {
 		rt.keyListeners.add(listener);
 		return () => rt.keyListeners.delete(listener);
 	};
-	function IssuePreview({ id, workspaces, open }) {
+	function withClose(close, card) {
+		if (!close) return card;
+		let ui;
+		try {
+			ui = ctx.reflect?.get?.("ui");
+		} catch {
+			ui = void 0;
+		}
+		const xIcon = h("svg", {
+			viewBox: "0 0 24 24",
+			width: "16",
+			height: "16",
+			fill: "none",
+			stroke: "currentColor",
+			strokeWidth: 2,
+			strokeLinecap: "round",
+			strokeLinejoin: "round",
+			"aria-hidden": "true",
+			focusable: "false"
+		}, h("path", { d: "M18 6l-12 12" }), h("path", { d: "M6 6l12 12" }));
+		const run = () => close.run();
+		return h("span", { className: "el-linear-preview-dismissable" }, card, h("span", { className: "el-linear-preview-close" }, hasButtonUi(ui) ? h(ui.Button, {
+			variant: "ghost",
+			size: "sm",
+			"aria-label": close.label,
+			title: close.label,
+			onClick: run
+		}, xIcon) : h("span", {
+			role: "button",
+			tabIndex: 0,
+			className: "el-linear-preview-close-btn",
+			"aria-label": close.label,
+			title: close.label,
+			onClick: (event) => {
+				event.preventDefault();
+				event.stopPropagation();
+				run();
+			},
+			onKeyDown: (event) => {
+				if (event.key === "Enter" || event.key === " ") {
+					event.preventDefault();
+					event.stopPropagation();
+					run();
+				}
+			}
+		}, xIcon)));
+	}
+	function IssuePreview({ id, workspaces, open, close }) {
 		const revision = React.useSyncExternalStore(subscribePreviewKey, () => auth.revision);
 		const [result, setResult] = useState(null);
 		useEffect(() => {
@@ -10900,7 +11041,7 @@ function registerPreviews(rt) {
 		const issue = result?.id === id && result.revision === revision ? result.issue : null;
 		const target = linearIssueReferenceFromUrl(issue?.url);
 		if (!target || !issue || target.id !== id || issue.identifier?.toUpperCase() !== id || !issue.title || !(workspaces.includes(null) || workspaces.includes(target.workspace))) return null;
-		return h("a", {
+		return withClose(close, h("a", {
 			href: issue.url,
 			target: "_blank",
 			rel: "noopener noreferrer",
@@ -10909,7 +11050,7 @@ function registerPreviews(rt) {
 				event.stopPropagation();
 				if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && open?.(issue.url)) event.preventDefault();
 			}
-		}, h("span", { className: "el-preview-heading" }, h("small", null, id), issue.state?.name && h("span", { "data-el-badge": issue.state.type === "completed" ? "success" : "outline" }, issue.state.name)), h("strong", null, issue.title), issue.assignee?.displayName && h("small", null, issue.assignee.displayName));
+		}, h("span", { className: "el-preview-heading" }, h("small", null, id), issue.state?.name && h("span", { "data-el-badge": issue.state.type === "completed" ? "success" : "outline" }, issue.state.name)), h("strong", null, issue.title), issue.assignee?.displayName && h("small", null, issue.assignee.displayName)));
 	}
 	const conversation = ctx.conversation;
 	const notify = () => window.dispatchEvent(new window.Event(INTEGRATION_CHANGED));
@@ -10934,19 +11075,45 @@ function registerPreviews(rt) {
 			notify();
 		};
 	});
+	const currentRelayScope = () => {
+		try {
+			const snap = ctx.relay?.snapshot?.();
+			return typeof fieldOf(snap, "scope") === "string" ? String(fieldOf(snap, "scope")) : "";
+		} catch {
+			return "";
+		}
+	};
 	const quiet = createQuietChannels(rt);
-	function LinearLinkPreview({ url, open }) {
+	function LinearLinkPreview({ url, messageId, open, dismiss }) {
 		const quietHere = React.useSyncExternalStore(quiet.subscribe, quiet.here);
+		React.useSyncExternalStore(hidden.subscribe, hidden.version);
 		const reference = linearIssueReferenceFromUrl(url);
-		return !quietHere && reference && h(IssuePreview, {
+		if (quietHere || !reference) return null;
+		const scope = currentRelayScope();
+		if (messageId !== void 0 && hidden.has(scope, messageId, reference.id)) return null;
+		const hide = () => {
+			if (messageId !== void 0) hidden.hide(scope, messageId, reference.id);
+		};
+		const close = messageId !== void 0 ? typeof dismiss === "function" ? {
+			label: "Remove preview for everyone",
+			run: () => {
+				dismiss().catch(hide);
+			}
+		} : {
+			label: "Hide preview",
+			run: hide
+		} : void 0;
+		return h(IssuePreview, {
 			id: reference.id,
 			workspaces: [reference.workspace],
-			open: () => Boolean(open?.())
+			open: () => Boolean(open?.()),
+			close
 		});
 	}
-	function LinearMessagePreview({ message, open }) {
+	function LinearMessagePreview({ message, session, scope = "", open }) {
 		const [expandedMessage, setExpandedMessage] = useState(null);
 		React.useSyncExternalStore(subscribePreviewKey, () => auth.revision);
+		React.useSyncExternalStore(hidden.subscribe, hidden.version);
 		const owned = React.useSyncExternalStore(subscribe, () => {
 			try {
 				return !!(message && window[CLAIMS_KEY]?.(message));
@@ -10959,28 +11126,40 @@ function registerPreviews(rt) {
 		const refs = linearMessageReferences(message.forward?.note ?? message.content);
 		const groups = /* @__PURE__ */ new Map();
 		for (const { id, workspace } of refs) addToGroup(groups, id, workspace);
+		const msgId = typeof message.id === "string" ? message.id : "";
 		const previews = [];
 		for (const [id, workspaces] of groups) {
 			const explicit = workspaces.filter(Boolean);
 			if (conversation.registerLinkPreview && explicit.length) continue;
+			if (msgId && hidden.has(scope, msgId, id)) continue;
+			const close = msgId ? {
+				label: "Hide preview",
+				run: () => hidden.hide(scope, msgId, id)
+			} : void 0;
 			previews.push(h(IssuePreview, {
 				key: id,
 				id,
 				workspaces: explicit.length ? explicit : [null],
-				open
+				open,
+				close
 			}));
 		}
 		if (!previews.length) return null;
+		const viewer = typeof fieldOf(session, "viewer") === "string" ? String(fieldOf(session, "viewer")) : "";
+		const isOwn = Boolean(viewer && message.authorId === viewer && !message.workflowOwnerId);
 		const identity = message.id ?? message.content;
 		const expanded = expandedMessage === identity;
-		const hidden = previews.length - 3;
-		return h(React.Fragment, null, ...expanded ? previews : previews.slice(0, 3), hidden > 0 && h("button", {
+		const moreCount = previews.length - 3;
+		return h("div", {
+			className: "el-linear-message-previews",
+			"data-el-own": isOwn ? "" : void 0
+		}, ...expanded ? previews : previews.slice(0, 3), moreCount > 0 && h("button", {
 			key: "toggle",
 			type: "button",
 			"data-el-button": "",
 			"aria-expanded": expanded,
 			onClick: () => setExpandedMessage(expanded ? null : identity)
-		}, expanded ? "Show fewer issues" : `Show ${hidden} more ${hidden === 1 ? "issue" : "issues"}`));
+		}, expanded ? "Show fewer issues" : `Show ${moreCount} more ${moreCount === 1 ? "issue" : "issues"}`));
 	}
 	conversation?.registerLinkPreview?.({
 		id: "linear-issue",

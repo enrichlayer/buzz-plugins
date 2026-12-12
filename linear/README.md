@@ -93,6 +93,8 @@ On this device, in localStorage:
 - `enrichlayer.linear.last-seen.v1` and `enrichlayer.linear.caught-up-states.v1`: when you last caught up on For you,
   and your issues' states then.
 - `enrichlayer.linear.sidebar.v1`: whether the `Linear · For you` sidebar card is shown in Buzz's left sidebar.
+- `enrichlayer.linear.hidden-previews.v1`: issue preview cards you dismissed with `×` on this device, keyed by community,
+  message and issue key (up to 500 entries).
 - `enrichlayer.linear.agent-beta.v1` and `enrichlayer.linear.agent.v1`: whether Ask agent is on for you, the agent
   you chose and the ids of its Linear thread.
 - `enrichlayer.plugin-version:enrichlayer.linear`: this plugin's version, which EL Hub reads.

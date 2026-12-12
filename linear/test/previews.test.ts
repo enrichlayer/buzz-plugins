@@ -13,7 +13,22 @@ import * as plugin from "./plugin.ts";
 const h = React.createElement;
 
 /** A message accessory as the test registers and draws it. */
-type Accessory = Readonly<{ component: ComponentType<{ message: Readonly<{ id: string; channelId: string; content: string }>; open(): boolean }> }>;
+type Accessory = Readonly<{
+  component: ComponentType<{
+    message: Readonly<{ id: string; channelId: string; authorId?: string; workflowOwnerId?: string; content: string }>;
+    session?: Readonly<{ viewer?: string }>;
+    scope?: string;
+    open(): boolean;
+  }>;
+}>;
+type LinkPreview = Readonly<{
+  component: ComponentType<{
+    url: string;
+    messageId?: string;
+    open(): boolean;
+    dismiss?: () => Promise<void>;
+  }>;
+}>;
 
 /** Activates the plugin with a Linear key on a fake Buzz whose conversation service is `conversation`. */
 function harness(t: TestContext, { key, conversation }: { key: string; conversation: object }) {
@@ -62,4 +77,66 @@ test("the message accessory previews no issue linked as <url>, Buzz's opt-out fr
   for (let i = 0; i < 10; i++) await React.act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   assert.equal(present(document.querySelector("#angle")).childElementCount, 0);
   assert.equal(document.querySelector("#bare a[data-el-linear-preview]")?.textContent, "GRO-16TodoPreview of GRO-16");
+});
+
+test("own sent messages right-align issue mention previews (data-el-own) and each card can be dismissed with X", async (t) => {
+  const accessories: Accessory[] = [];
+  const linkPreviews: LinkPreview[] = [];
+  const { render } = harness(t, {
+    key: "lin_api_test",
+    conversation: {
+      registerAccessory: (value: Accessory) => accessories.push(value),
+      registerLinkPreview: (value: LinkPreview) => linkPreviews.push(value),
+    },
+  });
+  const Accessory = present(accessories[0]).component;
+  const LinkCard = present(linkPreviews[0]).component;
+
+  await render(h(React.Fragment, null,
+    h("div", { id: "own" }, h(Accessory, {
+      session: { viewer: "pk-coop" },
+      scope: "wss://relay.test:pk-coop",
+      message: { id: "m-own", channelId: "c", authorId: "pk-coop", content: "Review of GRO-1523 and GRO-1511" },
+      open: () => true,
+    })),
+    h("div", { id: "other" }, h(Accessory, {
+      session: { viewer: "pk-coop" },
+      scope: "wss://relay.test:pk-coop",
+      message: { id: "m-other", channelId: "c", authorId: "pk-raizal", content: "Fixed GRO-1523" },
+      open: () => true,
+    })),
+    h("div", { id: "link" }, h(LinkCard, {
+      url: "https://linear.app/el/issue/GRO-1500/test",
+      messageId: "m-link",
+      open: () => true,
+    }))));
+  for (let i = 0; i < 10; i++) await React.act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+  // 1. Viewer's own sent message sets data-el-own="" (right-aligned in bubble mode); received message does not
+  const ownGroup = present(document.querySelector("#own .el-linear-message-previews"));
+  const otherGroup = present(document.querySelector("#other .el-linear-message-previews"));
+  assert.equal(ownGroup.hasAttribute("data-el-own"), true);
+  assert.equal(otherGroup.hasAttribute("data-el-own"), false);
+  assert.equal(ownGroup.querySelectorAll("a[data-el-linear-preview]").length, 2);
+
+  // 2. Click X on GRO-1523 -> hides only GRO-1523 on m-own, persists to localStorage, leaves GRO-1511 and m-other's GRO-1523
+  const closeBtns = [...ownGroup.querySelectorAll<HTMLElement>('[aria-label="Hide preview"]')];
+  assert.equal(closeBtns.length, 2);
+  await React.act(async () => { present(closeBtns[0]).click(); });
+
+  const remainingOwn = [...document.querySelectorAll("#own a[data-el-linear-preview]")].map((a) => a.textContent);
+  assert.deepEqual(remainingOwn, ["GRO-1511TodoPreview of GRO-1511"]);
+  assert.equal(document.querySelectorAll("#other a[data-el-linear-preview]").length, 1, "other message's GRO-1523 unaffected");
+  assert.match(present(localStorage.getItem("enrichlayer.linear.hidden-previews.v1")), /GRO-1523/);
+
+  // 3. Click X on the second card -> whole accessory collapses to empty
+  const secondClose = present(document.querySelector<HTMLElement>('#own [aria-label="Hide preview"]'));
+  await React.act(async () => { secondClose.click(); });
+  assert.equal(document.querySelector("#own .el-linear-message-previews"), null);
+
+  // 4. Link preview card also has X to hide preview
+  assert.ok(document.querySelector("#link a[data-el-linear-preview]"));
+  const linkClose = present(document.querySelector<HTMLElement>('#link [aria-label="Hide preview"]'));
+  await React.act(async () => { linkClose.click(); });
+  assert.equal(document.querySelector("#link a[data-el-linear-preview]"), null);
 });

@@ -17,6 +17,8 @@ export const LAST_SEEN_STORAGE = "enrichlayer.linear.last-seen.v1";
 export const CAUGHT_UP_STATES_STORAGE = "enrichlayer.linear.caught-up-states.v1";
 /** Whether the "Linear · For you" card is shown in Buzz's left sidebar (default true). */
 export const SIDEBAR_STORAGE = "enrichlayer.linear.sidebar.v1";
+/** Issue preview cards hidden by the viewer on this device, keyed by [scope, messageId, issueId]. */
+export const HIDDEN_PREVIEWS_STORAGE = "enrichlayer.linear.hidden-previews.v1";
 /** Issues the "For you" card lists before its "N more in Linear" row. */
 export const FOR_YOU_LIMIT = 5;
 export const PLUGIN_ID = "enrichlayer.linear";
