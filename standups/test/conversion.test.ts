@@ -216,7 +216,7 @@ test("apply: registrations, host surface, version announcement, stylesheet and o
   assert.deepEqual(Object.keys(page).sort(), ["component", "id", "layout", "title"]);
   assert.deepEqual([page.title, page.layout], ["Standups", "workspace"]);
   // Host surface read at activation.
-  assert.deepEqual([...run.keys].sort(), ["conversation", "effect", "pages", "panels", "react", "relay"]);
+  assert.deepEqual([...run.keys].sort(), ["conversation", "effect", "pages", "panels", "react", "reflect", "relay"]);
   assert.deepEqual([...run.conversationKeys].sort(), ["registerAccessory", "registerMessage", "ui"]);
 
   // Version announcement (VERSIONING.md).

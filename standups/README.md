@@ -2,15 +2,19 @@
 
 ## What it does
 
-Standups lets a team post daily check-ins and check-outs in one Buzz channel and see who has posted. A standup message
-in that channel is drawn as a card with its sections (Today, Since last update, Blockers). A Today panel beside the
-channel shows who has checked in and who has not, and a Standups page shows the team's status above the channel.
+Standups lets a team post daily check-ins and check-outs in one Buzz channel and see who has posted. A compact
+**Standups** card in Buzz's left sidebar gives quick **Check in** and **Check out** buttons from any conversation or
+page. A standup message in that channel is drawn as a card with its sections (Today, Since last update, Blockers). A
+Today panel beside the channel shows who has checked in and who has not, and a Standups page shows the team's status
+above the channel.
 
 ## How to use it
 
 1. Open **Standups** in Buzz search. If you have joined exactly one channel named `team-daily`, it is chosen for you;
    otherwise pick one under **Standups channel**.
-2. In that channel, the composer has **Check in**, **Check out** and **Today**.
+2. In Buzz's left sidebar, the compact **Standups** card has **Check in** and **Check out** so you can post or update
+   today's check-in or check-out from anywhere in Buzz (its header button opens Today's standups). In the standups
+   channel itself, the composer also has **Check in**, **Check out** and **Today**.
 3. **Check in** opens a form with Today, Since last update (optional) and Blockers. **No blockers** fills in "None".
    **Post to #channel** sends your answers as one Markdown message. The dialog closes once the relay has accepted it;
    if the relay refuses it or has not answered within 12 seconds, the dialog stays open with your answers and says it

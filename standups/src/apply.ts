@@ -16,6 +16,7 @@ import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY, TEAM_KEYS_KEY } from "./s
 import { readStored, writeStored } from "./standard/storage";
 import { CSS, FROM_LINEAR_CSS, LINK_MARK_CSS, STANDUPS_NATIVE_CSS, TODAY_PANEL_CSS, styles } from "./styles";
 import { openToday, peoplePath, registerTodayPanel } from "./today-panel";
+import { registerStandupSidebar } from "./sidebar";
 import type { CheckInStatus, HostChannel, HostContext, RelaySession } from "./types";
 import { listIncludes } from "./types";
 
@@ -112,19 +113,11 @@ export function apply(ctx: HostContext) {
         })))));
   }
 
-  const Status = React.createContext<CheckInStatus | null>(null);
-  function StandupForm({ session, scope, dailyId }: { session: RelaySession; scope: string; dailyId: string }) {
-    const status = React.useContext(Status);
-    // Checked in today: the page's roster, or this person's own delivered check-in or the roster's word (own-posts.ts).
+  const plainButton = (label: string, onClick: () => void, disabled = false, primary = false) =>
+    h("button", { type: "button", style: styles.button, className: primary ? "el-primary" : "", disabled, onClick }, label);
+
+  function useCheckInDialog({ session, scope, dailyId }: { session: RelaySession; scope: string; dailyId: string }) {
     const ownKey = ownPosts.key(scope, dailyId);
-    React.useSyncExternalStore(ownPosts.subscribe, ownPosts.version);
-    const checked = status?.id === dailyId && status.checked || ownPosts.checkedToday(ownKey, new Date());
-    const action = (label: string, hint: string, path: string, fn: () => void, primary?: boolean) => h("button", {
-      type:"button",style:styles.button,className:"el-action"+(primary?" el-primary":""),
-      disabled:busy,onClick:fn,title:hint,
-    },h("svg",{viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:1.8,
-      strokeLinecap:"round",strokeLinejoin:"round","aria-hidden":true},h("path",{d:path})),
-      h("span",null,h("strong",null,label),h("small",null,hint)));
     const channelName = dailyChannel(session)?.name;
     const dialog = useRef<HTMLDialogElement>(null);
     // The wait for the relay's answer to a post, stopped if the form goes away first.
@@ -172,7 +165,7 @@ export function apply(ctx: HostContext) {
       } finally { pending(false); }
     }
     const button = (label: string, onClick: () => void, disabled = busy, primary = false) =>
-      h("button", { type: "button", style: styles.button, className: primary ? "el-primary" : "", disabled, onClick }, label);
+      plainButton(label, onClick, disabled, primary);
     // dialog.current?: the dialog is drawn with the buttons that call these, so it is always there.
     // The dialog opens with the person's latest check-in (or check-out) today, so an update edits what they posted:
     // at once from what this device delivered, then from a fresh read of the channel unless they have started typing.
@@ -197,6 +190,37 @@ export function apply(ctx: HostContext) {
         if (!touched.current) set(formValues(latest.content));
       }, () => {});
     }
+    const dialogEl = h("dialog", { ref: dialog, className: "el-checkin", "aria-label": checkout ? "Check out" : "Daily standup",
+      onCancel: (e: SyntheticEvent<HTMLDialogElement>) => { if (busy) e.preventDefault(); },
+      onKeyDown: (e: KeyboardEvent<HTMLDialogElement>) => e.stopPropagation() },
+      h("small", null, "# " + channelName), h("h2", null, checkout ? "Check out" : "Daily standup"),
+      h("small", null, "Write in your own words. Issue links are optional."),
+      fields.map((title, i) => h("label", { key: title }, title, i === 1 && " (optional)",
+        h("textarea", { rows: i ? 2 : 3, value: values[i], required: i !== 1, disabled: busy,
+          placeholder: [checkout ? "What did you do today?" : "What are you working on today?", "What changed?",
+            "Where do you need help?"][i],
+          onChange: (e: ChangeEvent<HTMLTextAreaElement>) => update(i, e.target.value) }))),
+      button("No blockers", () => update(2, "None"), busy || !!values[2].trim()),
+      error && h("p", { role: "alert" }, error),
+      h("footer", null, button("Cancel", () => dialog.current?.close()),
+        button(busy ? "Posting…" : "Post to " + channelName, post, busy || incomplete, true)));
+    return { show, busy, dialogEl };
+  }
+
+  const Status = React.createContext<CheckInStatus | null>(null);
+  function StandupForm({ session, scope, dailyId }: { session: RelaySession; scope: string; dailyId: string }) {
+    const status = React.useContext(Status);
+    // Checked in today: the page's roster, or this person's own delivered check-in or the roster's word (own-posts.ts).
+    const ownKey = ownPosts.key(scope, dailyId);
+    React.useSyncExternalStore(ownPosts.subscribe, ownPosts.version);
+    const checked = status?.id === dailyId && status.checked || ownPosts.checkedToday(ownKey, new Date());
+    const { show, busy, dialogEl } = useCheckInDialog({ session, scope, dailyId });
+    const action = (label: string, hint: string, path: string, fn: () => void, primary?: boolean) => h("button", {
+      type:"button",style:styles.button,className:"el-action"+(primary?" el-primary":""),
+      disabled:busy,onClick:fn,title:hint,
+    },h("svg",{viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:1.8,
+      strokeLinecap:"round",strokeLinejoin:"round","aria-hidden":true},h("path",{d:path})),
+      h("span",null,h("strong",null,label),h("small",null,hint)));
     return h("div", { "data-el-standups": "", "data-el-plugin": "standups", className:"el-daily-tools" },
       action(checked?"Update standup":"Check in","Share your plan and blockers",
         "M4 20l1-5L17 3l4 4L9 19z M14 6l4 4",()=>show(false),!checked),
@@ -204,20 +228,7 @@ export function apply(ctx: HostContext) {
         "M2 19h20 M6 16a6 6 0 0112 0 M12 2v5 M9 5l3 3 3-3 M3 10l2 2 M21 10l-2 2",()=>show(true),checked),
       !status && conversation.ui?.Workspace && ctx.navigation && action("Today","See who has checked in",peoplePath,
         () => openToday(ctx, dailyId)),
-      h("dialog", { ref: dialog, className: "el-checkin", "aria-label": checkout ? "Check out" : "Daily standup",
-        onCancel: (e: SyntheticEvent<HTMLDialogElement>) => { if (busy) e.preventDefault(); },
-        onKeyDown: (e: KeyboardEvent<HTMLDialogElement>) => e.stopPropagation() },
-        h("small", null, "# " + channelName), h("h2", null, checkout ? "Check out" : "Daily standup"),
-        h("small", null, "Write in your own words. Issue links are optional."),
-        fields.map((title, i) => h("label", { key: title }, title, i === 1 && " (optional)",
-          h("textarea", { rows: i ? 2 : 3, value: values[i], required: i !== 1, disabled: busy,
-            placeholder: [checkout ? "What did you do today?" : "What are you working on today?", "What changed?",
-              "Where do you need help?"][i],
-            onChange: (e: ChangeEvent<HTMLTextAreaElement>) => update(i, e.target.value) }))),
-        button("No blockers", () => update(2, "None"), busy || !!values[2].trim()),
-        error && h("p", { role: "alert" }, error),
-        h("footer", null, button("Cancel", () => dialog.current?.close()),
-          button(busy ? "Posting…" : "Post to " + channelName, post, busy || incomplete, true))));
+      dialogEl);
   }
   conversation?.registerMessage?.({
     id: "daily-card", title: "Daily standup", matches: message => !!sections(message), component: StandupCard,
@@ -306,6 +317,7 @@ export function apply(ctx: HostContext) {
     id:"daily", title:"Standups", layout:"workspace", component:DailyPage,
   });
   registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, StandupCard });
+  registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, useCheckInDialog, plainButton });
 
   // The claim Linear reads (whether Standups draws a message): never throws into Linear, a failure answers false.
   const claims = (message: ClaimedMessage) => {

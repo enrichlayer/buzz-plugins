@@ -13,8 +13,8 @@ export type OwnPost = Readonly<{ at: Date; id: string; content?: string | undefi
 export type OwnDay = Readonly<{
   checkIn?: OwnPost | undefined;
   checkOut?: OwnPost | undefined;
-  /** Whether the roster last found a check-in, and on which of this device's days. */
-  roster?: Readonly<{ day: string; checked: boolean }> | undefined;
+  /** Whether the roster last found a check-in (and optional check-out), and on which of this device's days. */
+  roster?: Readonly<{ day: string; checked: boolean; checkedOut?: boolean | undefined }> | undefined;
 }>;
 
 /** The store of OwnDays, with a version that moves on every change (for useSyncExternalStore). */
@@ -40,16 +40,23 @@ export function createOwnPosts() {
       change(key, { ...days.get(key), [kind]: post });
     },
     /** The roster's finding on a day: recorded only when it changes. */
-    confirm(key: string, onDay: string, checked: boolean) {
+    confirm(key: string, onDay: string, checked: boolean, checkedOut?: boolean) {
       const roster = days.get(key)?.roster;
-      if (roster?.day === onDay && roster.checked === checked) return;
-      change(key, { ...days.get(key), roster: { day: onDay, checked } });
+      const nextOut = checkedOut ?? roster?.checkedOut;
+      if (roster?.day === onDay && roster.checked === checked && roster.checkedOut === nextOut) return;
+      change(key, { ...days.get(key), roster: { day: onDay, checked, ...(nextOut !== undefined ? { checkedOut: nextOut } : {}) } });
     },
     /** Whether the person has checked in today on this device's day: a check-in posted today, or the roster's word. */
     checkedToday(key: string, now: Date): boolean {
       const own = days.get(key);
       const today = day(now);
       return (!!own?.checkIn && day(own.checkIn.at) === today) || (own?.roster?.day === today && own.roster.checked);
+    },
+    /** Whether the person has checked out today on this device's day: a check-out posted today, or the relay's word. */
+    checkedOutToday(key: string, now: Date): boolean {
+      const own = days.get(key);
+      const today = day(now);
+      return (!!own?.checkOut && day(own.checkOut.at) === today) || (own?.roster?.day === today && own.roster.checkedOut === true);
     },
   };
 }
