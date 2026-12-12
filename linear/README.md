@@ -49,11 +49,13 @@ change and allow it.
 
 ## Settings
 
-- **Settings → Plugins → Linear** (`enrichlayer.linear.sidebar.v1`): **Show 'Linear · For you' widget in left sidebar**
-  (on by default) shows or hides the `Linear · For you` card in Buzz's left sidebar immediately without restarting Buzz.
-  When turned off, changed assigned issues appear at the top of the Linear page instead.
-- **View menu** (on the Linear page): Include closed issues, hidden lanes, Ask agent, and the Linear key (where it is
-  stored, Move to Keychain, Remove key). The page remembers the board's scope and hidden lanes on this device.
+- **For you in sidebar** (`enrichlayer.linear.sidebar.v1`, available in both **Linear → View → For you in sidebar** and
+  **Settings → Plugins → Linear**): shows or hides the `Linear · For you` card in Buzz's left sidebar immediately
+  without restarting Buzz (on by default). When turned off, changed assigned issues appear at the top of the Linear page
+  instead.
+- **View menu** (on the Linear page): Include closed issues, For you in sidebar, hidden lanes, Ask agent, and the Linear
+  key (where it is stored, Move to Keychain, Remove key). The page remembers the board's scope and hidden lanes on this
+  device.
 
 ## Access it asks for
 

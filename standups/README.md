@@ -15,8 +15,8 @@ above the channel.
 2. In Buzz's left sidebar, the compact **Standups** card has **Check in** and **Check out** buttons — with no extra
    status text, letting the button colors do the talking — so you can post or update today's standup from anywhere in
    Buzz (its header button opens Today's standups). You can hide or show the sidebar card under
-   **Settings → Plugins → Standups**. In the standups channel itself, the composer bar aligns your status pill on the
-   left and **Check in**, **Check out** and **Today** on the right.
+   **Settings → Plugins → Standups**. In the standups channel itself, the composer bar aligns with the composer's left
+   edge and flows left to right: your status pill, **Check in**, **Check out** and **Today**.
 3. **Check in** opens a form with Today, Since last update (optional) and Blockers. **No blockers** fills in "None".
    **Post to #channel** sends your answers as one Markdown message. The dialog closes once the relay has accepted it;
    if the relay refuses it or has not answered within 12 seconds, the dialog stays open with your answers and says it

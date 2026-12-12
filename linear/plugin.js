@@ -8753,13 +8753,17 @@ function createForYou(rt, { stateGlyph }) {
 		}, "Open")))));
 	}
 	const useSidebarCards = () => React.useSyncExternalStore(subscribeForYou, () => sidebarCards, () => sidebarCards);
+	const useShowSidebarPref = () => React.useSyncExternalStore(subscribeForYou, () => showSidebar, () => showSidebar);
 	return {
 		setForYou,
 		registerForYouCard,
 		registerLinearSettings,
 		SinceLastLooked,
 		hasSidebarCards: () => sidebarCards,
-		useSidebarCards
+		canSidebarCards: () => hostCanSidebar,
+		useSidebarCards,
+		useShowSidebarPref,
+		setShowSidebar
 	};
 }
 // src/issue-board.ts
@@ -10043,11 +10047,12 @@ function createLinearPage(rt, { panelUi, canPanel }, parts) {
 	const { IssueDetail } = parts.issueDetail;
 	const { IssueList, HiddenLanesMenu } = parts.issueList;
 	const { IssueBoard } = parts.issueBoard;
-	const { setForYou, SinceLastLooked, useSidebarCards } = parts.forYou;
+	const { setForYou, SinceLastLooked, useSidebarCards, canSidebarCards, useShowSidebarPref, setShowSidebar } = parts.forYou;
 	const { useAskAgent } = parts.askAgent;
 	function LinearPage({ navigation } = {}) {
 		const relayConnection = useRelayConnection(rt);
 		const sidebarCardsShown = useSidebarCards();
+		const showSidebarPref = useShowSidebarPref();
 		const route = linearIssueRoute(navigation?.target?.route?.params);
 		const routePanel = Boolean(route?.panel && canPanel);
 		const routeIssue = route && !routePanel ? route.issue : null;
@@ -10501,6 +10506,13 @@ function createLinearPage(rt, { panelUi, canPanel }, parts) {
 				description: "Include closed issues (completed and canceled)",
 				checked: includeClosed,
 				onChange: setIncludeClosed
+			}),
+			canSidebarCards() && h(MenuCheck, {
+				key: "sidebar",
+				label: "For you in sidebar",
+				description: "Show Linear · For you in Buzz's left sidebar",
+				checked: showSidebarPref,
+				onChange: setShowSidebar
 			}),
 			h(React.Fragment, { key: "hidden" }, hiddenMenu),
 			view === "board" && h("p", {

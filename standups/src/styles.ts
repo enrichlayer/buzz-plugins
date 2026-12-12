@@ -287,8 +287,8 @@ ${SITES.map((site) => `${marked(site)} { -webkit-mask-image:${markImage(LINK_MAR
 `;
 
 export const REMINDERS_AND_STATUS_CSS = `
-:root:root:root:root:root .el-daily-tools { justify-content: flex-start; align-items: center; }
-.el-daily-tools > .el-my-status { margin-inline-end: auto; display: inline-flex; align-items: center; gap: var(--space-1h, .375rem); min-height: var(--space-6, 1.5rem); padding: var(--space-half, .125rem) var(--space-3, .75rem); border-radius: var(--radius-pill, 9999rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+:root:root:root:root:root .el-daily-tools { width: min(calc(100% - 2 * var(--space-4, 1rem)), 52rem); margin-inline: auto; padding: var(--space-1, .25rem) 0 var(--space-2, .5rem); justify-content: flex-start; align-items: center; }
+.el-daily-tools > .el-my-status { display: inline-flex; align-items: center; gap: var(--space-1h, .375rem); min-height: var(--space-6, 1.5rem); padding: var(--space-half, .125rem) var(--space-3, .75rem); border-radius: var(--radius-pill, 9999rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .el-daily-tools > .el-my-status[data-el-tone="in"] { background: var(--surface-status-success, #e6f6eb); color: var(--text-on-status-success, #1e7a3c); }
 .el-daily-tools > .el-my-status.el-standups-due-orange { background: color-mix(in srgb, #da7229 16%, transparent); color: color-mix(in srgb, #da7229 78%, var(--text-standard, #0f0f0f)); }
 .el-daily-tools > .el-my-status.el-standups-due-red { background: color-mix(in srgb, #c03e35 16%, transparent); color: color-mix(in srgb, #c03e35 78%, var(--text-standard, #0f0f0f)); }

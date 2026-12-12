@@ -69,12 +69,13 @@ export function createLinearPage(rt: LinearRuntime, { panelUi, canPanel }: Retur
   const { IssueDetail } = parts.issueDetail;
   const { IssueList, HiddenLanesMenu } = parts.issueList;
   const { IssueBoard } = parts.issueBoard;
-  const { setForYou, SinceLastLooked, useSidebarCards } = parts.forYou;
+  const { setForYou, SinceLastLooked, useSidebarCards, canSidebarCards, useShowSidebarPref, setShowSidebar } = parts.forYou;
   const { useAskAgent } = parts.askAgent;
 
   function LinearPage({ navigation }: LinearPageProps = {}) {
     const relayConnection = useRelayConnection(rt);
     const sidebarCardsShown = useSidebarCards();
+    const showSidebarPref = useShowSidebarPref();
     const route = linearIssueRoute(navigation?.target?.route?.params);
     // A direct link opens the full-page detail; the For you card asks for the side panel instead.
     const routePanel = Boolean(route?.panel && canPanel);
@@ -399,6 +400,8 @@ export function createLinearPage(rt: LinearRuntime, { panelUi, canPanel }: Retur
         h("div", { className: "el-menu-separator", role: "separator" })),
       !searching && h(MenuCheck, { key: "closed", label: "Include closed", description: "Include closed issues (completed and canceled)",
         checked: includeClosed, onChange: setIncludeClosed }),
+      canSidebarCards() && h(MenuCheck, { key: "sidebar", label: "For you in sidebar", description: "Show Linear · For you in Buzz's left sidebar",
+        checked: showSidebarPref, onChange: setShowSidebar }),
       h(React.Fragment, { key: "hidden" }, hiddenMenu),
       view === "board" && h("p", { key: "help", className: "el-menu-note" }, boardHelp),
       key && h(KeyMenuSection, { key: "linear-key", organization: state.data?.organization?.name, account: state.data?.viewer?.displayName }),

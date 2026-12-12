@@ -918,4 +918,14 @@ test("Settings card: toggling 'Linear · For you' off removes the sidebar card l
   assert.equal(sidebar.cards.length, 1);
   assert.equal(localStorage.getItem("enrichlayer.linear.sidebar.v1"), "true");
   assert.equal(document.querySelector(".el-since"), null);
+
+  // Also available directly inside Linear's in-page View settings menu ("For you in sidebar")
+  const inPageCheck = present(document.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Show Linear · For you in Buzz\'s left sidebar"]'));
+  assert.equal(inPageCheck.checked, true);
+  await React.act(async () => { inPageCheck.click(); });
+  for (let i = 0; i < 6; i++) await React.act(async () => Promise.resolve());
+  assert.equal(sidebar.cards.length, 0);
+  assert.equal(inPageCheck.checked, false);
+  assert.equal(toggle().getAttribute("aria-checked"), "false");
+  assert.ok(document.querySelector(".el-since"));
 });

@@ -384,6 +384,17 @@ export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls) {
   }
 
   const useSidebarCards = () => React.useSyncExternalStore(subscribeForYou, () => sidebarCards, () => sidebarCards);
+  const useShowSidebarPref = () => React.useSyncExternalStore(subscribeForYou, () => showSidebar, () => showSidebar);
 
-  return { setForYou, registerForYouCard, registerLinearSettings, SinceLastLooked, hasSidebarCards: () => sidebarCards, useSidebarCards };
+  return {
+    setForYou,
+    registerForYouCard,
+    registerLinearSettings,
+    SinceLastLooked,
+    hasSidebarCards: () => sidebarCards,
+    canSidebarCards: () => hostCanSidebar,
+    useSidebarCards,
+    useShowSidebarPref,
+    setShowSidebar,
+  };
 }
