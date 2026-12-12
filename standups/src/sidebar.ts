@@ -1,8 +1,8 @@
-// Compact Standups sidebar card (sidebarSections.registerCard): shows the viewer's standup status on one line and two
-// edge-to-edge small buttons — Check in and Check out — turning Orange at the reminder time (default 10:00 AM / 5:00 PM)
-// and Red past the late threshold (default 12:00 PM / 7:00 PM), and toggled on/off live from Settings → Plugins → Standups.
+// Compact Standups sidebar card (sidebarSections.registerCard): two small buttons — Check in and Check out — turning
+// Orange at the reminder time (default 10:00 AM / 5:00 PM, Mon–Fri) and Red past the late threshold (default 12:00 PM /
+// 7:00 PM), with no extra status text ("let the colors do the talking"). Toggled live from Settings → Plugins → Standups.
 import type { ComponentType, ReactElement, ReactNode } from "react";
-import { latestOwn, myStatusSummary, type OwnPosts } from "./own-posts";
+import { latestOwn, type OwnPosts } from "./own-posts";
 import { REMINDER_TICK_MS, reminderStages, type ReminderStage, type RemindersStore } from "./reminders";
 import { day, rootPosts } from "./roster";
 import type { CardSections, PluginButtonProps, SidebarCardBodyProps } from "./standard/host";
@@ -176,20 +176,8 @@ export function registerStandupSidebar({
     const checkedIn = viewerStatus.state !== "none";
     const checkedOut = viewerStatus.state === "out";
     const stages = reminderStages(reminders.get(), { checkedIn, checkedOut }, now);
-    const summary = myStatusSummary(viewerStatus, stages);
-    const statusDueClass = summary.tone === "orange" || summary.tone === "red" ? stageClass(summary.tone) : undefined;
 
     return h("div", { "data-el-standups-sidebar": "" },
-      h("div", {
-        "data-el-standups-sidebar-status": "",
-        className: statusDueClass,
-        role: "status",
-        "data-el-tone": summary.tone,
-      },
-        h("span", { "data-el-standups-sidebar-status-label": "" },
-          h("span", { className: "el-my-status-dot", "aria-hidden": true }),
-          h("span", null, summary.shortLabel)),
-        summary.timeLabel ? h("span", null, summary.timeLabel) : null),
       h("div", { "data-el-standups-sidebar-row": "" },
         renderBtn(ui, {
           label: checkedIn ? "Check in ✓" : "Check in",
@@ -230,10 +218,6 @@ export function registerStandupSidebar({
     const channel = dailyChannel(session);
     if (!channel) {
       return h("div", { "data-el-standups-sidebar": "" },
-        h("div", { "data-el-standups-sidebar-status": "", role: "status", "data-el-tone": "none" },
-          h("span", { "data-el-standups-sidebar-status-label": "" },
-            h("span", { className: "el-my-status-dot", "aria-hidden": true }),
-            h("span", null, "No channel chosen"))),
         h("div", { "data-el-standups-sidebar-row": "" },
           renderBtn(ui, {
             label: "Check in",
@@ -262,10 +246,6 @@ export function registerStandupSidebar({
     const openStandupsPage = () => { void ctx.navigation?.open?.(STANDUPS_PAGE); };
     if (connection.status !== "ready" || connection.scope === undefined) {
       return h("div", { "data-el-standups-sidebar": "" },
-        h("div", { "data-el-standups-sidebar-status": "", role: "status", "data-el-tone": "none" },
-          h("span", { "data-el-standups-sidebar-status-label": "" },
-            h("span", { className: "el-my-status-dot", "aria-hidden": true }),
-            h("span", null, "Connecting…"))),
         h("div", { "data-el-standups-sidebar-row": "" },
           renderBtn(ui, { label: "Check in", title: "Connect to check in", ariaLabel: "Check in", prominent: false, disabled: true, onClick: () => {} }),
           renderBtn(ui, { label: "Check out", title: "Connect to check out", ariaLabel: "Check out", prominent: false, disabled: true, onClick: () => {} })));

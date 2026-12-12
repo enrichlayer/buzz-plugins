@@ -5618,7 +5618,7 @@ function latestOwn(roots, viewer, dailyId, now, checkOut) {
 	}
 	return latest;
 }
-/** Formats the viewer's status for the composer bar and the sidebar card. */
+/** Formats the viewer's status for the composer bar (color carries any due/overdue signal, no extra Due/Overdue words). */
 function myStatusSummary(status, stages) {
 	if (status.state === "out") {
 		const timeLabel = status.checkOutAt ? clock(status.checkOutAt) : void 0;
@@ -5631,22 +5631,17 @@ function myStatusSummary(status, stages) {
 	}
 	if (status.state === "in") {
 		const timeLabel = status.checkInAt ? clock(status.checkInAt) : void 0;
-		const dueStage = stages.checkOut;
-		const dueText = dueStage === "red" ? "Check out overdue" : "Check out due";
 		return {
-			tone: dueStage !== "none" ? dueStage : "in",
+			tone: stages.checkOut !== "none" ? stages.checkOut : "in",
 			shortLabel: "Checked in",
-			timeLabel: dueStage !== "none" ? timeLabel ? `${timeLabel} · ${dueText}` : dueText : timeLabel,
-			fullLabel: dueStage !== "none" ? timeLabel ? `Checked in · ${timeLabel} · ${dueText}` : `Checked in · ${dueText}` : timeLabel ? `Checked in · ${timeLabel}` : "Checked in"
+			timeLabel,
+			fullLabel: timeLabel ? `Checked in · ${timeLabel}` : "Checked in"
 		};
 	}
-	const dueStage = stages.checkIn;
-	const dueText = dueStage === "red" ? "Overdue" : "Due";
 	return {
-		tone: dueStage !== "none" ? dueStage : "none",
+		tone: stages.checkIn !== "none" ? stages.checkIn : "none",
 		shortLabel: "Not checked in",
-		timeLabel: dueStage !== "none" ? dueText : void 0,
-		fullLabel: dueStage !== "none" ? `Not checked in · ${dueText}` : "Not checked in"
+		fullLabel: "Not checked in"
 	};
 }
 /** latestOwn read fresh from the relay: the viewer's posts, edits and deletions in dailyId since this device's day began. */
@@ -5702,6 +5697,7 @@ var REMINDER_TICK_MS = 3e4;
 var DEFAULT_REMINDERS = {
 	showSidebar: true,
 	enabled: true,
+	weekdaysOnly: true,
 	checkInOrange: DEFAULT_CHECK_IN_ORANGE,
 	checkInRed: DEFAULT_CHECK_IN_RED,
 	checkOutOrange: DEFAULT_CHECK_OUT_ORANGE,
@@ -5745,6 +5741,7 @@ function readReminderSettings() {
 	return {
 		showSidebar: typeof parsed.showSidebar === "boolean" ? parsed.showSidebar : DEFAULT_REMINDERS.showSidebar,
 		enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : DEFAULT_REMINDERS.enabled,
+		weekdaysOnly: typeof parsed.weekdaysOnly === "boolean" ? parsed.weekdaysOnly : DEFAULT_REMINDERS.weekdaysOnly,
 		checkInOrange: parseLocalTime(parsed.checkInOrange) ?? "10:00",
 		checkInRed: parseLocalTime(parsed.checkInRed) ?? "12:00",
 		checkOutOrange: parseLocalTime(parsed.checkOutOrange) ?? "17:00",
@@ -5756,7 +5753,7 @@ function createRemindersStore() {
 	let version = 0;
 	const listeners = /* @__PURE__ */ new Set();
 	const save = (next) => {
-		if (next.showSidebar === current.showSidebar && next.enabled === current.enabled && next.checkInOrange === current.checkInOrange && next.checkInRed === current.checkInRed && next.checkOutOrange === current.checkOutOrange && next.checkOutRed === current.checkOutRed) return;
+		if (next.showSidebar === current.showSidebar && next.enabled === current.enabled && next.weekdaysOnly === current.weekdaysOnly && next.checkInOrange === current.checkInOrange && next.checkInRed === current.checkInRed && next.checkOutOrange === current.checkOutOrange && next.checkOutRed === current.checkOutRed) return;
 		current = next;
 		version++;
 		writeStored(REMINDERS_STORAGE_KEY, JSON.stringify(next));
@@ -5775,6 +5772,7 @@ function createRemindersStore() {
 			save({
 				showSidebar: typeof patch.showSidebar === "boolean" ? patch.showSidebar : current.showSidebar,
 				enabled: typeof patch.enabled === "boolean" ? patch.enabled : current.enabled,
+				weekdaysOnly: typeof patch.weekdaysOnly === "boolean" ? patch.weekdaysOnly : current.weekdaysOnly,
 				checkInOrange: patch.checkInOrange !== void 0 ? parseLocalTime(patch.checkInOrange) ?? current.checkInOrange : current.checkInOrange,
 				checkInRed: patch.checkInRed !== void 0 ? parseLocalTime(patch.checkInRed) ?? current.checkInRed : current.checkInRed,
 				checkOutOrange: patch.checkOutOrange !== void 0 ? parseLocalTime(patch.checkOutOrange) ?? current.checkOutOrange : current.checkOutOrange,
@@ -5786,9 +5784,18 @@ function createRemindersStore() {
 		}
 	};
 }
+/** Whether `now` falls on Monday (1) through Friday (5) in device local time. */
+function isLocalWeekday(now) {
+	const d = now.getDay();
+	return d >= 1 && d <= 5;
+}
 /** Color stage ("none" | "orange" | "red") for Check in and Check out at `now` (device local clock). */
 function reminderStages(settings, { checkedIn, checkedOut }, now) {
 	if (!settings.enabled) return {
+		checkIn: "none",
+		checkOut: "none"
+	};
+	if (settings.weekdaysOnly && !isLocalWeekday(now)) return {
 		checkIn: "none",
 		checkOut: "none"
 	};
@@ -5860,7 +5867,7 @@ function registerStandupSettings({ ctx, reminders }) {
 				reminders.set({ [key]: parsed });
 			} else setErr(`Enter a valid time like ${example}.`);
 		};
-		const isDefault = settings.showSidebar === DEFAULT_REMINDERS.showSidebar && settings.enabled === DEFAULT_REMINDERS.enabled && settings.checkInOrange === "10:00" && settings.checkInRed === "12:00" && settings.checkOutOrange === "17:00" && settings.checkOutRed === "19:00";
+		const isDefault = settings.showSidebar === DEFAULT_REMINDERS.showSidebar && settings.enabled === DEFAULT_REMINDERS.enabled && settings.weekdaysOnly === DEFAULT_REMINDERS.weekdaysOnly && settings.checkInOrange === "10:00" && settings.checkInRed === "12:00" && settings.checkOutOrange === "17:00" && settings.checkOutRed === "19:00";
 		const hasErr = Boolean(inOrangeErr || inRedErr || outOrangeErr || outRedErr);
 		return h("div", {
 			"data-el-standups-settings": "",
@@ -5876,6 +5883,11 @@ function registerStandupSettings({ ctx, reminders }) {
 			label: "Color reminders when check-in or check-out is due",
 			checked: settings.enabled,
 			onCheckedChange: (checked) => reminders.set({ enabled: checked })
+		}), h(uiControls.Switch, {
+			label: "Monday through Friday only",
+			checked: settings.weekdaysOnly,
+			disabled: !settings.enabled,
+			onCheckedChange: (checked) => reminders.set({ weekdaysOnly: checked })
 		}), h("div", { style: {
 			display: "grid",
 			gridTemplateColumns: "repeat(auto-fit, minmax(12rem, 1fr))",
@@ -6231,14 +6243,7 @@ var REMINDERS_AND_STATUS_CSS = `
 :root:root:root:root:root .el-daily-tools > button.el-action.el-standups-due-orange:hover:not(:disabled), :root:root:root:root:root [data-el-standups-sidebar] .el-standups-due-orange button:hover:not(:disabled) { background: #c4631f !important; background-color: #c4631f !important; border-color: #c4631f !important; opacity: 1; }
 :root:root:root:root:root .el-daily-tools > button.el-action.el-standups-due-red, :root:root:root:root:root [data-el-standups-sidebar] .el-standups-due-red button { background: #c03e35 !important; background-color: #c03e35 !important; border-color: #c03e35 !important; color: #ffffff !important; }
 :root:root:root:root:root .el-daily-tools > button.el-action.el-standups-due-red:hover:not(:disabled), :root:root:root:root:root [data-el-standups-sidebar] .el-standups-due-red button:hover:not(:disabled) { background: #a8342c !important; background-color: #a8342c !important; border-color: #a8342c !important; opacity: 1; }
-[data-el-standups-sidebar] { display: grid; gap: var(--space-1, .25rem); padding: var(--space-1, .25rem) var(--space-2, .5rem); }
-[data-el-standups-sidebar-status] { display: flex; align-items: center; justify-content: space-between; gap: var(--space-1, .25rem); padding-inline: var(--space-1, .25rem); font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); color: var(--text-subtle, #525252); font-variant-numeric: tabular-nums; }
-[data-el-standups-sidebar-status-label] { display: inline-flex; align-items: center; gap: var(--space-1, .25rem); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-[data-el-standups-sidebar-status][data-el-tone="in"] .el-my-status-dot { background: var(--status-online, #1e7a3c); }
-[data-el-standups-sidebar-status].el-standups-due-orange { color: color-mix(in srgb, #da7229 78%, var(--text-standard, #0f0f0f)); }
-[data-el-standups-sidebar-status].el-standups-due-orange .el-my-status-dot { background: #da7229; }
-[data-el-standups-sidebar-status].el-standups-due-red { color: color-mix(in srgb, #c03e35 78%, var(--text-standard, #0f0f0f)); }
-[data-el-standups-sidebar-status].el-standups-due-red .el-my-status-dot { background: #c03e35; }
+[data-el-standups-sidebar] { padding: var(--space-1, .25rem) var(--space-2, .5rem); }
 [data-el-standups-sidebar-row] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-1, .25rem); }
 `;
 // src/week.ts
@@ -7043,17 +7048,7 @@ function registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, remind
 			checkedIn,
 			checkedOut
 		}, now);
-		const summary = myStatusSummary(viewerStatus, stages);
-		const statusDueClass = summary.tone === "orange" || summary.tone === "red" ? stageClass(summary.tone) : void 0;
-		return h("div", { "data-el-standups-sidebar": "" }, h("div", {
-			"data-el-standups-sidebar-status": "",
-			className: statusDueClass,
-			role: "status",
-			"data-el-tone": summary.tone
-		}, h("span", { "data-el-standups-sidebar-status-label": "" }, h("span", {
-			className: "el-my-status-dot",
-			"aria-hidden": true
-		}), h("span", null, summary.shortLabel)), summary.timeLabel ? h("span", null, summary.timeLabel) : null), h("div", { "data-el-standups-sidebar-row": "" }, renderBtn(ui, {
+		return h("div", { "data-el-standups-sidebar": "" }, h("div", { "data-el-standups-sidebar-row": "" }, renderBtn(ui, {
 			label: checkedIn ? "Check in ✓" : "Check in",
 			title: checkedIn ? `Checked in to #${channel.name} — update standup` : `Check in to #${channel.name}`,
 			ariaLabel: checkedIn ? "Update standup check-in" : "Check in",
@@ -7079,14 +7074,7 @@ function registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, remind
 		}, [session]);
 		useEffect(() => subscribe(() => tick((n) => n + 1)), []);
 		const channel = dailyChannel(session);
-		if (!channel) return h("div", { "data-el-standups-sidebar": "" }, h("div", {
-			"data-el-standups-sidebar-status": "",
-			role: "status",
-			"data-el-tone": "none"
-		}, h("span", { "data-el-standups-sidebar-status-label": "" }, h("span", {
-			className: "el-my-status-dot",
-			"aria-hidden": true
-		}), h("span", null, "No channel chosen"))), h("div", { "data-el-standups-sidebar-row": "" }, renderBtn(ui, {
+		if (!channel) return h("div", { "data-el-standups-sidebar": "" }, h("div", { "data-el-standups-sidebar-row": "" }, renderBtn(ui, {
 			label: "Check in",
 			title: "Choose a standups channel",
 			ariaLabel: "Choose a standups channel to check in",
@@ -7120,14 +7108,7 @@ function registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, remind
 		const openStandupsPage = () => {
 			ctx.navigation?.open?.(STANDUPS_PAGE);
 		};
-		if (connection.status !== "ready" || connection.scope === void 0) return h("div", { "data-el-standups-sidebar": "" }, h("div", {
-			"data-el-standups-sidebar-status": "",
-			role: "status",
-			"data-el-tone": "none"
-		}, h("span", { "data-el-standups-sidebar-status-label": "" }, h("span", {
-			className: "el-my-status-dot",
-			"aria-hidden": true
-		}), h("span", null, "Connecting…"))), h("div", { "data-el-standups-sidebar-row": "" }, renderBtn(ui, {
+		if (connection.status !== "ready" || connection.scope === void 0) return h("div", { "data-el-standups-sidebar": "" }, h("div", { "data-el-standups-sidebar-row": "" }, renderBtn(ui, {
 			label: "Check in",
 			title: "Connect to check in",
 			ariaLabel: "Check in",

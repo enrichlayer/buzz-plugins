@@ -128,7 +128,7 @@ export function latestOwn(roots: ReadonlyMap<string, VisibleEvent>, viewer: stri
   return latest;
 }
 
-/** Formats the viewer's status for the composer bar and the sidebar card. */
+/** Formats the viewer's status for the composer bar (color carries any due/overdue signal, no extra Due/Overdue words). */
 export function myStatusSummary(
   status: ViewerStatus,
   stages: { checkIn: ReminderStage; checkOut: ReminderStage },
@@ -144,24 +144,17 @@ export function myStatusSummary(
   }
   if (status.state === "in") {
     const timeLabel = status.checkInAt ? clock(status.checkInAt) : undefined;
-    const dueStage = stages.checkOut;
-    const dueText = dueStage === "red" ? "Check out overdue" : "Check out due";
     return {
-      tone: dueStage !== "none" ? dueStage : "in",
+      tone: stages.checkOut !== "none" ? stages.checkOut : "in",
       shortLabel: "Checked in",
-      timeLabel: dueStage !== "none" ? (timeLabel ? `${timeLabel} · ${dueText}` : dueText) : timeLabel,
-      fullLabel: dueStage !== "none"
-        ? (timeLabel ? `Checked in · ${timeLabel} · ${dueText}` : `Checked in · ${dueText}`)
-        : (timeLabel ? `Checked in · ${timeLabel}` : "Checked in"),
+      timeLabel,
+      fullLabel: timeLabel ? `Checked in · ${timeLabel}` : "Checked in",
     };
   }
-  const dueStage = stages.checkIn;
-  const dueText = dueStage === "red" ? "Overdue" : "Due";
   return {
-    tone: dueStage !== "none" ? dueStage : "none",
+    tone: stages.checkIn !== "none" ? stages.checkIn : "none",
     shortLabel: "Not checked in",
-    timeLabel: dueStage !== "none" ? dueText : undefined,
-    fullLabel: dueStage !== "none" ? `Not checked in · ${dueText}` : "Not checked in",
+    fullLabel: "Not checked in",
   };
 }
 

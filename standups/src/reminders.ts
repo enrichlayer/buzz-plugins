@@ -19,6 +19,7 @@ export type ReminderStage = "none" | "orange" | "red";
 export type ReminderSettings = Readonly<{
   showSidebar: boolean;
   enabled: boolean;
+  weekdaysOnly: boolean;
   checkInOrange: string;
   checkInRed: string;
   checkOutOrange: string;
@@ -28,6 +29,7 @@ export type ReminderSettings = Readonly<{
 export const DEFAULT_REMINDERS: ReminderSettings = {
   showSidebar: true,
   enabled: true,
+  weekdaysOnly: true,
   checkInOrange: DEFAULT_CHECK_IN_ORANGE,
   checkInRed: DEFAULT_CHECK_IN_RED,
   checkOutOrange: DEFAULT_CHECK_OUT_ORANGE,
@@ -72,6 +74,7 @@ export function readReminderSettings(): ReminderSettings {
   return {
     showSidebar: typeof parsed.showSidebar === "boolean" ? parsed.showSidebar : DEFAULT_REMINDERS.showSidebar,
     enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : DEFAULT_REMINDERS.enabled,
+    weekdaysOnly: typeof parsed.weekdaysOnly === "boolean" ? parsed.weekdaysOnly : DEFAULT_REMINDERS.weekdaysOnly,
     checkInOrange: parseLocalTime(parsed.checkInOrange) ?? DEFAULT_CHECK_IN_ORANGE,
     checkInRed: parseLocalTime(parsed.checkInRed) ?? DEFAULT_CHECK_IN_RED,
     checkOutOrange: parseLocalTime(parsed.checkOutOrange) ?? DEFAULT_CHECK_OUT_ORANGE,
@@ -87,6 +90,7 @@ export function createRemindersStore() {
     if (
       next.showSidebar === current.showSidebar &&
       next.enabled === current.enabled &&
+      next.weekdaysOnly === current.weekdaysOnly &&
       next.checkInOrange === current.checkInOrange &&
       next.checkInRed === current.checkInRed &&
       next.checkOutOrange === current.checkOutOrange &&
@@ -108,6 +112,7 @@ export function createRemindersStore() {
       save({
         showSidebar: typeof patch.showSidebar === "boolean" ? patch.showSidebar : current.showSidebar,
         enabled: typeof patch.enabled === "boolean" ? patch.enabled : current.enabled,
+        weekdaysOnly: typeof patch.weekdaysOnly === "boolean" ? patch.weekdaysOnly : current.weekdaysOnly,
         checkInOrange: patch.checkInOrange !== undefined ? (parseLocalTime(patch.checkInOrange) ?? current.checkInOrange) : current.checkInOrange,
         checkInRed: patch.checkInRed !== undefined ? (parseLocalTime(patch.checkInRed) ?? current.checkInRed) : current.checkInRed,
         checkOutOrange: patch.checkOutOrange !== undefined ? (parseLocalTime(patch.checkOutOrange) ?? current.checkOutOrange) : current.checkOutOrange,
@@ -121,6 +126,12 @@ export function createRemindersStore() {
 }
 export type RemindersStore = ReturnType<typeof createRemindersStore>;
 
+/** Whether `now` falls on Monday (1) through Friday (5) in device local time. */
+export function isLocalWeekday(now: Date): boolean {
+  const d = now.getDay();
+  return d >= 1 && d <= 5;
+}
+
 /** Color stage ("none" | "orange" | "red") for Check in and Check out at `now` (device local clock). */
 export function reminderStages(
   settings: ReminderSettings,
@@ -128,6 +139,7 @@ export function reminderStages(
   now: Date,
 ): { checkIn: ReminderStage; checkOut: ReminderStage } {
   if (!settings.enabled) return { checkIn: "none", checkOut: "none" };
+  if (settings.weekdaysOnly && !isLocalWeekday(now)) return { checkIn: "none", checkOut: "none" };
   const nowMins = now.getHours() * 60 + now.getMinutes();
   const stageAt = (active: boolean, orangeAt: string, redAt: string): ReminderStage => {
     if (!active) return "none";
@@ -220,6 +232,7 @@ export function registerStandupSettings({
     const isDefault =
       settings.showSidebar === DEFAULT_REMINDERS.showSidebar &&
       settings.enabled === DEFAULT_REMINDERS.enabled &&
+      settings.weekdaysOnly === DEFAULT_REMINDERS.weekdaysOnly &&
       settings.checkInOrange === DEFAULT_CHECK_IN_ORANGE &&
       settings.checkInRed === DEFAULT_CHECK_IN_RED &&
       settings.checkOutOrange === DEFAULT_CHECK_OUT_ORANGE &&
@@ -239,6 +252,12 @@ export function registerStandupSettings({
         label: "Color reminders when check-in or check-out is due",
         checked: settings.enabled,
         onCheckedChange: (checked) => reminders.set({ enabled: checked }),
+      }),
+      h(uiControls.Switch, {
+        label: "Monday through Friday only",
+        checked: settings.weekdaysOnly,
+        disabled: !settings.enabled,
+        onCheckedChange: (checked) => reminders.set({ weekdaysOnly: checked }),
       }),
       h("div", {
         style: {

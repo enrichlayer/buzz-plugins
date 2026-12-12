@@ -467,7 +467,7 @@ test("daily-form: Check in, Check out and Today buttons; the check-in form posts
   snapshot("form: buttons", view.html());
   const buttons = [...view.container.querySelectorAll(".el-daily-tools > button")].map(button);
   assert.deepEqual(buttons.map((b) => present(b.querySelector("strong")).textContent), ["Check in", "Check out", "Today"]);
-  assert.deepEqual(buttons.map((b) => b.className), ["el-action el-primary el-standups-due-red", "el-action", "el-action"]);
+  assert.deepEqual(buttons.map((b) => b.className), ["el-action el-primary", "el-action", "el-action"]);
   assert.deepEqual(buttons.map((b) => b.title), ["Share your plan and blockers", "Mark your day complete", "See who has checked in"]);
 
   await click(buttons[2]);

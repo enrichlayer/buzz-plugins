@@ -207,7 +207,8 @@ test("reminders, status & Settings sidebar toggle: 10am orange -> 12pm red, 5pm 
     }
   }
 
-  let currentNow = new Date(2026, 11, 12, 9, 15, 0);
+  // Start on Monday 2026-12-14 at 09:15 AM local
+  let currentNow = new Date(2026, 11, 14, 9, 15, 0);
   const RealDate = Date;
   class MockDate extends RealDate {
     constructor(...args: unknown[]) {
@@ -300,38 +301,52 @@ test("reminders, status & Settings sidebar toggle: 10am orange -> 12pm red, 5pm 
   const formView = await mount(h(present(accessoryComponent), { channelId: DAILY, scope: connection.scope, session }));
   await flush();
 
-  // At 09:15 AM local: before 10:00 AM -> tone "none", neither due class applied
-  assert.equal(cardView.container.querySelector("[data-el-standups-sidebar-status]")?.getAttribute("data-el-tone"), "none");
+  // Sidebar card has NO status/Overdue text row — only the 2-button row + closed dialog ("let the colors do the talking")
+  assert.equal(cardView.container.querySelector("[data-el-standups-sidebar-status]"), null);
+  assert.deepEqual([...present(cardView.container.querySelector("[data-el-standups-sidebar]")).children].map((c) => c.tagName.toLowerCase()), ["div", "dialog"]);
+  assert.equal(cardView.container.querySelector("[data-el-standups-sidebar-row]")?.textContent, "Check inCheck out");
+
+  // Monday 09:15 AM local: before 10:00 AM -> neither due class applied
   assert.equal(cardView.container.querySelector("[data-el-due]"), null);
   assert.equal(formView.container.querySelector(".el-my-status")?.textContent, "Not checked in");
   assert.equal(formView.container.querySelector("button[data-el-due]"), null);
 
-  // Advance to 10:30 AM local -> Check in turns Orange ("orange")
-  currentNow = new Date(2026, 11, 12, 10, 30, 0);
+  // Saturday 13:30 PM local: weekend -> Monday-Friday default suppresses orange/red reminders
+  currentNow = new Date(2026, 11, 12, 13, 30, 0);
   await cardView.unmount();
   await formView.unmount();
+  const cardSat = await mount(h(present(sidebar.cards[0]).component, { Row: () => null }));
+  const formSat = await mount(h(present(accessoryComponent), { channelId: DAILY, scope: connection.scope, session }));
+  await flush();
+  assert.equal(cardSat.container.querySelector("[data-el-due]"), null);
+  assert.equal(formSat.container.querySelector("button[data-el-due]"), null);
+  await cardSat.unmount();
+  await formSat.unmount();
+
+  // Monday 10:30 AM local -> Check in turns Orange ("orange"), no Due/Overdue words added
+  currentNow = new Date(2026, 11, 14, 10, 30, 0);
   const card1030 = await mount(h(present(sidebar.cards[0]).component, { Row: () => null }));
   const form1030 = await mount(h(present(accessoryComponent), { channelId: DAILY, scope: connection.scope, session }));
   await flush();
-  assert.equal(card1030.container.querySelector("[data-el-standups-sidebar-status]")?.getAttribute("data-el-tone"), "orange");
+  assert.equal(card1030.container.querySelector("[data-el-standups-sidebar-row]")?.textContent, "Check inCheck out");
   assert.equal(card1030.container.querySelectorAll("[data-el-standups-sidebar-row] > div")[0]?.getAttribute("data-el-due"), "orange");
   assert.equal(card1030.container.querySelectorAll("[data-el-standups-sidebar-row] > div")[0]?.classList.contains("el-standups-due-orange"), true);
-  assert.equal(form1030.container.querySelector(".el-my-status")?.textContent, "Not checked in · Due");
+  assert.equal(form1030.container.querySelector(".el-my-status")?.textContent, "Not checked in");
   assert.equal(form1030.container.querySelectorAll(".el-daily-tools > button")[0]?.getAttribute("data-el-due"), "orange");
 
-  // Advance to 12:15 PM local -> Check in turns Red ("red")
-  currentNow = new Date(2026, 11, 12, 12, 15, 0);
+  // Monday 12:15 PM local -> Check in turns Red ("red"), no Due/Overdue words added
+  currentNow = new Date(2026, 11, 14, 12, 15, 0);
   await card1030.unmount();
   await form1030.unmount();
   const card1215 = await mount(h(present(sidebar.cards[0]).component, { Row: () => null }));
   const form1215 = await mount(h(present(accessoryComponent), { channelId: DAILY, scope: connection.scope, session }));
   await flush();
-  assert.equal(card1215.container.querySelector("[data-el-standups-sidebar-status]")?.getAttribute("data-el-tone"), "red");
+  assert.equal(card1215.container.querySelector("[data-el-standups-sidebar-row]")?.textContent, "Check inCheck out");
   assert.equal(card1215.container.querySelectorAll("[data-el-standups-sidebar-row] > div")[0]?.classList.contains("el-standups-due-red"), true);
-  assert.equal(form1215.container.querySelector(".el-my-status")?.textContent, "Not checked in · Overdue");
+  assert.equal(form1215.container.querySelector(".el-my-status")?.textContent, "Not checked in");
   assert.equal(form1215.container.querySelectorAll(".el-daily-tools > button")[0]?.classList.contains("el-standups-due-red"), true);
 
-  // Check in at 12:15 PM -> status turns "in", Check in clears due color; advance to 17:15 (5:15 PM) -> Check out turns Orange, then 19:15 (7:15 PM) -> Red
+  // Check in on Monday at 12:15 PM -> advance to Monday 17:15 (5:15 PM) -> Check out turns Orange, then 19:15 (7:15 PM) -> Red
   events = [{
     id: "in-1",
     pubkey: "pk-coop",
@@ -340,23 +355,22 @@ test("reminders, status & Settings sidebar toggle: 10am orange -> 12pm red, 5pm 
     content: "**Today**\nBuild Standups reminders\n\n**Blockers**\nNone",
     tags: [["h", DAILY]],
   }];
-  currentNow = new Date(2026, 11, 12, 17, 15, 0);
+  currentNow = new Date(2026, 11, 14, 17, 15, 0);
   await card1215.unmount();
   await form1215.unmount();
   const card1715 = await mount(h(present(sidebar.cards[0]).component, { Row: () => null }));
   const form1715 = await mount(h(present(accessoryComponent), { channelId: DAILY, scope: connection.scope, session }));
   await flush();
-  assert.equal(card1715.container.querySelector("[data-el-standups-sidebar-status]")?.getAttribute("data-el-tone"), "orange");
   assert.equal(card1715.container.querySelectorAll("[data-el-standups-sidebar-row] > div")[0]?.getAttribute("data-el-due"), null);
   assert.equal(card1715.container.querySelectorAll("[data-el-standups-sidebar-row] > div")[1]?.getAttribute("data-el-due"), "orange");
-  assert.match(present(form1715.container.querySelector(".el-my-status")?.textContent), /^Checked in · .+ · Check out due$/);
+  assert.match(present(form1715.container.querySelector(".el-my-status")?.textContent), /^Checked in · \d/);
+  assert.doesNotMatch(present(form1715.container.querySelector(".el-my-status")?.textContent), /due|overdue/i);
 
-  currentNow = new Date(2026, 11, 12, 19, 15, 0);
+  currentNow = new Date(2026, 11, 14, 19, 15, 0);
   await card1715.unmount();
   await form1715.unmount();
   const card1915 = await mount(h(present(sidebar.cards[0]).component, { Row: () => null }));
   await flush();
-  assert.equal(card1915.container.querySelector("[data-el-standups-sidebar-status]")?.getAttribute("data-el-tone"), "red");
   assert.equal(card1915.container.querySelectorAll("[data-el-standups-sidebar-row] > div")[1]?.classList.contains("el-standups-due-red"), true);
   await card1915.unmount();
 
