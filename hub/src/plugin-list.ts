@@ -4,9 +4,10 @@ import type { HubApp } from "./runtime";
 import type { CatalogRow, Details, InstallStatus, PluginDetail, SilentRun, Statuses } from "./types";
 import { isMac } from "./approve";
 import { BELOW_MINIMUM_TEXT } from "./buzz-versions";
-import { INSTALL_HINT, RETIRED } from "./catalog";
+import { RETIRED } from "./catalog";
 import { actionIcon, button } from "./controls";
 import { isBehind } from "./page-state";
+import { trackLabel } from "./silent-constants";
 import { checkResultText, lastCheckText } from "./silent-updates";
 import { removeSteps, rowChip } from "./status";
 import { bakedVersionOf, readAnnouncedVersion, versionLabel } from "./versions";
@@ -46,9 +47,9 @@ export function createPluginList({ hub, store, silent, updates, buzz }: HubApp) 
       try {
         const installer = getInstaller();
         // Only the Install button calls this, and it shows only for a row with a source.
-        if (typeof installer?.requestInstall === "function" && row.source) outcome = await installer.requestInstall(row.source);
+        if (typeof installer?.requestInstall === "function" && row.source) outcome = await installer.requestInstall(hub.trackSource(row.source));
       } catch {}
-      if (outcome === "unavailable") setHint(INSTALL_HINT + row.source?.path + ".");
+      if (outcome === "unavailable") setHint(hub.installHint(row.source?.path));
       else if (outcome === "installed" || outcome === "updated") refresh();
       setBusy(false);
     };
@@ -174,5 +175,36 @@ export function createPluginList({ hub, store, silent, updates, buzz }: HubApp) 
         h("button", { ...button(), "data-el-action": "dismiss-updates", onClick: () => updates.setUpdateNote("all", "") }, "Dismiss")));
   }
 
-  return { PluginRow, UpdateCheck, LastChecked, RetiredRows, UpdateAll, SilentNotice, UpdateAllNotice };
+  function TrackPicker() {
+    const track = hub.useTrack();
+    const busy = updates.useChecking();
+    const Menu = buzz.hostMenu();
+    const Button = buzz.hostButton();
+    const label = `Role: ${trackLabel(track)}`;
+    if (Menu) {
+      return h(Menu, {
+        label,
+        "aria-label": "EL Hub role",
+        align: "end",
+        disabled: busy,
+        items: [
+          { label: "Stable (default)", disabled: track === "stable", onSelect: () => silent.setTrack("stable") },
+          { label: "Bleeding edge", disabled: track === "bleeding-edge", onSelect: () => silent.setTrack("bleeding-edge") },
+        ],
+      });
+    }
+    if (Button) {
+      return h(Button, {
+        size: "sm",
+        variant: "subtle",
+        "aria-label": "EL Hub role",
+        title: "Switch between Stable (main, default) and Bleeding edge (development)",
+        disabled: busy,
+        onClick: () => silent.setTrack(track === "bleeding-edge" ? "stable" : "bleeding-edge"),
+      }, label);
+    }
+    return null;
+  }
+
+  return { PluginRow, UpdateCheck, TrackPicker, LastChecked, RetiredRows, UpdateAll, SilentNotice, UpdateAllNotice };
 }

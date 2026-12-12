@@ -9,10 +9,12 @@ import type { StatusReporter } from "./status-reporter";
 import type { UpdateRequests } from "./update-requests";
 import type { UpdaterVerdicts } from "./silent-updates";
 import type { PluginTarget } from "./standard/host";
-import type { CatalogRow, ValidRow } from "./types";
+import type { CatalogRow, InstallSource, UpdateTrack, ValidRow } from "./types";
 import { isMac } from "./approve";
-import { CATALOG, PAGE_ID, PLUGIN_ID } from "./catalog";
+import { CATALOG, PAGE_ID, PLUGIN_ID, TEAM_REPOSITORY } from "./catalog";
+import { branchOf, policyTagOf, readUpdateTrack } from "./silent-constants";
 import { fieldOf, hasFields } from "./standard/json";
+import { localStorageOrUndefined } from "./standard/storage";
 import { optionalRows, requiredRows } from "./status";
 import { validateCatalog } from "./validation";
 
@@ -97,13 +99,22 @@ export interface HubRuntime {
   updaterless: boolean;
   /** Submits an OS notification (reminders.ts registers it), undefined where Buzz has no notifications. */
   submit: ((input: HubNotification) => Promise<boolean>) | undefined;
+  /** Release role: Stable (main, always default for everyone) or Bleeding edge (development). */
+  track: UpdateTrack;
+  readonly trackChanged: Signal;
+  readonly useTrack: () => UpdateTrack;
+  readonly trackBranch: () => string;
+  readonly trackPolicyTag: () => string;
+  readonly trackSource: (source: InstallSource) => InstallSource;
+  readonly installHint: (path: string | undefined) => string;
 }
 
 export function createRuntime(ctx: Context): HubRuntime {
   const React = ctx.react;
   const rows = validateCatalog(CATALOG);
   const validRows = rows.filter((r) => r.ok);
-  return {
+  const trackChanged = createSignal();
+  const runtime: HubRuntime = {
     ctx,
     React,
     h: React.createElement,
@@ -119,7 +130,15 @@ export function createRuntime(ctx: Context): HubRuntime {
     updaterPolicySha: null,
     updaterless: !isMac(),
     submit: undefined,
+    track: readUpdateTrack(localStorageOrUndefined()),
+    trackChanged,
+    useTrack: () => React.useSyncExternalStore(trackChanged.subscribe, () => runtime.track, () => runtime.track),
+    trackBranch: () => branchOf(runtime.track),
+    trackPolicyTag: () => policyTagOf(runtime.track),
+    trackSource: (source) => ({ ...source, reference: branchOf(runtime.track) }),
+    installHint: (path) => `In Settings → Plugins → Manage plugins → Add, use ${TEAM_REPOSITORY} on ${branchOf(runtime.track)} and select folder ${path ?? ""}.`,
   };
+  return runtime;
 }
 
 /** Everything the views read: the runtime and the parts apply starts (see apply.ts). */

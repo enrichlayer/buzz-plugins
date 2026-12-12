@@ -2,15 +2,23 @@
 
 Team improvements to Buzz belong in plugins in this catalog. Keep contributions out of Block’s host repository.
 
+## Release roles: Bleeding edge (`development`) vs Stable (`main`)
+
+EL Hub has two release roles:
+
+- **Stable (`main` branch, release `managed-policy`):** **Always the default for everyone.**
+- **Bleeding edge (`development` branch, release `managed-policy-bleeding`):** Opt-in role in EL Hub's toolbar (`Role: Bleeding edge`) for testing plugin updates live before the rest of the team gets them.
+
+**Hard rule for agents:** Unless the operator explicitly says to **add/promote this to `Stable`**, **always add changes to `Bleeding edge` (`development`) only** — never push or merge directly to `main`. See `.agents/skills/buzz-plugins-release/SKILL.md` for the full release and promotion workflow.
+
 ## Versions
 
-Follow [VERSIONING.md](VERSIONING.md): bump a plugin with `npm run bump -- <folder> patch|minor|major` only when its own files change, once per push to `main`; never bump other plugins or EL Hub for it.
+Follow [VERSIONING.md](VERSIONING.md): bump a plugin with `npm run bump -- <folder> patch|minor|major` only when its own files change relative to `origin/main` (Stable), once per Stable release cycle; never bump other plugins or EL Hub for it.
 
 ## Release Enrich Layer to its public repository
 
-`enrich/` is Enrich Layer's source; the team installs it from here like any plugin. Publish each released version to the public
-[enrichlayer/EnrichLayer-Buzz-Plugin](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin) right after the team
-release, without asking the owner (standing instruction): on a clean `main` matching `origin/main`, run `npm run publish:enrich -- <path to its clone>` (`--dry-run`
+`enrich/` is Enrich Layer's source; the team installs it from here like any plugin. Publish each **Stable (`main`)** released version to the public
+[enrichlayer/EnrichLayer-Buzz-Plugin](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin) right after promoting to `main`, without asking the owner (standing instruction): on a clean `main` matching `origin/main`, run `npm run publish:enrich -- <path to its clone>` (`--dry-run`
 first to see what would change). It checks the files (no forbidden terms from its hashed list, no full owner email, Buzz's manifest
 limits), copies `manifest.json`, `plugin.js`, `LICENSE`, `test/` (the tests and fixtures; its `npm test` fails with no test file, and runs `.test.ts` on Node 24), and `src/` (not `src/standard/README.md`, which names the other plugins) with its build setup (tsconfig, Vite config, `@buzz/author` types), sets the package version, checks that `npm run build` there rebuilds `plugin.js` byte for byte, runs that
 repository's `npm test` and Block's checker, commits `Enrich Layer <version>` and prints the push command. Its README,
@@ -28,7 +36,7 @@ Each: cause → rule → guard.
 - **The forbidden network name.** Never spell it anywhere (code, docs, commits, reports) → `npm run publish:enrich` refuses files containing any term from its hashed list → `scripts/test/publish-enrich.test.mjs`.
 - **Labeled links show their URL.** Buzz's `registerLink` gives a renderer `{ url, written, messageId, interactive, dismiss }`, never the author's label, and reading Buzz's DOM (`data-link-label`) is off limits for Block's directory → Enrich Layer's inline `[Enrich]` link draws `[text](url)` as its URL, like a bare link → `enrich/test/inline-link.test.mjs`.
 - **Drifting from Block's standards.** Plugins called Buzz's native IPC, read Buzz's DOM, used private tokens and drew their own controls until an audit counted the breaches → follow Block's rules for Buzz plugins (below) → `npm run standards` (`shared/test/buzz-standards.test.mjs`), also run by the managed-policy check before every release.
-- **Enrich Layer release order.** Release here first (push to `main`, managed-policy run green), then `npm run publish:enrich` to the public repository, without asking (see above) → none automated.
+- **Enrich Layer release order.** Ship to `development` (Bleeding edge) by default; once the owner asks to add it to `Stable` (`main`) and the `managed-policy` run on `main` is green, run `npm run publish:enrich` to the public repository without asking again (see above) → none automated.
 
 ## Plugin source layout
 

@@ -33,8 +33,9 @@ const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8"
  * policy, every catalog plugin pinned to a full commit on main of this repository, updates automatic.
  * Installs keep Buzz's default (recommend). The committed file is a template: CI pins every entry (pinPolicy).
  */
-export function policyProblems(policy) {
+export function policyProblems(policy, { reference = "main" } = {}) {
   const problems = [];
+  if (reference !== "main" && reference !== "development") return [`reference must be "main" or "development"`];
   if (policy?.version !== 2 || policy?.source !== "Enrich Layer" || !Array.isArray(policy?.plugins)) return ["must be Enrich Layer's version 2 policy"];
   const ids = new Set();
   for (const entry of policy.plugins) {
@@ -42,7 +43,7 @@ export function policyProblems(policy) {
     if (ids.has(entry.id)) problems.push(`${entry.id} is listed twice`);
     ids.add(entry.id);
     if (!row) { problems.push(`${entry.id} is not in EL Hub's catalog`); continue; }
-    if (entry.repository !== row.source.repository || entry.reference !== "main" || entry.path !== row.source.path) problems.push(`${entry.id}: repository, reference or path differs from EL Hub's catalog`);
+    if (entry.repository !== row.source.repository || entry.reference !== reference || entry.path !== row.source.path) problems.push(`${entry.id}: repository, reference or path differs from EL Hub's catalog`);
     if (!/^[0-9a-f]{40}$/.test(entry.commit ?? "")) problems.push(`${entry.id}: commit must be a full commit id`);
     if (entry.update !== "automatic") problems.push(`${entry.id}: update must be "automatic"`);
     if ("install" in entry && entry.install !== "recommend") problems.push(`${entry.id}: installs stay recommendations`);
@@ -57,11 +58,11 @@ export function policyProblems(policy) {
  * all Buzz installs, so the last commit that changed it holds the same files as HEAD, and a plugin nobody
  * changed keeps its pin (no reinstall on every Mac for an unrelated push). Returns the policy as written.
  */
-export function pinPolicy(template, commitFor) {
+export function pinPolicy(template, commitFor, { reference } = {}) {
   const plugins = template.plugins.map((entry) => {
     const commit = commitFor(entry);
     if (!/^[0-9a-f]{40}$/.test(commit ?? "")) throw new Error(`${entry.id}: no commit for ${entry.path}/`);
-    return { ...entry, commit };
+    return { ...entry, ...(reference ? { reference } : {}), commit };
   });
   return `${JSON.stringify({ ...template, plugins }, null, 2)}\n`;
 }
@@ -140,18 +141,25 @@ async function publishedPolicy(signer) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const [command, file, kind] = process.argv.slice(2);
+  const rawArgs = process.argv.slice(2);
+  let reference = "main";
+  const pos = [];
+  for (let i = 0; i < rawArgs.length; i++) {
+    if (rawArgs[i] === "--reference" && rawArgs[i + 1]) { reference = rawArgs[++i]; continue; }
+    pos.push(rawArgs[i]);
+  }
+  const [command, file, kind] = pos;
   const signer = process.env.BUZZ_MANAGED_PLUGINS_SIGNER || SILENT_SIGNER;
   try {
     if (command === "pin" && file && kind) {
-      const text = pinPolicy(JSON.parse(readFileSync(file, "utf8")), (entry) => git("rev-list", "-1", "HEAD", "--", `${entry.path}/`));
+      const text = pinPolicy(JSON.parse(readFileSync(file, "utf8")), (entry) => git("rev-list", "-1", "HEAD", "--", `${entry.path}/`), { reference });
       writeFileSync(kind, text);
-      const problems = policyProblems(JSON.parse(text));
+      const problems = policyProblems(JSON.parse(text), { reference });
       if (problems.length) throw new Error(problems.join("\n"));
-      for (const p of JSON.parse(text).plugins) console.log(`${p.id} ${p.commit.slice(0, 12)}`);
+      for (const p of JSON.parse(text).plugins) console.log(`${p.id} (${p.reference}) ${p.commit.slice(0, 12)}`);
     } else if (command === "check" && file) {
       const policy = JSON.parse(readFileSync(file, "utf8"));
-      const problems = policyProblems(policy);
+      const problems = policyProblems(policy, { reference });
       for (const p of policy.plugins ?? []) {
         try { git("merge-base", "--is-ancestor", p.commit, "HEAD"); } catch { problems.push(`${p.id}: ${p.commit} is not on this branch`); continue; }
         const later = git("rev-list", "--count", `${p.commit}..HEAD`, "--", `${p.path}/`);
@@ -197,7 +205,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (!check.ok) throw new Error(`${file}: ${check.reason}`);
       console.log(`${file}: signed by ${signer} (${check.sha256})`);
     } else {
-      throw new Error("Usage: managed-policy.mjs pin TEMPLATE OUT | check FILE | sign-sums FILE | sign-policy FILE | verify FILE policy|sums | host-check [POLICY]");
+      throw new Error("Usage: managed-policy.mjs pin TEMPLATE OUT [--reference main|development] | check FILE [--reference main|development] | sign-sums FILE | sign-policy FILE | verify FILE policy|sums | host-check [POLICY]");
     }
   } catch (error) {
     console.error(String(error?.message ?? error));

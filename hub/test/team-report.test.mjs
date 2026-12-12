@@ -527,7 +527,7 @@ test("versions: semantic versions compare by number; any old integer is older th
 });
 
 test("a mixed fleet: old reports (integers up to 51) give no version verdict, new reports at the latest versions are up to date", () => {
-  assert.match(VERSION, /^1\.\d+\.\d+$/);
+  assert.match(VERSION, /^\d+\.\d+\.\d+$/);
   const catalog = CATALOG.filter((c) => c.required);
   const ids = catalog.map((c) => c.id);
   const event = (plugins, n) => ({ kind: STATUS_KIND, pubkey: "c".repeat(63) + n, created_at: 1_800_000_000, tags: [["d", STATUS_D]], id: "e".repeat(63) + n,

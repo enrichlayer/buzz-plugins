@@ -6,12 +6,12 @@
 import type { PageStore } from "./page-state";
 import type { HubRuntime, Signal } from "./runtime";
 import type { PinRevisions, SilentCache, SilentRetry } from "./silent-updates";
-import type { BuzzEntry, SilentResult, SilentRun } from "./types";
+import type { BuzzEntry, SilentResult, SilentRun, UpdateTrack } from "./types";
 import { UPDATER_APPLIED_KEY, parseApplyOutput, readApproveSettled, settledIds, updateOffer } from "./approve";
 import { silentBuzz } from "./buzz-entry";
 import { createSignal, service, sleep } from "./runtime";
 import { localStorageOrUndefined, writeStored } from "./standard/storage";
-import { OTHER_COPY_MIN_MS, SILENT_FIRST_MS, SILENT_POLL_MS } from "./silent-constants";
+import { DEFAULT_TRACK, OTHER_COPY_MIN_MS, SILENT_FIRST_MS, SILENT_POLL_MS, isUpdateTrack, trackLabel, writeUpdateTrack } from "./silent-constants";
 import { NEEDS_OK_KEY, runSilentUpdate, saveUpdaterVerdicts, silentRetry, silentUnchanged, silentUpdater, updateNotifications, updaterCannotRun, updaterVerdicts } from "./silent-updates";
 import { readRevision, readSource, sameRevision } from "./update-state";
 import { readAnnouncedVersion } from "./versions";
@@ -52,6 +52,8 @@ export interface SilentUpdates {
   outdatedIds: () => string[];
   /** Starts (or joins) a silent run; resolves with its result. poll: only the 5-minute policy check. */
   update: (trigger: string, options?: { poll?: boolean }) => Promise<SilentResult>;
+  /** Switches EL Hub between Stable (main, default) and Bleeding edge (development) and runs the updater now. */
+  setTrack: (track: UpdateTrack) => void;
 }
 
 export function createSilentUpdates(hub: HubRuntime, store: PageStore): SilentUpdates {
@@ -99,7 +101,7 @@ export function createSilentUpdates(hub: HubRuntime, store: PageStore): SilentUp
       if (silentLast === pending.result) silentLast = silentApplied.result;
     }
     const result = await runSilentUpdate({
-      host: service(ctx, "host"), cache: silentCache, log: (l) => log.push(String(l).slice(0, 300)),
+      host: service(ctx, "host"), policyTag: hub.trackPolicyTag(), cache: silentCache, log: (l) => log.push(String(l).slice(0, 300)),
       unchanged: ({ policySha }) => !force && silentUnchanged({ last: silentApplied, policySha, revisions: teamRevisions() }),
     });
     if (result.outcome === "applied" || result.outcome === "unchanged") silentCheckedAt = Date.now();
@@ -158,6 +160,19 @@ export function createSilentUpdates(hub: HubRuntime, store: PageStore): SilentUp
     const poll = setInterval(() => void update("5-minute check", { poll: true }), SILENT_POLL_MS);
     return () => { clearTimeout(first); clearInterval(poll); };
   });
+  const setTrack = (input: UpdateTrack) => {
+    const next: UpdateTrack = isUpdateTrack(input) ? input : DEFAULT_TRACK;
+    if (next === hub.track) return;
+    hub.track = next;
+    writeUpdateTrack(next, localStorageOrUndefined());
+    silentApplied = null;
+    hub.updaterRun = null;
+    hub.updaterPolicySha = null;
+    hub.trackChanged.notify();
+    refresh();
+    changed.notify();
+    void update(`role: ${trackLabel(next)}`);
+  };
   const getLast = () => silentLast;
   return {
     get last() { return silentLast; },
@@ -171,5 +186,6 @@ export function createSilentUpdates(hub: HubRuntime, store: PageStore): SilentUp
     updatable,
     outdatedIds,
     update,
+    setTrack,
   };
 }

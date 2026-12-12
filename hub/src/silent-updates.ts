@@ -18,7 +18,7 @@ declare const VERSION: string;
 export interface SilentCache {
   [key: string]: unknown;
   signer?: string;
-  policy?: { sha256: string; sigSha: string };
+  policy?: { tag: string; sha256: string; sigSha: string };
   version?: string | null;
   machine?: string | null;
   binaries?: Record<string, string>;
@@ -31,6 +31,7 @@ export interface SilentRunInput {
   nav?: Readonly<{ userAgent?: string; platform?: string }>;
   log?: (line: string) => void;
   signer?: string;
+  policyTag?: string;
   cache?: SilentCache;
   unchanged?: (run: { policySha: string }) => boolean;
 }
@@ -100,7 +101,7 @@ export interface UpdateRequestOutcome {
  * reached or a file is missing), "signature" (a file failed its signature or SHA-256 check), "pending" (the
  * older buzzodz refused this newer Buzz until its own is published) or "updater" (the updater or buzzodz stopped).
  */
-export async function runSilentUpdate({ host, runtime = globalThis.window, nav = globalThis.navigator, log = () => {}, signer = SILENT_SIGNER, cache = {}, unchanged = () => false }: SilentRunInput): Promise<SilentResult> {
+export async function runSilentUpdate({ host, runtime = globalThis.window, nav = globalThis.navigator, log = () => {}, signer = SILENT_SIGNER, policyTag = POLICY_TAG, cache = {}, unchanged = () => false }: SilentRunInput): Promise<SilentResult> {
   // policySha once the policy checked out: a review that left a plugin as it was stays settled after a failed run.
   let verifiedSha: string | undefined;
   const fail = (reason: string, outcome: "failed" | "skipped" = "failed", problem: unknown = "updater"): SilentResult => {
@@ -117,18 +118,18 @@ export async function runSilentUpdate({ host, runtime = globalThis.window, nav =
     // The catalog of supported Buzz versions (parseBuzzVersions), or undefined when it cannot be read.
     const catalog = () => fetchRelease(host, `${RELEASES}${POLICY_TAG}/${BUZZ_VERSIONS_ASSET}`).then(parseBuzzVersions).catch(() => undefined);
     if (cache.signer !== signer) { for (const k of Object.keys(cache)) delete cache[k]; cache.signer = signer; }
-    const policy = await download(`${RELEASES}${POLICY_TAG}/managed-plugins.json`, (e) => `policy: ${errText(e)}`);
+    const policy = await download(`${RELEASES}${policyTag}/managed-plugins.json`, (e) => `policy: ${errText(e)}`);
     policySha = bytesHex(await sha256(policy));
-    let sigSha = cache.policy?.sha256 === policySha ? cache.policy.sigSha : null;
+    let sigSha = cache.policy?.tag === policyTag && cache.policy?.sha256 === policySha ? cache.policy.sigSha : null;
     if (!sigSha) {
-      const policySig = await download(`${RELEASES}${POLICY_TAG}/managed-plugins.json.sig`, (e) => `policy is unsigned (${errText(e)})`);
+      const policySig = await download(`${RELEASES}${policyTag}/managed-plugins.json.sig`, (e) => `policy is unsigned (${errText(e)})`);
       const policyOk = await verifyDetached(policy, policySig, POLICY_MARKER, signer);
       if (!policyOk.ok) return fail(`policy: ${policyOk.reason}`, "failed", "signature");
       let parsed: unknown;
       try { parsed = JSON.parse(policy); } catch { return fail("policy is not JSON", "failed", "signature"); }
       if (!isObject(parsed) || parsed.version !== 2 || parsed.source !== SILENT_SOURCE) return fail("policy is not Enrich Layer's version 2 policy", "failed", "signature");
       sigSha = bytesHex(await sha256(policySig));
-      cache.policy = { sha256: policySha, sigSha };
+      cache.policy = { tag: policyTag, sha256: policySha, sigSha };
     }
     verifiedSha = policySha;
     // Below MIN_BUZZ (or unreadable, or not a release version): no updater runs and no buzzodz is downloaded;
@@ -186,7 +187,7 @@ export async function runSilentUpdate({ host, runtime = globalThis.window, nav =
     }
     const output: string[] = [];
     const proc = await host.spawn("apply-updates", {
-      args: [policySha, sigSha, asset.name, binary, asset.tag],
+      args: [policySha, sigSha, asset.name, binary, asset.tag, policyTag],
       onStdout: (t) => { output.push(String(t)); },
       onStderr: (t) => { output.push(String(t)); },
     });

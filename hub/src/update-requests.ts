@@ -303,7 +303,7 @@ export function createUpdateRequests(hub: HubRuntime, store: PageStore, silent: 
     }
     // Buzz's own review at the team's current pin, fetched and verified now (never the local copy).
     const log: string[] = [];
-    const policy = await fetchTeamPolicy({ host: service(ctx, "host") });
+    const policy = await fetchTeamPolicy({ host: service(ctx, "host"), policyTag: hub.trackPolicyTag() });
     // Held by the updater under the policy Buzz has now: Settings' Review update also works for them.
     const run = silent.last?.outcome === "applied" && silent.last.policyInstalled !== false ? parseApplyOutput(silent.last.output, toReview) : null;
     const held = run && policy.ok && silent.last?.policySha === policy.sha ? run.needsOk : [];

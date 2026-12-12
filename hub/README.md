@@ -21,7 +21,8 @@ plugin is missing, EL Hub sends a reminder notification at most once every 20 ho
 
 ## Settings
 
-None.
+In EL Hub's toolbar, **Role** chooses which signed policy this Mac follows: **Stable** (`main`, always the default for
+everyone) or **Bleeding edge** (`development`, for testing updates before they are promoted to Stable).
 
 ## Access it asks for
 
@@ -67,6 +68,8 @@ On this device (localStorage):
   does not ask again until the policy changes.
 - `enrichlayer.hub:approveForm:<plugin id>`: which spelling of the team's repository address to send to Buzz's review
   for that plugin.
+- `enrichlayer.hub.track`: the chosen release role when set to `bleeding-edge` (absent means `stable`, the default for
+  everyone).
 - `enrichlayer.hub.updater-verdict:<plugin id>`: whether the last updater run left the plugin current or behind.
 - `enrichlayer.hub.version-since:<plugin id>`: since when a plugin has been at its current version.
 - `enrichlayer.team-defaults.v1`: the team's default settings for other plugins (Enrich Layer, el-unfurl and Linear read it).

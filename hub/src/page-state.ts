@@ -1,7 +1,7 @@
 // What the page shows for every catalog plugin, read from Buzz: install states and update verdicts, re-read live.
 import type { HubRuntime } from "./runtime";
 import type { CheckerSummary, Details, KeptVerdict, PluginDetail, Statuses } from "./types";
-import { RETIRED, SELF_ID } from "./catalog";
+import { RETIRED, SELF_ID, TEAM_REPOSITORY } from "./catalog";
 import { createSignal, stopAll } from "./runtime";
 import { readSavedVerdict, updaterVerdictOf } from "./silent-updates";
 import { countStatuses, installedRetired, readStatus } from "./status";
@@ -61,7 +61,7 @@ export function createPageStore(hub: HubRuntime): PageStore {
       if (source.details) sourceDetails = true;
       const revision = readRevision(installer, r.id);
       const d = pluginUpdateState({
-        id: r.id, status, source: source.kind, origin: classifyInstallSource(source.details), revision,
+        id: r.id, status, source: source.kind, origin: classifyInstallSource(source.details, TEAM_REPOSITORY, hub.track), revision,
         snapshot, previous: verdicts.get(r.id), now,
         version: readAnnouncedVersion(r.id), latestVersion: bakedVersionOf(r.id), updater: updaterVerdictFor(r.id, revision), updaterless: hub.updaterless,
       });
@@ -74,7 +74,7 @@ export function createPageStore(hub: HubRuntime): PageStore {
     for (const r of RETIRED) retiredStatuses[r.id] = readStatus(installer, r.id);
     return { statuses, details, sourceDetails, retiredStatuses, retired: installedRetired(retiredStatuses), checker: snapshot ? { status: snapshot.status, checkedAt: snapshot.checkedAt ?? null } : null };
   };
-  const stateKey = (s: PageState) => JSON.stringify([validRows.map((r) => [s.statuses[r.id], s.details[r.id]]), s.retiredStatuses, s.checker]);
+  const stateKey = (s: PageState) => JSON.stringify([hub.track, validRows.map((r) => [s.statuses[r.id], s.details[r.id]]), s.retiredStatuses, s.checker]);
   let state = readAll();
   const changed = createSignal();
   const getState = () => state;

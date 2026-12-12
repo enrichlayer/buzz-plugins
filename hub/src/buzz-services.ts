@@ -80,7 +80,9 @@ export function createBuzzServices({ ctx }: HubRuntime) {
   }
   /** Buzz's own action menu (ui.Menu, newer hosts), or null. */
   const hostMenu = () => { try { const m = untypedService(ctx, "ui")?.Menu; return typeof m === "function" ? m : null; } catch { return null; } };
-  return { getNavigation, getRelay, getSession, openTarget, relayScope, checkDestination, readObservations, openUninstall, hostMenu };
+  /** Buzz's own button (ui.Button), or null. */
+  const hostButton = () => { try { const b = untypedService(ctx, "ui")?.Button; return typeof b === "function" ? b : null; } catch { return null; } };
+  return { getNavigation, getRelay, getSession, openTarget, relayScope, checkDestination, readObservations, openUninstall, hostMenu, hostButton };
 }
 
 /** Buzz's relay, navigation and ui as EL Hub uses them (createBuzzServices). */

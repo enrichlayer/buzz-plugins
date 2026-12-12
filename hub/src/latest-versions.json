@@ -7,7 +7,7 @@
   "enrichlayer.enrich": "1.25.0",
   "enrichlayer.linear": "1.13.0",
   "enrichlayer.provision": "1.0.4",
-  "enrichlayer.review": "1.2.1",
-  "enrichlayer.standups": "1.11.1",
+  "enrichlayer.review": "2.3.0",
+  "enrichlayer.standups": "1.12.1",
   "enrichlayer.unfurl": "1.7.0"
 }

@@ -18,7 +18,7 @@ export function createHubPage(app: HubApp) {
   const { hub, store, silent, buzz } = app;
   const { React, h, teamRows, extraRows } = hub;
   const { refresh, getState, useStore, counts } = store;
-  const { PluginRow, UpdateCheck, LastChecked, RetiredRows, UpdateAll, SilentNotice, UpdateAllNotice } = createPluginList(app);
+  const { PluginRow, UpdateCheck, TrackPicker, LastChecked, RetiredRows, UpdateAll, SilentNotice, UpdateAllNotice } = createPluginList(app);
   const TeamStatus = createTeamStatus(app);
   const { Readiness, SetupReport } = createReadiness(app);
   const { currentSteps, SetMeUpButton, SetMeUpNotice } = createSetMeUp(app);
@@ -74,6 +74,7 @@ export function createHubPage(app: HubApp) {
           h(SetMeUpButton, null),
           h(UpdateAll, null),
           unknown > 0 && h("button", { ...button(), "data-el-action": "check-again", onClick: refresh }, "Check again"),
+          h(TrackPicker, null),
           h(UpdateCheck, null))),
       h(SilentNotice, null),
       h(SetMeUpNotice, null),

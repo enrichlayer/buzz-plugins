@@ -259,11 +259,11 @@ export async function fetchRelease(host: Host, url: string) {
  * reference, path, commit }) } or { ok: false, reason }. Needs only host.request to SILENT_ORIGINS, so it works
  * off macOS too. Never throws.
  */
-export async function fetchTeamPolicy({ host, signer = SILENT_SIGNER }: { host: Host | undefined; signer?: string }): Promise<TeamPolicy> {
+export async function fetchTeamPolicy({ host, signer = SILENT_SIGNER, policyTag = POLICY_TAG }: { host: Host | undefined; signer?: string; policyTag?: string }): Promise<TeamPolicy> {
   try {
     if (typeof host?.request !== "function") return { ok: false, reason: "this Buzz has no network host" };
-    const text = await fetchRelease(host, `${RELEASES}${POLICY_TAG}/managed-plugins.json`);
-    const sig = await fetchRelease(host, `${RELEASES}${POLICY_TAG}/managed-plugins.json.sig`);
+    const text = await fetchRelease(host, `${RELEASES}${policyTag}/managed-plugins.json`);
+    const sig = await fetchRelease(host, `${RELEASES}${policyTag}/managed-plugins.json.sig`);
     const checked = await verifyDetached(text, sig, POLICY_MARKER, signer);
     if (!checked.ok) return { ok: false, reason: `signature: ${checked.reason}` };
     const parsed = JSON.parse(text);

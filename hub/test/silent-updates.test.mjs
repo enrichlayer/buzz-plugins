@@ -98,7 +98,7 @@ test("applies with the signed hashes", async () => {
   const log = [];
   const result = await run(host, { log: (l) => log.push(l) });
   assert.equal(result.outcome, "applied", log.join("\n"));
-  assert.deepEqual(host.spawned, [{ id: "apply-updates", args: [sha(POLICY), sha(files[`${RELEASES}${POLICY_TAG}/managed-plugins.json.sig`]), ASSET, sha(BINARY), `buzzodz-v${VERSION}`] }]);
+  assert.deepEqual(host.spawned, [{ id: "apply-updates", args: [sha(POLICY), sha(files[`${RELEASES}${POLICY_TAG}/managed-plugins.json.sig`]), ASSET, sha(BINARY), `buzzodz-v${VERSION}`, POLICY_TAG] }]);
   assert.equal(log.at(-1), "applied");
 });
 
@@ -206,7 +206,7 @@ function watchedHost(options) {
 }
 const ranBuzzodzOf = (host, v) => {
   assert.equal(host.spawned.length, 1);
-  assert.deepEqual(host.spawned[0].args.slice(2).filter((_, i) => i !== 1), [`buzzodz-${v}-aarch64-apple-darwin`, `buzzodz-v${v}`]);
+  assert.deepEqual(host.spawned[0].args.slice(2).filter((_, i) => i !== 1), [`buzzodz-${v}-aarch64-apple-darwin`, `buzzodz-v${v}`, POLICY_TAG]);
   assert.equal(host.spawned[0].args[3], sha(BINARY));
 };
 
@@ -405,7 +405,7 @@ name=$(printf %s "$1" | sed 's#^https://github.com/enrichlayer/buzz-plugins/rele
 cp "${fixtures}/$name" "$out"
 `);
   chmodSync(join(bin, "curl"), 0o755);
-  const args = [sha(POLICY), sha(sig), ASSET, sha(BINARY), `buzzodz-v${VERSION}`];
+  const args = [sha(POLICY), sha(sig), ASSET, sha(BINARY), `buzzodz-v${VERSION}`, POLICY_TAG];
   const exec = (a = args) => spawnSync("sh", ["-c", SCRIPT, "el-hub-updater", ...a], {
     env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` }, encoding: "utf8",
   });
@@ -432,7 +432,7 @@ test("updater.sh: Buzz's copy of the policy is written before buzzodz runs, neve
   const binary = "#!/bin/sh\ncat \"$HOME/Library/Application Support/xyz.block.buzz.desktop/managed-plugins.json\" > \"$HOME/seen\"\n";
   const s = sandbox({ binary });
   writeFileSync(join(s.app, "managed-plugins.json"), JSON.stringify({ version: 2, source: "Enrich Layer", plugins: [], old: true }));
-  const r = s.exec([s.args[0], s.args[1], ASSET, sha(binary), s.args[4]]);
+  const r = s.exec([s.args[0], s.args[1], ASSET, sha(binary), s.args[4], POLICY_TAG]);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(readFileSync(join(s.root, "home/seen"), "utf8"), POLICY);
 });
@@ -448,9 +448,10 @@ test("updater.sh: bad checksum fails closed and runs nothing", () => {
 
 test("updater.sh: refuses odd arguments and a missing download", () => {
   const s = sandbox();
-  assert.equal(s.exec([...s.args.slice(0, 4), "../x"]).status, 64);
-  assert.equal(s.exec(s.args.slice(0, 4)).status, 64);
-  assert.equal(s.exec([...s.args.slice(0, 4), "buzzodz-v9.9.9"]).status, 69);
+  assert.equal(s.exec([...s.args.slice(0, 4), "../x", POLICY_TAG]).status, 64);
+  assert.equal(s.exec([...s.args.slice(0, 5), "../x"]).status, 64);
+  assert.equal(s.exec(s.args.slice(0, 5)).status, 64);
+  assert.equal(s.exec([...s.args.slice(0, 4), "buzzodz-v9.9.9", POLICY_TAG]).status, 69);
   assert.ok(!existsSync(join(s.app, "managed-plugins.json")));
 });
 

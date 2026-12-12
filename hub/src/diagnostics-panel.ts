@@ -26,6 +26,7 @@ export function createDiagnosticsPanel({ hub, store, silent, updates, reporter, 
     }, []);
     store.useStore();
     updates.useUpdates();
+    hub.useTrack();
     const last = silent.useLast();
     const lines = collectDiagnostics({
       installer: getInstaller(),
@@ -36,7 +37,7 @@ export function createDiagnosticsPanel({ hub, store, silent, updates, reporter, 
       report: reporter.report,
       mobile: reporter.mobileRead,
       details: store.getState().details,
-    }).concat("Running Buzz version: " + version, updateRequestLines(updates.lastRequest), silentUpdateLines(last));
+    }).concat("Running Buzz version: " + version, `Release role: ${hub.track} (${hub.trackBranch()}, ${hub.trackPolicyTag()})`, updateRequestLines(updates.lastRequest), silentUpdateLines(last));
     return h("details", null,
       h("summary", null, "Diagnostics"),
       h("p", null, "Technical details for troubleshooting. Review before sharing."),

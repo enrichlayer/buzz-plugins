@@ -96,6 +96,9 @@ export type ReportState = "installed" | "not-installed" | "unknown";
 /** Where an installed plugin follows updates from (classifyInstallSource). */
 export type InstallOrigin = "main" | "pinned" | "unknown";
 
+/** EL Hub release role: Stable (main, always default for everyone) or Bleeding edge (development). */
+export type UpdateTrack = "stable" | "bleeding-edge";
+
 /** readSourceInfo: the saved source kind, and the saved git source when the host gives it. */
 export interface SourceInfo {
   kind?: string;

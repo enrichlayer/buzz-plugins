@@ -7,8 +7,8 @@ import type { InstallSource } from "./types";
 /** Buzz's plugin installer (ctx.reflect.get("pluginInstaller")), installing the catalog's sources. */
 export type HubInstaller = PluginInstaller<InstallSource>;
 
-/** Buzz's ui registry as EL Hub uses it (ctx.reflect.get("ui")): its action menu, which older hosts lack. */
-export type HubUi = Pick<PluginUi, "Menu">;
+/** Buzz's ui registry as EL Hub uses it (ctx.reflect.get("ui")): its action menu and button, which older hosts lack. */
+export type HubUi = Pick<PluginUi, "Menu" | "Button">;
 
 /** A notification as EL Hub submits it: Buzz's NotificationInput, opening EL Hub's page (a PluginTarget). */
 export type HubNotification = Omit<NotificationInput, "target"> & Readonly<{ target: OpenTarget | PluginTarget }>;

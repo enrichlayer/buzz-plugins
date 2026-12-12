@@ -3,7 +3,6 @@
 import type { HubApp } from "./runtime";
 import type { SetupStep } from "./types";
 import { settledText } from "./approve";
-import { INSTALL_HINT } from "./catalog";
 import { actionIcon, button } from "./controls";
 import { errText } from "./diagnostics";
 import { createSignal, stopAll } from "./runtime";
@@ -63,10 +62,10 @@ export function createSetMeUp({ hub, store, silent, updates, buzz }: HubApp) {
     if (step.kind === "install") {
       if (readStatus(installer, step.id) === "installed") return "done";
       let outcome: unknown = "unavailable";
-      try { if (typeof installer?.requestInstall === "function") outcome = await installer.requestInstall(step.source); } catch {}
+      try { if (typeof installer?.requestInstall === "function") outcome = await installer.requestInstall(hub.trackSource(step.source)); } catch {}
       if (outcome === "installed" || outcome === "updated") return "done";
       if (outcome === "cancelled") return "cancelled";
-      return { failed: INSTALL_HINT + step.source.path + "." };
+      return { failed: hub.installHint(step.source.path) };
     }
     if (step.kind === "update") {
       if (getState().details[step.id]?.update !== "available") return "done";

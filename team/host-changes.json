@@ -10,5 +10,9 @@
   {
     "plugin": "enrichlayer.review",
     "version": "2.2.0"
+  },
+  {
+    "plugin": "enrichlayer.hub",
+    "version": "2.0.0"
   }
 ]

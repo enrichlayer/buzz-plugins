@@ -1,19 +1,18 @@
-# Publishes the signed team policy EL Hub applies silently, on every push to main: team/managed-plugins.json is
-# the template (ids, paths, modes); `managed-policy.mjs pin` sets each entry's commit to the last commit on the
-# pushed main that changed the plugin's folder (the same files as main), so pins never lag main and nobody
-# edits commits by hand. The result is signed with Buzz's own `buzzodz plugin sign-policy` and checked with
-# `buzzodz plugin managed` (it must be signed by our signer and report nothing as ignored). The signature
-# lives on the rolling release "managed-policy", not in the repository, because only CI holds the key.
-# Every push to main is a release: anyone who can push to main ships same-access plugin code to every Mac running EL Hub.
+# Publishes the signed team policy EL Hub applies silently on macOS:
+# - Pushes to `main` publish the Stable policy (release `managed-policy`, default for everyone in EL Hub).
+# - Pushes to `development` publish the Bleeding edge policy (release `managed-policy-bleeding`, opt-in in EL Hub).
+# team/managed-plugins.json is the template (ids, paths, modes); `managed-policy.mjs pin --reference <branch>` sets
+# each entry's reference to that branch and its commit to the last commit on HEAD that changed the plugin's folder.
+# The result is signed with Buzz's own `buzzodz plugin sign-policy` and checked with `buzzodz plugin managed`.
 #
-# Hardening: push to main and manual runs only (never pull_request_target or
-# workflow_run); actions pinned to commit SHAs; read-only token except the sign job; the signing key is an environment secret of
-# plugin-signing (main only, no reviewers) and reaches only the signing step, through env.
+# Hardening: push to main/development and manual runs only (never pull_request_target or workflow_run); actions pinned
+# to commit SHAs; read-only token except the sign job; the signing key is an environment secret of plugin-signing
+# (main and development only) and reaches only the signing step, through env.
 name: managed-policy
 
 on:
   push:
-    branches: [main]
+    branches: [main, development]
   workflow_dispatch:
 
 permissions:
@@ -52,8 +51,10 @@ jobs:
       # Every test in every test/ folder, .test.mjs and .test.ts (scripts/test.mjs), so a plugin's tests run with no edit here.
       - run: npm test
       - run: |
-          node scripts/managed-policy.mjs pin team/managed-plugins.json "$RUNNER_TEMP/managed-plugins.json"
-          node scripts/managed-policy.mjs check "$RUNNER_TEMP/managed-plugins.json"
+          branch="${GITHUB_REF_NAME:-main}"
+          [ "$branch" = "development" ] || branch="main"
+          node scripts/managed-policy.mjs pin team/managed-plugins.json "$RUNNER_TEMP/managed-plugins.json" --reference "$branch"
+          node scripts/managed-policy.mjs check "$RUNNER_TEMP/managed-plugins.json" --reference "$branch"
       # A changed host block is never applied silently: Buzz holds it for every teammate's review. Fails unless
       # team/host-changes.json acknowledges the new version (README, Silent updates).
       - name: Host access unchanged from the published policy
@@ -81,8 +82,10 @@ jobs:
           BUZZ_MANAGED_PLUGINS_SIGNER: ${{ vars.BUZZ_MANAGED_PLUGINS_SIGNER }}
         run: |
           mkdir -p tool dist
-          node scripts/managed-policy.mjs pin team/managed-plugins.json dist/managed-plugins.json
-          node scripts/managed-policy.mjs check dist/managed-plugins.json
+          branch="${GITHUB_REF_NAME:-main}"
+          [ "$branch" = "development" ] || branch="main"
+          node scripts/managed-policy.mjs pin team/managed-plugins.json dist/managed-plugins.json --reference "$branch"
+          node scripts/managed-policy.mjs check dist/managed-plugins.json --reference "$branch"
           gh release download "buzzodz-v$TOOL_VERSION" -D tool -p SHA256SUMS -p SHA256SUMS.sig -p "buzzodz-$TOOL_VERSION-aarch64-apple-darwin"
           node scripts/managed-policy.mjs verify tool/SHA256SUMS sums
           (cd tool && grep " buzzodz-$TOOL_VERSION-aarch64-apple-darwin\$" SHA256SUMS | shasum -a 256 -c -)
@@ -102,18 +105,28 @@ jobs:
           echo "$out" | grep -q "Signed by the build's policy signer: automatic entries apply" || { echo "::error::buzzodz does not accept the policy signature"; exit 1; }
           if echo "$out" | grep -q "Ignored"; then echo "::error::an entry is reported as ignored"; exit 1; fi
           if echo "$out" | grep -q "Status: unusable"; then echo "::error::policy unusable"; exit 1; fi
-      - name: Publish to release managed-policy
+      - name: Publish to release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          # A newer push publishes its own policy; never replace it with this older one.
-          head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
-          if [ "$head" != "$(git rev-parse HEAD)" ]; then echo "main moved on to $head; its run publishes"; exit 0; fi
-          if ! gh release view managed-policy >/dev/null 2>&1; then
-            # --target main: GITHUB_TOKEN cannot tag a commit whose workflows differ from main's (buzzodz.yml header).
-            gh release create managed-policy --target main --latest=false --title "Team plugin policy (rolling)" \
-              --notes "The signed Enrich Layer plugin policy EL Hub applies on macOS. Replaced on every push to main; see README, Silent updates."
+          branch="${GITHUB_REF_NAME:-main}"
+          if [ "$branch" = "development" ]; then
+            tag="managed-policy-bleeding"
+            title="Team plugin policy — Bleeding edge (rolling)"
+            notes="The signed Enrich Layer Bleeding edge plugin policy (from development) EL Hub applies on macOS when Bleeding edge is chosen. Replaced on every push to development; see README, Silent updates."
+          else
+            branch="main"
+            tag="managed-policy"
+            title="Team plugin policy (rolling)"
+            notes="The signed Enrich Layer Stable plugin policy (from main) EL Hub applies by default on macOS. Replaced on every push to main; see README, Silent updates."
           fi
-          gh release upload managed-policy dist/managed-plugins.json --clobber
-          gh release upload managed-policy dist/managed-plugins.json.sig --clobber
+          # A newer push on the same branch publishes its own policy; never replace it with this older one.
+          head=$(gh api "repos/$GH_REPO/commits/$branch" --jq .sha)
+          if [ "$head" != "$(git rev-parse HEAD)" ]; then echo "$branch moved on to $head; its run publishes"; exit 0; fi
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            # --target main: GITHUB_TOKEN cannot tag a commit whose workflows differ from main's (buzzodz.yml header).
+            gh release create "$tag" --target main --latest=false --title "$title" --notes "$notes"
+          fi
+          gh release upload "$tag" dist/managed-plugins.json --clobber
+          gh release upload "$tag" dist/managed-plugins.json.sig --clobber

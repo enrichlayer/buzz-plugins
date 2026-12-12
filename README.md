@@ -238,7 +238,10 @@ checked again only when the policy changed). A run:
    and the machine type (`uname -m`);
 2. fetches `SHA256SUMS` and `SHA256SUMS.sig` from the release
    `buzzodz-v<Buzz version>`, and the policy `managed-plugins.json` and
-   `managed-plugins.json.sig` from the release `managed-policy`, and checks both
+   `managed-plugins.json.sig` from the release matching your EL Hub role —
+   `managed-policy` (**Stable**, `main`, always the default for everyone) or
+   `managed-policy-bleeding` (**Bleeding edge**, `development`, chosen from
+   `Role: …` in EL Hub's toolbar) — and checks both
    signatures against the public key built into EL Hub
    (`2372a688…cb2b3b`);
 3. starts its declared updater ([`hub/updater.sh`](hub/updater.sh), shown in

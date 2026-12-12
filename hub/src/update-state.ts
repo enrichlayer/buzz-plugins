@@ -1,7 +1,8 @@
 import type { HubInstaller } from "./host-types";
 import type { GitSourceAnswer, UpdateSnapshot } from "./standard/host";
-import type { InstallOrigin, SourceInfo, UpdateVerdict } from "./types";
+import type { InstallOrigin, SourceInfo, UpdateTrack, UpdateVerdict } from "./types";
 import { TEAM_REPOSITORY } from "./catalog";
+import { BLEEDING_BRANCH } from "./silent-constants";
 import { scpRepositoryRe } from "./validation";
 
 // ---- Update state, from what this person's own Buzz reports (no network, no grants) ----
@@ -75,13 +76,15 @@ export function sameRepository(a: unknown, b: unknown) {
  * SSH) or "unknown" (no details). The repository is compared as Buzz compares it (sameRepository).
  * source: a kind string (all upstream Buzz gives plugins today) or { repository, reference, path?, commit? }.
  */
-export function classifyInstallSource(source: GitSourceAnswer | string | null | undefined, home = TEAM_REPOSITORY): InstallOrigin {
+export function classifyInstallSource(source: GitSourceAnswer | string | null | undefined, home = TEAM_REPOSITORY, track: UpdateTrack = "stable"): InstallOrigin {
   if (!source || typeof source !== "object" || Array.isArray(source)) return "unknown";
   if (!repositoryKey(source.repository)) return "unknown";
   if (!sameRepository(source.repository.trim(), home)) return "pinned";
   const ref = typeof source.reference === "string" ? source.reference.trim() : source.reference == null ? "" : null;
   if (ref === null) return "unknown";
-  return ref === "" || ref === "main" || ref === "refs/heads/main" ? "main" : "pinned";
+  if (ref === "" || ref === "main" || ref === "refs/heads/main") return "main";
+  if (track === "bleeding-edge" && (ref === BLEEDING_BRANCH || ref === `refs/heads/${BLEEDING_BRANCH}`)) return "main";
+  return "pinned";
 }
 
 export const REVISION_CHARS = 12;
