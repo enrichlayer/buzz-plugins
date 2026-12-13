@@ -1,6 +1,7 @@
-// Team sprints: the Sprint action, the Sprint section and the admins' Settings are drawn only for the people they are
-// for; a sprint posts to the team's private channel, edits that week's post when pressed again, starts a new post on
-// the viewer's local Monday, and never posts in the standups channel.
+// Sprint tracks: the Sprint action, the Sprint section and the admins' Settings are drawn only for the people they are
+// for; a sprint posts to the track's private channel (any private sprint-<track> channel, with the default format until
+// an admin saves one in its canvas), edits that period's post when pressed again, starts a new post on the viewer's
+// local Monday, and never posts in the standups channel.
 // A zone west of UTC, so the local week and the UTC week part on Sunday evening and Monday is the viewer's own.
 process.env.TZ = "America/Los_Angeles";
 import assert from "node:assert/strict";
@@ -28,7 +29,6 @@ const COOP = "15ddc3379dcf9aaff50de64f4a777f40336b4db3d76e06c4b904184d5cf888eb";
 const COOP_DUPLICATE = "fc083ceeb69f4eba4870a9ff262bba626dadbadc23c2c82fbd88eac459a6da96";
 const NICO = "2426e90807d1652f60febea5042bc2ba18899e12fbc439d8a7e5429354e6287c";
 const ANN = "a".repeat(64), BOB = "b".repeat(64), CARL = "c".repeat(64);
-const GROWTH_FORMAT = "Team sprint · weekly · Weekly objectives; Blockers / dependencies; Notes";
 const noop = () => () => {};
 
 const mounted = new Set<Root>();
@@ -66,13 +66,16 @@ const ui = {
 
 type Event = Readonly<{ id: string; pubkey: string; kind: number; created_at: number; content: string; tags: readonly (readonly string[])[] }>;
 
-/** A community where viewer is signed in: #team-daily (everyone) and Growth's private sprint channel (growth members). */
+/** A community where viewer is signed in: #team-daily (everyone) and Growth's private sprint channel (growth members),
+ * made by hand in Buzz: no description, and a canvas with notes of its own but no format. */
 function community(viewer: string, growth: readonly string[]) {
-  const sent: string[][] = [], edited: string[][] = [], created: unknown[][] = [];
+  const sent: string[][] = [], edited: string[][] = [], created: unknown[] = [], added: string[][] = [], changes: unknown[][] = [];
+  const canvases = new Map<string, Readonly<{ id: string; content: string }>>([[GROWTH, { id: "cv-0", content: "# Growth\n\nOur notes." }]]);
+  const saves: unknown[][] = [];
   let events: Event[] = [];
   const channels = { channels: [
     { id: DAILY, name: "team-daily", members: [...new Set([ANN, BOB, CARL, COOP, NICO, viewer])] },
-    { id: GROWTH, name: "sprint-growth", visibility: "private", private: true, description: GROWTH_FORMAT, members: [...growth] },
+    { id: GROWTH, name: "sprint-growth", visibility: "private", private: true, members: [...growth] },
   ] };
   const profiles = new Map([[ANN, { name: "Ann" }], [BOB, { name: "Bob" }], [CARL, { name: "Carl" }], [COOP, { name: "Coop" }], [NICO, { name: "Nico" }]]);
   const session = {
@@ -94,7 +97,24 @@ function community(viewer: string, growth: readonly string[]) {
         return id;
       },
     },
-    channelWrites: { available: true, createChannel: (...args: unknown[]) => { created.push(args); return "op-1"; } },
+    canvas: {
+      available: true,
+      read: async (id: string) => canvases.get(id),
+      save: async (id: string, content: string, expected: string | undefined) => {
+        saves.push([id, content, expected]);
+        const head = { id: "cv-" + saves.length, content };
+        canvases.set(id, head);
+        return head;
+      },
+    },
+    channelCreation: { available: true, create: async (input: unknown) => { created.push(input); return "new-channel"; } },
+    memberAdditions: { add: async (id: string, key: string) => { added.push([id, key]); } },
+    memberAdministration: {
+      available: true,
+      refresh: async () => {},
+      snapshot: () => ({ status: "ready", authority: { roles: { [CARL]: "member", [COOP]: "owner" } } }),
+      run: async (id: string, change: unknown) => { changes.push([id, change]); },
+    },
     subscribeIncoming: noop,
   };
   const connection = { status: "ready", scope: SCOPE, session };
@@ -113,7 +133,7 @@ function community(viewer: string, growth: readonly string[]) {
   }));
   const draw = (id: string, props: Props = {}) => mount(h(present(registered.get(id)).component, props));
   return {
-    sent, edited, created, session,
+    sent, edited, created, added, changes, saves, session,
     composer: () => draw("daily-form", { channelId: DAILY, session, scope: SCOPE }),
     page: () => draw("daily"),
     today: () => draw("today", { target: "enrichlayer.standups:today" }),
@@ -132,7 +152,7 @@ async function postSprint(composer: HTMLElement, objectives: string) {
   return dialog;
 }
 
-test("someone on no sprint team and no admin sees no Sprint action, no Sprint section and no Settings", async () => {
+test("someone in no sprint track and no admin sees no Sprint action, no Sprint section and no Settings", async () => {
   const run = community(ANN, [BOB, CARL]);
   const composer = await run.composer();
   assert.ok(buttonNamed(composer, "Check in"), "the composer is drawn");
@@ -150,7 +170,7 @@ test("someone on no sprint team and no admin sees no Sprint action, no Sprint se
   assert.doesNotMatch(today.textContent ?? "", /Sprint/);
 });
 
-test("a sprint channel member posts this week's sprint to the team channel, and pressing again edits it", async () => {
+test("a member of a hand-made sprint-growth (no description, no saved format) posts the default format to it, and pressing again edits it", async () => {
   const run = community(BOB, [BOB, CARL]);
   const composer = await run.composer();
   assert.equal(present(buttonNamed(composer, "Sprint")).querySelector("strong")?.textContent, "Sprint");
@@ -166,6 +186,8 @@ test("a sprint channel member posts this week's sprint to the team channel, and 
   const dialog = present(composer.querySelector("dialog[aria-label=Sprint]"));
   assert.match(dialog.querySelector("h2")?.textContent ?? "", /^Update sprint · Growth$/);
   assert.equal(dialog.querySelector("textarea")?.value, "Launch the pricing page");
+  assert.deepEqual([...dialog.querySelectorAll("label")].map((l) => l.firstChild?.textContent),
+    ["Weekly objectives", "Blockers / dependencies", "Notes"], "the default format");
   await act(async () => setValue(dialog.querySelectorAll("textarea")[1], "Design review on Wednesday"));
   await click(buttonNamed(dialog, "Post to sprint-growth"));
   await flush();
@@ -203,7 +225,7 @@ test("the sprint week starts on the viewer's local Monday: Sunday night's sprint
     const dialog = present(composer.querySelector("dialog[aria-label=Sprint]"));
     assert.match(dialog.querySelector("h2")?.textContent ?? "", /^Sprint · Growth$/);
     assert.equal(dialog.querySelector("textarea")?.value, "");
-    assert.match(present(dialog.querySelector(".el-sprint-reference")).textContent ?? "", /Last week.*Close the Q4 report/s);
+    assert.match(present(dialog.querySelector(".el-sprint-reference")).textContent ?? "", /Last sprint.*Close the Q4 report/s);
     await act(async () => setValue(dialog.querySelector("textarea"), "Start the Q1 plan"));
     await click(buttonNamed(dialog, "Post to sprint-growth"));
     await flush();
@@ -223,28 +245,91 @@ test("Settings is on the Standups page for the three admins only, matched by key
   }
 });
 
-test("Settings lists everyone in #team-daily with their sprint team (None by default) and creates a team's private channel", async () => {
-  const run = community(COOP, [BOB, CARL, COOP]);
+async function openSettings(run: ReturnType<typeof community>) {
   const page = await run.page();
   await flush();
   await click(button(buttonNamed(page, "Settings")));
-  const dialog = present(page.querySelector("[data-ui-dialog]"));
+  await flush();
+  return present(page.querySelector("[data-ui-dialog]"));
+}
+const choose = (select: Element | null | undefined, value: string) => act(async () => {
+  const target = present(select);
+  present(present(Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target), "value")).set).call(target, value);
+  target.dispatchEvent(new window.Event("change", { bubbles: true }));
+});
+
+test("Settings lists everyone in #team-daily with their track (None by default), and each track's format and people", async () => {
+  const run = community(COOP, [BOB, CARL, COOP]);
+  const dialog = await openSettings(run);
+  assert.match(present(dialog.querySelector("h2")).textContent ?? "", /^Sprint tracks$/);
   const people = [...dialog.querySelectorAll("section[aria-label=People] li")].map((li) => [...li.children].map((c) => c.textContent));
   assert.deepEqual(people, [["Ann", "None"], ["Bob", "Growth"], ["Carl", "Growth"], ["Coop", "Growth"], ["Nico", "None"]]);
-  assert.match(present(dialog.querySelector("section[aria-label='Sprint teams']")).textContent ?? "",
-    /#sprint-growth · Weekly, Monday to Sunday · Weekly objectives, Blockers \/ dependencies, Notes.*Members: Bob, Carl, Coop.*member list in Buzz/s);
+  const growth = present(dialog.querySelector("section[aria-label=Growth]"));
+  assert.equal(present(growth.querySelector<HTMLSelectElement>("select[aria-label=Cadence]")).value, "weekly", "the default format until one is saved");
+  assert.equal(present(growth.querySelector("textarea")).value, "Weekly objectives\nBlockers / dependencies\nNotes");
+  assert.deepEqual([...growth.querySelectorAll("li > span")].map((s) => s.textContent), ["Bob", "Carl", "Coop"]);
+  assert.deepEqual([...present(growth.querySelector<HTMLSelectElement>("select[aria-label='Add people']")).options].map((o) => o.textContent),
+    ["Choose someone", "Ann", "Nico"]);
+  assert.doesNotMatch(dialog.textContent ?? "", /\bteams?\b(?!-)/i, "tracks, not teams");
+});
 
-  // The Growth name is taken; a new team gets a private channel holding its format, and nothing else is stored.
-  await act(async () => setValue(dialog.querySelector("section[aria-label='New sprint team'] input"), "Growth"));
-  assert.ok(button(buttonNamed(dialog, "Create #sprint-growth")).disabled);
-  await act(async () => setValue(dialog.querySelector("section[aria-label='New sprint team'] input"), "Content Ops"));
-  await click(buttonNamed(dialog, "Create #sprint-content-ops"));
+test("an admin saves a track's format in its canvas (the rest kept), and the track's Sprint then uses it", async () => {
+  const run = community(COOP, [BOB, CARL, COOP]);
+  const dialog = await openSettings(run);
+  const growth = present(dialog.querySelector("section[aria-label=Growth]"));
+  await choose(growth.querySelector("select[aria-label=Cadence]"), "biweekly");
+  await act(async () => setValue(growth.querySelector("textarea"), "Goals\nRisks"));
+  await click(buttonNamed(growth, "Save format"));
   await flush();
-  assert.equal(run.created.length, 1);
-  const [id, name, visibility, description] = present(run.created[0]);
-  assert.match(String(id), /^[0-9a-f-]{36}$/);
-  assert.deepEqual([name, visibility, description], ["sprint-content-ops", "private", GROWTH_FORMAT]);
-  assert.match(dialog.textContent ?? "", /Created #sprint-content-ops/);
+  assert.equal(run.saves.length, 1);
+  const [id, canvas, expected] = present(run.saves[0]);
+  assert.deepEqual([id, expected], [GROWTH, "cv-0"]);
+  assert.match(String(canvas), /^# Growth\n\nOur notes\.\n\n## Sprint format\nSet in Standups → Settings\.\n\n- Cadence: Every two weeks, from \d{4}-\d{2}-\d{2}\n- Sections: Goals; Risks$/);
+  assert.match(growth.textContent ?? "", /Saved the format of #sprint-growth/);
+
+  // A member's Sprint now has the track's sections and posts for its two weeks.
+  const member = community(BOB, [BOB, CARL, COOP]);
+  member.session.canvas.save(GROWTH, String(canvas), "cv-0");
+  const composer = await member.composer();
+  await flush();
+  await click(buttonNamed(composer, "Sprint"));
+  await flush();
+  const sprint = present(composer.querySelector("dialog[aria-label=Sprint]"));
+  assert.deepEqual([...sprint.querySelectorAll("label")].map((l) => l.firstChild?.textContent), ["Goals", "Risks"]);
+  await act(async () => setValue(sprint.querySelector("textarea"), "Ship it"));
+  await click(buttonNamed(sprint, "Post to sprint-growth"));
+  await flush();
+  assert.match(present(present(member.sent[0])[1]), /^\*\*Sprint · two weeks from \d{4}-\d{2}-\d{2}\*\*\n\n\*\*Goals\*\*\nShip it$/);
+});
+
+test("an admin adds and removes a track's people from Settings through Buzz's own membership calls", async () => {
+  const run = community(COOP, [BOB, CARL, COOP]);
+  const dialog = await openSettings(run);
+  const growth = present(dialog.querySelector("section[aria-label=Growth]"));
+  await choose(growth.querySelector("select[aria-label='Add people']"), ANN);
+  await click(buttonNamed(growth, "Add"));
+  await flush();
+  assert.deepEqual(run.added, [[GROWTH, ANN]]);
+  assert.match(growth.textContent ?? "", /Added Ann to #sprint-growth/);
+  const carl = present([...growth.querySelectorAll("li")].find((li) => li.textContent?.startsWith("Carl")));
+  await click(buttonNamed(carl, "Remove"));
+  await flush();
+  assert.deepEqual(run.changes, [[GROWTH, { pubkey: CARL, expectedRole: "member", role: "remove" }]]);
+  assert.match(growth.textContent ?? "", /Removed Carl from #sprint-growth/);
+});
+
+test("an admin creates a track: just its private sprint-<track> channel, nothing stored elsewhere", async () => {
+  const run = community(COOP, [BOB, CARL, COOP]);
+  const dialog = await openSettings(run);
+  const create = present(dialog.querySelector("section[aria-label='New sprint track']"));
+  await act(async () => setValue(create.querySelector("input"), "Growth"));
+  assert.ok(button(buttonNamed(create, "Create #sprint-growth")).disabled, "a taken name is refused");
+  await act(async () => setValue(create.querySelector("input"), "Content Ops"));
+  await click(buttonNamed(create, "Create #sprint-content-ops"));
+  await flush();
+  assert.deepEqual(run.created, [{ name: "sprint-content-ops", visibility: "private" }]);
+  assert.equal(run.saves.length, 0, "no format is written: a new track has the default");
+  assert.match(create.textContent ?? "", /Created #sprint-content-ops/);
   const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
-  assert.deepEqual(keys, ["enrichlayer.plugin-version:enrichlayer.standups"], "no store of its own: the channel is the source of truth");
+  assert.deepEqual(keys, ["enrichlayer.plugin-version:enrichlayer.standups"], "no store of its own");
 });

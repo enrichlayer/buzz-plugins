@@ -322,14 +322,14 @@ export const REMINDERS_AND_STATUS_CSS = `
 [data-el-standups-review-cards] .el-daily { width: 100%; }
 `;
 
-/** Team sprints (sprint-ui.ts): the Sprint section of the Today panel and the page, last week's sprint in the dialog,
+/** Sprint tracks (sprint-ui.ts): the Sprint section of the Today panel and the page, the last sprint in the dialog,
  * and the admins' Settings, in Buzz's core tokens. */
 export const SPRINT_CSS = `
 .el-sprints { display: grid; gap: var(--space-3, .75rem); }
 .el-today .el-sprints { padding: var(--space-2, .5rem) var(--space-control-inset, 1rem); border-top: 1px solid var(--border-standard, #e8e8e8); }
 .el-sprints h2, .el-sprint-settings h3 { margin: 0; font-size: var(--text-label-sm, .875rem); line-height: var(--text-label-sm--line-height, 1.4285714285714286); font-weight: 500; }
-.el-sprint-team { display: grid; gap: var(--space-2, .5rem); }
-.el-sprint-team h3 { margin: 0; font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); font-weight: 400; color: var(--text-subtle, #525252); }
+.el-sprint-track { display: grid; gap: var(--space-2, .5rem); }
+.el-sprint-track h3 { margin: 0; font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); font-weight: 400; color: var(--text-subtle, #525252); }
 .el-sprints ul, .el-sprint-settings ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2, .5rem); }
 .el-sprints li { display: grid; gap: var(--space-1, .25rem); font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4285714285714286); color: var(--text-standard, #0f0f0f); }
 .el-sprints li strong { font-weight: 500; }
@@ -338,7 +338,9 @@ export const SPRINT_CSS = `
 .el-sprint-admin { display: flex; justify-content: flex-end; padding: var(--space-2, .5rem) max(var(--space-4, 1rem), calc((100% - 48rem) / 2)) 0; }
 .el-sprint-settings { display: grid; gap: var(--space-4, 1rem); font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4285714285714286); color: var(--text-standard, #0f0f0f); }
 .el-sprint-settings section { display: grid; gap: var(--space-2, .5rem); }
-.el-sprint-settings li { display: flex; justify-content: space-between; gap: var(--space-3, .75rem); }
+.el-sprint-settings li { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3, .75rem); }
+.el-sprint-settings .el-sprint-track { padding: var(--space-3, .75rem); border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); }
+.el-sprint-settings select { max-width: 100%; }
 .el-sprint-settings li span + span, .el-sprint-settings p { color: var(--text-subtle, #525252); margin: 0; }
 .el-sprint-settings textarea { box-sizing: border-box; width: 100%; resize: vertical; padding: var(--space-2, .5rem); border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); background: var(--surface-inset, #f5f5f6); color: inherit; font: inherit; }
 `;

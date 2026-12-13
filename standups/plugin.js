@@ -6643,14 +6643,14 @@ var REMINDERS_AND_STATUS_CSS = `
 [data-el-standups-review-cards] { display: grid; gap: var(--space-2, .5rem); }
 [data-el-standups-review-cards] .el-daily { width: 100%; }
 `;
-/** Team sprints (sprint-ui.ts): the Sprint section of the Today panel and the page, last week's sprint in the dialog,
+/** Sprint tracks (sprint-ui.ts): the Sprint section of the Today panel and the page, the last sprint in the dialog,
 * and the admins' Settings, in Buzz's core tokens. */
 var SPRINT_CSS = `
 .el-sprints { display: grid; gap: var(--space-3, .75rem); }
 .el-today .el-sprints { padding: var(--space-2, .5rem) var(--space-control-inset, 1rem); border-top: 1px solid var(--border-standard, #e8e8e8); }
 .el-sprints h2, .el-sprint-settings h3 { margin: 0; font-size: var(--text-label-sm, .875rem); line-height: var(--text-label-sm--line-height, 1.4285714285714286); font-weight: 500; }
-.el-sprint-team { display: grid; gap: var(--space-2, .5rem); }
-.el-sprint-team h3 { margin: 0; font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); font-weight: 400; color: var(--text-subtle, #525252); }
+.el-sprint-track { display: grid; gap: var(--space-2, .5rem); }
+.el-sprint-track h3 { margin: 0; font-size: var(--text-caption, .75rem); line-height: var(--text-caption--line-height, 1.3333333333333333); font-weight: 400; color: var(--text-subtle, #525252); }
 .el-sprints ul, .el-sprint-settings ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2, .5rem); }
 .el-sprints li { display: grid; gap: var(--space-1, .25rem); font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4285714285714286); color: var(--text-standard, #0f0f0f); }
 .el-sprints li strong { font-weight: 500; }
@@ -6659,7 +6659,9 @@ var SPRINT_CSS = `
 .el-sprint-admin { display: flex; justify-content: flex-end; padding: var(--space-2, .5rem) max(var(--space-4, 1rem), calc((100% - 48rem) / 2)) 0; }
 .el-sprint-settings { display: grid; gap: var(--space-4, 1rem); font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4285714285714286); color: var(--text-standard, #0f0f0f); }
 .el-sprint-settings section { display: grid; gap: var(--space-2, .5rem); }
-.el-sprint-settings li { display: flex; justify-content: space-between; gap: var(--space-3, .75rem); }
+.el-sprint-settings li { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3, .75rem); }
+.el-sprint-settings .el-sprint-track { padding: var(--space-3, .75rem); border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); }
+.el-sprint-settings select { max-width: 100%; }
 .el-sprint-settings li span + span, .el-sprint-settings p { color: var(--text-subtle, #525252); margin: 0; }
 .el-sprint-settings textarea { box-sizing: border-box; width: 100%; resize: vertical; padding: var(--space-2, .5rem); border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); background: var(--surface-inset, #f5f5f6); color: inherit; font: inherit; }
 `;
@@ -7551,7 +7553,7 @@ function messageText(error) {
 	return typeof message === "string" ? message : "";
 }
 // src/sprints.ts
-/** The three people who manage sprint teams, matched by Buzz key only (Coop's unused duplicate key is his too). */
+/** The three people who manage sprint tracks, matched by Buzz key only (Coop's unused duplicate key is his too). */
 var SPRINT_ADMINS = /* @__PURE__ */ new Set([
 	"15ddc3379dcf9aaff50de64f4a777f40336b4db3d76e06c4b904184d5cf888eb",
 	"fc083ceeb69f4eba4870a9ff262bba626dadbadc23c2c82fbd88eac459a6da96",
@@ -7559,94 +7561,154 @@ var SPRINT_ADMINS = /* @__PURE__ */ new Set([
 	"a0a19f5868ed538b69156e3748570e792bd4a45353e425318144965bb218f431"
 ]);
 var isSprintAdmin = (key) => !!key && SPRINT_ADMINS.has(key);
-/** A sprint team's channel is named this prefix and the team's slug. */
+/** A sprint track's channel is named this prefix and the track's slug. */
 var SPRINT_PREFIX = "sprint-";
-/** Growth's sections, the default for a new team. */
-var GROWTH_SECTIONS = [
-	"Weekly objectives",
-	"Blockers / dependencies",
-	"Notes"
-];
-/** The channel description that marks a sprint channel: this label, the cadence and the sections. */
-var FORMAT_LABEL = "Team sprint";
-var SEPARATOR = " · ";
-var SECTION_SEPARATOR = "; ";
-var FORMAT_LINE = /Team sprint · (weekly) · ([^\n]+)/;
-/** The channel description that holds a format. */
-var describeFormat = (format) => [
-	FORMAT_LABEL,
-	format.cadence,
-	format.sections.join(SECTION_SEPARATOR)
-].join(SEPARATOR);
-/** The format a channel description holds, or undefined when it holds none. */
-function parseFormat(description) {
-	const match = description ? FORMAT_LINE.exec(description) : null;
-	if (!match) return;
-	const sections = match[2].split(SECTION_SEPARATOR.trim()).map((s) => s.trim()).filter(Boolean);
-	return sections.length ? {
-		cadence: "weekly",
-		sections
-	} : void 0;
+/** The format of a track whose canvas holds none: weekly, Monday to Sunday, with Growth's sections. */
+var DEFAULT_FORMAT = {
+	cadence: "weekly",
+	sections: [
+		"Weekly objectives",
+		"Blockers / dependencies",
+		"Notes"
+	]
+};
+var FORMAT_HEADING = "## Sprint format";
+var CADENCE_LINE = /^- Cadence: (?:(Weekly)|Every two weeks, from (\d{4}-\d{2}-\d{2}))$/;
+var SECTIONS_LINE = /^- Sections: (.+)$/;
+/** Where the format section ends: the next heading of its level or above. */
+var NEXT_HEADING = /^#{1,2} /;
+/** The canvas section that holds a format. */
+function formatSection(format) {
+	return [
+		FORMAT_HEADING,
+		"Set in Standups → Settings.",
+		"",
+		"- Cadence: " + (format.cadence === "biweekly" ? "Every two weeks, from " + format.start : "Weekly"),
+		"- Sections: " + format.sections.join("; ")
+	].join("\n");
 }
-/** Why a section name cannot be used, or "" when it can: it must fit the description and read as its own heading. */
+/** The lines of a canvas's format section (from its heading up to the next heading), as [start, end) indexes. */
+function sectionRange(lines) {
+	const start = lines.findIndex((line) => line.trim() === FORMAT_HEADING);
+	if (start < 0) return;
+	const next = lines.findIndex((line, i) => i > start && NEXT_HEADING.test(line));
+	return [start, next < 0 ? lines.length : next];
+}
+/** The format a canvas holds, or undefined when it holds none (or one this plugin cannot read). */
+function parseFormat(canvas) {
+	const lines = (canvas ?? "").split("\n");
+	const range = sectionRange(lines);
+	if (!range) return;
+	let cadence, start, sections;
+	for (const line of lines.slice(...range).map((l) => l.trim())) {
+		const c = CADENCE_LINE.exec(line);
+		if (c) {
+			cadence = c[1] ? "weekly" : "biweekly";
+			start = c[2];
+		}
+		const s = SECTIONS_LINE.exec(line);
+		if (s) sections = s[1].split(";").map((x) => x.trim()).filter(Boolean);
+	}
+	if (!cadence || !sections?.length || sectionProblem(sections)) return;
+	return cadence === "biweekly" ? {
+		cadence,
+		start,
+		sections
+	} : {
+		cadence,
+		sections
+	};
+}
+/** A canvas with its format section set to format: replaced where it was, else added at the end; the rest kept. */
+function withFormat(canvas, format) {
+	const lines = (canvas ?? "").split("\n");
+	const range = sectionRange(lines);
+	const section = formatSection(format).split("\n");
+	if (range) {
+		const after = lines.slice(range[1]);
+		return [
+			...lines.slice(0, range[0]),
+			...section,
+			...after.length ? ["", ...after] : []
+		].join("\n").replace(/\n{3,}/g, "\n\n");
+	}
+	const text = (canvas ?? "").trimEnd();
+	return (text ? text + "\n\n" : "") + section.join("\n");
+}
+/** Why a list of section names cannot be used, or "" when it can. */
 function sectionProblem(sections) {
 	if (!sections.length) return "Add at least one section.";
 	if (sections.length > 8) return "Use at most eight sections.";
-	if (sections.some((s) => s.includes(";") || s.includes("·") || s.includes("*") || s.length > 60)) return "Section names cannot contain ; · or *, and stay under 60 characters.";
+	if (sections.some((s) => /[;*#]/.test(s) || s.length > 60)) return "Section names cannot contain ; * or #, and stay under 60 characters.";
 	if (new Set(sections.map((s) => s.toLowerCase())).size !== sections.length) return "Give each section a different name.";
 	return "";
 }
-/** A team name as its channel's slug (Growth → growth), or "" when nothing usable is left. */
-var teamSlug = (name) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
-/** The sprint teams among channels: private channels named sprint-<team> whose description holds a format. */
-function sprintTeams(channels) {
-	const teams = [];
-	for (const channel of channels) {
-		if (!channel.name.startsWith("sprint-") || channel.name.length === 7) continue;
-		if (channel.visibility !== "private" && !channel.private) continue;
-		const format = parseFormat(channel.description);
-		if (!format) continue;
-		const slug = channel.name.slice(7).replace(/-/g, " ");
-		teams.push({
+/** A track name as its channel's slug (Content Ops → content-ops), or "" when nothing usable is left. */
+var trackSlug = (name) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+/** The sprint tracks among channels: the private channels named sprint-<track>. */
+function sprintTracks(channels) {
+	return channels.filter((c) => c.name.startsWith("sprint-") && c.name.length > 7 && (c.visibility === "private" || !!c.private)).map((channel) => {
+		const words = channel.name.slice(7).replace(/-/g, " ");
+		return {
 			channel,
-			name: slug[0].toUpperCase() + slug.slice(1),
-			format
-		});
-	}
-	return teams.sort((a, b) => a.name.localeCompare(b.name));
+			name: words[0].toUpperCase() + words.slice(1)
+		};
+	}).sort((a, b) => a.name.localeCompare(b.name));
 }
-/** The sprint week at now: its Monday on this device (YYYY-MM-DD), Monday to Sunday. */
-var sprintWeek = (now) => weekDates(now)[0];
-/** A week's Monday (YYYY-MM-DD) as a local Date at noon. */
-var mondayOf = (week) => {
-	const [y, m, d] = week.split("-").map(Number);
+/** A Monday (YYYY-MM-DD) as a local Date at noon, and a number of days from it. */
+var dateOf = (date) => {
+	const [y, m, d] = date.split("-").map(Number);
 	return new Date(y, m - 1, d, 12);
 };
-/** The week before a week (its Monday, YYYY-MM-DD). */
-var weekBefore = (week) => {
-	const at = mondayOf(week);
-	return day(new Date(at.getFullYear(), at.getMonth(), at.getDate() - 7, 12));
+var addDays = (date, days) => {
+	const at = dateOf(date);
+	return day(new Date(at.getFullYear(), at.getMonth(), at.getDate() + days, 12));
 };
-/** A week as people read it: "week of Dec 7". */
-var weekLabel = (week) => "week of " + mondayOf(week).toLocaleDateString([], {
-	month: "short",
-	day: "numeric"
-});
-/** Unix seconds to read a team's sprints from: last week's Monday here, less a day for people up to a day ahead. */
-function sprintSince(now) {
-	const at = mondayOf(weekBefore(sprintWeek(now)));
+/** Whole days from one date (YYYY-MM-DD) to another, by the calendar. */
+var daysBetween = (from, to) => Math.round((Date.UTC(...ymd(to)) - Date.UTC(...ymd(from))) / 864e5);
+var ymd = (date) => {
+	const [y, m, d] = date.split("-").map(Number);
+	return [
+		y,
+		m - 1,
+		d
+	];
+};
+var periodDays = (format) => format.cadence === "biweekly" ? 14 : 7;
+/** The sprint period at now, as its first Monday on this device (YYYY-MM-DD): this week's, or for a two-week cadence
+* the Monday its current two weeks began, counted from its start. */
+function sprintPeriod(now, format) {
+	const monday = weekDates(now)[0];
+	if (format.cadence !== "biweekly" || !format.start) return monday;
+	return addDays(monday, -7 * ((Math.round(daysBetween(format.start, monday) / 7) % 2 + 2) % 2));
+}
+/** The period before a period. */
+var periodBefore = (period, format) => addDays(period, -periodDays(format));
+/** A period as people read it: "week of Dec 7", or "Dec 7 to Dec 20". */
+function periodLabel(period, format) {
+	const at = (date) => dateOf(date).toLocaleDateString([], {
+		month: "short",
+		day: "numeric"
+	});
+	return format.cadence === "biweekly" ? at(period) + " to " + at(addDays(period, 13)) : "week of " + at(period);
+}
+/** The cadence as people read it. */
+var cadenceLabel = (format) => format.cadence === "biweekly" ? "Every two weeks, Monday to Sunday" : "Weekly, Monday to Sunday";
+/** Unix seconds to read a track's sprints from: the previous period's Monday here, less a day for people ahead. */
+function sprintSince(now, format) {
+	const at = dateOf(periodBefore(sprintPeriod(now, format), format));
 	return Math.floor(new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime() / 1e3) - 93600;
 }
-/** A sprint post's first line names its week. */
-var HEADER = /^\*\*Sprint · week of (\d{4}-\d{2}-\d{2})\*\*$/;
-var header = (week) => "**Sprint · week of " + week + "**";
-/** The text a sprint posts: its week, then each answered section under its bold title. */
-function sprintText(week, sections, values) {
-	const answers = sections.flatMap((title, i) => values[i]?.trim() ? ["**" + title + "**\n" + values[i].trim()] : []);
-	return [header(week), ...answers].join("\n\n");
+/** A sprint post's first line names its period. */
+var HEADER = /^\*\*Sprint · (?:week of|two weeks from) (\d{4}-\d{2}-\d{2})\*\*$/;
+var header = (period, format) => "**Sprint · " + (format.cadence === "biweekly" ? "two weeks from " : "week of ") + period + "**";
+/** The text a sprint posts: its period, then each answered section under its bold title. */
+function sprintText(period, format, values) {
+	const answers = format.sections.flatMap((title, i) => values[i]?.trim() ? ["**" + title + "**\n" + values[i].trim()] : []);
+	return [header(period, format), ...answers].join("\n\n");
 }
-/** The week a post is the sprint of, or undefined when it is no sprint post. */
-var sprintPostWeek = (content) => HEADER.exec(content.trimStart().split("\n", 1)[0].trim())?.[1];
+/** The period (its first Monday) a post is the sprint of, or undefined when it is no sprint post. */
+var sprintPostPeriod = (content) => HEADER.exec(content.trimStart().split("\n", 1)[0].trim())?.[1];
 /** A sprint post's answers for the form, in the order of sections; text under another heading is left out. */
 function sprintValues(content, sections) {
 	const answers = sections.map(() => []);
@@ -7659,16 +7721,16 @@ function sprintValues(content, sections) {
 	}
 	return answers.map((lines) => lines.join("\n").trim());
 }
-/** Each author's latest sprint post for each week among a team channel's events, as the author left it. */
+/** Each author's latest sprint post for each period among a track channel's events, as the author left it. */
 function sprintPosts(events, channelId, now) {
 	const byAuthor = /* @__PURE__ */ new Map();
 	for (const post of rootPosts(events, channelId, now).values()) {
-		const week = sprintPostWeek(post.content);
-		if (!week) continue;
-		const weeks = byAuthor.get(post.pubkey) ?? /* @__PURE__ */ new Map();
-		const known = weeks.get(week);
-		if (!known || post.created_at >= known.created_at) weeks.set(week, post);
-		byAuthor.set(post.pubkey, weeks);
+		const period = sprintPostPeriod(post.content);
+		if (!period) continue;
+		const periods = byAuthor.get(post.pubkey) ?? /* @__PURE__ */ new Map();
+		const known = periods.get(period);
+		if (!known || post.created_at >= known.created_at) periods.set(period, post);
+		byAuthor.set(post.pubkey, periods);
 	}
 	return byAuthor;
 }
@@ -7682,34 +7744,70 @@ var isPluginUi = (value) => [
 ].every((name) => typeof fieldOf(value, name) === "function");
 /** The Sprint action's icon: a flag. */
 var SPRINT_PATH = "M4 21V4 M4 4h12l-2 4 2 4H4";
-/** A sprint post's text below its week line, as the Sprint section and the dialog's last week show it. */
+/** A sprint post's text below its period line, as the Sprint section and the dialog's last sprint show it. */
 var sprintBody = (content) => content.split("\n").slice(1).join("\n").trim();
+/** A small store's change signal, for useSyncExternalStore. */
+function signal() {
+	const listeners = /* @__PURE__ */ new Set();
+	let version = 0;
+	return {
+		version: () => version,
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+		bump() {
+			version++;
+			for (const listener of [...listeners]) listener();
+		}
+	};
+}
 function registerSprints({ ctx, joined, usePostDialog, actionButton }) {
 	const React = ctx.react;
 	const { createElement: h, useEffect, useState } = React;
 	const Markdown = ctx.conversation?.ui?.Markdown;
 	const markdown = (content) => Markdown ? h(Markdown, { content }) : h("div", { style: { whiteSpace: "pre-wrap" } }, content);
 	const delivered = /* @__PURE__ */ new Map();
-	const listeners = /* @__PURE__ */ new Set();
-	let version = 0;
-	const onDelivered = (listener) => {
-		listeners.add(listener);
-		return () => {
-			listeners.delete(listener);
-		};
-	};
-	function record(channelId, week, posted) {
-		const weeks = delivered.get(channelId) ?? /* @__PURE__ */ new Map();
-		weeks.set(week, {
+	const deliveries = signal();
+	function record(channelId, period, posted) {
+		const periods = delivered.get(channelId) ?? /* @__PURE__ */ new Map();
+		periods.set(period, {
 			...posted,
 			sentAt: Date.now()
 		});
-		delivered.set(channelId, weeks);
-		version++;
-		for (const listener of [...listeners]) listener();
+		delivered.set(channelId, periods);
+		deliveries.bump();
 	}
-	const teamsOf = (session) => sprintTeams(joined(session));
-	const readSprints = (session, channelId, now) => session.read([{
+	const formats = /* @__PURE__ */ new Map();
+	const formatChanges = signal();
+	async function loadFormat(session, channelId) {
+		try {
+			if (!session.canvas?.available) return;
+			const format = parseFormat((await session.canvas.read(channelId))?.content) ?? DEFAULT_FORMAT;
+			if (JSON.stringify(formats.get(channelId) ?? DEFAULT_FORMAT) === JSON.stringify(format)) return;
+			formats.set(channelId, format);
+			formatChanges.bump();
+		} catch {}
+	}
+	/** Saves a track's format in its canvas, keeping the rest of the canvas as it was. */
+	async function saveFormat(session, channelId, format) {
+		if (!session.canvas?.available) throw new Error("This Buzz cannot write the channel's canvas from a plugin.");
+		const head = await session.canvas.read(channelId, { strong: true });
+		await session.canvas.save(channelId, withFormat(head?.content, format), head?.id);
+		formats.set(channelId, format);
+		formatChanges.bump();
+	}
+	function useFormat(session, channelId) {
+		React.useSyncExternalStore(formatChanges.subscribe, formatChanges.version);
+		useEffect(() => {
+			loadFormat(session, channelId);
+		}, [session, channelId]);
+		return formats.get(channelId) ?? DEFAULT_FORMAT;
+	}
+	const tracksOf = (session) => sprintTracks(joined(session));
+	const readSprints = (session, channelId, now, format) => session.read([{
 		kinds: [
 			9,
 			40002,
@@ -7717,34 +7815,34 @@ function registerSprints({ ctx, joined, usePostDialog, actionButton }) {
 			5
 		],
 		"#h": [channelId],
-		since: sprintSince(now),
+		since: sprintSince(now, format),
 		limit: 500
 	}], { fresh: true });
-	/** The dialog that posts this week's sprint to a team's channel, or edits the one the viewer already posted. */
-	function useSprintDialog(session, team) {
-		const { sections } = team.format;
-		const channelId = team.channel.id;
+	/** The dialog that posts this period's sprint to a track's channel, or edits the one the viewer already posted. */
+	function useSprintDialog(session, track) {
+		const channelId = track.channel.id;
+		const format = useFormat(session, channelId);
+		const { sections } = format;
 		const form = usePostDialog(session, sections.length);
-		const [week, setWeek] = useState(() => sprintWeek(/* @__PURE__ */ new Date()));
-		const [lastWeek, setLastWeek] = useState(void 0);
+		const [period, setPeriod] = useState(() => sprintPeriod(/* @__PURE__ */ new Date(), format));
+		const [previous, setPrevious] = useState(void 0);
 		const [updating, setUpdating] = useState(false);
-		const blank = sections.map(() => "");
 		function show() {
 			const now = /* @__PURE__ */ new Date();
-			const thisWeek = sprintWeek(now), previous = weekBefore(thisWeek);
+			const current = sprintPeriod(now, format), before = periodBefore(current, format);
 			const own = delivered.get(channelId);
-			const current = own?.get(thisWeek);
-			setWeek(thisWeek);
-			setLastWeek(own?.get(previous)?.content);
-			setUpdating(!!current);
-			const opened = form.open(current ? sprintValues(current.content, sections) : blank, current?.id ? current : void 0);
+			const posted = own?.get(current);
+			setPeriod(current);
+			setPrevious(own?.get(before)?.content);
+			setUpdating(!!posted);
+			const opened = form.open(posted ? sprintValues(posted.content, sections) : sections.map(() => ""), posted?.id ? posted : void 0);
 			const viewer = session.viewer;
 			if (!viewer) return;
-			readSprints(session, channelId, now).then((events) => {
+			readSprints(session, channelId, now, format).then((events) => {
 				const mine = sprintPosts(events, channelId, now).get(viewer);
-				const found = mine?.get(thisWeek), before = mine?.get(previous);
+				const found = mine?.get(current), last = mine?.get(before);
 				if (!form.follow(opened)) return;
-				if (before && !own?.get(previous)) setLastWeek(before.content);
+				if (last && !own?.get(before)) setPrevious(last.content);
 				if (!found) return;
 				setUpdating(true);
 				form.follow(opened, {
@@ -7761,24 +7859,24 @@ function registerSprints({ ctx, joined, usePostDialog, actionButton }) {
 				form.fail("Remove repeated section headings from your answers.");
 				return;
 			}
-			return form.send(channelId, sprintText(week, sections, form.values), () => teamsOf(session).some((t) => t.channel.id === channelId), (posted) => record(channelId, week, posted));
+			return form.send(channelId, sprintText(period, format, form.values), () => tracksOf(session).some((t) => t.channel.id === channelId), (posted) => record(channelId, period, posted));
 		}
 		const dialogEl = form.view({
 			label: "Sprint",
-			channelName: team.channel.name,
-			heading: (updating ? "Update sprint · " : "Sprint · ") + team.name,
-			note: "Your " + weekLabel(week) + ", Monday to Sunday. Only the team and the admins see #" + team.channel.name + ".",
-			reference: lastWeek && h("section", {
+			channelName: track.channel.name,
+			heading: (updating ? "Update sprint · " : "Sprint · ") + track.name,
+			note: (format.cadence === "biweekly" ? "Your sprint for " + periodLabel(period, format) + ", two weeks from Monday. " : "Your " + periodLabel(period, format) + ", Monday to Sunday. ") + "Only the track and the admins see #" + track.channel.name + ".",
+			reference: previous && h("section", {
 				className: "el-sprint-reference",
-				"aria-label": "Last week's sprint"
-			}, h("strong", { className: "el-caption" }, "Last week"), markdown(sprintBody(lastWeek))),
+				"aria-label": "Last sprint"
+			}, h("strong", { className: "el-caption" }, "Last sprint"), markdown(sprintBody(previous))),
 			fields: sections.map((title, i) => ({
 				title,
 				optional: i > 0,
 				rows: i ? 2 : 3,
-				placeholder: i ? "" : "What will you finish this week?"
+				placeholder: i ? "" : "What will you finish this sprint?"
 			})),
-			postLabel: "Post to " + team.channel.name,
+			postLabel: "Post to " + track.channel.name,
 			canPost: !incomplete,
 			post
 		});
@@ -7788,26 +7886,26 @@ function registerSprints({ ctx, joined, usePostDialog, actionButton }) {
 			dialogEl
 		};
 	}
-	function SprintAction({ session, team, label }) {
-		const { show, busy, dialogEl } = useSprintDialog(session, team);
-		return h(React.Fragment, null, actionButton(label, "This week's sprint in #" + team.channel.name, SPRINT_PATH, show, busy), dialogEl);
+	function SprintAction({ session, track, label }) {
+		const { show, busy, dialogEl } = useSprintDialog(session, track);
+		return h(React.Fragment, null, actionButton(label, "Your sprint in #" + track.channel.name, SPRINT_PATH, show, busy), dialogEl);
 	}
-	/** The composer's Sprint action, one for each sprint team the viewer is on; nothing for anyone on none. */
+	/** The composer's Sprint action, one for each sprint track the viewer is in; nothing for anyone in none. */
 	function SprintActions({ session }) {
 		React.useSyncExternalStore(session.channels.subscribeList, session.channels.list);
-		const teams = teamsOf(session);
-		return teams.length ? h(React.Fragment, null, teams.map((team) => h(SprintAction, {
-			key: team.channel.id,
+		const tracks = tracksOf(session);
+		return tracks.length ? h(React.Fragment, null, tracks.map((track) => h(SprintAction, {
+			key: track.channel.id,
 			session,
-			team,
-			label: teams.length > 1 ? "Sprint · " + team.name : "Sprint"
+			track,
+			label: tracks.length > 1 ? "Sprint · " + track.name : "Sprint"
 		}))) : null;
 	}
-	/** A team channel's sprint posts, read since last week and every minute, again when a message arrives there or the
-	* viewer posts one. */
-	function useSprintRead(session, channelId) {
+	/** A track channel's sprint posts, read since the last period and every minute, again when a message arrives there
+	* or the viewer posts one. */
+	function useSprintRead(session, channelId, format) {
 		const [read, setRead] = useState(null);
-		React.useSyncExternalStore(onDelivered, () => version);
+		React.useSyncExternalStore(deliveries.subscribe, deliveries.version);
 		useEffect(() => {
 			let stopped = false, reading = false;
 			async function refresh() {
@@ -7815,7 +7913,7 @@ function registerSprints({ ctx, joined, usePostDialog, actionButton }) {
 				reading = true;
 				const at = Date.now();
 				try {
-					const events = await readSprints(session, channelId, /* @__PURE__ */ new Date());
+					const events = await readSprints(session, channelId, /* @__PURE__ */ new Date(), format);
 					if (!stopped) setRead({
 						events,
 						at
@@ -7831,55 +7929,60 @@ function registerSprints({ ctx, joined, usePostDialog, actionButton }) {
 			const unsubscribe = session.subscribeIncoming?.((messages) => {
 				if (messages.some((message) => message.channelId === channelId)) refresh();
 			});
-			const stopListening = onDelivered(refresh);
+			const stopListening = deliveries.subscribe(refresh);
 			return () => {
 				stopped = true;
 				clearInterval(timer);
 				unsubscribe?.();
 				stopListening();
 			};
-		}, [session, channelId]);
+		}, [
+			session,
+			channelId,
+			format
+		]);
 		return read;
 	}
-	/** One team's members and their sprint this week (or "not posted yet"). */
-	function SprintTeamView({ session, team }) {
+	/** One track's members and their sprint this period (or "not posted yet"). */
+	function SprintTrackView({ session, track }) {
 		const profiles = React.useSyncExternalStore(session.profiles.subscribe, session.profiles.snapshot);
-		const members = team.channel.members;
+		const members = track.channel.members;
 		useEffect(() => {
 			if (members?.length) session.profiles.ensure(members)?.catch?.(() => {});
 		}, [session, members]);
-		const read = useSprintRead(session, team.channel.id);
+		const format = useFormat(session, track.channel.id);
+		const read = useSprintRead(session, track.channel.id, format);
 		const now = /* @__PURE__ */ new Date();
-		const week = sprintWeek(now);
-		const title = h("h3", null, team.name + " · " + weekLabel(week));
-		if (!read || "unavailable" in read) return h("div", { className: "el-sprint-team" }, title, h("p", { className: "el-sprint-status" }, read ? "Sprints unavailable" : "Loading sprints…"));
-		const posts = sprintPosts(read.events, team.channel.id, now);
-		const own = delivered.get(team.channel.id)?.get(week);
+		const period = sprintPeriod(now, format);
+		const title = h("h3", null, track.name + " · " + periodLabel(period, format));
+		if (!read || "unavailable" in read) return h("div", { className: "el-sprint-track" }, title, h("p", { className: "el-sprint-status" }, read ? "Sprints unavailable" : "Loading sprints…"));
+		const posts = sprintPosts(read.events, track.channel.id, now);
+		const own = delivered.get(track.channel.id)?.get(period);
 		const people = memberPeople(members ?? [], profiles, false).map((person) => {
-			let content = person.keys.map((key) => posts.get(key)?.get(week)).find(Boolean)?.content;
+			let content = person.keys.map((key) => posts.get(key)?.get(period)).find(Boolean)?.content;
 			if (own && session.viewer && person.keys.includes(session.viewer) && own.sentAt >= read.at) content = own.content;
 			return {
 				...person,
 				content
 			};
 		}).sort((a, b) => Number(!a.content) - Number(!b.content) || a.name.localeCompare(b.name));
-		return h("div", { className: "el-sprint-team" }, title, h("ul", null, people.map((person) => h("li", { key: person.id }, h("strong", null, person.name), person.content ? markdown(sprintBody(person.content)) : h("span", { className: "el-sprint-status" }, "not posted yet")))));
+		return h("div", { className: "el-sprint-track" }, title, h("ul", null, people.map((person) => h("li", { key: person.id }, h("strong", null, person.name), person.content ? markdown(sprintBody(person.content)) : h("span", { className: "el-sprint-status" }, "not posted yet")))));
 	}
-	/** The Sprint section of the Today panel and the Standups page: each sprint team the viewer is in (an admin in
+	/** The Sprint section of the Today panel and the Standups page: each sprint track the viewer is in (an admin in
 	* each), or nothing for anyone in none. */
 	function SprintSection({ session, page }) {
 		React.useSyncExternalStore(session.channels.subscribeList, session.channels.list);
-		const teams = teamsOf(session);
-		if (!teams.length) return null;
+		const tracks = tracksOf(session);
+		if (!tracks.length) return null;
 		return h("section", {
 			className: "el-sprints" + (page ? " el-roster" : ""),
 			"data-el-standups": "",
 			"data-el-plugin": "standups",
 			"aria-label": "Sprint"
-		}, h("h2", null, "Sprint"), teams.map((team) => h(SprintTeamView, {
-			key: team.channel.id,
+		}, h("h2", null, "Sprint"), tracks.map((track) => h(SprintTrackView, {
+			key: track.channel.id,
 			session,
-			team
+			track
 		})));
 	}
 	const hostUi = () => {
@@ -7890,80 +7993,163 @@ function registerSprints({ ctx, joined, usePostDialog, actionButton }) {
 			return null;
 		}
 	};
-	/** Settings' contents: who is on which team, each team, and a new team. */
-	function SettingsBody({ session, daily, ui }) {
-		const profiles = React.useSyncExternalStore(session.profiles.subscribe, session.profiles.snapshot);
-		const [name, setName] = useState("");
-		const [sectionText, setSections] = useState(GROWTH_SECTIONS.join("\n"));
+	/** Runs a Settings action: busy while it runs, its error shown, its success message after. */
+	function useAction() {
 		const [busy, setBusy] = useState(false);
 		const [problem, setProblem] = useState("");
 		const [done, setDone] = useState("");
-		const teams = teamsOf(session);
-		const people = memberPeople(daily.members ?? [], profiles, false);
-		const namesOf = (keys) => memberPeople(keys, profiles, false).map((p) => p.name).join(", ");
-		const slug = teamSlug(name);
-		const channelName = SPRINT_PREFIX + slug;
-		const sections = sectionText.split("\n").map((s) => s.trim()).filter(Boolean);
-		const taken = session.channels.list().channels.some((c) => c.name === channelName);
-		const invalid = !slug ? "Name the team." : taken ? "#" + channelName + " already exists." : sectionProblem(sections);
-		async function create() {
-			if (busy || invalid) return;
-			const writes = session.channelWrites;
-			if (!writes?.available) {
-				setProblem("This Buzz cannot create channels from a plugin.");
-				return;
-			}
+		async function run(action, success, failure) {
 			setBusy(true);
 			setProblem("");
 			setDone("");
 			try {
-				await deliver(session.outbox, () => writes.createChannel(crypto.randomUUID(), channelName, "private", describeFormat({
-					cadence: "weekly",
-					sections
-				})));
-				setDone("Created #" + channelName + ". You are its only member: add the other admins and the team from its member list in Buzz.");
-				setName("");
+				await action();
+				setDone(success);
 			} catch (error) {
-				setProblem("Couldn’t create #" + channelName + ": " + (messageText(error) || "the relay did not confirm it."));
+				setProblem(failure + ": " + (messageText(error) || "Buzz did not confirm it."));
 			} finally {
 				setBusy(false);
 			}
 		}
+		return {
+			busy,
+			run,
+			notes: [problem && h("p", {
+				key: "problem",
+				role: "alert"
+			}, problem), done && h("p", {
+				key: "done",
+				role: "status"
+			}, done)]
+		};
+	}
+	/** One track in Settings: its format (cadence and sections) and its people, with Add and Remove. */
+	function TrackSettings({ session, track, ui, people }) {
+		const profiles = React.useSyncExternalStore(session.profiles.subscribe, session.profiles.snapshot);
+		const id = track.channel.id;
+		const format = useFormat(session, id);
+		const [draft, setDraft] = useState(null);
+		const [pick, setPick] = useState("");
+		const { busy, run, notes } = useAction();
+		const shown = draft ?? {
+			cadence: format.cadence,
+			sections: format.sections.join("\n")
+		};
+		const sections = shown.sections.split("\n").map((s) => s.trim()).filter(Boolean);
+		const invalid = sectionProblem(sections);
+		const members = memberPeople(track.channel.members ?? [], profiles, false);
+		const addable = people.filter((p) => !p.keys.some((key) => track.channel.members?.includes(key)));
+		const canChange = typeof session.memberAdditions?.add === "function" && !!session.memberAdministration?.available;
+		const save = () => run(() => saveFormat(session, id, shown.cadence === "biweekly" ? {
+			cadence: "biweekly",
+			start: format.cadence === "biweekly" && format.start ? format.start : sprintPeriod(/* @__PURE__ */ new Date(), DEFAULT_FORMAT),
+			sections
+		} : {
+			cadence: "weekly",
+			sections
+		}).then(() => setDraft(null)), "Saved the format of #" + track.channel.name + ".", "Couldn’t save the format");
+		const add = () => run(() => session.memberAdditions.add(id, pick).then(() => setPick("")), "Added " + (people.find((p) => p.id === pick)?.name ?? "them") + " to #" + track.channel.name + ".", "Couldn’t add them");
+		const remove = (person) => run(async () => {
+			await session.memberAdministration.refresh(id);
+			const role = session.memberAdministration.snapshot(id).authority.roles[person.id] ?? "member";
+			await session.memberAdministration.run(id, {
+				pubkey: person.id,
+				expectedRole: role,
+				role: "remove"
+			});
+		}, "Removed " + person.name + " from #" + track.channel.name + ".", "Couldn’t remove " + person.name);
+		return h("section", {
+			className: "el-sprint-track",
+			"aria-label": track.name
+		}, h("strong", null, track.name + " · #" + track.channel.name), h(ui.Field, { label: "Cadence" }, h("select", {
+			value: shown.cadence,
+			disabled: busy,
+			"aria-label": "Cadence",
+			onChange: (e) => setDraft({
+				...shown,
+				cadence: e.target.value === "biweekly" ? "biweekly" : "weekly"
+			})
+		}, h("option", { value: "weekly" }, "Weekly, Monday to Sunday"), h("option", { value: "biweekly" }, "Every two weeks, Monday to Sunday"))), h(ui.Field, {
+			label: "Sections",
+			description: "One per line, in order."
+		}, h("textarea", {
+			rows: 3,
+			value: shown.sections,
+			disabled: busy,
+			"aria-label": "Sections",
+			onChange: (e) => setDraft({
+				...shown,
+				sections: e.target.value
+			})
+		})), draft && invalid && h("p", { className: "el-sprint-status" }, invalid), h(ui.Button, {
+			size: "sm",
+			disabled: busy || !draft || !!invalid,
+			onClick: save
+		}, "Save format"), h("ul", { "aria-label": "People in " + track.name }, members.map((person) => h("li", { key: person.id }, h("span", null, person.name), canChange && h(ui.Button, {
+			size: "sm",
+			variant: "subtle",
+			disabled: busy,
+			onClick: () => remove(person)
+		}, "Remove")))), !members.length && h("p", { className: "el-sprint-status" }, "No one yet."), canChange ? h(ui.Field, { label: "Add people" }, h("select", {
+			value: pick,
+			disabled: busy,
+			"aria-label": "Add people",
+			onChange: (e) => setPick(e.target.value)
+		}, h("option", { value: "" }, "Choose someone"), addable.map((person) => h("option", {
+			key: person.id,
+			value: person.id
+		}, person.name)))) : h("p", { className: "el-sprint-status" }, "Add or remove people from the channel's member list in Buzz."), canChange && h(ui.Button, {
+			size: "sm",
+			disabled: busy || !pick,
+			onClick: add
+		}, "Add"), ...notes);
+	}
+	/** Settings' contents: who is in which track, each track, and a new track. */
+	function SettingsBody({ session, daily, ui }) {
+		const profiles = React.useSyncExternalStore(session.profiles.subscribe, session.profiles.snapshot);
+		React.useSyncExternalStore(session.channels.subscribeList, session.channels.list);
+		const [name, setName] = useState("");
+		const { busy, run, notes } = useAction();
+		const tracks = tracksOf(session);
+		const people = memberPeople(daily.members ?? [], profiles, false);
+		const slug = trackSlug(name);
+		const channelName = SPRINT_PREFIX + slug;
+		const taken = session.channels.list().channels.some((c) => c.name === channelName);
+		const invalid = !slug ? "Name the track." : taken ? "#" + channelName + " already exists." : "";
+		const create = () => run(async () => {
+			if (!session.channelCreation?.available) throw new Error("This Buzz cannot create channels from a plugin.");
+			await session.channelCreation.create({
+				name: channelName,
+				visibility: "private"
+			});
+			setName("");
+		}, "Created #" + channelName + " with the default format. Add its people below.", "Couldn’t create #" + channelName);
 		return h("div", {
 			className: "el-sprint-settings",
 			"data-el-standups": "",
 			"data-el-plugin": "standups"
 		}, h("section", { "aria-label": "People" }, h("h3", null, "People in #" + daily.name), h("ul", null, people.map((person) => {
-			const on = teams.filter((t) => person.keys.some((key) => t.channel.members?.includes(key))).map((t) => t.name);
+			const on = tracks.filter((t) => person.keys.some((key) => t.channel.members?.includes(key))).map((t) => t.name);
 			return h("li", { key: person.id }, h("span", null, person.name), h("span", null, on.join(", ") || "None"));
-		}))), h("section", { "aria-label": "Sprint teams" }, h("h3", null, "Sprint teams"), teams.length ? teams.map((team) => h("div", {
-			key: team.channel.id,
-			className: "el-sprint-team"
-		}, h("strong", null, "#" + team.channel.name), " · Weekly, Monday to Sunday · " + team.format.sections.join(", "), h("p", null, "Members: " + (namesOf(team.channel.members ?? []) || "none")))) : h("p", { className: "el-sprint-status" }, "No sprint teams yet."), h("p", { className: "el-sprint-status" }, "A sprint channel's members are its team. Add or remove people from the channel's member list in Buzz: Buzz does not let a plugin change who is in a private channel.")), h("section", { "aria-label": "New sprint team" }, h("h3", null, "New sprint team"), h(ui.Field, {
-			label: "Team name",
+		}))), h("section", { "aria-label": "Sprint tracks" }, h("h3", null, "Sprint tracks"), tracks.length ? tracks.map((track) => h(TrackSettings, {
+			key: track.channel.id,
+			session,
+			track,
+			ui,
+			people
+		})) : h("p", { className: "el-sprint-status" }, "No sprint tracks yet."), h("p", { className: "el-sprint-status" }, "A sprint channel's members are its track. A track with no saved format posts " + cadenceLabel(DEFAULT_FORMAT).toLowerCase() + ": " + DEFAULT_FORMAT.sections.join(", ") + ".")), h("section", { "aria-label": "New sprint track" }, h("h3", null, "New sprint track"), h(ui.Field, {
+			label: "Track name",
 			description: slug ? "Creates the private channel #" + channelName + "." : void 0
 		}, h(ui.Input, {
 			value: name,
 			placeholder: "Growth",
 			disabled: busy,
-			onValueChange: (value) => {
-				setName(value);
-				setDone("");
-			}
-		})), h(ui.Field, { label: "Cadence" }, h("span", null, "Weekly, Monday to Sunday")), h(ui.Field, {
-			label: "Sections",
-			description: "One per line, in order."
-		}, h("textarea", {
-			rows: 3,
-			value: sectionText,
-			disabled: busy,
-			"aria-label": "Sections",
-			onChange: (e) => setSections(e.target.value)
-		})), name && invalid && h("p", { className: "el-sprint-status" }, invalid), problem && h("p", { role: "alert" }, problem), done && h("p", { role: "status" }, done), h(ui.Button, {
+			onValueChange: setName
+		})), name && invalid && h("p", { className: "el-sprint-status" }, invalid), h(ui.Button, {
 			variant: "prominent",
 			disabled: busy || !!invalid,
 			onClick: create
-		}, busy ? "Creating…" : slug ? "Create #" + channelName : "Create team")));
+		}, busy ? "Creating…" : slug ? "Create #" + channelName : "Create track"), ...notes));
 	}
 	/** The Standups page's Settings, for the three admins only (by key): nothing for anyone else. */
 	function SprintSettings({ session, daily }) {
@@ -7981,8 +8167,8 @@ function registerSprints({ ctx, joined, usePostDialog, actionButton }) {
 		}, "Settings"), h(ui.Dialog, {
 			open,
 			onOpenChange: setOpen,
-			title: "Sprint teams",
-			description: "Teams that run their own sprint post it in their private channel. Everyone else is on no team.",
+			title: "Sprint tracks",
+			description: "Tracks that run their own sprint post it in their private channel. Everyone else is in no track.",
 			actions: h(ui.Button, {
 				variant: "prominent",
 				onClick: () => setOpen(false)

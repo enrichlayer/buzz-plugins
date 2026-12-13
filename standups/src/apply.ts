@@ -288,7 +288,7 @@ export function apply(ctx: HostContext) {
         "M4 20l1-5L17 3l4 4L9 19z M14 6l4 4",()=>show(false),!checked,stages.checkIn),
       action("Check out","Mark your day complete",
         "M2 19h20 M6 16a6 6 0 0112 0 M12 2v5 M9 5l3 3 3-3 M3 10l2 2 M21 10l-2 2",()=>show(true),checked && !checkedOut,stages.checkOut),
-      // Sprint teams only: posts to the team's private channel, never here.
+      // Sprint tracks only: posts to the track's private channel, never here.
       h(SprintActions, { session }),
       !status && conversation.ui?.Workspace && ctx.navigation && action("Today","See who has checked in",peoplePath,
         () => openToday(ctx, dailyId)),

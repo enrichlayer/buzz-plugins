@@ -113,7 +113,7 @@ type TodayPanelParts = Readonly<{
   useRoster: (session: RelaySession, channel: HostChannel, scope: string) => Roster;
   /** The channel's standup card, which a person's tab draws each standup with. */
   StandupCard: ComponentType<{ message: ClaimedMessage }>;
-  /** The Sprint section (sprint-ui.ts): the viewer's sprint teams this week, or nothing for anyone on none. */
+  /** The Sprint section (sprint-ui.ts): the viewer's sprint tracks this period, or nothing for anyone in none. */
   SprintSection: ComponentType<{ session: RelaySession }>;
 }>;
 
