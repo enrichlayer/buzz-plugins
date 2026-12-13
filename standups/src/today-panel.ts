@@ -113,10 +113,12 @@ type TodayPanelParts = Readonly<{
   useRoster: (session: RelaySession, channel: HostChannel, scope: string) => Roster;
   /** The channel's standup card, which a person's tab draws each standup with. */
   StandupCard: ComponentType<{ message: ClaimedMessage }>;
+  /** The Sprint section (sprint-ui.ts): the viewer's sprint teams this week, or nothing for anyone on none. */
+  SprintSection: ComponentType<{ session: RelaySession }>;
 }>;
 
 /** Registers the Today panel where Buzz has panels and a relay. */
-export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, StandupCard }: TodayPanelParts) {
+export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, StandupCard, SprintSection }: TodayPanelParts) {
   const panels = ctx.panels;
   if (!ctx.relay || typeof panels?.register !== "function") return;
   const React = ctx.react;
@@ -452,7 +454,8 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
       !rows.length && h("p", { role: "status", className: "el-today-status" }, "No one required today"),
       group("Checked in", working),
       group("Checked out", checkedOut),
-      group("Not yet", notYet));
+      group("Not yet", notYet),
+      h(SprintSection, { session }));
   }
 
   // keepOpen and addressable, as coding's work panel: the panel stays beside the channel when a row reveals a message.

@@ -16,9 +16,11 @@ import { fields, formValues, heading, isBlockersTitle, saysNoBlockers, standupSe
 import type { ClaimedMessage } from "./standard/shared-slots";
 import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY, TEAM_KEYS_KEY } from "./standard/shared-slots";
 import { readStored, writeStored } from "./standard/storage";
-import { CSS, FROM_LINEAR_CSS, LINK_MARK_CSS, REMINDERS_AND_STATUS_CSS, STANDUPS_NATIVE_CSS, TODAY_PANEL_CSS, styles } from "./styles";
+import { CSS, FROM_LINEAR_CSS, LINK_MARK_CSS, REMINDERS_AND_STATUS_CSS, SPRINT_CSS, STANDUPS_NATIVE_CSS, TODAY_PANEL_CSS, styles } from "./styles";
 import { openToday, peoplePath, registerTodayPanel } from "./today-panel";
 import { registerStandupSidebar } from "./sidebar";
+import { registerSprints } from "./sprint-ui";
+import type { PostDialog, PostedMessage, PostTarget } from "./sprint-ui";
 import type { CheckInStatus, HostChannel, HostContext, RelaySession } from "./types";
 import { listIncludes } from "./types";
 
@@ -31,7 +33,7 @@ export function apply(ctx: HostContext) {
   const {createElement:h,useEffect,useState,useRef} = React;
   const conversation = ctx.conversation;
   const sheet = document.createElement("style");
-  sheet.textContent = FROM_LINEAR_CSS + CSS + BUZZ_COMPONENT_CSS + STANDUPS_NATIVE_CSS + TODAY_PANEL_CSS + REMINDERS_AND_STATUS_CSS + LINK_MARK_CSS;
+  sheet.textContent = FROM_LINEAR_CSS + CSS + BUZZ_COMPONENT_CSS + STANDUPS_NATIVE_CSS + TODAY_PANEL_CSS + REMINDERS_AND_STATUS_CSS + LINK_MARK_CSS + SPRINT_CSS;
   document.head.appendChild(sheet);
   ctx.effect?.(() => () => sheet.remove());
   const ownPosts = createOwnPosts();
@@ -119,57 +121,98 @@ export function apply(ctx: HostContext) {
   const plainButton = (label: string, onClick: () => void, disabled = false, primary = false) =>
     h("button", { type: "button", style: styles.button, className: primary ? "el-primary" : "", disabled, onClick }, label);
 
-  function useCheckInDialog({ session, scope, dailyId }: { session: RelaySession; scope: string; dailyId: string }) {
-    const ownKey = ownPosts.key(scope, dailyId);
-    const channelName = dailyChannel(session)?.name;
+  /** The posting dialog the check-in and the sprint (sprint-ui.ts) share: a form of answers that posts one message to
+   * a channel, or edits the message it opened with, and stays open with the answers when delivery is not confirmed. */
+  function usePostDialog(session: RelaySession, size: number): PostDialog {
     const dialog = useRef<HTMLDialogElement>(null);
     // The wait for the relay's answer to a post, stopped if the form goes away first.
     const waiting = useRef<AbortController | null>(null);
     useEffect(() => () => waiting.current?.abort(), []);
-    const [values, set] = useState(["", "", ""]);
+    const [values, set] = useState<string[]>(() => Array.from({ length: size }, () => ""));
     const [busy, pending] = useState(false);
     const [error, fail] = useState("");
     // Whether the person has typed since the dialog opened, and which opening a relay read answers.
     const touched = useRef(false);
     const opening = useRef(0);
-    // Today's check-in (or check-out) the dialog opened with: posting edits that message instead of posting another.
-    const editing = useRef<{ id: string; at: Date } | undefined>(undefined);
+    // The message the dialog opened with: posting edits that message instead of posting another.
+    const editing = useRef<PostTarget | undefined>(undefined);
     function update(index: number, value: string) {
       touched.current = true;
       set(old => old.map((v, i) => i === index ? value : v));
       fail("");
     }
-    const [checkout, mode] = useState(false);
-    // Today and Blockers are required to check in and to check out.
-    const incomplete = !values[0].trim() || !values[2].trim();
-    async function post() {
-      if (busy || incomplete) return;
-      if (values.some(value => value.trim().split("\n").some(line => heading.test(line)))) {
-        fail("Remove repeated section headings from your answers.");
-        return;
+    // dialog.current?: the dialog is drawn with the buttons that call these, so it is always there.
+    function open(initial: readonly string[], target: PostTarget | undefined) {
+      fail("");
+      set([...initial]);
+      editing.current = target;
+      touched.current = false;
+      const opened = ++opening.current;
+      dialog.current?.showModal();
+      return opened;
+    }
+    // The post to edit follows the relay even once they have started typing; their text stays.
+    function follow(opened: number, target?: PostTarget, initial?: readonly string[]) {
+      if (opened !== opening.current) return false;
+      if (target) {
+        editing.current = target;
+        if (!touched.current && initial) set([...initial]);
       }
+      return true;
+    }
+    async function send(channelId: string, content: string, still: () => boolean, delivered: (posted: PostedMessage) => void) {
       pending(true);
       try {
-        if (dailyChannel(session)?.id !== dailyId) throw new Error("Channel changed");
+        if (!still()) throw new Error("Channel changed");
         waiting.current = new AbortController();
         let sent: unknown;
-        const content = standupText(values, checkout);
         const target = editing.current;
         // An edit keeps the message's id and time, so the roster's check-in time stays the first post's.
         await deliver(session.outbox, () => sent = target ? session.messages.edit(target.id, content, target.id)
-          : session.messages.send(dailyId, content), waiting.current.signal);
-        // Delivered: the composer, the Today panel and the page show it now, not at the roster's next read.
-        ownPosts.record(ownKey, checkout ? "checkOut" : "checkIn",
-          target ? { ...target, content } : { at: new Date(), id: typeof sent === "string" ? sent : "", content });
+          : session.messages.send(channelId, content), waiting.current.signal);
+        delivered(target ? { ...target, content } : { at: new Date(), id: typeof sent === "string" ? sent : "", content });
         dialog.current?.close();
         fail("");
       } catch {
         fail("Couldn’t confirm delivery. Check the channel before retrying.");
       } finally { pending(false); }
     }
-    const button = (label: string, onClick: () => void, disabled = busy, primary = false) =>
-      plainButton(label, onClick, disabled, primary);
-    // dialog.current?: the dialog is drawn with the buttons that call these, so it is always there.
+    const view: PostDialog["view"] = ({ label, channelName, heading, note, reference, fields, extra, postLabel, canPost, post }) =>
+      h("dialog", { ref: dialog, className: "el-checkin", "aria-label": label,
+        onCancel: (e: SyntheticEvent<HTMLDialogElement>) => { if (busy) e.preventDefault(); },
+        onKeyDown: (e: KeyboardEvent<HTMLDialogElement>) => e.stopPropagation() },
+        h("small", null, "# " + channelName), h("h2", null, heading),
+        h("small", null, note),
+        reference,
+        fields.map((field, i) => h("label", { key: field.title }, field.title, field.optional && " (optional)",
+          h("textarea", { rows: field.rows, value: values[i] ?? "", required: !field.optional, disabled: busy,
+            placeholder: field.placeholder,
+            onChange: (e: ChangeEvent<HTMLTextAreaElement>) => update(i, e.target.value) }))),
+        extra,
+        error && h("p", { role: "alert" }, error),
+        h("footer", null, plainButton("Cancel", () => dialog.current?.close(), busy),
+          plainButton(busy ? "Posting…" : postLabel, post, busy || !canPost, true)));
+    return { values, busy, fail, update, open, follow, send, view };
+  }
+
+  function useCheckInDialog({ session, scope, dailyId }: { session: RelaySession; scope: string; dailyId: string }) {
+    const ownKey = ownPosts.key(scope, dailyId);
+    const channelName = dailyChannel(session)?.name;
+    const form = usePostDialog(session, fields.length);
+    const { values, busy } = form;
+    const [checkout, mode] = useState(false);
+    // Today and Blockers are required to check in and to check out.
+    const incomplete = !values[0].trim() || !values[2].trim();
+    function post() {
+      if (busy || incomplete) return;
+      if (values.some(value => value.trim().split("\n").some(line => heading.test(line)))) {
+        form.fail("Remove repeated section headings from your answers.");
+        return;
+      }
+      // Delivered: the composer, the Today panel and the page show it now, not at the roster's next read.
+      return form.send(dailyId, standupText(values, checkout), () => dailyChannel(session)?.id === dailyId,
+        (posted) => ownPosts.record(ownKey, checkout ? "checkOut" : "checkIn", posted));
+    }
     // The dialog opens with the person's latest check-in (or check-out) today, so an update edits what they posted:
     // at once from what this device delivered, then from a fresh read of the channel unless they have started typing.
     function show(out: boolean) {
@@ -178,39 +221,41 @@ export function apply(ctx: HostContext) {
       // is a new post that closes yesterday's (pairing.ts).
       const own = out ? ownPosts.pairedCheckOut(ownKey, now) : ownPosts.get(ownKey).checkIn;
       const delivered = own?.content && day(own.at) === day(now) ? own : undefined;
-      mode(out); fail("");
-      set(delivered?.content ? formValues(delivered.content) : ["", "", ""]);
-      editing.current = delivered?.id ? { id: delivered.id, at: delivered.at } : undefined;
-      touched.current = false;
-      const opened = ++opening.current;
-      dialog.current?.showModal();
+      mode(out);
+      const opened = form.open(delivered?.content ? formValues(delivered.content) : ["", "", ""],
+        delivered?.id ? { id: delivered.id, at: delivered.at } : undefined);
       const viewer = session.viewer;
       if (!viewer) return;
       readLatestOwn(session, viewer, dailyId, now, out).then(latest => {
-        if (!latest || opened !== opening.current) return;
+        if (!latest) return;
         // A read that has not caught up with what this device just delivered keeps the delivered post.
         if (delivered && latest.created_at * 1000 < +delivered.at - 60000) return;
-        // The post to edit follows the relay even once they have started typing; their text stays.
-        editing.current = { id: latest.id, at: new Date(latest.created_at * 1000) };
-        if (!touched.current) set(formValues(latest.content));
+        form.follow(opened, { id: latest.id, at: new Date(latest.created_at * 1000) }, formValues(latest.content));
       }, () => {});
     }
-    const dialogEl = h("dialog", { ref: dialog, className: "el-checkin", "aria-label": checkout ? "Check out" : "Daily standup",
-      onCancel: (e: SyntheticEvent<HTMLDialogElement>) => { if (busy) e.preventDefault(); },
-      onKeyDown: (e: KeyboardEvent<HTMLDialogElement>) => e.stopPropagation() },
-      h("small", null, "# " + channelName), h("h2", null, checkout ? "Check out" : "Daily standup"),
-      h("small", null, "Write in your own words. Issue links are optional."),
-      fields.map((title, i) => h("label", { key: title }, title, i === 1 && " (optional)",
-        h("textarea", { rows: i ? 2 : 3, value: values[i], required: i !== 1, disabled: busy,
-          placeholder: [checkout ? "What did you do today?" : "What are you working on today?", "What changed?",
-            "Where do you need help?"][i],
-          onChange: (e: ChangeEvent<HTMLTextAreaElement>) => update(i, e.target.value) }))),
-      button("No blockers", () => update(2, "None"), busy || !!values[2].trim()),
-      error && h("p", { role: "alert" }, error),
-      h("footer", null, button("Cancel", () => dialog.current?.close()),
-        button(busy ? "Posting…" : "Post to " + channelName, post, busy || incomplete, true)));
+    const dialogEl = form.view({
+      label: checkout ? "Check out" : "Daily standup", channelName, heading: checkout ? "Check out" : "Daily standup",
+      note: "Write in your own words. Issue links are optional.",
+      fields: fields.map((title, i) => ({ title, optional: i === 1, rows: i ? 2 : 3,
+        placeholder: [checkout ? "What did you do today?" : "What are you working on today?", "What changed?",
+          "Where do you need help?"][i] ?? "" })),
+      extra: plainButton("No blockers", () => form.update(2, "None"), busy || !!values[2].trim()),
+      postLabel: "Post to " + channelName, canPost: !incomplete, post,
+    });
     return { show, busy, dialogEl };
   }
+
+  /** One of the composer's actions (Check in, Check out, Today, Sprint): its icon, its label and its hint. */
+  const actionButton = (label: string, hint: string, path: string, onClick: () => void, disabled: boolean, primary = false,
+    stage: ReminderStage = "none") => h("button", {
+      type:"button",style:styles.button,
+      className:"el-action"+(primary?" el-primary":"")+(stage!=="none"?" el-standups-due-"+stage:""),
+      "data-el-due":stage!=="none"?stage:undefined,
+      disabled,onClick,title:hint,
+    },h("svg",{viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:1.8,
+      strokeLinecap:"round",strokeLinejoin:"round","aria-hidden":true},h("path",{d:path})),
+      h("span",null,h("strong",null,label),h("small",null,hint)));
+  const { SprintActions, SprintSection, SprintSettings } = registerSprints({ ctx, joined, usePostDialog, actionButton });
 
   const Status = React.createContext<CheckInStatus | null>(null);
   function StandupForm({ session, scope, dailyId }: { session: RelaySession; scope: string; dailyId: string }) {
@@ -232,14 +277,8 @@ export function apply(ctx: HostContext) {
     const stages = reminderStages(reminders.get(), { checkedIn: checked, checkedOut }, now);
     const myStatus = myStatusSummary(effectiveStatus, stages);
     const { show, busy, dialogEl } = useCheckInDialog({ session, scope, dailyId });
-    const action = (label: string, hint: string, path: string, fn: () => void, primary?: boolean, stage: ReminderStage = "none") => h("button", {
-      type:"button",style:styles.button,
-      className:"el-action"+(primary?" el-primary":"")+(stage!=="none"?" el-standups-due-"+stage:""),
-      "data-el-due":stage!=="none"?stage:undefined,
-      disabled:busy,onClick:fn,title:hint,
-    },h("svg",{viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:1.8,
-      strokeLinecap:"round",strokeLinejoin:"round","aria-hidden":true},h("path",{d:path})),
-      h("span",null,h("strong",null,label),h("small",null,hint)));
+    const action = (label: string, hint: string, path: string, fn: () => void, primary?: boolean, stage: ReminderStage = "none") =>
+      actionButton(label, hint, path, fn, busy, primary, stage);
     const statusClass = "el-my-status" + (myStatus.tone === "orange" || myStatus.tone === "red" ? " el-standups-due-" + myStatus.tone : "");
     return h("div", { "data-el-standups": "", "data-el-plugin": "standups", className:"el-daily-tools" },
       h("div", { className: statusClass, role: "status", "data-el-tone": myStatus.tone },
@@ -249,6 +288,8 @@ export function apply(ctx: HostContext) {
         "M4 20l1-5L17 3l4 4L9 19z M14 6l4 4",()=>show(false),!checked,stages.checkIn),
       action("Check out","Mark your day complete",
         "M2 19h20 M6 16a6 6 0 0112 0 M12 2v5 M9 5l3 3 3-3 M3 10l2 2 M21 10l-2 2",()=>show(true),checked && !checkedOut,stages.checkOut),
+      // Sprint teams only: posts to the team's private channel, never here.
+      h(SprintActions, { session }),
       !status && conversation.ui?.Workspace && ctx.navigation && action("Today","See who has checked in",peoplePath,
         () => openToday(ctx, dailyId)),
       dialogEl);
@@ -327,7 +368,9 @@ export function apply(ctx: HostContext) {
     // channel.id below is dailyId, which TypeScript does not see as defined once channel is.
     return h("div", {style:{display:"flex",flexDirection:"column",height:"100%",minHeight:0}},
       picker,
+      h(SprintSettings, { session, daily: channel }),
       h(DailyRoster, {key:channel.id, session, channel, scope, setChecked}),
+      h(SprintSection, { session, page: true }),
       h("div", {style:{flex:1,minHeight:0,display:"grid",gridTemplateRows:"minmax(0,1fr)",gridTemplateColumns:"minmax(0,1fr)"}},
         conversation.ui.Workspace && h(Status.Provider,{value:{id:channel.id,checked}},h(conversation.ui.Workspace, {key:channel.id,id:"el-standups-"+channel.id,scope,session,label:channel.name,target:{channelId:channel.id}}))));
   }
@@ -342,7 +385,7 @@ export function apply(ctx: HostContext) {
     id:"daily", title:"Standups", layout:"workspace", component:DailyPage,
   });
   registerStandupReviewPage({ ctx, dailyChannel, subscribe, ownPosts, StandupCard });
-  registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, StandupCard });
+  registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, StandupCard, SprintSection });
   registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, reminders, useCheckInDialog, plainButton });
   registerStandupSettings({ ctx, reminders });
 

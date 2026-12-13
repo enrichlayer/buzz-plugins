@@ -8,7 +8,8 @@ page. Under **Plugins → Standups** in Buzz's left sidebar, a read-only persona
 check-outs across **This week**, **Last week**, and **Week before** (no input controls — purely a reference lookup).
 A standup message in the standups channel is drawn as a card with its sections (Today, Since last update, Blockers). A
 Today panel beside the channel shows who has checked in and who has not, and the team status page shows the team's
-status above the channel.
+status above the channel. Teams that run their own sprint post a weekly sprint to their private channel from the same
+composer (**Team sprints**, below).
 
 ## How to use it
 
@@ -56,6 +57,27 @@ status above the channel.
 7. The team Standups workspace page (in Buzz search) shows how many people checked in and out, the reported blockers, and
    **View team** for each person's check-in and check-out times, with a search box. The channel is shown below, and
    once you have checked in, its **Check in** reads **Update standup**.
+8. **Team sprints** are for teams that run their own sprint (Growth first), apart from the company sprint, which
+   Standups does not touch or show. A sprint team is a private channel named `sprint-<team>` (for example
+   `#sprint-growth`): its members are the team, and its description holds the sprint's format (cadence and sections).
+   Nothing else is stored. If you are a member of a sprint channel, the standups channel's composer has a **Sprint**
+   button after **Check out** (**Sprint · Growth** and so on, one per team, if you are on several). It opens the
+   check-in's form with the team's sections (Growth: **Weekly objectives**, **Blockers / dependencies** and **Notes**)
+   and your sprint from last week above it for reference, and posts to the team's channel, never to the standups
+   channel. The week runs Monday to Sunday on this device's clock. Pressing **Sprint** again in the same week opens
+   the form with that week's sprint, and posting it edits that message instead of posting another; from Monday it
+   starts a new one. The Today panel and the Standups page then show a **Sprint** section with each team you are in:
+   every member's sprint for this week, or "not posted yet". Anyone in no sprint channel sees no Sprint button and no
+   Sprint section.
+
+   **Settings** on the Standups page is shown only to the three sprint admins (Coop, Nico and Yury, matched by Buzz key,
+   `SPRINT_ADMINS` in `src/sprints.ts`). It lists everyone in the standups channel with their sprint team (None by
+   default), each team with its format and members, and a form to create a team: a name, the sections (Growth's by
+   default) and a weekly cadence. Creating one creates the private channel `#sprint-<team>` with the format in its
+   description; the admin who creates it is its only member. Buzz gives plugins no way to add or remove a person in a
+   private channel, so the other admins and the team are added (and removed) from the channel's own member list in
+   Buzz, and Settings shows each team's members read-only. Only the team and the people added there can read its
+   channel, as Buzz's relay enforces for any private channel.
 
 Outside Vertical Int, the roster is the channel's members. A person's first standup of their local day (from the time
 zone in their Buzz profile, else yours) is their check-in, and their last check-out (a message whose first line is "Checked out") is their check-out.
@@ -125,7 +147,10 @@ The manifest asks for no network or file access. The plugin uses these Buzz serv
 - `pages`: to add the Standups page.
 - `settingsCards`: to add the Standups reminder settings card under Settings → Plugins.
 - `relay`: to list your channels, read the channel's recent posts and its members' profiles, and send your check-in
-  and check-out messages.
+  and check-out messages; for team sprints, to read and post (or edit) sprints in your sprint channels and, for an
+  admin, to create a sprint team's private channel (`channelWrites.createChannel`).
+- `ui` (optional, `ctx.reflect.get("ui")`): Buzz's own button, input, field and dialog for the admins' Settings;
+  without it there is no Settings.
 - `navigation`: to open the Standups page from **Today** where the panel cannot open, and to show a standup in the
   channel when you click someone in the Today panel.
 - `host`: to run the `standup-roster` command.
@@ -137,6 +162,9 @@ On this device it keeps the channel you chose for each community under `enrichla
 until you choose another, and your local check-in / check-out overdue reminder times under
 `enrichlayer.standups.reminders`. At start it records its version under `enrichlayer.plugin-version:enrichlayer.standups`,
 which EL Hub reads.
+
+A sprint team keeps nothing on this device: its channel's members are the team and its description holds the format.
+Sprints are ordinary Buzz messages in the team's private channel, seen only by its members.
 
 Your check-ins and check-outs are ordinary Buzz messages in the chosen channel, seen by its members. The helper reads
 Control Panel over your own cloudflared login; no token passes through Buzz.
@@ -159,7 +187,9 @@ repository:
 - `npm run typecheck` checks the types, of the tests in `test/` too.
 - `npm test -- standups` runs the tests in `test/`, which exercise the built `plugin.js`: `today.test.ts` checks the
   Today action and panel, `week.test.ts` the week card and a person's tab, `links.test.ts` the short link names,
-  `plugin.test.ts` the fixes since 1.1.3 and that a broken Linear preview cannot break the card, and
+  `plugin.test.ts` the fixes since 1.1.3 and that a broken Linear preview cannot break the card, `sprint.test.ts`
+  who sees team sprints and Settings, the local Monday week, editing a week's sprint and that none goes to the
+  standups channel, and
   `conversion.test.ts` pins what the plugin draws and does. The repository's `test/daily.test.mjs` checks it with the
   Linear plugin.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.
