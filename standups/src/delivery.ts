@@ -16,16 +16,17 @@ function canFollow(outbox: Partial<DeliveryOutbox> | undefined): outbox is Deliv
     typeof outbox.observeSend === "function";
 }
 
-/** send(), settled as soon as it returns: what Standups did before it followed the outbox. */
-const sendOnly = (send: () => string) => Promise.resolve(send()).then(() => undefined);
+/** send(), settled as soon as it returns: what Standups did before it followed the outbox. Not a confirmation. */
+const sendOnly = (send: () => string) => Promise.resolve(send()).then(() => false);
 
 /**
- * Sends with send() and settles once the outbox has the relay's answer for the queued message: resolves when the relay
- * accepted it or it came back from the relay; rejects when it failed, went unanswered, left the outbox with neither,
- * no answer came within UNCONFIRMED_AFTER_MS, or `stop` aborted the wait. Where the outbox is missing, lacks a method,
- * refuses a listener, cannot be read or does not list the message, it settles as soon as send() does, as before.
+ * Sends with send() and settles once the outbox has the relay's answer for the queued message: resolves true when the
+ * relay accepted it or it came back from the relay; rejects when it failed, went unanswered, left the outbox with
+ * neither, no answer came within UNCONFIRMED_AFTER_MS, or `stop` aborted the wait. Where the outbox is missing, lacks a
+ * method, refuses a listener, cannot be read or does not list the message, it resolves false as soon as send() does, as
+ * before: the post went out, but nothing confirmed it (Sprint Focus then writes nothing to Linear).
  */
-export function deliver(given: Partial<DeliveryOutbox> | undefined, send: () => string, stop?: AbortSignal): Promise<void> {
+export function deliver(given: Partial<DeliveryOutbox> | undefined, send: () => string, stop?: AbortSignal): Promise<boolean> {
   if (!canFollow(given)) return sendOnly(send);
   const outbox: DeliveryOutbox = given;
   let id: string | undefined;
@@ -49,21 +50,21 @@ export function deliver(given: Partial<DeliveryOutbox> | undefined, send: () => 
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const aborted = () => settle(new Error("Stopped waiting for the relay."));
-  let settle: (error?: Error) => void = () => {};
-  const settled = new Promise<void>((resolve, reject) => {
-    settle = (error) => {
+  let settle: (error?: Error, confirmed?: boolean) => void = () => {};
+  const settled = new Promise<boolean>((resolve, reject) => {
+    settle = (error, confirmed = false) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       stop?.removeEventListener("abort", aborted);
       stopAll();
       if (error) reject(error);
-      else resolve();
+      else resolve(confirmed);
     };
   });
   function check() {
     if (id === undefined || done) return;
-    if (received.has(id)) return settle();
+    if (received.has(id)) return settle(undefined, true);
     let item: ReturnType<DeliveryOutbox["snapshot"]>[number] | undefined;
     try {
       item = outbox.snapshot().find((entry) => entry.event.id === id);
@@ -72,7 +73,7 @@ export function deliver(given: Partial<DeliveryOutbox> | undefined, send: () => 
     }
     if (!item) return settle(listed ? new Error("The message left the outbox unconfirmed.") : undefined);
     listed = true;
-    if (item.delivery === "accepted" || item.delivery === "seen") settle();
+    if (item.delivery === "accepted" || item.delivery === "seen") settle(undefined, true);
     else if (item.delivery === "failed" || item.delivery === "unknown") settle(new Error(item.error ?? "The relay did not confirm the message."));
   }
   try {

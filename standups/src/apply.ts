@@ -19,7 +19,7 @@ import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY, TEAM_KEYS_KEY } from "./s
 import { readStored, writeStored } from "./standard/storage";
 import { sprintPhase } from "./sprint";
 import { registerSprintPanel } from "./sprint-panel";
-import { createSprintFocus, openSprintPanel, SPRINT_ICON_PATH } from "./sprint-ui";
+import { createSprintFocus, openSprintPanel, SPRINT_ICON_PATH, viewerZone } from "./sprint-ui";
 import type { SprintMessage } from "./sprint-ui";
 import { CSS, FROM_LINEAR_CSS, LINK_MARK_CSS, REMINDERS_AND_STATUS_CSS, SPRINT_CSS, STANDUPS_NATIVE_CSS, TODAY_PANEL_CSS, styles } from "./styles";
 import { openToday, peoplePath, registerTodayPanel } from "./today-panel";
@@ -243,7 +243,7 @@ export function apply(ctx: HostContext) {
     const { show, busy, dialogEl } = useCheckInDialog({ session, scope, dailyId });
     const sprintDialog = sprint.useSprintDialog({ session, scope, dailyId });
     // Recomputed on every tick, so the hint follows the day into the hand-in window and the kickoff.
-    const sprintWindow = sprintPhase(now, undefined, sprint.known()).window;
+    const sprintWindow = sprintPhase(now, viewerZone(session), sprint.known()).window;
     const sprintHint = sprintWindow === "proposal" ? "Hand in your proposal" : sprintWindow === "kickoff" ? "Post your active focus" : "Your two-week focus";
     const action = (label: string, hint: string, path: string, fn: () => void, primary?: boolean, stage: ReminderStage = "none") => h("button", {
       type:"button",style:styles.button,

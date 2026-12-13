@@ -89,13 +89,27 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 const failureText = (failure: unknown) => text(fieldOf(failure, "message")) ?? "Linear could not be reached.";
 
+/**
+ * The viewer's own clock: the IANA time zone of their Buzz profile when it is one this device knows, else undefined
+ * (this device's). Sprint phase, deadlines and own-post modes all read it, as the roster does for each person.
+ */
+export function viewerZone(session: RelaySession): string | undefined {
+  const viewer = session.viewer;
+  if (!viewer) return;
+  let zone: unknown;
+  try { zone = fieldOf(session.profiles.snapshot().get(viewer), "tz"); } catch { return; }
+  if (typeof zone !== "string" || !zone) return;
+  try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); } catch { return; }
+  return zone;
+}
+
 /** The cycle of a context that is a sprint (by its first day). */
 export function cycleFor(context: SprintFocusContext | undefined, sprint: Sprint): SprintFocusCycle | undefined {
   return context?.cycles.find((cycle) => cycleSprints([cycle])[0]?.start === sprint.start);
 }
 /** Whether the bridge will move an issue to a state, as it decides (linear/src/sprint-focus.ts, forwardState). */
 export function willMove(issue: SprintFocusIssue, state: string): boolean {
-  if (issue.stateName.toLowerCase() === state.toLowerCase() || issue.stateType === "completed" || issue.stateType === "canceled") return false;
+  if (issue.stateName.toLowerCase() === state.toLowerCase() || ["completed", "canceled", "duplicate"].includes(issue.stateType)) return false;
   return !(state === "In Review" && issue.stateType === "started");
 }
 
@@ -108,6 +122,7 @@ const hasSwitch = (ui: unknown): ui is Readonly<{ Switch: ComponentType<PluginSw
 /** What the form tells the person about Linear after a post. */
 export type LinearOutcome =
   | Readonly<{ kind: "absent" }>
+  | Readonly<{ kind: "unconfirmed" }>
   | Readonly<{ kind: "unavailable"; error: string }>
   | Readonly<{ kind: "unmatched"; count: number }>
   | Readonly<{ kind: "linked"; issue: string; already: boolean; movedTo?: string | undefined; closedPrevious?: string | undefined }>
@@ -116,6 +131,7 @@ export type LinearOutcome =
 export function outcomeText(outcome: LinearOutcome): string {
   switch (outcome.kind) {
     case "absent": return "Linear isn’t connected here, so no issue was updated. Copy the post’s link into your Sprint Focus issue.";
+    case "unconfirmed": return "Buzz couldn’t confirm that the relay received the post, so no issue was updated. Check the post in the channel, then copy its link into your Sprint Focus issue.";
     case "unavailable": return "Couldn’t read Linear (" + outcome.error + "), so no issue was updated. Copy the post’s link into your Sprint Focus issue.";
     case "unmatched": return (outcome.count > 1 ? "Found " + outcome.count + " open Sprint Focus issues for this sprint in Linear"
       : "Couldn’t match a single open Sprint Focus issue for this sprint in Linear") + ", so none was updated. Copy the link manually and tell your reviewer.";
@@ -212,9 +228,9 @@ export function createSprintFocus({ ctx, dailyChannel, subscribe }: SprintParts)
     if (!viewer) return "";
     const now = new Date();
     const roots = await readOwn(session, viewer, dailyId, ownKey(scope, dailyId), now);
-    const sprints = known();
-    const mine = sprintPostsBy(roots, [viewer], sprintPhase(now, undefined, sprints).current, undefined, sprints);
-    const best = latestSprintPost(mine, "kickoff") ?? latestSprintPost(mine, "proposal");
+    const sprints = known(), zone = viewerZone(session);
+    const mine = sprintPostsBy(roots, [viewer], sprintPhase(now, zone, sprints).current, zone, sprints);
+    const best = latestSprintPost(mine, "kickoff", zone) ?? latestSprintPost(mine, "proposal", zone);
     return best ? focusSnippet(best.post.values) : "";
   }
 
@@ -238,7 +254,8 @@ export function createSprintFocus({ ctx, dailyChannel, subscribe }: SprintParts)
     const viewer = session.viewer;
     if (!enabled || !viewer) return false;
     const merged = withRecords(key, viewer, dailyId, roots ?? new Map());
-    return !!latestSprintPost(sprintPostsBy(merged, [viewer], phase.target, undefined, known()), phase.mode);
+    const zone = viewerZone(session);
+    return !!latestSprintPost(sprintPostsBy(merged, [viewer], phase.target, zone, known()), phase.mode, zone);
   }
 
   /** Whether a message is a Sprint Focus post in the standups channel (a root post, not a forward, diff or agent's). */
@@ -294,7 +311,11 @@ export function createSprintFocus({ ctx, dailyChannel, subscribe }: SprintParts)
     const waiting = useRef<AbortController | null>(null);
     useEffect(() => () => waiting.current?.abort(), []);
     const [open, setOpen] = useState(false);
-    const [phase, setPhase] = useState<SprintPhase>(() => sprintPhase(new Date(), undefined, known()));
+    const [phase, setPhase] = useState<SprintPhase>(() => sprintPhase(new Date(), viewerZone(session), known()));
+    // The read of the person's own posts that decides whether posting edits one: until it answers, Post waits; if it
+    // fails, Post needs the person's word that there is no earlier post (else a duplicate could go out).
+    const [history, setHistory] = useState<"loading" | "ready" | "failed">("ready");
+    const [riskAccepted, setRiskAccepted] = useState(false);
     const [values, setValues] = useState<SprintValues>(EMPTY_SPRINT_VALUES);
     const [skipLookBack, setSkip] = useState(false);
     const [closePrevious, setClosePrevious] = useState(false);
@@ -314,8 +335,10 @@ export function createSprintFocus({ ctx, dailyChannel, subscribe }: SprintParts)
     const issue = cycle?.issue ?? null;
     const previous = phase.mode === "kickoff" ? cycleFor(context, sprintBefore(phase.target, sprints))?.issue ?? null : null;
     const state = targetState(phase.mode);
-    const required = (field: SprintField) => field !== "Last sprint";
+    // Last sprint is required in a proposal unless the person ticks First sprint; it is not asked at kickoff.
+    const required = (field: SprintField) => field !== "Last sprint" || (phase.mode === "proposal" && !skipLookBack);
     const incomplete = SPRINT_FIELDS.some((field) => required(field) && !values[field].trim());
+    const waitingForHistory = history === "loading" || (history === "failed" && !riskAccepted);
 
     function update(field: SprintField, value: string) {
       touched.current = true;
@@ -331,15 +354,17 @@ export function createSprintFocus({ ctx, dailyChannel, subscribe }: SprintParts)
     function show() {
       const now = new Date();
       const bridge = sprintBridge();
-      setPhase(sprintPhase(now, undefined, known()));
+      const zone = viewerZone(session);
+      setPhase(sprintPhase(now, zone, known()));
       setValues(EMPTY_SPRINT_VALUES); setSkip(false); setClosePrevious(false); setError(""); setDone(null); setCopied("");
+      setHistory(session.viewer ? "loading" : "failed"); setRiskAccepted(false);
       setLinear(bridge ? { state: "loading" } : { state: "absent" });
       editing.current = undefined;
       touched.current = false;
       const opened = ++opening.current;
       setOpen(true);
       const viewer = session.viewer;
-      const own = viewer ? readOwn(session, viewer, dailyId, key, now).catch(() => undefined) : Promise.resolve(undefined);
+      const own = viewer ? readOwn(session, viewer, dailyId, key, now).catch(() => null) : Promise.resolve(null);
       const read = bridge ? loadContext() : Promise.resolve(undefined);
       read.then((value) => {
         if (opened !== opening.current || !value) return;
@@ -348,22 +373,23 @@ export function createSprintFocus({ ctx, dailyChannel, subscribe }: SprintParts)
       void Promise.all([own, read.catch(() => undefined)]).then(([roots, value]) => {
         if (opened !== opening.current) return;
         const found = value ? cycleSprints(value.cycles) : known();
-        const next = sprintPhase(new Date(), undefined, found);
+        const next = sprintPhase(new Date(), zone, found);
         setPhase(next);
         const before = next.mode === "kickoff" ? cycleFor(value, sprintBefore(next.target, found))?.issue : undefined;
         setClosePrevious(!!before);
-        if (!roots || !viewer) return;
-        const mine = sprintPostsBy(roots, [viewer], next.target, undefined, found);
-        const same = latestSprintPost(mine, next.mode);
+        if (!roots || !viewer) { setHistory("failed"); return; }
+        const mine = sprintPostsBy(roots, [viewer], next.target, zone, found);
+        const same = latestSprintPost(mine, next.mode, zone);
         if (same) editing.current = { id: same.event.id, at: same.at };
+        setHistory("ready");
         // A kickoff with no active post yet starts from the person's own proposal for the sprint: their words to adjust.
-        const source = same ?? (next.mode === "kickoff" ? latestSprintPost(mine, "proposal") : undefined);
+        const source = same ?? (next.mode === "kickoff" ? latestSprintPost(mine, "proposal", zone) : undefined);
         if (source && !touched.current) setValues(source.post.values);
       });
     }
 
     async function post() {
-      if (busy || incomplete) return;
+      if (busy || incomplete || waitingForHistory) return;
       if (SPRINT_FIELDS.some((field) => repeatsSprintHeading(values[field]))) {
         setError("Remove repeated section headings from your answers.");
         return;
@@ -376,11 +402,12 @@ export function createSprintFocus({ ctx, dailyChannel, subscribe }: SprintParts)
       const content = sprintFocusText(answers, mode, target, matched?.identifier);
       const edit = editing.current;
       let id = "";
+      let confirmed = false;
       try {
         if (dailyChannel(session)?.id !== dailyId) throw new Error("Channel changed");
         waiting.current = new AbortController();
         let sent: unknown;
-        await deliver(session.outbox, () => sent = edit ? session.messages.edit(edit.id, content, edit.id)
+        confirmed = await deliver(session.outbox, () => sent = edit ? session.messages.edit(edit.id, content, edit.id)
           : session.messages.send(dailyId, content), waiting.current.signal);
         id = edit ? edit.id : typeof sent === "string" ? sent : "";
         const at = edit ? edit.at : new Date();
@@ -396,6 +423,9 @@ export function createSprintFocus({ ctx, dailyChannel, subscribe }: SprintParts)
       const bridge = sprintBridge();
       let outcome: LinearOutcome;
       if (!bridge || read.state === "absent") outcome = { kind: "absent" };
+      // Only the relay's own acceptance or echo lets Linear be written: a Buzz whose outbox cannot be followed sent the
+      // post, but nothing confirmed it.
+      else if (!confirmed) outcome = { kind: "unconfirmed" };
       else if (read.state !== "ready") outcome = { kind: "unavailable", error: read.state === "failed" ? read.error : "Linear was still loading" };
       else if (!matched) outcome = { kind: "unmatched", count: cycleFor(read.context, target)?.ambiguousCount ?? 0 };
       else if (!url) outcome = { kind: "failed", issue: matched.identifier, error: "Buzz gave no link for the post" };
@@ -453,10 +483,14 @@ export function createSprintFocus({ ctx, dailyChannel, subscribe }: SprintParts)
           : [textArea(ui, field, values[field], (value) => update(field, value), { required: required(field), disabled: busy, placeholder: PLACEHOLDERS[field] })]),
         phase.mode === "kickoff" && previous
           ? toggle(ui, "Also close previous sprint’s Linear issue (" + previous.identifier + ")", closePrevious, setClosePrevious, busy) : null,
+        history === "failed" ? h("p", { key: "history", className: "el-sprint-note", role: "alert" },
+          "Couldn’t read your earlier posts, so posting could duplicate a sprint focus you already posted. Check the channel first.") : null,
+        history === "failed" ? toggle(ui, "Post anyway: I checked and have no earlier post for this sprint", riskAccepted, setRiskAccepted, busy) : null,
         error ? h("p", { key: "error", role: "alert" }, error) : null,
         h("footer", { key: "footer" }, control(ui, "Cancel", close, { disabled: busy }),
-          control(ui, busy ? "Posting…" : (editing.current ? "Update in " : "Post to ") + channelName, () => { void post(); },
-            { disabled: busy || incomplete, primary: true })),
+          control(ui, busy ? "Posting…" : history === "loading" ? "Checking your earlier posts…"
+            : (editing.current ? "Update in " : "Post to ") + channelName, () => { void post(); },
+            { disabled: busy || incomplete || waitingForHistory, primary: true })),
       ];
     }
     function doneView(result: NonNullable<typeof done>): ReactNode[] {

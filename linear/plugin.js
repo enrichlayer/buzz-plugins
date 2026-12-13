@@ -11352,8 +11352,14 @@ var CYCLES_BACK_MS = 13824e5;
 var COMMENT_LEAD = "Sprint focus post in #team-daily: ";
 /** A Buzz message link, as Standups builds it (buzz://message/?channel=…&id=…), and nothing else. */
 var BUZZ_MESSAGE_URL = /^buzz:\/\/message\/?\?[A-Za-z0-9=&%._~-]{1,480}$/;
-/** State types an open issue is not in. */
-var CLOSED_TYPES = /* @__PURE__ */ new Set(["completed", "canceled"]);
+/** State types an open issue is not in. Linear's ALL team has a Duplicate state of its own type, "duplicate". */
+var CLOSED_TYPES = /* @__PURE__ */ new Set([
+	"completed",
+	"canceled",
+	"duplicate"
+]);
+/** State types the bridge never writes a link to: an issue closed as canceled or as a duplicate. */
+var DISCARDED_TYPES = /* @__PURE__ */ new Set(["canceled", "duplicate"]);
 var SPRINT_QUERIES = {
 	context: `query SprintFocusContext($teamKey: String!, $since: DateTimeOrDuration!, $title: String!) {
     viewer { id displayName }
@@ -11373,6 +11379,7 @@ var SPRINT_QUERIES = {
       state { id name type position }
       assignee { isMe }
       team { key states(first: 50) { nodes { id name type position } } }
+      cycle { id number startsAt endsAt }
       attachments(first: 50) { nodes { url } }
       comments(first: 100) { nodes { body } }
     }
@@ -11448,119 +11455,166 @@ var doneState = (issue) => {
 };
 /** Whether an issue read back is one the bridge may write to: the person's own open-or-not Sprint Focus issue in the team. */
 var ownSprintIssue = (issue) => !!issue && issue.assignee?.isMe === true && issue.team.key === "ALL" && isSprintFocusTitle(issue.title);
+/** Whether a cycle is the one immediately before another: the team's previous cycle number, starting earlier. */
+function immediatelyBefore(previous, target) {
+	if (!previous || !target || previous.id === target.id) return false;
+	return previous.number === target.number - 1 && Date.parse(previous.startsAt) < Date.parse(target.startsAt);
+}
+/** The error a call made through a bridge from an earlier activation or credential answers. */
+var STALE = "Linear was turned off or its key changed. Open the form again.";
+/** A mutation's success flag as Linear answers it. */
+var succeeded = (payload) => payload?.success === true;
 function registerSprintFocusBridge(rt) {
 	let shared;
 	/** One submission at a time, so two quick edits never both see the link missing. */
 	let queue = Promise.resolve();
-	const read = (query, variables) => linearQuery(rt.queryHost, rt.auth.key, query, variables);
-	async function getMySprintFocusContext() {
-		return sprintFocusContext(await read(SPRINT_QUERIES.context, {
-			teamKey: "ALL",
-			title: SPRINT_TITLE_PREFIX,
-			since: (/* @__PURE__ */ new Date(Date.now() - CYCLES_BACK_MS)).toISOString()
-		}));
-	}
-	async function submit(args) {
-		const { issueId, buzzMessageUrl, targetStateName, closePreviousIssueId } = args;
-		if (typeof issueId !== "string" || !issueId || typeof buzzMessageUrl !== "string" || !BUZZ_MESSAGE_URL.test(buzzMessageUrl) || targetStateName !== "In Review" && targetStateName !== "In Progress" || closePreviousIssueId !== void 0 && (typeof closePreviousIssueId !== "string" || closePreviousIssueId === issueId)) return {
-			ok: false,
-			linked: false,
-			error: "Not a Sprint Focus link request."
+	/**
+	* The bridge's generation: moved on every key change and on deactivation. Each bridge object belongs to one
+	* generation and one credential, and checks it before every request and after every answer, so a reference Standups
+	* kept, or work still queued, does nothing once Linear is off or its key changed.
+	*/
+	let generation = 0;
+	let active = true;
+	function makeBridge(own, credential) {
+		const current = () => active && own === generation && rt.auth.key === credential;
+		const check = () => {
+			if (!current()) throw new Error(STALE);
 		};
-		let identifier;
-		let linked = false;
-		try {
-			const { issue } = await read(SPRINT_QUERIES.issue, { id: issueId });
-			if (!ownSprintIssue(issue)) return {
+		const read = async (query, variables) => {
+			check();
+			const data = await linearQuery(rt.queryHost, credential, query, variables);
+			check();
+			return data;
+		};
+		async function getMySprintFocusContext() {
+			return sprintFocusContext(await read(SPRINT_QUERIES.context, {
+				teamKey: "ALL",
+				title: SPRINT_TITLE_PREFIX,
+				since: (/* @__PURE__ */ new Date(Date.now() - CYCLES_BACK_MS)).toISOString()
+			}));
+		}
+		async function submit(args) {
+			const { issueId, buzzMessageUrl, targetStateName, closePreviousIssueId } = args;
+			if (!current()) return {
 				ok: false,
 				linked: false,
-				error: "That issue is not your Sprint Focus issue."
+				error: STALE
 			};
-			identifier = issue.identifier;
-			const already = linkedAlready(issue, buzzMessageUrl);
-			if (!already) {
-				try {
-					await read(SPRINT_QUERIES.attach, { input: {
-						issueId: issue.id,
-						url: buzzMessageUrl,
-						title: "Sprint focus post in #team-daily"
-					} });
-				} catch {}
-				await read(MUTATIONS.addComment, {
-					issueId: issue.id,
-					body: COMMENT_LEAD + buzzMessageUrl
-				});
-			}
-			linked = true;
-			const target = forwardState(issue, targetStateName);
-			let movedTo;
-			if (target) {
-				await read(MUTATIONS.updateState, {
-					id: issue.id,
-					stateId: target.id
-				});
-				movedTo = target.name;
-			}
-			let closedPrevious;
-			if (closePreviousIssueId) {
-				const previous = (await read(SPRINT_QUERIES.issue, { id: closePreviousIssueId })).issue;
-				if (ownSprintIssue(previous) && previous.id !== issue.id && !CLOSED_TYPES.has(previous.state.type)) {
-					const done = doneState(previous);
-					if (done) {
-						await read(MUTATIONS.updateState, {
-							id: previous.id,
-							stateId: done.id
-						});
-						closedPrevious = previous.identifier;
-					}
-				}
-			}
-			return {
-				ok: true,
-				issueIdentifier: identifier,
-				linked,
-				alreadyLinked: already,
-				movedTo,
-				closedPrevious
-			};
-		} catch (failure) {
-			return {
+			if (typeof issueId !== "string" || !issueId || typeof buzzMessageUrl !== "string" || !BUZZ_MESSAGE_URL.test(buzzMessageUrl) || targetStateName !== "In Review" && targetStateName !== "In Progress" || closePreviousIssueId !== void 0 && (typeof closePreviousIssueId !== "string" || closePreviousIssueId === issueId || targetStateName !== "In Progress")) return {
 				ok: false,
-				issueIdentifier: identifier,
-				linked,
-				error: failureText(failure)
+				linked: false,
+				error: "Not a Sprint Focus link request."
 			};
+			let identifier;
+			let linked = false;
+			try {
+				const { issue } = await read(SPRINT_QUERIES.issue, { id: issueId });
+				if (!ownSprintIssue(issue)) return {
+					ok: false,
+					linked: false,
+					error: "That issue is not your Sprint Focus issue."
+				};
+				identifier = issue.identifier;
+				if (DISCARDED_TYPES.has(issue.state.type)) return {
+					ok: false,
+					issueIdentifier: identifier,
+					linked: false,
+					error: "That Sprint Focus issue is canceled or a duplicate."
+				};
+				let previous;
+				if (closePreviousIssueId) {
+					const prior = (await read(SPRINT_QUERIES.issue, { id: closePreviousIssueId })).issue;
+					if (!ownSprintIssue(prior) || prior.id === issue.id || !immediatelyBefore(prior.cycle, issue.cycle)) return {
+						ok: false,
+						issueIdentifier: identifier,
+						linked: false,
+						error: "The previous issue is not your Sprint Focus issue of the sprint before."
+					};
+					if (!CLOSED_TYPES.has(prior.state.type)) previous = prior;
+				}
+				const already = linkedAlready(issue, buzzMessageUrl);
+				if (!already) {
+					try {
+						await read(SPRINT_QUERIES.attach, { input: {
+							issueId: issue.id,
+							url: buzzMessageUrl,
+							title: "Sprint focus post in #team-daily"
+						} });
+					} catch (failure) {
+						if (!current()) throw failure;
+					}
+					if (!succeeded((await read(MUTATIONS.addComment, {
+						issueId: issue.id,
+						body: COMMENT_LEAD + buzzMessageUrl
+					})).commentCreate)) throw new Error("Linear did not save the comment with the post's link.");
+				}
+				linked = true;
+				const target = forwardState(issue, targetStateName);
+				let movedTo;
+				if (target) {
+					if (!succeeded((await read(MUTATIONS.updateState, {
+						id: issue.id,
+						stateId: target.id
+					})).issueUpdate)) throw new Error("Linear did not move " + issue.identifier + " to " + target.name + ".");
+					movedTo = target.name;
+				}
+				let closedPrevious;
+				const done = previous && doneState(previous);
+				if (previous && done) {
+					if (!succeeded((await read(MUTATIONS.updateState, {
+						id: previous.id,
+						stateId: done.id
+					})).issueUpdate)) throw new Error("Linear did not close " + previous.identifier + ".");
+					closedPrevious = previous.identifier;
+				}
+				return {
+					ok: true,
+					issueIdentifier: identifier,
+					linked,
+					alreadyLinked: already,
+					movedTo,
+					closedPrevious
+				};
+			} catch (failure) {
+				return {
+					ok: false,
+					issueIdentifier: identifier,
+					linked,
+					error: failureText(failure)
+				};
+			}
 		}
+		return Object.freeze({
+			getMySprintFocusContext,
+			submitSprintFocusLink(args) {
+				const run = () => submit(args);
+				const result = queue.then(run, run);
+				queue = result.catch(() => {});
+				return result;
+			}
+		});
 	}
-	const bridge = Object.freeze({
-		getMySprintFocusContext,
-		submitSprintFocusLink(args) {
-			const run = () => submit(args);
-			const result = queue.then(run, run);
-			queue = result.catch(() => {});
-			return result;
-		}
-	});
-	/** Fills the slot while there is a key, empties it otherwise; Standups is told only when that changes. */
+	/** Empties the slot (if this activation filled it). */
+	function empty() {
+		if (!shared) return false;
+		if (window[SPRINT_FOCUS_KEY] === shared) delete window[SPRINT_FOCUS_KEY];
+		shared = void 0;
+		return true;
+	}
+	/** On every key change: a new generation, so the old bridge goes dead; a new bridge while there is a key. */
 	function sync() {
-		const want = !!rt.auth.key;
-		if (want === !!shared) return;
-		if (want) window[SPRINT_FOCUS_KEY] = shared = bridge;
-		else {
-			if (window[SPRINT_FOCUS_KEY] === shared) delete window[SPRINT_FOCUS_KEY];
-			shared = void 0;
-		}
-		window.dispatchEvent(new window.Event(INTEGRATION_CHANGED));
+		generation++;
+		const emptied = empty();
+		if (active && rt.auth.key) window[SPRINT_FOCUS_KEY] = shared = makeBridge(generation, rt.auth.key);
+		if (emptied || shared) window.dispatchEvent(new window.Event(INTEGRATION_CHANGED));
 	}
 	const onKey = () => sync();
 	rt.keyListeners.add(onKey);
 	rt.ctx.effect?.(() => () => {
+		active = false;
+		generation++;
 		rt.keyListeners.delete(onKey);
-		if (shared) {
-			if (window[SPRINT_FOCUS_KEY] === shared) delete window[SPRINT_FOCUS_KEY];
-			shared = void 0;
-			window.dispatchEvent(new window.Event(INTEGRATION_CHANGED));
-		}
+		if (empty()) window.dispatchEvent(new window.Event(INTEGRATION_CHANGED));
 	});
 	sync();
 }
@@ -11651,4 +11705,4 @@ var inject = [
 	"conversation",
 	"settingsCards"
 ];
-export { AGENT_BETA_STORAGE, AGENT_STORAGE, AGENT_TAB, ARRIVAL_HIGHLIGHT_MS, BOARD_PREFS_STORAGE, BROWSE_ISSUE_LIMIT, CONFIRM_TIMEOUT_MS, FOR_YOU_LIMIT, FULL_REFRESH_MS, HISTORY_LIMIT, MAX_POSTED_TEXT, NOTICE_EXCERPT, PRIORITY_NAMES, SAVED_VIEWS_MAX, SAVED_VIEWS_MAX_CHARS, SAVED_VIEWS_STORAGE, SEARCH_CACHE_MS, SEARCH_DEBOUNCE_MS, SPRINT_TEAM_KEY, SPRINT_TITLE_PREFIX, SYNC_CHANGES_MAX, SYNC_INTERVAL_MS, VISIBLE_SYNC_MS, apply, applyIssueChanges, askedInText, boardColumns, boardScopeKey, browseConnection, browseRequest, caughtUpStates, changedSince, clearSavedViews, commentInput, commentQuestion, createIssueInput, createIssueQuestion, createKeychainClient, directMessageWith, foldSearchText, forYouAge, forYouChange, forYouChangeText, forYouSummary, formatSpan, forwardState, hasReviewerOutcome, highlightParts, inject, instantSearch, isSprintFocusTitle, issueEvents, issueHandoffs, issueIdFromUrl, issueInView, issueJourney, linearIssueReferenceFromUrl, linearIssueRoute, linearMessageReferences, linearQuery, linkedAlready, localAgents, moreFromLinear, moveQuestion, noticeExcerpt, noticeText, parseTeamToken, readAgentBeta, readAgentPrefs, readBoardPrefs, readIssueWork, readSavedViews, relayMinWidth, savedViewName, savedViewsOwner, sprintFocusContext, syncedLabel, teamChoices, teamLabel, viewLabel, withLaneHidden, writeAgentBeta, writeAgentPrefs, writeBoardPrefs, writeSavedViews };
+export { AGENT_BETA_STORAGE, AGENT_STORAGE, AGENT_TAB, ARRIVAL_HIGHLIGHT_MS, BOARD_PREFS_STORAGE, BROWSE_ISSUE_LIMIT, CONFIRM_TIMEOUT_MS, FOR_YOU_LIMIT, FULL_REFRESH_MS, HISTORY_LIMIT, MAX_POSTED_TEXT, NOTICE_EXCERPT, PRIORITY_NAMES, SAVED_VIEWS_MAX, SAVED_VIEWS_MAX_CHARS, SAVED_VIEWS_STORAGE, SEARCH_CACHE_MS, SEARCH_DEBOUNCE_MS, SPRINT_TEAM_KEY, SPRINT_TITLE_PREFIX, SYNC_CHANGES_MAX, SYNC_INTERVAL_MS, VISIBLE_SYNC_MS, apply, applyIssueChanges, askedInText, boardColumns, boardScopeKey, browseConnection, browseRequest, caughtUpStates, changedSince, clearSavedViews, commentInput, commentQuestion, createIssueInput, createIssueQuestion, createKeychainClient, directMessageWith, foldSearchText, forYouAge, forYouChange, forYouChangeText, forYouSummary, formatSpan, forwardState, hasReviewerOutcome, highlightParts, immediatelyBefore, inject, instantSearch, isSprintFocusTitle, issueEvents, issueHandoffs, issueIdFromUrl, issueInView, issueJourney, linearIssueReferenceFromUrl, linearIssueRoute, linearMessageReferences, linearQuery, linkedAlready, localAgents, moreFromLinear, moveQuestion, noticeExcerpt, noticeText, parseTeamToken, readAgentBeta, readAgentPrefs, readBoardPrefs, readIssueWork, readSavedViews, relayMinWidth, savedViewName, savedViewsOwner, sprintFocusContext, syncedLabel, teamChoices, teamLabel, viewLabel, withLaneHidden, writeAgentBeta, writeAgentPrefs, writeBoardPrefs, writeSavedViews };

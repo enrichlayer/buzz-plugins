@@ -10,7 +10,7 @@ import { REMINDER_TICK_MS, reminderStages, type ReminderStage, type RemindersSto
 import { day, rootPosts } from "./roster";
 import { sprintPhase } from "./sprint";
 import type { SprintFocus } from "./sprint-ui";
-import { SPRINT_ICON_PATH } from "./sprint-ui";
+import { SPRINT_ICON_PATH, viewerZone } from "./sprint-ui";
 import type { CardSections, PluginButtonProps, SidebarCardBodyProps } from "./standard/host";
 import { fieldOf } from "./standard/json";
 import { openToday, peoplePath } from "./today-panel";
@@ -143,7 +143,7 @@ export function registerStandupSidebar({
     }, []);
     const { show, busy, dialogEl } = useCheckInDialog({ session, scope, dailyId });
     const sprintDialog = sprint.useSprintDialog({ session, scope, dailyId });
-    const phase = sprintPhase(new Date(), undefined, sprint.known());
+    const phase = sprintPhase(new Date(), viewerZone(session), sprint.known());
     const sprintDue = phase.window !== "none";
     const sprintPosted = sprint.useOwnSprintPosted(session, scope, dailyId, phase, sprintDue);
 

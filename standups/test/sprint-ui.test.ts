@@ -61,12 +61,20 @@ const post = (id: string, pubkey: string, iso: string, content: string): Post =>
   ({ id, pubkey, kind: 9, created_at: RealDate.parse(iso) / 1000, content, tags: [["h", DAILY]] });
 type Item = { event: { id: string }; delivery: string; error?: string };
 
-/** A session with one standups channel; send and edit record and add to what reads answer; an outbox when given. */
-function makeSession({ posts = [] as Post[], members = [VIEWER, "pk-bo", "pk-cy"], outbox }: { posts?: Post[]; members?: string[]; outbox?: object } = {}) {
+/**
+ * A session with one standups channel; send and edit record and add to what reads answer. Its outbox is the one given,
+ * else (confirm) one that reports the relay accepted every message, else none (Buzz's compatibility fallback). `read`
+ * replaces the relay read; `tz` is the viewer's profile time zone.
+ */
+function makeSession({ posts = [] as Post[], members = [VIEWER, "pk-bo", "pk-cy"], outbox, confirm = true, tz, read }:
+  { posts?: Post[]; members?: string[]; outbox?: object; confirm?: boolean; tz?: string; read?: () => Promise<readonly Post[]> } = {}) {
   const sent: string[][] = [], edited: string[][] = [];
   let events = [...posts];
+  const accepted: Item[] = [];
+  const confirming = { snapshot: () => accepted, subscribe: () => () => {}, observeSend: () => () => {} };
+  const given = outbox ?? (confirm ? confirming : undefined);
   const names: Record<string, string> = { [VIEWER]: "Ana Ruiz", "pk-bo": "Bo Lind", "pk-cy": "Cy Moss" };
-  const profiles = new Map(Object.entries(names).map(([key, name]) => [key, { name }]));
+  const profiles = new Map(Object.entries(names).map(([key, name]) => [key, key === VIEWER && tz ? { name, tz } : { name }]));
   const channels = { channels: [{ id: DAILY, name: "team-daily", members, viewerMembership: { joined: true } }] };
   return {
     sent, edited,
@@ -74,19 +82,21 @@ function makeSession({ posts = [] as Post[], members = [VIEWER, "pk-bo", "pk-cy"
       viewer: VIEWER,
       channels: { list: () => channels, subscribeList: nothing, ensureList() {} },
       profiles: { subscribe: nothing, snapshot: () => profiles, ensure: () => Promise.resolve() },
-      read: async () => events,
+      read: read ?? (async () => events),
       subscribeIncoming: nothing,
-      ...(outbox ? { outbox } : {}),
+      ...(given ? { outbox: given } : {}),
       messages: {
         send: (channelId: string, content: string) => {
           const id = "msg-" + (sent.length + 1);
           sent.push([channelId, content]);
           events = [...events, { id, pubkey: VIEWER, kind: 9, created_at: Math.floor(clockMs / 1000), content, tags: [["h", channelId]] }];
+          accepted.push({ event: { id }, delivery: "accepted" });
           return id;
         },
         edit: (id: string, content: string) => {
           edited.push([id, content]);
           events = [...events, { id: "edit-" + edited.length, pubkey: VIEWER, kind: 40003, created_at: Math.floor(clockMs / 1000), content, tags: [["h", DAILY], ["e", id]] }];
+          accepted.push({ event: { id: "edit-" + edited.length }, delivery: "accepted" });
           return "edit-" + edited.length;
         },
       },
@@ -167,6 +177,8 @@ async function fill(dialog: Element, values: Readonly<Record<string, string>>) {
   for (const [field, value] of Object.entries(values)) await act(async () => setValue(dialog.querySelector(`textarea[data-el-sprint-field="${field}"]`), value));
 }
 const ANSWERS = { "Sprint focus": "Billing retries", Why: "Churn from failed payments", Connections: "GRO-12, support", "Done looks like": "Retries live" };
+/** A proposal's answers: Last sprint too, which a proposal requires unless First sprint is ticked. */
+const PROPOSAL = { "Last sprint": "Shipped the importer", ...ANSWERS };
 const footerButton = (dialog: Element, text: string) => present(byText(dialog, "footer button", text)) as HTMLButtonElement;
 
 test("Buzz only: a proposal posts to the channel, and the person gets the post's link to copy into Linear by hand", async () => {
@@ -179,13 +191,15 @@ test("Buzz only: a proposal posts to the channel, and the person gets the post's
   assert.deepEqual([...dialog().querySelectorAll("textarea")].map((t) => t.getAttribute("data-el-sprint-field")),
     ["Last sprint", "Sprint focus", "Why", "Connections", "Done looks like"]);
   const postButton = () => footerButton(dialog(), "Post to team-daily");
-  assert.equal(postButton().disabled, true, "the four required answers first");
+  assert.equal(postButton().disabled, true, "the required answers first");
   await fill(dialog(), { ...ANSWERS, Why: "" });
   assert.equal(postButton().disabled, true);
-  await fill(dialog(), { Why: "Why: twice" });
+  await fill(dialog(), { Why: ANSWERS.Why });
+  assert.equal(postButton().disabled, true, "Last sprint is required in a proposal unless First sprint is ticked");
+  await fill(dialog(), { "Last sprint": "Shipped the importer", Why: "Why: twice" });
   await click(postButton());
   assert.equal(present(dialog().querySelector("[role=alert]")).textContent, "Remove repeated section headings from your answers.");
-  await fill(dialog(), { "Last sprint": "Shipped the importer", Why: ANSWERS.Why });
+  await fill(dialog(), { Why: ANSWERS.Why });
   await click(postButton());
   await flush();
   assert.deepEqual(sent, [[DAILY, "**Sprint focus (Dec 23 – Jan 5)**\n\n**Last sprint:**\nShipped the importer\n\n**Sprint focus:**\nBilling retries\n\n" +
@@ -220,7 +234,7 @@ test("with Linear: the post goes out first, then its link to the one matched iss
     const { session, sent, edited } = makeSession();
     const { dialog, view } = await openForm(session);
     assert.equal(present(dialog().querySelector(".el-sprint-linear")).textContent, "ALL-1825 · Todo → will move to In Review");
-    await fill(dialog(), ANSWERS);
+    await fill(dialog(), PROPOSAL);
     await click(footerButton(dialog(), "Post to team-daily"));
     await flush();
     assert.match(present(sent[0]?.[1]), /^\*\*Sprint focus \(Dec 23 – Jan 5\)\*\* · ALL-1825\n/);
@@ -256,10 +270,11 @@ test("a delivery the relay does not confirm writes nothing to Linear", async () 
       observeSend: () => () => {},
     };
     const { session, sent } = makeSession({ outbox });
+    // The default confirming outbox is replaced by this one, which the test answers by hand.
     const send = session.messages.send;
     session.messages.send = (channelId: string, content: string) => { const id = send(channelId, content); items = [{ event: { id }, delivery: "sending" }]; return id; };
     const { dialog, view } = await openForm(session);
-    await fill(dialog(), ANSWERS);
+    await fill(dialog(), PROPOSAL);
     await click(footerButton(dialog(), "Post to team-daily"));
     await act(async () => { items = [{ event: { id: "msg-1" }, delivery: "failed", error: "rejected" }]; for (const listener of [...listeners]) listener(); });
     await flush();
@@ -277,7 +292,7 @@ test("two open Sprint Focus issues (or none) in Linear: the post stands, nothing
     const { session, sent } = makeSession();
     const { dialog, view } = await openForm(session);
     assert.match(present(dialog().querySelector(".el-sprint-linear")).textContent ?? "", /Found 2 open Sprint Focus issues for this sprint in Linear, so none will be updated/);
-    await fill(dialog(), ANSWERS);
+    await fill(dialog(), PROPOSAL);
     await click(footerButton(dialog(), "Post to team-daily"));
     await flush();
     assert.equal(sent.length, 1);
@@ -422,4 +437,81 @@ test("the sidebar shows its Sprint focus button only in the hand-in window and a
   assert.deepEqual(await labels("2026-12-23T10:00:00Z"), [["Check in", "prominent"], ["Check out", "subtle"], ["Sprint focus", "subtle"]]);
   assert.equal(present((card as Registered & { actions?: readonly { id: string }[] }).actions?.[1]).id, "sprint");
   localStorage.clear();
+});
+
+test("a Buzz whose outbox cannot be followed sent the post, but nothing confirmed it: Linear is not written", async () => {
+  setClock("2026-12-19T12:00:00Z");
+  const linear = bridge([CYCLE5, { ...CYCLE6, issue: issue("i-6", "ALL-1825", "Todo", "unstarted"), ambiguousCount: 0 }]);
+  try {
+    const { session, sent } = makeSession({ confirm: false });
+    const { dialog, view } = await openForm(session);
+    await fill(dialog(), PROPOSAL);
+    await click(footerButton(dialog(), "Post to team-daily"));
+    await flush();
+    assert.equal(sent.length, 1, "the post stands");
+    assert.deepEqual(linear.submitted, [], "no Linear write without the relay's acceptance or echo");
+    const outcome = present(dialog().querySelector("[data-el-sprint-outcome]"));
+    assert.equal(outcome.getAttribute("data-el-sprint-outcome"), "unconfirmed");
+    assert.match(outcome.textContent ?? "", /couldn’t confirm that the relay received the post/);
+    assert.ok(byText(dialog(), "footer button", "Copy Buzz post link"));
+    await view.unmount();
+  } finally { linear.remove(); }
+});
+
+test("the viewer's profile time zone decides the phase: Wednesday in Bangkok is kickoff on a UTC device", async () => {
+  setClock("2026-12-22T20:00:00Z");
+  const linear = bridge([CYCLE5, { ...CYCLE6, issue: issue("i-6", "ALL-1825", "In Review", "started"), ambiguousCount: 0 }]);
+  try {
+    const bangkok = makeSession({ tz: "Asia/Bangkok" });
+    const run = await openForm(bangkok.session);
+    assert.equal(present(run.dialog().querySelector("h2")).textContent, "Sprint focus");
+    assert.equal(present(run.dialog().querySelector(".el-sprint-linear")).textContent, "ALL-1825 · In Review → will move to In Progress");
+    await run.view.unmount();
+    // Without a profile time zone, the device's (UTC: still Tuesday) is the clock.
+    const device = makeSession();
+    const plain = await openForm(device.session);
+    assert.equal(present(plain.dialog().querySelector("h2")).textContent, "Sprint focus proposal");
+    await plain.view.unmount();
+    // A profile time zone this device does not know falls back too.
+    const unknown = makeSession({ tz: "Mars/Olympus_Mons" });
+    const odd = await openForm(unknown.session);
+    assert.equal(present(odd.dialog().querySelector("h2")).textContent, "Sprint focus proposal");
+    await odd.view.unmount();
+  } finally { linear.remove(); }
+});
+
+test("Post waits for the read of earlier posts, so an existing proposal is edited, never duplicated", async () => {
+  setClock("2026-12-19T12:00:00Z");
+  const existing = post("p-1", VIEWER, "2026-12-18T09:00:00Z", "**Sprint focus (Dec 23 – Jan 5)**\n\n**Last sprint:**\nL\n\n**Sprint focus:**\nOld focus\n\n**Why:**\nW\n\n**Connections:**\nC\n\n**Done looks like:**\nD");
+  let answer: (posts: readonly Post[]) => void = () => {};
+  const { session, sent, edited } = makeSession({ read: () => new Promise((resolve) => { answer = resolve; }) });
+  const run = activate(session);
+  const view = await render(h(present(run.contributions["daily-form"]).component, { session, scope: SCOPE, channelId: DAILY }));
+  await click(byText(view.container, ".el-daily-tools > button", "Sprint focus"));
+  const dialog = () => sprintDialog(view.container);
+  await fill(dialog(), PROPOSAL);
+  const waiting = footerButton(dialog(), "Checking your earlier posts…");
+  assert.equal(waiting.disabled, true);
+  await click(waiting);
+  assert.equal(sent.length, 0, "nothing is sent while the read is out");
+  await act(async () => answer([existing]));
+  await flush();
+  await click(footerButton(dialog(), "Update in team-daily"));
+  await flush();
+  assert.deepEqual([sent.length, edited.map(([id]) => id)], [0, ["p-1"]]);
+  await view.unmount();
+});
+
+test("when earlier posts cannot be read, Post needs the person's word that there is no earlier post", async () => {
+  setClock("2026-12-19T12:00:00Z");
+  const { session, sent } = makeSession({ read: async () => { throw new Error("relay down"); } });
+  const { dialog, view } = await openForm(session);
+  assert.match(present(dialog().querySelector(".el-sprint-note[role=alert]")).textContent ?? "", /Couldn’t read your earlier posts/);
+  await fill(dialog(), PROPOSAL);
+  assert.equal(footerButton(dialog(), "Post to team-daily").disabled, true);
+  await click(byText(dialog(), "label", "Post anyway")?.querySelector("input"));
+  await click(footerButton(dialog(), "Post to team-daily"));
+  await flush();
+  assert.equal(sent.length, 1);
+  await view.unmount();
 });

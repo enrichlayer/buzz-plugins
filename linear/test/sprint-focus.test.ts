@@ -27,6 +27,7 @@ const STATES: Readonly<Record<string, State>> = {
   review: { id: "st-review", name: "In Review", type: "started", position: 3 },
   done: { id: "st-done", name: "Done", type: "completed", position: 4 },
   canceled: { id: "st-canceled", name: "Canceled", type: "canceled", position: 5 },
+  duplicate: { id: "st-duplicate", name: "Duplicate", type: "duplicate", position: 6 },
 };
 type FakeIssue = {
   id: string; identifier: string; title: string; url: string; description: string; state: State; cycle: string;
@@ -39,10 +40,11 @@ const issue = (id: string, number: number, cycle: string, state: State, extra: P
 const CYCLES = [
   { id: "cy-5", number: 5, startsAt: "2026-12-08T23:00:00.000Z", endsAt: "2026-12-22T23:00:00.000Z" },
   { id: "cy-6", number: 6, startsAt: "2026-12-22T23:00:00.000Z", endsAt: "2027-01-05T23:00:00.000Z" },
+  { id: "cy-7", number: 7, startsAt: "2027-01-05T23:00:00.000Z", endsAt: "2027-01-19T23:00:00.000Z" },
 ];
 
 /** A fake Linear: issues by id, and every request and mutation it saw, by operation name. */
-function fakeLinear(issues: FakeIssue[]) {
+function fakeLinear(issues: FakeIssue[], { refuse = [] as string[] } = {}) {
   const byId = new Map(issues.map((item) => [item.id, item]));
   const seen: { name: string; variables: Record<string, unknown>; authorization?: string }[] = [];
   function answer(body: string, authorization?: string): unknown {
@@ -58,7 +60,7 @@ function fakeLinear(issues: FakeIssue[]) {
       case "SprintFocusIssue": {
         const found = byId.get(String(vars.id));
         return { issue: found ? { id: found.id, identifier: found.identifier, title: found.title, state: found.state, assignee: { isMe: found.mine },
-          team: { key: found.team, states: { nodes: Object.values(STATES) } }, attachments: { nodes: found.attachments.map((url) => ({ url })) },
+          team: { key: found.team, states: { nodes: Object.values(STATES) } }, cycle: CYCLES.find((c) => c.id === found.cycle) ?? null, attachments: { nodes: found.attachments.map((url) => ({ url })) },
           comments: { nodes: found.comments.map((text) => ({ body: text })) } } : null };
       }
       case "SprintFocusAttach": {
@@ -67,9 +69,11 @@ function fakeLinear(issues: FakeIssue[]) {
         return { attachmentCreate: { success: true } };
       }
       case "AddComment":
+        if (refuse.includes(name)) return { commentCreate: { success: false, comment: null } };
         present(byId.get(String(vars.issueId))).comments.push(String(vars.body));
         return { commentCreate: { success: true, comment: { id: "c", body: vars.body, url: "", createdAt: "" } } };
       case "UpdateIssueState": {
+        if (refuse.includes(name)) return { issueUpdate: { success: false, issue: null } };
         const found = present(byId.get(String(vars.id)));
         found.state = present(Object.values(STATES).find((s) => s.id === vars.stateId));
         return { issueUpdate: { success: true, issue: null } };
@@ -83,7 +87,7 @@ function fakeLinear(issues: FakeIssue[]) {
 
 /** Activates Linear on a fake Buzz whose host answers Linear's API; with a direct key unless `key` is "", and with a
  * Keychain helper process when `helper` is given. */
-function harness(t: TestContext, linear: ReturnType<typeof fakeLinear>, { key = KEY, helper }: { key?: string; helper?: { configured: boolean } } = {}) {
+function harness(t: TestContext, linear: ReturnType<typeof fakeLinear>, { key = KEY, helper, gate }: { key?: string; helper?: { configured: boolean }; gate?: Promise<void> } = {}) {
   const { window } = new JSDOM("<!doctype html><html><head></head><body><main></main></body></html>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   if (key) localStorage.setItem("enrichlayer.linear.api-key.v1", key);
@@ -92,8 +96,11 @@ function harness(t: TestContext, linear: ReturnType<typeof fakeLinear>, { key = 
   const disposers: (() => void)[] = [];
   const spawned: string[] = [];
   const services: Record<string, unknown> = {
-    request: async (input: { body: string; headers: { Authorization: string } }) =>
-      ({ status: 200, body: JSON.stringify({ data: linear.answer(input.body, input.headers.Authorization) }) }),
+    request: async (input: { body: string; headers: { Authorization: string } }) => {
+      const data = linear.answer(input.body, input.headers.Authorization);
+      await gate;
+      return { status: 200, body: JSON.stringify({ data }) };
+    },
   };
   if (helper) services.spawn = async (_id: string, { onStdout }: { onStdout(chunk: string): void }) => ({
     write(line: string) {
@@ -163,11 +170,12 @@ test("the context matches the one open Sprint Focus issue per cycle: a canceled 
     issue("i-5a", 1700, "cy-5", STATES.progress), issue("i-5b", 1701, "cy-5", STATES.review),
     issue("i-6", 1825, "cy-6", STATES.todo, { description: "## Plan\nShip it\n\n## Reviewer outcome\nNarrow the scope to the API.\n" }),
     issue("i-6dup", 1826, "cy-6", STATES.canceled),
+    issue("i-6dup2", 1827, "cy-6", STATES.duplicate),
   ]);
   const run = harness(t, linear);
   const context = await present(run.bridge()).getMySprintFocusContext() as { teamKey: string; cycles: { number: number; issue: { identifier: string; stateName: string; reviewerOutcome: boolean } | null; ambiguousCount: number }[] };
   assert.equal(context.teamKey, "ALL");
-  assert.deepEqual(context.cycles.map((c) => [c.number, c.issue?.identifier ?? null, c.ambiguousCount]), [[5, null, 2], [6, "ALL-1825", 0]]);
+  assert.deepEqual(context.cycles.map((c) => [c.number, c.issue?.identifier ?? null, c.ambiguousCount]), [[5, null, 2], [6, "ALL-1825", 0], [7, null, 0]]);
   assert.equal(context.cycles[1]?.issue?.reviewerOutcome, true);
   const request = present(linear.seen.find((s) => s.name === "SprintFocusContext"));
   assert.deepEqual([request.variables.teamKey, request.variables.title], ["ALL", "Sprint focus"]);
@@ -226,10 +234,11 @@ test("anything but the person's own Sprint Focus issue and a Buzz message link i
     assert.equal(result.ok, false, JSON.stringify(args));
   }
   assert.deepEqual(linear.writes(), []);
-  // A previous issue that is not the person's own is left alone.
+  // A previous issue that is not the person's own refuses the whole request before any write.
   const result = await bridge.submitSprintFocusLink({ issueId: "i-6", buzzMessageUrl: URL_A, targetStateName: "In Progress", closePreviousIssueId: "i-other" });
-  assert.deepEqual([result.ok, result.closedPrevious], [true, undefined]);
+  assert.deepEqual([result.ok, result.closedPrevious], [false, undefined]);
   assert.equal(present(linear.byId.get("i-other")).state.name, "Todo");
+  assert.deepEqual(linear.writes(), []);
 });
 
 test("a Linear failure answers ok: false with a readable error, never throws", async (t) => {
@@ -246,4 +255,69 @@ test("hasReviewerOutcome: a written section counts; an empty or placeholder one 
   assert.equal(plugin.hasReviewerOutcome("## Reviewer outcome\n- \nTBD\n<!-- reviewer writes here -->"), false);
   assert.equal(plugin.hasReviewerOutcome(null), false);
   assert.equal(plugin.hasReviewerOutcome("Nothing about it"), false);
+});
+
+test("a bridge kept past deactivation, and work still in flight, write nothing", async (t) => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const linear = fakeLinear([issue("i-6", 1825, "cy-6", STATES.todo)]);
+  const run = harness(t, linear, { gate });
+  const kept = present(run.bridge());
+  const inFlight = kept.submitSprintFocusLink({ issueId: "i-6", buzzMessageUrl: URL_A, targetStateName: "In Review" });
+  for (let i = 0; i < 10 && !linear.seen.some((s) => s.name === "SprintFocusIssue"); i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.ok(linear.seen.some((s) => s.name === "SprintFocusIssue"), "the first read is on its way");
+  run.dispose();
+  release();
+  assert.equal((await inFlight).ok, false);
+  const later = await kept.submitSprintFocusLink({ issueId: "i-6", buzzMessageUrl: URL_A, targetStateName: "In Review" });
+  assert.deepEqual([later.ok, later.error], [false, "Linear was turned off or its key changed. Open the form again."]);
+  await assert.rejects(kept.getMySprintFocusContext(), /turned off or its key changed/);
+  assert.deepEqual(linear.writes(), [], "no attachment, comment or state change after deactivation");
+});
+
+test("closing the previous issue: only at kickoff, and only the issue of the cycle immediately before", async (t) => {
+  const linear = fakeLinear([
+    issue("i-5", 1700, "cy-5", STATES.progress), issue("i-6", 1825, "cy-6", STATES.review), issue("i-7", 1900, "cy-7", STATES.todo),
+  ]);
+  const run = harness(t, linear);
+  const bridge = present(run.bridge());
+  // A proposal never closes anything, whatever it names.
+  const proposal = await bridge.submitSprintFocusLink({ issueId: "i-6", buzzMessageUrl: URL_A, targetStateName: "In Review", closePreviousIssueId: "i-5" });
+  assert.equal(proposal.ok, false);
+  // A kickoff for cycle 5 cannot close cycle 6's (later) issue, nor a kickoff for cycle 7 close cycle 5's.
+  const future = await bridge.submitSprintFocusLink({ issueId: "i-5", buzzMessageUrl: URL_A, targetStateName: "In Progress", closePreviousIssueId: "i-6" });
+  const skipped = await bridge.submitSprintFocusLink({ issueId: "i-7", buzzMessageUrl: URL_A, targetStateName: "In Progress", closePreviousIssueId: "i-5" });
+  assert.deepEqual([future.ok, skipped.ok], [false, false]);
+  assert.deepEqual(linear.writes(), [], "refused before any write");
+  assert.deepEqual(["i-5", "i-6", "i-7"].map((id) => present(linear.byId.get(id)).state.name), ["In Progress", "In Review", "Todo"]);
+  assert.equal(plugin.immediatelyBefore(CYCLES[0], CYCLES[1]), true);
+  assert.equal(plugin.immediatelyBefore(CYCLES[1], CYCLES[0]), false);
+  assert.equal(plugin.immediatelyBefore(CYCLES[0], CYCLES[2]), false);
+  assert.equal(plugin.immediatelyBefore(null, CYCLES[1]), false);
+});
+
+test("a Duplicate-state issue is closed: never matched, never written to", async (t) => {
+  const linear = fakeLinear([issue("i-6", 1825, "cy-6", STATES.duplicate)]);
+  const run = harness(t, linear);
+  const bridge = present(run.bridge());
+  const context = await bridge.getMySprintFocusContext() as { cycles: { issue: unknown }[] };
+  assert.ok(context.cycles.every((c) => c.issue === null));
+  const result = await bridge.submitSprintFocusLink({ issueId: "i-6", buzzMessageUrl: URL_A, targetStateName: "In Review" });
+  assert.equal(result.ok, false);
+  assert.deepEqual(linear.writes(), []);
+});
+
+test("a comment Linear answers with success: false is not reported as linked", async (t) => {
+  const linear = fakeLinear([issue("i-6", 1825, "cy-6", STATES.todo)], { refuse: ["AddComment"] });
+  const run = harness(t, linear);
+  const result = await present(run.bridge()).submitSprintFocusLink({ issueId: "i-6", buzzMessageUrl: URL_A, targetStateName: "In Review" });
+  assert.deepEqual([result.ok, result.linked, result.movedTo], [false, false, undefined]);
+});
+
+test("a state move Linear answers with success: false: linked, but not reported as moved", async (t) => {
+  const linear = fakeLinear([issue("i-6", 1825, "cy-6", STATES.todo)], { refuse: ["UpdateIssueState"] });
+  const run = harness(t, linear);
+  const result = await present(run.bridge()).submitSprintFocusLink({ issueId: "i-6", buzzMessageUrl: URL_A, targetStateName: "In Review" });
+  assert.deepEqual([result.ok, result.linked, result.movedTo], [false, true, undefined]);
+  assert.match(String(result.error), /did not move ALL-1825/);
 });

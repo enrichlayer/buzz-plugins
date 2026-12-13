@@ -12,7 +12,7 @@ import { clock, FALLBACK_NOTE, rootPosts, rosterNotice } from "./roster";
 import type { FoundSprintPost, Sprint } from "./sprint";
 import { cycleSprints, focusSnippet, onTime, proposalDeadline, sprintName, sprintPhase, sprintPostsBy } from "./sprint";
 import type { SprintFocus } from "./sprint-ui";
-import { cycleFor, SPRINT_TARGET } from "./sprint-ui";
+import { cycleFor, SPRINT_TARGET, viewerZone } from "./sprint-ui";
 import type { HostPanel, PluginButtonProps } from "./standard/host";
 import { fieldOf } from "./standard/json";
 import type { SprintFocusContext } from "./standard/shared-slots";
@@ -132,7 +132,7 @@ export function registerSprintPanel({ ctx, dailyChannel, subscribe, useRoster, s
     if (read === "unavailable") return status("Sprint focus posts are unavailable.");
     const { rows, now, mine } = roster;
     const sprints = context ? cycleSprints(context.cycles) : sprint.known();
-    const phase = sprintPhase(now, undefined, sprints);
+    const phase = sprintPhase(now, viewerZone(session), sprints);
     const choice = chosen ?? (phase.window === "proposal" ? "upcoming" : "current");
     const target: Sprint = choice === "upcoming" ? phase.upcoming : phase.current;
     const roots = rootPosts(read.events, channel.id, now);
