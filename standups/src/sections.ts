@@ -1,5 +1,6 @@
 // A standup is a root message in the standups channel whose text has a Today section with something in it; these
-// split one into its titled sections, and read a relay event's tags.
+// split one into its titled sections, and read a relay event's tags. A Sprint Focus post (sprint.ts) is never one, even
+// when an answer in it has a Today heading: its first line is a "Sprint focus" title or heading.
 import type { ClaimedMessage } from "./standard/shared-slots";
 import type { Section, VisibleEvent } from "./types";
 
@@ -16,14 +17,23 @@ export const isBlockersTitle = (title: string) => /^blockers$/i.test(title);
 /** Whether a Blockers answer says there are none. */
 export const saysNoBlockers = (answer: string) => /^(none|no blockers|n\/a)[.!]?$/i.test(answer);
 
+/** A first line that makes a post a Sprint Focus post: a "Sprint focus" title or heading, Markdown or bold allowed. */
+const SPRINT_FIRST_LINE = /^\s*(?:#{1,3}\s*)?[*_]{0,3}\s*sprint focus\b/i;
+/** Whether a post's text is a Sprint Focus post's (sprint.ts): its first non-empty line is a Sprint focus title or heading. */
+export function isSprintFocusContent(content: string): boolean {
+  const first = content.split("\n").find((line) => line.trim());
+  return !!first && SPRINT_FIRST_LINE.test(first);
+}
+
 /** The sections of a standup posted in dailyId (an untitled one first, empty ones left out), or undefined when the
  * message is not one: elsewhere, in a thread, forwarded, a diff, for agents, empty, over 100,000 characters, or
- * without a Today section with text. */
+ * without a Today section with text, or a Sprint Focus post. */
 export function standupSections(message: ClaimedMessage, dailyId: string | undefined): Section[] | undefined {
   if (!dailyId) return;
   if (message.channelId !== dailyId || message.threadRootId || message.replyParentId ||
       message.forward || message.diff || message.agentEnvelope || message.pluginRequest ||
-      message.audience === "agents" || !message.content || message.content.length > 100000) return;
+      message.audience === "agents" || !message.content || message.content.length > 100000 ||
+      isSprintFocusContent(message.content)) return;
   const parts: Section[] = [{ title: "", lines: [] }];
   for (const line of message.content.split("\n")) {
     const match = heading.exec(line);

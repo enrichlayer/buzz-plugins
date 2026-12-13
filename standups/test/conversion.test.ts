@@ -197,11 +197,13 @@ test("apply: registrations, host surface, version announcement, stylesheet and o
   const connection = { status: "ready", scope: "s", session: makeSession({ channels: [] }) };
   const run = activate({ relay: relayFor(connection), navigation: { open() {} }, host: { runCommand: async () => "" } });
 
-  // Registrations: one message renderer, one composer accessory, one page; no agent tools or settings, and no panel
-  // here, where ctx.panels has no register (the Today panel's own tests are in plugin.test.mjs).
+  // Registrations: two message renderers (the standup card and the Sprint Focus card), one composer accessory, the
+  // pages; no agent tools or settings, and no panel here, where ctx.panels has no register (the Today panel's own tests
+  // are in plugin.test.mjs, the Sprint panel's in sprint.test.ts).
   assert.deepEqual(run.calls, [
     ["effect"],
     ["conversation.registerMessage", "daily-card"],
+    ["conversation.registerMessage", "sprint-card"],
     ["conversation.registerAccessory", "daily-form"],
     ["pages.register", "daily"],
     ["pages.register", "review"],
@@ -260,10 +262,10 @@ test("apply: partial hosts register only what they can draw", () => {
   assert.equal(invoke(Reflect.get(window, CLAIMS), { channelId: "x", content: "Today\nx" }), false);
   without.dispose();
   const noUi = activate({ conversation: {}, relay: relayFor({ status: "ready" }) });
-  assert.deepEqual(noUi.calls.map((c) => c[0]), ["effect", "conversation.registerMessage", "conversation.registerAccessory", "effect"]);
+  assert.deepEqual(noUi.calls.map((c) => c[0]), ["effect", "conversation.registerMessage", "conversation.registerMessage", "conversation.registerAccessory", "effect"]);
   noUi.dispose();
   const noRelay = activate({});
-  assert.deepEqual(noRelay.calls.map((c) => c[0]), ["effect", "conversation.registerMessage", "conversation.registerAccessory", "effect"]);
+  assert.deepEqual(noRelay.calls.map((c) => c[0]), ["effect", "conversation.registerMessage", "conversation.registerMessage", "conversation.registerAccessory", "effect"]);
   noRelay.dispose();
   // A ctx without effect() still activates.
   assert.doesNotThrow(() => plugin.apply(host({ react: React, pages: { register() {} } })));
@@ -462,14 +464,15 @@ test("daily-form: only in the standups channel's composer", async () => {
   run.dispose();
 });
 
-test("daily-form: Check in, Check out and Today buttons; the check-in form posts a standup", async () => {
+test("daily-form: Check in, Check out, Today and Sprint focus buttons; the check-in form posts a standup", async () => {
   const { session, run, Form, navigation } = formHost();
   const view = await render(h(Form, { session, scope: "scope-a", channelId: DAILY }));
   snapshot("form: buttons", view.html());
   const buttons = [...view.container.querySelectorAll(".el-daily-tools > button")].map(button);
-  assert.deepEqual(buttons.map((b) => present(b.querySelector("strong")).textContent), ["Check in", "Check out", "Today"]);
-  assert.deepEqual(buttons.map((b) => b.className), ["el-action el-primary", "el-action", "el-action"]);
-  assert.deepEqual(buttons.map((b) => b.title), ["Share your plan and blockers", "Mark your day complete", "See who has checked in"]);
+  assert.deepEqual(buttons.map((b) => present(b.querySelector("strong")).textContent), ["Check in", "Check out", "Today", "Sprint focus"]);
+  assert.deepEqual(buttons.map((b) => b.className), ["el-action el-primary", "el-action", "el-action", "el-action"]);
+  // The fixed clock (Saturday 2026-12-05) is in the hand-in window of the sprint starting Wednesday 2026-12-09.
+  assert.deepEqual(buttons.map((b) => b.title), ["Share your plan and blockers", "Mark your day complete", "See who has checked in", "Hand in your proposal"]);
 
   await click(buttons[2]);
   assert.deepEqual(present(navigation).opened, { version: 1, kind: "page", pluginId: "enrichlayer.standups", pageId: "daily" });
@@ -532,7 +535,8 @@ test("daily-form: Check in, Check out and Today buttons; the check-in form posts
   await click(byText(view.container, "footer button", "Post to"));
   snapshot("form: posting", view.html());
   assert.equal(button(byText(view.container, "footer button", "Posting…")).disabled, true);
-  assert.deepEqual(buttons.map((b) => b.disabled), [true, true, true]);
+  // Every composer action, Sprint focus included, waits while a check-in is posting.
+  assert.deepEqual(buttons.map((b) => b.disabled), [true, true, true, true]);
   const cancel = new window.Event("cancel", { cancelable: true });
   await act(async () => dialog.dispatchEvent(cancel));
   assert.equal(cancel.defaultPrevented, true);
@@ -557,7 +561,7 @@ test("daily-form: Check in, Check out and Today buttons; the check-in form posts
 test("daily-form: refuses to post after the channel changes, and hides Today without navigation", async () => {
   const { session, connection, run, Form } = formHost({ navigation: null });
   const view = await render(h(Form, { session, scope: "scope-a", channelId: DAILY }));
-  assert.deepEqual([...view.container.querySelectorAll(".el-daily-tools > button strong")].map((s) => s.textContent), ["Check in", "Check out"]);
+  assert.deepEqual([...view.container.querySelectorAll(".el-daily-tools > button strong")].map((s) => s.textContent), ["Check in", "Check out", "Sprint focus"]);
   await click(view.container.querySelectorAll(".el-daily-tools > button")[1]);
   const [today, , blockers] = [...view.container.querySelectorAll("textarea")];
   await act(async () => setValue(today, "Shipped the roster"));
@@ -679,8 +683,8 @@ test("page: team status loading, with posts, filtered and unavailable", async ()
   assert.deepEqual([...view.container.querySelectorAll(".el-alert")].map((a) => a.textContent),
     ["Ben Okafor · Waiting on staging access", "Dev Patel · Need design sign-off"]);
   assert.equal(present(view.container.querySelector(".el-roster > small")).textContent, "Channel members · Local day · Buzz only");
-  // The viewer has checked in: the composer offers an update and no Today button.
-  assert.deepEqual([...view.container.querySelectorAll(".el-daily-tools > button strong")].map((s) => s.textContent), ["Update standup", "Check out"]);
+  // The viewer has checked in: the composer offers an update and no Today button; Sprint focus is always there.
+  assert.deepEqual([...view.container.querySelectorAll(".el-daily-tools > button strong")].map((s) => s.textContent), ["Update standup", "Check out", "Sprint focus"]);
   assert.deepEqual(present(workspaces.at(-1)).target, { channelId: DAILY });
   assert.equal(present(workspaces.at(-1)).id, "el-standups-" + DAILY);
   assert.equal(present(workspaces.at(-1)).label, "team-daily");

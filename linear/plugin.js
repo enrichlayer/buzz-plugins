@@ -9510,6 +9510,8 @@ var PREVIEW_KEY = Symbol.for("enrichlayer.linear.preview.v1");
 var TEAM_KEYS_KEY = Symbol.for("enrichlayer.linear.team-keys.v1");
 /** Whether Standups shows a message itself (Linear then adds no previews to it). */
 var CLAIMS_KEY = Symbol.for("enrichlayer.standups.claims.v1");
+/** Linear's Sprint Focus bridge, for Standups: present while Linear has a key (helper or direct). */
+var SPRINT_FOCUS_KEY = Symbol.for("enrichlayer.linear.sprint-focus.v1");
 /** The window event either plugin dispatches when it fills or empties its slot. */
 var INTEGRATION_CHANGED = "enrichlayer.standups.integration.v1";
 // src/standard/link-marks.ts
@@ -11340,6 +11342,228 @@ function registerPreviews(rt, quiet = createQuietChannels(rt)) {
 		component: LinearMessagePreview
 	});
 }
+// src/sprint-focus.ts
+/** The team whose cycles are the sprints, and the title every recurring Sprint Focus issue starts with (ALL-1776). */
+var SPRINT_TEAM_KEY = "ALL";
+var SPRINT_TITLE_PREFIX = "Sprint focus";
+/** How far back cycles are read: the previous sprint (to close its issue at kickoff) and on. */
+var CYCLES_BACK_MS = 13824e5;
+/** The words of the comment the link is posted with. */
+var COMMENT_LEAD = "Sprint focus post in #team-daily: ";
+/** A Buzz message link, as Standups builds it (buzz://message/?channel=…&id=…), and nothing else. */
+var BUZZ_MESSAGE_URL = /^buzz:\/\/message\/?\?[A-Za-z0-9=&%._~-]{1,480}$/;
+/** State types an open issue is not in. */
+var CLOSED_TYPES = /* @__PURE__ */ new Set(["completed", "canceled"]);
+var SPRINT_QUERIES = {
+	context: `query SprintFocusContext($teamKey: String!, $since: DateTimeOrDuration!, $title: String!) {
+    viewer { id displayName }
+    teams(first: 1, filter: { key: { eq: $teamKey } }) {
+      nodes { id key cycles(first: 8, filter: { endsAt: { gt: $since } }) { nodes { id number startsAt endsAt } } }
+    }
+    issues(first: 50, filter: {
+      team: { key: { eq: $teamKey } }
+      assignee: { isMe: { eq: true } }
+      title: { startsWithIgnoreCase: $title }
+      cycle: { endsAt: { gt: $since } }
+    }) { nodes { id identifier title url description state { name type } cycle { id } } }
+  }`,
+	issue: `query SprintFocusIssue($id: String!) {
+    issue(id: $id) {
+      id identifier title
+      state { id name type position }
+      assignee { isMe }
+      team { key states(first: 50) { nodes { id name type position } } }
+      attachments(first: 50) { nodes { url } }
+      comments(first: 100) { nodes { body } }
+    }
+  }`,
+	attach: `mutation SprintFocusAttach($input: AttachmentCreateInput!) { attachmentCreate(input: $input) { success } }`
+};
+/** Whether a title is a Sprint Focus issue's ("Sprint focus: Name", any case). */
+var isSprintFocusTitle = (title) => title.trim().toLowerCase().startsWith(SPRINT_TITLE_PREFIX.toLowerCase());
+/** A heading line in a Linear description: Markdown #, or a line that is only bold text. */
+var HEADING_LINE = /^\s*(?:#{1,6}\s+\S|[*_]{2}[^*_]+[*_]{2}:?\s*$)/;
+var OUTCOME_LINE = /^\s*(?:#{1,6}\s*)?[*_]{0,3}\s*reviewer outcome\s*[*_]{0,3}\s*:?\s*[*_]{0,3}\s*(.*)$/i;
+/** Text that only holds the template's place (a dash, TBD, n/a, an HTML comment). */
+var placeholder = (text) => /^(?:[-*_>•.\s]*|tbd|n\/a|none yet|todo|\(.*\))$/i.test(text.replace(/<!--[\s\S]*?-->/g, "").trim());
+/** Whether a description has a "Reviewer outcome" section with something written in it. */
+function hasReviewerOutcome(description) {
+	if (!description) return false;
+	const lines = description.split("\n");
+	for (let i = 0; i < lines.length; i++) {
+		const match = OUTCOME_LINE.exec(lines[i]);
+		if (!match) continue;
+		if (!placeholder(match[1])) return true;
+		for (let j = i + 1; j < lines.length && !HEADING_LINE.test(lines[j]); j++) if (!placeholder(lines[j])) return true;
+	}
+	return false;
+}
+/** The context answer from Linear's data: each cycle by start, with the one open Sprint Focus issue in it, if one. */
+function sprintFocusContext(data) {
+	const team = data.teams.nodes[0];
+	const cycles = [...team?.cycles.nodes ?? []].sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+	return {
+		viewerName: data.viewer.displayName,
+		teamKey: team?.key ?? "ALL",
+		cycles: cycles.map((cycle) => {
+			const open = data.issues.nodes.filter((issue) => issue.cycle?.id === cycle.id && isSprintFocusTitle(issue.title) && !CLOSED_TYPES.has(issue.state.type));
+			const only = open.length === 1 ? open[0] : void 0;
+			const issue = only ? {
+				id: only.id,
+				identifier: only.identifier,
+				title: only.title,
+				url: only.url,
+				stateName: only.state.name,
+				stateType: only.state.type,
+				reviewerOutcome: hasReviewerOutcome(only.description)
+			} : null;
+			return {
+				id: cycle.id,
+				number: cycle.number,
+				startsAt: cycle.startsAt,
+				endsAt: cycle.endsAt,
+				issue,
+				ambiguousCount: open.length > 1 ? open.length : 0
+			};
+		})
+	};
+}
+/** Whether a Buzz message link is already on an issue: attached, or in any comment. */
+var linkedAlready = (issue, url) => issue.attachments.nodes.some((attachment) => attachment.url === url) || issue.comments.nodes.some((comment) => comment.body.includes(url));
+/**
+* The team state named `name` (any case) to move the issue to, if the SOP's flow goes there from where it is: Todo (or
+* any state not yet started) → In Review for a proposal, then → In Progress at kickoff. An issue already started is
+* never moved back to In Review (an edited proposal after kickoff), and a closed issue is never reopened.
+*/
+function forwardState(issue, name) {
+	const target = issue.team.states.nodes.find((state) => state.name.toLowerCase() === name.toLowerCase());
+	if (!target || target.id === issue.state.id || CLOSED_TYPES.has(issue.state.type)) return;
+	if (name.toLowerCase() === "in review" && issue.state.type === "started") return;
+	return target;
+}
+/** The team's Done state: a completed state named Done, else its first completed state. */
+var doneState = (issue) => {
+	const completed = issue.team.states.nodes.filter((state) => state.type === "completed").sort((a, b) => a.position - b.position);
+	return completed.find((state) => state.name.toLowerCase() === "done") ?? completed[0];
+};
+/** Whether an issue read back is one the bridge may write to: the person's own open-or-not Sprint Focus issue in the team. */
+var ownSprintIssue = (issue) => !!issue && issue.assignee?.isMe === true && issue.team.key === "ALL" && isSprintFocusTitle(issue.title);
+function registerSprintFocusBridge(rt) {
+	let shared;
+	/** One submission at a time, so two quick edits never both see the link missing. */
+	let queue = Promise.resolve();
+	const read = (query, variables) => linearQuery(rt.queryHost, rt.auth.key, query, variables);
+	async function getMySprintFocusContext() {
+		return sprintFocusContext(await read(SPRINT_QUERIES.context, {
+			teamKey: "ALL",
+			title: SPRINT_TITLE_PREFIX,
+			since: (/* @__PURE__ */ new Date(Date.now() - CYCLES_BACK_MS)).toISOString()
+		}));
+	}
+	async function submit(args) {
+		const { issueId, buzzMessageUrl, targetStateName, closePreviousIssueId } = args;
+		if (typeof issueId !== "string" || !issueId || typeof buzzMessageUrl !== "string" || !BUZZ_MESSAGE_URL.test(buzzMessageUrl) || targetStateName !== "In Review" && targetStateName !== "In Progress" || closePreviousIssueId !== void 0 && (typeof closePreviousIssueId !== "string" || closePreviousIssueId === issueId)) return {
+			ok: false,
+			linked: false,
+			error: "Not a Sprint Focus link request."
+		};
+		let identifier;
+		let linked = false;
+		try {
+			const { issue } = await read(SPRINT_QUERIES.issue, { id: issueId });
+			if (!ownSprintIssue(issue)) return {
+				ok: false,
+				linked: false,
+				error: "That issue is not your Sprint Focus issue."
+			};
+			identifier = issue.identifier;
+			const already = linkedAlready(issue, buzzMessageUrl);
+			if (!already) {
+				try {
+					await read(SPRINT_QUERIES.attach, { input: {
+						issueId: issue.id,
+						url: buzzMessageUrl,
+						title: "Sprint focus post in #team-daily"
+					} });
+				} catch {}
+				await read(MUTATIONS.addComment, {
+					issueId: issue.id,
+					body: COMMENT_LEAD + buzzMessageUrl
+				});
+			}
+			linked = true;
+			const target = forwardState(issue, targetStateName);
+			let movedTo;
+			if (target) {
+				await read(MUTATIONS.updateState, {
+					id: issue.id,
+					stateId: target.id
+				});
+				movedTo = target.name;
+			}
+			let closedPrevious;
+			if (closePreviousIssueId) {
+				const previous = (await read(SPRINT_QUERIES.issue, { id: closePreviousIssueId })).issue;
+				if (ownSprintIssue(previous) && previous.id !== issue.id && !CLOSED_TYPES.has(previous.state.type)) {
+					const done = doneState(previous);
+					if (done) {
+						await read(MUTATIONS.updateState, {
+							id: previous.id,
+							stateId: done.id
+						});
+						closedPrevious = previous.identifier;
+					}
+				}
+			}
+			return {
+				ok: true,
+				issueIdentifier: identifier,
+				linked,
+				alreadyLinked: already,
+				movedTo,
+				closedPrevious
+			};
+		} catch (failure) {
+			return {
+				ok: false,
+				issueIdentifier: identifier,
+				linked,
+				error: failureText(failure)
+			};
+		}
+	}
+	const bridge = Object.freeze({
+		getMySprintFocusContext,
+		submitSprintFocusLink(args) {
+			const run = () => submit(args);
+			const result = queue.then(run, run);
+			queue = result.catch(() => {});
+			return result;
+		}
+	});
+	/** Fills the slot while there is a key, empties it otherwise; Standups is told only when that changes. */
+	function sync() {
+		const want = !!rt.auth.key;
+		if (want === !!shared) return;
+		if (want) window[SPRINT_FOCUS_KEY] = shared = bridge;
+		else {
+			if (window[SPRINT_FOCUS_KEY] === shared) delete window[SPRINT_FOCUS_KEY];
+			shared = void 0;
+		}
+		window.dispatchEvent(new window.Event(INTEGRATION_CHANGED));
+	}
+	const onKey = () => sync();
+	rt.keyListeners.add(onKey);
+	rt.ctx.effect?.(() => () => {
+		rt.keyListeners.delete(onKey);
+		if (shared) {
+			if (window[SPRINT_FOCUS_KEY] === shared) delete window[SPRINT_FOCUS_KEY];
+			shared = void 0;
+			window.dispatchEvent(new window.Event(INTEGRATION_CHANGED));
+		}
+	});
+	sync();
+}
 // src/apply.ts
 function apply(ctx) {
 	announceVersion();
@@ -11370,6 +11594,7 @@ function apply(ctx) {
 	const quiet = createQuietChannels(rt);
 	registerPreviews(rt, quiet);
 	registerIssueKeys(rt);
+	registerSprintFocusBridge(rt);
 	ctx.pages.register({
 		id: "issues",
 		title: "Linear",
@@ -11426,4 +11651,4 @@ var inject = [
 	"conversation",
 	"settingsCards"
 ];
-export { AGENT_BETA_STORAGE, AGENT_STORAGE, AGENT_TAB, ARRIVAL_HIGHLIGHT_MS, BOARD_PREFS_STORAGE, BROWSE_ISSUE_LIMIT, CONFIRM_TIMEOUT_MS, FOR_YOU_LIMIT, FULL_REFRESH_MS, HISTORY_LIMIT, MAX_POSTED_TEXT, NOTICE_EXCERPT, PRIORITY_NAMES, SAVED_VIEWS_MAX, SAVED_VIEWS_MAX_CHARS, SAVED_VIEWS_STORAGE, SEARCH_CACHE_MS, SEARCH_DEBOUNCE_MS, SYNC_CHANGES_MAX, SYNC_INTERVAL_MS, VISIBLE_SYNC_MS, apply, applyIssueChanges, askedInText, boardColumns, boardScopeKey, browseConnection, browseRequest, caughtUpStates, changedSince, clearSavedViews, commentInput, commentQuestion, createIssueInput, createIssueQuestion, createKeychainClient, directMessageWith, foldSearchText, forYouAge, forYouChange, forYouChangeText, forYouSummary, formatSpan, highlightParts, inject, instantSearch, issueEvents, issueHandoffs, issueIdFromUrl, issueInView, issueJourney, linearIssueReferenceFromUrl, linearIssueRoute, linearMessageReferences, linearQuery, localAgents, moreFromLinear, moveQuestion, noticeExcerpt, noticeText, parseTeamToken, readAgentBeta, readAgentPrefs, readBoardPrefs, readIssueWork, readSavedViews, relayMinWidth, savedViewName, savedViewsOwner, syncedLabel, teamChoices, teamLabel, viewLabel, withLaneHidden, writeAgentBeta, writeAgentPrefs, writeBoardPrefs, writeSavedViews };
+export { AGENT_BETA_STORAGE, AGENT_STORAGE, AGENT_TAB, ARRIVAL_HIGHLIGHT_MS, BOARD_PREFS_STORAGE, BROWSE_ISSUE_LIMIT, CONFIRM_TIMEOUT_MS, FOR_YOU_LIMIT, FULL_REFRESH_MS, HISTORY_LIMIT, MAX_POSTED_TEXT, NOTICE_EXCERPT, PRIORITY_NAMES, SAVED_VIEWS_MAX, SAVED_VIEWS_MAX_CHARS, SAVED_VIEWS_STORAGE, SEARCH_CACHE_MS, SEARCH_DEBOUNCE_MS, SPRINT_TEAM_KEY, SPRINT_TITLE_PREFIX, SYNC_CHANGES_MAX, SYNC_INTERVAL_MS, VISIBLE_SYNC_MS, apply, applyIssueChanges, askedInText, boardColumns, boardScopeKey, browseConnection, browseRequest, caughtUpStates, changedSince, clearSavedViews, commentInput, commentQuestion, createIssueInput, createIssueQuestion, createKeychainClient, directMessageWith, foldSearchText, forYouAge, forYouChange, forYouChangeText, forYouSummary, formatSpan, forwardState, hasReviewerOutcome, highlightParts, inject, instantSearch, isSprintFocusTitle, issueEvents, issueHandoffs, issueIdFromUrl, issueInView, issueJourney, linearIssueReferenceFromUrl, linearIssueRoute, linearMessageReferences, linearQuery, linkedAlready, localAgents, moreFromLinear, moveQuestion, noticeExcerpt, noticeText, parseTeamToken, readAgentBeta, readAgentPrefs, readBoardPrefs, readIssueWork, readSavedViews, relayMinWidth, savedViewName, savedViewsOwner, sprintFocusContext, syncedLabel, teamChoices, teamLabel, viewLabel, withLaneHidden, writeAgentBeta, writeAgentPrefs, writeBoardPrefs, writeSavedViews };

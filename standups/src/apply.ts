@@ -1,9 +1,10 @@
-// Standups in Buzz: the standup card that draws a standup message, the composer's Check in / Check out / Today
-// actions with the check-in dialog, the Standups page with the team's roster above the channel, and the Today panel
-// beside the channel (today-panel.ts). One closure over ctx, as the plugin has always been: the views share the chosen
+// Standups in Buzz: the standup card that draws a standup message, the composer's Check in / Check out / Today /
+// Sprint focus actions with the check-in dialog, the Standups page with the team's roster above the channel, the Today
+// panel beside the channel (today-panel.ts), and Sprint Focus: its form, card and panel (sprint-ui.ts, sprint-panel.ts). One closure over ctx, as the plugin has always been: the views share the chosen
 // channel, the integration event and the check-in status through it.
 import type { ChangeEvent, Dispatch, KeyboardEvent, ReactNode, SetStateAction, SyntheticEvent } from "react";
 import { deliver } from "./delivery";
+import { openModal } from "./modal";
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { linearMessageReferences } from "./standard/linear-links";
 import { linearIssueUrl, shortenLinks, teamKeysFrom } from "./short-links";
@@ -16,7 +17,11 @@ import { fields, formValues, heading, isBlockersTitle, saysNoBlockers, standupSe
 import type { ClaimedMessage } from "./standard/shared-slots";
 import { CLAIMS_KEY, INTEGRATION_CHANGED, PREVIEW_KEY, TEAM_KEYS_KEY } from "./standard/shared-slots";
 import { readStored, writeStored } from "./standard/storage";
-import { CSS, FROM_LINEAR_CSS, LINK_MARK_CSS, REMINDERS_AND_STATUS_CSS, STANDUPS_NATIVE_CSS, TODAY_PANEL_CSS, styles } from "./styles";
+import { sprintPhase } from "./sprint";
+import { registerSprintPanel } from "./sprint-panel";
+import { createSprintFocus, openSprintPanel, SPRINT_ICON_PATH } from "./sprint-ui";
+import type { SprintMessage } from "./sprint-ui";
+import { CSS, FROM_LINEAR_CSS, LINK_MARK_CSS, REMINDERS_AND_STATUS_CSS, SPRINT_CSS, STANDUPS_NATIVE_CSS, TODAY_PANEL_CSS, styles } from "./styles";
 import { openToday, peoplePath, registerTodayPanel } from "./today-panel";
 import { registerStandupSidebar } from "./sidebar";
 import type { CheckInStatus, HostChannel, HostContext, RelaySession } from "./types";
@@ -31,7 +36,7 @@ export function apply(ctx: HostContext) {
   const {createElement:h,useEffect,useState,useRef} = React;
   const conversation = ctx.conversation;
   const sheet = document.createElement("style");
-  sheet.textContent = FROM_LINEAR_CSS + CSS + BUZZ_COMPONENT_CSS + STANDUPS_NATIVE_CSS + TODAY_PANEL_CSS + REMINDERS_AND_STATUS_CSS + LINK_MARK_CSS;
+  sheet.textContent = FROM_LINEAR_CSS + CSS + BUZZ_COMPONENT_CSS + STANDUPS_NATIVE_CSS + TODAY_PANEL_CSS + REMINDERS_AND_STATUS_CSS + LINK_MARK_CSS + SPRINT_CSS;
   document.head.appendChild(sheet);
   ctx.effect?.(() => () => sheet.remove());
   const ownPosts = createOwnPosts();
@@ -63,6 +68,7 @@ export function apply(ctx: HostContext) {
   function sections(message: ClaimedMessage, dailyId = dailyChannel()?.id) {
     return standupSections(message, dailyId);
   }
+  const sprint = createSprintFocus({ ctx, dailyChannel, subscribe });
   /** The plain button that shows or hides a list (the card's Linear issues, the roster's team). */
   const disclosure = (expanded: boolean, setExpanded: (next: boolean) => void, ...label: ReactNode[]) =>
     h("button", { type: "button", style: styles.button, "aria-expanded": expanded, onClick: () => setExpanded(!expanded) },
@@ -140,6 +146,8 @@ export function apply(ctx: HostContext) {
       fail("");
     }
     const [checkout, mode] = useState(false);
+    // The viewer's active sprint focus, shown quietly above the check-out's answers (SOP step 8); never posted.
+    const [sprintNote, setSprintNote] = useState("");
     // Today and Blockers are required to check in and to check out.
     const incomplete = !values[0].trim() || !values[2].trim();
     async function post() {
@@ -181,7 +189,9 @@ export function apply(ctx: HostContext) {
       editing.current = delivered?.id ? { id: delivered.id, at: delivered.at } : undefined;
       touched.current = false;
       const opened = ++opening.current;
-      dialog.current?.showModal();
+      setSprintNote("");
+      openModal(dialog.current);
+      if (out) sprint.activeSnippet(session, scope, dailyId).then((note) => { if (opened === opening.current) setSprintNote(note); }, () => {});
       const viewer = session.viewer;
       if (!viewer) return;
       readLatestOwn(session, viewer, dailyId, now, out).then(latest => {
@@ -198,6 +208,7 @@ export function apply(ctx: HostContext) {
       onKeyDown: (e: KeyboardEvent<HTMLDialogElement>) => e.stopPropagation() },
       h("small", null, "# " + channelName), h("h2", null, checkout ? "Check out" : "Daily standup"),
       h("small", null, "Write in your own words. Issue links are optional."),
+      checkout && sprintNote ? h("p", { className: "el-sprint-reminder" }, h("strong", null, "Sprint focus: "), sprintNote) : null,
       fields.map((title, i) => h("label", { key: title }, title, i === 1 && " (optional)",
         h("textarea", { rows: i ? 2 : 3, value: values[i], required: i !== 1, disabled: busy,
           placeholder: [checkout ? "What did you do today?" : "What are you working on today?", "What changed?",
@@ -230,6 +241,10 @@ export function apply(ctx: HostContext) {
     const stages = reminderStages(reminders.get(), { checkedIn: checked, checkedOut }, now);
     const myStatus = myStatusSummary(effectiveStatus, stages);
     const { show, busy, dialogEl } = useCheckInDialog({ session, scope, dailyId });
+    const sprintDialog = sprint.useSprintDialog({ session, scope, dailyId });
+    // Recomputed on every tick, so the hint follows the day into the hand-in window and the kickoff.
+    const sprintWindow = sprintPhase(now, undefined, sprint.known()).window;
+    const sprintHint = sprintWindow === "proposal" ? "Hand in your proposal" : sprintWindow === "kickoff" ? "Post your active focus" : "Your two-week focus";
     const action = (label: string, hint: string, path: string, fn: () => void, primary?: boolean, stage: ReminderStage = "none") => h("button", {
       type:"button",style:styles.button,
       className:"el-action"+(primary?" el-primary":"")+(stage!=="none"?" el-standups-due-"+stage:""),
@@ -249,10 +264,16 @@ export function apply(ctx: HostContext) {
         "M2 19h20 M6 16a6 6 0 0112 0 M12 2v5 M9 5l3 3 3-3 M3 10l2 2 M21 10l-2 2",()=>show(true),checked && !checkedOut,stages.checkOut),
       !status && conversation.ui?.Workspace && ctx.navigation && action("Today","See who has checked in",peoplePath,
         () => openToday(ctx, dailyId)),
-      dialogEl);
+      action("Sprint focus",sprintHint,SPRINT_ICON_PATH,sprintDialog.show),
+      dialogEl,
+      sprintDialog.dialogEl);
   }
   conversation?.registerMessage?.({
     id: "daily-card", title: "Daily standup", matches: message => !!sections(message), component: StandupCard,
+  });
+  conversation?.registerMessage?.({
+    id: "sprint-card", title: "Sprint focus", matches: message => sprint.isSprintMessage(message),
+    component: ({ message, open }: { message: SprintMessage; open?: ((target: string) => boolean) | undefined }) => h(sprint.SprintCard, { message, open }),
   });
   conversation?.registerAccessory?.({
     id: "daily-form", title: "Post standup", placement: "composer",
@@ -339,13 +360,16 @@ export function apply(ctx: HostContext) {
   });
   registerStandupReviewPage({ ctx, dailyChannel, subscribe, ownPosts, StandupCard });
   registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, StandupCard });
-  registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, reminders, useCheckInDialog, plainButton });
+  registerSprintPanel({ ctx, dailyChannel, subscribe, useRoster, sprint });
+  registerStandupSidebar({ ctx, dailyChannel, subscribe, ownPosts, reminders, useCheckInDialog, plainButton, sprint,
+    openSprint: (channelId: string) => openSprintPanel(ctx, channelId) });
   registerStandupSettings({ ctx, reminders });
 
-  // The claim Linear reads (whether Standups draws a message): never throws into Linear, a failure answers false.
+  // The claim Linear reads (whether Standups draws a message, a standup or a Sprint Focus post): never throws into Linear,
+  // a failure answers false.
   const claims = (message: ClaimedMessage) => {
     try {
-      return !!conversation.registerMessage && !!sections(message);
+      return !!conversation.registerMessage && (!!sections(message) || sprint.isSprintMessage(message));
     } catch {
       return false;
     }

@@ -64,7 +64,21 @@ type RegisteredCard = Readonly<{
 
 test("sidebar card: small Check in and Check out controls post and update standups from anywhere in Buzz", async (t) => {
   localStorage.setItem("enrichlayer.standups.reminders", JSON.stringify({ enabled: false }));
-  t.after(() => localStorage.clear());
+  // A fixed Monday outside the Sprint Focus hand-in window and kickoff (sprint 2026-12-09 to 12-22), so the card shows
+  // only its two daily buttons whatever day the test runs on.
+  const RealDate = Date;
+  const fixedNow = new RealDate(2026, 11, 14, 11, 0, 0).getTime();
+  class MockDate extends RealDate {
+    constructor(...args: unknown[]) {
+      if (args.length === 0) super(fixedNow);
+      else super(...(args as [number]));
+    }
+    static override now() {
+      return fixedNow;
+    }
+  }
+  globalThis.Date = MockDate as DateConstructor;
+  t.after(() => { globalThis.Date = RealDate; localStorage.clear(); });
   const sent: string[][] = [];
   const edited: string[][] = [];
   const opened: unknown[] = [];

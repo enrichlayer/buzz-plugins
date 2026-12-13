@@ -10,6 +10,14 @@ A standup message in the standups channel is drawn as a card with its sections (
 Today panel beside the channel shows who has checked in and who has not, and the team status page shows the team's
 status above the channel.
 
+Every two weeks it also takes each person's **Sprint focus**: a form with the SOP's fields (Last sprint, Sprint focus,
+Why, Connections, Done looks like) that posts a proposal from the Friday before a sprint until Monday 23:59 on your
+clock, or the active focus from the sprint's Wednesday on, and edits your own post for the same sprint in place. The
+post is drawn as a card with its sprint, Proposal or Active focus, and its Linear issue. A **Sprint** panel beside the
+channel shows who has submitted (On time or Late) and who has not. With Enrich Layer's Linear plugin and a Linear key,
+the post's link goes on your one open Sprint Focus issue for that sprint and moves it on (In Review, then In Progress);
+without it, or when no single issue matches, the post still goes out and you get its link to copy.
+
 ## How to use it
 
 1. Open **Standups** in Buzz search. If you have joined exactly one channel named `team-daily`, it is chosen for you;
@@ -121,7 +129,8 @@ The manifest asks for no network or file access. The plugin uses these Buzz serv
 - `navigation`: to open the Standups page from **Today** where the panel cannot open, and to show a standup in the
   channel when you click someone in the Today panel.
 - `host`: to run the `standup-roster` command.
-- `panels`: to add the Today panel, open it beside the standups channel, and add its button to that channel's header.
+- `panels`: to add the Today and Sprint panels, open them beside the standups channel, and add the Today panel's button
+  to that channel's header.
 
 ## What it stores and shares
 
@@ -138,9 +147,11 @@ address for pictures stored on the community's relay), or else straight from the
 Buzz profile, so that site sees the request, as it does when Buzz shows the picture itself. Nothing is sent with it
 (no referrer), and Standups keeps no copy.
 
-In Buzz's window, Standups and Enrich Layer's Linear plugin share two slots: Linear's issue preview, which Standups uses
-to draw issues, and Standups' check of whether a message is a standup, so Linear adds no previews of its own to it.
-No key or other credential is shared.
+In Buzz's window, Standups and Enrich Layer's Linear plugin share these slots: Linear's issue preview, which Standups
+uses to draw issues; Linear's workspace and team keys; Standups' check of whether a message is a standup or a Sprint
+Focus post, so Linear adds no previews of its own to it; and Linear's Sprint Focus bridge, which reads your own Sprint
+Focus issues and links a delivered Sprint Focus post to one of them. The bridge runs inside Linear with Linear's key;
+Standups never sees the key and never calls Linear itself. No key or other credential is shared.
 
 ## Development
 

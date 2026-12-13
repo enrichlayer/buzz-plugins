@@ -110,8 +110,12 @@ For the browser session it records whether the live issue read succeeded under `
 in sessionStorage, which EL Hub reads. Everything else it reads from Linear (issues, comments, previews, search
 results) stays in memory while the plugin runs.
 
-While it runs it shares two things with the Standups plugin in this Buzz window, never your key: its issue preview,
-which a standup card draws, and your workspace's name and team keys, with which the card links typed issue keys.
+While it runs it shares three things with the Standups plugin in this Buzz window, never your key: its issue preview,
+which a standup card draws, your workspace's name and team keys, with which the card links typed issue keys, and a
+Sprint Focus bridge. The bridge runs here with your key: it reads your own "Sprint focus…" issues in the `ALL` team's
+cycles and, when Standups has posted your Sprint Focus, adds the post's Buzz link to your one open issue for that sprint
+(an attachment and one short comment, never twice), moves it to In Review or In Progress, and on request moves last
+sprint's issue to Done. It writes to no other issue and never creates one.
 
 It sends your key and requests to Linear only. Ask agent sends the messages you write to your own agent, in your DM
 with it, and the Linear tools give your agent what they read from Linear (issues, teams, labels, projects, and the

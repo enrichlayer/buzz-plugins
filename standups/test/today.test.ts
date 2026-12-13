@@ -157,7 +157,7 @@ test("Today action: opens the Today panel beside the standups channel", async ()
   const connection = { status: "ready", scope: SCOPE, session: makeSession() };
   const run = activate({ connection });
   const view = await render(h(present(run.contributions["daily-form"]).component, { session: connection.session, scope: SCOPE, channelId: DAILY }));
-  const today = present([...view.container.querySelectorAll(".el-daily-tools > button")].at(-1));
+  const today = present([...view.container.querySelectorAll(".el-daily-tools > button")].find((b) => b.querySelector("strong")?.textContent === "Today"));
   assert.equal(present(today.querySelector("strong")).textContent, "Today");
   assert.equal(present(today.querySelector("small")).textContent, "See who has checked in");
   await click(today);
@@ -177,7 +177,7 @@ test("Today action: falls back to the Standups page where Buzz cannot open the p
     const connection = { status: "ready", scope: SCOPE, session: makeSession() };
     const run = activate({ connection, panels });
     const view = await render(h(run.contributions["daily-form"].component, { session: connection.session, scope: SCOPE, channelId: DAILY }));
-    await click([...view.container.querySelectorAll(".el-daily-tools > button")].at(-1));
+    await click([...view.container.querySelectorAll(".el-daily-tools > button")].find((b) => b.querySelector("strong")?.textContent === "Today"));
     assert.deepEqual(run.opened, [PAGE], name);
     await view.unmount();
   }
@@ -436,7 +436,7 @@ test("header button: a Buzz that refuses or lacks channel launchers still gets t
   const run = activate({ connection, panels });
   assert.deepEqual(Object.keys(present(registered.today)).sort(), ["addressable", "component", "id", "keepOpen", "matches", "title"]);
   const view = await render(h(run.contributions["daily-form"].component, { session: connection.session, scope: SCOPE, channelId: DAILY }));
-  await click([...view.container.querySelectorAll(".el-daily-tools > button")].at(-1));
+  await click([...view.container.querySelectorAll(".el-daily-tools > button")].find((b) => b.querySelector("strong")?.textContent === "Today"));
   assert.deepEqual(requests, [{ target: TARGET, channelId: DAILY }]);
   await view.unmount();
 });

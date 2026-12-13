@@ -28,11 +28,29 @@ export function openToday(ctx: HostContext, channelId: string) {
   return ctx.navigation.open({ version: 1, kind: "page", pluginId: "enrichlayer.standups", pageId: "daily" });
 }
 
+/** Reveals a post in the channel, keeping a panel tab (keep) beside it; false when it could not. Shared with the Sprint
+ * panel (sprint-panel.ts). */
+export async function revealMessage(ctx: HostContext, session: RelaySession, scope: string, channelId: string, messageId: string, keep: string) {
+  try {
+    const viewer = session.viewer;
+    const current = ctx.relay.snapshot();
+    // A scope is the community's origin and the viewer (origin:viewer), as coding's message links read it.
+    if (current.status !== "ready" || current.session !== session || current.scope !== scope || !viewer ||
+        !scope.endsWith(":" + viewer)) return false;
+    const result = await ctx.navigation.open({ version: 1, kind: "conversation",
+      scope: { communityOrigin: scope.slice(0, -(viewer.length + 1)), viewer },
+      channelId, messageId, detail: { target: keep } });
+    return result.status !== "failed";
+  } catch {
+    return false;
+  }
+}
+
 /** A primary-button click with no modifier key; any other click keeps the link's own behaviour. */
-const isPlainClick = (event: MouseEvent<HTMLElement>) =>
+export const isPlainClick = (event: MouseEvent<HTMLElement>) =>
   !(event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
 /** The fallback href of a link to a message in a channel (Buzz's buzz://message link). */
-const messageHref = (channelId: string, messageId: string) =>
+export const messageHref = (channelId: string, messageId: string) =>
   "buzz://message/?" + new URLSearchParams({ channel: channelId, id: messageId });
 /** A checked-in row's time of day first, ties by name; Not yet by name. */
 const byTime = (a: RosterRow, b: RosterRow) => (a.first ? +a.first : 0) - (b.first ? +b.first : 0) || a.name.localeCompare(b.name);
@@ -40,13 +58,13 @@ const byTime = (a: RosterRow, b: RosterRow) => (a.first ? +a.first : 0) - (b.fir
 const byOut = (a: RosterRow, b: RosterRow) => (a.last ? +a.last : 0) - (b.last ? +b.last : 0) || a.name.localeCompare(b.name);
 const byName = (a: RosterRow, b: RosterRow) => a.name.localeCompare(b.name);
 /** A person's initial, as Buzz's avatar shows a person without a picture. */
-const initial = (name: string) => Array.from(name.trim())[0]?.toUpperCase() || "?";
+export const initial = (name: string) => Array.from(name.trim())[0]?.toUpperCase() || "?";
 /**
  * Where to load a profile picture from: Buzz's own address for it (session.media, as Enrich Layer's personPicture
  * reads a teammate's: Buzz's proxy for relay media, the URL itself for an https image), or none when Buzz says it
  * cannot load it. Without session.media, only an https URL, as Buzz's mediaUrl accepts (src/features/relay/transport.ts:285).
  */
-function pictureSource(session: RelaySession, picture: string | undefined): string | undefined {
+export function pictureSource(session: RelaySession, picture: string | undefined): string | undefined {
   if (!picture) return;
   try {
     if (typeof session.media === "function") {
@@ -218,22 +236,8 @@ export function registerTodayPanel({ ctx, dailyChannel, subscribe, useRoster, St
   }
   const status = (text: string) => frame(h("p", { role: "status", className: "el-today-status" }, text));
 
-  /** Reveals a standup in the channel, keeping a panel tab beside it; false when it could not. */
-  async function reveal(session: RelaySession, scope: string, channelId: string, messageId: string, keep: string) {
-    try {
-      const viewer = session.viewer;
-      const current = ctx.relay.snapshot();
-      // A scope is the community's origin and the viewer (origin:viewer), as coding's message links read it.
-      if (current.status !== "ready" || current.session !== session || current.scope !== scope || !viewer ||
-          !scope.endsWith(":" + viewer)) return false;
-      const result = await ctx.navigation.open({ version: 1, kind: "conversation",
-        scope: { communityOrigin: scope.slice(0, -(viewer.length + 1)), viewer },
-        channelId, messageId, detail: { target: keep } });
-      return result.status !== "failed";
-    } catch {
-      return false;
-    }
-  }
+  const reveal = (session: RelaySession, scope: string, channelId: string, messageId: string, keep: string) =>
+    revealMessage(ctx, session, scope, channelId, messageId, keep);
   /** Opens a person's tab beside Today (Buzz adds a tab, or selects theirs if open); false where it cannot. */
   function openPerson(channelId: string, row: RosterRow) {
     try {

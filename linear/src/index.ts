@@ -40,6 +40,7 @@ export { linearIssueRoute } from "./links";
 export { issueIdFromUrl, linearIssueReferenceFromUrl, linearMessageReferences } from "./standard/linear-links";
 export { applyIssueChanges, ARRIVAL_HIGHLIGHT_MS, clearSavedViews, FULL_REFRESH_MS, issueInView, readSavedViews, SAVED_VIEWS_MAX, SAVED_VIEWS_MAX_CHARS, SAVED_VIEWS_STORAGE, savedViewName, savedViewsOwner, SYNC_CHANGES_MAX, SYNC_INTERVAL_MS, syncedLabel, VISIBLE_SYNC_MS, writeSavedViews } from "./saved-views";
 export { BROWSE_ISSUE_LIMIT, browseConnection, browseRequest, foldSearchText, highlightParts, instantSearch, moreFromLinear, parseTeamToken, SEARCH_CACHE_MS, SEARCH_DEBOUNCE_MS } from "./search";
+export { forwardState, hasReviewerOutcome, isSprintFocusTitle, linkedAlready, SPRINT_TEAM_KEY, SPRINT_TITLE_PREFIX, sprintFocusContext } from "./sprint-focus";
 export { relayMinWidth } from "./styles";
 
 export const inject = ["react", "pages", "panels", "host", "relay", "agents", "navigation", "conversation", "settingsCards"];

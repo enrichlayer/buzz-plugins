@@ -1,6 +1,6 @@
 // apply(ctx): everything the plugin adds to Buzz, in this order: its stylesheet (inserted once), the Ask agent tools
 // and their confirmation notices, the saved views' sync, the credential helper's discovery, the link previews and
-// message accessory, bare issue keys linked, the Linear page with its list, board and search, the issue panel, and the For you sidebar card.
+// message accessory, bare issue keys linked, the Sprint Focus bridge for Standups (sprint-focus.ts), the Linear page with its list, board and search, the issue panel, and the For you sidebar card.
 // The activation's shared state is one runtime (runtime.ts) every module takes.
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { createAgentPanel } from "./agent-panel";
@@ -20,6 +20,7 @@ import { linearIssueRoute } from "./links";
 import { registerPreviews } from "./previews";
 import { createQuietChannels } from "./quiet-channels";
 import { createRuntime } from "./runtime";
+import { registerSprintFocusBridge } from "./sprint-focus";
 import { startSavedViewSync } from "./saved-sync";
 import { issueIdFromUrl } from "./standard/linear-links";
 import { AGENT_CSS, KEY_LINK_CSS, LINEAR_CSS, LINEAR_NATIVE_CSS } from "./styles";
@@ -53,6 +54,7 @@ export function apply(ctx: HostContext): void {
   const quiet = createQuietChannels(rt);
   registerPreviews(rt, quiet);
   registerIssueKeys(rt);
+  registerSprintFocusBridge(rt);
   ctx.pages.register({
     id: "issues",
     title: "Linear",

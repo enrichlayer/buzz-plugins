@@ -1,10 +1,16 @@
 // Compact Standups sidebar card (sidebarSections.registerCard): two small buttons — Check in and Check out — turning
 // Orange at the reminder time (default 10:00 AM / 5:00 PM, Mon–Fri) and Red past the late threshold (default 12:00 PM /
 // 7:00 PM), with no extra status text ("let the colors do the talking"). Toggled live from Settings → Plugins → Standups.
+// In the Sprint Focus hand-in window (Friday to Tuesday before a sprint) and at its kickoff (its Wednesday and
+// Thursday), and only then, a third small Sprint focus button sits under them (✓ once posted); the card's header also
+// opens the team's Sprint panel.
 import type { ComponentType, ReactElement, ReactNode } from "react";
 import { latestOwn, type OwnPosts } from "./own-posts";
 import { REMINDER_TICK_MS, reminderStages, type ReminderStage, type RemindersStore } from "./reminders";
 import { day, rootPosts } from "./roster";
+import { sprintPhase } from "./sprint";
+import type { SprintFocus } from "./sprint-ui";
+import { SPRINT_ICON_PATH } from "./sprint-ui";
 import type { CardSections, PluginButtonProps, SidebarCardBodyProps } from "./standard/host";
 import { fieldOf } from "./standard/json";
 import { openToday, peoplePath } from "./today-panel";
@@ -44,6 +50,8 @@ export function registerStandupSidebar({
   reminders,
   useCheckInDialog,
   plainButton,
+  sprint,
+  openSprint,
 }: {
   ctx: HostContext;
   dailyChannel: (session?: RelaySession) => HostChannel | null;
@@ -52,6 +60,8 @@ export function registerStandupSidebar({
   reminders: RemindersStore;
   useCheckInDialog: UseCheckInDialog;
   plainButton: PlainButtonRenderer;
+  sprint: SprintFocus;
+  openSprint: (channelId: string) => boolean;
 }) {
   if (!ctx.relay) return;
   let initialSections: unknown;
@@ -132,6 +142,10 @@ export function registerStandupSidebar({
       return () => clearInterval(timer);
     }, []);
     const { show, busy, dialogEl } = useCheckInDialog({ session, scope, dailyId });
+    const sprintDialog = sprint.useSprintDialog({ session, scope, dailyId });
+    const phase = sprintPhase(new Date(), undefined, sprint.known());
+    const sprintDue = phase.window !== "none";
+    const sprintPosted = sprint.useOwnSprintPosted(session, scope, dailyId, phase, sprintDue);
 
     // Sync today's own check-in and check-out (with timestamps) on startup and when our own post arrives.
     useEffect(() => {
@@ -197,7 +211,17 @@ export function registerStandupSidebar({
           stage: stages.checkOut,
           onClick: () => show(true),
         })),
-      dialogEl);
+      sprintDue ? h("div", { "data-el-standups-sidebar-sprint": "" },
+        renderBtn(ui, {
+          label: sprintPosted ? "Sprint focus ✓" : "Sprint focus",
+          title: (phase.mode === "proposal" ? "Sprint focus proposal" : "Active sprint focus") + ` in #${channel.name}`,
+          ariaLabel: sprintPosted ? "Update sprint focus" : "Post sprint focus",
+          prominent: !sprintPosted && phase.mode === "proposal",
+          disabled: sprintDialog.busy,
+          onClick: sprintDialog.show,
+        })) : null,
+      dialogEl,
+      sprintDialog.dialogEl);
   }
 
   function ChannelWatcher({
@@ -266,6 +290,15 @@ export function registerStandupSidebar({
           const ch = dailyChannel();
           if (ch) void openToday(ctx, ch.id);
           else void ctx.navigation?.open?.(STANDUPS_PAGE);
+        },
+      },
+      {
+        id: "sprint",
+        label: "Team sprint focus",
+        icon: svgIcon(SPRINT_ICON_PATH),
+        onSelect: () => {
+          const ch = dailyChannel();
+          if (!ch || !openSprint(ch.id)) void ctx.navigation?.open?.(STANDUPS_PAGE);
         },
       },
     ],
