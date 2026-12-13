@@ -21,9 +21,9 @@
       "hash": "87fc55c815d6778c"
     },
     "enrichlayer.el-buzz-theme": {
-      "version": "1.0.4",
+      "version": "1.0.3",
       "legacy": 3,
-      "hash": "f4e5906f4af1a02f"
+      "hash": "4cf2889689b81dfd"
     },
     "enrichlayer.enrich": {
       "version": "1.25.1",
@@ -52,7 +52,7 @@
     "enrichlayer.standups": {
       "version": "1.13.0",
       "legacy": 6,
-      "hash": "f4a2577eb3bf49bc"
+      "hash": "e1d863451b8c545f"
     },
     "enrichlayer.unfurl": {
       "version": "1.7.0",

@@ -500,3 +500,98 @@ test("Plugins -> Standups review page (id: 'review', primary: true): read-only T
 
   await view.unmount();
 });
+
+test("a check-out after midnight closes yesterday's check-in: today stays not checked in, on this device's clock", async (t) => {
+  localStorage.clear();
+  // Tuesday 2026-12-15, 00:40 on this device: checked in on Monday morning, checked out at 00:30.
+  let currentNow = new Date(2026, 11, 15, 0, 40, 0);
+  const RealDate = Date;
+  class MockDate extends RealDate {
+    constructor(...args: unknown[]) {
+      if (args.length === 0) super(currentNow.getTime());
+      else super(...(args as [number]));
+    }
+    static override now() { return currentNow.getTime(); }
+  }
+  globalThis.Date = MockDate as DateConstructor;
+  t.after(() => { globalThis.Date = RealDate; localStorage.clear(); });
+
+  const seconds = (date: Date) => Math.floor(date.getTime() / 1000);
+  const OUT = "**Checked out**\n\n**Today**\nDone\n\n**Blockers**\nNone";
+  const IN = "**Today**\nShip\n\n**Blockers**\nNone";
+  const sent: string[] = [];
+  const edited: string[] = [];
+  let events: Readonly<{ id: string; pubkey: string; kind: number; created_at: number; content: string; tags: readonly (readonly string[])[] }>[] = [
+    { id: "mon-in", pubkey: "pk-coop", kind: 9, created_at: seconds(new RealDate(2026, 11, 14, 9, 0)), content: IN, tags: [["h", DAILY]] },
+    { id: "tue-0030-out", pubkey: "pk-coop", kind: 9, created_at: seconds(new RealDate(2026, 11, 15, 0, 30)), content: OUT, tags: [["h", DAILY]] },
+  ];
+  const channels = { channels: [{ id: DAILY, name: "team-daily", members: ["pk-coop"] }] };
+  const session = {
+    viewer: "pk-coop",
+    channels: { list: () => channels, subscribeList: subscribe, ensureList() {} },
+    profiles: { subscribe, snapshot: () => new Map() },
+    read: async () => events,
+    messages: {
+      send: (channelId: string, content: string) => {
+        const id = `new-${sent.length + 1}`;
+        sent.push(content);
+        events = [...events, { id, pubkey: "pk-coop", kind: 9, created_at: Math.floor(Date.now() / 1000), content, tags: [["h", channelId]] }];
+        return id;
+      },
+      edit: (id: string) => { edited.push(id); return id; },
+    },
+    subscribeIncoming: () => () => {},
+  };
+  const cards: RegisteredCard[] = [];
+  const cleanups: unknown[] = [];
+  const Button = (props: Readonly<{ children?: ReactNode; variant?: string; disabled?: boolean; onClick?: () => void }>) =>
+    h("button", { type: "button", "data-ui-btn": "", "data-variant": props.variant, disabled: props.disabled, onClick: props.onClick }, props.children);
+  const connection = { status: "ready", scope: "wss://relay.test:pk-coop", session };
+  plugin.apply(host({
+    react: React,
+    effect: (fn: () => unknown) => cleanups.push(fn()),
+    reflect: { get: (name: string) => name === "sidebarSections" ? { registerCard: (card: RegisteredCard) => cards.push(card) } : name === "ui" ? { Button } : undefined },
+    conversation: { registerMessage() {}, registerAccessory() {}, ui: { Workspace: () => null } },
+    pages: { register() {} },
+    panels: {},
+    relay: { subscribe, snapshot: () => connection },
+    navigation: { open: () => Promise.resolve({ status: "opened" }) },
+    host: {},
+  }));
+  disposers.push(() => cleanups.reverse().forEach((fn) => { if (typeof fn === "function") fn(); }));
+  const card = present(cards[0]);
+  const labels = (container: HTMLElement) => [...container.querySelectorAll("button[data-ui-btn]")].map((b) => b.textContent);
+  const due = (container: HTMLElement) => [...container.querySelectorAll("[data-el-standups-sidebar-row] > div")].map((d) => d.getAttribute("data-el-due"));
+
+  // 00:40: the 00:30 check-out is Monday's. Tuesday is not checked in and not checked out.
+  const night = await mount(h(card.component, { Row: () => null }));
+  await flush();
+  assert.deepEqual(labels(night.container), ["Check in", "Check out"]);
+  await night.unmount();
+
+  // 10:30 on this device: the check-in reminder still fires (a counted check-out would have silenced it all day).
+  currentNow = new Date(2026, 11, 15, 10, 30, 0);
+  const morning = await mount(h(card.component, { Row: () => null }));
+  await flush();
+  assert.deepEqual(labels(morning.container), ["Check in", "Check out"]);
+  assert.deepEqual(due(morning.container), ["orange", null]);
+
+  // Checking in, then out: the evening's check-out is a new message beside today's check-in, not an edit of 00:30's.
+  const post = async (button: number, today: string) => {
+    await click(morning.container.querySelectorAll("button[data-ui-btn]")[button]);
+    const dialog = present(morning.container.querySelector("dialog.el-checkin"));
+    await act(async () => setValue(dialog.querySelectorAll("textarea")[0], today));
+    await click([...dialog.querySelectorAll("button")].find((b) => b.textContent === "No blockers"));
+    await click([...dialog.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Post to ")));
+    await flush();
+  };
+  await post(0, "Tuesday's plan");
+  assert.deepEqual(labels(morning.container), ["Check in ✓", "Check out"]);
+  currentNow = new Date(2026, 11, 15, 18, 0, 0);
+  await post(1, "Tuesday's work");
+  assert.deepEqual(labels(morning.container), ["Check in ✓", "Check out ✓"]);
+  assert.equal(sent.length, 2);
+  assert.match(present(sent[1]), /^\*\*Checked out\*\*/);
+  assert.deepEqual(edited, []);
+  await morning.unmount();
+});

@@ -4,8 +4,8 @@
 import type { Page } from "@buzz/author";
 import type { ComponentType } from "react";
 import type { OwnPosts } from "./own-posts";
+import { closes, pairedDays, standupStamps } from "./pairing";
 import { clock, day, rootPosts } from "./roster";
-import { standupPost } from "./sections";
 import type { ClaimedMessage } from "./standard/shared-slots";
 import { TEAM_DAILY_SAME_AS } from "./team-daily";
 import type { HostChannel, HostContext, RelaySession, VisibleEvent } from "./types";
@@ -73,21 +73,20 @@ export function buildReviewWeeks({
   }> | undefined;
 }): ReviewWeekGroup[] {
   const roots = rootPosts(events, dailyId, now);
-  const mine = [...roots.values()]
-    .filter((e) => viewerKeys.includes(e.pubkey))
-    .sort((a, b) => a.created_at - b.created_at);
+  const mine = standupStamps(roots.values(), viewerKeys, dailyId);
+  // A check-out is listed under the day of the check-in it closes (pairing.ts), on this device's days.
+  const counted = pairedDays(mine, (time) => day(time));
 
   const byDate = new Map<string, { checkIn?: { content: string; at: Date }; checkOut?: { content: string; at: Date } }>();
-  for (const ev of mine) {
-    const post = standupPost(ev.content, dailyId);
-    if (!post) continue;
-    const at = new Date(ev.created_at * 1000);
-    const d = day(at);
+  for (const post of mine) {
+    const d = counted.get(post);
+    if (!d) continue;
+    const at = post.time;
     const slot = byDate.get(d) ?? {};
     if (post.checkOut) {
-      slot.checkOut = { content: ev.content, at };
+      slot.checkOut = { content: post.event.content, at };
     } else {
-      slot.checkIn = { content: ev.content, at };
+      slot.checkIn = { content: post.event.content, at };
     }
     byDate.set(d, slot);
   }
@@ -101,7 +100,7 @@ export function buildReviewWeeks({
       byDate.set(todayStr, slot);
     }
   }
-  if (ownToday?.checkOut?.content && day(ownToday.checkOut.at) === todayStr) {
+  if (ownToday?.checkOut?.content && day(ownToday.checkOut.at) === todayStr && closes(ownToday.checkOut.at, byDate.get(todayStr)?.checkIn?.at)) {
     const slot = byDate.get(todayStr) ?? {};
     if (!slot.checkOut || +ownToday.checkOut.at > +slot.checkOut.at) {
       slot.checkOut = { content: ownToday.checkOut.content, at: ownToday.checkOut.at };

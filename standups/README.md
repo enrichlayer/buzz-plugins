@@ -58,7 +58,12 @@ status above the channel.
    once you have checked in, its **Check in** reads **Update standup**.
 
 Outside Vertical Int, the roster is the channel's members. A person's first standup of their local day (from the time
-zone in their Buzz profile, else yours) is their check-in, and their last check-out (a message whose first line is "Checked out") is their check-out. The
+zone in their Buzz profile, else yours) is their check-in, and their last check-out (a message whose first line is "Checked out") is their check-out.
+
+A check-out always stays paired with the check-in it closes. It counts on the day of the person's latest check-in
+before it, so a check-out posted after midnight belongs to the day before, and the new day shows no check-out until
+that day's own check-in is closed. A check-out with no check-in that day and none in the 24 hours before it counts on
+no day. The roster, the Today panel, a person's week and the review page all follow this rule. The
 roster reads up to 200 posts from the last 27 hours and refreshes every minute and when a new message arrives in the
 channel. Anyone with no post shows as **Not seen** on the page and under **Not yet** in the panel. The page and the
 panel read the same roster.
@@ -101,7 +106,10 @@ and nothing is fetched.
     turns **Check in** orange at **10:00 AM** local time and red past **12:00 PM** local time while you have not checked
     in today, and turns **Check out** orange at **5:00 PM** local time and red past **7:00 PM** local time while you are
     checked in and have not checked out yet. All four local times, the **Monday through Friday only** switch, and the
-    reminder switch can be changed in Settings.
+    reminder switch can be changed in Settings. "Today", the weekday and the four times are always this device's own
+    clock and time zone, for each person separately, whatever day the team roster keeps (Control Panel's roster is on
+    the UTC day). A check-out you post after midnight closes yesterday's check-in, so it does not mark today checked
+    out or silence today's check-in reminder.
 
 ## Access it asks for
 

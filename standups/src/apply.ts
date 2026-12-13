@@ -174,7 +174,9 @@ export function apply(ctx: HostContext) {
     // at once from what this device delivered, then from a fresh read of the channel unless they have started typing.
     function show(out: boolean) {
       const now = new Date();
-      const own = ownPosts.get(ownKey)[out ? "checkOut" : "checkIn"];
+      // A check-out to edit is one that closes today's check-in: after midnight, before checking in, a check-out
+      // is a new post that closes yesterday's (pairing.ts).
+      const own = out ? ownPosts.pairedCheckOut(ownKey, now) : ownPosts.get(ownKey).checkIn;
       const delivered = own?.content && day(own.at) === day(now) ? own : undefined;
       mode(out); fail("");
       set(delivered?.content ? formValues(delivered.content) : ["", "", ""]);
@@ -269,7 +271,9 @@ export function apply(ctx: HostContext) {
   function DailyRoster({ session, channel, scope, setChecked }: DailyRosterProps) {
     const roster = useRoster(session, channel, scope);
     const { now, rows, mine, managed, fallback, panel, available, partial } = roster;
-    useEffect(()=>{ setChecked(!!mine?.first); },[!!mine?.first,setChecked]);
+    // The composer's word is for this device's day, the day its reminders run on, not the roster's (UTC) day.
+    const checkedHere = !!mine?.first && day(mine.first) === day(now);
+    useEffect(()=>{ setChecked(checkedHere); },[checkedHere,setChecked]);
     const [expanded, expand] = useState(false);
     const [filter, search] = useState("");
     const blockers = rows.filter(r=>r.blocker);

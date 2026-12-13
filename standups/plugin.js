@@ -5255,6 +5255,42 @@ function formValues(content) {
 var eventTags = (event, name) => event.tags.filter((tag) => tag[0] === name);
 /** The value of a relay event's first tag named name, or null. */
 var eventTag = (event, name) => eventTags(event, name)[0]?.[1] ?? null;
+/** The standup posts by any of keys among a channel's root posts (rootPosts), oldest first. */
+function standupStamps(roots, keys, dailyId) {
+	const stamps = [];
+	for (const event of roots) {
+		if (!keys.includes(event.pubkey)) continue;
+		const post = standupPost(event.content, dailyId);
+		if (post) stamps.push({
+			event,
+			time: /* @__PURE__ */ new Date(event.created_at * 1e3),
+			checkOut: post.checkOut,
+			parts: post.parts
+		});
+	}
+	return stamps.sort((a, b) => a.event.created_at - b.event.created_at);
+}
+/**
+* The day each of one person's standup posts (oldest first) counts on, by dayOf: a check-in on its own day, a
+* check-out on the day of the person's latest check-in before it. A check-out that closes no check-in is left out.
+*/
+function pairedDays(stamps, dayOf) {
+	const days = /* @__PURE__ */ new Map();
+	let open;
+	for (const stamp of stamps) {
+		const on = dayOf(stamp.time);
+		if (!stamp.checkOut) {
+			days.set(stamp, on);
+			open = {
+				day: on,
+				at: +stamp.time
+			};
+		} else if (open && (open.day === on || +stamp.time - open.at <= 864e5)) days.set(stamp, open.day);
+	}
+	return days;
+}
+/** Whether a check-out at out closes a check-in at checkIn made the same day: it is not before it. */
+var closes = (out, checkIn) => !!checkIn && +out >= +checkIn;
 // src/types.ts
 /** `list?.includes(value)` for a value that may be undefined (a session's viewer before sign-in), which the
 * library's typing of includes refuses on a list of strings. */
@@ -5441,12 +5477,11 @@ function rosterHook(ctx, ownPosts) {
 			let first = fromSeconds(person.first), last = fromSeconds(person.last);
 			let blocker = person.blocker || "", blockerTs = person.blockerTs || 0;
 			let checkIn;
-			for (const event of roots.values()) {
-				if (!person.keys.includes(event.pubkey)) continue;
-				const time = /* @__PURE__ */ new Date(event.created_at * 1e3);
-				if ((managed ? utcDay(time) : day(time, tz)) !== today) continue;
-				const post = standupPost(event.content, dailyId);
-				if (!post) continue;
+			const stamps = standupStamps(roots.values(), person.keys, dailyId);
+			const counted = pairedDays(stamps, (time) => managed ? utcDay(time) : day(time, tz));
+			for (const post of stamps) {
+				if (counted.get(post) !== today) continue;
+				const { event, time } = post;
 				if (post.checkOut) {
 					if (!managed && (!last || time > last)) last = time;
 				} else {
@@ -5474,6 +5509,7 @@ function rosterHook(ctx, ownPosts) {
 				}
 				if (own.checkOut && onToday(own.checkOut.at) && (!last || own.checkOut.at > last)) last = own.checkOut.at;
 			}
+			if (last && !closes(last, first)) last = void 0;
 			const picture = person.keys.map((k) => profiles.get(k)?.picture).find(Boolean);
 			return {
 				...person,
@@ -5489,8 +5525,20 @@ function rosterHook(ctx, ownPosts) {
 		const mine = rows.find((r) => listIncludes(r.keys, session.viewer));
 		const available = managed ? panel?.rows : !pending && members && history && !history.unavailable;
 		const partial = managed ? panel?.partial : history?.partial || history?.unavailable;
-		const ready = !!available, checkedIn = !!mine?.first, checkedOut = !!mine?.last, onDay = day(now);
-		const inAt = mine?.first || void 0, outAt = mine?.last || void 0;
+		const ready = !!available, onDay = day(now);
+		let inAt, outAt;
+		const ownStamps = standupStamps(roots.values(), mine?.keys ?? (session.viewer ? [session.viewer] : []), dailyId);
+		const ownCounted = pairedDays(ownStamps, (time) => day(time));
+		for (const post of ownStamps) {
+			if (ownCounted.get(post) !== onDay) continue;
+			if (post.checkOut) {
+				if (!outAt || post.time > outAt) outAt = post.time;
+			} else if (!inAt || post.time < inAt) inAt = post.time;
+		}
+		if (mine?.first && day(mine.first) === onDay && (!inAt || mine.first < inAt)) inAt = mine.first;
+		if (mine?.last && day(mine.last) === onDay && (!outAt || mine.last > outAt)) outAt = mine.last;
+		if (outAt && !closes(outAt, inAt)) outAt = void 0;
+		const checkedIn = !!inAt, checkedOut = !!outAt;
 		useEffect(() => {
 			if (ready) ownPosts.confirm(ownKey, onDay, checkedIn, checkedOut, inAt, outAt);
 		}, [
@@ -5535,7 +5583,20 @@ function createOwnPosts() {
 		version++;
 		for (const listener of [...listeners]) listener();
 	};
+	/** The check-out this device delivered today that closes today's check-in (the one a new check-out edits), or
+	* undefined: a check-out delivered after midnight with no check-in yet today closed yesterday's. */
+	const pairedCheckOut = (key, now) => {
+		const own = days.get(key);
+		const today = day(now);
+		if (!own?.checkOut || day(own.checkOut.at) !== today) return;
+		const ownIn = own.checkIn && day(own.checkIn.at) === today ? own.checkIn.at : void 0;
+		const rosterToday = own.roster?.day === today && own.roster.checked ? own.roster : void 0;
+		if (!ownIn && !rosterToday) return;
+		const checkInAt = ownIn ?? rosterToday?.checkInAt;
+		return !checkInAt || closes(own.checkOut.at, checkInAt) ? own.checkOut : void 0;
+	};
 	return {
+		pairedCheckOut,
 		key: (scope, channelId) => scope + "\n" + channelId,
 		get: (key) => days.get(key) ?? {},
 		version: () => version,
@@ -5576,24 +5637,17 @@ function createOwnPosts() {
 			const today = day(now);
 			return !!own?.checkIn && day(own.checkIn.at) === today || own?.roster?.day === today && own.roster.checked;
 		},
-		/** Whether the person has checked out today on this device's day: a check-out posted today, or the relay's word. */
-		checkedOutToday(key, now) {
-			const own = days.get(key);
-			const today = day(now);
-			return !!own?.checkOut && day(own.checkOut.at) === today || own?.roster?.day === today && own.roster.checkedOut === true;
-		},
 		/** Viewer's status today (none / checked in / checked out) with known timestamps. */
 		statusToday(key, now) {
 			const own = days.get(key);
 			const today = day(now);
 			const ownIn = own?.checkIn && day(own.checkIn.at) === today ? own.checkIn.at : void 0;
-			const ownOut = own?.checkOut && day(own.checkOut.at) === today ? own.checkOut.at : void 0;
+			const ownOut = pairedCheckOut(key, now)?.at;
 			const rosterToday = own?.roster?.day === today ? own.roster : void 0;
 			const checkInAt = ownIn ?? rosterToday?.checkInAt;
 			const checkOutAt = ownOut ?? rosterToday?.checkOutAt;
-			const checkedOut = !!ownOut || rosterToday?.checkedOut === true;
 			const checkedIn = !!ownIn || rosterToday?.checked === true;
-			if (checkedOut) return {
+			if (checkedIn && (!!ownOut || rosterToday?.checkedOut === true)) return {
 				state: "out",
 				checkInAt,
 				checkOutAt
@@ -5607,14 +5661,16 @@ function createOwnPosts() {
 	};
 }
 /** The viewer's latest check-in (or check-out) in dailyId on this device's day at now, as its author left it, among
-* the channel's root posts (rootPosts); undefined when there is none. */
+* the channel's root posts (rootPosts); undefined when there is none. A check-out is one that closes a check-in made
+* today (pairing.ts): a check-out posted after midnight, before today's check-in, is yesterday's and is not edited. */
 function latestOwn(roots, viewer, dailyId, now, checkOut) {
+	const stamps = standupStamps(roots.values(), [viewer], dailyId);
+	const counted = pairedDays(stamps, (time) => day(time));
+	const today = day(now);
 	let latest;
-	for (const event of roots.values()) {
-		if (event.pubkey !== viewer || day(/* @__PURE__ */ new Date(event.created_at * 1e3)) !== day(now)) continue;
-		const post = standupPost(event.content, dailyId);
-		if (post?.checkOut !== checkOut || !post.parts) continue;
-		if (!latest || event.created_at >= latest.created_at) latest = event;
+	for (const post of stamps) {
+		if (post.checkOut !== checkOut || !post.parts || counted.get(post) !== today) continue;
+		if (!latest || post.event.created_at >= latest.created_at) latest = post.event;
 	}
 	return latest;
 }
@@ -5996,15 +6052,14 @@ function weekName(dates) {
 function personWeek(roots, keys, tz, dates, now, dailyId, readFrom, ownCheckIn) {
 	const today = day(now, tz);
 	const knownFrom = readFrom ? day(readFrom, tz) : void 0;
-	const mine = [...roots.values()].filter((event) => keys.includes(event.pubkey)).sort((a, b) => a.created_at - b.created_at);
+	const mine = standupStamps(roots.values(), keys, dailyId);
+	const counted = pairedDays(mine, (time) => day(time, tz));
 	return dates.map((date) => {
 		let standup, checkOut, blocker = "";
-		for (const event of mine) {
-			if (day(/* @__PURE__ */ new Date(event.created_at * 1e3), tz) !== date) continue;
-			const post = standupPost(event.content, dailyId);
-			if (!post) continue;
-			if (post.checkOut) checkOut = event;
-			else standup ??= event;
+		for (const post of mine) {
+			if (counted.get(post) !== date) continue;
+			if (post.checkOut) checkOut = post.event;
+			else standup ??= post.event;
 			const answer = post.parts?.find((p) => isBlockersTitle(p.title))?.lines.join(" ").trim();
 			if (answer) blocker = saysNoBlockers(answer) ? "" : answer.slice(0, 400);
 		}
@@ -6059,20 +6114,20 @@ function weekSpanDates(now, weeksBack) {
 }
 /** Builds the three review week sections (This week, Last week, Week before), newest posted day first inside each week. */
 function buildReviewWeeks({ events, viewerKeys, dailyId, now, ownToday }) {
-	const mine = [...rootPosts(events, dailyId, now).values()].filter((e) => viewerKeys.includes(e.pubkey)).sort((a, b) => a.created_at - b.created_at);
+	const mine = standupStamps(rootPosts(events, dailyId, now).values(), viewerKeys, dailyId);
+	const counted = pairedDays(mine, (time) => day(time));
 	const byDate = /* @__PURE__ */ new Map();
-	for (const ev of mine) {
-		const post = standupPost(ev.content, dailyId);
-		if (!post) continue;
-		const at = /* @__PURE__ */ new Date(ev.created_at * 1e3);
-		const d = day(at);
+	for (const post of mine) {
+		const d = counted.get(post);
+		if (!d) continue;
+		const at = post.time;
 		const slot = byDate.get(d) ?? {};
 		if (post.checkOut) slot.checkOut = {
-			content: ev.content,
+			content: post.event.content,
 			at
 		};
 		else slot.checkIn = {
-			content: ev.content,
+			content: post.event.content,
 			at
 		};
 		byDate.set(d, slot);
@@ -6088,7 +6143,7 @@ function buildReviewWeeks({ events, viewerKeys, dailyId, now, ownToday }) {
 			byDate.set(todayStr, slot);
 		}
 	}
-	if (ownToday?.checkOut?.content && day(ownToday.checkOut.at) === todayStr) {
+	if (ownToday?.checkOut?.content && day(ownToday.checkOut.at) === todayStr && closes(ownToday.checkOut.at, byDate.get(todayStr)?.checkIn?.at)) {
 		const slot = byDate.get(todayStr) ?? {};
 		if (!slot.checkOut || +ownToday.checkOut.at > +slot.checkOut.at) {
 			slot.checkOut = {
@@ -7633,7 +7688,7 @@ function apply(ctx) {
 		const button = (label, onClick, disabled = busy, primary = false) => plainButton(label, onClick, disabled, primary);
 		function show(out) {
 			const now = /* @__PURE__ */ new Date();
-			const own = ownPosts.get(ownKey)[out ? "checkOut" : "checkIn"];
+			const own = out ? ownPosts.pairedCheckOut(ownKey, now) : ownPosts.get(ownKey).checkIn;
 			const delivered = own?.content && day(own.at) === day(now) ? own : void 0;
 			mode(out);
 			fail("");
@@ -7763,9 +7818,10 @@ function apply(ctx) {
 	function DailyRoster({ session, channel, scope, setChecked }) {
 		const roster = useRoster(session, channel, scope);
 		const { now, rows, mine, managed, fallback, panel, available, partial } = roster;
+		const checkedHere = !!mine?.first && day(mine.first) === day(now);
 		useEffect(() => {
-			setChecked(!!mine?.first);
-		}, [!!mine?.first, setChecked]);
+			setChecked(checkedHere);
+		}, [checkedHere, setChecked]);
 		const [expanded, expand] = useState(false);
 		const [filter, search] = useState("");
 		const blockers = rows.filter((r) => r.blocker);
