@@ -2,8 +2,10 @@
 // In Vertical Int's team-daily it is Control Panel's required team for the UTC day (the standup-roster command);
 // elsewhere it is the channel's members, each on their own local day. Either way the last 27 hours of the channel's
 // posts give each person's check-in, check-out and latest blocker, refreshed every minute and when a message arrives.
+// A check-out counts only with the check-in it closes (pairing.ts), so one made after midnight is not the new day's.
 import { isObject, parseJson } from "./standard/json";
-import { eventTag, eventTags, isBlockersTitle, saysNoBlockers, standupPost } from "./sections";
+import { closes, pairedDays, standupStamps } from "./pairing";
+import { eventTag, eventTags, isBlockersTitle, saysNoBlockers } from "./sections";
 import type { HostChannel, HostContext, HostProfile, PanelState, RelaySession, RosterHistory, RosterPanel, RosterPerson, VisibleEvent } from "./types";
 import { listIncludes } from "./types";
 import type { OwnPosts } from "./own-posts";
@@ -133,12 +135,12 @@ export function rosterHook(ctx: HostContext, ownPosts: OwnPosts) {
       // The person's first standup in the channel today: the message their check-in opens. A managed check-in made
       // on Slack has none.
       let checkIn: Readonly<{ id: string; time: Date }> | undefined;
-      for (const event of roots.values()) {
-        if (!person.keys.includes(event.pubkey)) continue;
-        const time = new Date(event.created_at*1000);
-        if ((managed ? utcDay(time) : day(time,tz)) !== today) continue;
-        const post = standupPost(event.content,dailyId);
-        if (!post) continue;
+      const stamps = standupStamps(roots.values(), person.keys, dailyId);
+      // A check-out counts on the day of the check-in it closes: one posted after midnight is yesterday's.
+      const counted = pairedDays(stamps, (time) => managed ? utcDay(time) : day(time,tz));
+      for (const post of stamps) {
+        if (counted.get(post) !== today) continue;
+        const { event, time } = post;
         if (post.checkOut) {
           if (!managed && (!last || time > last)) last = time;
         } else {
@@ -163,15 +165,34 @@ export function rosterHook(ctx: HostContext, ownPosts: OwnPosts) {
         }
         if (own.checkOut && onToday(own.checkOut.at) && (!last || own.checkOut.at > last)) last = own.checkOut.at;
       }
+      // Whatever the source (Control Panel's times too), a check-out with no check-in before it today is not today's.
+      if (last && !closes(last, first)) last = undefined;
       const picture = person.keys.map(k=>profiles.get(k)?.picture).find(Boolean);
       return {...person,tz,today,first,last,blocker,checkInId:checkIn?.id,picture};
     }).sort((a,b)=>Number(!!b.blocker)-Number(!!a.blocker) || a.name.localeCompare(b.name));
     const mine = rows.find(r=>listIncludes(r.keys, session.viewer));
     const available = managed ? panel?.rows : !pending && members && history && !history.unavailable;
     const partial = managed ? panel?.partial : history?.partial || history?.unavailable;
-    // The roster's word on the viewer's check-in, for the composer (own-posts.ts), once it has rows.
-    const ready = !!available, checkedIn = !!mine?.first, onDay = day(now);
-    useEffect(() => { if (ready) ownPosts.confirm(ownKey, onDay, checkedIn); }, [ownKey, ready, checkedIn, onDay]);
+    // The roster's word on the viewer's check-in, for the composer and the reminders (own-posts.ts), once it has rows.
+    // Those run on this device's day, whatever day the roster keeps (Control Panel's is the UTC day, a member's is
+    // their profile's zone), so the word is what the roster knows of this device's today: the viewer's own posts
+    // there, and the roster's times when they fall on it (a Slack check-in has no post).
+    const ready = !!available, onDay = day(now);
+    let inAt: Date | undefined, outAt: Date | undefined;
+    const ownStamps = standupStamps(roots.values(), mine?.keys ?? (session.viewer ? [session.viewer] : []), dailyId);
+    const ownCounted = pairedDays(ownStamps, (time) => day(time));
+    for (const post of ownStamps) {
+      if (ownCounted.get(post) !== onDay) continue;
+      if (post.checkOut) { if (!outAt || post.time > outAt) outAt = post.time; }
+      else if (!inAt || post.time < inAt) inAt = post.time;
+    }
+    if (mine?.first && day(mine.first) === onDay && (!inAt || mine.first < inAt)) inAt = mine.first;
+    if (mine?.last && day(mine.last) === onDay && (!outAt || mine.last > outAt)) outAt = mine.last;
+    if (outAt && !closes(outAt, inAt)) outAt = undefined;
+    const checkedIn = !!inAt, checkedOut = !!outAt;
+    useEffect(() => {
+      if (ready) ownPosts.confirm(ownKey, onDay, checkedIn, checkedOut, inAt, outAt);
+    }, [ownKey, ready, checkedIn, checkedOut, onDay, +(inAt ?? 0), +(outAt ?? 0)]);
     return { now, rows, mine, managed, fallback, pending, panel, history, members, available, partial };
   };
 }

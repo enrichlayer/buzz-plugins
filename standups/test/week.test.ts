@@ -346,3 +346,35 @@ test("a person's tab shows a day's check-out with Show check-out in channel", as
   assert.deepEqual(view.opened.map((t) => [t.messageId, t.detail.target]), [["out1", "enrichlayer.standups:person:pk-bo"]]);
   await view.unmount();
 });
+
+// ---- A check-out stays paired with the check-in it closes (pairing.ts) ---------------------------------------------
+const OUT = "**Checked out**\n\n**Today**\nDone\n\n**Blockers**\nNone";
+
+test("a check-out after midnight is the day before's, where its check-in is: the new day has no check-out of its own", async () => {
+  const view = await panel([
+    // Bo checked in on Monday and out at 00:30 on Tuesday, then missed Tuesday.
+    post("in1", "pk-bo", at(7, 9)), post("out1", "pk-bo", at(8, 0, 30), OUT),
+    // Cy checked out on Tuesday evening without ever checking in: it closes nothing, so it counts on no day.
+    post("out2", "pk-cy", at(8, 18), OUT),
+  ]);
+  const week = described(view.container);
+  assert.equal(week["Bo Lind"], "This week, Dec 7 to 11: 1 of 3 days. Mon checked in 9:00 AM, checked out 12:30 AM; Tue did not check in; Wed today, not checked in yet; Thu still to come; Fri still to come.");
+  assert.equal(week["Cy Moss"], "This week, Dec 7 to 11: 0 of 3 days. Mon did not check in; Tue did not check in; Wed today, not checked in yet; Thu still to come; Fri still to come.");
+  await view.unmount();
+});
+
+test("today's roster does not count a check-out made after midnight, before the day's check-in", async () => {
+  clockMs = RealDate.UTC(2026, 11, 9, 1, 0); // Wednesday 01:00
+  try {
+    const late = [post("in1", "pk-bo", at(8, 9)), post("out1", "pk-bo", at(9, 0, 30), OUT)];
+    const before = await panel(late);
+    assert.match(before.container.textContent ?? "", /0 of 3 checked in/);
+    assert.doesNotMatch(before.container.textContent ?? "", /\d checked out/);
+    await before.unmount();
+    // Once Bo checks in and out on Wednesday, the pair counts.
+    clockMs = RealDate.UTC(2026, 11, 9, 19, 0);
+    const done = await panel([...late, post("in2", "pk-bo", at(9, 9)), post("out2", "pk-bo", at(9, 18), OUT)]);
+    assert.match(done.container.textContent ?? "", /1 of 3 checked in · 1 checked out/);
+    await done.unmount();
+  } finally { clockMs = RealDate.UTC(2026, 11, 9, 15, 0); }
+});

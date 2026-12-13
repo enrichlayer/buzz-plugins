@@ -149,8 +149,8 @@ const MIXED = [
   post("e-ana-out", VIEWER, "**Checked out**", 5),
 ];
 
-test("inject declares panels, which Buzz provides from 1.0.11 on (src/app/services.ts:133 constructs PanelsService)", () => {
-  assert.deepEqual(plugin.inject, ["react", "conversation", "pages", "relay", "navigation", "host", "panels"]);
+test("inject declares panels and settingsCards, which Buzz provides from 1.0.11 on (src/app/services.ts:133 constructs PanelsService)", () => {
+  assert.deepEqual(plugin.inject, ["react", "conversation", "pages", "relay", "navigation", "host", "panels", "settingsCards"]);
 });
 
 test("Today action: opens the Today panel beside the standups channel", async () => {
@@ -664,6 +664,7 @@ test("Today panel styles: a red blocker mark (Buzz's danger text), and at the pa
 // ---- One "checked in today" for the composer, the panel and the page (src/own-posts.ts) -------------------------
 /** The channel's composer and the Today panel of one activation, the session's posts failing or answering with ids. */
 async function composerAndPanel({ fail = false, read = async (): Promise<readonly Post[]> => [] } = {}) {
+  localStorage.setItem("enrichlayer.standups.reminders", JSON.stringify({ enabled: false }));
   const session = makeSession({ read });
   let sends = 0;
   session.messages = { send: () => { if (fail) throw new Error("offline"); return "e-sent-" + ++sends; } };

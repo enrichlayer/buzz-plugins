@@ -8,6 +8,13 @@
         "classes": ["el-enrich-mark-face"]
       }
     },
+    "standups": {
+      "artwork": {
+        "reason": "Enrich Layer's two-stage standup reminder ramp in the brand palette swatches (Orange 400 #da7229 when due, Red 500 #c03e35 when overdue), which Buzz's single status tokens cannot express as two distinct solid button stages.",
+        "names": [],
+        "classes": ["el-standups-due-orange", "el-standups-due-red"]
+      }
+    },
     "unfurl": {
       "artwork": {
         "reason": "The marks of common sites (YouTube, Stack Overflow, Google Docs and Drive, Linear, Reddit …), each in that site's own colour, as the site draws it.",

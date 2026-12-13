@@ -1,8 +1,10 @@
 // A person's standups week, Monday to Friday: the days of the viewer's current week (the week that just ended on a
 // Saturday or Sunday), each classified for the person by the roster's day rule (their profile time zone, else this
 // device's) from the standups channel's posts since that Monday. Only posts count, so a check-in made outside Buzz
-// (Control Panel's Slack check-ins) is not seen here.
-import { isBlockersTitle, saysNoBlockers, standupPost } from "./sections";
+// (Control Panel's Slack check-ins) is not seen here. A check-out counts on the day of the check-in it closes
+// (pairing.ts), so one posted after midnight stays with the day before.
+import { pairedDays, standupStamps } from "./pairing";
+import { isBlockersTitle, saysNoBlockers } from "./sections";
 import { day } from "./roster";
 import type { VisibleEvent } from "./types";
 
@@ -52,16 +54,14 @@ export function personWeek(roots: ReadonlyMap<string, VisibleEvent>, keys: reado
   dates: readonly string[], now: Date, dailyId: string, readFrom?: Date, ownCheckIn?: Date): WeekDay[] {
   const today = day(now, tz);
   const knownFrom = readFrom ? day(readFrom, tz) : undefined;
-  const mine = [...roots.values()].filter((event) => keys.includes(event.pubkey)).sort((a, b) => a.created_at - b.created_at);
+  const mine = standupStamps(roots.values(), keys, dailyId);
+  const counted = pairedDays(mine, (time) => day(time, tz));
   return dates.map((date) => {
     let standup: VisibleEvent | undefined, checkOut: VisibleEvent | undefined, blocker = "";
-    for (const event of mine) {
-      const time = new Date(event.created_at * 1000);
-      if (day(time, tz) !== date) continue;
-      const post = standupPost(event.content, dailyId);
-      if (!post) continue;
-      if (post.checkOut) checkOut = event;
-      else standup ??= event;
+    for (const post of mine) {
+      if (counted.get(post) !== date) continue;
+      if (post.checkOut) checkOut = post.event;
+      else standup ??= post.event;
       const answer = post.parts?.find((p) => isBlockersTitle(p.title))?.lines.join(" ").trim();
       if (answer) blocker = saysNoBlockers(answer) ? "" : answer.slice(0, 400);
     }

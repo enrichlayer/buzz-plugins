@@ -2,15 +2,23 @@
 
 ## What it does
 
-Standups lets a team post daily check-ins and check-outs in one Buzz channel and see who has posted. A standup message
-in that channel is drawn as a card with its sections (Today, Since last update, Blockers). A Today panel beside the
-channel shows who has checked in and who has not, and a Standups page shows the team's status above the channel.
+Standups lets a team post daily check-ins and check-outs in one Buzz channel and see who has posted. A compact
+**Standups** card in Buzz's left sidebar gives quick **Check in** and **Check out** buttons from any conversation or
+page. Under **Plugins → Standups** in Buzz's left sidebar, a read-only personal review page lists your own standups and
+check-outs across **This week**, **Last week**, and **Week before** (no input controls — purely a reference lookup).
+A standup message in the standups channel is drawn as a card with its sections (Today, Since last update, Blockers). A
+Today panel beside the channel shows who has checked in and who has not, and the team status page shows the team's
+status above the channel.
 
 ## How to use it
 
 1. Open **Standups** in Buzz search. If you have joined exactly one channel named `team-daily`, it is chosen for you;
    otherwise pick one under **Standups channel**.
-2. In that channel, the composer has **Check in**, **Check out** and **Today**.
+2. In Buzz's left sidebar, the compact **Standups** card has **Check in** and **Check out** buttons — with no extra
+   status text, letting the button colors do the talking — so you can post or update today's standup from anywhere in
+   Buzz (its header button opens Today's standups). You can hide or show the sidebar card under
+   **Settings → Plugins → Standups**. In the standups channel itself, the composer bar aligns with the composer's left
+   edge and flows left to right: your status pill, **Check in**, **Check out** and **Today**.
 3. **Check in** opens a form with Today, Since last update (optional) and Blockers. **No blockers** fills in "None".
    **Post to #channel** sends your answers as one Markdown message. The dialog closes once the relay has accepted it;
    if the relay refuses it or has not answered within 12 seconds, the dialog stays open with your answers and says it
@@ -42,12 +50,20 @@ channel shows who has checked in and who has not, and a Standups page shows the 
 
    The standups channel's header also has a people button, as Buzz's Pinned button does: it opens and closes the
    same panel and looks pressed while the panel is open. It appears on that channel only.
-6. The Standups page (in Buzz search) shows how many people checked in and out, the reported blockers, and
+6. **Plugins → Standups** (in Buzz's left sidebar) is a pure read-only reference lookup of your own standups and
+   check-outs grouped under **This week**, **Last week**, and **Week before** (newest day first, with no input or
+   posting controls).
+7. The team Standups workspace page (in Buzz search) shows how many people checked in and out, the reported blockers, and
    **View team** for each person's check-in and check-out times, with a search box. The channel is shown below, and
    once you have checked in, its **Check in** reads **Update standup**.
 
 Outside Vertical Int, the roster is the channel's members. A person's first standup of their local day (from the time
-zone in their Buzz profile, else yours) is their check-in, and their last check-out (a message whose first line is "Checked out") is their check-out. The
+zone in their Buzz profile, else yours) is their check-in, and their last check-out (a message whose first line is "Checked out") is their check-out.
+
+A check-out always stays paired with the check-in it closes. It counts on the day of the person's latest check-in
+before it, so a check-out posted after midnight belongs to the day before, and the new day shows no check-out until
+that day's own check-in is closed. A check-out with no check-in that day and none in the 24 hours before it counts on
+no day. The roster, the Today panel, a person's week and the review page all follow this rule. The
 roster reads up to 200 posts from the last 27 hours and refreshes every minute and when a new message arrives in the
 channel. Anyone with no post shows as **Not seen** on the page and under **Not yet** in the panel. The page and the
 panel read the same roster.
@@ -83,6 +99,17 @@ and nothing is fetched.
 
 - **Standups channel** (on the Standups page): the channel used for standups, for each community. The default is your
   joined `team-daily` channel when there is exactly one.
+- **Standups sidebar & reminders** (Settings → Plugins → Standups, stored under `enrichlayer.standups.reminders`):
+  - **Show Standups widget in left sidebar** (on by default): shows or hides the compact **Standups** card in Buzz's
+    left sidebar immediately without restarting Buzz.
+  - **Color reminders when check-in or check-out is due** (on by default, **Monday through Friday only** by default):
+    turns **Check in** orange at **10:00 AM** local time and red past **12:00 PM** local time while you have not checked
+    in today, and turns **Check out** orange at **5:00 PM** local time and red past **7:00 PM** local time while you are
+    checked in and have not checked out yet. All four local times, the **Monday through Friday only** switch, and the
+    reminder switch can be changed in Settings. "Today", the weekday and the four times are always this device's own
+    clock and time zone, for each person separately, whatever day the team roster keeps (Control Panel's roster is on
+    the UTC day). A check-out you post after midnight closes yesterday's check-in, so it does not mark today checked
+    out or silence today's check-in reminder.
 
 ## Access it asks for
 
@@ -96,6 +123,7 @@ The manifest asks for no network or file access. The plugin uses these Buzz serv
 - `conversation`: to draw standup messages as cards, add the composer actions, render Markdown and show the channel on
   the page.
 - `pages`: to add the Standups page.
+- `settingsCards`: to add the Standups reminder settings card under Settings → Plugins.
 - `relay`: to list your channels, read the channel's recent posts and its members' profiles, and send your check-in
   and check-out messages.
 - `navigation`: to open the Standups page from **Today** where the panel cannot open, and to show a standup in the
@@ -106,7 +134,8 @@ The manifest asks for no network or file access. The plugin uses these Buzz serv
 ## What it stores and shares
 
 On this device it keeps the channel you chose for each community under `enrichlayer.standups.channel:<community>`,
-until you choose another. At start it records its version under `enrichlayer.plugin-version:enrichlayer.standups`,
+until you choose another, and your local check-in / check-out overdue reminder times under
+`enrichlayer.standups.reminders`. At start it records its version under `enrichlayer.plugin-version:enrichlayer.standups`,
 which EL Hub reads.
 
 Your check-ins and check-outs are ordinary Buzz messages in the chosen channel, seen by its members. The helper reads

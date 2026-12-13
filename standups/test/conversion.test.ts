@@ -183,7 +183,7 @@ const relayFor = (connection: object) => ({ subscribe, snapshot: () => connectio
 test("exports: the same names, inject list and a VERSION matching shared/versions.json", () => {
   assert.deepEqual(Object.keys(plugin).sort(),
     ["VERSION", "apply", "inject", "issueIdFromUrl", "linearIssueReferenceFromUrl", "linearMessageReferences"]);
-  assert.deepEqual(plugin.inject, ["react", "conversation", "pages", "relay", "navigation", "host", "panels"]);
+  assert.deepEqual(plugin.inject, ["react", "conversation", "pages", "relay", "navigation", "host", "panels", "settingsCards"]);
   // the repository's version list (shared/versions.json): each plugin's version
   const versions = JSON.parse(readFileSync(new URL("../../shared/versions.json", import.meta.url), "utf8")) as { plugins: Record<string, { version: string }> };
   assert.equal(plugin.VERSION, present(versions.plugins["enrichlayer.standups"]).version);
@@ -204,6 +204,7 @@ test("apply: registrations, host surface, version announcement, stylesheet and o
     ["conversation.registerMessage", "daily-card"],
     ["conversation.registerAccessory", "daily-form"],
     ["pages.register", "daily"],
+    ["pages.register", "review"],
     ["effect"],
   ]);
   const card = run.contributions["daily-card"];
@@ -216,7 +217,7 @@ test("apply: registrations, host surface, version announcement, stylesheet and o
   assert.deepEqual(Object.keys(page).sort(), ["component", "id", "layout", "title"]);
   assert.deepEqual([page.title, page.layout], ["Standups", "workspace"]);
   // Host surface read at activation.
-  assert.deepEqual([...run.keys].sort(), ["conversation", "effect", "pages", "panels", "react", "relay"]);
+  assert.deepEqual([...run.keys].sort(), ["conversation", "effect", "pages", "panels", "react", "reflect", "relay", "settingsCards"]);
   assert.deepEqual([...run.conversationKeys].sort(), ["registerAccessory", "registerMessage", "ui"]);
 
   // Version announcement (VERSIONING.md).
