@@ -4,7 +4,7 @@
 import type { Agents } from "@buzz/author";
 import type { AskedChannel, Question, ToolArguments } from "./agent-input";
 import { askedInText, commentInput, commentQuestion, CONFIRM_TIMEOUT_MS, createIssueInput, createIssueQuestion, MAX_ISSUE_LABELS, moveQuestion, UUID } from "./agent-input";
-import { readAgentBeta } from "./agent-prefs";
+import { readAgentBeta, readAgentConfirm } from "./agent-prefs";
 import { linearQuery } from "./client";
 import { issueIdFromUrl } from "./standard/linear-links";
 import { AGENT_QUERIES, MUTATIONS, QUERIES } from "./queries";
@@ -54,8 +54,8 @@ export function registerAgentTools(rt: LinearRuntime): void {
     id: "linear-tools",
     text: "Use Linear tools only with exact issue UUIDs/identifiers and canonical linear.app URLs. Do not infer Buzz work from titles. " +
       "Change Linear (move, create, comment) only when the owner explicitly asked for that exact change, and only through linear_set_issue_state, " +
-      "linear_create_issue and linear_add_comment. Each of these asks the owner to Allow it first; if a tool reports the owner did not allow it, " +
-      "say nothing was changed and do not retry unless asked. Check cancellation before writing and report the independent readback. " +
+      "linear_create_issue and linear_add_comment. With Ask agent on they run directly unless the owner turned on \"Ask before my agent changes Linear\", " +
+      "when each asks the owner to Allow it first; if a tool reports the owner did not allow it, say nothing was changed and do not retry unless asked. Check cancellation before writing and report the independent readback. " +
       "When the owner says \"this\" or \"here\" about Linear, read linear_current_view for the board, team or issue they are looking at. " +
       "linear_create_issue, linear_add_comment, linear_current_view, linear_list_teams, linear_list_labels, linear_list_projects and linear_list_users " +
       "work only when the owner turned on Ask agent in Linear (their first click on its Ask agent button).\n\n" +
@@ -76,6 +76,8 @@ export function registerAgentTools(rt: LinearRuntime): void {
   ctx.effect?.(() => () => activation.abort());
   // Ask agent on or off for this person, read at call time so the button's first click and View's Turn off take effect at once.
   const agentBetaOn = () => readAgentBeta(globalThis.localStorage, agentBetaPerson(relaySnapshot(ctx)));
+  // "Ask before my agent changes Linear" for this person, read at call time like Ask agent.
+  const agentConfirmOn = () => readAgentConfirm(globalThis.localStorage, agentBetaPerson(relaySnapshot(ctx)));
   function requireAgentBeta(outcome: string) {
     if (!agentBetaOn()) throw new Error(`${AGENT_BETA_OFF}; ${outcome}. ${AGENT_BETA_HINT}`);
   }
@@ -86,15 +88,17 @@ export function registerAgentTools(rt: LinearRuntime): void {
     try { channel = relaySnapshot(ctx)?.session?.channels?.list?.()?.channels?.find((item) => item?.id === context.channel); } catch { channel = undefined; }
     return askedInText(channel, agentsSnapshot(ctx)?.agents);
   }
-  // Every write asks the person first with Buzz's notice. Allow is the only yes; Cancel, dismissing it, our own
-  // two-minute timer, the call being cancelled or this activation ending refuses it, whichever comes first, even if
+  // With Ask agent on, a write runs directly unless the person turned on "Ask before my agent changes Linear"; then,
+  // and with Ask agent off, it asks first with Buzz's notice. Allow is the only yes; Cancel, dismissing it, our own
+  // ten-minute timer, the call being cancelled or this activation ending refuses it, whichever comes first, even if
   // Buzz ignores the signal: a late Allow does nothing.
   async function confirmWrite(client: ToolClient, context: ToolContext, question: Question) {
+    client?.signal?.throwIfAborted();
+    if (activation.signal.aborted) throw new Error("Linear was turned off or updated. Nothing was changed.");
+    if (agentBetaOn() && !agentConfirmOn()) return;
     let notices: unknown;
     try { notices = ctx.reflect?.get?.("notices"); } catch { notices = undefined; }
     if (!isNotices(notices)) throw new Error("This Buzz cannot ask the owner to allow changes, so nothing was changed.");
-    client?.signal?.throwIfAborted();
-    if (activation.signal.aborted) throw new Error("Linear was turned off or updated. Nothing was changed.");
     const content = { title: question.title, description: [askedIn(context), question.description].join(" · "),
       actions: [{ id: "cancel", label: "Cancel" }, { id: "allow", label: "Allow", prominent: true }] };
     const dismiss = new AbortController();
@@ -117,7 +121,7 @@ export function registerAgentTools(rt: LinearRuntime): void {
     }
     client?.signal?.throwIfAborted();
     if (outcome.ended === "stopped") throw new Error("Linear was turned off or updated before the owner answered. Nothing was changed.");
-    if (outcome.ended === "timeout") throw new Error("The owner did not answer within two minutes, so this change was not allowed. Nothing was changed.");
+    if (outcome.ended === "timeout") throw new Error("The owner did not answer within ten minutes, so this change was not allowed. Nothing was changed.");
     if (outcome.error) throw outcome.error;
     if (outcome.choice !== "allow") throw new Error("The owner did not allow this change (Cancel or dismissed). Nothing was changed.");
   }
@@ -191,7 +195,7 @@ export function registerAgentTools(rt: LinearRuntime): void {
     name: "linear_set_issue_state",
     description: "Use only when the owner explicitly requested moving an issue to a specific workflow state. " +
       "Inputs: id, the issue UUID (not its identifier), and stateId, a UUID from linear_list_workflow_states. " +
-      "The change is read back independently. Writes: the issue's workflow state in Linear.",
+      "With Ask agent off, or with \"Ask before my agent changes Linear\" on, the owner is asked to Allow it first. The change is read back independently. Writes: the issue's workflow state in Linear.",
     inputSchema: objectInputs({
       id: { type: "string", description: "Linear issue UUID" },
       stateId: { type: "string", description: "Workflow-state UUID from linear_list_workflow_states" },
@@ -294,7 +298,7 @@ export function registerAgentTools(rt: LinearRuntime): void {
       "optional description (Markdown, at most 2,000 characters), stateId (that team's workflow-state UUID), priority (0 none, 1 urgent, 2 high, 3 medium, 4 low), " +
       "assigneeId (user UUID from linear_list_users), projectId (that team's project UUID from linear_list_projects) " +
       "and labelIds (up to 5 of that team's label UUIDs from linear_list_labels, not groups). " +
-      "The owner is asked to Allow it first, with the project and labels by name; the new issue is read back. Writes: a new issue in Linear." + ASK_AGENT_ONLY,
+      "With \"Ask before my agent changes Linear\" on, the owner is asked to Allow it first, with the project and labels by name; the new issue is read back. Writes: a new issue in Linear." + ASK_AGENT_ONLY,
     inputSchema: objectInputs({
       teamId: { type: "string", description: "Team UUID from linear_list_teams" },
       title: { type: "string", description: "Issue title, 1-255 characters" },
@@ -355,7 +359,7 @@ export function registerAgentTools(rt: LinearRuntime): void {
   }, {
     name: "linear_add_comment",
     description: "Use only when the owner explicitly asked to comment on a Linear issue. Inputs: issueId (UUID or identifier such as TEAM-123) " +
-      "and body (Markdown, 1-2,000 characters). The owner is asked to Allow it first. Writes: a comment on the issue in Linear." + ASK_AGENT_ONLY,
+      "and body (Markdown, 1-2,000 characters). With \"Ask before my agent changes Linear\" on, the owner is asked to Allow it first. Writes: a comment on the issue in Linear." + ASK_AGENT_ONLY,
     inputSchema: objectInputs({
       issueId: { type: "string", description: "Issue UUID or identifier such as TEAM-123" },
       body: { type: "string", description: "Comment Markdown, 1-2,000 characters" },

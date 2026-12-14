@@ -11,23 +11,40 @@ const isParsedObject = (value: unknown): value is Record<string, unknown> => isO
 /** Ask agent, per person on this device: off until their first click on the Ask agent button, off again from View. */
 export const AGENT_BETA_STORAGE = "enrichlayer.linear.agent-beta.v1";
 export function readAgentBeta(storage: KeyValueStorage | null | undefined, person: string | undefined): boolean {
-  if (!person) return false;
-  // `?? null`: no storage reads nothing (the standard's helpers take undefined as "this window's").
-  const people = readStoredJson(AGENT_BETA_STORAGE, storage ?? null);
-  return isObject(people) && people[person] === true;
+  return readPersonFlag(AGENT_BETA_STORAGE, storage, person);
 }
 export function writeAgentBeta(storage: KeyValueStorage | null | undefined, person: string | undefined, on: boolean): void {
+  writePersonFlag(AGENT_BETA_STORAGE, storage, person, on);
+}
+
+/** "Ask before my agent changes Linear", per person on this device: off unless they turn it on from View. */
+export const AGENT_CONFIRM_STORAGE = "enrichlayer.linear.agent-confirm.v1";
+export function readAgentConfirm(storage: KeyValueStorage | null | undefined, person: string | undefined): boolean {
+  return readPersonFlag(AGENT_CONFIRM_STORAGE, storage, person);
+}
+export function writeAgentConfirm(storage: KeyValueStorage | null | undefined, person: string | undefined, on: boolean): void {
+  writePersonFlag(AGENT_CONFIRM_STORAGE, storage, person, on);
+}
+
+/** A per-person on/off stored as a JSON map of person to `true`. */
+function readPersonFlag(key: string, storage: KeyValueStorage | null | undefined, person: string | undefined): boolean {
+  if (!person) return false;
+  // `?? null`: no storage reads nothing (the standard's helpers take undefined as "this window's").
+  const people = readStoredJson(key, storage ?? null);
+  return isObject(people) && people[person] === true;
+}
+function writePersonFlag(key: string, storage: KeyValueStorage | null | undefined, person: string | undefined, on: boolean): void {
   if (!person) return;
   // Unreadable or malformed stored JSON writes nothing (the parse throws), unlike readStoredJson's undefined: kept here.
   try {
-    const people = JSON.parse(storage?.getItem(AGENT_BETA_STORAGE) ?? "null") ?? {};
+    const people = JSON.parse(storage?.getItem(key) ?? "null") ?? {};
     if (isParsedObject(people)) {
       if (on) people[person] = true; else delete people[person];
     } else if (on) {
       // Stored JSON that is not an object takes no property (setting one throws in a module): nothing is written.
       return;
     }
-    storage?.setItem(AGENT_BETA_STORAGE, JSON.stringify(people));
+    storage?.setItem(key, JSON.stringify(people));
   } catch {}
 }
 

@@ -3,7 +3,7 @@
 import type { RelaySnapshot } from "@buzz/author";
 import type { Dispatch, ReactElement, ReactNode, SelectHTMLAttributes, SetStateAction, TextareaHTMLAttributes } from "react";
 import type { AgentPrefs, AgentThread, LocalAgent, PageView } from "./agent-prefs";
-import { AGENT_TAB, directMessageWith, localAgents, readAgentBeta, readAgentPrefs, viewLabel, writeAgentBeta, writeAgentPrefs } from "./agent-prefs";
+import { AGENT_TAB, directMessageWith, localAgents, readAgentBeta, readAgentConfirm, readAgentPrefs, viewLabel, writeAgentBeta, writeAgentConfirm, writeAgentPrefs } from "./agent-prefs";
 import type { ChannelList } from "./issue-work";
 import { readyChannelList } from "./issue-work";
 import { agentBetaPerson, agentsSnapshot, navigationScope, readyScope, readySession } from "./relay";
@@ -137,7 +137,7 @@ export function createAgentPanel(rt: LinearRuntime, canPanel: boolean) {
         h("div", { className: "el-agent-empty el-agent-start" },
           h(AgentAvatar, { agent }),
           h("strong", null, `Ask ${agent.name || "your agent"} about Linear`),
-          h("p", null, "Your first message starts a Linear thread in your DM. Changes to Linear always ask you to Allow them first.")),
+          h("p", null, "Your first message starts a Linear thread in your DM. Your agent changes Linear directly, unless you turn on Ask before my agent changes Linear in View.")),
         h("form", { className: "el-agent-composer", onSubmit: send },
           h("div", { className: "el-agent-context" }, contextChip,
             suggestions.map(([name, text]) => h("button", { key: name, type: "button", className: "el-agent-chip", "data-suggestion": "",
@@ -165,6 +165,9 @@ export function createAgentPanel(rt: LinearRuntime, canPanel: boolean) {
     const betaPerson = agentBetaPerson(relayConnection);
     const [agentBetaRevision, setAgentBetaRevision] = useState(0);
     const agentBeta = React.useMemo(() => canAgentChat && readAgentBeta(globalThis.localStorage, betaPerson), [betaPerson, agentBetaRevision]);
+    // "Ask before my agent changes Linear": off until the person turns it on from View.
+    const [agentConfirmRevision, setAgentConfirmRevision] = useState(0);
+    const agentConfirm = React.useMemo(() => readAgentConfirm(globalThis.localStorage, betaPerson), [betaPerson, agentConfirmRevision]);
     const agentsState = React.useSyncExternalStore(canAgentChat ? subscribeAgents : subscribeNothing, canAgentChat ? currentAgents : noAgents,
       canAgentChat ? currentAgents : noAgents);
     const viewer = relayConnection?.status === "ready" ? relayConnection.session?.viewer : undefined;
@@ -206,6 +209,10 @@ export function createAgentPanel(rt: LinearRuntime, canPanel: boolean) {
     function closeAgent() {
       setAgentOpen(false);
       leaveAgentTab();
+    }
+    function setAgentConfirm(on: boolean) {
+      writeAgentConfirm(globalThis.localStorage, betaPerson, on);
+      setAgentConfirmRevision((revision) => revision + 1);
     }
     function setAgentBeta(on: boolean) {
       writeAgentBeta(globalThis.localStorage, betaPerson, on);
@@ -265,7 +272,7 @@ export function createAgentPanel(rt: LinearRuntime, canPanel: boolean) {
         saveThread: (pubkey, thread) => updateAgentPrefs((prefs) => ({ ...prefs, threads: { ...prefs.threads, [`${agentScope} ${pubkey}`]: thread } })) }),
       close: closeAgent,
     }] : []);
-    return { agentBeta, agentOpenRef, showAgent, agentThread, shareView, setAgentBeta, agentButton, agentTabs };
+    return { agentBeta, agentConfirm, setAgentConfirm, agentOpenRef, showAgent, agentThread, shareView, setAgentBeta, agentButton, agentTabs };
   }
 
   return { useAskAgent };

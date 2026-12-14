@@ -8,7 +8,7 @@ import type { ComponentType, ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { graphqlRequest, host, present } from "./helpers.ts";
 import type { Variables } from "./helpers.ts";
-import { apply, commentInput, createIssueInput, localAgents, noticeText, viewLabel, AGENT_BETA_STORAGE, AGENT_STORAGE, CONFIRM_TIMEOUT_MS } from "./plugin.ts";
+import { apply, commentInput, createIssueInput, localAgents, noticeText, viewLabel, AGENT_BETA_STORAGE, AGENT_CONFIRM_STORAGE, AGENT_STORAGE, CONFIRM_TIMEOUT_MS } from "./plugin.ts";
 
 const h = React.createElement;
 
@@ -133,13 +133,15 @@ type PageOptions = {
   loading?: boolean;
   notices?: boolean;
   beta?: boolean;
+  confirm?: boolean;
 };
 function page(t: TestContext, { agents = [coop, { pubkey: "agent-2", name: "Second", owner: "me" }, { pubkey: "hosted", name: "Hosted", owner: "me" }],
-  running = ["agent-1", "agent-2"], thread = true, notice = "allow", dm = false, loading = false, notices = true, beta = true }: PageOptions = {}) {
+  running = ["agent-1", "agent-2"], thread = true, notice = "allow", dm = false, loading = false, notices = true, beta = true, confirm = false }: PageOptions = {}) {
   const { window } = new JSDOM("<main></main>", { url: "https://buzz.test/" });
   Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true });
   localStorage.setItem("enrichlayer.linear.api-key.v1", "lin_api_test");
   if (beta) localStorage.setItem(AGENT_BETA_STORAGE, JSON.stringify({ me: true }));
+  if (confirm) localStorage.setItem(AGENT_CONFIRM_STORAGE, JSON.stringify({ me: true }));
   const api = linearApi();
   const fake = fakeSession({ dm, loading });
   const disposers: (() => void)[] = [];
@@ -359,9 +361,8 @@ test("Ask agent is off until the person's first click on its button; View → Tu
   // The tool's answer: JSON text, here a list.
   assert.ok((JSON.parse(await run(p.tools.linear_list_teams, {})) as unknown[]).length);
 
-  // Turn off is View's first item while on: it closes the panel, forgets the choice and the tools refuse again.
-  const turnOff = present(document.querySelector(".el-view-menu .el-menu-item"));
-  assert.equal(turnOff.textContent, "Turn off Ask agent");
+  // Turn off is in View while on: it closes the panel, forgets the choice and the tools refuse again.
+  const turnOff = present(button("Turn off Ask agent"));
   await click(turnOff);
   assert.equal(document.querySelector("[data-workspace]"), null);
   assert.deepEqual(JSON.parse(present(localStorage.getItem(AGENT_BETA_STORAGE))), {});
@@ -404,7 +405,7 @@ test("localAgents: only running agents, the viewer's own first; hosts without ru
 const ACTIONS = [{ id: "cancel", label: "Cancel" }, { id: "allow", label: "Allow", prominent: true }];
 
 test("linear_create_issue: asks first with the team key first, where it was asked, and the description; then creates and refreshes", async (t) => {
-  const p = page(t, { dm: true });
+  const p = page(t, { confirm: true, dm: true });
   await p.open();
   const before = p.api.names().filter((name) => name === "Assigned").length;
   // The tool's answer: JSON text, read for the fields checked below.
@@ -423,7 +424,7 @@ test("linear_create_issue: asks first with the team key first, where it was aske
 });
 
 test("Notices quote the first 300 characters of a description or comment and say how many more there are", async (t) => {
-  const p = page(t, { notice: "cancel" });
+  const p = page(t, { confirm: true, notice: "cancel" });
   const long = `${"a".repeat(299)} ${"b".repeat(400)}`;
   await assert.rejects(run(p.tools.linear_create_issue, { teamId: GROWTH, title: "New", description: long }, { channel: "general" }), /did not allow/);
   assert.equal(p.shown[0].content.description,
@@ -437,7 +438,7 @@ test("Notices quote the first 300 characters of a description or comment and say
 
 for (const [name, answer] of [["Cancel", "cancel"], ["dismissing the notice", null]]) {
   test(`Every write does nothing on ${name}`, async (t) => {
-    const p = page(t, { notice: answer });
+    const p = page(t, { confirm: true, notice: answer });
     const refused = /did not allow this change/;
     await assert.rejects(run(p.tools.linear_create_issue, { teamId: GROWTH, title: "New", assigneeId: PERSON }), refused);
     assert.equal(p.shown[0].content.description, "Asked outside a Buzz conversation · Growth · Team’s default state · No priority · Sam · No description");
@@ -451,14 +452,14 @@ for (const [name, answer] of [["Cancel", "cancel"], ["dismissing the notice", nu
   });
 }
 
-test("A notice that is never answered is refused after two minutes even if Buzz ignores the signal; a late Allow does nothing", async (t) => {
+test("A notice that is never answered is refused after ten minutes (CONFIRM_TIMEOUT_MS) even if Buzz ignores the signal; a late Allow does nothing", async (t) => {
   let answer: ((value: string | undefined) => void) | undefined;
-  const p = page(t, { notice: () => new Promise<string | undefined>((resolve) => { answer = resolve; }) });
+  const p = page(t, { confirm: true, notice: () => new Promise<string | undefined>((resolve) => { answer = resolve; }) });
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const call = run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Late" });
   await until(() => p.shown.length === 1, "notice shown");
   t.mock.timers.tick(CONFIRM_TIMEOUT_MS);
-  await assert.rejects(call, /did not answer within two minutes.*Nothing was changed/);
+  await assert.rejects(call, /did not answer within ten minutes.*Nothing was changed/);
   assert.equal(p.shown[0].options.signal.aborted, true, "Buzz is told to close the notice");
   present(answer)("allow");
   await thenSettled();
@@ -467,7 +468,7 @@ test("A notice that is never answered is refused after two minutes even if Buzz 
 
 test("Turning Linear off or updating it while a notice is open refuses the write and closes the notice", async (t) => {
   let answer: ((value: string | undefined) => void) | undefined;
-  const p = page(t, { notice: () => new Promise<string | undefined>((resolve) => { answer = resolve; }) });
+  const p = page(t, { confirm: true, notice: () => new Promise<string | undefined>((resolve) => { answer = resolve; }) });
   const call = run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Bye" });
   await until(() => p.shown.length === 1, "notice shown");
   p.deactivate();
@@ -481,7 +482,7 @@ test("Turning Linear off or updating it while a notice is open refuses the write
 });
 
 test("Cancelling the agent's call while the notice is open refuses it", async (t) => {
-  const p = page(t, { notice: () => new Promise(() => {}) });
+  const p = page(t, { confirm: true, notice: () => new Promise(() => {}) });
   const controller = new AbortController();
   const call = p.tools.linear_add_comment.call({ signal: controller.signal }, {}, { issueId: "GRO-1449", body: "Stop" });
   await until(() => p.shown.length === 1, "notice shown");
@@ -493,7 +494,7 @@ test("Cancelling the agent's call while the notice is open refuses it", async (t
 
 test("Two writes waiting at once: each Allow approves only its own write", async (t) => {
   const answers: ((value: string | undefined) => void)[] = [];
-  const p = page(t, { notice: () => new Promise<string | undefined>((resolve) => { answers.push(resolve); }) });
+  const p = page(t, { confirm: true, notice: () => new Promise<string | undefined>((resolve) => { answers.push(resolve); }) });
   const first = run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "First" });
   const second = run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Second" });
   await until(() => answers.length === 2, "two notices");
@@ -512,13 +513,66 @@ test("Notice text is cleaned: control, zero-width and bidi characters go, whites
 });
 
 test("Writes refuse when Buzz cannot ask the owner (no notices)", async (t) => {
-  const p = page(t, { notices: false });
+  const p = page(t, { confirm: true, notices: false });
   await assert.rejects(run(p.tools.linear_add_comment, { issueId: ISSUE, body: "Hi" }), /cannot ask the owner/);
   assert.equal(p.api.names().includes("AddComment"), false);
 });
 
+test("With Ask agent on, writes run directly by default, without a notice, even where Buzz has no notices", async (t) => {
+  const p = page(t, { notices: false, dm: true });
+  await p.open();
+  const before = p.api.names().filter((name) => name === "Assigned").length;
+  // The tool's answer: JSON text, read for the fields checked below.
+  const created = JSON.parse(await run(p.tools.linear_create_issue, { teamId: GROWTH, title: "Direct" })) as Readonly<{ id: string }>;
+  assert.equal(created.id, "new-id");
+  // The tool's answer: JSON text, read for the fields checked below.
+  const comment = JSON.parse(await run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Shipped." })) as Readonly<{ issue: string }>;
+  assert.equal(comment.issue, "GRO-1449");
+  // The tool's answer: JSON text, read for the fields checked below.
+  const moved = JSON.parse(await run(p.tools.linear_set_issue_state, { id: ISSUE, stateId: REVIEW })) as Readonly<{ state: Readonly<{ id: string }> }>;
+  assert.equal(moved.state.id, REVIEW);
+  assert.equal(p.shown.length, 0);
+  assert.deepEqual(p.api.names().filter((name) => ["CreateIssue", "AddComment", "UpdateIssueState"].includes(name)), ["CreateIssue", "AddComment", "UpdateIssueState"]);
+  await settle(() => p.api.names().filter((name) => name === "Assigned").length > before, "the list reads again after the write");
+});
+
+test("With Ask agent off, moving an issue still asks first; create and comment refuse", async (t) => {
+  const p = page(t, { beta: false, notice: "cancel" });
+  const off = /Ask agent is off/;
+  await assert.rejects(run(p.tools.linear_create_issue, { teamId: GROWTH, title: "New" }), off);
+  await assert.rejects(run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Hi" }), off);
+  await assert.rejects(run(p.tools.linear_set_issue_state, { id: ISSUE, stateId: REVIEW }), /did not allow this change/);
+  assert.equal(p.shown.length, 1);
+  assert.equal(p.api.names().includes("UpdateIssueState"), false);
+});
+
+test("With Ask agent off and no notices, moving an issue refuses", async (t) => {
+  const p = page(t, { beta: false, notices: false });
+  await assert.rejects(run(p.tools.linear_set_issue_state, { id: ISSUE, stateId: REVIEW }), /cannot ask the owner to allow changes/);
+  assert.equal(p.api.names().includes("UpdateIssueState"), false);
+});
+
+test("View → Ask before my agent changes Linear: off by default; on, writes ask for Allow again; off, they run directly again", async (t) => {
+  const p = page(t, { notice: "cancel" });
+  await p.open();
+  const confirm = () => present(document.querySelector<HTMLInputElement>('.el-view-menu input[aria-label="Ask you to Allow each Linear change from your agent first"]'));
+  assert.equal(present(confirm().closest("label")).textContent, "Ask before my agent changes Linear");
+  assert.equal(confirm().checked, false);
+  await click(confirm());
+  assert.equal(confirm().checked, true);
+  assert.deepEqual(JSON.parse(present(localStorage.getItem(AGENT_CONFIRM_STORAGE))), { me: true });
+  await assert.rejects(run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Asked" }), /did not allow this change/);
+  assert.equal(p.shown.length, 1);
+  assert.equal(p.api.names().includes("AddComment"), false);
+  await click(confirm());
+  assert.equal(confirm().checked, false);
+  await run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: "Direct" });
+  assert.equal(p.shown.length, 1);
+  assert.deepEqual(p.api.requests.filter((item) => item.name === "AddComment").map((item) => item.variables.body), ["Direct"]);
+});
+
 test("linear_add_comment and linear_set_issue_state write after Allow", async (t) => {
-  const p = page(t);
+  const p = page(t, { confirm: true });
   // The tool's answer: JSON text, read for the fields checked below.
   const comment = JSON.parse(await run(p.tools.linear_add_comment, { issueId: "GRO-1449", body: " Shipped. " })) as Readonly<{ issue: string }>;
   assert.deepEqual(present(p.api.requests.find((item) => item.name === "AddComment")).variables, { issueId: ISSUE, body: "Shipped." });
@@ -603,7 +657,7 @@ test("linear_list_projects and linear_list_users: ids and names only, and whethe
 });
 
 test("linear_create_issue with a project and labels: the Allow notice names them, Linear gets their ids, the readback shows them", async (t) => {
-  const p = page(t);
+  const p = page(t, { confirm: true });
   // The tool's answer: JSON text, read for the fields checked below.
   const result = JSON.parse(await run(p.tools.linear_create_issue, { teamId: GROWTH, title: "Show the plan picker on checkout",
     projectId: PROJECT, labelIds: [LABEL_TEAM, LABEL_CHILD, LABEL_WORKSPACE] })) as Readonly<{ id: string; project: unknown; labels: Readonly<{ nodes: readonly Readonly<{ name: string }>[] }> }>;

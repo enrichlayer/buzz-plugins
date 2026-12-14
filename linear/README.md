@@ -22,8 +22,9 @@ If you are a member of a sprint track (a Linear team the plugin names as one, fi
 Linear page has a **Sprint** tab beside List and Board, and the For you card says "Your sprint for this week isn’t set"
 until you save this week's sprint. Members of no track see neither. Who is on a track is that Linear team's members.
 
-With Ask agent turned on, your own agent running in this Buzz can read Linear for you and, only after you allow each
-change, move an issue, create one or add a comment.
+With Ask agent turned on, your own agent running in this Buzz can read Linear for you and move an issue, create one or add a comment.
+Changes run directly; turn on **Ask before my agent changes Linear** in View to Allow each one first (it waits ten
+minutes for your answer). With Ask agent off, moving an issue always asks first.
 
 ## How to use it
 
@@ -57,7 +58,7 @@ customer. Those skills are your team's, installed on your machine; they are not 
 read the installed version each session and to say so if it cannot load it. Whatever a skill says, the plugin's own
 rules hold: before proposing an issue the agent searches for duplicates and tells you what it found, it reads teams,
 labels, projects and people from Linear instead of guessing them, and it changes Linear only when you asked for that
-change and allow it.
+change (and you allow it, when Linear asks first).
 
 ## Settings
 
@@ -93,8 +94,8 @@ The plugin uses these Buzz services (`inject` in `src/index.ts`):
 - `conversation`: to show issue keys as links with Linear's mark, to preview Linear links and keys in messages, to show
   your DM thread in the Ask agent tab, and to send your first message there.
 
-It also asks Buzz for three optional services when they are there: notices, to ask you to Allow each change an agent
-wants to make, sidebar sections, for the For you card, and Buzz's own controls (`ui`), for the Sprint form.
+It also asks Buzz for three optional services when they are there: notices, to ask you to Allow a change an agent
+wants to make when Linear asks first, sidebar sections, for the For you card, and Buzz's own controls (`ui`), for the Sprint form.
 
 ## What it stores and shares
 
@@ -114,6 +115,7 @@ On this device, in localStorage:
   this device.
 - `enrichlayer.linear.agent-beta.v1` and `enrichlayer.linear.agent.v1`: whether Ask agent is on for you, the agent
   you chose and the ids of its Linear thread.
+- `enrichlayer.linear.agent-confirm.v1`: whether Linear asks you to Allow each change from your agent first.
 - `enrichlayer.plugin-version:enrichlayer.linear`: this plugin's version, which EL Hub reads.
 
 It reads, and never writes, EL Hub's `enrichlayer.team-defaults.v1` for the channels where it draws no preview cards.

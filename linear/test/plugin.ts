@@ -8,7 +8,7 @@ export type Plugin = typeof Source & Readonly<{ VERSION: string }>;
 const plugin: Plugin = await import(new URL("../plugin.js", import.meta.url).href);
 
 export const {
-  AGENT_BETA_STORAGE, AGENT_STORAGE, AGENT_TAB, apply, applyIssueChanges, ARRIVAL_HIGHLIGHT_MS, askedInText,
+  AGENT_BETA_STORAGE, AGENT_CONFIRM_STORAGE, AGENT_STORAGE, AGENT_TAB, apply, applyIssueChanges, ARRIVAL_HIGHLIGHT_MS, askedInText,
   blockerChanges, blockerKeys, BOARD_PREFS_STORAGE, boardColumns, boardScopeKey, BROWSE_ISSUE_LIMIT, browseConnection, browseRequest,
   caughtUpStates, changedSince, clearSavedViews, commentInput, commentQuestion, CONFIRM_TIMEOUT_MS, createIssueInput,
   createIssueQuestion, createKeychainClient, directMessageWith, foldSearchText, FOR_YOU_LIMIT, formatSpan, forYouAge,

@@ -863,10 +863,10 @@ test("Settings card: toggling 'Linear · For you' off removes the sidebar card l
       }),
     }),
   });
-  const idleRelay = { status: "idle" };
+  let relayNow: Readonly<Record<string, unknown>> = { status: "idle" };
   const emptyAgents = { agents: [], running: [] };
   cordisRoot.provide("relay", true);
-  cordisRoot.set("relay", { snapshot: () => idleRelay, subscribe: () => () => {} });
+  cordisRoot.set("relay", { snapshot: () => relayNow, subscribe: () => () => {} });
   cordisRoot.provide("agents", true);
   cordisRoot.set("agents", { addTool() {}, addInstructions() {}, snapshot: () => emptyAgents, subscribe: () => () => {} });
   cordisRoot.provide("navigation", true);
@@ -930,4 +930,17 @@ test("Settings card: toggling 'Linear · For you' off removes the sidebar card l
   assert.equal(inPageCheck.checked, false);
   assert.equal(toggle().getAttribute("aria-checked"), "false");
   assert.ok(document.querySelector(".el-since"));
+
+  // "Ask before my agent changes Linear": per person, so shown only once Buzz knows who is signed in; off by default.
+  const confirm = () => document.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Ask before my agent changes Linear"]');
+  assert.equal(confirm(), null);
+  relayNow = { status: "ready", scope: "https://relay.test:me" };
+  await React.act(async () => { settingsRoot.render(React.createElement(present(settingsCard).component)); });
+  assert.equal(present(confirm()).getAttribute("aria-checked"), "false");
+  await React.act(async () => { present(confirm()).click(); });
+  assert.equal(present(confirm()).getAttribute("aria-checked"), "true");
+  assert.deepEqual(JSON.parse(present(localStorage.getItem("enrichlayer.linear.agent-confirm.v1"))), { me: true });
+  await React.act(async () => { present(confirm()).click(); });
+  assert.equal(present(confirm()).getAttribute("aria-checked"), "false");
+  assert.deepEqual(JSON.parse(present(localStorage.getItem("enrichlayer.linear.agent-confirm.v1"))), {});
 });

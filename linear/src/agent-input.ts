@@ -40,7 +40,7 @@ export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}
 /** Linear's priority numbers and their names. */
 export const PRIORITY_NAMES = ["No priority", "Urgent", "High priority", "Medium priority", "Low priority"];
 /** How long a write waits for Allow before it counts as refused. */
-export const CONFIRM_TIMEOUT_MS = 120_000;
+export const CONFIRM_TIMEOUT_MS = 600_000;
 /** The longest description or comment an agent may post: the owner must be able to review it before allowing. */
 export const MAX_POSTED_TEXT = 2_000;
 /** The most labels an issue may be created with: every one is then in the readback (ISSUE_FIELDS reads five). */

@@ -4,6 +4,7 @@
 // up (caughtUpStates), so a row can say whether its issue is new, moved or otherwise updated.
 import type { SettingsCard } from "@buzz/author";
 import type { ComponentType, CSSProperties, HTMLAttributes, ReactNode } from "react";
+import { readAgentConfirm, writeAgentConfirm } from "./agent-prefs";
 import { linearQuery } from "./client";
 import type { Controls } from "./controls";
 import { useKey } from "./credentials";
@@ -13,6 +14,7 @@ import { hasRegister, hasRegisterCard } from "./host-ui";
 import { formatSpan } from "./journey";
 import { QUERIES } from "./queries";
 import type { QuietChannelRow, QuietChannels } from "./quiet-channels";
+import { agentBetaPerson, relaySnapshot } from "./relay";
 import type { LinearRuntime } from "./runtime";
 import type { SprintStore } from "./sprint";
 import type { PluginSwitchProps, PluginTarget, SidebarCardBodyProps, SidebarSectionRow } from "./standard/host";
@@ -377,6 +379,7 @@ export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls, sprint
       }
       const Switch = ui.Switch;
       const view = quiet?.settingsView();
+      const person = agentBetaPerson(relaySnapshot(rt.ctx));
       const note = (text: string) => h("p", { className: "el-linear-quiet-note" }, text);
       return h("div", {
         "data-el-linear-settings": "",
@@ -390,6 +393,14 @@ export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls, sprint
           }),
           h("p", { style: { ...styles.meta, margin: 0 } },
             "When turned off, changed assigned issues appear at the top of the Linear page instead of in Buzz's left sidebar.")),
+        person && h("div", { style: { display: "grid", gap: "var(--space-2, 0.5rem)" } },
+          h(Switch, {
+            label: "Ask before my agent changes Linear",
+            checked: readAgentConfirm(globalThis.localStorage, person),
+            onCheckedChange: (checked) => { writeAgentConfirm(globalThis.localStorage, person, checked); setQuietTick((n) => n + 1); },
+          }),
+          h("p", { style: { ...styles.meta, margin: 0 } },
+            "With Ask agent on, your agent changes Linear directly unless this is on; then you Allow each change first.")),
         view && h("section", { className: "el-linear-quiet-settings", "aria-label": "Channels without issue previews" },
           h("p", { className: "el-linear-quiet-intro" },
             "No Linear issue preview cards in the channels switched on here, for you on this device. Issue key links still open in Linear."),
