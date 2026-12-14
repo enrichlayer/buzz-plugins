@@ -96,7 +96,7 @@ export function createLinearPage(rt: LinearRuntime, { panelUi, canPanel }: Retur
       });
     }
     // Ask agent beside the issue tabs (agent-panel.ts).
-    const { agentBeta, agentOpenRef, showAgent, agentThread, shareView, setAgentBeta, agentButton, agentTabs } = useAskAgent(relayConnection, tabs, setTab);
+    const { agentBeta, agentConfirm, setAgentConfirm, agentOpenRef, showAgent, agentThread, shareView, setAgentBeta, agentButton, agentTabs } = useAskAgent(relayConnection, tabs, setTab);
     useEffect(() => { if (route && routePanel) openInPanel(route.issue); }, [routePanel, route?.issue, navigation?.target]); // see tabs
     const operations = useRef(new Map<string | undefined, MoveOperation>());
     const [draft, setDraft] = useState("");
@@ -392,6 +392,8 @@ export function createLinearPage(rt: LinearRuntime, { panelUi, canPanel }: Retur
     // View: the options that change what the list or board shows, in one Buzz menu.
     const hiddenCount = hidesLanes ? hiddenLanes.length : 0;
     const viewItems = [
+      agentBeta && h(MenuCheck, { key: "agent-confirm", label: "Ask before my agent changes Linear",
+        description: "Ask you to Allow each Linear change from your agent first", checked: agentConfirm, onChange: setAgentConfirm }),
       agentBeta && h(React.Fragment, { key: "agent-off" },
         h("button", { type: "button", className: "el-menu-item", onClick: (event) => { closeMenuOf(event.currentTarget); setAgentBeta(false); } },
           "Turn off Ask agent"),

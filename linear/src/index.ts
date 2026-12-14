@@ -28,7 +28,7 @@ SOFTWARE.
 // Keychain and GraphQL requests leave through that helper. Without it, the
 // explicit direct-key fallback uses this device's localStorage.
 
-export { AGENT_BETA_STORAGE, AGENT_STORAGE, AGENT_TAB, directMessageWith, localAgents, readAgentBeta, readAgentPrefs, viewLabel, writeAgentBeta, writeAgentPrefs } from "./agent-prefs";
+export { AGENT_BETA_STORAGE, AGENT_CONFIRM_STORAGE, AGENT_STORAGE, AGENT_TAB, directMessageWith, localAgents, readAgentBeta, readAgentConfirm, readAgentPrefs, viewLabel, writeAgentBeta, writeAgentConfirm, writeAgentPrefs } from "./agent-prefs";
 export { askedInText, commentInput, commentQuestion, CONFIRM_TIMEOUT_MS, createIssueInput, createIssueQuestion, MAX_POSTED_TEXT, moveQuestion, NOTICE_EXCERPT, noticeExcerpt, noticeText, PRIORITY_NAMES } from "./agent-input";
 export { apply } from "./apply";
 export { BOARD_PREFS_STORAGE, boardColumns, boardScopeKey, readBoardPrefs, teamChoices, teamLabel, withLaneHidden, writeBoardPrefs } from "./board";
