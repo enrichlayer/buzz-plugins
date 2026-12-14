@@ -346,7 +346,7 @@ test("Ask agent is off until the person's first click on its button; View → Tu
   };
   await refusesAll();
   assert.equal(p.shown.length, 0);
-  assert.deepEqual(p.api.names().filter((name) => name !== "Assigned" && name !== "WorkflowStates"), []);
+  assert.deepEqual(p.api.names().filter((name) => name !== "Assigned" && name !== "WorkflowStates" && name !== "SprintViewer"), []);
   // The existing move tool still works, and asks first.
   await run(p.tools.linear_set_issue_state, { id: ISSUE, stateId: REVIEW });
   assert.equal(p.shown.length, 1);

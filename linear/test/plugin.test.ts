@@ -696,6 +696,8 @@ function pagedApi({ mine = 2, growth = 0 } = {}) {
     const { query, variables } = graphqlRequest(body);
     const name = present(/^\s*(?:query|mutation) (\w+)/.exec(query))[1];
     requests.push({ name, variables });
+    // The sprint tracks read (sprint.ts) is not an issue page.
+    if (name === "SprintViewer") return reply({});
     inflight += 1;
     maxInflight = Math.max(maxInflight, inflight);
     try {

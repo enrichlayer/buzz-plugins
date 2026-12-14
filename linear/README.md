@@ -18,6 +18,10 @@ In channels switched on under **Settings → Plugins → Linear** (`enrichlayer.
 team's defaults (EL Hub, `linear.quietChannels`, such as a daily channel where people already discuss the issues),
 Linear draws no issue preview cards under messages. Key links, the panel and the Linear page are unchanged there.
 
+If you are a member of a sprint track (a Linear team the plugin names as one, first **Growth Sprint**, `GSP`), the
+Linear page has a **Sprint** tab beside List and Board, and the For you card says "Your sprint for this week isn’t set"
+until you save this week's sprint. Members of no track see neither. Who is on a track is that Linear team's members.
+
 With Ask agent turned on, your own agent running in this Buzz can read Linear for you and, only after you allow each
 change, move an issue, create one or add a comment.
 
@@ -36,6 +40,14 @@ change, move an issue, create one or add a comment.
    reviews and messages that link it. Where Buzz has a panel workspace, issues open as tabs beside the list.
 6. Ask agent, at the end of the toolbar, opens a chat with your agent in a Linear thread of your DM with it. Your first
    click turns Ask agent on for you; View, Turn off Ask agent turns it off.
+
+7. On a sprint track, open **Sprint** (or the For you card's reminder) to write this week's sprint: **Weekly
+   objectives**, **Blockers / dependencies** and **Notes**, all three required. Saving creates the Linear issue
+   `Sprint: <your name>, week of <Monday>` in the track's team, assigned to you and in the cycle running now (if any),
+   with the three sections as headings; saving again that week updates the same issue, found in Linear by assignee,
+   team and week. A week starts on Monday in your own time zone; last week's sprint shows above the form. Issue keys
+   under Blockers (such as `GRO-1478`) become the issue's "blocked by" relations, and keys you take out are removed.
+   Below the form, each track member's issue for the week, or "not set yet".
 
 ### How the agent works
 
@@ -81,8 +93,8 @@ The plugin uses these Buzz services (`inject` in `src/index.ts`):
 - `conversation`: to show issue keys as links with Linear's mark, to preview Linear links and keys in messages, to show
   your DM thread in the Ask agent tab, and to send your first message there.
 
-It also asks Buzz for two optional services when they are there: notices, to ask you to Allow each change an agent
-wants to make, and sidebar sections, for the For you card.
+It also asks Buzz for three optional services when they are there: notices, to ask you to Allow each change an agent
+wants to make, sidebar sections, for the For you card, and Buzz's own controls (`ui`), for the Sprint form.
 
 ## What it stores and shares
 
@@ -108,7 +120,8 @@ It reads, and never writes, EL Hub's `enrichlayer.team-defaults.v1` for the chan
 
 For the browser session it records whether the live issue read succeeded under `el.readiness.v1:linear:<relay scope>`
 in sessionStorage, which EL Hub reads. Everything else it reads from Linear (issues, comments, previews, search
-results) stays in memory while the plugin runs.
+results, sprint tracks) stays in memory while the plugin runs. Sprints are written to Linear with your own key and kept
+only there.
 
 While it runs it shares two things with the Standups plugin in this Buzz window, never your key: its issue preview,
 which a standup card draws, and your workspace's name and team keys, with which the card links typed issue keys.

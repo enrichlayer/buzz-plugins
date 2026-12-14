@@ -13,3 +13,8 @@ export function linearIssueRoute(params: unknown): { issue: string; panel?: bool
     typeof params.issue !== "string" || !/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(params.issue)) return null;
   return { issue: params.issue.toUpperCase(), ...(params.in === "panel" ? { panel: true } : {}) };
 }
+
+/** The Sprint tab's deep link ({ view: "sprint" }), which the For you card's sprint reminder opens. */
+export function linearSprintRoute(params: unknown): boolean {
+  return isObject(params) && !Array.isArray(params) && Object.keys(params).length === 1 && params.view === "sprint";
+}

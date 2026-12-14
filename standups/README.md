@@ -8,8 +8,7 @@ page. Under **Plugins → Standups** in Buzz's left sidebar, a read-only persona
 check-outs across **This week**, **Last week**, and **Week before** (no input controls — purely a reference lookup).
 A standup message in the standups channel is drawn as a card with its sections (Today, Since last update, Blockers). A
 Today panel beside the channel shows who has checked in and who has not, and the team status page shows the team's
-status above the channel. Groups that run their own sprint post it to their track's private channel from the same
-composer (**Sprint tracks**, below).
+status above the channel.
 
 ## How to use it
 
@@ -57,30 +56,6 @@ composer (**Sprint tracks**, below).
 7. The team Standups workspace page (in Buzz search) shows how many people checked in and out, the reported blockers, and
    **View team** for each person's check-in and check-out times, with a search box. The channel is shown below, and
    once you have checked in, its **Check in** reads **Update standup**.
-8. **Sprint tracks** are for groups that run their own sprint (Growth first), apart from the company sprint, which
-   Standups does not touch or show. A track is any private channel named `sprint-<track>` (for example
-   `#sprint-growth`, made in Settings or by hand in Buzz): its members are the track. If you are a member of one, the
-   standups channel's composer has a **Sprint** button after **Check out** (**Sprint · Growth** and so on, one per
-   track, if you are in several). It opens the check-in's form with the track's sections and your last sprint above it
-   for reference, and posts to the track's channel, never to the standups channel. A period runs from Monday to
-   Sunday on this device's clock: one week, or two for a track an admin set to every two weeks. Pressing **Sprint**
-   again in the same period opens the form with that period's sprint, and posting it edits that message instead of
-   posting another; the next period starts a new one. The Today panel and the Standups page then show a **Sprint**
-   section with each track you are in: every member's sprint for this period, or "not posted yet". Anyone in no
-   sprint channel sees no Sprint button and no Sprint section.
-
-   Each track has its own format: its cadence (weekly, or every two weeks from the Monday it was set) and its named
-   sections. A track with none uses the default: weekly, with **Weekly objectives**, **Blockers / dependencies** and
-   **Notes**, so a channel made by hand works with no setup. Admins set a track's format in Settings, and it is saved
-   as a "Sprint format" section of the track channel's canvas, which the rest of the canvas keeps around.
-
-   **Settings** on the Standups page is shown only to the three sprint admins (Coop, Nico and Yury, matched by Buzz key,
-   `SPRINT_ADMINS` in `src/sprints.ts`). It lists everyone in the standups channel with their track (None by default)
-   and, for each track, its format (cadence and sections, with **Save format**) and its people, with **Remove** for
-   each and **Add people** to add anyone from the standups channel, through Buzz's own membership calls (the relay
-   still decides: removing someone needs the admin to be an owner or admin of that channel). **New sprint track**
-   creates the private channel `#sprint-<track>`, which starts with the default format. Only the track's members can
-   read its channel, as Buzz's relay enforces for any private channel.
 
 Outside Vertical Int, the roster is the channel's members. A person's first standup of their local day (from the time
 zone in their Buzz profile, else yours) is their check-in, and their last check-out (a message whose first line is "Checked out") is their check-out.
@@ -150,12 +125,7 @@ The manifest asks for no network or file access. The plugin uses these Buzz serv
 - `pages`: to add the Standups page.
 - `settingsCards`: to add the Standups reminder settings card under Settings → Plugins.
 - `relay`: to list your channels, read the channel's recent posts and its members' profiles, and send your check-in
-  and check-out messages; for sprint tracks, to read and post (or edit) sprints in your sprint channels and read
-  their canvas (`session.canvas.read`), and for an admin, to save a track's format in its canvas
-  (`session.canvas.save`), create a track's private channel (`session.channelCreation.create`), and add or remove
-  its people (`session.memberAdditions.add`, `session.memberAdministration.run`).
-- `ui` (optional, `ctx.reflect.get("ui")`): Buzz's own button, input, field and dialog for the admins' Settings;
-  without it there is no Settings.
+  and check-out messages.
 - `navigation`: to open the Standups page from **Today** where the panel cannot open, and to show a standup in the
   channel when you click someone in the Today panel.
 - `host`: to run the `standup-roster` command.
@@ -167,9 +137,6 @@ On this device it keeps the channel you chose for each community under `enrichla
 until you choose another, and your local check-in / check-out overdue reminder times under
 `enrichlayer.standups.reminders`. At start it records its version under `enrichlayer.plugin-version:enrichlayer.standups`,
 which EL Hub reads.
-
-A sprint track keeps nothing on this device: its channel's members are the track and its canvas holds its format.
-Sprints are ordinary Buzz messages in the track's private channel, seen only by its members.
 
 Your check-ins and check-outs are ordinary Buzz messages in the chosen channel, seen by its members. The helper reads
 Control Panel over your own cloudflared login; no token passes through Buzz.
@@ -192,10 +159,7 @@ repository:
 - `npm run typecheck` checks the types, of the tests in `test/` too.
 - `npm test -- standups` runs the tests in `test/`, which exercise the built `plugin.js`: `today.test.ts` checks the
   Today action and panel, `week.test.ts` the week card and a person's tab, `links.test.ts` the short link names,
-  `plugin.test.ts` the fixes since 1.1.3 and that a broken Linear preview cannot break the card, `sprint.test.ts`
-  who sees sprint tracks and Settings, the default and saved formats, people in Settings, the local Monday week,
-  editing a period's sprint and that none goes to the
-  standups channel, and
+  `plugin.test.ts` the fixes since 1.1.3 and that a broken Linear preview cannot break the card, and
   `conversion.test.ts` pins what the plugin draws and does. The repository's `test/daily.test.mjs` checks it with the
   Linear plugin.
 - `npm run sync:check` checks the build, the version stamp and that this folder stands on its own.

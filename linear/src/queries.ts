@@ -130,6 +130,37 @@ export const MUTATIONS: Queries<"moveCard" | "updateState" | "createIssue" | "ad
   }`,
 };
 
+/** The sprint issue's fields (sprint.ts): its text, assignee, and the issues that block it (Linear keeps "A blocked by B"
+ * as B's `blocks` relation, so on the sprint issue they are its inverse relations). */
+const SPRINT_ISSUE_FIELDS =
+  "id identifier title url description assignee { id name displayName } inverseRelations(first: 100) { nodes { id type issue { id identifier } } }";
+
+/** The weekly sprint tracks (sprint.ts): the viewer's teams, a track's week, and the writes of a sprint issue. */
+export const SPRINT_QUERIES: Queries<"sprintViewer" | "sprintWeek" | "sprintBlocker" | "updateSprint" | "createSprint" | "addBlocker" | "removeBlocker"> = {
+  sprintViewer: `query SprintViewer {
+    viewer { id name displayName teamMemberships(first: 100) { nodes { team { id key name } } } }
+  }`,
+  sprintWeek: `query SprintWeek($teamId: String!, $filter: IssueFilter) {
+    team(id: $teamId) {
+      id key name
+      activeCycle { id startsAt endsAt }
+      members(first: 100) { nodes { id name displayName active } }
+    }
+    issues(first: 100, filter: $filter) { nodes { ${SPRINT_ISSUE_FIELDS} } }
+  }`,
+  sprintBlocker: `query SprintBlocker($id: String!) { issue(id: $id) { id identifier } }`,
+  updateSprint: `mutation UpdateSprint($id: String!, $input: IssueUpdateInput!) {
+    issueUpdate(id: $id, input: $input) { success issue { ${SPRINT_ISSUE_FIELDS} } }
+  }`,
+  createSprint: `mutation CreateSprint($input: IssueCreateInput!) {
+    issueCreate(input: $input) { success issue { ${SPRINT_ISSUE_FIELDS} } }
+  }`,
+  addBlocker: `mutation AddBlocker($input: IssueRelationCreateInput!) {
+    issueRelationCreate(input: $input) { success }
+  }`,
+  removeBlocker: `mutation RemoveBlocker($id: String!) { issueRelationDelete(id: $id) { success } }`,
+};
+
 /**
  * What the agent tools read before asking the person: an issue's team states, one user's name, a team's labels (its own
  * and the workspace's, which every team may use) and projects, and the active users. Lists stop at one page.

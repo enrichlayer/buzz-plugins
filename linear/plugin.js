@@ -5384,6 +5384,34 @@ var MUTATIONS = {
     commentCreate(input: { issueId: $issueId, body: $body }) { success comment { id body url createdAt } }
   }`
 };
+/** The sprint issue's fields (sprint.ts): its text, assignee, and the issues that block it (Linear keeps "A blocked by B"
+* as B's `blocks` relation, so on the sprint issue they are its inverse relations). */
+var SPRINT_ISSUE_FIELDS = "id identifier title url description assignee { id name displayName } inverseRelations(first: 100) { nodes { id type issue { id identifier } } }";
+/** The weekly sprint tracks (sprint.ts): the viewer's teams, a track's week, and the writes of a sprint issue. */
+var SPRINT_QUERIES = {
+	sprintViewer: `query SprintViewer {
+    viewer { id name displayName teamMemberships(first: 100) { nodes { team { id key name } } } }
+  }`,
+	sprintWeek: `query SprintWeek($teamId: String!, $filter: IssueFilter) {
+    team(id: $teamId) {
+      id key name
+      activeCycle { id startsAt endsAt }
+      members(first: 100) { nodes { id name displayName active } }
+    }
+    issues(first: 100, filter: $filter) { nodes { ${SPRINT_ISSUE_FIELDS} } }
+  }`,
+	sprintBlocker: `query SprintBlocker($id: String!) { issue(id: $id) { id identifier } }`,
+	updateSprint: `mutation UpdateSprint($id: String!, $input: IssueUpdateInput!) {
+    issueUpdate(id: $id, input: $input) { success issue { ${SPRINT_ISSUE_FIELDS} } }
+  }`,
+	createSprint: `mutation CreateSprint($input: IssueCreateInput!) {
+    issueCreate(input: $input) { success issue { ${SPRINT_ISSUE_FIELDS} } }
+  }`,
+	addBlocker: `mutation AddBlocker($input: IssueRelationCreateInput!) {
+    issueRelationCreate(input: $input) { success }
+  }`,
+	removeBlocker: `mutation RemoveBlocker($id: String!) { issueRelationDelete(id: $id) { success } }`
+};
 /**
 * What the agent tools read before asking the person: an issue's team states, one user's name, a team's labels (its own
 * and the workspace's, which every team may use) and projects, and the active users. Lists stop at one page.
@@ -8338,6 +8366,16 @@ var linearPageDestination = {
 	pluginId: PLUGIN_ID,
 	pageId: PAGE_ID
 };
+/** The Sprint tab, which the sprint reminder opens (links.ts, linearSprintRoute). */
+var sprintDestination = {
+	version: 1,
+	kind: "plugin",
+	pluginId: PLUGIN_ID,
+	pageId: PAGE_ID,
+	params: { view: "sprint" }
+};
+/** The reminder for someone on a sprint track whose sprint for this week is not in Linear yet (sprint.ts). */
+var SPRINT_REMINDER = "Your sprint for this week isn’t set";
 var forYouAgo = (issue) => {
 	const age = forYouAge(issue.updatedAt);
 	return age === "now" ? "just now" : `${age} ago`;
@@ -8372,7 +8410,7 @@ var summaryStyle = {
 	letterSpacing: "var(--text-caption--letter-spacing, normal)"
 };
 /** The For you store, read from this device's storage now (the first visit records its baseline), and its views. */
-function createForYou(rt, { stateGlyph }) {
+function createForYou(rt, { stateGlyph }, sprint) {
 	const { React, h } = rt;
 	const { useEffect } = React;
 	const forYou = {
@@ -8477,6 +8515,24 @@ function createForYou(rt, { stateGlyph }) {
 	}), h("path", { d: "m6 15 9-9M8 18 10-10M5 11l6-6" }));
 	/** The body of the "Linear · For you" card in Buzz's sidebar; Buzz draws the title, collapse and Mark all as seen. */
 	function ForYouCard({ Row }) {
+		React.useSyncExternalStore(sprint.subscribe, sprint.version, sprint.version);
+		const key = useKey(rt);
+		useEffect(() => {
+			if (!key) return void 0;
+			sprint.load();
+			const timer = setInterval(() => void sprint.load(true), FOR_YOU_REFRESH_MS);
+			return () => clearInterval(timer);
+		}, [key]);
+		const reminder = key && sprint.unset() ? h(Row, {
+			key: "sprint",
+			label: SPRINT_REMINDER,
+			icon: rowIconSlot(linearMark(), { "aria-hidden": "true" }),
+			destination: sprintDestination
+		}) : null;
+		return h(React.Fragment, null, reminder, h(ForYouChanges, { Row }));
+	}
+	/** The card's changed issues, or what keeps them from showing. */
+	function ForYouChanges({ Row }) {
 		React.useSyncExternalStore(subscribeForYou, forYouVersion, forYouVersion);
 		const key = useKey(rt);
 		useEffect(() => {
@@ -8579,7 +8635,7 @@ function createForYou(rt, { stateGlyph }) {
 			}
 			if (hasRegister(sections)) {
 				let rows = [];
-				let rowsVersion = -1;
+				let rowsVersion = "";
 				sections.register({
 					version: 1,
 					id: "linear-for-you",
@@ -8588,16 +8644,21 @@ function createForYou(rt, { stateGlyph }) {
 					actions,
 					rows: {
 						snapshot() {
-							if (rowsVersion !== forYou.version) {
-								rowsVersion = forYou.version;
+							if (rowsVersion !== `${forYou.version}:${sprint.version()}`) {
+								rowsVersion = `${forYou.version}:${sprint.version()}`;
 								const changes = forYouChanges();
-								rows = changes.slice(0, 5).map(({ issue }) => ({
+								rows = [...sprint.unset() ? [{
+									id: "sprint",
+									label: SPRINT_REMINDER,
+									icon: rowIconSlot(linearMark(), { "aria-hidden": "true" }),
+									sprint: true
+								}] : [], ...changes.slice(0, 5).map(({ issue }) => ({
 									id: issue.id,
 									label: issue.title || issue.identifier,
 									icon: forYouStateIcon(issue),
 									status: forYouAge(issue.updatedAt),
 									issue
-								}));
+								}))];
 								if (changes.length > 5) rows.push({
 									id: "more",
 									label: `${changes.length - 5} more in Linear`,
@@ -8608,15 +8669,21 @@ function createForYou(rt, { stateGlyph }) {
 						},
 						subscribe(listener) {
 							if (forYou.issues === null) loadForYou();
-							const timer = setInterval(() => void loadForYou(), FOR_YOU_REFRESH_MS);
+							sprint.load();
+							const timer = setInterval(() => {
+								loadForYou();
+								sprint.load(true);
+							}, FOR_YOU_REFRESH_MS);
 							const off = subscribeForYou(listener);
+							const offSprint = sprint.subscribe(listener);
 							return () => {
 								clearInterval(timer);
 								off();
+								offSprint();
 							};
 						}
 					},
-					select: (row) => row.issue ? forYouDestination(row.issue) : linearPageDestination
+					select: (row) => row.issue ? forYouDestination(row.issue) : row.sprint ? sprintDestination : linearPageDestination
 				});
 				return true;
 			}
@@ -10081,6 +10148,10 @@ function linearIssueRoute(params) {
 		...params.in === "panel" ? { panel: true } : {}
 	};
 }
+/** The Sprint tab's deep link ({ view: "sprint" }), which the For you card's sprint reminder opens. */
+function linearSprintRoute(params) {
+	return isObject(params) && !Array.isArray(params) && Object.keys(params).length === 1 && params.view === "sprint";
+}
 // src/linear-page.ts
 var boardHelp = "Drag a card, or open its Move menu to reorder it or change its workflow state.";
 function readPanelUi(ctx) {
@@ -10106,6 +10177,7 @@ function createLinearPage(rt, { panelUi, canPanel }, parts) {
 	const { IssueBoard } = parts.issueBoard;
 	const { setForYou, SinceLastLooked, useSidebarCards, canSidebarCards, useShowSidebarPref, setShowSidebar } = parts.forYou;
 	const { useAskAgent } = parts.askAgent;
+	const { SprintTab, useSprint } = parts.sprint;
 	function LinearPage({ navigation } = {}) {
 		const relayConnection = useRelayConnection(rt);
 		const sidebarCardsShown = useSidebarCards();
@@ -10165,6 +10237,16 @@ function createLinearPage(rt, { panelUi, canPanel }, parts) {
 		const hideLane = (name) => updateBoardPrefs(withLaneHidden(boardPrefs, team, name, true));
 		const showLanes = (names) => updateBoardPrefs(names.reduce((prefs, name) => withLaneHidden(prefs, team, name, false), boardPrefs));
 		const [view, setView] = useState("list");
+		const sprintState = useSprint();
+		const onTrack = sprintState.tracks.length > 0;
+		const sprintRoute = linearSprintRoute(navigation?.target?.route?.params);
+		useEffect(() => {
+			if (sprintRoute) setView("sprint");
+		}, [sprintRoute, navigation?.target]);
+		const showSprint = view === "sprint" && (onTrack || sprintState.status === "loading" || sprintState.status === "idle");
+		useEffect(() => {
+			if (view === "sprint" && !showSprint) setView("list");
+		}, [view, showSprint]);
 		const [includeClosed, setIncludeClosed] = useState(false);
 		const resultHeading = useRef(null);
 		const [overrides, setOverrides] = useState(/* @__PURE__ */ new Map());
@@ -10608,6 +10690,21 @@ function createLinearPage(rt, { panelUi, canPanel }, parts) {
 				retryWorkflow();
 			}
 		})), limitNote);
+		const viewSegments = h("div", {
+			role: "group",
+			"aria-label": "Linear view",
+			className: "el-segments"
+		}, ...[
+			["list", "List"],
+			["board", "Board"],
+			...onTrack ? [["sprint", "Sprint"]] : []
+		].map(([value, label]) => h("button", {
+			key: value,
+			type: "button",
+			style: styles.button,
+			"aria-pressed": view === value,
+			onClick: () => setView(value)
+		}, label)));
 		const browse = h("section", {
 			ref: browsePage,
 			tabIndex: -1,
@@ -10619,7 +10716,7 @@ function createLinearPage(rt, { panelUi, canPanel }, parts) {
 		}, h("header", { "data-el-page-header": "" }, h("div", null, h("div", { className: "el-title-row" }, h("h1", { "data-el-page-title": "" }, "Linear"), key && scopeSwitch))), !key && h(KeyForm), key && connectionFailure ? h(ConnectionNotice, {
 			message: connectionFailure,
 			retry: retryIssues
-		}) : null, key ? h("div", { className: "el-browse-results" }, h("div", { className: "el-live-browse-controls" }, h("form", {
+		}) : null, key && showSprint ? h("div", { className: "el-browse-results" }, h("div", { className: "el-live-browse-controls" }, h("div", { className: "el-toolbar" }, viewSegments)), h(SprintTab)) : key ? h("div", { className: "el-browse-results" }, h("div", { className: "el-live-browse-controls" }, h("form", {
 			role: "search",
 			className: "el-search",
 			onSubmit: (event) => {
@@ -10676,21 +10773,7 @@ function createLinearPage(rt, { panelUi, canPanel }, parts) {
 				setSearchTeam(null);
 				event.currentTarget.closest("label")?.querySelector("input")?.focus();
 			}
-		}, icon("M4.5 4.5l7 7M11.5 4.5l-7 7")) : null)), h("div", { className: "el-toolbar" }, h("div", {
-			role: "group",
-			"aria-label": "Linear view",
-			className: "el-segments"
-		}, h("button", {
-			type: "button",
-			style: styles.button,
-			"aria-pressed": view === "list",
-			onClick: () => setView("list")
-		}, "List"), h("button", {
-			type: "button",
-			style: styles.button,
-			"aria-pressed": view === "board",
-			onClick: () => setView("board")
-		}, "Board")), viewMenu, agentButton)), view === "list" && !sidebarCardsShown && !searching && state.status === "ready" ? h(SinceLastLooked, { onOpen: openFromResults }) : null, view === "list" ? h("div", { className: "el-section-bar" }, h("div", { className: "el-result-summary el-result-inline" }, h("h2", {
+		}, icon("M4.5 4.5l7 7M11.5 4.5l-7 7")) : null)), h("div", { className: "el-toolbar" }, viewSegments, viewMenu, agentButton)), view === "list" && !sidebarCardsShown && !searching && state.status === "ready" ? h(SinceLastLooked, { onOpen: openFromResults }) : null, view === "list" ? h("div", { className: "el-section-bar" }, h("div", { className: "el-result-summary el-result-inline" }, h("h2", {
 			"data-el-section-title": "",
 			className: "el-section-title",
 			tabIndex: -1,
@@ -11340,6 +11423,461 @@ function registerPreviews(rt, quiet = createQuietChannels(rt)) {
 		component: LinearMessagePreview
 	});
 }
+// src/sprint.ts
+/** The teams that are sprint tracks, by key. */
+var SPRINT_TRACKS = ["GSP"];
+var SPRINT_SECTIONS = [
+	["objectives", "Weekly objectives"],
+	["blockers", "Blockers / dependencies"],
+	["notes", "Notes"]
+];
+var DAY_MS = 864e5;
+var isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+/** The Monday (YYYY-MM-DD) of the week `now` falls in, in `timeZone` (the viewer's own when not given). */
+function sprintWeek(now, timeZone) {
+	const parts = new Intl.DateTimeFormat("en-US", {
+		timeZone,
+		year: "numeric",
+		month: "numeric",
+		day: "numeric",
+		weekday: "short"
+	}).formatToParts(now);
+	const part = (type) => parts.find((item) => item.type === type)?.value ?? "";
+	const weekday = [
+		"Mon",
+		"Tue",
+		"Wed",
+		"Thu",
+		"Fri",
+		"Sat",
+		"Sun"
+	].indexOf(part("weekday"));
+	return isoDay(Date.UTC(Number(part("year")), Number(part("month")) - 1, Number(part("day"))) - Math.max(weekday, 0) * DAY_MS);
+}
+/** The Monday a week before `week`. */
+var previousWeek = (week) => isoDay(Date.parse(`${week}T00:00:00Z`) - 7 * DAY_MS);
+var sprintTitle = (name, week) => `Sprint: ${name}, week of ${week}`;
+var weekSuffix = (week) => `, week of ${week}`;
+/** The sections as the issue's description: one Markdown heading each. */
+function sprintDescription(sections) {
+	return SPRINT_SECTIONS.map(([name, heading]) => `## ${heading}\n\n${sections[name].trim()}`).join("\n\n");
+}
+/** The sections of a description sprintDescription wrote; text outside them is dropped. */
+function parseSprintDescription(text) {
+	const sections = {
+		objectives: "",
+		blockers: "",
+		notes: ""
+	};
+	let current = null;
+	const lines = {
+		objectives: [],
+		blockers: [],
+		notes: []
+	};
+	for (const line of (text ?? "").split("\n")) {
+		const heading = /^#{1,6}\s+(.+?)\s*$/.exec(line)?.[1];
+		const section = heading ? SPRINT_SECTIONS.find(([, title]) => title.toLowerCase() === heading.toLowerCase()) : void 0;
+		if (section) current = section[0];
+		else if (current) lines[current].push(line);
+	}
+	for (const [name] of SPRINT_SECTIONS) sections[name] = lines[name].join("\n").trim();
+	return sections;
+}
+/** The issue keys written in a text (GRO-1478), each once, in the order written. */
+function blockerKeys(text) {
+	return [...new Set(text.match(/\b[A-Z][A-Z0-9]{0,9}-\d+\b/g) ?? [])];
+}
+/** What to change so the issue is blocked by exactly `keys`: the keys to add, and the relation ids to remove. */
+function blockerChanges(issue, keys) {
+	const current = issue.inverseRelations.nodes.filter((relation) => relation.type === "blocks");
+	const have = new Set(current.map((relation) => relation.issue.identifier));
+	return {
+		add: keys.filter((key) => key !== issue.identifier && !have.has(key)),
+		remove: current.filter((relation) => !keys.includes(relation.issue.identifier)).map((relation) => relation.id)
+	};
+}
+/** The assignee's sprint issue for `week` among a track's issues, by assignee and title. */
+function sprintIssueFor(issues, assigneeId, week) {
+	return issues.find((issue) => issue.assignee?.id === assigneeId && issue.title.startsWith("Sprint: ") && issue.title.endsWith(weekSuffix(week))) ?? null;
+}
+function createSprintStore(rt) {
+	let state = {
+		status: "idle",
+		viewer: null,
+		week: "",
+		tracks: [],
+		error: ""
+	};
+	let loadedFor = "";
+	let loading = null;
+	let version = 0;
+	const listeners = /* @__PURE__ */ new Set();
+	const set = (next) => {
+		state = next;
+		version += 1;
+		for (const listener of [...listeners]) try {
+			listener();
+		} catch {}
+	};
+	async function readTrack(key, team, week) {
+		const filter = {
+			team: { id: { eq: team.id } },
+			title: { startsWith: "Sprint: " },
+			or: [{ title: { endsWith: weekSuffix(week) } }, { title: { endsWith: weekSuffix(previousWeek(week)) } }]
+		};
+		const data = await linearQuery(rt.queryHost, key, SPRINT_QUERIES.sprintWeek, {
+			teamId: team.id,
+			filter
+		});
+		return {
+			team,
+			week,
+			cycleId: data.team?.activeCycle?.id ?? null,
+			members: (data.team?.members.nodes ?? []).filter((member) => member.active).map((member) => ({
+				id: member.id,
+				name: member.name || member.displayName
+			})),
+			issues: data.issues?.nodes ?? []
+		};
+	}
+	/** Reads the viewer's tracks, once per key and week unless `force`. */
+	function load(force = false) {
+		const key = rt.auth.key;
+		const week = sprintWeek(/* @__PURE__ */ new Date());
+		if (!key) {
+			if (state.status !== "idle") set({
+				status: "idle",
+				viewer: null,
+				week: "",
+				tracks: [],
+				error: ""
+			});
+			loadedFor = "";
+			return Promise.resolve();
+		}
+		const target = `${rt.auth.revision}:${week}`;
+		if (loading) return force ? loading.then(() => load(true)) : loading;
+		if (!force && loadedFor === target && state.status !== "error") return Promise.resolve();
+		loadedFor = target;
+		if (state.week !== week || state.status === "idle") set({
+			...state,
+			status: "loading",
+			week
+		});
+		loading = (async () => {
+			try {
+				const { viewer } = await linearQuery(rt.queryHost, key, SPRINT_QUERIES.sprintViewer);
+				const teams = (viewer?.teamMemberships?.nodes ?? []).map((membership) => membership.team).filter((team) => Boolean(team && SPRINT_TRACKS.includes(team.key)));
+				const tracks = await Promise.all(teams.map((team) => readTrack(key, team, week)));
+				if (rt.auth.key === key) set({
+					status: "ready",
+					viewer: viewer ? {
+						id: viewer.id,
+						name: viewer.name || viewer.displayName
+					} : null,
+					week,
+					tracks,
+					error: ""
+				});
+			} catch (error) {
+				if (rt.auth.key === key) set({
+					...state,
+					status: "error",
+					week,
+					error: errorText(error)
+				});
+			} finally {
+				loading = null;
+			}
+		})();
+		return loading;
+	}
+	/** Writes the viewer's sprint for this week on the track: updates this week's issue, or creates it. */
+	async function save(team, sections, now = /* @__PURE__ */ new Date()) {
+		const key = rt.auth.key;
+		const viewer = state.viewer;
+		if (!viewer) throw new Error("Linear has not said who you are yet. Try again.");
+		const week = sprintWeek(now);
+		const track = await readTrack(key, team, week);
+		const existing = sprintIssueFor(track.issues, viewer.id, week);
+		const input = {
+			title: sprintTitle(viewer.name, week),
+			description: sprintDescription(sections),
+			...track.cycleId ? { cycleId: track.cycleId } : {}
+		};
+		const issue = existing ? (await linearQuery(rt.queryHost, key, SPRINT_QUERIES.updateSprint, {
+			id: existing.id,
+			input
+		})).issueUpdate.issue : (await linearQuery(rt.queryHost, key, SPRINT_QUERIES.createSprint, { input: {
+			...input,
+			teamId: team.id,
+			assigneeId: viewer.id
+		} })).issueCreate.issue;
+		if (!issue) throw new Error("Linear did not save the sprint. Try again.");
+		const { add, remove } = blockerChanges(issue, blockerKeys(sections.blockers));
+		const missing = [];
+		for (const blocker of add) try {
+			const found = (await linearQuery(rt.queryHost, key, SPRINT_QUERIES.sprintBlocker, { id: blocker })).issue;
+			if (!found) {
+				missing.push(blocker);
+				continue;
+			}
+			await linearQuery(rt.queryHost, key, SPRINT_QUERIES.addBlocker, { input: {
+				issueId: found.id,
+				relatedIssueId: issue.id,
+				type: "blocks"
+			} });
+		} catch {
+			missing.push(blocker);
+		}
+		for (const relation of remove) await linearQuery(rt.queryHost, key, SPRINT_QUERIES.removeBlocker, { id: relation });
+		await load(true);
+		return {
+			issue,
+			missing
+		};
+	}
+	return {
+		load,
+		save,
+		snapshot: () => state,
+		version: () => version,
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+		/** Whether the viewer is on a track and has not set this week's sprint on one of them. */
+		unset: () => state.status === "ready" && state.viewer !== null && state.tracks.some((track) => !sprintIssueFor(track.issues, state.viewer?.id ?? "", track.week))
+	};
+}
+// src/sprint-ui.ts
+var stack = {
+	display: "grid",
+	gap: "var(--space-3, 0.75rem)"
+};
+var card = {
+	...stack,
+	padding: "var(--space-4, 1rem)",
+	border: "1px solid var(--border-standard, #e4e4e7)",
+	borderRadius: "var(--radius-container, 0.75rem)"
+};
+var subtle = {
+	margin: 0,
+	color: "var(--text-subtle, #59636e)",
+	fontSize: "var(--text-body-sm, 0.875rem)",
+	lineHeight: "var(--text-body-sm--line-height, 1.25rem)"
+};
+var heading = {
+	margin: 0,
+	fontSize: "var(--text-body-sm, 0.875rem)",
+	lineHeight: "var(--text-body-sm--line-height, 1.25rem)",
+	fontWeight: 500
+};
+var textBlock = {
+	margin: 0,
+	whiteSpace: "pre-wrap",
+	fontSize: "var(--text-body-sm, 0.875rem)",
+	lineHeight: "var(--text-body-sm--line-height, 1.25rem)"
+};
+var textarea = {
+	width: "100%",
+	minHeight: "5rem",
+	boxSizing: "border-box",
+	padding: "var(--space-2, 0.5rem) var(--space-3, 0.75rem)",
+	color: "var(--text-standard, #0f0f0f)",
+	background: "var(--surface-panel, #fff)",
+	border: "1px solid var(--border-standard, #e4e4e7)",
+	borderRadius: "var(--radius-container, 0.75rem)",
+	font: "inherit",
+	resize: "vertical"
+};
+var emptySections = {
+	objectives: "",
+	blockers: "",
+	notes: ""
+};
+function createSprintUi(rt, store) {
+	const { React, h } = rt;
+	const { useEffect, useState } = React;
+	const ui = (() => {
+		try {
+			const value = rt.ctx.reflect?.get?.("ui");
+			return typeof value?.Button === "function" && typeof value.Field === "function" ? value : null;
+		} catch {
+			return null;
+		}
+	})();
+	/** The viewer's tracks, read once the key is there (sprint.ts load). */
+	function useSprint() {
+		React.useSyncExternalStore(store.subscribe, store.version, store.version);
+		const key = useKey(rt);
+		const week = sprintWeek(/* @__PURE__ */ new Date());
+		useEffect(() => {
+			store.load();
+		}, [key, week]);
+		return store.snapshot();
+	}
+	/** A required section: Buzz's Field around the text area, or a plain label without ui. */
+	function SprintField({ id, label, value, disabled, onChange }) {
+		const area = h("textarea", {
+			id,
+			value,
+			disabled,
+			required: true,
+			"aria-label": label,
+			style: textarea,
+			onChange: (event) => onChange(event.target.value)
+		});
+		if (ui) return h(ui.Field, { label }, area);
+		return h("div", { style: {
+			display: "grid",
+			gap: "var(--space-1, 0.25rem)"
+		} }, h("label", {
+			htmlFor: id,
+			style: heading
+		}, label), area);
+	}
+	/** The form's Save: Buzz's prominent button, or a plain submit button without ui. */
+	function SaveButton({ busy, disabled, children }) {
+		if (ui) return h(ui.Button, {
+			type: "submit",
+			variant: "prominent",
+			size: "sm",
+			loading: busy,
+			disabled
+		}, children);
+		return h("button", {
+			type: "submit",
+			disabled: disabled || busy
+		}, children);
+	}
+	const issueLink = (issue) => h("a", {
+		href: issue.url,
+		target: "_blank",
+		rel: "noreferrer",
+		style: { color: "var(--text-link, #0969da)" }
+	}, issue.identifier);
+	function LastWeek({ issue }) {
+		const sections = parseSprintDescription(issue.description);
+		return h("div", {
+			className: "el-sprint-last-week",
+			style: stack
+		}, h("h3", { style: heading }, "Last week · ", issueLink(issue)), SPRINT_SECTIONS.map(([name, title]) => h("div", { key: name }, h("p", { style: subtle }, title), h("p", { style: textBlock }, sections[name] || "—"))));
+	}
+	function TrackSprint({ track, viewerId }) {
+		const mine = sprintIssueFor(track.issues, viewerId, track.week);
+		const lastWeek = sprintIssueFor(track.issues, viewerId, previousWeek(track.week));
+		const [draft, setDraft] = useState(() => mine ? parseSprintDescription(mine.description) : emptySections);
+		useEffect(() => {
+			setDraft(mine ? parseSprintDescription(mine.description) : emptySections);
+		}, [
+			track.week,
+			mine?.id,
+			mine?.description
+		]);
+		const [busy, setBusy] = useState(false);
+		const [message, setMessage] = useState(null);
+		const complete = SPRINT_SECTIONS.every(([name]) => draft[name].trim());
+		async function submit(event) {
+			event.preventDefault();
+			if (busy || !complete) return;
+			setBusy(true);
+			setMessage(null);
+			try {
+				const { issue, missing } = await store.save(track.team, draft);
+				setMessage({
+					text: `Saved ${issue.identifier}.${missing.length ? ` Not found in Linear, so not linked as blockers: ${missing.join(", ")}.` : ""}`,
+					alert: missing.length > 0
+				});
+			} catch (error) {
+				setMessage({
+					text: errorText(error),
+					alert: true
+				});
+			} finally {
+				setBusy(false);
+			}
+		}
+		const formId = `el-sprint-${track.team.key}`;
+		return h("section", {
+			className: "el-sprint-track",
+			"data-sprint-track": track.team.key,
+			style: stack,
+			"aria-label": `${track.team.name} sprint`
+		}, h("h2", {
+			"data-el-section-title": "",
+			className: "el-section-title"
+		}, `${track.team.name} · week of ${track.week}`), lastWeek ? h(LastWeek, { issue: lastWeek }) : null, h("form", {
+			id: formId,
+			className: "el-sprint-form",
+			style: card,
+			onSubmit: submit
+		}, h("h3", { style: heading }, mine ? h(React.Fragment, null, "This week · ", issueLink(mine)) : "This week"), SPRINT_SECTIONS.map(([name, title]) => h(SprintField, {
+			key: name,
+			id: `${formId}-${name}`,
+			label: title,
+			value: draft[name],
+			disabled: busy,
+			onChange: (value) => setDraft((current) => ({
+				...current,
+				[name]: value
+			}))
+		})), h("p", { style: subtle }, "Issue keys under Blockers (like GRO-1478) are linked in Linear as blocking your sprint."), h("div", null, h(SaveButton, {
+			busy,
+			disabled: !complete
+		}, mine ? "Update sprint" : "Save sprint")), message ? h("p", {
+			role: message.alert ? "alert" : "status",
+			style: subtle
+		}, message.text) : null), h("div", {
+			className: "el-sprint-members",
+			style: stack
+		}, h("h3", { style: heading }, "Track members"), h("ul", { style: {
+			...stack,
+			gap: "var(--space-1, 0.25rem)",
+			margin: 0,
+			padding: 0,
+			listStyle: "none"
+		} }, track.members.map((member) => {
+			const issue = sprintIssueFor(track.issues, member.id, track.week);
+			return h("li", {
+				key: member.id,
+				"data-sprint-member": member.name,
+				style: subtle
+			}, member.name, " · ", issue ? issueLink(issue) : "not set yet");
+		}))));
+	}
+	/** The Sprint tab: each of the viewer's tracks, or what keeps them from showing. */
+	function SprintTab() {
+		const sprint = useSprint();
+		if (sprint.status === "error") return h("p", {
+			role: "alert",
+			style: subtle
+		}, sprint.error);
+		if (sprint.status !== "ready" || !sprint.viewer) return h("p", {
+			role: "status",
+			style: subtle
+		}, "Loading your sprint…");
+		const viewerId = sprint.viewer.id;
+		return h("div", {
+			className: "el-sprint",
+			style: {
+				...stack,
+				gap: "var(--space-6, 1.5rem)"
+			}
+		}, sprint.tracks.map((track) => h(TrackSprint, {
+			key: `${track.team.id}:${track.week}`,
+			track,
+			viewerId
+		})));
+	}
+	return {
+		SprintTab,
+		useSprint
+	};
+}
 // src/apply.ts
 function apply(ctx) {
 	announceVersion();
@@ -11356,7 +11894,9 @@ function apply(ctx) {
 	const issueDetail = createIssueDetail(rt, controls, keyForm);
 	const issueList = createIssueList(rt, controls);
 	const issueBoard = createIssueBoard(rt, controls);
-	const forYou = createForYou(rt, controls);
+	const sprintStore = createSprintStore(rt);
+	const sprint = createSprintUi(rt, sprintStore);
+	const forYou = createForYou(rt, controls, sprintStore);
 	const panels = readPanelUi(ctx);
 	const LinearPage = createLinearPage(rt, panels, {
 		controls,
@@ -11365,7 +11905,8 @@ function apply(ctx) {
 		issueList,
 		issueBoard,
 		forYou,
-		askAgent: createAgentPanel(rt, panels.canPanel)
+		askAgent: createAgentPanel(rt, panels.canPanel),
+		sprint
 	});
 	const quiet = createQuietChannels(rt);
 	registerPreviews(rt, quiet);
@@ -11378,7 +11919,7 @@ function apply(ctx) {
 		primary: true,
 		route: {
 			version: 1,
-			validate: (params) => linearIssueRoute(params) !== null
+			validate: (params) => linearIssueRoute(params) !== null || linearSprintRoute(params)
 		},
 		component: LinearPage
 	});
@@ -11426,4 +11967,4 @@ var inject = [
 	"conversation",
 	"settingsCards"
 ];
-export { AGENT_BETA_STORAGE, AGENT_STORAGE, AGENT_TAB, ARRIVAL_HIGHLIGHT_MS, BOARD_PREFS_STORAGE, BROWSE_ISSUE_LIMIT, CONFIRM_TIMEOUT_MS, FOR_YOU_LIMIT, FULL_REFRESH_MS, HISTORY_LIMIT, MAX_POSTED_TEXT, NOTICE_EXCERPT, PRIORITY_NAMES, SAVED_VIEWS_MAX, SAVED_VIEWS_MAX_CHARS, SAVED_VIEWS_STORAGE, SEARCH_CACHE_MS, SEARCH_DEBOUNCE_MS, SYNC_CHANGES_MAX, SYNC_INTERVAL_MS, VISIBLE_SYNC_MS, apply, applyIssueChanges, askedInText, boardColumns, boardScopeKey, browseConnection, browseRequest, caughtUpStates, changedSince, clearSavedViews, commentInput, commentQuestion, createIssueInput, createIssueQuestion, createKeychainClient, directMessageWith, foldSearchText, forYouAge, forYouChange, forYouChangeText, forYouSummary, formatSpan, highlightParts, inject, instantSearch, issueEvents, issueHandoffs, issueIdFromUrl, issueInView, issueJourney, linearIssueReferenceFromUrl, linearIssueRoute, linearMessageReferences, linearQuery, localAgents, moreFromLinear, moveQuestion, noticeExcerpt, noticeText, parseTeamToken, readAgentBeta, readAgentPrefs, readBoardPrefs, readIssueWork, readSavedViews, relayMinWidth, savedViewName, savedViewsOwner, syncedLabel, teamChoices, teamLabel, viewLabel, withLaneHidden, writeAgentBeta, writeAgentPrefs, writeBoardPrefs, writeSavedViews };
+export { AGENT_BETA_STORAGE, AGENT_STORAGE, AGENT_TAB, ARRIVAL_HIGHLIGHT_MS, BOARD_PREFS_STORAGE, BROWSE_ISSUE_LIMIT, CONFIRM_TIMEOUT_MS, FOR_YOU_LIMIT, FULL_REFRESH_MS, HISTORY_LIMIT, MAX_POSTED_TEXT, NOTICE_EXCERPT, PRIORITY_NAMES, SAVED_VIEWS_MAX, SAVED_VIEWS_MAX_CHARS, SAVED_VIEWS_STORAGE, SEARCH_CACHE_MS, SEARCH_DEBOUNCE_MS, SPRINT_REMINDER, SPRINT_SECTIONS, SPRINT_TRACKS, SYNC_CHANGES_MAX, SYNC_INTERVAL_MS, VISIBLE_SYNC_MS, apply, applyIssueChanges, askedInText, blockerChanges, blockerKeys, boardColumns, boardScopeKey, browseConnection, browseRequest, caughtUpStates, changedSince, clearSavedViews, commentInput, commentQuestion, createIssueInput, createIssueQuestion, createKeychainClient, directMessageWith, foldSearchText, forYouAge, forYouChange, forYouChangeText, forYouSummary, formatSpan, highlightParts, inject, instantSearch, issueEvents, issueHandoffs, issueIdFromUrl, issueInView, issueJourney, linearIssueReferenceFromUrl, linearIssueRoute, linearMessageReferences, linearQuery, linearSprintRoute, localAgents, moreFromLinear, moveQuestion, noticeExcerpt, noticeText, parseSprintDescription, parseTeamToken, previousWeek, readAgentBeta, readAgentPrefs, readBoardPrefs, readIssueWork, readSavedViews, relayMinWidth, savedViewName, savedViewsOwner, sprintDescription, sprintIssueFor, sprintTitle, sprintWeek, syncedLabel, teamChoices, teamLabel, viewLabel, withLaneHidden, writeAgentBeta, writeAgentPrefs, writeBoardPrefs, writeSavedViews };

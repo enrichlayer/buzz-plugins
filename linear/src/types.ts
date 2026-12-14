@@ -151,7 +151,27 @@ export interface UnselectedViewer {
   displayName: string;
 }
 
-/** Each query's `data`, by its name in QUERIES, MUTATIONS and AGENT_QUERIES. */
+/** A sprint issue (SprintWeek): its sections in `description`, and the issues blocking it (`blocks` inverse relations). */
+export interface SprintIssue {
+  id: string;
+  identifier: string;
+  title: string;
+  url: string;
+  description: string | null;
+  assignee: { id: string; name: string; displayName: string } | null;
+  inverseRelations: { nodes: { id: string; type: string; issue: { id: string; identifier: string } }[] };
+}
+
+/** A track team's week (SprintWeek): its cycle now, its members, and its sprint issues of this week and last. */
+export interface SprintWeekData {
+  team: (TeamSummary & {
+    activeCycle: { id: string; startsAt: string; endsAt: string } | null;
+    members: { nodes: { id: string; name: string; displayName: string; active: boolean }[] };
+  }) | null;
+  issues: { nodes: SprintIssue[] };
+}
+
+/** Each query's `data`, by its name in QUERIES, MUTATIONS, SPRINT_QUERIES and AGENT_QUERIES. */
 export interface QueryData {
   preview: { issue: IssuePreviewData | null };
   viewer: { viewer: { id: string } };
@@ -173,6 +193,13 @@ export interface QueryData {
   teamProjects: { team: { id: string; name: string; projects: CappedList<{ id: string; name: string; state: string }> } | null };
   activeUsers: { users: CappedList<{ id: string; name: string; displayName: string }> };
   teamKeys: { organization: { urlKey: string }; teams: { nodes: { key: string }[] } };
+  sprintViewer: { viewer: { id: string; name: string; displayName: string; teamMemberships: { nodes: { team: TeamSummary | null }[] } } };
+  sprintWeek: SprintWeekData;
+  sprintBlocker: { issue: { id: string; identifier: string } | null };
+  updateSprint: { issueUpdate: { success: boolean; issue: SprintIssue | null } };
+  createSprint: { issueCreate: { success: boolean; issue: SprintIssue | null } };
+  addBlocker: { issueRelationCreate: { success: boolean } };
+  removeBlocker: { issueRelationDelete: { success: boolean } };
 }
 
 /** A browse read: the viewer's assigned issues, one team's issues or a search (QUERIES' names). */

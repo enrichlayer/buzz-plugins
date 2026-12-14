@@ -17,11 +17,12 @@ import type { createIssueBoard } from "./issue-board";
 import type { createIssueDetail } from "./issue-detail";
 import type { createIssueList } from "./issue-list";
 import type { createKeyForm } from "./key-form";
-import { linearIssueRoute } from "./links";
+import { linearIssueRoute, linearSprintRoute } from "./links";
 import { QUERIES } from "./queries";
 import { rememberMorePages, useLinear, useServerSearch } from "./reads";
 import { useRelayConnection } from "./relay";
 import type { LinearRuntime } from "./runtime";
+import type { createSprintUi } from "./sprint-ui";
 import { loadSaved, storeSaved, syncSavedViews, useSavedViews } from "./saved-sync";
 import { savedViewName, syncedLabel, VISIBLE_SYNC_MS } from "./saved-views";
 import { BROWSE_ISSUE_LIMIT, browseConnection, browseRequest, instantSearch, moreFromLinear, parseTeamToken } from "./search";
@@ -59,6 +60,7 @@ type PageParts = {
   issueBoard: ReturnType<typeof createIssueBoard>;
   forYou: ReturnType<typeof createForYou>;
   askAgent: ReturnType<typeof createAgentPanel>;
+  sprint: ReturnType<typeof createSprintUi>;
 };
 
 export function createLinearPage(rt: LinearRuntime, { panelUi, canPanel }: ReturnType<typeof readPanelUi>, parts: PageParts) {
@@ -71,6 +73,7 @@ export function createLinearPage(rt: LinearRuntime, { panelUi, canPanel }: Retur
   const { IssueBoard } = parts.issueBoard;
   const { setForYou, SinceLastLooked, useSidebarCards, canSidebarCards, useShowSidebarPref, setShowSidebar } = parts.forYou;
   const { useAskAgent } = parts.askAgent;
+  const { SprintTab, useSprint } = parts.sprint;
 
   function LinearPage({ navigation }: LinearPageProps = {}) {
     const relayConnection = useRelayConnection(rt);
@@ -131,6 +134,14 @@ export function createLinearPage(rt: LinearRuntime, { panelUi, canPanel }: Retur
     const hideLane = (name: string) => updateBoardPrefs(withLaneHidden(boardPrefs, team, name, true));
     const showLanes = (names: string[]) => updateBoardPrefs(names.reduce((prefs, name) => withLaneHidden(prefs, team, name, false), boardPrefs));
     const [view, setView] = useState("list");
+    // The Sprint tab is there only for someone on a sprint track (sprint.ts); the reminder's link opens it.
+    const sprintState = useSprint();
+    const onTrack = sprintState.tracks.length > 0;
+    const sprintRoute = linearSprintRoute(navigation?.target?.route?.params);
+    useEffect(() => { if (sprintRoute) setView("sprint"); }, [sprintRoute, navigation?.target]);
+    // Someone on no track who follows a Sprint link gets the list once Linear has said so.
+    const showSprint = view === "sprint" && (onTrack || sprintState.status === "loading" || sprintState.status === "idle");
+    useEffect(() => { if (view === "sprint" && !showSprint) setView("list"); }, [view, showSprint]);
     const [includeClosed, setIncludeClosed] = useState(false);
     const resultHeading = useRef<HTMLHeadingElement>(null);
     const [overrides, setOverrides] = useState(new Map<string, Issue>());
@@ -424,6 +435,13 @@ export function createLinearPage(rt: LinearRuntime, { panelUi, canPanel }: Retur
       h("span", { style: styles.meta }, scopeMeta("Including completed and canceled.", "Open assignments only."),
         h(RefreshNote, { states: [state, workflowState], loading: pagesArriving, retry: () => { retry(); retryWorkflow(); } })),
       limitNote);
+    // List, Board, and Sprint for someone on a sprint track.
+    const viewSegments = h(
+      "div",
+      { role: "group", "aria-label": "Linear view", className: "el-segments" },
+      ...([["list", "List"], ["board", "Board"], ...(onTrack ? [["sprint", "Sprint"]] : [])] as const).map(([value, label]) =>
+        h("button", { key: value, type: "button", style: styles.button, "aria-pressed": view === value, onClick: () => setView(value) }, label)),
+    );
     const browse = h(
       "section",
       { ref: browsePage, tabIndex: -1, "data-el-linear": "", "data-linear-view": view, "data-el-page-stack": "", style: pageStyle, "aria-label": "Linear" },
@@ -432,7 +450,9 @@ export function createLinearPage(rt: LinearRuntime, { panelUi, canPanel }: Retur
       ),
       !key && h(KeyForm),
       key && connectionFailure ? h(ConnectionNotice, { message: connectionFailure, retry: retryIssues }) : null,
-      key
+      key && showSprint
+        ? h("div", { className: "el-browse-results" }, h("div", { className: "el-live-browse-controls" }, h("div", { className: "el-toolbar" }, viewSegments)), h(SprintTab))
+        : key
         ? h(
             "div",
             { className: "el-browse-results" },
@@ -491,12 +511,7 @@ export function createLinearPage(rt: LinearRuntime, { panelUi, canPanel }: Retur
                     }, icon("M4.5 4.5l7 7M11.5 4.5l-7 7"))
                   : null)),
               h("div", { className: "el-toolbar" },
-                h(
-                  "div",
-                  { role: "group", "aria-label": "Linear view", className: "el-segments" },
-                  h("button", { type: "button", style: styles.button, "aria-pressed": view === "list", onClick: () => setView("list") }, "List"),
-                  h("button", { type: "button", style: styles.button, "aria-pressed": view === "board", onClick: () => setView("board") }, "Board"),
-                ),
+                viewSegments,
                 viewMenu, agentButton)),
             // "For you" is a card in Buzz's sidebar; hosts without sidebar cards (or when hidden in Settings) show it here, on top of the list.
             view === "list" && !sidebarCardsShown && !searching && state.status === "ready" ? h(SinceLastLooked, { onOpen: openFromResults }) : null,

@@ -14,6 +14,7 @@ import { formatSpan } from "./journey";
 import { QUERIES } from "./queries";
 import type { QuietChannelRow, QuietChannels } from "./quiet-channels";
 import type { LinearRuntime } from "./runtime";
+import type { SprintStore } from "./sprint";
 import type { PluginSwitchProps, PluginTarget, SidebarCardBodyProps, SidebarSectionRow } from "./standard/host";
 import { fieldOf } from "./standard/json";
 import { readStored, readStoredJson, writeStored } from "./standard/storage";
@@ -25,7 +26,7 @@ import { errorText } from "./standard/errors";
  * last caught up and the states then, the last read's error, and a version for useSyncExternalStore. */
 type ForYouStore = { issues: Issue[] | null; lastSeen: string; baseline: CaughtUpStates | null; error: string; version: number };
 /** A row of the For you section on hosts without sidebar cards: an issue's, or the "N more in Linear" row. */
-type ForYouRow = SidebarSectionRow & { issue?: Issue };
+type ForYouRow = SidebarSectionRow & { issue?: Issue; sprint?: true };
 
 // "" when none is stored: its one caller replaces any empty value at once, as it replaced null.
 const readLastSeen = (): string => readStored(LAST_SEEN_STORAGE) ?? "";
@@ -42,6 +43,10 @@ const writeCaughtUpStates = (value: CaughtUpStates) => { writeStored(CAUGHT_UP_S
 const forYouDestination = (issue: Issue): PluginTarget => ({ version: 1, kind: "plugin", pluginId: PLUGIN_ID, pageId: PAGE_ID, params: { issue: issue.identifier, in: "panel" } });
 /** The Linear page itself: the key form, and every assigned issue. */
 const linearPageDestination: PluginTarget = { version: 1, kind: "plugin", pluginId: PLUGIN_ID, pageId: PAGE_ID };
+/** The Sprint tab, which the sprint reminder opens (links.ts, linearSprintRoute). */
+const sprintDestination: PluginTarget = { version: 1, kind: "plugin", pluginId: PLUGIN_ID, pageId: PAGE_ID, params: { view: "sprint" } };
+/** The reminder for someone on a sprint track whose sprint for this week is not in Linear yet (sprint.ts). */
+export const SPRINT_REMINDER = "Your sprint for this week isn’t set";
 const forYouAgo = (issue: { updatedAt: string }) => { const age = forYouAge(issue.updatedAt); return age === "now" ? "just now" : `${age} ago`; };
 /** The full story of a row, for its tooltip: "GRO-1449 Confirm … / Moved Backlog → In Progress · 58m ago". */
 const forYouTooltip = (issue: Issue, change: ForYouChange) => `${issue.identifier} ${issue.title}\n${forYouChangeText(issue, change)} · ${forYouAgo(issue)}`;
@@ -83,7 +88,7 @@ const summaryStyle: CSSProperties = {
 };
 
 /** The For you store, read from this device's storage now (the first visit records its baseline), and its views. */
-export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls) {
+export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls, sprint: SprintStore) {
   const { React, h } = rt;
   const { useEffect } = React;
   const forYou: ForYouStore = { issues: null, lastSeen: readLastSeen(), baseline: readCaughtUpStates(), error: "", version: 0 };
@@ -143,6 +148,23 @@ export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls) {
 
   /** The body of the "Linear · For you" card in Buzz's sidebar; Buzz draws the title, collapse and Mark all as seen. */
   function ForYouCard({ Row }: SidebarCardBodyProps) {
+    React.useSyncExternalStore(sprint.subscribe, sprint.version, sprint.version);
+    const key = useKey(rt);
+    useEffect(() => {
+      if (!key) return undefined;
+      void sprint.load();
+      const timer = setInterval(() => void sprint.load(true), FOR_YOU_REFRESH_MS);
+      return () => clearInterval(timer);
+    }, [key]);
+    // Above the changes, until this week's sprint is saved.
+    const reminder = key && sprint.unset()
+      ? h(Row, { key: "sprint", label: SPRINT_REMINDER, icon: rowIconSlot(linearMark(), { "aria-hidden": "true" }), destination: sprintDestination })
+      : null;
+    return h(React.Fragment, null, reminder, h(ForYouChanges, { Row }));
+  }
+
+  /** The card's changed issues, or what keeps them from showing. */
+  function ForYouChanges({ Row }: SidebarCardBodyProps) {
     React.useSyncExternalStore(subscribeForYou, forYouVersion, forYouVersion);
     const key = useKey(rt);
     useEffect(() => {
@@ -218,29 +240,32 @@ export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls) {
       }
       if (hasRegister<ForYouRow>(sections)) {
         let rows: ForYouRow[] = [];
-        let rowsVersion = -1;
+        let rowsVersion = "";
         sections.register({
           version: 1, id: "linear-for-you", title, icon, actions,
           rows: {
             snapshot() {
-              if (rowsVersion !== forYou.version) {
-                rowsVersion = forYou.version;
+              if (rowsVersion !== `${forYou.version}:${sprint.version()}`) {
+                rowsVersion = `${forYou.version}:${sprint.version()}`;
                 const changes = forYouChanges();
-                rows = changes.slice(0, FOR_YOU_LIMIT).map(({ issue }) => ({
+                const reminder: ForYouRow[] = sprint.unset() ? [{ id: "sprint", label: SPRINT_REMINDER, icon: rowIconSlot(linearMark(), { "aria-hidden": "true" }), sprint: true }] : [];
+                rows = [...reminder, ...changes.slice(0, FOR_YOU_LIMIT).map(({ issue }) => ({
                   id: issue.id, label: issue.title || issue.identifier, icon: forYouStateIcon(issue), status: forYouAge(issue.updatedAt), issue,
-                }));
+                }))];
                 if (changes.length > FOR_YOU_LIMIT) rows.push({ id: "more", label: `${changes.length - FOR_YOU_LIMIT} more in Linear`, icon: rowIconSlot(null, { "aria-hidden": "true" }) });
               }
               return rows;
             },
             subscribe(listener: () => void) {
               if (forYou.issues === null) void loadForYou();
-              const timer = setInterval(() => void loadForYou(), FOR_YOU_REFRESH_MS);
+              void sprint.load();
+              const timer = setInterval(() => { void loadForYou(); void sprint.load(true); }, FOR_YOU_REFRESH_MS);
               const off = subscribeForYou(listener);
-              return () => { clearInterval(timer); off(); };
+              const offSprint = sprint.subscribe(listener);
+              return () => { clearInterval(timer); off(); offSprint(); };
             },
           },
-          select: (row: ForYouRow) => (row.issue ? forYouDestination(row.issue) : linearPageDestination),
+          select: (row: ForYouRow) => (row.issue ? forYouDestination(row.issue) : row.sprint ? sprintDestination : linearPageDestination),
         });
         return true;
       }
