@@ -22,14 +22,17 @@ import { shortLink as namedLink } from "./standard/short-links";
  * Buzz's match order for each site's links: the lowest wins, a tie going to the lower contribution key
  * (`<plugin id>/<id>`). Linear and Intercom links are web links to Buzz, which draws them at order 100, and Enrich
  * Layer claims company websites at 50: the default band (0) wins. Buzz's own Links plugin claims gitlab.com at 0 and
- * wins a tie by its id (buzz.links before enrichlayer.unfurl), so GitLab links take -1.
+ * wins a tie by its id (buzz.links before enrichlayer.unfurl), so GitLab links take -1. GitHub links have no order:
+ * the standard names them for Standups' cards, and in messages they are Buzz's bundled GitHub plugin's.
  */
-const ORDER: Readonly<Record<LinkSite, number>> = { linear: 0, intercom: 0, gitlab: -1 };
+const ORDER: Readonly<Record<LinkSite, number | null>> = { linear: 0, intercom: 0, gitlab: -1, github: null };
 
-/** A link's short name, the site it names and Buzz's match order for it, or null for any other address. */
+/** A link's short name, the site it names and Buzz's match order for it, or null for any other address and for GitHub's. */
 export function shortLink(value: unknown): Readonly<{ site: LinkSite; name: string; order: number }> | null {
   const link = namedLink(value);
-  return link && { ...link, order: ORDER[link.site] };
+  if (!link) return null;
+  const order = ORDER[link.site];
+  return order === null ? null : { ...link, order };
 }
 
 /** The short name a link reads as, or null to keep Buzz's own rendering. */

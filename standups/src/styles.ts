@@ -260,8 +260,8 @@ a[data-el-standups-issue] { display: flex; flex-direction: column; }
 :root:root:root:root a[data-el-standups-issue] { gap: var(--space-half, .125rem); box-sizing: border-box; width: 32.5rem; max-width: 100%; min-width: 0px; margin-block: var(--space-half, .125rem); padding: var(--space-2, .5rem) var(--space-3, .75rem); border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); background: var(--affordance-subtle, #f5f5f6); color: var(--text-standard, #0f0f0f); text-decoration: none; overflow-wrap: anywhere; font-style: inherit; font-variant: inherit; font-weight: inherit; font-stretch: inherit; font-family: inherit; font-optical-sizing: inherit; font-size-adjust: inherit; font-kerning: inherit; font-feature-settings: inherit; font-variation-settings: inherit; font-language-override: inherit; font-size: var(--text-body-sm, .875rem); line-height: var(--text-body-sm--line-height, 1.4286); transition: background-color var(--duration-state, 150ms) var(--easing-state, ease); }
 `;
 
-// The mark before a Linear issue, Intercom conversation or GitLab merge request or issue link in a card's text, as
-// el-unfurl draws it before the same link in a message. The card hands Buzz's Markdown text, not elements, and Buzz
+// The mark before a Linear issue, Intercom conversation, GitLab merge request or issue, or GitHub link in a card's
+// text, as el-unfurl draws it before the same link in a message (GitHub's, as Buzz's GitHub plugin marks it there). The card hands Buzz's Markdown text, not elements, and Buzz
 // calls no plugin's link renderer there, so the mark is drawn by this sheet on Buzz's own anchor, chosen by its address:
 // the standard's mark (standard/link-marks.ts) as a mask filled with the link's colour. CSS reads an address by its
 // start and what it contains, which is close to the short names' own rule (standard/short-links.ts), not equal to it:
@@ -269,17 +269,19 @@ a[data-el-standups-issue] { display: flex; flex-direction: column; }
 //
 // These addresses are matched, never requested: each selector is built from its host, so the sheet holds no address
 // Block's audit would read as a network origin (rule block-undeclared-origin).
-/** A selector for the links under a host's path that contain `part`. */
-const addressed = (host: string, path: string, part: string) => `[href^="https://${host}${path}"][href*="${part}"]`;
+/** A selector for the links under a host's path that contain `part`, or for every link under it without one. */
+const addressed = (host: string, path: string, part?: string) => `[href^="https://${host}${path}"]` + (part ? `[href*="${part}"]` : "");
 const LINK_ADDRESSES: Readonly<Record<LinkSite, readonly string[]>> = {
   linear: [addressed("linear.app", "/", "/issue/")],
   intercom: ["app", "app.eu", "app.au"].map((region) => addressed(region + ".intercom.com", "/a/", "/conversation")),
   gitlab: ["merge_requests", "issues"].map((kind) => addressed("gitlab.com", "/", "/-/" + kind + "/")),
+  // A repository's address has no part to tell it by, so every github.com link carries the mark.
+  github: [addressed("github.com", "/")],
 };
 /** A mark's one path (24 by 24, even-odd) as an SVG image address for a mask. */
 const markImage = (path: string) =>
   `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='${path}'/%3E%3C/svg%3E")`;
-const SITES: readonly LinkSite[] = ["linear", "intercom", "gitlab"];
+const SITES: readonly LinkSite[] = ["linear", "intercom", "gitlab", "github"];
 const marked = (site: LinkSite) => LINK_ADDRESSES[site].map((address) => `.el-daily section a${address}::before`).join(", ");
 export const LINK_MARK_CSS = `
 ${SITES.map(marked).join(", ")} { content:""; display:inline-block; width:1em; height:1em; margin-right:calc(var(--space-half, .125rem) * 1.5); vertical-align:-0.125em; background:currentColor; -webkit-mask-position:center; mask-position:center; -webkit-mask-size:contain; mask-size:contain; -webkit-mask-repeat:no-repeat; mask-repeat:no-repeat; }

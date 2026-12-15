@@ -86,13 +86,14 @@ key.
 In a standup card, long links read as short names after their site's mark and still open the same page, as el-unfurl
 shows them in messages (the card draws them itself, with or without el-unfurl): a Linear issue link reads as its
 key (`https://linear.app/acme/issue/GRO-2993/fix-the-export` reads **GRO-2993**), an Intercom conversation link
-reads as **Intercom #** and the conversation's number, and a gitlab.com merge request or issue link reads as
-**group/project!12** or **group/project#7**. Intercom links on app.intercom.com, app.eu.intercom.com and
+reads as **Intercom #** and the conversation's number, a gitlab.com merge request or issue link reads as
+**group/project!12** or **group/project#7**, and a github.com link reads as **owner/repo** (a repository),
+**owner/repo#12** (a pull request or an issue) or **owner/repo@f35d345** (a commit). Intercom links on app.intercom.com, app.eu.intercom.com and
 app.au.intercom.com are read in these forms: `/a/inbox/<app>/inbox/conversation/<id>`, `/a/inbox/<app>/inbox/shared/all/conversation/<id>`
 (and the other inbox views, such as `/view/<n>/` and `/admin/<n>/`), `/a/apps/<app>/conversations/<id>` and
 `/a/apps/<app>/inbox/.../conversations/<id>`. This applies to a link pasted as a URL, written as `<url>`, or labelled
 with its own URL. A link you labelled yourself keeps your text, after the mark. A link in code, and other Linear,
-Intercom or GitLab pages (projects, documents, views, settings, searches, pipelines) keep their text. Only the card's display changes: the message is not edited,
+Intercom, GitLab or GitHub pages (projects, documents, views, settings, searches, pipelines, files) keep their text; any github.com link still carries GitHub's mark. Only the card's display changes: the message is not edited,
 and nothing is fetched.
 
 ## Settings
