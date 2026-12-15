@@ -168,7 +168,11 @@ test("gitlab.com merge requests read as group/project!n and issues as group/proj
 test("GitHub is left to Buzz, which already names repositories, pull requests, issues and commits", (t) => {
   const [link] = harness(t).registered.links;
   for (const url of ["https://github.com/acme/api", "https://github.com/acme/api/pull/12", "https://github.com/acme/api/issues/7",
-    "https://github.com/acme/api/commit/abc1234def"]) assert.equal(link.matches(url), false, url);
+    "https://github.com/acme/api/commit/abc1234def"]) {
+    assert.equal(link.matches(url), false, url);
+    // The standard names these for Standups' cards; el-unfurl draws none of them.
+    assert.equal(shortLinkName(url), null, url);
+  }
 });
 
 test("each short link reads as its name after its site's mark, in the link's colour, inside Buzz's anchor", async (t) => {

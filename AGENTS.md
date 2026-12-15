@@ -84,7 +84,9 @@ Build every plugin to work on its own at runtime too:
   standup card Standups links them, with the workspace and team keys Linear shares). The names
   and marks live once in the standard (`short-links`, `link-marks`). A plugin carries a copy only where Buzz never
   calls el-unfurl, and says so in a comment: a standup card (Buzz's Markdown in a plugin's own card calls no link
-  renderer) and Linear's key links (Linear makes that link itself). Do not move a site's short names or marks into
+  renderer) and Linear's key links (Linear makes that link itself). GitHub is the one site el-unfurl leaves alone in
+  messages, where Buzz's bundled GitHub plugin names its links; the standard names GitHub repositories, pull
+  requests, issues and commits for a standup card, which nothing else reaches. Do not move a site's short names or marks into
   the plugin that holds its account: Linear 1.11.0 did, and the owner reversed it the next day (2026-12-07).
 - **Disabling or updating a plugin never changes another's look or behaviour.** Styles are scoped to the plugin's own
   elements (el-buzz-theme is global by design and nothing may depend on it), and dispose removes only what the

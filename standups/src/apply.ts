@@ -94,7 +94,7 @@ export function apply(ctx: HostContext) {
     const title = "Linear issues";
     return h("div", { className: "el-daily", "data-el-standups": "", "data-el-plugin": "standups" }, h("article", { "aria-label": "Standup" },
       h("section", null, parts.map(({ title, lines }, i) => {
-        // Linear issue, Intercom conversation and GitLab links read as their short names (short-links.ts), after their
+        // Linear issue, Intercom conversation, GitLab and GitHub links read as their short names (short-links.ts), after their
         // site's mark (LINK_MARK_CSS); with Linear's team keys, typed issue keys are links too.
         const content = shortenLinks(lines.join("\n").trim().replace(/^• +/gm,"- "), teams && { ...teams, skip: linked });
         const blocked = isBlockersTitle(title) && content && !saysNoBlockers(content);

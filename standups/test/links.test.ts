@@ -1,6 +1,7 @@
 // Short link names in a standup card (src/short-links.ts), driven through the built plugin.js: Linear issue links read
-// as their key, Intercom conversation links as "Intercom #<id>" and gitlab.com merge request and issue links as
-// group/project!n and group/project#n, written as labelled links to the same URL in the Markdown the card hands Buzz's
+// as their key, Intercom conversation links as "Intercom #<id>", gitlab.com merge request and issue links as
+// group/project!n and group/project#n, and github.com repository, pull request, issue and commit links as owner/repo,
+// owner/repo#n and owner/repo@<sha>, written as labelled links to the same URL in the Markdown the card hands Buzz's
 // renderer, and the card's stylesheet draws each site's mark before them. The message, the Linear issues list and the check-in dialog are unchanged.
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
@@ -101,6 +102,17 @@ test("a gitlab.com merge request reads as group/project!n and an issue as group/
   await shows("Then <" + issue + ">", "Then [vertical-int/infrastructure#7](" + issue + ")");
 });
 
+test("a github.com repository, pull request, issue and commit read as owner/repo, owner/repo#n and owner/repo@sha", async () => {
+  const repo = "https://github.com/enrichlayer/skills";
+  const commit = repo + "/commit/F35D345b005aaa42d79b2b58ab7e7206465b51a3";
+  await shows("Published 48 skills " + repo, "Published 48 skills [enrichlayer/skills](" + repo + ")");
+  await shows("Published 48 skills " + commit + ".", "Published 48 skills [enrichlayer/skills@f35d345](" + commit + ").");
+  await shows("- Shipped " + repo + "/commit/f35d345", "- Shipped [enrichlayer/skills@f35d345](" + repo + "/commit/f35d345)");
+  await shows("Review " + repo + "/pull/12#issuecomment-9", "Review [enrichlayer/skills#12](" + repo + "/pull/12#issuecomment-9)");
+  await shows("Then <" + repo + "/issues/7/>", "Then [enrichlayer/skills#7](" + repo + "/issues/7/)");
+  await shows("See [the skills](" + repo + ")", "See [the skills](" + repo + ")");
+});
+
 test("the card's stylesheet draws each site's mark before its links in the card's text, in the link's colour", () => {
   const sheet = present(document.head.querySelector("style")).textContent ?? "";
   for (const address of [
@@ -110,14 +122,16 @@ test("the card's stylesheet draws each site's mark before its links in the card'
     '.el-daily section a[href^="https://app.au.intercom.com/a/"][href*="/conversation"]::before',
     '.el-daily section a[href^="https://gitlab.com/"][href*="/-/merge_requests/"]::before',
     '.el-daily section a[href^="https://gitlab.com/"][href*="/-/issues/"]::before',
+    '.el-daily section a[href^="https://github.com/"]::before',
   ]) assert.ok(sheet.includes(address), address);
+  assert.ok(!sheet.includes('[href*=""]'), "a selector for an empty part would match no link");
   // One mask per site, filled with the link's own colour; no image is fetched (the mark is in the sheet).
-  assert.equal(sheet.match(/ mask-image:url\("data:image\/svg\+xml,/g)?.length, 3);
+  assert.equal(sheet.match(/ mask-image:url\("data:image\/svg\+xml,/g)?.length, 4);
   assert.match(sheet, /::before \{ content:""; display:inline-block; width:1em; height:1em;[^}]*background:currentColor;/);
   assert.doesNotMatch(sheet, /\.el-daily (?:aside|\.el-ticket) a\[href\^=/, "the Linear issues list keeps its own look");
 });
 
-test("other Linear, Intercom and GitLab links, and other sites, keep their text", async () => {
+test("other Linear, Intercom, GitLab and GitHub links, and other sites, keep their text", async () => {
   for (const url of [
     "https://linear.app/acme/project/export-revamp-1a2b3c",
     "https://linear.app/acme/view/my-issues-9f8e",
@@ -133,6 +147,17 @@ test("other Linear, Intercom and GitLab links, and other sites, keep their text"
     "https://gitlab.com/vertical-int/plausible/-/pipelines/12",
     "https://gitlab.com/vertical-int/plausible/-/merge_requests/12/diffs",
     "https://gitlab.example.com/vertical-int/plausible/-/merge_requests/12",
+    "https://github.com/enrichlayer",
+    "https://github.com/orgs/enrichlayer",
+    "https://github.com/settings/tokens",
+    "https://github.com/enrichlayer/skills/pulls",
+    "https://github.com/enrichlayer/skills/pull/12/files",
+    "https://github.com/enrichlayer/skills/blob/main/README.md",
+    "https://github.com/enrichlayer/skills/commit/f35d34",
+    "https://github.com/enrichlayer/skills/commit/main",
+    "http://github.com/enrichlayer/skills",
+    "https://gist.github.com/enrichlayer/f35d345b005a",
+    "https://github.example.com/enrichlayer/skills/pull/12",
   ]) await shows("See " + url, "See " + url);
 });
 

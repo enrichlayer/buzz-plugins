@@ -1,10 +1,11 @@
 // Long links in a standup read as short names in its card, after their site's mark: a Linear issue link as its key
 // (GRO-2993), an Intercom conversation link as "Intercom #<id>", a gitlab.com merge request or issue link as
-// group/project!12 or group/project#7. Display only: the card hands Buzz's Markdown renderer the text with those
+// group/project!12 or group/project#7, and a github.com repository, pull request, issue or commit link as owner/repo,
+// owner/repo#12 or owner/repo@abc1234. Display only: the card hands Buzz's Markdown renderer the text with those
 // links written as labelled links to the same URL, so each is still Buzz's own link; the message is not changed and
 // nothing is fetched. A link the person labelled, and anything in code, is left as written.
 //
-// In messages this look is el-unfurl's. Buzz's Markdown in a card draws links through its own link component and
+// In messages this look is el-unfurl's (GitHub's links are named there by Buzz's bundled GitHub plugin). Buzz's Markdown in a card draws links through its own link component and
 // calls no plugin's link renderer (registerLink), so el-unfurl cannot draw here: the card uses the standard's copy of
 // the same names and marks (standard/short-links.ts, standard/link-marks.ts), and looks the same with el-unfurl off
 // (AGENTS.md, Each site's links). The marks are drawn by the card's stylesheet (LINK_MARK_CSS in styles.ts), since
@@ -77,7 +78,7 @@ function bareUrls(content: string, from: number, to: number): { start: number; u
 }
 
 /**
- * The Markdown a card draws: content with each Linear issue, Intercom conversation and GitLab link that reads as its URL
+ * The Markdown a card draws: content with each Linear issue, Intercom conversation, GitLab and GitHub link that reads as its URL
  * (a bare URL, a <url>, or a link labelled with its own URL) written as that link labelled with its short name. Links
  * labelled otherwise, link references, code spans and code blocks are kept as written.
  *
