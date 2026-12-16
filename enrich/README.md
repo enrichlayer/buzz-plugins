@@ -32,7 +32,9 @@ Settings is the gear beside the search field.
 - **Ask before my agent looks someone up** (on by default): your agent asks you in Buzz before it uses credits.
   People already in your history are answered without asking.
 - **Share lookups with my community** (on by default): your lookups are published to your Buzz community and you see
-  theirs. Emails, phone numbers and posts are never shared.
+  theirs. Emails, phone numbers and posts are never shared. Buzz 1.0.16 and later do not accept shared lookups: the
+  first one Buzz turns down is removed from its outbox, and that version of Enrich Layer shares no more there (the Team
+  view says so). Lookups and teammates' earlier shared lookups keep working.
 - **Skip these sites**: links to these sites and their subdomains get no [Enrich]. Built-in sites and your
   organization's are listed; switch one off to get [Enrich] there again, or add your own.
 - **Clear history**: removes your lookups from this computer. It does not remove what was shared.
@@ -72,6 +74,8 @@ It keeps these in this computer's Buzz storage:
   have them.
 - `enrichlayer.enrich.ask-agent.v1` and `enrichlayer.enrich.team-sharing.v1`: the two switches, once you change them.
 - `enrichlayer.enrich.view.v1`: which lookups the page lists.
+- `enrichlayer.enrich.share-refused.v1`: the Enrich Layer version whose shared lookups each community's Buzz turned
+  down, so that version shares no more there.
 - `enrichlayer.enrich.skip-sites.v1`: the sites you added to Skip these sites, and those you switched off (at most
   200 each).
 - `enrichlayer.plugin-version:enrichlayer.enrich`: its version, for a plugin manager your organization may run.

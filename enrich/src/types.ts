@@ -299,6 +299,8 @@ export interface TeamState {
   rows: TeamRow[];
   indexes: readonly RelayEventLike[];
   people: Map<string, TeamPerson>;
+  /** Whether this community's Buzz refused this version's shared lookups, so none is shared (team-sync.ts). */
+  shareRefused: boolean;
 }
 
 /** A bracket's lookup ([Enrich] under or after a message): running, then failed (Retry) or answered (View). */

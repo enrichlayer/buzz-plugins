@@ -259,7 +259,8 @@ export function createEnrichPage(rt: Runtime, hostView: HostView, sync: TeamSync
       showBy ? h("span", { className: "el-enrich-by" }, "Looked up by") : null,
       h("span", { className: "el-enrich-time" }, "Date"));
     const teamSection = h("section", { "aria-label": "Team lookups" },
-      caption(status || (teamSharing ? "Lookups you make are shared with your Buzz community, except Private ones." : "")),
+      caption(status || (!teamSharing ? "" : teamList.shareRefused ? "This version of Buzz does not accept shared lookups, so yours are not shared."
+        : "Lookups you make are shared with your Buzz community, except Private ones.")),
       kind === "companies"
         ? h("p", { className: "el-enrich-empty", "data-team-companies": "" }, "Companies aren't shared with your team. Yours are under Mine.")
         : teamList.rows.length
