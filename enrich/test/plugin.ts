@@ -23,7 +23,7 @@ export const { API_URL, COMPANY_RESOLVE_URL, COMPANY_URL, COMPANY_OPTIONAL_SECTI
   fitCompanyHistory, createCompanyHistory, creditText, durationText, formatDate, formatDay, dateRange, locationText,
   profileImage, profileSummary, postsNewestFirst, profileSections, agentProfile, timeAgo, dayOf,
   companyEmployeeCount, seriesPoints, companyProfileSummary, companyProfileSections, agentCompany, TEAM_KIND,
-  TEAM_LOOKUP_D, TEAM_INDEX_D, TEAM_EVENT_MAX_BYTES, teamProfile, lookupEvent, indexEvent, parseLookupEvent,
+  TEAM_LOOKUP_D, TEAM_INDEX_D, TEAM_D_PREFIX, TEAM_SHARE_REFUSED_STORAGE, isTeamEvent, TEAM_EVENT_MAX_BYTES, teamProfile, lookupEvent, indexEvent, parseLookupEvent,
   teamRows, teamCompanyProfile, companySummaryProfile, companyLookupEvent, parseCompanyLookupEvent, peopleFrom,
   SKIP_SITES_STORAGE, SKIP_SITES_MAX, SKIP_SITE_DEFAULTS, siteMatches, parseSiteInput, readSkipChoice, skipSiteList,
   isSkippedSite, offeredLinkKey, choiceWithSite, choiceWithoutSite, choiceWithSiteOn, ENRICH_CSS, apply, inject,

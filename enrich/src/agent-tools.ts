@@ -46,6 +46,7 @@ export function registerAgentTools(rt: Runtime, sync: TeamSync, people: PersonLo
   const companySource = (result: CompanyLookupResult) => agentSource(result, result.entry.profileAt ?? result.entry.at);
   function savedText(entry: Readonly<{ private?: boolean }>) {
     if (!readTeamSharing(storage)) return "saved to the owner's history only (team sharing is off)";
+    if (sync.sharingRefused()) return "saved to the owner's history only (their Buzz does not accept shared lookups)";
     return entry.private ? "saved to the owner's history only, private (not shared with their Buzz community)" : "saved to the owner's history and shared with their Buzz community";
   }
 

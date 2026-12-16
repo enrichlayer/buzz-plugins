@@ -4,9 +4,29 @@
 import type { CompanyEntry, IdentifierFields, LookupVia, PersonEntry, PersonProfile, RelayEventLike, SharedBy, TeamCompanyLookup, TeamHeld, TeamLookup, TeamPerson } from "./types";
 import type { RelayFilters, RelaySession, Runtime } from "./runtime";
 import { dayOf } from "./profile";
-import { readTeamSharing } from "./settings";
-import { TEAM_INDEX_D, TEAM_KIND, TEAM_LOOKUP_D, TEAM_READ_TIMEOUT_MS, companyLookupEvent, hex64, indexEvent, lookupEvent, parseCompanyLookupEvent, parseLookupEvent, peopleFrom, teamRows } from "./team";
+import { readTeamSharing, storageOrNone } from "./settings";
+import { readStoredJson, writeStored } from "./standard/storage";
+import { TEAM_INDEX_D, TEAM_KIND, TEAM_LOOKUP_D, TEAM_READ_TIMEOUT_MS, companyLookupEvent, hex64, indexEvent, isTeamEvent, lookupEvent, parseCompanyLookupEvent, parseLookupEvent, peopleFrom, teamRows } from "./team";
 import { within } from "./timing";
+
+/** Defined by plugin.js's generated version block (VERSIONING.md), which the build puts above this code. */
+declare const VERSION: string;
+
+/**
+ * The Enrich Layer version whose shared lookups each community refused, by relay scope (`origin:viewer`), as JSON:
+ * { [scope]: version }. Buzz 1.0.16 and later sign kind 30315 only as a `general` user status (validation.rs,
+ * valid_status), so every shared lookup fails with "Status rejected" and stays in Buzz's outbox, which refuses every
+ * send, the person's own messages too, at 256 outstanding (outbox.ts MAX_PENDING). Once refused, that version shares
+ * nothing more there; lookups and reading teammates' shared lookups go on.
+ */
+export const TEAM_SHARE_REFUSED_STORAGE = "enrichlayer.enrich.share-refused.v1";
+
+type Outbox = NonNullable<RelaySession["outbox"]>;
+type OutboxItem = ReturnType<Outbox["snapshot"]>[number];
+/** A send Buzz's outbox has given up on: failed, never confirmed, or refused by the relay. */
+const settledFailure = (item: OutboxItem) => item.delivery === "failed" || item.delivery === "unknown" || item.refused === true;
+/** A refusal a retry cannot change: the relay's (`refused`), or Buzz's signer turning the event down before it left. */
+const refusedSend = (item: OutboxItem) => item.refused === true || /(Status|Message) rejected/.test(item.error ?? "");
 
 /** A teammate's shared lookup that carries its full profile. */
 type TeamLookupWithProfile = TeamLookup & { profile: PersonProfile };
@@ -25,9 +45,95 @@ export function createTeamSync(rt: Runtime) {
     const session = rt.relaySession();
     return !session || (typeof session.readRemote !== "function" && typeof session.read !== "function") ? null : session;
   }
-  /** The outbox a lookup is shared through, or null while sharing is off, the lookup is `withheld` or the relay takes no team events. */
-  function sharingOutbox(outbox: RelaySession["outbox"] | undefined, withheld: boolean | undefined) {
-    return !readTeamSharing(storage) || withheld || typeof outbox?.send !== "function" || outbox.supports?.(TEAM_KIND) !== true ? null : outbox;
+  /**
+   * The outbox a lookup is shared through, or null while sharing is off, the lookup is `withheld`, the relay takes no
+   * team events or this community refused them (sharingRefused). Clears earlier failed shares first (clearFailedShares).
+   */
+  function sharingOutbox(outbox: RelaySession["outbox"] | undefined, withheld: boolean | undefined, scope: string) {
+    if (!readTeamSharing(storage) || withheld || typeof outbox?.send !== "function" || outbox.supports?.(TEAM_KIND) !== true) return null;
+    clearFailedShares(outbox, scope);
+    return sharingRefused(scope) ? null : outbox;
+  }
+
+  /** The relay scope (`origin:viewer`) shares are kept under, or "" when Buzz names none. */
+  function relayScope() {
+    try { const scope = rt.ctx.relay?.snapshot?.()?.scope; return typeof scope === "string" ? scope : ""; } catch { return ""; }
+  }
+  // Scopes that refused this version's shares in this window, beside TEAM_SHARE_REFUSED_STORAGE, so storage that is
+  // full or blocked cannot make every lookup send again.
+  const refusedScopes = new Set<string>();
+  /** Whether this community refused this version's shared lookups. */
+  function sharingRefused(scope = relayScope()) {
+    if (refusedScopes.has(scope)) return true;
+    const stored = readStoredJson(TEAM_SHARE_REFUSED_STORAGE, storageOrNone(storage));
+    return Boolean(scope) && typeof stored === "object" && stored !== null && Reflect.get(stored, scope) === VERSION;
+  }
+  function markSharingRefused(scope: string) {
+    refusedScopes.add(scope);
+    if (scope) {
+      const stored = readStoredJson(TEAM_SHARE_REFUSED_STORAGE, storageOrNone(storage));
+      writeStored(TEAM_SHARE_REFUSED_STORAGE, JSON.stringify({ ...(typeof stored === "object" && stored !== null ? stored : {}), [scope]: VERSION }), storageOrNone(storage));
+    }
+    if (!rt.team.shareRefused) rt.setTeam({ shareRefused: true });
+  }
+  /**
+   * Dismisses Enrich's own team events (isTeamEvent) that settled as failed, unconfirmed or refused from Buzz's outbox,
+   * and stops sharing in this scope when one was refused. Buzz keeps a failed send until someone dismisses it, and a
+   * shared lookup has no message row anyone could dismiss. Never anything else: a `general` status, another plugin's
+   * event or a chat message stays, and so does a send in flight. Returns how many; never throws.
+   */
+  function clearFailedShares(outbox: RelaySession["outbox"] | undefined, scope: string) {
+    let items: readonly OutboxItem[] = [];
+    try { items = outbox?.snapshot?.() ?? []; } catch { return 0; }
+    let cleared = 0;
+    for (const item of items) {
+      if (!item?.event || !isTeamEvent(item.event) || !settledFailure(item)) continue;
+      if (refusedSend(item)) markSharingRefused(scope);
+      try { Promise.resolve(outbox?.dismiss?.(item.event.id)).catch(() => {}); cleared++; } catch {}
+    }
+    return cleared;
+  }
+  /** Clears the share `id` from the outbox once it settles as failed (clearFailedShares); stops watching once it settles. */
+  function watchShare(outbox: Outbox, id: unknown, scope: string) {
+    if (typeof id !== "string" || typeof outbox.subscribe !== "function") return;
+    let stop = () => {};
+    let held = false;
+    const done = () => { stop(); rt.activation.signal.removeEventListener("abort", done); };
+    const check = () => {
+      let item: OutboxItem | undefined;
+      try { item = outbox.snapshot?.().find((entry) => entry?.event?.id === id); } catch {}
+      // The outbox lists outstanding sends only: one it held that is gone was confirmed or dismissed.
+      if (!item) { if (held) done(); return; }
+      held = true;
+      if (item.delivery === "accepted" || item.delivery === "seen") done();
+      else if (settledFailure(item)) { clearFailedShares(outbox, scope); done(); }
+    };
+    try { stop = outbox.subscribe(check); } catch { return; }
+    rt.activation.signal.addEventListener("abort", done);
+    check();
+  }
+  /** At start and whenever the community or sign-in changes: clears earlier failed shares and reads the refusal record. */
+  function clearOnConnect() {
+    const session = rt.relaySession();
+    const scope = relayScope();
+    if (session?.outbox) {
+      clearFailedShares(session.outbox, scope);
+      // Buzz loads its outbox from disk after connecting; what it held from earlier runs is listed once that is done.
+      try { Promise.resolve(session.outbox.ready?.()).then(() => clearFailedShares(session.outbox, scope), () => {}); } catch {}
+    }
+    const refused = sharingRefused(scope);
+    if (rt.team.shareRefused !== refused) rt.setTeam({ shareRefused: refused });
+  }
+  {
+    let connected: RelaySession | null = null;
+    const onRelay = () => {
+      const session = rt.relaySession();
+      if (session === connected) return;
+      connected = session;
+      clearOnConnect();
+    };
+    onRelay();
+    try { const stop = rt.ctx.relay?.subscribe?.(onRelay); if (typeof stop === "function") rt.activation.signal.addEventListener("abort", () => stop()); } catch {}
   }
 
   /** Buzz names and pictures for these authors, cached for the session. Never throws. */
@@ -103,12 +209,13 @@ export function createTeamSync(rt: Runtime) {
   async function publishLookup(entry: PersonEntry, via: LookupVia) {
     const session = rt.relaySession();
     const relayOutbox = session?.outbox;
+    const scope = relayScope();
     try {
-      const outbox = sharingOutbox(relayOutbox, entry.private);
+      const outbox = sharingOutbox(relayOutbox, entry.private, scope);
       if (!outbox) return false;
-      await outbox.send(lookupEvent(entry, via));
+      watchShare(outbox, await outbox.send(lookupEvent(entry, via)), scope);
       const index = indexEvent(history.list().filter((item): item is PersonEntry => Boolean(item.profile) && !item.private));
-      await outbox.send(index);
+      watchShare(outbox, await outbox.send(index), scope);
       // The Team list shows this lookup at once, without waiting for a new read.
       const viewer = session?.viewer;
       if (rt.team.state === "ready" && hex64(viewer)) {
@@ -123,12 +230,13 @@ export function createTeamSync(rt: Runtime) {
   /** Shares one company profile with the community unless it is private or sharing is off. Never throws. */
   async function publishCompany(entry: CompanyEntry, via: LookupVia) {
     const relayOutbox = rt.relaySession()?.outbox;
+    const scope = relayScope();
     try {
-      const outbox = sharingOutbox(relayOutbox, entry.private || !entry.profile);
+      const outbox = sharingOutbox(relayOutbox, entry.private || !entry.profile, scope);
       if (!outbox) return false;
       const input = companyLookupEvent(entry, via);
       if (!input) return false;
-      await outbox.send(input);
+      watchShare(outbox, await outbox.send(input), scope);
       return true;
     } catch { return false; }
   }
@@ -141,5 +249,5 @@ export function createTeamSync(rt: Runtime) {
     return name === "You" ? `From your lookup · ${dayOf(result.by.at)}` : `From ${name}'s lookup · ${dayOf(result.by.at)}`;
   }
 
-  return { readPeople, personName, personPicture, readTeam, findTeamLookup, findTeamCompany, publishLookup, publishCompany, sourceNote };
+  return { readPeople, personName, personPicture, readTeam, findTeamLookup, findTeamCompany, publishLookup, publishCompany, sourceNote, sharingRefused };
 }

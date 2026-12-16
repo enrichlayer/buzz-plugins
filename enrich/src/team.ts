@@ -27,6 +27,8 @@ import { profileSummary, str } from "./profile";
 export const TEAM_KIND = 30315;
 export const TEAM_LOOKUP_D = "enrichlayer.enrich/lookup:";
 export const TEAM_INDEX_D = "enrichlayer.enrich/lookups";
+/** What every d tag Enrich shares under starts with (TEAM_LOOKUP_D, TEAM_INDEX_D), which tells its own team events from other kind TEAM_KIND events, such as a person's `general` status. */
+export const TEAM_D_PREFIX = "enrichlayer.enrich/";
 /** Largest event Enrich sends: under Buzz's 32 KiB outbox limit, with room for the event's other fields. */
 export const TEAM_EVENT_MAX_BYTES = 30_000;
 /** Longest a search waits for the team's shared copy before asking Enrich Layer. */
@@ -97,6 +99,11 @@ export function indexEvent(entries: readonly PersonEntry[]): OutboxInput {
 
 /** An event's d tag value (its first ["d", value] tag), or undefined. */
 const dTag = (event: RelayEventLike | null | undefined): unknown => list(event?.tags).map(list).find((tag) => tag[0] === "d")?.[1];
+/** Whether an event is one of Enrich's own team events: kind TEAM_KIND with a d tag under TEAM_D_PREFIX. */
+export function isTeamEvent(event: RelayEventLike | null | undefined) {
+  const d = dTag(event);
+  return event?.kind === TEAM_KIND && typeof d === "string" && d.startsWith(TEAM_D_PREFIX);
+}
 /** A shared lookup as an event's JSON holds it: a person's identifier fields and when, checked one by one. */
 type SharedItem = JsonRecord & IdentifierFields & { at: number };
 const validItem = (item: unknown): item is SharedItem => isObject(item) && typeof item.key === "string" && /^(profile|email):./.test(item.key)
