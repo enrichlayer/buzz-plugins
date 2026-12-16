@@ -200,12 +200,14 @@ export function confirmSend(outbox: Outbox, input: EventInput, timeoutMs = REPOR
     let id: string | undefined;
     const receipts = new Set<string>();
     const cleanups: (() => void)[] = [];
+    let refused = false;
     const finish = (error?: unknown) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       for (const stop of cleanups.splice(0)) { try { stop(); } catch {} }
-      if (error) reject(Object.assign(error instanceof Error ? error : new Error(String(error)), { eventId: id }));
+      // refused: the relay turned the event down (the outbox's own flag), which a retry cannot change.
+      if (error) reject(Object.assign(error instanceof Error ? error : new Error(String(error)), { eventId: id, ...(refused ? { refused: true } : {}) }));
       else resolve(id);
     };
     let pending = false;
@@ -218,7 +220,7 @@ export function confirmSend(outbox: Outbox, input: EventInput, timeoutMs = REPOR
       if (!item) { if (pending) finish(); return; }
       pending = true;
       if (item.delivery === "accepted" || item.delivery === "seen") finish();
-      else if (item.delivery === "failed" || item.delivery === "unknown" || item.refused) finish(new Error(item.error || "The relay did not accept the status report"));
+      else if (item.delivery === "failed" || item.delivery === "unknown" || item.refused) { refused = item.refused === true; finish(new Error(item.error || "The relay did not accept the status report")); }
     };
     const timer = setTimeout(() => finish(new Error("Timed out waiting for the relay")), timeoutMs);
     try {
@@ -230,6 +232,28 @@ export function confirmSend(outbox: Outbox, input: EventInput, timeoutMs = REPOR
       finish(error);
     }
   });
+}
+
+/**
+ * Removes this person's team status reports that the relay refused or never confirmed from Buzz's outbox, and returns
+ * how many. Buzz keeps a failed send until someone retries or dismisses it, and refuses every new send, the person's
+ * own messages included, once 256 are outstanding (outbox.ts MAX_PENDING; "Too many outstanding operations"). A
+ * report has no message row anyone could dismiss, so the reporter does. Only reports (STATUS_KIND with the
+ * STATUS_D tag) that have settled as failed, unconfirmed or refused; a send in flight stays. Never throws.
+ */
+export function clearStaleReports(outbox: Outbox | undefined, kind: number, d: string): number {
+  let items: ReturnType<Outbox["snapshot"]> = [];
+  try { items = outbox?.snapshot?.() ?? []; } catch { return 0; }
+  const dismiss = (outbox as { dismiss?: (id: string) => Promise<void> } | undefined)?.dismiss;
+  if (typeof dismiss !== "function") return 0;
+  let cleared = 0;
+  for (const item of items) {
+    const event = item?.event;
+    const ours = event?.kind === kind && Array.isArray(event.tags) && event.tags.some((tag) => tag?.[0] === "d" && tag[1] === d);
+    if (!ours || !(item.delivery === "failed" || item.delivery === "unknown" || item.refused)) continue;
+    try { void dismiss.call(outbox, event.id).catch(() => {}); cleared++; } catch {}
+  }
+  return cleared;
 }
 
 /**
@@ -259,7 +283,10 @@ export async function publishNotPeople(session: RelaySession | undefined, input:
     await confirmSend(outbox, input);
     return "";
   } catch (error) {
-    return (await landedAnyway(session, viewer, error, input.content)) ? "" : `The relay did not take the change: ${errText(error)}`;
+    if (await landedAnyway(session, viewer, error, input.content)) return "";
+    // The failed list must not stay in Buzz's outbox (clearStaleReports).
+    clearStaleReports(outbox, STATUS_KIND, NOT_PEOPLE_D);
+    return `The relay did not take the change: ${errText(error)}`;
   }
 }
 

@@ -13,10 +13,12 @@ import { errText } from "./diagnostics";
 import { LINEAR_KEY, nextLinearSeen, readLinearSeen, writeLinearSeen } from "./linear";
 import { MOBILE_KEY, MOBILE_LEASE_KIND, MOBILE_READ_GAP_MS, MOBILE_READ_LIMIT, MOBILE_READ_TIMEOUT_MS, mobileLeaseSummary, nextMobileSeen, readMobileSeen, writeMobileSeen } from "./mobile";
 import { buildStatusPayload } from "./payload";
-import { confirmSend, landedAnyway, readConfirmed } from "./report";
+import { clearStaleReports, confirmSend, landedAnyway, readConfirmed } from "./report";
 import { service } from "./runtime";
 import { readStored, writeStored } from "./standard/storage";
-import { REPORT_DEBOUNCE_MS, REPORT_KEY, STATUS_D, STATUS_KIND, isHex } from "./status-report";
+import { REPORT_DEBOUNCE_MS, REPORT_KEY, REPORT_REFUSED_KEY, STATUS_D, STATUS_KIND, isHex } from "./status-report";
+
+declare const VERSION: string;
 
 /** The reporter's last outcome and mobile read, for Diagnostics. */
 export interface StatusReporter {
@@ -24,6 +26,10 @@ export interface StatusReporter {
   /** The last read of this person's push leases (readMobile), null before one. */
   readonly mobileRead: MobileReadRecord | null;
 }
+
+/** Whether a send failed because the relay refused it (Buzz's outbox: refused, or the relay's "Status rejected"). */
+const refusedError = (error: unknown) =>
+  (typeof error === "object" && error !== null && "refused" in error && error.refused === true) || /^Status rejected/.test(errText(error));
 
 export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: SilentUpdates, buzz: BuzzServices): StatusReporter {
   const { ctx, validRows } = hub;
@@ -37,10 +43,15 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
     const outbox = session?.outbox;
     const viewer = session?.viewer;
     if (!session || typeof outbox?.send !== "function" || !isHex(viewer)) return setReport("no relay session");
+    // Before anything is sent: earlier reports the relay refused must not fill Buzz's outbox (clearStaleReports).
+    clearStaleReports(outbox, STATUS_KIND, STATUS_D);
     let supported = false;
     try { supported = outbox.supports?.(STATUS_KIND) === true; } catch {}
     if (!supported) return setReport("unsupported", 0, `outbox does not accept kind ${STATUS_KIND}`);
     const scope = `${isHex(session.relayAuthor) ? session.relayAuthor : "relay"}:${viewer}`;
+    // A relay that refused this EL Hub's report refuses every later one: none is sent again until EL Hub updates.
+    const refusedBy = readRefused(scope);
+    if (refusedBy === VERSION) return setReport("refused", 0, "the relay refuses team status reports; none is sent until EL Hub updates");
     const mobileSeen = await readMobile(session, viewer);
     const now = Date.now();
     refresh();
@@ -57,7 +68,12 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
       await confirmSend(outbox, input);
     } catch (error) {
       // As coding/plugin.js does: a send whose confirmation was lost may still have landed. Look it up once.
-      if (!(await landedAnyway(session, viewer, error, input.content))) return setReport("failed", now, errText(error));
+      if (!(await landedAnyway(session, viewer, error, input.content))) {
+        // The failed send is removed at once, and a refusal stops reporting (see above).
+        clearStaleReports(outbox, STATUS_KIND, STATUS_D);
+        if (refusedError(error)) writeRefused(scope, VERSION);
+        return setReport(refusedError(error) ? "refused" : "failed", now, errText(error));
+      }
     }
     writeStored(REPORT_KEY, writeLastReport(raw, scope, key, now));
     setReport("sent", now);
@@ -76,6 +92,20 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
     const seen = nextLinearSeen(kept, readObservations(scope, now).linear);
     if (seen && seen !== kept) writeStored(LINEAR_KEY, writeLinearSeen(raw, scope, seen));
     return seen;
+  }
+  /** The EL Hub version whose report the relay refused in this community and identity, or null. */
+  function readRefused(scope: string): string | null {
+    try {
+      const map: unknown = JSON.parse(readStored(REPORT_REFUSED_KEY) ?? "{}");
+      const value = map && typeof map === "object" ? (map as Record<string, unknown>)[scope] : null;
+      return typeof value === "string" ? value : null;
+    } catch { return null; }
+  }
+  function writeRefused(scope: string, version: string) {
+    let map: Record<string, unknown> = {};
+    try { const read: unknown = JSON.parse(readStored(REPORT_REFUSED_KEY) ?? "{}"); if (read && typeof read === "object") map = { ...read }; } catch {}
+    map[scope] = version;
+    writeStored(REPORT_REFUSED_KEY, JSON.stringify(map));
   }
   let mobileRead: MobileReadRecord | null = null;
   async function readMobile(session: RelaySession, viewer: string) {

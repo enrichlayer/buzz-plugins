@@ -25,7 +25,7 @@ export { LINEAR_STATES, LINEAR_NO_KEY_SUMMARY, parseLinearEntry, linearStateOf, 
 export { parseBuzzEntry, silentBuzz, reportKey, publishDue, readLastReport, writeLastReport, parsePluginEntry, parseStatusEvent, latestReports, parseRoster, parseArchived } from "./buzz-entry";
 export { NOT_PEOPLE_D, buildNotPeoplePayload, notPeopleEventInput, parseNotPeopleEvent, rosterAdmins, resolveNotPeople, nextNotPeopleList, PROFILE_KIND, AGENT_PROFILE_KIND, MANAGED_AGENT_KIND, CHANNEL_MEMBERS_KIND, hasOwnerAttestation, parseProfiles, detectBots } from "./people";
 export { reportRowState, PLUGIN_MARKS, versionNote, pluginMark, PERSON_STATUS, personStatus, statusTitle, unsupportedBuzzDetail, statusCounts, statusLine, NO_REPORT_DETAIL, OLD_HUB_DETAIL, ALL_SET_DETAIL, personDetails, buildTeamRows, NO_PROFILE_LABEL, isOldHub, OLD_HUB_LABEL, OLD_HUB_HINT, teamStatusLine, teamSummary, mergeTeamRows, applyStatusEvents, newestReportAt, lastUpdateCell, teamStatusModel, hideAgentsChange, notPeopleChange } from "./team-status";
-export { REPORT_GROUPS, groupTeam, formatTeamReport, confirmSend, publishNotPeople, loadTeam, TEAM_TOOL_NAME, TEAM_TOOL, hubToolError, teamStatusTool, registerHubAgentTools } from "./report";
+export { REPORT_GROUPS, groupTeam, formatTeamReport, confirmSend, clearStaleReports, publishNotPeople, loadTeam, TEAM_TOOL_NAME, TEAM_TOOL, hubToolError, teamStatusTool, registerHubAgentTools } from "./report";
 export { ageText } from "./format";
 export { READINESS_KEY, observationAge, parseObservation, readinessChecks, readinessSummary, communityHost, SETUP_REPORT_MAX, setupReportText } from "./readiness";
 export { directoryRows, joinedChannelIds } from "./channels";
