@@ -11,12 +11,40 @@ const shared = readFileSync(new URL("../../shared/buzz-components.css", import.m
 
 test("each selector keeps its :root boost and specificity, and matches only at or under the root", () => {
   const css = `/* a { b } "c" */\n:root:root:root [data-el-page-header] > h1,\n:root:root:root :is(a,button)[data-el-action] { color: red; }\n[data-el-badge] { content: "}{"; }\n`;
-  assert.equal(scopeCss(css, root), `/* a { b } "c" */\n:root:root:root :is([data-el-page-header] > h1)${within},\n:root:root:root :is(:is(a,button)[data-el-action])${within} { color: red; }\n:is([data-el-badge])${within} { content: "}{"; }\n`);
+  assert.equal(scopeCss(css, root), `/* a { b } "c" */\n:root:root:root [data-el-page-header] > h1${within},\n:root:root:root :is(a,button)[data-el-action]${within} { color: red; }\n[data-el-badge]${within} { content: "}{"; }\n`);
 });
 
-test("a pseudo-element stays outside :is(), which cannot hold one", () => {
+test("a pseudo-element stays last, after the condition on its element", () => {
   assert.equal(scopeCss("[data-el-action]:disabled::before { x: 1; }\na:after { y: 2; }\n::selection { z: 3; }", root),
-    `:is([data-el-action]:disabled)${within}::before { x: 1; }\n:is(a)${within}:after { y: 2; }\n${within}::selection { z: 3; }`);
+    `[data-el-action]:disabled${within}::before { x: 1; }\na${within}:after { y: 2; }\n${within}::selection { z: 3; }`);
+});
+
+// WebKit files a rule under an id, class, attribute or tag of its selector's last compound, and tries one with none
+// on every element of the app whenever it works out styles. `:is(S):where(R, R *)` hid S's from it.
+test("the condition joins the selector's own last compound, so a browser can still file the rule by it", () => {
+  const dom = new JSDOM("<main></main>");
+  const { document } = dom.window;
+  const rules = (sheet) => [...sheet.cssRules].flatMap((rule) => rule.cssRules && !rule.selectorText ? rules(rule) : rule.selectorText ? [rule.selectorText] : []);
+  /** text cut at each character of `at` that is outside brackets and parentheses. */
+  const cut = (text, at) => {
+    const parts = [""];
+    let depth = 0;
+    for (const c of text) {
+      if (c === "(" || c === "[") depth++;
+      else if (c === ")" || c === "]") depth--;
+      if (depth === 0 && at.includes(c)) parts.push(""); else parts[parts.length - 1] += c;
+    }
+    return parts;
+  };
+  const selectors = (css) => { const style = document.createElement("style"); style.textContent = css; document.head.append(style); return rules(style.sheet).flatMap((list) => cut(list, ",")); };
+  /** Whether the last compound starts with a tag, id, class or attribute. */
+  const filed = (selector) => /^(?:[a-z#.]|\[)/i.test(cut(selector.trim(), " >+~").at(-1));
+  const before = selectors(shared), after = selectors(scopeCss(shared, root));
+  assert.equal(after.length, before.length);
+  assert.ok(before.filter(filed).length > 50, "the shared sheet has selectors to file");
+  for (const [i, selector] of before.entries()) if (filed(selector)) assert.ok(filed(after[i]), `${after[i].trim()} lost its key`);
+  assert.equal(scopeCss("a /* note */ { x: 1; }", root), `:is(a /* note */)${within} { x: 1; }`, "a trailing comment is no part of the compound");
+  dom.window.close();
 });
 
 test("group rules are scoped inside, keyframes get the root's own name, and @font-face and :root tokens stay correct", () => {
@@ -24,7 +52,7 @@ test("group rules are scoped inside, keyframes get the root's own name, and @fon
   const out = scopeCss(css, root);
   const name = /@keyframes (spin--[0-9a-f]{8}) /.exec(out)?.[1];
   assert.ok(name, out);
-  assert.equal(out, `${root} { --el-gap: 4px; }\n@font-face { font-family: X; src: url("x{.woff"); }\n@media (hover:hover) { @supports (display:grid) { :is([data-el-card]:hover)${within} { a: b; } } }\n@keyframes ${name} { to { transform: rotate(1turn); } }\n:is([data-el-action])${within}::before { animation: ${name} 1s linear infinite; animation-name: ${name}; }\n`);
+  assert.equal(out, `${root} { --el-gap: 4px; }\n@font-face { font-family: X; src: url("x{.woff"); }\n@media (hover:hover) { @supports (display:grid) { [data-el-card]:hover${within} { a: b; } } }\n@keyframes ${name} { to { transform: rotate(1turn); } }\n[data-el-action]${within}::before { animation: ${name} 1s linear infinite; animation-name: ${name}; }\n`);
   assert.notEqual(name, /@keyframes (spin--[0-9a-f]{8}) /.exec(scopeCss(css, '[data-el-plugin="other"]'))?.[1], "each root its own keyframes");
 });
 

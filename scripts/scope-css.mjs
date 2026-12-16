@@ -2,9 +2,12 @@
 // ("buzzComponentsRoot"; docs/adopting-the-standard.md): `npm run sync` writes its copy of shared/buzz-components.css
 // through scopeCss, so the shared component rules style only that plugin's root and what is inside it.
 //
-// Each selector S of a style rule becomes `<P>:is(S'):where(R, R *)<pseudo-element>`: P is S's leading `:root:root:root`
-// boost (kept, so specificity is the source's: :where adds none), S' the rest, and a trailing pseudo-element stays
-// outside :is(), which cannot hold one. A bare `:root` rule (custom properties) is set on R instead. Group rules
+// Each selector S of a style rule becomes `S:where(R, R *)<pseudo-element>`: the condition is added to S's own last
+// compound, so S keeps its `:root:root:root` boost and its specificity (:where adds none), and a trailing pseudo-element
+// stays after it. It is not written `:is(S):where(R, R *)`: WebKit, which Buzz runs in, finds the rules to try on an
+// element by an id, class, attribute or tag in a selector's last compound, and one with only pseudo-classes there is
+// tried on every element in the app each time styles are worked out (ten plugins' copies made that 3.5 times slower).
+// A bare `:root` rule (custom properties) is set on R instead. Group rules
 // (@media, @container, @supports, @layer) are scoped inside; @keyframes get a name of their own, `<name>--<hash of R>`,
 // and the animations in the sheet use it; @font-face and other at-rules are kept as they are, as are comments. Rules
 // nested inside a style rule are relative to it, so they are scoped with it.
@@ -103,7 +106,9 @@ function scopeSelector(selector, root) {
   const prefix = boost ? `${boost[1]} ` : "";
   const [base, pseudo] = splitPseudoElement(boost ? text.slice(boost[0].length) : text);
   const within = `:where(${root}, ${root} *)`;
-  return `${prefix}${base.trim() ? `:is(${base.trim()})` : ""}${within}${pseudo}`;
+  const subject = base.trim();
+  // A comment is no part of a compound: after a space it would leave `within` a descendant of the subject.
+  return `${prefix}${subject.endsWith("*/") ? `:is(${subject})` : subject}${within}${pseudo}`;
 }
 
 /** A selector list scoped to root, keeping the line breaks and indentation between its selectors. */
