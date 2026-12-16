@@ -170,7 +170,7 @@ export function createRuntime(ctx: Context): Runtime {
     keyChanges,
     settingsChanges,
     companySearchChanges,
-    team: { state: "idle", rows: [], indexes: [], people: new Map() },
+    team: { state: "idle", rows: [], indexes: [], people: new Map(), shareRefused: false },
     setTeam: (next) => { rt.team = { ...rt.team, ...next }; teamChanges.notify(); },
     privateMode: false,
     saveSetting(key, value) {

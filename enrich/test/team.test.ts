@@ -9,7 +9,7 @@ import { act } from "react";
 import {
   apply, COMPANY_HISTORY_STORAGE, ENRICH_CSS, HISTORY_STORAGE, KEY_STORAGE, VIEW_STORAGE, TEAM_KIND, TEAM_LOOKUP_D, TEAM_INDEX_D, TEAM_EVENT_MAX_BYTES,
   lookupEvent, indexEvent, teamRows, parseLookupEvent, teamProfile, dayOf,
-  ASK_AGENT_STORAGE, TEAM_SHARING_STORAGE,
+  ASK_AGENT_STORAGE, TEAM_SHARING_STORAGE, TEAM_SHARE_REFUSED_STORAGE, TEAM_D_PREFIX, isTeamEvent, VERSION,
 } from "./plugin.ts";
 import { anchorElement, detailsElement, host, htmlElement, listed, parsed, present } from "./support.ts";
 import type { PanelWorkspaceProps } from "../src/standard/host.ts";
@@ -1043,6 +1043,135 @@ test("page: one column set in every view and filter (Icon | Name | Type | Title 
     assert.match(block("40rem"), /> \.el-enrich-type \{ display: block; \}/);
     assert.match(block("40rem"), /\[data-view=mine\] :is\(\.el-enrich-list-head, \.el-enrich-item\) \{ grid-template-columns: 1\.5rem minmax\(0, 1\.2fr\) 5\.5rem minmax\(0, 2fr\) 6\.5rem; \}/);
     assert.doesNotMatch(css, /min-width: 48rem\) \{\n  \[data-el-enrich\] :is\(\.el-enrich-list-head/, "no wider breakpoint adds columns");
+    await act(async () => root.unmount());
+  } finally {
+    restore();
+  }
+});
+
+// Buzz 1.0.16 and later sign kind 30315 only as a NIP-38 `general` status (src-tauri/src/relay/validation.rs,
+// valid_status: "Status rejected"), and keep each failed send in their outbox, refusing every send at 256 outstanding
+// (src/features/relay/outbox.ts, MAX_PENDING). These fakes do the same, as far as sharing reads them.
+type OutboxItem = { event: OutboxInput & { id: string }; delivery: "sending" | "accepted" | "unknown" | "failed" | "seen"; error?: string; refused?: true };
+const outboxItem = (id: string, kind: number, d: string, delivery: OutboxItem["delivery"], error?: string): OutboxItem =>
+  ({ event: { id, kind, tags: [["d", d]], content: "{}" }, delivery, ...(error ? { error } : {}) });
+/**
+ * Buzz's outbox over fakeRelay: a send is listed as "sending", then the signer settles it on the next turn: failed with
+ * "Status rejected" when `refuse` says so, else accepted (and gone). `held` is what it loaded from earlier runs, listed
+ * once ready() resolves.
+ */
+function buzzOutbox(relay: ReturnType<typeof fakeRelay>, { refuse = (input: OutboxInput) => input.kind === TEAM_KIND && dOf(input) !== "general", error = "Status rejected", held = [] as OutboxItem[] } = {}) {
+  const items: OutboxItem[] = [];
+  const listeners = new Set<() => void>();
+  const dismissed: string[] = [];
+  const notify = () => { for (const listener of [...listeners]) listener(); };
+  let next = 0;
+  Object.assign(relay.session.outbox, {
+    send(input: OutboxInput) {
+      const id = `out-${next++}`;
+      relay.sent.push(input);
+      items.push({ event: { ...input, id }, delivery: "sending" });
+      setTimeout(() => {
+        const at = items.findIndex((item) => item.event.id === id);
+        if (at < 0) return;
+        if (refuse(input)) items[at] = { ...present(items[at]), delivery: "failed", error };
+        else items.splice(at, 1);
+        notify();
+      }, 0);
+      return id;
+    },
+    snapshot: () => [...items],
+    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    async dismiss(id: string) {
+      dismissed.push(id);
+      const at = items.findIndex((item) => item.event.id === id);
+      if (at >= 0) items.splice(at, 1);
+      notify();
+    },
+    async ready() { await Promise.resolve(); items.unshift(...held); notify(); },
+  });
+  return { items, dismissed, listeners };
+}
+const settle = () => new Promise((r) => setTimeout(r, 5));
+
+test("team: a shared lookup Buzz refuses (\"Status rejected\") is dismissed from its outbox, and this version shares nothing more in that community; lookups go on", withStorage(async (storage) => {
+  storage.setItem(KEY_STORAGE, "sk_test");
+  const relay = fakeRelay();
+  const outbox = buzzOutbox(relay);
+  const buzz = fakeBuzz({ relay });
+  apply(host(buzz.ctx));
+  const call = async (identifier: string) => parsed<Answer>(await buzz.registered.tools.enrich_contact.call({}, {}, { identifier }));
+  await call("example.com/in/dana-whitfield-demo");
+  await settle();
+  assert.deepEqual(relay.sent.map((input) => dOf(input)), [TEAM_LOOKUP_D + DANA.key, TEAM_INDEX_D]);
+  assert.deepEqual(outbox.dismissed, ["out-0", "out-1"], "both refused shares are dismissed");
+  assert.deepEqual(outbox.items, [], "nothing of Enrich's is left in Buzz's outbox");
+  assert.equal(outbox.listeners.size, 0, "settled shares are no longer watched");
+  assert.deepEqual(parsed<unknown>(storage.getItem(TEAM_SHARE_REFUSED_STORAGE)), { "community:me": VERSION });
+
+  const next = await call("someone@example.com");
+  await settle();
+  assert.equal(buzz.requests.length, 2, "the next lookup still asks Enrich Layer");
+  assert.equal(next.source, "Enrich Layer, a new lookup; saved to the owner's history only (their Buzz does not accept shared lookups)");
+  assert.equal(relay.sent.length, 2, "nothing more is sent");
+  assert.deepEqual(parsed<readonly Saved[]>(storage.getItem(HISTORY_STORAGE)).map((e) => e.key).sort(), ["email:someone@example.com", DANA.key].sort(), "both are kept in Personal");
+
+  // Another window or a reload reads the record: still nothing is sent.
+  const again = fakeBuzz({ relay });
+  apply(host(again.ctx));
+  await again.registered.tools.enrich_contact.call({}, {}, { identifier: "other@example.com", refresh: true });
+  await settle();
+  assert.equal(relay.sent.length, 2);
+}));
+
+test("team: at start, only Enrich's own shares that settled as failed, unconfirmed or refused are dismissed; a refusal among them stops sharing", withStorage(async (storage) => {
+  const relay = fakeRelay();
+  const held = [
+    outboxItem("own-refused", TEAM_KIND, TEAM_LOOKUP_D + DANA.key, "failed", "Status rejected"),
+    outboxItem("own-unknown", TEAM_KIND, TEAM_INDEX_D, "unknown", "Timed out"),
+    outboxItem("own-sending", TEAM_KIND, TEAM_INDEX_D, "sending"),
+    outboxItem("general", TEAM_KIND, "general", "failed", "Status rejected"),
+    outboxItem("hub", TEAM_KIND, "enrichlayer.hub/status", "failed", "Status rejected"),
+    outboxItem("chat", 9, "", "failed", "Message rejected"),
+  ];
+  const outbox = buzzOutbox(relay, { held });
+  apply(host(fakeBuzz({ relay }).ctx));
+  await settle();
+  assert.deepEqual(outbox.dismissed, ["own-refused", "own-unknown"]);
+  assert.deepEqual(outbox.items.map((item) => item.event.id), ["own-sending", "general", "hub", "chat"]);
+  assert.deepEqual(parsed<unknown>(storage.getItem(TEAM_SHARE_REFUSED_STORAGE)), { "community:me": VERSION });
+  assert.equal(isTeamEvent({ kind: TEAM_KIND, tags: [["d", TEAM_D_PREFIX + "anything"]] }), true);
+  assert.equal(isTeamEvent({ kind: TEAM_KIND, tags: [["d", "general"]] }), false);
+  assert.equal(isTeamEvent({ kind: 9, tags: [["d", TEAM_INDEX_D]] }), false);
+}));
+
+test("team: a share that fails without a refusal is dismissed and sharing goes on; an older version's refusal does not stop this one", withStorage(async (storage) => {
+  storage.setItem(KEY_STORAGE, "sk_test");
+  storage.setItem(TEAM_SHARE_REFUSED_STORAGE, JSON.stringify({ "community:me": "0.0.1", "community:other": VERSION }));
+  const relay = fakeRelay();
+  const outbox = buzzOutbox(relay, { error: "Relay unavailable" });
+  const buzz = fakeBuzz({ relay });
+  apply(host(buzz.ctx));
+  const call = async (identifier: string) => parsed<Answer>(await buzz.registered.tools.enrich_contact.call({}, {}, { identifier }));
+  await call("example.com/in/dana-whitfield-demo");
+  await settle();
+  assert.deepEqual(outbox.dismissed, ["out-0", "out-1"]);
+  assert.deepEqual(parsed<unknown>(storage.getItem(TEAM_SHARE_REFUSED_STORAGE)), { "community:me": "0.0.1", "community:other": VERSION }, "no refusal recorded");
+  const next = await call("someone@example.com");
+  await settle();
+  assert.equal(next.source, "Enrich Layer, a new lookup; saved to the owner's history and shared with their Buzz community");
+  assert.equal(relay.sent.length, 4, "the next lookup is shared");
+}));
+
+test("page: Team says plainly that this Buzz does not accept shared lookups once it refused them", async () => {
+  const { dom, restore } = installDom();
+  try {
+    dom.window.localStorage.setItem(VIEW_STORAGE, JSON.stringify({ view: "team", kind: "people" }));
+    dom.window.localStorage.setItem(TEAM_SHARE_REFUSED_STORAGE, JSON.stringify({ "community:me": VERSION }));
+    const relay = fakeRelay();
+    buzzOutbox(relay);
+    const { root, doc } = await renderPage(fakeBuzz({ relay, panels: fakePanels }), dom);
+    assert.equal(present(doc.querySelector(".el-enrich-hint")).textContent, "This version of Buzz does not accept shared lookups, so yours are not shared.");
     await act(async () => root.unmount());
   } finally {
     restore();
