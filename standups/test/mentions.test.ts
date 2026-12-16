@@ -44,6 +44,14 @@ test("@Name becomes Buzz's mention link, only for picked people and only as a wh
   assert.deepEqual(mentionsToText(written.content), { text: "thanks @Ann Lee, and @Ann. mail@Ann stays, @Annie too", people });
 });
 
+test("a typed @name of someone in the channel is a mention too, ignoring case; a picked person wins a shared name", () => {
+  const channel = [{ pubkey: ANN, name: "Nico" }, { pubkey: ME, name: "Yury" }];
+  const written = textToMentions("needs a decision from @nico and @YURY, not @nicolas", channel);
+  assert.equal(written.content, `needs a decision from [@Nico](nostr:${ANN_NPUB}) and [@Yury](nostr:${npubEncode(ME)}), not @nicolas`);
+  assert.deepEqual(written.mentions, [ANN, ME]);
+  assert.deepEqual(textToMentions("@Nico", [{ pubkey: ME, name: "Nico" }, ...channel]).mentions, [ME]);
+});
+
 test("the query is the @word before the caret; names that start with it come first", () => {
   assert.deepEqual(mentionQuery("hi @an", 6), { start: 3, query: "an" });
   assert.equal(mentionQuery("mail@an", 7), null);
@@ -108,6 +116,19 @@ test("typing @ lists the channel's people (not agents, not yourself); Enter pick
   const post = [...container.querySelectorAll("footer button")].at(-1);
   await act(async () => present(post).dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
   assert.deepEqual(sent, [[DAILY, `**Today**\nPairing with [@Ann Lee](nostr:${ANN_NPUB})\n\n**Blockers**\nNone`, [ANN]]]);
+});
+
+test("typed without the list, \"@ann lee\" still mentions Ann Lee", async () => {
+  sent.length = 0;
+  // Another community, so this is a first check-in there and not an edit of the one above.
+  const container = await render(h(Form, { session, scope: SCOPE + "-other", channelId: DAILY }));
+  await act(async () => present(container.querySelector(".el-daily-tools > button")).dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
+  const [today, , blockers] = [...container.querySelectorAll("textarea")];
+  await act(async () => setValue(present(today), "Waiting on @ann lee"));
+  await act(async () => setValue(present(blockers), "None"));
+  const post = [...container.querySelectorAll("footer button")].at(-1);
+  await act(async () => present(post).dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
+  assert.deepEqual(sent, [[DAILY, `**Today**\nWaiting on [@Ann Lee](nostr:${ANN_NPUB})\n\n**Blockers**\nNone`, [ANN]]]);
 });
 
 test("the dialog is wider and its Today field taller, to fit the screen", async () => {

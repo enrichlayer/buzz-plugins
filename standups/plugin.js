@@ -178,21 +178,26 @@ function mentionsToText(content) {
 /** Text for display where Markdown is not drawn (the roster's blocker line): each mention link as its "@Name". */
 var plainMentions = (content) => mentionsToText(content).text;
 /**
-* The post's text and the keys it mentions: each "@Name" of a picked person, not inside a longer word, becomes Buzz's
-* mention link. Longer names go first, so "@Ann Lee" is never read as "@Ann".
+* The post's text and the keys it mentions: each "@Name" of a known person, not inside a longer word, becomes Buzz's
+* mention link, whether it was picked from the list or typed ("@nico" for Nico: names match ignoring case). People
+* are tried in order, so a picked person wins over another with the same name; longer names go first, so "@Ann Lee"
+* is never read as "@Ann".
 */
-function textToMentions(text, picked) {
+function textToMentions(text, known) {
 	const mentions = [];
-	const people = [...picked].filter((p) => p.name).sort((a, b) => b.name.length - a.name.length);
+	const people = known.filter((p) => p.name).map((p, i) => ({
+		...p,
+		i
+	})).sort((a, b) => b.name.length - a.name.length || a.i - b.i);
 	if (!people.length) return {
 		content: text,
 		mentions
 	};
 	const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	const pattern = new RegExp(`(^|[^\\w@])@(${people.map((p) => escape(p.name)).join("|")})(?![\\w])`, "g");
+	const pattern = new RegExp(`(^|[^\\w@])@(${people.map((p) => escape(p.name)).join("|")})(?![\\w])`, "gi");
 	return {
 		content: text.replace(pattern, (whole, before, name) => {
-			const person = people.find((p) => p.name === name);
+			const person = people.find((p) => p.name === name) ?? people.find((p) => p.name.toLowerCase() === name.toLowerCase());
 			const link = person && mentionLink(person.name, person.pubkey);
 			if (!person || !link) return whole;
 			if (!mentions.includes(person.pubkey)) mentions.push(person.pubkey);
@@ -7946,7 +7951,7 @@ function apply(ctx) {
 				let sent;
 				const mentions = /* @__PURE__ */ new Set();
 				const content = standupText(values.map((value) => {
-					const written = textToMentions(value, picked.current);
+					const written = textToMentions(value, [...picked.current, ...people]);
 					written.mentions.forEach((key) => mentions.add(key));
 					return written.content;
 				}), checkout);

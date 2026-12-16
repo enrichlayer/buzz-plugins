@@ -86,17 +86,20 @@ export function mentionsToText(content: string): { text: string; people: Mention
 export const plainMentions = (content: string) => mentionsToText(content).text;
 
 /**
- * The post's text and the keys it mentions: each "@Name" of a picked person, not inside a longer word, becomes Buzz's
- * mention link. Longer names go first, so "@Ann Lee" is never read as "@Ann".
+ * The post's text and the keys it mentions: each "@Name" of a known person, not inside a longer word, becomes Buzz's
+ * mention link, whether it was picked from the list or typed ("@nico" for Nico: names match ignoring case). People
+ * are tried in order, so a picked person wins over another with the same name; longer names go first, so "@Ann Lee"
+ * is never read as "@Ann".
  */
-export function textToMentions(text: string, picked: readonly Mentionable[]): { content: string; mentions: string[] } {
+export function textToMentions(text: string, known: readonly Mentionable[]): { content: string; mentions: string[] } {
   const mentions: string[] = [];
-  const people = [...picked].filter(p => p.name).sort((a, b) => b.name.length - a.name.length);
+  const people = known.filter(p => p.name).map((p, i) => ({ ...p, i }))
+    .sort((a, b) => b.name.length - a.name.length || a.i - b.i);
   if (!people.length) return { content: text, mentions };
   const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(`(^|[^\\w@])@(${people.map(p => escape(p.name)).join("|")})(?![\\w])`, "g");
+  const pattern = new RegExp(`(^|[^\\w@])@(${people.map(p => escape(p.name)).join("|")})(?![\\w])`, "gi");
   const content = text.replace(pattern, (whole, before: string, name: string) => {
-    const person = people.find(p => p.name === name);
+    const person = people.find(p => p.name === name) ?? people.find(p => p.name.toLowerCase() === name.toLowerCase());
     const link = person && mentionLink(person.name, person.pubkey);
     if (!person || !link) return whole;
     if (!mentions.includes(person.pubkey)) mentions.push(person.pubkey);

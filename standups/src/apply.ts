@@ -185,10 +185,11 @@ export function apply(ctx: HostContext) {
         if (dailyChannel(session)?.id !== dailyId) throw new Error("Channel changed");
         waiting.current = new AbortController();
         let sent: unknown;
-        // Each picked "@Name" becomes Buzz's mention; a new post notifies them (an edit takes no mentions).
+        // Each "@Name" of someone picked or in the channel becomes Buzz's mention; a new post notifies them (an edit
+        // takes no mentions).
         const mentions = new Set<string>();
         const linked = values.map(value => {
-          const written = textToMentions(value, picked.current);
+          const written = textToMentions(value, [...picked.current, ...people]);
           written.mentions.forEach(key => mentions.add(key));
           return written.content;
         });
