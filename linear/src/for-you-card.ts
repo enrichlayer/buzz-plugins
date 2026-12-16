@@ -13,7 +13,6 @@ import { CAUGHT_UP_STATES_STORAGE, caughtUpStates, changedSince, FOR_YOU_LIMIT, 
 import { hasRegister, hasRegisterCard } from "./host-ui";
 import { formatSpan } from "./journey";
 import { QUERIES } from "./queries";
-import type { QuietChannelRow, QuietChannels } from "./quiet-channels";
 import { agentBetaPerson, relaySnapshot } from "./relay";
 import type { LinearRuntime } from "./runtime";
 import type { SprintStore } from "./sprint";
@@ -334,7 +333,7 @@ export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls, sprint
     });
   }
 
-  function registerLinearSettings(ctx: LinearRuntime["ctx"], quiet?: QuietChannels) {
+  function registerLinearSettings(ctx: LinearRuntime["ctx"]) {
     let cards: LinearRuntime["ctx"]["settingsCards"] | undefined;
     try { cards = ctx.settingsCards; } catch { cards = undefined; }
     if (typeof cards?.register !== "function") return;
@@ -360,17 +359,9 @@ export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls, sprint
     const hasSwitch = (ui: unknown): ui is Readonly<{ Switch: ComponentType<PluginSwitchProps> }> =>
       typeof fieldOf(ui, "Switch") === "function";
 
-    const teamDefaultHint = (row: QuietChannelRow): string | null => {
-      if (!row.teamDefault) return null;
-      return row.chosen ? "Team default: no previews" : "Quiet by team default";
-    };
-
     function LinearSettingsCard() {
       React.useSyncExternalStore(subscribeForYou, forYouVersion, forYouVersion);
-      const [, setQuietTick] = React.useState(0);
-      const prefix = React.useId();
-      React.useEffect(() => quiet ? quiet.subscribe(() => setQuietTick((n) => n + 1)) : undefined, []);
-      React.useEffect(() => { quiet?.loadChannels(); }, []);
+      const [, setTick] = React.useState(0);
       let ui: unknown;
       try { ui = rt.ctx.reflect?.get?.("ui"); } catch { ui = undefined; }
       if (!hasSwitch(ui)) {
@@ -378,9 +369,7 @@ export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls, sprint
           `Linear · For you sidebar widget: ${showSidebar ? "Shown" : "Hidden"}.`);
       }
       const Switch = ui.Switch;
-      const view = quiet?.settingsView();
       const person = agentBetaPerson(relaySnapshot(rt.ctx));
-      const note = (text: string) => h("p", { className: "el-linear-quiet-note" }, text);
       return h("div", {
         "data-el-linear-settings": "",
         style: { display: "grid", gap: "var(--space-4, 1rem)" },
@@ -397,31 +386,10 @@ export function createForYou(rt: LinearRuntime, { stateGlyph }: Controls, sprint
           h(Switch, {
             label: "Ask before my agent changes Linear",
             checked: readAgentConfirm(globalThis.localStorage, person),
-            onCheckedChange: (checked) => { writeAgentConfirm(globalThis.localStorage, person, checked); setQuietTick((n) => n + 1); },
+            onCheckedChange: (checked) => { writeAgentConfirm(globalThis.localStorage, person, checked); setTick((n) => n + 1); },
           }),
           h("p", { style: { ...styles.meta, margin: 0 } },
-            "With Ask agent on, your agent changes Linear directly unless this is on; then you Allow each change first.")),
-        view && h("section", { className: "el-linear-quiet-settings", "aria-label": "Channels without issue previews" },
-          h("p", { className: "el-linear-quiet-intro" },
-            "No Linear issue preview cards in the channels switched on here, for you on this device. Issue key links still open in Linear."),
-          view.kind === "offline" ? note("Your channels show here once Buzz is connected to this community.")
-            : view.kind === "loading" ? note("Loading channels…")
-              : !view.rows.length ? note("No channels yet.")
-                : h("div", { className: "el-linear-quiet-group" },
-                    view.rows.map((row) => {
-                      const rowId = `${prefix}-${row.id}`;
-                      const hint = teamDefaultHint(row);
-                      return h("div", { key: row.id, className: "el-linear-quiet-row", "data-channel": row.id },
-                        h("span", { className: "el-linear-quiet-text" },
-                          h("label", { className: "el-linear-quiet-name", htmlFor: rowId, dir: "auto" }, row.name),
-                          hint && h("span", { className: "el-linear-quiet-hint" }, hint)),
-                        h(Switch, {
-                          id: rowId,
-                          "aria-label": "No issue previews in " + row.name,
-                          checked: row.quiet,
-                          onCheckedChange: (checked) => quiet?.choose(view.scope, row.id, checked),
-                        }));
-                    }))));
+            "With Ask agent on, your agent changes Linear directly unless this is on; then you Allow each change first.")));
     }
 
     try {

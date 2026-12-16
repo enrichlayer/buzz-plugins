@@ -13,7 +13,6 @@ import { apply } from "./plugin.ts";
 
 const h = React.createElement;
 const PREVIEW_SLOT = Symbol.for("enrichlayer.linear.preview.v1");
-const CLAIMS_SLOT = Symbol.for("enrichlayer.standups.claims.v1");
 
 /** What the test registers and draws. */
 type Drawn = Readonly<{ component: ComponentType<Readonly<Record<string, unknown>>> }>;
@@ -75,7 +74,7 @@ test("a written issue link is el-unfurl's to draw: Linear registers no link rend
 test("Buzz without registerLink: activation does not throw", (t) => {
   const accessories: string[] = [];
   assert.doesNotThrow(() => harness(t, { conversation: { registerAccessory: (value: { id: string }) => accessories.push(value.id) } }));
-  assert.deepEqual(accessories, ["linear-mentions"]);
+  assert.deepEqual(accessories, [], "Linear draws no card under a message");
 });
 
 test("the slot Standups reads: Linear's preview is there while Linear runs, and unexpected props draw nothing", async (t) => {
@@ -89,14 +88,6 @@ test("the slot Standups reads: Linear's preview is there while Linear runs, and 
   assert.equal(present(document.querySelector("#slot a[data-el-linear-preview]")).textContent, "GRO-11TodoPreview of GRO-11");
   p.dispose();
   assert.equal(Reflect.get(window, PREVIEW_SLOT), undefined, "dispose empties the slot");
-});
-
-test("a Standups claim that throws leaves the message unclaimed: Linear's previews still draw", async (t) => {
-  const p = harness(t);
-  Reflect.set(window, CLAIMS_SLOT, () => { throw new Error("Standups failed"); });
-  const Accessory = present(p.registered.accessories[0]).component;
-  await p.render(h(Accessory, { message: { id: "m1", channelId: "c", content: "Working on GRO-11" }, open: () => true }));
-  assert.equal(present(document.querySelector("a[data-el-linear-preview]")).textContent, "GRO-11TodoPreview of GRO-11");
 });
 
 test("Linear's stylesheet styles only Linear's elements, and dispose removes only it", (t) => {

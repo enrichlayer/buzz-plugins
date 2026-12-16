@@ -225,12 +225,10 @@ test("apply registers the same pages, panels, previews, accessories, agent tools
   // What the registrations answer for their inputs.
   const [page] = registered.pages;
   const [panel] = registered.panels;
-  const [preview] = registered.linkPreviews;
   matches("matchers", {
     route: ["GRO-1", "gro-12", "GRO", "GRO-1 ", "A1-2"].map((issueId) => page.route.validate({ issue: issueId })).concat(
       page.route.validate({ issue: "GRO-1", in: "panel" }), page.route.validate({ issue: "GRO-1", in: "page" }), page.route.validate({ issue: "GRO-1", other: 1 }), page.route.validate(null)),
     panel: ["https://linear.app/el/issue/GRO-1", "https://linear.app/el/issue/gro-1/slug?x=1", "https://linear.app/el/project/x", "http://linear.app/el/issue/GRO-1"].map(panel.matches),
-    preview: ["https://linear.app/el/issue/GRO-1", "https://linear.app/el/issue/GRO-1/x y", "https://linear.app/e.l/issue/GRO-1", "https://example.com/el/issue/GRO-1"].map(preview.matches),
   });
   matches("requests at activation", api.requests.map(({ name }) => name));
 });
@@ -288,7 +286,7 @@ test("the Linear page opened on an issue route, with Buzz's panel workspace", as
   matches("page with the agent tab", markup());
 });
 
-test("the issue panel, the link preview, the message accessory and the For you card", async (t) => {
+test("the issue panel and the For you card", async (t) => {
   const { registered, render, fresh } = harness(t);
   await render(h(registered.panels[0].component, { target: "https://linear.app/el/issue/GRO-1/slug" }));
   await settle(() => /Split the sitemap/.test(String(document.body.textContent)), "issue panel");
@@ -296,15 +294,6 @@ test("the issue panel, the link preview, the message accessory and the For you c
   await fresh();
   await render(h(registered.panels[0].component, { target: "https://example.com/" }));
   matches("issue panel for another link", markup());
-  await fresh();
-  await render(h(registered.linkPreviews[0].component, { url: "https://linear.app/el/issue/GRO-7/x", open: () => true }));
-  await settle(() => document.querySelector("a[data-el-linear-preview]"), "link preview");
-  matches("link preview", markup());
-  await fresh();
-  const message = { id: "m1", content: "Working on GRO-11, GRO-12 and GRO-13, see GRO-14 and `GRO-15` plus https://linear.app/el/issue/GRO-16/x", tags: [] };
-  await render(h(registered.accessories[0].component, { message, open: () => true }));
-  await settle(() => document.querySelectorAll("a[data-el-linear-preview]").length >= 3, "message previews");
-  matches("message accessory", markup());
   await fresh();
   const rows: unknown[] = [];
   const Row = (props: { label: string; icon?: ReactNode; trailing?: string }) => { rows.push(describe(props)); return h("div", { "data-row": props.label }, props.icon, props.label, props.trailing); };

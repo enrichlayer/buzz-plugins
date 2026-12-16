@@ -27,9 +27,6 @@ export type HostContext = Omit<Context, "agents" | "conversation" | "navigation"
   panels: HostPanels;
 }>;
 
-/** The props Buzz gives a message accessory (ComposerAccessoryProps). */
-export type AccessoryProps = ComponentProps<Parameters<Conversation["registerAccessory"]>[0]["component"]>;
-
 /** Whether a sidebar sections service has registerCard / register: their signatures are Buzz's, unchecked beyond that. */
 export const hasRegisterCard = (value: unknown): value is CardSections => typeof fieldOf(value, "registerCard") === "function";
 export const hasRegister = <Row extends SidebarSectionRow>(value: unknown): value is RowSections<Row> => typeof fieldOf(value, "register") === "function";

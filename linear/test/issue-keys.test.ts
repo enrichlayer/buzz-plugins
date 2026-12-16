@@ -138,7 +138,7 @@ test("without a Linear key nothing is read or registered, and UTF-8 stays text",
 test("Buzz without registerInline: nothing changes and activation does not throw", (t) => {
   const registered: string[] = [];
   assert.doesNotThrow(() => harness(t, { conversation: { registerAccessory: (value: { id: string }) => registered.push(value.id), registerLinkPreview: (value: { id: string }) => registered.push(value.id) } }));
-  assert.deepEqual(registered, ["linear-issue", "linear-mentions"]);
+  assert.deepEqual(registered, []);
 });
 
 const TEAM_SLOT = Symbol.for("enrichlayer.linear.team-keys.v1");

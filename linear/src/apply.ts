@@ -18,7 +18,6 @@ import { createKeyForm } from "./key-form";
 import { createLinearPage, readPanelUi } from "./linear-page";
 import { linearIssueRoute, linearSprintRoute } from "./links";
 import { registerPreviews } from "./previews";
-import { createQuietChannels } from "./quiet-channels";
 import { createRuntime } from "./runtime";
 import { startSavedViewSync } from "./saved-sync";
 import { createSprintStore } from "./sprint";
@@ -54,8 +53,13 @@ export function apply(ctx: HostContext): void {
   const askAgent = createAgentPanel(rt, panels.canPanel);
   const LinearPage = createLinearPage(rt, panels, { controls, keyForm, issueDetail, issueList, issueBoard, forYou, askAgent, sprint });
 
-  const quiet = createQuietChannels(rt);
-  registerPreviews(rt, quiet);
+  registerPreviews(rt);
+  // Linear draws no card under a message any more: what earlier versions stored for those cards is dropped.
+  try {
+    for (const key of ["enrichlayer.linear.hidden-previews.v1", "enrichlayer.linear.quiet-channels.v1"]) globalThis.localStorage?.removeItem(key);
+  } catch {
+    // Storage is blocked: nothing was stored.
+  }
   registerIssueKeys(rt);
   ctx.pages.register({
     id: "issues",
@@ -73,5 +77,5 @@ export function apply(ctx: HostContext): void {
     component: issueDetail.LinearPanel,
   });
   forYou.registerForYouCard();
-  forYou.registerLinearSettings(ctx, quiet);
+  forYou.registerLinearSettings(ctx);
 }
