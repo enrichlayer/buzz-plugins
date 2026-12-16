@@ -38,6 +38,23 @@ Each: cause → rule → guard.
 - **Drifting from Block's standards.** Plugins called Buzz's native IPC, read Buzz's DOM, used private tokens and drew their own controls until an audit counted the breaches → follow Block's rules for Buzz plugins (below) → `npm run standards` (`shared/test/buzz-standards.test.mjs`), also run by the managed-policy check before every release.
 - **Enrich Layer release order.** Ship to `development` (Bleeding edge) by default; once the owner asks to add it to `Stable` (`main`) and the `managed-policy` run on `main` is green, run `npm run publish:enrich` to the public repository without asking again (see above) → none automated.
 
+## Sending events through Buzz
+
+EL Hub's Team status reports were refused by Buzz 1.0.16 and filled Buzz's outbox until one teammate could not send
+messages ([postmortem](docs/postmortems/2026-12-16-status-reports-filled-outbox.md)). Every plugin that sends:
+
+- **Send only what Buzz accepts.** Every Nostr event kind a plugin sends must pass Buzz's desktop validation
+  (block/buzz-app `src-tauri/src/relay/validation.rs`, `validate_event_at`) and the relay at every Buzz version the team
+  runs. Check it there before shipping, and again when Buzz changes that file.
+- **Never let your own failed sends pile up.** Buzz keeps each failed send in its outbox and refuses every send at
+  256 outstanding (`src/features/relay/outbox.ts`, `MAX_PENDING`). Dismiss settled failures the plugin created
+  (`outbox.dismiss`), and stop resending what the relay refused.
+- **Cap and back off background sends** (any send no person asked for).
+- **A fix meant for everyone must reach Linux and Windows.** They get no silent update and must press Update; check
+  that path, not only the Mac it was tested on.
+
+Run a postmortem with `.agents/skills/buzz-plugins-postmortem/SKILL.md`.
+
 ## Plugin source layout
 
 A plugin with `<folder>/src/index.ts(x)` is written in TypeScript: `src/` is the source and `<folder>/plugin.js` is
