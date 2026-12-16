@@ -7,6 +7,9 @@ import {
   nextMobileSeen, parseMobileEntry, parseStatusEvent, personDetails, readMobileSeen, reportKey, teamStatusModel, writeMobileSeen,
   MOBILE_COLUMN_NOTE, MOBILE_DETAIL, MOBILE_UNKNOWN_TITLE, MOBILE_YES_TITLE, mobileCell,
 } from "../plugin.js";
+import { setStatusChannelReporting } from "../plugin.js";
+// These tests cover the reporting code, which is off by default (status-channel.ts).
+setStatusChannelReporting(true);
 import { announced, sentReport, withStatusChannel } from "./test-helpers.mjs";
 
 const H = 60 * 60 * 1000;

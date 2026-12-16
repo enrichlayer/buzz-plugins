@@ -84,7 +84,10 @@ choose **⋯ (More actions) → Delete**, then **Delete plugin**. Without
 **Remove**, go to **Settings → Plugins → Manage plugins**, open the plugin and
 do the same.
 
-**Team status.** EL Hub posts your install states as a message in the
+**Team status.** Status reports are switched off for now: EL Hub posts nothing,
+asks nobody to join a channel, and Team status shows only the reports already
+posted. The rest of this section describes the reporting as it works when it is
+on. EL Hub posts your install states as a message in the
 `#el-hub-status` channel of your Buzz community: a readable first line ending with
 the EL Hub version that sent it ("EL Hub status: up to date · EL Hub 2.2.0" or
 "EL Hub status: 2 plugins out of date · EL Hub 2.2.0") and the report as JSON in
@@ -664,7 +667,7 @@ Use **Update and reload** for a folder install.
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up: each with its status, title and age, a summary of what is new, moved or updated (hover a row for the issue ID and the change), the five newest and a row to the rest, and **Mark all as seen** in its header. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
 | **Coding controls** | [`coding`](coding) | Answer questions, approve or deny permission requests and track a coding agent's plan inside a thread. | A compatible agent that publishes Buzz question or permission artifacts. The plugin doesn't start an agent. Decisions are sent to the thread. |
 | **Reviews** | [`review`](review) | Open a compatible review thread, inspect a diff, comment on lines and send a signed verdict. | Local diffs require a checkout, file access and Git or Jujutsu (`jj`). No review service is trusted by default. Native comments and verdicts go to the relay. The optional [review provider helper](docs/review-providers.md) reads hosted code and posts to explicitly enabled MRs and PRs. |
-| **EL Hub** | [`hub`](hub) | Install and update the team plugins, check readiness, see team status and browse channels. | Each installation requires your review. Publishes your plugin install states, when your mobile app last registered for notifications and whether your Linear key worked at your last check, as a message in `#el-hub-status` (see Team status). On macOS, reads the Buzz version, fetches from GitHub releases and runs its updater, which applies signed team updates without review (see [Silent updates](#silent-updates-macos)). |
+| **EL Hub** | [`hub`](hub) | Install and update the team plugins, check readiness, see team status and browse channels. | Each installation requires your review. Publishes your plugin install states, when your mobile app last registered for notifications and whether your Linear key worked at your last check, as a message in `#el-hub-status` when status reports are on (they are off for now; see Team status). On macOS, reads the Buzz version, fetches from GitHub releases and runs its updater, which applies signed team updates without review (see [Silent updates](#silent-updates-macos)). |
 | **Operator** | [`deck`](deck) | Open Operator to monitor agents and dispatch work. | Runs [local programs](deck/manifest.json) with your access. Requires team services and Tools. Factory message actions require the managed edition. |
 | **Provision** | [`provision`](provision) | Create team agent identities for the signed-in owner. | **Buzz’s access dialog omits native access.** This plugin can list agents, create identities and change agent types through native Buzz commands. Enable only if you trust it and need these actions. |
 

@@ -9,6 +9,9 @@ import {
   buildTeamRows, clearStaleStatusMessages, findStatusChannel, groupTeam, latestReports, loadTeam, parseStatusEvent, rowLagText,
   statusCounts, statusLine, statusMessageContent, teamStatusModel, teamStatusTool,
 } from "../plugin.js";
+import { setStatusChannelReporting } from "../plugin.js";
+// These tests cover the reporting code, which is off by default (status-channel.ts).
+setStatusChannelReporting(true);
 import { STATUS_CHANNEL_ID, announced, fakeReact, find, mount, statefulReact, text, withStatusChannel } from "./test-helpers.mjs";
 
 const H = 60 * 60 * 1000;

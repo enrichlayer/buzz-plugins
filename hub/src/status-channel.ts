@@ -12,6 +12,14 @@ declare const VERSION: string;
 // with one `h` tag at :504-525). Members read the channel's messages with { kinds: [9], "#h": [channelId] }.
 // EL Hub never deletes an earlier report: Buzz removes only a message it has loaded (messages.ts:312-322).
 export const STATUS_CHANNEL_NAME = "el-hub-status";
+/**
+ * Whether EL Hub posts its person's report in the status channel, and tells someone outside it to join. Off: the
+ * posts put a machine-written channel in every teammate's sidebar. The reporting code stays, and its tests turn it
+ * on, so it can come back; Team status still reads the reports already posted and the old ones.
+ */
+let channelReporting = false;
+export const statusChannelReporting = () => channelReporting;
+export const setStatusChannelReporting = (on: boolean) => { channelReporting = on; };
 export const STATUS_MESSAGE_KIND = 9;
 /** The first words of every report message; a message without them is not a report. */
 export const STATUS_MESSAGE_HEADER = "EL Hub status:";
