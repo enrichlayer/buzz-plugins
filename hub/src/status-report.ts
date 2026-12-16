@@ -21,6 +21,9 @@ export const REPORT_KEY = "enrichlayer.hub:lastReport";
 export const REPORT_REFRESH_MS = 24 * 60 * 60 * 1000;
 export const REPORT_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 export const REPORT_DEBOUNCE_MS = 3000;
+/** Per community and identity (`relayAuthor:viewer`), the EL Hub version whose report the relay refused: that EL Hub
+ * sends no more reports there (status-reporter.ts). */
+export const REPORT_REFUSED_KEY = "enrichlayer.hub:report-refused.v1";
 export const REPORT_CONFIRM_MS = 15000;
 export const REPORT_STATES: ReadonlySet<unknown> = new Set<ReportState>(["installed", "not-installed", "unknown"]);
 export const isReportState = (v: unknown): v is ReportState => REPORT_STATES.has(v);
