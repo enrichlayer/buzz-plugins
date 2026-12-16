@@ -8,8 +8,7 @@ import { isObject } from "./standard/json";
 // ---- Readiness: credential and local-service checks the other plugins record (moved from Setup) ----
 //
 // Operator (deck) and Provision write their last check result to sessionStorage under
-// `el.readiness.v1:<id>:<scope>` and fire `el-readiness-changed`; the theme sets
-// data-el-buzz-theme-status on <html>. Hub only reads these, and each row opens the plugin page
+// `el.readiness.v1:<id>:<scope>` and fire `el-readiness-changed`. Hub only reads these, and each row opens the plugin page
 // that runs the real check. No host grants: nothing here touches files, programs or the network.
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -36,7 +35,7 @@ export interface Observation {
 }
 
 /** Where a Readiness row leads: a plugin page (with params) or a settings card. */
-export type ReadinessTarget = { pluginId: string; pageId: string; params?: Readonly<Record<string, string>> } | { settings: string };
+export type ReadinessTarget = { pluginId: string; pageId: string; params?: Readonly<Record<string, string>> };
 
 /** One Readiness row (readinessChecks). state adds "stale" (ready but a day old) and "unknown" (never checked here). */
 export interface ReadinessCheck {
@@ -82,12 +81,12 @@ export function parseObservation(raw: string | null, now: number): Observation |
 
 /**
  * The Readiness rows. statuses: installer status per plugin id; observations: { machine, roles, linear }
- * from parseObservation; themeStatus: the theme's <html> attribute. A check is left out while its plugin
+ * from parseObservation. A check is left out while its plugin
  * is not installed (installing it is the Plugins list's job). state: "ready" | "attention" |
  * "unavailable" | "stale" (ready but a day old) | "unknown" (never checked in this window).
- * target: { pluginId, pageId, params? } or { settings } for the page that runs the real check.
+ * target: { pluginId, pageId, params? } for the page that runs the real check.
  */
-export function readinessChecks({ statuses = {}, observations = {}, themeStatus = null }: ReadinessInput = {}) {
+export function readinessChecks({ statuses = {}, observations = {} }: ReadinessInput = {}) {
   const checks: ReadinessCheck[] = [];
   const dependency = (id: string, title: string, owner: string, action: string, pageId: string, observation: Observation | null | undefined,
     instructions: string, params?: Readonly<Record<string, string>>) => {
@@ -108,14 +107,6 @@ export function readinessChecks({ statuses = {}, observations = {}, themeStatus 
     "Open the live Linear issue list to check your connection.");
   dependency("provision", "Team agent roles", "Provision", "Inspect agent roles", "provision", roles,
     "In Provision, choose Check team agents to inspect this community's roles.", roles?.checkId ? { role: roles.checkId } : undefined);
-  if (statuses["enrichlayer.el-buzz-theme"] !== "absent") {
-    const theme: ReadinessCheck = { id: "theme", title: "Appearance", owner: "Enrich Layer theme", action: "Open theme settings",
-      target: { settings: "enrichlayer.el-buzz-theme/el-buzz-theme" }, state: "unknown", summary: "Open theme settings to inspect this window's palette." };
-    if (themeStatus === "check") Object.assign(theme, { state: "attention", summary: "Some dark colors differ in this window" });
-    if (themeStatus === "active") Object.assign(theme, { state: "ready", summary: "Dark palette verified in this window" });
-    if (themeStatus === "inactive") Object.assign(theme, { state: "ready", summary: "Using the stock light palette in this window" });
-    checks.push(theme);
-  }
   return checks;
 }
 
@@ -123,7 +114,6 @@ export function readinessChecks({ statuses = {}, observations = {}, themeStatus 
 export interface ReadinessInput {
   statuses?: Readonly<Record<string, string>>;
   observations?: Readonly<{ machine?: Observation | null; roles?: Observation | null; linear?: Observation | null }>;
-  themeStatus?: string | null;
 }
 
 /** Readiness headline: "2 need attention", "3 to check" or "All checks passed". */

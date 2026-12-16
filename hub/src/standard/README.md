@@ -40,7 +40,7 @@ it does:
 
 - `isObject` accepts arrays (as `typeof` does), `isPlainObject` does not. Enrich's `isRecord` and most plugins'
   `isObject` are `isObject`; Enrich's `isPlainRecord` and Reviews' visual-review `isObject` are `isPlainObject`.
-  `hasFields` also accepts functions (el-buzz-theme).
+  `hasFields` also accepts functions.
 - `fieldOf` reads a field of any object, arrays included; `plainFieldOf` reads nothing from an array (Reviews'
   visual-review `field`).
 - `isOneOf` decides as `includes` does (NaN is one of `[NaN]`; hub, coding); `isOneOfStrictly` as `===` does (NaN

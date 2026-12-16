@@ -233,7 +233,7 @@ function teamSession(viewerRole) {
       mobile: { seenAt: Math.floor(NOW / 1000) - 12 * 86400 } })),
     // Ben: partly set up, with an update waiting, an unchecked plugin, optional extras and a retired plugin.
     ev(pk(2), STATUS_KIND, [["d", STATUS_D]], JSON.stringify({ v: 2, catalog: CATALOG.map((c) => c.id), retired: ["enrichlayer.setup"], plugins: {
-      "enrichlayer.el-buzz-theme": current, "enrichlayer.linear": { ...current, update: "available" }, "enrichlayer.annotations": { state: "not-installed" },
+      "enrichlayer.linear": { ...current, update: "available" }, "enrichlayer.annotations": { state: "not-installed" },
       "enrichlayer.coding": current, "enrichlayer.review": { state: "installed", update: "unknown" },
       "enrichlayer.deck": { ...current, update: "pinned" }, "enrichlayer.provision": { state: "not-installed" },
     } })),
@@ -322,7 +322,7 @@ test("Team status: an always-visible Name / Status / Details table in plain text
   const details = (r) => find(find(r, (n) => n.props?.["data-label"] === "Details")[0], (n) => n.type === "p").map((n) => [text(n), n.props["data-el-quiet"] !== undefined]);
   assert.deepEqual(details(rows[0]), [["EL Hub is not installed or has never been opened.", false]]);
   assert.deepEqual(details(rows[1]), [
-    ["Out of date: Linear, Operator (pinned to an old version)", false], ["Not installed: Annotations, Provision", false], ["Installed: Enrich Layer theme, Coding controls", false],
+    ["Out of date: Linear, Operator (pinned to an old version)", false], ["Not installed: Annotations, Provision", false], ["Installed: Coding controls", false],
     ["Not checked for updates: Reviews", false], ["Not reported: Standups, el-unfurl", false], ["Remove: Vertical Int Setup", false],
   ]);
   assert.deepEqual(details(rows[2]), [["All plugins installed and up to date.", false], ["Optional: Grafana Alerts, Enrich Layer installed", true]]);

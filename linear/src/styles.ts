@@ -419,10 +419,8 @@ ${RELAY_WIDTHS.map((width) => `@container el-journey (min-width:${width}rem) {
 // (BUZZ_COMPONENT_CSS, still injected): :root×4 outranks them, and the few properties they force with
 // !important are forced back here. It restyles shape, spacing and type only; icons, labels, focus rings
 // and the data-el-* hooks stay. Colours come from Buzz's tokens (block/buzz-app
-// src/shared/design-system/styles tokens.css, components.css) with Buzz's light value as the fallback,
-// so the Enrich Layer theme (el-buzz-theme), which writes those same tokens, still shows through; where
-// the theme's palette is applied, the primary button and state icons take its accent and status
-// tokens, as the shared styles do. Models, by surface:
+// src/shared/design-system/styles tokens.css, components.css) with Buzz's light value as the fallback.
+// Models, by surface:
 //   page header and section titles: content-header.css / typography (.text-heading, caption labels);
 //   buttons: .buzz-button (capsule; data-variant="subtle" fill; "prominent" for the primary action);
 //   search and selects: search-field.css (.search-field: pill, --surface-panel, --border-prominent);
@@ -469,12 +467,6 @@ ${R} :is(a[data-el-linear-preview], .el-linear-preview-dismissable) ~ [data-el-b
 /* Primary action: .buzz-button[data-variant="prominent"]. */
 ${R} [data-el-linear] .el-primary { background: var(--affordance-prominent, #0f0f0f) !important; color: var(--text-on-prominent, #fff) !important; font-weight: var(--type-weight-semibold, 500); }
 ${R} [data-el-linear] .el-primary:hover:not(:disabled) { background: var(--affordance-prominent, #0f0f0f) !important; opacity: .88; }
-/* With the Enrich Layer theme's palette applied, the primary takes its accent, as [data-el-emphasis=primary] does. */
-${R}:is([data-el-buzz-theme-status=active],[data-el-buzz-theme-status=check]) [data-el-linear] .el-primary,
-${R}:is([data-el-buzz-theme-status=active],[data-el-buzz-theme-status=check]) [data-el-linear] .el-primary:hover:not(:disabled) { background: var(--component-button-primary-bg, var(--main, var(--accent-9))) !important; color: var(--component-button-primary-fg, var(--accent-contrast, var(--neutral-1, #151715))) !important; }
-/* State icons: with the Enrich Layer theme present, its status colours (warning, success). */
-${R}[data-el-buzz-theme] [data-el-linear] [data-state-type=started] .el-state-icon { color: var(--icon-status-progress, var(--amber-11, #efc078)); }
-${R}[data-el-buzz-theme] [data-el-linear] [data-state-type=completed] .el-state-icon { color: var(--icon-status-complete, var(--accent-11)); }
 ${R} [data-el-linear] .el-copy-link, ${R} [data-el-linear] .el-back { background: transparent !important; }
 /* List / Board: .buzz-tabs[data-variant="segmented"]. */
 ${R} [data-el-linear] .el-segments { --el-control-min-height: calc(var(--size-control-sm, 2rem) - 2 * var(--space-1, .25rem)); min-height: 0; display: inline-flex; gap: var(--space-1, .25rem); padding: var(--space-1, .25rem); border: 0; border-radius: var(--radius-pill, 9999px) !important; background: var(--surface-inset, #f5f5f6); }

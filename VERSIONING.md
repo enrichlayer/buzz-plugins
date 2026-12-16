@@ -57,7 +57,7 @@ teammates run and not newer than the current one. Such a release is a MAJOR bump
 
 EL Hubs up to v51 read only the integer `v`. So new plugins and new EL Hubs keep writing each plugin's last
 integer version, frozen at the reset and never bumped: `legacy` in `shared/versions.json`, `LEGACY_VERSIONS` in
-`hub/plugin.js` (alerts 1, annotations 3, coding 3, deck 3, el-buzz-theme 3, EL Hub 51, Linear 11, provision 3,
+`hub/plugin.js` (alerts 1, annotations 3, coding 3, deck 3, EL Hub 51, Linear 11, provision 3,
 review 7, standups 6, unfurl 13, the live values on `main` at the reset):
 
 - each is at least the latest an old EL Hub knows for that plugin, so old EL Hubs call new plugins up to date;

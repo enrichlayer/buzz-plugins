@@ -68,7 +68,7 @@ The EL Hub page has these parts, top to bottom:
 | Part | What it does |
 | --- | --- |
 | **Plugins** | **Team plugins**: each plugin with its state (**Not installed**, **Update available**, **Up to date**, or a dashed **Not checked** when Buzz has not checked it for updates), then **Install** or **Update** when one applies, then **⋯ → Uninstall** for an installed plugin (a plain **Uninstall** button on Buzz versions without the host menu). Uninstall opens the plugin in **Settings → Plugins**; choose **⋯ → Delete** there, and the row turns back to **Install** once it is gone. States come from EL Hub's own version check (each plugin's announced version against the versions EL Hub ships with), not from Buzz's checker. **Check for updates** runs the silent updater now (macOS) and shows when EL Hub last read the team policy; **Update all** appears when two or more plugins are out of date. |
-| **Readiness** | Credentials and local services: machine checks (Operator), the Linear connection, team agent roles (Provision) and the theme. Each row shows the last result the plugin recorded in this window and opens the page that runs the check. It opens by itself when something needs attention. |
+| **Readiness** | Credentials and local services: machine checks (Operator), the Linear connection, team agent roles (Provision). Each row shows the last result the plugin recorded in this window and opens the page that runs the check. It opens by itself when something needs attention. |
 | **Team status** | Who on the team is set up (see below). |
 | **Share a setup report** | A plain-text summary of this computer's plugins to copy or send to a channel. Only plugin names, states and short revisions. |
 | **Diagnostics** | Technical details for troubleshooting. |
@@ -639,7 +639,6 @@ Use **Update and reload** for a folder install.
 | Plugin | Folder | What to try | Access and prerequisites |
 | --- | --- | --- | --- |
 | **Annotations** | [`annotations`](annotations) | Select text or lines of code in a message, add a comment and reply with a link back to the selection. | No additional host grants. The quote and comment are visible to people in the thread. |
-| **Enrich Layer theme** | [`el-buzz-theme`](el-buzz-theme) | Open Enrich Layer theme to try the dark palette, customize focus and status colors or change sidebar icons. | No additional host grants. Preferences stay on the device. |
 | **Grafana Alerts** | [`alerts`](alerts) | Optional incident queue and acknowledgement cards. | Requires private channel membership. Reads incidents in Buzz and sends a thread reply as you when clicked. |
 | **Enrich Layer** | [`enrich`](enrich) | Optional. Look up a person by profile URL or work email, or a company by website, with your own Enrich Layer API key; keeps a history of lookups and lets your Buzz agent enrich contacts. Maintained in [its own repository](https://github.com/enrichlayer/EnrichLayer-Buzz-Plugin). | Network access to `https://api.enrichlayer.com` only. The key and your history stay on this Mac; each lookup is shared with your Buzz community. |
 | **Standups** | [`standups`](standups) | Daily updates, check-outs and member status. | Runs the read-only enrichlayer-standups helper for Vertical Int. |
@@ -668,6 +667,8 @@ Pages are cached like posts, with the same rules: up to 200 pages under `enrichl
 ## Parked
 
 Linear (web), an embedded linear.app view, is parked on the `parked/linear-web` branch: the embedded view cannot use password managers or passkeys.
+
+The Enrich Layer theme is parked on the `parked/el-buzz-theme` branch: the team uses Buzz's own appearance. If it is still installed, EL Hub shows it as **No longer used: remove it**.
 
 ## Connect Linear
 
@@ -859,9 +860,7 @@ run `npm run sync` and `npm run sync:check`. Both commands check the pinned
 digest offline before checking or writing embedded copies.
 
 Enrich Layer's code is [MIT licensed](LICENSE), except `enrich/`, which carries its own licence. Third-party notices are
-included in the plugins. Inter is distributed under the
-[SIL Open Font License](el-buzz-theme/Inter-OFL.txt). The theme can use a
-locally installed Retron 2000 font. No Retron font file is distributed.
+included in the plugins.
 
 ### Grafana Alerts
 

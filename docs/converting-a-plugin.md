@@ -260,7 +260,7 @@ fails in the same plugin (a fix changes `plugin.js`: one bump per push, VERSIONI
   scoped with `"buzzComponentsRoot"` (adopting-the-standard.md, Scoping the stylesheet to the plugin's root), after
   checking the dialogs, menus and popovers it renders outside its root.
 - **No reads of another plugin's attributes or markers.** No selector or query on another plugin's `data-*`
-  attributes, classes or markers (el-buzz-theme's included: nothing may depend on it).
+  attributes, classes or markers.
 - **Links into another plugin's page degrade.** Where a link opens another plugin's page, a missing or disabled
   plugin leaves a plain sentence or the web address (a linear.app link, for example), never Buzz's raw reason code.
 - **A test for each.** The plugin's tests run with no other plugin present; a test proves the degraded case where

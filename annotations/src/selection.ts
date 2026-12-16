@@ -67,14 +67,7 @@ function renderedCodeSelection(
 }
 
 /**
- * el-buzz-theme's code element. With the theme on, it replaces Buzz's <pre> with its own code element marked this
- * way, so a selection in it is still read as code (inline code, which has no such marker, is not); with the theme
- * off, Buzz's <pre> is read. The marker is read only if present and never required.
- */
-const THEME_CODE = "code[data-el-buzz-syntax]";
-
-/**
- * The code anchor for a selection inside one rendered code block (Buzz's <pre>, or el-buzz-theme's code element),
+ * The code anchor for a selection inside one rendered code block (Buzz's <pre>),
  * or null when the selection is not wholly inside one block of this row or does not resolve to lines.
  */
 function codeSelection(
@@ -83,7 +76,7 @@ function codeSelection(
   { messageId, channelId, row }: Readonly<{ messageId: string; channelId: string; row: HTMLElement }>,
 ): CodeSelection | null {
   if (!block || !row.contains(block) || !holds(block, range)) return null;
-  const codeElement = block.matches("code") ? block : block.querySelector("code") ?? block;
+  const codeElement = block.querySelector("code") ?? block;
   const captured = renderedCodeSelection(codeElement, range);
   const source = captured?.source ?? "";
   const selectionText = captured?.text.replace(/\n+$/, "") ?? "";
@@ -93,7 +86,6 @@ function codeSelection(
     if (startLine >= 1 && endLine - startLine + 1 <= MAX_CODE_LINES) {
       const language = (
         codeElement.className.match(/language-(\S+)/)?.[1] ??
-        codeElement.getAttribute("data-el-buzz-syntax") ??
         block.getAttribute("data-language") ??
         ""
       ).slice(0, MAX_LANGUAGE);
@@ -145,15 +137,10 @@ export function captureSelection(): CapturedSelection | null {
   const fields = { messageId, channelId, row };
   let code: CodeSelection | null;
   try {
-    code = codeSelection(startElement?.closest(`pre, ${THEME_CODE}`), range, fields);
+    code = codeSelection(startElement?.closest("pre"), range, fields);
   } catch {
-    // el-buzz-theme's element in a shape this code does not read (or one that throws): Buzz's own <pre>, if the
-    // selection is in one, else the selection is read as prose. Nothing here depends on the theme.
-    try {
-      code = codeSelection(startElement?.closest("pre"), range, fields);
-    } catch {
-      code = null;
-    }
+    // A block in a shape this code does not read: the selection is read as prose.
+    code = null;
   }
   if (code) return code;
 

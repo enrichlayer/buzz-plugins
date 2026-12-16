@@ -481,7 +481,7 @@ test("reporter never asks Buzz's checker, publishes update flags, nothing change
     updates,
     // A host that returns the saved git source (upstream Buzz returns the kind only).
     getInstallationSource: (id) => (id === "enrichlayer.coding" ? "folder"
-      : id === "enrichlayer.el-buzz-theme" ? { repository: "https://github.com/enrichlayer/buzz-plugins", reference: "v1.0.0", path: "el-buzz-theme", commit: "b".repeat(40) }
+      : id === "enrichlayer.unfurl" ? { repository: "https://github.com/enrichlayer/buzz-plugins", reference: "v1.0.0", path: "unfurl", commit: "b".repeat(40) }
       : id === "enrichlayer.annotations" ? "git"
       : { repository: "https://github.com/enrichlayer/buzz-plugins.git", reference: "main", path: id.slice(12) }),
     getInstallationArtifactHash: (id) => ({ status: "available", sha256: rev(id) }),
@@ -497,7 +497,7 @@ test("reporter never asks Buzz's checker, publishes update flags, nothing change
   assert.deepEqual(body.plugins["enrichlayer.linear"], { state: "installed", revision: "eeeeeeeeeeee", update: "unknown", version: 11, semver: v("enrichlayer.linear") },
     "no updater verdict: the versions never say current");
   assert.equal(body.plugins["enrichlayer.coding"].update, "unknown", "a folder install at the latest version: no updater verdict");
-  assert.equal(body.plugins["enrichlayer.el-buzz-theme"].update, "pinned", "installed from the v1.0.0 tag");
+  assert.equal(body.plugins["enrichlayer.unfurl"].update, "pinned", "installed from the v1.0.0 tag");
   assert.equal(body.plugins["enrichlayer.annotations"].update, "unknown", "kind only: Buzz's checker is off for team plugins, so a clean fresh check is no verdict");
   assert.ok(!outbox.sent[0].content.includes("tok-deck"));
 

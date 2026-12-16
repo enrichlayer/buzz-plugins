@@ -7764,12 +7764,6 @@ ${R} :is(a[data-el-linear-preview], .el-linear-preview-dismissable) ~ [data-el-b
 /* Primary action: .buzz-button[data-variant="prominent"]. */
 ${R} [data-el-linear] .el-primary { background: var(--affordance-prominent, #0f0f0f) !important; color: var(--text-on-prominent, #fff) !important; font-weight: var(--type-weight-semibold, 500); }
 ${R} [data-el-linear] .el-primary:hover:not(:disabled) { background: var(--affordance-prominent, #0f0f0f) !important; opacity: .88; }
-/* With the Enrich Layer theme's palette applied, the primary takes its accent, as [data-el-emphasis=primary] does. */
-${R}:is([data-el-buzz-theme-status=active],[data-el-buzz-theme-status=check]) [data-el-linear] .el-primary,
-${R}:is([data-el-buzz-theme-status=active],[data-el-buzz-theme-status=check]) [data-el-linear] .el-primary:hover:not(:disabled) { background: var(--component-button-primary-bg, var(--main, var(--accent-9))) !important; color: var(--component-button-primary-fg, var(--accent-contrast, var(--neutral-1, #151715))) !important; }
-/* State icons: with the Enrich Layer theme present, its status colours (warning, success). */
-${R}[data-el-buzz-theme] [data-el-linear] [data-state-type=started] .el-state-icon { color: var(--icon-status-progress, var(--amber-11, #efc078)); }
-${R}[data-el-buzz-theme] [data-el-linear] [data-state-type=completed] .el-state-icon { color: var(--icon-status-complete, var(--accent-11)); }
 ${R} [data-el-linear] .el-copy-link, ${R} [data-el-linear] .el-back { background: transparent !important; }
 /* List / Board: .buzz-tabs[data-variant="segmented"]. */
 ${R} [data-el-linear] .el-segments { --el-control-min-height: calc(var(--size-control-sm, 2rem) - 2 * var(--space-1, .25rem)); min-height: 0; display: inline-flex; gap: var(--space-1, .25rem); padding: var(--space-1, .25rem); border: 0; border-radius: var(--radius-pill, 9999px) !important; background: var(--surface-inset, #f5f5f6); }

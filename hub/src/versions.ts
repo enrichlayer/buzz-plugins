@@ -26,7 +26,7 @@ export const ANNOUNCEMENT_POLL_MS = 30_000;
  * New plugins announce it as `v` and new reports carry it as `version`, only for EL Hubs from before semantic
  * versions: it is at least what any of them knows as latest, so they show no false "Update available".
  */
-export const LEGACY_VERSIONS: Readonly<Partial<Record<string, number>>> = {"enrichlayer.alerts":1,"enrichlayer.annotations":3,"enrichlayer.coding":3,"enrichlayer.deck":3,"enrichlayer.el-buzz-theme":3,"enrichlayer.hub":51,"enrichlayer.linear":11,"enrichlayer.provision":3,"enrichlayer.review":7,"enrichlayer.standups":6,"enrichlayer.unfurl":13};
+export const LEGACY_VERSIONS: Readonly<Partial<Record<string, number>>> = {"enrichlayer.alerts":1,"enrichlayer.annotations":3,"enrichlayer.coding":3,"enrichlayer.deck":3,"enrichlayer.hub":51,"enrichlayer.linear":11,"enrichlayer.provision":3,"enrichlayer.review":7,"enrichlayer.standups":6,"enrichlayer.unfurl":13};
 export const validVersion = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v > 0 && v < 1e6 ? v : undefined);
 const SEMVER = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 /** "1.2.3" when v is a semantic version, else undefined. */
