@@ -26,6 +26,14 @@ export const REPORT_REFRESH_MS = 24 * 60 * 60 * 1000;
 export const REPORT_FRESH_MS = REPORT_REFRESH_MS + 60 * 60 * 1000;
 export const REPORT_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 export const REPORT_DEBOUNCE_MS = 3000;
+/**
+ * On a Mac the first report waits for the first silent update run (SILENT_FIRST_MS after EL Hub starts), which
+ * settles each plugin's "update" and the Buzz entry. Sent before it, the report changed seconds later and every
+ * start posted two messages. At most this long, checked every FIRST_REPORT_RETRY_MS, so a run that never ends
+ * cannot hold the report back.
+ */
+export const FIRST_REPORT_WAIT_MS = 90_000;
+export const FIRST_REPORT_RETRY_MS = 5000;
 /** Per community and identity (`relayAuthor:viewer`, the kind 30315 reports of EL Hub 2.1), or per status channel,
  * community and identity (`channel:channelId:relayAuthor:viewer`, the status messages), the EL Hub version whose report
  * was refused: that EL Hub sends no more reports there (status-reporter.ts). */

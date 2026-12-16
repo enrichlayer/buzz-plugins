@@ -471,6 +471,7 @@ var REPORT_KEY = "enrichlayer.hub:lastReport";
 var REPORT_REFRESH_MS = 864e5;
 var REPORT_STALE_MS = 6048e5;
 var REPORT_DEBOUNCE_MS = 3e3;
+var FIRST_REPORT_RETRY_MS = 5e3;
 /** Per community and identity (`relayAuthor:viewer`, the kind 30315 reports of EL Hub 2.1), or per status channel,
 * community and identity (`channel:channelId:relayAuthor:viewer`, the status messages), the EL Hub version whose report
 * was refused: that EL Hub sends no more reports there (status-reporter.ts). */
@@ -6660,6 +6661,11 @@ function startStatusReporter(hub, store, silent, buzz) {
 		if (!session || typeof outbox?.send !== "function" || !isHex(viewer)) return setReport("no relay session");
 		clearStaleReports(outbox, STATUS_KIND, STATUS_D);
 		clearStaleStatusMessages(outbox, statusChannelIdsOf(session));
+		if (isMac() && !silent.last && Date.now() - startedAt < 9e4) {
+			setReport("waiting", 0, "for the first update check");
+			scheduleReport(FIRST_REPORT_RETRY_MS);
+			return;
+		}
 		const messages = session.messages;
 		let supported = false;
 		try {
@@ -6825,6 +6831,8 @@ function startStatusReporter(hub, store, silent, buzz) {
 	let reporting = false;
 	let reportAgain = false;
 	let reportStopped = true;
+	/** When this EL Hub started reporting (the effect below), for the first report's wait. */
+	let startedAt = Date.now();
 	async function runReport() {
 		if (reportStopped) return;
 		if (reporting) {
@@ -6851,6 +6859,7 @@ function startStatusReporter(hub, store, silent, buzz) {
 	}
 	ctx.effect(() => {
 		reportStopped = false;
+		startedAt = Date.now();
 		store.onReportChange = () => scheduleReport();
 		scheduleReport();
 		let lastSession = getSession();

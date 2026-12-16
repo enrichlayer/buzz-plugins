@@ -9,6 +9,7 @@ import type { SilentUpdates } from "./silent-run";
 import type { LastReport, RelaySession } from "./types";
 import { publishDue, readLastReport, reportKey, restoreLastReport, writeLastReport } from "./buzz-entry";
 import { REMINDER_CHECK_MS } from "./catalog";
+import { isMac } from "./approve";
 import { errText } from "./diagnostics";
 import { LINEAR_KEY, nextLinearSeen, readLinearSeen, writeLinearSeen } from "./linear";
 import { MOBILE_KEY, MOBILE_LEASE_KIND, MOBILE_READ_GAP_MS, MOBILE_READ_LIMIT, MOBILE_READ_TIMEOUT_MS, mobileLeaseSummary, nextMobileSeen, readMobileSeen, writeMobileSeen } from "./mobile";
@@ -17,7 +18,7 @@ import { clearStaleReports, clearStaleStatusMessages, confirmSend, landedAnyway,
 import { service } from "./runtime";
 import { readStored, writeStored } from "./standard/storage";
 import { STATUS_MESSAGE_KIND, findStatusChannel, statusChannels, statusMessageContent } from "./status-channel";
-import { REPORT_DEBOUNCE_MS, REPORT_KEY, REPORT_REFRESH_MS, REPORT_REFUSED_KEY, STATUS_D, STATUS_KIND, isHex } from "./status-report";
+import { REPORT_DEBOUNCE_MS, REPORT_KEY, REPORT_REFRESH_MS, REPORT_REFUSED_KEY, STATUS_D, STATUS_KIND, isHex, FIRST_REPORT_RETRY_MS, FIRST_REPORT_WAIT_MS } from "./status-report";
 
 declare const VERSION: string;
 
@@ -82,6 +83,12 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
     // kind 30315 ones older EL Hubs sent as well as this EL Hub's status messages.
     clearStaleReports(outbox, STATUS_KIND, STATUS_D);
     clearStaleStatusMessages(outbox, statusChannelIdsOf(session));
+    // The first report waits for the first silent update run (FIRST_REPORT_WAIT_MS): one message per start, not two.
+    if (isMac() && !silent.last && Date.now() - startedAt < FIRST_REPORT_WAIT_MS) {
+      setReport("waiting", 0, "for the first update check");
+      scheduleReport(FIRST_REPORT_RETRY_MS);
+      return;
+    }
     const messages = session.messages;
     let supported = false;
     try { supported = typeof messages?.send === "function" && outbox.supports?.(STATUS_MESSAGE_KIND) === true; } catch {}
@@ -220,6 +227,8 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
   let reporting = false;
   let reportAgain = false;
   let reportStopped = true;
+  /** When this EL Hub started reporting (the effect below), for the first report's wait. */
+  let startedAt = Date.now();
   async function runReport() {
     if (reportStopped) return;
     if (reporting) { reportAgain = true; return; }
@@ -236,6 +245,7 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
   }
   ctx.effect(() => {
     reportStopped = false;
+    startedAt = Date.now();
     store.onReportChange = () => scheduleReport();
     scheduleReport();
     // A new community or sign-in changes the session; report there too.

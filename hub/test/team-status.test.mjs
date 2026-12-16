@@ -393,7 +393,7 @@ test("confirmSend resolves only once the relay accepted the event", async () => 
 });
 
 // Reporter, through apply with a fake relay service. Not the Buzz host: a live check is still needed.
-function harness({ outbox, statuses, store = announced(), relayAuthor = "f".repeat(64), installerExtra = {}, channel = {} }) {
+function harness({ outbox, statuses, store = announced(), relayAuthor = "f".repeat(64), installerExtra = {}, channel = {}, services: extra = {} }) {
   globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
   const session = withStatusChannel({ viewer: pk(1), relayAuthor, outbox, read: async () => [] }, channel);
   const subs = [];
@@ -405,6 +405,7 @@ function harness({ outbox, statuses, store = announced(), relayAuthor = "f".repe
       ...installerExtra,
     },
     relay: { snapshot: () => ({ status: "ready", session }), subscribe: () => () => {} },
+    ...extra,
   };
   const React = { createElement: () => null, useState: (v) => [v, () => {}], useEffect: () => {}, useSyncExternalStore: (_s, g) => g() };
   apply({ react: React, reflect: { get: (n) => services[n] }, pages: { register: () => {} }, effect: (fn) => { cleanups.push(fn()); } });
@@ -518,6 +519,49 @@ test("reporter posts one report in #el-hub-status (one h tag, a readable line, t
   await settle();
   assert.equal(outbox.sent.length, 3);
   b.stop();
+});
+
+test("on a Mac the first report waits for the first update check, so a start posts one message, not two", async (t) => {
+  const nav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  t.after(() => {
+    mock.timers.reset();
+    delete globalThis.localStorage;
+    if (nav) Object.defineProperty(globalThis, "navigator", nav); else delete globalThis.navigator;
+  });
+  Object.defineProperty(globalThis, "navigator", { value: { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", platform: "MacIntel" }, configurable: true });
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
+  const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
+  const outbox = fakeOutbox();
+  const a = harness({ outbox, statuses });
+  mock.timers.tick(3000);
+  await settle();
+  assert.equal(outbox.sent.length, 0, "before the first update check nothing is posted");
+  // The check starts 15 s after EL Hub does and, with no process host here, ends at once (skipped): then one report.
+  for (let i = 0; i < 6; i++) { mock.timers.tick(5000); await settle(); }
+  assert.equal(outbox.sent.length, 1, "one report once the update check has run");
+  for (let i = 0; i < 6; i++) { mock.timers.tick(5000); await settle(); }
+  assert.equal(outbox.sent.length, 1);
+  a.stop();
+});
+
+test("on a Mac a first update check that never ends holds the report back 90 seconds at most", async (t) => {
+  const nav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  t.after(() => {
+    mock.timers.reset();
+    delete globalThis.localStorage;
+    if (nav) Object.defineProperty(globalThis, "navigator", nav); else delete globalThis.navigator;
+  });
+  Object.defineProperty(globalThis, "navigator", { value: { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", platform: "MacIntel" }, configurable: true });
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
+  const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
+  const outbox = fakeOutbox();
+  // A host whose first request never answers: the update check hangs.
+  const a = harness({ outbox, statuses, services: { host: { request: () => new Promise(() => {}), runCommand: async () => "arm64", spawn: async () => ({ exited: new Promise(() => {}) }) } } });
+  for (let i = 0; i < 17; i++) { mock.timers.tick(5000); await settle(); }
+  assert.equal(outbox.sent.length, 0, "85 seconds in, still waiting");
+  for (let i = 0; i < 3; i++) { mock.timers.tick(5000); await settle(); }
+  assert.equal(outbox.sent.length, 1, "after 90 seconds the report goes out without it");
+  a.stop();
 });
 
 test("reporter never asks Buzz's checker, publishes update flags, nothing changes while a check ages", async (t) => {
