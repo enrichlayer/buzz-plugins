@@ -62,6 +62,14 @@ export function writeLastReport(raw: string | null, scope: string, key: string, 
   return scopeMapText(all, isObject, (entry) => Number(entry.at));
 }
 
+/** The stored map with this scope's last publish set back to previous, or removed when there was none. */
+export function restoreLastReport(raw: string | null, scope: string, previous: LastReport | null) {
+  const all = parseScopeMap(raw);
+  if (previous) all[scope] = { key: previous.key, at: previous.at };
+  else delete all[scope];
+  return scopeMapText(all, isObject, (entry) => Number(entry.at));
+}
+
 /** One reported plugin entry (v1 string or v2 object) as { state, revision?, update?, latest? }, or null. */
 export function parsePluginEntry(value: unknown, version: unknown): ReportPluginEntry | null {
   if (version === 1) return isReportState(value) ? { state: value, ...(value === "installed" ? { update: "unknown" } : {}) } : null;

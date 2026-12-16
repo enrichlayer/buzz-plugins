@@ -1,5 +1,7 @@
 import type { RelayEvent, StatusPayload } from "./types";
 
+declare const VERSION: string;
+
 // ---- Team status channel: where each EL Hub posts its person's report, and where everyone's EL Hub reads them ----
 //
 // Buzz 1.0.16 and later refuse the old kind 30315 report (status-report.ts). Checked against block/buzz-app at
@@ -18,6 +20,8 @@ export const STATUS_JSON_MAX = 16384;
 export const STATUS_JOIN_NOTE = `Join #${STATUS_CHANNEL_NAME} so the team can see your plugin status.`;
 export const STATUS_MISSING_NOTE = `Join #${STATUS_CHANNEL_NAME} so the team can see your plugin status. If there is no such channel, ask an admin to create it.`;
 export const STATUS_SEVERAL_NOTE = `You are in more than one #${STATUS_CHANNEL_NAME} channel. Ask an admin to keep one, so your plugin status goes to the right place.`;
+/** The channel list failed or is only a cached copy: whether this person is in the channel is not known, so EL Hub neither sends nor asks them to join. */
+export const STATUS_UNCHECKED_NOTE = "Could not check the channel list yet.";
 
 /** A channel in the viewer's list, as far as EL Hub reads it (Buzz's ChannelSummary: every field may be missing). */
 export interface StatusChannelSummary {
@@ -60,6 +64,7 @@ export function findStatusChannel(queries: StatusChannelQueries | null | undefin
   if (joined.length === 1) return { channel: { id: joined[0].id, name: joined[0].name } };
   if (joined.length > 1) return { note: STATUS_SEVERAL_NOTE };
   if (read.status !== undefined && read.status !== "ready" && read.status !== "error" && read.status !== "unavailable") return { waiting: true };
+  if (read.status === "error" || read.status === "unavailable" || named.some((c) => c.cached || c.metadataPending)) return { note: STATUS_UNCHECKED_NOTE };
   return { note: named.length ? STATUS_JOIN_NOTE : STATUS_MISSING_NOTE };
 }
 
@@ -67,15 +72,16 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /**
  * The report message: one line a person reading the channel understands, then the payload in a json block that
- * EL Hub parses (parseStatusMessage). required: the team's required plugin ids, so an optional plugin left out is
- * not "not installed".
+ * EL Hub parses (parseStatusMessage). The first line ends with the sending EL Hub's version ("· EL Hub 2.2.0"); readers
+ * need only the header and the json block, so messages without it still parse. required: the team's required plugin
+ * ids, so an optional plugin left out is not "not installed".
  */
 export function statusMessageContent(payload: StatusPayload, required: readonly string[]) {
   const entries = Object.entries(payload.plugins);
   const outOfDate = entries.filter(([, e]) => e.state === "installed" && e.update === "available").length;
   const missing = entries.filter(([id, e]) => e.state === "not-installed" && required.includes(id)).length;
   const parts = [outOfDate ? `${plural(outOfDate, "plugin")} out of date` : "", missing ? `${plural(missing, "plugin")} not installed` : ""].filter(Boolean);
-  return `${STATUS_MESSAGE_HEADER} ${parts.length ? parts.join(", ") : "up to date"}\n\n\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``;
+  return `${STATUS_MESSAGE_HEADER} ${parts.length ? parts.join(", ") : "up to date"} · EL Hub ${VERSION}\n\n\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``;
 }
 
 const JSON_BLOCK = /^```json\n([^\n]+)\n```$/m;
@@ -91,4 +97,14 @@ export function statusMessageJson(content: unknown) {
 export function isStatusMessage(event: RelayEvent | null | undefined) {
   return !!event && event.kind === STATUS_MESSAGE_KIND && Array.isArray(event.tags) &&
     event.tags.filter((t) => Array.isArray(t) && t[0] === "h").length === 1 && statusMessageJson(event.content) !== null;
+}
+
+/**
+ * Whether an event is EL Hub's own report in a status channel: a status message whose one `h` tag names one of
+ * channelIds (statusChannels' ids) and that replies to nothing (no `e` tag). A report pasted into another channel or a
+ * thread is the person's own message.
+ */
+export function isOwnStatusMessage(event: RelayEvent | null | undefined, channelIds: readonly string[]) {
+  return isStatusMessage(event) && !!event && !event.tags.some((t) => Array.isArray(t) && t[0] === "e") &&
+    event.tags.some((t) => Array.isArray(t) && t[0] === "h" && channelIds.includes(t[1] ?? ""));
 }

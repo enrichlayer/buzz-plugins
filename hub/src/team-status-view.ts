@@ -12,7 +12,7 @@ import { LINEAR_COLUMN_NOTE, linearCell } from "./linear";
 import { MOBILE_COLUMN_NOTE } from "./mobile";
 import { AGENT_PROFILE_KIND, CHANNEL_MEMBERS_KIND, MANAGED_AGENT_KIND, NOT_PEOPLE_D, PROFILE_KIND, hasOwnerAttestation } from "./people";
 import { loadTeam, publishNotPeople, readConfirmed } from "./report";
-import { STATUS_MESSAGE_KIND, findStatusChannel, statusChannels } from "./status-channel";
+import { STATUS_MESSAGE_KIND, findStatusChannel, isStatusMessage, statusChannels } from "./status-channel";
 import type { StatusChannelQueries } from "./status-channel";
 import { ARCHIVED_KIND, ROSTER_KIND, STATUS_D, STATUS_KIND, isHex } from "./status-report";
 import { applyStatusEvents, hideAgentsChange, lastUpdateCell, mergeTeamRows, notPeopleChange, teamStatusModel } from "./team-status";
@@ -171,7 +171,7 @@ export function createTeamStatus({ hub, buzz }: HubApp) {
         for (const e of events) {
           if (!e?.id || seen.has(e.id) || e.created_at < since) continue;
           // A report (a status message, or an older EL Hub's 30315) updates its row in place (applyStatusEvents).
-          if (e.kind === STATUS_MESSAGE_KIND && !hasOwnerAttestation(e)) continue;
+          if (e.kind === STATUS_MESSAGE_KIND && (!hasOwnerAttestation(e) || !isStatusMessage(e))) continue;
           if (e.kind === STATUS_KIND && !hasOwnerAttestation(e) &&
               !e.tags?.some((t) => t[0] === "d" && t[1] === NOT_PEOPLE_D)) continue;
           seen.add(e.id);

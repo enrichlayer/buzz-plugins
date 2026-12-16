@@ -22,6 +22,8 @@ export const ROSTER_KIND = 13534;
 export const ARCHIVED_KIND = 13535;
 export const REPORT_KEY = "enrichlayer.hub:lastReport";
 export const REPORT_REFRESH_MS = 24 * 60 * 60 * 1000;
+/** A report this young is current (Team status' "Updating"): one sent every REPORT_REFRESH_MS, found by the hourly check. */
+export const REPORT_FRESH_MS = REPORT_REFRESH_MS + 60 * 60 * 1000;
 export const REPORT_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 export const REPORT_DEBOUNCE_MS = 3000;
 /** Per community and identity (`relayAuthor:viewer`, the kind 30315 reports of EL Hub 2.1), or per status channel,

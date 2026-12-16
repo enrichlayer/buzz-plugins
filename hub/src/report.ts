@@ -7,7 +7,7 @@ import { errText } from "./diagnostics";
 import { ageText } from "./format";
 import { utcDate } from "./linear";
 import { AGENT_PROFILE_KIND, CHANNEL_MEMBERS_KIND, MANAGED_AGENT_KIND, NOT_PEOPLE_D, PROFILE_KIND, detectBots, parseProfiles, resolveNotPeople, rosterAdmins } from "./people";
-import { STATUS_CHANNEL_NAME, STATUS_MESSAGE_KIND, isStatusMessage, statusChannels } from "./status-channel";
+import { STATUS_CHANNEL_NAME, STATUS_MESSAGE_KIND, isOwnStatusMessage, isStatusMessage, statusChannels } from "./status-channel";
 import type { StatusChannelQueries } from "./status-channel";
 import { ARCHIVED_KIND, REPORT_CONFIRM_MS, ROSTER_KIND, STATUS_D, STATUS_KIND, isHex } from "./status-report";
 import { NO_PROFILE_LABEL, OLD_HUB_HINT, buildTeamRows, personDetails, profileIdentity, statusCounts } from "./team-status";
@@ -207,13 +207,15 @@ export function confirmSend(outbox: Outbox, send: EventInput | (() => string), t
     const receipts = new Set<string>();
     const cleanups: (() => void)[] = [];
     let refused = false;
+    let delivery: string | undefined;
     const finish = (error?: unknown) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       for (const stop of cleanups.splice(0)) { try { stop(); } catch {} }
-      // refused: the relay turned the event down (the outbox's own flag), which a retry cannot change.
-      if (error) reject(Object.assign(error instanceof Error ? error : new Error(String(error)), { eventId: id, ...(refused ? { refused: true } : {}) }));
+      // refused: the relay turned the event down (the outbox's own flag), which a retry cannot change. delivery: the
+      // outbox's settled state ("failed" or "unknown"); absent after a timeout or a send that threw.
+      if (error) reject(Object.assign(error instanceof Error ? error : new Error(String(error)), { eventId: id, ...(refused ? { refused: true } : {}), ...(delivery ? { delivery } : {}) }));
       else resolve(id);
     };
     let pending = false;
@@ -226,7 +228,7 @@ export function confirmSend(outbox: Outbox, send: EventInput | (() => string), t
       if (!item) { if (pending) finish(); return; }
       pending = true;
       if (item.delivery === "accepted" || item.delivery === "seen") finish();
-      else if (item.delivery === "failed" || item.delivery === "unknown" || item.refused) { refused = item.refused === true; finish(new Error(item.error || "The relay did not accept the status report")); }
+      else if (item.delivery === "failed" || item.delivery === "unknown" || item.refused) { refused = item.refused === true; delivery = item.delivery; finish(new Error(item.error || "The relay did not accept the status report")); }
     };
     const timer = setTimeout(() => finish(new Error("Timed out waiting for the relay")), timeoutMs);
     try {
@@ -253,11 +255,13 @@ export function clearStaleReports(outbox: Outbox | undefined, kind: number, d: s
 
 /**
  * The same for this person's status messages (status-channel.ts): a refused or unconfirmed report would otherwise stay
- * in Buzz's outbox and show in the channel as a failed message. Only messages that are reports (kind 9, one `h` tag,
- * content starting with the report's header); a chat message the person wrote stays. Never throws.
+ * in Buzz's outbox and show in the channel as a failed message. Only EL Hub's own reports (isOwnStatusMessage: kind 9,
+ * one `h` tag naming one of channelIds, the status channels, no `e` tag, content starting with the report's header); a
+ * chat message the person wrote stays, a report they pasted elsewhere too. Never throws.
  */
-export function clearStaleStatusMessages(outbox: Outbox | undefined): number {
-  return dismissSettled(outbox, (event) => isStatusMessage(event));
+export function clearStaleStatusMessages(outbox: Outbox | undefined, channelIds: readonly string[]): number {
+  if (!channelIds.length) return 0;
+  return dismissSettled(outbox, (event) => isOwnStatusMessage(event, channelIds));
 }
 
 function dismissSettled(outbox: Outbox | undefined, ours: (event: ReturnType<Outbox["snapshot"]>[number]["event"]) => boolean): number {

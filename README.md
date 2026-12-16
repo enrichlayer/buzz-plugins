@@ -85,11 +85,16 @@ choose **⋯ (More actions) → Delete**, then **Delete plugin**. Without
 do the same.
 
 **Team status.** EL Hub posts your install states as a message in the
-`#el-hub-status` channel of your Buzz community: a readable first line ("EL Hub
-status: up to date" or "EL Hub status: 2 plugins out of date") and the report as
-JSON in a code block. **Everyone must join `#el-hub-status`** (an admin creates
+`#el-hub-status` channel of your Buzz community: a readable first line ending with
+the EL Hub version that sent it ("EL Hub status: up to date · EL Hub 2.2.0" or
+"EL Hub status: 2 plugins out of date · EL Hub 2.2.0") and the report as JSON in
+a code block. **Everyone must join `#el-hub-status`** (an admin creates
 it once); until you do, EL Hub sends nothing and Team status and Diagnostics say
-"Join #el-hub-status so the team can see your plugin status". Buzz 1.0.16 and
+"Join #el-hub-status so the team can see your plugin status" (or "Could not
+check the channel list yet." while Buzz's channel list failed or is only a cached
+copy). The same report is posted once, even across windows or when Buzz cannot
+confirm the send, and a send that keeps failing waits longer each time (1 hour,
+then 2, 4 … up to a day). Buzz 1.0.16 and
 later refuse the kind 30315 event (`d` = `enrichlayer.hub/status`) that EL Hub
 2.1 and earlier published; EL Hub still reads those and uses each person's newer
 report. The report holds
@@ -102,9 +107,11 @@ nothing else. EL Hub reports itself too, so its update state shows like any team
 plugin; a report from an older EL Hub that did not list itself counts EL Hub
 as not reported and lowers nobody's status. The **Team status** table on the EL Hub page loads by itself and lists
 each person with a **Status**, **Mobile**, **Linear** and plain-text **Details**. Status counts team
-plugins only: **Up to date**, **Updating** (their EL Hub is up to date and
-updates the plugins that are behind by itself, so it counts as up to date in the
-summary), **Partially up to date**, **Not up to date**,
+plugins only: **Up to date**, **Updating** (their EL Hub is up to date, its
+report is from the last day and says Buzz's silent updates run there, so EL Hub
+updates the plugins that are behind by itself and it counts as up to date in the
+summary; Linux and Windows, where people press Update, and older reports keep the
+status below), **Partially up to date**, **Not up to date**,
 **Not installed** (no report) or **Old EL Hub**. Details name the plugins:
 **Out of date**, **Not installed**, **Installed**, **Not checked for updates**,
 **Remove** for a plugin we no longer use.

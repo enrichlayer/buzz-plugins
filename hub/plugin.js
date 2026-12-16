@@ -496,6 +496,8 @@ var STATUS_MESSAGE_HEADER = "EL Hub status:";
 var STATUS_JOIN_NOTE = `Join #${STATUS_CHANNEL_NAME} so the team can see your plugin status.`;
 var STATUS_MISSING_NOTE = `Join #${STATUS_CHANNEL_NAME} so the team can see your plugin status. If there is no such channel, ask an admin to create it.`;
 var STATUS_SEVERAL_NOTE = `You are in more than one #${STATUS_CHANNEL_NAME} channel. Ask an admin to keep one, so your plugin status goes to the right place.`;
+/** The channel list failed or is only a cached copy: whether this person is in the channel is not known, so EL Hub neither sends nor asks them to join. */
+var STATUS_UNCHECKED_NOTE = "Could not check the channel list yet.";
 /** The status channels in a channel list: every stream named STATUS_CHANNEL_NAME, joined or not. */
 function statusChannels(channels) {
 	return channels.filter((c) => !!c && typeof c.id === "string" && c.id !== "" && c.name === "el-hub-status" && !c.pending && (!c.channelType || c.channelType === "stream"));
@@ -515,20 +517,22 @@ function findStatusChannel(queries, viewer) {
 	} };
 	if (joined.length > 1) return { note: STATUS_SEVERAL_NOTE };
 	if (read.status !== void 0 && read.status !== "ready" && read.status !== "error" && read.status !== "unavailable") return { waiting: true };
+	if (read.status === "error" || read.status === "unavailable" || named.some((c) => c.cached || c.metadataPending)) return { note: STATUS_UNCHECKED_NOTE };
 	return { note: named.length ? STATUS_JOIN_NOTE : STATUS_MISSING_NOTE };
 }
 var plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /**
 * The report message: one line a person reading the channel understands, then the payload in a json block that
-* EL Hub parses (parseStatusMessage). required: the team's required plugin ids, so an optional plugin left out is
-* not "not installed".
+* EL Hub parses (parseStatusMessage). The first line ends with the sending EL Hub's version ("· EL Hub 2.2.0"); readers
+* need only the header and the json block, so messages without it still parse. required: the team's required plugin
+* ids, so an optional plugin left out is not "not installed".
 */
 function statusMessageContent(payload, required) {
 	const entries = Object.entries(payload.plugins);
 	const outOfDate = entries.filter(([, e]) => e.state === "installed" && e.update === "available").length;
 	const missing = entries.filter(([id, e]) => e.state === "not-installed" && required.includes(id)).length;
 	const parts = [outOfDate ? `${plural(outOfDate, "plugin")} out of date` : "", missing ? `${plural(missing, "plugin")} not installed` : ""].filter(Boolean);
-	return `${STATUS_MESSAGE_HEADER} ${parts.length ? parts.join(", ") : "up to date"}\n\n\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``;
+	return `${STATUS_MESSAGE_HEADER} ${parts.length ? parts.join(", ") : "up to date"} · EL Hub ${VERSION}\n\n\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``;
 }
 var JSON_BLOCK = /^```json\n([^\n]+)\n```$/m;
 /** The report JSON inside a status message's content, or null for any other message. */
@@ -540,6 +544,14 @@ function statusMessageJson(content) {
 /** Whether an event is a status message: kind 9, exactly one `h` tag, content with a report. */
 function isStatusMessage(event) {
 	return !!event && event.kind === 9 && Array.isArray(event.tags) && event.tags.filter((t) => Array.isArray(t) && t[0] === "h").length === 1 && statusMessageJson(event.content) !== null;
+}
+/**
+* Whether an event is EL Hub's own report in a status channel: a status message whose one `h` tag names one of
+* channelIds (statusChannels' ids) and that replies to nothing (no `e` tag). A report pasted into another channel or a
+* thread is the person's own message.
+*/
+function isOwnStatusMessage(event, channelIds) {
+	return isStatusMessage(event) && !!event && !event.tags.some((t) => Array.isArray(t) && t[0] === "e") && event.tags.some((t) => Array.isArray(t) && t[0] === "h" && channelIds.includes(t[1] ?? ""));
 }
 // src/silent-constants.ts
 var SILENT_SIGNER = "2372a688a8aa4b246bad7df5eb91e22ebf39d18d764585cf7c72fc32b7cb2b3b";
@@ -1256,6 +1268,16 @@ function writeLastReport(raw, scope, key, at) {
 	};
 	return scopeMapText(all, isObject, (entry) => Number(entry.at));
 }
+/** The stored map with this scope's last publish set back to previous, or removed when there was none. */
+function restoreLastReport(raw, scope, previous) {
+	const all = parseScopeMap(raw);
+	if (previous) all[scope] = {
+		key: previous.key,
+		at: previous.at
+	};
+	else delete all[scope];
+	return scopeMapText(all, isObject, (entry) => Number(entry.at));
+}
 /** One reported plugin entry (v1 string or v2 object) as { state, revision?, update?, latest? }, or null. */
 function parsePluginEntry(value, version) {
 	if (version === 1) return isReportState(value) ? {
@@ -1829,11 +1851,13 @@ var PERSON_STATUS = {
 * report: parsed status report or undefined; catalog: [{ id, name, required? }].
 * "up-to-date": every required plugin installed and current or unknown (unknown does not downgrade);
 * "updating": EL Hub itself up to date (its updater said so) and every other required plugin either that or only out
-* of date, on a Buzz that updates by itself: EL Hub updates the rest without the person, so the summary counts them as fine;
+* of date, in a fresh report (fresh: younger than REPORT_FRESH_MS) whose Buzz entry says its silent updates run
+* (buzz.silent "ok"): EL Hub updates the rest without the person, so the summary counts them as fine. Without that
+* evidence (Linux and Windows send no Buzz entry, a failing updater, a laptop closed for days) the status is as before;
 * "partial": at least one such and at least one missing, out of date, pinned or not reported;
 * "not-up-to-date": none; "not-installed": no report; "old-hub": a report older than REPORT_VERSION.
 */
-function personStatus(report, catalog = []) {
+function personStatus(report, catalog = [], fresh = false) {
 	const marks = Object.fromEntries(catalog.map((c) => [c.id, pluginMark(report?.plugins?.[c.id], !!report, latestVersionOf(c.id))]));
 	const issues = {
 		missing: [],
@@ -1862,7 +1886,7 @@ function personStatus(report, catalog = []) {
 		marks,
 		issues
 	};
-	if (marks["enrichlayer.hub"] === "up-to-date" && issues.outOfDate.length > 0 && !issues.missing.length && !issues.pinned.length && !issues.couldNotCheck.length && !issues.unsupportedBuzz) return {
+	if (fresh && report.buzz?.silent === "ok" && marks["enrichlayer.hub"] === "up-to-date" && issues.outOfDate.length > 0 && !issues.missing.length && !issues.pinned.length && !issues.couldNotCheck.length && !issues.unsupportedBuzz) return {
 		status: "updating",
 		marks,
 		issues
@@ -2067,7 +2091,7 @@ function buildTeamRows({ roster, reports, catalog, profile = () => void 0, archi
 			row.noProfile = true;
 			counts.noProfile++;
 		}
-		Object.assign(row, personStatus(report, catalog ?? []));
+		Object.assign(row, personStatus(report, catalog ?? [], !!report && now - report.createdAt <= 9e7));
 		if (row.issues?.unsupportedBuzz) counts.unsupportedBuzz++;
 		if (!report) {
 			row.state = "no-report";
@@ -2530,6 +2554,7 @@ function confirmSend(outbox, send, timeoutMs = REPORT_CONFIRM_MS) {
 		const receipts = /* @__PURE__ */ new Set();
 		const cleanups = [];
 		let refused = false;
+		let delivery;
 		const finish = (error) => {
 			if (done) return;
 			done = true;
@@ -2539,7 +2564,8 @@ function confirmSend(outbox, send, timeoutMs = REPORT_CONFIRM_MS) {
 			} catch {}
 			if (error) reject(Object.assign(error instanceof Error ? error : new Error(String(error)), {
 				eventId: id,
-				...refused ? { refused: true } : {}
+				...refused ? { refused: true } : {},
+				...delivery ? { delivery } : {}
 			}));
 			else resolve(id);
 		};
@@ -2559,6 +2585,7 @@ function confirmSend(outbox, send, timeoutMs = REPORT_CONFIRM_MS) {
 			if (item.delivery === "accepted" || item.delivery === "seen") finish();
 			else if (item.delivery === "failed" || item.delivery === "unknown" || item.refused) {
 				refused = item.refused === true;
+				delivery = item.delivery;
 				finish(new Error(item.error || "The relay did not accept the status report"));
 			}
 		};
@@ -2588,11 +2615,13 @@ function clearStaleReports(outbox, kind, d) {
 }
 /**
 * The same for this person's status messages (status-channel.ts): a refused or unconfirmed report would otherwise stay
-* in Buzz's outbox and show in the channel as a failed message. Only messages that are reports (kind 9, one `h` tag,
-* content starting with the report's header); a chat message the person wrote stays. Never throws.
+* in Buzz's outbox and show in the channel as a failed message. Only EL Hub's own reports (isOwnStatusMessage: kind 9,
+* one `h` tag naming one of channelIds, the status channels, no `e` tag, content starting with the report's header); a
+* chat message the person wrote stays, a report they pasted elsewhere too. Never throws.
 */
-function clearStaleStatusMessages(outbox) {
-	return dismissSettled(outbox, (event) => isStatusMessage(event));
+function clearStaleStatusMessages(outbox, channelIds) {
+	if (!channelIds.length) return 0;
+	return dismissSettled(outbox, (event) => isOwnStatusMessage(event, channelIds));
 }
 function dismissSettled(outbox, ours) {
 	let items = [];
@@ -6037,7 +6066,7 @@ function createTeamStatus({ hub, buzz }) {
 				let reload = false;
 				for (const e of events) {
 					if (!e?.id || seen.has(e.id) || e.created_at < since) continue;
-					if (e.kind === 9 && !hasOwnerAttestation(e)) continue;
+					if (e.kind === 9 && (!hasOwnerAttestation(e) || !isStatusMessage(e))) continue;
 					if (e.kind === 30315 && !hasOwnerAttestation(e) && !e.tags?.some((t) => t[0] === "d" && t[1] === "enrichlayer.hub/not-people")) continue;
 					seen.add(e.id);
 					reload = true;
@@ -6586,8 +6615,29 @@ function createSilentUpdates(hub, store) {
 // src/status-reporter.ts
 /** Whether a send failed because it was refused (Buzz's outbox: refused, or the signer's "Message rejected" / "Status rejected"). */
 var refusedError = (error) => typeof error === "object" && error !== null && "refused" in error && error.refused === true || /^(Message|Status) rejected/.test(errText(error));
+/**
+* Whether a failed send certainly never reached the channel: refused, settled as "failed" in Buzz's outbox, or thrown
+* before Buzz queued it (no event id). A timeout or an "unknown" delivery may still have landed.
+*/
+var certainlyNotSent = (error) => refusedError(error) || typeof error === "object" && error !== null && ("delivery" in error && error.delivery === "failed" || !("eventId" in error) || !error.eventId);
 /** Reporter statuses that wait for the person or the channel list, not for a change in their plugins (watchChannels). */
 var CHANNEL_WAITS = /* @__PURE__ */ new Set(["no channel", "waiting for channels"]);
+/**
+* The wait after `count` status sends in a row failed without a refusal: 1 h, 2 h, 4 h ... up to 24 h. A minute is
+* left off, since the hourly check runs a few seconds short of an hour after the run that failed.
+*/
+var sendBackoffMs = (count) => Math.min(REMINDER_CHECK_MS * 2 ** Math.max(0, count - 1), REPORT_REFRESH_MS) - 6e4;
+/** The newer of two last-publish records (stored and in memory). */
+var newerReport = (a, b) => !a ? b ?? null : !b ? a : Number(b.at) > Number(a.at) ? b : a;
+/** The ids of the status channels in a session's channel list; none when the list cannot be read. */
+function statusChannelIdsOf(session) {
+	try {
+		const channels = session.channels?.list?.()?.channels;
+		return Array.isArray(channels) ? statusChannels(channels).map((c) => c.id) : [];
+	} catch {
+		return [];
+	}
+}
 function startStatusReporter(hub, store, silent, buzz) {
 	const { ctx, validRows } = hub;
 	const { refresh, getState } = store;
@@ -6600,13 +6650,16 @@ function startStatusReporter(hub, store, silent, buzz) {
 			...detail ? { detail } : {}
 		};
 	};
+	const sentInMemory = /* @__PURE__ */ new Map();
+	const refusedInMemory = /* @__PURE__ */ new Map();
+	const failures = /* @__PURE__ */ new Map();
 	async function reportOnce() {
 		const session = getSession();
 		const outbox = session?.outbox;
 		const viewer = session?.viewer;
 		if (!session || typeof outbox?.send !== "function" || !isHex(viewer)) return setReport("no relay session");
 		clearStaleReports(outbox, STATUS_KIND, STATUS_D);
-		clearStaleStatusMessages(outbox);
+		clearStaleStatusMessages(outbox, statusChannelIdsOf(session));
 		const messages = session.messages;
 		let supported = false;
 		try {
@@ -6624,7 +6677,9 @@ function startStatusReporter(hub, store, silent, buzz) {
 		if ("note" in found) return setReport("no channel", 0, found.note);
 		const channelId = found.channel.id;
 		const scope = `channel:${channelId}:${isHex(session.relayAuthor) ? session.relayAuthor : "relay"}:${viewer}`;
-		if (readRefused(scope) === VERSION) return setReport("refused", 0, `#${found.channel.name} refuses EL Hub's status messages; none is sent until EL Hub updates`);
+		if ((refusedInMemory.get(scope) ?? readRefused(scope)) === VERSION) return setReport("refused", 0, `#${found.channel.name} refuses EL Hub's status messages; none is sent until EL Hub updates`);
+		const failure = failures.get(scope);
+		if (failure && Date.now() - failure.at < sendBackoffMs(failure.count)) return setReport("failed", failure.at, failure.detail);
 		const mobileSeen = await readMobile(session, viewer);
 		const now = Date.now();
 		refresh();
@@ -6635,20 +6690,42 @@ function startStatusReporter(hub, store, silent, buzz) {
 			checkedAt: Math.floor(linearSeen.checkedAt / 1e3)
 		} : null);
 		const key = reportKey(payload);
-		const raw = readStored(REPORT_KEY);
-		const last = readLastReport(raw, scope);
-		if (!publishDue(last, key, now)) return setReport("up to date", last?.at);
 		const content = statusMessageContent(payload, validRows.filter((r) => r.required).map((r) => r.id));
+		const raw = readStored(REPORT_KEY);
+		const storedLast = readLastReport(raw, scope);
+		const memoryLast = sentInMemory.get(scope);
+		const last = newerReport(storedLast, memoryLast);
+		if (!publishDue(last, key, now)) return setReport("up to date", last?.at);
+		sentInMemory.set(scope, {
+			key,
+			at: now
+		});
+		writeStored(REPORT_KEY, writeLastReport(raw, scope, key, now));
 		try {
 			await confirmSend(outbox, () => messages.send(channelId, content));
 		} catch (error) {
 			if (!await landedAnyway(session, viewer, error, content, 9)) {
-				clearStaleStatusMessages(outbox);
-				if (refusedError(error)) writeRefused(scope, VERSION);
-				return setReport(refusedError(error) ? "refused" : "failed", now, errText(error));
+				clearStaleStatusMessages(outbox, [channelId, ...statusChannelIdsOf(session)]);
+				const refused = refusedError(error);
+				if (refused) {
+					refusedInMemory.set(scope, VERSION);
+					writeRefused(scope, VERSION);
+				} else failures.set(scope, {
+					count: (failure?.count ?? 0) + 1,
+					at: now,
+					detail: errText(error)
+				});
+				if (certainlyNotSent(error)) {
+					if (memoryLast) sentInMemory.set(scope, memoryLast);
+					else sentInMemory.delete(scope);
+					const current = readStored(REPORT_KEY);
+					const recorded = readLastReport(current, scope);
+					if (recorded?.key === key && recorded.at === now) writeStored(REPORT_KEY, restoreLastReport(current, scope, storedLast));
+				}
+				return setReport(refused ? "refused" : "failed", now, errText(error));
 			}
 		}
-		writeStored(REPORT_KEY, writeLastReport(raw, scope, key, now));
+		failures.delete(scope);
 		setReport("sent", now);
 	}
 	function readLinear(now) {
@@ -7253,4 +7330,4 @@ function apply(ctx) {
 		});
 	} catch {}
 }
-export { AGENT_PROFILE_KIND, ALL_SET_DETAIL, ANNOUNCEMENT_POLL_MS, APPROVE_BAD_POLICY, APPROVE_CANCELLED, APPROVE_CANCELLED_KEPT, APPROVE_MISS_WINDOW_MS, APPROVE_MOVE_WAIT_MS, APPROVE_NO_INSTALLER, APPROVE_NO_POLICY, APPROVE_RETRY_MS, APPROVE_SELF, APPROVE_SETTLED_KEY, APPROVE_TRY_OTHER, APPROVE_UNAVAILABLE, ARCHIVED_KIND, BELOW_MINIMUM_TEXT, BELOW_MINIMUM_WHY, BLEEDING_BRANCH, BLEEDING_POLICY_TAG, BUZZ_DOWNLOAD, BUZZ_VERSIONS_ASSET, CATALOG, CHANNEL_MEMBERS_KIND, CHECK_RESULT_KEY, CHECK_RESULT_MS, DEFAULT_TRACK, DIAGNOSTIC_KINDS, LEGACY_VERSIONS, LINEAR_COLUMN_NOTE, LINEAR_NO_KEY_SUMMARY, LINEAR_STATES, LINEAR_UNKNOWN_TITLE, MANAGED_AGENT_KIND, MIN_BUZZ, MOBILE_COLUMN_NOTE, MOBILE_DETAIL, MOBILE_LEASE_KIND, MOBILE_UNKNOWN_TITLE, MOBILE_YES_TITLE, NEEDS_OK_GAP_MS, NEEDS_OK_KEY, NOT_PEOPLE_D, NO_PROFILE_LABEL, NO_REPORT_DETAIL, OLD_HUB_DETAIL, OLD_HUB_HINT, OLD_HUB_LABEL, OTHER_COPY_MIN_MS, OTHER_COPY_TEXT, PAGE_ICON, PERSON_STATUS, PLUGIN_MARKS, POLICY_MARKER, POLICY_TAG, PROFILE_KIND, READINESS_KEY, RELEASES, REPORT_GROUPS, REPORT_REFRESH_MS, REPORT_STALE_MS, REPORT_VERSION, RETIRED, REVISION_CHARS, ROSTER_KIND, SELF_ID, SETUP_REPORT_MAX, SIGNATURE_KIND, SILENT_EXIT, SILENT_FIRST_MS, SILENT_ORIGINS, SILENT_POLL_MS, SILENT_PROBLEMS, SILENT_RETRY_FAST_MS, SILENT_RETRY_PLAIN, SILENT_RETRY_SLOW_MS, SILENT_RUN_LIMIT_MS, SILENT_SETTLE_MS, SILENT_SIGNER, SILENT_SOURCE, STABLE_BRANCH, STATUS_CHANNEL_NAME, STATUS_D, STATUS_JOIN_NOTE, STATUS_KIND, STATUS_MESSAGE_HEADER, STATUS_MESSAGE_KIND, STATUS_MISSING_NOTE, SUMS_MARKER, TEAM_DEFAULTS, TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_KEY, TEAM_REPOSITORY, TEAM_TOOL, TEAM_TOOL_NAME, TRACK_KEY, UPDATER_APPLIED_KEY, UPDATER_VERDICT_KEY_PREFIX, UPDATE_FAILED, UPDATE_OPENED, UPDATE_REFRESH_MS, UPDATE_SETTLE_MS, UPDATE_THROTTLE_MS, UPDATE_VERDICT_MS, VERSION_KEY_PREFIX, VERSION_SINCE_KEY_PREFIX, ageText, apply, applyStatusEvents, approvalSource, approveBothRefusedText, approveInBuzz, approveText, atPolicyPin, bakedVersionOf, branchOf, buildNotPeoplePayload, buildStatusPayload, buildTeamRows, buzzodzAsset, candidateTokens, checkRecordResult, checkResultText, classifyInstallSource, clearStaleReports, clearStaleStatusMessages, collectDiagnostics, communityHost, compareBuzzVersions, compareVersions, confirmSend, countStatuses, detectBots, directoryRows, fallbackBuzzodzVersion, fetchRelease, fetchTeamPolicy, findStatusChannel, formatTeamReport, groupTeam, hasOwnerAttestation, hideAgentsChange, hubToolError, inject, installedRetired, isMac, isOldHub, isStatusMessage, isUpdateTrack, isValidPluginId, joinedChannelIds, lastCheckText, lastCheckedAt, lastUpdateCell, latestReports, latestVersionOf, linearCell, linearDetail, linearStateOf, loadTeam, meetsMinimum, mergeTeamRows, mobileCell, mobileDiagnostics, mobileLeaseSummary, newestReportAt, nextLinearSeen, nextMobileSeen, nextNotPeopleList, nonMacText, notPeopleChange, notPeopleEventInput, noteHubVersion, noteSeenVersion, observationAge, optionalRows, otherSourceText, parseApplyOutput, parseArchived, parseBuzzEntry, parseBuzzVersions, parseInstallSource, parseLinearEntry, parseMobileEntry, parseNotPeopleEvent, parseObservation, parsePluginEntry, parseProfiles, parseRoster, parseStatusEvent, parseSums, personDetails, personStatus, pluginMark, pluginUpdateState, policyPinRevisions, policyTagOf, progressText, publishDue, publishNotPeople, publishTeamDefaults, queueOutcome, readAnnouncedVersion, readApproveForm, readApproveSettled, readLastReport, readLinearSeen, readMobileSeen, readRevision, readSavedVerdict, readSource, readSourceInfo, readStatus, readUpdateSnapshot, readUpdateTrack, readinessChecks, readinessSummary, registerHubAgentTools, reminderDue, reminderText, removeSteps, reportKey, reportRowState, reportState, repositoryKey, repositorySpellings, requiredRows, resolveNotPeople, reviewPath, rosterAdmins, rowChip, rowLagText, runSilentUpdate, runningBuzzVersion, sameRepository, sameRevision, saveUpdaterVerdicts, schnorrVerify, settledIds, settledText, setupQueue, setupReportText, sha256, silentBuzz, silentProblem, silentRetry, silentThenSettled, silentUnchanged, silentUpdateLines, silentUpdater, snapshotText, statusChannelIds, statusChip, statusCounts, statusLine, statusMessageContent, statusMessageJson, statusTitle, stepLabel, summary, teamStatusLine, teamStatusModel, teamStatusTool, teamSummary, trackLabel, trackVersionSince, unsupportedBuzzDetail, updateNotifications, updateOffer, updateRefreshDue, updateRequestLines, updateStepOutcome, updaterCannotRun, updaterVerdictOf, updaterVerdicts, validSemver, validateCatalog, verifyDetached, versionLabel, versionNote, writeLastReport, writeLinearSeen, writeMobileSeen, writeUpdateTrack };
+export { AGENT_PROFILE_KIND, ALL_SET_DETAIL, ANNOUNCEMENT_POLL_MS, APPROVE_BAD_POLICY, APPROVE_CANCELLED, APPROVE_CANCELLED_KEPT, APPROVE_MISS_WINDOW_MS, APPROVE_MOVE_WAIT_MS, APPROVE_NO_INSTALLER, APPROVE_NO_POLICY, APPROVE_RETRY_MS, APPROVE_SELF, APPROVE_SETTLED_KEY, APPROVE_TRY_OTHER, APPROVE_UNAVAILABLE, ARCHIVED_KIND, BELOW_MINIMUM_TEXT, BELOW_MINIMUM_WHY, BLEEDING_BRANCH, BLEEDING_POLICY_TAG, BUZZ_DOWNLOAD, BUZZ_VERSIONS_ASSET, CATALOG, CHANNEL_MEMBERS_KIND, CHECK_RESULT_KEY, CHECK_RESULT_MS, DEFAULT_TRACK, DIAGNOSTIC_KINDS, LEGACY_VERSIONS, LINEAR_COLUMN_NOTE, LINEAR_NO_KEY_SUMMARY, LINEAR_STATES, LINEAR_UNKNOWN_TITLE, MANAGED_AGENT_KIND, MIN_BUZZ, MOBILE_COLUMN_NOTE, MOBILE_DETAIL, MOBILE_LEASE_KIND, MOBILE_UNKNOWN_TITLE, MOBILE_YES_TITLE, NEEDS_OK_GAP_MS, NEEDS_OK_KEY, NOT_PEOPLE_D, NO_PROFILE_LABEL, NO_REPORT_DETAIL, OLD_HUB_DETAIL, OLD_HUB_HINT, OLD_HUB_LABEL, OTHER_COPY_MIN_MS, OTHER_COPY_TEXT, PAGE_ICON, PERSON_STATUS, PLUGIN_MARKS, POLICY_MARKER, POLICY_TAG, PROFILE_KIND, READINESS_KEY, RELEASES, REPORT_GROUPS, REPORT_REFRESH_MS, REPORT_STALE_MS, REPORT_VERSION, RETIRED, REVISION_CHARS, ROSTER_KIND, SELF_ID, SETUP_REPORT_MAX, SIGNATURE_KIND, SILENT_EXIT, SILENT_FIRST_MS, SILENT_ORIGINS, SILENT_POLL_MS, SILENT_PROBLEMS, SILENT_RETRY_FAST_MS, SILENT_RETRY_PLAIN, SILENT_RETRY_SLOW_MS, SILENT_RUN_LIMIT_MS, SILENT_SETTLE_MS, SILENT_SIGNER, SILENT_SOURCE, STABLE_BRANCH, STATUS_CHANNEL_NAME, STATUS_D, STATUS_JOIN_NOTE, STATUS_KIND, STATUS_MESSAGE_HEADER, STATUS_MESSAGE_KIND, STATUS_MISSING_NOTE, STATUS_UNCHECKED_NOTE, SUMS_MARKER, TEAM_DEFAULTS, TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_KEY, TEAM_REPOSITORY, TEAM_TOOL, TEAM_TOOL_NAME, TRACK_KEY, UPDATER_APPLIED_KEY, UPDATER_VERDICT_KEY_PREFIX, UPDATE_FAILED, UPDATE_OPENED, UPDATE_REFRESH_MS, UPDATE_SETTLE_MS, UPDATE_THROTTLE_MS, UPDATE_VERDICT_MS, VERSION_KEY_PREFIX, VERSION_SINCE_KEY_PREFIX, ageText, apply, applyStatusEvents, approvalSource, approveBothRefusedText, approveInBuzz, approveText, atPolicyPin, bakedVersionOf, branchOf, buildNotPeoplePayload, buildStatusPayload, buildTeamRows, buzzodzAsset, candidateTokens, checkRecordResult, checkResultText, classifyInstallSource, clearStaleReports, clearStaleStatusMessages, collectDiagnostics, communityHost, compareBuzzVersions, compareVersions, confirmSend, countStatuses, detectBots, directoryRows, fallbackBuzzodzVersion, fetchRelease, fetchTeamPolicy, findStatusChannel, formatTeamReport, groupTeam, hasOwnerAttestation, hideAgentsChange, hubToolError, inject, installedRetired, isMac, isOldHub, isOwnStatusMessage, isStatusMessage, isUpdateTrack, isValidPluginId, joinedChannelIds, lastCheckText, lastCheckedAt, lastUpdateCell, latestReports, latestVersionOf, linearCell, linearDetail, linearStateOf, loadTeam, meetsMinimum, mergeTeamRows, mobileCell, mobileDiagnostics, mobileLeaseSummary, newestReportAt, nextLinearSeen, nextMobileSeen, nextNotPeopleList, nonMacText, notPeopleChange, notPeopleEventInput, noteHubVersion, noteSeenVersion, observationAge, optionalRows, otherSourceText, parseApplyOutput, parseArchived, parseBuzzEntry, parseBuzzVersions, parseInstallSource, parseLinearEntry, parseMobileEntry, parseNotPeopleEvent, parseObservation, parsePluginEntry, parseProfiles, parseRoster, parseStatusEvent, parseSums, personDetails, personStatus, pluginMark, pluginUpdateState, policyPinRevisions, policyTagOf, progressText, publishDue, publishNotPeople, publishTeamDefaults, queueOutcome, readAnnouncedVersion, readApproveForm, readApproveSettled, readLastReport, readLinearSeen, readMobileSeen, readRevision, readSavedVerdict, readSource, readSourceInfo, readStatus, readUpdateSnapshot, readUpdateTrack, readinessChecks, readinessSummary, registerHubAgentTools, reminderDue, reminderText, removeSteps, reportKey, reportRowState, reportState, repositoryKey, repositorySpellings, requiredRows, resolveNotPeople, reviewPath, rosterAdmins, rowChip, rowLagText, runSilentUpdate, runningBuzzVersion, sameRepository, sameRevision, saveUpdaterVerdicts, schnorrVerify, settledIds, settledText, setupQueue, setupReportText, sha256, silentBuzz, silentProblem, silentRetry, silentThenSettled, silentUnchanged, silentUpdateLines, silentUpdater, snapshotText, statusChannelIds, statusChip, statusCounts, statusLine, statusMessageContent, statusMessageJson, statusTitle, stepLabel, summary, teamStatusLine, teamStatusModel, teamStatusTool, teamSummary, trackLabel, trackVersionSince, unsupportedBuzzDetail, updateNotifications, updateOffer, updateRefreshDue, updateRequestLines, updateStepOutcome, updaterCannotRun, updaterVerdictOf, updaterVerdicts, validSemver, validateCatalog, verifyDetached, versionLabel, versionNote, writeLastReport, writeLinearSeen, writeMobileSeen, writeUpdateTrack };

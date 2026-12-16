@@ -84,14 +84,20 @@ storage, the readiness checks the other plugins record (`el.readiness.v1:<check>
 without any of them: a value it cannot read counts as nothing recorded.
 
 On the relay, EL Hub posts each person's team status report as a message in the `#el-hub-status` channel (kind 9,
-one `h` tag): a first line such as "EL Hub status: 2 plugins out of date", then the report as JSON in a code block.
+one `h` tag): a first line such as "EL Hub status: 2 plugins out of date · EL Hub 2.2.0" (ending with the sending EL
+Hub's version; messages without it still read), then the report as JSON in a code block.
 The report holds the plugin ids with their install states, short installed revisions and update flags, the Buzz
 version, the UTC day the mobile app last registered for notifications, and whether their Linear key worked at the last
 check. Every member of that channel can read it. It is sent again when something changes, and at least once a day.
+EL Hub records a report as sent just before sending it (in storage and in memory), so another window, a reload, storage
+that refuses writes or a send Buzz cannot confirm never posts the same report twice; only a send that certainly failed
+is taken back. A send that keeps failing without a refusal waits 1 hour, then 2, 4 … up to 24 hours.
 Buzz 1.0.16 and later refuse the kind 30315 report (`d` tag `enrichlayer.hub/status`) that EL Hub 2.1 and earlier
 published; EL Hub still reads those and uses whichever report of a person is newer. If the channel is missing or you
 have not joined it, EL Hub sends nothing and Team status and Diagnostics say to join it (or to ask an admin to create
-it). A report the relay refuses is removed from Buzz's outbox, and that EL Hub version sends no more there. EL Hub
+it); while Buzz's channel list failed or is only a cached copy they say "Could not check the channel list yet." and
+nothing is sent. A failed report is removed from Buzz's outbox only when it is EL Hub's own: a status message in the
+status channel that replies to nothing, never a report pasted elsewhere. A report the relay refuses is removed from Buzz's outbox, and that EL Hub version sends no more there. EL Hub
 does not delete older report messages (Buzz removes only messages it has loaded); mute the channel if it is noisy.
 An admin who hides agents from Team status publishes that list as kind 30315 (`d` tag `enrichlayer.hub/not-people`),
 which Buzz 1.0.16 and later also refuse.

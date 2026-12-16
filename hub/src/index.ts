@@ -16,7 +16,7 @@ export { SELF_ID, CATALOG, RETIRED, TEAM_REPOSITORY, PAGE_ICON, UPDATE_OPENED, U
 export { isValidPluginId, parseInstallSource, validateCatalog } from "./validation";
 export { readStatus, installedRetired, removeSteps, countStatuses, requiredRows, optionalRows, summary, statusChip, rowChip, lastCheckedAt, queueOutcome, candidateTokens, snapshotText, updateRequestLines, setupQueue, stepLabel, progressText, reminderText, reminderDue } from "./status";
 export { STATUS_KIND, STATUS_D, ROSTER_KIND, ARCHIVED_KIND, REPORT_REFRESH_MS, REPORT_STALE_MS, reportState } from "./status-report";
-export { STATUS_CHANNEL_NAME, STATUS_MESSAGE_KIND, STATUS_MESSAGE_HEADER, STATUS_JOIN_NOTE, STATUS_MISSING_NOTE, findStatusChannel, statusMessageContent, statusMessageJson, isStatusMessage } from "./status-channel";
+export { STATUS_CHANNEL_NAME, STATUS_MESSAGE_KIND, STATUS_MESSAGE_HEADER, STATUS_JOIN_NOTE, STATUS_MISSING_NOTE, STATUS_UNCHECKED_NOTE, findStatusChannel, statusMessageContent, statusMessageJson, isStatusMessage, isOwnStatusMessage } from "./status-channel";
 export { repositoryKey, sameRepository, classifyInstallSource, REVISION_CHARS, UPDATE_VERDICT_MS, UPDATE_REFRESH_MS, readUpdateSnapshot, sameRevision, readRevision, readSource, readSourceInfo } from "./update-state";
 export { TEAM_DEFAULTS_KEY, TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS, publishTeamDefaults } from "./team-defaults";
 export { VERSION_KEY_PREFIX, ANNOUNCEMENT_POLL_MS, LEGACY_VERSIONS, validSemver, compareVersions, readAnnouncedVersion, VERSION_SINCE_KEY_PREFIX, trackVersionSince, versionLabel, noteSeenVersion, noteHubVersion, bakedVersionOf, latestVersionOf, pluginUpdateState, updateRefreshDue } from "./versions";

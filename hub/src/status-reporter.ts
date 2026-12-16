@@ -6,8 +6,8 @@ import type { MobileRead, MobileReadRecord } from "./mobile";
 import type { PageStore } from "./page-state";
 import type { HubRuntime } from "./runtime";
 import type { SilentUpdates } from "./silent-run";
-import type { RelaySession } from "./types";
-import { publishDue, readLastReport, reportKey, writeLastReport } from "./buzz-entry";
+import type { LastReport, RelaySession } from "./types";
+import { publishDue, readLastReport, reportKey, restoreLastReport, writeLastReport } from "./buzz-entry";
 import { REMINDER_CHECK_MS } from "./catalog";
 import { errText } from "./diagnostics";
 import { LINEAR_KEY, nextLinearSeen, readLinearSeen, writeLinearSeen } from "./linear";
@@ -16,8 +16,8 @@ import { buildStatusPayload } from "./payload";
 import { clearStaleReports, clearStaleStatusMessages, confirmSend, landedAnyway, readConfirmed } from "./report";
 import { service } from "./runtime";
 import { readStored, writeStored } from "./standard/storage";
-import { STATUS_MESSAGE_KIND, findStatusChannel, statusMessageContent } from "./status-channel";
-import { REPORT_DEBOUNCE_MS, REPORT_KEY, REPORT_REFUSED_KEY, STATUS_D, STATUS_KIND, isHex } from "./status-report";
+import { STATUS_MESSAGE_KIND, findStatusChannel, statusChannels, statusMessageContent } from "./status-channel";
+import { REPORT_DEBOUNCE_MS, REPORT_KEY, REPORT_REFRESH_MS, REPORT_REFUSED_KEY, STATUS_D, STATUS_KIND, isHex } from "./status-report";
 
 declare const VERSION: string;
 
@@ -32,8 +32,33 @@ export interface StatusReporter {
 const refusedError = (error: unknown) =>
   (typeof error === "object" && error !== null && "refused" in error && error.refused === true) || /^(Message|Status) rejected/.test(errText(error));
 
+/**
+ * Whether a failed send certainly never reached the channel: refused, settled as "failed" in Buzz's outbox, or thrown
+ * before Buzz queued it (no event id). A timeout or an "unknown" delivery may still have landed.
+ */
+const certainlyNotSent = (error: unknown) => refusedError(error) || (typeof error === "object" && error !== null &&
+  (("delivery" in error && error.delivery === "failed") || !("eventId" in error) || !error.eventId));
+
 /** Reporter statuses that wait for the person or the channel list, not for a change in their plugins (watchChannels). */
 const CHANNEL_WAITS: ReadonlySet<string> = new Set(["no channel", "waiting for channels"]);
+
+/**
+ * The wait after `count` status sends in a row failed without a refusal: 1 h, 2 h, 4 h ... up to 24 h. A minute is
+ * left off, since the hourly check runs a few seconds short of an hour after the run that failed.
+ */
+const sendBackoffMs = (count: number) => Math.min(REMINDER_CHECK_MS * 2 ** Math.max(0, count - 1), REPORT_REFRESH_MS) - 60_000;
+
+/** The newer of two last-publish records (stored and in memory). */
+const newerReport = (a: LastReport | null | undefined, b: LastReport | null | undefined) =>
+  !a ? b ?? null : !b ? a : (Number(b.at) > Number(a.at) ? b : a);
+
+/** The ids of the status channels in a session's channel list; none when the list cannot be read. */
+function statusChannelIdsOf(session: RelaySession) {
+  try {
+    const channels = session.channels?.list?.()?.channels;
+    return Array.isArray(channels) ? statusChannels(channels).map((c) => c.id) : [];
+  } catch { return []; }
+}
 
 export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: SilentUpdates, buzz: BuzzServices): StatusReporter {
   const { ctx, validRows } = hub;
@@ -41,6 +66,12 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
   const { getSession, relayScope, readObservations } = buzz;
   let report: ReportOutcome = { status: "waiting" };
   const setReport = (status: string, at?: number, detail?: string) => { report = { status, ...(at ? { at } : {}), ...(detail ? { detail } : {}) }; };
+  // Per scope, in this window: the last report sent (or being sent), beside the stored REPORT_KEY record, of which the
+  // newer counts; the EL Hub version a channel refused, beside REPORT_REFUSED_KEY; and the sends that failed in a row
+  // without a refusal (sendBackoffMs). Storage that is full or blocked therefore cannot make every check send again.
+  const sentInMemory = new Map<string, LastReport>();
+  const refusedInMemory = new Map<string, string>();
+  const failures = new Map<string, { count: number; at: number; detail: string }>();
 
   async function reportOnce() {
     const session = getSession();
@@ -50,7 +81,7 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
     // Before anything is sent: earlier reports that were refused must not fill Buzz's outbox (clearStaleReports), the
     // kind 30315 ones older EL Hubs sent as well as this EL Hub's status messages.
     clearStaleReports(outbox, STATUS_KIND, STATUS_D);
-    clearStaleStatusMessages(outbox);
+    clearStaleStatusMessages(outbox, statusChannelIdsOf(session));
     const messages = session.messages;
     let supported = false;
     try { supported = typeof messages?.send === "function" && outbox.supports?.(STATUS_MESSAGE_KIND) === true; } catch {}
@@ -66,8 +97,10 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
     // Kept apart from the kind 30315 reports' records: a person whose last 30315 report was sent (or refused) reports
     // in the channel at once, and a channel that refuses this EL Hub's report gets none again until EL Hub updates.
     const scope = `channel:${channelId}:${isHex(session.relayAuthor) ? session.relayAuthor : "relay"}:${viewer}`;
-    const refusedBy = readRefused(scope);
+    const refusedBy = refusedInMemory.get(scope) ?? readRefused(scope);
     if (refusedBy === VERSION) return setReport("refused", 0, `#${found.channel.name} refuses EL Hub's status messages; none is sent until EL Hub updates`);
+    const failure = failures.get(scope);
+    if (failure && Date.now() - failure.at < sendBackoffMs(failure.count)) return setReport("failed", failure.at, failure.detail);
     const mobileSeen = await readMobile(session, viewer);
     const now = Date.now();
     refresh();
@@ -76,22 +109,37 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
     const payload = buildStatusPayload(state.statuses, validRows.map((r) => r.id), now, state.details, state.retired, silent.reportBuzz, mobileSeen ? { seenAt: mobileSeen } : null,
       linearSeen ? { state: linearSeen.state, checkedAt: Math.floor(linearSeen.checkedAt / 1000) } : null);
     const key = reportKey(payload);
-    const raw = readStored(REPORT_KEY);
-    const last = readLastReport(raw, scope);
-    if (!publishDue(last, key, now)) return setReport("up to date", last?.at);
     const content = statusMessageContent(payload, validRows.filter((r) => r.required).map((r) => r.id));
+    // Read and recorded with nothing awaited in between, before the send: another window, or this EL Hub reloaded,
+    // then sends nothing for the same report, and a send whose outcome stays unknown is not repeated. The record is
+    // taken back only when the send certainly did not reach the channel.
+    const raw = readStored(REPORT_KEY);
+    const storedLast = readLastReport(raw, scope);
+    const memoryLast = sentInMemory.get(scope);
+    const last = newerReport(storedLast, memoryLast);
+    if (!publishDue(last, key, now)) return setReport("up to date", last?.at);
+    sentInMemory.set(scope, { key, at: now });
+    writeStored(REPORT_KEY, writeLastReport(raw, scope, key, now));
     try {
       await confirmSend(outbox, () => messages.send(channelId, content));
     } catch (error) {
       // As coding/plugin.js does: a send whose confirmation was lost may still have landed. Look it up once.
       if (!(await landedAnyway(session, viewer, error, content, STATUS_MESSAGE_KIND))) {
         // The failed send is removed at once, and a refusal stops reporting (see above).
-        clearStaleStatusMessages(outbox);
-        if (refusedError(error)) writeRefused(scope, VERSION);
-        return setReport(refusedError(error) ? "refused" : "failed", now, errText(error));
+        clearStaleStatusMessages(outbox, [channelId, ...statusChannelIdsOf(session)]);
+        const refused = refusedError(error);
+        if (refused) { refusedInMemory.set(scope, VERSION); writeRefused(scope, VERSION); }
+        else failures.set(scope, { count: (failure?.count ?? 0) + 1, at: now, detail: errText(error) });
+        if (certainlyNotSent(error)) {
+          if (memoryLast) sentInMemory.set(scope, memoryLast); else sentInMemory.delete(scope);
+          const current = readStored(REPORT_KEY);
+          const recorded = readLastReport(current, scope);
+          if (recorded?.key === key && recorded.at === now) writeStored(REPORT_KEY, restoreLastReport(current, scope, storedLast));
+        }
+        return setReport(refused ? "refused" : "failed", now, errText(error));
       }
     }
-    writeStored(REPORT_KEY, writeLastReport(raw, scope, key, now));
+    failures.delete(scope);
     setReport("sent", now);
   }
   // Mobile (mobile.ts): reads this person's own push leases at most every MOBILE_READ_GAP_MS and returns

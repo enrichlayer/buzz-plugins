@@ -10,7 +10,7 @@ import { linearCell, linearDetail } from "./linear";
 import { MOBILE_DETAIL, mobileCell } from "./mobile";
 import { REPORT_VERSION } from "./payload";
 import { BOT_ROLES, nextNotPeopleList, notPeopleEventInput } from "./people";
-import { REPORT_STALE_MS, isHex } from "./status-report";
+import { REPORT_FRESH_MS, REPORT_STALE_MS, isHex } from "./status-report";
 import { compareVersions, latestVersionOf, validSemver } from "./versions";
 
 /** A team row's state (reportRowState, buildTeamRows), in STATE_ORDER. */
@@ -233,11 +233,13 @@ export const PERSON_STATUS: Readonly<Record<PersonStatusKey, { label: string; to
  * report: parsed status report or undefined; catalog: [{ id, name, required? }].
  * "up-to-date": every required plugin installed and current or unknown (unknown does not downgrade);
  * "updating": EL Hub itself up to date (its updater said so) and every other required plugin either that or only out
- * of date, on a Buzz that updates by itself: EL Hub updates the rest without the person, so the summary counts them as fine;
+ * of date, in a fresh report (fresh: younger than REPORT_FRESH_MS) whose Buzz entry says its silent updates run
+ * (buzz.silent "ok"): EL Hub updates the rest without the person, so the summary counts them as fine. Without that
+ * evidence (Linux and Windows send no Buzz entry, a failing updater, a laptop closed for days) the status is as before;
  * "partial": at least one such and at least one missing, out of date, pinned or not reported;
  * "not-up-to-date": none; "not-installed": no report; "old-hub": a report older than REPORT_VERSION.
  */
-export function personStatus(report: StatusReport | undefined, catalog: readonly TeamPlugin[] = []): { status: PersonStatusKey; marks: Record<string, PluginMarkKey>; issues: PersonIssues } {
+export function personStatus(report: StatusReport | undefined, catalog: readonly TeamPlugin[] = [], fresh = false): { status: PersonStatusKey; marks: Record<string, PluginMarkKey>; issues: PersonIssues } {
   const marks = Object.fromEntries(catalog.map((c) => [c.id, pluginMark(report?.plugins?.[c.id], !!report, latestVersionOf(c.id))]));
   const issues: PersonIssues = { missing: [], outOfDate: [], pinned: [], couldNotCheck: [] };
   if (!report) return { status: "not-installed", marks, issues };
@@ -255,7 +257,7 @@ export function personStatus(report: StatusReport | undefined, catalog: readonly
     else issues.couldNotCheck.push(c.name);
   }
   if (isOldHub(report)) return { status: "old-hub", marks, issues };
-  const updating = marks[SELF_ID] === "up-to-date" && issues.outOfDate.length > 0 && !issues.missing.length && !issues.pinned.length &&
+  const updating = fresh && report.buzz?.silent === "ok" && marks[SELF_ID] === "up-to-date" && issues.outOfDate.length > 0 && !issues.missing.length && !issues.pinned.length &&
     !issues.couldNotCheck.length && !issues.unsupportedBuzz;
   if (updating) return { status: "updating", marks, issues };
   return { status: good === required.length ? "up-to-date" : good ? "partial" : "not-up-to-date", marks, issues };
@@ -390,7 +392,7 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
     if (report?.mobile) row.mobileUsed = true;
     if (report?.linear) row.linear = report.linear;
     if (!p) { row.noProfile = true; counts.noProfile++; }
-    Object.assign(row, personStatus(report, catalog ?? []));
+    Object.assign(row, personStatus(report, catalog ?? [], !!report && now - report.createdAt <= REPORT_FRESH_MS));
     if (row.issues?.unsupportedBuzz) counts.unsupportedBuzz++;
     if (!report) {
       row.state = "no-report";

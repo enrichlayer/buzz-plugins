@@ -6,7 +6,7 @@ import {
   ageText, apply, loadTeam, buildStatusPayload, buildTeamRows, confirmSend, clearStaleReports, latestReports, parseArchived, parseRoster,
   parseStatusEvent, publishDue, readLastReport, reportKey, reportState, teamStatusLine, teamSummary, writeLastReport,
   UPDATE_REFRESH_MS, UPDATE_VERDICT_MS, countStatuses, parsePluginEntry, pluginUpdateState, reportRowState, statusChip, summary,
-  updateRefreshDue, LATEST_VERSIONS,
+  updateRefreshDue, LATEST_VERSIONS, VERSION,
 } from "../plugin.js";
 import { STATUS_CHANNEL_ID, announced, sentReport, withStatusChannel } from "./test-helpers.mjs";
 
@@ -352,6 +352,8 @@ test("age text", () => {
   assert.equal(ageText(NOW - 75 * H, NOW), "3 days ago");
 });
 
+// Buzz's outbox delivery states: "sending" while in flight, then "accepted"/"seen" (or gone), "failed" (refused: true when
+// the relay turned it down) or "unknown" (no answer in time).
 function fakeOutbox({ delivery = "accepted", kinds = [9], receipt = false, vanish = false, throws } = {}) {
   const sent = [];
   const subs = new Set();
@@ -367,7 +369,7 @@ function fakeOutbox({ delivery = "accepted", kinds = [9], receipt = false, vanis
       if (throws) throw new Error(throws);
       const id = (sent.length + 1).toString(16).padStart(64, "0");
       sent.push({ id, ...input });
-      items = [{ event: { id }, delivery: "pending" }];
+      items = [{ event: { id }, delivery: "sending" }];
       queueMicrotask(() => {
         if (receipt) { for (const fn of observers) fn({ id })(); return; }
         items = vanish ? [] : [{ event: { id }, delivery, ...(delivery === "failed" ? { error: "blocked: kind" } : {}) }];
@@ -386,7 +388,7 @@ test("confirmSend resolves only once the relay accepted the event", async () => 
   assert.equal(await confirmSend(fakeOutbox({ vanish: true }), { kind: 1 }), pk(1));
   await assert.rejects(confirmSend(fakeOutbox({ delivery: "failed" }), { kind: 1 }), (e) => e.message === "blocked: kind" && e.eventId === pk(1));
   await assert.rejects(confirmSend(fakeOutbox({ throws: "closed" }), { kind: 1 }), /closed/);
-  const silent = { send: () => pk(5), snapshot: () => [{ event: { id: pk(5) }, delivery: "pending" }] };
+  const silent = { send: () => pk(5), snapshot: () => [{ event: { id: pk(5) }, delivery: "sending" }] };
   await assert.rejects(confirmSend(silent, { kind: 1 }, 10), (e) => /Timed out/.test(e.message) && e.eventId === pk(5));
 });
 
@@ -415,7 +417,7 @@ test("clearStaleReports dismisses only this reporter's settled failures: refused
   const items = [
     { event: { id: "a", kind: STATUS_KIND, tags: [d] }, delivery: "failed", refused: true, error: "Status rejected" },
     { event: { id: "b", kind: STATUS_KIND, tags: [d] }, delivery: "unknown" },
-    { event: { id: "c", kind: STATUS_KIND, tags: [d] }, delivery: "pending" },
+    { event: { id: "c", kind: STATUS_KIND, tags: [d] }, delivery: "sending" },
     { event: { id: "d", kind: STATUS_KIND, tags: [["d", "general"]] }, delivery: "failed" },
     { event: { id: "e", kind: 9, tags: [] }, delivery: "failed" },
   ];
@@ -444,7 +446,7 @@ test("a report the relay refuses is dismissed at once, and no report is sent aga
     send(input) {
       const id = (this.sent.length + 1).toString(16).padStart(64, "0");
       this.sent.push({ id, ...input });
-      items = [...items, { event: { id, kind: input.kind, tags: input.tags, content: input.content }, delivery: "pending" }];
+      items = [...items, { event: { id, kind: input.kind, tags: input.tags, content: input.content }, delivery: "sending" }];
       queueMicrotask(() => {
         items = items.map((item) => item.event.id === id ? { ...item, delivery: "failed", refused: true, error: "Message rejected" } : item);
         for (const fn of subs) fn();
@@ -487,7 +489,8 @@ test("reporter posts one report in #el-hub-status (one h tag, a readable line, t
   const [ev] = outbox.sent;
   assert.equal(ev.kind, 9);
   assert.deepEqual(ev.tags, [["h", STATUS_CHANNEL_ID]], "Buzz's message: exactly one h tag");
-  assert.match(ev.content, /^EL Hub status: (up to date|\d+ plugins? (out of date|not installed).*)\n\n```json\n\{.*\}\n```$/s);
+  assert.match(ev.content, /^EL Hub status: (up to date|\d+ plugins? (out of date|not installed)[^\n]*?) · EL Hub \d+\.\d+\.\d+\n\n```json\n\{.*\}\n```$/s);
+  assert.ok(ev.content.split("\n")[0].endsWith(` · EL Hub ${VERSION}`), "the first line ends with the sending EL Hub's version");
   assert.ok(Buffer.byteLength(ev.content) <= 32 * 1024, "within Buzz's 32 KiB message limit");
   const body = sentReport(ev);
   assert.deepEqual(Object.keys(body).sort(), ["catalog", "plugins", "updatedAt", "v"]);
@@ -592,7 +595,7 @@ test("reporter degrades quietly: unsupported kind, refused send, no session", as
   mock.timers.tick(3000);
   await settle();
   assert.equal(refused.sent.length, 1);
-  assert.equal(store.has("enrichlayer.hub:lastReport"), false, "a refused report is not remembered as sent");
+  assert.deepEqual(JSON.parse(store.get("enrichlayer.hub:lastReport") ?? "{}"), {}, "a failed report is not remembered as sent");
   b.stop();
 
   const throwing = fakeOutbox({ throws: "closed" });
