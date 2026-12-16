@@ -12,7 +12,7 @@ import { LINEAR_COLUMN_NOTE, linearCell } from "./linear";
 import { MOBILE_COLUMN_NOTE } from "./mobile";
 import { AGENT_PROFILE_KIND, CHANNEL_MEMBERS_KIND, MANAGED_AGENT_KIND, NOT_PEOPLE_D, PROFILE_KIND, hasOwnerAttestation } from "./people";
 import { loadTeam, publishNotPeople, readConfirmed } from "./report";
-import { STATUS_MESSAGE_KIND, findStatusChannel, isStatusMessage, statusChannels } from "./status-channel";
+import { STATUS_MESSAGE_KIND, findStatusChannel, isStatusMessage, statusChannels, statusChannelReporting } from "./status-channel";
 import type { StatusChannelQueries } from "./status-channel";
 import { ARCHIVED_KIND, ROSTER_KIND, STATUS_D, STATUS_KIND, isHex } from "./status-report";
 import { applyStatusEvents, hideAgentsChange, lastUpdateCell, mergeTeamRows, notPeopleChange, teamStatusModel } from "./team-status";
@@ -121,7 +121,7 @@ export function createTeamStatus({ hub, buzz }: HubApp) {
     const queries: StatusChannelQueries | undefined = session?.channels;
     const channelList = React.useSyncExternalStore(queries?.subscribeList ?? noSubscribe, queries?.list ?? emptyChannels, queries?.list ?? emptyChannels);
     const channelFind = findStatusChannel({ list: () => channelList }, viewer);
-    const channelNote = "note" in channelFind ? channelFind.note : "";
+    const channelNote = statusChannelReporting() && "note" in channelFind ? channelFind.note : "";
     const channelKey = statusChannels(channelList.channels ?? []).map((c) => c.id).join(",");
     const viewRef = React.useRef(view);
     viewRef.current = view;
@@ -257,7 +257,7 @@ export function createTeamStatus({ hub, buzz }: HubApp) {
                 onClick: () => setExpandedPeople(() => new Set(allExpanded ? [] : model.rows.map((row) => row.pubkey))) }, allExpanded ? "Collapse all" : "Expand all")
             : null),
         channelNote ? h("p", { role: "status", "data-el-status-channel": "" }, channelNote)
-          : view.statusChannelNote ? h("p", { role: "status", "data-el-status-channel": "" }, view.statusChannelNote) : null,
+          : statusChannelReporting() && view.statusChannelNote ? h("p", { role: "status", "data-el-status-channel": "" }, view.statusChannelNote) : null,
         view.botNote ? h("p", { role: "status" }, view.botNote) : null,
         view.notPeopleNote ? h("p", { role: "status" }, view.notPeopleNote) : null,
         model.rows.length

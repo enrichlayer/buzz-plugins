@@ -12,8 +12,8 @@ writes a setup report you can share, and lets you browse the community's open ch
 2. Open EL Hub from its icon in the dock.
 3. Choose Set me up to install, update and remove plugins one at a time, or use the Install or Update button on a
    plugin's row. Each step opens Buzz's review; approve it there and come back.
-4. Team status lists everyone in the community with what they have installed. Refresh reloads it. Join the
-   `#el-hub-status` channel so the team can see your status (an admin creates it once for the community).
+4. Team status lists everyone in the community with what they have installed. Refresh reloads it. Status
+   reports are switched off for now, so it shows only the reports already posted.
 5. Readiness, Share a setup report and Diagnostics are below. Browse channels is at the bottom of the page.
 
 On macOS, EL Hub updates team plugins without a review, to the versions in the team's signed update policy. Check for
@@ -82,6 +82,9 @@ On this device (localStorage):
 EL Hub reads the version every team plugin announces (`enrichlayer.plugin-version:<plugin id>`) and, in session
 storage, the readiness checks the other plugins record (`el.readiness.v1:<check>:<community>`). EL Hub works
 without any of them: a value it cannot read counts as nothing recorded.
+
+Status reports are switched off for now (`statusChannelReporting` in `src/status-channel.ts`): EL Hub posts nothing and
+asks nobody to join the channel. What follows describes the reporting when it is on.
 
 On the relay, EL Hub posts each person's team status report as a message in the `#el-hub-status` channel (kind 9,
 one `h` tag): a first line such as "EL Hub status: 2 plugins out of date · EL Hub 2.2.0" (ending with the sending EL

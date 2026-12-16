@@ -8,6 +8,9 @@ import {
   UPDATE_REFRESH_MS, UPDATE_VERDICT_MS, countStatuses, parsePluginEntry, pluginUpdateState, reportRowState, statusChip, summary,
   updateRefreshDue, LATEST_VERSIONS, VERSION,
 } from "../plugin.js";
+import { setStatusChannelReporting } from "../plugin.js";
+// These tests cover the reporting code, which is off by default (status-channel.ts).
+setStatusChannelReporting(true);
 import { STATUS_CHANNEL_ID, announced, sentReport, withStatusChannel } from "./test-helpers.mjs";
 
 const H = 60 * 60 * 1000;
