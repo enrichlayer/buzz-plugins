@@ -2,7 +2,7 @@
 // first frame, reserves its images' boxes before their bytes arrive, and fades them in (AGENTS.md, Design).
 import type * as React from "react";
 import type { LinkPreviewProps } from "./standard/host";
-import type { ButtonUi } from "./host";
+import type { ButtonUi, SmallCardUi } from "./host";
 import type { Runtime } from "./runtime";
 import type { MediaItem } from "./types";
 import { videoThumbnail, type Videos } from "./youtube";
@@ -17,9 +17,16 @@ export type PostCardProps = LinkPreviewProps & {
   /** The rail slot Buzz gave the card, if any, and how the card tells Buzz what it has to show (PreviewProps). */
   size?: "small" | "large" | undefined;
   report?: ((content: "loading" | "found" | "empty") => void) | undefined;
+  /** Buzz's remove control for the small rail card (LinkPreviewProps.dismiss). */
+  dismiss?: (() => Promise<void>) | undefined;
 };
 /** A YouTube video's card: the video's ID, the link it was written as, and the rail slot Buzz gave it, if any. */
-export type VideoCardProps = LinkPreviewProps & { id: string; close?: CardClose | undefined; size?: "small" | "large" | undefined };
+export type VideoCardProps = LinkPreviewProps & {
+  id: string;
+  close?: CardClose | undefined;
+  size?: "small" | "large" | undefined;
+  dismiss?: (() => Promise<void>) | undefined;
+};
 
 /** A card's X: what it says (its accessible name and tooltip) and what it does. */
 export type CardClose = Readonly<{ label: "Remove preview for everyone" | "Hide preview"; run(): void }>;
@@ -42,12 +49,39 @@ function reducedMotion(): boolean {
 }
 
 /** The X post card and the YouTube video card, drawing with `react` from what `runtime` and `videos` hold. */
-export function createCards(react: CardReact, runtime: Runtime, videos: Videos, ui: ButtonUi | null): {
+export function createCards(react: CardReact, runtime: Runtime, videos: Videos, ui: ButtonUi | null, SmallCard: SmallCardUi | null = null): {
   PostCard: React.FC<PostCardProps>;
   VideoCard: React.FC<VideoCardProps>;
 } {
   const { createElement: h, useEffect, useRef, useState } = react;
   const { imageCache, held, readPost, refreshPost, holdImage } = runtime;
+
+  /** An object URL for `src`'s bytes while the card is mounted, or undefined until (and unless) they arrive. */
+  function useHeldImage(src: string | undefined): string | undefined {
+    const [url, setUrl] = useState<string | undefined>(undefined);
+    useEffect(() => {
+      if (!src) return undefined;
+      let active = true;
+      let objectUrl: string | null = null;
+      const hold = holdImage(src);
+      hold.pending.then(blob => {
+        if (!active || !blob) return;
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      });
+      return () => {
+        active = false;
+        hold.release();
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        setUrl(undefined);
+      };
+    }, [src]);
+    return url;
+  }
+
+  const xMark = () => h("span", { "aria-hidden": "true", className: "el-unfurl-small-mark" }, "𝕏");
+  const playMark = () => h("svg", { viewBox: "0 0 16 16", width: "20", height: "20", "aria-hidden": "true", fill: "currentColor" },
+    h("path", { d: "M4 2.5v11l9.5-5.5z" }));
 
   /** A box whose size is known before the bytes arrive; the image fades in over it. */
   function MediaFrame({ item, ratio, span, onFail }: MediaFrameProps) {
@@ -155,7 +189,7 @@ export function createCards(react: CardReact, runtime: Runtime, videos: Videos, 
         : h("button", { type: "button", className: "el-unfurl-close-button", "aria-label": close.label, title: close.label, onClick: run }, icon)));
   }
 
-  function PostCard({ id, url, open, close, size, report }: PostCardProps) {
+  function PostCard({ id, url, open, close, size, report, dismiss }: PostCardProps) {
     const [post, setPost] = useState(() => readPost(id));
     const placeholderShown = useRef(post === undefined);
     const [gone, setGone] = useState(false);
@@ -174,11 +208,27 @@ export function createCards(react: CardReact, runtime: Runtime, videos: Videos, 
     const railed = size !== undefined;
     const missing = post?.missing === true;
     useEffect(() => { report?.(post === undefined ? "loading" : missing ? "empty" : "found"); }, [report, post, missing]);
+    // Before any return: a hook that runs on some renders only would break the card's state.
+    const thumb = useHeldImage(size === "small" && post && !post.missing ? post.media[0]?.src : undefined);
     const collapsing = !railed && missing && placeholderShown.current && !gone;
     useCollapseEnd(collapsing, setGone);
     if (missing && !collapsing) return null;
 
     const ready = post && !post.missing ? post : null;
+    // Buzz's small rail card, as Buzz draws its own link cards: the post's text on one line, its author and x.com under
+    // it, and the post's first photo in the tile (the X mark until it loads, or when the post has none).
+    if (size === "small" && SmallCard) {
+      return h(SmallCard, {
+        url,
+        open: () => open?.() === true,
+        loading: !ready,
+        dismiss,
+        icon: xMark(),
+        image: thumb,
+        title: ready ? ready.text.replace(/\s*pic\.(?:twitter|x)\.com\/\w+$/i, "") || ready.author : "Post on X",
+        caption: ready ? [ready.author, ready.handle, "x.com"].filter(Boolean).join(" · ") : "x.com",
+      });
+    }
     // An image that fails leaves the card, as in v6, and is asked for again next time.
     const media = ready ? ready.media.filter(item => !failed.includes(item.src)) : [];
     const source = h("span", { key: "source", className: "el-unfurl-source" },
@@ -218,7 +268,7 @@ export function createCards(react: CardReact, runtime: Runtime, videos: Videos, 
    * a 16:9 frame at the card's own width. Either way its size is final in the first frame: the thumbnail fades in over
    * the frame and the title replaces a placeholder line of the same height.
    */
-  function VideoCard({ id, url, open, close, size }: VideoCardProps) {
+  function VideoCard({ id, url, open, close, size, dismiss }: VideoCardProps) {
     const [video, setVideo] = useState(() => videos.read(id));
     const [src, setSrc] = useState<string | null>(null);
     const [loaded, setLoaded] = useState(false);
@@ -243,6 +293,18 @@ export function createCards(react: CardReact, runtime: Runtime, videos: Videos, 
       };
     }, [id, url]);
     const title = video?.title;
+    if (size === "small" && SmallCard) {
+      return h(SmallCard, {
+        url,
+        open: () => open?.() === true,
+        loading: !video,
+        dismiss,
+        icon: playMark(),
+        image: src ?? undefined,
+        title: title ?? "YouTube video",
+        caption: "YouTube",
+      });
+    }
     const card = h("a", {
       href: url,
       target: "_blank",

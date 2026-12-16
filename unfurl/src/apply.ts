@@ -3,7 +3,7 @@ import { IMAGE_CACHE_NAME } from "./constants";
 import { createCards, type CardClose } from "./cards";
 import { createHiddenCards } from "./hidden";
 import {
-  buttonUi, hasLinkRenderers, linkPreviews, navigationService, relayService, settingsCardsService, switchUi,
+  buttonUi, smallCardUi, hasLinkRenderers, linkPreviews, navigationService, relayService, settingsCardsService, switchUi,
 } from "./host";
 import { openImageCache } from "./image-cache";
 import { createRuntime } from "./runtime";
@@ -56,7 +56,7 @@ export function apply(ctx: Context): void {
   }
 
   const videos = createVideos(() => ctx.host);
-  const { PostCard, VideoCard } = createCards({ createElement, useEffect, useRef, useState }, runtime, videos, buttonUi(ctx));
+  const { PostCard, VideoCard } = createCards({ createElement, useEffect, useRef, useState }, runtime, videos, buttonUi(ctx), smallCardUi(ctx));
   const h = createElement;
 
   const windowEvents = typeof globalThis.window?.addEventListener === "function" ? globalThis.window : null;
@@ -106,32 +106,32 @@ export function apply(ctx: Context): void {
     title: "X posts",
     order: -10,
     matches: url => postId(url) !== null,
-    // In Buzz's preview rail (Buzz 1.0.16 and later) the card has one large slot, final in the first frame: a post's
-    // text and photos fill it instead of growing the message as they load.
+    // In Buzz's preview rail (Buzz 1.0.16 and later) the card has Buzz's small slot, final in the first frame, drawn with Buzz's
+    // own SmallCard: the post's text on one line, its author under it, its first photo in the tile.
     rail: true,
-    sizes: () => ({ large: { aspect: 1.6 }, prefer: "large" }),
+    sizes: () => ({ small: true, prefer: "small" }),
     component({ url, open, messageId, dismiss, size, report }) {
       const quietHere = useQuiet();
       const { isHidden, close } = useClose(url, messageId, dismiss);
       const id = postId(url);
-      return id && !quietHere && !isHidden ? h(PostCard, { key: id, id, url, open, close, size, report }) : null;
+      return id && !quietHere && !isHidden ? h(PostCard, { key: id, id, url, open, close, size, report, dismiss }) : null;
     },
   });
 
   // YouTube videos: Buzz labels the link inline and draws it no card (bundled/links, bundled/link-previews), so this
-  // one is el-unfurl's, in Buzz's preview rail (Buzz 1.0.16 and later): a large 16:9 slot, final in the first frame.
+  // one is el-unfurl's, in Buzz's preview rail (Buzz 1.0.16 and later): Buzz's small card, final in the first frame.
   linkPreviews(ctx).registerLinkPreview({
     id: "youtube",
     title: "YouTube videos",
     order: -10,
     matches: url => youtubeId(url) !== null,
     rail: true,
-    sizes: () => ({ large: { aspect: 16 / 9 }, prefer: "large" }),
+    sizes: () => ({ small: true, prefer: "small" }),
     component({ url, open, messageId, dismiss, size }) {
       const quietHere = useQuiet();
       const { isHidden, close } = useClose(url, messageId, dismiss);
       const id = youtubeId(url);
-      return id && !quietHere && !isHidden ? h(VideoCard, { key: id, id, url, open, close, size }) : null;
+      return id && !quietHere && !isHidden ? h(VideoCard, { key: id, id, url, open, close, size, dismiss }) : null;
     },
   });
 

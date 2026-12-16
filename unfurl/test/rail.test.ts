@@ -35,10 +35,10 @@ function harness(t: TestContext, { stored = true }: { stored?: boolean } = {}) {
 const card = () => document.querySelector<HTMLElement>("a.el-unfurl-card");
 const settle = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
-test("X posts ask for one large slot in the rail", (t) => {
+test("X posts ask for Buzz's small slot in the rail", (t) => {
   const { renderers } = harness(t);
   assert.equal(renderers.twitter.rail, true);
-  assert.deepEqual(present(renderers.twitter.sizes)(POST), { large: { aspect: 1.6 }, prefer: "large" });
+  assert.deepEqual(present(renderers.twitter.sizes)(POST), { small: true, prefer: "small" });
 });
 
 test("in the rail the card fills Buzz's slot, leaves the remove control to Buzz and reports what it found", async (t) => {

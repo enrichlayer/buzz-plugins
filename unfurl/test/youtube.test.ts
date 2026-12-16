@@ -70,13 +70,13 @@ const card = () => present(document.querySelector<HTMLElement>("a.el-unfurl-vide
 /** The card's parts that take room: its frame and its one caption line, whatever they hold. */
 const shape = () => [...card().children].map((part) => part.className);
 
-test("YouTube links get el-unfurl's card, in Buzz's preview rail at one large 16:9 size; other links are left to Buzz", (t) => {
+test("YouTube links get el-unfurl's card, in Buzz's preview rail at Buzz's small size; other links are left to Buzz", (t) => {
   const { renderers } = harness(t);
   const youtube = renderers.youtube;
   assert.equal(youtube.matches(LINK), true);
   assert.equal(youtube.matches("https://example.com/watch?v=" + ID), false);
   assert.equal(youtube.rail, true);
-  assert.deepEqual(present(youtube.sizes)(LINK), { large: { aspect: 16 / 9 }, prefer: "large" });
+  assert.deepEqual(present(youtube.sizes)(LINK), { small: true, prefer: "small" });
   assert.deepEqual(Object.keys(renderers).sort(), ["twitter", "youtube"], "no card for any other page: those are Buzz's own");
 });
 

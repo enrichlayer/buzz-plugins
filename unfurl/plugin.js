@@ -678,6 +678,11 @@ function switchUi(ctx) {
 	const service = uiService(ctx);
 	return hasSwitch(service) ? service : null;
 }
+/** Buzz's SmallCard, or null on a Buzz without it (before 1.0.16). */
+function smallCardUi(ctx) {
+	const card = fieldOf(fieldOf(ctx.conversation, "ui"), "SmallCard");
+	return typeof card === "function" ? card : null;
+}
 /** Whether a registry value has Buzz's Button: its props are Buzz's, unchecked. */
 function hasButton(value) {
 	return typeof fieldOf(value, "Button") === "function";
@@ -1371,9 +1376,42 @@ function reducedMotion() {
 	}
 }
 /** The X post card and the YouTube video card, drawing with `react` from what `runtime` and `videos` hold. */
-function createCards(react, runtime, videos, ui) {
+function createCards(react, runtime, videos, ui, SmallCard = null) {
 	const { createElement: h, useEffect, useRef, useState } = react;
 	const { imageCache, held, readPost, refreshPost, holdImage } = runtime;
+	/** An object URL for `src`'s bytes while the card is mounted, or undefined until (and unless) they arrive. */
+	function useHeldImage(src) {
+		const [url, setUrl] = useState(void 0);
+		useEffect(() => {
+			if (!src) return void 0;
+			let active = true;
+			let objectUrl = null;
+			const hold = holdImage(src);
+			hold.pending.then((blob) => {
+				if (!active || !blob) return;
+				objectUrl = URL.createObjectURL(blob);
+				setUrl(objectUrl);
+			});
+			return () => {
+				active = false;
+				hold.release();
+				if (objectUrl) URL.revokeObjectURL(objectUrl);
+				setUrl(void 0);
+			};
+		}, [src]);
+		return url;
+	}
+	const xMark = () => h("span", {
+		"aria-hidden": "true",
+		className: "el-unfurl-small-mark"
+	}, "𝕏");
+	const playMark = () => h("svg", {
+		viewBox: "0 0 16 16",
+		width: "20",
+		height: "20",
+		"aria-hidden": "true",
+		fill: "currentColor"
+	}, h("path", { d: "M4 2.5v11l9.5-5.5z" }));
 	/** A box whose size is known before the bytes arrive; the image fades in over it. */
 	function MediaFrame({ item, ratio, span, onFail }) {
 		const [src, setSrc] = useState(null);
@@ -1508,7 +1546,7 @@ function createCards(react, runtime, videos, ui) {
 			onClick: run
 		}, icon)));
 	}
-	function PostCard({ id, url, open, close, size, report }) {
+	function PostCard({ id, url, open, close, size, report, dismiss }) {
 		const [post, setPost] = useState(() => readPost(id));
 		const placeholderShown = useRef(post === void 0);
 		const [gone, setGone] = useState(false);
@@ -1531,10 +1569,25 @@ function createCards(react, runtime, videos, ui) {
 			post,
 			missing
 		]);
+		const thumb = useHeldImage(size === "small" && post && !post.missing ? post.media[0]?.src : void 0);
 		const collapsing = !railed && missing && placeholderShown.current && !gone;
 		useCollapseEnd(collapsing, setGone);
 		if (missing && !collapsing) return null;
 		const ready = post && !post.missing ? post : null;
+		if (size === "small" && SmallCard) return h(SmallCard, {
+			url,
+			open: () => open?.() === true,
+			loading: !ready,
+			dismiss,
+			icon: xMark(),
+			image: thumb,
+			title: ready ? ready.text.replace(/\s*pic\.(?:twitter|x)\.com\/\w+$/i, "") || ready.author : "Post on X",
+			caption: ready ? [
+				ready.author,
+				ready.handle,
+				"x.com"
+			].filter(Boolean).join(" · ") : "x.com"
+		});
 		const media = ready ? ready.media.filter((item) => !failed.includes(item.src)) : [];
 		const source = h("span", {
 			key: "source",
@@ -1583,7 +1636,7 @@ function createCards(react, runtime, videos, ui) {
 	* a 16:9 frame at the card's own width. Either way its size is final in the first frame: the thumbnail fades in over
 	* the frame and the title replaces a placeholder line of the same height.
 	*/
-	function VideoCard({ id, url, open, close, size }) {
+	function VideoCard({ id, url, open, close, size, dismiss }) {
 		const [video, setVideo] = useState(() => videos.read(id));
 		const [src, setSrc] = useState(null);
 		const [loaded, setLoaded] = useState(false);
@@ -1612,6 +1665,16 @@ function createCards(react, runtime, videos, ui) {
 			};
 		}, [id, url]);
 		const title = video?.title;
+		if (size === "small" && SmallCard) return h(SmallCard, {
+			url,
+			open: () => open?.() === true,
+			loading: !video,
+			dismiss,
+			icon: playMark(),
+			image: src ?? void 0,
+			title: title ?? "YouTube video",
+			caption: "YouTube"
+		});
 		const card = h("a", {
 			href: url,
 			target: "_blank",
@@ -2029,7 +2092,7 @@ function apply(ctx) {
 		useEffect,
 		useRef,
 		useState
-	}, runtime, videos, buttonUi(ctx));
+	}, runtime, videos, buttonUi(ctx), smallCardUi(ctx));
 	const h = createElement;
 	const windowEvents = typeof globalThis.window?.addEventListener === "function" ? globalThis.window : null;
 	const quiet = createQuietChannels({
@@ -2085,8 +2148,8 @@ function apply(ctx) {
 		matches: (url) => postId(url) !== null,
 		rail: true,
 		sizes: () => ({
-			large: { aspect: 1.6 },
-			prefer: "large"
+			small: true,
+			prefer: "small"
 		}),
 		component({ url, open, messageId, dismiss, size, report }) {
 			const quietHere = useQuiet();
@@ -2099,7 +2162,8 @@ function apply(ctx) {
 				open,
 				close,
 				size,
-				report
+				report,
+				dismiss
 			}) : null;
 		}
 	});
@@ -2110,8 +2174,8 @@ function apply(ctx) {
 		matches: (url) => youtubeId(url) !== null,
 		rail: true,
 		sizes: () => ({
-			large: { aspect: 16 / 9 },
-			prefer: "large"
+			small: true,
+			prefer: "small"
 		}),
 		component({ url, open, messageId, dismiss, size }) {
 			const quietHere = useQuiet();
@@ -2123,7 +2187,8 @@ function apply(ctx) {
 				url,
 				open,
 				close,
-				size
+				size,
+				dismiss
 			}) : null;
 		}
 	});

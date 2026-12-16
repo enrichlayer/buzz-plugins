@@ -3,7 +3,7 @@
 import type { Context, Conversation, Host, Navigation, RelayData, SettingsCard } from "@buzz/author";
 import type { HostServices, LinkPreviewProps, LinkPreviewRenderer, LinkProps, PluginButtonProps, PluginSwitchProps } from "./standard/host";
 import { fieldOf } from "./standard/json";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 
 /** Asks X: Buzz's host.request. */
 export type Requester = Pick<Host, "request">;
@@ -146,6 +146,26 @@ export function switchUi(ctx: Context): SwitchUi | null {
 
 /** Buzz's button (ctx.reflect.get("ui").Button), which a card's X is drawn with. */
 export type ButtonUi = Readonly<{ Button: ComponentType<PluginButtonProps> }>;
+
+/** Buzz's small rail card (ctx.conversation.ui.SmallCard, Buzz 1.0.16 and later; features/messages/SmallCard.tsx). */
+export type SmallCardProps = Readonly<{
+  url: string;
+  open(): boolean;
+  title: ReactNode;
+  caption?: ReactNode;
+  image?: string | undefined;
+  icon?: ReactNode;
+  loading?: boolean | undefined;
+  dismiss?: (() => Promise<void>) | undefined;
+}>;
+export type SmallCardUi = ComponentType<SmallCardProps>;
+
+/** Buzz's SmallCard, or null on a Buzz without it (before 1.0.16). */
+export function smallCardUi(ctx: Context): SmallCardUi | null {
+  const ui = fieldOf(ctx.conversation, "ui");
+  const card = fieldOf(ui, "SmallCard");
+  return typeof card === "function" ? card as SmallCardUi : null;
+}
 
 /** Whether a registry value has Buzz's Button: its props are Buzz's, unchecked. */
 function hasButton(value: unknown): value is ButtonUi {

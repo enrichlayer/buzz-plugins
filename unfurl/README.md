@@ -6,8 +6,8 @@ el-unfurl adds optional link previews to Buzz Desktop 1.0.11 and later. A public
 with the post's author, text and up to four small photos or video thumbnails. Media flagged sensitive is skipped.
 
 A YouTube video (a watch, youtu.be, Shorts, live or embed link) gets a card with its thumbnail under a play mark and its
-title on one line. Buzz itself gives a YouTube link only an inline label. The card sits in Buzz's preview rail at one
-fixed size (Buzz 1.0.16 and later), so nothing it loads moves the conversation. Buzz reads only the first 512 KB of a
+title on one line. Buzz itself gives a YouTube link only an inline label. In Buzz 1.0.16 and later both cards are
+Buzz's own small link card (its SmallCard, the size of its web page cards), so nothing they load moves the conversation. Buzz reads only the first 512 KB of a
 page's head and YouTube's own watch page names its title further in, so el-unfurl reads the same video's
 music.youtube.com page, and the thumbnail from i.ytimg.com. The video plays on YouTube.
 
