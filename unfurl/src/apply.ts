@@ -106,11 +106,15 @@ export function apply(ctx: Context): void {
     title: "X posts",
     order: -10,
     matches: url => postId(url) !== null,
-    component({ url, open, messageId, dismiss }) {
+    // In Buzz's preview rail (Buzz 1.0.16 and later) the card has one large slot, final in the first frame: a post's
+    // text and photos fill it instead of growing the message as they load.
+    rail: true,
+    sizes: () => ({ large: { aspect: 1.6 }, prefer: "large" }),
+    component({ url, open, messageId, dismiss, size, report }) {
       const quietHere = useQuiet();
       const { isHidden, close } = useClose(url, messageId, dismiss);
       const id = postId(url);
-      return id && !quietHere && !isHidden ? h(PostCard, { key: id, id, url, open, close }) : null;
+      return id && !quietHere && !isHidden ? h(PostCard, { key: id, id, url, open, close, size, report }) : null;
     },
   });
 

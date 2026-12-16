@@ -36,6 +36,8 @@ export type PreviewProps = LinkPreviewProps & Readonly<{
   dismiss?: (() => Promise<void>) | undefined;
   /** The slot Buzz draws a rail card in (contracts.ts LinkPreviewProps.size, Buzz 1.0.16 and later); absent before. */
   size?: "small" | "large" | undefined;
+  /** Tells Buzz what a rail card has to show (contracts.ts LinkPreviewProps.report): `empty` takes its slot away. */
+  report?: ((content: "loading" | "found" | "empty") => void) | undefined;
 }>;
 
 /** What a rail card can draw (contracts.ts CardSizes): Buzz's small card, or large at a shape (width over height). */

@@ -11,7 +11,13 @@ import { videoThumbnail, type Videos } from "./youtube";
 export type CardReact = Pick<typeof React, "createElement" | "useEffect" | "useRef" | "useState">;
 
 /** A post card: the post's ID and the link it was written as. */
-export type PostCardProps = LinkPreviewProps & { id: string; close?: CardClose | undefined };
+export type PostCardProps = LinkPreviewProps & {
+  id: string;
+  close?: CardClose | undefined;
+  /** The rail slot Buzz gave the card, if any, and how the card tells Buzz what it has to show (PreviewProps). */
+  size?: "small" | "large" | undefined;
+  report?: ((content: "loading" | "found" | "empty") => void) | undefined;
+};
 /** A YouTube video's card: the video's ID, the link it was written as, and the rail slot Buzz gave it, if any. */
 export type VideoCardProps = LinkPreviewProps & { id: string; close?: CardClose | undefined; size?: "small" | "large" | undefined };
 
@@ -149,7 +155,7 @@ export function createCards(react: CardReact, runtime: Runtime, videos: Videos, 
         : h("button", { type: "button", className: "el-unfurl-close-button", "aria-label": close.label, title: close.label, onClick: run }, icon)));
   }
 
-  function PostCard({ id, url, open, close }: PostCardProps) {
+  function PostCard({ id, url, open, close, size, report }: PostCardProps) {
     const [post, setPost] = useState(() => readPost(id));
     const placeholderShown = useRef(post === undefined);
     const [gone, setGone] = useState(false);
@@ -163,20 +169,27 @@ export function createCards(react: CardReact, runtime: Runtime, videos: Videos, 
         active = false;
       };
     }, [id]);
-    const collapsing = post?.missing === true && placeholderShown.current && !gone;
+    // In Buzz's preview rail (`size` given) the slot is Buzz's: a post that is gone is reported empty, and Buzz takes
+    // the slot away, instead of the card collapsing itself.
+    const railed = size !== undefined;
+    const missing = post?.missing === true;
+    useEffect(() => { report?.(post === undefined ? "loading" : missing ? "empty" : "found"); }, [report, post, missing]);
+    const collapsing = !railed && missing && placeholderShown.current && !gone;
     useCollapseEnd(collapsing, setGone);
-    if (post?.missing && !collapsing) return null;
+    if (missing && !collapsing) return null;
 
     const ready = post && !post.missing ? post : null;
     // An image that fails leaves the card, as in v6, and is asked for again next time.
     const media = ready ? ready.media.filter(item => !failed.includes(item.src)) : [];
     const source = h("span", { key: "source", className: "el-unfurl-source" },
       h("span", { "aria-hidden": "true" }, "𝕏"), "x.com ");
-    return withClose(close, collapsing, h("a", {
+    // In the rail the remove control is Buzz's, in the square the card leaves it at the top right.
+    return withClose(railed ? undefined : close, collapsing, h("a", {
       href: url,
       target: "_blank",
       rel: "noopener noreferrer",
       className: "el-unfurl-card",
+      "data-rail": railed ? "" : undefined,
       "data-state": ready ? "ready" : collapsing ? "collapsing" : "loading",
       "aria-busy": ready ? undefined : "true",
       onClick: openThroughHost(open),

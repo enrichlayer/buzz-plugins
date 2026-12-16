@@ -1508,7 +1508,7 @@ function createCards(react, runtime, videos, ui) {
 			onClick: run
 		}, icon)));
 	}
-	function PostCard({ id, url, open, close }) {
+	function PostCard({ id, url, open, close, size, report }) {
 		const [post, setPost] = useState(() => readPost(id));
 		const placeholderShown = useRef(post === void 0);
 		const [gone, setGone] = useState(false);
@@ -1522,20 +1522,30 @@ function createCards(react, runtime, videos, ui) {
 				active = false;
 			};
 		}, [id]);
-		const collapsing = post?.missing === true && placeholderShown.current && !gone;
+		const railed = size !== void 0;
+		const missing = post?.missing === true;
+		useEffect(() => {
+			report?.(post === void 0 ? "loading" : missing ? "empty" : "found");
+		}, [
+			report,
+			post,
+			missing
+		]);
+		const collapsing = !railed && missing && placeholderShown.current && !gone;
 		useCollapseEnd(collapsing, setGone);
-		if (post?.missing && !collapsing) return null;
+		if (missing && !collapsing) return null;
 		const ready = post && !post.missing ? post : null;
 		const media = ready ? ready.media.filter((item) => !failed.includes(item.src)) : [];
 		const source = h("span", {
 			key: "source",
 			className: "el-unfurl-source"
 		}, h("span", { "aria-hidden": "true" }, "𝕏"), "x.com ");
-		return withClose(close, collapsing, h("a", {
+		return withClose(railed ? void 0 : close, collapsing, h("a", {
 			href: url,
 			target: "_blank",
 			rel: "noopener noreferrer",
 			className: "el-unfurl-card",
+			"data-rail": railed ? "" : void 0,
 			"data-state": ready ? "ready" : collapsing ? "collapsing" : "loading",
 			"aria-busy": ready ? void 0 : "true",
 			onClick: openThroughHost(open),
@@ -1912,7 +1922,13 @@ var CARD_CSS = `
   position: absolute; inset: 0; margin: auto; display: grid; place-items: center; width: 2.75rem; height: 2.75rem;
   border-radius: 50%; background: var(--bg-media-glass, rgb(0 0 0 / 35%)); color: var(--text-on-media, #fff);
 }
-.el-unfurl-video[data-rail] { width: 100%; height: 100%; max-height: none; margin: 0; }
+/* In Buzz's preview rail the card fills the slot Buzz reserved: the text keeps its lines and the images take the rest. */
+.el-unfurl-card[data-rail] { width: 100%; height: 100%; max-height: none; margin: 0; }
+.el-unfurl-card[data-rail] > .el-unfurl-body { flex: none; }
+.el-unfurl-card[data-rail] > .el-unfurl-media { flex: 1 1 auto; min-height: 0; grid-auto-rows: minmax(0, 1fr); }
+.el-unfurl-card[data-rail] > .el-unfurl-media .el-unfurl-frame { height: 100%; max-height: none; aspect-ratio: auto !important; }
+.el-unfurl-card[data-rail] .el-unfurl-text { -webkit-line-clamp: 3; }
+.el-unfurl-card[data-rail]:not(:has(> .el-unfurl-media)) .el-unfurl-text { -webkit-line-clamp: 8; }
 .el-unfurl-video-frame { flex: 1 1 auto; min-height: 0; max-height: none; }
 .el-unfurl-video:not([data-rail]) .el-unfurl-video-frame { flex: none; aspect-ratio: 16 / 9; }
 .el-unfurl-video-caption {
@@ -2067,7 +2083,12 @@ function apply(ctx) {
 		title: "X posts",
 		order: -10,
 		matches: (url) => postId(url) !== null,
-		component({ url, open, messageId, dismiss }) {
+		rail: true,
+		sizes: () => ({
+			large: { aspect: 1.6 },
+			prefer: "large"
+		}),
+		component({ url, open, messageId, dismiss, size, report }) {
 			const quietHere = useQuiet();
 			const { isHidden, close } = useClose(url, messageId, dismiss);
 			const id = postId(url);
@@ -2076,7 +2097,9 @@ function apply(ctx) {
 				id,
 				url,
 				open,
-				close
+				close,
+				size,
+				report
 			}) : null;
 		}
 	});

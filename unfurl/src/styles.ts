@@ -55,7 +55,13 @@ export const CARD_CSS = `
   position: absolute; inset: 0; margin: auto; display: grid; place-items: center; width: 2.75rem; height: 2.75rem;
   border-radius: 50%; background: var(--bg-media-glass, rgb(0 0 0 / 35%)); color: var(--text-on-media, #fff);
 }
-.el-unfurl-video[data-rail] { width: 100%; height: 100%; max-height: none; margin: 0; }
+/* In Buzz's preview rail the card fills the slot Buzz reserved: the text keeps its lines and the images take the rest. */
+.el-unfurl-card[data-rail] { width: 100%; height: 100%; max-height: none; margin: 0; }
+.el-unfurl-card[data-rail] > .el-unfurl-body { flex: none; }
+.el-unfurl-card[data-rail] > .el-unfurl-media { flex: 1 1 auto; min-height: 0; grid-auto-rows: minmax(0, 1fr); }
+.el-unfurl-card[data-rail] > .el-unfurl-media .el-unfurl-frame { height: 100%; max-height: none; aspect-ratio: auto !important; }
+.el-unfurl-card[data-rail] .el-unfurl-text { -webkit-line-clamp: 3; }
+.el-unfurl-card[data-rail]:not(:has(> .el-unfurl-media)) .el-unfurl-text { -webkit-line-clamp: 8; }
 .el-unfurl-video-frame { flex: 1 1 auto; min-height: 0; max-height: none; }
 .el-unfurl-video:not([data-rail]) .el-unfurl-video-frame { flex: none; aspect-ratio: 16 / 9; }
 .el-unfurl-video-caption {
