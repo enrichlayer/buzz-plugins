@@ -6408,6 +6408,7 @@ function createSilentUpdates(hub, store) {
 	const { ctx, React, teamIds, teamNames, getInstaller } = hub;
 	const { refresh, getState } = store;
 	let silentLast = null;
+	let firstRunSettled = false;
 	let reportBuzz = null;
 	let silentTrigger = null;
 	let silentForce = false;
@@ -6525,6 +6526,7 @@ function createSilentUpdates(hub, store) {
 			reportBuzz = buzz;
 			store.onReportChange();
 		}
+		firstRunSettled = true;
 		notifyUpdates(result);
 		return result;
 	});
@@ -6594,6 +6596,9 @@ function createSilentUpdates(hub, store) {
 		get last() {
 			return silentLast;
 		},
+		get settled() {
+			return firstRunSettled;
+		},
 		get checkedAt() {
 			return silentCheckedAt;
 		},
@@ -6661,7 +6666,7 @@ function startStatusReporter(hub, store, silent, buzz) {
 		if (!session || typeof outbox?.send !== "function" || !isHex(viewer)) return setReport("no relay session");
 		clearStaleReports(outbox, STATUS_KIND, STATUS_D);
 		clearStaleStatusMessages(outbox, statusChannelIdsOf(session));
-		if (isMac() && !silent.last && Date.now() - startedAt < 9e4) {
+		if (isMac() && !silent.settled && Date.now() - startedAt < 9e4) {
 			setReport("waiting", 0, "for the first update check");
 			scheduleReport(FIRST_REPORT_RETRY_MS);
 			return;

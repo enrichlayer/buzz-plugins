@@ -84,7 +84,7 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
     clearStaleReports(outbox, STATUS_KIND, STATUS_D);
     clearStaleStatusMessages(outbox, statusChannelIdsOf(session));
     // The first report waits for the first silent update run (FIRST_REPORT_WAIT_MS): one message per start, not two.
-    if (isMac() && !silent.last && Date.now() - startedAt < FIRST_REPORT_WAIT_MS) {
+    if (isMac() && !silent.settled && Date.now() - startedAt < FIRST_REPORT_WAIT_MS) {
       setReport("waiting", 0, "for the first update check");
       scheduleReport(FIRST_REPORT_RETRY_MS);
       return;

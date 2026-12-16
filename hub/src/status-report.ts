@@ -28,8 +28,9 @@ export const REPORT_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 export const REPORT_DEBOUNCE_MS = 3000;
 /**
  * On a Mac the first report waits for the first silent update run (SILENT_FIRST_MS after EL Hub starts), which
- * settles each plugin's "update" and the Buzz entry. Sent before it, the report changed seconds later and every
- * start posted two messages. At most this long, checked every FIRST_REPORT_RETRY_MS, so a run that never ends
+ * settles each plugin's "update" and the Buzz entry (SilentUpdates.settled, set once both are in place: the run's
+ * result alone is known two seconds earlier). Sent before that, the report changed seconds later and every start
+ * posted two messages. At most this long, checked every FIRST_REPORT_RETRY_MS, so a run that never ends
  * cannot hold the report back.
  */
 export const FIRST_REPORT_WAIT_MS = 90_000;
