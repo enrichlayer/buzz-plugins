@@ -3,6 +3,7 @@
 // device's) from the standups channel's posts since that Monday. Only posts count, so a check-in made outside Buzz
 // (Control Panel's Slack check-ins) is not seen here. A check-out counts on the day of the check-in it closes
 // (pairing.ts), so one posted after midnight stays with the day before.
+import { plainMentions } from "./mentions";
 import { pairedDays, standupStamps } from "./pairing";
 import { isBlockersTitle, saysNoBlockers } from "./sections";
 import { day } from "./roster";
@@ -62,7 +63,9 @@ export function personWeek(roots: ReadonlyMap<string, VisibleEvent>, keys: reado
       if (counted.get(post) !== date) continue;
       if (post.checkOut) checkOut = post.event;
       else standup ??= post.event;
-      const answer = post.parts?.find((p) => isBlockersTitle(p.title))?.lines.join(" ").trim();
+      // Read as text, so a mention shows as its "@Name" (mentions.ts).
+      const written = post.parts?.find((p) => isBlockersTitle(p.title))?.lines.join(" ").trim();
+      const answer = written && plainMentions(written);
       if (answer) blocker = saysNoBlockers(answer) ? "" : answer.slice(0, 400);
     }
     const checked = !!standup || (!!ownCheckIn && day(ownCheckIn, tz) === date);

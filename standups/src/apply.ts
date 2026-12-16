@@ -4,6 +4,8 @@
 // channel, the integration event and the check-in status through it.
 import type { ChangeEvent, Dispatch, KeyboardEvent, ReactNode, SetStateAction, SyntheticEvent } from "react";
 import { deliver } from "./delivery";
+import { createMentionField } from "./mention-field";
+import { mentionsToText, textToMentions, type Mentionable } from "./mentions";
 import BUZZ_COMPONENT_CSS from "./standard/buzz-components.css?raw";
 import { linearMessageReferences } from "./standard/linear-links";
 import { linearIssueUrl, shortenLinks, teamKeysFrom } from "./short-links";
@@ -116,6 +118,10 @@ export function apply(ctx: HostContext) {
         })))));
   }
 
+  const MentionField = createMentionField(React);
+  // Who can be mentioned on a host without profiles: no one.
+  const NO_PEOPLE: ReadonlyMap<string, { name?: string; isAgent?: boolean }> = new Map();
+
   const plainButton = (label: string, onClick: () => void, disabled = false, primary = false) =>
     h("button", { type: "button", style: styles.button, className: primary ? "el-primary" : "", disabled, onClick }, label);
 
@@ -134,6 +140,32 @@ export function apply(ctx: HostContext) {
     const opening = useRef(0);
     // Today's check-in (or check-out) the dialog opened with: posting edits that message instead of posting another.
     const editing = useRef<{ id: string; at: Date } | undefined>(undefined);
+    // The people mentioned in the answers, picked in a field or read from the post being edited (mentions.ts).
+    const picked = useRef<Mentionable[]>([]);
+    const remember = (person: Mentionable) => {
+      if (!picked.current.some(p => p.pubkey === person.pubkey && p.name === person.name)) picked.current = [...picked.current, person];
+    };
+    /** A posted check-in's answers for the fields, each mention read as "@Name". */
+    const fromPost = (content: string) => formValues(content).map(value => {
+      const read = mentionsToText(value);
+      read.people.forEach(remember);
+      return read.text;
+    });
+    // Who can be mentioned: the daily channel's people with a name, not agents and not the person writing.
+    // A host without profiles (none in Buzz, some in tests) offers no one.
+    const directory = session.profiles;
+    // Read on each render and redrawn when a profile arrives: a snapshot that is a new map on every read must not
+    // loop, as it would through useSyncExternalStore.
+    const [, profileArrived] = useState(0);
+    useEffect(() => directory?.subscribe?.(() => profileArrived(n => n + 1)), [directory]);
+    const profiles = directory?.snapshot?.() ?? NO_PEOPLE;
+    const members = dailyChannel(session)?.members;
+    useEffect(() => { if (members?.length) directory?.ensure?.(members)?.catch?.(() => {}); }, [directory, members]);
+    const people: Mentionable[] = (members ?? []).flatMap(pubkey => {
+      const profile = profiles.get(pubkey);
+      const name = profile?.name?.trim();
+      return name && !profile?.isAgent && pubkey !== session.viewer ? [{ pubkey, name }] : [];
+    }).sort((a, b) => a.name.localeCompare(b.name));
     function update(index: number, value: string) {
       touched.current = true;
       set(old => old.map((v, i) => i === index ? value : v));
@@ -153,11 +185,18 @@ export function apply(ctx: HostContext) {
         if (dailyChannel(session)?.id !== dailyId) throw new Error("Channel changed");
         waiting.current = new AbortController();
         let sent: unknown;
-        const content = standupText(values, checkout);
+        // Each picked "@Name" becomes Buzz's mention; a new post notifies them (an edit takes no mentions).
+        const mentions = new Set<string>();
+        const linked = values.map(value => {
+          const written = textToMentions(value, picked.current);
+          written.mentions.forEach(key => mentions.add(key));
+          return written.content;
+        });
+        const content = standupText(linked, checkout);
         const target = editing.current;
         // An edit keeps the message's id and time, so the roster's check-in time stays the first post's.
         await deliver(session.outbox, () => sent = target ? session.messages.edit(target.id, content, target.id)
-          : session.messages.send(dailyId, content), waiting.current.signal);
+          : session.messages.send(dailyId, content, [...mentions]), waiting.current.signal);
         // Delivered: the composer, the Today panel and the page show it now, not at the roster's next read.
         ownPosts.record(ownKey, checkout ? "checkOut" : "checkIn",
           target ? { ...target, content } : { at: new Date(), id: typeof sent === "string" ? sent : "", content });
@@ -179,7 +218,8 @@ export function apply(ctx: HostContext) {
       const own = out ? ownPosts.pairedCheckOut(ownKey, now) : ownPosts.get(ownKey).checkIn;
       const delivered = own?.content && day(own.at) === day(now) ? own : undefined;
       mode(out); fail("");
-      set(delivered?.content ? formValues(delivered.content) : ["", "", ""]);
+      picked.current = [];
+      set(delivered?.content ? fromPost(delivered.content) : ["", "", ""]);
       editing.current = delivered?.id ? { id: delivered.id, at: delivered.at } : undefined;
       touched.current = false;
       const opened = ++opening.current;
@@ -192,19 +232,19 @@ export function apply(ctx: HostContext) {
         if (delivered && latest.created_at * 1000 < +delivered.at - 60000) return;
         // The post to edit follows the relay even once they have started typing; their text stays.
         editing.current = { id: latest.id, at: new Date(latest.created_at * 1000) };
-        if (!touched.current) set(formValues(latest.content));
+        if (!touched.current) set(fromPost(latest.content));
       }, () => {});
     }
     const dialogEl = h("dialog", { ref: dialog, className: "el-checkin", "aria-label": checkout ? "Check out" : "Daily standup",
       onCancel: (e: SyntheticEvent<HTMLDialogElement>) => { if (busy) e.preventDefault(); },
       onKeyDown: (e: KeyboardEvent<HTMLDialogElement>) => e.stopPropagation() },
       h("small", null, "# " + channelName), h("h2", null, checkout ? "Check out" : "Daily standup"),
-      h("small", null, "Write in your own words. Issue links are optional."),
+      h("small", null, "Write in your own words. Issue links are optional. Type @ to mention someone."),
       fields.map((title, i) => h("label", { key: title }, title, i === 1 && " (optional)",
-        h("textarea", { rows: i ? 2 : 3, value: values[i], required: i !== 1, disabled: busy,
+        h(MentionField, { rows: i ? 3 : 6, value: values[i], required: i !== 1, disabled: busy, people, onPick: remember,
           placeholder: [checkout ? "What did you do today?" : "What are you working on today?", "What changed?",
             "Where do you need help?"][i],
-          onChange: (e: ChangeEvent<HTMLTextAreaElement>) => update(i, e.target.value) }))),
+          onChange: (value: string) => update(i, value) }))),
       button("No blockers", () => update(2, "None"), busy || !!values[2].trim()),
       error && h("p", { role: "alert" }, error),
       h("footer", null, button("Cancel", () => dialog.current?.close()),
