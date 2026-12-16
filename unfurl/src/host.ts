@@ -17,14 +17,14 @@ export type ByteReader = Readonly<{ requestBytes: NonNullable<HostServices["requ
 /** Buzz's host as unfurl reads it: request always, readPage and requestBytes where this Buzz has them. */
 export type UnfurlHost = Host & Partial<PageReader> & Partial<ByteReader>;
 
-/** Whether this host can read image bytes. */
-export function readsBytes(host: UnfurlHost): host is UnfurlHost & ByteReader {
-  return typeof host.requestBytes === "function";
-}
-
 /** Whether this host can read pages. */
 export function readsPages(host: UnfurlHost): host is UnfurlHost & PageReader {
   return typeof host.readPage === "function";
+}
+
+/** Whether this host can read image bytes. */
+export function readsBytes(host: UnfurlHost): host is UnfurlHost & ByteReader {
+  return typeof host.requestBytes === "function";
 }
 
 /**
@@ -32,11 +32,23 @@ export function readsPages(host: UnfurlHost): host is UnfurlHost & PageReader {
  * absent at v1.0.11), present only when the viewer may edit the message: one edit that rewrites the card's link as
  * <url>, rejecting with an Error when the message changed so the link is no longer there as drawn.
  */
-export type PreviewProps = LinkPreviewProps & Readonly<{ dismiss?: (() => Promise<void>) | undefined }>;
+export type PreviewProps = LinkPreviewProps & Readonly<{
+  dismiss?: (() => Promise<void>) | undefined;
+  /** The slot Buzz draws a rail card in (contracts.ts LinkPreviewProps.size, Buzz 1.0.16 and later); absent before. */
+  size?: "small" | "large" | undefined;
+}>;
+
+/** What a rail card can draw (contracts.ts CardSizes): Buzz's small card, or large at a shape (width over height). */
+export type CardSizes = Readonly<{ small?: true; large?: Readonly<{ aspect: number }>; prefer?: "small" | "large" }>;
 
 /** ctx.conversation's registerLinkPreview, called as it is: a host without it throws, as calling it did. */
 type LinkPreviews = Readonly<{
-  registerLinkPreview(renderer: Omit<LinkPreviewRenderer, "component"> & Readonly<{ component: ComponentType<PreviewProps> }>): void;
+  registerLinkPreview(renderer: Omit<LinkPreviewRenderer, "component"> & Readonly<{
+    component: ComponentType<PreviewProps>;
+    /** Buzz 1.0.16 and later (contracts.ts LinkPreviewRenderer.rail, .sizes): a fixed slot in the message's preview rail. Ignored before. */
+    rail?: true;
+    sizes?: (url: string) => CardSizes | undefined;
+  }>): void;
 }>;
 
 /** ctx.conversation with registerLinkPreview, read when called, as `ctx.conversation.registerLinkPreview` was. */

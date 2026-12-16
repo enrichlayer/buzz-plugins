@@ -33,7 +33,7 @@ test("equivalent status links share a text-only preview and disclose only the ID
   const requests: string[] = [];
   apply(host({
     react: React,
-    conversation: { registerLinkPreview(value: Renderer) { renderer = value; } },
+    conversation: { registerLinkPreview(value: Renderer) { if (value.id === "twitter") renderer = value; } },
     host: { async request({ url }: { url: string }) {
       requests.push(url);
       return { status: 200, body: JSON.stringify({
@@ -96,7 +96,7 @@ test("equivalent status links share a text-only preview and disclose only the ID
   const images: string[] = [];
   apply(host({
     react: React,
-    conversation: { registerLinkPreview(value: Renderer) { renderer = value; } },
+    conversation: { registerLinkPreview(value: Renderer) { if (value.id === "twitter") renderer = value; } },
     host: {
       async request({ url }: { url: string }) {
         const endpoint = new URL(url);
@@ -177,7 +177,7 @@ function setup(t: TestContext, { stored, request, requestBytes }: {
   // Each call is a fresh plugin instance on the same storage: a Buzz restart.
   const restart = () => apply(host({
     react: React,
-    conversation: { registerLinkPreview(value: Renderer) { renderer = value; } },
+    conversation: { registerLinkPreview(value: Renderer) { if (value.id === "twitter") renderer = value; } },
     host: {
       async request(options: { url: string }) { requests.push(options.url); return present(request)(options); },
       requestBytes: requestBytes ?? (() => new Promise(() => {})),

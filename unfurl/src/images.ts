@@ -1,5 +1,5 @@
 // Image bytes: decoded size from the header alone, animation, and the smaller copy that is kept and shown.
-import { ANIMATED_KEEP_BYTES, ENCODE_QUALITY, ICON_SIDE } from "./constants";
+import { ANIMATED_KEEP_BYTES, ENCODE_QUALITY } from "./constants";
 import { isInteger } from "./standard/json";
 
 /** An image's decoded size. */
@@ -127,8 +127,7 @@ export interface DownscaleEnv {
 }
 
 /**
- * A copy of `blob` whose longest side is at most `maxSide`, re-encoded as WebP (else JPEG; PNG for icons, which
- * need transparency), decoded once with createImageBitmap's resize options when the platform takes them. The
+ * A copy of `blob` whose longest side is at most `maxSide`, re-encoded as WebP (else JPEG), decoded once with createImageBitmap's resize options when the platform takes them. The
  * original comes back when it is already small enough, when it is a small animation (an animation that is not
  * small keeps its first frame), or when the platform cannot decode or encode here (`env` defaults to the page).
  * At most DOWNSCALES_AT_ONCE images are decoded at a time; the rest wait their turn.
@@ -166,7 +165,7 @@ export async function downscaleImage(blob: Blob, bytes: Uint8Array, maxSide: num
     const encode = (type: string): Promise<Blob | null> => typeof surface.convertToBlob === "function"
       ? surface.convertToBlob({ type, quality: ENCODE_QUALITY })
       : new Promise(resolve => surface.toBlob(resolve, type, ENCODE_QUALITY));
-    for (const type of ["image/webp", maxSide <= ICON_SIDE ? "image/png" : "image/jpeg"]) {
+    for (const type of ["image/webp", "image/jpeg"]) {
       const out = await encode(type);
       // A platform that cannot write `type` hands back PNG instead: try the next one.
       if (out?.type === type && out.size > 0) return out;
