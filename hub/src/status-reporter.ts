@@ -1,4 +1,4 @@
-// Team status reporter: publishes this person's install states to the relay (see status-report.ts), with
+// Team status reporter: posts this person's install states in the team status channel (see status-channel.ts), with
 // the UTC day their mobile app last registered for notifications (mobile.ts) and their last Linear check (linear.ts).
 import type { BuzzServices } from "./buzz-services";
 import type { ReportOutcome } from "./diagnostics";
@@ -13,9 +13,10 @@ import { errText } from "./diagnostics";
 import { LINEAR_KEY, nextLinearSeen, readLinearSeen, writeLinearSeen } from "./linear";
 import { MOBILE_KEY, MOBILE_LEASE_KIND, MOBILE_READ_GAP_MS, MOBILE_READ_LIMIT, MOBILE_READ_TIMEOUT_MS, mobileLeaseSummary, nextMobileSeen, readMobileSeen, writeMobileSeen } from "./mobile";
 import { buildStatusPayload } from "./payload";
-import { clearStaleReports, confirmSend, landedAnyway, readConfirmed } from "./report";
+import { clearStaleReports, clearStaleStatusMessages, confirmSend, landedAnyway, readConfirmed } from "./report";
 import { service } from "./runtime";
 import { readStored, writeStored } from "./standard/storage";
+import { STATUS_MESSAGE_KIND, findStatusChannel, statusMessageContent } from "./status-channel";
 import { REPORT_DEBOUNCE_MS, REPORT_KEY, REPORT_REFUSED_KEY, STATUS_D, STATUS_KIND, isHex } from "./status-report";
 
 declare const VERSION: string;
@@ -27,9 +28,12 @@ export interface StatusReporter {
   readonly mobileRead: MobileReadRecord | null;
 }
 
-/** Whether a send failed because the relay refused it (Buzz's outbox: refused, or the relay's "Status rejected"). */
+/** Whether a send failed because it was refused (Buzz's outbox: refused, or the signer's "Message rejected" / "Status rejected"). */
 const refusedError = (error: unknown) =>
-  (typeof error === "object" && error !== null && "refused" in error && error.refused === true) || /^Status rejected/.test(errText(error));
+  (typeof error === "object" && error !== null && "refused" in error && error.refused === true) || /^(Message|Status) rejected/.test(errText(error));
+
+/** Reporter statuses that wait for the person or the channel list, not for a change in their plugins (watchChannels). */
+const CHANNEL_WAITS: ReadonlySet<string> = new Set(["no channel", "waiting for channels"]);
 
 export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: SilentUpdates, buzz: BuzzServices): StatusReporter {
   const { ctx, validRows } = hub;
@@ -43,15 +47,27 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
     const outbox = session?.outbox;
     const viewer = session?.viewer;
     if (!session || typeof outbox?.send !== "function" || !isHex(viewer)) return setReport("no relay session");
-    // Before anything is sent: earlier reports the relay refused must not fill Buzz's outbox (clearStaleReports).
+    // Before anything is sent: earlier reports that were refused must not fill Buzz's outbox (clearStaleReports), the
+    // kind 30315 ones older EL Hubs sent as well as this EL Hub's status messages.
     clearStaleReports(outbox, STATUS_KIND, STATUS_D);
+    clearStaleStatusMessages(outbox);
+    const messages = session.messages;
     let supported = false;
-    try { supported = outbox.supports?.(STATUS_KIND) === true; } catch {}
-    if (!supported) return setReport("unsupported", 0, `outbox does not accept kind ${STATUS_KIND}`);
-    const scope = `${isHex(session.relayAuthor) ? session.relayAuthor : "relay"}:${viewer}`;
-    // A relay that refused this EL Hub's report refuses every later one: none is sent again until EL Hub updates.
+    try { supported = typeof messages?.send === "function" && outbox.supports?.(STATUS_MESSAGE_KIND) === true; } catch {}
+    if (!supported) return setReport("unsupported", 0, "this Buzz cannot send channel messages");
+    watchChannels(session);
+    const found = findStatusChannel(session.channels, viewer);
+    if ("waiting" in found) {
+      try { session.channels?.ensureList?.(); } catch {}
+      return setReport("waiting for channels");
+    }
+    if ("note" in found) return setReport("no channel", 0, found.note);
+    const channelId = found.channel.id;
+    // Kept apart from the kind 30315 reports' records: a person whose last 30315 report was sent (or refused) reports
+    // in the channel at once, and a channel that refuses this EL Hub's report gets none again until EL Hub updates.
+    const scope = `channel:${channelId}:${isHex(session.relayAuthor) ? session.relayAuthor : "relay"}:${viewer}`;
     const refusedBy = readRefused(scope);
-    if (refusedBy === VERSION) return setReport("refused", 0, "the relay refuses team status reports; none is sent until EL Hub updates");
+    if (refusedBy === VERSION) return setReport("refused", 0, `#${found.channel.name} refuses EL Hub's status messages; none is sent until EL Hub updates`);
     const mobileSeen = await readMobile(session, viewer);
     const now = Date.now();
     refresh();
@@ -63,14 +79,14 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
     const raw = readStored(REPORT_KEY);
     const last = readLastReport(raw, scope);
     if (!publishDue(last, key, now)) return setReport("up to date", last?.at);
-    const input = { kind: STATUS_KIND, content: JSON.stringify(payload), tags: [["d", STATUS_D]] };
+    const content = statusMessageContent(payload, validRows.filter((r) => r.required).map((r) => r.id));
     try {
-      await confirmSend(outbox, input);
+      await confirmSend(outbox, () => messages.send(channelId, content));
     } catch (error) {
       // As coding/plugin.js does: a send whose confirmation was lost may still have landed. Look it up once.
-      if (!(await landedAnyway(session, viewer, error, input.content))) {
+      if (!(await landedAnyway(session, viewer, error, content, STATUS_MESSAGE_KIND))) {
         // The failed send is removed at once, and a refusal stops reporting (see above).
-        clearStaleReports(outbox, STATUS_KIND, STATUS_D);
+        clearStaleStatusMessages(outbox);
         if (refusedError(error)) writeRefused(scope, VERSION);
         return setReport(refusedError(error) ? "refused" : "failed", now, errText(error));
       }
@@ -106,6 +122,21 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
     try { const read: unknown = JSON.parse(readStored(REPORT_REFUSED_KEY) ?? "{}"); if (read && typeof read === "object") map = { ...read }; } catch {}
     map[scope] = version;
     writeStored(REPORT_REFUSED_KEY, JSON.stringify(map));
+  }
+  // The channel list of the session last reported from: while the reporter waits for the person to join the status
+  // channel (or for the list to load), a change in the list reports again, so joining takes effect without a restart.
+  let watched: RelaySession | undefined;
+  let stopWatching: (() => void) | undefined;
+  function watchChannels(session: RelaySession) {
+    if (watched === session) return;
+    unwatchChannels();
+    watched = session;
+    try { stopWatching = session.channels?.subscribeList?.(() => { if (CHANNEL_WAITS.has(report.status)) scheduleReport(); }); } catch {}
+  }
+  function unwatchChannels() {
+    try { stopWatching?.(); } catch {}
+    stopWatching = undefined;
+    watched = undefined;
   }
   let mobileRead: MobileReadRecord | null = null;
   async function readMobile(session: RelaySession, viewer: string) {
@@ -179,6 +210,7 @@ export function startStatusReporter(hub: HubRuntime, store: PageStore, silent: S
       clearInterval(t);
       try { globalThis.removeEventListener?.("el-readiness-changed", readinessChanged); } catch {}
       try { if (typeof stopRelay === "function") stopRelay(); } catch {}
+      unwatchChannels();
     };
   });
   return {

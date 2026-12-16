@@ -12,7 +12,8 @@ writes a setup report you can share, and lets you browse the community's open ch
 2. Open EL Hub from its icon in the dock.
 3. Choose Set me up to install, update and remove plugins one at a time, or use the Install or Update button on a
    plugin's row. Each step opens Buzz's review; approve it there and come back.
-4. Team status lists everyone in the community with what they have installed. Refresh reloads it.
+4. Team status lists everyone in the community with what they have installed. Refresh reloads it. Join the
+   `#el-hub-status` channel so the team can see your status (an admin creates it once for the community).
 5. Readiness, Share a setup report and Diagnostics are below. Browse channels is at the bottom of the page.
 
 On macOS, EL Hub updates team plugins without a review, to the versions in the team's signed update policy. Check for
@@ -56,7 +57,10 @@ EL Hub also reads these services when Buzz has them, so an older Buzz can still 
 On this device (localStorage):
 
 - `enrichlayer.hub:lastReminder`: when the last reminder was sent.
-- `enrichlayer.hub:lastReport`: the last team status report sent, for each community and identity (the 8 most recent).
+- `enrichlayer.hub:lastReport`: the last team status report sent, for each status channel, community and identity
+  (the 8 most recent).
+- `enrichlayer.hub:report-refused.v1`: the EL Hub version whose report was refused, for each community and identity
+  (old kind 30315 reports) or status channel; that version sends no more reports there.
 - `enrichlayer.hub:mobileSeen`: the day this person's Buzz mobile app last registered for notifications, for each
   community and identity (the 8 most recent).
 - `enrichlayer.hub:linearSeen`: whether this person's Linear API key worked at their last check, for each community
@@ -79,11 +83,18 @@ EL Hub reads the version every team plugin announces (`enrichlayer.plugin-versio
 storage, the readiness checks the other plugins record (`el.readiness.v1:<check>:<community>`). EL Hub works
 without any of them: a value it cannot read counts as nothing recorded.
 
-On the relay, EL Hub publishes one team status report per person (kind 30315, `d` tag `enrichlayer.hub/status`):
-the plugin ids with their install states, short installed revisions and update flags, the Buzz version, the UTC day
-the mobile app last registered for notifications, and whether their Linear key worked at the last check. Every member
-of the community can read it. It is sent again when something changes, and at least once a day. An admin who hides
-agents from Team status publishes that list the same way (`d` tag `enrichlayer.hub/not-people`).
+On the relay, EL Hub posts each person's team status report as a message in the `#el-hub-status` channel (kind 9,
+one `h` tag): a first line such as "EL Hub status: 2 plugins out of date", then the report as JSON in a code block.
+The report holds the plugin ids with their install states, short installed revisions and update flags, the Buzz
+version, the UTC day the mobile app last registered for notifications, and whether their Linear key worked at the last
+check. Every member of that channel can read it. It is sent again when something changes, and at least once a day.
+Buzz 1.0.16 and later refuse the kind 30315 report (`d` tag `enrichlayer.hub/status`) that EL Hub 2.1 and earlier
+published; EL Hub still reads those and uses whichever report of a person is newer. If the channel is missing or you
+have not joined it, EL Hub sends nothing and Team status and Diagnostics say to join it (or to ask an admin to create
+it). A report the relay refuses is removed from Buzz's outbox, and that EL Hub version sends no more there. EL Hub
+does not delete older report messages (Buzz removes only messages it has loaded); mute the channel if it is noisy.
+An admin who hides agents from Team status publishes that list as kind 30315 (`d` tag `enrichlayer.hub/not-people`),
+which Buzz 1.0.16 and later also refuse.
 
 The setup report goes to a channel only when you choose Send report.
 

@@ -7,7 +7,7 @@ import {
   apply, buildStatusPayload, buildTeamRows, formatTeamReport, groupTeam, linearCell, linearDetail, linearStateOf, nextLinearSeen,
   parseLinearEntry, parseObservation, parseStatusEvent, personDetails, readLinearSeen, reportKey, teamStatusModel, writeLinearSeen,
 } from "../plugin.js";
-import { announced } from "./test-helpers.mjs";
+import { announced, sentReport, withStatusChannel } from "./test-helpers.mjs";
 
 const H = 60 * 60 * 1000;
 const NOW = Date.parse("2026-12-03T12:00:00Z");
@@ -156,7 +156,7 @@ function fakeOutbox() {
   let items = [];
   return {
     sent,
-    supports: (k) => k === STATUS_KIND,
+    supports: (k) => k === 9,
     subscribe: (fn) => { subs.add(fn); return () => subs.delete(fn); },
     snapshot: () => items,
     send(input) {
@@ -175,7 +175,7 @@ function harness({ outbox, store = announced(), session = new Map(), linearInsta
   const listeners = new Set();
   globalThis.addEventListener = (name, fn) => { if (name === "el-readiness-changed") listeners.add(fn); };
   globalThis.removeEventListener = (name, fn) => listeners.delete(fn);
-  const relaySession = { viewer: pk(1), relayAuthor: "f".repeat(64), outbox, async readRemote() { return []; } };
+  const relaySession = withStatusChannel({ viewer: pk(1), relayAuthor: "f".repeat(64), outbox, async readRemote() { return []; } });
   const cleanups = [];
   const services = {
     pluginInstaller: { getInstallationStatus: (id) => (id === "enrichlayer.linear" && !linearInstalled ? "absent" : "installed"), subscribeInstallationStatus: () => () => {} },
@@ -191,7 +191,7 @@ function harness({ outbox, store = announced(), session = new Map(), linearInsta
   return { store, session, check, stop: () => cleanups.forEach((c) => c?.()) };
 }
 const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
-const sentLinear = (outbox, i) => JSON.parse(outbox.sent[i].content).linear;
+const sentLinear = (outbox, i) => sentReport(outbox.sent[i]).linear;
 
 test("linear: the reporter publishes the state once, republishes only when it changes, and keeps it across windows", async (t) => {
   t.after(() => {
