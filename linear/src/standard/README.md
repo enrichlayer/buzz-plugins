@@ -25,7 +25,7 @@ reaches its `plugin.js`: the build keeps only what is used, and the types are er
 
 | Module | Files | Carried by |
 | --- | --- | --- |
-| `buzz-components` | `buzz-components.css`, the pinned el-lander export (`shared/buzz-components.css`), copied byte for byte with no header, or scoped to the plugin's root when `src/standard.json` names one (`"buzzComponentsRoot"`, below) | plugins whose pages use the shared component styles: alerts, annotations, coding, deck, el-buzz-theme, hub, linear, provision, review, standups (not enrich or unfurl, which draw their own) |
+| `buzz-components` | `buzz-components.css`, the pinned el-lander export (`shared/buzz-components.css`), copied byte for byte with no header, or scoped to the plugin's root when `src/standard.json` names one (`"buzzComponentsRoot"`, below) | plugins whose pages use the shared component styles: alerts, annotations, coding, deck, hub, linear, provision, review, standups (not enrich or unfurl, which draw their own) |
 | `markdown-parser` | `markdown-parser.js` (a bundle of mdast-util-from-markdown, its license at its top) and `markdown-parser.d.ts` | linear, standups |
 | `linear-link-urls` | `linear-link-urls.ts`: the issue a single linear.app link names (needs nothing) | linear, standups, unfurl |
 | `link-marks` | `link-marks.ts`: the marks of Linear, Intercom, GitLab and GitHub, drawn before a short link (needs nothing) | linear, standups, unfurl |
