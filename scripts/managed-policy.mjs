@@ -23,7 +23,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { CATALOG, POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_SIGNER, SUMS_MARKER, compareVersions, reviewPath, validSemver, verifyDetached } from "../hub/plugin.js";
+import { CATALOG, RETIRED, TEAM_REPOSITORY, POLICY_MARKER, POLICY_TAG, RELEASES, SILENT_SIGNER, SUMS_MARKER, compareVersions, reviewPath, validSemver, verifyDetached } from "../hub/plugin.js";
 
 const root = new URL("../", import.meta.url);
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -31,7 +31,9 @@ const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8"
 /**
  * Problems with the team policy (team/managed-plugins.json) as EL Hub applies it: Enrich Layer's version 2
  * policy, every catalog plugin pinned to a full commit on main of this repository, updates automatic.
- * Installs keep Buzz's default (recommend). The committed file is a template: CI pins every entry (pinPolicy).
+ * Installs keep Buzz's default (recommend). A retired plugin that keeps a last, empty version (RETIRED with a
+ * path) is listed too, as install "manual": Buzz updates the copies people have and offers it to nobody.
+ * The committed file is a template: CI pins every entry (pinPolicy).
  */
 export function policyProblems(policy, { reference = "main" } = {}) {
   const problems = [];
@@ -42,6 +44,14 @@ export function policyProblems(policy, { reference = "main" } = {}) {
     const row = CATALOG.find((r) => r.id === entry.id);
     if (ids.has(entry.id)) problems.push(`${entry.id} is listed twice`);
     ids.add(entry.id);
+    const retired = RETIRED.find((r) => r.id === entry.id && r.path);
+    if (retired) {
+      if (entry.repository !== TEAM_REPOSITORY || entry.reference !== reference || entry.path !== retired.path) problems.push(`${entry.id}: repository, reference or path differs from EL Hub's retired list`);
+      if (!/^[0-9a-f]{40}$/.test(entry.commit ?? "")) problems.push(`${entry.id}: commit must be a full commit id`);
+      if (entry.update !== "automatic") problems.push(`${entry.id}: update must be "automatic"`);
+      if (entry.install !== "manual") problems.push(`${entry.id}: a retired plugin is install "manual", so Buzz offers it to nobody`);
+      continue;
+    }
     if (!row) { problems.push(`${entry.id} is not in EL Hub's catalog`); continue; }
     if (entry.repository !== row.source.repository || entry.reference !== reference || entry.path !== row.source.path) problems.push(`${entry.id}: repository, reference or path differs from EL Hub's catalog`);
     if (!/^[0-9a-f]{40}$/.test(entry.commit ?? "")) problems.push(`${entry.id}: commit must be a full commit id`);
@@ -49,6 +59,7 @@ export function policyProblems(policy, { reference = "main" } = {}) {
     if ("install" in entry && entry.install !== "recommend") problems.push(`${entry.id}: installs stay recommendations`);
   }
   for (const row of CATALOG) if (!ids.has(row.id)) problems.push(`${row.id} is missing`);
+  for (const r of RETIRED) if (r.path && !ids.has(r.id)) problems.push(`${r.id} is missing: its last version still updates the copies people have`);
   if (policy.plugins.at(-1)?.id !== "enrichlayer.hub") problems.push("list enrichlayer.hub last: its own update reloads EL Hub and ends the run");
   return problems;
 }

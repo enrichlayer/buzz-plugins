@@ -1,0 +1,12 @@
+{
+  "id": "enrichlayer.el-buzz-theme",
+  "name": "Enrich Layer theme",
+  "apiVersion": 1,
+  "description": "No longer used. This version does nothing: remove it in Manage plugins.",
+  "discovery": {
+    "category": "productivity"
+  },
+  "updates": {
+    "defaultEnabled": false
+  }
+}

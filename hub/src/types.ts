@@ -88,6 +88,8 @@ export interface RetiredPlugin {
   id: string;
   name: string;
   reason: string;
+  /** The folder of its last version, one that does nothing: the team policy still updates installed copies to it. */
+  path?: string;
 }
 
 /** An install state as a team status report words it (reportState). */

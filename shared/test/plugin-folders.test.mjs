@@ -27,9 +27,19 @@ test("each plugin folder ships to Buzz exactly the files it did before TypeScrip
   }
 });
 
-test("no folder but a released plugin's holds a manifest.json (template/ has manifest.template.json)", () => {
+test("no folder but a released plugin's, or a retired one's last version, holds a manifest.json (template/ has manifest.template.json)", async () => {
+  const { RETIRED } = await import("../../hub/plugin.js");
+  const emptied = RETIRED.flatMap((r) => (r.path ? [r.path] : []));
   const manifests = tracked.filter((path) => path.split("/").at(-1) === "manifest.json").sort();
-  assert.deepEqual(manifests, PLUGINS.map((folder) => `${folder}/manifest.json`).sort());
+  assert.deepEqual(manifests, [...PLUGINS, ...emptied].map((folder) => `${folder}/manifest.json`).sort());
+  // A retired plugin's last version is its manifest and a plugin.js that registers nothing and asks for no access.
+  for (const folder of emptied) {
+    assert.deepEqual(tracked.filter((path) => path.startsWith(`${folder}/`)).sort(), [`${folder}/manifest.json`, `${folder}/plugin.js`]);
+    const plugin = await import(`../../${folder}/plugin.js`);
+    assert.deepEqual(plugin.inject, []);
+    assert.equal(plugin.apply(), undefined);
+    assert.equal(execFileSync("git", ["show", `HEAD:${folder}/manifest.json`], { cwd: root, encoding: "utf8" }).includes('"host"'), false, `${folder} asks for no host access`);
+  }
 });
 
 test("no node_modules, dist or other build output is committed, and .gitignore keeps node_modules out at any depth", () => {

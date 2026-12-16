@@ -479,11 +479,19 @@ test("updater.sh: leaves another organization's policy alone", () => {
 
 test("team policy: version 2, every catalog plugin updates automatically, installs stay as today", async () => {
   const { policyProblems, signDetached } = await import("../../scripts/managed-policy.mjs");
-  const { CATALOG } = await import("../plugin.js");
+  const { CATALOG, RETIRED } = await import("../plugin.js");
   const policy = JSON.parse(readFileSync(new URL("../../team/managed-plugins.json", import.meta.url), "utf8"));
   assert.deepEqual(policyProblems(policy), []);
-  assert.equal(policy.plugins.length, CATALOG.length);
-  assert.ok(policy.plugins.every((p) => p.update === "automatic" && !("install" in p)));
+  // A retired plugin that keeps a last, empty version is listed too, so Buzz updates the copies people have to it,
+  // as install "manual", so Buzz offers it to nobody.
+  const emptied = RETIRED.filter((r) => r.path).map((r) => r.id);
+  assert.deepEqual(emptied, ["enrichlayer.el-buzz-theme"]);
+  assert.equal(policy.plugins.length, CATALOG.length + emptied.length);
+  assert.ok(policy.plugins.every((p) => p.update === "automatic" && (emptied.includes(p.id) ? p.install === "manual" : !("install" in p))));
+  assert.match(policyProblems({ ...policy, plugins: policy.plugins.filter((p) => !emptied.includes(p.id)) }).join(), /enrichlayer\.el-buzz-theme is missing/);
+  assert.match(policyProblems({ ...policy, plugins: policy.plugins.map(({ install, ...p }) => p) }).join(), /a retired plugin is install "manual"/);
+  assert.match(policyProblems({ ...policy, plugins: policy.plugins.map((p) => (emptied.includes(p.id) ? { ...p, path: "theme" } : p)) }).join(), /differs from EL Hub's retired list/);
+  assert.match(policyProblems({ ...policy, plugins: policy.plugins.map((p) => (p.id === "enrichlayer.linear" ? { ...p, install: "manual" } : p)) }).join(), /installs stay recommendations/);
   assert.deepEqual(policyProblems({ ...policy, version: 1 }), ["must be Enrich Layer's version 2 policy"]);
   assert.match(policyProblems({ ...policy, plugins: policy.plugins.slice(0, -1) }).join(), /enrichlayer.hub is missing/);
   assert.match(policyProblems({ ...policy, plugins: policy.plugins.map((p) => ({ ...p, update: "review" })) }).join(), /update must be "automatic"/);

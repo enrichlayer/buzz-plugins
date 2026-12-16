@@ -83,6 +83,15 @@
       "update": "automatic"
     },
     {
+      "id": "enrichlayer.el-buzz-theme",
+      "path": "el-buzz-theme",
+      "commit": "0000000000000000000000000000000000000000",
+      "reference": "main",
+      "repository": "https://github.com/enrichlayer/buzz-plugins.git",
+      "update": "automatic",
+      "install": "manual"
+    },
+    {
       "id": "enrichlayer.hub",
       "path": "hub",
       "commit": "77913981ffb98d61606e8f33a06ae3a5d44562f0",

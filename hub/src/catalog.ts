@@ -35,12 +35,15 @@ export const CATALOG: CatalogEntry[] = [
  * Plugins we no longer ship. If one is still installed, Hub shows "No longer used: remove it", counts it
  * as needing action and reports it (payload field `retired`). Buzz gives plugins no remove call, so
  * Remove opens the plugin's page in Manage plugins and shows the steps (see REMOVE_STEPS).
+ *
+ * One with a `path` keeps a last version there that does nothing, listed in the team policy as install "manual":
+ * Buzz updates the copies people have to it and offers it to nobody, so a copy nobody removed changes nothing.
  */
 export const RETIRED: RetiredPlugin[] = [
   { id: "enrichlayer.setup", name: "Vertical Int Setup", reason: "EL Hub does everything it did." },
   { id: "el.hub", name: "EL Hub (old version)", reason: "Replaced by EL Hub from github.com/enrichlayer/buzz-plugins." },
   { id: "enrichlayer.linear-web", name: "Linear (web)", reason: "Parked: the embedded linear.app view cannot use password managers or passkeys. Use the Linear plugin." },
-  { id: "enrichlayer.el-buzz-theme", name: "Enrich Layer theme", reason: "Parked: the team uses Buzz's own appearance." },
+  { id: "enrichlayer.el-buzz-theme", name: "Enrich Layer theme", reason: "Parked: the team uses Buzz's own appearance.", path: "el-buzz-theme" },
 ];
 
 export const PLUGIN_ID = SELF_ID;

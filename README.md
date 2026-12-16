@@ -670,6 +670,8 @@ Linear (web), an embedded linear.app view, is parked on the `parked/linear-web` 
 
 The Enrich Layer theme is parked on the `parked/el-buzz-theme` branch: the team uses Buzz's own appearance. If it is still installed, EL Hub shows it as **No longer used: remove it**.
 
+`el-buzz-theme/` on this branch is its last version, which does nothing. The team policy lists it as `install: "manual"`, so Buzz updates the copies people still have to it without a prompt and offers it to nobody. To retire another plugin the same way, replace its folder with such a version (same id, same `host` block), move it from EL Hub's `CATALOG` to `RETIRED` with its `path`, and mark its policy entry `"install": "manual"`.
+
 ## Connect Linear
 
 Open Linear in Buzz and enter your personal API key. Use the native helper
