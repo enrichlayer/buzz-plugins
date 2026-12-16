@@ -86,6 +86,7 @@ const HUB_NATIVE_CSS = `
     ${N} [data-el-team-summary] { display: none; align-items: center; gap: var(--space-2, .5rem); min-width: 0; }
     ${N} [data-el-team-summary] > [data-el-badge] { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     ${N} [data-el-team-updated] { color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); white-space: nowrap; }
+    ${N} [data-el-team-lag] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); }
     ${N} [data-el-indicator] { flex: none; width: 1rem; height: 1rem; background: currentColor; }
     ${N} [data-el-indicator="mobile"] { -webkit-mask: ${PHONE_GLYPH} center / contain no-repeat; mask: ${PHONE_GLYPH} center / contain no-repeat; }
     ${N} [data-el-indicator="linear"] { -webkit-mask: ${LINEAR_GLYPH} center / contain no-repeat; mask: ${LINEAR_GLYPH} center / contain no-repeat; }

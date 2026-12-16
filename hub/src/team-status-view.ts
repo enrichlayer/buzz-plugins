@@ -12,6 +12,8 @@ import { LINEAR_COLUMN_NOTE, linearCell } from "./linear";
 import { MOBILE_COLUMN_NOTE } from "./mobile";
 import { AGENT_PROFILE_KIND, CHANNEL_MEMBERS_KIND, MANAGED_AGENT_KIND, NOT_PEOPLE_D, PROFILE_KIND, hasOwnerAttestation } from "./people";
 import { loadTeam, publishNotPeople, readConfirmed } from "./report";
+import { STATUS_MESSAGE_KIND, findStatusChannel, isStatusMessage, statusChannels } from "./status-channel";
+import type { StatusChannelQueries } from "./status-channel";
 import { ARCHIVED_KIND, ROSTER_KIND, STATUS_D, STATUS_KIND, isHex } from "./status-report";
 import { applyStatusEvents, hideAgentsChange, lastUpdateCell, mergeTeamRows, notPeopleChange, teamStatusModel } from "./team-status";
 
@@ -30,6 +32,11 @@ type TeamView = Partial<Omit<LoadedTeam, "error">> & { loading: boolean; error?:
 /** A person's picture or initial: 32px in the agents panel, 24px (small) in a row. */
 const avatarStyle = { width: 32, height: 32, borderRadius: "50%", flex: "0 0 32px", objectFit: "cover", display: "inline-flex", alignItems: "center", justifyContent: "center", background: "var(--affordance-subtle, #f5f5f6)", color: "var(--text-subtle, #525252)", fontSize: "var(--text-caption, .75rem)", fontWeight: 500 };
 const smallAvatarStyle = { ...avatarStyle, width: 24, height: 24, flex: "0 0 24px", fontSize: "var(--text-caption, .75rem)" };
+
+// Where Buzz has no channel list: the same values on every call (useSyncExternalStore).
+const noSubscribe = () => () => {};
+const EMPTY_CHANNELS: ReturnType<NonNullable<StatusChannelQueries["list"]>> = Object.freeze({ channels: Object.freeze([]) });
+const emptyChannels = () => EMPTY_CHANNELS;
 
 export function createTeamStatus({ hub, buzz }: HubApp) {
   const { React, h, validRows } = hub;
@@ -70,6 +77,7 @@ export function createTeamStatus({ hub, buzz }: HubApp) {
           h("span", { "data-el-person": "" }, h(Avatar, { row, session, small: true }), h("span", { title: row.name }, row.name)),
           h("span", { "data-el-team-summary": "" },
             h("span", { "data-el-badge": row.chip.tone, title: row.chip.title }, row.chip.label),
+            row.lag ? h("span", { "data-el-team-lag": "", title: row.lag }, row.lag) : null,
             h(TeamIndicator, { kind: "mobile", cell: row.mobile, tone: row.mobile.known ? "on" : "unknown" }),
             h(TeamIndicator, { kind: "linear", cell: row.linear, tone: linearTone(row.linear) }),
             h("span", { "data-el-team-updated": "", title: updated.title }, updated.text)),
@@ -109,6 +117,12 @@ export function createTeamStatus({ hub, buzz }: HubApp) {
     // Older Buzz passed the relay session as a page prop (untyped); every member used is checked first.
     const session = (pageProps?.session && typeof pageProps.session === "object" ? pageProps.session as RelaySession : undefined) ?? buzz.getSession();
     const viewer = session?.viewer;
+    // The status channel (status-channel.ts): whether this person can post their report, and which channels to read.
+    const queries: StatusChannelQueries | undefined = session?.channels;
+    const channelList = React.useSyncExternalStore(queries?.subscribeList ?? noSubscribe, queries?.list ?? emptyChannels, queries?.list ?? emptyChannels);
+    const channelFind = findStatusChannel({ list: () => channelList }, viewer);
+    const channelNote = "note" in channelFind ? channelFind.note : "";
+    const channelKey = statusChannels(channelList.channels ?? []).map((c) => c.id).join(",");
     const viewRef = React.useRef(view);
     viewRef.current = view;
     // Full loads (first load, Refresh, a changed hidden-agents list). After the first load the table stays:
@@ -121,7 +135,7 @@ export function createTeamStatus({ hub, buzz }: HubApp) {
           : { loading: false, ...result, ...(result.rows && v.rows ? { rows: mergeTeamRows(v.rows, result.rows) } : {}) })); },
         (e: unknown) => { if (live) setView((v) => (v.rows ? { ...v, loading: false, refreshError: errText(e) } : { loading: false, error: errText(e) })); });
       return () => { live = false; };
-    }, [nonce, session]);
+    }, [nonce, session, channelKey]);
     // Relative times tick once a minute, without refetching.
     React.useEffect(() => {
       const t = setInterval(() => setNow(Date.now()), 60000);
@@ -140,6 +154,7 @@ export function createTeamStatus({ hub, buzz }: HubApp) {
       // Set by the first load (loaded), which this effect waits for.
       const since = Math.floor(Number(viewRef.current.loadedAt) / 1000) - 60;
       const filters: RelayFilter[] = [{ kinds: [STATUS_KIND], "#d": [STATUS_D], limit: 500 }];
+      if (channelKey) filters.push({ kinds: [STATUS_MESSAGE_KIND], "#h": channelKey.split(","), since });
       if (listAuthors.length) filters.push({ kinds: [STATUS_KIND], "#d": [NOT_PEOPLE_D], authors: listAuthors, since });
       if (authorities.length) filters.push({ kinds: [ROSTER_KIND, ARCHIVED_KIND, CHANNEL_MEMBERS_KIND], authors: authorities, since });
       for (let i = 0; i < members.length; i += 100) {
@@ -155,6 +170,8 @@ export function createTeamStatus({ hub, buzz }: HubApp) {
         let reload = false;
         for (const e of events) {
           if (!e?.id || seen.has(e.id) || e.created_at < since) continue;
+          // A report (a status message, or an older EL Hub's 30315) updates its row in place (applyStatusEvents).
+          if (e.kind === STATUS_MESSAGE_KIND && (!hasOwnerAttestation(e) || !isStatusMessage(e))) continue;
           if (e.kind === STATUS_KIND && !hasOwnerAttestation(e) &&
               !e.tags?.some((t) => t[0] === "d" && t[1] === NOT_PEOPLE_D)) continue;
           seen.add(e.id);
@@ -189,7 +206,7 @@ export function createTeamStatus({ hub, buzz }: HubApp) {
       };
       const t = setInterval(() => { void poll(); }, 60000);
       return () => { stopped = true; clearInterval(t); };
-    }, [session, loaded, view.memberKeys?.join(","), view.admins?.join(",")]);
+    }, [session, loaded, channelKey, view.memberKeys?.join(","), view.admins?.join(",")]);
     const model = view.rows && !view.error ? teamStatusModel(view, viewer) : null;
     const openPanel = () => { setAction({ busy: false, error: "" }); setPicking(model?.hidden.map((p) => p.pubkey) ?? null); };
     async function saveAgents() {
@@ -239,6 +256,8 @@ export function createTeamStatus({ hub, buzz }: HubApp) {
             ? h("button", { ...button(), "data-el-size": "sm", "data-el-team-expand-all": allExpanded ? "collapse" : "expand",
                 onClick: () => setExpandedPeople(() => new Set(allExpanded ? [] : model.rows.map((row) => row.pubkey))) }, allExpanded ? "Collapse all" : "Expand all")
             : null),
+        channelNote ? h("p", { role: "status", "data-el-status-channel": "" }, channelNote)
+          : view.statusChannelNote ? h("p", { role: "status", "data-el-status-channel": "" }, view.statusChannelNote) : null,
         view.botNote ? h("p", { role: "status" }, view.botNote) : null,
         view.notPeopleNote ? h("p", { role: "status" }, view.notPeopleNote) : null,
         model.rows.length

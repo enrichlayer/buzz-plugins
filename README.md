@@ -84,8 +84,20 @@ choose **⋯ (More actions) → Delete**, then **Delete plugin**. Without
 **Remove**, go to **Settings → Plugins → Manage plugins**, open the plugin and
 do the same.
 
-**Team status.** EL Hub publishes your install states to your Buzz community
-as a kind 30315 event with `d` = `enrichlayer.hub/status`. The report holds
+**Team status.** EL Hub posts your install states as a message in the
+`#el-hub-status` channel of your Buzz community: a readable first line ending with
+the EL Hub version that sent it ("EL Hub status: up to date · EL Hub 2.2.0" or
+"EL Hub status: 2 plugins out of date · EL Hub 2.2.0") and the report as JSON in
+a code block. **Everyone must join `#el-hub-status`** (an admin creates
+it once); until you do, EL Hub sends nothing and Team status and Diagnostics say
+"Join #el-hub-status so the team can see your plugin status" (or "Could not
+check the channel list yet." while Buzz's channel list failed or is only a cached
+copy). The same report is posted once, even across windows or when Buzz cannot
+confirm the send, and a send that keeps failing waits longer each time (1 hour,
+then 2, 4 … up to a day). Buzz 1.0.16 and
+later refuse the kind 30315 event (`d` = `enrichlayer.hub/status`) that EL Hub
+2.1 and earlier published; EL Hub still reads those and uses each person's newer
+report. The report holds
 plugin IDs, installed or not, the first 12 characters of the installed
 revision digest, whether your Buzz found an update and which plugins we no
 longer use are still installed (`retired`, only when there are any) and when
@@ -95,7 +107,11 @@ nothing else. EL Hub reports itself too, so its update state shows like any team
 plugin; a report from an older EL Hub that did not list itself counts EL Hub
 as not reported and lowers nobody's status. The **Team status** table on the EL Hub page loads by itself and lists
 each person with a **Status**, **Mobile**, **Linear** and plain-text **Details**. Status counts team
-plugins only: **Up to date**, **Partially up to date**, **Not up to date**,
+plugins only: **Up to date**, **Updating** (their EL Hub is up to date, its
+report is from the last day and says Buzz's silent updates run there, so EL Hub
+updates the plugins that are behind by itself and it counts as up to date in the
+summary; Linux and Windows, where people press Update, and older reports keep the
+status below), **Partially up to date**, **Not up to date**,
 **Not installed** (no report) or **Old EL Hub**. Details name the plugins:
 **Out of date**, **Not installed**, **Installed**, **Not checked for updates**,
 **Remove** for a plugin we no longer use.
@@ -103,7 +119,8 @@ plugins only: **Up to date**, **Partially up to date**, **Not up to date**,
 table updates row by row as reports arrive, without reloading.
 
 Team status is a tight list, one line per person. In a narrow window each row
-shows avatar, name, the Status chip, a phone glyph for **Mobile** and a striped
+shows avatar, name, the Status chip, what is behind (for example **Out of date:
+Linear, Standups**), a phone glyph for **Mobile** and a striped
 disc for **Linear** (quiet when unknown, amber when the Linear check is failing
 or there is no key; hover or a screen reader says, for example, **Mobile: Yes**
 or **Linear: Check failing**) and the last update. Click the row, or press
@@ -602,7 +619,8 @@ and requested access. For a manual migration, switch one plugin at a time.
 ## Team report from the command line
 
 The same Team status, without opening Buzz. Run it with the key of a community
-member, set the way the `buzz` CLI expects:
+member, set the way the `buzz` CLI expects (a member of `#el-hub-status`, to
+read the reports posted there):
 
 | Variable | Value |
 | --- | --- |
@@ -646,7 +664,7 @@ Use **Update and reload** for a folder install.
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up: each with its status, title and age, a summary of what is new, moved or updated (hover a row for the issue ID and the change), the five newest and a row to the rest, and **Mark all as seen** in its header. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
 | **Coding controls** | [`coding`](coding) | Answer questions, approve or deny permission requests and track a coding agent's plan inside a thread. | A compatible agent that publishes Buzz question or permission artifacts. The plugin doesn't start an agent. Decisions are sent to the thread. |
 | **Reviews** | [`review`](review) | Open a compatible review thread, inspect a diff, comment on lines and send a signed verdict. | Local diffs require a checkout, file access and Git or Jujutsu (`jj`). No review service is trusted by default. Native comments and verdicts go to the relay. The optional [review provider helper](docs/review-providers.md) reads hosted code and posts to explicitly enabled MRs and PRs. |
-| **EL Hub** | [`hub`](hub) | Install and update the team plugins, check readiness, see team status and browse channels. | Each installation requires your review. Publishes your plugin install states, when your mobile app last registered for notifications and whether your Linear key worked at your last check, to the community (see Team status). On macOS, reads the Buzz version, fetches from GitHub releases and runs its updater, which applies signed team updates without review (see [Silent updates](#silent-updates-macos)). |
+| **EL Hub** | [`hub`](hub) | Install and update the team plugins, check readiness, see team status and browse channels. | Each installation requires your review. Publishes your plugin install states, when your mobile app last registered for notifications and whether your Linear key worked at your last check, as a message in `#el-hub-status` (see Team status). On macOS, reads the Buzz version, fetches from GitHub releases and runs its updater, which applies signed team updates without review (see [Silent updates](#silent-updates-macos)). |
 | **Operator** | [`deck`](deck) | Open Operator to monitor agents and dispatch work. | Runs [local programs](deck/manifest.json) with your access. Requires team services and Tools. Factory message actions require the managed edition. |
 | **Provision** | [`provision`](provision) | Create team agent identities for the signed-in owner. | **Buzz’s access dialog omits native access.** This plugin can list agents, create identities and change agent types through native Buzz commands. Enable only if you trust it and need these actions. |
 

@@ -31,6 +31,11 @@ export type UpdateOffer = ReturnType<typeof updateOffer>;
 
 /** The silent updater's runs and what the page asks of them. */
 export interface SilentUpdates {
+  /**
+   * Whether the first run since EL Hub started has finished and everything a status report reads from it is set
+   * (`last` is set two seconds earlier, before the verdicts and the Buzz entry).
+   */
+  readonly settled: boolean;
   /** The last run (after an unchanged check, the last applied one again), null before one. */
   readonly last: SilentRun | null;
   /** When a run last read the policy (applied or unchanged). */
@@ -60,6 +65,7 @@ export function createSilentUpdates(hub: HubRuntime, store: PageStore): SilentUp
   const { ctx, React, teamIds, teamNames, getInstaller } = hub;
   const { refresh, getState } = store;
   let silentLast: SilentRun | null = null;
+  let firstRunSettled = false; // the first run since EL Hub started has finished and left its results (settled)
   let reportBuzz: BuzzEntry | null = null; // { version, silent } for Team status, from the last run that read the Buzz version
   let silentTrigger: string | null = null; // what asked for the next run, for Diagnostics
   let silentForce = false; // the next run applies even when nothing changed
@@ -131,6 +137,8 @@ export function createSilentUpdates(hub: HubRuntime, store: PageStore): SilentUp
     changed.notify();
     const buzz = silentBuzz(result);
     if (buzz && JSON.stringify(buzz) !== JSON.stringify(reportBuzz)) { reportBuzz = buzz; store.onReportChange(); }
+    // Only now is everything a report reads from a run in place (the verdicts, then the Buzz entry just above).
+    firstRunSettled = true;
     void notifyUpdates(result);
     return result;
   });
@@ -176,6 +184,7 @@ export function createSilentUpdates(hub: HubRuntime, store: PageStore): SilentUp
   const getLast = () => silentLast;
   return {
     get last() { return silentLast; },
+    get settled() { return firstRunSettled; },
     get checkedAt() { return silentCheckedAt; },
     get applied() { return !!silentApplied; },
     get reportBuzz() { return reportBuzz; },

@@ -1,6 +1,6 @@
 // Test helpers for EL Hub views: a tiny stand-in for React (every component runs once with default hook
 // values) and apply() with fake Buzz services. Not the Buzz host: a live check is still needed.
-import { LATEST_VERSIONS, LEGACY_VERSIONS, VERSION_KEY_PREFIX, apply } from "../plugin.js";
+import { LATEST_VERSIONS, LEGACY_VERSIONS, STATUS_CHANNEL_NAME, VERSION_KEY_PREFIX, apply, statusMessageJson } from "../plugin.js";
 
 /** Storage entries as current plugins write them at activation: every catalog plugin at its latest version. */
 export function announced(store = new Map()) {
@@ -107,3 +107,22 @@ export function mount({ statuses = {}, services: extra = {}, session: sessionExt
   apply({ react, reflect: { get: (n) => services[n] }, pages: { register: (p) => pages.push(p) }, effect: (fn) => { cleanups.push(fn()); } });
   return { pages, services, session, stop: () => cleanups.splice(0).forEach((c) => c?.()) };
 }
+
+/** The status channel's id in reporter harnesses. */
+export const STATUS_CHANNEL_ID = "5".repeat(64);
+
+/**
+ * A relay session for a reporter harness with the status channel (status-channel.ts): #el-hub-status in its channel
+ * list (joined unless joined is false; channels replaces the list), and Buzz's messages.send over the session's outbox,
+ * which queues kind 9 with one `h` tag the way block/buzz-app src/features/relay/messages.ts does.
+ */
+export function withStatusChannel(session, { joined = true, channels } = {}) {
+  const list = { status: "ready", channels: channels ?? [{ id: STATUS_CHANNEL_ID, name: STATUS_CHANNEL_NAME, channelType: "stream", viewerMembership: { pubkey: session.viewer, joined } }] };
+  return Object.assign(session, {
+    channels: { list: () => list, subscribeList: () => () => {}, ensureList: () => {} },
+    messages: { send: (channelId, content) => session.outbox.send({ kind: 9, content, tags: [["h", channelId]] }) },
+  });
+}
+
+/** The report a sent status message carries (its json block). */
+export const sentReport = (sent) => JSON.parse(statusMessageJson(sent.content));

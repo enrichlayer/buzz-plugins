@@ -6,9 +6,9 @@ import {
   ageText, apply, loadTeam, buildStatusPayload, buildTeamRows, confirmSend, clearStaleReports, latestReports, parseArchived, parseRoster,
   parseStatusEvent, publishDue, readLastReport, reportKey, reportState, teamStatusLine, teamSummary, writeLastReport,
   UPDATE_REFRESH_MS, UPDATE_VERDICT_MS, countStatuses, parsePluginEntry, pluginUpdateState, reportRowState, statusChip, summary,
-  updateRefreshDue, LATEST_VERSIONS,
+  updateRefreshDue, LATEST_VERSIONS, VERSION,
 } from "../plugin.js";
-import { announced } from "./test-helpers.mjs";
+import { STATUS_CHANNEL_ID, announced, sentReport, withStatusChannel } from "./test-helpers.mjs";
 
 const H = 60 * 60 * 1000;
 const NOW = Date.parse("2026-12-03T12:00:00Z");
@@ -352,7 +352,9 @@ test("age text", () => {
   assert.equal(ageText(NOW - 75 * H, NOW), "3 days ago");
 });
 
-function fakeOutbox({ delivery = "accepted", kinds = [STATUS_KIND], receipt = false, vanish = false, throws } = {}) {
+// Buzz's outbox delivery states: "sending" while in flight, then "accepted"/"seen" (or gone), "failed" (refused: true when
+// the relay turned it down) or "unknown" (no answer in time).
+function fakeOutbox({ delivery = "accepted", kinds = [9], receipt = false, vanish = false, throws } = {}) {
   const sent = [];
   const subs = new Set();
   const observers = new Set();
@@ -367,7 +369,7 @@ function fakeOutbox({ delivery = "accepted", kinds = [STATUS_KIND], receipt = fa
       if (throws) throw new Error(throws);
       const id = (sent.length + 1).toString(16).padStart(64, "0");
       sent.push({ id, ...input });
-      items = [{ event: { id }, delivery: "pending" }];
+      items = [{ event: { id }, delivery: "sending" }];
       queueMicrotask(() => {
         if (receipt) { for (const fn of observers) fn({ id })(); return; }
         items = vanish ? [] : [{ event: { id }, delivery, ...(delivery === "failed" ? { error: "blocked: kind" } : {}) }];
@@ -386,14 +388,14 @@ test("confirmSend resolves only once the relay accepted the event", async () => 
   assert.equal(await confirmSend(fakeOutbox({ vanish: true }), { kind: 1 }), pk(1));
   await assert.rejects(confirmSend(fakeOutbox({ delivery: "failed" }), { kind: 1 }), (e) => e.message === "blocked: kind" && e.eventId === pk(1));
   await assert.rejects(confirmSend(fakeOutbox({ throws: "closed" }), { kind: 1 }), /closed/);
-  const silent = { send: () => pk(5), snapshot: () => [{ event: { id: pk(5) }, delivery: "pending" }] };
+  const silent = { send: () => pk(5), snapshot: () => [{ event: { id: pk(5) }, delivery: "sending" }] };
   await assert.rejects(confirmSend(silent, { kind: 1 }, 10), (e) => /Timed out/.test(e.message) && e.eventId === pk(5));
 });
 
 // Reporter, through apply with a fake relay service. Not the Buzz host: a live check is still needed.
-function harness({ outbox, statuses, store = announced(), relayAuthor = "f".repeat(64), installerExtra = {} }) {
+function harness({ outbox, statuses, store = announced(), relayAuthor = "f".repeat(64), installerExtra = {}, channel = {}, services: extra = {} }) {
   globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
-  const session = { viewer: pk(1), relayAuthor, outbox, read: async () => [] };
+  const session = withStatusChannel({ viewer: pk(1), relayAuthor, outbox, read: async () => [] }, channel);
   const subs = [];
   const cleanups = [];
   const services = {
@@ -403,10 +405,11 @@ function harness({ outbox, statuses, store = announced(), relayAuthor = "f".repe
       ...installerExtra,
     },
     relay: { snapshot: () => ({ status: "ready", session }), subscribe: () => () => {} },
+    ...extra,
   };
   const React = { createElement: () => null, useState: (v) => [v, () => {}], useEffect: () => {}, useSyncExternalStore: (_s, g) => g() };
   apply({ react: React, reflect: { get: (n) => services[n] }, pages: { register: () => {} }, effect: (fn) => { cleanups.push(fn()); } });
-  return { store, subs, stop: () => cleanups.forEach((c) => c?.()) };
+  return { store, subs, session, stop: () => cleanups.forEach((c) => c?.()) };
 }
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
@@ -415,7 +418,7 @@ test("clearStaleReports dismisses only this reporter's settled failures: refused
   const items = [
     { event: { id: "a", kind: STATUS_KIND, tags: [d] }, delivery: "failed", refused: true, error: "Status rejected" },
     { event: { id: "b", kind: STATUS_KIND, tags: [d] }, delivery: "unknown" },
-    { event: { id: "c", kind: STATUS_KIND, tags: [d] }, delivery: "pending" },
+    { event: { id: "c", kind: STATUS_KIND, tags: [d] }, delivery: "sending" },
     { event: { id: "d", kind: STATUS_KIND, tags: [["d", "general"]] }, delivery: "failed" },
     { event: { id: "e", kind: 9, tags: [] }, delivery: "failed" },
   ];
@@ -433,20 +436,20 @@ test("a report the relay refuses is dismissed at once, and no report is sent aga
   mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   const dismissed = [];
-  // As Buzz's outbox after the relay answers "Status rejected": the item settles refused and stays until dismissed.
+  // As Buzz's outbox after the signer answers "Message rejected": the item settles refused and stays until dismissed.
   const subs = new Set();
   let items = [];
   const outbox = {
     sent: [],
-    supports: (k) => k === STATUS_KIND,
+    supports: (k) => k === 9,
     subscribe: (fn) => { subs.add(fn); return () => subs.delete(fn); },
     snapshot: () => items,
     send(input) {
       const id = (this.sent.length + 1).toString(16).padStart(64, "0");
       this.sent.push({ id, ...input });
-      items = [...items, { event: { id, kind: input.kind, tags: input.tags }, delivery: "pending" }];
+      items = [...items, { event: { id, kind: input.kind, tags: input.tags, content: input.content }, delivery: "sending" }];
       queueMicrotask(() => {
-        items = items.map((item) => item.event.id === id ? { ...item, delivery: "failed", refused: true, error: "Status rejected" } : item);
+        items = items.map((item) => item.event.id === id ? { ...item, delivery: "failed", refused: true, error: "Message rejected" } : item);
         for (const fn of subs) fn();
       });
       return id;
@@ -472,7 +475,7 @@ test("a report the relay refuses is dismissed at once, and no report is sent aga
   b.stop();
 });
 
-test("reporter publishes one 30315 report, skips unchanged, re-sends on change", async (t) => {
+test("reporter posts one report in #el-hub-status (one h tag, a readable line, the payload as json), skips unchanged, re-sends on change", async (t) => {
   t.after(() => { mock.timers.reset(); delete globalThis.localStorage; });
   mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
@@ -485,9 +488,12 @@ test("reporter publishes one 30315 report, skips unchanged, re-sends on change",
   await settle();
   assert.equal(outbox.sent.length, 1);
   const [ev] = outbox.sent;
-  assert.equal(ev.kind, STATUS_KIND);
-  assert.deepEqual(ev.tags, [["d", STATUS_D]]);
-  const body = JSON.parse(ev.content);
+  assert.equal(ev.kind, 9);
+  assert.deepEqual(ev.tags, [["h", STATUS_CHANNEL_ID]], "Buzz's message: exactly one h tag");
+  assert.match(ev.content, /^EL Hub status: (up to date|\d+ plugins? (out of date|not installed)[^\n]*?) · EL Hub \d+\.\d+\.\d+\n\n```json\n\{.*\}\n```$/s);
+  assert.ok(ev.content.split("\n")[0].endsWith(` · EL Hub ${VERSION}`), "the first line ends with the sending EL Hub's version");
+  assert.ok(Buffer.byteLength(ev.content) <= 32 * 1024, "within Buzz's 32 KiB message limit");
+  const body = sentReport(ev);
   assert.deepEqual(Object.keys(body).sort(), ["catalog", "plugins", "updatedAt", "v"]);
   assert.equal(body.v, 2);
   assert.deepEqual(body.plugins["enrichlayer.deck"], { state: "not-installed" });
@@ -507,12 +513,55 @@ test("reporter publishes one 30315 report, skips unchanged, re-sends on change",
   mock.timers.tick(3000);
   await settle();
   assert.equal(outbox.sent.length, 2);
-  assert.equal(JSON.parse(outbox.sent[1].content).plugins["enrichlayer.deck"].state, "installed");
+  assert.equal(sentReport(outbox.sent[1]).plugins["enrichlayer.deck"].state, "installed");
   // The hourly check re-sends the same content once it is 24h old.
   mock.timers.tick(REPORT_REFRESH_MS);
   await settle();
   assert.equal(outbox.sent.length, 3);
   b.stop();
+});
+
+test("on a Mac the first report waits for the first update check, so a start posts one message, not two", async (t) => {
+  const nav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  t.after(() => {
+    mock.timers.reset();
+    delete globalThis.localStorage;
+    if (nav) Object.defineProperty(globalThis, "navigator", nav); else delete globalThis.navigator;
+  });
+  Object.defineProperty(globalThis, "navigator", { value: { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", platform: "MacIntel" }, configurable: true });
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
+  const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
+  const outbox = fakeOutbox();
+  const a = harness({ outbox, statuses });
+  mock.timers.tick(3000);
+  await settle();
+  assert.equal(outbox.sent.length, 0, "before the first update check nothing is posted");
+  // The check starts 15 s after EL Hub does and, with no process host here, ends at once (skipped): then one report.
+  for (let i = 0; i < 6; i++) { mock.timers.tick(5000); await settle(); }
+  assert.equal(outbox.sent.length, 1, "one report once the update check has run");
+  for (let i = 0; i < 6; i++) { mock.timers.tick(5000); await settle(); }
+  assert.equal(outbox.sent.length, 1);
+  a.stop();
+});
+
+test("on a Mac a first update check that never ends holds the report back 90 seconds at most", async (t) => {
+  const nav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  t.after(() => {
+    mock.timers.reset();
+    delete globalThis.localStorage;
+    if (nav) Object.defineProperty(globalThis, "navigator", nav); else delete globalThis.navigator;
+  });
+  Object.defineProperty(globalThis, "navigator", { value: { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", platform: "MacIntel" }, configurable: true });
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
+  const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
+  const outbox = fakeOutbox();
+  // A host whose first request never answers: the update check hangs.
+  const a = harness({ outbox, statuses, services: { host: { request: () => new Promise(() => {}), runCommand: async () => "arm64", spawn: async () => ({ exited: new Promise(() => {}) }) } } });
+  for (let i = 0; i < 17; i++) { mock.timers.tick(5000); await settle(); }
+  assert.equal(outbox.sent.length, 0, "85 seconds in, still waiting");
+  for (let i = 0; i < 3; i++) { mock.timers.tick(5000); await settle(); }
+  assert.equal(outbox.sent.length, 1, "after 90 seconds the report goes out without it");
+  a.stop();
 });
 
 test("reporter never asks Buzz's checker, publishes update flags, nothing changes while a check ages", async (t) => {
@@ -552,7 +601,7 @@ test("reporter never asks Buzz's checker, publishes update flags, nothing change
   await settle();
   assert.equal(refreshes, 0, "Buzz's checker is off for team plugins: EL Hub never starts it");
   assert.equal(outbox.sent.length, 1);
-  const body = JSON.parse(outbox.sent[0].content);
+  const body = sentReport(outbox.sent[0]);
   const v = (id) => LATEST_VERSIONS[id];
   assert.deepEqual(body.plugins["enrichlayer.deck"], { state: "installed", revision: "dddddddddddd", update: "available", latest: "999999999999", version: 3, semver: v("enrichlayer.deck") },
     "Buzz's candidate still wins");
@@ -577,7 +626,7 @@ test("reporter degrades quietly: unsupported kind, refused send, no session", as
   t.after(() => { mock.timers.reset(); delete globalThis.localStorage; });
   mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
   const statuses = {};
-  const unsupported = fakeOutbox({ kinds: [9] });
+  const unsupported = fakeOutbox({ kinds: [STATUS_KIND] });
   const a = harness({ outbox: unsupported, statuses });
   mock.timers.tick(3000);
   await settle();
@@ -590,7 +639,7 @@ test("reporter degrades quietly: unsupported kind, refused send, no session", as
   mock.timers.tick(3000);
   await settle();
   assert.equal(refused.sent.length, 1);
-  assert.equal(store.has("enrichlayer.hub:lastReport"), false, "a refused report is not remembered as sent");
+  assert.deepEqual(JSON.parse(store.get("enrichlayer.hub:lastReport") ?? "{}"), {}, "a failed report is not remembered as sent");
   b.stop();
 
   const throwing = fakeOutbox({ throws: "closed" });

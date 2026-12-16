@@ -7,10 +7,12 @@ import { errText } from "./diagnostics";
 import { ageText } from "./format";
 import { utcDate } from "./linear";
 import { AGENT_PROFILE_KIND, CHANNEL_MEMBERS_KIND, MANAGED_AGENT_KIND, NOT_PEOPLE_D, PROFILE_KIND, detectBots, parseProfiles, resolveNotPeople, rosterAdmins } from "./people";
+import { STATUS_CHANNEL_NAME, STATUS_MESSAGE_KIND, isOwnStatusMessage, isStatusMessage, statusChannels } from "./status-channel";
+import type { StatusChannelQueries } from "./status-channel";
 import { ARCHIVED_KIND, REPORT_CONFIRM_MS, ROSTER_KIND, STATUS_D, STATUS_KIND, isHex } from "./status-report";
 import { NO_PROFILE_LABEL, OLD_HUB_HINT, buildTeamRows, personDetails, profileIdentity, statusCounts } from "./team-status";
 import { validateCatalog } from "./validation";
-import { isObject, isOneOf } from "./standard/json";
+import { isObject, isOneOf, list } from "./standard/json";
 
 /** The relay outbox Buzz gives a session (its Outbox), and the event input it sends. */
 export type Outbox = NonNullable<RelaySession["outbox"]>;
@@ -27,6 +29,8 @@ export interface TeamReader {
   readRemote?(filters: readonly RelayFilter[], options?: { fresh?: boolean }): Promise<readonly RelayEvent[]>;
   read?(filters: readonly RelayFilter[], options?: { fresh?: boolean }): Promise<readonly RelayEvent[]>;
   profiles?: Partial<Pick<RelaySession["profiles"], "ensure" | "snapshot">>;
+  /** Buzz's channel list, where the status channel is found (statusChannelIds); readers without one look it up on the relay. */
+  channels?: StatusChannelQueries;
 }
 
 /** A filter for a finite relay read (Buzz's ReadFilter). */
@@ -150,6 +154,7 @@ export function groupTeam(team: LoadedTeam | null | undefined, { now = Date.now(
   if (!team?.rosterAvailable) notes.push(`The member list could not be read${team?.rosterNote ? ` (${team.rosterNote})` : ""}: only people whose EL Hub has reported are listed, so "No report" is incomplete.`);
   if (team?.botNote) notes.push(team.botNote);
   if (team?.notPeopleNote) notes.push(team.notPeopleNote);
+  if (team?.statusChannelNote) notes.push(team.statusChannelNote);
   const summary = `${counts.needsAction} of ${counts.people} people need action: ${counts.noReport} no report, ${counts.oldHub ? `${counts.oldHub} old EL Hub, ` : ""}${counts.missing} missing, ${counts.outOfDate} out of date, ${counts.remove ? `${counts.remove} remove old plugins, ` : ""}${counts.couldNotCheck} could not check; ${counts.allSet} all set. ${counts.botsExcluded} bot${counts.botsExcluded === 1 ? "" : "s"} excluded.${counts.agentsExcluded ? ` ${counts.agentsExcluded} agent${counts.agentsExcluded === 1 ? "" : "s"} excluded (hidden as agents by an admin).` : ""}`;
   return { summary, generatedAt: new Date(now).toISOString(), filter, rosterAvailable: !!team?.rosterAvailable, counts, statusCounts: statusCounts(team?.rows), groups, optional, notes };
 }
@@ -192,22 +197,25 @@ export async function readConfirmed(session: TeamReader, filters: readonly Relay
 /**
  * Sends through the outbox and resolves with the event id once the relay accepted it
  * (outbox delivery "accepted"/"seen" or a send receipt); rejects on failure or timeout.
- * Same pattern as waitForOutboxDelivery in coding/plugin.js.
+ * send: the event input for outbox.send, or a call that queues it in the same outbox and returns its id (a status
+ * message goes through session.messages.send). Same pattern as waitForOutboxDelivery in coding/plugin.js.
  */
-export function confirmSend(outbox: Outbox, input: EventInput, timeoutMs = REPORT_CONFIRM_MS) {
+export function confirmSend(outbox: Outbox, send: EventInput | (() => string), timeoutMs = REPORT_CONFIRM_MS) {
   return new Promise<string | undefined>((resolve, reject) => {
     let done = false;
     let id: string | undefined;
     const receipts = new Set<string>();
     const cleanups: (() => void)[] = [];
     let refused = false;
+    let delivery: string | undefined;
     const finish = (error?: unknown) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       for (const stop of cleanups.splice(0)) { try { stop(); } catch {} }
-      // refused: the relay turned the event down (the outbox's own flag), which a retry cannot change.
-      if (error) reject(Object.assign(error instanceof Error ? error : new Error(String(error)), { eventId: id, ...(refused ? { refused: true } : {}) }));
+      // refused: the relay turned the event down (the outbox's own flag), which a retry cannot change. delivery: the
+      // outbox's settled state ("failed" or "unknown"); absent after a timeout or a send that threw.
+      if (error) reject(Object.assign(error instanceof Error ? error : new Error(String(error)), { eventId: id, ...(refused ? { refused: true } : {}), ...(delivery ? { delivery } : {}) }));
       else resolve(id);
     };
     let pending = false;
@@ -220,13 +228,13 @@ export function confirmSend(outbox: Outbox, input: EventInput, timeoutMs = REPOR
       if (!item) { if (pending) finish(); return; }
       pending = true;
       if (item.delivery === "accepted" || item.delivery === "seen") finish();
-      else if (item.delivery === "failed" || item.delivery === "unknown" || item.refused) { refused = item.refused === true; finish(new Error(item.error || "The relay did not accept the status report")); }
+      else if (item.delivery === "failed" || item.delivery === "unknown" || item.refused) { refused = item.refused === true; delivery = item.delivery; finish(new Error(item.error || "The relay did not accept the status report")); }
     };
     const timer = setTimeout(() => finish(new Error("Timed out waiting for the relay")), timeoutMs);
     try {
       if (typeof outbox.observeSend === "function") cleanups.push(outbox.observeSend((event) => () => { receipts.add(event.id); check(); }));
       if (typeof outbox.subscribe === "function") cleanups.push(outbox.subscribe(check));
-      id = outbox.send(input);
+      id = typeof send === "function" ? send() : outbox.send(send);
       check();
     } catch (error) {
       finish(error);
@@ -242,6 +250,21 @@ export function confirmSend(outbox: Outbox, input: EventInput, timeoutMs = REPOR
  * STATUS_D tag) that have settled as failed, unconfirmed or refused; a send in flight stays. Never throws.
  */
 export function clearStaleReports(outbox: Outbox | undefined, kind: number, d: string): number {
+  return dismissSettled(outbox, (event) => event.kind === kind && Array.isArray(event.tags) && event.tags.some((tag) => tag?.[0] === "d" && tag[1] === d));
+}
+
+/**
+ * The same for this person's status messages (status-channel.ts): a refused or unconfirmed report would otherwise stay
+ * in Buzz's outbox and show in the channel as a failed message. Only EL Hub's own reports (isOwnStatusMessage: kind 9,
+ * one `h` tag naming one of channelIds, the status channels, no `e` tag, content starting with the report's header); a
+ * chat message the person wrote stays, a report they pasted elsewhere too. Never throws.
+ */
+export function clearStaleStatusMessages(outbox: Outbox | undefined, channelIds: readonly string[]): number {
+  if (!channelIds.length) return 0;
+  return dismissSettled(outbox, (event) => isOwnStatusMessage(event, channelIds));
+}
+
+function dismissSettled(outbox: Outbox | undefined, ours: (event: ReturnType<Outbox["snapshot"]>[number]["event"]) => boolean): number {
   let items: ReturnType<Outbox["snapshot"]> = [];
   try { items = outbox?.snapshot?.() ?? []; } catch { return 0; }
   const dismiss = (outbox as { dismiss?: (id: string) => Promise<void> } | undefined)?.dismiss;
@@ -249,8 +272,7 @@ export function clearStaleReports(outbox: Outbox | undefined, kind: number, d: s
   let cleared = 0;
   for (const item of items) {
     const event = item?.event;
-    const ours = event?.kind === kind && Array.isArray(event.tags) && event.tags.some((tag) => tag?.[0] === "d" && tag[1] === d);
-    if (!ours || !(item.delivery === "failed" || item.delivery === "unknown" || item.refused)) continue;
+    if (!event || !ours(event) || !(item.delivery === "failed" || item.delivery === "unknown" || item.refused)) continue;
     try { void dismiss.call(outbox, event.id).catch(() => {}); cleared++; } catch {}
   }
   return cleared;
@@ -260,11 +282,11 @@ export function clearStaleReports(outbox: Outbox | undefined, kind: number, d: s
  * After confirmSend rejected: whether the event it sent landed anyway (a send whose confirmation was lost), looked up
  * once by the id confirmSend attaches to its error (eventId). Never throws.
  */
-export async function landedAnyway(session: RelaySession, viewer: string, error: unknown, content: string) {
+export async function landedAnyway(session: RelaySession, viewer: string, error: unknown, content: string, kind = STATUS_KIND) {
   const eventId = isObject(error) ? error.eventId : undefined;
   if (!isHex(eventId)) return false;
   try {
-    const found = await readConfirmed(session, [{ ids: [eventId], kinds: [STATUS_KIND], authors: [viewer], limit: 1 }]);
+    const found = await readConfirmed(session, [{ ids: [eventId], kinds: [kind], authors: [viewer], limit: 1 }]);
     return (found ?? []).some((e) => e?.id === eventId && e.pubkey === viewer && e.content === content);
   } catch {
     return false;
@@ -290,20 +312,69 @@ export async function publishNotPeople(session: RelaySession | undefined, input:
   }
 }
 
-/** Reads reports, the member list, bot signals and profiles; returns buildTeamRows output plus notes. Rejects only on a programming error. */
+/** NIP-29 channel metadata, signed by the relay: ["d", channel id] and ["name", name] tags. */
+export const CHANNEL_METADATA_KIND = 39000;
+/** How many status messages and channel metadata events loadTeam reads. */
+export const STATUS_MESSAGE_READ_LIMIT = 500;
+
+/**
+ * The ids of the status channels (STATUS_CHANNEL_NAME): from Buzz's channel list when the reader has one, else from
+ * the relay-signed channel metadata (the agent tool and hub/report.mjs). Rejects when the metadata read fails.
+ */
+export async function statusChannelIds(session: TeamReader, authorities: readonly string[]): Promise<string[]> {
+  const queries = session.channels;
+  if (typeof queries?.list === "function") {
+    try { queries.ensureList?.(); } catch {}
+    return statusChannels(list(queries.list()?.channels)).map((c) => c.id);
+  }
+  if (!authorities.length) return [];
+  const events = await readConfirmed(session, [{ kinds: [CHANNEL_METADATA_KIND], authors: [...authorities], limit: STATUS_MESSAGE_READ_LIMIT }]);
+  const ids = new Set<string>();
+  for (const e of list(events)) {
+    if (e?.kind !== CHANNEL_METADATA_KIND || !authorities.includes(e.pubkey) || !Array.isArray(e.tags)) continue;
+    const tag = (name: string) => e.tags.find((t) => Array.isArray(t) && t[0] === name)?.[1];
+    const id = tag("d");
+    if (tag("name") === STATUS_CHANNEL_NAME && typeof id === "string" && id) ids.add(id);
+  }
+  return [...ids];
+}
+
+/** The status messages in the status channels, and why none could be read (statusChannelNote). Never rejects. */
+async function readStatusMessages(session: TeamReader, authorities: readonly string[]): Promise<{ events: readonly RelayEvent[]; note: string }> {
+  let ids: string[];
+  try { ids = await statusChannelIds(session, authorities); } catch (e) {
+    return { events: [], note: `The #${STATUS_CHANNEL_NAME} channel could not be found (${errText(e)}): only reports from older EL Hubs are shown.` };
+  }
+  if (!ids.length) return { events: [], note: `No #${STATUS_CHANNEL_NAME} channel was found: only reports from older EL Hubs are shown. Ask an admin to create it, and everyone to join it.` };
+  try {
+    const events = await readConfirmed(session, [{ kinds: [STATUS_MESSAGE_KIND], "#h": ids, limit: STATUS_MESSAGE_READ_LIMIT }]);
+    const channels = new Set(ids);
+    return { events: list(events).filter((e) => isStatusMessage(e) && e.tags.some((t) => t[0] === "h" && channels.has(t[1] ?? ""))), note: "" };
+  } catch (e) {
+    return { events: [], note: `The #${STATUS_CHANNEL_NAME} channel could not be read (${errText(e)}): only reports from older EL Hubs are shown.` };
+  }
+}
+
+/**
+ * Reads reports (the status channel's messages and older EL Hubs' kind 30315 reports; the newer per person wins), the
+ * member list, bot signals and profiles; returns buildTeamRows output plus notes. Rejects only on a programming error.
+ */
 export async function loadTeam(session: TeamReader | undefined, catalog: readonly TeamPlugin[], now = Date.now()): Promise<TeamLoad> {
   if (!session || (typeof session.readRemote !== "function" && typeof session.read !== "function")) {
     return { error: "Not connected to a community yet. Open a channel, then Refresh." };
   }
   const authorities = [...new Set([session.workflowAuthority, session.relayAuthor].filter(isHex))];
-  const [reportRead, rosterRead] = await Promise.allSettled([
+  const [reportRead, rosterRead, messageRead] = await Promise.allSettled([
     readConfirmed(session, [{ kinds: [STATUS_KIND], "#d": [STATUS_D], limit: 500 }]),
     authorities.length
       ? readConfirmed(session, authorities.flatMap((a) => [{ kinds: [ROSTER_KIND], authors: [a], limit: 1 }, { kinds: [ARCHIVED_KIND], authors: [a], limit: 1 }]))
       : Promise.reject(new Error("This relay does not name its signing key")),
+    readStatusMessages(session, authorities),
   ]);
   if (reportRead.status === "rejected") return { error: `Could not read status reports: ${errText(reportRead.reason)}` };
-  const reports = latestReports(reportRead.value);
+  const messages = messageRead.status === "fulfilled" ? messageRead.value : { events: [], note: errText(messageRead.reason) };
+  const reportEvents = [...reportRead.value, ...messages.events];
+  const reports = latestReports(reportEvents);
   const roster = rosterRead.status === "fulfilled" ? parseRoster(rosterRead.value, authorities) : null;
   const archived = rosterRead.status === "fulfilled" ? parseArchived(rosterRead.value, authorities) : new Set<string>();
   const rosterNote = roster ? "" : rosterRead.status === "rejected" ? errText(rosterRead.reason) : "The relay returned no member list";
@@ -344,7 +415,7 @@ export async function loadTeam(session: TeamReader | undefined, catalog: readonl
     if (!own && !buzz) return undefined;
     return { ...(own ?? {}), ...(buzz ?? {}), ...(buzz?.nameIsFallback && own?.name ? { name: own.name, nameIsFallback: undefined } : {}) };
   };
-  const bots = detectBots({ pubkeys, roster, events: [...signalEvents, ...reportRead.value], authorities, profile: buzzProfile });
+  const bots = detectBots({ pubkeys, roster, events: [...signalEvents, ...reportEvents], authorities, profile: buzzProfile });
   const notPeople = resolveNotPeople(listResult.ok ? listResult.v : [], { roster, authorities });
   const notPeopleNote = !roster
     ? "Admins' hidden-agent lists were not applied because the member list could not be read, so everyone stays listed."
@@ -357,7 +428,7 @@ export async function loadTeam(session: TeamReader | undefined, catalog: readonl
     return { pubkey, name, ...(picture ? { picture } : {}) };
   }).sort((a, b) => a.name.localeCompare(b.name));
   return {
-    ...team, memberKeys: pubkeys, rosterNote, ...(botNote ? { botNote } : {}), ...(notPeopleNote ? { notPeopleNote } : {}), botSignals: Object.fromEntries(bots),
+    ...team, memberKeys: pubkeys, rosterNote, ...(botNote ? { botNote } : {}), ...(notPeopleNote ? { notPeopleNote } : {}), ...(messages.note ? { statusChannelNote: messages.note } : {}), botSignals: Object.fromEntries(bots),
     admins: rosterAdmins(roster), hiddenPeople, notPeopleLists: Object.fromEntries(notPeople.lists), loadedAt: now,
   };
 }
@@ -375,8 +446,8 @@ export const TEAM_TOOL = {
     "installed (Remove: X), and who is all set (for example \"who hasn't installed the EL Hub plugins?\" or \"who is out of date?\"). " +
     "Inputs: filter, \"needs-action\" (default; omits the all-set list) or \"all\". " +
     "Returns JSON: summary (one line to quote), counts, statusCounts, groups noReport, oldHub, missing, outOfDate, remove, " +
-    "couldNotCheck, allSet, and optional. Each person has status (up-to-date | partial | not-up-to-date | not-installed | old-hub, " +
-    "from required plugins), pluginStatus (plugin name -> up-to-date | update-available | pinned | unknown | not-installed | no-data), " +
+    "couldNotCheck, allSet, and optional. Each person has status (up-to-date | updating | partial | not-up-to-date | not-installed | old-hub, " +
+    "from required plugins; updating: their EL Hub is up to date and updates the out-of-date plugins by itself), pluginStatus (plugin name -> up-to-date | update-available | pinned | unknown | not-installed | no-data), " +
     "details (the plain-text lines EL Hub's Team status shows, such as \"Out of date: Linear\"; quote these), reportedAt/reportAge " +
     "(the last update) and mobile: true when their report says they have used the Buzz mobile app with notifications on in this community " +
     "at least once (when is not shared), else \"unknown\", which is not \"no mobile\"), and linear: connected | failing | no-key " +

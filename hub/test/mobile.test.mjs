@@ -7,7 +7,7 @@ import {
   nextMobileSeen, parseMobileEntry, parseStatusEvent, personDetails, readMobileSeen, reportKey, teamStatusModel, writeMobileSeen,
   MOBILE_COLUMN_NOTE, MOBILE_DETAIL, MOBILE_UNKNOWN_TITLE, MOBILE_YES_TITLE, mobileCell,
 } from "../plugin.js";
-import { announced } from "./test-helpers.mjs";
+import { announced, sentReport, withStatusChannel } from "./test-helpers.mjs";
 
 const H = 60 * 60 * 1000;
 const D = 24 * H;
@@ -266,7 +266,7 @@ function fakeOutbox() {
   let items = [];
   return {
     sent,
-    supports: (k) => k === STATUS_KIND,
+    supports: (k) => k === 9,
     subscribe: (fn) => { subs.add(fn); return () => subs.delete(fn); },
     snapshot: () => items,
     send(input) {
@@ -285,7 +285,7 @@ function harness({ outbox, readLeases, store = announced(), session: patch = {} 
   globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
   const reads = [];
   const relaySubs = new Set();
-  const sessionOf = (p) => ({
+  const sessionOf = (p) => withStatusChannel({
     viewer: pk(1), relayAuthor: COMMUNITY, outbox, ...p,
     async readRemote(filters) { reads.push(filters); return readLeases(filters, p); },
   });
@@ -302,7 +302,7 @@ function harness({ outbox, readLeases, store = announced(), session: patch = {} 
   return { store, reads, leaseReads, use, stop: () => cleanups.forEach((c) => c?.()) };
 }
 const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
-const sentMobile = (outbox, i) => JSON.parse(outbox.sent[i].content).mobile;
+const sentMobile = (outbox, i) => sentReport(outbox.sent[i]).mobile;
 const keptFor = (store, scope) => JSON.parse(store.get(MOBILE_KEY) ?? "{}")[scope];
 
 test("mobile: the reporter reads its own leases, reports the newest day, keeps it when leases are gone and treats a failed read as unknown", async (t) => {
@@ -484,7 +484,7 @@ test("mobile: the report still goes out, without mobile, when the lease read tim
   mock.timers.tick(15000);
   await settle();
   assert.equal(outbox.sent.length, 1);
-  const body = JSON.parse(outbox.sent[0].content);
+  const body = sentReport(outbox.sent[0]);
   assert.equal(body.mobile, undefined);
   assert.deepEqual(body.catalog, CATALOG.map((c) => c.id));
   a.stop();

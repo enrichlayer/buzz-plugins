@@ -10,7 +10,7 @@ import { linearCell, linearDetail } from "./linear";
 import { MOBILE_DETAIL, mobileCell } from "./mobile";
 import { REPORT_VERSION } from "./payload";
 import { BOT_ROLES, nextNotPeopleList, notPeopleEventInput } from "./people";
-import { REPORT_STALE_MS, isHex } from "./status-report";
+import { REPORT_FRESH_MS, REPORT_STALE_MS, isHex } from "./status-report";
 import { compareVersions, latestVersionOf, validSemver } from "./versions";
 
 /** A team row's state (reportRowState, buildTeamRows), in STATE_ORDER. */
@@ -127,6 +127,8 @@ export interface LoadedTeam extends TeamRows {
   rosterNote?: string;
   botNote?: string;
   notPeopleNote?: string;
+  /** Why the status channel's reports could not be read (loadTeam), when they could not. */
+  statusChannelNote?: string;
   botSignals?: Record<string, string[]>;
   admins?: string[];
   hiddenPeople?: HiddenPerson[];
@@ -215,24 +217,29 @@ export function pluginMark(entry: ReportPluginEntry | undefined, reported = true
 
 /** Overall status per person, from required plugins only. rank orders the Team status table. */
 /** A person's overall status (personStatus). */
-export type PersonStatusKey = "not-installed" | "old-hub" | "not-up-to-date" | "partial" | "up-to-date";
+export type PersonStatusKey = "not-installed" | "old-hub" | "not-up-to-date" | "partial" | "updating" | "up-to-date";
 
 export const PERSON_STATUS: Readonly<Record<PersonStatusKey, { label: string; tone: "danger" | "warning" | "success"; rank: number }>> = {
   "not-installed": { label: "Not installed", tone: "danger", rank: 0 },
   "old-hub": { label: "Old EL Hub", tone: "danger", rank: 1 },
   "not-up-to-date": { label: "Not up to date", tone: "danger", rank: 2 },
   partial: { label: "Partially up to date", tone: "warning", rank: 3 },
-  "up-to-date": { label: "Up to date", tone: "success", rank: 4 },
+  updating: { label: "Updating", tone: "success", rank: 4 },
+  "up-to-date": { label: "Up to date", tone: "success", rank: 5 },
 };
 
 /**
  * { status, marks: { id: mark }, issues: { missing, outOfDate, pinned, couldNotCheck } (names, required only) }.
  * report: parsed status report or undefined; catalog: [{ id, name, required? }].
  * "up-to-date": every required plugin installed and current or unknown (unknown does not downgrade);
+ * "updating": EL Hub itself up to date (its updater said so) and every other required plugin either that or only out
+ * of date, in a fresh report (fresh: younger than REPORT_FRESH_MS) whose Buzz entry says its silent updates run
+ * (buzz.silent "ok"): EL Hub updates the rest without the person, so the summary counts them as fine. Without that
+ * evidence (Linux and Windows send no Buzz entry, a failing updater, a laptop closed for days) the status is as before;
  * "partial": at least one such and at least one missing, out of date, pinned or not reported;
  * "not-up-to-date": none; "not-installed": no report; "old-hub": a report older than REPORT_VERSION.
  */
-export function personStatus(report: StatusReport | undefined, catalog: readonly TeamPlugin[] = []): { status: PersonStatusKey; marks: Record<string, PluginMarkKey>; issues: PersonIssues } {
+export function personStatus(report: StatusReport | undefined, catalog: readonly TeamPlugin[] = [], fresh = false): { status: PersonStatusKey; marks: Record<string, PluginMarkKey>; issues: PersonIssues } {
   const marks = Object.fromEntries(catalog.map((c) => [c.id, pluginMark(report?.plugins?.[c.id], !!report, latestVersionOf(c.id))]));
   const issues: PersonIssues = { missing: [], outOfDate: [], pinned: [], couldNotCheck: [] };
   if (!report) return { status: "not-installed", marks, issues };
@@ -250,6 +257,9 @@ export function personStatus(report: StatusReport | undefined, catalog: readonly
     else issues.couldNotCheck.push(c.name);
   }
   if (isOldHub(report)) return { status: "old-hub", marks, issues };
+  const updating = fresh && report.buzz?.silent === "ok" && marks[SELF_ID] === "up-to-date" && issues.outOfDate.length > 0 && !issues.missing.length && !issues.pinned.length &&
+    !issues.couldNotCheck.length && !issues.unsupportedBuzz;
+  if (updating) return { status: "updating", marks, issues };
   return { status: good === required.length ? "up-to-date" : good ? "partial" : "not-up-to-date", marks, issues };
 }
 
@@ -257,6 +267,7 @@ export function personStatus(report: StatusReport | undefined, catalog: readonly
 export function statusTitle(status: string | undefined, issues: Partial<PersonIssues> = {}) {
   if (status === "not-installed") return "No report: EL Hub not installed or never opened";
   if (status === "old-hub") return OLD_HUB_HINT;
+  if (status === "updating") return `EL Hub is up to date and updates these by itself: ${(issues.outOfDate ?? []).join(", ")}`;
   const parts: string[] = [];
   if (issues.missing?.length) parts.push(`Missing: ${issues.missing.join(", ")}`);
   if (issues.outOfDate?.length) parts.push(`Update available: ${issues.outOfDate.join(", ")}`);
@@ -269,19 +280,23 @@ export function statusTitle(status: string | undefined, issues: Partial<PersonIs
 /** Team status line for a person on a Buzz below MIN_BUZZ, where team plugins never update by themselves. */
 export const unsupportedBuzzDetail = (version: string) => `On Buzz ${version}, older than ${MIN_BUZZ}: automatic updates are off; plugins update with Update in EL Hub.`;
 
-/** Status counts and the Team status header line ("2 up to date · 1 partially · 0 not up to date · 1 not installed"). */
+/**
+ * Status counts and the Team status header line ("2 up to date · 1 partially · 0 not up to date · 1 not installed").
+ * upToDate includes the people whose EL Hub is updating the rest (updating, also counted on its own).
+ */
 export function statusCounts(rows: readonly Pick<TeamRow, "status" | "issues">[] = []) {
-  const c = { upToDate: 0, partial: 0, notUpToDate: 0, notInstalled: 0, oldHub: 0, unsupportedBuzz: 0 };
-  const key: Readonly<Partial<Record<string, "upToDate" | "partial" | "notUpToDate" | "notInstalled" | "oldHub">>> = { "up-to-date": "upToDate", partial: "partial", "not-up-to-date": "notUpToDate", "not-installed": "notInstalled", "old-hub": "oldHub" };
+  const c = { upToDate: 0, updating: 0, partial: 0, notUpToDate: 0, notInstalled: 0, oldHub: 0, unsupportedBuzz: 0 };
+  const key: Readonly<Partial<Record<string, "upToDate" | "partial" | "notUpToDate" | "notInstalled" | "oldHub">>> = { "up-to-date": "upToDate", updating: "upToDate", partial: "partial", "not-up-to-date": "notUpToDate", "not-installed": "notInstalled", "old-hub": "oldHub" };
   for (const r of rows) {
     const counted = key[r.status ?? ""];
     if (counted) c[counted]++;
+    if (r.status === "updating") c.updating++;
     if (r.issues?.unsupportedBuzz) c.unsupportedBuzz++;
   }
   return c;
 }
 export function statusLine(c: ReturnType<typeof statusCounts>) {
-  return `${c.upToDate} up to date · ${c.partial} partially · ${c.notUpToDate} not up to date · ${c.notInstalled} not installed${c.oldHub ? ` · ${c.oldHub} old EL Hub` : ""}${c.unsupportedBuzz ? ` · ${c.unsupportedBuzz} on Buzz older than ${MIN_BUZZ}` : ""}`;
+  return `${c.upToDate} up to date${c.updating ? ` (${c.updating} updating)` : ""} · ${c.partial} partially · ${c.notUpToDate} not up to date · ${c.notInstalled} not installed${c.oldHub ? ` · ${c.oldHub} old EL Hub` : ""}${c.unsupportedBuzz ? ` · ${c.unsupportedBuzz} on Buzz older than ${MIN_BUZZ}` : ""}`;
 }
 
 export const NO_REPORT_DETAIL = "EL Hub is not installed or has never been opened.";
@@ -377,7 +392,7 @@ export function buildTeamRows({ roster, reports, catalog, profile = () => undefi
     if (report?.mobile) row.mobileUsed = true;
     if (report?.linear) row.linear = report.linear;
     if (!p) { row.noProfile = true; counts.noProfile++; }
-    Object.assign(row, personStatus(report, catalog ?? []));
+    Object.assign(row, personStatus(report, catalog ?? [], !!report && now - report.createdAt <= REPORT_FRESH_MS));
     if (row.issues?.unsupportedBuzz) counts.unsupportedBuzz++;
     if (!report) {
       row.state = "no-report";
@@ -498,9 +513,24 @@ export interface DetailLine {
   quiet?: true;
 }
 
+/**
+ * What a collapsed Team status row says is behind, after the status chip: "Out of date: Linear, Standups" (pinned ones
+ * included) and "Not installed: Deck", required plugins only, by name. "" when nothing is, or for no report or an old EL Hub.
+ */
+export function rowLagText(row: Pick<TeamRow, "status" | "marks"> | null | undefined, columns: readonly TeamColumn[] = []) {
+  const marks = row?.marks;
+  if (!marks || row.status === "not-installed" || row.status === "old-hub") return "";
+  const names = (...wanted: PluginMarkKey[]) => columns.filter((c) => c.required && wanted.includes(marks[c.id])).map((c) => c.name);
+  const outOfDate = names("update-available", "pinned");
+  const missing = names("not-installed");
+  return [outOfDate.length ? `Out of date: ${outOfDate.join(", ")}` : "", missing.length ? `Not installed: ${missing.join(", ")}` : ""].filter(Boolean).join(" · ");
+}
+
 /** A Team status row as teamStatusModel shows it. */
 export interface DecoratedRow extends Omit<TeamRow, "linear"> {
   chip: { label: string; tone: string; title: string };
+  /** rowLagText: what is behind, in the collapsed row. */
+  lag: string;
   mobile: ReturnType<typeof mobileCell>;
   linear: ReturnType<typeof linearCell>;
   details: DetailLine[];
@@ -524,7 +554,7 @@ export function teamStatusModel(team: Partial<Omit<LoadedTeam, "error">> | null 
     const cached = decoratedRows.get(row);
     if (cached) return cached;
     const s = (row.status ? PERSON_STATUS[row.status] : undefined) ?? PERSON_STATUS["not-installed"];
-    const decorated: DecoratedRow = { ...row, chip: { label: s.label, tone: s.tone, title: statusTitle(row.status, row.issues) }, mobile: mobileCell(row.mobileUsed),
+    const decorated: DecoratedRow = { ...row, chip: { label: s.label, tone: s.tone, title: statusTitle(row.status, row.issues) }, lag: rowLagText(row, team?.columns ?? []), mobile: mobileCell(row.mobileUsed),
       linear: linearCell(row.linear), details: personDetails(row, team?.columns ?? [], now, { mobile: false, linear: false }) };
     decoratedRows.set(row, decorated);
     return decorated;

@@ -2,6 +2,7 @@ import type { BuzzEntry, LastReport, RelayEvent, ReportPluginEntry, SilentResult
 import { parseLinearEntry } from "./linear";
 import { MOBILE_CLOCK_SKEW_SECONDS, mobileDay, parseMobileEntry } from "./mobile";
 import { parseScopeMap, scopeMapText } from "./scope-map";
+import { STATUS_JSON_MAX, isStatusMessage, statusMessageJson } from "./status-channel";
 import { ARCHIVED_KIND, REPORT_REFRESH_MS, ROSTER_KIND, STATUS_D, STATUS_KIND, isHex, isReportState } from "./status-report";
 import { isUpdateVerdict, shortRevision } from "./update-state";
 import { isValidPluginId } from "./validation";
@@ -61,6 +62,14 @@ export function writeLastReport(raw: string | null, scope: string, key: string, 
   return scopeMapText(all, isObject, (entry) => Number(entry.at));
 }
 
+/** The stored map with this scope's last publish set back to previous, or removed when there was none. */
+export function restoreLastReport(raw: string | null, scope: string, previous: LastReport | null) {
+  const all = parseScopeMap(raw);
+  if (previous) all[scope] = { key: previous.key, at: previous.at };
+  else delete all[scope];
+  return scopeMapText(all, isObject, (entry) => Number(entry.at));
+}
+
 /** One reported plugin entry (v1 string or v2 object) as { state, revision?, update?, latest? }, or null. */
 export function parsePluginEntry(value: unknown, version: unknown): ReportPluginEntry | null {
   if (version === 1) return isReportState(value) ? { state: value, ...(value === "installed" ? { update: "unknown" } : {}) } : null;
@@ -80,17 +89,22 @@ export function parsePluginEntry(value: unknown, version: unknown): ReportPlugin
 }
 
 /**
- * A valid status report event as { pubkey, id, createdAt (ms), version, plugins, catalog }, or null.
+ * A valid status report event as { pubkey, id, createdAt (ms), version, plugins, catalog }, or null: a message in the
+ * status channel (status-channel.ts; its json block) or an older EL Hub's kind 30315 report (status-report.ts).
  * plugins: { id: { state, revision?, update?, latest? } }. v1 reports (states only) read as update unknown.
  */
 export function parseStatusEvent(event: RelayEvent | null | undefined): StatusReport | null {
-  if (!event || typeof event !== "object" || event.kind !== STATUS_KIND || !isHex(event.pubkey)) return null;
+  if (!event || typeof event !== "object" || !isHex(event.pubkey)) return null;
   if (!Number.isInteger(event.created_at) || event.created_at <= 0 || !Array.isArray(event.tags)) return null;
-  const d = event.tags.filter((t) => Array.isArray(t) && t[0] === "d");
-  if (d.length !== 1 || d[0][1] !== STATUS_D) return null;
-  if (typeof event.content !== "string" || event.content.length > 16384) return null;
+  let json: string | null = null;
+  if (event.kind === STATUS_KIND) {
+    const d = event.tags.filter((t) => Array.isArray(t) && t[0] === "d");
+    if (d.length !== 1 || d[0][1] !== STATUS_D) return null;
+    json = typeof event.content === "string" && event.content.length <= STATUS_JSON_MAX ? event.content : null;
+  } else if (isStatusMessage(event)) json = statusMessageJson(event.content);
+  if (json === null) return null;
   let body: unknown;
-  try { body = JSON.parse(event.content); } catch { return null; }
+  try { body = JSON.parse(json); } catch { return null; }
   if (!isObject(body) || (body.v !== 1 && body.v !== 2) || !isPlainObject(body.plugins)) return null;
   const plugins: Record<string, ReportPluginEntry> = {};
   for (const [id, value] of Object.entries(body.plugins)) {
