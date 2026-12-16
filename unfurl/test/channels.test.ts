@@ -20,7 +20,6 @@ type SettingsCard = { id: string; title: string; group?: string; component: Reac
 const h = React.createElement;
 const SCOPE = { communityOrigin: "wss://community.test", viewer: "npub1viewer" };
 const PARTITION = "wss://community.test:npub1viewer";
-const NEWS = "https://news.example.org/2026/12/05/story";
 const POST = "https://x.com/jack/status/20";
 const CHANNELS = [
   { id: "c-general", name: "general" },
@@ -48,7 +47,6 @@ function harness(t: TestContext, { channelId = "c-general", defaults, choices, r
   Object.assign(globalThis, { window, document: window.document, localStorage: storage, IS_REACT_ACT_ENVIRONMENT: true });
   if (defaults !== undefined) localStorage.setItem(TEAM_DEFAULTS_KEY, typeof defaults === "string" ? defaults : JSON.stringify(defaults));
   if (choices) localStorage.setItem(QUIET_STORE_KEY, JSON.stringify({ v: 1, scopes: [[PARTITION, choices]] }));
-  const reads: string[] = [];
   const requests: string[] = [];
   const listeners = { navigation: new Set<() => void>(), relay: new Set<() => void>(), list: new Set<() => void>() };
   let target: object = { version: 1, kind: "conversation", scope: SCOPE, channelId };
@@ -62,8 +60,10 @@ function harness(t: TestContext, { channelId = "c-general", defaults, choices, r
   const ctx = {
     react: React,
     host: {
-      async request(input: { url: string }) { requests.push(input.url); return { status: 404, body: "" }; },
-      async readPage(url: string) { reads.push(url); return { status: 200, preview: { title: "Council approves a tram line" } }; },
+      async request(input: { url: string }) {
+        requests.push(input.url);
+        return { status: 200, body: JSON.stringify({ url: POST, author_name: "Jack", html: '<blockquote class="twitter-tweet"><p>Hello</p></blockquote>' }) };
+      },
     },
     conversation: { registerLinkPreview(value: Renderer) { renderers[value.id] = value; } },
     navigation: {
@@ -91,34 +91,33 @@ function harness(t: TestContext, { channelId = "c-general", defaults, choices, r
     target = next;
     for (const listener of [...listeners.navigation]) listener();
   });
-  const page = (url = NEWS) => h(renderers.pages.component, { url, open: () => false });
   const post = (url = POST) => h(renderers.twitter.component, { url, open: () => false });
-  return { reads, requests, render, settle, show, page, post, cards, listeners, window };
+  return { requests, render, settle, show, post, cards, listeners, window };
 }
 
 const channel = (channelId: string) => ({ version: 1, kind: "conversation", scope: SCOPE, channelId });
 const card = () => document.querySelector<HTMLElement>("a.el-unfurl-card");
 
 test("nothing changes until someone chooses: no choice and no team default, cards show and read as before", async (t) => {
-  const { render, settle, page, reads } = harness(t);
-  await render(page());
+  const { render, settle, post, requests } = harness(t);
+  await render(post());
   await settle();
   assert.ok(card());
-  assert.deepEqual(reads, [NEWS]);
+  assert.equal(requests.length, 1, "X is asked once");
 });
 
 test("a channel the person made quiet has no cards from the first frame, and nothing is fetched for them", async (t) => {
-  const { render, settle, page, post, reads, requests } = harness(t, { choices: [["c-general", true]] });
-  await render(h("div", null, page(), post()));
-  assert.equal(present(document.querySelector<HTMLElement>("main")).innerHTML, "<div></div>", "no card, not even a placeholder, in the first frame");
+  const { render, settle, post, requests } = harness(t, { choices: [["c-general", true]] });
+  await render(post());
+  assert.equal(present(document.querySelector<HTMLElement>("main")).innerHTML, "", "no card, not even a placeholder, in the first frame");
   await settle();
   assert.equal(card(), null);
-  assert.deepEqual([reads, requests], [[], []]);
+  assert.deepEqual(requests, []);
 });
 
 test("moving to another channel shows its cards at once, and back to the quiet one hides them", async (t) => {
-  const { render, settle, show, page, reads } = harness(t, { choices: [["c-general", true]] });
-  await render(page());
+  const { render, settle, show, post, requests } = harness(t, { choices: [["c-general", true]] });
+  await render(post());
   assert.equal(card(), null);
   await show(channel("c-random"));
   await settle();
@@ -127,12 +126,12 @@ test("moving to another channel shows its cards at once, and back to the quiet o
   assert.equal(card(), null);
   await show({ version: 1, kind: "plugin", pluginId: "enrichlayer.standups" });
   assert.ok(card(), "a plugin's page is not a channel: cards show there");
-  assert.deepEqual(reads, [NEWS]);
+  assert.equal(requests.length, 1, "X is asked once");
 });
 
 test("the team default makes team-daily quiet where the person has not chosen", async (t) => {
-  const { render, show, page, settle } = harness(t, { channelId: "c-daily", defaults: { enrich: { share: true }, unfurl: { quietChannels: ["team-daily"] } } });
-  await render(page());
+  const { render, show, post, settle } = harness(t, { channelId: "c-daily", defaults: { enrich: { share: true }, unfurl: { quietChannels: ["team-daily"] } } });
+  await render(post());
   await settle();
   assert.equal(card(), null);
   await show(channel("c-general"));
@@ -143,14 +142,14 @@ test("the team default makes team-daily quiet where the person has not chosen", 
 test("the person's choice wins over the team default both ways", async (t) => {
   const defaults = { unfurl: { quietChannels: ["team-daily"] } };
   await t.test("previews back on in team-daily", async (t) => {
-    const { render, settle, page } = harness(t, { channelId: "c-daily", defaults, choices: [["c-daily", false]] });
-    await render(page());
+    const { render, settle, post } = harness(t, { channelId: "c-daily", defaults, choices: [["c-daily", false]] });
+    await render(post());
     await settle();
     assert.ok(card());
   });
   await t.test("quiet in a channel the default does not name", async (t) => {
-    const { render, settle, page } = harness(t, { channelId: "c-random", defaults, choices: [["c-random", true]] });
-    await render(page());
+    const { render, settle, post } = harness(t, { channelId: "c-random", defaults, choices: [["c-random", true]] });
+    await render(post());
     await settle();
     assert.equal(card(), null);
   });
@@ -161,9 +160,9 @@ test("malformed team defaults are ignored: cards show", async (t) => {
     JSON.stringify({ unfurl: { quietChannels: "team-daily" } }), JSON.stringify({ unfurl: { quietChannels: [7, null, {}] } })];
   for (const defaults of malformed) {
     await t.test(defaults, async (t) => {
-      const { render, settle, page } = harness(t, { channelId: "c-daily", defaults });
+      const { render, settle, post } = harness(t, { channelId: "c-daily", defaults });
       assert.deepEqual(readTeamQuietChannels(localStorage), []);
-      await render(page());
+      await render(post());
       await settle();
       assert.ok(card());
     });
@@ -171,8 +170,8 @@ test("malformed team defaults are ignored: cards show", async (t) => {
 });
 
 test("a change to the team default or to a choice in another window applies without a reload", async (t) => {
-  const { render, settle, page, window } = harness(t, { channelId: "c-daily" });
-  await render(page());
+  const { render, settle, post, window } = harness(t, { channelId: "c-daily" });
+  await render(post());
   await settle();
   assert.ok(card());
   // EL Hub in this window: it writes the key, then dispatches its event.
@@ -191,9 +190,9 @@ test("a change to the team default or to a choice in another window applies with
 });
 
 test("the team default needs the channel's name from the relay of the same community", async (t) => {
-  const { render, settle, page } = harness(t, { channelId: "c-daily", defaults: { unfurl: { quietChannels: ["team-daily"] } },
+  const { render, settle, post } = harness(t, { channelId: "c-daily", defaults: { unfurl: { quietChannels: ["team-daily"] } },
     relayScope: "wss://other.test:npub1viewer" });
-  await render(page());
+  await render(post());
   await settle();
   assert.ok(card());
 });
@@ -221,9 +220,9 @@ test("Settings lists the person's channels with Buzz's switch; switching applies
 });
 
 test("a Buzz without Settings cards or Buzz's switch registers no card; the team default still applies", async (t) => {
-  const { cards, render, settle, page } = harness(t, { settings: false, channelId: "c-daily", defaults: { unfurl: { quietChannels: ["team-daily"] } } });
+  const { cards, render, settle, post } = harness(t, { settings: false, channelId: "c-daily", defaults: { unfurl: { quietChannels: ["team-daily"] } } });
   assert.deepEqual(cards, []);
-  await render(page());
+  await render(post());
   await settle();
   assert.equal(card(), null);
 });
@@ -246,8 +245,8 @@ test("stored choices are checked and capped: at most 200 channels per community 
 });
 
 test("without EL Hub (no team defaults), team-daily has its cards; everything else works as before", async (t) => {
-  const { render, settle, page, cards } = harness(t, { channelId: "c-daily" });
-  await render(h("div", null, page(), h(present(cards[0]).component, { active: () => true })));
+  const { render, settle, post, cards } = harness(t, { channelId: "c-daily" });
+  await render(h("div", null, post(), h(present(cards[0]).component, { active: () => true })));
   await settle();
   assert.ok(card(), "no default: the card shows");
   assert.equal(document.querySelector(".el-unfurl-settings-hint"), null, "no channel is quiet by team default");
@@ -256,9 +255,9 @@ test("without EL Hub (no team defaults), team-daily has its cards; everything el
 });
 
 test("EL Hub's value unreadable or its event odd: no default, no error, cards show", async (t) => {
-  const { render, settle, page, window } = harness(t, { channelId: "c-daily", defaults: { unfurl: { quietChannels: ["team-daily"] } },
+  const { render, settle, post, window } = harness(t, { channelId: "c-daily", defaults: { unfurl: { quietChannels: ["team-daily"] } },
     unreadable: TEAM_DEFAULTS_KEY });
-  await render(page());
+  await render(post());
   await settle();
   assert.ok(card());
   await React.act(async () => { window.dispatchEvent(new window.CustomEvent(TEAM_DEFAULTS_EVENT, { detail: "junk" })); });

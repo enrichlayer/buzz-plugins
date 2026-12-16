@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import {
-  apply, createPageStore, createPostStore, createSiteIconStore, MAX_IMAGE_CACHE_BYTES, MAX_POST_AGE_MS, MAX_STORE_CHARS, openImageCache, POST_STORE_KEY,
+  apply, createPostStore, MAX_IMAGE_CACHE_BYTES, MAX_POST_AGE_MS, MAX_STORE_CHARS, openImageCache, POST_STORE_KEY,
 } from "./plugin.ts";
 import { host, present, storage as fakeStorage, type BytesReply, type Renderer } from "./fakes.ts";
 
@@ -203,54 +203,6 @@ test("one 100 MB image cap holds whenever a size is recorded: the least recently
   assert.equal(store.posts.size, count, "every post keeps its text");
   assert.equal(present(present(store.posts.get("2")).media)[0].bytes, undefined, "an evicted image is read again when next shown");
   assert.equal(present(present(store.posts.get("1")).media)[0].bytes, size);
-});
-
-test("the cap is one budget across X media, page images and icons, persisted with view times", () => {
-  const storage = memoryStorage();
-  const deleted: string[] = [];
-  const imageCache = { async delete(src: string) { deleted.push(src); } };
-  let at = 1;
-  const now = () => at++;
-  const owners: NonNullable<Parameters<typeof createPostStore>[0]["peers"]> = [];
-  const posts = createPostStore({ storage, imageCache, now, peers: owners });
-  const pages = createPageStore({ storage, imageCache, now, peers: owners });
-  const icons = createSiteIconStore({ storage, imageCache, now, peers: owners });
-  owners.push(posts, pages, icons);
-  const third = Math.floor(MAX_IMAGE_CACHE_BYTES / 3);
-  const xSrc = "https://pbs.twimg.com/media/x.jpg?name=small";
-  posts.set("1", post(xSrc));
-  posts.imageStored(xSrc, third);
-  const page = "https://news.example.org/a";
-  const pageImage = "https://cdn.example.org/a.jpg";
-  pages.set(page, { url: page, title: "A", description: "", siteName: "", video: false, media: [{ src: pageImage, alt: "", video: false }],
-    icon: { src: "https://news.example.org/favicon.png" }, checkedAt: Date.now() });
-  pages.imageStored(pageImage, third);
-  icons.set("https://news.example.org/", { url: "https://news.example.org/", icon: { src: "https://news.example.org/favicon.png" }, checkedAt: Date.now() });
-  icons.imageStored("https://news.example.org/favicon.png", 1024);
-  pages.imageStored("https://news.example.org/favicon.png", 1024);
-  assert.deepEqual(deleted, [], "an icon two stores record counts once; all fit");
-  // The X photo and the page image are viewed again; the icon is now the one viewed longest ago.
-  posts.imageStored(xSrc, third);
-  pages.imageStored(pageImage, third);
-  const second = "https://cdn.example.org/b.jpg";
-  pages.set(page + "b", { url: page + "b", title: "B", description: "", siteName: "", video: false, media: [{ src: second, alt: "", video: false }], checkedAt: Date.now() });
-  pages.imageStored(second, third - 4096);
-  assert.deepEqual(deleted, [], "under the cap: nothing leaves");
-  // Re-cached to fill the budget exactly, the icon's 1 KB puts the total over 100 MB: only the icon leaves.
-  pages.imageStored(second, MAX_IMAGE_CACHE_BYTES - 2 * third);
-  assert.deepEqual(deleted, ["https://news.example.org/favicon.png"], "the icon, viewed longest ago, leaves first, from both stores");
-  let total = 0;
-  for (const store of owners) for (const item of store.cachedImages()) total += item.src.endsWith("favicon.png") ? 0 : item.bytes;
-  assert.ok(total <= MAX_IMAGE_CACHE_BYTES);
-  pages.save();
-  posts.save();
-  icons.save();
-  const reread = createPageStore({ storage, imageCache, now });
-  assert.equal(present(present(reread.posts.get(page)).icon).bytes, undefined);
-  assert.equal(present(present(reread.posts.get(page)).media)[0].bytes, third);
-  assert.ok(Number.isFinite(present(present(reread.posts.get(page)).media)[0].viewedAt), "view times survive a restart");
-  const iconsAgain = createSiteIconStore({ storage, imageCache, now });
-  assert.equal(present(present(iconsAgain.posts.get("https://news.example.org/")).icon).bytes, undefined);
 });
 
 test("at start, a cache recorded over the budget is trimmed, least recently viewed first, until all fit in 100 MB", async t => {

@@ -14,13 +14,6 @@
         "names": [],
         "classes": ["el-standups-due-orange", "el-standups-due-red"]
       }
-    },
-    "unfurl": {
-      "artwork": {
-        "reason": "The marks of common sites (YouTube, Stack Overflow, Google Docs and Drive, Linear, Reddit …), each in that site's own colour, as the site draws it.",
-        "names": ["YOUTUBE_MARK", "STACK_MARK", "GOOGLE_DOCS_MARK", "BUILT_IN_SITE_ICONS"],
-        "classes": []
-      }
     }
   }
 }

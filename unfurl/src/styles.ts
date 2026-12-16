@@ -56,35 +56,9 @@ export const CARD_CSS = `
   border-radius: 50%; background: var(--bg-media-glass, rgb(0 0 0 / 35%)); color: var(--text-on-media, #fff);
 }
 .el-unfurl-play svg { width: 1rem; height: 1rem; margin-inline-start: .125rem; fill: currentColor; }
-.el-unfurl-page { display: flex; align-items: flex-start; min-width: 0; }
-.el-unfurl-page > .el-unfurl-body { flex: 1 1 auto; }
-.el-unfurl-site, .el-unfurl-host { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The page's own site name gives way first, so the real host always shows. */
-.el-unfurl-site { flex: 0 1000 auto; }
-.el-unfurl-host { flex: 0 1 auto; unicode-bidi: isolate; }
-.el-unfurl-dot { flex: none; }
-.el-unfurl-title, .el-unfurl-description {
-  display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
-}
-.el-unfurl-title { -webkit-line-clamp: 2; font-weight: var(--type-weight-semibold, 600); }
-.el-unfurl-description { -webkit-line-clamp: 2; color: var(--text-subtle, #525252); }
-.el-unfurl-thumb {
-  flex: none; width: 4.125rem; margin: var(--space-2, .5rem); margin-inline-start: 0; overflow: hidden;
-  border-radius: var(--radius-row, 1rem); border: 1px solid var(--border-standard, #e8e8e8);
-}
-.el-unfurl-icon { position: relative; display: block; width: 1rem; height: 1rem; flex: none; overflow: hidden; }
-.el-unfurl-icon img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0;
-  transition: opacity var(--duration-settle, 220ms) var(--ease-enter, ease); }
-.el-unfurl-icon img[data-loaded] { opacity: 1; }
-.el-unfurl-icon[data-site-icon] {
-  display: grid; place-items: center; color: var(--text-standard, #0f0f0f);
-  font-size: var(--text-body-sm, .875rem); line-height: 1rem;
-}
-.el-unfurl-source .el-unfurl-icon[data-site-icon] svg { width: .875rem; height: .875rem; }
-.el-unfurl-pending, .el-unfurl-media > [data-placeholder] { animation: el-unfurl-pulse 1.6s var(--ease-state, ease) infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .el-unfurl-card, .el-unfurl-frame img, .el-unfurl-icon img { transition: none; }
-  .el-unfurl-line, .el-unfurl-pending, .el-unfurl-media > [data-placeholder] { animation: none; }
+  .el-unfurl-card, .el-unfurl-frame img { transition: none; }
+  .el-unfurl-line { animation: none; }
 }
 `;
 

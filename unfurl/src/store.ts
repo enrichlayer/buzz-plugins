@@ -1,20 +1,13 @@
-// The record stores: posts, pages and site icons, each in local storage under its own key, their images in the
-// Cache API under one shared budget.
-import {
-  MAX_IMAGE_CACHE_BYTES, MAX_POST_AGE_MS, MAX_SITE_ICON_BYTES, MAX_SITE_ICONS, MAX_STORE_CHARS, MAX_STORED_POSTS,
-  MISSING_PAGE_REFRESH_MS, PAGE_STORE_KEY, POST_STORE_KEY, REFRESH_AFTER_MS, SITE_ICON_REFRESH_MS, SITE_ICON_STORE_KEY,
-} from "./constants";
-import { normalisePageUrl, siteKey } from "./links";
+// The record store: X posts in local storage, their images in the Cache API under one budget.
+import { MAX_IMAGE_CACHE_BYTES, MAX_POST_AGE_MS, MAX_STORE_CHARS, MAX_STORED_POSTS, POST_STORE_KEY, REFRESH_AFTER_MS } from "./constants";
 import { isObject } from "./standard/json";
 import { readStoredJson, writeStored } from "./standard/storage";
-import { cachedFields, storedPage, storedRecord, storedSiteIcon } from "./stored";
-import type {
-  CachedImage, ImageItem, ImageOwner, PageEntry, PostEntry, RecordStore, SiteIconEntry, StoreOptions, StoreRecord,
-} from "./types";
+import { cachedFields, storedRecord } from "./stored";
+import type { CachedImage, ImageItem, ImageOwner, PostEntry, RecordStore, StoreOptions, StoreRecord } from "./types";
 
-/** The images a stored record keeps in the Cache API: a post's media, a page's image and icon. */
+/** The images a stored record keeps in the Cache API: a post's media. */
 function recordImages(record: StoreRecord | undefined): ImageItem[] {
-  return [...record?.media ?? [], ...record?.icon ? [record.icon] : []];
+  return record?.media ?? [];
 }
 
 /** Forgets that `item` is in the image cache: its card reads it again when next shown. */
@@ -33,17 +26,10 @@ interface RecordStoreOptions<R extends StoreRecord> extends StoreOptions {
   storeKey: string;
   validKey: (key: string) => boolean;
   readRecord: (value: unknown, key: string) => R | null;
-  missingRefreshMs?: number;
-  refreshMs?: number;
-  maxAgeMs?: number;
-  maxRecords?: number;
-  maxStoreChars?: number;
-  maxImageBytes?: number;
-  evictsLast?: boolean;
 }
 
 /** One image across every store sharing the cache, while the cap is enforced. */
-type ImageCount = { bytes: number; viewedAt: number; lastResort: boolean };
+type ImageCount = { bytes: number; viewedAt: number };
 
 /**
  * Records in memory, least recently used first, mirrored to local storage under `storeKey`.
@@ -52,10 +38,9 @@ type ImageCount = { bytes: number; viewedAt: number; lastResort: boolean };
  * and `reconcile` removes leftovers once per start. `validKey` and `readRecord` decide what storage may return.
  */
 function createRecordStore<R extends StoreRecord>({
-  storage, imageCache, now, storeKey, validKey, readRecord, peers = [], missingRefreshMs = REFRESH_AFTER_MS,
-  refreshMs = REFRESH_AFTER_MS, maxAgeMs = MAX_POST_AGE_MS, maxRecords = MAX_STORED_POSTS, maxStoreChars = MAX_STORE_CHARS,
-  maxImageBytes = Infinity, evictsLast = false,
+  storage, imageCache, now, storeKey, validKey, readRecord, peers = [],
 }: RecordStoreOptions<R>): RecordStore<R> {
+  const maxAgeMs = MAX_POST_AGE_MS, maxRecords = MAX_STORED_POSTS, maxStoreChars = MAX_STORE_CHARS;
   const posts = new Map<string, R>();
   try {
     // `storage ?? null`: with no storage nothing is read, never the window's.
@@ -101,8 +86,7 @@ function createRecordStore<R extends StoreRecord>({
   /**
    * Holds MAX_IMAGE_CACHE_BYTES across every store sharing the cache: while the images they record (each URL
    * counted once) are over it, the least recently viewed leaves the cache, and every record showing it forgets
-   * its size, so the card downloads it again when next shown. The records themselves stay. Images only
-   * `evictsLast` stores record (site icons, which have their own cap) leave only when nothing else is left.
+   * its size, so the card downloads it again when next shown. The records themselves stay.
    */
   function enforceImageCap(): void {
     for (;;) {
@@ -110,18 +94,14 @@ function createRecordStore<R extends StoreRecord>({
       for (const store of stores()) {
         for (const item of store.cachedImages()) {
           const seen = sizes.get(item.src);
-          sizes.set(item.src, {
-            bytes: item.bytes, viewedAt: Math.max(seen?.viewedAt ?? 0, item.viewedAt ?? 0),
-            lastResort: (seen?.lastResort ?? true) && store.evictsLast,
-          });
+          sizes.set(item.src, { bytes: item.bytes, viewedAt: Math.max(seen?.viewedAt ?? 0, item.viewedAt ?? 0) });
         }
       }
       let total = 0;
       let oldest: (ImageCount & { src: string }) | null = null;
       for (const [src, entry] of sizes) {
         total += entry.bytes;
-        if (!oldest || (oldest.lastResort && !entry.lastResort) ||
-            (oldest.lastResort === entry.lastResort && entry.viewedAt < oldest.viewedAt)) oldest = { src, ...entry };
+        if (!oldest || entry.viewedAt < oldest.viewedAt) oldest = { src, ...entry };
       }
       if (total <= MAX_IMAGE_CACHE_BYTES || !oldest) return;
       for (const store of stores()) store.uncache(oldest.src);
@@ -138,28 +118,10 @@ function createRecordStore<R extends StoreRecord>({
     const first = posts.keys().next();
     return first.done ? null : first.value;
   }
-  /** The least recently used record with a cached image, and the bytes this store's records cache. */
-  function ownImageBytes(): { total: number; first: string | null } {
-    let total = 0;
-    let first: string | null = null;
-    for (const [id, record] of posts) {
-      for (const item of recordImages(record)) {
-        if (!item.bytes) continue;
-        total += item.bytes;
-        first ??= id;
-      }
-    }
-    return { total, first };
-  }
   function enforceCaps(): void {
     while (posts.size > maxRecords) {
       const first = leastRecent();
       if (first === null) break;
-      forget(first);
-    }
-    while (maxImageBytes !== Infinity) {
-      const { total, first } = ownImageBytes();
-      if (total <= maxImageBytes || first === null) break;
       forget(first);
     }
     enforceImageCap();
@@ -197,7 +159,6 @@ function createRecordStore<R extends StoreRecord>({
   }
   const self: RecordStore<R> = {
     posts,
-    evictsLast,
     ownsImage,
     enforceImageCap,
     /** The image items this store records as cached, with their sizes. */
@@ -260,7 +221,7 @@ function createRecordStore<R extends StoreRecord>({
     },
     stale(record) {
       const age = now() - record.checkedAt;
-      return age >= (record.missing ? missingRefreshMs : refreshMs) || age < 0;
+      return age >= REFRESH_AFTER_MS || age < 0;
     },
     save,
   };
@@ -273,29 +234,5 @@ export function createPostStore({ storage, imageCache, now, peers }: StoreOption
     storage, imageCache, now, peers, storeKey: POST_STORE_KEY,
     validKey: key => /^[1-9]\d{0,19}$/.test(key),
     readRecord: storedRecord,
-  });
-}
-
-/** Pages by normalised URL. A page without a title is remembered briefly so it is not asked again on every open. */
-export function createPageStore({ storage, imageCache, now, peers }: StoreOptions): RecordStore<PageEntry> {
-  return createRecordStore({
-    storage, imageCache, now, peers, storeKey: PAGE_STORE_KEY,
-    validKey: key => normalisePageUrl(key) === key,
-    readRecord: storedPage,
-    missingRefreshMs: MISSING_PAGE_REFRESH_MS,
-  });
-}
-
-/**
- * Each host's icon by `https://<host>/` (the one a page declared, else its standard icon), or that it has none.
- * An icon is checked again at most every SITE_ICON_REFRESH_MS, a host with none daily.
- */
-export function createSiteIconStore({ storage, imageCache, now, peers }: StoreOptions): RecordStore<SiteIconEntry> {
-  return createRecordStore({
-    storage, imageCache, now, peers, storeKey: SITE_ICON_STORE_KEY,
-    validKey: key => siteKey(key) === key,
-    readRecord: storedSiteIcon,
-    refreshMs: SITE_ICON_REFRESH_MS, maxAgeMs: Infinity, maxRecords: MAX_SITE_ICONS, maxStoreChars: 2 * MAX_STORE_CHARS,
-    maxImageBytes: MAX_SITE_ICON_BYTES, evictsLast: true,
   });
 }

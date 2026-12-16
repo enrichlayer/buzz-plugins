@@ -8,23 +8,15 @@ import type { ComponentType } from "react";
 /** Asks X: Buzz's host.request. */
 export type Requester = Pick<Host, "request">;
 
-/** host.readPage (Buzz 1.0.11 and later, `host.publicPages`): one GET for a public HTTPS page, no redirects followed. */
-export type PageReader = Readonly<{ readPage: NonNullable<HostServices["readPage"]> }>;
-
 /** host.requestBytes (`host.publicImages`): one GET for raw bytes, no redirects followed. */
 export type ByteReader = Readonly<{ requestBytes: NonNullable<HostServices["requestBytes"]> }>;
 
-/** Buzz's host as unfurl reads it: request always, readPage and requestBytes where this Buzz has them. */
-export type UnfurlHost = Host & Partial<PageReader> & Partial<ByteReader>;
+/** Buzz's host as unfurl reads it: request always, requestBytes where this Buzz has it. */
+export type UnfurlHost = Host & Partial<ByteReader>;
 
 /** Whether this host can read image bytes. */
 export function readsBytes(host: UnfurlHost): host is UnfurlHost & ByteReader {
   return typeof host.requestBytes === "function";
-}
-
-/** Whether this host can read pages. */
-export function readsPages(host: UnfurlHost): host is UnfurlHost & PageReader {
-  return typeof host.readPage === "function";
 }
 
 /**
