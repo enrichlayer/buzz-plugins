@@ -55,6 +55,11 @@ messages ([postmortem](docs/postmortems/2026-12-16-status-reports-filled-outbox.
 
 Run a postmortem with `.agents/skills/buzz-plugins-postmortem/SKILL.md`.
 
+Check every new Buzz release, stable or preview, before the team is on it: run
+`.agents/skills/buzz-release-check/SKILL.md`, which compares the release with
+[docs/buzz-surface.md](docs/buzz-surface.md), the list of everything our plugins use in Buzz (kinds sent and read,
+services, internals, limits). When a plugin starts to use something new in Buzz, add it to that list in the same change.
+
 ## Plugin source layout
 
 A plugin with `<folder>/src/index.ts(x)` is written in TypeScript: `src/` is the source and `<folder>/plugin.js` is

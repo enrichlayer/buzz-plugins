@@ -1,0 +1,213 @@
+# What our plugins use in Buzz
+
+Every part of Buzz (block/buzz-app) that a team plugin depends on, so that a new Buzz release can be checked against
+it (`.agents/skills/buzz-release-check/SKILL.md`). Built by reading each plugin's `src/` (not `plugin.js`, not
+`src/standard/`), and each Buzz path read with `git show v1.0.19:<path>` in a clone of block/buzz-app.
+
+- **Checked at:** Buzz `v1.0.19` (Dec 17, 2026). `src-tauri/src/relay/validation.rs` is identical at
+  `v1.0.20-preview.6`. Line numbers are at `v1.0.19`.
+- **Status words:** *Passes* (the source says Buzz accepts it), *Refused* (the source says Buzz refuses it), *unverified*
+  (not traced to the end, or defined outside block/buzz-app). Nothing here was run on a real Buzz.
+- **Not covered:** the relay server's own checks. Its source is not in block/buzz-app.
+- `el-buzz-theme` has no `src/` and does nothing (manifest: "No longer used"). `template` is not a plugin.
+
+## Regenerating
+
+Run from the repository root. `P` is every plugin with a `src/`.
+
+```sh
+P="alerts annotations coding deck enrich hub linear provision review standups unfurl"
+X="--include=*.ts --include=*.tsx --exclude-dir=standard"
+# Kinds sent and read: kind constants, filters, inputs
+for p in $P; do grep -rnE $X 'kind\s*[:=]\s*[0-9]|kinds\s*:\s*\[|KIND[A-Z_]*\s*=\s*[0-9]' $p/src; done
+# Send paths
+grep -rnE $X 'outbox|messages\.(send|edit|reply)|conversation\.publish|client\.publish' */src
+# Tags of each kind 9 / 40003 input (check e-tag markers against validation.rs)
+grep -rnE $X '\["e",' */src
+# Session members and services
+grep -rnoE $X 'session\??\.[a-zA-Z]+\??\.?[a-zA-Z]*' */src | sort -u
+grep -rnE '^export const inject' */src/index.ts*
+grep -rnoE $X 'reflect\.get\("[a-zA-Z]+"\)|service\(ctx, "[a-zA-Z]+"\)' */src | sort -u
+grep -rhoE $X '\bui\??\.[A-Z][a-zA-Z]+|conversation\??\.ui\??\.[A-Za-z]+' */src | sort -u
+# Buzz internals: DOM, markers, classes, globals, tokens (the standards baseline lists the known ones)
+grep -rnE $X 'querySelector(All)?\(|\.closest\(|data-[a-z-]+|__TAURI|buzz-[a-z]+' */src
+node -e 'const b=require("./shared/buzz-standards-baseline.json").plugins;for(const p in b)for(const r of ["host-dom","host-markers","host-classes","undocumented-global","tokens"])if(b[p][r])console.log(p,r,Object.keys(b[p][r]).join(" | "))'
+```
+
+Then, for each Buzz path below, `git show <tag>:<path>` and find the line again. Update this file whenever a plugin
+starts to use something new in Buzz.
+
+## 1. Event kinds our plugins send
+
+How a send reaches Buzz's rules: `session.outbox.send` (Outbox `src/features/relay/outbox.ts:75`, `send` :102)
+checks the kind against the writer's kinds (`supports` :1443, desktop list `nativeWriteKinds`
+`src/features/relay/native.ts:122`), the size (:1259-1271) and `MAX_PENDING` (:1272), and keeps the event. The desktop
+then signs it with `relay_sign` (`src-tauri/src/relay.rs:355`), which calls `validate_event_at`
+(`src-tauri/src/relay/validation.rs:42`). A refusal there happens after `send` returned an id: the event stays in the
+outbox as failed until someone dismisses it. The browser host's broker (`browser-host/relay-broker.mjs`) has the same
+rules (`validMessageTemplate` :643, `validStatusTemplate` in `browser-host/user-status.mjs`, write kinds :2124, 45010
+only with `artifactSupport` :2139).
+
+`session.messages.send/reply/edit` and `conversation.publish` build the tags in Buzz, so their events follow Buzz's own
+shape. An agent tool's `client.publish` (`src/buzz-mcp/client.ts:225`) signs as the agent, not through `relay_sign`;
+which checks apply there is unverified.
+
+| # | Plugin | Kind | Tags and content | Sent from | Buzz path | Buzz's rule at v1.0.19 | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | hub | 30315 | `["d","enrichlayer.hub/status"]`, JSON report | `hub/src/status-reporter.ts:66`, `hub/src/report.ts:229` | outbox → `relay_sign` | `validation.rs:151` → `valid_status` (:574): only tags d, emoji, expiration, at most 3; d must be `general` (:613); content at most 100 UTF-16 units (`STATUS_TEXT_LIMIT` :21), no newline | **Refused** since 1.0.16 (d not `general`). EL Hub 2.1.2 dismisses its own failures and stops after a refusal ([postmortem](postmortems/2026-12-16-status-reports-filled-outbox.md)) |
+| 2 | hub | 30315 | `["d","enrichlayer.hub/not-people"]`, JSON | `hub/src/people.ts:74`, sent `hub/src/report.ts:283` | outbox → `relay_sign` | same as #1 | **Refused**, dismissed after (`report.ts:288`) |
+| 3 | enrich | 30315 | `["d","enrichlayer.enrich/lookup:<key>"]`, JSON profile up to 30,000 bytes | `enrich/src/team.ts:77-83`, sent `enrich/src/team-sync.ts:109` | outbox → `relay_sign` | same as #1 | **Refused** since 1.0.16. Sharing is on by default (`enrich/src/settings.ts` `readTeamSharing`); Enrich never dismisses, so each shared lookup leaves failed outbox entries |
+| 4 | enrich | 30315 | `["d","enrichlayer.enrich/lookups"]`, JSON index | `enrich/src/team.ts:89`, sent `team-sync.ts:111` | outbox → `relay_sign` | same as #1 | **Refused**, not dismissed |
+| 5 | enrich | 30315 | `["d","enrichlayer.enrich/lookup:<key>"]`, company JSON | `enrich/src/team.ts:176-180`, sent `team-sync.ts:131` | outbox → `relay_sign` | same as #1 | **Refused**, not dismissed |
+| 6 | coding | 45010 | `ar`, `d`, `h`, `type`, `title`, `op=update`, `prev`, `root`, carried tags; JSON | `coding/src/questions-buzz.ts:200` (tags `questions-protocol.ts:248`) | outbox → `relay_sign` | `validation.rs:177`: `created_at` safe, content at most 256 KiB (`ARTIFACT_CONTENT_BYTES`, `crates/agent-controller/src/app_agent.rs:34`); outbox caps the whole input at 32 KiB (`OUTBOX_INPUT_MAX_BYTES`, `src/features/relay/budget.ts:1`, `outbox.ts:1269`) | Passes under 32 KiB |
+| 7 | coding | 45010 | `ar`, `d`, `h`, `type`, `title`, `op=create`, `root`; JSON | `coding/src/coding-question.ts:109` (agent tool) | `client.publish`, agent key | unverified | unverified |
+| 8 | coding | 9 | `["h",ch]`, `["e",root,"","reply"]`, `["t",plan]` or none, `["d",key]` | `coding/src/coding-question.ts:185`, `coding/src/plan.ts:265` (agent tool) | `client.publish`, agent key | if checked like `validation.rs:333`: one `reply` reference passes | unverified path; tags pass the desktop rule |
+| 9 | coding | 40003 | `["h",ch]`, `["e",id]`, `imeta` | `coding/src/plan.ts:290` (agent tool) | `client.publish`, agent key | if checked like `validation.rs:305`: tags h, e, emoji, client-id, imeta, thread-title only; one 2-item e | unverified path; tags pass the desktop rule |
+| 10 | coding | 9 | built by Buzz (reply) | `coding/src/legacy-choice.ts:171`, `coding/src/evidence-views.ts:129` | `session.messages.reply` (`src/features/relay/messages.ts:817`, 10 positional parameters; Coding passes the 9th, `mediaTargetUrl`) | `validation.rs:280` `valid_message_template` | Passes (Buzz's shape) |
+| 11 | alerts | 9 | built by Buzz, content `ack` | `alerts/src/apply.ts:183` | `messages.reply` (`messages.ts:817`) | `validation.rs:280` | Passes |
+| 12 | annotations | 9 | built by Buzz (reply) | `annotations/src/observer.ts:246` | `messages.reply` | `validation.rs:280` | Passes |
+| 13 | standups | 9 / 40003 | built by Buzz | `standups/src/apply.ts:199-200` | `messages.send` (`messages.ts:634`), `messages.edit` (:874) | `validation.rs:280`, 40003 arm :305 | Passes |
+| 14 | hub | 9 | built by Buzz | `hub/src/readiness-view.ts:74` (Setup report, a person's click) | `messages.send` | `validation.rs:280` | Passes |
+| 15 | linear | 9 | built by Buzz | `linear/src/agent-panel.ts:97` | `conversation.publish` (`src/features/conversation/service.tsx:160`) | `validation.rs:280` | Passes |
+| 16 | review | 9 | `["e",review,"","review"]`, `["e",conv,"","root"]` and `["e",conv,"","reply"]` (same id), `a`, `p`, `t` | `review/src/model.ts:282-303`, sent `review/src/workspace.ts:200` | outbox → `relay_sign` | `validation.rs:333-343`: e tags must be none, one `reply`, or `root` then a different `reply` | **Refused** (source reading): a `review` marker and root = reply |
+| 17 | review | 9 | `["e",review,"","review"]`, optional root/reply (same id), `a`, `c`, `p`, `t` | `review/src/model.ts:323-331`, sent via `decisions.ts:91` → `workspace.ts:200` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
+| 18 | review | 9 | `["e",review,"","review"]`, optional root/reply (same id) | `review/src/model.ts:343-351`, via `decisions.ts:197` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
+| 19 | review | 9 | `["e",review,"","review"]`, `a`, `c`, `t` | `review/src/discovery.ts:272-274`, sent `review/src/thread.ts:124` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
+| 20 | review | 9 | `["e",review,"","review"]`, `["e",run,"","visual-run"]`, root/reply, `feedback-action` | `review/src/visual-review/feedback.ts:84-93`, `workspace.ts:341-346` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
+| 21 | review | 9 | `["e",bundle,"","bundle"]`, optional root/reply (same id) | `review/src/bundles.ts:58-63`, via `decisions.ts:139` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
+| 22 | review | 9 | `h`, `t`, `a`, `p`, no e | `review/src/review-open.ts:64-80`, sent `review/src/channel-tools.ts:56` | outbox → `relay_sign` | `validation.rs:280` | Passes |
+| 23 | review | 9 | `["h",ch]`, `["t",marker]` | `review/src/channel-tools.ts:119` | outbox → `relay_sign` | `validation.rs:280` | Passes |
+
+## 2. Event kinds our plugins read
+
+Reads go through `session.read` (`src/features/relay/session.ts:4185`), `session.readRemote` (:4160),
+`session.observe` (:4341) or `session.artifacts` (:4251). The filter type is `ReadFilter`
+(`src/features/relay/events.ts:16`: `#<letter>` tags, `artifact`, `consistency`, `search`, `since`, `limit`).
+
+| Plugin | Kinds | Filters | Our file | Where Buzz defines the kind |
+| --- | --- | --- | --- | --- |
+| alerts | 9, 40003, 5 | authors, `#h` | `alerts/src/apply.ts:242` | `src/features/relay/channel-kinds.ts:3` |
+| annotations | 9, 40002 | `#h` | `annotations/src/observer.ts:229` | `channel-kinds.ts:3` |
+| coding | 9, 45010 | `#h`, `#e`, `#d`, `#t`, `#type`, `artifact` current/history, `consistency: "strong"` | `coding/src/watch.ts:28-87`, `decision-feed.ts:33-64`, `questions-buzz.ts:45-208`, `plan-views.ts:216`, `coding-question.ts:68-82` (agent `client.query`) | `channel-kinds.ts:3`; 45010 `validation.rs:177` |
+| deck | 9, 40002, 40008 | `#h`, ids | `deck/src/work-threads.ts:170,189` | `src/features/relay/channel-activity.ts:5` |
+| enrich | 0 | authors | `enrich/src/team-sync.ts:38`, `message-links.ts:61` | profile, `validation.rs:70` |
+| enrich | 30315 | `#d` `enrichlayer.enrich/lookups`, `lookup:<key>` | `enrich/src/team-sync.ts:62,81` | `validation.rs:151` (reads return only what was ever accepted) |
+| hub | 30315 | `#d` `enrichlayer.hub/status`, `not-people` | `hub/src/report.ts:300,325`, `team-status-view.ts:142-143` | `validation.rs:151` |
+| hub | 13534, 13535, 39002 | authors (relay authorities) | `hub/src/report.ts:302,321`, `team-status-view.ts:144` | 13534 `src/features/communities/roster.ts`, 13535 `src/features/relay/identity-archives.ts`, 39002 relay-signed (unverified where) |
+| hub | 0, 10100, 30177 | authors, `#d` | `hub/src/report.ts:316-318`, `team-status-view.ts:147-148` | 0 `validation.rs:70`, 10100 `src/features/relay/live.ts`, 30177 `validation.rs:146` |
+| hub | 30350 | own author | `hub/src/status-reporter.ts:125` (`hub/src/mobile.ts:16`) | not in block/buzz-app (Buzz mobile's push lease): unverified |
+| linear | 1618 | `#r` | `linear/src/issue-work.ts:90` | `src/features/repos/destinations.ts` |
+| linear | 9, 40002 | `#h`, `search` | `linear/src/issue-work.ts:92,105` | `channel-kinds.ts:3`; `search` `events.ts` |
+| review | 1618, 1619, 1630-1633 | ids, `#p`, `#e`, `#E` | `review/src/discovery.ts:28-396` (`constants.ts:17`) | `src/features/repos/destinations.ts` |
+| review | 1, 9, 40002, 40008 | `#e`, `#h`, `#t` | `review/src/discovery.ts`, `workspace.ts:108-128`, `conversation.ts:282-312` | 9/40002/40008 `channel-kinds.ts:3`; kind 1 not a Buzz channel kind (legacy notes) |
+| review | 45010 | `#h`, `#type`, `artifact: "current"`, authors | `review/src/relay-hooks.ts:28-66` | `validation.rs:177` |
+| review | 40003 | `#e` | `review/src/provider-link.ts:54` | `channel-kinds.ts:3` |
+| standups | 9, 40002, 40003, 5 | `#h`, authors, since | `standups/src/roster.ts:76`, `review-page.ts:178`, `own-posts.ts:177`, `today-panel.ts:146`, `sidebar.ts:144` | `channel-kinds.ts:3` |
+
+## 3. Buzz services and methods
+
+`inject` (each `src/index.ts`): alerts `react conversation relay pages navigation`; annotations `react relay
+conversation`; coding `react relay conversation agents panels navigation`; deck `react pages panels host navigation
+relay conversation`; enrich `react pages panels host relay agents conversation navigation`; hub `react pages host`
+(`hub/src/apply.ts:20`, the rest through `reflect.get`, `hub/src/runtime.ts:35`); linear `react pages panels host relay
+agents navigation conversation settingsCards`; provision `react pages navigation`; review `react pages relay host panels
+navigation conversation`; standups `react conversation pages relay navigation host panels settingsCards`; unfurl
+`react conversation host navigation relay settingsCards`.
+
+| Service | Members used | Plugins | Buzz (v1.0.19) |
+| --- | --- | --- | --- |
+| relay | `snapshot`, `subscribe` | alerts annotations coding deck enrich linear review standups; hub and unfurl through their own wrappers (`hub/src/buzz-services.ts:20`, `unfurl/src/host.ts:121`) | `src/features/relay/service.ts:63-64`, provided :606 |
+| session (relay snapshot) | `viewer` | alerts coding deck enrich hub linear review standups | `src/features/relay/session.ts:3368` (object :3350) |
+| session | `read`, `readRemote`, `observe`, `thread` | read: alerts annotations coding deck enrich hub linear review standups; readRemote: coding enrich hub review; observe: coding hub review; thread: coding | `session.ts:4185`, `:4160`, `:4341`, `:3966` |
+| session | `scope`, `relayAuthor`, `workflowAuthority`, `channelLifecycle` | scope: hub review standups; the rest: hub | `session.ts:3385`, `:3369`, `:3382`, `:4121` |
+| session | `subscribeIncoming` | alerts standups | `session.ts:3413` |
+| session | `media(url, size?)` | coding hub review standups | `session.ts:4149` |
+| session | `profiles.ensure/snapshot/subscribe` | alerts coding hub standups | `session.ts:4100` |
+| session | `channels.list/get/resolve/ensure/ensureList/subscribeList/window/subscribeWindow` | alerts coding hub linear review standups unfurl | `session.ts:4098`; type `src/features/relay/contracts.ts:337-472` |
+| session | `directMessages.open` | linear | `session.ts:3581` |
+| session | `agentChoices.snapshot/subscribe` | coding | `session.ts:4104` |
+| session | `artifacts.sync/follow` | coding review | `session.ts:4251` |
+| session | `messages.send/reply/edit` | send: hub standups; reply: alerts annotations coding; edit: standups | `session.ts:3778`; `src/features/relay/messages.ts:634`, `:817`, `:874` |
+| session | `outbox.send/snapshot/subscribe/observeSend/supports` | coding enrich hub review standups | `src/features/relay/outbox.ts:102`, `:77`, `:78`, `:81`, `:82` (impl :1443); `session.ts:4152` |
+| session | `outbox.dismiss` | hub (`hub/src/report.ts:247`, untyped cast) | `outbox.ts:164`, impl :1728 |
+| agent tool client | `publish`, `query`, `pubkey`, `signal`; ToolContext | coding | `src/buzz-mcp/client.ts:225` (publish), context :263 (from `shared/standard/host.ts` comments) |
+| conversation | `registerMessage` | alerts annotations coding deck review | `src/features/conversation/service.tsx:114`, provided :323 |
+| conversation | `registerAccessory`, `registerTool` | accessory: coding enrich review; tool: coding | `service.tsx:119`, `:121` |
+| conversation | `registerInline`, `registerLink`, `registerLinkPreview` | inline: linear; link: enrich unfurl; preview: unfurl | `service.tsx:131`, `:133`, `:136` |
+| conversation | `publish` | linear | `service.tsx:160` |
+| conversation | `ui.Markdown`, `ui.SmallCard`, `ui.Workspace` | Markdown: standups; SmallCard: unfurl; Workspace: alerts linear standups | `service.tsx:176`, `:198`, `:209` (Workspace is optional) |
+| pages | `register`; `snapshot`, `subscribe` | register: alerts deck enrich hub linear provision review standups; snapshot/subscribe: deck | `src/features/pages/service.ts:163`, `:93`, `:94`, provided :205 |
+| panels | `register`, `resolve`, `subscribe`, `requestOpen`, `ui.Workspace` | register: coding deck enrich linear; requestOpen: deck enrich linear review standups; resolve: deck review; subscribe: deck; ui: enrich linear | `src/features/panels/service.ts:188`, `:189`, `:191`, `:194`, `:183`, provided :217 |
+| navigation | `open`, `snapshot` | open: alerts coding deck hub linear provision standups; snapshot: enrich | `src/features/navigation/controller.ts:93`, `:91`; provided `src/features/navigation/service.ts:94` |
+| host | `request` | deck enrich hub linear review unfurl | `src/features/host/service.ts:409`, provided :582 |
+| host | `requestBytes`, `readPage` | unfurl | `host/service.ts:426`, `:434` |
+| host | `runCommand` | deck hub (`uname -m`) standups | `host/service.ts:327` |
+| host | `spawn` | deck hub (`apply-updates`) linear review | `host/service.ts:330` |
+| host | `resolveDirectory` | review | `host/service.ts:397` |
+| host | `writeClipboardText` | enrich | `host/service.ts:462` |
+| agents | `addTool` | coding enrich hub linear | `src/features/agents/service.ts:2544`, provided :1040 |
+| agents | `addInstructions` | coding enrich linear | `agents/service.ts:2631` |
+| agents | `snapshot`, `subscribe` | linear | `agents/service.ts:3139`, `:2085` |
+| agents | `types` | provision (`reflect.get("agents")`, not injected) | `agents/service.ts:1116` |
+| settingsCards | `register` | linear standups unfurl | `src/features/settings/service.ts:39`, provided :55 |
+| notifications | `register` | hub (`hub/src/reminders.ts:14`) | `src/features/notifications/service.ts:57`, provided :150 |
+| sidebarSections | `registerCard` (`reflect.get`) | standups (`standups/src/sidebar.ts:58`) | `src/features/channel-navigation/sidebar-sections-service.ts:137`, provided :195 |
+| pluginInstaller | `requestInstall`, `getInstallationStatus`, `getInstallationSource`, `subscribeInstallationStatus`, `sources`, `updates.refresh/subscribe` (`reflect.get`) | hub | `src/plugins/installer.ts:69`, `:80`, `:91`, `:102`, `:67`, `:109`; provided :876 |
+| communityReader | `snapshot` (`reflect.get`) | provision (`provision/src/apply.ts:72`) | `src/app/services.ts:182` |
+| ui | `Button`, `Input`, `Field`, `Switch`, `Dialog`, `Menu` (`reflect.get("ui")`) | Button: enrich hub linear standups unfurl; Field: enrich linear; Input, Dialog: enrich; Switch: linear; Menu: hub | `src/features/plugin-ui/service.tsx:382-398`; provided `src/app/services.ts:201` |
+| ui | `Workspace`, `Markdown`, `SmallCard` read from the `ui` object | enrich standups unfurl | not in `plugin-ui/service.tsx` controls at v1.0.19: the plugins fall back to `conversation.ui` / `panels.ui` (unverified for each call) |
+
+## 4. Buzz internals plugins lean on (not API)
+
+Buzz's guide: "Rely only on the `core` roles in `src/shared/design-system/tokens/registry.ts`; other custom
+properties, classes and `data-*` attributes are internal" (`docs/plugin-authoring-guide.md:367`). Any of these can
+change in any release without notice.
+
+| What | Plugin and file | Where Buzz has it (v1.0.19) |
+| --- | --- | --- |
+| `[data-message-id]`, `[data-channel-timeline]`, `[data-message-action-anchor]` | annotations `src/selection.ts:121-130` | `src/bundled/channels/ChannelBody.tsx`, `src/features/messages/ChannelTimeline.tsx`, `src/features/messages/MessageRow.tsx` |
+| `:scope > [data-line]` inside a code block | annotations `src/selection.ts:44` | not found in `src/` at v1.0.19 (unverified: may come from a rendering library) |
+| `[data-panel-dock]` | coding `src/message-links.ts:36` | `src/app/App.tsx`, `src/app/focus-navigation.ts` |
+| `[data-panel-resize]` (hidden) | linear `src/styles.ts:159` | `src/bundled/channels/Channels.module.css` |
+| `data-sidebar-group-icon` (worn) | linear `src/for-you-card.ts:216` | `src/bundled/channels/SidebarGroupIcon.tsx`, `Channels.module.css` |
+| class `buzz-button`, `data-button-shape` (worn) | hub `src/controls.ts:6`; enrich styles name `.buzz-button` in comments (`src/styles.ts:44-74`) | `src/shared/design-system/styles/components.css`, `src/shared/design-system/ui/Button.tsx` |
+| `.dark`, `[data-color-mode="dark"]` | enrich `src/styles.ts:233` | `src/app/AppearanceSettings.tsx` |
+| root font size via `getComputedStyle(document.documentElement)` | deck `src/work-threads.ts:33` | the page's root style |
+| `window.__TAURI__.app.getVersion` / `__TAURI_INTERNALS__.invoke("plugin:app\|version")` | hub `src/buzz-versions.ts:9-24` (Buzz version for silent updates) | `src-tauri/capabilities/default.json:285` (`core:app:allow-version`) |
+| `__TAURI_INTERNALS__.invoke("app_agent_list" / "app_agent_create" / "app_agent_set_type")` | provision `src/native.ts:6-13` | `src-tauri/src/app_agents.rs:719`, `:729`, `:927`; allowed in `src-tauri/build.rs:293-302` |
+| Custom properties beyond `shared/buzz-core-tokens.json` | 74 distinct, in alerts annotations coding deck hub linear provision review standups unfurl (each listed under `tokens` in `shared/buzz-standards-baseline.json`) | Defined in `src/shared/design-system/**` and `src/**/*.css`; 21 of them are defined nowhere in Buzz at v1.0.19 and only their fallbacks apply (for example `--main`, `--ring`, `--background`, `--muted-foreground`, `--radius-full`) |
+| `buzz://plugin?id=…&page=…&route.<key>=…` links | review `src/discovery.ts:272`, deck `src/work-threads.ts:228,308` | `src/features/navigation/buzz-links.ts`, `deep-links.ts` |
+| `buzz://message/?channel=…&id=…&thread=…` links | coding `src/message-links.ts:19` | `src/features/navigation/buzz-links.ts` |
+| `buzz-media:` URLs | coding `src/capture.ts:178` | `src/features/messages/attachment-source.ts` |
+| buzzodz command `plugin managed --apply` | hub `updater.sh` (run by `src/silent-updates.ts:189`) | `crates/plugin-manager/src/main.rs:170` |
+| buzzodz output `Updated\|Installed <name> (<id>) at <rev>` | hub `src/approve.ts:434` (`parseApplyOutput`) | `main.rs:363-371` |
+| buzzodz output `<id>  installed, current` / `installed, update available` / `installed from another source` / `not installed` | hub `src/approve.ts:436`, `src/silent-updates.ts:329` | `main.rs:375-378`, printed :398 |
+| buzzodz stderr `Could not apply managed plugin <id>: <reason>` | hub `src/approve.ts:438` | `crates/plugin-manager/src/automatic.rs:149` |
+| `BUZZ_MANAGED_PLUGINS` (policy path override) | hub `updater.sh` line 10 | `main.rs:43` |
+| Policy file `managed-plugins.json` and `.sig` in `~/Library/Application Support/xyz.block.buzz.desktop/` | hub `updater.sh` line 1, 9 | `crates/plugin-manager/src/managed.rs:22`, app data names `crates/plugin-manager/src/lib.rs:1377-1382` |
+| Policy signature domain `buzz-managed-plugins-v2`; build signer `BUZZ_BUILD_MANAGED_PLUGINS_SIGNER` | hub `src/silent-constants.ts:20`; `.github/workflows/buzzodz.yml` | `lib.rs:1219`; `managed.rs:27` |
+| Policy entry states and repository (`ManagedState::Other`, "installed from another source") | `scripts/managed-policy.mjs` (`policyProblems`), EL Hub catalog | `main.rs:375-378`; `crates/plugin-manager/src/managed.rs` |
+
+No plugin opens Buzz's IndexedDB or reads Buzz's localStorage. `buzz-outbox-v2` (`src/features/relay/outbox-storage.ts:7`)
+is read only by the postmortem skill, from a copy.
+
+## 5. Limits that can hurt
+
+| Limit | Value at v1.0.19 | Where | Who is near it |
+| --- | --- | --- | --- |
+| Outstanding outbox operations | 256; every send refused beyond it | `src/features/relay/outbox.ts:324` (`MAX_PENDING`), check :1272 | every plugin that sends; hub and enrich leave refused 30315 events (#1-5) |
+| Outbox input size | 32 KiB for the whole input (kind, content, tags) | `src/features/relay/budget.ts:1`, `outbox.ts:1269` | enrich (`TEAM_EVENT_MAX_BYTES` 30,000, `enrich/src/team.ts:31`), coding 45010 (#6), review bundle verdicts (textarea `maxLength` 60,000, `review/src/decisions.ts`) |
+| Message content | 32 KiB, not blank, one `h` tag | `src-tauri/src/relay/validation.rs:15`, :280 | all kind 9 / 40003 senders |
+| Kind 9 references | none, one `reply`, or `root` + different `reply`; e tags are 4 items with empty relay | `validation.rs:333-343` | review (#16-21) |
+| Kind 40003 tags | h, e, emoji, client-id, imeta, thread-title; one 2-item e; content trimmed | `validation.rs:305-323` | standups (Buzz builds), coding (#9) |
+| Status (30315) | d `general`, at most 3 tags, 100 UTF-16 units, no newline, at most 300 s in the future | `validation.rs:574-643`, :21, :23 | hub, enrich (#1-5) |
+| Artifact (45010) content | 256 KiB; signed event 512 KiB - 16 | `validation.rs:177-183`; `crates/agent-controller/src/app_agent.rs:34-36` | coding (outbox caps it lower, at 32 KiB) |
+| Declared process and command | program at most 80 bytes; at most 16 arguments, each at most 1024 bytes, no NUL | `crates/plugin-manager/src/lib.rs:312-322` (`valid_program`) | hub `updater.sh` is 998 bytes as one `sh -c` argument (`hub/test/silent-updates.test.mjs:387`) |
+| Silent updates need Buzz | 1.0.14 or later, macOS, and a `buzzodz-v<version>` release (else the newest older one) | hub `src/silent-constants.ts` (`MIN_BUZZ`), `src/silent-updates.ts:148-175` | everyone on a Buzz newer than the newest buzzodz build |
+
+## 6. Buzz features that overlap ours (for the release check)
+
+Bundled at v1.0.19 (`src/bundled/`): `link-previews` and `links` (unfurl; Buzz's link previews already replaced
+el-unfurl's page cards), `github` (names GitHub links in messages), `repos`, `changesets` and `diffs` (review: kinds
+1618-1633), `reminders` and `scheduled` (standups, EL Hub reminders), `agent-activity` (deck). Overlap noted, not
+assessed.
