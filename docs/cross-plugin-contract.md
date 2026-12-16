@@ -40,21 +40,6 @@ Dispatched on `window` with `CustomEvent`; each listener is removed when its plu
 | `Symbol.for("enrichlayer.linear.team-keys.v1")` | Linear, once it has read them with the person's Linear key | Standups | `{ workspace, keys }`: the Linear workspace's name as its issue links spell it and its teams' keys, never the Linear key. Standups links the issue keys typed in a standup card with them (Buzz offers a plugin's own card to no inline renderer, so Linear cannot). Added on the owner's decision (2026-12-07), after the rule against new handoffs |
 | `Symbol.for("enrichlayer.standups.claims.v1")` | Standups | Linear | whether Standups shows a message itself, so Linear adds no previews to it |
 
-## Attributes on Buzz's root element
-
-| Attribute | Set by | Read by | Meaning |
-|---|---|---|---|
-| `data-el-buzz-theme-status` on `<html>` | el-buzz-theme (`el-buzz-theme/src/constants.ts`) | EL Hub (readiness row), and the stylesheets of Linear and Standups | whether the theme is active |
-
-Rule `host-dom` counts reading Buzz's root element (`observe(document.documentElement)`, its `dataset` or
-`classList`); reading this attribute by name (`getAttribute("data-el-buzz-theme-status")`) is allowed.
-
-## Markup one plugin reads from another
-
-| Marker | Drawn by | Read by | Meaning |
-|---|---|---|---|
-| `code[data-el-buzz-syntax]` | el-buzz-theme's code-block renderer | Annotations (`annotations/src/selection.ts`) | a code block's language, for the selected lines |
-
 ## Panels one plugin opens with another's props
 
 | Panel | Registered by | Resolved by | Props outside Buzz's panel contract |

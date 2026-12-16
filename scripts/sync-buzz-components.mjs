@@ -25,7 +25,7 @@ import { VERSION_BEGIN, VERSION_END, VERSION_KEY_PREFIX, versionBlock } from "./
 
 export { LATEST_BEGIN, LATEST_END, VERSION_BEGIN, VERSION_END, VERSION_KEY_PREFIX, latestBlock, versionBlock };
 
-export const PLUGINS = ["alerts", "annotations", "coding", "deck", "el-buzz-theme", "enrich", "hub", "linear", "provision", "review", "standups", "unfurl"];
+export const PLUGINS = ["alerts", "annotations", "coding", "deck", "enrich", "hub", "linear", "provision", "review", "standups", "unfurl"];
 /**
  * Plugins drawn with Buzz's own CSS variables (AGENTS.md, Design) that embed no shared/buzz-components.css: sync
  * stamps only their version block, which they keep at the top of plugin.js.

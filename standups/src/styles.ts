@@ -103,7 +103,6 @@ ${S} :is(.el-roster,.el-daily-tools,.el-daily,.el-channel-picker,dialog.el-check
 ${S} :is(.el-roster,.el-daily-tools,.el-daily,.el-channel-picker,dialog.el-checkin) button:hover:not(:disabled) { background: var(--affordance-subtle-hover, #f1f1f2) !important; }
 ${S} :is(.el-daily-tools,dialog.el-checkin) button.el-primary { background: var(--affordance-prominent, #0f0f0f) !important; color: var(--text-on-prominent, #fff) !important; }
 ${S} :is(.el-daily-tools,dialog.el-checkin) button.el-primary:hover:not(:disabled) { background: var(--affordance-prominent, #0f0f0f) !important; opacity: .88; }
-${S}:is([data-el-buzz-theme-status=active],[data-el-buzz-theme-status=check]) :is(.el-daily-tools,dialog.el-checkin) button.el-primary { background: var(--component-button-primary-bg, var(--main, var(--accent-9))) !important; color: var(--component-button-primary-fg, var(--accent-contrast, var(--neutral-1, #151715))) !important; }
 ${S} :is(.el-roster,.el-daily-tools,.el-daily,.el-channel-picker,dialog.el-checkin) :is(button,input,select,textarea,a):focus-visible { outline: 2px solid var(--border-focus, #000); outline-offset: 2px; }
 /* Channel choice: a quiet caption and Buzz's pill select, aligned with the roster's column. */
 ${S} .el-channel-picker { display: flex; align-items: center; gap: var(--space-2, .5rem); padding: var(--space-3, .75rem) max(var(--space-4, 1rem), calc((100% - 48rem) / 2)) 0; text-align: start; font-size: var(--text-caption, .75rem); font-weight: var(--type-weight-semibold, 500); color: var(--text-subtle, #525252); }

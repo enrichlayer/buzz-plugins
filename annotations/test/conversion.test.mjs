@@ -613,19 +613,13 @@ test("a code selection anchors to the fence body with line numbers and the signe
   });
 });
 
-test("code blocks without line spans, theme code elements and data-language blocks", async () => {
+test("code blocks without line spans and data-language blocks", async () => {
   const cases = [
     [
       '<pre><code id="c">one\ntwo\nthree</code></pre>',
       "```\none\ntwo\nthree\n```",
       (c) => [c.firstChild, 4, c.firstChild, 7],
       "Selection · code lines 2–2\n\n```\ntwo\n```",
-    ],
-    [
-      '<code id="c" data-el-buzz-syntax="ts"><span data-line>let x = 1;</span><span data-line>x++;</span></code>',
-      "```ts\nlet x = 1;\nx++;\n```",
-      (c) => [c.children[0].firstChild, 4, c.children[1].firstChild, 3],
-      "Selection · ts lines 1–2\n\n```\nx = 1;\nx++\n```",
     ],
     [
       '<pre data-language="py"><code id="c">print(1)</code></pre>',

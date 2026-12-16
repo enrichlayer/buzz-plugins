@@ -89,8 +89,7 @@ Build every plugin to work on its own at runtime too:
   requests, issues and commits for a standup card, which nothing else reaches. Do not move a site's short names or marks into
   the plugin that holds its account: Linear 1.11.0 did, and the owner reversed it the next day (2026-12-07).
 - **Disabling or updating a plugin never changes another's look or behaviour.** Styles are scoped to the plugin's own
-  elements (el-buzz-theme is global by design and nothing may depend on it), and dispose removes only what the
-  plugin added.
+  elements, and dispose removes only what the plugin added.
 - **Shared stylesheets are fine, shipped as copies.** A stylesheet several plugins use lives once in the standard
   (`shared/standard/`, an optional module such as `buzz-components`), is edited only there, and `npm run sync` ships
   a copy into each plugin that lists it. Each plugin embeds its own copy, scoped to its own root

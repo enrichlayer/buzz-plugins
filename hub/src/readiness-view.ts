@@ -1,4 +1,4 @@
-// Readiness (credentials and local services, read from what Operator, Provision, Linear and the theme record) and
+// Readiness (credentials and local services, read from what Operator, Provision and Linear record) and
 // the setup report a person can copy or send to a channel. Both moved from the retired Setup plugin.
 import type { ChangeEvent } from "react";
 import type { Notice } from "./controls";
@@ -14,7 +14,7 @@ const CHECK_CHIP: Readonly<Partial<Record<string, readonly [string, string]>> & 
 export function createReadiness({ hub, store, buzz }: HubApp) {
   const { React, h, validRows } = hub;
   const { useStore } = store;
-  /** Credentials and local services, read from what Operator, Provision, Linear and the theme record. */
+  /** Credentials and local services, read from what Operator, Provision and Linear record. */
   function Readiness() {
     const { statuses } = useStore();
     const [, tick] = React.useState(0);
@@ -26,21 +26,13 @@ export function createReadiness({ hub, store, buzz }: HubApp) {
         globalThis.addEventListener?.("el-readiness-changed", changed);
         globalThis.document?.addEventListener?.("visibilitychange", changed);
         stops.push(() => { globalThis.removeEventListener?.("el-readiness-changed", changed); globalThis.document?.removeEventListener?.("visibilitychange", changed); });
-        const Observer = globalThis.MutationObserver;
-        if (Observer && globalThis.document?.documentElement) {
-          const observer = new Observer(changed);
-          observer.observe(globalThis.document.documentElement, { attributes: true, attributeFilter: ["data-el-buzz-theme-status"] });
-          stops.push(() => observer.disconnect());
-        }
         const off = buzz.getRelay()?.subscribe?.(changed);
         if (typeof off === "function") stops.push(off);
       } catch {}
       return () => stopAll(stops);
     }, []);
     const now = Date.now();
-    let themeStatus: string | null = null;
-    try { themeStatus = globalThis.document?.documentElement?.getAttribute?.("data-el-buzz-theme-status") ?? null; } catch {}
-    const checks = readinessChecks({ statuses, observations: buzz.readObservations(buzz.relayScope()?.scope, now), themeStatus });
+    const checks = readinessChecks({ statuses, observations: buzz.readObservations(buzz.relayScope()?.scope, now) });
     const nextChange = Math.min(...checks.map((c) => c.age?.changesAt ?? Infinity));
     React.useEffect(() => {
       if (!Number.isFinite(nextChange)) return undefined;

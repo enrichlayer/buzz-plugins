@@ -19,7 +19,6 @@ export const SELF_ID = "enrichlayer.hub";
 
 export const CATALOG: CatalogEntry[] = [
   team(SELF_ID, "EL Hub", "Install and update the team plugins, check readiness and see team status.", "hub", true),
-  team("enrichlayer.el-buzz-theme", "Enrich Layer theme", "Customize Buzz colors, icons and code display.", "el-buzz-theme", true),
   team("enrichlayer.linear", "Linear", "Preview issues and move cards using your Linear key.", "linear", true),
   team("enrichlayer.annotations", "Annotations", "Reply to a selected passage or lines of code.", "annotations", true),
   team("enrichlayer.coding", "Coding controls", "Answer agent questions and review requests in a thread.", "coding", true),
@@ -41,6 +40,7 @@ export const RETIRED: RetiredPlugin[] = [
   { id: "enrichlayer.setup", name: "Vertical Int Setup", reason: "EL Hub does everything it did." },
   { id: "el.hub", name: "EL Hub (old version)", reason: "Replaced by EL Hub from github.com/enrichlayer/buzz-plugins." },
   { id: "enrichlayer.linear-web", name: "Linear (web)", reason: "Parked: the embedded linear.app view cannot use password managers or passkeys. Use the Linear plugin." },
+  { id: "enrichlayer.el-buzz-theme", name: "Enrich Layer theme", reason: "Parked: the team uses Buzz's own appearance." },
 ];
 
 export const PLUGIN_ID = SELF_ID;

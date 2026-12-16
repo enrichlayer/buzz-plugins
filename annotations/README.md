@@ -16,8 +16,7 @@ comment.
 
 Before sending, the plugin reads the message again from the relay and checks that the selected text is still in it,
 in one place only. If the message has changed, it asks you to select the text again. A selection inside a code block is
-anchored to that block and its line numbers instead of the text around it. This works on Buzz's own code blocks and,
-when el-buzz-theme is on, on the theme's; Annotations needs no other plugin.
+anchored to that block and its line numbers instead of the text around it. Annotations needs no other plugin.
 
 In the thread, an annotation card shows the quote, the comment and an **Open source message** button that opens the
 message the text came from.

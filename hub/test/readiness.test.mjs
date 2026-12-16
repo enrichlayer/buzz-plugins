@@ -37,18 +37,16 @@ test("readiness checks follow installed plugins and recorded results", () => {
   const installed = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   const machine = parseObservation(JSON.stringify({ state: "attention", summary: "gh not signed in", checkedAt: NOW - H, checkId: "gh" }), NOW);
   const roles = parseObservation(JSON.stringify({ state: "ready", summary: "All roles", checkedAt: NOW - 30 * H }), NOW);
-  const checks = readinessChecks({ statuses: installed, observations: { machine, roles }, themeStatus: "active" });
-  assert.deepEqual(checks.map((c) => [c.id, c.state]), [["deck", "attention"], ["linear", "unknown"], ["provision", "stale"], ["theme", "ready"]]);
+  const checks = readinessChecks({ statuses: installed, observations: { machine, roles } });
+  assert.deepEqual(checks.map((c) => [c.id, c.state]), [["deck", "attention"], ["linear", "unknown"], ["provision", "stale"]]);
   assert.deepEqual(checks[0].target, { pluginId: "enrichlayer.deck", pageId: "operator", params: { topic: "setup-health", finding: "gh" } });
-  assert.deepEqual(checks[3].target, { settings: "enrichlayer.el-buzz-theme/el-buzz-theme" });
   assert.equal(readinessSummary(checks), "2 need attention");
 
-  const none = readinessChecks({ statuses: { "enrichlayer.deck": "absent", "enrichlayer.linear": "absent", "enrichlayer.provision": "absent", "enrichlayer.el-buzz-theme": "absent" } });
+  const none = readinessChecks({ statuses: { "enrichlayer.deck": "absent", "enrichlayer.linear": "absent", "enrichlayer.provision": "absent" } });
   assert.deepEqual(none, []);
   assert.equal(readinessSummary(none), "Nothing to check");
   const unknown = readinessChecks({ statuses: { ...installed, "enrichlayer.deck": "absent", "enrichlayer.provision": "absent" } });
-  assert.equal(readinessSummary(unknown), "2 to check");
-  assert.equal(readinessChecks({ statuses: installed, themeStatus: "check" }).find((c) => c.id === "theme").state, "attention");
+  assert.equal(readinessSummary(unknown), "1 to check");
 });
 
 test("community host comes from the scope only", () => {

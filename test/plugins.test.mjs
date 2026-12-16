@@ -40,7 +40,6 @@ const grants = {
   standups: {"commands": [{"id": "standup-roster", "program": "enrichlayer-standups", "args": [], "maxOutputBytes": 65536}]},
   annotations: undefined,
   coding: undefined,
-  "el-buzz-theme": undefined,
   linear: {
     networkOrigins: ["https://api.linear.app"],
     processes: [{ id: "linear-credentials", program: "enrichlayer-linear-credentials" }],
@@ -89,7 +88,6 @@ for (const [folder, host] of Object.entries(grants)) {
 
 // One name per plugin: the manifest, Hub's catalog and the README all use the same short name.
 const NAMES = {
-  "el-buzz-theme": "Enrich Layer theme",
   deck: "Operator",
   review: "Reviews",
   coding: "Coding controls",

@@ -50,7 +50,6 @@ export function createBuzzServices({ ctx }: HubRuntime) {
     }
   };
   const checkDestination = (t: ReadinessTarget): HubOpenTarget => {
-    if ("settings" in t) return { kind: "settings", section: t.settings };
     const s = relayScope();
     return t.params && s
       ? { kind: "plugin", pluginId: t.pluginId, pageId: t.pageId, params: t.params, scope: { communityOrigin: s.scope.slice(0, -(s.viewer.length + 1)), viewer: s.viewer } }
