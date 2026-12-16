@@ -3,17 +3,19 @@ import { IMAGE_CACHE_NAME } from "./constants";
 import { createCards, type CardClose } from "./cards";
 import { createHiddenCards } from "./hidden";
 import {
-  buttonUi, hasLinkRenderers, linkPreviews, navigationService, relayService, settingsCardsService, switchUi,
+  buttonUi, hasLinkRenderers, linkPreviews, navigationService, relayService, settingsCardsService, switchUi, type UnfurlHost,
 } from "./host";
 import { openImageCache } from "./image-cache";
+import { normalisePageUrl, previewsPage, siteKey } from "./links";
 import { createRuntime } from "./runtime";
-import { createPostStore } from "./store";
+import { builtInSiteIconHost } from "./site-icons";
+import { createPageStore, createPostStore, createSiteIconStore } from "./store";
 import { localStorageOrUndefined } from "./standard/storage";
 import { createQuietChannels, relayScope } from "./quiet";
 import { createQuietSettings } from "./settings-card";
 import { createShortLinkText, shortLink } from "./short-links";
 import { CARD_CSS, CLOSE_CSS, LINK_CSS, SETTINGS_CSS } from "./styles";
-import type { StoreStorage } from "./types";
+import type { ImageOwner, StoreStorage } from "./types";
 import { postId } from "./x";
 
 /** Defined by plugin.js's generated version block (VERSIONING.md), which the build puts above this code. */
@@ -34,17 +36,26 @@ export function apply(ctx: Context): void {
       // No Cache API.
     }
   }
-  const store = createPostStore({ storage, imageCache, now });
-  // Page cards are Buzz's own now (bundled Link previews): what versions up to 1.7 stored for theirs is dropped. Their
-  // images leave the Cache API with reconcile() below, which removes what no stored post shows.
-  try {
-    for (const key of ["enrichlayer.unfurl.pages.v1", "enrichlayer.unfurl.icons.v1"]) localStorageOrUndefined()?.removeItem(key);
-  } catch {
-    // Storage is blocked: nothing was stored.
+  const owners: ImageOwner[] = [];
+  const store = createPostStore({ storage, imageCache, now, peers: owners });
+  const pages = createPageStore({ storage, imageCache, now, peers: owners });
+  const siteIcons = createSiteIconStore({ storage, imageCache, now, peers: owners });
+  owners.push(store, pages, siteIcons);
+  // Pages stored by v12 and earlier kept their own icon: it becomes their host's, unless the host has one or a built-in mark.
+  let pagesMoved = false;
+  for (const [key, record] of pages.posts) {
+    if (!record.icon) continue;
+    const origin = siteKey(key);
+    if (origin && !builtInSiteIconHost(new URL(key).hostname) && !siteIcons.posts.get(origin)?.icon) {
+      siteIcons.set(origin, { url: origin, icon: { ...record.icon }, checkedAt: record.checkedAt });
+    }
+    delete record.icon;
+    pagesMoved = true;
   }
+  if (pagesMoved) pages.save();
   // A cache recorded over the budget (an older version's, or any other) is trimmed at start, least recently viewed first.
   store.enforceImageCap();
-  const runtime = createRuntime({ ctx, now, imageCache, store, owners: [store] });
+  const runtime = createRuntime({ ctx, now, imageCache, store, pages, siteIcons, owners });
   store.reconcile().catch(() => {});
 
   if (typeof document !== "undefined") {
@@ -54,8 +65,9 @@ export function apply(ctx: Context): void {
     ctx.effect?.(() => () => sheet.remove());
   }
 
-  const { PostCard } = createCards({ createElement, useEffect, useRef, useState }, runtime, buttonUi(ctx));
+  const { PostCard, PageCard } = createCards({ createElement, useEffect, useRef, useState }, runtime, buttonUi(ctx));
   const h = createElement;
+  const host: UnfurlHost = ctx.host;
 
   const windowEvents = typeof globalThis.window?.addEventListener === "function" ? globalThis.window : null;
   // Channels the person (or the team default) made quiet: no card there, so nothing is fetched for it either.
@@ -97,8 +109,24 @@ export function apply(ctx: Context): void {
     return { isHidden, close };
   };
 
-  // X posts go before the default order (0), where a plugin such as Linear draws its own cards, and before Buzz's
-  // own web page cards (bundled Link previews, order 100), which draw every other public page.
+  // A catch-all behind every other preview: Buzz draws one card per link, the lowest order winning, so X
+  // posts (-10) and any plugin at the default order (0), such as Linear issues, keep their own cards.
+  // Buzz 1.0.11 and later have host.readPage; without it there is no generic card.
+  if (typeof host?.readPage === "function") {
+    linkPreviews(ctx).registerLinkPreview({
+      id: "pages",
+      title: "Web pages",
+      order: 100,
+      matches: previewsPage,
+      component({ url, open, messageId, dismiss }) {
+        const quietHere = useQuiet();
+        const { isHidden, close } = useClose(url, messageId, dismiss);
+        const pageKey = previewsPage(url) ? normalisePageUrl(url) : null;
+        return pageKey && !quietHere && !isHidden ? h(PageCard, { key: pageKey, pageKey, url, open, close }) : null;
+      },
+    });
+  }
+
   linkPreviews(ctx).registerLinkPreview({
     id: "twitter",
     title: "X posts",

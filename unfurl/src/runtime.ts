@@ -1,13 +1,20 @@
-// What the cards read and fetch, for one apply(): X posts, refreshed at most once a day, and
+// What the cards read and fetch, for one apply(): posts, pages and site icons, refreshed at most once a day, and
 // image bytes held only while something uses them. Made once per apply(), after the stores; see apply.ts.
 import type { Context } from "@buzz/author";
-import { FAILURE_RETRY_MS, IMAGE_SIDE, IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_REDIRECTS } from "./constants";
-import { readsBytes, type UnfurlHost } from "./host";
+import {
+  FAILURE_RETRY_MS, HANDOVER_MS, ICON_BYTES, ICON_SIDE, IMAGE_SIDE, IMAGE_TYPES, MAX_ICON_PIXELS, MAX_IMAGE_BYTES,
+  MAX_IMAGE_PIXELS, MAX_REDIRECTS, MAX_SITE_ICONS, PAGE_IMAGE_BYTES, SITE_ICON_PATHS,
+} from "./constants";
+import { readsBytes, readsPages, type UnfurlHost } from "./host";
 import { settleWithin } from "./image-cache";
 import { downscaleImage, imageFits, imageSize } from "./images";
-import { publicUrl } from "./links";
+import { publicUrl, siteKey, youtubeId } from "./links";
+import { fetchPage, fetchVideoPage } from "./pages";
+import { builtInSiteIconHost } from "./site-icons";
 import type { HostByteResponse } from "./standard/host";
-import type { ImageCache, ImageOwner, Missing, PostEntry, PostRecord, RecordStore } from "./types";
+import type {
+  ImageBox, ImageCache, ImageOwner, MediaItem, Missing, PageEntry, PageRecord, PostEntry, PostRecord, RecordStore, SiteIconEntry,
+} from "./types";
 import { fetchMedia, fetchPost } from "./x";
 
 /** A card's claim on an image's bytes, shared with every other current holder, until `release()`. */
@@ -18,12 +25,14 @@ type Held = { pending: Promise<Blob | null>; holders: number };
 
 /** What a post card can paint: a stored post, that it is missing, or nothing yet. */
 export type PostView = PostEntry | Missing | undefined;
+/** What a page card can paint: a stored page, that it is missing, or nothing yet. */
+export type PageView = PageEntry | Missing | undefined;
 
 /**
  * One kind of card's state: its stored records, its recent failures (retried after the time kept, in ms, and only
  * in memory) and its refreshes in flight, each by key.
  */
-type CardRecords<R extends PostEntry> = {
+type CardRecords<R extends PostEntry | PageEntry> = {
   records: RecordStore<R>;
   failures: Map<string, number>;
   inflight: Map<string, Promise<R | Missing | undefined>>;
@@ -35,25 +44,40 @@ export interface RuntimeOptions {
   now: () => number;
   imageCache: ImageCache | null;
   store: RecordStore<PostEntry>;
+  pages: RecordStore<PageEntry>;
+  siteIcons: RecordStore<SiteIconEntry>;
   /** Every store sharing the image cache. */
   owners: readonly ImageOwner[];
 }
 
 export interface Runtime {
   imageCache: ImageCache | null;
+  siteIcons: RecordStore<SiteIconEntry>;
+  /** Blob URLs of the site icons shown this session, by URL (see apply). */
+  sessionIcons: Map<string, string>;
   /** Image bytes in use now, by URL (see apply). */
   held: Map<string, Held>;
   readPost(id: string): PostView;
   refreshPost(id: string): Promise<PostView> | null | undefined;
-  holdImage(src: string): Hold;
+  readStoredPage(key: string): PageView;
+  refreshPage(key: string): Promise<PageView> | null | undefined;
+  rememberIcon(src: string, blob: Blob): void;
+  holdImage(src: string, maxBytes?: number, persist?: boolean): Hold;
 }
 
-export function createRuntime({ ctx, now, imageCache, store, owners }: RuntimeOptions): Runtime {
+export function createRuntime({ ctx, now, imageCache, store, pages, siteIcons, owners }: RuntimeOptions): Runtime {
   /** Buzz's host as unfurl reads it, read when used as `ctx.host` was. */
   const host = (): UnfurlHost => ctx.host;
-  const postCards: CardRecords<PostEntry> = { records: store, failures: new Map(), inflight: new Map() };
+  const siteIconInflight = new Map<string, Promise<void>>();
   /**
-   * Image bytes are held only by what uses them now: a mounted card. Cards
+   * Blob URLs of the site icons shown this session, by URL, so a card for a known host paints its icon in the
+   * first frame. Icons are at most 128 px; at most MAX_SITE_ICONS are kept, the oldest revoked first.
+   */
+  const sessionIcons = new Map<string, string>();
+  const postCards: CardRecords<PostEntry> = { records: store, failures: new Map(), inflight: new Map() };
+  const pageCards: CardRecords<PageEntry> = { records: pages, failures: new Map(), inflight: new Map() };
+  /**
+   * Image bytes are held only by what uses them now: a mounted card, or a page refresh reading them. Cards
    * mounted at the same time share one read; once the last one lets go, nothing in memory keeps the Blob, and
    * the next mount reads it again from the Cache API (or, with the cache off, from its site).
    */
@@ -62,7 +86,7 @@ export function createRuntime({ ctx, now, imageCache, store, owners }: RuntimeOp
   const puts = new Map<string, Promise<void>>();
 
   /** What a card's first render can paint: a stored record (marked most recently used), a recent failure, or undefined. */
-  function readCard<R extends PostEntry>({ records, failures }: CardRecords<R>, key: string): R | Missing | undefined {
+  function readCard<R extends PostEntry | PageEntry>({ records, failures }: CardRecords<R>, key: string): R | Missing | undefined {
     const record = records.get(key);
     if (record) return record;
     const until = failures.get(key);
@@ -75,7 +99,7 @@ export function createRuntime({ ctx, now, imageCache, store, owners }: RuntimeOp
    * Null when no refresh of `key` is due (its stored record is fresh, or with none stored it failed a moment ago),
    * else the refresh in flight, or undefined when there is none.
    */
-  function runningRefresh<R extends PostEntry>(
+  function runningRefresh<R extends PostEntry | PageEntry>(
     { records, failures, inflight }: CardRecords<R>, key: string,
   ): Promise<R | Missing | undefined> | null | undefined {
     const stored = records.posts.get(key);
@@ -89,7 +113,7 @@ export function createRuntime({ ctx, now, imageCache, store, owners }: RuntimeOp
    * A refresh that could not reach its site: the stored record stays shown and waits another day before asking
    * again (undefined: keep the current card); with none stored, the card is missing until FAILURE_RETRY_MS passes.
    */
-  function refreshFailed<R extends PostEntry>(
+  function refreshFailed<R extends PostEntry | PageEntry>(
     { records, failures }: CardRecords<R>, key: string, stored: R | undefined,
   ): Missing | undefined {
     if (stored) {
@@ -134,6 +158,117 @@ export function createRuntime({ ctx, now, imageCache, store, owners }: RuntimeOp
     return request;
   }
 
+  /** What the first render of a page card can paint (see readCard). */
+  function readStoredPage(key: string): PageView {
+    return readCard(pageCards, key);
+  }
+
+  /** Reads a page's fields at most once a day, then its image and icon so the card knows their size before it shows. */
+  function refreshPage(key: string): Promise<PageView> | null | undefined {
+    const running = runningRefresh(pageCards, key);
+    if (running !== undefined) return running;
+    const stored = pages.posts.get(key);
+    // The bytes this refresh reads stay held until the card can take them over (see handOver).
+    const holds: Hold[] = [];
+    let handedOver = false;
+    const read = (src: string, maxBytes: number) => {
+      const hold = holdImage(src, maxBytes, false);
+      holds.push(hold);
+      return hold.pending;
+    };
+    const request = (async (): Promise<PageView> => {
+      try {
+        const reader = host();
+        // Only registered where the host reads pages; a host that lost it fails here, as calling it did.
+        if (!readsPages(reader)) throw new TypeError("host.readPage is not a function");
+        const videoId = youtubeId(key);
+        const fields = videoId === null ? await fetchPage(reader, key) : await fetchVideoPage(reader, key, videoId);
+        if (!fields) {
+          pages.set(key, { url: key, missing: true, checkedAt: now() });
+          return stored && !stored.missing ? undefined : { missing: true };
+        }
+        const video = videoId !== null;
+        const canRead = typeof host().requestBytes === "function";
+        const builtIn = builtInSiteIconHost(new URL(key).hostname) !== null;
+        // Read before the record exists, then cached once it owns it, so no bytes are cached unowned.
+        const [image] = await Promise.all([
+          canRead && fields.image ? read(fields.image, PAGE_IMAGE_BYTES) : null,
+          canRead && !builtIn ? refreshSiteIcon(siteKey(key), fields.icon) : null,
+        ]);
+        const media: MediaItem[] = [];
+        if (image && fields.image) {
+          const box: ImageBox = imageSize(new Uint8Array(await image.slice(0, 64 * 1024).arrayBuffer())) ?? {};
+          media.push({ src: fields.image, alt: "", video, ...box });
+        }
+        const record: PageRecord = {
+          url: key, title: fields.title, description: fields.description, siteName: fields.siteName, video, media,
+          checkedAt: now(),
+        };
+        pages.set(key, record);
+        if (image && fields.image) cacheImage(fields.image, image);
+        handOver(holds, image && fields.image ? [fields.image] : []);
+        handedOver = true;
+        return record;
+      } catch {
+        return refreshFailed(pageCards, key, stored);
+      } finally {
+        pageCards.inflight.delete(key);
+        if (!handedOver) for (const hold of holds) hold.release();
+      }
+    })();
+    pageCards.inflight.set(key, request);
+    return request;
+  }
+
+  /**
+   * Checks a host's icon, shared by every page of the host, unless it was checked within SITE_ICON_REFRESH_MS
+   * (a host with none, within a day): the icon the page declares, then apple-touch-icon.png, then favicon.png,
+   * each downloaded from its site (never the cache, which would only repeat the old answer). When none can be
+   * shown, an icon the host already had stays for another SITE_ICON_REFRESH_MS. Resolves once recorded.
+   */
+  function refreshSiteIcon(origin: string | null, declared: string | null): Promise<void> | null | undefined {
+    const known = origin ? siteIcons.posts.get(origin) : null;
+    if (!origin || known && !siteIcons.stale(known)) return null;
+    if (siteIconInflight.has(origin)) return siteIconInflight.get(origin);
+    const check = (async () => {
+      try {
+        const candidates = new Set([declared, ...SITE_ICON_PATHS.map(path => origin + path.slice(1))]
+          .filter((src): src is string => Boolean(src)));
+        for (const src of candidates) {
+          const blob = await readImage(src, ICON_BYTES, false, true);
+          if (!blob) continue;
+          siteIcons.set(origin, { url: origin, icon: { src }, checkedAt: now() });
+          rememberIcon(src, blob);
+          cacheImage(src, blob);
+          return;
+        }
+        const current = siteIcons.posts.get(origin);
+        siteIcons.set(origin, current?.icon
+          ? { ...current, checkedAt: now() }
+          : { url: origin, missing: true, checkedAt: now() });
+      } finally {
+        siteIconInflight.delete(origin);
+      }
+    })();
+    siteIconInflight.set(origin, check);
+    return check;
+  }
+
+  /** Keeps a blob URL for an icon for the rest of the session (see sessionIcons). */
+  function rememberIcon(src: string, blob: Blob): void {
+    const previous = sessionIcons.get(src);
+    if (previous) URL.revokeObjectURL(previous);
+    sessionIcons.delete(src);
+    sessionIcons.set(src, URL.createObjectURL(blob));
+    while (sessionIcons.size > MAX_SITE_ICONS) {
+      const first = sessionIcons.entries().next();
+      if (first.done) break;
+      const [oldest, url] = first.value;
+      sessionIcons.delete(oldest);
+      URL.revokeObjectURL(url);
+    }
+  }
+
   /** Records cached bytes with the stores that show `src`, or deletes them when none does. */
   function recordImage(src: string, bytes: number): void {
     const holders = owners.filter(owner => owner.ownsImage(src));
@@ -149,11 +284,23 @@ export function createRuntime({ ctx, now, imageCache, store, owners }: RuntimeOp
     puts.set(src, put);
   }
 
+  /**
+   * Lets go of a refresh's bytes once the card it serves can read them without a second download: when every
+   * shown image has reached the Cache API, or, with images not cached, after HANDOVER_MS (the card mounts its
+   * frames as soon as the refresh resolves, and shares the held read meanwhile).
+   */
+  function handOver(holds: readonly Hold[], shown: readonly string[]): void {
+    const release = () => { for (const hold of holds) hold.release(); };
+    const writes = shown.map(src => puts.get(src)).filter(Boolean);
+    if (shown.length && writes.length === shown.length) Promise.allSettled(writes).then(release);
+    else setTimeout(release, shown.length ? HANDOVER_MS : 0);
+  }
+
   /** Holds `src`'s bytes, shared with every other current holder, until `release()`. */
-  function holdImage(src: string): Hold {
+  function holdImage(src: string, maxBytes = MAX_IMAGE_BYTES, persist = true): Hold {
     let entry = held.get(src);
     if (!entry) {
-      entry = { pending: readImage(src), holders: 0 };
+      entry = { pending: readImage(src, maxBytes, persist), holders: 0 };
       held.set(src, entry);
       const current = entry;
       // A failed image is asked for again by the next card that shows it.
@@ -174,25 +321,27 @@ export function createRuntime({ ctx, now, imageCache, store, owners }: RuntimeOp
 
   /**
    * One raster image's bytes: from the image cache, then its site, checking each redirect. Resolves to null
-   * when it cannot be shown.
+   * when it cannot be shown. `persist` false leaves caching to the caller, for bytes read before the record
+   * that owns them exists. `fromSite` skips the cache.
    */
-  function readImage(src: string): Promise<Blob | null> {
-    const maxBytes = MAX_IMAGE_BYTES;
+  function readImage(src: string, maxBytes: number, persist: boolean, fromSite = false): Promise<Blob | null> {
+    const maxPixels = maxBytes === ICON_BYTES ? MAX_ICON_PIXELS : MAX_IMAGE_PIXELS;
+    const maxSide = maxBytes === ICON_BYTES ? ICON_SIDE : IMAGE_SIDE;
     return (async () => {
       await puts.get(src);
-      const cached = imageCache ? await imageCache.match(src).catch(() => null) : null;
+      const cached = imageCache && !fromSite ? await imageCache.match(src).catch(() => null) : null;
       const cachedBytes = cached
         ? new Uint8Array(await settleWithin(cached.arrayBuffer().catch(() => new ArrayBuffer(0)), 1000, new ArrayBuffer(0)))
         : null;
       if (cached && cachedBytes && IMAGE_TYPES.includes(cached.type) && cached.size > 0 && cached.size <= maxBytes &&
-          imageFits(cachedBytes, MAX_IMAGE_PIXELS)) {
+          imageFits(cachedBytes, maxPixels)) {
         // An entry cached at full size before v10 is replaced by its smaller copy.
-        const smaller = await downscaleImage(cached, cachedBytes, IMAGE_SIDE);
+        const smaller = await downscaleImage(cached, cachedBytes, maxSide);
         if (smaller !== cached) {
-          cacheImage(src, smaller);
+          if (persist) cacheImage(src, smaller);
           return smaller;
         }
-        recordImage(src, cached.size);
+        if (persist) recordImage(src, cached.size);
         return cached;
       }
       // A planted or damaged entry is never shown (`cached` came from the image cache).
@@ -201,7 +350,8 @@ export function createRuntime({ ctx, now, imageCache, store, owners }: RuntimeOp
       let image: HostByteResponse;
       for (let hop = 0; ; hop++) {
         const reader = host();
-        // X media is fetched only where the host reads bytes; a host without it fails here, as calling it did.
+        // Pages read images only where the host reads bytes, and X media is fetched only there; a host without it
+        // fails here, as calling it did.
         if (!readsBytes(reader)) throw new TypeError("host.requestBytes is not a function");
         image = await reader.requestBytes({ url, maxBytes, timeoutMs: 10_000 });
         if (image.status < 300 || image.status >= 400 || hop >= MAX_REDIRECTS) break;
@@ -211,13 +361,13 @@ export function createRuntime({ ctx, now, imageCache, store, owners }: RuntimeOp
       }
       const type = image.headers?.["content-type"]?.split(";")[0];
       if (image.status !== 200 || type === undefined || !IMAGE_TYPES.includes(type) || !(image.body instanceof Uint8Array) ||
-          !imageFits(image.body, MAX_IMAGE_PIXELS)) return null;
+          !imageFits(image.body, maxPixels)) return null;
       // Only the smaller copy is kept: in the image cache and behind the blob URL.
-      const blob = await downscaleImage(new Blob([image.body], { type }), image.body, IMAGE_SIDE);
-      cacheImage(src, blob);
+      const blob = await downscaleImage(new Blob([image.body], { type }), image.body, maxSide);
+      if (persist) cacheImage(src, blob);
       return blob;
     })().catch(() => null);
   }
 
-  return { imageCache, held, readPost, refreshPost, holdImage };
+  return { imageCache, siteIcons, sessionIcons, held, readPost, refreshPost, readStoredPage, refreshPage, rememberIcon, holdImage };
 }

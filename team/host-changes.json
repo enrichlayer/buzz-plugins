@@ -14,9 +14,5 @@
   {
     "plugin": "enrichlayer.hub",
     "version": "2.0.0"
-  },
-  {
-    "plugin": "enrichlayer.unfurl",
-    "version": "2.0.0"
   }
 ]

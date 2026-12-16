@@ -5,8 +5,19 @@
 el-unfurl adds optional link previews to Buzz Desktop 1.0.11 and later. A public X or Twitter post link gets a card
 with the post's author, text and up to four small photos or video thumbnails. Media flagged sensitive is skipped.
 
-Every other public link's card is Buzz's own: its bundled **Link previews** plugin draws web pages, at a fixed size.
-el-unfurl draws none, and leaves YouTube links to Buzz's inline label.
+Any other public https link gets a card with the page's title, description and image. Links that look one-time or
+signed (sign-in, magic-link, password-reset, verify or confirm, unsubscribe and invite links, and links with a token,
+code, key, signature, session or cloud-storage signature in the query), and links that redirect to one, get no card,
+so no viewer's client opens them. The source row always shows the link's real host after the page's own site name; a
+long host is cut from its start so its domain stays visible. Common sites (X, YouTube, GitHub, Stack Overflow,
+Wikipedia and others) use icons built into the plugin and are never asked for one. Details are in
+[el-unfurl page cards](../README.md#el-unfurl-page-cards).
+
+A YouTube video (a watch, youtu.be, Shorts, live or embed link) gets a card with its title and description, YouTube as
+its site, and the video's thumbnail full width with a play mark; clicking it opens the video. Buzz reads only the first
+512 KB of a page's head and YouTube's own watch page names its title further in, so el-unfurl reads the same video's
+music.youtube.com page instead, and the thumbnail from i.ytimg.com. The channel's name is in neither, so the card has
+none. The video plays on YouTube: Buzz lets plugins show no web player inside a message.
 
 In every message, some long links read as short names after their site's mark, in the link's own colour:
 
@@ -26,7 +37,7 @@ You can turn the cards off in chosen channels (see Settings). The short names sh
 ## How to use it
 
 In [EL Hub](../README.md#install-el-hub), choose **Optional → el-unfurl → Install**. To install directly from Git,
-use this repository, branch `main`, folder `unfurl`. Review the three HTTPS origins and the public image
+use this repository, branch `main`, folder `unfurl`. Review the three HTTPS origins and the public page and image
 reads, and select **Install plugin**. Each viewer enables the plugin individually.
 
 Already using a local copy? The plugin ID is still `enrichlayer.unfurl`. Follow
@@ -61,7 +72,8 @@ nothing changes for anyone until they switch a channel. A change applies at once
 - `https://publish.x.com`: a post's author and text, by its post ID.
 - `https://cdn.syndication.twimg.com`: the metadata of a post's photos and videos.
 - `https://pbs.twimg.com`: the small photos and video thumbnails a post card shows.
-- `publicImages`: to read a post's photos and video thumbnails.
+- `publicPages`: to read a public page's title, description, image and icon. Buzz fetches the page without cookies.
+- `publicImages`: to read a page's image and its site's icon.
 
 The plugin uses these Buzz services (`inject` in `src/index.ts`):
 
@@ -77,13 +89,16 @@ It also uses Buzz's own switch from its optional `ui` service, where Buzz has it
 ## What it stores and shares
 
 When Buzz displays a post link, this device asks X for the post by its ID; X sees your IP address and the requested
-IDs. Preview content is not part of Buzz's messages or search, and nothing
+IDs. Opening a conversation with any other public link makes Buzz fetch that page's title and image from the site,
+without cookies; the site sees your IP address. Preview content is not part of Buzz's messages or search, and nothing
 is sent anywhere else.
 
 It stays on this device, even after the message is deleted:
 
-- `enrichlayer.unfurl.posts.v1` in Buzz's local storage: post text, up to 200 entries, for up to 30 days after they
-  were last checked. What versions before 2.0.0 stored for web pages and site icons is removed when the plugin starts.
+- `enrichlayer.unfurl.posts.v1` and `enrichlayer.unfurl.pages.v1` in Buzz's local storage: post and page text, up to
+  200 entries each, for up to 30 days after they were last checked.
+- `enrichlayer.unfurl.icons.v1` in local storage: site icons per host, up to 500 hosts and 5 MB, kept until they are
+  the least recently viewed.
 - `enrichlayer.unfurl.media.v1` in the Cache API: image bytes, 100 MB in total, the least recently viewed images
   removed first as new ones arrive.
 - `enrichlayer.unfurl.quiet.v1` in local storage: the channels you switched, per community and person, on this
