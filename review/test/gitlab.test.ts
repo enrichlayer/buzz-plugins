@@ -200,7 +200,8 @@ type Opened = Readonly<Record<string, unknown>>;
 
 /** Applies the plugin to a fake Buzz with `hostValue` as ctx.host, then draws `pick`'s component with `props`. */
 async function draw(hostValue: object, pick: (r: Readonly<{ panels: Registered[]; previews: Registered[]; pages: Registered[]; accessories: Registered[] }>) => Registered,
-  props: Readonly<Record<string, unknown>>, setup: (storage: Storage) => void = () => {}, events: readonly FakeEvent[] = [MESSAGE]) {
+  props: Readonly<Record<string, unknown>>, setup: (storage: Storage) => void = () => {}, events: readonly FakeEvent[] = [MESSAGE],
+  ui?: Readonly<Record<string, unknown>>) {
   const dom = new JSDOM("<!doctype html><html><head></head><body><main></main></body></html>", { url: RELAY + "/" });
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   Object.defineProperty(globalThis, "localStorage", { value: dom.window.localStorage, configurable: true, writable: true });
@@ -218,7 +219,7 @@ async function draw(hostValue: object, pick: (r: Readonly<{ panels: Registered[]
     pages: { register: (page: Registered) => registered.pages.push(page) },
     panels: { register: (panel: Registered) => registered.panels.push(panel), requestOpen: (target: Opened) => { opened.push(target); return true; } },
     navigation: { open: async (target: Opened) => { opened.push(target); return { status: "opened" }; } },
-    conversation: { registerMessage: () => {}, registerAccessory: (accessory: Registered) => registered.accessories.push(accessory), registerLinkPreview: (preview: Registered) => registered.previews.push(preview) },
+    conversation: { ...(ui ? { ui } : {}), registerMessage: () => {}, registerAccessory: (accessory: Registered) => registered.accessories.push(accessory), registerLinkPreview: (preview: Registered) => registered.previews.push(preview) },
   }));
   const root = createRoot(present(document.querySelector("main")));
   await act(() => root.render(React.createElement(pick(registered).component, { session, ...props })));
@@ -617,4 +618,80 @@ test("dismissing a merge request preview card hides it on this device or calls B
   await act(async () => { removeBtn.click(); });
   assert.equal(dismissed, 1);
   await view2.close();
+});
+
+// Buzz's preview rail (1.0.16 and later; every card from the 1.0.20 previews): the small slot is a fixed box that clips
+// what does not fit, so there the card is Buzz's own SmallCard (ctx.conversation.ui.SmallCard).
+type SmallDrawn = Readonly<{ url: string; title: unknown; caption?: unknown; icon?: unknown; action?: React.ReactNode; dismiss?: () => Promise<void>; open(): boolean }>;
+function smallCard() {
+  const drawn: SmallDrawn[] = [];
+  const SmallCard = (props: SmallDrawn) => { drawn.push(props); return React.createElement("div", { "data-small": "" }, props.action); };
+  return { drawn, ui: { SmallCard } };
+}
+
+test("the merge request card asks for Buzz's small rail slot", async () => {
+  const fake = fakeHost({ glab: "missing" });
+  let rail: unknown;
+  const view = await draw(fake.value, r => { rail = (preview(r) as Registered & { rail?: unknown }).rail; return preview(r); }, cardProps);
+  assert.equal(rail, true);
+  await view.close();
+});
+
+test("in Buzz's small slot the card is Buzz's SmallCard: the link's short name over its kind, with Review as its control", async () => {
+  const fake = fakeHost({ glab: "missing" });
+  const small = smallCard();
+  let opens = 0;
+  const view = await draw(fake.value, preview, { ...cardProps, size: "small", open: () => { opens++; return true; } }, saveToken, [MESSAGE], small.ui);
+  const last = present(small.drawn.at(-1));
+  const path = LINK.repo.split("/");
+  assert.equal(last.url, URL_);
+  assert.equal(last.title, path[0] + "/" + path.at(-1) + "!" + LINK.number, "as the link reads in the message: the top-level group and the project");
+  assert.equal(last.caption, "GitLab merge request");
+  assert.ok(last.icon, "GitLab's mark in the tile");
+  assert.equal(last.open(), true);
+  assert.equal(opens, 1);
+  // The slot is narrow beside another card: the control reads Review, named Review changes in <reference> as before.
+  assert.deepEqual(view.buttons(), ["Review"]);
+  assert.equal(present(document.querySelector("button")).getAttribute("aria-label"), "Review changes in " + LINK.repo + "!" + LINK.number);
+  assert.equal(document.querySelector(".el-review-preview"), null, "not Reviews' own card, which the slot would clip");
+  await view.close();
+
+  // Without a confirmed reader the card has no control, as the plain link card has none.
+  const plain = smallCard();
+  const view2 = await draw(fake.value, preview, { ...cardProps, size: "small" }, undefined, [MESSAGE], plain.ui);
+  assert.ok(!present(plain.drawn.at(-1)).action);
+  assert.deepEqual(view2.buttons(), []);
+  await view2.close();
+
+  // A GitHub pull request reads as owner/repo#n.
+  const hub = smallCard();
+  const view3 = await draw(fake.value, preview, { ...cardProps, url: "https://github.com/example/web/pull/7", size: "small" }, undefined, [MESSAGE], hub.ui);
+  assert.equal(present(hub.drawn.at(-1)).title, "example/web#7");
+  assert.equal(present(hub.drawn.at(-1)).caption, "GitHub pull request");
+  await view3.close();
+});
+
+test("the small card's X is Buzz's: it calls Buzz's dismiss, or hides the card on this device where Buzz gives none", async () => {
+  const fake = fakeHost({ glab: "missing" });
+  const mine = smallCard();
+  let dismissed = 0;
+  const view = await draw(fake.value, preview, { ...cardProps, size: "small", dismiss: async () => { dismissed++; } }, undefined, [MESSAGE], mine.ui);
+  await act(async () => { await present(present(mine.drawn.at(-1)).dismiss)(); });
+  assert.equal(dismissed, 1);
+  assert.ok(document.querySelector("[data-small]"), "Buzz rewrites the link; nothing is hidden here");
+  await view.close();
+
+  const theirs = smallCard();
+  const view2 = await draw(fake.value, preview, { ...cardProps, size: "small" }, undefined, [MESSAGE], theirs.ui);
+  await act(async () => { await present(present(theirs.drawn.at(-1)).dismiss)(); });
+  assert.equal(document.querySelector("[data-small]"), null);
+  assert.match(localStorage.getItem("enrichlayer.review.hidden-previews.v1") ?? "", /example-group\/sub\/project/);
+  await view2.close();
+});
+
+test("a Buzz that gives a size but has no SmallCard keeps Reviews' own card", async () => {
+  const fake = fakeHost({ glab: "missing" });
+  const view = await draw(fake.value, preview, { ...cardProps, size: "small" });
+  assert.ok(document.querySelector(".el-review-preview"));
+  await view.close();
 });

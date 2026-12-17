@@ -39,7 +39,9 @@ apart. Select one to open it.
   and after GitLab rejects the saved token, the preview is a plain link card (its label and reference) that opens the
   site. It never asks you to set anything up: connect GitLab in the **GitLab connection** section of the Reviews page.
   Hovering or focusing a preview card reveals an **×** button to dismiss it (removing it for everyone when Buzz allows,
-  or hiding it on this device).
+  or hiding it on this device). In Buzz 1.0.16 and later the card is Buzz's own small link card: the site's mark, the
+  short name the link reads as in the message (`group/project!12`) over its kind, **Review changes** at its end (it
+  reads **Review** there, to leave the name room) and Buzz's ×, so it has the size of Buzz's web page cards and nothing in it is cut off.
 - Use **+** beside a line to comment on it. **Reply**, **Resolve** and **Reopen** act on a discussion.
 - As a requested reviewer or the repository owner, write a summary and choose **Approve this head** or
   **Request changes**.
@@ -132,5 +134,6 @@ repository:
 ## Standard files
 
 `src/standard/` is a copy of the repository's standard (`shared/standard/`), written by `npm run sync`: edit the
-source there, never the copy. This plugin carries the core files and the optional `buzz-components` module, listed
-in `src/standard.json`.
+source there, never the copy. This plugin carries the core files and the optional `buzz-components`,
+`linear-link-urls`, `link-marks` and `short-links` modules (the last three for the short name and mark on a merge
+request card), listed in `src/standard.json`.

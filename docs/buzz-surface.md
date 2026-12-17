@@ -139,7 +139,7 @@ navigation conversation`; standups `react conversation pages relay navigation ho
 | agent tool client | `publish`, `query`, `pubkey`, `signal`; ToolContext | coding | `src/buzz-mcp/client.ts:225` (publish), context :263 (from `shared/standard/host.ts` comments) |
 | conversation | `registerMessage` | alerts annotations coding deck review | `src/features/conversation/service.tsx:114`, provided :323 |
 | conversation | `registerAccessory`, `registerTool` | accessory: coding enrich review; tool: coding | `service.tsx:119`, `:121` |
-| conversation | `registerInline`, `registerLink`, `registerLinkPreview` | inline: linear; link: enrich unfurl; preview: unfurl | `service.tsx:131`, `:133`, `:136` |
+| conversation | `registerInline`, `registerLink`, `registerLinkPreview` | inline: linear; link: enrich unfurl; preview: review unfurl | `service.tsx:131`, `:133`, `:136` |
 | conversation | `publish` | linear | `service.tsx:160` |
 | conversation | `ui.Markdown`, `ui.SmallCard`, `ui.Workspace` | Markdown: standups; SmallCard: unfurl; Workspace: alerts linear standups | `service.tsx:176`, `:198`, `:209` (Workspace is optional) |
 | pages | `register`; `snapshot`, `subscribe` | register: alerts deck enrich hub linear provision review standups; snapshot/subscribe: deck | `src/features/pages/service.ts:163`, `:93`, `:94`, provided :205 |
@@ -161,7 +161,7 @@ navigation conversation`; standups `react conversation pages relay navigation ho
 | pluginInstaller | `requestInstall`, `getInstallationStatus`, `getInstallationSource`, `subscribeInstallationStatus`, `sources`, `updates.refresh/subscribe` (`reflect.get`) | hub | `src/plugins/installer.ts:69`, `:80`, `:91`, `:102`, `:67`, `:109`; provided :876 |
 | communityReader | `snapshot` (`reflect.get`) | provision (`provision/src/apply.ts:72`) | `src/app/services.ts:182` |
 | ui | `Button`, `Input`, `Field`, `Switch`, `Dialog`, `Menu` (`reflect.get("ui")`) | Button: enrich hub linear standups unfurl; Field: enrich linear; Input, Dialog: enrich; Switch: linear; Menu: hub | `src/features/plugin-ui/service.tsx:382-398`; provided `src/app/services.ts:201` |
-| ui | `Workspace`, `Markdown`, `SmallCard` read from the `ui` object | enrich standups unfurl | not in `plugin-ui/service.tsx` controls at v1.0.19: the plugins fall back to `conversation.ui` / `panels.ui` (unverified for each call) |
+| ui | `Workspace`, `Markdown`, `SmallCard` read from the `ui` object | enrich review standups unfurl | not in `plugin-ui/service.tsx` controls at v1.0.19: the plugins fall back to `conversation.ui` / `panels.ui` (unverified for each call) |
 
 ## 4. Buzz internals plugins lean on (not API)
 

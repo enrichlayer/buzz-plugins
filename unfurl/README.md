@@ -23,8 +23,11 @@ In every message, some long links read as short names after their site's mark, i
 
 The link still opens what it opened before, shows the full address on hover and copies as itself. A link written
 with its own label also reads as the short name, since Buzz does not give plugins the label. Nothing is fetched for
-it. GitHub links are left to Buzz, which already names repositories, pull requests, issues and commits. A Linear
-issue's card comes from the Linear plugin, which needs your Linear key; without it the link still reads as its key.
+it. GitHub links are left to Buzz, which already names repositories, pull requests, issues and commits.
+
+A Linear issue link gets no card. Linear shows a page only to someone signed in, so Buzz's web page card for it held
+nothing but "Linear" and linear.app. Click the link or its key to open the issue: beside the conversation with the
+Linear plugin, in the browser without it.
 
 You can turn the cards off in chosen channels (see Settings). The short names show everywhere.
 
