@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
-  APPROVE_SETTLED_KEY, APPROVE_TRY_OTHER, BUZZ_VERSIONS_ASSET, CATALOG, POLICY_TAG, RELEASES, SILENT_SIGNER, VERSION_KEY_PREFIX, fetchTeamPolicy, silentBuzz,
+  APPROVE_SETTLED_KEY, APPROVE_TRY_OTHER, BUZZ_VERSIONS_ASSET, CATALOG, POLICY_TAG, RELEASES, SILENT_SIGNER, VERSION_KEY_PREFIX, fetchTeamPolicy,
 } from "../plugin.js";
 import { announced, fakeReact, find, mapStorage, mount, render, text } from "./test-helpers.mjs";
 
@@ -164,8 +164,4 @@ test("Buzz 1.0.1: a review that left Linear as it was stays settled for Set me u
     assert.match(message, /^Nothing to review now\. Buzz's review left Linear as it was/);
     assert.equal(t.requests.length, 0);
   } finally { t.restore(); }
-});
-
-test("Team status still shows who is on a Buzz without automatic updates", () => {
-  assert.deepEqual(silentBuzz({ outcome: "failed", unsupported: { version: "1.0.1" } }), { version: "1.0.1", silent: "unsupported" });
 });

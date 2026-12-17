@@ -17,14 +17,14 @@ declare const LATEST_VERSIONS: Readonly<Record<string, string>>;
 // VERSION_KEY_PREFIX + id; external plugins are ES modules in the same app window (upstream
 // src/plugins/modules.ts), so EL Hub reads them. A version is a semantic version string ("1.0.0"), or the
 // integer an older plugin announced (before the reset to 1.0.0): any integer is older than every "x.y.z".
-// v (integer) is only for EL Hubs from before semantic versions; delete it when no report says v50 or older.
+// v (integer) is only for EL Hubs from before semantic versions (VERSIONING.md, Transition).
 export const VERSION_KEY_PREFIX = "enrichlayer.plugin-version:";
 /** How often an open EL Hub page re-reads the announcements (a plugin that updates later in the same window). */
 export const ANNOUNCEMENT_POLL_MS = 30_000;
 /**
  * Each plugin's last integer version, frozen at the reset to 1.0.0 (shared/versions.json "legacy"; never changes).
- * New plugins announce it as `v` and new reports carry it as `version`, only for EL Hubs from before semantic
- * versions: it is at least what any of them knows as latest, so they show no false "Update available".
+ * New plugins announce it as `v`, only for EL Hubs from before semantic versions: it is at least what any of them
+ * knows as latest, so they show no false "Update available".
  */
 export const LEGACY_VERSIONS: Readonly<Partial<Record<string, number>>> = {"enrichlayer.alerts":1,"enrichlayer.annotations":3,"enrichlayer.coding":3,"enrichlayer.deck":3,"enrichlayer.hub":51,"enrichlayer.linear":11,"enrichlayer.provision":3,"enrichlayer.review":7,"enrichlayer.standups":6,"enrichlayer.unfurl":13};
 export const validVersion = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v > 0 && v < 1e6 ? v : undefined);
@@ -90,30 +90,8 @@ export function versionLabel(version: unknown, since: number | null | undefined,
   return `v${v} · updated ${when}`;
 }
 
-// The highest semantic version of each plugin in teammates' reports: EL Hub cannot know a newer EL Hub exists
-// otherwise, and its LATEST_VERSIONS table is only as new as EL Hub's own release. Integers (reports from EL Hubs
-// before semantic versions) are never recorded: they say nothing about which 1.x is newest.
-const seenVersions = new Map<string, string>();
-export const hubVersionListeners = new Set<() => void>();
-/** Records a plugin's semantic version seen in a report; listeners hear about a new highest one. */
-export function noteSeenVersion(id: string, version: unknown) {
-  const v = validSemver(version);
-  if (!v || (seenVersions.has(id) && compareVersions(v, seenVersions.get(id)) <= 0)) return;
-  seenVersions.set(id, v);
-  for (const fn of [...hubVersionListeners]) { try { fn(); } catch {} }
-}
-/** Records an EL Hub version seen in a report (semantic versions only). */
-export const noteHubVersion = (version: unknown) => noteSeenVersion(SELF_ID, version);
-
 /** A catalog plugin's version in this EL Hub's baked LATEST_VERSIONS (or EL Hub's own), as new as EL Hub's own release. */
 export const bakedVersionOf = (id: string) => (id === SELF_ID ? VERSION : validSemver(LATEST_VERSIONS[id]));
-
-/** The latest version of a catalog plugin this EL Hub knows: its table (or itself), or a newer one seen in reports. */
-export function latestVersionOf(id: string) {
-  const own = bakedVersionOf(id);
-  const seen = seenVersions.get(id);
-  return own && seen ? (compareVersions(seen, own) > 0 ? seen : own) : (own ?? seen);
-}
 
 /** What pluginUpdateState reads about one plugin (see there). */
 export interface UpdateStateInput {
@@ -140,8 +118,7 @@ export interface UpdateStateInput {
  * "current" needs origin "main" or "unknown" (the host hides the reference); "pinned" never is.
  * version: what the plugin announced (readAnnouncedVersion), the code actually running; latestVersion: EL Hub's
  * baked version (bakedVersionOf), shown only when the plugin announced none. A baked list goes stale whenever
- * another plugin releases without an EL Hub release, and teammates' reports say what they run, so neither ever
- * replaces an announcement, nor decides a badge.
+ * another plugin releases without an EL Hub release, so it never replaces an announcement, nor decides a badge.
  * updater: the verdict of EL Hub's updater under the team's signed policy (updaterVerdictOf, else a saved one):
  * "current" (installed at the policy's pin) or "available" (held for review or could not apply), the only
  * source of a badge for a plugin in the baked list; without one its update is "unknown".

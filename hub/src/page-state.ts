@@ -6,7 +6,7 @@ import { createSignal, stopAll } from "./runtime";
 import { readSavedVerdict, updaterVerdictOf } from "./silent-updates";
 import { countStatuses, installedRetired, readStatus } from "./status";
 import { classifyInstallSource, readRevision, readSourceInfo, readUpdateSnapshot } from "./update-state";
-import { ANNOUNCEMENT_POLL_MS, VERSION_KEY_PREFIX, bakedVersionOf, hubVersionListeners, pluginUpdateState, readAnnouncedVersion, trackVersionSince } from "./versions";
+import { ANNOUNCEMENT_POLL_MS, VERSION_KEY_PREFIX, bakedVersionOf, pluginUpdateState, readAnnouncedVersion, trackVersionSince } from "./versions";
 
 /** What the page shows for every catalog plugin, read from Buzz (readAll). */
 export interface PageState {
@@ -22,15 +22,13 @@ export interface PageState {
 export interface PageStore {
   getState: () => PageState;
   subscribe: (fn: () => void) => () => boolean;
-  /** Re-reads Buzz; when anything changed, tells the listeners, then onChange, onReportChange and onStatusesChanged. */
+  /** Re-reads Buzz; when anything changed, tells the listeners, then onChange and onStatusesChanged. */
   refresh: () => void;
   useStore: () => PageState;
   /** The installed count, header, badge and reminders cover required plugins only. */
   counts: () => ReturnType<typeof countStatuses>;
   /** Reminders: re-check when a status arrives. */
   onChange: () => void;
-  /** Team status reporter: send the report again. */
-  onReportChange: () => void;
   /** Set me up: its result no longer describes the statuses. */
   onStatusesChanged: () => void;
 }
@@ -87,13 +85,11 @@ export function createPageStore(hub: HubRuntime): PageStore {
       state = next;
       changed.notify();
       store.onChange();
-      store.onReportChange();
       store.onStatusesChanged();
     },
     useStore: () => React.useSyncExternalStore(changed.subscribe, getState, getState),
     counts: () => countStatuses(teamRows, state.statuses, state.details, state.retired),
     onChange: () => {},
-    onReportChange: () => {},
     onStatusesChanged: () => {},
   };
   const { refresh } = store;
@@ -110,9 +106,7 @@ export function createPageStore(hub: HubRuntime): PageStore {
     if (typeof installer?.updates?.subscribe === "function") {
       try { stops.push(installer.updates.subscribe(() => refresh())); } catch {}
     }
-    // Versions: a newer EL Hub seen in a report, and plugins that activate after EL Hub and announce late.
-    hubVersionListeners.add(refresh);
-    stops.push(() => hubVersionListeners.delete(refresh));
+    // Versions: plugins that activate after EL Hub and announce late.
     for (const delay of [2000, 10000]) { const t = setTimeout(refresh, delay); stops.push(() => clearTimeout(t)); }
     // A plugin updated after EL Hub rendered announces its new version: another window's write fires `storage`;
     // one in this window (plugins share it) does not, so re-read every ANNOUNCEMENT_POLL_MS while the page is visible.

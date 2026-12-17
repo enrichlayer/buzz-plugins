@@ -35,10 +35,10 @@ sqlite3 outbox.sqlite3 ".tables"
 Values are serialized by WebKit. Count rows per object store, and group by event kind, status and error text where
 readable. Compare the count with Buzz's limit (`MAX_PENDING` in `src/features/relay/outbox.ts`).
 
-**Team status in EL Hub.** Each person's last report time, EL Hub version, Buzz version and platform. A row that stopped
-moving is evidence too: do not read it as "they did not update" until reports are known to succeed.
+**EL Hub's Diagnostics on the affected machine.** "Sends Buzz refused" (our plugins' refused sends, with the Buzz and
+EL Hub versions) and the outbox's totals (outstanding of 256, by state).
 
-**Each teammate's Buzz version and platform.** From Team status, or ask. Behaviour often splits by Buzz version.
+**Each teammate's Buzz version and platform.** Ask. Behaviour often splits by Buzz version.
 
 **Releases.**
 

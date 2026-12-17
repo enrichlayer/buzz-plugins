@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { CATALOG } from "../plugin.js";
 import { fakeReact, mount, render, text } from "./test-helpers.mjs";
 
-test("Hub renders Plugins, Readiness, Team status, setup report and Diagnostics", () => {
+test("Hub renders Plugins, Readiness, setup report and Diagnostics, and no Team status", () => {
   const statuses = Object.fromEntries(CATALOG.map((c) => [c.id, "installed"]));
   statuses["enrichlayer.linear"] = "absent";
   const m = mount({ statuses });
@@ -14,7 +14,7 @@ test("Hub renders Plugins, Readiness, Team status, setup report and Diagnostics"
   const all = text(tree);
   assert.match(all, /EL Hub/);
   assert.match(all, /Readiness · /);
-  assert.match(all, /Team status/);
+  assert.ok(!/Team status/.test(all), "Team status is gone");
   assert.match(all, /Share a setup report/);
   assert.match(all, /Diagnostics/);
   assert.match(all, /Manage plugins/);
@@ -22,7 +22,7 @@ test("Hub renders Plugins, Readiness, Team status, setup report and Diagnostics"
   m.stop();
 });
 
-test("Hub page order: header, toolbar, Team plugins, Team status, then the collapsibles, footer last", () => {
+test("Hub page order: header, toolbar, Team plugins, then the collapsibles, footer last", () => {
   const m = mount({ statuses: Object.fromEntries(CATALOG.map((c) => [c.id, "installed"])) });
   const main = m.pages.find((p) => p.id === "main");
   const hub = render(fakeReact.createElement(main.component, {}));
@@ -38,7 +38,7 @@ test("Hub page order: header, toolbar, Team plugins, Team status, then the colla
     return `other:${n.type}`;
   };
   const order = hub.children.filter((c) => c && typeof c === "object").map(label).filter(Boolean);
-  assert.deepEqual(order, ["header", "release-role", "toolbar", "plugins:team", "plugins:optional", "team-status", "readiness", "report", "diagnostics", "footer"]);
+  assert.deepEqual(order, ["header", "release-role", "toolbar", "plugins:team", "plugins:optional", "readiness", "report", "diagnostics", "footer"]);
   m.stop();
 });
 

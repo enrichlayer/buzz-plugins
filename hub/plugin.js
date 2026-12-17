@@ -26,12 +26,11 @@ var team = (id, name, description, path, required) => ({
 /**
 * EL Hub itself: the first team plugin, so the list and the count cover every plugin a teammate needs.
 * It is running, so on its own page it is always installed (never an Install button); its update state is
-* Buzz's like any other row. Reports from EL Hubs before it listed itself have no entry for it: that
-* counts as not reported and never lowers anyone's status (see personStatus and reportRowState).
+* Buzz's like any other row.
 */
 var SELF_ID = "enrichlayer.hub";
 var CATALOG = [
-	team(SELF_ID, "EL Hub", "Install and update the team plugins, check readiness and see team status.", "hub", true),
+	team(SELF_ID, "EL Hub", "Install and update the team plugins and check readiness.", "hub", true),
 	team("enrichlayer.linear", "Linear", "Preview issues and move cards using your Linear key.", "linear", true),
 	team("enrichlayer.annotations", "Annotations", "Reply to a selected passage or lines of code.", "annotations", true),
 	team("enrichlayer.coding", "Coding controls", "Answer agent questions and review requests in a thread.", "coding", true),
@@ -45,7 +44,7 @@ var CATALOG = [
 ];
 /**
 * Plugins we no longer ship. If one is still installed, Hub shows "No longer used: remove it", counts it
-* as needing action and reports it (payload field `retired`). Buzz gives plugins no remove call, so
+* as needing action and lists it in the setup report. Buzz gives plugins no remove call, so
 * Remove opens the plugin's page in Manage plugins and shows the steps (see REMOVE_STEPS).
 *
 * One with a `path` keeps a last version there that does nothing, listed in the team policy as install "manual":
@@ -101,28 +100,6 @@ var UPDATE_FAILED = "EL Hub could not finish this update. Choose Update to try a
 /** How long requestUpdates waits for a running check, and Buzz's per-caller refresh throttle. */
 var UPDATE_SETTLE_MS = 3e4;
 var UPDATE_THROTTLE_MS = 6e4;
-/**
-* Event kinds layer 2 might publish; diagnostics only asks session.outbox.supports(kind), never sends.
-* 9 is the ordinary channel message, shown as a baseline next to the two candidates.
-*/
-var DIAGNOSTIC_KINDS = [
-	{
-		kind: 9,
-		label: "channel message (baseline)"
-	},
-	{
-		kind: 1078,
-		label: "regular app event (not in the Buzz write list)"
-	},
-	{
-		kind: 30078,
-		label: "addressable app data (Buzz signs it only as an encrypted channel recipe)"
-	},
-	{
-		kind: 30315,
-		label: "user status (team status reports use this)"
-	}
-];
 // src/standard/json.ts
 /**
 * Whether a value is an object whose fields can be read: arrays included, as `typeof` says, null excluded.
@@ -142,10 +119,6 @@ function hasFields(value) {
 function list(value) {
 	return Array.isArray(value) ? value : [];
 }
-/** Whether value is one of the items, as `items.includes(value)` decides (SameValueZero: NaN is one of [NaN]). */
-function isOneOf(items, value) {
-	return items.includes(value);
-}
 /** `value?.[key]` for any value: an object's (or an array's) field, else undefined. */
 function fieldOf(value, key) {
 	return isObject(value) ? value[key] : void 0;
@@ -156,6 +129,8 @@ var referenceRe = /^[A-Za-z0-9._/-]{1,200}$/;
 var pathSegmentRe = /^[A-Za-z0-9._@+-]{1,100}$/;
 var commitRe = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 var sshUserRe = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** Whether a value is 64 lowercase hex characters: a public key or an event id as Buzz gives them. */
+var isHex = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
 var scpRepositoryRe = /^([A-Za-z0-9][A-Za-z0-9._-]{0,63})@([A-Za-z0-9.-]+):([A-Za-z0-9._~/+-]+)$/;
 /** Installer id regex plus the manifest rules: at most 80 bytes, no empty segments, no trailing dot. */
 function isValidPluginId(id) {
@@ -460,110 +435,6 @@ function reminderDue(missing, last, now) {
 	if (!Number.isFinite(t) || t <= 0 || t > now) return true;
 	return now - t >= REMINDER_GAP_MS;
 }
-// src/status-report.ts
-var STATUS_KIND = 30315;
-var STATUS_D = "enrichlayer.hub/status";
-/** NIP-43 member list, signed by the relay: ["member", pubkey, role] tags. */
-var ROSTER_KIND = 13534;
-/** NIP-IA archived identities, signed by the relay: ["p", pubkey] tags. */
-var ARCHIVED_KIND = 13535;
-var REPORT_KEY = "enrichlayer.hub:lastReport";
-var REPORT_REFRESH_MS = 864e5;
-var REPORT_STALE_MS = 6048e5;
-var REPORT_DEBOUNCE_MS = 3e3;
-var FIRST_REPORT_RETRY_MS = 5e3;
-/** Per community and identity (`relayAuthor:viewer`, the kind 30315 reports of EL Hub 2.1), or per status channel,
-* community and identity (`channel:channelId:relayAuthor:viewer`, the status messages), the EL Hub version whose report
-* was refused: that EL Hub sends no more reports there (status-reporter.ts). */
-var REPORT_REFUSED_KEY = "enrichlayer.hub:report-refused.v1";
-var REPORT_CONFIRM_MS = 15e3;
-var REPORT_STATES = /* @__PURE__ */ new Set([
-	"installed",
-	"not-installed",
-	"unknown"
-]);
-var isReportState = (v) => REPORT_STATES.has(v);
-var HEX64 = /^[0-9a-f]{64}$/;
-var isHex = (v) => typeof v === "string" && HEX64.test(v);
-/** Installer status ("installed" | "absent" | anything) to the reported word. */
-function reportState(status) {
-	return status === "installed" ? "installed" : status === "absent" ? "not-installed" : "unknown";
-}
-// src/status-channel.ts
-var STATUS_CHANNEL_NAME = "el-hub-status";
-/**
-* Whether EL Hub posts its person's report in the status channel, and tells someone outside it to join. Off: the
-* posts put a machine-written channel in every teammate's sidebar. The reporting code stays, and its tests turn it
-* on, so it can come back; Team status still reads the reports already posted and the old ones.
-*/
-var channelReporting = false;
-var statusChannelReporting = () => channelReporting;
-var setStatusChannelReporting = (on) => {
-	channelReporting = on;
-};
-var STATUS_MESSAGE_KIND = 9;
-/** The first words of every report message; a message without them is not a report. */
-var STATUS_MESSAGE_HEADER = "EL Hub status:";
-var STATUS_JOIN_NOTE = `Join #${STATUS_CHANNEL_NAME} so the team can see your plugin status.`;
-var STATUS_MISSING_NOTE = `Join #${STATUS_CHANNEL_NAME} so the team can see your plugin status. If there is no such channel, ask an admin to create it.`;
-var STATUS_SEVERAL_NOTE = `You are in more than one #${STATUS_CHANNEL_NAME} channel. Ask an admin to keep one, so your plugin status goes to the right place.`;
-/** The channel list failed or is only a cached copy: whether this person is in the channel is not known, so EL Hub neither sends nor asks them to join. */
-var STATUS_UNCHECKED_NOTE = "Could not check the channel list yet.";
-/** The status channels in a channel list: every stream named STATUS_CHANNEL_NAME, joined or not. */
-function statusChannels(channels) {
-	return channels.filter((c) => !!c && typeof c.id === "string" && c.id !== "" && c.name === "el-hub-status" && !c.pending && (!c.channelType || c.channelType === "stream"));
-}
-/** The status channel this person posts to, from their session's channel list (as Standups finds its channel). Never throws. */
-function findStatusChannel(queries, viewer) {
-	let read;
-	try {
-		read = queries?.list?.();
-	} catch {}
-	if (!read || !Array.isArray(read.channels)) return { note: STATUS_MISSING_NOTE };
-	const named = statusChannels(read.channels);
-	const joined = named.filter((c) => !c.cached && !c.metadataPending && !c.readOnly && !c.archived && (c.viewerMembership?.joined ?? (typeof viewer === "string" && !!c.members?.includes(viewer))));
-	if (joined.length === 1) return { channel: {
-		id: joined[0].id,
-		name: joined[0].name
-	} };
-	if (joined.length > 1) return { note: STATUS_SEVERAL_NOTE };
-	if (read.status !== void 0 && read.status !== "ready" && read.status !== "error" && read.status !== "unavailable") return { waiting: true };
-	if (read.status === "error" || read.status === "unavailable" || named.some((c) => c.cached || c.metadataPending)) return { note: STATUS_UNCHECKED_NOTE };
-	return { note: named.length ? STATUS_JOIN_NOTE : STATUS_MISSING_NOTE };
-}
-var plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-/**
-* The report message: one line a person reading the channel understands, then the payload in a json block that
-* EL Hub parses (parseStatusMessage). The first line ends with the sending EL Hub's version ("· EL Hub 2.2.0"); readers
-* need only the header and the json block, so messages without it still parse. required: the team's required plugin
-* ids, so an optional plugin left out is not "not installed".
-*/
-function statusMessageContent(payload, required) {
-	const entries = Object.entries(payload.plugins);
-	const outOfDate = entries.filter(([, e]) => e.state === "installed" && e.update === "available").length;
-	const missing = entries.filter(([id, e]) => e.state === "not-installed" && required.includes(id)).length;
-	const parts = [outOfDate ? `${plural(outOfDate, "plugin")} out of date` : "", missing ? `${plural(missing, "plugin")} not installed` : ""].filter(Boolean);
-	return `${STATUS_MESSAGE_HEADER} ${parts.length ? parts.join(", ") : "up to date"} · EL Hub ${VERSION}\n\n\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``;
-}
-var JSON_BLOCK = /^```json\n([^\n]+)\n```$/m;
-/** The report JSON inside a status message's content, or null for any other message. */
-function statusMessageJson(content) {
-	if (typeof content !== "string" || !content.startsWith("EL Hub status:") || content.length > 16896) return null;
-	const json = JSON_BLOCK.exec(content)?.[1];
-	return json && json.length <= 16384 ? json : null;
-}
-/** Whether an event is a status message: kind 9, exactly one `h` tag, content with a report. */
-function isStatusMessage(event) {
-	return !!event && event.kind === 9 && Array.isArray(event.tags) && event.tags.filter((t) => Array.isArray(t) && t[0] === "h").length === 1 && statusMessageJson(event.content) !== null;
-}
-/**
-* Whether an event is EL Hub's own report in a status channel: a status message whose one `h` tag names one of
-* channelIds (statusChannels' ids) and that replies to nothing (no `e` tag). A report pasted into another channel or a
-* thread is the person's own message.
-*/
-function isOwnStatusMessage(event, channelIds) {
-	return isStatusMessage(event) && !!event && !event.tags.some((t) => Array.isArray(t) && t[0] === "e") && event.tags.some((t) => Array.isArray(t) && t[0] === "h" && channelIds.includes(t[1] ?? ""));
-}
 // src/silent-constants.ts
 var SILENT_SIGNER = "2372a688a8aa4b246bad7df5eb91e22ebf39d18d764585cf7c72fc32b7cb2b3b";
 var SILENT_SOURCE = "Enrich Layer";
@@ -680,13 +551,6 @@ function classifyInstallSource(source, home = TEAM_REPOSITORY, track = "stable")
 var REVISION_CHARS = 12;
 var UPDATE_VERDICT_MS = 864e5;
 var UPDATE_REFRESH_MS = 432e5;
-var UPDATE_STATES = /* @__PURE__ */ new Set([
-	"available",
-	"current",
-	"pinned",
-	"unknown"
-]);
-var isUpdateVerdict = (v) => UPDATE_STATES.has(v);
 var REVISION_RE = /^[0-9a-f]{7,64}$/;
 var shortRevision = (v) => typeof v === "string" && REVISION_RE.test(v.toLowerCase()) ? v.toLowerCase().slice(0, 12) : void 0;
 /** The update snapshot, or null when this Buzz has no update checker for plugins. Never throws. */
@@ -771,8 +635,8 @@ var VERSION_KEY_PREFIX = "enrichlayer.plugin-version:";
 var ANNOUNCEMENT_POLL_MS = 3e4;
 /**
 * Each plugin's last integer version, frozen at the reset to 1.0.0 (shared/versions.json "legacy"; never changes).
-* New plugins announce it as `v` and new reports carry it as `version`, only for EL Hubs from before semantic
-* versions: it is at least what any of them knows as latest, so they show no false "Update available".
+* New plugins announce it as `v`, only for EL Hubs from before semantic versions: it is at least what any of them
+* knows as latest, so they show no false "Update available".
 */
 var LEGACY_VERSIONS = {
 	"enrichlayer.alerts": 1,
@@ -868,27 +732,8 @@ function versionLabel(version, since, now) {
 	const time = `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "AM" : "PM"}`;
 	return `v${v} · updated ${days <= 0 ? `today ${time}` : days === 1 ? `yesterday ${time}` : `${MONTHS[d.getMonth()]} ${d.getDate()}${d.getFullYear() === new Date(now).getFullYear() ? "" : `, ${d.getFullYear()}`}`}`;
 }
-var seenVersions = /* @__PURE__ */ new Map();
-var hubVersionListeners = /* @__PURE__ */ new Set();
-/** Records a plugin's semantic version seen in a report; listeners hear about a new highest one. */
-function noteSeenVersion(id, version) {
-	const v = validSemver(version);
-	if (!v || seenVersions.has(id) && compareVersions(v, seenVersions.get(id)) <= 0) return;
-	seenVersions.set(id, v);
-	for (const fn of [...hubVersionListeners]) try {
-		fn();
-	} catch {}
-}
-/** Records an EL Hub version seen in a report (semantic versions only). */
-var noteHubVersion = (version) => noteSeenVersion(SELF_ID, version);
 /** A catalog plugin's version in this EL Hub's baked LATEST_VERSIONS (or EL Hub's own), as new as EL Hub's own release. */
 var bakedVersionOf = (id) => id === "enrichlayer.hub" ? VERSION : validSemver(LATEST_VERSIONS[id]);
-/** The latest version of a catalog plugin this EL Hub knows: its table (or itself), or a newer one seen in reports. */
-function latestVersionOf(id) {
-	const own = bakedVersionOf(id);
-	const seen = seenVersions.get(id);
-	return own && seen ? compareVersions(seen, own) > 0 ? seen : own : own ?? seen;
-}
 /**
 * Update verdict for one plugin: { update?, revision?, latest?, checkedAt?, version?, latestVersion? }.
 * id: plugin id; status: installer status; source: saved source kind; origin: classifyInstallSource(...);
@@ -898,8 +743,7 @@ function latestVersionOf(id) {
 * "current" needs origin "main" or "unknown" (the host hides the reference); "pinned" never is.
 * version: what the plugin announced (readAnnouncedVersion), the code actually running; latestVersion: EL Hub's
 * baked version (bakedVersionOf), shown only when the plugin announced none. A baked list goes stale whenever
-* another plugin releases without an EL Hub release, and teammates' reports say what they run, so neither ever
-* replaces an announcement, nor decides a badge.
+* another plugin releases without an EL Hub release, so it never replaces an announcement, nor decides a badge.
 * updater: the verdict of EL Hub's updater under the team's signed policy (updaterVerdictOf, else a saved one):
 * "current" (installed at the policy's pin) or "available" (held for review or could not apply), the only
 * source of a badge for a plugin in the baked list; without one its update is "unknown".
@@ -985,112 +829,6 @@ function updateRefreshDue(snapshot, lastAttempt, now) {
 	const tried = Number(lastAttempt) || 0;
 	return now - Math.max(checked, tried > now ? 0 : tried) >= UPDATE_REFRESH_MS;
 }
-// src/scope-map.ts
-/** The stored map (raw JSON text) as an object; empty when raw is missing, unreadable or not a JSON object. */
-function parseScopeMap(raw) {
-	try {
-		const parsed = JSON.parse(raw ?? "null");
-		if (isPlainObject(parsed)) return parsed;
-	} catch {}
-	return {};
-}
-/** The map as JSON text, with only its entries that pass valid: the 8 with the highest time, highest first. */
-function scopeMapText(all, valid, time) {
-	const kept = Object.entries(all).filter((entry) => valid(entry[1])).sort(([, a], [, b]) => time(b) - time(a)).slice(0, 8);
-	return JSON.stringify(Object.fromEntries(kept));
-}
-// src/linear.ts
-var LINEAR_STATES = [
-	"connected",
-	"failing",
-	"no-key"
-];
-/** A kept or reported Linear result, read from storage or a report: LINEAR_STATES and a finite checkedAt. */
-var isLinearSeen = (v) => isObject(v) && isOneOf(LINEAR_STATES, v.state) && typeof v.checkedAt === "number" && Number.isFinite(v.checkedAt);
-/** The summary linear/plugin.js records when no key is saved. */
-var LINEAR_NO_KEY_SUMMARY = "Connect your Linear account.";
-var LINEAR_KEY = "enrichlayer.hub:linearSeen";
-/** A report's `linear` entry as { state, checkedAt } (checkedAt unix seconds), or null. */
-function parseLinearEntry(value) {
-	if (!isPlainObject(value) || !isOneOf(LINEAR_STATES, value.state)) return null;
-	const c = value.checkedAt;
-	return typeof c === "number" && Number.isInteger(c) && c > 0 && c < 1e11 ? {
-		state: value.state,
-		checkedAt: c
-	} : null;
-}
-/** The report state for the Linear plugin's readiness observation (parseObservation), or null. */
-function linearStateOf(observation) {
-	if (observation?.state === "ready") return "connected";
-	if (observation?.state !== "attention" && observation?.state !== "unavailable") return null;
-	return observation.summary === "Connect your Linear account." ? "no-key" : "failing";
-}
-/** The kept Linear result for one relay scope as { state, checkedAt } (ms), or null; one dated after now counts as absent. */
-function readLinearSeen(raw, scope, now) {
-	const entry = parseScopeMap(raw)[scope];
-	return isLinearSeen(entry) && entry.checkedAt > 0 && entry.checkedAt <= now ? {
-		state: entry.state,
-		checkedAt: entry.checkedAt
-	} : null;
-}
-/** The later of the kept result and this window's observation (parseObservation), as { state, checkedAt } (ms), or null. */
-function nextLinearSeen(kept, observation) {
-	const state = linearStateOf(observation);
-	return state && observation && (!kept || observation.checkedAt > kept.checkedAt) ? {
-		state,
-		checkedAt: observation.checkedAt
-	} : kept ?? null;
-}
-/** The stored map with this scope's result set; keeps the 8 most recently checked scopes. */
-function writeLinearSeen(raw, scope, seen) {
-	const all = parseScopeMap(raw);
-	all[scope] = {
-		state: seen.state,
-		checkedAt: seen.checkedAt
-	};
-	return scopeMapText(all, isLinearSeen, (entry) => entry.checkedAt);
-}
-var utcDate = (seconds) => (/* @__PURE__ */ new Date(seconds * 1e3)).toISOString().slice(0, 10);
-var LINEAR_UNKNOWN_TITLE = "Nothing reported about Linear. This is not a no: the person has not opened Linear's issue list since updating EL Hub, or their EL Hub is not installed or is older than 1.1.0.";
-var LINEAR_COLUMN_NOTE = "Linear shows whether each person's Linear API key worked at their last Linear check; — means unknown, not no.";
-var LINEAR_CELLS = {
-	connected: [
-		"Connected",
-		"A Linear API key is saved and Linear's last live check succeeded.",
-		"connected"
-	],
-	failing: [
-		"Check failing",
-		"A Linear API key is saved, but the last live check failed: Linear refused the key or could not be reached.",
-		"check failing (key saved; Linear refused it or could not be reached)"
-	],
-	"no-key": [
-		"No key",
-		"Linear is installed, but no Linear API key is saved.",
-		"no key (no Linear API key saved)"
-	]
-};
-/** Team status Linear cell: { text, title, state, known }; "—" (unknown, not a no) without a reported state. */
-function linearCell(linear) {
-	const cell = linear && LINEAR_CELLS[linear.state];
-	if (!linear || !cell) return {
-		text: "—",
-		title: LINEAR_UNKNOWN_TITLE,
-		state: "unknown",
-		known: false
-	};
-	return {
-		text: cell[0],
-		title: `${cell[1]} Last checked ${utcDate(linear.checkedAt)} (UTC).`,
-		state: linear.state,
-		known: true
-	};
-}
-/** Text-only Details line (hub_get_team_status, the CLI) for a person whose report says how their Linear check went. */
-function linearDetail(linear) {
-	const cell = linear && LINEAR_CELLS[linear.state];
-	return linear && cell ? `Linear: ${cell[2]}, last checked ${utcDate(linear.checkedAt)}` : "";
-}
 // src/format.ts
 /** "just now", "12 min ago", "5 h ago", "3 days ago". */
 function ageText(at, now) {
@@ -1102,548 +840,239 @@ function ageText(at, now) {
 	return days === 1 ? "1 day ago" : `${days} days ago`;
 }
 var yn = (v) => v ? "yes" : "no";
-// src/mobile.ts
-var MOBILE_LEASE_KIND = 30350;
-var MOBILE_KEY = "enrichlayer.hub:mobileSeen";
-var MOBILE_READ_TIMEOUT_MS = 15e3;
-var DAY_SECONDS = 86400;
-/** Unix seconds rounded down to the start of their UTC day: the only precision a report carries. */
-var mobileDay = (seconds) => Math.floor(seconds / DAY_SECONDS) * DAY_SECONDS;
-/** A report's `mobile` entry as { seenAt } (unix seconds), or null. */
-function parseMobileEntry(value) {
-	if (!isPlainObject(value)) return null;
-	const s = value.seenAt;
-	return typeof s === "number" && Number.isInteger(s) && s > 0 && s < 1e11 ? { seenAt: s } : null;
-}
-/**
-* One read of the viewer's own push leases as { count, newest, active, ahead }: newest is the latest created_at
-* (unix seconds, never later than now), null with none; active is true when a lease's expiration is in the future.
-* A lease dated more than MOBILE_CLOCK_SKEW_SECONDS ahead (a phone clock running fast) is dropped and counted in ahead.
-*/
-function mobileLeaseSummary(events, viewer, now) {
-	const nowSeconds = Math.floor(now / 1e3);
-	let count = 0;
-	let newest = null;
-	let active = false;
-	let ahead = 0;
-	for (const e of list(events)) {
-		if (!isObject(e) || e.kind !== 30350 || e.pubkey !== viewer || typeof e.created_at !== "number" || !Number.isInteger(e.created_at) || e.created_at <= 0) continue;
-		if (e.created_at > nowSeconds + 600) {
-			ahead++;
-			continue;
-		}
-		count++;
-		const at = Math.min(e.created_at, nowSeconds);
-		if (newest === null || at > newest) newest = at;
-		const expiration = Array.isArray(e.tags) ? e.tags.find((t) => Array.isArray(t) && t[0] === "expiration") : void 0;
-		if (Number(expiration?.[1]) > nowSeconds) active = true;
-	}
+// src/readiness.ts
+var MINUTE = 6e4;
+var HOUR = 60 * MINUTE;
+var DAY = 24 * HOUR;
+var READINESS_KEY = "el.readiness.v1";
+var READINESS_STATES = /* @__PURE__ */ new Set([
+	"ready",
+	"attention",
+	"unavailable"
+]);
+var isReadinessState = (v) => READINESS_STATES.has(v);
+/** { label, changesAt, stale }: "3 hours ago", when the label next changes, and whether a day has passed. */
+function observationAge(checkedAt, now) {
+	const elapsed = Math.max(0, now - checkedAt);
+	const unit = elapsed < HOUR ? MINUTE : elapsed < DAY ? HOUR : DAY;
+	const count = Math.floor(elapsed / unit);
 	return {
-		count,
-		newest,
-		active,
-		ahead
+		label: count ? `${count} ${unit === MINUTE ? "minute" : unit === HOUR ? "hour" : "day"}${count === 1 ? "" : "s"} ago` : "just now",
+		changesAt: checkedAt + (count + 1) * unit,
+		stale: elapsed >= DAY
 	};
 }
-/** The kept time after a read: the later of both; a failed or empty read keeps what was kept (null: none). */
-function nextMobileSeen(kept, read) {
-	const k = parseMobileEntry({ seenAt: kept })?.seenAt ?? null;
-	const n = read?.ok ? parseMobileEntry({ seenAt: read.newest })?.seenAt ?? null : null;
-	return n !== null && (k === null || n > k) ? n : k;
-}
-/**
-* The kept mobile time (unix seconds) for one community and identity, or null. A value more than
-* MOBILE_CLOCK_SKEW_SECONDS after now (kept while the desktop clock ran ahead) counts as absent.
-*/
-function readMobileSeen(raw, scope, now) {
-	const seenAt = parseMobileEntry(parseScopeMap(raw)[scope])?.seenAt ?? null;
-	return seenAt !== null && seenAt <= Math.floor(now / 1e3) + 600 ? seenAt : null;
-}
-/**
-* The stored map with this scope's mobile time set (seenAt null: removed) and its last use (at, ms) set to now;
-* keeps the 8 most recently used scopes.
-*/
-function writeMobileSeen(raw, scope, seenAt, now) {
-	const all = parseScopeMap(raw);
-	if (seenAt === null) delete all[scope];
-	else all[scope] = {
-		seenAt,
-		at: now
-	};
-	const isMobileEntry = (v) => parseMobileEntry(v) !== null;
-	const lastUse = (v) => typeof v.at === "number" && Number.isFinite(v.at) ? v.at : 0;
-	return scopeMapText(all, isMobileEntry, lastUse);
-}
-/** Text-only Details line (hub_get_team_status, the CLI) for a person whose report says their mobile app registered. */
-var MOBILE_DETAIL = "Mobile: yes (has used the Buzz mobile app with notifications on)";
-var MOBILE_YES_TITLE = "This person has used the Buzz mobile app with notifications on at least once.";
-var MOBILE_UNKNOWN_TITLE = "No mobile registration seen. This is not a no: the person may use mobile with notifications never turned on, or their EL Hub is not installed or is older than v31.";
-var MOBILE_COLUMN_NOTE = "Mobile shows who has ever used the Buzz mobile app with notifications on; — means unknown, not no.";
-/** Team status Mobile cell: { text, title, known }. "Yes" when the report says so; "—" (unknown, not a no) otherwise. */
-function mobileCell(used) {
-	return used ? {
-		text: "Yes",
-		title: MOBILE_YES_TITLE,
-		known: true
-	} : {
-		text: "—",
-		title: MOBILE_UNKNOWN_TITLE,
-		known: false
-	};
-}
-/** Diagnostics (this person's own, so exact times): what the last read of their push leases returned, and the time kept. */
-function mobileDiagnostics(read) {
-	if (!read) return "not read yet";
-	const iso = (s) => (/* @__PURE__ */ new Date(s * 1e3)).toISOString();
-	const at = new Date(read.at).toISOString();
-	const kept = read.seenAt ? `; kept as ${iso(read.seenAt)}` : "; nothing kept";
-	if (read.skipped) return `not read at ${at} (${read.skipped})${kept}`;
-	if (!read.ok) return `read failed at ${at} (${read.error}); unknown, the kept value stands${kept}`;
-	const ahead = read.ahead ? `; ${read.ahead} dated more than 10 min ahead, ignored` : "";
-	if (!read.count) return `0 events at ${at} (no lease, or this Buzz's read does not pass kind ${MOBILE_LEASE_KIND} through)${ahead}${kept}`;
-	return `${read.count} event${read.count === 1 ? "" : "s"} at ${at}, newest created_at ${read.newest} (${iso(read.newest ?? 0)}), unexpired: ${yn(read.active)}${ahead}${kept}`;
-}
-// src/buzz-entry.ts
-/** A report's `buzz` entry as { version, silent }, or null. */
-function parseBuzzEntry(value) {
-	if (!isPlainObject(value)) return null;
-	const version = typeof value.version === "string" && value.version.length <= 40 && /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(value.version) ? value.version : null;
-	if (!version || value.silent !== "ok" && value.silent !== "unsupported") return null;
-	return {
-		version,
-		silent: value.silent
-	};
-}
-/** The Team status `buzz` entry a silent run tells about: its Buzz version and whether silent updates work there. */
-function silentBuzz(result) {
-	if (result?.unsupported?.version) return parseBuzzEntry({
-		version: result.unsupported.version,
-		silent: "unsupported"
-	});
-	if (result?.outcome === "applied" && result.buzzVersion) return parseBuzzEntry({
-		version: result.buzzVersion,
-		silent: "ok"
-	});
-	return null;
-}
-/** Order-independent identity of a payload's meaning; updatedAt is left out on purpose. */
-function reportKey(payload) {
-	const plugins = Object.entries(payload?.plugins ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([id, p]) => [id, p && typeof p === "object" ? [
-		p.state,
-		p.revision ?? null,
-		p.update ?? null,
-		p.latest ?? null,
-		...p.version ? [p.version] : []
-	] : p]);
-	const retired = [...payload?.retired ?? []].sort();
-	const buzz = parseBuzzEntry(payload?.buzz);
-	const mobile = parseMobileEntry(payload?.mobile);
-	const linear = parseLinearEntry(payload?.linear);
-	const tail = linear ? [
-		retired,
-		buzz ? [buzz.version, buzz.silent] : null,
-		mobile ? ["mobile", mobile.seenAt] : null,
-		["linear", linear.state]
-	] : mobile ? [
-		retired,
-		buzz ? [buzz.version, buzz.silent] : null,
-		["mobile", mobile.seenAt]
-	] : [...retired.length || buzz ? [retired] : [], ...buzz ? [[buzz.version, buzz.silent]] : []];
-	return JSON.stringify([
-		[...payload?.catalog ?? []].sort(),
-		plugins,
-		...tail
-	]);
-}
-/** True when there is no usable last publish, the content changed, or the last one is 24h old (or in the future). */
-function publishDue(last, key, now) {
-	if (!last || typeof last !== "object" || last.key !== key) return true;
-	const at = Number(last.at);
-	if (!Number.isFinite(at) || at <= 0 || at > now) return true;
-	return now - at >= REPORT_REFRESH_MS;
-}
-/** Last publish for one community and identity, from the stored map; null when absent or unreadable. */
-function readLastReport(raw, scope) {
-	const entry = parseScopeMap(raw)[scope];
-	return isObject(entry) && typeof entry.key === "string" ? {
-		key: entry.key,
-		at: Number(entry.at)
-	} : null;
-}
-/** The stored map with this scope's last publish set; keeps the 8 most recent scopes. */
-function writeLastReport(raw, scope, key, at) {
-	const all = parseScopeMap(raw);
-	all[scope] = {
-		key,
-		at
-	};
-	return scopeMapText(all, isObject, (entry) => Number(entry.at));
-}
-/** The stored map with this scope's last publish set back to previous, or removed when there was none. */
-function restoreLastReport(raw, scope, previous) {
-	const all = parseScopeMap(raw);
-	if (previous) all[scope] = {
-		key: previous.key,
-		at: previous.at
-	};
-	else delete all[scope];
-	return scopeMapText(all, isObject, (entry) => Number(entry.at));
-}
-/** One reported plugin entry (v1 string or v2 object) as { state, revision?, update?, latest? }, or null. */
-function parsePluginEntry(value, version) {
-	if (version === 1) return isReportState(value) ? {
-		state: value,
-		...value === "installed" ? { update: "unknown" } : {}
-	} : null;
-	if (!isPlainObject(value) || !isReportState(value.state)) return null;
-	const entry = { state: value.state };
-	if (value.state !== "installed") return entry;
-	const revision = shortRevision(value.revision);
-	if (revision) entry.revision = revision;
-	entry.update = isUpdateVerdict(value.update) ? value.update : "unknown";
-	const latest = entry.update === "available" ? shortRevision(value.latest) : void 0;
-	if (latest) entry.latest = latest;
-	const v = validVersion(value.version);
-	if (v) entry.version = v;
-	const semver = validSemver(value.semver);
-	if (semver) entry.semver = semver;
-	return entry;
-}
-/**
-* A valid status report event as { pubkey, id, createdAt (ms), version, plugins, catalog }, or null: a message in the
-* status channel (status-channel.ts; its json block) or an older EL Hub's kind 30315 report (status-report.ts).
-* plugins: { id: { state, revision?, update?, latest? } }. v1 reports (states only) read as update unknown.
-*/
-function parseStatusEvent(event) {
-	if (!event || typeof event !== "object" || !isHex(event.pubkey)) return null;
-	if (!Number.isInteger(event.created_at) || event.created_at <= 0 || !Array.isArray(event.tags)) return null;
-	let json = null;
-	if (event.kind === 30315) {
-		const d = event.tags.filter((t) => Array.isArray(t) && t[0] === "d");
-		if (d.length !== 1 || d[0][1] !== "enrichlayer.hub/status") return null;
-		json = typeof event.content === "string" && event.content.length <= 16384 ? event.content : null;
-	} else if (isStatusMessage(event)) json = statusMessageJson(event.content);
-	if (json === null) return null;
-	let body;
+/** One stored check result (the raw sessionStorage string), or null when absent, malformed or from the future. */
+function parseObservation(raw, now) {
 	try {
-		body = JSON.parse(json);
+		const data = JSON.parse(raw ?? "null");
+		if (!isObject(data) || !isReadinessState(data.state) || typeof data.checkedAt !== "number" || !Number.isFinite(data.checkedAt) || data.checkedAt <= 0 || data.checkedAt > now || typeof data.summary !== "string") return null;
+		return {
+			state: data.state,
+			summary: data.summary.slice(0, 180),
+			checkedAt: data.checkedAt,
+			age: observationAge(data.checkedAt, now),
+			checkId: typeof data.checkId === "string" && /^[a-zA-Z0-9._-]{1,100}$/.test(data.checkId) ? data.checkId : null
+		};
 	} catch {
 		return null;
 	}
-	if (!isObject(body) || body.v !== 1 && body.v !== 2 || !isPlainObject(body.plugins)) return null;
-	const plugins = {};
-	for (const [id, value] of Object.entries(body.plugins)) {
-		const entry = isValidPluginId(id) ? parsePluginEntry(value, body.v) : null;
-		if (entry) plugins[id] = entry;
-	}
-	for (const [id, entry] of Object.entries(plugins)) if (entry.semver) noteSeenVersion(id, entry.semver);
-	const catalog = Array.isArray(body.catalog) ? body.catalog.filter(isValidPluginId) : Object.keys(plugins);
-	const retired = Array.isArray(body.retired) ? [...new Set(body.retired.filter(isValidPluginId))].slice(0, 32) : [];
-	const buzz = parseBuzzEntry(body.buzz);
-	const reported = parseMobileEntry(body.mobile);
-	const mobile = reported && reported.seenAt <= event.created_at + 600 ? { seenAt: mobileDay(reported.seenAt) } : null;
-	const checked = parseLinearEntry(body.linear);
-	const linear = checked && checked.checkedAt <= event.created_at + 600 ? {
-		state: checked.state,
-		checkedAt: mobileDay(checked.checkedAt)
-	} : null;
-	return {
-		pubkey: event.pubkey,
-		id: typeof event.id === "string" ? event.id : "",
-		createdAt: event.created_at * 1e3,
-		version: body.v,
-		plugins,
-		catalog,
-		retired,
-		...buzz ? { buzz } : {},
-		...mobile ? { mobile } : {},
-		...linear ? { linear } : {}
-	};
 }
-/** NIP-01 replaceable order: newer created_at wins, then the lower id. */
-function newer(a, b) {
-	if (!b) return true;
-	if (a.created_at !== b.created_at) return a.created_at > b.created_at;
-	return String(a.id) < String(b.id);
-}
-/** Latest valid report per author: Map pubkey -> report. */
-function latestReports(events) {
-	const best = /* @__PURE__ */ new Map();
-	for (const event of list(events)) {
-		const report = parseStatusEvent(event);
-		if (!report) continue;
-		const held = best.get(report.pubkey);
-		if (!held || newer(event, held.event)) best.set(report.pubkey, {
-			event,
-			report
+/**
+* The Readiness rows. statuses: installer status per plugin id; observations: { machine, roles, linear }
+* from parseObservation. A check is left out while its plugin
+* is not installed (installing it is the Plugins list's job). state: "ready" | "attention" |
+* "unavailable" | "stale" (ready but a day old) | "unknown" (never checked in this window).
+* target: { pluginId, pageId, params? } for the page that runs the real check.
+*/
+function readinessChecks({ statuses = {}, observations = {} } = {}) {
+	const checks = [];
+	const dependency = (id, title, owner, action, pageId, observation, instructions, params) => {
+		if (statuses[`enrichlayer.${id}`] === "absent") return;
+		const state = observation?.state ?? "unknown";
+		checks.push({
+			id,
+			title,
+			owner,
+			action,
+			state: observation?.age?.stale && state === "ready" ? "stale" : state,
+			summary: observation?.summary ?? instructions,
+			...observation ? {
+				checkedAt: observation.checkedAt,
+				age: observation.age
+			} : {},
+			target: {
+				pluginId: `enrichlayer.${id}`,
+				pageId,
+				...params ? { params } : {}
+			}
 		});
-	}
-	return new Map([...best].map(([k, v]) => [k, v.report]));
-}
-function newestFrom(events, kind, authorities) {
-	let found;
-	for (const e of list(events)) if (e?.kind === kind && authorities.includes(e.pubkey) && Array.isArray(e.tags) && Number.isInteger(e.created_at) && newer(e, found)) found = e;
-	return found;
-}
-/** Members from the newest relay-signed 13534 list: [{ pubkey, role }], or null when there is none. */
-function parseRoster(events, authorities) {
-	const list = newestFrom(events, ROSTER_KIND, (authorities ?? []).filter(isHex));
-	if (!list) return null;
-	const seen = /* @__PURE__ */ new Map();
-	for (const t of list.tags) if (Array.isArray(t) && t[0] === "member" && isHex(t[1]) && !seen.has(t[1])) seen.set(t[1], typeof t[2] === "string" ? t[2] : "member");
-	return [...seen].map(([pubkey, role]) => ({
-		pubkey,
-		role
-	}));
-}
-/** Archived identities from the newest relay-signed 13535 list (empty when there is none). */
-function parseArchived(events, authorities) {
-	const list = newestFrom(events, ARCHIVED_KIND, (authorities ?? []).filter(isHex));
-	return new Set((list?.tags ?? []).filter((t) => Array.isArray(t) && t[0] === "p" && isHex(t[1])).map((t) => t[1]));
-}
-// src/payload.ts
-/**
-* The current status report version. A person whose latest report has a lower `v` runs an old EL Hub
-* (the report does not say which one or where from: see OLD_HUB_DETAIL), so Team status counts them as
-* not set up ("Old EL Hub") whatever the report lists.
-*/
-var REPORT_VERSION = 2;
-/**
-* The report content for this person:
-* { v: 2, plugins: { id: { state, revision?, update?, latest?, version? } }, catalog: [ids], retired?: [ids], updatedAt }.
-* version is the plugin's announced VERSION; older EL Hubs ignore it, so the payload stays v2.
-* retired lists installed plugins we no longer ship; it is left out when empty, and older EL Hubs
-* ignore it, so the payload stays v2 and backward compatible.
-* details: { id: pluginUpdateState(...) }; only state, a 12-character revision, the update flag and
-* the 12-character newer revision are published (never tokens, paths, errors or account data).
-* buzz: { version, silent: "ok" | "unsupported" } from the last silent run (macOS), published as `buzz` so
-* Team status can flag people on a Buzz below MIN_BUZZ; left out when unknown, ignored by older Hubs.
-* mobile: { seenAt } (unix seconds), when this person's mobile app last registered for notifications in this
-* community (see "Mobile"), published as the start of its UTC day; left out when never seen or unknown,
-* ignored by older Hubs.
-* linear: { state, checkedAt } (unix seconds), this person's last Linear connection check (see "Linear"),
-* published with the start of its UTC day; left out when Linear is not installed or never checked, ignored by older Hubs.
-*/
-function buildStatusPayload(statuses, ids, now, details, retired = [], buzz = null, mobile = null, linear = null) {
-	const catalog = [...new Set(list(ids).filter(isValidPluginId))];
-	const old = [...new Set(list(retired).filter((id) => isValidPluginId(id) && !catalog.includes(id)))].sort();
-	const plugins = {};
-	for (const id of catalog) {
-		const state = reportState(statuses?.[id]);
-		const entry = { state };
-		if (state === "installed") {
-			const d = details?.[id] ?? {};
-			const revision = shortRevision(d.revision);
-			if (revision) entry.revision = revision;
-			entry.update = UPDATE_STATES.has(d.update) ? d.update : "unknown";
-			const latest = entry.update === "available" ? shortRevision(d.latest) : void 0;
-			if (latest) entry.latest = latest;
-			const version = validAnyVersion(d.version);
-			if (validSemver(version)) Object.assign(entry, {
-				...LEGACY_VERSIONS[id] ? { version: LEGACY_VERSIONS[id] } : {},
-				semver: version
-			});
-			else if (version) entry.version = version;
-		}
-		plugins[id] = entry;
-	}
-	const b = parseBuzzEntry(buzz);
-	const m = parseMobileEntry(mobile);
-	const l = statuses?.["enrichlayer.linear"] === "installed" ? parseLinearEntry(linear) : null;
-	return {
-		v: 2,
-		plugins,
-		catalog,
-		...old.length ? { retired: old } : {},
-		...b ? { buzz: b } : {},
-		...m ? { mobile: { seenAt: mobileDay(m.seenAt) } } : {},
-		...l ? { linear: {
-			state: l.state,
-			checkedAt: mobileDay(l.checkedAt)
-		} } : {},
-		updatedAt: new Date(now).toISOString()
 	};
-}
-// src/people.ts
-var NOT_PEOPLE_D = "enrichlayer.hub/not-people";
-var NOT_PEOPLE_MAX = 500;
-var ADMIN_ROLES = /* @__PURE__ */ new Set(["owner", "admin"]);
-var hexSet = (value) => [...new Set(list(value).filter(isHex))];
-/** The list content: { v: 1, pubkeys, shown? }, sorted, deduplicated, an identity in one of the two only. */
-function buildNotPeoplePayload({ pubkeys = [], shown = [] } = {}) {
-	const hide = hexSet(pubkeys).sort().slice(0, NOT_PEOPLE_MAX);
-	const held = new Set(hide);
-	const back = hexSet(shown).filter((pk) => !held.has(pk)).sort().slice(0, NOT_PEOPLE_MAX);
-	return {
-		v: 1,
-		pubkeys: hide,
-		...back.length ? { shown: back } : {}
-	};
-}
-/** The event input for the outbox. */
-function notPeopleEventInput(payload) {
-	return {
-		kind: STATUS_KIND,
-		content: JSON.stringify(buildNotPeoplePayload(payload)),
-		tags: [["d", NOT_PEOPLE_D]]
-	};
-}
-/** { pubkey, id, createdAt (seconds), pubkeys, shown } or null when the event is not a valid list. */
-function parseNotPeopleEvent(event) {
-	if (!event || typeof event !== "object" || event.kind !== 30315 || !isHex(event.pubkey) || !Number.isInteger(event.created_at) || !Array.isArray(event.tags)) return null;
-	const d = event.tags.filter((t) => Array.isArray(t) && t[0] === "d");
-	if (d.length !== 1 || d[0][1] !== "enrichlayer.hub/not-people") return null;
-	if (typeof event.content !== "string" || event.content.length > 65536) return null;
-	let body;
-	try {
-		body = JSON.parse(event.content);
-	} catch {
-		return null;
-	}
-	if (!isObject(body) || body.v !== 1 || !Array.isArray(body.pubkeys)) return null;
-	const { pubkeys, shown = [] } = buildNotPeoplePayload(body);
-	return {
-		pubkey: event.pubkey,
-		id: typeof event.id === "string" ? event.id : "",
-		createdAt: event.created_at,
-		pubkeys,
-		shown
-	};
-}
-/** Owners and admins in the member list (roster from parseRoster). */
-function rosterAdmins(roster) {
-	return hexSet((roster ?? []).filter((m) => typeof m?.role === "string" && ADMIN_ROLES.has(m.role.toLowerCase())).map((m) => m.pubkey));
-}
-/**
-* Joins the counted lists. roster null: nothing applies (applied false). Returns { hidden: Set, lists: Map
-* author -> parsed list, applied }. Lists by anyone but a roster owner/admin or an authority are ignored.
-*/
-function resolveNotPeople(events, { roster = null, authorities = [] } = {}) {
-	if (!roster) return {
-		hidden: /* @__PURE__ */ new Set(),
-		lists: /* @__PURE__ */ new Map(),
-		applied: false
-	};
-	const trusted = /* @__PURE__ */ new Set([...rosterAdmins(roster), ...hexSet(authorities)]);
-	const latest = /* @__PURE__ */ new Map();
-	for (const e of list(events)) {
-		if (!trusted.has(e?.pubkey)) continue;
-		const list = parseNotPeopleEvent(e);
-		if (list && newer(e, latest.get(e.pubkey)?.event)) latest.set(e.pubkey, {
-			event: e,
-			list
-		});
-	}
-	const decided = /* @__PURE__ */ new Map();
-	for (const { event, list } of latest.values()) {
-		const decisions = [[list.pubkeys, true], [list.shown, false]];
-		for (const [pks, hide] of decisions) for (const pk of pks) {
-			const held = decided.get(pk);
-			if (!held || newer(event, held.event)) decided.set(pk, {
-				event,
-				hide
-			});
-		}
-	}
-	return {
-		hidden: new Set([...decided].filter(([, v]) => v.hide).map(([pk]) => pk)),
-		lists: new Map([...latest].map(([pk, v]) => [pk, v.list])),
-		applied: true
-	};
-}
-/**
-* The viewer's next list after hiding `hide` and undoing `show`. own: the viewer's current list (or
-* undefined); hidden: the joined result. Entries another admin has since overruled are dropped, so
-* republishing never brings back a decision someone else reversed.
-*/
-function nextNotPeopleList({ own, hidden = /* @__PURE__ */ new Set(), hide = [], show = [] }) {
-	const add = new Set(hexSet(hide));
-	const back = new Set(hexSet(show));
-	return buildNotPeoplePayload({
-		pubkeys: [...(own?.pubkeys ?? []).filter((pk) => hidden.has(pk) && !back.has(pk)), ...add],
-		shown: [...(own?.shown ?? []).filter((pk) => !hidden.has(pk) && !add.has(pk)), ...[...back].filter((pk) => !add.has(pk))]
+	const { machine, roles, linear } = observations;
+	dependency("deck", "Machine dependencies", "Operator · Setup health", "Inspect machine checks", "operator", machine, "Open Setup health in Operator to read this machine's checks.", {
+		topic: "setup-health",
+		...machine?.checkId ? { finding: machine.checkId } : {}
 	});
+	dependency("linear", "Linear connection", "Linear", "Open Linear connection", "issues", linear, "Open the live Linear issue list to check your connection.");
+	dependency("provision", "Team agent roles", "Provision", "Inspect agent roles", "provision", roles, "In Provision, choose Check team agents to inspect this community's roles.", roles?.checkId ? { role: roles.checkId } : void 0);
+	return checks;
 }
-var PROFILE_KIND = 0;
-var AGENT_PROFILE_KIND = 10100;
-var MANAGED_AGENT_KIND = 30177;
-var CHANNEL_MEMBERS_KIND = 39002;
-var BOT_ROLES = /* @__PURE__ */ new Set(["bot", "agent"]);
-var SIG128 = /^[0-9a-f]{128}$/;
-/** True when the event carries a NIP-OA owner attestation tag (same shape test as Buzz's profiles.ts). */
-function hasOwnerAttestation(event) {
-	return Array.isArray(event?.tags) && event.tags.some((t) => Array.isArray(t) && t.length === 4 && t[0] === "auth" && isHex(t[1]) && t[1] !== event.pubkey && typeof t[2] === "string" && SIG128.test(t[3] ?? ""));
+/** Readiness headline: "2 need attention", "3 to check" or "All checks passed". */
+function readinessSummary(checks) {
+	const attention = checks.filter((c) => c.state === "attention" || c.state === "unavailable" || c.state === "stale").length;
+	const unknown = checks.filter((c) => c.state === "unknown").length;
+	if (attention) return `${attention} need${attention === 1 ? "s" : ""} attention`;
+	if (unknown) return `${unknown} to check`;
+	return checks.length ? "All checks passed" : "Nothing to check";
 }
-function cleanName(value) {
-	if (typeof value !== "string") return void 0;
-	const name = value.trim();
-	return name && !/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}\ufff9-\ufffb]/u.test(name) ? name.slice(0, 80) : void 0;
-}
-/** Latest kind 0 per author: Map pubkey -> { name?, picture?, isAgent?, bot? }. display_name wins, as in Buzz. */
-function parseProfiles(events) {
-	const latest = /* @__PURE__ */ new Map();
-	for (const e of list(events)) {
-		if (e?.kind !== 0 || !isHex(e.pubkey) || !Number.isInteger(e.created_at) || !Array.isArray(e.tags)) continue;
-		if (newer(e, latest.get(e.pubkey))) latest.set(e.pubkey, e);
+/** Community host from the relay scope (`origin:viewer`), never a guessed value. */
+function communityHost(connection) {
+	const scope = typeof connection?.scope === "string" ? connection.scope : typeof connection?.session?.scope === "string" ? connection.session.scope : "";
+	if (!scope) return "";
+	const scoped = /^(.*):([0-9a-f]{64})$/.exec(scope);
+	try {
+		return new URL(scoped ? scoped[1] : scope).host;
+	} catch {
+		return "";
 	}
-	const out = /* @__PURE__ */ new Map();
-	for (const [pubkey, e] of latest) {
-		let body = {};
-		try {
-			const b = JSON.parse(e.content);
-			if (isPlainObject(b)) body = b;
-		} catch {}
-		const name = cleanName(body.display_name) ?? cleanName(body.name);
-		const picture = typeof body.picture === "string" && /^https:\/\//.test(body.picture) ? body.picture : void 0;
-		const flagged = body.is_agent === true || body.isAgent === true;
-		out.set(pubkey, {
-			...name ? { name } : {},
-			...picture ? { picture } : {},
-			...flagged ? { isAgent: true } : {},
-			...body.bot === true ? { bot: true } : {}
+}
+var SETUP_REPORT_MAX = 4e3;
+/**
+* Plain-text setup report to copy or send to a channel (moved from Setup). No credentials, paths or
+* account data: plugin names and ids, install and update states, short revisions, the community host
+* and the first 8 characters of the person's key.
+*/
+function setupReportText({ host, viewer, rows = [], statuses = {}, details = {}, checker, generatedAt, extra = [] }) {
+	const valid = rows.filter((r) => r.ok);
+	const required = requiredRows(valid);
+	const c = countStatuses(required, statuses, details);
+	const lines = [
+		"**EL Hub setup report**",
+		`Team plugins: ${c.installed} of ${required.length} installed · ${c.missing} to install · ${c.outdated} to update${c.pinned ? ` · ${c.pinned} pinned` : ""}${c.unknown ? ` · ${c.unknown} unknown` : ""}`,
+		...generatedAt ? [`Generated: ${generatedAt}`] : [],
+		"",
+		`Community: ${host || "unknown"}`,
+		`Identity: ${isHex(viewer) ? `${viewer.slice(0, 8)}…` : "not connected"}`,
+		""
+	];
+	for (const r of valid) {
+		const d = details[r.id] ?? {};
+		const rev = d.revision ? ` · ${String(d.revision).slice(0, 12)}` : "";
+		lines.push(`- ${r.name} (${r.id})${r.required === false ? " · optional" : ""}: ${statusChip(statuses[r.id], d.update)}${rev}`);
+	}
+	for (const line of extra) lines.push(line);
+	const at = Number(checker?.checkedAt);
+	lines.push("", checker ? `Update check: ${checker.status ?? "unknown"}${at > 0 ? ` · ${new Date(at).toISOString()}` : ""}` : "Update check: unavailable");
+	const text = lines.join("\n");
+	return text.length > 4e3 ? `${text.slice(0, 3999)}…` : text;
+}
+// src/channels.ts
+var BROWSABLE_TYPES = /* @__PURE__ */ new Set(["stream", "forum"]);
+/**
+* Rows for Browse channels: every open stream or forum channel in the relay's directory, joined state
+* from the viewer's own list, member counts when known, filtered by `query` (name or description),
+* unjoined first, then by name.
+*/
+function directoryRows(directory, joinedIds, counts, query = "") {
+	const needle = query.trim().toLowerCase();
+	const joined = joinedIds instanceof Set ? joinedIds : new Set(joinedIds ?? []);
+	const rows = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const channel of directory ?? []) {
+		if (!channel?.id || seen.has(channel.id) || channel.archived) continue;
+		if (channel.channelType && !BROWSABLE_TYPES.has(channel.channelType)) continue;
+		seen.add(channel.id);
+		const name = channel.name || channel.id;
+		const description = channel.description ?? "";
+		if (needle && !`${name}\n${description}`.toLowerCase().includes(needle)) continue;
+		const members = counts?.get?.(channel.id);
+		rows.push({
+			id: channel.id,
+			name,
+			description,
+			joined: joined.has(channel.id),
+			...typeof members === "number" ? { members } : {}
 		});
 	}
-	return out;
+	return rows.sort((a, b) => Number(a.joined) - Number(b.joined) || a.name.localeCompare(b.name));
 }
-/**
-* Bot signals per identity: Map pubkey -> sorted signal names (only identities with at least one).
-* roster: [{ pubkey, role }] or null; events: every raw event read (profiles, agent profiles, managed
-* agents, channel member lists, status reports); authorities: relay keys trusted for kind 39002;
-* profile(pk): Buzz's profile projection, if any.
-*/
-function detectBots({ pubkeys = [], roster = null, events = [], authorities = [], profile = () => void 0 }) {
-	const wanted = new Set(pubkeys.filter(isHex));
-	const members = new Set((roster ?? []).map((m) => m.pubkey).filter(isHex));
-	const trusted = new Set(authorities.filter(isHex));
-	const signals = /* @__PURE__ */ new Map();
-	const add = (pk, signal) => {
-		if (!wanted.has(pk)) return;
-		if (!signals.has(pk)) signals.set(pk, /* @__PURE__ */ new Set());
-		signals.get(pk)?.add(signal);
-	};
-	for (const m of roster ?? []) if (typeof m.role === "string" && BOT_ROLES.has(m.role.toLowerCase())) add(m.pubkey, "member-role");
-	const found = list(events);
-	for (const [pk, p] of parseProfiles(found)) if (p.isAgent || p.bot) add(pk, "profile-flag");
-	for (const e of found) {
-		if (!e || !Array.isArray(e.tags)) continue;
-		if (isHex(e.pubkey) && hasOwnerAttestation(e)) add(e.pubkey, "owner-attestation");
-		if (e.kind === 10100 && isHex(e.pubkey)) add(e.pubkey, "agent-profile");
-		if (e.kind === 30177 && members.has(e.pubkey)) {
-			const d = e.tags.find((t) => Array.isArray(t) && t[0] === "d")?.[1];
-			if (isHex(d) && d !== e.pubkey) add(d, "managed-agent");
-		}
-		if (e.kind === 39002 && trusted.has(e.pubkey)) {
-			for (const t of e.tags) if (Array.isArray(t) && t[0] === "p" && isHex(t[1]) && typeof t[3] === "string" && BOT_ROLES.has(t[3].toLowerCase())) add(t[1], "member-role");
-		}
+/** The ids of channels the viewer belongs to, from the session's own list. */
+function joinedChannelIds(list) {
+	const ids = /* @__PURE__ */ new Set();
+	for (const channel of list?.channels ?? []) {
+		if (!channel?.id) continue;
+		if (channel.viewerMembership && channel.viewerMembership.joined === false) continue;
+		ids.add(channel.id);
 	}
-	for (const pk of wanted) {
-		let p;
+	return ids;
+}
+// src/diagnostics.ts
+/** A thrown value as one short line: its message when it has one, else the value itself, cut to 120 characters. */
+var errText = (e) => String(fieldOf(e, "message") ?? e).slice(0, 120);
+/** Plain text lines describing what this Buzz and relay offer. Reads only; never throws. */
+function collectDiagnostics({ installer, relay, pageProps, owner, ids = [], details }) {
+	const lines = [];
+	const add = (label, fn) => {
 		try {
-			p = profile(pk);
-		} catch {}
-		if (p?.isAgent || p?.bot === true) add(pk, "profile-flag");
-	}
-	return new Map([...signals].map(([pk, s]) => [pk, [...s].sort()]));
+			lines.push(`${label}: ${fn()}`);
+		} catch (e) {
+			lines.push(`${label}: error (${errText(e)})`);
+		}
+	};
+	add("pluginInstaller available", () => yn(installer));
+	add("getInstallationStatus available", () => yn(typeof installer?.getInstallationStatus === "function"));
+	add("subscribeInstallationStatus available", () => yn(typeof installer?.subscribeInstallationStatus === "function"));
+	add("requestInstall available", () => yn(typeof installer?.requestInstall === "function"));
+	add("getInstallationSource available", () => yn(typeof installer?.getInstallationSource === "function"));
+	add("getInstallationArtifactHash available", () => yn(typeof installer?.getInstallationArtifactHash === "function"));
+	add("update checker (updates) available", () => yn(typeof installer?.updates?.getSnapshot === "function"));
+	add("update check", () => {
+		const s = readUpdateSnapshot(installer);
+		if (!s) return "n/a";
+		const at = Number(s.checkedAt);
+		return `${s.status ?? "?"}${at > 0 ? ` at ${new Date(at).toISOString()}` : ""}, ${Array.isArray(s.candidates) ? s.candidates.length : 0} updates known`;
+	});
+	add("install source kinds accepted", () => Array.isArray(installer?.sources) ? installer.sources.join(", ") : "not listed");
+	for (const id of ids) add(`${id}`, () => {
+		const status = typeof installer?.getInstallationStatus === "function" ? installer.getInstallationStatus(id) : "n/a";
+		const source = typeof installer?.getInstallationSource === "function" ? installer.getInstallationSource(id) : "n/a";
+		const d = details?.[id];
+		const rev = d?.revision ? `, revision ${d.revision.slice(0, 12)}` : "";
+		const version = d?.latestVersion ? `, version ${d.version} (EL Hub's list ${d.latestVersion})` : "";
+		return `status ${status}, source ${source}${rev}, update ${d?.update ?? "n/a"}${version}`;
+	});
+	let session;
+	let how = "";
+	add("page props received", () => Object.keys(pageProps ?? {}).join(", ") || "none");
+	add("session from page prop", () => {
+		const s = pageProps?.session;
+		if (s && typeof s === "object") {
+			session = s;
+			how = "page prop `session`";
+			return "yes";
+		}
+		return "no";
+	});
+	add("relay service", () => {
+		if (!relay) return "not available";
+		const snap = relay.snapshot();
+		const viaService = snap?.session && typeof snap.session === "object";
+		if (!session && viaService) {
+			session = snap.session;
+			how = "service `relay` (ctx.reflect.get), snapshot().session";
+		}
+		return `status ${snap?.status ?? "?"}, generation ${snap?.generation ?? "?"}${snap?.cached ? ", cached" : ""}, session ${yn(viaService)}`;
+	});
+	add("relay session reachable from page", () => session ? `yes, via ${how}` : "no");
+	add("session.outbox", () => session ? yn(typeof session.outbox?.supports === "function") : "n/a");
+	add("channels visible", () => {
+		if (typeof session?.channels?.list !== "function") return "n/a";
+		const list = session.channels.list();
+		return `${Array.isArray(list?.channels) ? list.channels.length : 0} (list ${list?.status ?? "?"}${list?.coverage ? `, ${list.coverage}` : ""})`;
+	});
+	add("plugin apiVersion", () => `1 (from this plugin manifest)`);
+	add("plugin revision", () => owner ? `${owner.id} ${owner.revision ?? "?"}` : "not exposed");
+	return lines;
 }
 // src/buzz-versions.ts
 /** value[key] when value is an object or a function, else undefined: how Buzz's Tauri globals are read. */
@@ -1729,686 +1158,6 @@ function fallbackBuzzodzVersion(version, supported) {
 var BELOW_MINIMUM_TEXT = `Update Buzz to get the best experience with EL Hub: from Buzz ${MIN_BUZZ}, team plugins update by themselves. Download it from ${BUZZ_DOWNLOAD}. Until then, choose Update on a plugin that is out of date and approve it in Buzz.`;
 /** The "why" sentence for a plugin row on such a Buzz (approveText adds what Update does). */
 var BELOW_MINIMUM_WHY = `Automatic updates need Buzz ${MIN_BUZZ} or newer.`;
-// src/team-status.ts
-/** A person's shown name (their profile's, else the start of their key) and their profile's https picture. */
-function profileIdentity(pubkey, p) {
-	return {
-		name: typeof p?.name === "string" && p.name.trim() && !p.nameIsFallback ? p.name.trim() : `${pubkey.slice(0, 8)}…`,
-		picture: typeof p?.picture === "string" && /^https:\/\//.test(p.picture) ? p.picture : void 0
-	};
-}
-var STATE_ORDER = {
-	"old-hub": -1,
-	missing: 0,
-	outdated: 1,
-	remove: 2,
-	"no-report": 3,
-	unclear: 4,
-	unchecked: 5,
-	"all-set": 6
-};
-var RETIRED_NAMES = new Map(RETIRED.map((r) => [r.id, r.name]));
-/**
-* Per-member lists and state from one parsed report and the catalog ids/names.
-* missing: not installed; outdated: installed with an update available; pinned: installed from a tag,
-* another branch or another repository; unclear: install state unknown (or not in the report);
-* unchecked: installed, update state unknown (always so for v1 reports); remove: retired plugins still
-* installed (report.retired), by name.
-* state: "missing" (also when some are out of date) | "outdated" (also pinned) | "remove" | "unclear" |
-* "unchecked" | "all-set". ids are the required plugins and set the state; optionalIds never do, and
-* land in out.optional: { installed, missing, outdated, unclear } by name.
-*/
-function reportRowState(report, ids, names = /* @__PURE__ */ new Map(), retiredNames = RETIRED_NAMES, optionalIds = []) {
-	const out = {
-		missing: [],
-		outdated: [],
-		pinned: [],
-		unclear: [],
-		unchecked: [],
-		remove: [],
-		optional: {
-			installed: [],
-			missing: [],
-			outdated: [],
-			unclear: []
-		}
-	};
-	for (const id of optionalIds) {
-		const p = report?.plugins?.[id];
-		const name = names.get(id) ?? id;
-		if (p?.state === "not-installed") out.optional.missing.push(name);
-		else if (p?.state !== "installed") out.optional.unclear.push(name);
-		else {
-			out.optional.installed.push(name);
-			if (p.update === "available" || p.update === "pinned" || versionBehind(p, latestVersionOf(id))) out.optional.outdated.push(name + versionNote(p, latestVersionOf(id)));
-		}
-	}
-	for (const id of report?.retired ?? []) out.remove.push(retiredNames.get(id) ?? id);
-	for (const id of ids) {
-		const p = report?.plugins?.[id];
-		const name = names.get(id) ?? id;
-		if (selfUnreported(id, p)) continue;
-		if (p?.state === "not-installed") out.missing.push(name);
-		else if (p?.state !== "installed") out.unclear.push(name);
-		else if (p.update === "available" || versionBehind(p, latestVersionOf(id))) out.outdated.push(name + versionNote(p, latestVersionOf(id)));
-		else if (p.update === "pinned") out.pinned.push(name);
-		else if (p.update !== "current") out.unchecked.push(name);
-	}
-	out.state = out.missing.length ? "missing" : out.outdated.length || out.pinned.length ? "outdated" : out.remove.length ? "remove" : out.unclear.length ? "unclear" : out.unchecked.length ? "unchecked" : "all-set";
-	return out;
-}
-/** Per-plugin state from a person's latest report; one vocabulary for the matrix cells and the JSON. */
-var PLUGIN_MARKS = {
-	"up-to-date": "Up to date",
-	"update-available": "Update available",
-	pinned: "Pinned to an old version",
-	unknown: "Installed, update status unknown",
-	"not-installed": "Not installed",
-	"no-data": "No data"
-};
-/**
-* True when a reported semantic version is lower than the latest this EL Hub knows. A report with only an integer
-* (an EL Hub before semantic versions) gives no version verdict: its own update state stands, so a mixed fleet
-* shows no false "Update available".
-*/
-var versionBehind = (entry, latest) => Boolean(validSemver(entry?.semver) && validSemver(latest) && compareVersions(entry?.semver, latest) < 0);
-/** " (v1.0.0, latest v1.1.0)" after a name when the report says which older version is installed. */
-var versionNote = (entry, latest) => versionBehind(entry, latest) ? ` (v${entry.semver}, latest v${latest})` : "";
-/** True for EL Hub's own entry when a report does not give its state (EL Hubs before it listed itself). */
-var selfUnreported = (id, entry) => id === "enrichlayer.hub" && entry?.state !== "installed" && entry?.state !== "not-installed";
-/** entry: a parsed report plugin entry ({ state, update? }); reported: the person has a report at all. */
-function pluginMark(entry, reported = true, latest = void 0) {
-	if (!reported) return "no-data";
-	if (entry?.state === "not-installed") return "not-installed";
-	if (entry?.state !== "installed") return "no-data";
-	if (entry.update === "available" || versionBehind(entry, latest)) return "update-available";
-	if (entry.update === "pinned") return "pinned";
-	return entry.update === "current" ? "up-to-date" : "unknown";
-}
-var PERSON_STATUS = {
-	"not-installed": {
-		label: "Not installed",
-		tone: "danger",
-		rank: 0
-	},
-	"old-hub": {
-		label: "Old EL Hub",
-		tone: "danger",
-		rank: 1
-	},
-	"not-up-to-date": {
-		label: "Not up to date",
-		tone: "danger",
-		rank: 2
-	},
-	partial: {
-		label: "Partially up to date",
-		tone: "warning",
-		rank: 3
-	},
-	updating: {
-		label: "Updating",
-		tone: "success",
-		rank: 4
-	},
-	"up-to-date": {
-		label: "Up to date",
-		tone: "success",
-		rank: 5
-	}
-};
-/**
-* { status, marks: { id: mark }, issues: { missing, outOfDate, pinned, couldNotCheck } (names, required only) }.
-* report: parsed status report or undefined; catalog: [{ id, name, required? }].
-* "up-to-date": every required plugin installed and current or unknown (unknown does not downgrade);
-* "updating": EL Hub itself up to date (its updater said so) and every other required plugin either that or only out
-* of date, in a fresh report (fresh: younger than REPORT_FRESH_MS) whose Buzz entry says its silent updates run
-* (buzz.silent "ok"): EL Hub updates the rest without the person, so the summary counts them as fine. Without that
-* evidence (Linux and Windows send no Buzz entry, a failing updater, a laptop closed for days) the status is as before;
-* "partial": at least one such and at least one missing, out of date, pinned or not reported;
-* "not-up-to-date": none; "not-installed": no report; "old-hub": a report older than REPORT_VERSION.
-*/
-function personStatus(report, catalog = [], fresh = false) {
-	const marks = Object.fromEntries(catalog.map((c) => [c.id, pluginMark(report?.plugins?.[c.id], !!report, latestVersionOf(c.id))]));
-	const issues = {
-		missing: [],
-		outOfDate: [],
-		pinned: [],
-		couldNotCheck: []
-	};
-	if (!report) return {
-		status: "not-installed",
-		marks,
-		issues
-	};
-	if (report.buzz?.silent === "unsupported" && !meetsMinimum(report.buzz.version)) issues.unsupportedBuzz = report.buzz.version;
-	const required = catalog.filter((c) => c.required !== false && !selfUnreported(c.id, report.plugins?.[c.id]));
-	let good = 0;
-	for (const c of required) {
-		const m = marks[c.id];
-		if (m === "up-to-date" || m === "unknown") good++;
-		else if (m === "not-installed") issues.missing.push(c.name);
-		else if (m === "update-available") issues.outOfDate.push(c.name + versionNote(report.plugins?.[c.id], latestVersionOf(c.id)));
-		else if (m === "pinned") issues.pinned.push(c.name);
-		else issues.couldNotCheck.push(c.name);
-	}
-	if (isOldHub(report)) return {
-		status: "old-hub",
-		marks,
-		issues
-	};
-	if (fresh && report.buzz?.silent === "ok" && marks["enrichlayer.hub"] === "up-to-date" && issues.outOfDate.length > 0 && !issues.missing.length && !issues.pinned.length && !issues.couldNotCheck.length && !issues.unsupportedBuzz) return {
-		status: "updating",
-		marks,
-		issues
-	};
-	return {
-		status: good === required.length ? "up-to-date" : good ? "partial" : "not-up-to-date",
-		marks,
-		issues
-	};
-}
-/** The status chip's tooltip: why a person is not up to date. */
-function statusTitle(status, issues = {}) {
-	if (status === "not-installed") return "No report: EL Hub not installed or never opened";
-	if (status === "old-hub") return OLD_HUB_HINT;
-	if (status === "updating") return `EL Hub is up to date and updates these by itself: ${(issues.outOfDate ?? []).join(", ")}`;
-	const parts = [];
-	if (issues.missing?.length) parts.push(`Missing: ${issues.missing.join(", ")}`);
-	if (issues.outOfDate?.length) parts.push(`Update available: ${issues.outOfDate.join(", ")}`);
-	if (issues.pinned?.length) parts.push(`Pinned to an old version: ${issues.pinned.join(", ")}`);
-	if (issues.couldNotCheck?.length) parts.push(`Not reported: ${issues.couldNotCheck.join(", ")}`);
-	if (issues.unsupportedBuzz) parts.push(unsupportedBuzzDetail(issues.unsupportedBuzz));
-	return parts.length ? parts.join(" · ") : "Every team plugin is installed and none has an update waiting";
-}
-/** Team status line for a person on a Buzz below MIN_BUZZ, where team plugins never update by themselves. */
-var unsupportedBuzzDetail = (version) => `On Buzz ${version}, older than ${MIN_BUZZ}: automatic updates are off; plugins update with Update in EL Hub.`;
-/**
-* Status counts and the Team status header line ("2 up to date · 1 partially · 0 not up to date · 1 not installed").
-* upToDate includes the people whose EL Hub is updating the rest (updating, also counted on its own).
-*/
-function statusCounts(rows = []) {
-	const c = {
-		upToDate: 0,
-		updating: 0,
-		partial: 0,
-		notUpToDate: 0,
-		notInstalled: 0,
-		oldHub: 0,
-		unsupportedBuzz: 0
-	};
-	const key = {
-		"up-to-date": "upToDate",
-		updating: "upToDate",
-		partial: "partial",
-		"not-up-to-date": "notUpToDate",
-		"not-installed": "notInstalled",
-		"old-hub": "oldHub"
-	};
-	for (const r of rows) {
-		const counted = key[r.status ?? ""];
-		if (counted) c[counted]++;
-		if (r.status === "updating") c.updating++;
-		if (r.issues?.unsupportedBuzz) c.unsupportedBuzz++;
-	}
-	return c;
-}
-function statusLine(c) {
-	return `${c.upToDate} up to date${c.updating ? ` (${c.updating} updating)` : ""} · ${c.partial} partially · ${c.notUpToDate} not up to date · ${c.notInstalled} not installed${c.oldHub ? ` · ${c.oldHub} old EL Hub` : ""}${c.unsupportedBuzz ? ` · ${c.unsupportedBuzz} on Buzz older than ${MIN_BUZZ}` : ""}`;
-}
-var NO_REPORT_DETAIL = "EL Hub is not installed or has never been opened.";
-/**
-* A report in an old format (isOldHub) says only that the EL Hub is old, not where it came from. The retired
-* el.hub is a different plugin id, so the current EL Hub installs beside it with one review and nothing to
-* delete; only an old enrichlayer.hub makes Buzz refuse the install ("already installed").
-*/
-var OLD_HUB_DETAIL = "On an old EL Hub. To fix: in Settings → Plugins → Manage plugins → Add, use https://github.com/enrichlayer/buzz-plugins.git on main, folder hub, and approve Buzz's review. Only if Buzz says EL Hub is already installed: Settings → Plugins → EL Hub → ⋯ → Delete, then add it again the same way.";
-var ALL_SET_DETAIL = "All plugins installed and up to date.";
-/**
-* The plain-text Details lines for one person, shared by Team status, hub_get_team_status and hub/report.mjs.
-* row: buildTeamRows row (status, marks, remove); columns: [{ id, name, required }].
-* Returns [{ text, quiet? }]; every line names plugins and appears only when it has entries. Required
-* plugins are all accounted for: Out of date, Not installed, Installed (listed whenever anything else is),
-* Not checked for updates, Not reported. Then Remove (retired plugins), a quiet Optional line and a quiet
-* Mobile line when the report says when their mobile app last registered (no line when it says nothing).
-* mobile false leaves the Mobile line out (the in-app table shows it in its own column, mobileCell). A quiet
-* Linear line (linearDetail) when the report says how their Linear check went; linear false leaves it out (linearCell).
-*/
-function personDetails(row, columns = [], now = Date.now(), { mobile = true, linear = true } = {}) {
-	if (!row || row.status === "not-installed" || !row.marks) return [{ text: NO_REPORT_DETAIL }];
-	const marked = row.marks;
-	const names = (required, ...marks) => columns.filter((c) => c.required === required && marks.includes(marked[c.id])).map((c) => c.name);
-	const lines = [];
-	if (row.issues?.unsupportedBuzz) lines.push({ text: unsupportedBuzzDetail(row.issues.unsupportedBuzz) });
-	const add = (label, list, extra = {}) => {
-		if (list.length) lines.push({
-			text: `${label}: ${list.join(", ")}`,
-			...extra
-		});
-	};
-	if (row.status === "old-hub") {
-		lines.push({ text: OLD_HUB_DETAIL });
-		add("Installed", names(true, "up-to-date", "update-available", "pinned", "unknown"));
-		add("Not installed", names(true, "not-installed"));
-	} else {
-		const outOfDate = columns.filter((c) => c.required && (marked[c.id] === "update-available" || marked[c.id] === "pinned")).map((c) => marked[c.id] === "pinned" ? `${c.name} (pinned to an old version)` : c.name);
-		const missing = names(true, "not-installed");
-		const unknown = names(true, "unknown");
-		const unreported = columns.filter((c) => c.required && c.id !== "enrichlayer.hub" && marked[c.id] === "no-data").map((c) => c.name);
-		const current = names(true, "up-to-date");
-		if (!outOfDate.length && !missing.length && !unknown.length && !unreported.length) lines.push({ text: ALL_SET_DETAIL });
-		else {
-			add("Out of date", outOfDate);
-			add("Not installed", missing);
-			add("Installed", current);
-			add("Not checked for updates", unknown);
-			add("Not reported", unreported);
-		}
-	}
-	add("Remove", row.remove ?? []);
-	const optionalIn = names(false, "up-to-date", "update-available", "pinned", "unknown");
-	const optionalOut = names(false, "not-installed");
-	const optional = [optionalIn.length ? `${optionalIn.join(", ")} installed` : "", optionalOut.length ? `${optionalOut.join(", ")} not installed` : ""].filter(Boolean);
-	if (optional.length) lines.push({
-		text: `Optional: ${optional.join(" · ")}`,
-		quiet: true
-	});
-	if (mobile && row.mobileUsed) lines.push({
-		text: MOBILE_DETAIL,
-		quiet: true
-	});
-	if (linear && row.linear) lines.push({
-		text: linearDetail(row.linear),
-		quiet: true
-	});
-	return lines;
-}
-/**
-* Joins the member roster with the latest reports. With roster null, lists the reporters only.
-* Drops bots (any detectBots signal, or profile isAgent) and archived identities; reporters who are
-* not members are left out. Bots are in no row and no count except counts.bots. Identities an admin
-* hid as agents (hidden, from resolveNotPeople) are dropped the same way and counted in counts.hidden.
-* catalog: [{ id, name, required? }] as this Hub knows it; a report that omits an id counts that id as unclear.
-* Only required entries (required !== false) decide a row's state; optional ones fill row.optional and
-* the returned optionalPlugins names.
-* counts.missing, counts.outdated and counts.remove count people with any; one person can be in several.
-* profile(pk) -> { name?, picture?, isAgent?, nameIsFallback? } | undefined; no profile at all sets row.noProfile.
-*/
-function buildTeamRows({ roster, reports, catalog, profile = () => void 0, archived = /* @__PURE__ */ new Set(), bots = /* @__PURE__ */ new Map(), hidden = /* @__PURE__ */ new Set(), now }) {
-	const names = new Map((catalog ?? []).map((r) => [r.id, r.name]));
-	const ids = (catalog ?? []).filter((r) => r.required !== false).map((r) => r.id);
-	const optionalIds = (catalog ?? []).filter((r) => r.required === false).map((r) => r.id);
-	const reportsMap = reports instanceof Map ? reports : /* @__PURE__ */ new Map();
-	const members = roster ? roster : [...reportsMap.keys()].map((pubkey) => ({
-		pubkey,
-		role: void 0
-	}));
-	const counts = {
-		upToDate: 0,
-		oldHub: 0,
-		missing: 0,
-		outdated: 0,
-		remove: 0,
-		noReport: 0,
-		unclear: 0,
-		unchecked: 0,
-		bots: 0,
-		hidden: 0,
-		archived: 0,
-		noProfile: 0,
-		unsupportedBuzz: 0
-	};
-	const rows = [];
-	const seen = /* @__PURE__ */ new Set();
-	for (const { pubkey, role } of members) {
-		if (!isHex(pubkey) || seen.has(pubkey)) continue;
-		seen.add(pubkey);
-		if (archived.has(pubkey)) {
-			counts.archived++;
-			continue;
-		}
-		let p;
-		try {
-			p = profile(pubkey);
-		} catch {}
-		if (p?.isAgent || p?.bot === true || typeof role === "string" && BOT_ROLES.has(role.toLowerCase()) || bots.get(pubkey)?.length) {
-			counts.bots++;
-			continue;
-		}
-		if (hidden.has(pubkey)) {
-			counts.hidden++;
-			continue;
-		}
-		const { name, picture } = profileIdentity(pubkey, p);
-		const report = reportsMap.get(pubkey);
-		const row = {
-			pubkey,
-			name,
-			picture,
-			role,
-			reportedAt: report ? report.createdAt : null,
-			stale: !!report && now - report.createdAt > 6048e5,
-			version: report?.version,
-			missing: [],
-			outdated: [],
-			pinned: [],
-			unclear: [],
-			unchecked: [],
-			remove: []
-		};
-		if (report?.mobile) row.mobileUsed = true;
-		if (report?.linear) row.linear = report.linear;
-		if (!p) {
-			row.noProfile = true;
-			counts.noProfile++;
-		}
-		Object.assign(row, personStatus(report, catalog ?? [], !!report && now - report.createdAt <= 9e7));
-		if (row.issues?.unsupportedBuzz) counts.unsupportedBuzz++;
-		if (!report) {
-			row.state = "no-report";
-			counts.noReport++;
-		} else if (isOldHub(report)) {
-			Object.assign(row, reportRowState(report, ids, names, RETIRED_NAMES, optionalIds), { state: "old-hub" });
-			counts.oldHub++;
-		} else {
-			Object.assign(row, reportRowState(report, ids, names, RETIRED_NAMES, optionalIds));
-			if (row.missing.length) counts.missing++;
-			if (row.outdated.length || row.pinned.length) counts.outdated++;
-			if (row.remove.length) counts.remove++;
-			if (row.state === "unclear") counts.unclear++;
-			else if (row.state === "unchecked") counts.unchecked++;
-			else if (row.state === "all-set") counts.upToDate++;
-		}
-		rows.push(row);
-	}
-	rows.sort((a, b) => (a.state ? STATE_ORDER[a.state] : NaN) - (b.state ? STATE_ORDER[b.state] : NaN) || a.name.localeCompare(b.name));
-	const columns = [...(catalog ?? []).filter((r) => r.required !== false), ...(catalog ?? []).filter((r) => r.required === false)].map((r) => ({
-		id: r.id,
-		name: r.name,
-		required: r.required !== false
-	}));
-	return {
-		rows,
-		counts,
-		rosterAvailable: !!roster,
-		optionalPlugins: optionalIds.map((id) => names.get(id)),
-		columns
-	};
-}
-var NO_PROFILE_LABEL = "no profile: check this is a person";
-/** True for a report from an EL Hub older than REPORT_VERSION. */
-var isOldHub = (report) => !!report && Number(report.version) < 2;
-var OLD_HUB_LABEL = "Old EL Hub";
-var OLD_HUB_HINT = "On an old EL Hub. Add the current one from https://github.com/enrichlayer/buzz-plugins.git (main, folder hub); delete the old one first only if Buzz says EL Hub is already installed.";
-/** One line per member; missing and out of date are combined when both apply. */
-function teamStatusLine(row) {
-	if (row.state === "no-report") return "No report (Hub not installed or never opened)";
-	if (row.state === "old-hub") return `${OLD_HUB_LABEL}: ${OLD_HUB_HINT}`;
-	const buzz = row.issues?.unsupportedBuzz ? ` · ${unsupportedBuzzDetail(row.issues.unsupportedBuzz)}` : "";
-	if (row.state === "all-set") return `All set & up to date${buzz}`;
-	const line = teamStatusParts(row);
-	return line ? line + buzz : buzz.slice(3);
-}
-function teamStatusParts(row) {
-	const parts = [];
-	if (row.missing?.length) parts.push(`Missing: ${row.missing.join(", ")}`);
-	if (row.outdated?.length) parts.push(`Out of date: ${row.outdated.join(", ")}`);
-	if (row.pinned?.length) parts.push(`Pinned to an old version: ${row.pinned.join(", ")}`);
-	if (row.remove?.length) parts.push(`Remove: ${row.remove.join(", ")}`);
-	if (parts.length) return parts.join(" · ");
-	if (row.state === "unclear") return `Could not check: ${row.unclear.join(", ")}`;
-	if (row.state === "unchecked") {
-		if (row.version === 1) return "All installed · Update status not reported (older EL Hub)";
-		return `All installed · Update status unknown: ${row.unchecked.join(", ")}`;
-	}
-	return "";
-}
-function teamSummary(counts) {
-	const parts = [
-		`${counts.upToDate} up to date`,
-		...counts.oldHub ? [`${counts.oldHub} old EL Hub`] : [],
-		`${counts.missing} missing`,
-		`${counts.outdated ?? 0} out of date`,
-		`${counts.noReport} no report`
-	];
-	if (counts.remove > 0) parts.push(`${counts.remove} to remove old plugins`);
-	if (counts.unchecked > 0) parts.push(`${counts.unchecked} update status unknown`);
-	if (counts.unclear > 0) parts.push(`${counts.unclear} could not check`);
-	if (counts.unsupportedBuzz > 0) parts.push(`${counts.unsupportedBuzz} on Buzz older than ${MIN_BUZZ} (no automatic updates)`);
-	if (counts.bots > 0) parts.push(`${counts.bots} bot${counts.bots === 1 ? "" : "s"} excluded`);
-	if (counts.hidden > 0) parts.push(`${counts.hidden} agent${counts.hidden === 1 ? "" : "s"} excluded`);
-	return parts.join(" / ");
-}
-var agentsText = (n) => `${n} agent${n === 1 ? "" : "s"} hidden`;
-/** Reuses the previous row object for every person whose row is unchanged, so React keeps those rows as they are. */
-function mergeTeamRows(prevRows = [], nextRows = []) {
-	const prev = new Map((prevRows ?? []).map((r) => [r.pubkey, r]));
-	return (nextRows ?? []).map((r) => {
-		const p = prev.get(r.pubkey);
-		return p && JSON.stringify(p) === JSON.stringify(r) ? p : r;
-	});
-}
-/**
-* Applies status report events to a loaded team without reloading it: only people whose latest report
-* is newer than the one their row shows get a rebuilt row; every other row object is kept. People who
-* are not listed (bots, hidden agents, non-members, members who joined since the load) are ignored
-* until the next full load. Returns { team, changed } with the pubkeys whose rows changed.
-*/
-function applyStatusEvents(team, events, catalog, now = Date.now()) {
-	if (!team?.rows) return {
-		team,
-		changed: []
-	};
-	let rows = team.rows;
-	const changed = [];
-	for (const [pubkey, report] of latestReports(events ?? [])) {
-		const index = rows.findIndex((r) => r.pubkey === pubkey);
-		if (index < 0) continue;
-		const old = rows[index];
-		if (old.reportedAt && report.createdAt <= old.reportedAt) continue;
-		const profile = () => old.noProfile ? void 0 : {
-			name: old.name,
-			picture: old.picture
-		};
-		const row = buildTeamRows({
-			roster: [{
-				pubkey,
-				role: old.role
-			}],
-			reports: /* @__PURE__ */ new Map([[pubkey, report]]),
-			catalog,
-			profile,
-			now
-		}).rows[0];
-		if (!row) continue;
-		if (rows === team.rows) rows = [...rows];
-		rows[index] = row;
-		changed.push(pubkey);
-	}
-	return {
-		team: changed.length ? {
-			...team,
-			rows
-		} : team,
-		changed
-	};
-}
-/** The newest report time held in a loaded team, in ms (0 when none). */
-var newestReportAt = (team) => Math.max(0, ...(team?.rows ?? []).map((r) => r.reportedAt ?? 0));
-/** "Last update" cell: relative time, the exact time as a title, quiet when older than REPORT_STALE_MS. */
-function lastUpdateCell(row, now = Date.now()) {
-	if (!row?.reportedAt) return {
-		text: "Never",
-		title: "This person's EL Hub has never reported",
-		old: false
-	};
-	return {
-		text: ageText(row.reportedAt, now),
-		title: new Date(row.reportedAt).toLocaleString(),
-		old: now - row.reportedAt > REPORT_STALE_MS
-	};
-}
-/**
-* What a collapsed Team status row says is behind, after the status chip: "Out of date: Linear, Standups" (pinned ones
-* included) and "Not installed: Deck", required plugins only, by name. "" when nothing is, or for no report or an old EL Hub.
-*/
-function rowLagText(row, columns = []) {
-	const marks = row?.marks;
-	if (!marks || row.status === "not-installed" || row.status === "old-hub") return "";
-	const names = (...wanted) => columns.filter((c) => c.required && wanted.includes(marks[c.id])).map((c) => c.name);
-	const outOfDate = names("update-available", "pinned");
-	const missing = names("not-installed");
-	return [outOfDate.length ? `Out of date: ${outOfDate.join(", ")}` : "", missing.length ? `Not installed: ${missing.join(", ")}` : ""].filter(Boolean).join(" · ");
-}
-var decoratedRows = /* @__PURE__ */ new WeakMap();
-/**
-* What the in-app Team status shows for a loadTeam result and the signed-in viewer: summary (the
-* statusLine), counts (statusCounts), rows sorted by status rank then name, each with chip
-* { label, tone, title }, mobile (mobileCell), linear (linearCell) and details (personDetails lines without Mobile or Linear), agentsHidden (automatic bots plus admin-hidden
-* agents), agentsLine, hidden (admin-hidden agents) and candidates (visible members an admin may mark
-* as agents; never the viewer). Only a roster owner/admin manages the list, and only when the lists
-* were read (otherwise a publish could drop entries).
-*/
-function teamStatusModel(team, viewer, now = Date.now()) {
-	const canManage = !!team?.rosterAvailable && !team?.notPeopleNote && isHex(viewer) && (team?.admins ?? []).includes(viewer);
-	const rank = (r) => (r.status ? PERSON_STATUS[r.status] : void 0)?.rank ?? 0;
-	const rows = (team?.rows ?? []).map((row) => {
-		const cached = decoratedRows.get(row);
-		if (cached) return cached;
-		const s = (row.status ? PERSON_STATUS[row.status] : void 0) ?? PERSON_STATUS["not-installed"];
-		const decorated = {
-			...row,
-			chip: {
-				label: s.label,
-				tone: s.tone,
-				title: statusTitle(row.status, row.issues)
-			},
-			lag: rowLagText(row, team?.columns ?? []),
-			mobile: mobileCell(row.mobileUsed),
-			linear: linearCell(row.linear),
-			details: personDetails(row, team?.columns ?? [], now, {
-				mobile: false,
-				linear: false
-			})
-		};
-		decoratedRows.set(row, decorated);
-		return decorated;
-	}).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
-	const counts = statusCounts(rows);
-	const agentsHidden = (team?.counts?.bots ?? 0) + (team?.counts?.hidden ?? 0);
-	return {
-		canManage,
-		summary: statusLine(counts),
-		counts,
-		rows,
-		agentsHidden,
-		agentsLine: `Showing people only. ${agentsText(agentsHidden)}.`,
-		hidden: team?.hiddenPeople ?? [],
-		candidates: canManage ? rows.filter((r) => r.pubkey !== viewer).map(({ pubkey, name, picture }) => ({
-			pubkey,
-			name,
-			picture
-		})).sort((a, b) => a.name.localeCompare(b.name)) : []
-	};
-}
-/** The hide/show change an admin's "Which of these are agents?" selection makes against the hidden list. */
-function hideAgentsChange(hiddenPubkeys, selected) {
-	const was = new Set(hiddenPubkeys);
-	const now = new Set(selected);
-	return {
-		hide: [...now].filter((pk) => !was.has(pk)),
-		show: [...was].filter((pk) => !now.has(pk))
-	};
-}
-/** The viewer's next hidden-agents list event input after hiding `hide` / restoring `show` (team: loadTeam output). */
-function notPeopleChange(team, viewer, { hide = [], show = [] } = {}) {
-	const own = team?.notPeopleLists?.[viewer];
-	return notPeopleEventInput(nextNotPeopleList({
-		own,
-		hidden: new Set((team?.hiddenPeople ?? []).map((p) => p.pubkey)),
-		hide,
-		show
-	}));
-}
-// src/diagnostics.ts
-/** A thrown value as one short line: its message when it has one, else the value itself, cut to 120 characters. */
-var errText = (e) => String(fieldOf(e, "message") ?? e).slice(0, 120);
-/** Plain text lines describing what this Buzz and relay offer. Reads only; never throws. */
-function collectDiagnostics({ installer, relay, pageProps, owner, ids = [], report, mobile, details }) {
-	const lines = [];
-	const add = (label, fn) => {
-		try {
-			lines.push(`${label}: ${fn()}`);
-		} catch (e) {
-			lines.push(`${label}: error (${errText(e)})`);
-		}
-	};
-	add("pluginInstaller available", () => yn(installer));
-	add("getInstallationStatus available", () => yn(typeof installer?.getInstallationStatus === "function"));
-	add("subscribeInstallationStatus available", () => yn(typeof installer?.subscribeInstallationStatus === "function"));
-	add("requestInstall available", () => yn(typeof installer?.requestInstall === "function"));
-	add("getInstallationSource available", () => yn(typeof installer?.getInstallationSource === "function"));
-	add("getInstallationArtifactHash available", () => yn(typeof installer?.getInstallationArtifactHash === "function"));
-	add("update checker (updates) available", () => yn(typeof installer?.updates?.getSnapshot === "function"));
-	add("update check", () => {
-		const s = readUpdateSnapshot(installer);
-		if (!s) return "n/a";
-		const at = Number(s.checkedAt);
-		return `${s.status ?? "?"}${at > 0 ? ` at ${new Date(at).toISOString()}` : ""}, ${Array.isArray(s.candidates) ? s.candidates.length : 0} updates known`;
-	});
-	add("install source kinds accepted", () => Array.isArray(installer?.sources) ? installer.sources.join(", ") : "not listed");
-	for (const id of ids) add(`${id}`, () => {
-		const status = typeof installer?.getInstallationStatus === "function" ? installer.getInstallationStatus(id) : "n/a";
-		const source = typeof installer?.getInstallationSource === "function" ? installer.getInstallationSource(id) : "n/a";
-		const d = details?.[id];
-		const rev = d?.revision ? `, revision ${d.revision.slice(0, 12)}` : "";
-		const version = d?.latestVersion ? `, version ${d.version} (EL Hub's list ${d.latestVersion})` : "";
-		return `status ${status}, source ${source}${rev}, update ${d?.update ?? "n/a"}${version}`;
-	});
-	let session;
-	let how = "";
-	add("page props received", () => Object.keys(pageProps ?? {}).join(", ") || "none");
-	add("session from page prop", () => {
-		const s = pageProps?.session;
-		if (s && typeof s === "object") {
-			session = s;
-			how = "page prop `session`";
-			return "yes";
-		}
-		return "no";
-	});
-	add("relay service", () => {
-		if (!relay) return "not available";
-		const snap = relay.snapshot();
-		const viaService = snap?.session && typeof snap.session === "object";
-		if (!session && viaService) {
-			session = snap.session;
-			how = "service `relay` (ctx.reflect.get), snapshot().session";
-		}
-		return `status ${snap?.status ?? "?"}, generation ${snap?.generation ?? "?"}${snap?.cached ? ", cached" : ""}, session ${yn(viaService)}`;
-	});
-	add("relay session reachable from page", () => session ? `yes, via ${how}` : "no");
-	add("session.outbox", () => session ? yn(typeof session.outbox?.supports === "function") : "n/a");
-	for (const { kind, label } of DIAGNOSTIC_KINDS) add(`outbox.supports(${kind}) ${label}`, () => typeof session?.outbox?.supports === "function" ? yn(session.outbox.supports(kind)) : "n/a");
-	add("channels visible", () => {
-		if (typeof session?.channels?.list !== "function") return "n/a";
-		const list = session.channels.list();
-		return `${Array.isArray(list?.channels) ? list.channels.length : 0} (list ${list?.status ?? "?"}${list?.coverage ? `, ${list.coverage}` : ""})`;
-	});
-	add("channel named el-hub", () => {
-		if (typeof session?.channels?.list !== "function") return "n/a";
-		return yn((session.channels.list()?.channels ?? []).some((c) => typeof c?.name === "string" && c.name.trim().replace(/^#/, "").toLowerCase() === "el-hub"));
-	});
-	add("team status report", () => {
-		if (!report) return "not started";
-		const at = report.at ? ` at ${new Date(report.at).toISOString()}` : "";
-		return `${report.status}${at}${report.detail ? ` (${report.detail})` : ""}`;
-	});
-	add(`mobile push leases (own kind ${MOBILE_LEASE_KIND})`, () => mobileDiagnostics(mobile));
-	add("plugin apiVersion", () => `1 (from this plugin manifest)`);
-	add("plugin revision", () => owner ? `${owner.id} ${owner.revision ?? "?"}` : "not exposed");
-	return lines;
-}
 // src/signatures.ts
 var hexBytes = (hex) => Uint8Array.from(hex.match(/../g) ?? [], (b) => parseInt(b, 16));
 var bytesHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -3155,6 +1904,20 @@ function createRuntime(ctx) {
 	};
 	return runtime;
 }
+// src/scope-map.ts
+/** The stored map (raw JSON text) as an object; empty when raw is missing, unreadable or not a JSON object. */
+function parseScopeMap(raw) {
+	try {
+		const parsed = JSON.parse(raw ?? "null");
+		if (isPlainObject(parsed)) return parsed;
+	} catch {}
+	return {};
+}
+/** The map as JSON text, with only its entries that pass valid: the 8 with the highest time, highest first. */
+function scopeMapText(all, valid, time) {
+	const kept = Object.entries(all).filter((entry) => valid(entry[1])).sort(([, a], [, b]) => time(b) - time(a)).slice(0, 8);
+	return JSON.stringify(Object.fromEntries(kept));
+}
 // src/silent-updates.ts
 /**
 * One silent update run. host: Buzz's host service; log(line) collects Diagnostics. cache: an object kept
@@ -3691,8 +2454,15 @@ function silentUpdateLines(last) {
 var BUZZ_MAX_PENDING = 256;
 /** Outstanding entries at which EL Hub warns: half of Buzz's limit. */
 var OUTBOX_WARN_AT = 128;
-/** The d-tag prefix of every event our plugins write for themselves (EL Hub's reports, Enrich Layer's shares). */
+/** The kind our plugins write for themselves (NIP-38 user status, which Buzz 1.0.16 and later refuse unless d is `general`). */
+var HIDDEN_SEND_KIND = 30315;
+/** The d-tag prefix of every event our plugins write for themselves (EL Hub's old reports and hidden-agents lists, Enrich Layer's shares). */
 var OUR_D_PREFIX = "enrichlayer.";
+/** A channel message (NIP-29 kind 9). */
+var MESSAGE_KIND = 9;
+/** The first words of the status messages EL Hub 2.2.0 and 2.2.1 posted, and the channel they went to. */
+var OLD_STATUS_HEADER = "EL Hub status:";
+var OLD_STATUS_CHANNEL = "el-hub-status";
 /** The refusals kept per community and identity: { [relayAuthor:viewer]: { at, refusals } }. */
 var OUTBOX_REFUSALS_KEY = "enrichlayer.hub:outboxRefusals";
 var OUTBOX_REFUSALS_MAX = 50;
@@ -3723,19 +2493,39 @@ function readableItem(value) {
 var tagValue = (event, name) => list(event?.tags).map(list).find((tag) => tag[0] === name)?.[1];
 /**
 * The plugin (the d tag's part before "/", such as enrichlayer.enrich) that wrote `event` for itself, where nobody sees
-* it: kind STATUS_KIND with a d tag under OUR_D_PREFIX. null for anything else, a person's `general` status included.
+* it: kind HIDDEN_SEND_KIND with a d tag under OUR_D_PREFIX. null for anything else, a person's `general` status included.
 */
 function hiddenSendPlugin(event) {
 	const d = event?.kind === 30315 ? tagValue(event, "d") : void 0;
 	return typeof d === "string" && d.startsWith("enrichlayer.") ? d.split("/")[0] : null;
 }
 /**
-* The plugin that sent `event`, when it is identifiably ours: a hidden send (hiddenSendPlugin), EL Hub's status message
-* (kind 9 starting with its header) or a Reviews message (kind 9 with an `e` tag marked "review", review/src/model.ts).
+* Whether `event` is a status message EL Hub 2.2.0 or 2.2.1 posted: kind 9 starting with OLD_STATUS_HEADER, in
+* one of `channelIds` (the channels named OLD_STATUS_CHANNEL, oldStatusChannelIds), replying to nothing. The one kind 9
+* the watch dismisses: EL Hub no longer posts them, and one that failed has no other way out of Buzz's outbox. A
+* person's message, and a report pasted in another channel, stay.
+*/
+function oldStatusMessage(event, channelIds) {
+	if (event?.kind !== MESSAGE_KIND || typeof event.content !== "string" || !event.content.startsWith("EL Hub status:")) return false;
+	const tags = list(event.tags).map(list);
+	return !tags.some((tag) => tag[0] === "e") && tags.some((tag) => tag[0] === "h" && typeof tag[1] === "string" && channelIds.includes(tag[1]));
+}
+/** The ids of the channels named OLD_STATUS_CHANNEL in the session's channel list; none when it cannot be read. Never throws. */
+function oldStatusChannelIds(session) {
+	try {
+		return list(session?.channels?.list?.()?.channels).filter((c) => isPlainObject(c) && c.name === "el-hub-status" && typeof c.id === "string" && c.id !== "").map((c) => String(c.id));
+	} catch {
+		return [];
+	}
+}
+/**
+* The plugin that sent `event`, when it is identifiably ours: a hidden send (hiddenSendPlugin), an old EL Hub status
+* message (kind 9 starting with its header) or a Reviews message (kind 9 with an `e` tag marked "review",
+* review/src/model.ts).
 */
 function ourSendPlugin(event) {
 	const hidden = hiddenSendPlugin(event);
-	if (hidden || event?.kind !== 9) return hidden;
+	if (hidden || event?.kind !== MESSAGE_KIND) return hidden;
 	if (typeof event.content === "string" && event.content.startsWith("EL Hub status:")) return "enrichlayer.hub";
 	return list(event.tags).map(list).some((tag) => tag[0] === "e" && tag[3] === "review") ? "enrichlayer.review" : null;
 }
@@ -3781,11 +2571,12 @@ function dismissSettled(outbox, ours, items = outboxItems(outbox), tried = /* @_
 	return asked;
 }
 /**
-* Dismisses our plugins' settled background sends (hiddenSendPlugin) from Buzz's outbox and returns how many: they have
-* no message row anyone could dismiss. Never a chat message, anything without our d tag, or a send in flight. Never throws.
+* Dismisses what our plugins left stranded in Buzz's outbox and returns how many: settled background sends
+* (hiddenSendPlugin), which have no message row anyone could dismiss, and old EL Hub status messages in `channelIds`
+* (oldStatusMessage). Never another chat message, anything without our d tag, or a send in flight. Never throws.
 */
-function clearHiddenSends(outbox, items = outboxItems(outbox), tried) {
-	return dismissSettled(outbox, (event) => hiddenSendPlugin(event) !== null, items, tried);
+function clearStrandedSends(outbox, channelIds = [], items = outboxItems(outbox), tried) {
+	return dismissSettled(outbox, (event) => hiddenSendPlugin(event) !== null || oldStatusMessage(event, channelIds), items, tried);
 }
 /** The outbox's outstanding entries, by state: every entry counts, one the watch cannot classify as "other". */
 function outboxTotals(entries) {
@@ -3891,7 +2682,7 @@ function outboxOf(session) {
 		return;
 	}
 }
-/** The scope the record is kept under: community key and identity, as the mobile record (mobile.ts); null without either. */
+/** The scope the record is kept under: community key and identity; null without either. */
 function recordScope(session) {
 	try {
 		return session && isHex(session.relayAuthor) && isHex(session.viewer) ? `${session.relayAuthor}:${session.viewer}` : null;
@@ -3932,7 +2723,7 @@ function startOutboxWatch(hub, buzz) {
 				if (added.length && text !== null) writeStored(OUTBOX_REFUSALS_KEY, text);
 				if (hub.track === "bleeding-edge") notifyRefusals(added, now);
 			}
-			const asked = clearHiddenSends(outbox, items, tried);
+			const asked = clearStrandedSends(outbox, oldStatusChannelIds(session), items, tried);
 			totals = entries ? outboxTotals(entries) : null;
 			if (totals) totals = {
 				...totals,
@@ -4052,706 +2843,6 @@ function startOutboxWatch(hub, buzz) {
 		refusals: () => scope ? readRefusals(readStored(OUTBOX_REFUSALS_KEY), scope) : [],
 		useWatch: () => React.useSyncExternalStore(changed.subscribe, () => revision, () => revision)
 	};
-}
-// src/report.ts
-var REPORT_GROUPS = [
-	["noReport", "No report (EL Hub not installed or never opened)"],
-	["oldHub", "Old EL Hub (add the current one from main)"],
-	["missing", "Missing"],
-	["outOfDate", "Out of date"],
-	["remove", "No longer used: remove"],
-	["couldNotCheck", "Could not check / update unknown"],
-	["allSet", "All set"]
-];
-/**
-* loadTeam/buildTeamRows output as people grouped by what they need. One person can be in both
-* missing and outOfDate. filter "needs-action" leaves the allSet list empty (its count stays).
-*/
-function groupTeam(team, { now = Date.now(), filter = "all" } = {}) {
-	const groups = Object.fromEntries(REPORT_GROUPS.map(([k]) => [k, []]));
-	const optionalOf = (row) => {
-		const o = row.optional;
-		if (!o) return null;
-		const out = Object.fromEntries([
-			["installed", o.installed],
-			["missing", o.missing],
-			["outOfDate", o.outdated],
-			["couldNotCheck", o.unclear]
-		].filter(([, v]) => v?.length));
-		return Object.keys(out).length ? out : null;
-	};
-	const person = (row, plugins, extra = {}) => ({
-		name: row.name,
-		pubkey: row.pubkey,
-		shortPubkey: `${row.pubkey.slice(0, 8)}…${row.pubkey.slice(-4)}`,
-		...row.role && row.role !== "member" ? { role: row.role } : {},
-		...row.noProfile ? {
-			noProfile: true,
-			note: NO_PROFILE_LABEL
-		} : {},
-		plugins,
-		reportedAt: row.reportedAt ? new Date(row.reportedAt).toISOString() : null,
-		reportAge: row.reportedAt ? ageText(row.reportedAt, now) : null,
-		...row.stale ? { stale: true } : {},
-		...optionalOf(row) ? { optional: optionalOf(row) } : {},
-		...row.status ? { status: row.status } : {},
-		...row.marks ? { pluginStatus: Object.fromEntries((team?.columns ?? []).map((c) => [c.name, row.marks?.[c.id]])) } : {},
-		details: personDetails(row, team?.columns ?? [], now).map((l) => l.text),
-		mobile: row.mobileUsed ? true : "unknown",
-		linear: row.linear?.state ?? "unknown",
-		...row.linear ? { linearCheckedOn: utcDate(row.linear.checkedAt) } : {},
-		...extra
-	});
-	for (const row of team?.rows ?? []) {
-		if (row.state === "no-report") groups.noReport.push(person(row, []));
-		if (row.state === "old-hub") {
-			groups.oldHub.push(person(row, [], { note: OLD_HUB_HINT }));
-			continue;
-		}
-		if (row.missing?.length) groups.missing.push(person(row, row.missing));
-		if (row.outdated?.length || row.pinned?.length) groups.outOfDate.push(person(row, [...row.outdated, ...row.pinned.map((n) => `${n} (old version)`)]));
-		if (row.remove?.length) groups.remove.push(person(row, row.remove));
-		if (row.state === "unclear" || row.state === "unchecked") groups.couldNotCheck.push(person(row, [...row.unclear, ...row.unchecked], row.version === 1 ? { note: "older EL Hub: update status not reported" } : row.unclear.length ? {} : { note: "update status unknown" }));
-		if (row.state === "all-set") groups.allSet.push(person(row, []));
-	}
-	const c = team?.counts ?? {};
-	const counts = {
-		people: team?.rows?.length ?? 0,
-		allSet: groups.allSet.length,
-		needsAction: (team?.rows ?? []).filter((r) => r.state !== "all-set").length,
-		noReport: groups.noReport.length,
-		oldHub: groups.oldHub.length,
-		missing: groups.missing.length,
-		outOfDate: groups.outOfDate.length,
-		remove: groups.remove.length,
-		couldNotCheck: groups.couldNotCheck.length,
-		botsExcluded: c.bots ?? 0,
-		agentsExcluded: c.hidden ?? 0,
-		archivedExcluded: c.archived ?? 0,
-		noProfile: c.noProfile ?? 0
-	};
-	if (filter === "needs-action") groups.allSet = [];
-	const optional = (team?.optionalPlugins ?? []).map((name) => {
-		const reported = (team?.rows ?? []).filter((r) => r.optional);
-		const has = (key) => reported.filter((r) => isOneOf(r.optional?.[key] ?? [], name)).length;
-		return {
-			name,
-			installed: has("installed"),
-			notInstalled: has("missing"),
-			outOfDate: has("outdated"),
-			couldNotCheck: has("unclear")
-		};
-	});
-	const notes = [];
-	if (!team?.rosterAvailable) notes.push(`The member list could not be read${team?.rosterNote ? ` (${team.rosterNote})` : ""}: only people whose EL Hub has reported are listed, so "No report" is incomplete.`);
-	if (team?.botNote) notes.push(team.botNote);
-	if (team?.notPeopleNote) notes.push(team.notPeopleNote);
-	if (team?.statusChannelNote) notes.push(team.statusChannelNote);
-	return {
-		summary: `${counts.needsAction} of ${counts.people} people need action: ${counts.noReport} no report, ${counts.oldHub ? `${counts.oldHub} old EL Hub, ` : ""}${counts.missing} missing, ${counts.outOfDate} out of date, ${counts.remove ? `${counts.remove} remove old plugins, ` : ""}${counts.couldNotCheck} could not check; ${counts.allSet} all set. ${counts.botsExcluded} bot${counts.botsExcluded === 1 ? "" : "s"} excluded.${counts.agentsExcluded ? ` ${counts.agentsExcluded} agent${counts.agentsExcluded === 1 ? "" : "s"} excluded (hidden as agents by an admin).` : ""}`,
-		generatedAt: new Date(now).toISOString(),
-		filter,
-		rosterAvailable: !!team?.rosterAvailable,
-		counts,
-		statusCounts: statusCounts(team?.rows),
-		groups,
-		optional,
-		notes
-	};
-}
-/** Plain text for people: header counts, then one block per non-empty group. */
-function formatTeamReport(report) {
-	const lines = ["EL Hub team status", report.summary];
-	for (const note of report.notes ?? []) lines.push(`Note: ${note}`);
-	const counted = {
-		noReport: "noReport",
-		oldHub: "oldHub",
-		missing: "missing",
-		outOfDate: "outOfDate",
-		remove: "remove",
-		couldNotCheck: "couldNotCheck",
-		allSet: "allSet"
-	};
-	for (const [key, title] of REPORT_GROUPS) {
-		const people = report.groups[key] ?? [];
-		if (!people.length) continue;
-		lines.push("", `${title} (${report.counts[counted[key]]})`);
-		for (const p of people) {
-			const bits = [`  - ${p.name} (${p.shortPubkey})`];
-			if (p.role) bits.push(p.role);
-			if (p.noProfile) bits.push(NO_PROFILE_LABEL);
-			for (const line of p.details ?? []) bits.push(line);
-			bits.push(p.reportAge ? `reported ${p.reportAge}${p.stale ? " (old report)" : ""}` : "never reported");
-			lines.push(bits.join(" · "));
-		}
-	}
-	if (report.optional?.length) {
-		lines.push("", "Optional plugins (not counted above; people with a report)");
-		for (const o of report.optional) lines.push(`  - ${o.name}: ${o.installed} installed, ${o.notInstalled} not installed${o.outOfDate ? `, ${o.outOfDate} out of date` : ""}${o.couldNotCheck ? `, ${o.couldNotCheck} could not check` : ""}`);
-	}
-	return lines.join("\n");
-}
-/** Fresh relay read, the same way coding/plugin.js does it: confirmed events only. */
-async function readConfirmed(session, filters) {
-	if (typeof session.readRemote === "function") return session.readRemote(filters, { fresh: true });
-	return (await session.read?.(filters, { fresh: true }) ?? []).filter((e) => e && (!e.delivery || e.delivery === "accepted" || e.delivery === "seen"));
-}
-/**
-* Sends through the outbox and resolves with the event id once the relay accepted it
-* (outbox delivery "accepted"/"seen" or a send receipt); rejects on failure or timeout.
-* send: the event input for outbox.send, or a call that queues it in the same outbox and returns its id (a status
-* message goes through session.messages.send). Same pattern as waitForOutboxDelivery in coding/plugin.js.
-*/
-function confirmSend(outbox, send, timeoutMs = REPORT_CONFIRM_MS) {
-	return new Promise((resolve, reject) => {
-		let done = false;
-		let id;
-		const receipts = /* @__PURE__ */ new Set();
-		const cleanups = [];
-		let refused = false;
-		let delivery;
-		const finish = (error) => {
-			if (done) return;
-			done = true;
-			clearTimeout(timer);
-			for (const stop of cleanups.splice(0)) try {
-				stop();
-			} catch {}
-			if (error) reject(Object.assign(error instanceof Error ? error : new Error(String(error)), {
-				eventId: id,
-				...refused ? { refused: true } : {},
-				...delivery ? { delivery } : {}
-			}));
-			else resolve(id);
-		};
-		let pending = false;
-		const check = () => {
-			if (!id || done) return;
-			if (receipts.has(id)) return finish();
-			let item;
-			try {
-				item = outbox.snapshot?.().find((entry) => entry?.event?.id === id);
-			} catch {}
-			if (!item) {
-				if (pending) finish();
-				return;
-			}
-			pending = true;
-			if (item.delivery === "accepted" || item.delivery === "seen") finish();
-			else if (item.delivery === "failed" || item.delivery === "unknown" || item.refused) {
-				refused = item.refused === true;
-				delivery = item.delivery;
-				finish(new Error(item.error || "The relay did not accept the status report"));
-			}
-		};
-		const timer = setTimeout(() => finish(/* @__PURE__ */ new Error("Timed out waiting for the relay")), timeoutMs);
-		try {
-			if (typeof outbox.observeSend === "function") cleanups.push(outbox.observeSend((event) => () => {
-				receipts.add(event.id);
-				check();
-			}));
-			if (typeof outbox.subscribe === "function") cleanups.push(outbox.subscribe(check));
-			id = typeof send === "function" ? send() : outbox.send(send);
-			check();
-		} catch (error) {
-			finish(error);
-		}
-	});
-}
-/**
-* Removes this person's status messages (status-channel.ts) that the relay refused or never confirmed from Buzz's
-* outbox, and returns how many: a refused or unconfirmed report would otherwise stay there and show in the channel as
-* a failed message (Buzz refuses every send once BUZZ_MAX_PENDING are outstanding, outbox-watch.ts). Only EL Hub's
-* own reports (isOwnStatusMessage: kind 9, one `h` tag naming one of channelIds, the status channels, no `e` tag,
-* content starting with the report's header); a chat message the person wrote stays, a report they pasted elsewhere
-* too. Never throws.
-*/
-function clearStaleStatusMessages(outbox, channelIds) {
-	if (!channelIds.length) return 0;
-	return dismissSettled(outbox, (event) => isOwnStatusMessage(event, channelIds));
-}
-/**
-* After confirmSend rejected: whether the event it sent landed anyway (a send whose confirmation was lost), looked up
-* once by the id confirmSend attaches to its error (eventId). Never throws.
-*/
-async function landedAnyway(session, viewer, error, content, kind = STATUS_KIND) {
-	const eventId = isObject(error) ? error.eventId : void 0;
-	if (!isHex(eventId)) return false;
-	try {
-		return (await readConfirmed(session, [{
-			ids: [eventId],
-			kinds: [kind],
-			authors: [viewer],
-			limit: 1
-		}]) ?? []).some((e) => e?.id === eventId && e.pubkey === viewer && e.content === content);
-	} catch {
-		return false;
-	}
-}
-/** Publishes a hidden-agents list through the same kind 30315 + confirmSend path as the status report. Resolves "" or an error sentence. */
-async function publishNotPeople(session, input) {
-	const outbox = session?.outbox;
-	const viewer = session?.viewer;
-	if (!session || typeof outbox?.send !== "function" || !isHex(viewer)) return "Not signed in to this community.";
-	let supported = false;
-	try {
-		supported = outbox.supports?.(STATUS_KIND) === true;
-	} catch {}
-	if (!supported) return `This Buzz does not let plugins publish kind ${STATUS_KIND}.`;
-	try {
-		await confirmSend(outbox, input);
-		return "";
-	} catch (error) {
-		if (await landedAnyway(session, viewer, error, input.content)) return "";
-		clearHiddenSends(outbox);
-		return `The relay did not take the change: ${errText(error)}`;
-	}
-}
-/** NIP-29 channel metadata, signed by the relay: ["d", channel id] and ["name", name] tags. */
-var CHANNEL_METADATA_KIND = 39e3;
-/**
-* The ids of the status channels (STATUS_CHANNEL_NAME): from Buzz's channel list when the reader has one, else from
-* the relay-signed channel metadata (the agent tool and hub/report.mjs). Rejects when the metadata read fails.
-*/
-async function statusChannelIds(session, authorities) {
-	const queries = session.channels;
-	if (typeof queries?.list === "function") {
-		try {
-			queries.ensureList?.();
-		} catch {}
-		return statusChannels(list(queries.list()?.channels)).map((c) => c.id);
-	}
-	if (!authorities.length) return [];
-	const events = await readConfirmed(session, [{
-		kinds: [CHANNEL_METADATA_KIND],
-		authors: [...authorities],
-		limit: 500
-	}]);
-	const ids = /* @__PURE__ */ new Set();
-	for (const e of list(events)) {
-		if (e?.kind !== 39e3 || !authorities.includes(e.pubkey) || !Array.isArray(e.tags)) continue;
-		const tag = (name) => e.tags.find((t) => Array.isArray(t) && t[0] === name)?.[1];
-		const id = tag("d");
-		if (tag("name") === "el-hub-status" && typeof id === "string" && id) ids.add(id);
-	}
-	return [...ids];
-}
-/** The status messages in the status channels, and why none could be read (statusChannelNote). Never rejects. */
-async function readStatusMessages(session, authorities) {
-	let ids;
-	try {
-		ids = await statusChannelIds(session, authorities);
-	} catch (e) {
-		return {
-			events: [],
-			note: `The #${STATUS_CHANNEL_NAME} channel could not be found (${errText(e)}): only reports from older EL Hubs are shown.`
-		};
-	}
-	if (!ids.length) return {
-		events: [],
-		note: `No #${STATUS_CHANNEL_NAME} channel was found: only reports from older EL Hubs are shown. Ask an admin to create it, and everyone to join it.`
-	};
-	try {
-		const events = await readConfirmed(session, [{
-			kinds: [9],
-			"#h": ids,
-			limit: 500
-		}]);
-		const channels = new Set(ids);
-		return {
-			events: list(events).filter((e) => isStatusMessage(e) && e.tags.some((t) => t[0] === "h" && channels.has(t[1] ?? ""))),
-			note: ""
-		};
-	} catch (e) {
-		return {
-			events: [],
-			note: `The #${STATUS_CHANNEL_NAME} channel could not be read (${errText(e)}): only reports from older EL Hubs are shown.`
-		};
-	}
-}
-/**
-* Reads reports (the status channel's messages and older EL Hubs' kind 30315 reports; the newer per person wins), the
-* member list, bot signals and profiles; returns buildTeamRows output plus notes. Rejects only on a programming error.
-*/
-async function loadTeam(session, catalog, now = Date.now()) {
-	if (!session || typeof session.readRemote !== "function" && typeof session.read !== "function") return { error: "Not connected to a community yet. Open a channel, then Refresh." };
-	const authorities = [...new Set([session.workflowAuthority, session.relayAuthor].filter(isHex))];
-	const [reportRead, rosterRead, messageRead] = await Promise.allSettled([
-		readConfirmed(session, [{
-			kinds: [STATUS_KIND],
-			"#d": [STATUS_D],
-			limit: 500
-		}]),
-		authorities.length ? readConfirmed(session, authorities.flatMap((a) => [{
-			kinds: [ROSTER_KIND],
-			authors: [a],
-			limit: 1
-		}, {
-			kinds: [ARCHIVED_KIND],
-			authors: [a],
-			limit: 1
-		}])) : Promise.reject(/* @__PURE__ */ new Error("This relay does not name its signing key")),
-		readStatusMessages(session, authorities)
-	]);
-	if (reportRead.status === "rejected") return { error: `Could not read status reports: ${errText(reportRead.reason)}` };
-	const messages = messageRead.status === "fulfilled" ? messageRead.value : {
-		events: [],
-		note: errText(messageRead.reason)
-	};
-	const reportEvents = [...reportRead.value, ...messages.events];
-	const reports = latestReports(reportEvents);
-	const roster = rosterRead.status === "fulfilled" ? parseRoster(rosterRead.value, authorities) : null;
-	const archived = rosterRead.status === "fulfilled" ? parseArchived(rosterRead.value, authorities) : /* @__PURE__ */ new Set();
-	const rosterNote = roster ? "" : rosterRead.status === "rejected" ? errText(rosterRead.reason) : "The relay returned no member list";
-	const pubkeys = [.../* @__PURE__ */ new Set([...(roster ?? []).map((m) => m.pubkey), ...reports.keys()])];
-	const signalReads = [];
-	for (let i = 0; i < pubkeys.length; i += 100) {
-		const batch = pubkeys.slice(i, i + 100);
-		signalReads.push(readConfirmed(session, [
-			{
-				kinds: [0],
-				authors: batch,
-				limit: batch.length * 2
-			},
-			{
-				kinds: [AGENT_PROFILE_KIND],
-				authors: batch,
-				limit: batch.length * 2
-			},
-			{
-				kinds: [MANAGED_AGENT_KIND],
-				"#d": batch,
-				limit: 500
-			}
-		]));
-	}
-	if (authorities.length) signalReads.push(readConfirmed(session, [{
-		kinds: [CHANNEL_MEMBERS_KIND],
-		authors: authorities,
-		limit: 500
-	}]));
-	const listAuthors = roster ? [.../* @__PURE__ */ new Set([...rosterAdmins(roster), ...authorities])] : [];
-	const listRead = listAuthors.length ? readConfirmed(session, [{
-		kinds: [STATUS_KIND],
-		"#d": [NOT_PEOPLE_D],
-		authors: listAuthors,
-		limit: listAuthors.length * 2
-	}]).then((v) => ({
-		ok: true,
-		v
-	}), (e) => ({
-		ok: false,
-		e
-	})) : Promise.resolve({
-		ok: true,
-		v: []
-	});
-	const [signalResults, listResult] = await Promise.all([Promise.allSettled(signalReads), listRead]);
-	const signalEvents = signalResults.flatMap((r) => r.status === "fulfilled" && Array.isArray(r.value) ? r.value : []);
-	const failed = signalResults.find((r) => r.status === "rejected");
-	const botNote = failed ? `Some bot checks could not be read (${errText(failed.reason)}); a bot may be listed as a person.` : "";
-	const profiles = session.profiles;
-	if (typeof profiles?.ensure === "function") for (let i = 0; i < pubkeys.length; i += 100) try {
-		await profiles.ensure(pubkeys.slice(i, i + 100), "background");
-	} catch {}
-	let snap;
-	try {
-		snap = profiles?.snapshot?.();
-	} catch {}
-	const parsed = parseProfiles(signalEvents);
-	const buzzProfile = (pk) => {
-		try {
-			return typeof snap?.get === "function" ? snap.get(pk) : void 0;
-		} catch {
-			return;
-		}
-	};
-	const profile = (pk) => {
-		const own = parsed.get(pk);
-		const buzz = buzzProfile(pk);
-		if (!own && !buzz) return void 0;
-		return {
-			...own ?? {},
-			...buzz ?? {},
-			...buzz?.nameIsFallback && own?.name ? {
-				name: own.name,
-				nameIsFallback: void 0
-			} : {}
-		};
-	};
-	const bots = detectBots({
-		pubkeys,
-		roster,
-		events: [...signalEvents, ...reportEvents],
-		authorities,
-		profile: buzzProfile
-	});
-	const notPeople = resolveNotPeople(listResult.ok ? listResult.v : [], {
-		roster,
-		authorities
-	});
-	const notPeopleNote = !roster ? "Admins' hidden-agent lists were not applied because the member list could not be read, so everyone stays listed." : !listResult.ok ? `The hidden-agent lists could not be read (${errText(listResult.e)}); agents an admin hid may be listed as people.` : "";
-	const team = buildTeamRows({
-		roster,
-		reports,
-		catalog,
-		profile,
-		archived,
-		bots,
-		hidden: notPeople.hidden,
-		now
-	});
-	const hiddenPeople = [...notPeople.hidden].map((pubkey) => {
-		let p;
-		try {
-			p = profile(pubkey);
-		} catch {}
-		const { name, picture } = profileIdentity(pubkey, p);
-		return {
-			pubkey,
-			name,
-			...picture ? { picture } : {}
-		};
-	}).sort((a, b) => a.name.localeCompare(b.name));
-	return {
-		...team,
-		memberKeys: pubkeys,
-		rosterNote,
-		...botNote ? { botNote } : {},
-		...notPeopleNote ? { notPeopleNote } : {},
-		...messages.note ? { statusChannelNote: messages.note } : {},
-		botSignals: Object.fromEntries(bots),
-		admins: rosterAdmins(roster),
-		hiddenPeople,
-		notPeopleLists: Object.fromEntries(notPeople.lists),
-		loadedAt: now
-	};
-}
-var TEAM_TOOL_NAME = "hub_get_team_status";
-var TEAM_TOOL = {
-	name: TEAM_TOOL_NAME,
-	description: "Use to answer who in this community has not installed EL Hub or the team Buzz plugins, who is missing plugins, whose plugins are out of date or pinned to an old version, who is on an old EL Hub, who still has a plugin we no longer use installed (Remove: X), and who is all set (for example \"who hasn't installed the EL Hub plugins?\" or \"who is out of date?\"). Inputs: filter, \"needs-action\" (default; omits the all-set list) or \"all\". Returns JSON: summary (one line to quote), counts, statusCounts, groups noReport, oldHub, missing, outOfDate, remove, couldNotCheck, allSet, and optional. Each person has status (up-to-date | updating | partial | not-up-to-date | not-installed | old-hub, from required plugins; updating: their EL Hub is up to date and updates the out-of-date plugins by itself), pluginStatus (plugin name -> up-to-date | update-available | pinned | unknown | not-installed | no-data), details (the plain-text lines EL Hub's Team status shows, such as \"Out of date: Linear\"; quote these), reportedAt/reportAge (the last update) and mobile: true when their report says they have used the Buzz mobile app with notifications on in this community at least once (when is not shared), else \"unknown\", which is not \"no mobile\"), and linear: connected | failing | no-key (their Linear API key worked at their last Linear check | is saved but Linear refused it or could not be reached | is not saved; linearCheckedOn is that check's UTC day), else \"unknown\", which is not \"no key\". Groups cover the required team plugins (EL Hub itself included; its pluginStatus is no-data for a report from an EL Hub that did not list itself, which never counts against anyone); all published plugins count toward team setup. People only: bots and agents are excluded, including agents an owner/admin hid in Team status. Read-only.",
-	inputSchema: {
-		type: "object",
-		additionalProperties: false,
-		properties: { filter: {
-			type: "string",
-			enum: ["needs-action", "all"],
-			description: "needs-action (default) omits the all-set list; all includes it."
-		} }
-	}
-};
-/** "EL Hub: <sentence>." for an error from the tool; a cancellation reason passes through unchanged. */
-function hubToolError(error, client) {
-	if (client?.signal?.aborted && error === client.signal.reason) return error;
-	const fields = isObject(error) ? error : void 0;
-	if (fields?.name === "AbortError") return error;
-	let message = String(fields?.message ?? error).trim().replace(/^EL Hub:\s*/, "");
-	if (!/[.!?]$/.test(message)) message += ".";
-	return new Error(`EL Hub: ${message}`, { cause: error });
-}
-/** The tool body: the same grouped JSON as `node hub/report.mjs --json`, read through the agent's client. */
-async function teamStatusTool(client, args = {}, catalog = CATALOG, now = Date.now()) {
-	try {
-		const filter = args?.filter ?? "needs-action";
-		if (filter !== "needs-action" && filter !== "all") throw new Error("filter must be \"needs-action\" or \"all\"");
-		if (typeof client?.query !== "function") throw new Error("This agent cannot read the community.");
-		let relayAuthor = [client.relayAuthor, client.signingAuthority].find(isHex);
-		let lookupNote = "";
-		if (!relayAuthor && typeof client.relayAuthorLookup === "function") try {
-			relayAuthor = await client.relayAuthorLookup();
-		} catch (e) {
-			lookupNote = errText(e);
-		}
-		const signal = client.signal;
-		const team = await loadTeam({
-			relayAuthor,
-			readRemote: (filters) => client.query(filters, signal ? { signal } : void 0)
-		}, validateCatalog(catalog).filter((r) => r.ok), now);
-		if (team.error) throw new Error(team.error);
-		if (!team.rosterAvailable && lookupNote) team.rosterNote = `${team.rosterNote}; relay key: ${lookupNote}`;
-		return JSON.stringify(groupTeam(team, {
-			now,
-			filter
-		}));
-	} catch (error) {
-		throw hubToolError(error, client);
-	}
-}
-/** Adds hub_get_team_status when the host offers agent tools; quiet on hosts without them. */
-function registerHubAgentTools(agents) {
-	if (!agents?.addTool) return false;
-	agents.addTool({
-		...TEAM_TOOL,
-		call: (client, _context, args) => teamStatusTool(client, args)
-	});
-	return true;
-}
-// src/readiness.ts
-var MINUTE = 6e4;
-var HOUR = 60 * MINUTE;
-var DAY = 24 * HOUR;
-var READINESS_KEY = "el.readiness.v1";
-var READINESS_STATES = /* @__PURE__ */ new Set([
-	"ready",
-	"attention",
-	"unavailable"
-]);
-var isReadinessState = (v) => READINESS_STATES.has(v);
-/** { label, changesAt, stale }: "3 hours ago", when the label next changes, and whether a day has passed. */
-function observationAge(checkedAt, now) {
-	const elapsed = Math.max(0, now - checkedAt);
-	const unit = elapsed < HOUR ? MINUTE : elapsed < DAY ? HOUR : DAY;
-	const count = Math.floor(elapsed / unit);
-	return {
-		label: count ? `${count} ${unit === MINUTE ? "minute" : unit === HOUR ? "hour" : "day"}${count === 1 ? "" : "s"} ago` : "just now",
-		changesAt: checkedAt + (count + 1) * unit,
-		stale: elapsed >= DAY
-	};
-}
-/** One stored check result (the raw sessionStorage string), or null when absent, malformed or from the future. */
-function parseObservation(raw, now) {
-	try {
-		const data = JSON.parse(raw ?? "null");
-		if (!isObject(data) || !isReadinessState(data.state) || typeof data.checkedAt !== "number" || !Number.isFinite(data.checkedAt) || data.checkedAt <= 0 || data.checkedAt > now || typeof data.summary !== "string") return null;
-		return {
-			state: data.state,
-			summary: data.summary.slice(0, 180),
-			checkedAt: data.checkedAt,
-			age: observationAge(data.checkedAt, now),
-			checkId: typeof data.checkId === "string" && /^[a-zA-Z0-9._-]{1,100}$/.test(data.checkId) ? data.checkId : null
-		};
-	} catch {
-		return null;
-	}
-}
-/**
-* The Readiness rows. statuses: installer status per plugin id; observations: { machine, roles, linear }
-* from parseObservation. A check is left out while its plugin
-* is not installed (installing it is the Plugins list's job). state: "ready" | "attention" |
-* "unavailable" | "stale" (ready but a day old) | "unknown" (never checked in this window).
-* target: { pluginId, pageId, params? } for the page that runs the real check.
-*/
-function readinessChecks({ statuses = {}, observations = {} } = {}) {
-	const checks = [];
-	const dependency = (id, title, owner, action, pageId, observation, instructions, params) => {
-		if (statuses[`enrichlayer.${id}`] === "absent") return;
-		const state = observation?.state ?? "unknown";
-		checks.push({
-			id,
-			title,
-			owner,
-			action,
-			state: observation?.age?.stale && state === "ready" ? "stale" : state,
-			summary: observation?.summary ?? instructions,
-			...observation ? {
-				checkedAt: observation.checkedAt,
-				age: observation.age
-			} : {},
-			target: {
-				pluginId: `enrichlayer.${id}`,
-				pageId,
-				...params ? { params } : {}
-			}
-		});
-	};
-	const { machine, roles, linear } = observations;
-	dependency("deck", "Machine dependencies", "Operator · Setup health", "Inspect machine checks", "operator", machine, "Open Setup health in Operator to read this machine's checks.", {
-		topic: "setup-health",
-		...machine?.checkId ? { finding: machine.checkId } : {}
-	});
-	dependency("linear", "Linear connection", "Linear", "Open Linear connection", "issues", linear, "Open the live Linear issue list to check your connection.");
-	dependency("provision", "Team agent roles", "Provision", "Inspect agent roles", "provision", roles, "In Provision, choose Check team agents to inspect this community's roles.", roles?.checkId ? { role: roles.checkId } : void 0);
-	return checks;
-}
-/** Readiness headline: "2 need attention", "3 to check" or "All checks passed". */
-function readinessSummary(checks) {
-	const attention = checks.filter((c) => c.state === "attention" || c.state === "unavailable" || c.state === "stale").length;
-	const unknown = checks.filter((c) => c.state === "unknown").length;
-	if (attention) return `${attention} need${attention === 1 ? "s" : ""} attention`;
-	if (unknown) return `${unknown} to check`;
-	return checks.length ? "All checks passed" : "Nothing to check";
-}
-/** Community host from the relay scope (`origin:viewer`), never a guessed value. */
-function communityHost(connection) {
-	const scope = typeof connection?.scope === "string" ? connection.scope : typeof connection?.session?.scope === "string" ? connection.session.scope : "";
-	if (!scope) return "";
-	const scoped = /^(.*):([0-9a-f]{64})$/.exec(scope);
-	try {
-		return new URL(scoped ? scoped[1] : scope).host;
-	} catch {
-		return "";
-	}
-}
-var SETUP_REPORT_MAX = 4e3;
-/**
-* Plain-text setup report to copy or send to a channel (moved from Setup). No credentials, paths or
-* account data: plugin names and ids, install and update states, short revisions, the community host
-* and the first 8 characters of the person's key.
-*/
-function setupReportText({ host, viewer, rows = [], statuses = {}, details = {}, checker, generatedAt, extra = [] }) {
-	const valid = rows.filter((r) => r.ok);
-	const required = requiredRows(valid);
-	const c = countStatuses(required, statuses, details);
-	const lines = [
-		"**EL Hub setup report**",
-		`Team plugins: ${c.installed} of ${required.length} installed · ${c.missing} to install · ${c.outdated} to update${c.pinned ? ` · ${c.pinned} pinned` : ""}${c.unknown ? ` · ${c.unknown} unknown` : ""}`,
-		...generatedAt ? [`Generated: ${generatedAt}`] : [],
-		"",
-		`Community: ${host || "unknown"}`,
-		`Identity: ${isHex(viewer) ? `${viewer.slice(0, 8)}…` : "not connected"}`,
-		""
-	];
-	for (const r of valid) {
-		const d = details[r.id] ?? {};
-		const rev = d.revision ? ` · ${String(d.revision).slice(0, 12)}` : "";
-		lines.push(`- ${r.name} (${r.id})${r.required === false ? " · optional" : ""}: ${statusChip(statuses[r.id], d.update)}${rev}`);
-	}
-	for (const line of extra) lines.push(line);
-	const at = Number(checker?.checkedAt);
-	lines.push("", checker ? `Update check: ${checker.status ?? "unknown"}${at > 0 ? ` · ${new Date(at).toISOString()}` : ""}` : "Update check: unavailable");
-	const text = lines.join("\n");
-	return text.length > 4e3 ? `${text.slice(0, 3999)}…` : text;
-}
-// src/channels.ts
-var BROWSABLE_TYPES = /* @__PURE__ */ new Set(["stream", "forum"]);
-/**
-* Rows for Browse channels: every open stream or forum channel in the relay's directory, joined state
-* from the viewer's own list, member counts when known, filtered by `query` (name or description),
-* unjoined first, then by name.
-*/
-function directoryRows(directory, joinedIds, counts, query = "") {
-	const needle = query.trim().toLowerCase();
-	const joined = joinedIds instanceof Set ? joinedIds : new Set(joinedIds ?? []);
-	const rows = [];
-	const seen = /* @__PURE__ */ new Set();
-	for (const channel of directory ?? []) {
-		if (!channel?.id || seen.has(channel.id) || channel.archived) continue;
-		if (channel.channelType && !BROWSABLE_TYPES.has(channel.channelType)) continue;
-		seen.add(channel.id);
-		const name = channel.name || channel.id;
-		const description = channel.description ?? "";
-		if (needle && !`${name}\n${description}`.toLowerCase().includes(needle)) continue;
-		const members = counts?.get?.(channel.id);
-		rows.push({
-			id: channel.id,
-			name,
-			description,
-			joined: joined.has(channel.id),
-			...typeof members === "number" ? { members } : {}
-		});
-	}
-	return rows.sort((a, b) => Number(a.joined) - Number(b.joined) || a.name.localeCompare(b.name));
-}
-/** The ids of channels the viewer belongs to, from the session's own list. */
-function joinedChannelIds(list) {
-	const ids = /* @__PURE__ */ new Set();
-	for (const channel of list?.channels ?? []) {
-		if (!channel?.id) continue;
-		if (channel.viewerMembership && channel.viewerMembership.joined === false) continue;
-		ids.add(channel.id);
-	}
-	return ids;
 }
 // src/buzz-services.ts
 function createBuzzServices({ ctx }) {
@@ -4908,12 +2999,10 @@ var PAGE_RULES_CSS = `
 `;
 var N = ":root:root:root:root [data-el-hub]";
 var CHEVRON = `url("data:image/svg+xml,${encodeURIComponent("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"black\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 6l4 4 4-4\"/></svg>")}")`;
-var PHONE_GLYPH = `url("data:image/svg+xml,${encodeURIComponent("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"black\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"4.25\" y=\"1.75\" width=\"7.5\" height=\"12.5\" rx=\"1.75\"/><path d=\"M7 11.75h2\"/></svg>")}")`;
-var LINEAR_GLYPH = `url("data:image/svg+xml,${encodeURIComponent("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"black\" stroke-width=\"1.5\" stroke-linecap=\"round\"><circle cx=\"8\" cy=\"8\" r=\"6.25\"/><path d=\"M3.6 7.4l5 5M4.9 4.9l6.2 6.2M7.4 3.6l5 5\"/></svg>")}")`;
 var HUB_NATIVE_CSS = `
     ${N} { color: var(--text-standard, #191919); font-size: var(--text-body-sm, .875rem); }
     ${N} [data-el-page-title] { color: var(--text-standard, #191919); }
-    ${N} :is([data-el-page-description], [data-el-muted], [data-el-section-note], [data-el-last-checked], [data-el-plugin-version], [data-el-quiet], summary, [data-el-agents]) { color: var(--text-subtle, #525252); }
+    ${N} :is([data-el-page-description], [data-el-muted], [data-el-section-note], [data-el-last-checked], [data-el-plugin-version], summary) { color: var(--text-subtle, #525252); }
     /* Section captions: sentence case in the content face, as Buzz's navigation section headings. */
     ${N} [data-el-section-title] { font-family: inherit; text-transform: none; letter-spacing: normal; font-size: var(--text-caption, .75rem); line-height: 1rem; font-weight: var(--type-weight-semibold, 500); color: var(--text-subtle, #525252); padding-inline: var(--space-1, .25rem); }
     ${N} [data-el-plugin-group] { gap: var(--space-2, .5rem); }
@@ -4942,44 +3031,11 @@ var HUB_NATIVE_CSS = `
     ${N} :is([data-el-button="outline"], [data-variant="outline"]):hover:not(:disabled) { background: var(--affordance-subtle, #f5f5f6) !important; border-color: var(--border-standard, #e8e8e8) !important; }
     ${N} [data-el-button="primary"] { border: 1px solid transparent !important; background: var(--component-button-primary-bg, var(--main, var(--accent-9, #000))) !important; color: var(--component-button-primary-fg, var(--accent-contrast, #fff)) !important; }
     ${N} [data-el-button="primary"]:hover:not(:disabled) { background: var(--component-button-primary-hover, var(--main-hover, var(--accent-10, var(--accent-9, #000)))) !important; }
-    ${N} [data-el-size="sm"] { min-height: 1.75rem !important; padding-inline: var(--space-3, .75rem) !important; font-size: var(--text-caption, .75rem) !important; }
     ${N} :is([data-el-button], summary):focus-visible { outline-offset: 2px; }
     /* Notices: Buzz's inset callout surface, rounded, no rule. */
     ${N} [data-el-notice] { border: 0; border-radius: var(--radius-container, 1rem); background: var(--surface-inset, #f5f5f6); padding: var(--space-3, .75rem) var(--space-4, 1rem); }
     ${N} [data-el-notice="alert"] { background: var(--affordance-danger, #fde8e8); }
     ${N} [data-el-notice] > p:not([role=alert]) { font-size: var(--text-body-sm, .875rem); color: var(--text-standard, #191919); }
-    /* Team status: a rounded list with Buzz's caption header, rows divided like a settings group. */
-    ${N} [data-el-section="team-status"] { gap: var(--space-3, .75rem); }
-    ${N} [data-el-team-table] { border-collapse: separate; border-spacing: 0; border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); overflow: clip; font-size: var(--text-body-sm, .875rem); }
-    ${N} [data-el-team-table] :is(th, td) { padding: var(--space-2, .5rem) var(--space-4, 1rem); border-top: 1px solid var(--border-standard, #e8e8e8); vertical-align: middle; }
-    ${N} [data-el-team-table] thead th { padding-block: var(--space-2, .5rem); border: 0; font-size: var(--text-caption, .75rem); font-weight: var(--type-weight-semibold, 500); color: var(--text-subtle, #525252); }
-    ${N} [data-el-team-table] tbody th { font-weight: var(--type-weight-semibold, 500); }
-    ${N} [data-el-team-table] tbody tr { transition: background-color var(--duration-state, 150ms) var(--easing-state, ease); }
-    ${N} [data-el-team-table] tbody tr:hover { background: var(--affordance-row-hover, var(--affordance-subtle, #f5f5f6)); }
-    ${N} [data-el-team-table] td[data-label="Details"] p { color: var(--text-standard, #191919); }
-    ${N} [data-el-team-table] [data-el-quiet], ${N} [data-el-team-table] td[data-label="Details"] p[data-el-quiet] { color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); }
-    ${N} [data-el-person] { gap: var(--space-2, .5rem); }
-    /* One line per person in both layouts; the Name cell's toggle shows the rest. Modelled on Buzz's
-       .buzz-preference-row (row height, hover, focus ring) and its accordion chevron. */
-    ${N} [data-el-team-note] { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2, .5rem); }
-    ${N} [data-el-team-note] > p { margin: 0; }
-    ${N} [data-el-team-table] [data-el-team-toggle] { display: grid; grid-template-columns: minmax(0, 1fr) 1rem; align-items: center; gap: var(--space-2, .5rem); width: 100%; min-width: 0; --el-control-min-height: 0; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: var(--radius-control, .5rem); background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
-    ${N} [data-el-team-table] [data-el-team-toggle]:focus-visible { outline: 2px solid var(--border-focus, #000); outline-offset: 2px; }
-    ${N} [data-el-team-summary] { display: none; align-items: center; gap: var(--space-2, .5rem); min-width: 0; }
-    ${N} [data-el-team-summary] > [data-el-badge] { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    ${N} [data-el-team-updated] { color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); white-space: nowrap; }
-    ${N} [data-el-team-lag] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-subtle, #525252); font-size: var(--text-caption, .75rem); }
-    ${N} [data-el-indicator] { flex: none; width: 1rem; height: 1rem; background: currentColor; }
-    ${N} [data-el-indicator="mobile"] { -webkit-mask: ${PHONE_GLYPH} center / contain no-repeat; mask: ${PHONE_GLYPH} center / contain no-repeat; }
-    ${N} [data-el-indicator="linear"] { -webkit-mask: ${LINEAR_GLYPH} center / contain no-repeat; mask: ${LINEAR_GLYPH} center / contain no-repeat; }
-    ${N} [data-el-indicator-tone="on"] { color: var(--text-standard, #191919); }
-    ${N} [data-el-indicator-tone="warning"] { color: var(--text-warning, #b45309); }
-    ${N} [data-el-indicator-tone="unknown"] { color: var(--text-subtle, #525252); opacity: .4; }
-    ${N} [data-el-chevron] { flex: none; width: 1rem; height: 1rem; background: var(--text-subtle, #525252); -webkit-mask: ${CHEVRON} center / contain no-repeat; mask: ${CHEVRON} center / contain no-repeat; transition: transform var(--duration-state, 150ms) var(--easing-state, ease); }
-    ${N} [aria-expanded="true"] > [data-el-chevron] { transform: rotate(180deg); }
-    @keyframes el-hub-team-reveal { from { opacity: 0; transform: translateY(-.25rem); } }
-    ${N} [data-el-section="hide-agents"] { border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); padding: var(--space-3, .75rem) var(--space-4, 1rem); }
-    ${N} [data-el-section="hide-agents"] legend { float: left; width: 100%; padding: 0; font-size: var(--text-caption, .75rem); font-weight: var(--type-weight-semibold, 500); color: var(--text-subtle, #525252); }
     /* Readiness, setup report and Diagnostics: a rounded disclosure like Buzz's settings accordion. */
     ${N} > details { border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-container, 1rem); padding: 0 var(--space-4, 1rem); }
     ${N} > details > summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2, .5rem); min-height: 2.75rem; list-style: none; font-weight: var(--type-weight-semibold, 500); color: var(--text-standard, #191919); }
@@ -4993,45 +3049,10 @@ var HUB_NATIVE_CSS = `
     ${N} :is(input[type=search], select) { min-height: var(--size-control-sm, 2rem); padding: 0 var(--space-4, 1rem); border: 1px solid var(--border-standard, #e8e8e8); border-radius: var(--radius-pill, 9999px) !important; background: var(--surface-panel, #fff); color: var(--text-standard, #191919); font: inherit; }
     ${N} :is(input[type=search], select):focus-visible { outline: 2px solid var(--border-focus, #000); outline-offset: 2px; }
     @media (prefers-reduced-motion: reduce) {
-      ${N} :is([data-el-button], [data-el-team-table] tbody tr, details > summary::after, [data-el-team-toggle], [data-el-chevron]) { transition: none !important; }
-      ${N} [data-el-team-table] :is(td, td p) { animation: none !important; }
+      ${N} :is([data-el-button], details > summary::after) { transition: none !important; }
     }
     @container (max-width: 39.99rem) {
       ${N} [data-el-row-action="plugin"] > [data-el-slot="status"] { justify-content: flex-start; }
-    }
-    @container (min-width: 60rem) {
-      /* Wide table: every cell on one line; Details joined with · and cut with an ellipsis (full text on hover), whole once expanded. */
-      ${N} [data-el-team-table] tbody td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      ${N} [data-el-team-table] td[data-label="Details"] p { display: inline; }
-      ${N} [data-el-team-table] td[data-label="Details"] p + p::before { content: " · "; color: var(--text-subtle, #525252); }
-      ${N} [data-el-team-table] tr[data-el-expanded] td[data-label="Details"] { white-space: normal; }
-      ${N} [data-el-team-table] tr[data-el-expanded] td[data-label="Details"] p { display: block; animation: el-hub-team-reveal var(--duration-state, 150ms) var(--easing-state, ease) both; }
-      ${N} [data-el-team-table] tr[data-el-expanded] td[data-label="Details"] p + p::before { content: none; }
-    }
-    @container (max-width: 59.99rem) {
-      /* Narrow: a divided list, no cards. Each person is one row (the Name cell's toggle: name, status, Mobile and
-         Linear glyphs, last update); Mobile, Linear and Details show in a compact block under it once expanded. */
-      ${N} [data-el-team-table] tr + tr { border-top: 1px solid var(--border-standard, #e8e8e8); }
-      ${N} [data-el-team-table] tr > * { border: 0; padding: 0; }
-      ${N} [data-el-team-table] tbody tr:hover { background: none; }
-      ${N} [data-el-team-table] td:is([data-label="Mobile"],[data-label="Linear"])::before { color: var(--text-subtle, #525252); }
-      ${N} [data-el-team-table] [data-el-team-toggle] { grid-template-columns: minmax(4.5rem, 1fr) minmax(0, max-content) 1rem; gap: var(--space-3, .75rem); --el-control-min-height: 2.75rem; min-height: 2.75rem; padding: var(--space-2, .5rem) var(--space-4, 1rem); border-radius: 0; transition: background-color var(--duration-state, 150ms) var(--easing-state, ease); }
-      ${N} [data-el-team-table] [data-el-team-toggle]:hover { background: var(--affordance-row-hover, var(--affordance-subtle, #f5f5f6)); }
-      ${N} [data-el-team-table] [data-el-team-toggle]:focus-visible { outline-offset: -2px; }
-      ${N} [data-el-team-summary] { display: flex; }
-      ${N} [data-el-team-table] tr > td { display: none; }
-      ${N} [data-el-team-table] tr[data-el-expanded] > td:is([data-label="Mobile"],[data-label="Linear"],[data-label="Details"]) { margin: 0; font-size: var(--text-caption, .75rem); animation: el-hub-team-reveal var(--duration-state, 150ms) var(--easing-state, ease) both; }
-      ${N} [data-el-team-table] tr[data-el-expanded] > td:is([data-label="Mobile"],[data-label="Linear"]) { display: inline-block; margin-inline-end: var(--space-4, 1rem); }
-      ${N} [data-el-team-table] tr[data-el-expanded] > td[data-label="Mobile"] { margin-inline-start: calc(var(--space-4, 1rem) + 24px + var(--space-2, .5rem)); }
-      ${N} [data-el-team-table] tr[data-el-expanded] > td[data-label="Details"] { display: block; padding: var(--space-1, .25rem) var(--space-4, 1rem) var(--space-2, .5rem) calc(var(--space-4, 1rem) + 24px + var(--space-2, .5rem)); }
-      ${N} [data-el-team-table] tr[data-el-expanded] > td[data-label="Details"] p { font-size: var(--text-caption, .75rem); }
-    }
-    @container (max-width: 29rem) {
-      /* Phone width: the row keeps name, status and glyphs; the last update moves into the expanded block. */
-      ${N} [data-el-team-updated] { display: none; }
-      ${N} [data-el-team-table] tr[data-el-expanded] > td[data-label="Details"] { padding-bottom: var(--space-1, .25rem); }
-      ${N} [data-el-team-table] tr[data-el-expanded] > td[data-label="Last update"] { display: block; margin: 0; padding: 0 var(--space-4, 1rem) var(--space-2, .5rem) calc(var(--space-4, 1rem) + 24px + var(--space-2, .5rem)); font-size: var(--text-caption, .75rem); animation: el-hub-team-reveal var(--duration-state, 150ms) var(--easing-state, ease) both; }
-      ${N} [data-el-team-table] tr[data-el-expanded] > td[data-label="Last update"]::before { content: "Last update: "; color: var(--text-subtle, #525252); }
     }
   `;
 /** Both pages' stylesheet: the same standalone Buzz adapter as Readiness, bound to Hub's own root, then HUB_NATIVE_CSS. */
@@ -5085,36 +3106,7 @@ var HUB_STYLES = buzz_components_default.replaceAll("[data-el-review]", "[data-e
     [data-el-hub] [data-el-plugin-group] { display: grid; gap: .75rem; min-width: 0; }
     :root:root:root [data-el-hub] [data-el-plugin-group] > [data-el-section-title] { margin: 0; }
     [data-el-hub] [data-el-section-note] { margin: 0; color: var(--muted-foreground); font-size: .875rem; line-height: 1.45; }
-    /* Team status: a section, not a dropdown. */
-    [data-el-hub] [data-el-section="team-status"] { display: grid; gap: 1rem; min-width: 0; }
-    :root:root:root [data-el-hub] [data-el-section="team-status"] > [data-el-section-title] { margin: 0; }
-    [data-el-hub] [data-el-section="team-status"] > p { margin: 0; font-size: .875rem; }
-    /* Team status: Name and Status have fixed widths so nothing shifts; Details wraps. */
-    [data-el-hub] [data-el-team-table] { width: 100%; table-layout: fixed; border-collapse: collapse; border: 1px solid var(--border); font-size: .875rem; }
-    [data-el-hub] [data-el-team-table] col[data-el-col="name"] { width: 12rem; }
-    [data-el-hub] [data-el-team-table] col[data-el-col="status"] { width: 11.5rem; }
-    [data-el-hub] [data-el-team-table] col[data-el-col="mobile"] { width: 6.5rem; }
-    [data-el-hub] [data-el-team-table] col[data-el-col="linear"] { width: 8rem; }
-    [data-el-hub] [data-el-team-table] col[data-el-col="updated"] { width: 7.5rem; }
-    [data-el-hub] [data-el-team-table] td[data-label="Last update"] { white-space: nowrap; }
-    [data-el-hub] [data-el-team-table] :is(th,td) { padding: .75rem 1rem; vertical-align: top; text-align: start; border-top: 1px solid var(--border); }
-    [data-el-hub] [data-el-team-table] thead th { font-weight: 500; color: var(--muted-foreground); padding-block: .625rem; border-top: 0; border-bottom: 1px solid var(--border); white-space: nowrap; }
-    [data-el-hub] [data-el-team-table] tbody th { font-weight: 600; }
-    [data-el-hub] [data-el-team-table] td[data-label="Details"] p { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
-    [data-el-hub] [data-el-team-table] td[data-label="Details"] p + p { margin-top: .125rem; }
-    [data-el-hub] [data-el-team-table] [data-el-quiet] { color: var(--muted-foreground); font-size: .8125rem; }
-    [data-el-hub] [data-el-person] { display: inline-flex; align-items: center; gap: .75rem; min-width: 0; max-width: 100%; }
-    [data-el-hub] [data-el-person] > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    [data-el-hub] [data-el-status] { white-space: nowrap; }
     [data-el-hub] [data-el-badge="danger"] { color: var(--text-danger, #dc2626); background: color-mix(in srgb, currentColor 10%, transparent); border-color: color-mix(in srgb, currentColor 20%, transparent); }
-    [data-el-hub] [data-el-size="sm"] { --el-control-min-height: 28px; padding-inline: 8px !important; font-size: .8125rem !important; }
-    [data-el-hub] [data-el-agents] { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; color: var(--muted-foreground); }
-    [data-el-hub] [data-el-section="hide-agents"] { display: grid; gap: .75rem; margin: 0; padding: 1rem; border: 1px solid var(--border); min-width: 0; }
-    [data-el-hub] [data-el-section="hide-agents"] legend { font-weight: 600; padding-inline: .25rem; }
-    [data-el-hub] [data-el-section="hide-agents"] ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
-    [data-el-hub] [data-el-section="hide-agents"] li { display: block; padding: 0; border: 0; }
-    [data-el-hub] [data-el-section="hide-agents"] label { display: inline-flex; align-items: center; gap: .75rem; cursor: pointer; }
-    [data-el-hub] [data-el-section="hide-agents"] li button { width: auto; }
     [data-el-hub] [data-el-hub-footer] { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
     @container (max-width: 39.99rem) {
       [data-el-hub] [data-el-toolbar-actions] { flex-basis: 100%; justify-content: flex-start; margin-inline-start: 0; }
@@ -5123,14 +3115,6 @@ var HUB_STYLES = buzz_components_default.replaceAll("[data-el-review]", "[data-e
       [data-el-hub] [data-el-row-action="plugin"] { width: 100%; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 2.25rem; }
       [data-el-hub] [data-el-row-action="plugin"][data-el-more="button"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
-    @container (max-width: 59.99rem) {
-      /* The table becomes a list (below the five fixed columns plus room for Details): one row per person,
-         then Mobile and Linear (labelled) and the details once expanded. */
-      [data-el-hub] [data-el-team-table] :is(colgroup,thead) { display: none; }
-      [data-el-hub] [data-el-team-table] :is(tbody,tr,th,td) { display: block; }
-      [data-el-hub] [data-el-team-table] tr > * { border: 0; padding: 0; }
-      [data-el-hub] [data-el-team-table] td:is([data-label="Mobile"],[data-label="Linear"])::before { content: attr(data-label) ": "; color: var(--muted-foreground); }
-    }
     @container (max-width: 29rem) {
       [data-el-hub] li { flex-direction: column; align-items: stretch; gap: .75rem; }
       [data-el-hub] [data-el-row-action] { flex-basis: auto; width: 100%; }
@@ -5138,24 +3122,24 @@ var HUB_STYLES = buzz_components_default.replaceAll("[data-el-review]", "[data-e
     }
   ` + HUB_NATIVE_CSS + PAGE_RULES_CSS;
 // src/channels-page.ts
-var noSubscribe$1 = () => () => {};
+var noSubscribe = () => () => {};
 var EMPTY_CONNECTION = Object.freeze({ status: "unavailable" });
-var EMPTY_CHANNELS$1 = Object.freeze({ channels: Object.freeze([]) });
+var EMPTY_CHANNELS = Object.freeze({ channels: Object.freeze([]) });
 var EMPTY_DIRECTORY = Object.freeze([]);
 var emptyConnection = () => EMPTY_CONNECTION;
-var emptyChannels$1 = () => EMPTY_CHANNELS$1;
+var emptyChannels = () => EMPTY_CHANNELS;
 var emptyDirectory = () => EMPTY_DIRECTORY;
 function createChannelsPage({ hub, buzz }) {
 	const { React, h } = hub;
 	return function ChannelsPage() {
 		const relay = buzz.getRelay();
-		const connection = React.useSyncExternalStore(relay?.subscribe ?? noSubscribe$1, relay?.snapshot ?? emptyConnection, relay?.snapshot ?? emptyConnection);
+		const connection = React.useSyncExternalStore(relay?.subscribe ?? noSubscribe, relay?.snapshot ?? emptyConnection, relay?.snapshot ?? emptyConnection);
 		const session = connection?.status === "ready" ? connection.session : null;
 		const queries = session?.channels ?? null;
-		const list = React.useSyncExternalStore(queries?.subscribeList ?? noSubscribe$1, queries?.list ?? emptyChannels$1, queries?.list ?? emptyChannels$1);
+		const list = React.useSyncExternalStore(queries?.subscribeList ?? noSubscribe, queries?.list ?? emptyChannels, queries?.list ?? emptyChannels);
 		const browse = queries?.browseDirectory ?? queries?.openDirectory ?? emptyDirectory;
 		const subscribeDirectory = React.useMemo(() => {
-			if (!queries) return noSubscribe$1;
+			if (!queries) return noSubscribe;
 			return (listener) => {
 				const offList = queries.subscribeList?.(listener);
 				const offDirectory = queries.subscribeDirectory?.(listener);
@@ -5356,7 +3340,7 @@ function createChannelsPage({ hub, buzz }) {
 	};
 }
 // src/diagnostics-panel.ts
-function createDiagnosticsPanel({ hub, store, silent, updates, reporter, buzz, outbox }) {
+function createDiagnosticsPanel({ hub, store, silent, updates, buzz, outbox }) {
 	const { React, h, ctx, validRows, getInstaller } = hub;
 	return function Diagnostics({ pageProps }) {
 		const [version, setVersion] = React.useState("checking…");
@@ -5397,8 +3381,6 @@ function createDiagnosticsPanel({ hub, store, silent, updates, reporter, buzz, o
 				}
 			})(),
 			ids: [...validRows.map((r) => r.id), ...RETIRED.map((r) => `${r.id}`)],
-			report: reporter.report,
-			mobile: reporter.mobileRead,
 			details: store.getState().details
 		}).concat("Running Buzz version: " + version, `Release role: ${hub.track} (${hub.trackBranch()}, ${hub.trackPolicyTag()})`, updateRequestLines(updates.lastRequest), silentUpdateLines(last), outboxWatchLines(outbox.refusals(), outbox.totals));
 		return h("details", null, h("summary", null, "Diagnostics"), h("p", null, "Technical details for troubleshooting. Review before sharing."), h("pre", null, lines.join("\n")), h("button", {
@@ -5491,13 +3473,11 @@ function createPageStore(hub) {
 			state = next;
 			changed.notify();
 			store.onChange();
-			store.onReportChange();
 			store.onStatusesChanged();
 		},
 		useStore: () => React.useSyncExternalStore(changed.subscribe, getState, getState),
 		counts: () => countStatuses(teamRows, state.statuses, state.details, state.retired),
 		onChange: () => {},
-		onReportChange: () => {},
 		onStatusesChanged: () => {}
 	};
 	const { refresh } = store;
@@ -5510,8 +3490,6 @@ function createPageStore(hub) {
 		if (typeof installer?.updates?.subscribe === "function") try {
 			stops.push(installer.updates.subscribe(() => refresh()));
 		} catch {}
-		hubVersionListeners.add(refresh);
-		stops.push(() => hubVersionListeners.delete(refresh));
 		for (const delay of [2e3, 1e4]) {
 			const t = setTimeout(refresh, delay);
 			stops.push(() => clearTimeout(t));
@@ -6174,464 +4152,12 @@ function createSetMeUp({ hub, store, silent, updates, buzz }) {
 		SetMeUpNotice
 	};
 }
-// src/team-status-view.ts
-/** A person's picture or initial: 32px in the agents panel, 24px (small) in a row. */
-var avatarStyle = {
-	width: 32,
-	height: 32,
-	borderRadius: "50%",
-	flex: "0 0 32px",
-	objectFit: "cover",
-	display: "inline-flex",
-	alignItems: "center",
-	justifyContent: "center",
-	background: "var(--affordance-subtle, #f5f5f6)",
-	color: "var(--text-subtle, #525252)",
-	fontSize: "var(--text-caption, .75rem)",
-	fontWeight: 500
-};
-var smallAvatarStyle = {
-	...avatarStyle,
-	width: 24,
-	height: 24,
-	flex: "0 0 24px",
-	fontSize: "var(--text-caption, .75rem)"
-};
-var noSubscribe = () => () => {};
-var EMPTY_CHANNELS = Object.freeze({ channels: Object.freeze([]) });
-var emptyChannels = () => EMPTY_CHANNELS;
-function createTeamStatus({ hub, buzz }) {
-	const { React, h, validRows } = hub;
-	function Avatar({ row, session, small = false }) {
-		const style = small ? smallAvatarStyle : avatarStyle;
-		let src;
-		if (row.picture) try {
-			const m = session?.media?.(row.picture, "small");
-			src = typeof m === "string" && m ? m : row.picture;
-		} catch {
-			src = row.picture;
-		}
-		return src ? h("img", {
-			src,
-			alt: "",
-			style,
-			referrerPolicy: "no-referrer"
-		}) : h("span", {
-			"aria-hidden": "true",
-			style
-		}, row.name.slice(0, 1).toUpperCase());
-	}
-	/**
-	* A quiet glyph for the narrow layout's collapsed row: { kind: "mobile" | "linear", tone: "on" | "warning" | "unknown" }.
-	* Its text alternative and tooltip say what the expanded cell says ("Mobile: Yes", "Linear: Check failing").
-	*/
-	function TeamIndicator({ kind, cell, tone }) {
-		const label = `${kind === "mobile" ? "Mobile" : "Linear"}: ${cell.known ? cell.text : "unknown"}`;
-		return h("span", {
-			role: "img",
-			"aria-label": label,
-			title: `${label}. ${cell.title}`,
-			"data-el-indicator": kind,
-			"data-el-indicator-tone": tone
-		});
-	}
-	const linearTone = (cell) => cell.state === "connected" ? "on" : cell.known ? "warning" : "unknown";
-	const TeamRow = (typeof React.memo === "function" ? React.memo : (component) => component)(function TeamRow({ row, session, minute, expanded, onToggle }) {
-		const updated = lastUpdateCell(row, minute * 6e4);
-		return h("tr", {
-			"data-status": row.status,
-			...expanded ? { "data-el-expanded": "" } : {}
-		}, h("th", {
-			scope: "row",
-			"data-label": "Name"
-		}, h("button", {
-			type: "button",
-			"data-el-team-toggle": "",
-			"aria-expanded": expanded ? "true" : "false",
-			onClick: () => onToggle(row.pubkey)
-		}, h("span", { "data-el-person": "" }, h(Avatar, {
-			row,
-			session,
-			small: true
-		}), h("span", { title: row.name }, row.name)), h("span", { "data-el-team-summary": "" }, h("span", {
-			"data-el-badge": row.chip.tone,
-			title: row.chip.title
-		}, row.chip.label), row.lag ? h("span", {
-			"data-el-team-lag": "",
-			title: row.lag
-		}, row.lag) : null, h(TeamIndicator, {
-			kind: "mobile",
-			cell: row.mobile,
-			tone: row.mobile.known ? "on" : "unknown"
-		}), h(TeamIndicator, {
-			kind: "linear",
-			cell: row.linear,
-			tone: linearTone(row.linear)
-		}), h("span", {
-			"data-el-team-updated": "",
-			title: updated.title
-		}, updated.text)), h("span", {
-			"data-el-chevron": "",
-			"aria-hidden": "true"
-		}))), h("td", { "data-label": "Status" }, h("span", {
-			"data-el-status": row.status,
-			"data-el-badge": row.chip.tone,
-			title: row.chip.title
-		}, row.chip.label)), h("td", { "data-label": "Mobile" }, row.mobile.known ? h("span", {
-			"data-el-mobile": "yes",
-			title: row.mobile.title
-		}, row.mobile.text) : h("span", {
-			"data-el-mobile": "unknown",
-			"data-el-quiet": "",
-			title: row.mobile.title
-		}, row.mobile.text)), h("td", { "data-label": "Linear" }, h("span", {
-			"data-el-linear-state": row.linear.state,
-			...row.linear.known ? {} : { "data-el-quiet": "" },
-			title: row.linear.title
-		}, row.linear.text)), h("td", {
-			"data-label": "Details",
-			title: row.details.map((line) => line.text).join("\n")
-		}, row.details.map((line, i) => h("p", {
-			key: i,
-			...line.quiet ? { "data-el-quiet": "" } : {}
-		}, line.text))), h("td", { "data-label": "Last update" }, h("span", {
-			title: updated.title,
-			...updated.old ? { "data-el-quiet": "" } : {}
-		}, updated.text)));
-	}, (a, b) => a.row === b.row && a.minute === b.minute && a.session === b.session && a.expanded === b.expanded && a.onToggle === b.onToggle);
-	/**
-	* Who on the team is set up: an always-visible section with a Name / Status / Details table. Details
-	* name the plugins in plain text (personDetails, the same wording as hub_get_team_status and the CLI).
-	* Reads the relay and writes nothing, except an admin's own hidden-agents list when they save the
-	* "Which of these are agents?" panel.
-	*/
-	let teamExpandedPeople = /* @__PURE__ */ new Set();
-	function TeamStatus({ pageProps }) {
-		const [expanded, setExpanded] = React.useState(() => teamExpandedPeople);
-		const setExpandedPeople = (update) => setExpanded((cur) => teamExpandedPeople = update(cur));
-		const toggleRow = React.useCallback((pubkey) => setExpandedPeople((cur) => {
-			const next = new Set(cur);
-			if (!next.delete(pubkey)) next.add(pubkey);
-			return next;
-		}), []);
-		const [view, setView] = React.useState({ loading: true });
-		const [nonce, setNonce] = React.useState(0);
-		const [picking, setPicking] = React.useState(null);
-		const [action, setAction] = React.useState({
-			busy: false,
-			error: ""
-		});
-		const [mode, setMode] = React.useState("");
-		const [now, setNow] = React.useState(() => Date.now());
-		const session = (pageProps?.session && typeof pageProps.session === "object" ? pageProps.session : void 0) ?? buzz.getSession();
-		const viewer = session?.viewer;
-		const queries = session?.channels;
-		const channelList = React.useSyncExternalStore(queries?.subscribeList ?? noSubscribe, queries?.list ?? emptyChannels, queries?.list ?? emptyChannels);
-		const channelFind = findStatusChannel({ list: () => channelList }, viewer);
-		const channelNote = statusChannelReporting() && "note" in channelFind ? channelFind.note : "";
-		const channelKey = statusChannels(channelList.channels ?? []).map((c) => c.id).join(",");
-		const viewRef = React.useRef(view);
-		viewRef.current = view;
-		React.useEffect(() => {
-			let live = true;
-			setView((v) => ({
-				...v,
-				loading: true,
-				refreshError: ""
-			}));
-			loadTeam(session, validRows).then((result) => {
-				if (live) setView((v) => result.error && v.rows ? {
-					...v,
-					loading: false,
-					refreshError: result.error
-				} : {
-					loading: false,
-					...result,
-					...result.rows && v.rows ? { rows: mergeTeamRows(v.rows, result.rows) } : {}
-				});
-			}, (e) => {
-				if (live) setView((v) => v.rows ? {
-					...v,
-					loading: false,
-					refreshError: errText(e)
-				} : {
-					loading: false,
-					error: errText(e)
-				});
-			});
-			return () => {
-				live = false;
-			};
-		}, [
-			nonce,
-			session,
-			channelKey
-		]);
-		React.useEffect(() => {
-			const t = setInterval(() => setNow(Date.now()), 6e4);
-			return () => clearInterval(t);
-		}, []);
-		const loaded = Boolean(view.rows);
-		React.useEffect(() => {
-			if (!loaded || !session) return void 0;
-			let stopped = false;
-			const authorities = [...new Set([session.workflowAuthority, session.relayAuthor].filter(isHex))];
-			const listAuthors = [.../* @__PURE__ */ new Set([...viewRef.current.admins ?? [], ...authorities])];
-			const members = view.memberKeys ?? [];
-			const since = Math.floor(Number(viewRef.current.loadedAt) / 1e3) - 60;
-			const filters = [{
-				kinds: [STATUS_KIND],
-				"#d": [STATUS_D],
-				limit: 500
-			}];
-			if (channelKey) filters.push({
-				kinds: [9],
-				"#h": channelKey.split(","),
-				since
-			});
-			if (listAuthors.length) filters.push({
-				kinds: [STATUS_KIND],
-				"#d": [NOT_PEOPLE_D],
-				authors: listAuthors,
-				since
-			});
-			if (authorities.length) filters.push({
-				kinds: [
-					ROSTER_KIND,
-					ARCHIVED_KIND,
-					CHANNEL_MEMBERS_KIND
-				],
-				authors: authorities,
-				since
-			});
-			for (let i = 0; i < members.length; i += 100) {
-				const batch = members.slice(i, i + 100);
-				filters.push({
-					kinds: [0, AGENT_PROFILE_KIND],
-					authors: batch,
-					since
-				}, {
-					kinds: [MANAGED_AGENT_KIND],
-					"#d": batch,
-					since
-				});
-			}
-			const seen = /* @__PURE__ */ new Set();
-			const applyEvents = (events) => {
-				if (stopped) return;
-				let reload = false;
-				for (const e of events) {
-					if (!e?.id || seen.has(e.id) || e.created_at < since) continue;
-					if (e.kind === 9 && (!hasOwnerAttestation(e) || !isStatusMessage(e))) continue;
-					if (e.kind === 30315 && !hasOwnerAttestation(e) && !e.tags?.some((t) => t[0] === "d" && t[1] === "enrichlayer.hub/not-people")) continue;
-					seen.add(e.id);
-					reload = true;
-				}
-				if (reload) {
-					setNonce((n) => n + 1);
-					return;
-				}
-				setView((v) => {
-					const { team, changed } = applyStatusEvents(v, events, validRows, Date.now());
-					return changed.length ? {
-						...v,
-						...team
-					} : v;
-				});
-			};
-			let feed;
-			try {
-				feed = typeof session.observe === "function" ? session.observe(filters) : void 0;
-			} catch {
-				feed = void 0;
-			}
-			if (feed && typeof feed.subscribe === "function" && typeof feed.snapshot === "function") {
-				setMode("live");
-				let off;
-				const live = feed;
-				try {
-					off = live.subscribe(() => applyEvents(live.snapshot()?.events ?? []));
-				} catch {}
-				try {
-					feed.refresh?.();
-				} catch {}
-				return () => {
-					stopped = true;
-					try {
-						off?.();
-					} catch {}
-					try {
-						live.dispose?.();
-					} catch {}
-				};
-			}
-			setMode("polling");
-			let pollSince = since;
-			const poll = async () => {
-				if (stopped || globalThis.document?.visibilityState === "hidden") return;
-				const started = Math.floor(Date.now() / 1e3);
-				try {
-					applyEvents(await readConfirmed(session, filters.map((f) => ({
-						...f,
-						since: pollSince
-					}))));
-					pollSince = started - 60;
-				} catch {}
-			};
-			const t = setInterval(() => {
-				poll();
-			}, 6e4);
-			return () => {
-				stopped = true;
-				clearInterval(t);
-			};
-		}, [
-			session,
-			loaded,
-			channelKey,
-			view.memberKeys?.join(","),
-			view.admins?.join(",")
-		]);
-		const model = view.rows && !view.error ? teamStatusModel(view, viewer) : null;
-		const openPanel = () => {
-			setAction({
-				busy: false,
-				error: ""
-			});
-			setPicking(model?.hidden.map((p) => p.pubkey) ?? null);
-		};
-		async function saveAgents() {
-			const change = hideAgentsChange(model?.hidden.map((p) => p.pubkey) ?? [], picking ?? []);
-			if (!change.hide.length && !change.show.length) {
-				setPicking(null);
-				return;
-			}
-			setAction({
-				busy: true,
-				error: ""
-			});
-			const error = await publishNotPeople(session, notPeopleChange(view, viewer ?? "", change));
-			setAction({
-				busy: false,
-				error
-			});
-			if (!error) {
-				setPicking(null);
-				setNonce((n) => n + 1);
-			}
-		}
-		const toolbar = h("div", { "data-el-toolbar": "team" }, h("span", {
-			role: "status",
-			"aria-live": "polite",
-			"data-el-toolbar-summary": ""
-		}, model ? model.summary : view.error ? "Could not load" : "Loading…"), h("div", { "data-el-toolbar-actions": "" }, h("button", {
-			...button(),
-			"data-el-action": "refresh",
-			disabled: !!view.loading,
-			"aria-busy": view.loading || void 0,
-			onClick: () => setNonce((n) => n + 1)
-		}, "Refresh"), h("small", {
-			"data-el-last-checked": "",
-			...view.refreshError ? { title: view.refreshError } : {}
-		}, !view.rows ? "" : view.loading ? "Updating…" : view.refreshError ? "Could not refresh" : mode === "live" ? "Live" : view.loadedAt ? `Loaded ${ageText(view.loadedAt, now)}` : "")));
-		let body = null;
-		if (view.error) body = h("p", { role: "alert" }, view.error);
-		else if (!model) body = h("p", { "data-el-muted": "" }, "Loading team status…");
-		else {
-			const small = {
-				...button(),
-				"data-el-size": "sm",
-				disabled: action.busy
-			};
-			const picked = new Set(picking ?? []);
-			const toggle = (pk) => setPicking((cur) => cur?.includes(pk) ? cur.filter((x) => x !== pk) : [...cur ?? [], pk]);
-			const choices = [...model.hidden, ...model.candidates];
-			const panel = picking ? h("fieldset", { "data-el-section": "hide-agents" }, h("legend", null, "Which of these are agents?"), h("p", { "data-el-muted": "" }, `Checked identities are hidden from Team status for everyone. Uncheck one to show it again.${view.counts?.bots ? " Agents Buzz already marks are hidden automatically and are not listed." : ""}`), choices.length ? h("ul", { "aria-label": "Team members" }, choices.map((p) => h("li", { key: p.pubkey }, h("label", null, h("input", {
-				type: "checkbox",
-				"data-el-agent-choice": p.pubkey,
-				checked: picked.has(p.pubkey),
-				disabled: action.busy,
-				onChange: () => toggle(p.pubkey)
-			}), h(Avatar, {
-				row: p,
-				session
-			}), h("span", null, p.name))))) : h("p", { "data-el-muted": "" }, "Nobody to choose from."), h("div", { "data-el-notice-actions": "" }, h("button", {
-				...button(true),
-				disabled: action.busy,
-				"aria-busy": action.busy || void 0,
-				"data-el-action": "save-agents",
-				onClick: () => void saveAgents()
-			}, "Save"), h("button", {
-				...button(),
-				disabled: action.busy,
-				"data-el-action": "cancel-agents",
-				onClick: () => {
-					setPicking(null);
-					setAction({
-						busy: false,
-						error: ""
-					});
-				}
-			}, "Cancel"))) : null;
-			const allExpanded = model.rows.length > 0 && model.rows.every((row) => expanded.has(row.pubkey));
-			body = h(React.Fragment, null, h("div", { "data-el-team-note": "" }, view.rosterAvailable ? h("p", { "data-el-muted": "" }, "Status counts the team plugins only; optional plugins are shown for information.") : h("p", { role: "alert" }, `The member list could not be read (${view.rosterNote}), so this lists only people whose EL Hub has reported. Members without EL Hub are not shown.`), model.rows.length ? h("button", {
-				...button(),
-				"data-el-size": "sm",
-				"data-el-team-expand-all": allExpanded ? "collapse" : "expand",
-				onClick: () => setExpandedPeople(() => new Set(allExpanded ? [] : model.rows.map((row) => row.pubkey)))
-			}, allExpanded ? "Collapse all" : "Expand all") : null), channelNote ? h("p", {
-				role: "status",
-				"data-el-status-channel": ""
-			}, channelNote) : statusChannelReporting() && view.statusChannelNote ? h("p", {
-				role: "status",
-				"data-el-status-channel": ""
-			}, view.statusChannelNote) : null, view.botNote ? h("p", { role: "status" }, view.botNote) : null, view.notPeopleNote ? h("p", { role: "status" }, view.notPeopleNote) : null, model.rows.length ? h("table", {
-				"data-el-team-table": "",
-				"aria-label": "Team status"
-			}, h("colgroup", null, h("col", { "data-el-col": "name" }), h("col", { "data-el-col": "status" }), h("col", { "data-el-col": "mobile" }), h("col", { "data-el-col": "linear" }), h("col", { "data-el-col": "details" }), h("col", { "data-el-col": "updated" })), h("thead", null, h("tr", null, [
-				"Name",
-				"Status",
-				"Mobile",
-				"Linear",
-				"Details",
-				"Last update"
-			].map((c) => h("th", {
-				key: c,
-				scope: "col"
-			}, c)))), h("tbody", null, model.rows.map((row) => h(TeamRow, {
-				key: row.pubkey,
-				row,
-				session,
-				minute: Math.floor(now / 6e4),
-				expanded: expanded.has(row.pubkey),
-				onToggle: toggleRow
-			})))) : h("p", { "data-el-muted": "" }, "Nobody to show yet."), model.rows.length ? h("p", { "data-el-muted": "" }, MOBILE_COLUMN_NOTE) : null, model.rows.length ? h("p", { "data-el-muted": "" }, LINEAR_COLUMN_NOTE) : null, h("p", { "data-el-agents": "" }, h("span", null, model.agentsLine), model.canManage && model.hidden.length && !picking ? h(React.Fragment, null, h("span", { "aria-hidden": "true" }, "·"), h("button", {
-				...small,
-				"data-el-action": "manage-agents",
-				onClick: openPanel
-			}, "Manage")) : null), model.canManage && !picking ? h("p", { "data-el-agents": "" }, "Agents showing up here?", h("button", {
-				...small,
-				"data-el-action": "hide-agents",
-				onClick: openPanel
-			}, "Hide agents")) : null, panel, action.error ? h("p", { role: "alert" }, action.error) : null);
-		}
-		return h("section", {
-			"data-el-section": "team-status",
-			"aria-labelledby": "el-hub-team-title"
-		}, h("h2", {
-			id: "el-hub-team-title",
-			"data-el-section-title": ""
-		}, "Team status"), toolbar, body);
-	}
-	return TeamStatus;
-}
 // src/hub-page.ts
 function createHubPage(app) {
 	const { hub, store, silent, buzz } = app;
 	const { React, h, teamRows, extraRows } = hub;
 	const { refresh, getState, useStore, counts } = store;
 	const { PluginRow, UpdateCheck, ReleaseRole, LastChecked, RetiredRows, UpdateAll, SilentNotice, UpdateAllNotice } = createPluginList(app);
-	const TeamStatus = createTeamStatus(app);
 	const { Readiness, SetupReport } = createReadiness(app);
 	const { currentSteps, SetMeUpButton, SetMeUpNotice } = createSetMeUp(app);
 	const Diagnostics = createDiagnosticsPanel(app);
@@ -6711,7 +4237,7 @@ function createHubPage(app) {
 		}, h("h2", {
 			"data-el-section-title": "",
 			id: "el-hub-optional-plugins"
-		}, "Optional"), h("p", { "data-el-section-note": "" }, "Not everyone needs these. Not counted above and not part of Set me up."), pluginList(extraRows, "Optional plugins")), h(RetiredRows, null), h(TeamStatus, { pageProps: props }), h(Readiness, null), h(SetupReport, { extraLines: () => getState().retired.map((id) => `Remove: ${RETIRED.find((r) => r.id === id)?.name ?? id} (${id}), no longer used`) }), h(Diagnostics, { pageProps: props }), h(MoreLinks, null));
+		}, "Optional"), h("p", { "data-el-section-note": "" }, "Not everyone needs these. Not counted above and not part of Set me up."), pluginList(extraRows, "Optional plugins")), h(RetiredRows, null), h(Readiness, null), h(SetupReport, { extraLines: () => getState().retired.map((id) => `Remove: ${RETIRED.find((r) => r.id === id)?.name ?? id} (${id}), no longer used`) }), h(Diagnostics, { pageProps: props }), h(MoreLinks, null));
 	}
 	function Badge() {
 		useStore();
@@ -6775,8 +4301,6 @@ function createSilentUpdates(hub, store) {
 	const { ctx, React, teamIds, teamNames, getInstaller } = hub;
 	const { refresh, getState } = store;
 	let silentLast = null;
-	let firstRunSettled = false;
-	let reportBuzz = null;
 	let silentTrigger = null;
 	let silentForce = false;
 	let silentApplied = null;
@@ -6888,12 +4412,6 @@ function createSilentUpdates(hub, store) {
 		}
 		if (result.outcome === "applied" || result.policySha || updaterCannotRun(result)) refresh();
 		changed.notify();
-		const buzz = silentBuzz(result);
-		if (buzz && JSON.stringify(buzz) !== JSON.stringify(reportBuzz)) {
-			reportBuzz = buzz;
-			store.onReportChange();
-		}
-		firstRunSettled = true;
 		notifyUpdates(result);
 		return result;
 	});
@@ -6963,17 +4481,11 @@ function createSilentUpdates(hub, store) {
 		get last() {
 			return silentLast;
 		},
-		get settled() {
-			return firstRunSettled;
-		},
 		get checkedAt() {
 			return silentCheckedAt;
 		},
 		get applied() {
 			return !!silentApplied;
-		},
-		get reportBuzz() {
-			return reportBuzz;
 		},
 		changed,
 		useLast: () => React.useSyncExternalStore(changed.subscribe, getLast, getLast),
@@ -6983,294 +4495,6 @@ function createSilentUpdates(hub, store) {
 		outdatedIds,
 		update,
 		setTrack
-	};
-}
-// src/status-reporter.ts
-/** Whether a send failed because it was refused (Buzz's outbox: refused, or the signer's "Message rejected" / "Status rejected"). */
-var refusedError = (error) => typeof error === "object" && error !== null && "refused" in error && error.refused === true || /^(Message|Status) rejected/.test(errText(error));
-/**
-* Whether a failed send certainly never reached the channel: refused, settled as "failed" in Buzz's outbox, or thrown
-* before Buzz queued it (no event id). A timeout or an "unknown" delivery may still have landed.
-*/
-var certainlyNotSent = (error) => refusedError(error) || typeof error === "object" && error !== null && ("delivery" in error && error.delivery === "failed" || !("eventId" in error) || !error.eventId);
-/** Reporter statuses that wait for the person or the channel list, not for a change in their plugins (watchChannels). */
-var CHANNEL_WAITS = /* @__PURE__ */ new Set(["no channel", "waiting for channels"]);
-/**
-* The wait after `count` status sends in a row failed without a refusal: 1 h, 2 h, 4 h ... up to 24 h. A minute is
-* left off, since the hourly check runs a few seconds short of an hour after the run that failed.
-*/
-var sendBackoffMs = (count) => Math.min(REMINDER_CHECK_MS * 2 ** Math.max(0, count - 1), REPORT_REFRESH_MS) - 6e4;
-/** The newer of two last-publish records (stored and in memory). */
-var newerReport = (a, b) => !a ? b ?? null : !b ? a : Number(b.at) > Number(a.at) ? b : a;
-/** The ids of the status channels in a session's channel list; none when the list cannot be read. */
-function statusChannelIdsOf(session) {
-	try {
-		const channels = session.channels?.list?.()?.channels;
-		return Array.isArray(channels) ? statusChannels(channels).map((c) => c.id) : [];
-	} catch {
-		return [];
-	}
-}
-function startStatusReporter(hub, store, silent, buzz) {
-	const { ctx, validRows } = hub;
-	const { refresh, getState } = store;
-	const { getSession, relayScope, readObservations } = buzz;
-	let report = { status: "waiting" };
-	const setReport = (status, at, detail) => {
-		report = {
-			status,
-			...at ? { at } : {},
-			...detail ? { detail } : {}
-		};
-	};
-	const sentInMemory = /* @__PURE__ */ new Map();
-	const refusedInMemory = /* @__PURE__ */ new Map();
-	const failures = /* @__PURE__ */ new Map();
-	async function reportOnce() {
-		const session = getSession();
-		const outbox = session?.outbox;
-		const viewer = session?.viewer;
-		if (!session || typeof outbox?.send !== "function" || !isHex(viewer)) return setReport("no relay session");
-		clearStaleStatusMessages(outbox, statusChannelIdsOf(session));
-		if (!statusChannelReporting()) return setReport("off", 0, "status reports are switched off in this version");
-		if (isMac() && !silent.settled && Date.now() - startedAt < 9e4) {
-			setReport("waiting", 0, "for the first update check");
-			scheduleReport(FIRST_REPORT_RETRY_MS);
-			return;
-		}
-		const messages = session.messages;
-		let supported = false;
-		try {
-			supported = typeof messages?.send === "function" && outbox.supports?.(9) === true;
-		} catch {}
-		if (!supported) return setReport("unsupported", 0, "this Buzz cannot send channel messages");
-		watchChannels(session);
-		const found = findStatusChannel(session.channels, viewer);
-		if ("waiting" in found) {
-			try {
-				session.channels?.ensureList?.();
-			} catch {}
-			return setReport("waiting for channels");
-		}
-		if ("note" in found) return setReport("no channel", 0, found.note);
-		const channelId = found.channel.id;
-		const scope = `channel:${channelId}:${isHex(session.relayAuthor) ? session.relayAuthor : "relay"}:${viewer}`;
-		if ((refusedInMemory.get(scope) ?? readRefused(scope)) === VERSION) return setReport("refused", 0, `#${found.channel.name} refuses EL Hub's status messages; none is sent until EL Hub updates`);
-		const failure = failures.get(scope);
-		if (failure && Date.now() - failure.at < sendBackoffMs(failure.count)) return setReport("failed", failure.at, failure.detail);
-		const mobileSeen = await readMobile(session, viewer);
-		const now = Date.now();
-		refresh();
-		const linearSeen = readLinear(now);
-		const state = getState();
-		const payload = buildStatusPayload(state.statuses, validRows.map((r) => r.id), now, state.details, state.retired, silent.reportBuzz, mobileSeen ? { seenAt: mobileSeen } : null, linearSeen ? {
-			state: linearSeen.state,
-			checkedAt: Math.floor(linearSeen.checkedAt / 1e3)
-		} : null);
-		const key = reportKey(payload);
-		const content = statusMessageContent(payload, validRows.filter((r) => r.required).map((r) => r.id));
-		const raw = readStored(REPORT_KEY);
-		const storedLast = readLastReport(raw, scope);
-		const memoryLast = sentInMemory.get(scope);
-		const last = newerReport(storedLast, memoryLast);
-		if (!publishDue(last, key, now)) return setReport("up to date", last?.at);
-		sentInMemory.set(scope, {
-			key,
-			at: now
-		});
-		writeStored(REPORT_KEY, writeLastReport(raw, scope, key, now));
-		try {
-			await confirmSend(outbox, () => messages.send(channelId, content));
-		} catch (error) {
-			if (!await landedAnyway(session, viewer, error, content, 9)) {
-				clearStaleStatusMessages(outbox, [channelId, ...statusChannelIdsOf(session)]);
-				const refused = refusedError(error);
-				if (refused) {
-					refusedInMemory.set(scope, VERSION);
-					writeRefused(scope, VERSION);
-				} else failures.set(scope, {
-					count: (failure?.count ?? 0) + 1,
-					at: now,
-					detail: errText(error)
-				});
-				if (certainlyNotSent(error)) {
-					if (memoryLast) sentInMemory.set(scope, memoryLast);
-					else sentInMemory.delete(scope);
-					const current = readStored(REPORT_KEY);
-					const recorded = readLastReport(current, scope);
-					if (recorded?.key === key && recorded.at === now) writeStored(REPORT_KEY, restoreLastReport(current, scope, storedLast));
-				}
-				return setReport(refused ? "refused" : "failed", now, errText(error));
-			}
-		}
-		failures.delete(scope);
-		setReport("sent", now);
-	}
-	function readLinear(now) {
-		const scope = relayScope()?.scope;
-		if (!scope) return null;
-		const raw = readStored(LINEAR_KEY);
-		const kept = readLinearSeen(raw, scope, now);
-		const seen = nextLinearSeen(kept, readObservations(scope, now).linear);
-		if (seen && seen !== kept) writeStored(LINEAR_KEY, writeLinearSeen(raw, scope, seen));
-		return seen;
-	}
-	/** The EL Hub version whose report the relay refused in this community and identity, or null. */
-	function readRefused(scope) {
-		try {
-			const map = JSON.parse(readStored("enrichlayer.hub:report-refused.v1") ?? "{}");
-			const value = map && typeof map === "object" ? map[scope] : null;
-			return typeof value === "string" ? value : null;
-		} catch {
-			return null;
-		}
-	}
-	function writeRefused(scope, version) {
-		let map = {};
-		try {
-			const read = JSON.parse(readStored("enrichlayer.hub:report-refused.v1") ?? "{}");
-			if (read && typeof read === "object") map = { ...read };
-		} catch {}
-		map[scope] = version;
-		writeStored(REPORT_REFUSED_KEY, JSON.stringify(map));
-	}
-	let watched;
-	let stopWatching;
-	function watchChannels(session) {
-		if (watched === session) return;
-		unwatchChannels();
-		watched = session;
-		try {
-			stopWatching = session.channels?.subscribeList?.(() => {
-				if (CHANNEL_WAITS.has(report.status)) scheduleReport();
-			});
-		} catch {}
-	}
-	function unwatchChannels() {
-		try {
-			stopWatching?.();
-		} catch {}
-		stopWatching = void 0;
-		watched = void 0;
-	}
-	let mobileRead = null;
-	async function readMobile(session, viewer) {
-		const started = Date.now();
-		if (!isHex(session.relayAuthor)) {
-			mobileRead = {
-				skipped: "no community key",
-				at: started,
-				seenAt: null
-			};
-			return null;
-		}
-		const scope = `${session.relayAuthor}:${viewer}`;
-		const raw = readStored(MOBILE_KEY);
-		const kept = readMobileSeen(raw, scope, started);
-		if (mobileRead?.scope === scope && started - mobileRead.at < 6e5) return kept;
-		let read;
-		let timer;
-		try {
-			read = {
-				ok: true,
-				...mobileLeaseSummary(await Promise.race([readConfirmed(session, [{
-					kinds: [MOBILE_LEASE_KIND],
-					authors: [viewer],
-					limit: 20
-				}]), new Promise((_, reject) => {
-					timer = setTimeout(() => reject(/* @__PURE__ */ new Error("timed out")), MOBILE_READ_TIMEOUT_MS);
-				})]), viewer, Date.now())
-			};
-		} catch (e) {
-			read = {
-				ok: false,
-				error: errText(e)
-			};
-		} finally {
-			clearTimeout(timer);
-		}
-		const seenAt = nextMobileSeen(kept, read);
-		writeStored(MOBILE_KEY, writeMobileSeen(raw, scope, seenAt, Date.now()));
-		mobileRead = {
-			...read,
-			scope,
-			at: started,
-			seenAt
-		};
-		return seenAt;
-	}
-	let reportTimer;
-	let reporting = false;
-	let reportAgain = false;
-	let reportStopped = true;
-	/** When this EL Hub started reporting (the effect below), for the first report's wait. */
-	let startedAt = Date.now();
-	async function runReport() {
-		if (reportStopped) return;
-		if (reporting) {
-			reportAgain = true;
-			return;
-		}
-		reporting = true;
-		try {
-			await reportOnce();
-		} catch (e) {
-			setReport("failed", Date.now(), errText(e));
-		} finally {
-			reporting = false;
-			if (reportAgain) {
-				reportAgain = false;
-				scheduleReport();
-			}
-		}
-	}
-	function scheduleReport(delay = REPORT_DEBOUNCE_MS) {
-		if (reportStopped) return;
-		clearTimeout(reportTimer);
-		reportTimer = setTimeout(() => void runReport(), delay);
-	}
-	ctx.effect(() => {
-		reportStopped = false;
-		startedAt = Date.now();
-		store.onReportChange = () => scheduleReport();
-		scheduleReport();
-		let lastSession = getSession();
-		let stopRelay;
-		try {
-			stopRelay = service(ctx, "relay")?.subscribe?.(() => {
-				const s = getSession();
-				if (s !== lastSession) {
-					lastSession = s;
-					scheduleReport();
-				}
-			});
-		} catch {}
-		const t = setInterval(() => scheduleReport(0), REMINDER_CHECK_MS);
-		const readinessChanged = () => scheduleReport();
-		try {
-			globalThis.addEventListener?.("el-readiness-changed", readinessChanged);
-		} catch {}
-		return () => {
-			reportStopped = true;
-			store.onReportChange = () => {};
-			clearTimeout(reportTimer);
-			clearInterval(t);
-			try {
-				globalThis.removeEventListener?.("el-readiness-changed", readinessChanged);
-			} catch {}
-			try {
-				if (typeof stopRelay === "function") stopRelay();
-			} catch {}
-			unwatchChannels();
-		};
-	});
-	return {
-		get report() {
-			return report;
-		},
-		get mobileRead() {
-			return mobileRead;
-		}
 	};
 }
 // src/update-requests.ts
@@ -7311,7 +4535,7 @@ function createUpdateRequests(hub, store, silent) {
 		checking = value;
 		checkingChanged.notify();
 	};
-	/** Asks Buzz's checker to look now; re-reads the snapshot after (which re-sends the report if it changed). */
+	/** Asks Buzz's checker to look now; re-reads the snapshot after. */
 	function runUpdateCheck() {
 		if (updateCheck) return updateCheck;
 		const installer = getInstaller();
@@ -7670,15 +4894,11 @@ function apply(ctx) {
 		store,
 		silent,
 		updates: createUpdateRequests(hub, store, silent),
-		reporter: startStatusReporter(hub, store, silent, buzz),
 		buzz,
 		outbox: startOutboxWatch(hub, buzz)
 	};
 	const { HubPage, Badge } = createHubPage(app);
 	const ChannelsPage = createChannelsPage(app);
-	try {
-		registerHubAgentTools(service(ctx, "agents"));
-	} catch {}
 	const page = {
 		id: PAGE_ID,
 		title: "EL Hub",
@@ -7712,4 +4932,4 @@ function apply(ctx) {
 		});
 	} catch {}
 }
-export { AGENT_PROFILE_KIND, ALL_SET_DETAIL, ANNOUNCEMENT_POLL_MS, APPROVE_BAD_POLICY, APPROVE_CANCELLED, APPROVE_CANCELLED_KEPT, APPROVE_MISS_WINDOW_MS, APPROVE_MOVE_WAIT_MS, APPROVE_NO_INSTALLER, APPROVE_NO_POLICY, APPROVE_RETRY_MS, APPROVE_SELF, APPROVE_SETTLED_KEY, APPROVE_TRY_OTHER, APPROVE_UNAVAILABLE, ARCHIVED_KIND, BELOW_MINIMUM_TEXT, BELOW_MINIMUM_WHY, BLEEDING_BRANCH, BLEEDING_POLICY_TAG, BUZZ_DOWNLOAD, BUZZ_MAX_PENDING, BUZZ_VERSIONS_ASSET, CATALOG, CHANNEL_MEMBERS_KIND, CHECK_RESULT_KEY, CHECK_RESULT_MS, DEFAULT_TRACK, DIAGNOSTIC_KINDS, LEGACY_VERSIONS, LINEAR_COLUMN_NOTE, LINEAR_NO_KEY_SUMMARY, LINEAR_STATES, LINEAR_UNKNOWN_TITLE, MANAGED_AGENT_KIND, MIN_BUZZ, MOBILE_COLUMN_NOTE, MOBILE_DETAIL, MOBILE_LEASE_KIND, MOBILE_UNKNOWN_TITLE, MOBILE_YES_TITLE, NEEDS_OK_GAP_MS, NEEDS_OK_KEY, NOT_PEOPLE_D, NO_PROFILE_LABEL, NO_REPORT_DETAIL, OLD_HUB_DETAIL, OLD_HUB_HINT, OLD_HUB_LABEL, OTHER_COPY_MIN_MS, OTHER_COPY_TEXT, OUR_D_PREFIX, OUTBOX_REFUSALS_KEY, OUTBOX_REFUSALS_MAX, OUTBOX_SWEEP_DEBOUNCE_MS, OUTBOX_SWEEP_MS, OUTBOX_WARNED_KEY, OUTBOX_WARN_AT, PAGE_ICON, PERSON_STATUS, PLUGIN_MARKS, POLICY_MARKER, POLICY_TAG, PROFILE_KIND, READINESS_KEY, REFUSAL_NOTIFIED_KEY, RELEASES, REPORT_GROUPS, REPORT_REFRESH_MS, REPORT_STALE_MS, REPORT_VERSION, RETIRED, REVISION_CHARS, ROSTER_KIND, SELF_ID, SETUP_REPORT_MAX, SIGNATURE_KIND, SILENT_EXIT, SILENT_FIRST_MS, SILENT_ORIGINS, SILENT_POLL_MS, SILENT_PROBLEMS, SILENT_RETRY_FAST_MS, SILENT_RETRY_PLAIN, SILENT_RETRY_SLOW_MS, SILENT_RUN_LIMIT_MS, SILENT_SETTLE_MS, SILENT_SIGNER, SILENT_SOURCE, STABLE_BRANCH, STATUS_CHANNEL_NAME, STATUS_D, STATUS_JOIN_NOTE, STATUS_KIND, STATUS_MESSAGE_HEADER, STATUS_MESSAGE_KIND, STATUS_MISSING_NOTE, STATUS_UNCHECKED_NOTE, SUMS_MARKER, TEAM_DEFAULTS, TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_KEY, TEAM_REPOSITORY, TEAM_TOOL, TEAM_TOOL_NAME, TRACK_KEY, UPDATER_APPLIED_KEY, UPDATER_VERDICT_KEY_PREFIX, UPDATE_FAILED, UPDATE_OPENED, UPDATE_REFRESH_MS, UPDATE_SETTLE_MS, UPDATE_THROTTLE_MS, UPDATE_VERDICT_MS, VERSION_KEY_PREFIX, VERSION_SINCE_KEY_PREFIX, ageText, apply, applyStatusEvents, approvalSource, approveBothRefusedText, approveInBuzz, approveText, atPolicyPin, bakedVersionOf, branchOf, buildNotPeoplePayload, buildStatusPayload, buildTeamRows, buzzodzAsset, candidateTokens, checkRecordResult, checkResultText, classifyInstallSource, clearHiddenSends, clearStaleStatusMessages, collectDiagnostics, communityHost, compareBuzzVersions, compareVersions, confirmSend, countStatuses, detectBots, directoryRows, fallbackBuzzodzVersion, fetchRelease, fetchTeamPolicy, findStatusChannel, formatTeamReport, groupTeam, hasOwnerAttestation, hiddenSendPlugin, hideAgentsChange, hubToolError, inject, installedRetired, isMac, isOldHub, isOwnStatusMessage, isStatusMessage, isUpdateTrack, isValidPluginId, joinedChannelIds, lastCheckText, lastCheckedAt, lastUpdateCell, latestReports, latestVersionOf, linearCell, linearDetail, linearStateOf, loadTeam, meetsMinimum, mergeTeamRows, mobileCell, mobileDiagnostics, mobileLeaseSummary, newestReportAt, nextLinearSeen, nextMobileSeen, nextNotPeopleList, nonMacText, notPeopleChange, notPeopleEventInput, noteHubVersion, noteSeenVersion, observationAge, optionalRows, otherSourceText, ourSendPlugin, outboxFullText, outboxTotals, outboxWatchLines, parseApplyOutput, parseArchived, parseBuzzEntry, parseBuzzVersions, parseInstallSource, parseLinearEntry, parseMobileEntry, parseNotPeopleEvent, parseObservation, parsePluginEntry, parseProfiles, parseRoster, parseStatusEvent, parseSums, personDetails, personStatus, pluginMark, pluginUpdateState, policyPinRevisions, policyTagOf, progressText, publishDue, publishNotPeople, publishTeamDefaults, queueOutcome, readAnnouncedVersion, readApproveForm, readApproveSettled, readLastReport, readLinearSeen, readMobileSeen, readRefusals, readRevision, readSavedVerdict, readSource, readSourceInfo, readStatus, readUpdateSnapshot, readUpdateTrack, readinessChecks, readinessSummary, recordRefusals, refusalText, refusalsIn, registerHubAgentTools, reminderDue, reminderText, removeSteps, reportKey, reportRowState, reportState, repositoryKey, repositorySpellings, requiredRows, resolveNotPeople, reviewPath, rosterAdmins, rowChip, rowLagText, runSilentUpdate, runningBuzzVersion, sameRepository, sameRevision, saveUpdaterVerdicts, schnorrVerify, setStatusChannelReporting, settledIds, settledText, setupQueue, setupReportText, sha256, silentBuzz, silentProblem, silentRetry, silentThenSettled, silentUnchanged, silentUpdateLines, silentUpdater, snapshotText, statusChannelIds, statusChannelReporting, statusChip, statusCounts, statusLine, statusMessageContent, statusMessageJson, statusTitle, stepLabel, summary, teamStatusLine, teamStatusModel, teamStatusTool, teamSummary, trackLabel, trackVersionSince, unsupportedBuzzDetail, updateNotifications, updateOffer, updateRefreshDue, updateRequestLines, updateStepOutcome, updaterCannotRun, updaterVerdictOf, updaterVerdicts, validSemver, validateCatalog, verifyDetached, versionLabel, versionNote, writeLastReport, writeLinearSeen, writeMobileSeen, writeUpdateTrack };
+export { ANNOUNCEMENT_POLL_MS, APPROVE_BAD_POLICY, APPROVE_CANCELLED, APPROVE_CANCELLED_KEPT, APPROVE_MISS_WINDOW_MS, APPROVE_MOVE_WAIT_MS, APPROVE_NO_INSTALLER, APPROVE_NO_POLICY, APPROVE_RETRY_MS, APPROVE_SELF, APPROVE_SETTLED_KEY, APPROVE_TRY_OTHER, APPROVE_UNAVAILABLE, BELOW_MINIMUM_TEXT, BELOW_MINIMUM_WHY, BLEEDING_BRANCH, BLEEDING_POLICY_TAG, BUZZ_DOWNLOAD, BUZZ_MAX_PENDING, BUZZ_VERSIONS_ASSET, CATALOG, CHECK_RESULT_KEY, CHECK_RESULT_MS, DEFAULT_TRACK, HIDDEN_SEND_KIND, LEGACY_VERSIONS, MIN_BUZZ, NEEDS_OK_GAP_MS, NEEDS_OK_KEY, OLD_STATUS_CHANNEL, OLD_STATUS_HEADER, OTHER_COPY_MIN_MS, OTHER_COPY_TEXT, OUR_D_PREFIX, OUTBOX_REFUSALS_KEY, OUTBOX_REFUSALS_MAX, OUTBOX_SWEEP_DEBOUNCE_MS, OUTBOX_SWEEP_MS, OUTBOX_WARNED_KEY, OUTBOX_WARN_AT, PAGE_ICON, POLICY_MARKER, POLICY_TAG, READINESS_KEY, REFUSAL_NOTIFIED_KEY, RELEASES, RETIRED, REVISION_CHARS, SELF_ID, SETUP_REPORT_MAX, SIGNATURE_KIND, SILENT_EXIT, SILENT_FIRST_MS, SILENT_ORIGINS, SILENT_POLL_MS, SILENT_PROBLEMS, SILENT_RETRY_FAST_MS, SILENT_RETRY_PLAIN, SILENT_RETRY_SLOW_MS, SILENT_RUN_LIMIT_MS, SILENT_SETTLE_MS, SILENT_SIGNER, SILENT_SOURCE, STABLE_BRANCH, SUMS_MARKER, TEAM_DEFAULTS, TEAM_DEFAULTS_EVENT, TEAM_DEFAULTS_KEY, TEAM_REPOSITORY, TRACK_KEY, UPDATER_APPLIED_KEY, UPDATER_VERDICT_KEY_PREFIX, UPDATE_FAILED, UPDATE_OPENED, UPDATE_REFRESH_MS, UPDATE_SETTLE_MS, UPDATE_THROTTLE_MS, UPDATE_VERDICT_MS, VERSION_KEY_PREFIX, VERSION_SINCE_KEY_PREFIX, ageText, apply, approvalSource, approveBothRefusedText, approveInBuzz, approveText, atPolicyPin, bakedVersionOf, branchOf, buzzodzAsset, candidateTokens, checkRecordResult, checkResultText, classifyInstallSource, clearStrandedSends, collectDiagnostics, communityHost, compareBuzzVersions, compareVersions, countStatuses, directoryRows, fallbackBuzzodzVersion, fetchRelease, fetchTeamPolicy, hiddenSendPlugin, inject, installedRetired, isHex, isMac, isUpdateTrack, isValidPluginId, joinedChannelIds, lastCheckText, lastCheckedAt, meetsMinimum, nonMacText, observationAge, oldStatusChannelIds, oldStatusMessage, optionalRows, otherSourceText, ourSendPlugin, outboxFullText, outboxTotals, outboxWatchLines, parseApplyOutput, parseBuzzVersions, parseInstallSource, parseObservation, parseSums, pluginUpdateState, policyPinRevisions, policyTagOf, progressText, publishTeamDefaults, queueOutcome, readAnnouncedVersion, readApproveForm, readApproveSettled, readRefusals, readRevision, readSavedVerdict, readSource, readSourceInfo, readStatus, readUpdateSnapshot, readUpdateTrack, readinessChecks, readinessSummary, recordRefusals, refusalText, refusalsIn, reminderDue, reminderText, removeSteps, repositoryKey, repositorySpellings, requiredRows, reviewPath, rowChip, runSilentUpdate, runningBuzzVersion, sameRepository, sameRevision, saveUpdaterVerdicts, schnorrVerify, settledIds, settledText, setupQueue, setupReportText, sha256, silentProblem, silentRetry, silentThenSettled, silentUnchanged, silentUpdateLines, silentUpdater, snapshotText, statusChip, stepLabel, summary, trackLabel, trackVersionSince, updateNotifications, updateOffer, updateRefreshDue, updateRequestLines, updateStepOutcome, updaterCannotRun, updaterVerdictOf, updaterVerdicts, validSemver, validateCatalog, verifyDetached, versionLabel, writeUpdateTrack };

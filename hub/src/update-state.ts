@@ -10,13 +10,13 @@ import { scpRepositoryRe } from "./validation";
 // Checked against upstream block/buzz-app src/plugins/installer.ts and updates.ts:
 // - pluginInstaller.getInstallationArtifactHash(id) (optional, newer hosts) returns the SHA-256 Buzz
 //   recorded for the installed revision. Buzz exposes no manifest version and no git commit to
-//   plugins, so this digest is the installed "revision". Reports carry its first 12 hex characters.
+//   plugins, so this digest is the installed "revision". The setup report shows its first 12 hex characters.
 // - pluginInstaller.updates (optional) is Buzz's own update checker: getSnapshot() gives an aggregate
 //   status plus known candidates { token, id, installedRevision, candidateRevision } and errors.
 //   Absence from candidates is not a per-plugin verdict, so "current" is only claimed when the check
 //   is fresh (Buzz: under 1h old, sources unchanged), the plugin came from git (the only source Buzz
 //   checks) and it has no candidate and no error. A "current" verdict is kept for 24h while the same
-//   revision stays installed, so the report does not flip to unknown when the 1h freshness lapses.
+//   revision stays installed, so the row does not flip to unknown when the 1h freshness lapses.
 // - updates.queueUpdates(tokens) opens Buzz's own update review; it never updates silently. EL Hub
 //   calls it only from requestUpdates, with tokens read from the snapshot at that moment.
 //
@@ -90,8 +90,6 @@ export function classifyInstallSource(source: GitSourceAnswer | string | null | 
 export const REVISION_CHARS = 12;
 export const UPDATE_VERDICT_MS = 24 * 60 * 60 * 1000;
 export const UPDATE_REFRESH_MS = 12 * 60 * 60 * 1000;
-export const UPDATE_STATES: ReadonlySet<unknown> = new Set<UpdateVerdict>(["available", "current", "pinned", "unknown"]);
-export const isUpdateVerdict = (v: unknown): v is UpdateVerdict => UPDATE_STATES.has(v);
 const REVISION_RE = /^[0-9a-f]{7,64}$/;
 export const shortRevision = (v: unknown) => (typeof v === "string" && REVISION_RE.test(v.toLowerCase()) ? v.toLowerCase().slice(0, REVISION_CHARS) : undefined);
 

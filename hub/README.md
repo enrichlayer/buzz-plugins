@@ -2,9 +2,9 @@
 
 ## What it does
 
-EL Hub is one page for the team's Buzz plugins. It lists them, installs each one through Buzz's own review, keeps
-them up to date and shows who on the team is set up. It also checks credentials and local services (Readiness),
-writes a setup report you can share, and lets you browse the community's open channels.
+EL Hub is one page for the team's Buzz plugins. It lists them, installs each one through Buzz's own review and keeps
+them up to date. It also checks credentials and local services (Readiness), writes a setup report you can share,
+keeps Buzz's outbox clear of what our plugins leave there, and lets you browse the community's open channels.
 
 ## How to use it
 
@@ -12,9 +12,7 @@ writes a setup report you can share, and lets you browse the community's open ch
 2. Open EL Hub from its icon in the dock.
 3. Choose Set me up to install, update and remove plugins one at a time, or use the Install or Update button on a
    plugin's row. Each step opens Buzz's review; approve it there and come back.
-4. Team status lists everyone in the community with what they have installed. Refresh reloads it. Status
-   reports are switched off for now, so it shows only the reports already posted.
-5. Readiness, Share a setup report and Diagnostics are below. Browse channels is at the bottom of the page.
+4. Readiness, Share a setup report and Diagnostics are below. Browse channels is at the bottom of the page.
 
 On macOS, EL Hub updates team plugins without a review, to the versions in the team's signed update policy. Check for
 updates runs that now; otherwise it runs 15 seconds after EL Hub starts and checks again every 5 minutes. While a team
@@ -23,13 +21,15 @@ plugin is missing, EL Hub sends a reminder notification at most once every 20 ho
 EL Hub also watches Buzz's outbox, where Buzz keeps every send it could not deliver until someone retries or removes
 it; at 256 outstanding items Buzz stops sending anything, your own messages included. On every computer, at start, a
 few seconds after the outbox changes and every 15 minutes, EL Hub removes the sends our plugins make in the background
-(kind 30315 with a `d` tag starting `enrichlayer.`, such as EL Hub's reports and Enrich Layer's shared lookups) once
-they have failed or gone unconfirmed. It never removes a chat message (yours, an EL Hub status message or a Reviews
-message), a send still in flight, or anything another plugin or Buzz sent. It records the latest 50 sends of our
-plugins that Buzz refused, and Diagnostics shows them under "Sends Buzz refused" with the outbox's totals. When Buzz
-holds 128 unsent items or more, the top of the page says so and EL Hub sends one notification a day. On the Bleeding
-edge role only, a new refusal of a team plugin's send also sends a notification, at most once a day per plugin, so it
-is fixed before Stable.
+(kind 30315 with a `d` tag starting `enrichlayer.`, such as the status reports and hidden-agents lists older EL Hubs
+sent and Enrich Layer's shared lookups) once they have failed or gone unconfirmed, and the status messages EL Hub
+2.2.0 and 2.2.1 posted in `#el-hub-status` that failed or went unconfirmed. It never removes any other chat message (yours or a Reviews
+message), a send still in flight, or anything another plugin or Buzz sent. It reads each part of the outbox with care,
+so a Buzz that lacks one or shapes it differently gets no clean-up, never a wrong one. It records the latest 50 sends
+of our plugins that Buzz refused, and Diagnostics shows them under "Sends Buzz refused" with the outbox's totals. When
+Buzz holds 128 unsent items or more (counting everything it holds, not only ours), the top of the page says so and EL
+Hub sends one notification a day. On the Bleeding edge role only, a new refusal of a team plugin's send also sends a
+notification, at most once a day per plugin, so it is fixed before Stable.
 
 ## Settings
 
@@ -56,26 +56,17 @@ Services in `inject`:
 EL Hub also reads these services when Buzz has them, so an older Buzz can still start it:
 
 - `pluginInstaller`: install states, installed revisions, Buzz's own update check and its install review.
-- `relay`: the community session, to read and publish team status, to list channels and to send the setup report to
-  a channel.
+- `relay`: the community session, its outbox (the outbox watch), its channel list (Browse channels) and sending the
+  setup report to a channel.
 - `navigation`: opens Buzz's settings, other plugins' pages and channels.
 - `notifications`: the reminder and update notifications, and the outbox watch's warnings.
 - `ui`: Buzz's action menu on each installed plugin's row.
-- `agents`: the `hub_get_team_status` tool, which tells a Buzz agent who on the team is set up.
 
 ## What it stores and shares
 
 On this device (localStorage):
 
 - `enrichlayer.hub:lastReminder`: when the last reminder was sent.
-- `enrichlayer.hub:lastReport`: the last team status report sent, for each status channel, community and identity
-  (the 8 most recent).
-- `enrichlayer.hub:report-refused.v1`: the EL Hub version whose report was refused, for each community and identity
-  (old kind 30315 reports) or status channel; that version sends no more reports there.
-- `enrichlayer.hub:mobileSeen`: the day this person's Buzz mobile app last registered for notifications, for each
-  community and identity (the 8 most recent).
-- `enrichlayer.hub:linearSeen`: whether this person's Linear API key worked at their last check, for each community
-  and identity (the 8 most recent).
 - `enrichlayer.hub:checkResult`: the result of the last update run a person asked for.
 - `enrichlayer.hub:needsOk`: when EL Hub last told you that a plugin needs your OK in Buzz, so it says so at most
   once a day.
@@ -99,28 +90,9 @@ EL Hub reads the version every team plugin announces (`enrichlayer.plugin-versio
 storage, the readiness checks the other plugins record (`el.readiness.v1:<check>:<community>`). EL Hub works
 without any of them: a value it cannot read counts as nothing recorded.
 
-Status reports are switched off for now (`statusChannelReporting` in `src/status-channel.ts`): EL Hub posts nothing and
-asks nobody to join the channel. What follows describes the reporting when it is on.
-
-On the relay, EL Hub posts each person's team status report as a message in the `#el-hub-status` channel (kind 9,
-one `h` tag): a first line such as "EL Hub status: 2 plugins out of date · EL Hub 2.2.0" (ending with the sending EL
-Hub's version; messages without it still read), then the report as JSON in a code block.
-The report holds the plugin ids with their install states, short installed revisions and update flags, the Buzz
-version, the UTC day the mobile app last registered for notifications, and whether their Linear key worked at the last
-check. Every member of that channel can read it. It is sent again when something changes, and at least once a day.
-EL Hub records a report as sent just before sending it (in storage and in memory), so another window, a reload, storage
-that refuses writes or a send Buzz cannot confirm never posts the same report twice; only a send that certainly failed
-is taken back. A send that keeps failing without a refusal waits 1 hour, then 2, 4 … up to 24 hours.
-Buzz 1.0.16 and later refuse the kind 30315 report (`d` tag `enrichlayer.hub/status`) that EL Hub 2.1 and earlier
-published; EL Hub still reads those and uses whichever report of a person is newer. If the channel is missing or you
-have not joined it, EL Hub sends nothing and Team status and Diagnostics say to join it (or to ask an admin to create
-it); while Buzz's channel list failed or is only a cached copy they say "Could not check the channel list yet." and
-nothing is sent. A failed report is removed from Buzz's outbox only when it is EL Hub's own: a status message in the
-status channel that replies to nothing, never a report pasted elsewhere. A report the relay refuses is removed from
-Buzz's outbox, and that EL Hub version sends no more there. EL Hub
-does not delete older report messages (Buzz removes only messages it has loaded); mute the channel if it is noisy.
-An admin who hides agents from Team status publishes that list as kind 30315 (`d` tag `enrichlayer.hub/not-people`),
-which Buzz 1.0.16 and later also refuse.
+EL Hub publishes nothing on the relay. Team status, which showed each person's install states from the status
+reports EL Hub used to post, is gone; older EL Hubs' keys (`enrichlayer.hub:lastReport`, `report-refused.v1`,
+`mobileSeen`, `linearSeen`) may stay in storage, unused.
 
 The setup report goes to a channel only when you choose Send report.
 

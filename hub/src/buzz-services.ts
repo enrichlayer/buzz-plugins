@@ -8,7 +8,7 @@ import { errText } from "./diagnostics";
 import { READINESS_KEY, parseObservation } from "./readiness";
 import { service, untypedService } from "./runtime";
 import { removeSteps } from "./status";
-import { isHex } from "./status-report";
+import { isHex } from "./validation";
 
 /** A Buzz destination EL Hub opens (openTarget adds version: 1): Buzz's targets and its plugin target. */
 export type HubOpenTarget = WithoutVersion<OpenTarget | PluginTarget> | (WithoutVersion<Extract<OpenTarget, { kind: "settings" }>> & { pluginId?: string });

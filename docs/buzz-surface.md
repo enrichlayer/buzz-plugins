@@ -54,29 +54,27 @@ which checks apply there is unverified.
 
 | # | Plugin | Kind | Tags and content | Sent from | Buzz path | Buzz's rule at v1.0.19 | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | hub | 30315 | `["d","enrichlayer.hub/status"]`, JSON report | `hub/src/status-reporter.ts:66`, `hub/src/report.ts:229` | outbox → `relay_sign` | `validation.rs:151` → `valid_status` (:574): only tags d, emoji, expiration, at most 3; d must be `general` (:613); content at most 100 UTF-16 units (`STATUS_TEXT_LIMIT` :21), no newline | **Refused** since 1.0.16 (d not `general`). EL Hub 2.1.2 dismisses its own failures and stops after a refusal ([postmortem](postmortems/2026-12-16-status-reports-filled-outbox.md)) |
-| 2 | hub | 30315 | `["d","enrichlayer.hub/not-people"]`, JSON | `hub/src/people.ts:74`, sent `hub/src/report.ts:283` | outbox → `relay_sign` | same as #1 | **Refused**, dismissed after (`report.ts:288`) |
-| 3 | enrich | 30315 | `["d","enrichlayer.enrich/lookup:<key>"]`, JSON profile up to 30,000 bytes | `enrich/src/team.ts:77-83`, sent `enrich/src/team-sync.ts:109` | outbox → `relay_sign` | same as #1 | **Refused** since 1.0.16. Sharing is on by default (`enrich/src/settings.ts` `readTeamSharing`); Enrich never dismisses, so each shared lookup leaves failed outbox entries |
-| 4 | enrich | 30315 | `["d","enrichlayer.enrich/lookups"]`, JSON index | `enrich/src/team.ts:89`, sent `team-sync.ts:111` | outbox → `relay_sign` | same as #1 | **Refused**, not dismissed |
-| 5 | enrich | 30315 | `["d","enrichlayer.enrich/lookup:<key>"]`, company JSON | `enrich/src/team.ts:176-180`, sent `team-sync.ts:131` | outbox → `relay_sign` | same as #1 | **Refused**, not dismissed |
-| 6 | coding | 45010 | `ar`, `d`, `h`, `type`, `title`, `op=update`, `prev`, `root`, carried tags; JSON | `coding/src/questions-buzz.ts:200` (tags `questions-protocol.ts:248`) | outbox → `relay_sign` | `validation.rs:177`: `created_at` safe, content at most 256 KiB (`ARTIFACT_CONTENT_BYTES`, `crates/agent-controller/src/app_agent.rs:34`); outbox caps the whole input at 32 KiB (`OUTBOX_INPUT_MAX_BYTES`, `src/features/relay/budget.ts:1`, `outbox.ts:1269`) | Passes under 32 KiB |
-| 7 | coding | 45010 | `ar`, `d`, `h`, `type`, `title`, `op=create`, `root`; JSON | `coding/src/coding-question.ts:109` (agent tool) | `client.publish`, agent key | unverified | unverified |
-| 8 | coding | 9 | `["h",ch]`, `["e",root,"","reply"]`, `["t",plan]` or none, `["d",key]` | `coding/src/coding-question.ts:185`, `coding/src/plan.ts:265` (agent tool) | `client.publish`, agent key | if checked like `validation.rs:333`: one `reply` reference passes | unverified path; tags pass the desktop rule |
-| 9 | coding | 40003 | `["h",ch]`, `["e",id]`, `imeta` | `coding/src/plan.ts:290` (agent tool) | `client.publish`, agent key | if checked like `validation.rs:305`: tags h, e, emoji, client-id, imeta, thread-title only; one 2-item e | unverified path; tags pass the desktop rule |
-| 10 | coding | 9 | built by Buzz (reply) | `coding/src/legacy-choice.ts:171`, `coding/src/evidence-views.ts:129` | `session.messages.reply` (`src/features/relay/messages.ts:817`, 10 positional parameters; Coding passes the 9th, `mediaTargetUrl`) | `validation.rs:280` `valid_message_template` | Passes (Buzz's shape) |
-| 11 | alerts | 9 | built by Buzz, content `ack` | `alerts/src/apply.ts:183` | `messages.reply` (`messages.ts:817`) | `validation.rs:280` | Passes |
-| 12 | annotations | 9 | built by Buzz (reply) | `annotations/src/observer.ts:246` | `messages.reply` | `validation.rs:280` | Passes |
-| 13 | standups | 9 / 40003 | built by Buzz | `standups/src/apply.ts:199-200` | `messages.send` (`messages.ts:634`), `messages.edit` (:874) | `validation.rs:280`, 40003 arm :305 | Passes |
-| 14 | hub | 9 | built by Buzz | `hub/src/readiness-view.ts:74` (Setup report, a person's click) | `messages.send` | `validation.rs:280` | Passes |
-| 15 | linear | 9 | built by Buzz | `linear/src/agent-panel.ts:97` | `conversation.publish` (`src/features/conversation/service.tsx:160`) | `validation.rs:280` | Passes |
-| 16 | review | 9 | `["e",review,"","review"]`, `["e",conv,"","root"]` and `["e",conv,"","reply"]` (same id), `a`, `p`, `t` | `review/src/model.ts:282-303`, sent `review/src/workspace.ts:200` | outbox → `relay_sign` | `validation.rs:333-343`: e tags must be none, one `reply`, or `root` then a different `reply` | **Refused** (source reading): a `review` marker and root = reply |
-| 17 | review | 9 | `["e",review,"","review"]`, optional root/reply (same id), `a`, `c`, `p`, `t` | `review/src/model.ts:323-331`, sent via `decisions.ts:91` → `workspace.ts:200` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
-| 18 | review | 9 | `["e",review,"","review"]`, optional root/reply (same id) | `review/src/model.ts:343-351`, via `decisions.ts:197` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
-| 19 | review | 9 | `["e",review,"","review"]`, `a`, `c`, `t` | `review/src/discovery.ts:272-274`, sent `review/src/thread.ts:124` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
-| 20 | review | 9 | `["e",review,"","review"]`, `["e",run,"","visual-run"]`, root/reply, `feedback-action` | `review/src/visual-review/feedback.ts:84-93`, `workspace.ts:341-346` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
-| 21 | review | 9 | `["e",bundle,"","bundle"]`, optional root/reply (same id) | `review/src/bundles.ts:58-63`, via `decisions.ts:139` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
-| 22 | review | 9 | `h`, `t`, `a`, `p`, no e | `review/src/review-open.ts:64-80`, sent `review/src/channel-tools.ts:56` | outbox → `relay_sign` | `validation.rs:280` | Passes |
-| 23 | review | 9 | `["h",ch]`, `["t",marker]` | `review/src/channel-tools.ts:119` | outbox → `relay_sign` | `validation.rs:280` | Passes |
+| 1 | enrich | 30315 | `["d","enrichlayer.enrich/lookup:<key>"]`, JSON profile up to 30,000 bytes | `enrich/src/team.ts:77-83`, sent `enrich/src/team-sync.ts:109` | outbox → `relay_sign` | same as #1 | **Refused** since 1.0.16. Sharing is on by default (`enrich/src/settings.ts` `readTeamSharing`); Enrich never dismisses, so each shared lookup leaves failed outbox entries |
+| 2 | enrich | 30315 | `["d","enrichlayer.enrich/lookups"]`, JSON index | `enrich/src/team.ts:89`, sent `team-sync.ts:111` | outbox → `relay_sign` | same as #1 | **Refused**, not dismissed |
+| 3 | enrich | 30315 | `["d","enrichlayer.enrich/lookup:<key>"]`, company JSON | `enrich/src/team.ts:176-180`, sent `team-sync.ts:131` | outbox → `relay_sign` | same as #1 | **Refused**, not dismissed |
+| 4 | coding | 45010 | `ar`, `d`, `h`, `type`, `title`, `op=update`, `prev`, `root`, carried tags; JSON | `coding/src/questions-buzz.ts:200` (tags `questions-protocol.ts:248`) | outbox → `relay_sign` | `validation.rs:177`: `created_at` safe, content at most 256 KiB (`ARTIFACT_CONTENT_BYTES`, `crates/agent-controller/src/app_agent.rs:34`); outbox caps the whole input at 32 KiB (`OUTBOX_INPUT_MAX_BYTES`, `src/features/relay/budget.ts:1`, `outbox.ts:1269`) | Passes under 32 KiB |
+| 5 | coding | 45010 | `ar`, `d`, `h`, `type`, `title`, `op=create`, `root`; JSON | `coding/src/coding-question.ts:109` (agent tool) | `client.publish`, agent key | unverified | unverified |
+| 6 | coding | 9 | `["h",ch]`, `["e",root,"","reply"]`, `["t",plan]` or none, `["d",key]` | `coding/src/coding-question.ts:185`, `coding/src/plan.ts:265` (agent tool) | `client.publish`, agent key | if checked like `validation.rs:333`: one `reply` reference passes | unverified path; tags pass the desktop rule |
+| 7 | coding | 40003 | `["h",ch]`, `["e",id]`, `imeta` | `coding/src/plan.ts:290` (agent tool) | `client.publish`, agent key | if checked like `validation.rs:305`: tags h, e, emoji, client-id, imeta, thread-title only; one 2-item e | unverified path; tags pass the desktop rule |
+| 8 | coding | 9 | built by Buzz (reply) | `coding/src/legacy-choice.ts:171`, `coding/src/evidence-views.ts:129` | `session.messages.reply` (`src/features/relay/messages.ts:817`, 10 positional parameters; Coding passes the 9th, `mediaTargetUrl`) | `validation.rs:280` `valid_message_template` | Passes (Buzz's shape) |
+| 9 | alerts | 9 | built by Buzz, content `ack` | `alerts/src/apply.ts:183` | `messages.reply` (`messages.ts:817`) | `validation.rs:280` | Passes |
+| 10 | annotations | 9 | built by Buzz (reply) | `annotations/src/observer.ts:246` | `messages.reply` | `validation.rs:280` | Passes |
+| 11 | standups | 9 / 40003 | built by Buzz | `standups/src/apply.ts:199-200` | `messages.send` (`messages.ts:634`), `messages.edit` (:874) | `validation.rs:280`, 40003 arm :305 | Passes |
+| 12 | hub | 9 | built by Buzz | `hub/src/readiness-view.ts:74` (Setup report, a person's click) | `messages.send` | `validation.rs:280` | Passes |
+| 13 | linear | 9 | built by Buzz | `linear/src/agent-panel.ts:97` | `conversation.publish` (`src/features/conversation/service.tsx:160`) | `validation.rs:280` | Passes |
+| 14 | review | 9 | `["e",review,"","review"]`, `["e",conv,"","root"]` and `["e",conv,"","reply"]` (same id), `a`, `p`, `t` | `review/src/model.ts:282-303`, sent `review/src/workspace.ts:200` | outbox → `relay_sign` | `validation.rs:333-343`: e tags must be none, one `reply`, or `root` then a different `reply` | **Refused** (source reading): a `review` marker and root = reply |
+| 15 | review | 9 | `["e",review,"","review"]`, optional root/reply (same id), `a`, `c`, `p`, `t` | `review/src/model.ts:323-331`, sent via `decisions.ts:91` → `workspace.ts:200` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
+| 16 | review | 9 | `["e",review,"","review"]`, optional root/reply (same id) | `review/src/model.ts:343-351`, via `decisions.ts:197` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
+| 17 | review | 9 | `["e",review,"","review"]`, `a`, `c`, `t` | `review/src/discovery.ts:272-274`, sent `review/src/thread.ts:124` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
+| 18 | review | 9 | `["e",review,"","review"]`, `["e",run,"","visual-run"]`, root/reply, `feedback-action` | `review/src/visual-review/feedback.ts:84-93`, `workspace.ts:341-346` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
+| 19 | review | 9 | `["e",bundle,"","bundle"]`, optional root/reply (same id) | `review/src/bundles.ts:58-63`, via `decisions.ts:139` | outbox → `relay_sign` | same as #16 | **Refused** (source reading) |
+| 20 | review | 9 | `h`, `t`, `a`, `p`, no e | `review/src/review-open.ts:64-80`, sent `review/src/channel-tools.ts:56` | outbox → `relay_sign` | `validation.rs:280` | Passes |
+| 21 | review | 9 | `["h",ch]`, `["t",marker]` | `review/src/channel-tools.ts:119` | outbox → `relay_sign` | `validation.rs:280` | Passes |
 
 ## 2. Event kinds our plugins read
 
@@ -92,10 +90,6 @@ Reads go through `session.read` (`src/features/relay/session.ts:4185`), `session
 | deck | 9, 40002, 40008 | `#h`, ids | `deck/src/work-threads.ts:170,189` | `src/features/relay/channel-activity.ts:5` |
 | enrich | 0 | authors | `enrich/src/team-sync.ts:38`, `message-links.ts:61` | profile, `validation.rs:70` |
 | enrich | 30315 | `#d` `enrichlayer.enrich/lookups`, `lookup:<key>` | `enrich/src/team-sync.ts:62,81` | `validation.rs:151` (reads return only what was ever accepted) |
-| hub | 30315 | `#d` `enrichlayer.hub/status`, `not-people` | `hub/src/report.ts:300,325`, `team-status-view.ts:142-143` | `validation.rs:151` |
-| hub | 13534, 13535, 39002 | authors (relay authorities) | `hub/src/report.ts:302,321`, `team-status-view.ts:144` | 13534 `src/features/communities/roster.ts`, 13535 `src/features/relay/identity-archives.ts`, 39002 relay-signed (unverified where) |
-| hub | 0, 10100, 30177 | authors, `#d` | `hub/src/report.ts:316-318`, `team-status-view.ts:147-148` | 0 `validation.rs:70`, 10100 `src/features/relay/live.ts`, 30177 `validation.rs:146` |
-| hub | 30350 | own author | `hub/src/status-reporter.ts:125` (`hub/src/mobile.ts:16`) | not in block/buzz-app (Buzz mobile's push lease): unverified |
 | linear | 1618 | `#r` | `linear/src/issue-work.ts:90` | `src/features/repos/destinations.ts` |
 | linear | 9, 40002 | `#h`, `search` | `linear/src/issue-work.ts:92,105` | `channel-kinds.ts:3`; `search` `events.ts` |
 | review | 1618, 1619, 1630-1633 | ids, `#p`, `#e`, `#E` | `review/src/discovery.ts:28-396` (`constants.ts:17`) | `src/features/repos/destinations.ts` |
@@ -118,17 +112,17 @@ navigation conversation`; standups `react conversation pages relay navigation ho
 | --- | --- | --- | --- |
 | relay | `snapshot`, `subscribe` | alerts annotations coding deck enrich linear review standups; hub and unfurl through their own wrappers (`hub/src/buzz-services.ts:20`, `unfurl/src/host.ts:121`) | `src/features/relay/service.ts:63-64`, provided :606 |
 | session (relay snapshot) | `viewer` | alerts coding deck enrich hub linear review standups | `src/features/relay/session.ts:3368` (object :3350) |
-| session | `read`, `readRemote`, `observe`, `thread` | read: alerts annotations coding deck enrich hub linear review standups; readRemote: coding enrich hub review; observe: coding hub review; thread: coding | `session.ts:4185`, `:4160`, `:4341`, `:3966` |
-| session | `scope`, `relayAuthor`, `workflowAuthority`, `channelLifecycle` | scope: hub review standups; the rest: hub | `session.ts:3385`, `:3369`, `:3382`, `:4121` |
+| session | `read`, `readRemote`, `observe`, `thread` | read: alerts annotations coding deck enrich linear review standups; readRemote: coding enrich review; observe: coding review; thread: coding | `session.ts:4185`, `:4160`, `:4341`, `:3966` |
+| session | `scope`, `relayAuthor`, `channelLifecycle` | scope: hub review standups; the rest: hub | `session.ts:3385`, `:3369`, `:4121` |
 | session | `subscribeIncoming` | alerts standups | `session.ts:3413` |
-| session | `media(url, size?)` | coding hub review standups | `session.ts:4149` |
-| session | `profiles.ensure/snapshot/subscribe` | alerts coding hub standups | `session.ts:4100` |
+| session | `media(url, size?)` | coding review standups | `session.ts:4149` |
+| session | `profiles.ensure/snapshot/subscribe` | alerts coding standups | `session.ts:4100` |
 | session | `channels.list/get/resolve/ensure/ensureList/subscribeList/window/subscribeWindow` | alerts coding hub linear review standups unfurl | `session.ts:4098`; type `src/features/relay/contracts.ts:337-472` |
 | session | `directMessages.open` | linear | `session.ts:3581` |
 | session | `agentChoices.snapshot/subscribe` | coding | `session.ts:4104` |
 | session | `artifacts.sync/follow` | coding review | `session.ts:4251` |
 | session | `messages.send/reply/edit` | send: hub standups; reply: alerts annotations coding; edit: standups | `session.ts:3778`; `src/features/relay/messages.ts:634`, `:817`, `:874` |
-| session | `outbox.send/snapshot/subscribe/observeSend/supports` | coding enrich hub review standups | `src/features/relay/outbox.ts:102`, `:77`, `:78`, `:81`, `:82` (impl :1443); `session.ts:4152` |
+| session | `outbox.send/snapshot/subscribe/observeSend/supports` | coding enrich hub (snapshot, subscribe; supports in Diagnostics) review standups | `src/features/relay/outbox.ts:102`, `:77`, `:78`, `:81`, `:82` (impl :1443); `session.ts:4152` |
 | session | `outbox.dismiss` | hub (`hub/src/outbox-watch.ts` `dismissSettled`, the outbox watch's sweep) enrich (`enrich/src/team-sync.ts:92`) | `outbox.ts:164`, impl :1728 |
 | agent tool client | `publish`, `query`, `pubkey`, `signal`; ToolContext | coding | `src/buzz-mcp/client.ts:225` (publish), context :263 (from `shared/standard/host.ts` comments) |
 | conversation | `registerMessage` | alerts annotations coding deck review | `src/features/conversation/service.tsx:114`, provided :323 |
@@ -145,7 +139,7 @@ navigation conversation`; standups `react conversation pages relay navigation ho
 | host | `spawn` | deck hub (`apply-updates`) linear review | `host/service.ts:330` |
 | host | `resolveDirectory` | review | `host/service.ts:397` |
 | host | `writeClipboardText` | enrich | `host/service.ts:462` |
-| agents | `addTool` | coding enrich hub linear | `src/features/agents/service.ts:2544`, provided :1040 |
+| agents | `addTool` | coding enrich linear | `src/features/agents/service.ts:2544`, provided :1040 |
 | agents | `addInstructions` | coding enrich linear | `agents/service.ts:2631` |
 | agents | `snapshot`, `subscribe` | linear | `agents/service.ts:3139`, `:2085` |
 | agents | `types` | provision (`reflect.get("agents")`, not injected) | `agents/service.ts:1116` |
@@ -195,12 +189,12 @@ is read only by the postmortem skill, from a copy.
 
 | Limit | Value at v1.0.19 | Where | Who is near it |
 | --- | --- | --- | --- |
-| Outstanding outbox operations | 256; every send refused beyond it | `src/features/relay/outbox.ts:324` (`MAX_PENDING`), check :1272 | every plugin that sends; hub and enrich leave refused 30315 events (#1-5), which EL Hub's outbox watch dismisses; it warns at half (`BUZZ_MAX_PENDING` in `hub/src/outbox-watch.ts`) |
+| Outstanding outbox operations | 256; every send refused beyond it | `src/features/relay/outbox.ts:324` (`MAX_PENDING`), check :1272 | every plugin that sends; enrich (#1-3) and older EL Hubs leave refused 30315 events, which EL Hub's outbox watch dismisses; it warns at half (`BUZZ_MAX_PENDING` in `hub/src/outbox-watch.ts`) |
 | Outbox input size | 32 KiB for the whole input (kind, content, tags) | `src/features/relay/budget.ts:1`, `outbox.ts:1269` | enrich (`TEAM_EVENT_MAX_BYTES` 30,000, `enrich/src/team.ts:31`), coding 45010 (#6), review bundle verdicts (textarea `maxLength` 60,000, `review/src/decisions.ts`) |
 | Message content | 32 KiB, not blank, one `h` tag | `src-tauri/src/relay/validation.rs:15`, :280 | all kind 9 / 40003 senders |
-| Kind 9 references | none, one `reply`, or `root` + different `reply`; e tags are 4 items with empty relay | `validation.rs:333-343` | review (#16-21) |
-| Kind 40003 tags | h, e, emoji, client-id, imeta, thread-title; one 2-item e; content trimmed | `validation.rs:305-323` | standups (Buzz builds), coding (#9) |
-| Status (30315) | d `general`, at most 3 tags, 100 UTF-16 units, no newline, at most 300 s in the future | `validation.rs:574-643`, :21, :23 | hub, enrich (#1-5) |
+| Kind 9 references | none, one `reply`, or `root` + different `reply`; e tags are 4 items with empty relay | `validation.rs:333-343` | review (#14-19) |
+| Kind 40003 tags | h, e, emoji, client-id, imeta, thread-title; one 2-item e; content trimmed | `validation.rs:305-323` | standups (Buzz builds), coding (#7) |
+| Status (30315) | d `general`, at most 3 tags, 100 UTF-16 units, no newline, at most 300 s in the future | `validation.rs:574-643`, :21, :23 | enrich (#1-3); EL Hub sent them up to 2.1 (d `enrichlayer.hub/status`) and for hidden agents up to 2.2 (d `enrichlayer.hub/not-people`) |
 | Artifact (45010) content | 256 KiB; signed event 512 KiB - 16 | `validation.rs:177-183`; `crates/agent-controller/src/app_agent.rs:34-36` | coding (outbox caps it lower, at 32 KiB) |
 | Declared process and command | program at most 80 bytes; at most 16 arguments, each at most 1024 bytes, no NUL | `crates/plugin-manager/src/lib.rs:312-322` (`valid_program`) | hub `updater.sh` is 998 bytes as one `sh -c` argument (`hub/test/silent-updates.test.mjs:387`) |
 | Silent updates need Buzz | 1.0.14 or later, macOS, and a `buzzodz-v<version>` release (else the newest older one) | hub `src/silent-constants.ts` (`MIN_BUZZ`), `src/silent-updates.ts:148-175` | everyone on a Buzz newer than the newest buzzodz build |

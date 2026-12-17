@@ -23,8 +23,8 @@ The inventory to check against is [docs/buzz-surface.md](../../../docs/buzz-surf
 
 What the team runs:
 
-- **Team status in EL Hub:** each person's Buzz version and platform. A row that stopped moving may be a refused report,
-  not an old Buzz.
+- **Ask the team** which Buzz version and platform each person runs (EL Hub no longer reports it).
+- **EL Hub's Diagnostics on a Bleeding edge machine:** "Sends Buzz refused" records refusals with the Buzz version.
 - **`team/buzz-versions.json`** on `origin/main`: the Buzz versions this repository builds buzzodz for.
 
 ```sh
@@ -103,8 +103,8 @@ git show $NEW:browser-host/relay-broker.mjs | grep -n 'writeKinds' -A20
 - Its arm in `validate_event_at` accepts our tags and content. A kind with no arm falls to `_ =>` and is refused.
 - The sizes still fit (`MESSAGE_CONTENT_BYTES`, `OUTBOX_INPUT_MAX_BYTES`, `ARTIFACT_CONTENT_BYTES`).
 
-Worked example (the check that broke EL Hub): EL Hub sends kind 30315 with tags `[["d","enrichlayer.hub/status"]]` and
-JSON content (`hub/src/status-reporter.ts:66`). At `desktop-v1.0.16` and later, `validate_event_at` sends 30315 to
+Worked example (the check that broke EL Hub): EL Hub 2.1 and earlier sent kind 30315 with tags
+`[["d","enrichlayer.hub/status"]]` and JSON content. At `desktop-v1.0.16` and later, `validate_event_at` sends 30315 to
 `valid_status` (`validation.rs:151` at v1.0.19). That sets `has_general` only for a d tag equal to `general`, and
 `if !has_general { return false; }` (`validation.rs:613`) refuses everything else with "Status rejected". The JSON is
 also over `STATUS_TEXT_LIMIT` (100 UTF-16 units, :21). Before 1.0.16 the desktop let 30315 through unchecked
@@ -168,7 +168,7 @@ One of:
 
 - **Safe:** nothing a plugin uses changed in a way that breaks it.
 - **Needs a plugin change before the team upgrades:** something breaks or misbehaves on `NEW`; nobody is on it yet.
-- **Breaks now:** teammates already run `NEW` (Team status), or Buzz's updater has offered it.
+- **Breaks now:** teammates already run `NEW`, or Buzz's updater has offered it.
 
 ```markdown
 ## Buzz <NEW> release check (against <OLD>)

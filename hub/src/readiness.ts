@@ -1,8 +1,8 @@
 import type { RelaySnapshot } from "@buzz/author";
 import type { CatalogRow, CheckerSummary, Details } from "./types";
 import { countStatuses, requiredRows, statusChip } from "./status";
-import { isHex } from "./status-report";
 import { REVISION_CHARS } from "./update-state";
+import { isHex } from "./validation";
 import { isObject } from "./standard/json";
 
 // ---- Readiness: credential and local-service checks the other plugins record (moved from Setup) ----

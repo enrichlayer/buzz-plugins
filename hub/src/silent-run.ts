@@ -6,9 +6,8 @@
 import type { PageStore } from "./page-state";
 import type { HubRuntime, Signal } from "./runtime";
 import type { PinRevisions, SilentCache, SilentRetry } from "./silent-updates";
-import type { BuzzEntry, SilentResult, SilentRun, UpdateTrack } from "./types";
+import type { SilentResult, SilentRun, UpdateTrack } from "./types";
 import { UPDATER_APPLIED_KEY, parseApplyOutput, readApproveSettled, settledIds, updateOffer } from "./approve";
-import { silentBuzz } from "./buzz-entry";
 import { createSignal, service, sleep } from "./runtime";
 import { localStorageOrUndefined, writeStored } from "./standard/storage";
 import { DEFAULT_TRACK, OTHER_COPY_MIN_MS, SILENT_FIRST_MS, SILENT_POLL_MS, isUpdateTrack, trackLabel, writeUpdateTrack } from "./silent-constants";
@@ -31,19 +30,12 @@ export type UpdateOffer = ReturnType<typeof updateOffer>;
 
 /** The silent updater's runs and what the page asks of them. */
 export interface SilentUpdates {
-  /**
-   * Whether the first run since EL Hub started has finished and everything a status report reads from it is set
-   * (`last` is set two seconds earlier, before the verdicts and the Buzz entry).
-   */
-  readonly settled: boolean;
   /** The last run (after an unchanged check, the last applied one again), null before one. */
   readonly last: SilentRun | null;
   /** When a run last read the policy (applied or unchanged). */
   readonly checkedAt: number;
   /** True after this EL Hub's first applied run. */
   readonly applied: boolean;
-  /** { version, silent } for Team status, from the last run that read the Buzz version. */
-  readonly reportBuzz: BuzzEntry | null;
   /** Runs, and check records (update-requests.ts recordedRun), tell these listeners. */
   readonly changed: Signal;
   useLast: () => SilentRun | null;
@@ -65,8 +57,6 @@ export function createSilentUpdates(hub: HubRuntime, store: PageStore): SilentUp
   const { ctx, React, teamIds, teamNames, getInstaller } = hub;
   const { refresh, getState } = store;
   let silentLast: SilentRun | null = null;
-  let firstRunSettled = false; // the first run since EL Hub started has finished and left its results (settled)
-  let reportBuzz: BuzzEntry | null = null; // { version, silent } for Team status, from the last run that read the Buzz version
   let silentTrigger: string | null = null; // what asked for the next run, for Diagnostics
   let silentForce = false; // the next run applies even when nothing changed
   let silentApplied: SilentApplied | null = null; // { policySha, revisions, result, retry } after the last applied run (result: its silentLast; retry: silentRetry's)
@@ -135,10 +125,6 @@ export function createSilentUpdates(hub: HubRuntime, store: PageStore): SilentUp
     // Saved verdicts for another policy no longer stand; an updater that cannot run leaves the versions to say who is behind.
     if (result.outcome === "applied" || result.policySha || updaterCannotRun(result)) refresh();
     changed.notify();
-    const buzz = silentBuzz(result);
-    if (buzz && JSON.stringify(buzz) !== JSON.stringify(reportBuzz)) { reportBuzz = buzz; store.onReportChange(); }
-    // Only now is everything a report reads from a run in place (the verdicts, then the Buzz entry just above).
-    firstRunSettled = true;
     void notifyUpdates(result);
     return result;
   });
@@ -184,10 +170,8 @@ export function createSilentUpdates(hub: HubRuntime, store: PageStore): SilentUp
   const getLast = () => silentLast;
   return {
     get last() { return silentLast; },
-    get settled() { return firstRunSettled; },
     get checkedAt() { return silentCheckedAt; },
     get applied() { return !!silentApplied; },
-    get reportBuzz() { return reportBuzz; },
     changed,
     useLast: () => React.useSyncExternalStore(changed.subscribe, getLast, getLast),
     settledNow,

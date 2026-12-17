@@ -114,7 +114,7 @@ test("EL Hub's stylesheet (its copy of the shared component styles included) rea
   // Pseudo-elements never match in a query: drop them to see which elements a rule reaches.
   const reaches = (el) => selectors.filter((s) => el.matches(s.replace(/::?(?:before|after|placeholder|selection|marker|-webkit-[\w-]+)\b/g, ""))).length;
   const inside = [...document.querySelectorAll("#hub *")].reduce((sum, el) => sum + reaches(el), 0);
-  assert.ok(selectors.length > 200 && inside > 500, `the page exercises the stylesheet (${selectors.length} rules, ${inside} matches)`);
+  assert.ok(selectors.length > 150 && inside > 500, `the page exercises the stylesheet (${selectors.length} rules, ${inside} matches)`);
   for (const el of document.querySelectorAll("#other *")) assert.equal(reaches(el), 0, el.outerHTML.slice(0, 120));
   dom.window.close();
 });

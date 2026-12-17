@@ -180,7 +180,7 @@ export const { apply, inject, parse, queue, VERSION } = plugin;
   namespace import). A test that loads `plugin.js` afresh (a query string, or a `data:` URL of edited text) keeps
   doing so and annotates the result: `const { apply }: Plugin = await import(...)` with
   `import type { Plugin } from "./plugin.ts"`. A test that reads `plugin.js` as text keeps reading it.
-- Another plugin's `plugin.js`, a root script (`../../scripts/*.mjs`) or `hub/report.mjs`: import it by path and
+- Another plugin's `plugin.js` or a root script (`../../scripts/*.mjs`): import it by path and
   declare, at the import, only the shape the test reads, as `alerts` does with EL Hub's catalog:
 
   ```ts
@@ -272,9 +272,7 @@ fails in the same plugin (a fix changes `plugin.js`: one bump per push, VERSIONI
   exists, writes a stand-alone `test/tsconfig.json` there, adds the test types and `tsc -p test` to its typecheck; the
   public `npm test` runs `test/*.test.mjs` and `test/*.test.ts` on Node 24 (`engines`) and fails with no test file.
   The public repository's own workflows are edited there by hand: check they run Node 24 before publishing.
-- **hub**: `test/test-helpers.mjs` becomes `test/test-helpers.ts`; `report.mjs` is EL Hub's command-line report, not a
-  test helper: it stays `.mjs` beside `manifest.json`, and its tests import it by path with a declared shape.
-  `updater.sh` is read by the silent-update tests and is never edited.
+- **hub**: `test/test-helpers.mjs` becomes `test/test-helpers.ts`. `updater.sh` is read by the silent-update tests and is never edited.
 - **standups, linear**: `test/daily.test.mjs` at the root checks both plugins and stays `.mjs`.
 
 ## Enrich Layer: follow-up

@@ -1,19 +1,9 @@
-// Retired plugins: detection, the Remove row, and "Remove: X" in the report, Team status, tool and CLI.
+// Retired plugins: detection and the Remove row.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import {
-  CATALOG, RETIRED, STATUS_D, STATUS_KIND, buildStatusPayload, buildTeamRows, countStatuses, formatTeamReport, groupTeam,
-  installedRetired, parseStatusEvent, removeSteps, reportKey, reportRowState, summary, teamStatusLine, teamSummary, validateCatalog,
-} from "../plugin.js";
+import { CATALOG, RETIRED, countStatuses, installedRetired, removeSteps, summary, validateCatalog } from "../plugin.js";
 import { fakeReact, find, mount, render, text } from "./test-helpers.mjs";
-
-const NOW = Date.parse("2026-12-03T12:00:00Z");
-const pk = (n) => n.toString(16).padStart(64, "0");
-const catalog = [{ id: "enrichlayer.linear", name: "Linear" }];
-const ids = catalog.map((c) => c.id);
-const current = { state: "installed", update: "current" };
-const event = (pubkey, body) => ({ id: "a".repeat(64), pubkey, kind: STATUS_KIND, created_at: Math.floor((NOW - 3600_000) / 1000), tags: [["d", STATUS_D]], content: JSON.stringify(body) });
 
 test("RETIRED lists Setup, the old EL Hub id, Linear (web) and the Enrich Layer theme, none of them still offered", () => {
   assert.deepEqual(RETIRED.map((r) => r.id), ["enrichlayer.setup", "el.hub", "enrichlayer.linear-web", "enrichlayer.el-buzz-theme"]);
@@ -34,45 +24,6 @@ test("installed retired plugins count as needing action", () => {
 
 test("remove steps follow Buzz's Manage plugins menu", () => {
   assert.equal(removeSteps("Vertical Int Setup"), "In Settings → Plugins → Manage plugins, open Vertical Int Setup, choose ⋯ (More actions) → Delete, then Delete plugin.");
-});
-
-test("payload: retired is added only when something is installed, never duplicates the catalog", () => {
-  const statuses = { "enrichlayer.linear": "installed" };
-  const plain = buildStatusPayload(statuses, ids, NOW, {});
-  assert.ok(!("retired" in plain), "unchanged shape for people with nothing to remove");
-  const withOld = buildStatusPayload(statuses, ids, NOW, {}, ["el.hub", "enrichlayer.setup", "el.hub", "Bad Id", "enrichlayer.linear"]);
-  assert.deepEqual(withOld.retired, ["el.hub", "enrichlayer.setup"]);
-  assert.equal(withOld.v, 2);
-  assert.notEqual(reportKey(plain), reportKey(withOld), "removing a retired plugin re-publishes");
-  assert.equal(reportKey(plain), reportKey(buildStatusPayload(statuses, ids, NOW + 1, {}, [])));
-});
-
-test("parse, row state, line and groups show Remove: X", () => {
-  const report = parseStatusEvent(event(pk(1), { v: 2, plugins: { "enrichlayer.linear": current }, catalog: ids, retired: ["enrichlayer.setup", "nope!", "el.unknown"] }));
-  assert.deepEqual(report.retired, ["enrichlayer.setup", "el.unknown"]);
-  const row = reportRowState(report, ids, new Map([["enrichlayer.linear", "Linear"]]));
-  assert.deepEqual([row.state, row.remove], ["remove", ["Vertical Int Setup", "el.unknown"]]);
-  assert.equal(teamStatusLine(row), "Remove: Vertical Int Setup, el.unknown");
-  // An older report without the field has nothing to remove.
-  assert.deepEqual(parseStatusEvent(event(pk(2), { v: 2, plugins: { "enrichlayer.linear": current }, catalog: ids })).retired, []);
-
-  const missingToo = reportRowState({ plugins: { "enrichlayer.linear": { state: "not-installed" } }, retired: ["el.hub"] }, ids);
-  assert.equal(missingToo.state, "missing");
-  assert.equal(teamStatusLine({ ...missingToo }), "Missing: enrichlayer.linear · Remove: EL Hub (old version)");
-
-  const reports = new Map([[pk(1), report], [pk(2), parseStatusEvent(event(pk(2), { v: 2, plugins: { "enrichlayer.linear": current }, catalog: ids }))]]);
-  const roster = [{ pubkey: pk(1), role: "member" }, { pubkey: pk(2), role: "member" }];
-  const profile = (p) => ({ name: p === pk(1) ? "Ana" : "Ben" });
-  const team = buildTeamRows({ roster, reports, catalog, profile, now: NOW });
-  assert.equal(team.counts.remove, 1);
-  assert.equal(team.counts.upToDate, 1);
-  assert.match(teamSummary(team.counts), /1 to remove old plugins/);
-  const g = groupTeam(team, { now: NOW });
-  assert.deepEqual(g.groups.remove.map((p) => [p.name, p.plugins]), [["Ana", ["Vertical Int Setup", "el.unknown"]]]);
-  assert.equal(g.counts.remove, 1);
-  assert.equal(g.counts.needsAction, 1);
-  assert.match(g.summary, /1 remove old plugins/);
-  assert.match(formatTeamReport(g), /No longer used: remove \(1\)\n {2}- Ana \(.*\) · .*Remove: Vertical Int Setup, el.unknown/);
 });
 
 test("Hub shows a Remove row that opens the plugin in Manage plugins", async () => {

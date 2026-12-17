@@ -1,17 +1,15 @@
-// apply: starts EL Hub's parts in order (page state, silent updates, reminders, the team status reporter, the outbox
-// watch), then registers its agent tool and its two pages.
+// apply: starts EL Hub's parts in order (page state, silent updates, reminders, the outbox watch), then registers its
+// two pages.
 import type { Context, Page } from "@buzz/author";
 import { createBuzzServices } from "./buzz-services";
 import { CHANNELS_PAGE_ID, PAGE_ICON, PAGE_ID } from "./catalog";
 import { createChannelsPage } from "./channels-page";
 import { createHubPage } from "./hub-page";
-import { createPageStore } from "./page-state";
 import { startOutboxWatch } from "./outbox-watch";
+import { createPageStore } from "./page-state";
 import { startReminders } from "./reminders";
-import { registerHubAgentTools } from "./report";
-import { createRuntime, service } from "./runtime";
+import { createRuntime } from "./runtime";
 import { createSilentUpdates } from "./silent-run";
-import { startStatusReporter } from "./status-reporter";
 import { publishTeamDefaults } from "./team-defaults";
 import { createUpdateRequests } from "./update-requests";
 
@@ -29,14 +27,10 @@ export function apply(ctx: Context) {
   startReminders(hub, store);
   const buzz = createBuzzServices(hub);
   const updates = createUpdateRequests(hub, store, silent);
-  const reporter = startStatusReporter(hub, store, silent, buzz);
   const outbox = startOutboxWatch(hub, buzz);
-  const app = { hub, store, silent, updates, reporter, buzz, outbox };
+  const app = { hub, store, silent, updates, buzz, outbox };
   const { HubPage, Badge } = createHubPage(app);
   const ChannelsPage = createChannelsPage(app);
-
-  // hub_get_team_status: lets any Buzz agent answer "who hasn't installed the EL Hub plugins?" from chat.
-  try { registerHubAgentTools(service(ctx, "agents")); } catch {}
 
   const page = { id: PAGE_ID, title: "EL Hub", component: HubPage, primary: true };
   // Preferred: with its icon and badge (placement "dock" is the icon rail of older Buzz builds). Fall back for hosts that reject a field.

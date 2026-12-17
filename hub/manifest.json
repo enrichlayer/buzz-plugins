@@ -2,7 +2,7 @@
   "id": "enrichlayer.hub",
   "name": "EL Hub",
   "apiVersion": 1,
-  "description": "One page for the team's Buzz plugins: install each through Buzz's review, keep them updated (silently on macOS, from a signed team policy), check readiness, see who on the team is set up, and browse channels.",
+  "description": "One page for the team's Buzz plugins: install each through Buzz's review, keep them updated (silently on macOS, from a signed team policy), check readiness, and browse channels.",
   "discovery": {
     "category": "developer-tools-and-integrations",
     "tags": [

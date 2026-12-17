@@ -3,11 +3,13 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import {
-  BUZZ_MAX_PENDING, CATALOG, OUTBOX_REFUSALS_KEY, OUTBOX_REFUSALS_MAX, OUTBOX_SWEEP_DEBOUNCE_MS, OUTBOX_SWEEP_MS, OUTBOX_WARN_AT, STATUS_D, STATUS_KIND,
-  TRACK_KEY, apply, clearHiddenSends, outboxFullText, outboxTotals, outboxWatchLines, readRefusals, recordRefusals, refusalsIn,
+  BUZZ_MAX_PENDING, CATALOG, OUTBOX_REFUSALS_KEY, OUTBOX_REFUSALS_MAX, OUTBOX_SWEEP_DEBOUNCE_MS, OUTBOX_SWEEP_MS, OUTBOX_WARN_AT, HIDDEN_SEND_KIND as STATUS_KIND, OLD_STATUS_HEADER,
+  TRACK_KEY, apply, clearStrandedSends, oldStatusChannelIds, outboxFullText, outboxTotals, outboxWatchLines, readRefusals, recordRefusals, refusalsIn,
 } from "../plugin.js";
 import { announced, fakeReact, find, mount, render, statefulReact, text } from "./test-helpers.mjs";
 
+/** The d tag of the kind 30315 reports EL Hub 2.1 and earlier sent, which Buzz 1.0.16 and later refuse. */
+const STATUS_D = "enrichlayer.hub/status";
 const NOW = Date.parse("2026-12-17T03:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;
 const viewer = "1".padStart(64, "0");
@@ -86,12 +88,12 @@ test("the sweep dismisses only our settled kind 30315 sends; a person's failed m
     status("o", STATUS_D, undefined),
   ];
   const outbox = fakeOutbox(items);
-  assert.equal(clearHiddenSends(outbox), 3);
+  assert.equal(clearStrandedSends(outbox), 3);
   assert.deepEqual(outbox.dismissed, ["a", "b", "c"]);
-  assert.equal(clearHiddenSends({ snapshot: () => { throw new Error("x"); }, dismiss: async () => {} }), 0, "a snapshot that throws");
-  assert.equal(clearHiddenSends({ snapshot: () => items }), 0, "a Buzz without dismiss");
-  assert.equal(clearHiddenSends(undefined), 0, "no outbox");
-  assert.equal(clearHiddenSends({ dismiss: () => { throw new Error("x"); }, snapshot: () => items }), 0, "a dismiss that throws");
+  assert.equal(clearStrandedSends({ snapshot: () => { throw new Error("x"); }, dismiss: async () => {} }), 0, "a snapshot that throws");
+  assert.equal(clearStrandedSends({ snapshot: () => items }), 0, "a Buzz without dismiss");
+  assert.equal(clearStrandedSends(undefined), 0, "no outbox");
+  assert.equal(clearStrandedSends({ dismiss: () => { throw new Error("x"); }, snapshot: () => items }), 0, "a dismiss that throws");
 });
 
 test("EL Hub sweeps at start and after an outbox change, and again on its slow interval", async (t) => {
@@ -376,4 +378,28 @@ test("half full counts every outstanding entry, not only ours, and dismisses onl
   const main = pages.find((p) => p.id === "main");
   assert.match(text(find(render(fakeReact.createElement(main.component, {})), (n) => n.props?.["data-el-section"] === "outbox")), /Buzz is holding 130 unsent items/);
   assert.deepEqual(outboxTotals(outbox.items), { outstanding: 130, byState: { sending: 65, failed: 65 } });
+});
+
+test("old EL Hub status messages: dismissed once settled, only in #el-hub-status and replying to nothing; anything else stays", async (t) => {
+  const STATUS_CHANNEL = "5".repeat(64);
+  const OTHER = "6".repeat(64);
+  const report = `${OLD_STATUS_HEADER} up to date · EL Hub 2.2.1\n\n\`\`\`json\n{}\n\`\`\``;
+  const outbox = fakeOutbox([
+    chat("a", "failed", [["h", STATUS_CHANNEL]], report),
+    chat("b", "unknown", [["h", STATUS_CHANNEL]], report),
+    chat("c", "sending", [["h", STATUS_CHANNEL]], report),
+    chat("d", "failed", [["h", OTHER]], report),
+    chat("e", "failed", [["h", STATUS_CHANNEL], ["e", "9".repeat(64), "", "reply"]], report),
+    chat("f", "failed", [["h", STATUS_CHANNEL]], "my own words in the status channel"),
+    chat("g", "parked", [["h", STATUS_CHANNEL]], report),
+  ]);
+  const channels = { list: () => ({ status: "ready", channels: [{ id: STATUS_CHANNEL, name: "el-hub-status" }, { id: OTHER, name: "general" }, null, "x"] }) };
+  start(t, outbox, { session: { viewer, relayAuthor, outbox, channels, read: async () => [] } });
+  await settle();
+  assert.deepEqual(outbox.dismissed, ["a", "b"]);
+  // Without a readable channel list no message is dismissed.
+  for (const broken of [undefined, { list: () => { throw new Error("no"); } }, { list: () => ({ channels: "x" }) }]) {
+    const other = fakeOutbox([chat("a", "failed", [["h", STATUS_CHANNEL]], report)]);
+    assert.equal(clearStrandedSends(other, oldStatusChannelIds({ channels: broken })), 0);
+  }
 });

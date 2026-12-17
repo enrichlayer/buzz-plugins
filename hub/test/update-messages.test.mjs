@@ -1,17 +1,15 @@
 // What EL Hub says when a team plugin stays behind: an unsupported Buzz (no buzzodz release), an update Buzz
 // holds for review (Settings → Plugins → <plugin> → Review update), or a policy it could not refresh; Settings
-// opens only when Buzz has something to offer there. Team status flags people on an unsupported Buzz.
+// opens only when Buzz has something to offer there.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 
 import {
-  BUZZ_VERSIONS_ASSET, CATALOG, POLICY_MARKER, POLICY_TAG, RELEASES, STATUS_D, STATUS_KIND, SUMS_MARKER, UPDATER_VERDICT_KEY_PREFIX, VERSION_KEY_PREFIX,
-  buildStatusPayload, buildTeamRows, parseStatusEvent, personDetails, reportKey, OTHER_COPY_TEXT,
-  runSilentUpdate, silentBuzz, statusCounts, statusLine, statusTitle, teamStatusLine, teamSummary, BELOW_MINIMUM_TEXT, BELOW_MINIMUM_WHY, updateNotifications, updateOffer, unsupportedBuzzDetail,
-  SILENT_PROBLEMS, ageText, nonMacText, otherSourceText, silentProblem, lastCheckText,
-  CHECK_RESULT_MS, SILENT_RUN_LIMIT_MS, VERSION, checkRecordResult, checkResultText,
+  CATALOG, POLICY_MARKER, POLICY_TAG, RELEASES, SUMS_MARKER, UPDATER_VERDICT_KEY_PREFIX, VERSION_KEY_PREFIX, OTHER_COPY_TEXT, runSilentUpdate,
+  BELOW_MINIMUM_TEXT, BELOW_MINIMUM_WHY, updateNotifications, updateOffer, SILENT_PROBLEMS, ageText, otherSourceText, silentProblem,
+  lastCheckText, CHECK_RESULT_MS, SILENT_RUN_LIMIT_MS, VERSION, checkRecordResult, checkResultText,
 } from "../plugin.js";
 import { announced, fakeReact, find, mapStorage, mount, render, text } from "./test-helpers.mjs";
 
@@ -46,12 +44,10 @@ test("a Buzz below the minimum (e.g. a build from source at 1.0.1) is reported a
   assert.match(r.reason, /automatic updates need Buzz 1\.0\.14 or newer \(Buzz 1\.0\.1\)/);
   assert.deepEqual(r.unsupported, { version: "1.0.1" });
   assert.deepEqual(host.spawned, []);
-  assert.deepEqual(silentBuzz(r), { version: "1.0.1", silent: "unsupported" });
-  // An unreadable version: the same notice, but nothing for Team status to show.
+  // An unreadable version: the same notice.
   const unreadable = fakeHost(policyFiles(), { version: 42 });
   const r2 = await runSilentUpdate({ host: unreadable, runtime: unreadable.runtime, nav: MAC, signer });
   assert.deepEqual(r2.unsupported, {});
-  assert.equal(silentBuzz(r2), null);
   // A network error on a supported Buzz is not "unsupported".
   const down = fakeHost(policyFiles(), { version: "1.0.14" });
   const request = down.request;
@@ -59,7 +55,6 @@ test("a Buzz below the minimum (e.g. a build from source at 1.0.1) is reported a
   const r3 = await runSilentUpdate({ host: down, runtime: down.runtime, nav: MAC, signer });
   assert.equal(r3.outcome, "failed");
   assert.equal(r3.unsupported, undefined);
-  assert.equal(silentBuzz(r3), null);
 });
 
 test("an applied run says whether Buzz's own policy copy is now ours", async () => {
@@ -73,7 +68,6 @@ test("an applied run says whether Buzz's own policy copy is now ours", async () 
     assert.equal(r.outcome, "applied");
     assert.equal(r.policyInstalled, installed, String(exit));
     assert.equal(r.buzzVersion, v);
-    assert.deepEqual(silentBuzz(r), { version: v, silent: "ok" });
   }
 });
 
@@ -151,7 +145,7 @@ test("updateOffer: Buzz's review at the team's pin when only an approval is miss
   assert.equal(silentProblem({ outcome: "failed", unsupported: { version: "1.0.1" } }), null, "unsupported has its own text");
 });
 
-test("below the minimum: one notice for the page, one sentence for the row, one Team status line", () => {
+test("below the minimum: one notice for the page and one sentence for the row", () => {
   for (const unsupported of [{ version: "1.0.12-preview.4" }, { version: "1.0.1" }, {}]) {
     const o = updateOffer({ silent: { outcome: "failed", unsupported }, ids: ["enrichlayer.linear"], names: ["Linear"] });
     assert.equal(o.approve, true);
@@ -160,41 +154,6 @@ test("below the minimum: one notice for the page, one sentence for the row, one 
   }
   assert.equal(BELOW_MINIMUM_TEXT, "Update Buzz to get the best experience with EL Hub: from Buzz 1.0.14, team plugins update by themselves. Download it from github.com/block/buzz-app/releases/latest. Until then, choose Update on a plugin that is out of date and approve it in Buzz.");
   assert.equal(BELOW_MINIMUM_WHY, "Automatic updates need Buzz 1.0.14 or newer.");
-  assert.equal(unsupportedBuzzDetail("1.0.12-preview.4"), "On Buzz 1.0.12-preview.4, older than 1.0.14: automatic updates are off; plugins update with Update in EL Hub.");
-});
-
-test("Team status flags people on an unsupported Buzz; reports without it read as before", () => {
-  const catalog = [{ id: "enrichlayer.a", name: "A" }];
-  const payload = buildStatusPayload({ "enrichlayer.a": "installed" }, ["enrichlayer.a"], 0, { "enrichlayer.a": { update: "current" } }, [], { version: "1.0.1", silent: "unsupported" });
-  assert.deepEqual(payload.buzz, { version: "1.0.1", silent: "unsupported" });
-  const plain = buildStatusPayload({ "enrichlayer.a": "installed" }, ["enrichlayer.a"], 0, { "enrichlayer.a": { update: "current" } });
-  assert.equal("buzz" in plain, false);
-  assert.notEqual(reportKey(payload), reportKey(plain), "a change of Buzz support re-publishes");
-  assert.equal(reportKey(plain), reportKey({ ...plain, buzz: { version: "x", silent: "?" } }), "an invalid entry is ignored");
-  assert.equal(buildStatusPayload({}, [], 0, {}, [], { version: "1.0.1; rm", silent: "unsupported" }).buzz, undefined);
-
-  const pk = "a".repeat(64);
-  const event = (content) => ({ kind: STATUS_KIND, pubkey: pk, id: "e", created_at: 100, tags: [["d", STATUS_D]], content: JSON.stringify(content) });
-  const report = parseStatusEvent(event(payload));
-  assert.deepEqual(report.buzz, { version: "1.0.1", silent: "unsupported" });
-  const team = buildTeamRows({ roster: null, reports: new Map([[pk, report]]), catalog, profile: () => ({ name: "Pat" }), now: 100_000 });
-  const [row] = team.rows;
-  assert.equal(row.issues.unsupportedBuzz, "1.0.1");
-  assert.equal(team.counts.unsupportedBuzz, 1);
-  // Update works on such a Buzz, so the line no longer says it needs another Buzz.
-  const detail = "On Buzz 1.0.1, older than 1.0.14: automatic updates are off; plugins update with Update in EL Hub.";
-  assert.deepEqual(personDetails(row, [{ id: "enrichlayer.a", name: "A", required: true }])[0], { text: detail });
-  assert.doesNotMatch(detail, /cannot update|Needs the current stable/);
-  assert.match(statusTitle(row.status, row.issues), /On Buzz 1\.0\.1, older than 1\.0\.14/);
-  assert.equal(teamStatusLine(row), `All set & up to date · ${detail}`);
-  assert.match(teamSummary(team.counts), /1 on Buzz older than 1\.0\.14/);
-  assert.match(statusLine(statusCounts(team.rows)), /· 1 on Buzz older than 1\.0\.14$/);
-
-  const ok = parseStatusEvent(event(plain));
-  assert.equal(ok.buzz, undefined);
-  const okRow = buildTeamRows({ roster: null, reports: new Map([[pk, ok]]), catalog, now: 100_000 }).rows[0];
-  assert.equal(teamStatusLine(okRow), "All set & up to date");
-  assert.equal(okRow.issues.unsupportedBuzz, undefined);
 });
 
 test("Update on a Mac whose policy check fails: no Settings with nothing to offer, that failure's own reason in the row, header and toolbar", async () => {

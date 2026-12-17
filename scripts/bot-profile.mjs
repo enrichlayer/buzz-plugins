@@ -3,8 +3,34 @@ import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
+import { decode } from "nostr-tools/nip19";
 import { getPublicKey, verifyEvent } from "nostr-tools/pure";
-import { normalizeRelayUrl, parseSecretKey } from "../hub/report.mjs";
+import { hexToBytes } from "nostr-tools/utils";
+
+/** As the buzz CLI: ws -> http, wss -> https, no trailing slash; a bare host means https://. */
+export function normalizeRelayUrl(value) {
+  if (typeof value !== "string" || !value.trim()) throw new Error("BUZZ_RELAY_URL is not set.");
+  let v = value.trim().replace(/^wss:\/\//i, "https://").replace(/^ws:\/\//i, "http://");
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) v = `https://${v}`;
+  let url;
+  try { url = new URL(v); } catch { throw new Error("BUZZ_RELAY_URL is not a valid URL."); }
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("BUZZ_RELAY_URL must be http(s) or ws(s).");
+  return url.href.replace(/\/+$/, "");
+}
+
+/** 32-byte secret key from 64 hex characters or an nsec. Never echoes the value. */
+export function parseSecretKey(value) {
+  if (typeof value !== "string" || !value.trim()) throw new Error("BUZZ_PRIVATE_KEY is not set.");
+  const v = value.trim();
+  if (/^[0-9a-fA-F]{64}$/.test(v)) return hexToBytes(v.toLowerCase());
+  if (v.startsWith("nsec1")) {
+    try {
+      const d = decode(v);
+      if (d.type === "nsec") return d.data;
+    } catch {}
+  }
+  throw new Error("BUZZ_PRIVATE_KEY must be 64 hex characters or an nsec.");
+}
 
 function buzz(args, env, input) {
   return execFileSync("buzz", ["raw", ...args], {

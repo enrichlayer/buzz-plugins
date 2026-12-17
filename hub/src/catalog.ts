@@ -12,13 +12,12 @@ const team = (id: string, name: string, description: string, path: string, requi
 /**
  * EL Hub itself: the first team plugin, so the list and the count cover every plugin a teammate needs.
  * It is running, so on its own page it is always installed (never an Install button); its update state is
- * Buzz's like any other row. Reports from EL Hubs before it listed itself have no entry for it: that
- * counts as not reported and never lowers anyone's status (see personStatus and reportRowState).
+ * Buzz's like any other row.
  */
 export const SELF_ID = "enrichlayer.hub";
 
 export const CATALOG: CatalogEntry[] = [
-  team(SELF_ID, "EL Hub", "Install and update the team plugins, check readiness and see team status.", "hub", true),
+  team(SELF_ID, "EL Hub", "Install and update the team plugins and check readiness.", "hub", true),
   team("enrichlayer.linear", "Linear", "Preview issues and move cards using your Linear key.", "linear", true),
   team("enrichlayer.annotations", "Annotations", "Reply to a selected passage or lines of code.", "annotations", true),
   team("enrichlayer.coding", "Coding controls", "Answer agent questions and review requests in a thread.", "coding", true),
@@ -33,7 +32,7 @@ export const CATALOG: CatalogEntry[] = [
 
 /**
  * Plugins we no longer ship. If one is still installed, Hub shows "No longer used: remove it", counts it
- * as needing action and reports it (payload field `retired`). Buzz gives plugins no remove call, so
+ * as needing action and lists it in the setup report. Buzz gives plugins no remove call, so
  * Remove opens the plugin's page in Manage plugins and shows the steps (see REMOVE_STEPS).
  *
  * One with a `path` keeps a last version there that does nothing, listed in the team policy as install "manual":
@@ -78,14 +77,3 @@ export const UPDATE_FAILED = "EL Hub could not finish this update. Choose Update
 export const UPDATE_SETTLE_MS = 30000;
 export const UPDATE_THROTTLE_MS = 60000;
 export const INSTALL_HINT = "In Settings → Plugins → Manage plugins → Add, use https://github.com/enrichlayer/buzz-plugins.git on main and select folder ";
-
-/**
- * Event kinds layer 2 might publish; diagnostics only asks session.outbox.supports(kind), never sends.
- * 9 is the ordinary channel message, shown as a baseline next to the two candidates.
- */
-export const DIAGNOSTIC_KINDS = [
-  { kind: 9, label: "channel message (baseline)" },
-  { kind: 1078, label: "regular app event (not in the Buzz write list)" },
-  { kind: 30078, label: "addressable app data (Buzz signs it only as an encrypted channel recipe)" },
-  { kind: 30315, label: "user status (team status reports use this)" },
-];

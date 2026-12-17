@@ -1,27 +1,28 @@
 // Outbox watch: one safety net on every machine for what our plugins leave in Buzz's outbox. Buzz keeps each send it
 // could not deliver until someone retries or dismisses it, and refuses every new send, the person's own messages
 // included, once BUZZ_MAX_PENDING are outstanding ("Too many outstanding operations"). Three layers:
-// - sweep: dismisses our plugins' settled background sends (hiddenSendPlugin), at start, on every outbox change
-//   (debounced) and every OUTBOX_SWEEP_MS; a person's own message, anything in flight and anything not ours stay;
+// - sweep: dismisses our plugins' settled background sends (hiddenSendPlugin) and the status messages EL Hub 2.2.0
+//   and 2.2.1 posted in #el-hub-status (oldStatusMessage), at start, on every outbox change (debounced) and every
+//   OUTBOX_SWEEP_MS; a person's own message, anything in flight and anything not ours stay;
 // - record: keeps the latest OUTBOX_REFUSALS_MAX refusals of our plugins' sends per community and identity, for
 //   Diagnostics ("Sends Buzz refused"), with the outbox's totals;
 // - warn: at OUTBOX_WARN_AT outstanding, a notice on EL Hub's page and a notification at most once a day; on the
 //   Bleeding edge role only, a notification for a new refusal, at most once a day per plugin.
 import type { BuzzServices } from "./buzz-services";
-import type { Outbox } from "./report";
 import type { HubRuntime } from "./runtime";
 import type { RelaySession } from "./types";
 import { runningBuzzVersion } from "./buzz-versions";
 import { createSignal } from "./runtime";
 import { parseScopeMap, scopeMapText } from "./scope-map";
 import { notifiedWithinADay } from "./silent-updates";
-import { STATUS_MESSAGE_HEADER, STATUS_MESSAGE_KIND } from "./status-channel";
-import { STATUS_KIND, isHex } from "./status-report";
+import { isHex } from "./validation";
 import { isPlainObject, list } from "./standard/json";
 import { readStored, writeStored } from "./standard/storage";
 
 declare const VERSION: string;
 
+/** The relay outbox Buzz gives a session (its Outbox). */
+export type Outbox = NonNullable<RelaySession["outbox"]>;
 /** One entry of Buzz's outbox (its OutgoingEvent), and the event it carries. */
 export type OutboxItem = ReturnType<Outbox["snapshot"]>[number];
 type OutboxEvent = OutboxItem["event"];
@@ -33,8 +34,15 @@ type OutboxEvent = OutboxItem["event"];
 export const BUZZ_MAX_PENDING = 256;
 /** Outstanding entries at which EL Hub warns: half of Buzz's limit. */
 export const OUTBOX_WARN_AT = BUZZ_MAX_PENDING / 2;
-/** The d-tag prefix of every event our plugins write for themselves (EL Hub's reports, Enrich Layer's shares). */
+/** The kind our plugins write for themselves (NIP-38 user status, which Buzz 1.0.16 and later refuse unless d is `general`). */
+export const HIDDEN_SEND_KIND = 30315;
+/** The d-tag prefix of every event our plugins write for themselves (EL Hub's old reports and hidden-agents lists, Enrich Layer's shares). */
 export const OUR_D_PREFIX = "enrichlayer.";
+/** A channel message (NIP-29 kind 9). */
+const MESSAGE_KIND = 9;
+/** The first words of the status messages EL Hub 2.2.0 and 2.2.1 posted, and the channel they went to. */
+export const OLD_STATUS_HEADER = "EL Hub status:";
+export const OLD_STATUS_CHANNEL = "el-hub-status";
 /** The refusals kept per community and identity: { [relayAuthor:viewer]: { at, refusals } }. */
 export const OUTBOX_REFUSALS_KEY = "enrichlayer.hub:outboxRefusals";
 export const OUTBOX_REFUSALS_MAX = 50;
@@ -68,21 +76,43 @@ const tagValue = (event: OutboxEvent, name: string): unknown => list(event?.tags
 
 /**
  * The plugin (the d tag's part before "/", such as enrichlayer.enrich) that wrote `event` for itself, where nobody sees
- * it: kind STATUS_KIND with a d tag under OUR_D_PREFIX. null for anything else, a person's `general` status included.
+ * it: kind HIDDEN_SEND_KIND with a d tag under OUR_D_PREFIX. null for anything else, a person's `general` status included.
  */
 export function hiddenSendPlugin(event: OutboxEvent | null | undefined): string | null {
-  const d = event?.kind === STATUS_KIND ? tagValue(event, "d") : undefined;
+  const d = event?.kind === HIDDEN_SEND_KIND ? tagValue(event, "d") : undefined;
   return typeof d === "string" && d.startsWith(OUR_D_PREFIX) ? d.split("/")[0] : null;
 }
 
 /**
- * The plugin that sent `event`, when it is identifiably ours: a hidden send (hiddenSendPlugin), EL Hub's status message
- * (kind 9 starting with its header) or a Reviews message (kind 9 with an `e` tag marked "review", review/src/model.ts).
+ * Whether `event` is a status message EL Hub 2.2.0 or 2.2.1 posted: kind 9 starting with OLD_STATUS_HEADER, in
+ * one of `channelIds` (the channels named OLD_STATUS_CHANNEL, oldStatusChannelIds), replying to nothing. The one kind 9
+ * the watch dismisses: EL Hub no longer posts them, and one that failed has no other way out of Buzz's outbox. A
+ * person's message, and a report pasted in another channel, stay.
+ */
+export function oldStatusMessage(event: OutboxEvent | null | undefined, channelIds: readonly string[]): boolean {
+  if (event?.kind !== MESSAGE_KIND || typeof event.content !== "string" || !event.content.startsWith(OLD_STATUS_HEADER)) return false;
+  const tags = list(event.tags).map(list);
+  return !tags.some((tag) => tag[0] === "e") && tags.some((tag) => tag[0] === "h" && typeof tag[1] === "string" && channelIds.includes(tag[1]));
+}
+
+/** The ids of the channels named OLD_STATUS_CHANNEL in the session's channel list; none when it cannot be read. Never throws. */
+export function oldStatusChannelIds(session: RelaySession | undefined): string[] {
+  try {
+    return list(session?.channels?.list?.()?.channels)
+      .filter((c) => isPlainObject(c) && c.name === OLD_STATUS_CHANNEL && typeof c.id === "string" && c.id !== "")
+      .map((c) => String(c.id));
+  } catch { return []; }
+}
+
+/**
+ * The plugin that sent `event`, when it is identifiably ours: a hidden send (hiddenSendPlugin), an old EL Hub status
+ * message (kind 9 starting with its header) or a Reviews message (kind 9 with an `e` tag marked "review",
+ * review/src/model.ts).
  */
 export function ourSendPlugin(event: OutboxEvent | null | undefined): string | null {
   const hidden = hiddenSendPlugin(event);
-  if (hidden || event?.kind !== STATUS_MESSAGE_KIND) return hidden;
-  if (typeof event.content === "string" && event.content.startsWith(STATUS_MESSAGE_HEADER)) return "enrichlayer.hub";
+  if (hidden || event?.kind !== MESSAGE_KIND) return hidden;
+  if (typeof event.content === "string" && event.content.startsWith(OLD_STATUS_HEADER)) return "enrichlayer.hub";
   return list(event.tags).map(list).some((tag) => tag[0] === "e" && tag[3] === "review") ? "enrichlayer.review" : null;
 }
 
@@ -123,11 +153,12 @@ export function dismissSettled(outbox: Outbox | undefined, ours: (event: OutboxE
 }
 
 /**
- * Dismisses our plugins' settled background sends (hiddenSendPlugin) from Buzz's outbox and returns how many: they have
- * no message row anyone could dismiss. Never a chat message, anything without our d tag, or a send in flight. Never throws.
+ * Dismisses what our plugins left stranded in Buzz's outbox and returns how many: settled background sends
+ * (hiddenSendPlugin), which have no message row anyone could dismiss, and old EL Hub status messages in `channelIds`
+ * (oldStatusMessage). Never another chat message, anything without our d tag, or a send in flight. Never throws.
  */
-export function clearHiddenSends(outbox: Outbox | undefined, items = outboxItems(outbox), tried?: Set<string>): number {
-  return dismissSettled(outbox, (event) => hiddenSendPlugin(event) !== null, items, tried);
+export function clearStrandedSends(outbox: Outbox | undefined, channelIds: readonly string[] = [], items = outboxItems(outbox), tried?: Set<string>): number {
+  return dismissSettled(outbox, (event) => hiddenSendPlugin(event) !== null || oldStatusMessage(event, channelIds), items, tried);
 }
 
 /** The outbox's outstanding entries, by state: every entry counts, one the watch cannot classify as "other". */
@@ -242,7 +273,7 @@ function outboxOf(session: RelaySession | undefined): Outbox | undefined {
   } catch { return undefined; }
 }
 
-/** The scope the record is kept under: community key and identity, as the mobile record (mobile.ts); null without either. */
+/** The scope the record is kept under: community key and identity; null without either. */
 function recordScope(session: RelaySession | undefined) {
   try {
     return session && isHex(session.relayAuthor) && isHex(session.viewer) ? `${session.relayAuthor}:${session.viewer}` : null;
@@ -284,7 +315,7 @@ export function startOutboxWatch(hub: HubRuntime, buzz: BuzzServices): OutboxWat
         // Only on an explicit Bleeding edge role: Stable, and any role EL Hub cannot read, notify nothing.
         if (hub.track === "bleeding-edge") void notifyRefusals(added, now);
       }
-      const asked = clearHiddenSends(outbox, items, tried);
+      const asked = clearStrandedSends(outbox, oldStatusChannelIds(session), items, tried);
       // Every entry counts toward Buzz's limit, ours or not, less the ones just asked to go.
       totals = entries ? outboxTotals(entries) : null;
       if (totals) totals = { ...totals, outstanding: Math.max(0, totals.outstanding - asked) };

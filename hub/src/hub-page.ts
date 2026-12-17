@@ -1,5 +1,5 @@
-// EL Hub's page: header, toolbar (summary, Set me up, Update all, Check for updates), the plugin lists, Team status,
-// then Readiness, the setup report, Diagnostics and the links to Manage plugins and Browse channels; and its badge.
+// EL Hub's page: header, the outbox notice, toolbar (summary, Set me up, Update all, Check for updates), the plugin
+// lists, then Readiness, the setup report, Diagnostics and the links to Manage plugins and Browse channels; and its badge.
 import type { HubApp } from "./runtime";
 import type { CatalogRow, ValidRow } from "./types";
 import type { JsonObject } from "./standard/json";
@@ -13,14 +13,12 @@ import { createReadiness } from "./readiness-view";
 import { createSetMeUp } from "./set-me-up";
 import { summary } from "./status";
 import { HUB_STYLES } from "./styles";
-import { createTeamStatus } from "./team-status-view";
 
 export function createHubPage(app: HubApp) {
   const { hub, store, silent, buzz } = app;
   const { React, h, teamRows, extraRows } = hub;
   const { refresh, getState, useStore, counts } = store;
   const { PluginRow, UpdateCheck, ReleaseRole, LastChecked, RetiredRows, UpdateAll, SilentNotice, UpdateAllNotice } = createPluginList(app);
-  const TeamStatus = createTeamStatus(app);
   const { Readiness, SetupReport } = createReadiness(app);
   const { currentSteps, SetMeUpButton, SetMeUpNotice } = createSetMeUp(app);
   const Diagnostics = createDiagnosticsPanel(app);
@@ -98,8 +96,7 @@ export function createHubPage(app: HubApp) {
         h("p", { "data-el-section-note": "" }, "Not everyone needs these. Not counted above and not part of Set me up."),
         pluginList(extraRows, "Optional plugins")),
       h(RetiredRows, null),
-      // Team status right after the plugin list; every collapsible/secondary section below it.
-      h(TeamStatus, { pageProps: props }),
+      // Every collapsible/secondary section below the plugin list.
       h(Readiness, null),
       h(SetupReport, { extraLines: () => getState().retired.map((id) => `Remove: ${RETIRED.find((r) => r.id === id)?.name ?? id} (${id}), no longer used`) }),
       h(Diagnostics, { pageProps: props }),

@@ -46,12 +46,9 @@ teammates run and not newer than the current one. Such a release is a MAJOR bump
 
 - Each plugin announces `{ v: <frozen integer>, semver: "1.0.0", at }` under `enrichlayer.plugin-version:<id>` when it starts.
 - EL Hub's `LATEST_VERSIONS` table (every other plugin's version) is written only when EL Hub itself is bumped
-  (`npm run bump -- hub ...`), so other plugins' releases never change EL Hub's files. Between EL Hub releases EL
-  Hub also takes the highest semantic version it sees in teammates' status reports, for every plugin, in Team status.
-- EL Hub's own rows show the version a plugin announces (the table's only when it announces none), never a
-  teammate's; their "Up to date" / "Update available" come from the updater's verdict under the signed policy, not
+  (`npm run bump -- hub ...`), so other plugins' releases never change EL Hub's files.
+- EL Hub's rows show the version a plugin announces (the table's only when it announces none); their "Up to date" / "Update available" come from the updater's verdict under the signed policy, not
   from versions (where the updater cannot run, an announcement lower than the table's is "Update available").
-- Status reports carry `version` (the plugin's frozen integer) and `semver` per plugin.
 
 ## Transition from the old single numbers
 
@@ -62,16 +59,15 @@ review 7, standups 6, unfurl 13, the live values on `main` at the reset):
 
 - each is at least the latest an old EL Hub knows for that plugin, so old EL Hubs call new plugins up to date;
   without it they would show them as pinned to an old version;
-- EL Hub's 51 is above v50, so an EL Hub v50 that reads a new teammate's report learns a newer EL Hub exists
-  (an EL Hub v51 does not; its silent updater still moves it).
+- EL Hub's 51 is above v50, so an EL Hub v50 reading EL Hub's announcement learns a newer EL Hub exists (an EL Hub
+  v51 does not; its silent updater still moves it).
 
 New EL Hubs compare semantic versions. A plugin that still announces only an integer runs pre-reset code and is
-older than every `1.x`. In teammates' reports an integer alone gives no version verdict (the report's own update
-state stands), and an integer never makes EL Hub think a newer EL Hub exists.
+older than every `1.x`, and an integer never makes EL Hub think a newer EL Hub exists.
 
-**When to delete the transition:** once Team status shows no teammate on an EL Hub from before `1.0.0`. Then drop
-`v` from the announcement and `version` from reports (`legacy` in `shared/versions.json`, `LEGACY_VERSIONS` in
-`hub/plugin.js`) in a MINOR release of every plugin.
+**When to delete the transition:** once no teammate runs an EL Hub from before `1.0.0` (ask; EL Hub no longer
+reports who runs what). Then drop `v` from the announcement (`legacy` in `shared/versions.json`, `LEGACY_VERSIONS`
+in `hub/plugin.js`) in a MINOR release of every plugin.
 
 ## Release tags
 

@@ -9,6 +9,9 @@ const referenceRe = /^[A-Za-z0-9._/-]{1,200}$/;
 const pathSegmentRe = /^[A-Za-z0-9._@+-]{1,100}$/;
 const commitRe = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const sshUserRe = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** Whether a value is 64 lowercase hex characters: a public key or an event id as Buzz gives them. */
+export const isHex = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+
 export const scpRepositoryRe = /^([A-Za-z0-9][A-Za-z0-9._-]{0,63})@([A-Za-z0-9.-]+):([A-Za-z0-9._~/+-]+)$/;
 
 /** Installer id regex plus the manifest rules: at most 80 bytes, no empty segments, no trailing dot. */

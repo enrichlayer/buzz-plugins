@@ -1,7 +1,6 @@
-import type { LinearState } from "./linear";
 import type { RelaySnapshot } from "@buzz/author";
 import type { GitSourceAnswer } from "./standard/host";
-// EL Hub's own types: the catalog, installer answers, team status reports and the shapes passed between modules.
+// EL Hub's own types: the catalog, installer answers and the shapes passed between modules.
 
 /** A plugin's version: a semantic version ("1.2.3"), or the integer an older plugin announced. */
 export type Version = string | number;
@@ -92,9 +91,6 @@ export interface RetiredPlugin {
   path?: string;
 }
 
-/** An install state as a team status report words it (reportState). */
-export type ReportState = "installed" | "not-installed" | "unknown";
-
 /** Where an installed plugin follows updates from (classifyInstallSource). */
 export type InstallOrigin = "main" | "pinned" | "unknown";
 
@@ -157,69 +153,6 @@ export interface UpdateAttempt {
 
 /** The app-owned relay session a snapshot carries (Buzz's RelaySession). */
 export type RelaySession = RelaySnapshot["session"];
-
-/** One plugin in a team status report: its install state and, when installed, what EL Hub knows of its version. */
-export interface ReportPluginEntry {
-  state: ReportState;
-  revision?: string;
-  update?: UpdateVerdict;
-  latest?: string;
-  /** An integer for EL Hubs before semantic versions (LEGACY_VERSIONS), or the announced version itself. */
-  version?: Version;
-  semver?: string;
-}
-
-/** The Buzz a person runs and whether silent updates work there (parseBuzzEntry). */
-export interface BuzzEntry {
-  version: string;
-  silent: "ok" | "unsupported";
-}
-
-/** A team status report's content (buildStatusPayload), as this EL Hub writes it. */
-export interface StatusPayload {
-  v: number;
-  plugins: Record<string, ReportPluginEntry>;
-  catalog: string[];
-  retired?: string[];
-  buzz?: BuzzEntry;
-  mobile?: { seenAt: number };
-  linear?: { state: LinearState; checkedAt: number };
-  updatedAt: string;
-}
-
-/**
- * A relay event as EL Hub reads it: what Buzz's finite reads return (VisibleEvent, VerifiedEvent) and what an agent
- * client's query returns (BuzzEvent) both fit. delivery: the outbox's, for an event this person sent.
- */
-export type RelayEvent = Readonly<{
-  id: string;
-  pubkey: string;
-  created_at: number;
-  kind: number;
-  content: string;
-  tags: readonly (readonly string[])[];
-  delivery?: string;
-}>;
-
-/** A valid team status report (parseStatusEvent). createdAt is in ms; version is the report's `v`. */
-export interface StatusReport {
-  pubkey: string;
-  id: string;
-  createdAt: number;
-  version: 1 | 2;
-  plugins: Record<string, ReportPluginEntry>;
-  catalog: string[];
-  retired: string[];
-  buzz?: BuzzEntry;
-  mobile?: { seenAt: number };
-  linear?: { state: LinearState; checkedAt: number };
-}
-
-/** This person's last team status publish in one community (readLastReport): the payload's key and when. */
-export interface LastReport {
-  key: string;
-  at: number;
-}
 
 /** A Buzz below MIN_BUZZ, or one whose version EL Hub cannot read (version absent): no updater runs there. */
 export interface UnsupportedBuzz {

@@ -7,7 +7,7 @@ import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import {
   ANNOUNCEMENT_POLL_MS, CATALOG, LATEST_VERSIONS, LEGACY_VERSIONS, UPDATER_VERDICT_KEY_PREFIX, VERSION_KEY_PREFIX,
-  noteSeenVersion, pluginUpdateState, readSavedVerdict, saveUpdaterVerdicts,
+  pluginUpdateState, readSavedVerdict, saveUpdaterVerdicts,
 } from "../plugin.js";
 import { announced, fakeReact, find, mapStorage, mount, render, text } from "./test-helpers.mjs";
 
@@ -47,8 +47,7 @@ function open(store, { mac = false } = {}) {
 test("(a) baked 1.10.0, announced 1.11.0, updater current: v1.11.0, Up to date (a teammate's 1.10.2 never shows)", () => {
   assert.deepEqual(state({ version: "1.11.0", latestVersion: "1.10.0", updater: "current" }),
     { revision: REV, version: "1.11.0", latestVersion: "1.10.0", update: "current" });
-  // Through the page: announced newer than the baked list, a teammate's report in between, the saved updater verdict.
-  noteSeenVersion(ID, BETWEEN);
+  // Through the page: announced newer than the baked list, the saved updater verdict.
   const store = new Map();
   announce(store, ID, NEWER);
   saveVerdict(store, ID, "current", NEWER);
@@ -100,7 +99,6 @@ test("(c) baked newer than the announcement, updater says outdated: Update avail
 });
 
 test("(d) no updater result: no Up to date or Update available, whatever the baked list or teammates say", () => {
-  noteSeenVersion(ID, `${major + 1}.0.0`);
   for (const version of ["1.0.0", BAKED, NEWER]) assert.equal(state({ version, latestVersion: BAKED }).update, "unknown", version);
   const store = new Map();
   announce(store, ID, "1.0.0");

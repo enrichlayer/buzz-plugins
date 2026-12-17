@@ -81,7 +81,7 @@ export function createUpdateRequests(hub: HubRuntime, store: PageStore, silent: 
   const checkingChanged = createSignal();
   const getChecking = () => checking;
   const setChecking = (value: boolean) => { checking = value; checkingChanged.notify(); };
-  /** Asks Buzz's checker to look now; re-reads the snapshot after (which re-sends the report if it changed). */
+  /** Asks Buzz's checker to look now; re-reads the snapshot after. */
   function runUpdateCheck() {
     if (updateCheck) return updateCheck;
     const installer = getInstaller();

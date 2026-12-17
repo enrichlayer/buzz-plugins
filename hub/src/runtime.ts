@@ -6,7 +6,6 @@ import type { HubInstaller, HubNotification, HubUi } from "./host-types";
 import type { OutboxWatch } from "./outbox-watch";
 import type { PageStore } from "./page-state";
 import type { SilentUpdates } from "./silent-run";
-import type { StatusReporter } from "./status-reporter";
 import type { UpdateRequests } from "./update-requests";
 import type { UpdaterVerdicts } from "./silent-updates";
 import type { PluginTarget } from "./standard/host";
@@ -20,7 +19,7 @@ import { optionalRows, requiredRows } from "./status";
 import { validateCatalog } from "./validation";
 
 /** The services EL Hub reads that the SDK types (service), and the two it does not (untypedService). */
-type ServiceName = "relay" | "host" | "navigation" | "notifications" | "agents";
+type ServiceName = "relay" | "host" | "navigation" | "notifications";
 type UntypedServiceName = "pluginInstaller" | "ui";
 
 /** Buzz's registry entry for a service (ctx.reflect.get), when it has one that is set; unknown until checked. */
@@ -148,7 +147,6 @@ export interface HubApp {
   readonly store: PageStore;
   readonly silent: SilentUpdates;
   readonly updates: UpdateRequests;
-  readonly reporter: StatusReporter;
   readonly buzz: BuzzServices;
   readonly outbox: OutboxWatch;
 }

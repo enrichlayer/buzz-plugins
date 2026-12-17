@@ -60,7 +60,7 @@ select **Find**. Read the [access and prerequisites](#choose-a-folder), review
 Buzz’s prompt, then select **Install plugin**. Return to EL Hub and repeat.
 Each install needs your approval.
 
-Grafana Alerts is optional. EL Hub counts the ten required plugins in **Set me up**, reminders and team status. Individual Buzz users can install any plugin separately. For **Unknown**, check
+Grafana Alerts is optional. EL Hub counts the ten required plugins in **Set me up** and reminders. Individual Buzz users can install any plugin separately. For **Unknown**, check
 **Manage plugins** before reinstalling.
 
 The EL Hub page has these parts, top to bottom:
@@ -69,7 +69,6 @@ The EL Hub page has these parts, top to bottom:
 | --- | --- |
 | **Plugins** | **Team plugins**: each plugin with its state (**Not installed**, **Update available**, **Up to date**, or a dashed **Not checked** when Buzz has not checked it for updates), then **Install** or **Update** when one applies, then **⋯ → Uninstall** for an installed plugin (a plain **Uninstall** button on Buzz versions without the host menu). Uninstall opens the plugin in **Settings → Plugins**; choose **⋯ → Delete** there, and the row turns back to **Install** once it is gone. States come from EL Hub's own version check (each plugin's announced version against the versions EL Hub ships with), not from Buzz's checker. **Check for updates** runs the silent updater now (macOS) and shows when EL Hub last read the team policy; **Update all** appears when two or more plugins are out of date. |
 | **Readiness** | Credentials and local services: machine checks (Operator), the Linear connection, team agent roles (Provision). Each row shows the last result the plugin recorded in this window and opens the page that runs the check. It opens by itself when something needs attention. |
-| **Team status** | Who on the team is set up (see below). |
 | **Share a setup report** | A plain-text summary of this computer's plugins to copy or send to a channel. Only plugin names, states and short revisions. |
 | **Diagnostics** | Technical details for troubleshooting, with **Sends Buzz refused** and the outbox's totals (see below). |
 | **Manage plugins**, **Browse channels** | Buzz's plugin settings, and the community's open channels to preview or join. |
@@ -78,13 +77,15 @@ The EL Hub page has these parts, top to bottom:
 until someone retries or removes it, and at 256 outstanding items it stops
 sending anything, chat messages included. On every computer EL Hub removes the
 sends our plugins make in the background (kind 30315 with a `d` tag starting
-`enrichlayer.`) once they have failed or gone unconfirmed: at start, a few
-seconds after the outbox changes and every 15 minutes. It never removes a chat
-message, a send still in flight or anything another plugin or Buzz sent. It
+`enrichlayer.`) once they have failed or gone unconfirmed, and the failed
+status messages EL Hub 2.2.0 and 2.2.1 posted in `#el-hub-status`: at start, a
+few seconds after the outbox changes and every 15 minutes. It never removes any
+other chat message, a send still in flight or anything another plugin or Buzz
+sent, and on a Buzz whose outbox it cannot read as expected it removes nothing. It
 records the latest 50 sends of our plugins that Buzz refused (when, plugin,
 kind, `d` tag or channel, Buzz's error, the Buzz and EL Hub versions; never a
 message's text), shown in **Diagnostics** under **Sends Buzz refused** with the
-outbox's totals. At 128 unsent items the top of the EL Hub page says so and EL
+outbox's totals. At 128 unsent items (everything Buzz holds, not only ours) the top of the EL Hub page says so and EL
 Hub sends one notification a day. On **Bleeding edge** only, a new refusal of a
 team plugin's send also sends a notification (at most once a day per plugin),
 so it is caught before the build is promoted to Stable.
@@ -99,112 +100,10 @@ choose **⋯ (More actions) → Delete**, then **Delete plugin**. Without
 **Remove**, go to **Settings → Plugins → Manage plugins**, open the plugin and
 do the same.
 
-**Team status.** Status reports are switched off for now: EL Hub posts nothing,
-asks nobody to join a channel, and Team status shows only the reports already
-posted. The rest of this section describes the reporting as it works when it is
-on. EL Hub posts your install states as a message in the
-`#el-hub-status` channel of your Buzz community: a readable first line ending with
-the EL Hub version that sent it ("EL Hub status: up to date · EL Hub 2.2.0" or
-"EL Hub status: 2 plugins out of date · EL Hub 2.2.0") and the report as JSON in
-a code block. **Everyone must join `#el-hub-status`** (an admin creates
-it once); until you do, EL Hub sends nothing and Team status and Diagnostics say
-"Join #el-hub-status so the team can see your plugin status" (or "Could not
-check the channel list yet." while Buzz's channel list failed or is only a cached
-copy). The same report is posted once, even across windows or when Buzz cannot
-confirm the send, and a send that keeps failing waits longer each time (1 hour,
-then 2, 4 … up to a day). Buzz 1.0.16 and
-later refuse the kind 30315 event (`d` = `enrichlayer.hub/status`) that EL Hub
-2.1 and earlier published; EL Hub still reads those and uses each person's newer
-report. The report holds
-plugin IDs, installed or not, the first 12 characters of the installed
-revision digest, whether your Buzz found an update and which plugins we no
-longer use are still installed (`retired`, only when there are any) and when
-the UTC day your mobile app last registered for notifications (`mobile`, see below)
-and whether your Linear key worked at your last Linear check (`linear`, see below),
-nothing else. EL Hub reports itself too, so its update state shows like any team
-plugin; a report from an older EL Hub that did not list itself counts EL Hub
-as not reported and lowers nobody's status. The **Team status** table on the EL Hub page loads by itself and lists
-each person with a **Status**, **Mobile**, **Linear** and plain-text **Details**. Status counts team
-plugins only: **Up to date**, **Updating** (their EL Hub is up to date, its
-report is from the last day and says Buzz's silent updates run there, so EL Hub
-updates the plugins that are behind by itself and it counts as up to date in the
-summary; Linux and Windows, where people press Update, and older reports keep the
-status below), **Partially up to date**, **Not up to date**,
-**Not installed** (no report) or **Old EL Hub**. Details name the plugins:
-**Out of date**, **Not installed**, **Installed**, **Not checked for updates**,
-**Remove** for a plugin we no longer use.
-**Last update** says when their EL Hub last reported (exact time on hover). The
-table updates row by row as reports arrive, without reloading.
-
-Team status is a tight list, one line per person. In a narrow window each row
-shows avatar, name, the Status chip, what is behind (for example **Out of date:
-Linear, Standups**), a phone glyph for **Mobile** and a striped
-disc for **Linear** (quiet when unknown, amber when the Linear check is failing
-or there is no key; hover or a screen reader says, for example, **Mobile: Yes**
-or **Linear: Check failing**) and the last update. Click the row, or press
-Enter or Space on it, to show Mobile, Linear and Details in a compact block
-under it (at phone width the last update moves there too). The wide table keeps
-every cell on one line, with Details cut short (the full text on hover); click a
-name to show Details whole. **Expand all** / **Collapse all** sits beside the
-note above the table. Open rows stay open for the rest of the session (nothing
-is saved).
-
-**Mobile** says **Yes** when that person has used the Buzz mobile app with
-notifications on in this community at least once, or a quiet **—** when
-nothing is known, which is not a no. It never says when: no date or age shows
-in the cell, its hover text, the line under the table, `hub_get_team_status`
-(`mobile: true` or `"unknown"`) or `hub/report.mjs`, which have no columns and
-keep it as a Details line: **Mobile: yes (has used the Buzz mobile app with
-notifications on)**. In a narrow window an expanded row labels the
-cell **Mobile:**. Turning notifications off also counts as a registration,
-so it does not say whether notifications are on now. Their own EL Hub
-finds this out by reading their own notification registrations (kind 30350,
-which the relay shows only to them) and adds the day to their report
-(`mobile.seenAt`, rounded down to the start of the UTC day, never the time of
-day), which older EL Hubs read to show the column; current EL Hubs show only
-Yes. EL Hub keeps the day after the registration
-expires, so it also shows people who used the app once. It cannot tell
-whether the app is still installed, or iPhone from Android. It shows **—**,
-rather than "no", for someone who never turned notifications on in the mobile
-app, whose EL Hub is not installed, is older or has not been opened since, or
-whose EL Hub could not read their registrations. It does not change the Status
-or the counts. On your own EL Hub, **Diagnostics** shows what the last read
-returned (**mobile push leases**: how many, the exact newest time, whether one
-is unexpired, or the error) and the exact time it keeps.
-
-**Linear** says whether that person's Linear API key worked at their last
-Linear check: **Connected** (a key is saved and Linear's live check
-succeeded), **Check failing** (a key is saved, but Linear refused it or could
-not be reached), **No key** (Linear is installed, but no key is saved), or a
-quiet **—** when nothing is known, which is not a no: they have not opened
-Linear's issue list since updating EL Hub, or their EL Hub is not installed or
-is older than 1.1.0. Hover text gives the UTC day of that check. The Linear
-plugin records each live check in the window (the same record Readiness reads);
-their own EL Hub keeps the latest result on that device and adds it to their
-report as `linear: { state, checkedAt }` (`connected`, `failing` or `no-key`,
-and the start of the check's UTC day), never the key, the workspace or the
-error. It is left out while Linear is not installed (Status already says so),
-and only a change of state publishes a new report. `hub_get_team_status` gives
-`linear` (the state or `"unknown"`) and `linearCheckedOn`; `hub/report.mjs` and
-the agent's Details lines say, for example, **Linear: connected, last checked
-2026-12-03**. In a narrow window the cell is labelled **Linear:**. It does not
-change the Status or the counts.
-**Old EL Hub** means only that their status report uses an old format: an old
-EL Hub, most likely the retired `el.hub`, which is a different plugin ID. The
-current EL Hub then installs beside it with one Buzz review and nothing to
-delete: **Settings → Plugins → Manage plugins → Add**, use
-`github.com/enrichlayer/buzz-plugins` on `main`, folder `hub`. Only if Buzz
-says EL Hub is already installed: **Settings → Plugins → EL Hub → ⋯ → Delete**,
-then add it again the same way.
-Team status lists people only: bots and agents are left out. The CLI and the
-`hub_get_team_status` agent tool keep the detailed groups (missing, out of date,
-remove, no report) for the team plugins, and give
-each person the same status and Details wording as the table.
-Native Buzz agents are identified by their agent records or owner attestations.
-After admitting a standalone bot or service, use the same command for its
-initial profile and every edit. Run `npm ci` and supply `BUZZ_RELAY_URL`,
-`BUZZ_AGENT_PUBKEY` and the matching bot's `BUZZ_PRIVATE_KEY` through the
-integration's environment.
+**Bot profiles.** After admitting a standalone bot or service, set its profile
+with `scripts/bot-profile.mjs`, the first time and for every edit. Run
+`npm ci` and supply `BUZZ_RELAY_URL`, `BUZZ_AGENT_PUBKEY` and the matching
+bot's `BUZZ_PRIVATE_KEY` through the integration's environment.
 
 ```sh
 node scripts/bot-profile.mjs --name "Build reporter"
@@ -214,9 +113,7 @@ node scripts/bot-profile.mjs --about "Reports build results"
 The command merges the supplied fields, enforces the NIP-24 boolean
 `"bot": true`, and verifies the signed profile on the relay. Run it without
 arguments to repair an existing named profile. Buzz CLI's `users set-profile`
-can drop this flag. EL Hub watches for identity and membership changes and
-excludes marked keys from the table and totals.
-For legacy unmarked identities, admins can use Team status → Hide agents.
+can drop this flag.
 
 ### Versions
 
@@ -225,8 +122,8 @@ Every plugin has its own semantic version (`v1.0.0`), raised with
 change, once per push to `main`. [VERSIONING.md](VERSIONING.md) is the rule,
 including the frozen integer kept for EL Hubs from before the reset to 1.0.0.
 Each plugin announces its version when Buzz starts it, and EL Hub compares it
-with the latest it knows (its own table, written at EL Hub's own release, or a
-newer one in teammates' reports), whatever branch or tag a plugin was
+with the latest it knows (its own table, written at EL Hub's own release),
+whatever branch or tag a plugin was
 installed from: the latest version is **Up to date**, a lower one is **Update
 available**, and a plugin that announces no version is code from before
 version numbers and shows **Old version**. On a Mac the silent updater
@@ -234,8 +131,6 @@ moves it to `main` like any other update: Buzz's team policy compares the
 repository address, commit and folder, never the branch or tag an install
 followed. Only an install from another address (an SSH address, another
 repository) is not moved; its row says so and gives the route (below).
-Team status uses the same versions, for example **Out of date: Linear
-(v1.0.0, latest v1.1.0)**.
 
 Each plugin version is tagged `<folder>/v<version>` (`npm run release:tag`).
 Tags only record what shipped: always install from `main`, never from a tag.
@@ -353,10 +248,7 @@ EL Hub: from Buzz 1.0.14, team plugins update by themselves. Download it from
 github.com/block/buzz-app/releases/latest. Until then, choose Update on a plugin
 that is out of date and approve it in Buzz.* (plain text: Buzz gives plugins no
 safe way to open a web address). The toolbar reads *Not checked: automatic
-updates need Buzz 1.0.14 or newer*. Its status report says so too, and **Team
-status** flags the person (**On Buzz 1.0.12-preview.7, older than 1.0.14:
-automatic updates are off; plugins update with Update in EL Hub.**, and *N on
-Buzz older than 1.0.14* in the header).
+updates need Buzz 1.0.14 or newer*.
 
 New Buzz releases, **stable and preview**, are picked up automatically.
 Buzz's own updater puts people on the preview channel, and `block/buzz-app`
@@ -634,35 +526,6 @@ and requested access. For a manual migration, switch one plugin at a time.
 4. Verify the source and enabled state in the plugin details. In EL Hub, select
    **Check for updates** before moving to the next plugin.
 
-## Team report from the command line
-
-The same Team status, without opening Buzz. Run it with the key of a community
-member, set the way the `buzz` CLI expects (a member of `#el-hub-status`, to
-read the reports posted there):
-
-| Variable | Value |
-| --- | --- |
-| `BUZZ_RELAY_URL` | Your community's relay (`https://`, `wss://` or a bare host) |
-| `BUZZ_PRIVATE_KEY` | A member's key, hex or `nsec` |
-| `BUZZ_AUTH_TAG` | Optional. The NIP-OA auth tag JSON, for an agent key |
-
-```sh
-npm install
-node hub/report.mjs                 # grouped summary
-node hub/report.mjs --json          # machine-readable, for agents
-node hub/report.mjs --needs-action  # leave out people who are all set
-```
-
-It lists people with no report (EL Hub not installed or never opened), missing
-plugins, out-of-date or pinned plugins, plugins to remove, and plugins it could not check, with
-each person's report age. Bots and agents are excluded. An agent can run it to
-answer “who hasn't installed the EL Hub plugins?”. It reads only and exits
-with a non-zero code and a message if the relay or the key is refused.
-
-Ask any Buzz agent: “who hasn't installed the EL Hub plugins?” EL Hub adds the
-`hub_get_team_status` agent tool, which returns the same report from chat, without
-a checkout or keys.
-
 ## Install one plugin
 
 To install directly, use the [Git steps above](#install-el-hub) with a different
@@ -682,7 +545,7 @@ Use **Update and reload** for a folder install.
 | **Linear** | [`linear`](linear) | Preview issue links, search issues, read comments and move cards on a board. Issues open in Buzz's side panel beside the list or board; **Linear · For you** in Buzz's sidebar lists your issues that changed since you last caught up: each with its status, title and age, a summary of what is new, moved or updated (hover a row for the issue ID and the change), the five newest and a row to the rest, and **Mark all as seen** in its header. | Your own Linear key. Requests go to Linear. Buzz asks for network access and permission to run the optional credential helper. Moving a card changes the issue in Linear. |
 | **Coding controls** | [`coding`](coding) | Answer questions, approve or deny permission requests and track a coding agent's plan inside a thread. | A compatible agent that publishes Buzz question or permission artifacts. The plugin doesn't start an agent. Decisions are sent to the thread. |
 | **Reviews** | [`review`](review) | Open a compatible review thread, inspect a diff, comment on lines and send a signed verdict. | Local diffs require a checkout, file access and Git or Jujutsu (`jj`). No review service is trusted by default. Native comments and verdicts go to the relay. The optional [review provider helper](docs/review-providers.md) reads hosted code and posts to explicitly enabled MRs and PRs. |
-| **EL Hub** | [`hub`](hub) | Install and update the team plugins, check readiness, see team status and browse channels. | Each installation requires your review. Publishes your plugin install states, when your mobile app last registered for notifications and whether your Linear key worked at your last check, as a message in `#el-hub-status` when status reports are on (they are off for now; see Team status). On macOS, reads the Buzz version, fetches from GitHub releases and runs its updater, which applies signed team updates without review (see [Silent updates](#silent-updates-macos)). |
+| **EL Hub** | [`hub`](hub) | Install and update the team plugins, check readiness and browse channels. | Each installation requires your review. Publishes nothing; removes our plugins' failed background sends from Buzz's outbox (see Outbox watch). On macOS, reads the Buzz version, fetches from GitHub releases and runs its updater, which applies signed team updates without review (see [Silent updates](#silent-updates-macos)). |
 | **Operator** | [`deck`](deck) | Open Operator to monitor agents and dispatch work. | Runs [local programs](deck/manifest.json) with your access. Requires team services and Tools. Factory message actions require the managed edition. |
 | **Provision** | [`provision`](provision) | Create team agent identities for the signed-in owner. | **Buzz’s access dialog omits native access.** This plugin can list agents, create identities and change agent types through native Buzz commands. Enable only if you trust it and need these actions. |
 

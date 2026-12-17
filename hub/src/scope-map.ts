@@ -1,4 +1,4 @@
-// The per-scope maps EL Hub keeps in localStorage (its last report, mobile and Linear results): one JSON object
+// The per-scope maps EL Hub keeps in localStorage (the refusals the outbox watch recorded): one JSON object
 // keyed by community and identity (scope), cut to the 8 most recent scopes on every write.
 import { isPlainObject } from "./standard/json";
 

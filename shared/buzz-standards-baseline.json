@@ -495,8 +495,8 @@
         "buzz-button": 1
       },
       "host-controls": {
-        "<button>": 31,
-        "<input>": 2,
+        "<button>": 24,
+        "<input>": 1,
         "<select>": 1
       },
       "host-markers": {
@@ -520,8 +520,7 @@
         "--accent-7": 1,
         "--accent-9": 7,
         "--accent-contrast": 5,
-        "--affordance-row-hover": 2,
-        "--border": 17,
+        "--border": 13,
         "--component-button-primary-bg": 4,
         "--component-button-primary-fg": 2,
         "--component-button-primary-hover": 3,
@@ -532,7 +531,7 @@
         "--font-retron": 1,
         "--main": 4,
         "--main-hover": 3,
-        "--muted-foreground": 10,
+        "--muted-foreground": 6,
         "--neutral-1": 1,
         "--neutral-11": 5,
         "--neutral-12": 6,
@@ -541,7 +540,7 @@
         "--neutral-4": 2,
         "--ring": 1,
         "--size-control-sm": 2,
-        "--type-weight-semibold": 8
+        "--type-weight-semibold": 5
       },
       "undocumented-global": {
         "__TAURI_INTERNALS__": 1,
